@@ -27,7 +27,7 @@ fn mesh_texture_slot_undo_keeps_the_other_slot_and_skips_gpu_rebinding() {
     let live_normal = source("live-normal");
     let entity = world.spawn((
         MeshRenderer { albedo_tex: 5, normal_tex: 8, ..Default::default() },
-        MeshTextureRefs { base: Some(base.clone()), normal: Some(normal) },
+        MeshTextureRefs { base: Some(base.clone()), normal: Some(normal), ..Default::default() },
     )).id();
     let set_base = |layer, source| batch(vec![edit(entity, CanvasComponentEdit::MeshTexture {
         normal: false, layer, source: Some(source),
@@ -44,12 +44,12 @@ fn mesh_texture_slot_undo_keeps_the_other_slot_and_skips_gpu_rebinding() {
     world.get_mut::<MeshRenderer>(entity).unwrap().normal_tex = 27;
     log.undo(&mut world).unwrap();
     assert_eq!(world.get::<MeshTextureRefs>(entity), Some(&MeshTextureRefs {
-        base: Some(base), normal: Some(live_normal.clone()),
+        base: Some(base), normal: Some(live_normal.clone()), ..Default::default()
     }));
     assert_eq!((mesh(&world, entity).albedo_tex, mesh(&world, entity).normal_tex), (5, 27));
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<MeshTextureRefs>(entity), Some(&MeshTextureRefs {
-        base: Some(replacement), normal: Some(live_normal),
+        base: Some(replacement), normal: Some(live_normal), ..Default::default()
     }));
     assert_eq!((mesh(&world, entity).albedo_tex, mesh(&world, entity).normal_tex), (5, 27));
 }
@@ -58,7 +58,7 @@ fn mesh_texture_slot_undo_keeps_the_other_slot_and_skips_gpu_rebinding() {
 fn numeric_mesh_maps_clear_only_their_own_identity_even_when_the_layer_matches() {
     let mut world = World::new();
     let mut log = TransactionLog::new(32);
-    let refs = MeshTextureRefs { base: Some(source("base")), normal: Some(source("normal")) };
+    let refs = MeshTextureRefs { base: Some(source("base")), normal: Some(source("normal")), ..Default::default() };
     let renderer = MeshRenderer { albedo_tex: 5, normal_tex: 8, ..Default::default() };
     let entity = world.spawn((renderer, refs.clone())).id();
     let numeric = |field| edit(entity, CanvasComponentEdit::MeshMaterial(field));
@@ -71,7 +71,7 @@ fn numeric_mesh_maps_clear_only_their_own_identity_even_when_the_layer_matches()
     assert_eq!(mesh(&world, entity), renderer);
 
     log.undo(&mut world).unwrap();
-    assert_eq!(world.get::<MeshTextureRefs>(entity), Some(&MeshTextureRefs { base: None, normal: refs.normal.clone() }));
+    assert_eq!(world.get::<MeshTextureRefs>(entity), Some(&MeshTextureRefs { base: None, normal: refs.normal.clone(), ..Default::default() }));
     log.undo(&mut world).unwrap();
     assert_eq!(world.get::<MeshTextureRefs>(entity), Some(&refs));
     log.redo(&mut world).unwrap();
@@ -83,8 +83,8 @@ fn numeric_mesh_maps_clear_only_their_own_identity_even_when_the_layer_matches()
 fn whole_mesh_material_history_restores_ids_and_preserves_live_renderer_state() {
     let mut world = World::new();
     let mut log = TransactionLog::new(32);
-    let before = MeshTextureRefs { base: Some(source("base")), normal: Some(source("normal")) };
-    let after = MeshTextureRefs { base: Some(source("new-base")), normal: before.normal.clone() };
+    let before = MeshTextureRefs { base: Some(source("base")), normal: Some(source("normal")), ..Default::default() };
+    let after = MeshTextureRefs { base: Some(source("new-base")), normal: before.normal.clone(), ..Default::default() };
     let renderer = MeshRenderer { mesh_id: 14, albedo_tex: 5, normal_tex: 8, ..Default::default() };
     let entity = world.spawn((renderer, before.clone())).id();
     let set = |material, textures| SceneOp::SetMeshMaterial {
@@ -133,7 +133,7 @@ fn mesh_renderer_history_restores_textures_and_the_static_gltf_sentinel() {
     let entity = world.spawn_empty().id();
     let renderer = MeshRenderer { albedo_tex: 5, normal_tex: 8, ..Default::default() };
     let binding = StaticMesh3D { model_guid: None, model_path: "assets/model.glb".into() };
-    let textures = MeshTextureRefs { base: Some(source("base")), normal: Some(source("normal")) };
+    let textures = MeshTextureRefs { base: Some(source("base")), normal: Some(source("normal")), ..Default::default() };
     let create = CanvasComponentEdit::MeshRenderer(Some(renderer), Some(binding.clone()), Some(textures.clone()));
     log.apply(&mut world, batch(vec![edit(entity, create)])).unwrap();
     assert_eq!(mesh(&world, entity).mesh_id, UNRESOLVED_MESH);
@@ -164,7 +164,7 @@ fn mesh_texture_identity_and_layer_rollback_together() {
     let mut world = World::new();
     let mut log = TransactionLog::new(32);
     let renderer = MeshRenderer { albedo_tex: 5, ..Default::default() };
-    let textures = MeshTextureRefs { base: Some(source("base")), normal: None };
+    let textures = MeshTextureRefs { base: Some(source("base")), ..Default::default() };
     let entity = world.spawn((renderer, textures.clone())).id();
     let invalid = world.spawn_empty().id();
     let replace = CanvasComponentEdit::MeshTexture { normal: false, layer: 17, source: Some(source("new")) };

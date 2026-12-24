@@ -8,7 +8,8 @@ pub(in crate::format) mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE93";
+pub(crate) const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE94";
+const SCENE_BIN_MAGIC_V93: &[u8; 8] = b"MSCENE93";
 const SCENE_BIN_MAGIC_V92: &[u8; 8] = b"MSCENE92";
 const SCENE_BIN_MAGIC_V91: &[u8; 8] = b"MSCENE91";
 const SCENE_BIN_MAGIC_V90: &[u8; 8] = b"MSCENE90";
@@ -144,6 +145,7 @@ fn decode_scene_bin_with_diagnostics(bytes: &[u8], diagnostics: &mut SceneLoadDi
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V93) { return upgrade_scene(legacy::decode_bin_v93(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V92) { return upgrade_scene(legacy::decode_bin_v92(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V91) { return upgrade_scene(legacy::decode_bin_v91(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V90) { return upgrade_scene(legacy::decode_bin_v90(payload)?); }

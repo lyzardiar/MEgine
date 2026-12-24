@@ -312,7 +312,7 @@ impl PickMeshData {
     }
 }
 
-fn transform_aabb(mat: Mat4, mn: Vec3, mx: Vec3) -> (Vec3, Vec3) {
+pub fn transform_aabb(mat: Mat4, mn: Vec3, mx: Vec3) -> (Vec3, Vec3) {
     let corners = [
         Vec3::new(mn.x, mn.y, mn.z), Vec3::new(mx.x, mn.y, mn.z),
         Vec3::new(mn.x, mx.y, mn.z), Vec3::new(mx.x, mx.y, mn.z),
@@ -379,17 +379,45 @@ pub fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max
     (t > 1e-4 && t < max_t).then_some(t)
 }
 
+pub(crate) struct PickSkin<'a> {
+    pub bounds: &'a crate::skinning_3d::SkinBounds,
+    pub palette: &'a [me_anim::SkinMatrixGpu],
+    pub vertices: &'a [me_asset::gltf_skin::SkinVertexData],
+}
+
+impl PickSkin<'_> {
+    /// Only deform ray candidates, once per vertex. Reuse the same scratch buffer across instances.
+    fn positions(&self, source: &[[f32; 3]], scratch: &mut Vec<[f32; 3]>) {
+        scratch.clear();
+        scratch.extend(source.iter().zip(self.vertices).map(|(&point, vertex)| {
+            let point = Vec3::from_array(point);
+            let mut result = Vec3::ZERO;
+            for (joint, weight) in vertex.joints.into_iter().zip(vertex.weights) {
+                if weight > 0.0 {
+                    let matrix = Mat4::from_cols_array_2d(&self.palette[joint as usize].cols);
+                    result += matrix.transform_point3(point) * weight;
+                }
+            }
+            (result / vertex.weights.iter().sum::<f32>()).to_array()
+        }));
+    }
+}
+
 /// Pixel-exact ray picking: coarse world-AABB cull using real mesh bounds + Möller–Trumbore
 /// ray-triangle intersection across all registered built-in & imported GLB meshes.
 pub fn pick_entity_ray_meshes(
     world: &mut World,
     ray: Ray3,
     meshes: &[PickMeshData],
-    mut allow: impl FnMut(Entity) -> bool,
+    allow: impl FnMut(Entity) -> bool,
 ) -> Option<RayHit3> {
+    pick_scene_meshes(world, ray, meshes, allow, None)
+}
+
+pub(crate) fn pick_scene_meshes(world: &mut World, ray: Ray3, meshes: &[PickMeshData], mut allow: impl FnMut(Entity) -> bool, renderer: Option<&crate::SceneRenderer>) -> Option<RayHit3> {
     let max_t = 1000.0f32;
     let mut q = world.query::<(Entity, &WorldTransform, &MeshRenderer)>();
-    let mut candidates: Vec<(f32, Entity, Mat4, usize)> = Vec::new();
+    let mut candidates = Vec::new();
     for (e, wt, mr) in q.iter(world) {
         if !allow(e) {
             continue;
@@ -399,20 +427,29 @@ pub fn pick_entity_ray_meshes(
             continue;
         };
         let mat = wt.to_mat4();
-        let (wmin, wmax) = transform_aabb(mat, pm.bounds_min, pm.bounds_max);
+        let mut skin = renderer.and_then(|r| r.pick_skin(world, e, mr.mesh_id));
+        let (wmin, wmax) = match skin.as_ref().and_then(|s| s.bounds.transformed(mat, s.palette)) {
+            Some((center, size)) => (center - size * 0.5, center + size * 0.5),
+            None => {
+                skin = None;
+                transform_aabb(mat, pm.bounds_min, pm.bounds_max)
+            }
+        };
         if let Some(t_aabb) = ray_aabb_t(ray, wmin, wmax, max_t) {
-            candidates.push((t_aabb, e, mat, mid));
+            candidates.push((t_aabb, e, mat, mid, skin));
         }
     }
     candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
 
     let mut best_t = max_t;
     let mut best_entity: Option<Entity> = None;
-    for (aabb_t, entity, mat, mid) in candidates {
+    let mut scratch = Vec::new();
+    for (aabb_t, entity, mat, mid, skin) in candidates {
         if aabb_t >= best_t {
             break;
         }
         let pm = &meshes[mid];
+        if mat.determinant() == 0.0 { continue; }
         let inv = mat.inverse();
         let local_o = inv.transform_point3(ray.origin);
         let local_d = inv.transform_vector3(ray.direction);
@@ -424,14 +461,18 @@ pub fn pick_entity_ray_meshes(
         let max_local_t = best_t * local_len;
         let mut hit_local_t = max_local_t;
         let mut hit_any = false;
+        let positions = if let Some(skin) = skin {
+            skin.positions(&pm.positions, &mut scratch);
+            &scratch
+        } else { &pm.positions };
         for tri in pm.indices.as_chunks::<3>().0 {
             let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
-            if i0 >= pm.positions.len() || i1 >= pm.positions.len() || i2 >= pm.positions.len() {
+            if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {
                 continue;
             }
-            let v0 = Vec3::from_array(pm.positions[i0]);
-            let v1 = Vec3::from_array(pm.positions[i1]);
-            let v2 = Vec3::from_array(pm.positions[i2]);
+            let v0 = Vec3::from_array(positions[i0]);
+            let v1 = Vec3::from_array(positions[i1]);
+            let v2 = Vec3::from_array(positions[i2]);
             if let Some(t) = ray_triangle_t(local_o, local_dir, v0, v1, v2, hit_local_t) {
                 hit_local_t = t;
                 hit_any = true;

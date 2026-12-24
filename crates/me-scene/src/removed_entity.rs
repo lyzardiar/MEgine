@@ -41,7 +41,6 @@ pub(super) struct RemovedEntity {
     composite_member: Option<CompositeMember2D>,
     composite_members: DetachedMembers,
     animation: Option<AnimationPlayer2D>,
-    skin_controller: Option<Box<me_anim::AnimatorController>>,
     animation_slots: Vec<(Entity, u32, u64)>,
     record_id: Option<SceneRecordId>,
     scroll: Option<ScrollRect>,
@@ -89,7 +88,6 @@ impl RemovedEntity {
             Some((owner, stable_id))
         }).collect();
         let animation = world.get::<AnimationPlayer2D>(entity).cloned();
-        let skin_controller = record.skinned_mesh_3d.as_ref().and_then(|_| world.get::<me_anim::AnimatorController>(entity).cloned()).map(Box::new);
         let mut animation_slots = Vec::new();
         for (owner, mut player) in world.query_filtered::<(Entity, &mut AnimationPlayer2D), Without<crate::TransientSceneEntity>>().iter_mut(world) {
             if owner != entity {
@@ -160,7 +158,7 @@ impl RemovedEntity {
         let composite_members = DetachedMembers::detach(world, entity);
         world.despawn(entity);
         if sync { joint_bindings::sync_runtime_3d(world); }
-        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, local, has_world_transform, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, skin_controller, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
+        Ok(Self { entity, record, prefab, tilemap, joints, joints_3d, light_mode, ordinal, local, has_world_transform, canvas, navigation, referencing_canvases, camera_follows, sprite_ik, ik_target, camera_stacks, virtual_camera_rig, lod_group, composite_member, composite_members, animation, animation_slots, record_id: authored_id, scroll, virtual_list, slider, scrollbar, toggle, drag_source, drop_zone, event_trigger, referencing_triggers, dropdown, input, referencing_controls, scripts, script_references, children })
     }
 
     pub(super) fn removed_animation_slots(&self) -> (Entity, &[(Entity, u32, u64)]) {
@@ -182,7 +180,6 @@ impl RemovedEntity {
         if let Some(local) = self.local { world.entity_mut(restored).insert(local); }
         else { world.entity_mut(restored).remove::<LocalTransform>(); }
         if !self.has_world_transform { world.entity_mut(restored).remove::<WorldTransform>(); }
-        if let Some(controller) = self.skin_controller { world.entity_mut(restored).insert(*controller); }
         if let Some(mode) = self.light_mode { world.entity_mut(restored).insert(mode); }
         if let Some(id) = self.record_id { world.entity_mut(restored).insert(id); }
         if let Some(mut node) = self.prefab {

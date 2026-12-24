@@ -11,6 +11,7 @@ fn maps(prefix: &str) -> MeshTextureRefs {
             guid: None,
             path: format!("assets/{prefix}-normal.png"),
         }),
+        ..Default::default()
     }
 }
 

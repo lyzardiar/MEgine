@@ -1,14 +1,15 @@
 use super::{
-    CommittedTransaction, InverseOp, PatchEffects, PatchPreview, PrefabApplyError, SceneSubtree,
-    TransactionBatch, TransactionLog, TxError, camera_follow, camera_follow_transaction,
-    camera_stack, camera_stack_transaction, composite_2d_transaction, joint_3d_transaction,
-    lod_group_transaction, nav_3d, prefab_transaction, preflight_mixed_patches, restored_stable_ids,
-    reverse_ops, sorting_group_transaction, sprite_ik_transaction, sprite_shape_transaction,
-    transient,
+    CommittedTransaction, HistoryChange, InverseOp, PatchEffects, PatchPreview, PrefabApplyError,
+    SceneSubtree, TransactionBatch, TransactionLog, TxError, camera_follow,
+    camera_follow_transaction, camera_stack, camera_stack_transaction, composite_2d_transaction,
+    joint_3d_transaction, lod_group_transaction, nav_3d, prefab_transaction,
+    preflight_mixed_patches, restored_stable_ids, reverse_ops, sorting_group_transaction,
+    sprite_ik_transaction, sprite_shape_transaction, transient,
 };
 use crate::joint_bindings;
 use crate::record_keys::{SceneRecordId, restore_spawned_document_ids};
 use bevy_ecs::prelude::*;
+use std::collections::HashMap;
 
 impl TransactionLog {
     pub(crate) fn clear_scene_history(&mut self) {
@@ -18,12 +19,25 @@ impl TransactionLog {
     }
 
     pub fn undo(&mut self, world: &mut World) -> Result<String, TxError> {
-        self.undo_with_restored(world).map(|(label, _)| label)
+        self.undo_with_remap(world).map(|change| change.label)
+    }
+
+    pub fn undo_with_remap(&mut self, world: &mut World) -> Result<HistoryChange, TxError> {
+        self.undo_inner(world, None)
     }
 
     /// Returns the freshly allocated handles for entities restored by Undo.
     pub fn undo_with_restored(&mut self, world: &mut World) -> Result<(String, Vec<Entity>), TxError> {
         self.undo_with_clipboard(world, None)
+    }
+
+    /// Keep an external clipboard aligned with history and return the remap table.
+    pub fn undo_with_clipboard_and_remap(
+        &mut self,
+        world: &mut World,
+        clipboard: Option<&mut SceneSubtree>,
+    ) -> Result<HistoryChange, TxError> {
+        self.undo_inner(world, clipboard)
     }
 
     /// Keep an external clipboard aligned with history using exact old handles.
@@ -33,14 +47,26 @@ impl TransactionLog {
         world: &mut World,
         clipboard: Option<&mut SceneSubtree>,
     ) -> Result<(String, Vec<Entity>), TxError> {
+        let change = self.undo_inner(world, clipboard)?;
+        let mut restored: Vec<_> = change.remapped.into_iter().collect();
+        restored.sort_unstable_by_key(|(old, _)| *old);
+        Ok((change.label, restored.into_iter().map(|(_, entity)| entity).collect()))
+    }
+
+    fn undo_inner(
+        &mut self,
+        world: &mut World,
+        clipboard: Option<&mut SceneSubtree>,
+    ) -> Result<HistoryChange, TxError> {
         let tx = self.undo_stack.last().ok_or(TxError::NothingToUndo)?;
+        let id = tx.id;
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, false)?;
             crate::hierarchy::refresh_group_order(world, false);
             let label = tx.label.clone();
             self.redo_stack.push(self.undo_stack.pop().expect("checked transaction"));
-            return Ok((label, Vec::new()));
+            return Ok(HistoryChange { id, label, remapped: HashMap::new() });
         }
         if tx.inverse_ops.iter().any(|op| matches!(op, InverseOp::PatchTileCells(..))) {
             PatchPreview::reverse(world, &tx.inverse_ops)?;
@@ -63,29 +89,50 @@ impl TransactionLog {
         self.redo_stack.push(tx);
         effects.publish(world);
         crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-        let mut restored: Vec<_> = remapped.into_iter().collect();
-        restored.sort_unstable_by_key(|(old, _)| *old);
-        Ok((label, restored.into_iter().map(|(_, entity)| entity).collect()))
+        Ok(HistoryChange { id, label, remapped })
     }
 
     pub fn redo(&mut self, world: &mut World) -> Result<String, TxError> {
-        self.redo_with_clipboard(world, None)
+        self.redo_with_remap(world).map(|change| change.label)
+    }
+
+    pub fn redo_with_remap(&mut self, world: &mut World) -> Result<HistoryChange, TxError> {
+        self.redo_inner(world, None)
+    }
+
+    /// Rebind the same clipboard and return the remap table for selection history.
+    pub fn redo_with_clipboard_and_remap(
+        &mut self,
+        world: &mut World,
+        clipboard: Option<&mut SceneSubtree>,
+    ) -> Result<HistoryChange, TxError> {
+        self.redo_inner(world, clipboard)
     }
 
     /// Rebind the same clipboard on replayed spawns or a rollback that restored entities.
     pub fn redo_with_clipboard(
         &mut self,
         world: &mut World,
-        mut clipboard: Option<&mut SceneSubtree>,
+        clipboard: Option<&mut SceneSubtree>,
     ) -> Result<String, TxError> {
+        self.redo_inner(world, clipboard).map(|change| change.label)
+    }
+
+    fn redo_inner(
+        &mut self,
+        world: &mut World,
+        mut clipboard: Option<&mut SceneSubtree>,
+    ) -> Result<HistoryChange, TxError> {
         let tx = self.redo_stack.last().ok_or(TxError::NothingToRedo)?;
+        let id = tx.id;
+        let mut remapped = HashMap::new();
         if let Some(edit) = &tx.prefab_source_edit {
             if self.pending_prefab_source_edits.iter().any(|pending| pending.conflicts_with(edit)) { return Err(PrefabApplyError::PendingRefresh.into()); }
             edit.replay(world, true)?;
             crate::hierarchy::refresh_group_order(world, false);
             let label = tx.label.clone();
             self.undo_stack.push(self.redo_stack.pop().expect("checked transaction"));
-            return Ok(label);
+            return Ok(HistoryChange { id, label, remapped });
         }
         sprite_shape_transaction::preflight(&tx.forward_ops)?;
         for op in &tx.forward_ops { transient::validate(world, op)?; }
@@ -118,7 +165,7 @@ impl TransactionLog {
         }
         if !spawned.is_empty() {
             restore_spawned_document_ids(world, &spawned, &tx.spawned_record_ids);
-            let remapped = tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)).collect();
+            remapped.extend(tx.spawned_entities.iter().zip(&spawned).map(|(old, &new)| (old.to_bits(), new)));
             let stable_ids = restored_stable_ids(world, &remapped);
             joint_bindings::rebind_world(world, &remapped, &stable_ids);
             camera_follow::rebind_world(world, &remapped);
@@ -150,6 +197,6 @@ impl TransactionLog {
         });
         effects.publish(world);
         crate::hierarchy::refresh_group_order(world, hierarchy_changed);
-        Ok(label)
+        Ok(HistoryChange { id, label, remapped })
     }
 }

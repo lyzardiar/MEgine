@@ -1,5 +1,6 @@
 //! Independent Scene View camera (Perspective / Iso / 2D), Gizmo basis space & Grid Snapping helpers.
 
+pub(crate) mod bounds;
 use crate::state::{EditorState, HandleSpace};
 use me_app::App;
 use me_base::{Quat, Vec3};
@@ -151,19 +152,7 @@ impl EditorState {
     pub fn gizmo_basis_rotation(&self, app: &App, entity: Entity) -> Quat {
         match self.handle_space {
             HandleSpace::Global => Quat::IDENTITY,
-            HandleSpace::Local => {
-                let Some(local) = app.world.get::<LocalTransform>(entity) else { return Quat::IDENTITY };
-                let mut rotation = Quat::from_array(local.rotation);
-                // Keep the displayed Local axes identical for Move, Rotate and Scale.
-                let mut ancestor = entity;
-                for _ in 0..app.world.entities().len() {
-                    let Some(parent) = app.world.get::<ParentEntity>(ancestor) else { break };
-                    let Some(transform) = app.world.get::<LocalTransform>(parent.0) else { break };
-                    rotation = Quat::from_array(transform.rotation) * rotation;
-                    ancestor = parent.0;
-                }
-                rotation.normalize()
-            }
+            HandleSpace::Local => crate::gizmo_drag::world_rotation(app, entity).unwrap_or(Quat::IDENTITY),
         }
     }
 
@@ -230,6 +219,10 @@ impl EditorState {
     pub fn focus_selected(&mut self, app: &mut App) {
         crate::panels::hierarchy_order::reveal_selection(app, self);
         if crate::rect_tool::focus(self, app) { return; }
+        if self.multi_selected() {
+            bounds::focus(self, app);
+            return;
+        }
         let Some(entity) = self.selected else { return };
         let Some(world) = focus_matrix(&app.world, entity) else { return };
         let bounds = app.world.get::<me_render::MeshRenderer>(entity)
@@ -274,11 +267,13 @@ impl EditorState {
     }
 
     pub fn align_selected_with_view(&mut self, app: &mut App) {
+        if self.multi_selected() { crate::gizmo_drag::move_to_view(self, app, true); return; }
         let (position, rotation) = self.scene_camera_pose();
         self.move_selected_world(app, position, Some(rotation), "Align With View");
     }
 
     pub fn move_selected_to_view(&mut self, app: &mut App) {
+        if self.multi_selected() { crate::gizmo_drag::move_to_view(self, app, false); return; }
         self.move_selected_world(app, self.cam_target, None, "Move To View");
     }
 

@@ -29,6 +29,13 @@ struct PublishedIndex { index: Arc<FontAssetIndex>, project_stack: Vec<CanvasFon
 
 pub(crate) fn mount(app: &mut App) { app.world.insert_resource(EditorFontBridge(Arc::new(FontAssets::default()))); }
 
+#[cfg(test)]
+pub(crate) fn mount_test_index(app: &mut App, root: &Path) {
+    mount(app);
+    let index = Arc::new(FontAssetIndex::scan(root).unwrap());
+    app.world.insert_resource(PublishedIndex { index, project_stack: Vec::new() });
+}
+
 struct Snapshot { index: Arc<FontAssetIndex>, settings: me_project::ProjectFontSettings }
 impl FontSnapshot for Snapshot {
     fn publish(self: Box<Self>, app: &mut App, compositor: &mut EditorCompositor, _: u64) {

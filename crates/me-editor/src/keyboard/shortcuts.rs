@@ -17,6 +17,7 @@ impl EditorInputController {
         {
             return crate::control_actions::handle_unity_command("PlayButton", state, app, None);
         }
+        if ctrl && crate::asset_db::material_inspector::shortcut(state, app, code) { return true; }
         if ctrl && state.focus_panel == FocusPanel::Inspector && crate::inspector_skin2d::selected(state) && matches!(code, KeyCode::KeyS | KeyCode::KeyZ | KeyCode::KeyY) {
             if code == KeyCode::KeyS { finish_text_focus(state, app); }
             else if state.focused_input != FocusedInput::None { return false; }

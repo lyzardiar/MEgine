@@ -1,5 +1,5 @@
 use super::{TxError, rebind_entity};
-use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_scene_snapshot, spawn_records, validate_line_renderers};
+use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_selection_records, spawn_records, validate_line_renderers};
 use crate::{AnimationTarget2D, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
@@ -12,13 +12,18 @@ use std::collections::{HashMap, HashSet};
 #[path = "cut_animation.rs"]
 mod cut_animation;
 
-/// A subtree plus the source-world identities of its external binding targets.
+#[cfg(test)]
+#[path = "scene_copy_tests.rs"]
+mod tests;
+
+/// One clipboard transaction, with a shared reference map for all selected hierarchies.
 #[derive(Clone, Debug)]
 pub struct SceneSubtree {
     source_world: Option<WorldId>,
     cut: Option<cut_animation::CutAnimation>,
     detached_pose: Option<LocalTransform>,
     records: Vec<EntityRecord>,
+    roots: Vec<(usize, Option<Entity>)>,
     external_targets: HashMap<u64, Entity>,
     // Preserve the authored ID of an external binding target if it cannot be resolved on paste.
     external_binding_ids: HashMap<u64, u64>,
@@ -26,19 +31,21 @@ pub struct SceneSubtree {
 
 /// Capture a copyable subtree. The root is first and its source parent is removed.
 pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSubtree> {
-    if !crate::format::authored_scene_entity(world, root) { return None; }
-    let root_id = root.to_bits();
-    assign_document_ids(world);
-    let scene = capture_scene_snapshot(world, "");
-    let order = prefab_subtree_order(&scene.entities, root_id);
-    let ids: HashSet<_> = order.iter().copied().collect();
-    let mut by_id: HashMap<_, _> = scene.entities.into_iter().filter(|record| ids.contains(&record.stable_id)).map(|record| (record.stable_id, record)).collect();
-    let mut records = Vec::with_capacity(ids.len());
+    let mut subtree = SceneSubtree::capture_selection(world, &[root])?;
+    subtree.detach_roots();
+    Some(subtree)
+}
+
+fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
+    if order.is_empty() { return None; }
+    let mut records = capture_selection_records(world, order)?;
+    let ids: HashSet<_> = order.iter().map(|e| e.to_bits()).collect();
+    let mut roots = Vec::new();
     let mut external_targets = HashMap::new();
     let mut external_binding_ids = HashMap::new();
-    for id in order {
-        let mut record = by_id.remove(&id)?;
-        if record.stable_id == root_id {
+    for (index, record) in records.iter_mut().enumerate() {
+        if record.parent_id.is_none_or(|parent| !ids.contains(&parent)) {
+            roots.push((index, record.parent_id.map(Entity::from_bits)));
             record.parent_id = None;
         }
         if let Some(animation) = &record.animation_player_2d {
@@ -139,16 +146,18 @@ pub fn capture_scene_subtree(world: &mut World, root: Entity) -> Option<SceneSub
                 external_binding_ids.insert(id, record_id(world, target));
             }
         }
-        records.push(record);
     }
+    if roots.is_empty() { return None; }
     // The source (or its ancestors) may be gone by the time the user chooses Paste.
     // UI anchors and Grid-local tilemaps retain their own placement rules.
-    let detached_pose = if world.get::<ParentEntity>(root).is_some()
-        && records[0].rect_transform.is_none() && records[0].tilemap.is_none()
+    let detached_pose = if roots.len() == 1
+        && world.get::<ParentEntity>(order[roots[0].0]).is_some()
+        && records[roots[0].0].rect_transform.is_none()
+        && records[roots[0].0].tilemap.is_none()
     {
-        Some(crate::transaction::reparent_local_preserving_world(world, root, None).ok()?)
+        Some(crate::transaction::reparent_local_preserving_world(world, order[roots[0].0], None).ok()?)
     } else { None };
-    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, external_targets, external_binding_ids })
+    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, roots, external_targets, external_binding_ids })
 }
 
 /// Walk preorder, preserving the input order of siblings.
@@ -169,6 +178,41 @@ pub(crate) fn prefab_subtree_order(records: &[EntityRecord], root: u64) -> Vec<u
 }
 
 impl SceneSubtree {
+    /// Preserve original parents for Duplicate. An explicit paste parent overrides every root.
+    pub fn capture_selection(world: &mut World, selection: &[Entity]) -> Option<Self> {
+        let order = crate::selected_subtrees(world, selection);
+        let mut tree = capture(world, &order)?;
+        if tree.roots.len() > 1 {
+            let priority: HashMap<_, _> = selection.iter().enumerate().map(|(i, &e)| (e, i)).collect();
+            tree.roots.sort_by_key(|&(i, _)| priority.get(&order[i]).copied());
+        }
+        Some(tree)
+    }
+
+    /// Indices into the spawned array, ordered by the original selection, with nested selections removed.
+    pub fn root_indices(&self) -> impl ExactSizeIterator<Item = usize> + '_ { self.roots.iter().map(|&(i, _)| i) }
+    pub fn root_parents(&self) -> impl Iterator<Item = Entity> + '_ { self.roots.iter().filter_map(|&(_, parent)| parent) }
+
+    pub fn rename_roots(&mut self, mut rename: impl FnMut(Option<Entity>, &str) -> String) {
+        for &(i, parent) in &self.roots { self.records[i].name = rename(parent, &self.records[i].name); }
+    }
+
+    pub fn detach_roots(&mut self) {
+        for (_, parent) in &mut self.roots { *parent = None; }
+    }
+
+    pub fn detach_missing_parents(&mut self, world: &World) {
+        for (_, parent) in &mut self.roots { *parent = parent.filter(|&e| crate::format::authored_scene_entity(world, e)); }
+    }
+
+    /// Scene replacement can reuse the same ECS world, but must not resolve old handles in the new scene.
+    pub fn detach_scene(&mut self) {
+        self.detach_roots();
+        self.source_world = None;
+        self.finish_cut();
+        self.external_targets.clear();
+    }
+
     /// Original handles in root-first order. They may be stale after the source scene changes.
     pub fn source_entities(&self) -> impl Iterator<Item = Entity> + '_ {
         self.records.iter().map(|record| Entity::from_bits(record.stable_id))
@@ -217,25 +261,25 @@ impl SceneSubtree {
 
     pub(super) fn len(&self) -> usize { self.records.len() }
 
-    pub(super) fn validate_line_renderers(&self) -> Result<(), SceneFormatError> {
-        validate_line_renderers(&self.records)
+    pub(super) fn validate_paste(&self, world: &World, parent: Option<Entity>) -> Result<(), TxError> {
+        validate_line_renderers(&self.records)?;
+        let same_world = self.source_world == Some(world.id());
+        for target in parent.into_iter().chain(self.root_parents().filter(|_| parent.is_none() && same_world)) {
+            if world.get::<me_ecs::LocalTransform>(target).is_none() { return Err(TxError::UnknownEntity(target.to_bits())); }
+            super::transient::reject_transient(world, target)?;
+        }
+        if !same_world && let Some((entity, key, _)) = crate::particle_references::outside_target(&self.records, |record| record.snapshot_record_id.unwrap_or(record.stable_id)) {
+            return Err(TxError::InvalidSubEmitterReference { entity, key, reason: "SubEmitterTargetOutsideClipboard" });
+        }
+        Ok(())
     }
 
     pub(super) fn spawn(&self, world: &mut World, parent: Option<Entity>, root_offset: [f32; 3]) -> Result<Vec<Entity>, TxError> {
-        if let Some(parent) = parent && world.get_entity(parent).is_err() {
-            return Err(TxError::UnknownEntity(parent.to_bits()));
-        }
-        self.validate_line_renderers()?;
+        self.validate_paste(world, parent)?;
         let same_world = self.source_world == Some(world.id());
         let particle_bindings = self.records.iter().any(crate::particle_references::has_slots);
-        if particle_bindings && !same_world
-            && let Some((entity, key, _)) = crate::particle_references::outside_target(&self.records, |record| record.snapshot_record_id.unwrap_or(record.stable_id))
-        {
-            return Err(TxError::InvalidSubEmitterReference { entity, key, reason: "SubEmitterTargetOutsideClipboard" });
-        }
         let external = same_world.then_some(&self.external_targets);
-        // A layer must keep its authored local TRS when pasted under a Grid.
-        let offset = self.records.first().is_some_and(|root| root.tilemap.is_none()).then(|| Vec3::from_array(root_offset));
+        let offset = Some(Vec3::from_array(root_offset));
         let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
         let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
         if particle_bindings || self.records.iter().any(|record| record.lod_group.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some()) { assign_document_ids(world); }
@@ -245,16 +289,23 @@ impl SceneSubtree {
         }
         copy_prefab_links(world, &self.records, &entities);
         let created: Vec<_> = self.records.iter().map(|record| entities[&record.stable_id]).collect();
-        if let Some(parent) = parent {
-            world.entity_mut(created[0]).insert(ParentEntity(parent));
-            crate::hierarchy::update_hierarchy_order(world);
+        let mut attached = false;
+        for &(i, original) in &self.roots {
+            if let Some(target) = parent.or(original.filter(|_| same_world)) {
+                world.entity_mut(created[i]).insert(ParentEntity(target));
+                attached = true;
+            }
         }
+        if attached { crate::hierarchy::update_hierarchy_order(world); }
         Ok(created)
     }
 
     /// Update source handles using the map from restoring the original scene snapshot.
     pub fn rebind_scene_entities(&mut self, entities: &HashMap<u64, Entity>) {
         if let Some(cut) = &mut self.cut { cut.rebind(entities); }
+        for (_, parent) in &mut self.roots {
+            if let Some(parent) = parent { rebind_entity(entities, parent); }
+        }
         for entity in self.external_targets.values_mut() {
             rebind_entity(entities, entity);
         }

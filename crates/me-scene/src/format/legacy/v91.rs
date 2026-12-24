@@ -1,9 +1,10 @@
 //! Final layout before Image tiling options and Text colors (MSCENE91).
 
 use super::v57::{archived_scene, entity_array_reaches_root};
-use super::v62::decode_scene_layout;
+use super::v93::decode_scene_layout_v93;
 use super::v73::archive_scene;
 use crate::format::*;
+use crate::mesh_textures::MeshTextureRefsV93;
 use crate::{UiTextAlignH, UiTextAlignV, UiTextAutoSize};
 use me_base::{AssetGuid, FontAssetRef};
 
@@ -162,13 +163,13 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
     prefab_audio_tracked: bool,
-    mesh_textures: Option<crate::MeshTextureRefs>,
+    mesh_textures: Option<MeshTextureRefsV93>,
     collider_2d_material_path: String,
     tilemap_collider_2d_material_path: String,
     canvas_renderer: Option<CanvasRendererSettings>);
 
 pub(in crate::format) fn decode_bin_v91(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_layout!(
+    decode_scene_layout_v93!(
         payload,
         91,
         ArchivedSceneV91,
@@ -190,7 +191,6 @@ pub(in crate::format) fn decode_bin_v91(payload: &[u8]) -> Result<SceneAsset, Sc
         collider_material_3d,
         static_mesh_3d,
         prefab_audio_tracked,
-        mesh_textures,
         collider_2d_material_path,
         tilemap_collider_2d_material_path,
         canvas_renderer
@@ -364,4 +364,4 @@ fn canvas_style_load_original_mscene91_probe() {
 }
 
 crate::format::binary::preview::preview_reader!(preview_v91, ArchivedSceneV91, 91, ImageV91, row =>
-    crate::format::binary::preview::read_option(&row.mesh_textures)?);
+    crate::format::binary::preview::read_option::<MeshTextureRefsV93>(&row.mesh_textures)?.map(Into::into));

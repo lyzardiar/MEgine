@@ -1,9 +1,10 @@
 //! Final layout before configurable Input Field caret width (MSCENE92).
 
 use super::v57::{archived_scene, entity_array_reaches_root};
-use super::v62::decode_scene_layout;
+use super::v93::decode_scene_layout_v93;
 use super::v73::archive_scene;
 use crate::format::*;
+use crate::mesh_textures::MeshTextureRefsV93;
 
 archive_scene!(@controls @material [physics_material::WithMaterial]
     [super::input_field_v84::InputFieldV92] [UiImage] [UiText]
@@ -18,13 +19,13 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
     prefab_audio_tracked: bool,
-    mesh_textures: Option<crate::MeshTextureRefs>,
+    mesh_textures: Option<MeshTextureRefsV93>,
     collider_2d_material_path: String,
     tilemap_collider_2d_material_path: String,
     canvas_renderer: Option<CanvasRendererSettings>);
 
 pub(in crate::format) fn decode_bin_v92(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_layout!(
+    decode_scene_layout_v93!(
         payload,
         92,
         ArchivedSceneV92,
@@ -46,7 +47,6 @@ pub(in crate::format) fn decode_bin_v92(payload: &[u8]) -> Result<SceneAsset, Sc
         collider_material_3d,
         static_mesh_3d,
         prefab_audio_tracked,
-        mesh_textures,
         collider_2d_material_path,
         tilemap_collider_2d_material_path,
         canvas_renderer
@@ -57,7 +57,7 @@ pub(in crate::format) fn decode_bin_v92(payload: &[u8]) -> Result<SceneAsset, Sc
 }
 
 crate::format::binary::preview::preview_reader!(preview_v92, ArchivedSceneV92, 92, UiImage, row =>
-    crate::format::binary::preview::read_option(&row.mesh_textures)?);
+    crate::format::binary::preview::read_option::<MeshTextureRefsV93>(&row.mesh_textures)?.map(Into::into));
 
 #[test]
 fn caret_width_mscene92_preserves_input_style_graphics_and_preview() {
@@ -148,7 +148,7 @@ fn caret_width_mscene92_preserves_input_style_graphics_and_preview() {
         ..style
     });
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE93"));
+    assert!(saved.starts_with(b"MSCENE94"));
     check_preview(&saved);
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     assert_eq!(

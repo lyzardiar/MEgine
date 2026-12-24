@@ -55,6 +55,14 @@ enum Drag {
     Seek { owner: Owner, initial: u64, requested: Option<u64>, frames: u64, rect: UiRect },
 }
 
+pub(crate) fn leave_entity(state: &mut EditorState) {
+    state.mixer_group_picker = None;
+    state.mixer_group_search_focus = false;
+    state.audio.keyboard = None;
+    if state.audio.number.as_ref().is_some_and(|draft| draft.entity.is_some()) { state.audio.number = None; }
+    if is_popup(state.open_menu) { close_popup(state); }
+}
+
 pub(crate) fn is_popup(menu: OpenMenu) -> bool { matches!(menu, OpenMenu::AudioClipPick | OpenMenu::AudioLoadTypePick | OpenMenu::AudioBusPick) }
 
 pub(crate) fn close_popup(state: &mut EditorState) {
@@ -81,7 +89,7 @@ pub(crate) fn focus_number(id: &str, state: &mut EditorState, app: &mut App) -> 
     let value = if let Some((host, bus)) = host(app).zip(id.strip_prefix("AudioEdit_BusGain_").and_then(actions::find_bus)) {
         format!("{:.2}", host.bus(app, bus).gain)
     } else {
-        let Some(source) = state.inspected_entity().and_then(|entity| actions::source(app, entity)) else { return false };
+        let Some(source) = actions::editable_source(state).and_then(|e| actions::source(app, e)) else { return false };
         if actions::distance_field(id) && (state.is_playing || !source.spatial) { return false; }
         match id {
             "AudioEdit_Priority" => source.priority.to_string(),
@@ -176,7 +184,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     }
     if super::picker::key(state, app, input, [ctrl, shift, alt]) { return true; }
     if input.pressed && code == Some(KeyCode::Tab) && !ctrl && !alt && state.focused_input == FocusedInput::None
-        && (importer::has_surface(state) || matches!(state.focus_panel, FocusPanel::Inspector))
+        && (importer::has_surface(state) || state.focus_panel == FocusPanel::Inspector && (state.audio.keyboard.is_some() || state.audio.number.is_some() || is_popup(state.open_menu)))
     {
         let order = state.audio.focus_order.borrow();
         if !order.is_empty() {
@@ -269,7 +277,7 @@ pub(crate) fn begin_drag(id: &str, rect: UiRect, x: f32, state: &mut EditorState
     let drag = if let Some(bus) = id.strip_prefix("Slider_AudioBus_").and_then(actions::find_bus) {
         Drag::Bus { bus, initial: host.bus(app, bus), rect }
     } else if matches!(id, "Slider_AudioVol" | "Slider_AudioPitch" | "Slider_AudioPriority") {
-        let Some(entity) = state.inspected_entity() else { return false };
+        let Some(entity) = actions::editable_source(state) else { return false };
         let Some(initial) = host.source(app, entity) else { return false };
         Drag::Source { entity, initial, id: id.into(), rect }
     } else if matches!(id, "AudioAssetWaveBar" | "AudioSrcPreviewScrub" | "AudioRuntimeSeekSlider") {
@@ -310,7 +318,11 @@ pub(crate) fn update_drag(state: &mut EditorState, app: &mut App, x: f32) -> boo
                 *requested = Some(frame);
             }
         }
-        Drag::Source { entity, id, rect, .. } => {
+        Drag::Source { entity, id, rect, initial } => {
+            if actions::editable_source(state) != Some(*entity) {
+                actions::finish_source_drag(state, app, *entity, initial.clone(), true);
+                return true;
+            }
             if let Some(mut draft) = host.source(app, *entity) {
                 let t = fraction(rect);
                 match id.as_str() {
@@ -380,7 +392,8 @@ fn drop_position(tree: &UiTree, state: &EditorState, point: [f32; 2], id: &str) 
 
 pub(crate) fn hover_drop(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &App, path: &Path) {
     state.audio.drop_feedback = target(tree, point, state).map(|(id, entity)| {
-        let valid = !state.is_playing
+        let allowed = if id == "AudioClipPickBtn" && state.inspected_entities().len() > 1 { actions::shared_sources(state, app) } else { actions::can_drop(state, app, entity) };
+        let valid = allowed
             && entity.is_none_or(|entity| app.world.get_entity(entity).is_ok())
             && drop_position(tree, state, point, &id).is_some()
             && drop::hover_asset(state, app, path);
@@ -392,6 +405,7 @@ pub(crate) fn drop_asset(tree: &UiTree, point: [f32; 2], state: &mut EditorState
     state.audio.drop_feedback = None;
     state.audio.drop_probe = None;
     let Some((id, target)) = target(tree, point, state) else { return false };
+    if id == "AudioClipPickBtn" && state.inspected_entities().len() > 1 { return actions::drop_shared_clip(state, app, path); }
     let Some(position) = drop_position(tree, state, point, &id) else {
         state.status_message = "Cannot place an Audio Source at this Scene point".into();
         return false;
@@ -408,9 +422,8 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
     if is_popup(state.open_menu) && !id.starts_with("Audio") && !id.starts_with("Slider_Audio") { close_popup(state); }
     if id.starts_with("AudioEdit_") { return focus_number(&id, state, app); }
     if begin_drag(&id, rect, point[0], state, app) { return true; }
-    if importer::has_surface(state) && region_at(tree, point[0], point[1], &["AudioImporter"]).is_some()
-        && state.audio.focus_order.borrow().contains(&id)
-    {
+    let in_focus = state.audio.focus_order.borrow().iter().any(|stop| stop.as_str() == id);
+    if in_focus {
         state.audio.keyboard = Some(id);
     } else if !id.starts_with("Audio") && !id.starts_with("Fold_Audio") {
         state.audio.keyboard = None;
@@ -429,5 +442,49 @@ pub(crate) fn finish_asset_pointer(tree: &UiTree, point: [f32; 2], state: &mut E
     } else {
         state.focus_panel = FocusPanel::Project;
         crate::control_actions::click_asset(state, path, false, double, app, renderer);
+    }
+}
+
+#[derive(Clone, Debug)]
+pub(crate) struct AssetPointer {
+    path: PathBuf,
+    start: [f32; 2],
+    double: bool,
+    moved: bool,
+    owners: std::sync::Arc<[Entity]>,
+    revision: u64,
+}
+
+impl AssetPointer {
+    pub(crate) fn new(state: &EditorState, path: PathBuf, start: [f32; 2], double: bool) -> Self {
+        Self { path, start, double, moved: false, owners: state.inspected_entities().into(), revision: state.asset_index_revision }
+    }
+
+    fn dragged(&self, [x, y]: [f32; 2]) -> bool { self.moved || (x - self.start[0]).hypot(y - self.start[1]) >= 5.0 }
+
+    fn valid(&self, state: &EditorState, app: &App, id: &str) -> bool {
+        self.revision == state.asset_index_revision && (id != "AudioClipPickBtn" || self.owners.as_ref() == state.inspected_entities()
+            && self.owners.iter().all(|&e| app.world.get::<me_audio::AudioSource>(e).is_some()))
+    }
+
+    pub(crate) fn motion(&mut self, tree: Option<&UiTree>, point: [f32; 2], state: &mut EditorState, app: &App) {
+        self.moved = self.dragged(point);
+        let Some(tree) = tree.filter(|_| self.moved) else { state.audio.drop_feedback = None; return; };
+        hover_drop(tree, point, state, app, &self.path);
+        if let Some((id, true)) = &state.audio.drop_feedback && !self.valid(state, app, id) { state.audio.drop_feedback = Some((id.clone(), false)); }
+    }
+
+    pub(crate) fn finish(self, tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
+        state.audio.drop_feedback = None;
+        state.audio.drop_probe = None;
+        let hit = hover_name(tree, point[0], point[1]);
+        if !self.valid(state, app, &hit) || !self.path.is_file() {
+            state.status_message = "Audio drop cancelled because the selection or Project contents changed".into();
+        } else if self.dragged(point) {
+            drop_asset(tree, point, state, app, &self.path);
+        } else if crate::canvas_ops::project_drag_asset(state, &hit).is_some_and(|asset| asset.path == self.path) {
+            state.focus_panel = FocusPanel::Project;
+            crate::control_actions::click_asset(state, self.path, false, self.double, app, renderer);
+        }
     }
 }

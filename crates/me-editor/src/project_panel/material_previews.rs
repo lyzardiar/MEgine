@@ -260,7 +260,7 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
                     {
                         return None;
                     }
-                    let refs = MeshTextureRefs { base: details.albedo, normal: details.normal };
+                    let refs = MeshTextureRefs { base: details.albedo, normal: details.normal, ..Default::default() };
                     if [&refs.base, &refs.normal].into_iter().flatten().any(|source| source.path.is_empty()) { return None; }
                     if !refs.is_empty() {
                         mapping = Some(Mapping {

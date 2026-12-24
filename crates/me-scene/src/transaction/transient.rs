@@ -46,7 +46,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::UpdateLight2D { entity_bits, .. } | SceneOp::RemoveLight2D { entity_bits, .. }
         | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
-        | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReorderSibling { entity_bits, .. }
+        | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReorderSibling { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
         | SceneOp::RemoveShadowCaster2D { entity_bits, .. } | SceneOp::SetSpriteLightMode { entity_bits, .. }
         | SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. }
         | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. }
@@ -62,6 +62,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::UnpackPrefabInstance { instance_root_bits } => bits(*instance_root_bits),
         SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnStaticGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. }
         | SceneOp::PasteSubtree { parent, .. } | SceneOp::SpawnTilemap { grid: parent, .. } => parent.map_or(Ok(()), |entity| reject_transient(world, entity)),
+        SceneOp::ReorderSpawned { .. } => Ok(()),
         SceneOp::BindCanvasControl { owner, target: binding, .. } => { target(*owner)?; binding.map_or(Ok(()), target) }
         SceneOp::SpawnCanvas(records) => records.iter().try_for_each(|record| {
             if let Some(CanvasSpawnParent::Existing(parent)) = record.parent { reject_transient(world, parent)?; }

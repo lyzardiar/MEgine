@@ -4,6 +4,7 @@
 //! - Directed transition links with clickable condition badges, live state progress bars, LMB state node dragging, & MMB/RMB canvas panning.
 
 use crate::animator_sub_state_machine as ssm;
+use crate::inspector_components::animator::graph as entity_graph;
 use crate::{animator_override_layers as layers, animator_override_preview as preview, inspector_anim2d as doc};
 use me_anim::controller::{GraphEntry2D, GraphScope2D, GraphSource2D, GraphTarget2D};
 use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
@@ -11,7 +12,7 @@ use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
 use crate::tool_state::{AnimatorSelection, AnimatorSidebarTab};
-use me_anim::{AnimatorController, AnimatorParamValue, ConditionOp};
+use me_anim::{AnimatorController, ConditionOp};
 use me_app::App;
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
@@ -65,17 +66,18 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         return root;
     };
 
-    let skin3d = crate::animator_skin3d_ext::entity_controller(app, e);
-    let is_2d = !skin3d && state.animator2d.active.is_some();
-    let skin_compact = skin3d && w < 520.0;
+    let is_2d = state.animator2d.active.is_some();
+    let skin3d = !is_2d && crate::animator_skin3d_ext::entity_controller(app, e);
+    let skin_compact = !is_2d && w < 520.0;
     let layers_compact = is_2d && w < 381.0;
-    let split_toolbar = is_2d && w < 520.0;
+    let split_toolbar = w < 520.0;
     let graph = doc::graph(state, app).expect("selected Controller");
-    let live = if state.is_playing && is_2d { doc::live_controller(state, app, &graph) } else { None };
+    let live = if state.is_playing && state.tools.anim_live_link && is_2d { doc::live_controller(state, app, &graph) } else { None };
     let ctrl = live.as_ref().unwrap_or(&graph);
 
     // 1. Top Toolbar
     let compact = w < 680.0;
+    let narrow = !is_2d && w < 381.0;
     let bar = kit::row(tree, "AnimatorBar", BAR_H, if layers_compact { 3.0 } else { 5.0 }, if layers_compact { [4.0, 4.0] } else { [8.0, 8.0] });
     crate::animator_skin3d_ext::sidebar_tabs(tree, state, bar, skin_compact);
     let secondary = if split_toolbar { kit::row(tree, if layers_compact { "AnimatorCompactBar" } else { "AnimatorGraphBar" }, BAR_H, 4.0, [8.0, 8.0]) } else { bar };
@@ -83,7 +85,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
         tree.add_child(bar, v1);
     }
-    let title = if compact { ctrl.controller_name.clone() } else { format!("{ent_name} · {}.controller", ctrl.controller_name) };
+    let title = if compact { ctrl.controller_name.clone() } else { format!("{ent_name} · {}", ctrl.controller_name) };
     let group = ctrl.sub_state_machine_2d.as_ref().and_then(|graph| graph.groups.iter().find(|group| Some(group.id) == state.animator2d.graph.group));
     let title = group.map_or(title.clone(), |group| format!("{} › {}", ctrl.controller_name, group.name));
     let layer_name = if state.animator2d.layer.override_selected { "Override Layer" } else { "Base Layer" };
@@ -107,16 +109,16 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         state,
         "AnimLiveLinkBtn",
         Some(ic::ACTIVITY),
-        if compact { "Live Link" } else { "Auto Live Link" },
+        if narrow { "Live" } else if compact { "Live Link" } else { "Auto Live Link" },
         false,
         21.0,
         true,
         state.tools.anim_live_link,
         if state.tools.anim_live_link { pk::OK } else { pk::MUTED },
     );
-    let add_s = kit::text_btn(tree, state, "AnimAddStateBtn", (!layers_compact).then_some(ic::PLUS), "Add State", false, 21.0, true, false, pk::PINK);
+    let add_s = kit::text_btn(tree, state, "AnimAddStateBtn", (!layers_compact).then_some(ic::PLUS), if narrow { "State" } else { "Add State" }, false, 21.0, true, false, pk::PINK);
     let rst_v = kit::icon_btn(tree, state, "AnimResetViewBtn", ic::CROSSHAIR, 22.0, 12.5, false, pk::TEXT);
-    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact).then_some(ic::SAVE), if is_2d { "Save" } else { "Save Scene" }, false, 21.0, true, false, pk::TEXT);
+    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact && !narrow).then_some(ic::SAVE), if is_2d { "Save" } else { "Save As" }, false, 21.0, true, false, pk::TEXT);
     for b in [live_b, add_s, rst_v, save_b] {
         if state.is_playing && (b == add_s || b == save_b) { continue; }
         if split_toolbar && b == save_b {
@@ -160,7 +162,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         tree.add_child(split, canvas);
     }
     if skin_compact && state.skin_ui.sidebar {
-        let sidebar = build_animator_sidebar(tree, app, state, ctrl, authored, Some(e), SIDE_W.min(w), content_h, false);
+        let sidebar = build_animator_sidebar(tree, app, state, ctrl, authored, skin3d.then_some(e), SIDE_W.min(w), content_h, false);
         crate::animator_skin3d_ext::float_sidebar(tree, sidebar);
         tree.add_child(split, sidebar);
     }
@@ -188,7 +190,6 @@ fn build_animator_sidebar(
             width: Some(w),
             height: Some(h),
             gap: 5.0,
-            pad: if is_2d { None } else { Some([10.0, 8.0, 10.0, 8.0]) },
             fill_color: pk::SIDE,
             clip_children: true,
             flex_shrink: 0.0,
@@ -196,21 +197,27 @@ fn build_animator_sidebar(
         },
     );
 
-    let side = if is_2d {
-        let content = tree.spawn("Animator2dSidebarContent", WidgetKind::Panel, UiStyle {
+    let side = {
+        let content = tree.spawn("AnimatorSidebarContent", WidgetKind::Panel, UiStyle {
             direction: FlexDir::Column, width: Some(w), gap: 5.0, pad: Some([10.0, 8.0, 10.0, 8.0]),
             absolute_pos: Some([0.0, -state.animator2d.blend.scroll.get()]), ..Default::default()
         });
         tree.add_child(viewport, content);
         content
-    } else { viewport };
+    };
     if side_only { doc::button(tree, state, side, "AnimLayerGraph", "Graph", pk::INFO); }
     if is_2d && state.tools.anim_sidebar == AnimatorSidebarTab::Layers {
         layers::sidebar(tree, state, side, authored, w - 20.0);
         preview::sidebar(tree, app, state, side, w - 20.0);
     }
     let selection = if is_2d {
-        let column = tree.spawn("Animator2dState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 5.0, ..Default::default() });
+        tree.spawn("Animator2dState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 5.0, ..Default::default() })
+    } else if skin3d.is_some() {
+        // Keep the clip binding reachable even when a compact sidebar contains many parameters.
+        let column = tree.spawn("AnimatorSkinState", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w - 20.0), gap: 5.0, flex_shrink: 0.0, ..Default::default() });
+        tree.add_child(side, column);
+        let line = kit::hline(tree, "AnimSide::line");
+        tree.add_child(side, line);
         column
     } else { side };
     if state.tools.anim_sidebar == AnimatorSidebarTab::Layers && !is_2d {
@@ -247,16 +254,19 @@ fn build_animator_sidebar(
     } else if state.tools.anim_sidebar == AnimatorSidebarTab::Parameters && (!is_2d || !state.is_playing) {
         let add_row = kit::row(tree, "AnimParamAddRow", 22.0, 4.0, [0.0, 0.0]);
         let ph = kit::text_grow(tree, "AnimParam::hdr", "PARAMS", 10.0, pk::MUTED, FontKind::SansSemibold);
-        if !is_2d || w >= 215.0 { tree.add_child(add_row, ph); }
+        if is_2d && w >= 215.0 { tree.add_child(add_row, ph); }
         for (id, lbl) in [
             ("AnimAddParam_Float", "+Float"),
             ("AnimAddParam_Bool", "+Bool"),
+            ("AnimAddParam_Int", "+Int"),
             ("AnimAddParam_Trig", "+Trig"),
         ] {
+            if is_2d && id == "AnimAddParam_Int" { continue; }
+            let lbl = if !is_2d && w < 215.0 { lbl.trim_start_matches('+') } else { lbl };
             let b = kit::text_btn(tree, state, id, None, lbl, false, 19.0, true, false, pk::TEXT);
             tree.add_child(add_row, b);
         }
-        tree.add_child(side, add_row);
+        if !state.is_playing { tree.add_child(side, add_row); }
 
         for (pi, p) in ctrl.parameters.iter().enumerate() {
             let box_n = tree.spawn(
@@ -272,65 +282,18 @@ fn build_animator_sidebar(
                     ..Default::default()
                 },
             );
-            if is_2d {
-                crate::inspector_anim2d::blend::parameter(tree, state, box_n, pi, p, w - 28.0);
-                tree.add_child(side, box_n);
-                continue;
-            }
-            match p.value {
-                AnimatorParamValue::Float(v) => {
-                    slider_row(tree, box_n, &format!("Slider_AnimParam_{pi}"), &p.name, v, 0.0, 2.0);
-                }
-                AnimatorParamValue::Bool(b) => {
-                    checkbox_row(tree, box_n, &format!("AnimParamToggle_{pi}"), &format!("{} (Bool)", p.name), b);
-                }
-                AnimatorParamValue::Trigger(armed) => {
-                    let r = kit::row(tree, format!("AnimTrigRow_{pi}"), 22.0, 6.0, [2.0, 2.0]);
-                    let l = kit::text_grow(tree, format!("AnimTrigRow_{pi}::l"), &format!("{} (Trigger)", p.name), 11.5, pk::TEXT, FontKind::Sans);
-                    if !state.is_playing {
-                        let hint = kit::text(tree, format!("AnimTrigRow_{pi}::hint"), "Play Mode", 11.0, pk::MUTED, FontKind::Sans, None);
-                        tree.add_child(r, l);
-                        tree.add_child(r, hint);
-                        tree.add_child(box_n, r);
-                        tree.add_child(side, box_n);
-                        continue;
-                    }
-                    let fire = kit::text_btn(
-                        tree,
-                        state,
-                        &format!("AnimParamTrig_{pi}"),
-                        Some(ic::CIRCLE),
-                        if armed { "Armed!" } else { "Fire" },
-                        false,
-                        20.0,
-                        true,
-                        armed,
-                        if armed { pk::WARN } else { pk::INFO },
-                    );
-                    tree.add_child(r, l);
-                    tree.add_child(r, fire);
-                    tree.add_child(box_n, r);
-                }
-                AnimatorParamValue::Int(iv) => {
-                    let r = kit::row(tree, format!("AnimIntRow_{pi}"), 22.0, 4.0, [2.0, 2.0]);
-                    let l = kit::text_grow(tree, format!("AnimIntRow_{pi}::l"), &format!("{} (Int)", p.name), 11.5, pk::TEXT, FontKind::Sans);
-                    let dec = kit::icon_btn(tree, state, &format!("AnimParamDec_{pi}"), ic::MINUS, 20.0, 11.0, false, pk::TEXT);
-                    let vl = kit::text(tree, format!("AnimIntRow_{pi}::v"), &format!("{iv}"), 11.0, pk::HI, FontKind::Mono, Some(24.0));
-                    let inc = kit::icon_btn(tree, state, &format!("AnimParamInc_{pi}"), ic::PLUS, 20.0, 11.0, false, pk::TEXT);
-                    for c in [l, dec, vl, inc] {
-                        tree.add_child(r, c);
-                    }
-                    tree.add_child(box_n, r);
-                }
-            }
+            if is_2d { doc::blend::parameter(tree, state, box_n, pi, p, w - 28.0); }
+            else { entity_graph::parameter_row(tree, state, box_n, pi, p, w - 32.0); }
             tree.add_child(side, box_n);
         }
     }
 
-    let ssp = kit::spacer(tree, "AnimSide::sp");
-    let sln = kit::hline(tree, "AnimSide::line");
-    if is_2d { tree.add_child(side, selection); } else { tree.add_child(side, ssp); }
-    tree.add_child(selection, sln);
+    if skin3d.is_none() {
+        let spacer = if is_2d { selection } else { kit::spacer(tree, "AnimSide::sp") };
+        tree.add_child(side, spacer);
+        let line = kit::hline(tree, "AnimSide::line");
+        tree.add_child(selection, line);
+    }
 
     // Selected Node / Transition Mini-Inspector
     let selected = if is_2d && state.is_playing && state.tools.anim_selected == AnimatorSelection::None {
@@ -348,51 +311,57 @@ fn build_animator_sidebar(
     match selected {
         AnimatorSelection::State(si) if si < ctrl.states.len() => {
             let st = &ctrl.states[si];
-            let name = if is_2d { crate::inspector_anim2d::short(&st.name, ((w - 62.0) / 6.0).max(4.0) as usize) } else { st.name.clone() };
-            let hdr = kit::text(tree, "AnimSelectedStateName", &format!("STATE: {name}"), 10.5, pk::WARN, FontKind::SansSemibold, is_2d.then_some(w - 20.0));
+            let name = doc::short(&st.name, ((w - 62.0) / 6.0).max(4.0) as usize);
+            let hdr = kit::text(tree, "AnimSelectedStateName", &format!("STATE: {name}"), 10.5, pk::WARN, FontKind::SansSemibold, Some(w - 20.0));
             tree.get_mut(hdr).unwrap().accessible_label = Some(st.name.clone());
-            let mot = kit::text(tree, "AnimSel::mot", &format!("Motion: {}", st.motion), 10.0, pk::MUTED, FontKind::Mono, None);
             tree.add_child(side, hdr);
+            if !is_2d && !state.is_playing { entity_graph::state_fields(tree, state, side, st, w - 20.0, skin3d.is_some()); }
             if let Some(entity) = skin3d { crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0); }
             else if is_2d && state.animator2d.layer.override_selected && !state.is_playing {
                 crate::animator_override_layers::state_name_field(tree, state, side, &st.name, w - 20.0);
                 doc::animator_state(tree, state, side, st.motion_2d.as_ref(), w - 20.0);
             }
             else if is_2d { doc::blend::build(tree, state, app, side, st, w - 20.0); }
-            if is_2d && state.is_playing { return viewport; }
-            if !is_2d && skin3d.is_none() { tree.add_child(side, mot); }
-            slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0);
+            if state.is_playing { return viewport; }
+            if is_2d { slider_row(tree, side, "Slider_AnimStateSpeed", "Speed", st.speed, 0.1, 3.0); }
             checkbox_row(tree, side, "AnimStateLoopToggle", "Loop Time", st.looping);
             let acts = kit::row(tree, "AnimSel::acts", 22.0, 4.0, [0.0, 0.0]);
-            let icons = !is_2d || w > 215.0;
+            let icons = w > 215.0;
             let mk = kit::text_btn(tree, state, "AnimBeginTransBtn", icons.then_some(ic::ARROW_RIGHT), "Transition", false, 20.0, true, false, pk::INFO);
             let df = kit::text_btn(tree, state, "AnimSetDefaultBtn", icons.then_some(ic::STAR), "Set Default", false, 20.0, true, ctrl.default_state == st.name, COL_DEFAULT);
             tree.add_child(acts, mk);
             tree.add_child(acts, df);
             tree.add_child(side, acts);
-            if state.animator2d.layer.override_selected { doc::button(tree, state, side, "AnimDelStateBtn", "Delete State", pk::ERR); }
+            if state.animator2d.layer.override_selected || !is_2d && ctrl.states.len() > 1 { doc::button(tree, state, side, "AnimDelStateBtn", "Delete State", pk::ERR); }
         }
         AnimatorSelection::Transition(ti) if ti < ctrl.transitions.len() => {
             let tr = &ctrl.transitions[ti];
             let endpoints = format!("{} → {}", tr.from_state, tr.to_state);
-            let hdr = kit::text(tree, "AnimSelectedTransitionName", &format!("TRANSITION: {endpoints}"), 10.5, pk::INFO, FontKind::SansSemibold, is_2d.then_some(w - 20.0));
+            let hdr = kit::text(tree, "AnimSelectedTransitionName", &format!("TRANSITION: {endpoints}"), 10.5, pk::INFO, FontKind::SansSemibold, Some(w - 20.0));
             tree.get_mut(hdr).unwrap().accessible_label = Some(endpoints);
-            let cnd = tr.condition.as_ref().map(|c| c.summary()).unwrap_or_else(|| "Exit Time Only".into());
-            let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, is_2d.then_some(w - 20.0));
             tree.add_child(side, hdr);
-            tree.add_child(side, cl);
+            if is_2d || state.is_playing {
+                let cnd = tr.condition.as_ref().map(|c| c.summary()).unwrap_or_else(|| "Exit Time Only".into());
+                let cl = kit::text(tree, "AnimSel::tcnd", &format!("Cond: {cnd}"), 10.0, pk::HI, FontKind::Mono, Some(w - 20.0));
+                tree.add_child(side, cl);
+                if !is_2d { return viewport; }
+            }
             if is_2d {
                 if state.animator2d.layer.override_selected && !state.is_playing {
                     crate::animator_override_layers::transition_controls(tree, state, side, ctrl, tr, w - 20.0);
                 } else { crate::inspector_anim2d::events::animator_transition(tree, state, side, ctrl, tr, w - 20.0); }
                 if state.is_playing { return viewport; }
-            } else { slider_row(tree, side, "Slider_AnimTransDur", "Blend (s)", tr.duration, 0.02, 1.0); }
+            } else { entity_graph::transition(tree, state, side, tr, w - 20.0); }
             let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
             let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);
             let toggle = checkbox_box(tree, "AnimTransExitToggle", tr.has_exit_time);
             tree.add_child(exit, label);
             tree.add_child(exit, toggle);
             tree.add_child(side, exit);
+            if !is_2d {
+                entity_graph::exit_time(tree, state, side, tr, w - 20.0);
+                doc::button(tree, state, side, "AnimDelTransitionBtn", "Delete Transition", pk::ERR);
+            }
         }
         _ => {
             let tip = kit::text(tree, "AnimSel::none", "Click a State or Transition pill to edit", 10.0, pk::MUTED, FontKind::Sans, None);
@@ -401,6 +370,14 @@ fn build_animator_sidebar(
     }
     if skin3d.is_some() { crate::animator_skin3d_ext::guard(tree, side, w - 20.0); }
     viewport
+}
+
+pub(crate) fn next_state_position(ctrl: &AnimatorController) -> [f32; 2] {
+    let open = |[x, y]: [f32; 2]| {
+        ctrl.states.iter().map(|s| s.position).chain([ctrl.entry_pos, ctrl.any_state_pos, ctrl.exit_pos])
+            .all(|[px, py]| !((x - px).abs() < NODE_W + 12.0 && (y - py).abs() < NODE_H + 12.0))
+    };
+    (0..).map(|i| [158.0 + (i % 4) as f32 * 168.0, 220.0 + (i / 4) as f32 * 76.0]).find(|&pos| open(pos)).unwrap()
 }
 
 fn build_graph_canvas(
@@ -476,14 +453,18 @@ fn build_graph_canvas(
         draw_wire(tree, canvas, "AnimWire_Entry", a, b, COL_DEFAULT, None, false, state);
     }
 
-    // All Transitions (anchored cleanly to box borders + right-hand lane separation for bidirectional pairs!)
+    let mut labels = Vec::new();
+    let boxes: Vec<_> = if state.animator2d.active.is_none() {
+        ctrl.states.iter().map(|node| [node.position[0] + pan[0], node.position[1] + pan[1], NODE_W, NODE_H])
+            .chain(["Entry", "Any State", "Exit"].into_iter().filter_map(node_box)).collect()
+    } else { Vec::new() };
     for (ti, tr) in ctrl.transitions.iter().enumerate().filter(|_| graph.is_none()) {
         let (Some(ra), Some(rb)) = (node_box(&tr.from_state), node_box(&tr.to_state)) else {
             continue;
         };
         let has_reverse = ctrl.transitions.iter().any(|o| o.from_state == tr.to_state && o.to_state == tr.from_state);
         let (a, b) = edge_ports(ra, rb, if has_reverse { 10.5 } else { 0.0 });
-        let is_blending = ctrl.active_transition.is_some_and(|(idx, _)| idx == ti);
+        let is_blending = (!state.is_playing || state.tools.anim_live_link) && ctrl.active_transition.is_some_and(|(idx, _)| idx == ti);
         let is_sel = state.tools.anim_selected == AnimatorSelection::Transition(ti);
         let wire_col = if is_blending {
             pk::OK
@@ -498,14 +479,28 @@ fn build_graph_canvas(
             .map(|c| match c.op {
                 ConditionOp::IfTrue => c.param.clone(),
                 ConditionOp::IfFalse => format!("!{}", c.param),
-                _ => format!("{} {} {:.1}", c.param, c.op.symbol(), c.threshold),
+                _ => format!("{} {} {}", c.param, c.op.symbol(), c.threshold),
             })
             .unwrap_or_else(|| format!("Exit {:.0}%", tr.exit_time * 100.0));
-        draw_wire(tree, canvas, &format!("AnimTrans_{ti}"), a, b, wire_col, Some(&pill_txt), is_sel || is_blending, state);
+        let id = format!("AnimTrans_{ti}");
+        let highlight = is_sel || is_blending;
+        if state.animator2d.active.is_some() {
+            draw_wire(tree, canvas, &id, a, b, wire_col, Some(&pill_txt), highlight, state);
+            continue;
+        }
+        let width = badge_width(&pill_txt).min(146.0);
+        let center = graph_badge_center(a, b, width, labels.iter().copied(), &boxes);
+        labels.push((center, width));
+        let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+        if center != mid {
+            draw_wire(tree, canvas, &format!("{id}::from"), a, center, wire_col, None, highlight, state);
+            draw_wire(tree, canvas, &format!("{id}::to"), center, b, wire_col, None, highlight, state);
+        } else { draw_wire(tree, canvas, &id, a, b, wire_col, None, highlight, state); }
+        draw_badge(tree, canvas, &id, center, &pill_txt, width, wire_col, highlight, state);
     }
 
     // Built-in Special Nodes (`Entry`, `Any State`, `Exit`)
-    let active_leaf = graph.and_then(|graph| graph.leaves.iter().find(|leaf| leaf.state == ctrl.current_state && state.is_playing));
+    let active_leaf = graph.and_then(|graph| graph.leaves.iter().find(|leaf| leaf.state == ctrl.current_state && state.is_playing && state.tools.anim_live_link));
     if let Some(graph) = graph && let Some(resolved) = &resolved {
         let rect = |position: [f32; 2], special: bool| [position[0] + pan[0], position[1] + pan[1],
             if special { SPEC_W } else { NODE_W }, if special { SPEC_H } else { NODE_H }];
@@ -537,7 +532,7 @@ fn build_graph_canvas(
             let lane = lanes.entry(pair).or_insert(0);
             let (a, b) = edge_ports(from, to, 6.0 + *lane as f32 * 12.0);
             *lane += 1;
-            let active = ctrl.active_transition.filter(|(active, _)| *active == index);
+            let active = ctrl.active_transition.filter(|(active, _)| *active == index && (!state.is_playing || state.tools.anim_live_link));
             let selected = state.animator2d.graph.selection == Some(ssm::Selection::Edge(edge.id));
             let mut label = format!("#{} {}", edge.id, ssm::entry_name(graph, destination));
             let width = badge_width(&format!("{label} 100%"));
@@ -546,7 +541,7 @@ fn build_graph_canvas(
             let id = format!("AnimSSMEdge_{}", edge.id);
             let highlight = selected || active.is_some();
             draw_wire(tree, canvas, &id, a, b, color, None, highlight, state);
-            let center = graph_badge_center(a, b, width, badges.iter().map(|(_, _, center, width, _, _)| (*center, *width)));
+            let center = graph_badge_center(a, b, width, badges.iter().map(|(_, _, center, width, _, _)| (*center, *width)), &[]);
             badges.push((id, label, center, width, color, highlight));
         }
         for (id, label, center, width, color, highlight) in badges {
@@ -575,8 +570,9 @@ fn build_graph_canvas(
         spawn_link_port(tree, canvas, "AnimSSMPort_Entry", [entry_pos[0] + pan[0] + SPEC_W - 16.0, entry_pos[1] + pan[1] + 11.0]);
         spawn_link_port(tree, canvas, "AnimSSMPort_Any", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
     }
-    if state.animator2d.layer.override_selected && !state.is_playing {
-        spawn_link_port(tree, canvas, "AnimLayerAny", [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
+    if !state.is_playing && (state.animator2d.layer.override_selected || state.animator2d.active.is_none() && graph.is_none()) {
+        let id = if state.animator2d.layer.override_selected { "AnimLayerAny" } else { "AnimGraphAny" };
+        spawn_link_port(tree, canvas, id, [any_pos[0] + pan[0] + SPEC_W - 16.0, any_pos[1] + pan[1] + 11.0]);
     }
 
     // Authorable Locomotion States
@@ -586,7 +582,7 @@ fn build_graph_canvas(
         if graph.is_some() && leaf.is_none_or(|(_, scope)| scope != local) { continue; }
         let default = group.map_or_else(|| graph.and_then(|graph| graph.root_entry), |group| group.default_leaf.map(GraphEntry2D::Leaf));
         let is_def = if graph.is_some() { leaf.is_some_and(|(id, _)| default == Some(GraphEntry2D::Leaf(id))) } else { st.name == ctrl.default_state };
-        let is_cur = st.name == ctrl.current_state && (graph.is_none() || state.is_playing);
+        let is_cur = st.name == ctrl.current_state && (graph.is_none() || state.is_playing) && (!state.is_playing || state.tools.anim_live_link);
         let is_sel = state.tools.anim_selected == AnimatorSelection::State(si);
         let hdr_col = if is_def {
             COL_DEFAULT
@@ -711,19 +707,22 @@ fn badge_width(text: &str) -> f32 {
     (kit::measure(text, 9.0, FontKind::Mono) + 12.0).max(46.0)
 }
 
-fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone) -> [f32; 2] {
-    let mid = [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+fn graph_badge_center(a: [f32; 2], b: [f32; 2], width: f32, occupied: impl Iterator<Item = ([f32; 2], f32)> + Clone, boxes: &[[f32; 4]]) -> [f32; 2] {
+    let mid = [a[0] * 0.5 + b[0] * 0.5, a[1] * 0.5 + b[1] * 0.5];
+    if !mid.into_iter().all(f32::is_finite) { return [0.0; 2]; }
     let [dx, dy] = [b[0] - a[0], b[1] - a[1]];
     // Separate along the axis closest to perpendicular to the wire.
     let (axis, stride) = if dx.abs() >= dy.abs() { (1, 21.0_f32.copysign(dx)) } else { (0, (width + 4.0).copysign(-dy)) };
-    for lane in 0.. {
+    let lanes = 1 + 12 * boxes.len() + 6 * occupied.clone().count();
+    for lane in 0..lanes {
         let magnitude = ((lane + 1) / 2) as f32;
         let mut center = mid;
         center[axis] += if lane % 2 == 0 { -magnitude } else { magnitude } * stride;
+        if boxes.iter().any(|&[x, y, w, h]| (center[0] - x - w * 0.5).abs() < (width + w) * 0.5 + 1.0 && (center[1] - y - h * 0.5).abs() < (h + 19.0) * 0.5) { continue; }
         if occupied.clone().all(|(other, other_width)| (center[0] - other[0]).abs() >= (width + other_width) * 0.5 + 4.0
             || (center[1] - other[1]).abs() >= 21.0) { return center; }
     }
-    unreachable!()
+    mid
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -772,10 +771,12 @@ fn draw_badge(tree: &mut UiTree, canvas: UiNodeId, id: &str, [mx, my]: [f32; 2],
             font: FontKind::Mono,
             font_size: 9.0,
             text_align: TextAlign::Center,
+            ellipsis: true,
             absolute_pos: Some([mx - pw * 0.5, my - 8.5]),
             ..Default::default()
         },
     );
+    tree.get_mut(pill).unwrap().accessible_label = Some(txt.to_owned());
     tree.add_child(canvas, pill);
 }
 

@@ -190,6 +190,14 @@ fn directional_long_names(capture: &mut Capture, state: &mut EditorState, app: &
     for id in order {
         key(input, KeyCode::Tab, state, app);
         if state.animator2d.blend.focus() != Some(id.as_str()) { return Err(format!("Tab expected {id}, got {:?}", state.animator2d.blend.focus())); }
+        if id == "AnimBtMotion" {
+            input.modifiers = ModifiersState::SHIFT;
+            key(input, KeyCode::Tab, state, app);
+            input.modifiers = ModifiersState::empty();
+            if state.animator2d.blend.focus() != Some("Input_AnimBtDefault_3") { return Err("Shift+Tab did not reach the last parameter".into()); }
+            key(input, KeyCode::Tab, state, app);
+            if state.animator2d.blend.focus() != Some("AnimBtMotion") { return Err("Tab did not return to Motion".into()); }
+        }
         let (name, expected) = match id.as_str() {
             "AnimBtDirAxis_0" => ("long-x", X),
             "AnimBtDirAxis_1" => ("long-y", Y),

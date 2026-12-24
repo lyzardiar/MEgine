@@ -121,6 +121,7 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
     state.rule_tile.show_inspector = crate::rule_tile_actions::is_asset(&path) || crate::rule_tile_variant::is_asset(&path);
     crate::rule_tile_actions::inspect(state, &path);
     crate::rule_tile_variant::inspect(state, &path);
+    crate::asset_db::material_inspector::inspect(state, &path);
     crate::sprite_atlas_ui::inspect(state, &path);
     crate::render_texture_actions::inspect(state, &path);
     crate::sprite_importer::inspect(state, &path);
@@ -132,6 +133,10 @@ pub(crate) fn inspect_asset(state: &mut EditorState, path: PathBuf) {
 }
 
 pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut App) {
+    if id == "Slider_TlPreview" {
+        if crate::timeline_panel::preview::current(state).is_some() && t.is_finite() { crate::timeline_panel::preview::seek(state, app, |_, dur| t * dur); }
+        return;
+    }
     if crate::audio_mixer_input::set_slider(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
     if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }
@@ -229,6 +234,7 @@ fn run_command(
         return true;
     }
     if crate::external_project_ui::command(name, state, app) { return true; }
+    if crate::inspector_actions::multi_components::multi_command(name, state, app) { return true; }
     if crate::inspector_image_fill::gradient::command(name, state, app) { return true; }
     if crate::render_texture_actions::command(name, state, app) { return true; }
     if crate::nav_actions::command(name, state, app, renderer.as_deref()) { return true; }
@@ -318,7 +324,10 @@ fn run_command(
         }
         "Win_FrameDebugger" => state.open_frame_debugger(),
         "Win_Profiler" => open_and_focus_panel(state, "profiler", "Profiler", &["console", "project"]),
-        "Win_Timeline" => open_and_focus_panel(state, "timeline", "Timeline", &["console", "project"]),
+        "Win_Timeline" | "TlOpenWindow" => {
+            if name == "TlOpenWindow" { state.anim2d.exit_preview(); state.anim2d.legacy = true; }
+            open_and_focus_panel(state, "timeline", "Timeline", &["console", "project"]);
+        }
         "Win_Animator" => open_and_focus_panel(state, "animator", "Animator", &["scene_view", "timeline"]),
         "Win_Inspector" => open_and_focus_panel(state, "inspector", "Inspector", &["lighting", "copilot"]),
         "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),
@@ -564,21 +573,7 @@ fn run_command(
         "HierSelectChildrenBtn" => state.select_first_child(app),
         "CreateParentBtn" => state.create_empty_parent_selected(app),
         "SavePrefabBtn" => state.save_selected_as_prefab(app),
-        "CreateEmptyBtn" => state.spawn_gameobject("empty", None, app),
-        "CreateChildBtn" => state.spawn_gameobject("child", state.selected, app),
-        "CreateCubeBtn" => state.spawn_gameobject("cube", None, app),
-        "CreateSphereBtn" => state.spawn_gameobject("sphere", None, app),
-        "CreateCapsuleBtn" => state.spawn_gameobject("capsule", None, app),
-        "CreateCylinderBtn" => state.spawn_gameobject("cylinder", None, app),
-        "CreatePlaneBtn" => state.spawn_gameobject("plane", None, app),
-        "CreateQuadBtn" => state.spawn_gameobject("quad", None, app),
-        "CreateDirLightBtn" => state.spawn_gameobject("dir_light", None, app),
-        "CreateLightBtn" => state.spawn_gameobject("point_light", None, app),
-        "CreateSpotLightBtn" => state.spawn_gameobject("spot_light", None, app),
-        "CreateCameraBtn" => state.spawn_gameobject("camera", None, app),
-        "CreateAudioBtn" => audio::actions::create_source_from_menu(state, app),
-        "CreateAudioListenerBtn" => state.spawn_gameobject("audio_listener", None, app),
-        "CreateTimelineDirectorBtn" => state.spawn_gameobject("timeline_director", None, app),
+        id if let Some(kind) = crate::scene_ops::create::menu_kind(id) => state.create_from_menu(kind, app),
         "AlignWithViewBtn" => state.align_selected_with_view(app),
         "MoveToViewBtn" => state.move_selected_to_view(app),
         "ToggleActiveBtn" => state.toggle_active_selected(app),
@@ -586,13 +581,18 @@ fn run_command(
         "UnparentBtn" => state.unparent_selected(app),
 
         // Component menu & Add Component
-        "AddComp_Mesh" => state.add_component_selected(app, "mesh"),
+        id if id.starts_with("AddComp_") && crate::inspector_actions::multi_components::kind_for_add(id).is_some() => {
+            let targets = crate::inspector_actions::multi_components::targets(state).to_vec();
+            state.close_menus();
+            crate::inspector_actions::multi_components::add(state, app, targets, id);
+        }
         crate::inspector_lod_group::ADD_COMPONENT => crate::inspector_lod_group::attach_component(state, app),
         crate::inspector_lod_group::HEADER => {
             state.lod_inspector.cancel();
             let fold = crate::inspector_lod_group::HEADER;
             if !state.canvas_fields_folded.remove(fold) { state.canvas_fields_folded.insert(fold); }
         }
+        crate::inspector_virtual_camera_2d::ADD => crate::inspector_virtual_camera_2d::add(state, app),
         "AddComp_Camera" => state.add_component_selected(app, "camera"),
         "AddComp_DirLight" => state.add_component_selected(app, "dir_light"),
         "AddComp_SpotLight" => state.add_component_selected(app, "spot_light"),
@@ -604,6 +604,13 @@ fn run_command(
         }
         "AddComp_Timeline" => state.add_component_selected(app, "timeline"),
         "AddComp_Animator" => state.add_component_selected(app, "animator"),
+        "TimelinePickBtn" | "AnimatorPickBtn" => {
+            let kind = if name == "AnimatorPickBtn" { crate::state::CompKind::Animator } else { crate::state::CompKind::Timeline };
+            crate::component_search::reset(state);
+            state.submenu_id = None;
+            state.menu_navigation.reset();
+            state.open_menu = OpenMenu::AnimationPick(kind);
+        }
 
         // Shading modes (including Shaded Wireframe!)
         "ViewMode_Lit" => set_view_mode(app, DebugViewMode::Lit),
@@ -706,6 +713,7 @@ fn maximize_dock_tab(state: &mut EditorState, path: &str, idx: usize, tab: DockT
 fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
     if let Some((path, idx)) = parse_dock_tab_id(name, "DockClose_") {
         if let Some(removed) = state.dock.close_tab(&path, idx) {
+            if removed.id == "timeline" { state.tools.tl_preview = None; }
             if removed.id == crate::tile_palette::ID {
                 state.tile_palette.deactivate();
                 if state.focus_panel == FocusPanel::TilePalette { state.focus_panel = FocusPanel::Project; }

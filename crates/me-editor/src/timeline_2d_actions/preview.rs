@@ -96,6 +96,7 @@ pub(crate) fn pose(state: &EditorState, app: &App) -> Option<me_scene::animation
 }
 
 pub(crate) fn image_fill_amount(state: &EditorState, app: &App, entity: Entity) -> Option<f32> {
+    if let Some((target, amount)) = crate::inspector_image_fill_actions::recording_preview(state, app) && target == entity { return Some(amount); }
     let property = TrackProperty2D::ImageFillAmount;
     if state.is_playing || !crate::inspector_image_fill_actions::drag_active(state) && !super::driven(state, &app.world, entity, &[property]) { return None; }
     pose(state, app)?.writes().iter().find_map(|write| {
@@ -182,12 +183,26 @@ fn refresh_sources(state: &mut EditorState, references: Vec<me_render::sprite_as
 #[derive(me_ecs::Resource)]
 struct PreviewRigs(u64);
 
+#[derive(me_ecs::Resource)]
+struct TransportTarget { session: u64, entity: me_ecs::Entity }
+
 pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Option<App>) -> bool {
-    let animator = crate::animator_override_preview::pose(state);
-    let timeline = if animator.is_none() { pose(state, author) } else { None };
-    if animator.is_none() && timeline.is_none() { return false; }
+    let transport = crate::timeline_panel::preview::pose(state, author);
+    // Persist the sandbox only for the current 3D transport session. Scene transactions end the session.
+    if let Some((p, tr)) = transport && let Some(app) = preview.as_mut()
+        && let Some(target) = app.world.get_resource::<TransportTarget>().filter(|t| t.session == p.session).map(|t| t.entity)
+        && let Some(mut transform) = app.world.get_mut::<me_ecs::LocalTransform>(target)
+    {
+        *transform = tr;
+        app.world.insert_resource(crate::game_input::game_viewport_metrics(&author.world));
+        app.tick_edit_only();
+        return true;
+    }
+    let animator = if transport.is_none() { crate::animator_override_preview::pose(state) } else { None };
+    let timeline = if transport.is_none() && animator.is_none() { pose(state, author) } else { None };
+    if transport.is_none() && animator.is_none() && timeline.is_none() { return false; }
     let restore_effect = crate::inspector_graphic_effects::apply_preview(state, &mut author.world);
-    let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Timeline 2D Preview");
+    let snapshot = me_scene::capture_scene_snapshot(&mut author.world, "Animation Preview");
     if let Some(restore) = restore_effect { restore.restore(&mut author.world); }
     let preview = preview.get_or_insert_with(|| {
         let mut app = App::new();
@@ -196,9 +211,21 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
             .add_plugin(me_scene::animation_2d::AnimationPlugin2D);
         app
     });
+    preview.world.remove_resource::<TransportTarget>();
     let ids = me_scene::restore_scene_snapshot(&mut preview.world, &snapshot);
     let camera = crate::game_input::camera::selected(&author.world).and_then(|entity| ids.get(&entity.to_bits()).copied());
     crate::game_input::camera::set(&mut preview.world, camera);
+    if let Some((p, tr)) = transport {
+        let Some(&entity) = ids.get(&p.owner.to_bits()) else { return false; };
+        preview.world.entity_mut(entity).insert(tr);
+        preview.world.insert_resource(TransportTarget { session: p.session, entity });
+        // Scene serialization intentionally omits renderer-local mesh handles and texture layers.
+        for (&source, &target) in &ids {
+            if let Some(mesh) = author.world.get::<me_render::MeshRenderer>(me_ecs::Entity::from_bits(source)) {
+                preview.world.entity_mut(target).insert(*mesh);
+            }
+        }
+    }
     if let Some(draft) = author.world.get_resource::<me_render::SpriteAdaptivePreview>()
         && let Some(&target) = ids.get(&draft.0.to_bits()) && draft.for_entity(draft.0).is_some()
     {
@@ -212,7 +239,11 @@ pub(crate) fn render_app(state: &EditorState, author: &mut App, preview: &mut Op
     if let Some((pose, sandbox_ids)) = animator {
         let targets = sandbox_ids.iter().filter_map(|(author, sandbox)| ids.get(author).map(|&target| (sandbox.to_bits(), target))).collect();
         pose.apply_to_preview(&mut preview.world, &targets);
-    } else if let Some(pose) = timeline { pose.apply_to_preview(&mut preview.world, &ids); }
+    } else if let Some(pose) = timeline {
+        pose.apply_to_preview(&mut preview.world, &ids);
+        if let Some((entity, amount)) = crate::inspector_image_fill_actions::recording_preview(state, author)
+            && let Some(&target) = ids.get(&entity.to_bits()) && let Some(mut image) = preview.world.get_mut::<me_scene::UiImage>(target) { image.fill.amount = amount; }
+    }
     if let Some((entity, translation)) = crate::scene_ik2d_overlay::preview_translation(state)
         && let Some(target) = ids.get(&entity.to_bits()) && let Some(mut transform) = preview.world.get_mut::<me_ecs::LocalTransform>(*target) { transform.translation = translation; }
     me_scene::sprite_parts_2d::SpritePartRuntime2D::refresh_pose(&mut preview.world);

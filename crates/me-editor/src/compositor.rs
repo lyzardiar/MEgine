@@ -226,11 +226,13 @@ impl EditorCompositor {
         self.prepare_color_wheel(app, state, paint);
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
-        if state.sync_skinning_3d(app, Some(&mut self.scene_renderer)) { app.tick_edit_only(); }
+        let skin_changed = state.sync_skinning_3d(app, Some(&mut self.scene_renderer));
+        let textures_changed = state.sync_project_textures(app, &mut self.scene_renderer);
+        if skin_changed || textures_changed { app.tick_edit_only(); }
         self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, false);
         if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
         crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
-        if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::mesh_inspector::sync_selected_glb_preview(state, &mut self.scene_renderer); }
+        if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::inspector_skinned_3d::sync_preview(state, &mut self.scene_renderer); }
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
         let preview = crate::timeline_2d_actions::render_app(state, app, &mut self.animation_preview);

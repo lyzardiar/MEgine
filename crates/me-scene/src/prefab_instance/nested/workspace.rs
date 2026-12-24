@@ -106,7 +106,7 @@ impl NestedPrefabWorkspace {
                 NestedRevertScope::Component { component, .. } => {
                     let prefix = component.as_str();
                     if component.component_key() != Some(prefix) { return Err("Select a Prefab component".into()); }
-                    keys.retain(|key| key != prefix && !key.strip_prefix(prefix).is_some_and(|suffix| suffix.starts_with('.')));
+                    keys.retain(|key| !crate::prefab_diff::in_component_scope(key, prefix));
                 }
             }
             // Automatic inheritance deliberately leaves untracked audio intact.

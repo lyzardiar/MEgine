@@ -10,19 +10,21 @@ use me_ui::icons::lucide as ic;
 
 use crate::inspector_image_fill::gradient::text as text_gradient;
 
-const COMPONENTS: &[(&str, &str)] = &[
+pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
-    ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"),
+    ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"), ("ui_raw_image", "UiRawImage"), ("ui_mask", "UiMask"),
     ("canvas_renderer", "CanvasRenderer"),
     ("canvas_scaler", "CanvasScaler"), ("ui_image", "UiImage"), ("ui_text", "UiText"), ("ui_button", "UiButton"),
     ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"),
     ("spot_light", "SpotLight"), ("camera", "Camera"),
     ("audio_source", "Audio"), ("audio_listener", "AudioLst"),
+    ("timeline", "Timeline"), ("animator", "Animator"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
     ("grid_2d", "Grid2D"), ("sprite_shape_2d", "SpriteShape2D"),
     ("tilemap_collider_2d", "TilemapCollider2D"), ("layout_group", "LayoutGroup"), ("layout_element", "LayoutElement"),
     ("content_size_fitter", "ContentSizeFitter"), ("ui_toggle_group", "UiToggleGroup"), ("animation_player_2d", "Animation2D"), ("particle_system_2d", "Particle2D"),
-    ("ui_navigation", "UiNavigation"), ("canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"),
+    ("ui_navigation", "UiNavigation"), ("ui_canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"), ("ui_scrollbar", "UiScrollbar"),
+    ("aspect_ratio_fitter", "AspectRatioFitter"),
     ("ui_toggle", "UiToggle"), ("ui_dropdown", "UiDropdown"), ("ui_input_field", "UiInputField"), ("ui_scroll_rect", "ScrollRect"), ("ui_rect_mask_2d", "RectMask2D"),
     ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"),
 ];
@@ -45,7 +47,7 @@ const AUDIO_FIELDS: &[(&str, &[&str])] = &[
     ("audio_listener.enabled", &["AudioLstEnabledToggle"]),
 ];
 
-const FIELDS: &[(&str, &[&str])] = &[
+pub(super) const FIELDS: &[(&str, &[&str])] = &[
     ("lod_group.local_center", &["LodGroup_Center_0", "LodGroup_Center_1", "LodGroup_Center_2"]),
     ("lod_group.local_diameter", &["LodGroup_Diameter"]),
     ("lod_group.levels", &["LodGroup_Threshold_0", "LodGroup_AddLevel"]),
@@ -64,7 +66,11 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_canvas.first_selected", &["CanvasFirstSelectedPickBtn"]), ("ui_canvas.world_pixels_per_unit", &["CanvasEdit_WorldPpu"]),
     ("canvas_renderer.cull_transparent_mesh", &[crate::inspector_2d::canvas_renderer::CULL_ROW]),
     ("canvas_renderer.maskable", &[crate::inspector_2d::canvas_renderer::MASK_ROW]),
-    ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn", "CanvasScreenMatchPickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX"]),
+    ("ui_canvas.plane_distance", &["CanvasEdit_PlaneDistance"]), ("ui_canvas.send_navigation_events", &["CanvasSendNavToggle"]),
+    ("ui_canvas.scale_mode", &["CanvasScaleModePickBtn"]), ("ui_canvas.reference_resolution", &["CanvasEdit_RefResX", "CanvasEdit_RefResY"]),
+    ("ui_canvas.match_width_or_height", &["CanvasEdit_CanvasMatch"]), ("ui_canvas.scale_factor", &["CanvasEdit_CanvasFactor"]),
+    ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn", "CanvasScreenMatchPickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX", "CanvasEdit_RefResY"]),
+    ("canvas_scaler.match_width_or_height", &["CanvasEdit_CanvasMatch"]), ("canvas_scaler.scale_factor", &["CanvasEdit_CanvasFactor"]),
     ("ui_text.text", &["CanvasEdit_UiText"]), ("ui_text.font_size", &["CanvasEdit_UiFontSize"]), ("ui_text.line_height_scale", &["CanvasEdit_UiLineHeight"]),
     (text_gradient::KEY, &[text_gradient::ENABLE]), (text_gradient::TAGS_KEY, &[text_gradient::TAGS]),
     ("ui_text.color", &["OpenColor_UiText"]), ("ui_text.h_align", &["UiAlignHPickBtn"]), ("ui_text.v_align", &["UiAlignVPickBtn"]),
@@ -74,25 +80,32 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("ui_text.auto_size", &["UiTextAutoSizeToggle", "CanvasEdit_UiAutoSizeMin", "CanvasEdit_UiAutoSizeMax"]),
     ("ui_text.wrap", &["UiTextWrapToggle"]), ("ui_text.raycast_target", &["UiTextRaycastToggle"]),
     ("ui_button.interactable", &["UiBtnInteractableToggle"]), ("ui_button.on_click", &["UiBtnActionPickBtn"]),
-    ("mesh.enabled", &["MrEnabledToggle"]), ("mesh.receive_shadows", &["MrRecvShadowsToggle"]), ("mesh.dynamic_occlusion", &["MrDynOccToggle"]),
-    ("mesh.mesh_id", &["InspMeshField"]), ("mesh.metallic", &["Slider_Metallic"]), ("mesh.roughness", &["Slider_Roughness"]),
-    ("mesh.normal_scale", &["Slider_NormalScale"]), ("mesh.albedo_tex", &["AlbedoTexPickBtn"]), ("mesh.normal_tex", &["NormalTexPickBtn"]),
-    ("mesh.shading_model", &["CycleShaderBtn"]), ("mesh.cast_shadows", &["ShadowModePickBtn"]),
-    ("mesh.base_color", &["OpenColor_Base"]), ("mesh.transparent", &["MaterialTransparent"]), ("mesh.emissive", &["OpenColor_Emissive"]),
+    ("mesh.base_color", &["OpenColor_Base"]), ("mesh.emissive", &["OpenColor_Emissive"]),
+    ("mesh.transparent", &["MatTransparentToggle", "MaterialTransparent"]), ("mesh.double_sided", &["MatDoubleSidedToggle"]),
+    ("mesh.alpha_cutoff", &["Slider_AlphaCutoff_Val", "Slider_AlphaCutoff"]),
     ("mesh.uv_tiling", &["Scrub_UvTile_X", "Scrub_UvTile_Y"]), ("mesh.uv_offset", &["Scrub_UvOff_X", "Scrub_UvOff_Y"]),
-    ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_DirLightIntensity"]),
-    ("dir_light.color", &["OpenColor_DirLight"]), ("point_light.color", &["OpenColor_PointLight"]),
-    ("point_light.intensity", &["Slider_PointLightIntensity"]), ("point_light.range", &["Slider_LightRange"]),
+    ("mesh.enabled", &["MrEnabledToggle"]), ("mesh.receive_shadows", &["MrRecvShadowsToggle"]), ("mesh.dynamic_occlusion", &["MrDynOccToggle"]),
+    ("mesh.mesh_id", &["InspMeshField"]), ("mesh.metallic", &["Slider_Metallic_Val", "Slider_Metallic"]), ("mesh.roughness", &["Slider_Roughness_Val", "Slider_Roughness"]),
+    ("mesh.normal_scale", &["Slider_NormalScale_Val", "Slider_NormalScale"]), ("mesh.albedo_tex", &["AlbedoTexPickBtn"]), ("mesh.normal_tex", &["NormalTexPickBtn"]),
+    ("mesh.orm_tex", &["OrmTexPickBtn"]), ("mesh.emissive_tex", &["EmissionTexPickBtn"]),
+    ("mesh.shading_model", &["CycleShaderBtn"]), ("mesh.cast_shadows", &["ShadowModePickBtn"]),
+    ("dir_light.cast_shadows", &["DirLightShadowsToggle"]), ("dir_light.intensity", &["Slider_DirLightIntensity_Val", "Slider_DirLightIntensity"]),
+    ("dir_light.color", &["OpenColor_DirLight", "OpenColor_Directional"]),
+    ("point_light.color", &["OpenColor_PointLight", "OpenColor_Light"]),
+    ("point_light.intensity", &["Slider_PointLightIntensity", "Slider_LightIntensity_Val", "Slider_LightIntensity"]),
+    ("point_light.range", &["Slider_LightRange_Val", "Slider_LightRange"]),
     ("spot_light.enabled", &["SpotEnabledToggle"]), ("spot_light.cast_shadows", &["SpotShadowsToggle"]),
-    ("spot_light.intensity", &["Slider_SpotIntensity"]), ("spot_light.range", &["Slider_SpotRange"]),
-    ("spot_light.inner_angle_deg", &["Slider_SpotInnerAngle"]), ("spot_light.outer_angle_deg", &["Slider_SpotOuterAngle"]),
-    ("spot_light.color", &["Slider_SpotRed", "Slider_SpotGreen", "Slider_SpotBlue"]),
-    ("spot_light.shadow_bias", &["Slider_SpotShadowBias"]), ("spot_light.shadow_near", &["Slider_SpotShadowNear"]),
+    ("spot_light.intensity", &["Slider_SpotIntensity_Val", "Slider_SpotIntensity"]), ("spot_light.range", &["Slider_SpotRange_Val", "Slider_SpotRange"]),
+    ("spot_light.inner_angle_deg", &["Slider_SpotInnerAngle_Val", "Slider_SpotInnerAngle"]), ("spot_light.outer_angle_deg", &["Slider_SpotOuterAngle_Val", "Slider_SpotOuterAngle"]),
+    ("spot_light.color", &["OpenColor_Spot", "Slider_SpotRed", "Slider_SpotGreen", "Slider_SpotBlue"]),
+    ("spot_light.shadow_bias", &["Slider_SpotShadowBias_Val", "Slider_SpotShadowBias"]), ("spot_light.shadow_near", &["Slider_SpotShadowNear_Val", "Slider_SpotShadowNear"]),
+    ("timeline.time", &["Slider_TlTime_Val", "Slider_TlTime"]), ("timeline.duration", &["Slider_TlDur_Val", "Slider_TlDur"]),
+    ("timeline.playing", &["TlPlayToggle"]), ("timeline.looping", &["TlLoopToggle"]),
     ("camera_target_texture.target", &[crate::render_texture_actions::CAMERA]),
     ("camera.clear_color", &["OpenColor_Camera"]), ("camera.clear_flags", &["CamClearFlagsPickBtn"]),
     ("camera.projection", &["CamProjPickBtn"]), ("camera.orthographic_size", &["CanvasEdit_CamOrthoSize"]),
     ("camera.pixel_perfect_2d", &["CamPixelPerfectToggle", "CanvasEdit_CamPixelRefX", "CanvasEdit_CamPixelRefY", "CanvasEdit_CamPixelPpu"]),
-    ("camera.active", &["CamActiveToggle"]), ("camera.fov_y_degrees", &["Slider_CamFov"]), ("camera.near", &["Slider_CamNear"]), ("camera.far", &["Slider_CamFar"]),
+    ("camera.active", &["CamActiveToggle"]), ("camera.fov_y_degrees", &["Slider_CamFov_Val", "Slider_CamFov"]), ("camera.near", &["Slider_CamNear_Val", "Slider_CamNear"]), ("camera.far", &["Slider_CamFar_Val", "Slider_CamFar"]),
     ("ui_button.normal_color", &["OpenColor_BtnNormal"]), ("ui_button.hovered_color", &["OpenColor_BtnHover"]),
     ("ui_button.focused_color", &["OpenColor_BtnFocus"]), ("ui_button.pressed_color", &["OpenColor_BtnPress"]),
     ("ui_button.disabled_color", &["OpenColor_BtnDisabled"]), ("ui_image.color", &["OpenColor_UiImage"]),
@@ -107,14 +120,16 @@ const FIELDS: &[(&str, &[&str])] = &[
     (crate::inspector_image_fill_actions::slicing::MULTIPLIER_KEY, &[crate::inspector_image_fill_actions::slicing::NUMBER]),
     (crate::inspector_image_fill_actions::alpha::OVERRIDE, &[crate::inspector_image_fill_actions::alpha::PICK, crate::inspector_image_fill_actions::alpha::NUMBER]),
     (crate::inspector_image_fill::gradient::KEY, &[crate::inspector_image_fill::gradient::ENABLE]),
-    ("ui_raw_image.texture", &["RawImageTexturePick"]), ("ui_raw_image.uv_rect", &["RawImageResetUv"]),
+    ("ui_raw_image.texture", &["RawImageTexturePick"]), ("ui_raw_image.uv_rect", &["RawImageResetUv", "CanvasEdit_RawUvX", "CanvasEdit_RawUvY", "CanvasEdit_RawUvW", "CanvasEdit_RawUvH"]),
     ("ui_raw_image.tint", &["OpenColor_UiRawImage"]), ("ui_raw_image.raycast_target", &["RawImageRaycast"]),
     ("ui_image.raycast_padding", &["Fold_ImageRaycastPadding", "CanvasEdit_ImageRayLeft", "CanvasEdit_ImageRayBottom", "CanvasEdit_ImageRayRight", "CanvasEdit_ImageRayTop"]),
     ("ui_text.raycast_padding", &["Fold_TextRaycastPadding", "CanvasEdit_TextRayLeft", "CanvasEdit_TextRayBottom", "CanvasEdit_TextRayRight", "CanvasEdit_TextRayTop"]),
-    ("ui_image.preserve_aspect", &[crate::inspector_image_fill::ASPECT]), ("ui_image.raycast_target", &["UiImgRaycastToggle"]),
-    ("ui_navigation.select_on_up", &["UiNavUpPickBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn"]),
-    ("ui_navigation.select_on_left", &["UiNavLeftPickBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn"]),
-    ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
+    ("ui_image.sprite", &["UiImgSpritePickBtn"]), ("ui_image.render_texture", &[crate::render_texture_actions::IMAGE]),
+    ("ui_image.draw_mode", &[crate::inspector_image_fill_actions::DRAW_MODE]), ("ui_image.corner_radius", &["CanvasEdit_UiImageRadius"]),
+    ("ui_image.preserve_aspect", &[crate::inspector_image_fill::ASPECT, "UiImgPreserveAspectToggle"]), ("ui_image.raycast_target", &["UiImgRaycastToggle", "UiImageRaycastToggle"]),
+    ("ui_image.clip_children", &["UiImgClipToggle"]),
+    ("ui_navigation.select_on_up", &["UiNavUpPickBtn", "UiNavSelectUpBtn"]), ("ui_navigation.select_on_down", &["UiNavDownPickBtn", "UiNavSelectDownBtn"]),
+    ("ui_navigation.select_on_left", &["UiNavLeftPickBtn", "UiNavSelectLeftBtn"]), ("ui_navigation.select_on_right", &["UiNavRightPickBtn", "UiNavSelectRightBtn"]),
     ("collider_2d.material", &["P2ColliderMatPick"]),
     ("tilemap_collider_2d.material", &["P2TilemapMatPick"]),
     ("tilemap_collider_2d.enabled", &["P2TileEnabled"]),
@@ -124,6 +139,102 @@ const FIELDS: &[(&str, &[&str])] = &[
     ("tilemap_collider_2d.offset", &["CanvasEdit_P2_TileOffset_0", "CanvasEdit_P2_TileOffset_1"]),
     ("tilemap_collider_2d.friction", &["CanvasEdit_P2_TileFriction_0"]),
     ("tilemap_collider_2d.restitution", &["CanvasEdit_P2_TileRestitution_0"]),
+    ("ui_mask.enabled", &["Chk_UiMaskEnabled"]),
+    ("ui_mask.show_mask_graphic", &["Chk_UiMaskShowGraphic"]),
+    ("ui_mask.alpha_cutoff", &["CanvasEdit_UiMaskAlphaCutoff", "UiMaskCutoffSlider"]),
+    ("ui_canvas_group.alpha", &["CanvasEdit_CanvasGroupAlpha", "CanvasGroupAlphaSlider"]),
+    ("ui_canvas_group.interactable", &["CanvasGroupInteractableToggle"]),
+    ("ui_canvas_group.blocks_raycasts", &["CanvasGroupBlocksRaycastsToggle"]),
+    ("ui_canvas_group.ignore_parent_groups", &["CanvasGroupIgnoreParentToggle"]),
+    ("layout_group.enabled", &["LayoutGroupEnableToggle"]),
+    ("layout_group.padding", &["CanvasEdit_LayoutPadLeft", "CanvasEdit_LayoutPadRight", "CanvasEdit_LayoutPadTop", "CanvasEdit_LayoutPadBottom"]),
+    ("layout_group.child_alignment", &["LayoutAlign_0", "LayoutAlign_1", "LayoutAlign_2", "LayoutAlign_3", "LayoutAlign_4", "LayoutAlign_5", "LayoutAlign_6", "LayoutAlign_7", "LayoutAlign_8"]),
+    ("layout_group.kind", &["LayoutKindPickBtn", "CanvasEdit_LayoutSpacing", "LayoutReverseToggle", "LayoutCtrlWidthToggle", "LayoutCtrlHeightToggle", "LayoutExpandWidthToggle", "LayoutExpandHeightToggle", "CanvasEdit_LayoutCellX", "CanvasEdit_LayoutCellY", "CanvasEdit_LayoutGridSpaceX", "CanvasEdit_LayoutGridSpaceY", "LayoutStartCornerPickBtn", "LayoutStartAxisPickBtn", "LayoutConstraintPickBtn", "CanvasEdit_LayoutConstraintCount"]),
+    ("layout_element.ignore_layout", &["LayoutElemIgnoreToggle"]),
+    ("layout_element.min_width", &["LayoutElemMinWToggle", "CanvasEdit_LayoutMinW"]),
+    ("layout_element.min_height", &["LayoutElemMinHToggle", "CanvasEdit_LayoutMinH"]),
+    ("layout_element.preferred_width", &["LayoutElemPrefWToggle", "CanvasEdit_LayoutPrefW"]),
+    ("layout_element.preferred_height", &["LayoutElemPrefHToggle", "CanvasEdit_LayoutPrefH"]),
+    ("layout_element.flexible_width", &["LayoutElemFlexWToggle", "CanvasEdit_LayoutFlexW"]),
+    ("layout_element.flexible_height", &["LayoutElemFlexHToggle", "CanvasEdit_LayoutFlexH"]),
+    ("content_size_fitter.enabled", &["FitterEnableToggle"]),
+    ("content_size_fitter.horizontal_fit", &["FitterHorizPickBtn"]),
+    ("content_size_fitter.vertical_fit", &["FitterVertPickBtn"]),
+    ("aspect_ratio_fitter.mode", &["CanvasPick_AspectMode"]),
+    ("aspect_ratio_fitter.aspect_ratio", &["CanvasEdit_AspectRatio"]),
+    ("ui_rect_mask_2d.enabled", &["Chk_RectMaskEnabled"]),
+    ("ui_rect_mask_2d.padding", &["Input_MaskPadLeft", "Input_MaskPadBottom", "Input_MaskPadRight", "Input_MaskPadTop"]),
+    ("ui_rect_mask_2d.softness", &["Input_MaskSoftnessX", "Input_MaskSoftnessY"]),
+    ("ui_scroll_rect.enabled", &["Chk_ScrollEnabled"]),
+    ("ui_scroll_rect.viewport", &["Slot_ScrollViewport"]),
+    ("ui_scroll_rect.content", &["Slot_ScrollContent"]),
+    ("ui_scroll_rect.horizontal", &["Chk_ScrollHorizontal"]),
+    ("ui_scroll_rect.vertical", &["Chk_ScrollVertical"]),
+    ("ui_scroll_rect.movement_type", &["Drop_ScrollMovementType"]),
+    ("ui_scroll_rect.scroll_sensitivity", &["Input_ScrollSensitivity"]),
+    ("ui_scroll_rect.drag_threshold_px", &["Input_ScrollDragThreshold"]),
+    ("ui_scroll_rect.normalized_position", &["Input_ScrollNormX", "Input_ScrollNormY", "Slider_CanvasScrollNorm0", "Slider_CanvasScrollNorm1"]),
+    ("ui_input_field.interactable", &["Chk_InputHeaderInteractable", "Chk_InputInteractable"]),
+    ("ui_input_field.read_only", &["Chk_InputReadOnly"]),
+    ("ui_input_field.text", &["Input_FieldInitialText"]),
+    ("ui_input_field.character_limit", &["Input_FieldCharLimit"]),
+    ("ui_input_field.line_type", &["Drop_FieldLineType"]),
+    ("ui_input_field.content_type", &["Drop_FieldContentType"]),
+    ("ui_input_field.text_entity", &["Slot_InputTextEntity"]),
+    ("ui_input_field.placeholder_entity", &["Slot_InputPlaceholderEntity"]),
+    ("ui_input_field.normal_color", &["Color_InputNormal"]),
+    ("ui_input_field.focused_color", &["Color_InputFocused"]),
+    ("ui_input_field.disabled_color", &["Color_InputDisabled"]),
+    ("ui_slider.interactable", &["Chk_SliderHeaderInteractable"]),
+    ("ui_slider.direction", &["Drop_SliderDirection"]),
+    ("ui_slider.min_value", &["Input_SliderMin"]),
+    ("ui_slider.max_value", &["Input_SliderMax"]),
+    ("ui_slider.whole_numbers", &["Chk_SliderWholeNumbers"]),
+    ("ui_slider.value", &["Input_SliderValue", "Slider_SliderValue"]),
+    ("ui_slider.step_size", &["Input_SliderStep"]),
+    ("ui_slider.fill_rect", &["Slot_SliderFill"]),
+    ("ui_slider.handle_rect", &["Slot_SliderHandle"]),
+    ("ui_slider.target_graphic", &["Slot_SliderTargetGraphic"]),
+    ("ui_slider.on_value_changed", &["Drop_SliderOnChanged", "Input_SliderTarget", "Input_SliderPrefix", "Input_SliderDecimals", "Input_SliderScript"]),
+    ("ui_slider.normal_color", &["Color_SliderNormal"]),
+    ("ui_slider.hovered_color", &["Color_SliderHovered"]),
+    ("ui_slider.pressed_color", &["Color_SliderPressed"]),
+    ("ui_slider.focused_color", &["Color_SliderFocused"]),
+    ("ui_slider.disabled_color", &["Color_SliderDisabled"]),
+    ("ui_scrollbar.interactable", &["Chk_ScrollbarHeaderInteractable"]),
+    ("ui_scrollbar.axis", &["Drop_ScrollbarAxis"]),
+    ("ui_scrollbar.handle_rect", &["Slot_ScrollbarHandle"]),
+    ("ui_scrollbar.scroll_rect", &["Slot_ScrollbarScrollRect"]),
+    ("ui_scrollbar.value", &["Input_ScrollbarValue"]),
+    ("ui_scrollbar.size", &["Input_ScrollbarSize"]),
+    ("ui_toggle.interactable", &["Chk_ToggleHeaderInteractable"]),
+    ("ui_toggle.is_on", &["Chk_ToggleIsOn"]),
+    ("ui_toggle.group", &["Slot_ToggleGroup"]),
+    ("ui_toggle.graphic", &["Slot_ToggleGraphic"]),
+    ("ui_toggle.target_graphic", &["Slot_ToggleTargetGraphic"]),
+    ("ui_toggle.on_value_changed", &["Drop_ToggleOnChanged", "Input_ToggleTarget", "Input_ToggleOnText", "Input_ToggleOffText", "Chk_ToggleInvert", "Input_ToggleScript"]),
+    ("ui_toggle.normal_color", &["Color_ToggleNormal"]),
+    ("ui_toggle.hovered_color", &["Color_ToggleHovered"]),
+    ("ui_toggle.pressed_color", &["Color_TogglePressed"]),
+    ("ui_toggle.focused_color", &["Color_ToggleFocused"]),
+    ("ui_toggle.disabled_color", &["Color_ToggleDisabled"]),
+    ("ui_toggle_group.enabled", &["Chk_ToggleGroupEnabled"]),
+    ("ui_toggle_group.allow_switch_off", &["Chk_ToggleGroupAllowOff"]),
+    ("ui_dropdown.interactable", &["Chk_DropdownHeaderInteractable"]),
+    ("ui_dropdown.options", &["Btn_DropdownAddOpt"]),
+    ("ui_dropdown.value", &["Drop_DropdownValue"]),
+    ("ui_dropdown.placeholder_text", &["Input_DropdownPlaceholder"]),
+    ("ui_dropdown.max_visible_items", &["Input_DropdownMaxVisible"]),
+    ("ui_dropdown.item_height", &["Input_DropdownItemHeight"]),
+    ("ui_dropdown.caption_text", &["Slot_DropdownCaptionText"]),
+    ("ui_dropdown.caption_image", &["Slot_DropdownCaptionImage"]),
+    ("ui_dropdown.target_graphic", &["Slot_DropdownTargetGraphic"]),
+    ("ui_dropdown.on_value_changed", &["Drop_DropdownOnChanged", "Input_DropdownTarget", "Input_DropdownPrefix", "Chk_DropdownSyncUseText", "Input_DropdownScript"]),
+    ("ui_dropdown.normal_color", &["Color_DropdownNormal"]),
+    ("ui_dropdown.hovered_color", &["Color_DropdownHovered"]),
+    ("ui_dropdown.pressed_color", &["Color_DropdownPressed"]),
+    ("ui_dropdown.focused_color", &["Color_DropdownFocused"]),
+    ("ui_dropdown.disabled_color", &["Color_DropdownDisabled"]),
     ("rigid_body_2d.enabled", &["P2BodyEnabled"]), ("collider_2d.enabled", &["P2ColliderEnabled"]),
     ("buoyancy_effector_2d.enabled", &[crate::physics_2d::buoyancy_effector::ENABLE]),
     ("buoyancy_effector_2d.surface_offset", &["CanvasEdit_P2_BuoyancyOffset_0"]),
@@ -156,6 +267,12 @@ pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
     if let Some(slot) = suffix.strip_prefix("Script_") { format!("ScriptMenu_{slot}") }
     else if key == "audio_source" { "CompMenu_AudioSrc".to_owned() }
     else { format!("CompMenu_{suffix}") }
+}
+
+pub(super) fn fold_component(fold: &str) -> Option<&'static str> {
+    if fold == "Fold_Light" { return Some("dir_light"); }
+    let suffix = fold.strip_prefix("Fold_")?;
+    COMPONENTS.iter().find(|(_, id)| *id == suffix).map(|(key, _)| *key)
 }
 
 pub(super) fn component_fold(key: &str) -> Option<String> {
@@ -231,7 +348,10 @@ pub(super) fn is_whole(key: &str) -> bool {
 }
 
 fn row_toggle(key: &str) -> bool {
-    key.ends_with(".@enabled") || matches!(key, "mesh.enabled" | "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled")
+    key.ends_with(".@enabled") || matches!(key, "mesh.enabled" | "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled"
+        | "ui_mask.enabled" | "ui_shadow.enabled" | "ui_outline.enabled" | "layout_group.enabled" | "layout_group.child_alignment" | "ui_rect_mask_2d.enabled" | "ui_scroll_rect.enabled"
+        | "ui_scroll_rect.horizontal" | "ui_scroll_rect.vertical" | "ui_input_field.interactable" | "ui_input_field.read_only"
+        | "ui_slider.interactable" | "ui_toggle.interactable" | "ui_scrollbar.interactable" | "ui_toggle_group.enabled" | "ui_dropdown.interactable")
 }
 
 fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
@@ -239,7 +359,7 @@ fn mark_label(tree: &mut UiTree, row: UiNodeId, narrow: bool) {
     for id in nodes {
         let node = tree.get(id).unwrap();
         if !node.name.ends_with("::lbl") && !node.name.ends_with("::l") && !node.name.ends_with("::Label") { continue; }
-        let width = if narrow && node.style.width.is_some_and(|w| w >= 68.0) { Some(56.0) } else { node.style.width };
+        let width = if narrow && node.style.flex_shrink > 0.0 && node.style.width.is_some_and(|w| w >= 68.0) { Some(56.0) } else { node.style.width };
         tree.set_style(id, UiStyle { width, text_color: pk::HI, font: FontKind::SansSemibold, ..node.style });
         break;
     }
@@ -252,12 +372,11 @@ fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNod
     let stacked = tree.get(row).is_some_and(|controls| {
         controls.name.strip_suffix("::controls").is_some_and(|name| {
             controls.parent.and_then(|id| tree.get(id)).is_some_and(|group| group.name == name)
-        })
+        }) || controls.name.ends_with("::controls") && controls.parent.and_then(|id| tree.get(id))
+            .is_some_and(|group| group.children.iter().any(|&id| tree.get(id).unwrap().name.ends_with("::title")))
     });
     if !header && (stacked || tree.get(row).is_some_and(|row| row.name.ends_with("::axes"))) {
         row = tree.get(row).unwrap().parent.unwrap_or(row);
-    } else if !header && tree.get(row).and_then(|row| row.parent).is_some_and(|parent| tree.get(parent).unwrap().name.ends_with("RowGroup")) {
-        row = tree.get(row).unwrap().parent.unwrap();
     }
     row
 }
@@ -325,7 +444,8 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
         if id == row || !header && node.name.contains("::") {
             children.extend(node.children.iter().copied());
         }
-        if !header && !node.name.contains("::") && id != row && !controls.contains(&node.name) && !matches!(node.name.as_str(), "ShapeFillLocateBtn" | "ShapeFillClearBtn" | "ShapeEdgeLocateBtn" | "ShapeEdgeClearBtn") { hits.push((node.name.clone(), key.into())); }
+        if !header && !node.name.contains("::") && id != row && !controls.contains(&node.name) && !matches!(node.name.as_str(), "ShapeFillLocateBtn" | "ShapeFillClearBtn" | "ShapeEdgeLocateBtn" | "ShapeEdgeClearBtn")
+            && !FIELDS.iter().any(|(_, ids)| ids.contains(&node.name.as_str())) { hits.push((node.name.clone(), key.into())); }
     }
     drop(hits);
     if placement {
@@ -341,7 +461,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
     let strip_id = if header { &control_name } else { &name };
     let height = tree.get(anchor).unwrap().style.height.unwrap_or(24.0);
     let bar = strip(tree, anchor, strip_id, if header { -3.0 } else { -6.0 }, height);
-    if key.starts_with("sprite_shape_2d.") { tree.set_style(bar, UiStyle { width: Some(2.0), fill_color: pk::IC_CANVAS, ..tree.get(bar).unwrap().style }); }
+    if key.starts_with("sprite_shape_2d.") || key.starts_with("ui_image.fill.") { tree.set_style(bar, UiStyle { width: Some(2.0), fill_color: pk::IC_CANVAS, ..tree.get(bar).unwrap().style }); }
     if header {
         mark_label(tree, control, false);
         let label_id = match key { "is_static" => "InspStaticToggle::lbl", "tag" => "InspTag::l", "layer" => "InspLayer::l", _ => "" };
@@ -350,13 +470,14 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
             tree.set_style(label, UiStyle { text_color: pk::HI, font: FontKind::SansSemibold, ..style });
         }
     } else {
-        let compact_label = width < 230.0 && !key.starts_with("canvas_renderer.") && !matches!(key, crate::inspector_image_fill::gradient::KEY | text_gradient::KEY | text_gradient::TAGS_KEY);
-        mark_label(tree, title.unwrap_or(row), compact_label);
+        let caption = tree.get(row).unwrap().parent.filter(|&id| tree.get(id).unwrap().name.ends_with("RowGroup")).or(title).unwrap_or(row);
+        let compact_label = width < 230.0 && !key.starts_with("canvas_renderer.") && !matches!(key, crate::inspector_image_fill::gradient::KEY | text_gradient::KEY | text_gradient::TAGS_KEY | "ui_image.fill.amount" | "ui_shadow.offset" | "ui_outline.width");
+        mark_label(tree, caption, compact_label);
     }
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
-    let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { 18.0 }) };
-    let target = title.unwrap_or(row);
+    let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { super::FIELD_REVERT_WIDTH }) };
+    let target = if key == "sprite.order_in_layer" { tree.get(control).unwrap().parent.unwrap_or(row) } else { title.unwrap_or(row) };
     let target_style = tree.get(target).unwrap().style;
     if width < 230.0 && target_style.direction == FlexDir::Row && !header {
         tree.set_style(target, UiStyle { gap: 4.0, ..target_style });
@@ -400,23 +521,25 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         };
         let key = if let Some(key) = physics_key { key.to_owned() }
             else if let Some(slot) = suffix.strip_prefix("Script_") { format!("scripts.{slot}") }
-            else { COMPONENTS.iter().find(|(_, fold)| *fold == suffix)?.0.to_owned() };
-        Some((id, item.name.clone(), suffix.to_owned(), key))
+            else { fold_component(&item.name)?.to_owned() };
+        let header = item.parent.filter(|&parent| tree.get(parent).unwrap().name.ends_with("::Header")).unwrap_or(id);
+        Some((header, item.name.clone(), suffix.to_owned(), key))
     }).collect::<Vec<_>>();
     for (header, header_id, suffix, key) in headers {
         let added = node.overridden_fields.contains(&key) && source_record(app, node).is_some_and(|source| {
             key.parse::<PrefabFieldId>().is_ok_and(|field| read_prefab_field(source, &field).is_ok_and(|value| value.is_none()))
         });
-        let covered = node.overridden_fields.iter().any(|field| field == &key || field.strip_prefix(&key).is_some_and(|tail| tail.starts_with('.')));
+        let covered = node.overridden_fields.iter().any(|field| me_scene::prefab_diff::in_component_scope(field, &key));
         if covered {
-            strip(tree, header, &header_id, 0.0, 28.0);
+            let height = tree.get(header).unwrap().style.height.unwrap_or(28.0);
+            strip(tree, header, &header_id, 0.0, height);
             if added {
                 let badge = kit::text(tree, format!("{header_id}::added_badge"), "+ Added", 10.0, pk::PREFAB_BLUE, FontKind::SansSemibold, Some(43.0));
                 tree.add_child(header, badge);
             }
         }
         let menu_id = component_menu_id(&key, &suffix);
-        if covered && !suffix.is_empty() && locate(tree, &menu_id).is_none() && !suffix.starts_with("Script_") {
+        if covered && !suffix.is_empty() && !suffix.starts_with("Script_") && locate(tree, &menu_id).is_none() && locate(tree, &format!("Menu_{suffix}")).is_none() {
             state.prefab_ui.menu_hits.borrow_mut().push((menu_id.clone(), key.clone()));
             button(tree, state, header, &menu_id, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
         }
@@ -451,7 +574,9 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
     let controls = tree.iter().filter(|(_, node)| !node.name.contains("::")).map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
     let keys = FIELDS.iter().map(|(key, _)| *key).chain(script_keys.iter().map(String::as_str));
     let mut occupied = std::collections::HashSet::new();
+    let has_canvas = app.world.get::<me_scene::UiCanvas>(entity).is_some();
     for key in keys {
+        if key.starts_with("canvas_scaler.") && has_canvas || key.starts_with("ui_canvas.") && !has_canvas { continue; }
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
         let Some(control) = field_controls(key).iter().find_map(|name| controls.get(name).copied()) else { continue; };
         if !occupied.insert(control) { continue; }
@@ -565,6 +690,11 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
 
 pub(super) fn title(key: &str) -> String {
     if key == "sprite.order_in_layer" { return "Sprite · Order in Layer".into(); }
+    if key == "ui_canvas" { return "Canvas".into(); }
+    if let Some(field) = key.strip_prefix("ui_canvas.") {
+        let component = if me_scene::prefab_diff::in_component_scope(key, "canvas_scaler") { "Canvas Scaler" } else { "Canvas" };
+        return format!("{component} · {}", title(field));
+    }
     key.split('.').map(|part| part.split('_').filter(|word| !word.is_empty()).map(|word| {
         let mut chars = word.trim_start_matches('@').chars();
         chars.next().map_or(String::new(), |first| first.to_uppercase().to_string() + chars.as_str())
@@ -573,6 +703,6 @@ pub(super) fn title(key: &str) -> String {
 
 pub(super) fn marked_component(app: &App, node: &PrefabInstanceNode, key: &str) -> Option<bool> {
     let whole = node.overridden_fields.contains(key);
-    let covered = whole || node.overridden_fields.iter().any(|field| field.strip_prefix(key).is_some_and(|tail| tail.starts_with('.')));
+    let covered = node.overridden_fields.iter().any(|field| me_scene::prefab_diff::in_component_scope(field, key));
     covered.then(|| whole && source_record(app, node).is_some_and(|source| key.parse::<PrefabFieldId>().is_ok_and(|field| read_prefab_field(source, &field).is_ok_and(|value| value.is_none()))))
 }

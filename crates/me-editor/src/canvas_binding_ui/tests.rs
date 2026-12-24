@@ -129,6 +129,23 @@ fn tab(editor: &mut Editor, reverse: bool, expected: &str) {
 }
 
 #[test]
+fn narrow_canvas_camera_keeps_wrapped_reference_inside_the_picker() {
+    let mut editor = Editor::new();
+    editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+    editor.select_canvas();
+    editor.width(NARROW);
+    editor.mode(1);
+    let owner = editor.state.inspected_entity().unwrap();
+    editor.app.world.get_mut::<UiCanvas>(owner).unwrap().camera_binding = super::Binding::Missing(123456789);
+    let tree = editor.tree();
+    let picker = rect(&tree, "CanvasCameraPickBtn");
+    let line = rect(&tree, "CanvasCameraPickBtn::lbl::line_1");
+    assert_eq!(caption(&tree, "CanvasCameraPickBtn::lbl"), "Missing Camera (ID #123456789)");
+    assert!(line.y + line.height <= picker.y + picker.height && picker.y + picker.height <= rect(&tree, "CanvasClearCameraBtn").y);
+    assert_eq!(label_fits(&tree, "CanvasSendNavToggleRow::lbl"), "Send Navigation Events");
+}
+
+#[test]
 fn canvas_pixel_snap_inspector_layout_and_keyboard() {
     for width in [WIDE, NARROW] {
         let mut editor = Editor::new();

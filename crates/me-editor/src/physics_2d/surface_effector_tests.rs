@@ -1,6 +1,7 @@
 use super::*;
 use crate::controls::EditorInputController;
 use crate::keyboard::EditorKeyInput;
+use crate::menu_engine::MenuEntry;
 use crate::state::{FocusPanel, OpenMenu};
 use me_base::Quat;
 use me_ecs::ParentEntity;
@@ -51,6 +52,8 @@ fn surface_effector_authoring_transactions() {
     crate::component_search::reset(&mut state);
     input.handle_ime_commit("surface effector", &mut state);
     assert_eq!(crate::component_search::focused(&state, &app).as_deref(), Some(surface_effector::ADD));
+    assert!(crate::menus::add_component_entries(&state, &app).iter().any(|item|
+        matches!(item, MenuEntry::Item { id, label, enabled: true, .. } if id == surface_effector::ADD && label == "Surface Effector 2D")));
     assert!(super::super::handle_command(surface_effector::ADD, &mut state, &mut app));
     assert_eq!(depths(&app)[0], initial + 1);
     let before = value(&app, entity);

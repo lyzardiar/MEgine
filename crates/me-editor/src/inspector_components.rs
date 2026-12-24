@@ -2,15 +2,17 @@
 //! - Real `RigidBody3D`, `Collider3D`, `AudioSource`, `AudioListener`, `TimelinePlayer` components (with `⋮` menu)
 //! - Asset Inspector (delegates `.glb`/`.gltf` models to `mesh_inspector::build_glb_model_inspector`).
 
-use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, prop_row, section_body, inspector_slider};
 use crate::kit;
 use crate::mesh_inspector::build_glb_model_inspector;
 use crate::panels::asset_icon;
-use crate::state::EditorState;
+use crate::state::{CompKind, EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::Entity;
+#[path = "inspector_animator.rs"]
+pub(crate) mod animator;
 #[path = "physics_3d.rs"]
 pub(crate) mod physics_3d;
 pub(crate) mod static_preview;
@@ -19,6 +21,16 @@ use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{fs::Metadata, path::Path};
 
 pub(crate) mod code_preview;
+
+fn animation_picker(tree: &mut UiTree, state: &EditorState, id: &str, value: &str, kind: CompKind) -> UiNodeId {
+    let field = crate::insp_widgets::picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::AnimationPick(kind));
+    let node = tree.get_mut(field).unwrap();
+    node.accessible_label = Some(format!("{}: {value}", kind.label()));
+    node.style.pad = Some([4.0, 0.0, 3.0, 0.0]);
+    node.style.gap = 2.0;
+    crate::controls::material_drop::highlight(state, tree, field);
+    field
+}
 
 pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, e: Entity) {
     let width = crate::insp_widgets::inspector_available_width(tree, content);
@@ -39,23 +51,17 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
         );
         if open {
             let sec = section_body(tree, "InspTlBody");
-            slider_row(tree, sec, "Slider_TlTime", "Playhead (s)", playhead, 0.0, tl.duration.max(0.5));
-            slider_row(tree, sec, "Slider_TlDur", "Duration (s)", tl.duration, 0.5, 30.0);
-            checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else { "Preview" }, playing);
+            tree.add_child(content, sec);
+            crate::insp_widgets::inspector_slider_range(tree, state, sec, "Slider_TlTime", "Playhead (s)", playhead, (0.0, tl.duration.max(0.5)));
+            inspector_slider(tree, state, sec, "Slider_TlDur", "Duration (s)", tl.duration);
+            checkbox_row(tree, sec, "TlPlayToggle", if state.is_playing { "Playing" } else if width < 260.0 { "Auto Play" } else { "Preview" }, playing);
             checkbox_row(tree, sec, "TlLoopToggle", "Looping", tl.looping);
-            let kr = prop_row(tree, sec, "TlKeysRow", "Keyframes");
-            let kl = kit::text_grow(
-                tree,
-                "TlKeys::lbl",
-                &format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len()),
-                11.5,
-                pk::MUTED,
-                FontKind::Mono,
-            );
-            let open_tl = kit::text_btn(tree, state, "Win_Timeline", None, "Open", false, 22.0, true, false, pk::PINK);
+            let kr = crate::insp_widgets::property_rows(tree, sec, "TlKeysRow", "Keyframes", 164.0, 4.0).1;
+            let counts = format!("{}p · {}r · {}s", tl.translation_keys.len(), tl.rotation_keys.len(), tl.scale_keys.len());
+            let kl = animation_picker(tree, state, "TimelinePickBtn", &counts, CompKind::Timeline);
+            let open_tl = kit::text_btn(tree, state, "TlOpenWindow", None, "Open", false, 22.0, true, false, pk::PINK);
             tree.add_child(kr, kl);
             tree.add_child(kr, open_tl);
-            tree.add_child(content, sec);
         }
     }
 
@@ -71,25 +77,7 @@ pub fn build_extended_components(tree: &mut UiTree, app: &App, state: &EditorSta
             open,
             Some(("CompMenu_Animator", ic::MORE_VERTICAL)),
         );
-        if open {
-            let sec = section_body(tree, "InspAnimBody");
-            let cr = prop_row(tree, sec, "AnimCtrlRow", "Controller");
-            let cl = kit::text_grow(tree, "AnimCtrlRow::v", &format!("{}.controller", ctrl.controller_name), 11.5, pk::HI, FontKind::Sans);
-            let open_an = kit::text_btn(tree, state, "Win_Animator", None, "Open Graph", false, 22.0, true, false, pk::PINK);
-            tree.add_child(cr, cl);
-            tree.add_child(cr, open_an);
-            let sr = prop_row(tree, sec, "AnimStateRow", "Active State");
-            let sl = kit::text_grow(
-                tree,
-                "AnimStateRow::v",
-                &format!("{} ({:.0}%) · {} params", ctrl.current_state, ctrl.normalized_time * 100.0, ctrl.parameters.len()),
-                11.0,
-                pk::OK,
-                FontKind::Mono,
-            );
-            tree.add_child(sr, sl);
-            tree.add_child(content, sec);
-        }
+        if open { animator::build(tree, state, content, ctrl); }
     }
 }
 

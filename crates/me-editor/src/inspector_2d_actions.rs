@@ -8,8 +8,10 @@ use crate::canvas_ops::{SORTING_LAYERS, edit_components};
 use crate::canvas_layout_actions::aspect;
 use crate::menu_engine::{MenuEntry, item};
 use crate::inspector_canvas_group_actions as groups;
-use crate::inspector_2d::{adaptive, inline_sprites, rect_scale, text_overflow};
+use crate::inspector_2d::{adaptive, inline_sprites, rect_scale, selection, text_overflow};
 use crate::inspector_image_fill_actions as fills;
+use crate::inspector_actions::{fields::edit_selection, multi_components::Value};
+use crate::state::CompKind as Kind;
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
@@ -22,7 +24,6 @@ use std::path::Path;
 
 // Keep the original button IDs stable for editor input replays.
 pub(crate) const ANCHOR_ROWS: [[usize; 4]; 4] = [[0, 1, 2, 7], [9, 3, 10, 11], [4, 5, 6, 12], [13, 14, 15, 8]];
-
 pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 16] = [
     ("Top Left", [0.0, 1.0], [0.0, 1.0]), ("Top Center", [0.5, 1.0], [0.5, 1.0]), ("Top Right", [1.0, 1.0], [1.0, 1.0]),
     ("Middle Center", [0.5; 2], [0.5; 2]),
@@ -50,17 +51,7 @@ pub(crate) fn anchor_name(rect: &RectTransform) -> &'static str {
     ANCHORS.iter().find(|(_, min, max)| rect.anchor_min == *min && rect.anchor_max == *max).map_or("Custom", |entry| entry.0)
 }
 
-pub(crate) fn binding_name(binding: &Binding) -> &'static str {
-    match binding {
-        Binding::None => "None",
-        Binding::SetText { .. } => "Set Text",
-        Binding::ToggleEntityActive { .. } => "Toggle Entity Active",
-        Binding::DemoCounterAndSwapSpriteOrder { .. } => "Swap Sprite Order & Counter",
-        Binding::ScriptCallback { .. } => "Script Callback",
-        Binding::SetButtonInteractable { .. } => "Set Button Interactable",
-        Binding::SetCanvasGroupState { .. } => groups::BINDING_NAME,
-    }
-}
+pub(crate) mod button;
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     let Some(picker) = state.canvas_picker.as_deref() else { return Vec::new() };
@@ -85,10 +76,11 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::rule_tile_actions::picker_entries(state, picker) { return entries; }
     if picker == crate::physics_2d::interpolation::PICK { return crate::physics_2d::interpolation::entries(state, &app.world); }
     if let Some(entries) = crate::physics_2d::component_picker::entries(state, app, picker) { return entries; }
+    if matches!(picker, "P2BodyMenu" | "P2ColliderMenu") { return crate::context_menus::build_component_context_menu(state, app); }
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_2d::inspector_ui_mask_actions::picker_entries(state, app, picker) { return entries; }
-    if let Some(entries) = groups::picker_entries(state, app, picker).or_else(|| fills::picker_entries(state, app, picker)) { return entries; }
+    if let Some(entries) = fills::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_nav_actions::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::canvas_binding_ui::picker_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::sprite_importer::picker_entries(picker) { return entries; }
@@ -109,7 +101,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         screen_match::SCALE | screen_match::MATCH => return screen_match::entries(state, app, picker),
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
-        "UiBtnActionPickBtn" => &["None", "Set Text", "Toggle Entity Active", "Swap Sprite Order & Counter", "Script Callback", "Set Button Interactable", groups::BINDING_NAME],
+        button::PICK => &button::NAMES,
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             return sprite_picker_entries(state, picker);
         }
@@ -193,6 +185,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if crate::inspector_2d::canvas_renderer::command(name, state, app) { return true; }
     if crate::inspector_2d::raycast_padding::command(name, state, app) { return true; }
+    if state.inspected_entities().len() > 1 && matches!(name, "OrderDecBtn" | "OrderIncBtn" | "SpriteSizeNaturalBtn") {
+        edit_selection(state, app, Kind::Sprite, |v| if let Value::Sprite(sprite) = v {
+            match name {
+                "OrderDecBtn" => sprite.order_in_layer = sprite.order_in_layer.saturating_sub(1),
+                "OrderIncBtn" => sprite.order_in_layer = sprite.order_in_layer.saturating_add(1),
+                _ => sprite.size = None,
+            }
+        });
+        return true;
+    }
     if adaptive::command(name, state, app) { return true; }
     if crate::inspector_drag_drop_actions::entry_command(name, state, app) { return true; }
     if crate::inspector_event_trigger::command(name, state, app) { return true; }
@@ -208,10 +210,6 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         state.open_menu = OpenMenu::CanvasPicker;
         return true;
     }
-    if matches!(name, groups::ADD | aspect::ADD) && state.open_menu == OpenMenu::Component {
-        state.close_menus();
-        return state.selected.is_some_and(|entity| if name == aspect::ADD { aspect::handle(name, state, app, entity) } else { groups::handle(name, state, app, entity) });
-    }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::inspector_2d::button_scripts::reveal(name, state, app, entity) { return true; }
     if rect_scale::command(name, state, app, entity) { return true; }
@@ -219,6 +217,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         && !matches!(name, "CanvasPingCameraBtn" | "CanvasPingFirstSelectedBtn") && object_locked(state, &app.world, entity) {
         return true;
     }
+    if state.inspected_entities().len() > 1 && crate::canvas_binding_ui::selection::command(name, state, app, entity) { return true; }
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
     if (matches!(name, text_overflow::WRAP | "UiAlignHPickBtn" | "CanvasEdit_UiText") || name.starts_with("CanvasPick_UiAlignHPickBtn_"))
         && matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_))) { return true; }
@@ -238,7 +237,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         }
         return true;
     }
-    if crate::inspector_raw_image::command(name, state, app, entity) { return true; }
+    if crate::inspector_raw_image::command(name, state, app) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
@@ -252,15 +251,16 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     }
     if let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
-        if object_locked(state, &app.world, entity) { return true; }
+        if state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) { return true; }
         if matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax") && !auto_size_editable(state, &app.world, entity) { return true; }
-        if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
-        if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         let camera_field = field == "CamOrthoSize" || PIXEL_CAMERA_FIELDS.contains(&field);
         if camera_field && !camera::editable(state, app, entity) { return true; }
+        if state.inspected_entities().len() > 1 && selection::begin(state, app, field) { return true; }
+        if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
+        if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field)
             && (!camera_field || state.camera_field_owner.is_some_and(|(owner, _)| owner == entity)) { return true; }
-        if groups::is_alpha_field(field) && state.locked_entities.contains(&entity.to_bits()) { return true; }
+        if (groups::is_alpha_field(field) || button::field(field)) && state.locked_entities.contains(&entity.to_bits()) { return true; }
         if let Some(value) = groups::field_value(&app.world, entity, field).or_else(|| field_edit(&app.world, entity, field, None).map(|(value, _)| value)) {
             state.focused_input = FocusedInput::InspectorCanvas;
             state.focus_panel = FocusPanel::Inspector;
@@ -348,30 +348,10 @@ pub(crate) fn button_add_reason(state: &EditorState, app: &App, entity: Option<E
 
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
     if object_locked(state, &app.world, entity) { return; }
-    if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); return; }
-    let world = &app.world;
-    let mut edits = Vec::new();
-    if kind != "Sprite" && world.get::<RectTransform>(entity).is_none() {
-        let rect = if kind == "Canvas" { crate::canvas_ops::stretch_rect() } else { RectTransform::default() };
-        edits.push(Edit::Rect(Some(rect)));
-    }
-    match kind {
-        "Sprite" if world.get::<SpriteRenderer>(entity).is_none() => edits.push(Edit::Sprite(Some(SpriteRenderer::default()))),
-        "Canvas" if world.get::<UiCanvas>(entity).is_none() => {
-            if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
-            edits.push(Edit::Canvas(Some(UiCanvas::default())));
-        }
-        "RawImage" if crate::inspector_raw_image::add_reason(state, app, Some(entity)).is_empty() => edits.push(Edit::RawImage(Some(me_scene::UiRawImage::default()))),
-        "Image" if world.get::<me_scene::UiRawImage>(entity).is_none() && world.get::<UiImage>(entity).is_none() => edits.push(Edit::Image(Some(UiImage::default()))),
-        "Text" if world.get::<UiText>(entity).is_none() => edits.push(Edit::Text(Some(UiText::default()))),
-        "Button" if button_add_reason(state, app, Some(entity)).is_empty() => {
-            if world.get::<UiImage>(entity).is_none() { edits.push(Edit::Image(Some(UiImage::default()))); }
-            edits.push(Edit::Button(Some(UiButton::default())));
-        }
-        _ => return,
-    }
-    edit_components(state, app, entity, "Add 2D Component", edits);
-    if kind != "Sprite" { state.set_rect_tool(true); }
+    if matches!(kind, "Sprite" | "Image" | "RawImage" | "Text" | "Button" | "Canvas" | "CanvasScaler" | "CanvasGroup") {
+        crate::inspector_actions::multi_components::add(state, app, vec![entity], &format!("Add2D_{kind}"));
+        if kind != "Sprite" { state.set_rect_tool(true); }
+    } else if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); }
 }
 
 fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
@@ -427,6 +407,10 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
     let world = &app.world;
     let edit = match picker {
         "RectAnchorPresetBtn" => {
+            if state.inspected_entities().len() > 1 {
+                if let Some(index) = index { selection::preset(state, app, index); }
+                return;
+            }
             use crate::canvas_layout_actions::{allows_rect_field, driven_parent};
             if driven_parent(app, entity).is_some() || !allows_rect_field(app, entity, "RectAnchorPresetBtn") { return; }
             let Some(original) = world.get::<RectTransform>(entity).copied() else { return };
@@ -447,11 +431,27 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Rect(Some(rect))
         }
         "SortingLayerPickBtn" => {
-            let (Some(mut sprite), Some(layer)) = (world.get::<SpriteRenderer>(entity).cloned(), index.and_then(|i| SORTING_LAYERS.get(i))) else { return };
+            let Some(layer) = index.and_then(|i| SORTING_LAYERS.get(i)) else { return; };
+            if state.inspected_entities().len() > 1 {
+                return edit_selection(state, app, Kind::Sprite, |v| if let Value::Sprite(sprite) = v { sprite.sorting_layer = (*layer).into(); });
+            }
+            let Some(mut sprite) = world.get::<SpriteRenderer>(entity).cloned() else { return; };
             sprite.sorting_layer = (*layer).into();
             Edit::Sprite(Some(sprite))
         }
         "CamProjPickBtn" | "CamClearFlagsPickBtn" => {
+            if state.inspected_entities().len() > 1 {
+                if !matches!(index, Some(0 | 1)) { return; }
+                crate::inspector_actions::fields::edit_selection(state, app, Kind::Camera, |v| {
+                    let Value::Camera(camera) = v else { return; };
+                    if picker == "CamProjPickBtn" {
+                        camera.projection = if index == Some(1) { CameraProjection::Orthographic } else { CameraProjection::Perspective };
+                    } else {
+                        camera.clear_flags = if index == Some(1) { CameraClearFlags::SolidColor } else { CameraClearFlags::Skybox };
+                    }
+                });
+                return;
+            }
             if state.camera_picker_owner.take().is_some_and(|owner| owner != entity)
                 || !matches!(index, Some(0 | 1)) || !camera::editable(state, app, entity) { return; }
             let Some(mut camera) = world.get::<Camera3D>(entity).copied() else { return };
@@ -472,31 +472,19 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Scaler(Some(scaler))
         }
         "UiAlignHPickBtn" | "UiAlignVPickBtn" => {
-            let Some(mut text) = world.get::<UiText>(entity).cloned() else { return };
-            if picker == "UiAlignHPickBtn" {
-                text.h_align = [UiTextAlignH::Left, UiTextAlignH::Center, UiTextAlignH::Right][index.unwrap_or(0).min(2)];
-            } else {
-                text.v_align = [UiTextAlignV::Top, UiTextAlignV::Middle, UiTextAlignV::Bottom][index.unwrap_or(0).min(2)];
+            let Some(index @ 0..=2) = index else { return; };
+            let set = |text: &mut UiText| {
+                if picker == "UiAlignHPickBtn" { text.h_align = [UiTextAlignH::Left, UiTextAlignH::Center, UiTextAlignH::Right][index]; }
+                else { text.v_align = [UiTextAlignV::Top, UiTextAlignV::Middle, UiTextAlignV::Bottom][index]; }
+            };
+            if state.inspected_entities().len() > 1 {
+                return edit_selection(state, app, Kind::UiText, |v| if let Value::Text(text, _) = v { set(text); });
             }
+            let Some(mut text) = world.get::<UiText>(entity).cloned() else { return; };
+            set(&mut text);
             Edit::Text(Some(text))
         }
-        "UiBtnActionPickBtn" => {
-            let Some(mut button) = world.get::<UiButton>(entity).cloned() else { return };
-            let was_group = matches!(button.on_click, Binding::SetCanvasGroupState { .. });
-            if index == Some(5) && matches!(button.on_click, Binding::SetButtonInteractable { .. }) || index == Some(6) && was_group { return; }
-            if (was_group || index == Some(6)) && state.locked_entities.contains(&entity.to_bits()) { return; }
-            button.on_click = match index {
-                Some(1) => Binding::SetText { target_name: String::new(), template: "{clicks}".into() },
-                Some(2) => Binding::ToggleEntityActive { target_name: String::new() },
-                Some(3) => Binding::DemoCounterAndSwapSpriteOrder { counter_text_name: String::new(), sprite_entity_name: String::new(), alt_order: 10 },
-                Some(4) => Binding::ScriptCallback { fn_name: String::new() },
-                Some(5) => Binding::SetButtonInteractable { target_name: String::new(), interactable: false },
-                Some(6) => groups::new_binding(),
-                _ => Binding::None,
-            };
-            if was_group || index == Some(6) { groups::write_binding(state, app, entity, button); return; }
-            Edit::Button(Some(button))
-        }
+        button::PICK => return button::select(state, app, entity, index),
         "SpriteAssetPickBtn" | "UiImgSpritePickBtn" => {
             crate::inspector_2d::sprite_browser::command(state, app, picker, value);
             return;
@@ -567,6 +555,16 @@ pub(crate) fn load_sprite_reference(state: &mut EditorState, path: &Path, slice:
 }
 
 pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
+    if state.inspected_entities().len() > 1 {
+        if state.inspected_entity() != Some(entity) || !selection::asset_editable(state, app, picker)
+            || state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) { return; }
+        let kind = if picker == "SpriteAssetPickBtn" { Kind::Sprite } else { Kind::UiImage };
+        return edit_selection(state, app, kind, |value| match value {
+            Value::Sprite(s) => (s.sprite_guid, s.sprite_path, s.sprite_slice_id) = reference.clone(),
+            Value::Image(i) => (i.sprite_guid, i.sprite_path, i.sprite_slice_id) = reference.clone(),
+            _ => {}
+        });
+    }
     if state.inspected_entity() != Some(entity) || object_locked(state, &app.world, entity) { return; }
     if let Some(guid) = reference.0 {
         use me_anim::anim2d::{SpriteFrameRef, TrackProperty2D, TrackValue2D};
@@ -595,7 +593,7 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
         if count == 0 { return false; }
         let current = fields.iter().position(|(name, _)| {
             if state.focused_input == FocusedInput::InspectorNumber {
-                return name.strip_prefix("Scrub_").is_some_and(|axis| state.numeric_field.as_deref() == Some(axis));
+                return crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field));
             }
             let focus = if state.focused_input == FocusedInput::InspectorCanvas { state.numeric_field.as_deref() } else { state.canvas_controls.focus.as_deref() };
             focus == Some(name.as_str()) || focus == Some(aspect::FIELD) && name == aspect::RATIO
@@ -644,8 +642,8 @@ pub(crate) fn tab_field(state: &mut EditorState, app: &mut App, reverse: bool) -
     } else if let Some(field) = sprite_neighbor { adaptive::reveal_tab(state, field); }
     if crate::insp_widgets::shared_tab_control(&field) {
         state.canvas_controls.focus = Some(field.clone());
-        if let Some(axis) = field.strip_prefix("Scrub_") {
-            crate::inspector_actions::begin_transform_edit(state, app, axis);
+        if let Some(id) = crate::insp_widgets::number_control(&field) {
+            crate::inspector_actions::begin_number_edit(state, app, id);
         } else if field == "Particle2DFoldComponent" {
             crate::inspector_particle_2d::focus_component(state);
         }
@@ -685,7 +683,10 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_ik2d::input::commit_field(state, app, &field) { return; }
     let replace = std::mem::take(&mut state.canvas_replace_draft);
     if crate::inspector_2d::raycast_padding::commit(&field, state, app) { return; }
-    if controls::SOFTNESS.contains(&field.as_str()) {
+    if crate::inspector_standard_control_actions::selection::finish(state, app, &field, replace) { return; }
+    if controls::selection::finish(state, app, &field, replace) { return; }
+    if selection::finish(state, app, &field, replace) { return; }
+    if controls::SOFTNESS.contains(&field.as_str()) || controls::NORM.contains(&field.as_str()) {
         state.ime_preedit.clear();
         if replace && let Some(owner) = state.inspected_entity()
             && controls::value(&app.world, owner, &field).as_deref() == Some(state.numeric_draft.as_str()) { return; }
@@ -696,7 +697,8 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::sprite_authoring_ui::unchanged_input(state, &field) { return; }
     if crate::inspector_skin2d::commit_field(state, &field) { return; }
     if crate::lighting_2d_actions::commit_field(state, app, &field) { return; }
-    if crate::animator_override_layers::commit_field(state, app, &field)
+    if crate::inspector_components::animator::graph::commit_field(state, app, &field)
+        || crate::animator_override_layers::commit_field(state, app, &field)
         || crate::animator_sub_state_machine::commit_field(state, app, &field)
         || crate::inspector_anim2d::blend::commit_field(state, app, &field) { return; }
     if field == crate::animator_override_preview::WEIGHT {
@@ -743,10 +745,11 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
         return;
     }
     if field == "CamOrthoSize" { state.camera_field_owner = None; }
+    if button::field(&field) && state.locked_entities.contains(&entity.to_bits()) { return; }
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if controls::edit_field(state, app, entity, &field, &draft) { return; }
-    if crate::canvas_layout_actions::commit_field(state, app, entity, &field) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
+    if crate::canvas_layout_actions::commit_field(state, app, entity, &field, replace) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {
             use me_anim::anim2d::{TrackProperty2D, TrackValue2D};
@@ -764,7 +767,7 @@ fn auto_size_editable(state: &EditorState, world: &World, entity: Entity) -> boo
         && !matches!(text_overflow::input_role(world, entity), Some(text_overflow::InputRole::Body(_)))
 }
 
-fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -> Option<(String, Edit)> {
+pub(crate) fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -> Option<(String, Edit)> {
     fn float(value: &mut f32, draft: Option<&str>, range: std::ops::RangeInclusive<f32>) -> Option<String> {
         let before = value.to_string();
         if let Some(input) = draft {
@@ -863,11 +866,16 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
             };
             (old, Edit::Text(Some(v)))
         }
-        "ActionTarget" | "ActionTemplate" | "ActionCounter" | "ActionSprite" | "ActionOrder" | "ActionScript" => {
+        id if button::field(id) => {
             let mut v = world.get::<UiButton>(entity)?.clone();
             let old = match (&mut v.on_click, field) {
                 (Binding::SetText { target_name, .. } | Binding::ToggleEntityActive { target_name } | Binding::SetButtonInteractable { target_name, .. } | Binding::SetCanvasGroupState { target_name, .. }, "ActionTarget") => text(target_name, draft),
                 (Binding::SetText { template, .. }, "ActionTemplate") => text(template, draft),
+                (Binding::SetCanvasGroupState { alpha: Some(alpha), .. }, groups::ACTION_ALPHA) => {
+                    let old = alpha.to_string();
+                    if let Some(draft) = draft { *alpha = groups::alpha_draft(draft)?; }
+                    old
+                }
                 (Binding::DemoCounterAndSwapSpriteOrder { counter_text_name, .. }, "ActionCounter") => text(counter_text_name, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { sprite_entity_name, .. }, "ActionSprite") => text(sprite_entity_name, draft),
                 (Binding::DemoCounterAndSwapSpriteOrder { alt_order, .. }, "ActionOrder") => integer(alt_order, draft)?,
@@ -882,7 +890,8 @@ fn field_edit(world: &World, entity: Entity, field: &str, draft: Option<&str>) -
             let old = match field {
                 "RectRotZ" => float(&mut r.rotation_degrees, draft, f32::MIN..=f32::MAX)?,
                 "RectPosX" | "RectPosY" => float(&mut r.anchored_position[axis], draft, wide)?,
-                "RectWidth" | "RectHeight" => float(&mut r.size_delta[axis], draft, 0.0..=1_000_000.0)?,
+                "RectDeltaX" | "RectDeltaY" if r.anchor_min[axis] < r.anchor_max[axis] => float(&mut r.size_delta[axis], draft, wide)?,
+                "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" => float(&mut r.size_delta[axis], draft, 0.0..=1_000_000.0)?,
                 "AnchorMinX" | "AnchorMinY" => float(&mut r.anchor_min[axis], draft, 0.0..=r.anchor_max[axis])?,
                 "AnchorMaxX" | "AnchorMaxY" => float(&mut r.anchor_max[axis], draft, r.anchor_min[axis]..=1.0)?,
                 "PivotX" | "PivotY" => float(&mut r.pivot[axis], draft, 0.0..=1.0)?,

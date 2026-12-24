@@ -21,7 +21,7 @@ pub(super) fn disabled(truth: &Truth, editor: &mut Editor, evidence: &mut Value)
     let reason = apply::scope_reason(&editor.app, &editor.state, entity, &scope);
     evidence["apply_enabled"] = json!(reason.is_none());
     evidence["apply_reason"] = json!(reason);
-    evidence["revert_enabled"] = json!(prefab_ops::revertible(&editor.state, source));
+    evidence["revert_enabled"] = json!(prefab_ops::revertible(&editor.state, entity, source));
     let prior = Snapshot::read(truth, editor)?;
     let path = editor.state.project_root.join(&truth.asset("V1")?.path);
     let instantiate = editor.state.open_prefab_asset(&path, &mut editor.app, me_base::Vec3::ZERO);

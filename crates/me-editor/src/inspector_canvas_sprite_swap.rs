@@ -23,7 +23,7 @@ pub(crate) const TOGGLE_VIEW_ID: u32 = 9;
 pub(crate) enum Control { Button, Toggle }
 
 impl Control {
-    const fn key(self) -> &'static str { match self { Self::Button => "Button", Self::Toggle => "Toggle" } }
+    pub(crate) const fn key(self) -> &'static str { match self { Self::Button => "Button", Self::Toggle => "Toggle" } }
     pub(crate) const fn view_id(self) -> u32 { match self { Self::Button => BUTTON_VIEW_ID, Self::Toggle => TOGGLE_VIEW_ID } }
 
     pub(crate) fn read(self, world: &World, e: Entity) -> Option<(Mode, &CanvasSpriteSlots, Option<&CanvasSpriteSlots>)> {
@@ -61,7 +61,7 @@ fn field(id: &str) -> Option<(Control, Field)> {
     Some((kind, field))
 }
 
-fn slots(value: &CanvasSpriteSlots) -> [&Option<me_scene::CanvasSpriteRef>; 5] {
+pub(crate) fn slots(value: &CanvasSpriteSlots) -> [&Option<me_scene::CanvasSpriteRef>; 5] {
     [&value.normal, &value.hovered, &value.focused, &value.pressed, &value.disabled]
 }
 
@@ -130,7 +130,10 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
     let Some((mode, _, _)) = kind.read(&app.world, e) else { return Some(Vec::new()); };
     let entries = |index: usize, label: &str, selected| item_ex(format!("CanvasPick_{picker}_{index}"), None, label, "", true, selected);
     Some(match field {
-        Field::Mode => MODES.iter().enumerate().map(|(index, label)| entries(index, label, index == mode as usize)).collect(),
+        Field::Mode => {
+            let same = state.inspected_entities().iter().all(|&owner| kind.read(&app.world, owner).is_some_and(|v| v.0 == mode));
+            MODES.iter().enumerate().map(|(index, label)| entries(index, label, same && index == mode as usize)).collect()
+        }
         Field::State => {
             let (_, current) = preview(state, &app.world, e, kind);
             STATES.iter().enumerate().map(|(index, (_, label))| entries(index, label, index == current)).collect()
@@ -140,6 +143,21 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
     })
 }
 
+pub(crate) fn is_slot(id: &str) -> bool { matches!(field(id), Some((_, Field::Slot(_)))) }
+
+fn writable(state: &EditorState, app: &App, kind: Control, field: Field) -> bool {
+    !state.is_playing && !state.is_paused && !state.inspected_entities().is_empty()
+        && state.inspected_entities().iter().all(|&owner| !state.locked_entities.contains(&owner.to_bits()) && kind.read(&app.world, owner).is_some_and(|v| field == Field::Mode || v.0 == Mode::SpriteSwap))
+}
+
+pub(crate) fn drop_sprite(state: &mut EditorState, app: &mut App, id: &str, path: &std::path::Path, slice: u32) {
+    let Some((kind, Field::Slot(i))) = field(id) else { return };
+    let Some(e) = state.inspected_entity() else { return };
+    if writable(state, app, kind, Field::Slot(i)) && let Some(reference) = crate::inspector_2d_actions::load_sprite_reference(state, path, slice) {
+        edit(state, app, e, kind, Change::Slot(i, Some(reference)));
+    }
+}
+
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     let (picker, value) = choice(name).map_or((name, None), |(picker, value)| (picker, Some(value)));
     let Some((kind, field)) = field(picker) else { return false; };
@@ -147,7 +165,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     if field != Field::Mode && mode != Mode::SpriteSwap { return true; }
     if value.is_some() && (active_picker(state) != Some(picker) || state.canvas_swap.picker_owner != Some(e)) { return true; }
     let edits = matches!(field, Field::Mode | Field::Slot(_) | Field::Clear(_));
-    if edits && (state.is_playing || state.locked_entities.contains(&e.to_bits())) { return true; }
+    if edits && !writable(state, app, kind, field) { return true; }
     let focus = if let Field::Clear(i) = field { id(kind, Field::Slot(i)) } else { picker.into() };
     state.canvas_controls.focus = Some(focus);
     state.focus_panel = FocusPanel::Inspector;
@@ -167,7 +185,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         (Field::Mode, Some(value)) => {
             state.close_menus();
             let next = match value { "0" => Mode::ColorTint, "1" => Mode::SpriteSwap, _ => return true };
-            if next != mode { edit(state, app, e, kind, Change::Mode(next)); }
+            if next != mode || state.inspected_entities().len() > 1 { edit(state, app, e, kind, Change::Mode(next)); }
         }
         (Field::Slot(i), Some(value)) => {
             state.close_menus();
@@ -197,16 +215,25 @@ enum Change { Mode(Mode), Slot(usize, Option<me_scene::CanvasSpriteRef>) }
 
 fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Control, change: Change) {
     let label = match &change { Change::Mode(_) => "Change Canvas Transition", Change::Slot(_, Some(_)) => "Set Canvas State Sprite", Change::Slot(_, None) => "Clear Canvas State Sprite" };
-    let apply = |mode: &mut Mode, shared: &mut CanvasSpriteSlots, on: Option<&mut CanvasSpriteSlots>| match change {
-        Change::Mode(next) => { *mode = next; true }
+    let apply = |mode: &mut Mode, shared: &mut CanvasSpriteSlots, on: Option<&mut CanvasSpriteSlots>| match &change {
+        Change::Mode(next) => { *mode = *next; true }
         Change::Slot(i, value) => {
-            let target = if i < 5 { shared } else { on.unwrap() };
+            let target = if *i < 5 { shared } else { on.unwrap() };
             let slot = &mut *[&mut target.normal, &mut target.hovered, &mut target.focused, &mut target.pressed, &mut target.disabled][i % 5];
-            if *slot == value { return false; }
-            *slot = value;
+            if slot == value { return false; }
+            slot.clone_from(value);
             true
         }
     };
+    if state.inspected_entities().len() > 1 {
+        use crate::{inspector_actions::multi_components::Value, state::CompKind};
+        let component = match kind { Control::Button => CompKind::UiButton, Control::Toggle => CompKind::Standard(crate::inspector_standard_control_actions::Kind::Toggle) };
+        return crate::inspector_actions::fields::edit_selection(state, app, component, |v| match v {
+            Value::Button(b) => { apply(&mut b.transition, &mut b.sprites, None); }
+            Value::Toggle(t) => { apply(&mut t.transition, &mut t.sprites, Some(&mut t.on_sprites)); }
+            _ => {}
+        });
+    }
     let component = match kind {
         Control::Button => {
             let mut v = app.world.get::<UiButton>(e).unwrap().clone();

@@ -205,6 +205,7 @@ pub(crate) fn open(state: &mut EditorState, path: &Path) {
         return;
     }
     crate::control_actions::inspect_asset(state, path.to_owned());
+    crate::asset_db::material_inspector::leave(state);
     state.focus_panel = FocusPanel::Project;
     state.open_dock_panel("inspector", "Inspector", &["lighting"]);
     state.material_asset_inspection.take();

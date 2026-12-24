@@ -2,7 +2,7 @@
 
 ## 交付结果
 
-截至 2026-12-20，表中结果按实际验证的平台和候选版本记录。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
+截至 2026-12-24，表中结果按实际验证的平台和候选版本记录（含 E01–E677 与编辑器交互 `06af644` 更新）。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
 
 ### 启动与 Project
 
@@ -119,11 +119,27 @@
 | Android 工具链和打包 | Windows 下按 ABI 设置 QuickJS 所需的 NDK 目标、API 26 和头文件。预检与编译共用宿主 LLVM 和 NDK 的 DLL 搜索路径。缺库时在生成 Gradle 工程前返回 4。通过 editor-build 生成 ARM64 Debug APK，核对 2 个启用场景、15 项资产、v1 与 v2 签名、16 KiB 对齐。 | 隔离缓存，需 SDK 35、NDK r27c、Gradle 8.10.2、AGP 8.7.2 与宿主 libclang。实测 `LIBCLANG_PATH` 指向 NDK 29 的宿主 DLL，目标仍用 r27c。AGP 元数据有 v1 签名警告。x86_64 只复核参数，本次未装机或测发布签名。 |
 | Windows Hub | Windows 离线发布 21 项检查通过，涵盖四个模板、创建、导入、重启和中断恢复。后台核对默认场景，点击前再次校验。新项目定位到选中行，刷新保留滚动。目录短暂占用限时重试，替换后不误删。 | 仅测本机卷。未验证网络共享卷、远程更新和真实设备的文件占用。 |
 
+### 多选 Inspector 与 Canvas 交互（`hub_32826711`）
+
+截至 2026-12-24，编辑器交互更新至 `06af644`。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
+
+| 能力 | 已确认的结果 | 验证边界 |
+| --- | --- | --- |
+| 实体组件 Inspector | 支持固定选区、搜索添加缺失组件、复制与粘贴组件、重置和移除。多选时显示公共属性，混合值用横线标识。可精确输入或拖动单轴，按对象保留比例和未改通道。覆盖 Transform、Rect Transform、渲染、材质、灯光、相机、物理、音频和动画。可批量指定材质与贴图、音频、Timeline 和 Animator 资产。 | Windows Debug。实测输入、批量撤销、取消、锁定和三档宽度离屏布局。各组件可编辑字段仍有差异。未逐组件与 Unity 做像素比对。[交互](../crates/me-editor/src/inspector_multi.rs) · [验证范围](testing-batches.md) |
+| 2D 与 Canvas 多选 | 支持 Sprite、Image 填充与透明度命中、Text 字体栈、Button 单击事件、Canvas Group 透明度与交互开关、Raw Image 纹理、着色和 UV 矩形。可在一次撤销中恢复每个对象的原值。 | Windows Debug。验证了混合值、无效 UV、资源失效和拖动中切换选区。固定 Inspector 与顶部 Component 菜单分别使用固定对象和层级选区。 |
+| Canvas 与 Canvas Scaler | 可批量增删组件、复制粘贴设置、切换渲染模式、拖入相机、调整排序、像素吸附和导航。支持按屏幕尺寸缩放与固定像素尺寸。自动分配首选控件时，各画布按层级选取自己的可聚焦子控件。任一画布没有可用目标时，整组保持原值。 | Windows Debug。粘贴保留各目标的相机与首选控件绑定。切换模式保留隐藏值。世界空间不使用缩放器与像素吸附。验证了锁定选区、批量撤销、保存重开以及 200、320、440 像素下的单选和多选布局。 |
+| Canvas 像素吸附与 Raw Image | 编辑器与 Player 使用相同的绘制边界、裁剪和点击判定。旧纹理的 `.meta` 省略 `max_size` 时读取默认值 4096，保留原 GUID、颜色空间和 mip 设置。像素吸附示例的 Windows 包包含主场景、默认开启、显式关闭及无画布四个场景。 | Windows Debug。640×360 和 480×270 下，两端共有的 34 帧和 82 次点击记录逐项一致。编辑器另验 8 项撤销与重做。相机空间、世界空间和 Scene 预览与历史版 `c7eefdd` 的 20 帧逐像素一致，点击与投影记录相同。 |
+| Canvas 标准控件 | 可批量添加、复制、粘贴、重置和移除 Slider、Scrollbar、Toggle、Toggle Group、Dropdown。可编辑滑杆量程和方向、滚动条轴向、互斥开关、下拉值和占位文字。多选可增删、排序下拉选项，修改图标和本地化键。Slider、Toggle 和 Dropdown 支持按类型编辑值变化事件及各五种状态色，Toggle 支持开关两组共十个图片槽。 | Windows Debug。粘贴保留各自的子节点引用，关联修改可一次撤销。绑定 Scroll Rect 的滚动条进度与大小只读。下拉列表只编辑共有行，保留较长列表的尾部。回调类型不同时需先统一类型。互斥冲突显示原因，涉及锁定对象时整体取消。 |
+| 遮罩与图形效果 | Mask 支持多选切换启用、显示遮罩图形和调整透明度阈值。Rect Mask 2D 可批量修改四边补距和双轴柔化。Shadow 与 Outline 可批量修改颜色通道、阴影偏移和描边宽度。支持组件复制、粘贴和整组撤销。 | Windows Debug。验证了混合值、依赖补齐、无效输入和取消预览。单选播放中可临时调整补距，柔化只读。 |
+| 滚动与输入 | Scroll Rect 可按每个视口的溢出范围定位内容。Input Field 支持批量修改文本、字符上限、输入类型、状态色、值变化及提交事件。粘贴保留各对象的绑定，修改样式时保留自定义子文本。 | Windows Debug。播放中单选可临时调整滚动位置。停止播放后恢复原值和历史。输入法验证使用合成事件，未验证系统候选窗。 |
+| Canvas 预制体 | 可从覆盖列表定位折叠字段，查看标记、右键还原或写回源文件。根画布内嵌的缩放设置与独立 Canvas Scaler 可分别定位、还原和写回。支持 Canvas Group 四个属性、Image 填充方式、起点、填充量和顺时针方向，以及遮罩、图形效果、布局和标准控件的相应字段。 | Windows Debug。双实例验证了撤销、锁定保护、写回后重开及保留另一实例的覆盖与源文件 GUID。嵌套父资源与变体还原缩放设置后保留排序覆盖，子资源与基资源内容未变。Image 填充在 200、259、260、320、440 像素宽度下通过输入及还原检查。原生 Shift 拖动和 Alt+Tab 切换待验收。 |
+| Canvas 自动布局 | Layout Element、水平、垂直和网格布局组、Content Size Fitter 与 Aspect Ratio Fitter 可批量编辑公共属性。切换布局时保留每个对象的设置。支持混合值、约束数量、宽高比校验、依赖补齐和整组撤销。 | Windows Debug。烘焙与对象诊断保留在单选。验证了固定目标、取消预览和停止播放后的恢复。自动布局、内容适配、宽高比创作及控件回放通过。 |
+
 ### 其他专项结果
 
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
-| 项目场景与运行切换 | 构建设置和项目设置共用可撤销的场景列表，支持排序、启用、重连和启动预检。切换失败时保留原场景。保存会保留清单外围注释、未知字段并创建备份。 | Windows Debug 场景列表 16/16。备份位置为 `tmp/docs-artifacts/builds/meproject.ron.bak`。检测到外部改写或无法安全保留的列表内扩展时拒绝覆盖。 |
+| 项目场景与运行切换 | 构建设置和项目设置共用可撤销的场景列表，支持排序、启用、撤销、重连和启动预检。切换失败时保留原场景。保存时将上一次清单备份到 `tmp/docs-artifacts/builds/meproject.ron.bak`；`origin/rewrite/v2` 记录保留外围注释、未知字段并拒绝无法安全保留的扩展或外部改写，`hub_32826711` 阶段验证记录重写清单不保留注释和未知字段。 | Windows Debug 场景列表 16/16。 |
 | 2D 排序与物理 | 排序组覆盖层级编辑、脚本和旧场景读取。单向平台支持从下方穿过和从上方落地。 | 排序组 7/7，单向平台 12/12。Windows 无窗口验证。 |
 | GPU 实时分析 | Editor 与 Player 接入 GPU 计时。RX 6800 XT／Vulkan 上，64 次读回全部收到信号，63 帧有非零时间戳。帧调试捕获与恢复、计算通道和禁用模式通过离屏验证。 | Debug 定向测试。全零计数按异常处理，未验证 Release 性能开销和原生窗口交互。 |
 | Canvas 图文混排 | 两档分辨率下，编辑器和播放器各通过 50 项，50 对画面逐像素一致。文本链接两端各通过 20 项。 | Windows 冻结版本，覆盖资源替换、链接命中和事件顺序。 |
@@ -153,7 +169,7 @@
 | 06 Canvas 基础 | 创建 Canvas／Image／Text，通过 Rect Transform、Canvas Scaler 和渲染模式面板配置锚点、缩放、Overlay、相机空间和世界空间。Game 与 Player 走共享呈现、布局和命中。 | Editor／Player **部分**。基础、布局和焦点有批次实测；各模式的全部原生输入组合缺总签收。见台账批次 6～9，`task_071f710d`。[创建入口](../crates/me-editor/src/canvas_menus.rs) · [共享桥](../crates/me-ui-bridge/src/lib.rs) · [台账](testing-batches.md) |
 | 06 Canvas Inspector | 手动布局的 Rect Transform 并排编辑位置／尺寸或边距，可展开锚点。Image 显示源图预览，Text 分组编辑字体、对齐和溢出，InputField 显示文本对象名。Image 和 Sprite Renderer 可搜索项目或场景引用的精灵与切片。常用 UI 颜色支持 HSV、RGBA、十六进制和预设色。 | Windows Editor **部分**。在 200／368／424 像素面板回放布局和交互，验证切片绑定、清空与撤销、颜色拖动合并和非法输入。离屏截图用 `--capture-editor`，选中 Image 后可加 `--inspector-picker image` 或 `color`。屏幕取色、跨 DPI 原生操作待验，未覆盖完整 TMP 排版和 UI 材质编辑。[交互用例](../crates/me-editor/src/inspector_shared_controls_tests.rs) |
 | 06 自动布局与滚动 | 水平／垂直／网格布局、Layout Element、Content Size Fitter、Aspect Ratio Fitter、ScrollRect、Scrollbar、CanvasGroup。组件 Inspector 配置，Game 可验证滚动和输入门控。 | Editor／Player **部分**。自动布局、内容自适应和 CanvasGroup 有双端记录；Aspect Ratio Fitter 固定 Release 见 `task_52e180ed`；Scrollbar 归档和 Prefab 绑定见 `task_889f21fb`、`task_ae36781a`，独立整单签收缺回执。[组件菜单](../crates/me-editor/src/canvas_menus.rs) · [台账](testing-batches.md) |
-| 06 标准控件与焦点 | Button、Toggle、Slider、Dropdown、InputField，指针捕获、焦点导览、键盘／手柄确认与 CanvasGroup 门控。通过 Inspector 与 Game，离屏入口 `--verify-canvas-standard-controls`、`--verify-canvas-focus`。 | Editor／Player **部分**。台账批次 9、11、13 记录双端矩阵，原生 IME、DPI 与失焦按对应任务记录。[入口](../crates/me-editor/src/headless_canvas.rs) · [台账](testing-batches.md) |
+| 06 标准控件与焦点 | Button、Toggle、Slider、Dropdown、InputField，指针捕获、焦点导览、键盘／手柄确认与 CanvasGroup 门控。Canvas Inspector 采用统一深色组件栏、属性列和事件参数区。Rect Transform 支持分轴编辑、折叠锚点和 4×4 锚点预设。通过 Inspector 与 Game，离屏入口 `--verify-canvas-standard-controls`、`--verify-canvas-focus`。 | Editor／Player **部分**。台账批次 9、11、13 记录双端矩阵，原生 IME、DPI 与失焦按对应任务记录。[入口](../crates/me-editor/src/headless_canvas.rs) · [台账](testing-batches.md) |
 | 06 图像填充、遮罩与特效 | Image 条形／径向 Fill、Alpha 命中、RectMask2D 含软边、图像 Stencil 遮罩、Shadow／Outline。Image、Mask 与效果组件 Inspector，Game 中采样和命中；离屏入口含 `--verify-canvas-image-fill`、`--verify-canvas-image-alpha-hit`。 | Editor／Player **部分**。Image Alpha 在 `57029e4` 的 AH-01～07 双端通过，Cook 最终对账一致；图像遮罩 `task_3f81d152` 与 CGE 联验，软边及各效果验收按专项。见 `task_6cb0982d`、`task_0400124b`。[入口](../crates/me-editor/src/headless_canvas.rs) · [台账](testing-batches.md) |
 | 06 Sprite Swap | Button／Toggle 各状态切片、ColorTint、图集重打包与缺图回退；Inspector 和 `--verify-canvas-sprite-swap`。 | Editor／Player／Windows Cook **签收**。运行矩阵 `4203219`，SS-04 三帧采用 `50f0525`，视觉 `task_82d5fee5` 无待项。[台账](testing-batches.md#canvas-spriteswap--release-双端与-ss-04-视觉收口) |
 | 06 文本与项目字体 | 项目字体导入、字体栈回退、文本溢出、内联精灵和链接解析／命中。项目字体设置、Text Inspector、Game 及 `--verify-canvas-text-links`。 | Editor／Player **部分**。项目字体 FA-01～08 整单复审含 Web 首帧，`task_4bbc6c87`；内联精灵 Windows Release 双端与独立包见 `task_57e18577`；链接解析／命中见 `task_15412f5c`，链接与溢出缺完整联合签收。[字体入口](../crates/me-editor/src/font_settings_ui.rs) · [台账](testing-batches.md) |
@@ -177,14 +193,14 @@
 
 | 索引与能力 | 基线范围与可达入口 | 宿主、验收与证据 |
 | --- | --- | --- |
-| 12 场景、序列化和编辑循环 | 项目场景列表、RON／二进制、历史档解码及稳定引用；Hierarchy／Inspector、场景打开与保存、Play／Stop 快照、撤销／重做；Player 可从工程或发布包加载。 | Editor／Player **部分**。台账 M1.5、批次 3、各组件往返及包内用例分开验证；未找到所有当前组件的单次快照／撤销总签收。MSCENE65 编译阻断修复在 `e3eab38`。[场景操作](../crates/me-editor/src/scene_ops.rs) · [场景列表](../crates/me-project/src/scene_list.rs) · [台账](testing-batches.md) |
+| 12 场景、序列化和编辑循环 | 项目场景列表、RON／二进制、历史档解码及稳定引用；Hierarchy／Inspector、场景打开与保存、Play／Stop 快照、撤销／重做；Player 可从工程或发布包加载。 | Editor／Player **部分**。台账 M1.5、批次 3、各组件往返及包内用例分开验证；未找到所有当前组件的单次快照／撤销总签收。MSCENE81 保存 Animator 和 Timeline，MSCENE82 保存四个材质贴图引用。已验证旧档解码和 Player 重载。MSCENE65 编译阻断修复在 `e3eab38`。[场景操作](../crates/me-editor/src/scene_ops.rs) · [场景列表](../crates/me-project/src/scene_list.rs) · [台账](testing-batches.md) |
 | 12 叠加场景（第 3 轮） | 构建场景列表、运行时叠加装卸和活动场景、Play／Stop 恢复、纹理驻留与发布依赖。脚本宿主及 `verify-additive-scene.py`。 | Editor／Player／Windows 独立包 **签收**。`b13f91f` 双端 A1～A5 每端 27 步、包内 27 步通过，原包 42 项指纹一致。见 `task_d451ba5c`。[场景切换入口](../crates/me-editor/src/play_scene_switch.rs) · [台账](testing-batches.md) |
 | 12 Prefab | 实例来源、覆盖／局部还原、源 Apply、单层变体、单层嵌套及 Cook 依赖。Project Prefab 资产和实例 Inspector 有入口。 | Editor／Player／Windows 包 **部分**。实例与 Apply 见 `task_78bfcbd2`、`task_5806975d`；变体六实例双端及 Android GLES 首帧另见 `task_1437de99`。单层嵌套第三轮 **签收**专项，PN-01～04／07 与 PN-07 视觉用 `14c7e3c`，PN-05／06 沿用 `e769d1a`。[实例入口](../crates/me-editor/src/inspector_prefab.rs) · [嵌套复验](test-records/task_703948ab.md) · [视觉验收](test-records/task_5b993460.md) · [台账](testing-batches.md) |
 | 12 原生编辑器浏览与检索 | [Project](../crates/me-editor/src/project_panel.rs) 支持拖动分栏、双击复位、Esc 取消、搜索、收藏、虚拟化网格和独立 Inspector 预览。Hierarchy 支持组件组合筛选，Console 可从可见详情复制。 | Windows Debug 已验证分栏、滚动、重开目录和变更失效。测量范围见[启动与 Project](#启动与-project)。超出解码预算或格式不支持的内容回退为图标及诊断。详见[批次台账](testing-batches.md)。 |
 | 12 场景和资源变更保护 | 新建、切换场景、切换原生项目或退出时可处理未保存场景。在 Project 删除时确认后成对移入 `Library/ProjectTrash`，可从 Assets 恢复最近一次删除。按 GUID／路径／切片定位当前场景的资产引用并重新检查失效引用。 | Windows Editor 已验证保存冲突、回收与恢复。清理 Library 会移除回收记录，恢复不覆盖现有文件。项目级查询另查已保存文件中的静态依赖，无法覆盖动态路径。见[批次台账](testing-batches.md) E04～E06。 |
 | 12 拖动、源码打开与内置助手 | 场景变换拖动记录起始对象，取消时保留独立外部编辑。Project 用文本编辑器打开源码，右键可单独附加文件到 AI Chat。复制路径写系统剪贴板。原生助手标明内置规划器，按场景事务判断修改状态。 | Windows Editor 已验证拖动取消、菜单路由和本地会话。外部编辑器窗口待实测。源码编辑优先使用 VS Code，Windows 回退到编辑关联或记事本。外部模型没有接入原生执行链。见[批次台账](testing-batches.md) E07～E09。 |
 | 12 Inspector 锁定与 Canvas 控件 | Transform 数值、拖动、重置和粘贴绑定到 Inspector 显示的实体。Rect Transform 提供 16 个锚点预设，普通点击保持原矩形，Shift 同步枢轴，Alt 对齐并重置偏移。Image 的 Set Native Size 支持 Simple／Filled、精灵切片与 Render Texture。密码框不再将初始值同步到绑定 Text，恢复或保存时清除可识别的旧同值副本。 | Windows Editor 已验证对象锁、锚点、输入初始值和失效目标。密码字段仍保存初始值。已断开的历史副本无法由绑定识别。焦点色按显式值参与渲染，新建字段沿用原先实际显示的浅色。见[批次台账](testing-batches.md) E10～E13。 |
-| 12 编辑器工作区和输入 | Scene／Game、停靠面板、Project、Inspector、Hierarchy、Gizmo；Input Actions 支持键鼠映射、运行态重绑和焦点归属，入口为 Window > General > Input Actions。 | Editor／Player **部分**。输入 F01～F18 见 `task_19520129`，宽窗与重绑反馈见 `task_2d90962b`，原生性能门禁 `task_995926b9` 未签收。[输入面板](../crates/me-editor/src/input_actions_panel.rs) · [原生门禁](test-records/task_995926b9.md) · [台账](testing-batches.md) |
+| 12 编辑器工作区和输入 | Scene 与 Hierarchy 支持多选、层级剪贴板、创建父级、调整顺序和保持世界姿态。F 聚焦选区，Gizmo 支持 Pivot／Center、吸附和批量撤销。另有停靠面板、Game、Project 和 Inspector。Input Actions 支持键鼠映射、运行态重绑和焦点归属，入口为 Window > General > Input Actions。 | Editor／Player **部分**。输入 F01～F18 见 `task_19520129`，宽窗与重绑反馈见 `task_2d90962b`，原生性能门禁 `task_995926b9` 未签收。[输入面板](../crates/me-editor/src/input_actions_panel.rs) · [原生门禁](test-records/task_995926b9.md) · [台账](testing-batches.md) |
 | 08 脚本创作与调试 | JS／TS 资产创建、脚本组件多槽、生命周期与字段绑定；QuickJS、DAP 断点、变量和 TypeScript 源码定位。Project Create、Inspector 槽及 Edit > Script Debugger。 | Windows Editor／Player 运行，Editor 调试 **部分**。脚本组件和双端生命周期见 `task_db13cd39`，断点与源码定位见 `task_fd2cf63a`；浏览器／Android 脚本能力按已验载荷列于发布，完整调试宿主矩阵缺回执。[资产创建](../crates/me-editor/src/context_menus.rs) · [调试菜单](../crates/me-editor/src/menus.rs) · [台账](testing-batches.md) |
 | 08 Play 脚本热重载 | 依赖分组、候选 VM、原子换代、失败回滚、源码定位与调试连接。Editor Play 导入变更，离屏探针 `headless_script_hot_reload`。 | Editor **部分**。`task_e5d2b23a` 固定 Release 及 D12 修复复验，`task_f86a7a81` 补 HR-02，视觉见 `task_7b760de8`；Player 热换代缺入口及回执。[实现](../crates/me-editor/src/script_hot_reload.rs) · [台账](testing-batches.md) |
 
@@ -192,7 +208,7 @@
 
 | 索引与能力 | 基线范围与可达入口 | 宿主、验收与证据 |
 | --- | --- | --- |
-| 05 Timeline、Animator 和蒙皮 | Timeline／Animation 与 Animator Controller 编辑窗口，2D Sprite／Canvas 动画、Sprite 骨骼和权重、3D GPU 蒙皮；双端运行，2D 骨架可共享与换装。 | Editor／Player **部分**。2D 蒙皮见 `task_156a2747`，3D 双实例 GPU 见 `subtask_f0cba481`。第 3 轮换装专项 **签收**，`14c7e3c` 的 SW-05 两档各 18 项及视觉 `task_4c4dcd7d`，Player 与 SW-01～04 沿用原回执。[窗口菜单](../crates/me-editor/src/menus.rs) · [GPU 蒙皮](../crates/me-render/src/skinning_3d.rs) · [台账](testing-batches.md) |
+| 05 Timeline、Animator 和蒙皮 | Timeline／Animation 与 Animator Controller 编辑窗口，2D Sprite／Canvas 动画、Sprite 骨骼和权重、3D GPU 蒙皮；双端运行，2D 骨架可共享与换装。可编辑关键帧、参数、过渡和退出时间，独立预览并保存动画资产。Scene 使用当前蒙皮姿态拾取和聚焦。本轮三处阴影固定采样未通过，详见台账。 | Editor／Player **部分**。2D 蒙皮见 `task_156a2747`，3D 双实例 GPU 见 `subtask_f0cba481`。第 3 轮换装专项 **签收**，`14c7e3c` 的 SW-05 两档各 18 项及视觉 `task_4c4dcd7d`，Player 与 SW-01～04 沿用原回执。[窗口菜单](../crates/me-editor/src/menus.rs) · [GPU 蒙皮](../crates/me-render/src/skinning_3d.rs) · [台账](testing-batches.md) |
 | 05 动画片段事件 | Timeline 事件行、稳定脚本接收槽；Sprite／Canvas 固定步派发、同帧顺序、故障槽回滚和健康槽提交。Editor `--verify-animation-events`、独立 Player 与生产 Web／Android 入口。 | **部分**。`85f2bec` Windows 双端九场景 13 检查点、离屏 UE-AE-01～06 通过；`af5fca8` Windows 13/13、Edge WebGPU 10/10、Android API 36 x86_64 四后端首帧与恢复通过。arm64 已出包，设备未测；原生 Timeline `task_4a474137` 缺回执。[入口](../crates/me-editor/src/headless_anim2d_events.rs) · [双端回执](test-records/task_51e958a6.md) · [三端回执](test-records/task_e07fc2c2.md) |
 | 05 一维与二维混合树（第 3 轮） | Animator 侧栏配置一维阈值和二维方向节点，运行时采样、事件与 Cook 依赖闭包。 | Editor／Player **签收**相应专项。一维双端 `task_b381e379` 与侧栏 `task_e9f6337d`；二维共享 Release 与侧栏全名补验见 `task_fe9d1c4e`、`task_0bed3f56`。[离屏入口](../crates/me-editor/src/headless_animator_blend_tree_1d.rs) · [台账](testing-batches.md) |
 | 05 单层子状态机（第 3 轮） | 2D Animator 单层图、入口／退出与作者导航；`--verify-animator-sub-state-machine-2d` 和图面板探针。 | Editor／Player **部分**。`739c342` 合入，`0c1c05a` 冻结共享候选，完整矩阵 `task_483c35d1` 缺基线回执。[运行实现](../crates/me-anim/src/controller/sub_state_machine_2d.rs) · [冻结回执](test-records/task_5023da39.md) |
@@ -213,7 +229,7 @@
 
 | 索引与能力 | 基线范围与可达入口 | 宿主、验收与证据 |
 | --- | --- | --- |
-| 05 3D 渲染与 LOD | PBR、阴影、Bloom、3D GPU 蒙皮、静态网格分级与 Draw 溯源。Scene／Game、Lighting、LODGroup Inspector；默认及 Headless Player。 | Editor／Player **部分**。PBR／URP 样例见 v2 批次 5；LODGroup `task_2fbc22e6` 与 `task_01d80a6e` 有固定候选溯源和作者补验。锥形聚光灯通过 118 项检查，4 组双端离屏画面逐像素一致。[场景入口](../crates/me-editor/src/scene_ops.rs) · [聚光规格](designs/spot-light-3d.md) · [LOD 回执](test-records/task_2fbc22e6.md) · [台账](testing-batches.md) |
+| 05 3D 渲染与 LOD | PBR、阴影、Bloom、3D GPU 蒙皮、静态网格分级与 Draw 溯源。可从 Project 拖入材质和贴图，预览并保存独立材质，查看 glTF 材质槽。支持 Scene／Game、Lighting、LODGroup Inspector、默认及 Headless Player。 | Editor／Player **部分**。PBR／URP 样例见 v2 批次 5；LODGroup `task_2fbc22e6` 与 `task_01d80a6e` 有固定候选溯源和作者补验。锥形聚光灯通过 118 项检查，4 组双端离屏画面逐像素一致。[场景入口](../crates/me-editor/src/scene_ops.rs) · [聚光规格](designs/spot-light-3d.md) · [LOD 回执](test-records/task_2fbc22e6.md) · [台账](testing-batches.md) |
 | 11 Frame Debugger 与渲染图 | 冻结帧、事件步进／截断预览、Pass 与编译图双向定位、资源生命周期与复用槽、CPU／GPU 可用性。Window > Analysis > Frame Debugger（Ctrl+8）、Editor `--verify-frame-debugger`、Player `--frame-debug-capture`。 | Editor／Player **部分**。固定 Release 捕获、混合 GameView 及渲染图回执 `task_3e650705`、`task_292a2bff`、`task_f5a82fa6`；原生交互覆盖按专项，纯 2D 图标记与禁用 GPU 计时有离屏证据。[菜单](../crates/me-editor/src/menus.rs) · [Player 参数](../crates/me-player/src/args.rs) · [台账](testing-batches.md) |
 | 11 Profiler | 实时 CPU／GPU 帧时间、Pass 明细、GPU timestamp 能力检测和禁用回退。Editor Profiler 面板。 | Editor **部分**。`task_35205c5e` 固定 Release 采样及捕获回归，`task_87127957` 帧时间线走查；MIYU 原生性能恢复仍单独待验。[面板](../crates/me-editor/src/profiler_panel.rs) · [台账](testing-batches.md) |
 | 09 2D CPU 粒子 | 发射、固定步、排序、噪声、序列帧、2D 受光／遮挡、碰撞与子发射；Inspector、Scene 独立预览、Editor Play 和 Player。 | Editor／Player／Windows Cook **部分**。序列帧 A～C **签收**，`task_ae14e91c` 98 项及 74 对零像素差；噪声 `5651798` 的 PN-01～05 与 Cook 通过；碰撞 `task_4c0ace14`，子发射 `task_d35f1849`、`task_fdf0134d` 有定向回执。[运行内核](../crates/me-vfx/src) · [噪声回执](test-records/task_eeebe6b2.md) · [台账](testing-batches.md) |

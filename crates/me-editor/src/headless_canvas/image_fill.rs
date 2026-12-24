@@ -65,7 +65,7 @@ fn verify(output: &Path, project: Option<&Path>, capture_only: bool) -> VerifyRe
     playback::geometry_and_clicks(&mut editor)?;
     recovery::missing(&mut editor, &output)?;
     playback::play_restore(&mut editor)?;
-    println!("CIFU-11 PENDING Prefab linked-instance override metadata requires task_d56b1fda");
+    println!("CIFU-11 Linked-instance overrides are verified separately by --verify-prefab-overrides <output_dir>");
     println!("CIFU-04 PENDING native mouse Shift feel and Alt+Tab belong to independent desktop verification");
     Ok(())
 }

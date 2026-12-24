@@ -59,12 +59,17 @@ pub(crate) fn input_role(world: &World, entity: Entity) -> Option<InputRole> {
     mirror.then_some(InputRole::Mirror)
 }
 
+fn shared(state: &EditorState, world: &World) -> Option<usize> {
+    let index = selected(world, state.inspected_entity()?);
+    state.inspected_entities().iter().all(|&e| selected(world, e) == index).then_some(index)
+}
+
 fn editable(state: &EditorState, world: &World, entity: Entity) -> bool {
     !state.is_playing && !state.is_paused && !crate::inspector_2d_actions::object_locked(state, world, entity)
 }
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, entity: Entity, role: Option<InputRole>) {
-    let value = MODES[selected(world, entity)].1;
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body: UiNodeId, _entity: Entity, role: Option<InputRole>) {
+    let value = shared(state, world).map_or("—", |i| MODES[i].1);
     if let Some(role) = role {
         let source = match role {
             InputRole::Body(_) => "Input Field text",
@@ -77,7 +82,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, world: &World, body:
         return;
     }
     let row = if state.is_playing || state.is_paused { read_only_row(tree, body) } else { property_row(tree, body, ROW, "Overflow") };
-    let field = if editable(state, world, entity) { picker_field(tree, state, PICK, None, value, picked(state)) } else {
+    let field = if state.inspected_entities().iter().all(|&e| editable(state, world, e)) { picker_field(tree, state, PICK, None, value, picked(state)) } else {
         let field = field_box(tree, PICK, false);
         tree.get_mut(field).unwrap().kind = WidgetKind::Panel;
         let style = tree.get(field).unwrap().style;
@@ -140,14 +145,17 @@ pub(crate) fn in_view(state: &EditorState) -> bool {
 }
 
 pub(crate) fn entries(state: &EditorState, world: &World) -> Vec<MenuEntry> {
-    let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.text_overflow_picker_owner && editable(state, world, *e) && world.get::<UiText>(*e).is_some() && input_role(world, *e).is_none()) else { return Vec::new() };
-    let current = selected(world, entity);
-    MODES.iter().enumerate().map(|(i, (_, text))| item_ex(option(i), None, *text, "", true, i == current)).collect()
+    if state.inspected_entity() != state.text_overflow_picker_owner
+        || !state.inspected_entities().iter().all(|&e| editable(state, world, e) && world.get::<UiText>(e).is_some() && input_role(world, e).is_none()) {
+        return Vec::new();
+    }
+    let current = shared(state, world);
+    MODES.iter().enumerate().map(|(i, (_, text))| item_ex(option(i), None, *text, "", true, Some(i) == current)).collect()
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if id != PICK && !id.starts_with(OPTION) { return false; }
-    let can_edit = editable(state, &app.world, entity) && app.world.get::<UiText>(entity).is_some() && in_view(state) && input_role(&app.world, entity).is_none();
+    let can_edit = state.inspected_entities().iter().all(|&e| editable(state, &app.world, e) && app.world.get::<UiText>(e).is_some() && input_role(&app.world, e).is_none()) && in_view(state);
     if id == PICK {
         if picked(state) { state.close_menus(); }
         else if can_edit {
@@ -164,9 +172,13 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, entity: 
         if can_edit && same_owner {
             state.focus_panel = FocusPanel::Inspector;
             state.canvas_controls.focus = Some(PICK.into());
-            if let Some(i) = index(id) && i != selected(&app.world, entity) {
-                let mode = MODES[i].0;
-                edit_components(state, app, entity, "Change UI Text Overflow", [CanvasComponentEdit::TextOverflow((mode != Mode::Legacy).then_some(mode))]);
+            if let Some(i) = index(id) && Some(i) != shared(state, &app.world) {
+                let mode = (MODES[i].0 != Mode::Legacy).then_some(MODES[i].0);
+                if state.inspected_entities().len() > 1 {
+                    let ops = state.inspected_entities().iter().copied().filter(|&e| selected(&app.world, e) != i)
+                        .map(|e| crate::canvas_ops::edit_op(e, CanvasComponentEdit::TextOverflow(mode))).collect();
+                    state.commit_tx(app, me_scene::TransactionBatch { label: "Change UI Text Overflow".into(), ops });
+                } else { edit_components(state, app, entity, "Change UI Text Overflow", [CanvasComponentEdit::TextOverflow(mode)]); }
             }
         }
     }

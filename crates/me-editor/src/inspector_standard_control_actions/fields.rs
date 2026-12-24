@@ -190,16 +190,51 @@ pub(crate) fn int_choice(value: &Int) -> usize {
     match value { Int::None => 0, Int::SyncText { .. } => 1, Int::ScriptCallback { .. } => 2 }
 }
 
-pub(super) fn toggle_parameter(state: &mut EditorState, app: &mut App, owner: Entity, name: &str) {
-    let world = &app.world;
-    let edit = if name == "Chk_ToggleInvert" {
-        if let Some(mut value) = world.get::<UiToggle>(owner).cloned() && let Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } = &mut value.on_value_changed {
-            *invert = !*invert;
-            Edit::Toggle(Some(value))
-        } else { return }
-    } else if let Some(mut value) = world.get::<UiDropdown>(owner).cloned() && let Int::SyncText { use_option_text, .. } = &mut value.on_value_changed {
-        *use_option_text = !*use_option_text;
-        Edit::Dropdown(Some(value))
-    } else { return };
-    commit(state, app, "Edit Value Callback", vec![edit_op(owner, edit)]);
+pub(crate) fn callback_choice(world: &World, e: Entity, id: &str) -> Option<usize> {
+    Some(match id {
+        "Drop_SliderOnChanged" => float_choice(&world.get::<UiSlider>(e)?.on_value_changed),
+        "Drop_ToggleOnChanged" => bool_choice(&world.get::<UiToggle>(e)?.on_value_changed),
+        "Drop_DropdownOnChanged" => int_choice(&world.get::<UiDropdown>(e)?.on_value_changed),
+        _ => return None,
+    })
+}
+
+pub(crate) fn parameter(world: &World, e: Entity, id: &str) -> Option<bool> {
+    match id {
+        "Chk_ToggleInvert" => match world.get::<UiToggle>(e)?.on_value_changed {
+            Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. } => Some(invert),
+            _ => None,
+        },
+        "Chk_DropdownSyncUseText" => match world.get::<UiDropdown>(e)?.on_value_changed {
+            Int::SyncText { use_option_text, .. } => Some(use_option_text),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+pub(super) fn toggle_parameter(state: &mut EditorState, app: &mut App, name: &str) {
+    use crate::inspector_actions::header::common;
+    let kind = if name == "Chk_ToggleInvert" { Kind::Toggle } else { Kind::Dropdown };
+    let id = kind.callback().unwrap().0;
+    if !selection::editable(state, app, kind) || common(state, app, |a, e| callback_choice(&a.world, e, id)).flatten().is_none() { return; }
+    let checked = common(state, app, |a, e| parameter(&a.world, e, name)).flatten() != Some(true);
+    let mut ops = Vec::new();
+    for &e in state.inspected_entities() {
+        let Some(value) = parameter(&app.world, e, name) else { return; };
+        if value == checked { continue; }
+        let edit = if kind == Kind::Toggle {
+            let mut v = app.world.get::<UiToggle>(e).unwrap().clone();
+            let (Bool::SetEntityActive { invert, .. } | Bool::SetCanvasGroupInteractable { invert, .. } | Bool::SetCanvasGroupBlocksRaycasts { invert, .. }) = &mut v.on_value_changed else { return; };
+            *invert = checked;
+            Edit::Toggle(Some(v))
+        } else {
+            let mut v = app.world.get::<UiDropdown>(e).unwrap().clone();
+            let Int::SyncText { use_option_text, .. } = &mut v.on_value_changed else { return; };
+            *use_option_text = checked;
+            Edit::Dropdown(Some(v))
+        };
+        ops.push(edit_op(e, edit));
+    }
+    commit(state, app, "Edit Value Callback", ops);
 }

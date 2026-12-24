@@ -26,11 +26,10 @@ pub(super) fn keep_unchanged_bindings(
     let (Some(textures), Some(previous_textures)) = (textures, previous_textures) else { return };
     // Resolved texture layers belong to the live renderer. A material edit with
     // the same source must not replay the layer from an earlier graphics session.
-    if textures.base.is_some() && textures.base == previous_textures.base {
-        next.albedo_tex = previous.albedo_tex;
-    }
-    if textures.normal.is_some() && textures.normal == previous_textures.normal {
-        next.normal_tex = previous.normal_tex;
+    for map in crate::MaterialMap::ALL {
+        if textures.get_map(map).is_some() && textures.get_map(map) == previous_textures.get_map(map) {
+            map.set(next, map.layer(previous));
+        }
     }
 }
 

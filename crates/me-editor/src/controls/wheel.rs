@@ -42,7 +42,7 @@ impl EditorInputController {
         if tree.is_some_and(|tree| crate::menu_engine::native::wheel(tree, state, self.cursor_px, scroll)) { return; }
         if crate::inspector_2d::sprite_browser::wheel(state, scroll) { return; }
         if crate::color_picker::wheel::active(state) { return; }
-        if tree.is_some_and(|tree| crate::inspector_skin2d::swap::wheel(state, app, tree, self.cursor_px, scroll)) { return; }
+        if tree.is_some_and(|tree| crate::component_search::wheel(state, app, tree, self.cursor_px, scroll) || crate::inspector_skin2d::swap::wheel(state, app, tree, self.cursor_px, scroll)) { return; }
         if tree.is_some_and(|tree| self.wheel_sprite_preview(tree, state, scroll)) { return; }
         if tree.is_some_and(|tree| state.game_wheel(tree, self.cursor_px, delta, self.modifiers.shift_key(), app)) { return; }
         if crate::particle_preview::input::scroll(&mut state.particle_preview, tree, self.cursor_px, scroll) { return; }
@@ -54,6 +54,12 @@ impl EditorInputController {
             let [x, y] = self.cursor_px;
             if self.active_drag.is_none() && self.modifiers.control_key()
                 && crate::project_panel::split::zoom_wheel(tree, state, self.cursor_px, scroll) { return; }
+            if crate::controls_ctx::region_at(tree, x, y, &["TlDopesheetBody"]).is_some()
+                && let (Some(view), Some(content)) = (crate::controls_ctx::find_named_rect(tree, "TlDopesheetBody"), crate::controls_ctx::find_named_rect(tree, "TlDopesheetTracks"))
+            {
+                state.tools.tl_scroll = (view.y - content.y - scroll * 24.0).clamp(0.0, (content.height - view.height).max(0.0));
+                return;
+            }
             if crate::controls_ctx::region_at(tree, x, y, &["AudioMixerPane"]).is_some() {
                 if let (Some(view), Some(content)) = (crate::controls_ctx::find_named_rect(tree, "AudioMixerPane"), crate::controls_ctx::find_named_rect(tree, "AudioMixerPane::Body")) {
                     state.mixer_scroll = (state.mixer_scroll - scroll * 36.0).clamp(0.0, (content.height - view.height).max(0.0));

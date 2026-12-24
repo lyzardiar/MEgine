@@ -320,6 +320,8 @@ impl EditorState {
         crate::tile_palette::refresh_selected(self);
         crate::rule_tile_actions::refresh(self);
         crate::inspector_panel::tile_inspector_actions::refresh(self);
+        crate::asset_db::material_inspector::refresh(self);
+        if crate::component_search::active(self.open_menu) { self.close_menus(); }
     }
 
 }

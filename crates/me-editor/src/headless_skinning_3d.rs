@@ -145,6 +145,7 @@ fn author_and_reopen(editor: &mut Replay, gpu: &gpu::Readback, report: &mut Repo
     let model = editor.project.join(MODEL);
     editor.state.instantiate_model_3d(&mut editor.app, &mut editor.compositor.scene_renderer, &model, None);
     let a = editor.state.selected.ok_or("import did not select its entity")?;
+    report.check("import-focus", editor.state.cam_target.abs_diff_eq(Vec3::X, 1e-4), json!(editor.state.cam_target.to_array()));
     let undo_before_copy = editor.app.world.resource::<TransactionLog>().undo_len();
     editor.state.duplicate_selected(&mut editor.app);
     let copy = editor.state.selected.filter(|&entity| entity != a).ok_or("duplicate not created")?;

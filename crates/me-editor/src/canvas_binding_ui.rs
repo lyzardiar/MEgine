@@ -1,7 +1,7 @@
 //! Inspector and Hierarchy controls for Canvas projection and camera references.
 
 use crate::canvas_ops::{edit_components, order_key};
-use crate::insp_widgets::{checkbox_box, compact_inspector_section, field_box, inspector_available_width, picker_field, prop_row};
+use crate::insp_widgets::{checkbox_value, compact_inspector_section, field_box, inspector_available_width, picker_field, prop_row};
 use crate::inspector_2d::{action, field, label, number, pair};
 use crate::kit;
 use crate::menu_engine::{item, item_ex, MenuEntry};
@@ -14,6 +14,8 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode as Mode, RectTransform, RuntimeCanvasCameraBinding as Binding, SceneName, UiCanvas};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasIssue, CanvasRuntime};
+use me_scene::{CanvasScaleMode, CanvasScaler};
+use crate::inspector_actions::header::common;
 
 const MODES: [(Mode, &str); 3] = [
     (Mode::ScreenSpaceOverlay, "Screen Space - Overlay"),
@@ -21,7 +23,13 @@ const MODES: [(Mode, &str); 3] = [
     (Mode::WorldSpace, "World Space"),
 ];
 
+pub(crate) const SCALES: [(CanvasScaleMode, &str); 2] = [
+    (CanvasScaleMode::ScaleWithScreenSize, "Scale With Screen Size"),
+    (CanvasScaleMode::ConstantPixelSize, "Constant Pixel Size"),
+];
+
 mod input;
+pub(crate) mod selection;
 #[cfg(test)]
 mod tests;
 pub(crate) use input::{command, key, owns_picker, reconcile_focus, tab_control};
@@ -36,18 +44,25 @@ pub(crate) fn camera_picker_press(state: &EditorState, id: &str) -> bool {
 }
 pub(crate) const PIXEL_TOGGLE: &str = "CanvasPixelPerfectToggle";
 pub(crate) const PIXEL_ROW: &str = "CanvasPixelPerfectToggle_Row";
+pub(crate) const SEND: &str = "CanvasSendNavToggle";
+
+pub(crate) fn root_toggle(tree: &mut UiTree, body: UiNodeId, id: &str, checked: Option<bool>, enabled: bool) {
+    let (name, label) = if id == PIXEL_TOGGLE { (PIXEL_ROW, "Pixel Perfect") } else { ("CanvasSendNavToggleRow", "Send Navigation Events") };
+    let row = prop_row(tree, body, name, label);
+    let caption = tree.get(row).unwrap().children[0];
+    let style = tree.get(caption).unwrap().style;
+    let width = style.width.unwrap_or_default().max(kit::measure(label, 12.0, FontKind::SansSemibold) + 2.0);
+    tree.set_style(caption, UiStyle { width: Some(width), flex_shrink: 0.0, ..style });
+    let checkbox = checkbox_value(tree, id, checked, enabled);
+    tree.add_child(row, checkbox);
+}
 
 pub(crate) fn pixel_perfect(tree: &mut UiTree, body: UiNodeId, canvas: UiCanvas) {
     if canvas.render_mode == Mode::WorldSpace {
         let width = inspector_available_width(tree, body) - 32.0;
         wrapped_label(tree, body, "CanvasPixelPerfectWorldHint", "Pixel Perfect is not applied in World Space.", pk::MUTED, width);
     } else {
-        let row = prop_row(tree, body, PIXEL_ROW, "Pixel Perfect");
-        let caption = tree.get(row).unwrap().children[0];
-        let style = &mut tree.get_mut(caption).unwrap().style;
-        style.width = Some(style.width.unwrap_or_default().max(kit::measure("Pixel Perfect", 12.0, FontKind::Sans) + 2.0));
-        let checkbox = checkbox_box(tree, PIXEL_TOGGLE, canvas.pixel_perfect);
-        tree.add_child(row, checkbox);
+        root_toggle(tree, body, PIXEL_TOGGLE, Some(canvas.pixel_perfect), true);
     }
 }
 
@@ -64,8 +79,7 @@ fn projection_picker(tree: &mut UiTree, state: &EditorState, body: UiNodeId, row
         tree.add_child(control, text);
         let chevron = kit::icon(tree, format!("{id}::chev"), me_ui::icons::lucide::CHEVRON_DOWN, 11.5, pk::MUTED);
         tree.add_child(control, chevron);
-        tree.get_mut(row).unwrap().style.height = Some(height);
-        tree.get_mut(control).unwrap().style.height = Some(height);
+        for node in [row, control] { tree.set_style(node, UiStyle { height: Some(height), ..tree.get(node).unwrap().style }); }
         control
     } else { picker_field(tree, state, id, lead, value, open) };
     tree.add_child(row, control);
@@ -121,7 +135,7 @@ pub(crate) fn build_rect(tree: &mut UiTree, app: &App, state: &EditorState, body
 pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, canvas: UiCanvas) {
     let world = &app.world;
     let mode = canvas.render_mode;
-    let narrow = inspector_available_width(tree, body) < 260.0;
+    let width = inspector_available_width(tree, body);
     let label_mode = MODES.iter().find(|&&(value, _)| value == mode).unwrap().1;
     let row = property_row(tree, body, "CanvasRenderModePickBtnRow", "Render Mode");
     projection_picker(tree, state, body, row, MODE_PICKER, None, label_mode);
@@ -132,7 +146,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
     let binding = canvas.camera_binding;
     let active = presented(world);
     let caption = match binding {
-        Binding::Unassigned if camera => "None (Camera Required)".into(),
+        Binding::Unassigned if camera => "None (Required)".into(),
         Binding::Unassigned => active.map_or_else(|| "Auto (No Active Camera)".into(), |e| format!("Auto ({})", entity_name(world, e))),
         Binding::Entity { entity, stable_id } if world.get_entity(entity).is_ok() => camera_label(world, entity, stable_id),
         Binding::Entity { stable_id, .. } | Binding::Missing(stable_id) => format!("Missing Camera (ID #{stable_id})"),
@@ -147,7 +161,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
     };
     projection_picker(tree, state, body, row, id, lead, &caption);
     if binding != Binding::Unassigned {
-        let buttons = if narrow {
+        let buttons = if width < 440.0 {
             let row = kit::row(tree, "CanvasCameraActions", 24.0, 5.0, [0.0; 2]);
             tree.add_child(body, row);
             row
@@ -258,14 +272,18 @@ fn hierarchy_key(world: &World, entity: Entity) -> Vec<(u32, usize, u32)> {
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     match picker {
         MODE_PICKER => {
-            let mode = state.inspected_entity().and_then(|entity| app.world.get::<UiCanvas>(entity)).map(|canvas| canvas.render_mode);
+            let mode = selection::mode(state, app);
             Some(MODES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
+        }
+        "CanvasScaleModePickBtn" => {
+            let mode = selection::scale(state, app);
+            Some(SCALES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
         }
         CAMERA_PICKER => {
             let world = &app.world;
-            let owner = crate::inspector_actions::components::current_owner(state, app)?;
-            let camera_mode = world.get::<UiCanvas>(owner).is_some_and(|c| c.render_mode == Mode::ScreenSpaceCamera);
-            let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, if camera_mode { "None (Camera Required)" } else { "None (Auto)" }, "")];
+            let camera_mode = selection::mode(state, app) == Some(Mode::ScreenSpaceCamera);
+            let binding = selection::camera(state, app);
+            let mut entries = vec![item_ex(format!("CanvasPick_{picker}_none"), None, if camera_mode { "None (Camera Required)" } else { "None (Auto)" }, "", true, binding == Some(Binding::Unassigned))];
             let mut cameras: Vec<_> = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()).filter(|e| world.get::<Camera3D>(*e).is_some()).collect();
             cameras.sort_by_cached_key(|&e| hierarchy_key(world, e));
             let page = state.canvas_picker_page.min(cameras.len().saturating_sub(1) / 16);
@@ -275,7 +293,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
                 let camera = world.get::<Camera3D>(entity).unwrap();
                 let status = if active == Some(entity) { "Presenting" } else if camera.active && EditorState::is_entity_active(app, entity) { "Active" } else { "Inactive" };
                 let caption = format!("{} · {:?} · {status}", camera_label(world, entity, camera_id(world, entity)), camera.projection);
-                entries.push(item(format!("CanvasPick_{picker}_{}", entity.to_bits()), None, &caption, ""));
+                entries.push(item_ex(format!("CanvasPick_{picker}_{}", entity.to_bits()), None, &caption, "", true, binding.and_then(|b| b.target()) == Some(entity)));
             }
             if (page + 1) * 16 < total { entries.push(item("CanvasPickerNext", None, "Next", "")); }
             if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
@@ -293,6 +311,12 @@ pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity
         Some(_) => return,
         None => Binding::Unassigned,
     };
+    if state.inspected_entities().len() > 1 {
+        if state.inspected_entity() == Some(canvas) && matches!(selection::mode(state, app), Some(Mode::ScreenSpaceCamera | Mode::WorldSpace)) {
+            selection::edit(state, app, "CanvasCameraPickBtn", |v| v.camera_binding = binding);
+        }
+        return;
+    }
     if authored.camera_binding == binding { return; }
     authored.camera_binding = binding;
     edit_components(state, app, canvas, "Bind Canvas Camera", [Edit::Canvas(Some(authored))]);
@@ -324,12 +348,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
                 edit_components(state, app, entity, "Set World Canvas Size", [Edit::Rect(Some(rect))]);
             }
         }
-        "RectRotResetBtn" | "RectRotStep90Btn" => {
-            if let Some(mut rect) = app.world.get::<RectTransform>(entity).copied() {
-                rect.rotation_degrees = if name == "RectRotResetBtn" { 0.0 } else { rect.rotation_degrees + 90.0 };
-                if rect.rotation_degrees.is_finite() { edit_components(state, app, entity, "Rotate Rect", [Edit::Rect(Some(rect))]); }
-            }
-        }
+        "RectRotResetBtn" | "RectRotStep90Btn" => crate::inspector_2d::selection::rotate(state, app, name),
         _ => return false,
     }
     true

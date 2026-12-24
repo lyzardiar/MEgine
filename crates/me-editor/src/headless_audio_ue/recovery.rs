@@ -10,15 +10,18 @@ impl Editor {
         self.command("AudioLstSelectWinnerBtn")?;
         let inspector = self.inspector(360.0, 900.0);
         let winner = me_scene::resolve_scene_audio_listener(&self.app.world);
-        require(self.state.selected == Some(primary) && winner.active == Some(primary)
-            && winner.tier == Some(0) && winner.conflicts == [secondary], "navigation did not select the fixture's Tier 0 winner")?;
+        require(self.state.selected == Some(primary) && self.state.inspected_entity() == Some(primary)
+            && winner.active == Some(primary) && winner.tier == Some(0) && winner.conflicts == [secondary],
+            "navigation did not select the fixture's Tier 0 winner")?;
         let badge = inspector.iter().find(|(_, node)| node.name == "AudioListenerStatus::Badge")
             .ok_or("missing winner status badge")?.1;
         let badge = badge.children.iter().filter_map(|&id| match &inspector.get(id)?.kind {
             WidgetKind::Label { text, .. } => Some(text.as_str()), _ => None,
         }).collect::<Vec<_>>().join(" ");
-        require(badge == "Active Winner (1 of 2 in Tier 0 · Duplicates muted)" && has_text(&inspector, "SecondaryListener"),
-            format!("winner card omits conflict status or shadowed listener: {badge}"))?;
+        require(badge == "Active Winner (1 of 2 in Tier 0 · Duplicates muted)"
+            && has_text(&inspector, "SecondaryListener")
+            && is_button(&inspector, "AudioLstDisableOthersBtn"),
+            format!("winner card omits conflict status, shadowed listener, or disable action: {badge}"))?;
         self.atomic(|editor| {
             editor.state.reparent_entity(primary, Some(secondary), &mut editor.app);
             editor.app.tick_edit_only();

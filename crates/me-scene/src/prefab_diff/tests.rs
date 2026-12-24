@@ -319,6 +319,7 @@ fn mesh_texture_overrides_compare_authored_identity_and_revert_by_channel() {
     source.mesh_textures = Some(MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(AssetGuid::from_hash(b"base")), path: "assets/Base.png".into() }),
         normal: Some(MeshTextureRef { guid: None, path: "assets/Normal.png".into() }),
+        ..Default::default()
     });
     let mut local = source.clone();
     linked(&mut local, &PrefabSourceRef::default(), 1, 1);
@@ -367,7 +368,7 @@ fn mesh_texture_whole_override_accepts_legacy_payloads_and_keeps_model_fallback(
     let mesh = SerializedMeshRenderer::from(&me_render::MeshRenderer { albedo_tex: MODEL_SOURCE_ALBEDO, ..Default::default() });
     let binding = StaticMesh3D { model_guid: None, model_path: "assets/Model.glb".into() };
     let textures = MeshTextureRefs {
-        base: None, normal: Some(MeshTextureRef { guid: None, path: "assets/Normal.png".into() }),
+        base: None, normal: Some(MeshTextureRef { guid: None, path: "assets/Normal.png".into() }), ..Default::default()
     };
     let mut source = record(1, "Material", "");
     source.mesh = Some(SerializedMeshRenderer { mesh_id: UNRESOLVED_MESH, normal_tex: 71, ..mesh.clone() });
@@ -408,7 +409,7 @@ fn prefab_mesh_patch_retains_only_matching_live_texture_layers() {
 
     let base = MeshTextureRef { guid: Some(AssetGuid::from_hash(b"base")), path: "assets/Base.png".into() };
     let normal = MeshTextureRef { guid: None, path: "assets/Normal.png".into() };
-    let refs = MeshTextureRefs { base: Some(base), normal: Some(normal) };
+    let refs = MeshTextureRefs { base: Some(base), normal: Some(normal), ..Default::default() };
     let mut before = record(1, "Material", "");
     before.mesh = Some(SerializedMeshRenderer::from(&MeshRenderer::default()));
     before.mesh_textures = Some(refs.clone());
@@ -679,4 +680,39 @@ fn prefab_rescue_scaled_pivot_retains_stretch_across_parent_sizes() {
             assert!(after.abs_diff_eq(expected, 0.001), "{after:?} != {expected:?}");
         }
     }
+}
+
+#[test]
+fn mesh_project_texture_override_replaces_one_layer_and_reverts() {
+    let mut source = record(1, "Mesh", "");
+    let mesh = me_render::MeshRenderer { albedo_tex: 5, normal_tex: 6, orm_tex: 7, emissive_tex: 8, ..Default::default() };
+    source.mesh = Some(crate::format::SerializedMeshRenderer::from(&mesh));
+    let mut instance = source.clone();
+    linked(&mut instance, &PrefabSourceRef::default(), 1, 1);
+    let before = instance.clone();
+    let normal = key("mesh.normal_tex");
+    let orm = key("mesh.orm_tex");
+    let emission = key("mesh.emissive_tex");
+    let normal_ref = crate::TextureReference { path: "Assets/rock.png".into(), guid: Some(AssetGuid([2; 16])) };
+    let orm_ref = crate::TextureReference { path: "Assets/orm.png".into(), guid: Some(AssetGuid([3; 16])) };
+    let emission_ref = crate::TextureReference { path: "Assets/emission.png".into(), guid: Some(AssetGuid([4; 16])) };
+    write_prefab_field(&mut instance, &normal, Some(&PrefabFieldValue::new(&normal_ref).unwrap())).unwrap();
+    write_prefab_field(&mut instance, &orm, Some(&PrefabFieldValue::new(&orm_ref).unwrap())).unwrap();
+    write_prefab_field(&mut instance, &emission, Some(&PrefabFieldValue::new(&emission_ref).unwrap())).unwrap();
+    let m = instance.mesh.as_ref().unwrap();
+    assert_eq!((m.albedo_tex, m.normal_tex, m.orm_tex, m.emissive_tex), (5, 0, 0, 0));
+    let maps = instance.mesh_textures.as_ref().unwrap();
+    assert_eq!(maps.normal.as_ref(), Some(&normal_ref));
+    assert_eq!(maps.orm.as_ref(), Some(&orm_ref));
+    assert_eq!(maps.emission.as_ref(), Some(&emission_ref));
+    assert_eq!(read_prefab_field(&instance, &normal).unwrap().unwrap().decode::<crate::TextureReference>().unwrap(), normal_ref);
+    assert_eq!(read_prefab_field(&instance, &orm).unwrap().unwrap().decode::<crate::TextureReference>().unwrap(), orm_ref);
+    assert_eq!(read_prefab_field(&instance, &emission).unwrap().unwrap().decode::<crate::TextureReference>().unwrap(), emission_ref);
+    let edit = track_prefab_edits(&before, &instance, Some(&source), &HashMap::new()).unwrap();
+    assert_eq!(edit.overridden_fields, BTreeSet::from(["mesh.emissive_tex".into(), "mesh.normal_tex".into(), "mesh.orm_tex".into()]));
+    for field in [&normal, &orm, &emission] {
+        write_prefab_field(&mut instance, field, read_prefab_field(&source, field).unwrap().as_ref()).unwrap();
+    }
+    assert_eq!(instance.mesh, source.mesh);
+    assert!(instance.mesh_textures.is_none());
 }

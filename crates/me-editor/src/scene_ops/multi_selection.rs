@@ -1,5 +1,6 @@
 //! The existing single selection remains the primary handle. A group is always ordered,
 //! unique, and ends in that primary handle. Never infer a group from raw ECS indices.
+use crate::selection::Selection;
 use crate::state::{EditorState, FocusPanel, audio};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
@@ -10,12 +11,6 @@ use std::collections::HashSet;
 #[cfg(test)]
 mod tests;
 
-#[derive(Default)]
-pub(crate) struct Selection {
-    members: Vec<Entity>,
-    anchor: Option<Entity>,
-}
-
 fn live(app: &App, entity: Entity) -> bool {
     (app.world.get::<LocalTransform>(entity).is_some() || app.world.get::<me_ecs::tilemap::Tilemap>(entity).is_some())
         && app.world.get::<me_scene::TransientSceneEntity>(entity).is_none()
@@ -23,10 +18,9 @@ fn live(app: &App, entity: Entity) -> bool {
 
 pub(crate) fn single_target(id: &str) -> bool {
     id.starts_with("AddComp_") || id.starts_with("HierPrefab") || matches!(id,
-        "HierCutBtn" | "HierCopyBtn" | "HierPasteBtn" | "HierPasteChildBtn" | "HierCopyPathBtn"
-        | "HierDupBtn" | "HierDelBtn" | "HierRenameBtn" | "HierSelectChildrenBtn"
-        | "HierMoveUpBtn" | "HierMoveDownBtn" | "HierToggleVisibility" | "HierTogglePicking"
-        | "CreateParentBtn" | "CreateChildBtn" | "SavePrefabBtn" | "CreateAudioBtn" | "UnparentBtn"
+        "HierCopyPathBtn" | "HierRenameBtn" | "HierSelectChildrenBtn"
+        | "HierToggleVisibility" | "HierTogglePicking"
+        | "CreateChildBtn" | "SavePrefabBtn"
         | "ToggleActiveBtn" | "AlignWithViewBtn" | "MoveToViewBtn" | "SceneCtx_MoveHere"
         | "SceneCtx_DuplicateHit" | "SceneCtx_DeleteHit")
 }
@@ -43,17 +37,6 @@ pub(crate) fn disable_single_targets(entries: &mut [crate::menu_engine::MenuEntr
 }
 
 impl EditorState {
-    pub(crate) fn selected_entities(&self) -> &[Entity] {
-        let members = &self.entity_selection.members;
-        if members.len() > 1 && self.selected == members.last().copied() { members } else { &[] }
-    }
-
-    pub(crate) fn multi_selected(&self) -> bool { !self.selected_entities().is_empty() }
-
-    pub(crate) fn entity_selected(&self, entity: Entity) -> bool {
-        self.selected == Some(entity) || self.selected_entities().contains(&entity)
-    }
-
     pub(crate) fn block_single_entity_action(&mut self) -> bool {
         if !self.multi_selected() { return false; }
         self.status_message = "Select a single GameObject for this command.".into();
@@ -61,11 +44,7 @@ impl EditorState {
     }
 
     pub(crate) fn reconcile_entity_selection(&mut self, app: &App) {
-        if self.entity_selection.members.is_empty() { return; }
-        if !self.multi_selected() {
-            self.entity_selection = Default::default();
-            return;
-        }
+        if !self.multi_selected() { return; }
         // A new document, another editing context, or a destroyed member invalidates the
         // whole gesture. Never silently turn the remainder into a destructive single action.
         if !matches!(self.focus_panel, FocusPanel::Scene | FocusPanel::Hierarchy | FocusPanel::Inspector)
@@ -127,56 +106,29 @@ impl EditorState {
         if self.is_playing {
             audio::actions::select(self, app, Some(next), FocusPanel::Hierarchy);
         } else {
-            let selection = self.extend_selection(next, Some(&order), false);
-            self.apply_extended_selection(app, selection, FocusPanel::Hierarchy);
+            self.pick_object(app, Some(next), FocusPanel::Hierarchy, false, true);
+            self.apply_multi_selection_view_defaults();
         }
     }
 
-    fn extend_selection(&self, hit: Entity, range_order: Option<&[Entity]>, ctrl: bool) -> Selection {
-        let mut members = self.selected_entities().to_vec();
-        if members.is_empty() { members.extend(self.selected); }
-        let mut anchor = Some(hit);
-        if let Some(order) = range_order {
-            let start = self.entity_selection.anchor.or(self.selected)
-                .and_then(|first| order.iter().position(|&e| e == first));
-            let end = order.iter().position(|&e| e == hit);
-            if let (Some(start), Some(end)) = (start, end) {
-                anchor = Some(order[start]);
-                let range = &order[start.min(end)..=start.max(end)];
-                if ctrl {
-                    let covered: HashSet<_> = range.iter().copied().collect();
-                    members.retain(|e| !covered.contains(e));
-                } else {
-                    members.clear();
-                }
-                if start <= end { members.extend_from_slice(range); }
-                else { members.extend(range.iter().rev().copied()); }
-            } else {
-                // A filtered or collapsed anchor has no position in the current visible list.
-                members = vec![hit];
-            }
-        } else if let Some(pos) = members.iter().position(|&e| e == hit) {
-            members.remove(pos);
-            if ctrl { anchor = members.last().copied(); } else { members.push(hit); }
-        } else {
-            members.push(hit);
+    fn apply_multi_selection_view_defaults(&mut self) {
+        if self.multi_selected() {
+            self.set_rect_tool(false);
+            if self.gizmo_mode != GizmoMode::View { self.gizmo_mode = GizmoMode::Translate; }
+            self.status_message = format!("{} GameObjects selected", self.selected_entities().len());
         }
-        Selection { members, anchor }
-    }
-
-    fn install_selection(&mut self, selection: Selection) {
-        if self.selected != selection.members.last().copied() || selection.members.len() < 2 { return; }
-        self.entity_selection = selection;
-        self.set_rect_tool(false);
-        if self.gizmo_mode != GizmoMode::View { self.gizmo_mode = GizmoMode::Translate; }
-        self.status_message = format!("{} GameObjects selected", self.selected_entities().len());
     }
 
     #[cfg(test)]
     pub(crate) fn toggle_entity_selection(&mut self, hit: Entity, app: &App) {
-        let selection = self.extend_selection(hit, None, true);
-        self.select_entity(selection.members.last().copied(), app);
-        self.install_selection(selection);
+        let mut members = self.selected_entities().to_vec();
+        if let Some(pos) = members.iter().position(|&e| e == hit) {
+            members.remove(pos);
+        } else {
+            members.push(hit);
+        }
+        self.select_entities(Selection::group(members), app);
+        self.apply_multi_selection_view_defaults();
     }
 
     pub(crate) fn pick_entity(&mut self, app: &mut App, hit: Option<Entity>, panel: FocusPanel, ctrl: bool, shift: bool) {
@@ -202,30 +154,16 @@ impl EditorState {
             audio::actions::select(self, app, Some(hit), panel);
             return;
         }
-        let selection = {
-            let order = self.visible_hier_order.borrow();
-            let range_order = (shift && panel == FocusPanel::Hierarchy).then_some(order.as_slice());
-            self.extend_selection(hit, range_order, ctrl)
-        };
-        self.apply_extended_selection(app, selection, panel);
-    }
-
-    fn apply_extended_selection(&mut self, app: &mut App, selection: Selection, panel: FocusPanel) {
-        if selection.members.iter().any(|&e| !live(app, e)) {
-            self.reconcile_entity_selection(app);
-            return;
-        }
-        let primary = selection.members.last().copied();
-        audio::actions::select(self, app, primary, panel);
+        self.pick_object(app, Some(hit), panel, ctrl, shift);
         if self.audio.deferred.is_some() { return; }
-        self.install_selection(selection);
-        if panel == FocusPanel::Scene { self.script_ui.reveal_hierarchy.set(primary); }
+        self.apply_multi_selection_view_defaults();
+        if panel == FocusPanel::Scene { self.script_ui.reveal_hierarchy.set(self.selected); }
     }
 }
 
 pub(crate) fn draw_markers(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, [w, h]: [f32; 2]) {
     use crate::theme_ext::pk;
-    if state.tools.frame_dbg.frozen(0) || w < 12.0 || h < 12.0 { return; }
+    if !state.multi_selected() || state.tools.frame_dbg.frozen(0) || w < 12.0 || h < 12.0 { return; }
     let camera = state.build_scene_camera(w / h);
     let matrix = camera.proj * camera.view;
     for &entity in state.selected_entities() {

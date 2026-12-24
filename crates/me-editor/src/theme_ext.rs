@@ -126,6 +126,21 @@ pub enum PreviewMode {
 pub enum CompKind {
     ScriptSlot(u32),
     Transform,
+    Sprite,
+    UiImage,
+    UiRawImage,
+    Standard(crate::canvas_ops::standard_controls::StandardControl),
+    CanvasControl(crate::inspector_canvas_control_actions::Control),
+    UiText,
+    UiButton,
+    UiCanvas,
+    CanvasScaler,
+    CanvasGroup,
+    UiMask,
+    LayoutElement,
+    LayoutGroup,
+    ContentSizeFitter,
+    AspectRatioFitter,
     MeshFilter,
     MeshRenderer,
     Material,
@@ -138,6 +153,8 @@ pub enum CompKind {
     Camera,
     RigidBody,
     Collider,
+    RigidBody2D,
+    Collider2D,
     AudioSource,
     AudioListener,
     Timeline,
@@ -152,6 +169,21 @@ impl CompKind {
         match self {
             Self::ScriptSlot(_) => "Script Slot",
             Self::Transform => "Transform",
+            Self::Sprite => "Sprite Renderer",
+            Self::UiImage => "Image",
+            Self::UiRawImage => "Raw Image",
+            Self::Standard(control) => control.title(),
+            Self::CanvasControl(control) => control.title(),
+            Self::UiText => "Text",
+            Self::UiButton => "Button",
+            Self::UiCanvas => "Canvas",
+            Self::CanvasScaler => "Canvas Scaler",
+            Self::CanvasGroup => "Canvas Group",
+            Self::UiMask => "Mask",
+            Self::LayoutElement => "Layout Element",
+            Self::LayoutGroup => "Layout Group",
+            Self::ContentSizeFitter => "Content Size Fitter",
+            Self::AspectRatioFitter => "Aspect Ratio Fitter",
             Self::MeshFilter => "Mesh Filter",
             Self::MeshRenderer => "Mesh Renderer",
             Self::Material => "Material",
@@ -164,6 +196,8 @@ impl CompKind {
             Self::Camera => "Camera",
             Self::RigidBody => "Rigidbody 3D",
             Self::Collider => "Collider 3D",
+            Self::RigidBody2D => "Rigidbody 2D",
+            Self::Collider2D => "Collider 2D",
             Self::AudioSource => "Audio Source",
             Self::AudioListener => "Audio Listener",
             Self::Timeline => "Timeline Player",
@@ -251,8 +285,12 @@ pub enum OpenMenu {
     MeshPick,
     ShaderPick,
     ShadowModePick,
+    LightTypePick,
+    MaterialPick,
+    AnimationPick(CompKind),
     AlbedoTexPick,
     NormalTexPick,
+    TexturePick(crate::asset_db::MaterialMap),
     TagPick,
     LayerPick,
     PhysicsLayers,
@@ -295,6 +333,8 @@ pub enum ColorTarget {
     BaseColor,
     Emissive,
     LightColor(me_ecs::Entity, crate::inspector_actions::light3d::LightKind),
+    DirectionalColor,
+    SpotColor,
     CameraClear(me_ecs::Entity),
     SunColor(me_ecs::Entity),
     SkyColor(me_ecs::Entity),
@@ -459,16 +499,10 @@ pub fn build_ide_theme() -> Theme {
 }
 
 pub fn quat_to_euler_deg(q: [f32; 4]) -> [f32; 3] {
-    let [x, y, z, w] = q;
-    let sinr_cosp = 2.0 * (w * x + y * z);
-    let cosr_cosp = 1.0 - 2.0 * (x * x + y * y);
-    let roll = sinr_cosp.atan2(cosr_cosp);
-    let sinp = (2.0 * (w * y - z * x)).clamp(-1.0, 1.0);
-    let pitch = sinp.asin();
-    let siny_cosp = 2.0 * (w * z + x * y);
-    let cosy_cosp = 1.0 - 2.0 * (y * y + z * z);
-    let yaw = siny_cosp.atan2(cosy_cosp);
-    [roll.to_degrees(), pitch.to_degrees(), yaw.to_degrees()]
+    let rotation = Quat::from_array(q);
+    if !rotation.is_finite() || rotation.length_squared() <= f32::EPSILON { return [0.0; 3]; }
+    let (y, x, z) = rotation.normalize().to_euler(me_base::EulerRot::YXZ);
+    [x.to_degrees(), y.to_degrees(), z.to_degrees()]
 }
 
 pub fn euler_deg_to_quat(deg: [f32; 3]) -> [f32; 4] {

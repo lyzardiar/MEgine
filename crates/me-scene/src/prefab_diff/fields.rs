@@ -169,9 +169,9 @@ const CORE: &[Component] = &[
             read: mesh_textures::read_mesh,
             write: mesh_textures::write_mesh,
         },
-        ..component!(mesh: enabled, base_color, metallic, roughness, emissive, shading_model, orm_tex,
-            emissive_tex, alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;
-            mesh_textures::ALBEDO, mesh_textures::NORMAL,
+        ..component!(mesh: enabled, base_color, metallic, roughness, emissive, shading_model,
+            alpha_cutoff, double_sided, transparent, cast_shadows, receive_shadows, dynamic_occlusion, normal_scale, uv_tiling, uv_offset;
+            mesh_textures::ALBEDO, mesh_textures::NORMAL, mesh_textures::ORM, mesh_textures::EMISSION,
             Field {
                 key: "mesh.mesh_id",
                 read: |record| record.mesh.as_ref().map(|mesh| match &record.static_mesh_3d {
@@ -317,6 +317,7 @@ const CANVAS: &[Component] = &[
     component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
+    component!(ui_canvas_group: alpha, interactable, blocks_raycasts, ignore_parent_groups;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(navmesh_surface_3d: enabled, settings, asset_guid, asset_path;),
     super::nav_link::COMPONENT,

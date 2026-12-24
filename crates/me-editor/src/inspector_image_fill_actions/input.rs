@@ -31,25 +31,27 @@ pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, fi
         if field != slicing::FIELD || slicing::draft_is_current(state, app) { return; }
         clear_draft(state, slicing::FIELD);
     }
-    let value = match field {
-        alpha::FIELD => alpha::edit_value(state, app, entity),
-        slicing::FIELD => {
-            let Some(draft) = slicing::Draft::begin(state, app, entity) else { return; };
-            let value = draft.before;
-            state.canvas_controls.image_fill.slicing_draft = Some(draft);
-            Some(value)
-        }
-        _ => edit_amount(state, app, entity),
+    if state.inspected_entity() != Some(entity) { return; }
+    let value = if field == slicing::FIELD {
+        let Some(draft) = slicing::Draft::begin(state, app, entity) else { return; };
+        let value = draft.before;
+        state.canvas_controls.image_fill.slicing_draft = Some(draft);
+        Some(value)
+    } else {
+        if !available(state, app, field) { return; }
+        common(state, app, |a, e| {
+            let image = a.world.get::<UiImage>(e).unwrap();
+            if field == alpha::FIELD { image.alpha_hit_threshold.unwrap() } else { timeline::image_fill_amount(state, a, e).unwrap_or(image.fill.amount) }
+        })
     };
-    let Some(value) = value else { return; };
     state.focus_panel = FocusPanel::Inspector;
     state.focused_input = FocusedInput::InspectorCanvas;
     state.numeric_field = Some(field.to_owned());
-    state.numeric_draft = value.to_string();
+    state.numeric_draft = value.map_or_else(|| MIXED.into(), |v| v.to_string());
     state.canvas_replace_draft = true;
     state.canvas_controls.image_fill.cursor = state.numeric_draft.len();
     state.canvas_controls.image_fill.show_error = false;
-    state.canvas_controls.image_fill.threshold_owner = (field == alpha::FIELD).then_some(entity);
+    state.canvas_controls.image_fill.draft = Some(Targets::new(state, app, field));
     if field == alpha::FIELD { alpha::focus(state, app, entity, alpha::NUMBER); }
     if field == slicing::FIELD { slicing::focus(state, app, entity, slicing::NUMBER); }
 }
@@ -76,6 +78,7 @@ fn clear_draft(state: &mut EditorState, field: &'static str) {
     state.canvas_controls.image_fill.show_error = false;
     state.canvas_controls.image_fill.threshold_owner = None;
     state.canvas_controls.image_fill.slicing_draft = None;
+    state.canvas_controls.image_fill.draft = None;
     let prefab_numeric = matches!((field, state.prefab_ui.keyboard.as_deref()),
         (alpha::FIELD, Some(alpha::NUMBER)) | (slicing::FIELD, Some(slicing::NUMBER)));
     state.canvas_controls.focus = (!prefab_numeric).then(|| field.to_owned());
@@ -96,24 +99,19 @@ pub(crate) fn finish_draft(state: &mut EditorState, app: &mut App, explicit: boo
         }
         return true;
     }
-    if active_field(state) == Some(alpha::FIELD) {
-        if explicit && let Some(entity) = state.canvas_controls.image_fill.threshold_owner.filter(|entity| Some(*entity) == state.inspected_entity())
-            && alpha::edit_value(state, app, entity).is_some() {
-            let Some(value) = alpha::parse(&state.numeric_draft) else { state.canvas_controls.image_fill.show_error = true; return true; };
-            let before = app.world.get::<UiImage>(entity).and_then(|image| image.alpha_hit_threshold);
-            if before != Some(value) { alpha::write(state, app, entity, Some(value)); }
+    let Some(field) = active_field(state).map(|id| if id == AMOUNT { AMOUNT } else { alpha::FIELD }) else { return false; };
+    let current = state.canvas_controls.image_fill.draft.as_ref().is_some_and(|targets| targets.current(state, app, field));
+    if current && (field == AMOUNT || explicit) && !(state.canvas_replace_draft && state.numeric_draft == MIXED) {
+        let value = if field == AMOUNT { draft_value(&state.numeric_draft) } else { alpha::parse(&state.numeric_draft) };
+        if let Some(value) = value {
+            if field == AMOUNT { change_amount(state, app, |_| value); }
+            else { edit_images(state, app, "Edit UI Image Alpha Threshold", |i| i.alpha_hit_threshold = Some(value)); }
+        } else if explicit {
+            state.canvas_controls.image_fill.show_error = true;
+            return true;
         }
-        clear_draft(state, alpha::FIELD);
-        return true;
     }
-    if !draft_active(state) { return false; }
-    if let Some(value) = draft_value(&state.numeric_draft) {
-        if let Some(entity) = state.inspected_entity() { set_amount(state, app, entity, value); }
-    } else if explicit {
-        state.canvas_controls.image_fill.show_error = true;
-        return true;
-    }
-    clear_draft(state, AMOUNT);
+    clear_draft(state, field);
     true
 }
 
@@ -182,20 +180,18 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
     }
     if state.open_menu != OpenMenu::None { return false; }
     let Some(id) = state.canvas_controls.focus.clone().filter(|id| is_control(id) || id == slicing::FIELD) else { return false; };
-    let Some(entity) = state.inspected_entity() else { return false; };
+    if state.inspected_entity().is_none() { return false; }
     if id == SLIDER {
         if drag_active(state) && matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End) { return true; }
         let step = if shift { 0.10 } else { 0.01 };
-        let Some(current) = edit_amount(state, app, entity) else { return false; };
-        let amount = match code {
-            KeyCode::ArrowLeft => current - step,
-            KeyCode::ArrowRight => current + step,
-            KeyCode::Home => 0.0,
-            KeyCode::End => 1.0,
+        match code {
+            KeyCode::ArrowLeft => change_amount(state, app, |v| v - step),
+            KeyCode::ArrowRight => change_amount(state, app, |v| v + step),
+            KeyCode::Home => change_amount(state, app, |_| 0.0),
+            KeyCode::End => change_amount(state, app, |_| 1.0),
             KeyCode::Delete | KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => return true,
             _ => return false,
-        };
-        set_amount(state, app, entity, normalize_fill_amount(amount));
+        }
         return true;
     }
     matches!(code, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)

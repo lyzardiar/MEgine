@@ -161,13 +161,13 @@ fn top_probe_edit_hierarchy_clipboard_delete_and_console_focus_choose_correct_ro
     assert_ne!(pasted, original);
     assert_eq!(
         editor.app.world.get::<SceneName>(pasted).unwrap().0,
-        format!("{title}_Paste")
+        format!("{title} (1)")
     );
     editor.menu("Menu_Edit", OpenMenu::Edit);
     editor.row(PRIMARY, "HierDupBtn");
     let duplicate = editor.state.selected.unwrap();
     assert_ne!(duplicate, pasted);
-    let duplicate_name = format!("{title}_Paste_Copy");
+    let duplicate_name = format!("{title} (2)");
     assert_eq!(
         editor.app.world.get::<SceneName>(duplicate).unwrap().0,
         duplicate_name

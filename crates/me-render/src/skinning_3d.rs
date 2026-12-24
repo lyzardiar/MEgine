@@ -3,7 +3,8 @@
 use crate::extract::ExtractedScene;
 use me_anim::SkinMatrixGpu;
 pub use me_asset::gltf_skin::MAX_SKIN_JOINTS;
-use me_base::AssetGuid;
+use me_asset::{CookedMesh, gltf_skin::SkinVertexData};
+use me_base::{AssetGuid, Mat4, Vec3};
 use me_ecs::{Component, Entity};
 use me_gpu::{wgpu, GpuDevice};
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -13,6 +14,49 @@ pub const MAX_SKIN_MATRICES: usize = 65_536;
 const INITIAL_SKIN_MATRICES: usize = 4096;
 const MATRIX_BYTES: usize = std::mem::size_of::<SkinMatrixGpu>();
 const _: () = assert!(MATRIX_BYTES == 64);
+
+/// One bind-space box per joint, shared by all instances and Inspector snapshots.
+#[derive(Clone, Debug)]
+pub struct SkinBounds(std::sync::Arc<[(Vec3, Vec3)]>);
+
+impl SkinBounds {
+    pub(crate) fn from_stream(mesh: &CookedMesh, stream: &[u8], joint_count: usize) -> Option<Self> {
+        let (records, tail) = stream.as_chunks::<{ size_of::<SkinVertexData>() }>();
+        if !(1..=MAX_SKIN_JOINTS).contains(&joint_count) || records.is_empty() || !tail.is_empty() || records.len() != mesh.vertices.len() { return None; }
+        let mut boxes = vec![(Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY)); joint_count];
+        for (bytes, vertex) in records.iter().zip(&mesh.vertices) {
+            let skin: SkinVertexData = bytemuck::pod_read_unaligned(bytes);
+            let point = Vec3::from_array(vertex.position);
+            if !point.is_finite() || (skin.weights.iter().sum::<f32>() - 1.0).abs() > 0.01 { return None; }
+            for (index, weight) in skin.joints.into_iter().zip(skin.weights) {
+                if weight == 0.0 { continue; }
+                if !weight.is_finite() || weight < 0.0 { return None; }
+                let (min, max) = boxes.get_mut(usize::from(index))?;
+                *min = min.min(point);
+                *max = max.max(point);
+            }
+        }
+        Some(Self(boxes.into()))
+    }
+
+    /// Conservative center and full size. Each blended vertex lies inside the union's enclosing AABB.
+    pub fn transformed(&self, model: Mat4, palette: &[SkinMatrixGpu]) -> Option<(Vec3, Vec3)> {
+        if palette.len() < self.0.len() || palette.len() > MAX_SKIN_JOINTS || palette[self.0.len()..].iter().any(|m| !Mat4::from_cols_array_2d(&m.cols).is_finite()) { return None; }
+        let (mut min, mut max) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+        for (&(lo, hi), joint) in self.0.iter().zip(palette) {
+            let matrix = model * Mat4::from_cols_array_2d(&joint.cols);
+            if !matrix.is_finite() { return None; }
+            if lo.x > hi.x { continue; }
+            let center = matrix.transform_point3((lo + hi) * 0.5);
+            let half = (hi - lo) * 0.5;
+            let extent = (matrix.x_axis.abs() * half.x + matrix.y_axis.abs() * half.y + matrix.z_axis.abs() * half.z).truncate();
+            min = min.min(center - extent);
+            max = max.max(center + extent);
+        }
+        let (center, size) = ((min + max) * 0.5, max - min);
+        (center.is_finite() && size.is_finite()).then_some((center, size))
+    }
+}
 
 #[derive(Component, Clone, Debug, PartialEq)]
 pub struct SkinnedMesh3D {
@@ -67,6 +111,17 @@ pub struct SkinInstanceTelemetry {
     pub skin_info: [u32; 4],
     pub skin_stream_offset_bytes: Option<u64>,
     pub status: SkinPaletteStatus,
+}
+
+impl crate::MeshMetadata {
+    /// Match the pose used for display, including renderer fallbacks such as palette overflow.
+    pub fn instance_palette<'a>(&self, world: &'a me_ecs::World, entity: Entity, telemetry: Option<&SkinInstanceTelemetry>) -> Option<&'a [SkinMatrixGpu]> {
+        if self.skin_vertex_stride == 0 || !world.get::<SkinnedMesh3D>(entity)?.enabled { return None; }
+        if telemetry.is_some_and(|draw| draw.mesh_id == self.mesh_id && draw.status != SkinPaletteStatus::Skinned) { return None; }
+        let palette = &world.get::<me_anim::SkinMatrices>(entity)?.palette;
+        if world.get::<me_anim::Skeleton>(entity).is_some_and(|rig| rig.joints.len() > palette.len()) { return None; }
+        Some(palette)
+    }
 }
 
 impl SkinInstanceTelemetry {
@@ -191,6 +246,44 @@ impl ExtractedScene {
             self.skin_matrices.clear();
             self.skin_matrices.push(SkinMatrixGpu::IDENTITY);
             draw.skin = Some(extract_skin(&mut self.skin_matrices, SkinAssetIdentity::new(None, ""), true, palette, None));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn skin_bounds_enclose_blended_vertices_under_mirrored_nonuniform_scale() {
+        let mesh = crate::primitives::create_quad_mesh(0.5);
+        let vertices = [SkinVertexData { joints: [0, 1, 255, 0], weights: [0.25, 0.75, 0.0, 0.0] }; 4];
+        let bounds = SkinBounds::from_stream(&mesh, bytemuck::cast_slice(&vertices), 3).unwrap();
+        let model = Mat4::from_scale(Vec3::new(-2.0, 3.0, 1.0)) * Mat4::from_rotation_y(0.7);
+        let tip = Mat4::from_translation(Vec3::new(4.0, -2.0, 1.0)) * Mat4::from_rotation_z(0.83);
+        let mut palette = [SkinMatrixGpu::IDENTITY, SkinMatrixGpu::from_mat4(tip), SkinMatrixGpu::IDENTITY];
+        let (center, size) = bounds.transformed(model, &palette).unwrap();
+        for vertex in &mesh.vertices {
+            let p = Vec3::from_array(vertex.position);
+            let blended = model.transform_point3(p.lerp(tip.transform_point3(p), 0.75));
+            assert!((blended - center).abs().cmple(size * 0.5 + Vec3::splat(1e-5)).all());
+        }
+        palette[1].cols[2][0] = f32::NAN;
+        assert!(bounds.transformed(model, &palette).is_none());
+    }
+
+    #[test]
+    fn skin_bounds_validate_whole_stream_before_gpu_allocation() {
+        let mesh = crate::primitives::create_quad_mesh(0.5);
+        let mut vertices = [SkinVertexData { joints: [0, 1, 0, 0], weights: [1.0, 0.0, 0.0, 0.0] }; 4];
+        let bytes: &[u8] = bytemuck::cast_slice(&vertices);
+        assert!(SkinBounds::from_stream(&mesh, bytes, 1).is_some());
+        assert!(SkinBounds::from_stream(&mesh, &bytes[1..], 1).is_none());
+        assert!(SkinBounds::from_stream(&mesh, bytes, 0).is_none());
+        assert!(SkinBounds::from_stream(&mesh, bytes, MAX_SKIN_JOINTS + 1).is_none());
+        for weights in [[f32::NAN, 0.0], [-0.1, 1.1], [0.5, 0.5], [0.0, 0.0]] {
+            vertices[3].weights[..2].copy_from_slice(&weights);
+            assert!(SkinBounds::from_stream(&mesh, bytemuck::cast_slice(&vertices), 1).is_none());
         }
     }
 }

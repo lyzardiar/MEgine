@@ -115,6 +115,7 @@ fn add_textured_renderer(world: &mut me_ecs::World, guid: AssetGuid) -> me_ecs::
     let refs = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(guid), path: "assets/old.png".into() }),
         normal: Some(MeshTextureRef { guid: None, path: "assets/moved.png".into() }),
+        ..Default::default()
     };
     let edit = CanvasComponentEdit::MeshRenderer(Some(Default::default()), None, Some(refs));
     TransactionLog::new(16).apply(world, TransactionBatch {

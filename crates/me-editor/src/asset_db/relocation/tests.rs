@@ -44,6 +44,7 @@ fn folder_move_and_f2_rename_remap_authored_mesh_texture_hints() {
     let references = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(meta.guid), path: state.rel_path(&base) }),
         normal: Some(MeshTextureRef { guid: None, path: state.rel_path(&normal) }),
+        ..Default::default()
     };
     let archived = app.world.spawn((LocalTransform::IDENTITY, me_scene::SceneName("Archived".into()), MeshRenderer::default(), references.clone())).id();
     state.select_entity(Some(archived), &mut app);
@@ -53,6 +54,7 @@ fn folder_move_and_f2_rename_remap_authored_mesh_texture_hints() {
     let unrelated = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(me_base::AssetGuid::from_hash(b"foreign")), path: state.rel_path(&base) }),
         normal: Some(MeshTextureRef { guid: None, path: "assets/OldOther/normal.png".into() }),
+        ..Default::default()
     };
     let other = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), unrelated.clone())).id();
     state.custom_textures.push(("assets/Old/map.png".into(), 5, false));

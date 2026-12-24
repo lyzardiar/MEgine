@@ -36,7 +36,7 @@ pub(crate) struct SceneSortingUi {
     last_pick: Option<(Entity, Vec2)>,
     collapsed: bool,
     group: Cell<Option<Entity>>,
-    viewport: Cell<Option<[f32; 2]>>,
+    pub(crate) viewport: Cell<Option<[f32; 2]>>,
     rows: RefCell<Vec<Entity>>,
     scroll: Cell<f32>,
     scroll_max: Cell<f32>,

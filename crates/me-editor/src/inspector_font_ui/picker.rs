@@ -10,6 +10,7 @@ pub(crate) const SEARCH: &str = "FontPickerSearchInput";
 
 pub(crate) struct Picker {
     target: Target,
+    owners: Vec<me_ecs::Entity>,
     anchor: String,
     pub query: String,
     cursor: usize,
@@ -18,7 +19,8 @@ pub(crate) struct Picker {
 
 pub(crate) fn open(state: &mut EditorState, target: Target, anchor: &str) -> bool {
     state.close_menus();
-    state.font_ui.picker = Some(Picker { target, anchor: anchor.into(), query: String::new(), cursor: 0, replace_search: false });
+    let owners = if matches!(target, Target::Text(..)) { state.inspected_entities().to_vec() } else { Vec::new() };
+    state.font_ui.picker = Some(Picker { target, owners, anchor: anchor.into(), query: String::new(), cursor: 0, replace_search: false });
     state.canvas_picker = Some(anchor.to_owned());
     state.open_menu = OpenMenu::CanvasPicker;
     state.ime_preedit.clear();
@@ -113,6 +115,7 @@ fn close(state: &mut EditorState) {
 fn select(state: &mut EditorState, app: &mut App, index: usize) {
     let Some(picker) = &state.font_ui.picker else { return; };
     let target = picker.target;
+    if matches!(target, Target::Text(..)) && picker.owners != state.inspected_entities() { close(state); return; }
     if index == 0 {
         if !matches!(placement(target), Placement::Add | Placement::Rebind) { choose(state, app, target, None); }
     } else {

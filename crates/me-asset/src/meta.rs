@@ -77,8 +77,11 @@ pub struct TextureImportSettings {
     pub srgb: bool,
     pub normal_map: bool,
     pub generate_mips: bool,
+    #[serde(default = "default_texture_max_size")]
     pub max_size: u32,
 }
+
+fn default_texture_max_size() -> u32 { 4096 }
 
 impl Default for TextureImportSettings {
     fn default() -> Self {
@@ -86,7 +89,7 @@ impl Default for TextureImportSettings {
             srgb: true,
             normal_map: false,
             generate_mips: true,
-            max_size: 4096,
+            max_size: default_texture_max_size(),
         }
     }
 }
@@ -307,6 +310,15 @@ impl AssetMeta {
         PathBuf::from(os)
     }
 
+    /// Publish a new asset and its metadata without replacing either existing file.
+    pub fn create_asset(asset_path: &Path, rel_path: &str, importer: ImporterKind, bytes: &[u8]) -> Result<Self, AssetError> {
+        let mut meta = Self::for_path(rel_path, importer);
+        meta.guid = AssetGuid::from_hash(crate::file::unique_name().as_bytes());
+        let text = ron::ser::to_string_pretty(&meta, ron::ser::PrettyConfig::default())?;
+        crate::file::publish_pair(asset_path, bytes, &Self::sidecar_path(asset_path), text.as_bytes())?;
+        Ok(meta)
+    }
+
     pub fn load_or_create(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         if importer == ImporterKind::Font { return Ok(crate::font::import_path(asset_path, rel_path, None)?.0); }
         let sidecar = Self::sidecar_path(asset_path);
@@ -406,6 +418,30 @@ mod tests {
     use super::*;
 
     #[test]
+    fn material_publication_never_overwrites_an_asset_or_an_orphan_sidecar() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts").join(format!("material-{}", crate::file::unique_name()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let asset = dir.join("Example.mat.ron");
+        let sidecar = AssetMeta::sidecar_path(&asset);
+        let save = || AssetMeta::create_asset(&asset, "Example.mat.ron", ImporterKind::Material, b"new");
+        std::fs::write(&asset, b"old").unwrap();
+        assert!(save().is_err());
+        assert_eq!(std::fs::read(&asset).unwrap(), b"old");
+        assert!(!sidecar.exists());
+        std::fs::remove_file(&asset).unwrap();
+        std::fs::write(&sidecar, b"reserved").unwrap();
+        assert!(save().is_err());
+        assert_eq!(std::fs::read(&sidecar).unwrap(), b"reserved");
+        assert!(!asset.exists());
+        std::fs::remove_file(&sidecar).unwrap();
+        let created = save().unwrap();
+        assert!(!created.guid.is_zero());
+        assert_eq!(AssetMeta::read(&asset, "", ImporterKind::Raw).unwrap().guid, created.guid);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 2);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn animation_sidecars_roundtrip_guid_and_importer() {
         for (path, importer) in [("assets/Loop.anim2d.ron", ImporterKind::Animation2DClip), ("assets/States.controller.ron", ImporterKind::AnimatorController)] {
             let meta = AssetMeta::for_path(path, importer);
@@ -415,6 +451,21 @@ mod tests {
             assert!(!loaded.guid.is_zero());
             assert_eq!(loaded.importer, importer);
         }
+    }
+
+    #[test]
+    fn legacy_color_texture_keeps_guid_and_settings_without_max_size() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-pixel-snap");
+        let index = crate::color_texture::ColorTextureIndex::scan(&project).unwrap();
+        let path = "assets/textures/Green.png";
+        let source = index.resolve(None, path).unwrap();
+        let guid = "cc6794fc-b6a0-5dc2-b840-f138006489c6".parse().unwrap();
+        assert_eq!(index.resolve(Some(guid), path).unwrap().relative, path);
+        assert_eq!(source.meta.guid, guid);
+        assert_eq!(source.meta.texture, TextureImportSettings { generate_mips: false, ..Default::default() });
+        let explicit: TextureImportSettings = ron::from_str("(srgb:false,normal_map:true,generate_mips:false,max_size:512)").unwrap();
+        assert_eq!(explicit.max_size, 512);
+        assert!(ron::from_str::<TextureImportSettings>("(srgb:true,generate_mips:false)").is_err());
     }
 
     #[test]

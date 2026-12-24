@@ -264,6 +264,12 @@ fn canvas_layout_editor_driven_axes_and_atomic_bake() {
 
     let second_initial = editor.rect(second);
     let geometry = [first, second].map(|e| editor.frame().node(e).unwrap().target_rect);
+    editor.state.locked_entities.insert(second.to_bits());
+    assert!(!commands::can_bake(&editor.state, &editor.app, group));
+    handle_command("LayoutMenu_BakeToRects", &mut editor.state, &mut editor.app, group);
+    assert!(editor.group(group).enabled);
+    assert_eq!([editor.rect(first), editor.rect(second)], [initial, second_initial]);
+    editor.state.locked_entities.clear();
     editor.click(GROUP_MENU);
     editor.click("LayoutMenu_BakeToRects");
     assert!(!editor.group(group).enabled);

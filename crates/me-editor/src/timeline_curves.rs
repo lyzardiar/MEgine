@@ -5,8 +5,7 @@
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, quat_to_euler_deg, with_alpha};
-use crate::timeline_panel::TRACK_HDR_W;
-use crate::tool_state::SelectedKeyframe;
+use crate::timeline_panel::header_width;
 use me_anim::TimelinePlayer;
 use me_base::Vec3;
 use me_ui::icons::lucide as ic;
@@ -27,7 +26,7 @@ pub fn build_curves_view(
     let row = tree.spawn(
         "TlCurvesSplit",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(h), clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, gap: 0.0, width: Some(w), height: Some(h), clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
 
     // Left Track & Channel Legend Sidebar
@@ -36,10 +35,10 @@ pub fn build_curves_view(
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Column,
-            width: Some(TRACK_HDR_W),
+            width: Some(header_width(w)),
             height: Some(h),
-            gap: 4.0,
-            pad: Some([8.0, 6.0, 8.0, 6.0]),
+            gap: if h < 100.0 { 1.0 } else { 4.0 },
+            pad: Some([8.0, 2.0, 8.0, 2.0]),
             fill_color: pk::SIDE,
             clip_children: true,
             flex_shrink: 0.0,
@@ -54,26 +53,29 @@ pub fn build_curves_view(
         (2u8, "TlCurveTrack_2", ic::SCALING, "Scale (xyz)"),
     ] {
         let act = active_track == tid;
-        let b = kit::text_btn(tree, state, id, Some(glyph), lbl, false, 24.0, true, act, if act { pk::PINK } else { pk::TEXT });
+        let (icon, label) = if header_width(w) < 155.0 { (None, lbl.split_whitespace().next().unwrap_or(lbl)) } else { (Some(glyph), lbl) };
+        let b = kit::text_btn(tree, state, id, icon, label, false, ((h - 6.0) / 3.0).clamp(13.0, 24.0), true, act, if act { pk::PINK } else { pk::TEXT });
         tree.add_child(side, b);
     }
 
-    let cur_vec = sample_track_vec3(tl, active_track, tl.time);
-    let ch_hdr = kit::text(tree, "TlCurves::chhdr", "LIVE CHANNELS", 9.5, pk::MUTED, FontKind::SansSemibold, None);
-    tree.add_child(side, ch_hdr);
-    for (ax, col, val) in [("X Curve", pk::AXIS_X, cur_vec.x), ("Y Curve", pk::AXIS_Y, cur_vec.y), ("Z Curve", pk::AXIS_Z, cur_vec.z)] {
-        let cr = kit::row(tree, format!("TlCurveLeg_{ax}"), 18.0, 6.0, [6.0, 4.0]);
-        let dot = tree.spawn(
-            format!("TlCurveLeg_{ax}::d"),
-            WidgetKind::Panel,
-            UiStyle { width: Some(8.0), height: Some(3.0), corner_radius: 1.5, fill_color: col, flex_shrink: 0.0, ..Default::default() },
-        );
-        let l = kit::text_grow(tree, format!("TlCurveLeg_{ax}::l"), ax, 10.5, col, FontKind::SansSemibold);
-        let v = kit::text(tree, format!("TlCurveLeg_{ax}::v"), &format!("{val:+.2}"), 10.5, pk::HI, FontKind::Mono, None);
-        tree.add_child(cr, dot);
-        tree.add_child(cr, l);
-        tree.add_child(cr, v);
-        tree.add_child(side, cr);
+    if h >= 170.0 {
+        let cur_vec = sample_track_vec3(tl, active_track, playhead_frac * dur);
+        let ch_hdr = kit::text(tree, "TlCurves::chhdr", "LIVE CHANNELS", 9.5, pk::MUTED, FontKind::SansSemibold, None);
+        tree.add_child(side, ch_hdr);
+        for (ax, col, val) in [("X Curve", pk::AXIS_X, cur_vec.x), ("Y Curve", pk::AXIS_Y, cur_vec.y), ("Z Curve", pk::AXIS_Z, cur_vec.z)] {
+            let cr = kit::row(tree, format!("TlCurveLeg_{ax}"), 18.0, 6.0, [6.0, 4.0]);
+            let dot = tree.spawn(
+                format!("TlCurveLeg_{ax}::d"),
+                WidgetKind::Panel,
+                UiStyle { width: Some(8.0), height: Some(3.0), corner_radius: 1.5, fill_color: col, flex_shrink: 0.0, ..Default::default() },
+            );
+            let l = kit::text_grow(tree, format!("TlCurveLeg_{ax}::l"), ax, 10.5, col, FontKind::SansSemibold);
+            let v = kit::text(tree, format!("TlCurveLeg_{ax}::v"), &format!("{val:+.2}"), 10.5, pk::HI, FontKind::Mono, None);
+            tree.add_child(cr, dot);
+            tree.add_child(cr, l);
+            tree.add_child(cr, v);
+            tree.add_child(side, cr);
+        }
     }
     tree.add_child(row, side);
 
@@ -83,7 +85,7 @@ pub fn build_curves_view(
     tree.add_child(row, pad);
 
     // Right Curve Canvas
-    let plot_h = (h - 8.0).max(48.0);
+    let plot_h = (h - 8.0).max(32.0);
     let canvas_wrap = tree.spawn(
         "TlCurvesWrap",
         WidgetKind::Panel,
@@ -142,16 +144,14 @@ pub fn build_curves_view(
         }
     }
 
-    // Continuous 136-slice sampled X/Y/Z curves
     if !keys.is_empty() {
-        let samples = 136usize;
-        let step_w = (lane_w / samples as f32).max(1.8);
+        let samples = (lane_w * 0.5).ceil().clamp(1.0, 1024.0) as usize;
+        let step_w = lane_w / samples as f32;
+        let mut v0 = sample_track_vec3(tl, active_track, 0.0);
         for s in 0..samples {
-            let t0 = (s as f32 / samples as f32) * dur;
-            let t1 = ((s + 1) as f32 / samples as f32) * dur;
-            let v0 = sample_track_vec3(tl, active_track, t0);
+            let t1 = (s + 1) as f32 / samples as f32 * dur;
             let v1 = sample_track_vec3(tl, active_track, t1);
-            let sx = s as f32 * (lane_w / samples as f32);
+            let sx = s as f32 * step_w;
 
             for (ch, c0, c1, col) in [
                 (0u8, v0.x, v1.x, pk::AXIS_X),
@@ -161,15 +161,15 @@ pub fn build_curves_view(
                 let y0 = map_y(c0);
                 let y1 = map_y(c1);
                 let top = y0.min(y1) - 1.0;
-                let seg_h = (y0 - y1).abs().max(2.2);
+                let seg_h = (y0 - y1).abs() + 1.75;
                 let seg = tree.spawn(
                     format!("TlCv_{ch}_{s}"),
                     WidgetKind::Panel,
                     UiStyle {
-                        width: Some(step_w + 0.9),
+                        width: Some(step_w),
                         height: Some(seg_h),
-                        padding: 0.0,
-                        corner_radius: 0.6,
+                        corner_radius: 0.0,
+                        hit_test_transparent: true,
                         fill_color: col,
                         absolute_pos: Some([sx, top.clamp(1.0, plot_h - 2.0)]),
                         ..Default::default()
@@ -177,12 +177,13 @@ pub fn build_curves_view(
                 );
                 tree.add_child(plot, seg);
             }
+            v0 = v1;
         }
 
         // Interactive keyframe handles on X/Y/Z curves
         for (k, &(kt, kv)) in keys.iter().enumerate() {
             let kx = ((kt / dur).clamp(0.0, 1.0) * lane_w - 4.5).clamp(0.0, (lane_w - 9.0).max(0.0));
-            let is_sel = crate::legacy_animation::selected_key(state) == Some(SelectedKeyframe { track: active_track, index: k });
+            let is_sel = crate::legacy_animation::selected_key(state).is_some_and(|key| key.matches(state.inspected_entity(), tl) && key.track == active_track && key.index == k);
             let ky_main = map_y(kv.x) - 4.5;
             let handle = tree.spawn(
                 format!("TlKey_{active_track}_{k}"),
@@ -214,7 +215,7 @@ pub fn build_curves_view(
 
     // Playhead cursor
     let px = (playhead_frac * lane_w).clamp(0.0, (lane_w - 2.0).max(0.0));
-    let ph = tree.spawn("TlCurves::ph", WidgetKind::Panel, UiStyle { width: Some(1.5), height: Some(plot_h), fill_color: pk::PINK, absolute_pos: Some([px, 0.0]), ..Default::default() });
+    let ph = tree.spawn("TlCurves::ph", WidgetKind::Panel, UiStyle { width: Some(1.5), height: Some(plot_h), fill_color: pk::PINK, hit_test_transparent: true, absolute_pos: Some([px, 0.0]), ..Default::default() });
     tree.add_child(plot, ph);
 
     tree.add_child(canvas_wrap, plot);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::inspector_actions::multi_components as components;
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if drag_drop::handle(name, state, app, e) { return true; }
@@ -8,16 +9,10 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         return true;
     }
     if menu::command(name, state, app) { return true; }
-    let world = &app.world;
+    let _world = &app.world;
     for kind in Control::ALL {
         if name == kind.add_id() {
-            if !kind.present(world, e) {
-                let mut ops = Vec::new();
-                if world.get::<RectTransform>(e).is_none() { ops.push(edit_op(e, Edit::Rect(Some(RectTransform::default())))); }
-                ops.push(edit_op(e, kind.edit(world, e, false)));
-                commit(state, app, &format!("Add {}", kind.title()), ops);
-                state.set_rect_tool(true);
-            }
+            components::add(state, app, components::targets(state).to_vec(), name);
             return true;
         }
         if name == kind.fold_id() {
@@ -25,12 +20,16 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
             return true;
         }
     }
+    if enum_command(name, state, app) || input::repair(state, app, name) { return true; }
+    if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
     if is_field(name) {
         if state.numeric_field.as_deref() != Some(name) { start_field(state, app, e, name); }
         return true;
     }
     if name == "Btn_InputShowPassword" {
-        state.canvas_controls.show_password = (state.canvas_controls.show_password != Some(e)).then_some(e);
+        if app.world.get::<UiInputField>(e).is_some_and(|v| v.content_type == InputContentType::Password) {
+            state.canvas_controls.show_password = (state.canvas_controls.show_password != Some(e)).then_some(e);
+        }
         return true;
     }
     if let Some(slot) = slot_by_id(name) {
@@ -47,7 +46,6 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         if state.locked_entities.contains(&e.to_bits()) { return true; }
         if let Ok(value) = value.parse::<u64>() {
             if let Some((slot, _, _, _)) = SLOTS.iter().find(|s| s.2 == id) { bind(state, app, e, *slot, Entity::try_from_bits(value)); }
-            else { pick_enum(id, value as usize, state, app, e); }
         }
         return true;
     }
@@ -55,7 +53,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         bind(state, app, e, *slot, None);
         return true;
     }
-    if let Some(mut mask) = world.get::<RectMask2D>(e).copied() {
+    if let Some(mut mask) = app.world.get::<RectMask2D>(e).copied() {
         match name {
             "Chk_RectMaskEnabled" => mask.enabled = !mask.enabled,
             "Btn_MaskPadReset" if mask.padding != [0.0; 4] => mask.padding = [0.0; 4],
@@ -72,6 +70,13 @@ pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &
     let Some(owner) = state.inspected_entity() else { return false; };
     if key == KeyCode::NumpadEnter && softness_draft(state).is_some() {
         crate::inspector_2d_actions::commit_field(state, app);
+        return true;
+    }
+    if shift && key == KeyCode::Enter && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some("Input_FieldInitialText") {
+        if state.inspected_entities().iter().all(|&e| app.world.get::<UiInputField>(e).is_some_and(|input| input.line_type != InputLineType::SingleLine)) {
+            if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
+            state.numeric_draft.push('\n');
+        }
         return true;
     }
     if !shift && matches!(key, KeyCode::Space | KeyCode::Enter | KeyCode::NumpadEnter) && state.focused_input == FocusedInput::None
@@ -95,7 +100,7 @@ fn handle_scroll_or_input(name: &str, state: &mut EditorState, app: &mut App, e:
             "Chk_ScrollVertical" => scroll.vertical = !scroll.vertical,
             "Btn_ScrollJumpTop" | "Btn_ScrollJumpCenter" | "Btn_ScrollJumpBottom" => {
                 scroll.normalized_position[1] = match name { "Btn_ScrollJumpTop" => 1.0, "Btn_ScrollJumpCenter" => 0.5, _ => 0.0 };
-                jump = Some(true);
+                jump = Some(ScrollMove::Axis(1));
             }
             "Btn_ScrollUseSelfViewport" => { bind(state, app, e, Slot::ScrollViewport, None); return true; }
             "Btn_ScrollClearMissing" => {
@@ -150,8 +155,6 @@ fn handle_input(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -
     let label = match name {
         "Chk_InputInteractable" | "Chk_InputHeaderInteractable" => { input.interactable = !input.interactable; "Edit Input Field" }
         "Chk_InputReadOnly" => { input.read_only = !input.read_only; "Edit Input Field" }
-        "Btn_InputApplyLimit" => { input.text = input.text.chars().take(input.character_limit as usize).collect(); "Truncated input text" }
-        "Btn_InputReplaceNewlines" => { input.text = input.text.replace("\r\n", " ").replace(['\n', '\r'], " "); "Replaced input line breaks" }
         "Btn_InputAutoBindText" => {
             if let Some(target) = candidates(world, e, Slot::InputText).first().copied() { bind(state, app, e, Slot::InputText, Some(target)); }
             return true;
@@ -210,40 +213,35 @@ fn text_area(world: &World, owner: Entity) -> Option<Entity> {
     }).min_by_key(|&e| crate::canvas_ops::order_key(world, e))
 }
 
-fn pick_enum(id: &str, choice: usize, state: &mut EditorState, app: &mut App, e: Entity) {
-    if id == "Drop_ScrollMovementType" {
-        let Some(mut scroll) = app.world.get::<ScrollRect>(e).copied() else { return; };
-        let mode = if choice == 0 { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted };
-        if mode == scroll.movement_type { return; }
-        scroll.movement_type = mode;
-        apply(state, app, e, "Change Scroll Movement Type", Edit::ScrollRect(Some(scroll)), (choice == 0).then_some(false));
-        return;
-    }
-    let Some(mut input) = app.world.get::<UiInputField>(e).cloned() else { return; };
-    let before = input.clone();
-    match id {
-        "Drop_FieldLineType" if choice < LINES.len() => input.line_type = LINES[choice],
-        "Drop_FieldContentType" if choice < TYPES.len() => {
-            input.content_type = TYPES[choice];
-            if matches!(input.content_type, InputContentType::IntegerNumber | InputContentType::DecimalNumber) {
-                let options = UiInputField { character_limit: 0, ..input.clone() };
-                input.text = normalized_text(&options, &input.text);
-            }
-        }
-        "List_InputOnValueChanged" | "List_InputOnSubmit" | "List_InputOnEndEdit" if choice <= 2 && event_editable(state, e) => {
-            let bind = match id {
-                "List_InputOnSubmit" => &mut input.on_submit,
-                "List_InputOnEndEdit" => &mut input.on_end_edit,
-                _ => &mut input.on_value_changed,
-            };
-            let selected = match bind { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 };
-            if selected != choice {
-                *bind = match choice { 1 => InputTextBinding::SyncText { target_name: String::new(), prefix: String::new() }, 2 => InputTextBinding::ScriptCallback { fn_name: String::new() }, _ => InputTextBinding::None };
+fn enum_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    use crate::inspector_actions::{fields::edit_selection, multi_components::Value};
+    let selected = name.strip_prefix("CanvasControlPick_").and_then(|s| s.rsplit_once('_'));
+    let id = selected.map_or(name, |(id, _)| id);
+    let Some(&(_, choices)) = ENUMS.iter().find(|&&(key, _)| key == id) else { return false; };
+    let control = if id == "Drop_ScrollMovementType" { Control::Scroll } else { Control::Input };
+    if id.starts_with("List_InputOn") && !state.inspected_entities().iter().all(|&e| event_editable(state, e)) { return true; }
+    if !selection::editable(state, &app.world, control) || state.canvas_fields_folded.contains(control.fold_id()) { return true; }
+    let Some((_, value)) = selected else { open_picker(state, id); return true; };
+    let Some(index) = value.parse::<usize>().ok().filter(|&i| i < choices.len()) else { return true; };
+    if id == "Drop_FieldContentType" { state.canvas_controls.show_password = None; }
+    if id == "List_InputOnEndEdit" {
+        if let Some(e) = state.inspected_entity() && let Some(mut input) = app.world.get::<UiInputField>(e).cloned() {
+            let current = match input.on_end_edit { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 };
+            if current != index {
+                input.on_end_edit = match index {
+                    1 => InputTextBinding::SyncText { target_name: String::new(), prefix: String::new() },
+                    2 => InputTextBinding::ScriptCallback { fn_name: String::new() },
+                    _ => InputTextBinding::None,
+                };
                 commit(state, app, "Edit Input Field Event", vec![edit_op(e, Edit::InputField(Some(input)))]);
             }
-            return;
         }
-        _ => return,
+        return true;
     }
-    if before != input { apply(state, app, e, "Edit Input Field", Edit::InputField(Some(input)), None); }
+    edit_selection(state, app, crate::state::CompKind::CanvasControl(control), |v| match v {
+        Value::Scroll(s) => s.movement_type = if index == 0 { ScrollMovementType::Clamped } else { ScrollMovementType::Unrestricted },
+        Value::Input(i) => input::pick(i, id, index),
+        _ => {}
+    });
+    true
 }

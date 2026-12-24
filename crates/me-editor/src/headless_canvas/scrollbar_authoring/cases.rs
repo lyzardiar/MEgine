@@ -193,19 +193,18 @@ fn missing(replay: &mut Replay<'_>) -> VerifyResult {
     require(record(&before, TARGET)?.name == record(&before, ALTERNATE)?.name, "missing case requires a same-named target")?;
     replay.key(KeyCode::Delete, false);
     let deleted = replay.snapshot();
-    let removed = TARGET..=TARGET + 3;
-    for id in removed.clone() {
-        record(&before, id)?;
-        require(replay.entity(id).is_none() && deleted.entities.iter().all(|record| record.stable_id != id),
-            format!("Hierarchy Delete did not remove subtree record #{id}"))?;
+    require(replay.entity(TARGET).is_none() && replay.entity(ALTERNATE).is_some(), "Hierarchy Delete removed the wrong target")?;
+    let mut expected = before.clone();
+    let subtree = TARGET..=TARGET + 3;
+    expected.entities.retain(|record| !subtree.contains(&record.stable_id));
+    require(before.entities.len() == expected.entities.len() + 4 && subtree.clone().all(|id| replay.entity(id).is_none()),
+        "Hierarchy Delete must remove the ScrollRect, Viewport, Content and child")?;
+    require(deleted.entities.iter().all(|record| record.parent_id.is_none_or(|id| !subtree.contains(&id))), "a surviving object archived a deleted parent handle")?;
+    for id in [HORIZONTAL, VERTICAL] {
+        require(binding(&deleted, id)? == Binding::Missing(TARGET), "delete rewrote a bound stable ID or rebound to the same-named target")?;
+        record_mut(&mut expected, id)?.ui_scrollbar.as_mut().ok_or("missing author Scrollbar")?.scroll_rect = Binding::Missing(TARGET);
     }
-    for id in ALTERNATE..=ALTERNATE + 3 {
-        require(replay.entity(id).is_some() && record(&deleted, id)? == record(&before, id)?,
-            format!("Hierarchy Delete altered the alternate subtree record #{id}"))?;
-    }
-    require(deleted.entities.iter().all(|record| record.parent_id.is_none_or(|id| !removed.contains(&id))),
-        "saved scene retains a parent ID from the deleted subtree")?;
-    for id in [HORIZONTAL, VERTICAL] { require(binding(&deleted, id)? == Binding::Missing(TARGET), "delete rewrote a bound stable ID or rebound to the same-named target")?; }
+    require(deleted == expected, "deleting the ScrollRect subtree changed unrelated scene data")?;
     replay.step("deleted target", json!({"missing_id": TARGET, "still_live_same_name_id": ALTERNATE, "old_entity_bits": old.to_bits()}));
     replay.undo_redo("delete ScrollRect and retain Missing", &before, &deleted, history)?;
     replay.key(KeyCode::KeyZ, true);

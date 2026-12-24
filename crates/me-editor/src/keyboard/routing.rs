@@ -162,7 +162,7 @@ impl EditorInputController {
             }
             return;
         }
-        if state.open_menu == OpenMenu::AddComponent {
+        if crate::component_search::active(state.open_menu) {
             if pressed && !(repeat && matches!(code, Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Escape))) {
                 crate::component_search::key(code, text, ctrl || self.modifiers.super_key(), alt, shift, state, app, renderer.as_deref_mut());
             }
@@ -615,11 +615,8 @@ impl EditorInputController {
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
         let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;
         if pressed && scene_shortcuts && state.multi_selected()
-            && (matches!(code, KeyCode::Delete | KeyCode::Backspace | KeyCode::F2)
-                || ctrl && (matches!(code, KeyCode::KeyX | KeyCode::KeyD | KeyCode::KeyV)
-                    || code == KeyCode::KeyC && !alt && !shift || code == KeyCode::KeyF && (alt || shift))
-                || alt && (matches!(code, KeyCode::ArrowUp | KeyCode::ArrowDown)
-                    || shift && matches!(code, KeyCode::KeyA | KeyCode::KeyN)))
+            && (matches!(code, KeyCode::Backspace | KeyCode::F2)
+                || ctrl && code == KeyCode::KeyF && (alt || shift))
         {
             state.block_single_entity_action();
             return;
@@ -657,6 +654,7 @@ impl EditorInputController {
                     state.duplicate_selected(app);
                 }
             }
+            KeyCode::KeyG if pressed && ctrl && shift && !alt && !repeat && !in_project => state.create_empty_parent_selected(app),
             KeyCode::KeyN if pressed && ctrl && shift => { if scene_shortcuts { state.spawn_gameobject("empty", None, app); } }
             KeyCode::KeyN if pressed && alt && shift => { if scene_shortcuts { state.spawn_gameobject("child", state.selected, app); } }
             KeyCode::KeyN if pressed && !repeat && ctrl && alt => crate::scene_leave::request(crate::scene_leave::Action::New2d, state, app, None),
@@ -681,6 +679,7 @@ impl EditorInputController {
                 }
             }
             KeyCode::KeyA if pressed && alt && shift && scene_shortcuts => state.toggle_active_selected(app),
+            KeyCode::KeyA if pressed && ctrl && !alt && state.focus_panel == FocusPanel::Hierarchy => state.select_visible(app),
             KeyCode::ArrowUp if pressed && alt && !shift && ctrl && state.focus_panel == FocusPanel::Hierarchy => crate::hierarchy_reparent::select_group(state, app),
             KeyCode::ArrowUp if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Scene => { crate::sorting_group_gizmos::shortcut(state, app, ctrl, shift); }
             KeyCode::ArrowDown if pressed && alt && !ctrl && !shift && state.focus_panel == FocusPanel::Hierarchy => state.move_sibling(app, 1),
@@ -703,15 +702,17 @@ impl EditorInputController {
             KeyCode::Delete | KeyCode::Backspace if pressed && (scene_shortcuts || in_project) && (code == KeyCode::Delete || state.focus_panel == FocusPanel::Timeline) => {
                 if scene_shortcuts && code == KeyCode::Delete && crate::lighting_2d_gizmos::delete_vertex(state, app) { return; }
                 if state.focus_panel == FocusPanel::Timeline {
-                    if !state.is_playing && let Some(sk) = state.tools.tl_selected_key.take() {
-                        crate::legacy_animation::edit_timeline(state, app, "Delete Timeline key", |tl| tl.delete_key(sk.track, sk.index));
+                    if !state.is_playing && self.active_drag.is_none() && !crate::timeline_2d_actions::uses_panel(state, app) && let Some(key) = state.tools.tl_selected_key {
+                        let owner = state.inspected_entity();
+                        if owner.and_then(|e| app.world.get::<me_anim::TimelinePlayer>(e)).is_some_and(|tl| key.matches(owner, tl)) {
+                            state.tools.tl_selected_key = None;
+                            crate::legacy_animation::edit_timeline(state, app, "Delete Timeline key", |tl| tl.delete_key(key.track, key.index));
+                        }
                     }
                 } else if state.focus_panel == FocusPanel::Animator {
                     let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
                 } else if in_project {
                     if !repeat && self.active_drag.is_none() { state.delete_selected_asset(app); }
-                } else if let Some(entity) = state.selected.filter(|&entity| crate::inspector_panel::prefab::prefab_ops::child_locked(app, entity)) {
-                    crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, entity);
                 } else {
                     state.delete_selected(app);
                 }

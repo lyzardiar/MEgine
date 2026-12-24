@@ -98,7 +98,7 @@ fn mesh_texture_reimport_keeps_previous_layers_until_new_data_is_ready() {
     let meta = AssetMeta::for_path("assets/surface.png", ImporterKind::TextureColor);
     meta.write(&path).unwrap();
     let source = MeshTextureRef { guid: Some(meta.guid), path: "assets/surface.png".into() };
-    let refs = MeshTextureRefs { base: Some(source.clone()), normal: Some(source) };
+    let refs = MeshTextureRefs { base: Some(source.clone()), normal: Some(source), ..Default::default() };
     let mut state = EditorState::for_project(root.to_owned(), assets.clone());
     let mut app = crate::build_editor_app(true);
     let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), refs.clone())).id();

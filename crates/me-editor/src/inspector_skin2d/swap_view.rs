@@ -86,12 +86,12 @@ fn field_with_links(tree: &mut UiTree, state: &EditorState, frame: UiNodeId, id:
 pub(crate) fn root(tree: &mut UiTree, state: &EditorState, app: &App, parent: UiNodeId, entity: Entity, width: f32) {
     let binding = app.world.get::<SharedSpriteSkeleton2D>(entity);
     if binding.is_none() && (state.is_playing || state.skin2d.swap.add_root != Some(entity)) { return; }
+    let folded = state.canvas_fields_folded.contains(FOLD);
+    crate::insp_widgets::component_header(tree, state, parent, FOLD, Some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS)), "Shared Sprite Skeleton", !folded, None);
+    if folded { return; }
     let frame = column(tree, parent, "SkinSwapRootCard", width, 3.0);
     tree.set_style(frame, UiStyle { pad: Some([8.0, 2.0, 8.0, 4.0]), ..tree.get(frame).unwrap().style });
     let width = (width - 16.0).max(1.0);
-    let folded = state.canvas_fields_folded.contains(FOLD);
-    action(tree, state, frame, FOLD, if folded { "▸ Shared Sprite Skeleton" } else { "▾ Shared Sprite Skeleton" }, pk::HI, width);
-    if folded { return; }
     let library = group_library(state, app, entity);
     let value = library.map(|data| assets::display_name(&data.path)).or_else(|| binding.map(|binding| {
         if binding.library_path.is_empty() { binding.library_guid.to_string() } else { binding.library_path.clone() }

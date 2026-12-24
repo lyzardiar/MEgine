@@ -9,6 +9,18 @@ use me_physics::set_physics_settings_2d;
 use me_render::{MeshRenderer, SpriteRenderer};
 use std::collections::HashMap;
 
+/// Recreated handles for clients holding references outside the scene transaction log.
+#[derive(Debug)]
+pub struct HistoryChange {
+    pub id: u64,
+    pub label: String,
+    pub remapped: HashMap<u64, Entity>,
+}
+
+impl super::TransactionLog {
+    pub fn undo_ids(&self) -> impl DoubleEndedIterator<Item = u64> + '_ { self.undo_stack.iter().map(|tx| tx.id) }
+}
+
 pub(super) fn reverse_ops(world: &mut World, inverses: impl IntoIterator<Item = InverseOp, IntoIter: DoubleEndedIterator>, mut effects: Option<&mut PatchEffects>) -> HashMap<u64, Entity> {
     let mut remapped = HashMap::new();
     let mut ik_targets = Vec::new();

@@ -32,8 +32,13 @@ impl Default for SerializedAudioSource {
 
 impl From<&AudioSource> for SerializedAudioSource {
     fn from(source: &AudioSource) -> Self {
+        // Only the two built-in legacy keys are portable across sessions.
+        let clip = match (&source.clip, source.clip_id.as_str()) {
+            (AudioClipRef::None, "chime" | "beep") => AudioClipRef::BuiltIn(source.clip_id.clone()),
+            _ => source.clip.clone(),
+        };
         Self {
-            clip: source.clip.clone(), bus: source.bus, output_group: source.output_group.clone(), volume: source.volume, pitch: source.pitch as f32,
+            clip, bus: source.bus, output_group: source.output_group.clone(), volume: source.volume, pitch: source.pitch as f32,
             looping: source.looping, loop_region: source.loop_region, priority: source.priority,
             play_on_awake: source.play_on_awake, spatial: source.spatial,
             min_distance: source.min_distance, max_distance: source.max_distance,

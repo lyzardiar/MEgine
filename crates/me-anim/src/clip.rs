@@ -238,7 +238,8 @@ fn default_true() -> bool {
 }
 
 /// Multi-track deterministic timeline player driving Position, Rotation, and Scale keyframes.
-#[derive(Component, Clone, Debug, Default, Serialize, Deserialize)]
+#[derive(Component, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct TimelinePlayer {
     #[serde(default = "default_clip_dur")]
     pub duration: f32,
@@ -259,6 +260,24 @@ pub struct TimelinePlayer {
 }
 
 impl TimelinePlayer {
+    /// Validate authored input before changing the scene. Cropped keys survive duration edits.
+    pub fn validate_asset(&self) -> Result<(), String> {
+        if !self.duration.is_finite() || self.duration <= 0.0 || !(0.0..=self.duration).contains(&self.time) {
+            return Err("Invalid Timeline duration or playhead".into());
+        }
+        fn track<T>(keys: &[(f32, T)], label: &str, valid: impl Fn(&T) -> bool) -> Result<(), String> {
+            for (i, (time, value)) in keys.iter().enumerate() {
+                if !time.is_finite() || *time < 0.0 || i > 0 && *time - keys[i - 1].0 < KEY_EPS || !valid(value) {
+                    return Err(format!("Invalid {label} key #{i}"));
+                }
+            }
+            Ok(())
+        }
+        track(&self.translation_keys, "Position", |v| v.is_finite())?;
+        track(&self.rotation_keys, "Rotation", |q| q.is_normalized())?;
+        track(&self.scale_keys, "Scale", |v| v.is_finite())
+    }
+
     pub fn evaluate_translation(&self) -> Option<Vec3> {
         self.evaluate_translation_at(self.time)
     }
@@ -284,25 +303,32 @@ impl TimelinePlayer {
     }
 
     pub fn apply_to_transform(&self, tr: &mut LocalTransform) {
-        if let Some(p) = self.evaluate_translation() {
+        self.apply_at(self.time, tr);
+    }
+
+    pub fn apply_at(&self, time: f32, tr: &mut LocalTransform) {
+        if let Some(p) = self.evaluate_translation_at(time) {
             tr.translation = p.to_array();
         }
-        if let Some(r) = self.evaluate_rotation() {
+        if let Some(r) = self.evaluate_rotation_at(time) {
             tr.rotation = r.to_array();
         }
-        if let Some(s) = self.evaluate_scale() {
+        if let Some(s) = self.evaluate_scale_at(time) {
             tr.scale = s.to_array();
         }
     }
 
     pub fn record_transform(&mut self, tr: &LocalTransform) {
+        if !self.time.is_finite() { return; }
         let t = self.time.clamp(0.0, self.duration.max(0.5));
-        upsert_key(&mut self.translation_keys, t, Vec3::from_array(tr.translation));
-        upsert_key(&mut self.rotation_keys, t, Quat::from_array(tr.rotation));
-        upsert_key(&mut self.scale_keys, t, Vec3::from_array(tr.scale));
+        // Adjacent 60 Hz frames must remain distinct when recording in the editor.
+        insert_key(&mut self.translation_keys, t, Vec3::from_array(tr.translation), KEY_EPS);
+        insert_key(&mut self.rotation_keys, t, Quat::from_array(tr.rotation), KEY_EPS);
+        insert_key(&mut self.scale_keys, t, Vec3::from_array(tr.scale), KEY_EPS);
     }
 
     pub fn move_key(&mut self, track: u8, idx: usize, new_time: f32) -> Option<usize> {
+        if !new_time.is_finite() { return None; }
         let clamped = new_time.clamp(0.0, self.duration.max(0.5));
         match track {
             0 => relocate_key(&mut self.translation_keys, idx, clamped),
@@ -322,21 +348,26 @@ impl TimelinePlayer {
     }
 
     pub fn advance(&mut self, dt: f32) {
-        if !self.playing || self.duration <= 1e-6 {
-            return;
-        }
-        self.time += dt;
-        if self.looping {
-            self.time = self.time.rem_euclid(self.duration);
-        } else if self.time >= self.duration {
-            self.time = self.duration;
-            self.playing = false;
-        }
+        if self.playing { (self.time, self.playing) = self.advance_from(self.time, dt); }
+    }
+
+    pub fn advance_from(&self, time: f32, dt: f32) -> (f32, bool) {
+        if self.duration <= 1e-6 || !self.duration.is_finite() { return (0.0, false); }
+        let next = time + dt;
+        if !next.is_finite() { return (0.0, false); }
+        if self.looping { (next.rem_euclid(self.duration), true) }
+        else { (next.clamp(0.0, self.duration), next < self.duration) }
     }
 }
 
+const KEY_EPS: f32 = 1e-5;
+
 pub fn upsert_key<T: Copy>(keys: &mut Vec<(f32, T)>, time: f32, val: T) {
-    if let Some((_, existing)) = keys.iter_mut().find(|(kt, _)| (*kt - time).abs() < 0.03) {
+    insert_key(keys, time, val, 0.03);
+}
+
+fn insert_key<T>(keys: &mut Vec<(f32, T)>, time: f32, val: T, tolerance: f32) {
+    if let Some((_, existing)) = keys.iter_mut().find(|(kt, _)| (*kt - time).abs() < tolerance) {
         *existing = val;
         return;
     }
@@ -344,16 +375,13 @@ pub fn upsert_key<T: Copy>(keys: &mut Vec<(f32, T)>, time: f32, val: T) {
     keys.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
 }
 
-fn relocate_key<T: Copy>(keys: &mut [(f32, T)], idx: usize, new_time: f32) -> Option<usize> {
-    let (_, val) = *keys.get(idx)?;
+fn relocate_key<T>(keys: &mut [(f32, T)], idx: usize, new_time: f32) -> Option<usize> {
+    let old = keys.get(idx)?.0;
+    if (old - new_time).abs() < KEY_EPS { return Some(idx); }
+    if keys.iter().any(|(t, _)| (*t - new_time).abs() < KEY_EPS) { return None; }
     keys[idx].0 = new_time;
-    keys.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
-    keys.iter()
-        .position(|(t, _)| (*t - new_time).abs() < 1e-5)
-        .or(Some(idx))
-        .inspect(|&pos| {
-            keys[pos].1 = val;
-        })
+    keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    keys.iter().position(|(t, _)| *t == new_time)
 }
 
 pub(crate) fn key_at_or_before<T>(keys: &[T], is_at_or_before: impl FnMut(&T) -> bool) -> usize {
@@ -394,4 +422,55 @@ fn sample_quat_keys(keys: &[(f32, Quat)], time: f32, mode: CurveInterpMode) -> O
     let (t1, q1) = keys[idx + 1];
     let a = mode.remap_alpha((time - t0) / (t1 - t0).max(1e-6));
     Some(q0.slerp(q1, a))
+}
+
+#[cfg(test)]
+mod timeline_tests {
+    use super::*;
+
+    #[test]
+    fn transport_and_explicit_sampling_share_playback_without_mutation() {
+        let mut tl = TimelinePlayer { duration: 2.0, time: 1.5, playing: true, looping: true, translation_keys: vec![(0.0, Vec3::ZERO), (2.0, Vec3::splat(2.0))], ..Default::default() };
+        let before = tl.clone();
+        let mut tr = LocalTransform::IDENTITY;
+        tl.apply_at(1.0, &mut tr);
+        assert_eq!(tr.translation, [1.0; 3]);
+        assert_eq!(tr.scale, [1.0; 3]);
+        assert_eq!(tl.advance_from(1.5, 1.0), (0.5, true));
+        assert_eq!(tl, before);
+        tl.advance(1.0);
+        assert_eq!(tl.time, 0.5);
+        tl.looping = false;
+        tl.advance(2.0);
+        assert_eq!((tl.time, tl.playing), (2.0, false));
+    }
+
+    #[test]
+    fn retime_crosses_neighbors_without_overwriting_occupied_or_invalid_times() {
+        let mut tl = TimelinePlayer { duration: 3.0, translation_keys: vec![(0.0, Vec3::X), (1.0, Vec3::Y), (3.0, Vec3::Z)], ..Default::default() };
+        let original = tl.clone();
+        for t in [0.0, -5.0, 3.0 - 0.000001, 5.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            assert_eq!(tl.move_key(0, 1, t), None);
+            assert_eq!(tl, original);
+        }
+        assert_eq!(tl.move_key(0, 0, 2.0), Some(1));
+        assert_eq!(tl.translation_keys, [(1.0, Vec3::Y), (2.0, Vec3::X), (3.0, Vec3::Z)]);
+        assert_eq!(tl.move_key(0, 1, -1.0), Some(0));
+        assert_eq!(tl, original);
+    }
+
+    #[test]
+    fn recording_distinguishes_adjacent_frames_on_every_track() {
+        let mut tl = TimelinePlayer { duration: 2.0, ..Default::default() };
+        tl.record_transform(&LocalTransform::IDENTITY);
+        tl.time = 1.0 / 60.0;
+        tl.record_transform(&LocalTransform::IDENTITY);
+        tl.record_transform(&LocalTransform { translation: [1.0; 3], ..LocalTransform::IDENTITY });
+        assert_eq!(tl.translation_keys, [(0.0, Vec3::ZERO), (tl.time, Vec3::ONE)]);
+        assert_eq!((tl.rotation_keys.len(), tl.scale_keys.len()), (2, 2));
+        for track in 0..=2 {
+            assert_eq!(tl.move_key(track, 1, 0.0), None);
+            assert_eq!(tl.move_key(track, 1, 1.0), Some(1));
+        }
+    }
 }

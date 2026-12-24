@@ -3,7 +3,8 @@
 use crate::canvas_layout_actions::{content_fit as fit, frame};
 use crate::insp_widgets::{compact_inspector_section, component_header_checkable, fmt_num, inspector_available_width, picker_field, prop_row, section_body};
 use crate::kit;
-use crate::state::{EditorState, OpenMenu};
+use crate::state::{CompKind, EditorState, OpenMenu};
+use crate::inspector_actions::{multi_components as components, header::common_for};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::{Entity, World};
@@ -46,18 +47,20 @@ pub(crate) fn shortcut(tree: &mut UiTree, state: &EditorState, body: UiNodeId, i
     tree.add_child(body, button);
 }
 
-pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, fitter: ContentSizeFitter) {
+pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, targets: &[Entity]) {
+    let active = common_for(targets, app, |app, e| app.world.get::<ContentSizeFitter>(e).unwrap().enabled);
+    let readonly = targets.iter().any(|&e| !components::editable(state, e, CompKind::ContentSizeFitter));
     let open = !state.canvas_fields_folded.contains(fit::FOLD);
     let width = inspector_available_width(tree, parent);
-    let title = if !fitter.enabled && width >= 300.0 { "Content Size Fitter (Disabled)" } else { "Content Size Fitter" };
-    let check = if state.is_playing { "FitterEnableToggle::readonly" } else { fit::ENABLE };
-    let menu = if state.is_playing { "CompMenu_ContentSizeFitter::readonly" } else { fit::MENU };
-    component_header_checkable(tree, state, parent, fit::FOLD, check, fitter.enabled, Some((ic::MAXIMIZE_2, pk::IC_CANVAS)), title, open, menu);
+    let title = if active == Some(false) && width >= 300.0 { "Content Size Fitter (Disabled)" } else { "Content Size Fitter" };
+    let check = if readonly { "FitterEnableToggle::readonly" } else { fit::ENABLE };
+    let menu = if readonly { "CompMenu_ContentSizeFitter::readonly" } else { fit::MENU };
+    component_header_checkable(tree, state, parent, fit::FOLD, check, active, Some((ic::MAXIMIZE_2, pk::IC_CANVAS)), title, open, menu);
     let header = *tree.get(parent).unwrap().children.last().unwrap();
-    if state.is_playing {
+    if readonly {
         for index in [1, 4] { lock(tree, tree.get(header).unwrap().children[index]); }
     }
-    if !fitter.enabled && width < 300.0 {
+    if active == Some(false) && width < 300.0 {
         crate::inspector_2d::label(tree, parent, "Fold_ContentSizeFitter::disabled", "(Disabled)", pk::MUTED);
     }
     if !open { return; }
@@ -75,16 +78,19 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             tree.add_child(body, row);
             row
         } else { prop_row(tree, body, &format!("{id}::row"), label) };
-        let editable = fitter.enabled && !state.is_playing;
+        let editable = active == Some(true) && !readonly;
         let name = if editable { id.to_owned() } else { format!("{id}::readonly") };
         let showing = editable && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
-        let picker = picker_field(tree, state, &name, None, fit::caption(fit::mode(fitter, axis)), showing);
+        let value = common_for(targets, app, |app, e| fit::mode(*app.world.get::<ContentSizeFitter>(e).unwrap(), axis));
+        let picker = picker_field(tree, state, &name, None, value.map(fit::caption).unwrap_or("—"), showing);
         if !editable { lock(tree, picker); }
-        if current.is_some_and(|frame| frame.content_fit_issues().iter().any(|issue| issue.entity == entity && issue.axis == axis && issue.kind == Issue::LayoutAxisConflict)) {
+        if current.is_some_and(|frame| frame.content_fit_issues().iter().any(|issue| targets.contains(&issue.entity) && issue.axis == axis && issue.kind == Issue::LayoutAxisConflict)) {
             tree.set_style(picker, UiStyle { border_color: pk::WARN, ..tree.get(picker).unwrap().style });
         }
         tree.add_child(row, picker);
     }
+    let &[entity] = targets else { return };
+    let fitter = app.world.get::<ContentSizeFitter>(entity).unwrap();
     let summary = tree.spawn("FitterResolvedSummary::card", WidgetKind::Panel, UiStyle { gap: 3.0, fill_color: FIT_BG, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(body, summary);
     for axis in 0..2 {

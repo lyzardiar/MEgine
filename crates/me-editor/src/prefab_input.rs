@@ -1,4 +1,4 @@
-//! Route existing Inspector controls through the Prefab authoring transaction.
+//! Track a single pointer gesture for Inspector components and Prefab fields.
 
 use crate::state::EditorState;
 use me_app::App;
@@ -18,14 +18,13 @@ pub(crate) struct PrefabDrag {
     field: Option<DragValue>,
     pub(crate) material: Option<crate::inspector_actions::material::Drag>,
     pub(crate) light: Option<crate::inspector_actions::light3d::Drag>,
+    pub(crate) canvas_color: Option<(crate::canvas_color::CanvasColor, Vec<Entity>)>,
+    pub(crate) component: Option<Box<crate::inspector_actions::fields::Preview>>,
 }
 
 impl PrefabDrag {
     pub(crate) fn can_stage_material(&self) -> bool { self.field.is_none() && self.camera.is_none() && self.light.is_none() }
     pub(crate) fn can_stage_light(&self) -> bool { self.field.is_none() && self.camera.is_none() && self.material.is_none() }
-}
-
-impl PrefabDrag {
     pub(crate) fn has_field(&self) -> bool { self.field.is_some() || self.light.is_some() || self.material.is_some() }
 }
 
@@ -38,11 +37,14 @@ struct DragValue {
 
 pub(crate) fn begin(state: &mut EditorState, app: &mut App) {
     finish(app, state, false);
-    if !state.is_playing { state.prefab_drag = Some(PrefabDrag::default()); }
+    if !state.is_playing || crate::asset_db::material_inspector::active(state) { state.prefab_drag = Some(PrefabDrag::default()); }
 }
 
 pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bool {
+    let commit = commit && crate::color_picker::valid_canvas_drag(state);
     let Some(mut session) = state.prefab_drag.take() else { return false };
+    if session.canvas_color.is_some() { state.anim2d.finish_key_edit_drag(commit); }
+    if crate::asset_db::material_inspector::finish(state, commit) { return true; }
     if let Some(material) = session.material.take() {
         material.finish(state, app, commit);
         return true;
@@ -55,6 +57,7 @@ pub(crate) fn finish(app: &mut App, state: &mut EditorState, commit: bool) -> bo
         light.finish(state, app, commit);
         return true;
     }
+    if let Some(preview) = session.component { preview.finish(state, app, commit); return true; }
     let Some(DragValue { entity, key, before, value }) = session.field else { return false };
     match preview_live_prefab_field(&mut app.world, entity, &key, before.as_ref()) {
         Ok(()) if commit => commit_field(state, app, entity, key.as_str(), Some(value)),
@@ -113,7 +116,6 @@ pub(crate) fn edit(state: &mut EditorState, app: &mut App, entity: Entity, key: 
     }
     true
 }
-
 pub(crate) fn command(state: &mut EditorState, app: &mut App, entity: Entity, name: &str) -> bool {
     if !linked(state, app, entity) { return false; }
     macro_rules! toggle {

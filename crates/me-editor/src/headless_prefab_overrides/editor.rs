@@ -200,18 +200,22 @@ impl Editor {
     pub fn scale_uniform(&mut self, entity: Entity) -> Result {
         use me_ecs::LocalTransform;
         self.field("Fold_Transform", "Scrub_Scale_X")?;
+        let old_lock = self.state.uniform_scale_lock;
+        if !old_lock { self.click("InspUniformScaleBtn")?; }
         let [x, y] = self.point("Scrub_Scale_X")?;
         self.move_to([x, y]);
         let before = self.history();
-        let old_lock = self.state.uniform_scale_lock;
-        self.state.uniform_scale_lock = true;
+        self.input.modifiers = ModifiersState::SHIFT;
         self.edge(MouseButton::Left, ElementState::Pressed);
         for dx in [8.0, 16.0, 25.0] {
             self.move_to([x + dx, y]);
         }
+        let preview = self.app.world.get::<LocalTransform>(entity).ok_or("scale target vanished")?.scale;
         let held = self.history();
         self.edge(MouseButton::Left, ElementState::Released);
-        self.state.uniform_scale_lock = old_lock;
+        self.input.modifiers = ModifiersState::empty();
+        if !old_lock { self.click("InspUniformScaleBtn")?; }
+        require(preview == [1.5, 1.5, 1.0] && self.app.world.get::<LocalTransform>(entity).is_some_and(|tr| tr.scale == preview), format!("planar scale preview or release changed: {preview:?}"))?;
         require(before == held, "scale scrub pushed history before release")?;
         let transform = self.app.world.get::<LocalTransform>(entity).ok_or("scale target vanished")?;
         require(transform.scale == [1.5; 3], "locked scale scrub did not apply to all three axes")?;

@@ -26,6 +26,14 @@ mod slots;
 
 pub const ROOT_PLACEMENT_KEYS: &[&str] = &["parent_id", "sibling_index", "transform.translation", "rect_transform.anchored_position"];
 
+/// Canvas serializes its scaler inline, but each component has its own Inspector commands.
+pub(crate) const EMBEDDED_SCALER_FIELDS: &[&str] = &["ui_canvas.scale_mode", "ui_canvas.reference_resolution", "ui_canvas.match_width_or_height", "ui_canvas.scale_factor"];
+
+pub fn in_component_scope(key: &str, component: &str) -> bool {
+    if EMBEDDED_SCALER_FIELDS.contains(&key) { return component == "canvas_scaler"; }
+    key == component || key.strip_prefix(component).is_some_and(|tail| tail.starts_with('.'))
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum PrefabDiffError {
     #[error("unknown Prefab field {0}")]
@@ -77,6 +85,10 @@ pub fn is_script_slot_identity_marker(key: &str) -> bool {
 
 impl PrefabFieldId {
     pub fn as_str(&self) -> &str { &self.0 }
+
+    pub fn inspector_component(&self) -> Option<&str> {
+        if EMBEDDED_SCALER_FIELDS.contains(&self.as_str()) { Some("canvas_scaler") } else { self.component_key() }
+    }
 
     pub fn component_key(&self) -> Option<&str> {
         if let Some(script) = self.0.strip_prefix("scripts.") {

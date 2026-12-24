@@ -84,7 +84,7 @@ fn texture_browser_clear_and_external_retarget_check_the_unbound_source() {
     let (mut p, _project, path, index) = fixture();
     let source = me_scene::MeshTextureRef { path: p.state.rel_path(&path), guid: p.state.asset_refresh.sprite_guid(index) };
     p.app.world.get_mut::<MeshRenderer>(p.entity).unwrap().albedo_tex = 0;
-    p.app.world.entity_mut(p.entity).insert(me_scene::MeshTextureRefs { base: Some(source.clone()), normal: None });
+    p.app.world.entity_mut(p.entity).insert(me_scene::MeshTextureRefs { base: Some(source.clone()), normal: None, ..Default::default() });
     let history = p.history();
     p.click("AlbedoTexPickBtn");
     hit(&mut p, "SpriteBrowserScene");

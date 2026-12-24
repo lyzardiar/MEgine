@@ -173,6 +173,100 @@ mod tests {
     }
 
     #[test]
+    fn timeline_asset_validation_accepts_legacy_tracks_and_rejects_ambiguous_data() {
+        let mut timeline: TimelinePlayer = ron::from_str(include_str!("../../../assets/sprite-canvas-animation/Legacy/Frozen.timeline.ron")).unwrap();
+        timeline.validate_asset().unwrap();
+        timeline.duration = 0.5;
+        timeline.validate_asset().unwrap();
+        let valid = timeline.clone();
+        for key in [0.0, -0.1, f32::NAN, f32::INFINITY] {
+            timeline.translation_keys[1].0 = key;
+            assert!(timeline.validate_asset().is_err());
+        }
+        timeline = valid.clone();
+        timeline.rotation_keys[0].1 = Quat::from_xyzw(0.0, 0.0, 0.0, 0.0);
+        assert!(timeline.validate_asset().is_err());
+        timeline = valid;
+        timeline.scale_keys.push((10.0, Vec3::splat(f32::INFINITY)));
+        assert!(timeline.validate_asset().is_err());
+        assert!(ron::from_str::<TimelinePlayer>("(controller_name: \"Idle\")").is_err());
+        ron::from_str::<TimelinePlayer>("(duration: 1.0)").unwrap().validate_asset().unwrap();
+    }
+
+    #[test]
+    fn animator_asset_validation_rejects_broken_graphs_before_use() {
+        let original: AnimatorController = ron::from_str(include_str!("../../../assets/sprite-canvas-animation/Legacy/HeroLocomotion.controller.ron")).unwrap();
+        original.validate_asset().unwrap();
+        let mut graph = original.clone();
+        graph.transitions[0].to_state = "Missing".into();
+        assert!(graph.validate_asset().is_err());
+        graph = original.clone();
+        graph.parameters.push(graph.parameters[0].clone());
+        assert!(graph.validate_asset().is_err());
+        graph = original.clone();
+        graph.states[0].position[0] = f32::NAN;
+        assert!(graph.validate_asset().is_err());
+        graph = original.clone();
+        graph.active_transition = Some((graph.transitions.len(), 0.0));
+        assert!(graph.validate_asset().is_err());
+        graph = original;
+        graph.transitions.iter_mut().find_map(|t| t.condition.as_mut()).unwrap().param = "Missing".into();
+        assert!(graph.validate_asset().is_err());
+    }
+
+    #[test]
+    fn animator_exit_time_catches_skipped_boundaries_and_keeps_long_exits() {
+        for (exit, step) in [(0.95, 1.02), (1.0, 1.0), (2.5, 2.5), (3.75, 4.2)] {
+            let mut ctrl = AnimatorController::default();
+            ctrl.states[0].duration = 1.0;
+            let edge = &mut ctrl.transitions[0];
+            edge.condition = None;
+            edge.has_exit_time = true;
+            edge.exit_time = exit;
+            edge.duration = 0.0;
+            assert_eq!(ctrl.advance(0.25, None), None);
+            assert_eq!(ctrl.advance(step - 0.25, None), Some(("Walk".into(), 0.0)));
+            assert_eq!(ctrl.active_transition, None);
+            assert_eq!(ctrl.state_time, 0.0);
+        }
+    }
+
+    #[test]
+    fn animator_exit_on_a_sixtieth_frame_does_not_arrive_one_frame_late() {
+        for (exit, frames) in [(1.0, 60), (2.5, 150), (5.0, 300)] {
+            let mut ctrl = AnimatorController::default();
+            ctrl.states[0].duration = 1.0;
+            let edge = &mut ctrl.transitions[0];
+            edge.condition = None;
+            edge.has_exit_time = true;
+            edge.exit_time = exit;
+            for _ in 1..frames { assert_eq!(ctrl.advance(1.0 / 60.0, None), None); }
+            assert!(ctrl.advance(1.0 / 60.0, None).is_some(), "exit={exit} elapsed={}", ctrl.state_time);
+        }
+    }
+
+    #[test]
+    fn animator_short_blend_and_integer_conditions_do_not_round_to_a_neighbour() {
+        use crate::controller::ParamCondition;
+        let mut ctrl = AnimatorController::default();
+        ctrl.parameters[3].value = AnimatorParamValue::Int(16_777_217);
+        let edge = &mut ctrl.transitions[0];
+        edge.duration = 0.01;
+        edge.condition = Some(ParamCondition { param: "ComboStep".into(), op: ConditionOp::Greater, threshold: 16_777_216.0 });
+        assert_eq!(ctrl.advance(0.125, None), Some(("Walk".into(), 0.01)));
+        ctrl.set_float("Speed", 0.5);
+        ctrl.advance(0.005, None);
+        assert_eq!(ctrl.active_transition, Some((0, 0.5)));
+        ctrl.advance(0.005, None);
+        assert_eq!(ctrl.active_transition, None);
+        let before = ctrl.clone();
+        ctrl.advance(f32::NAN, None);
+        assert_eq!(ctrl, before);
+        let condition = ParamCondition { param: "Speed".into(), op: ConditionOp::Equals, threshold: 0.0078125 };
+        assert_eq!(condition.summary(), "Speed == 0.0078125");
+    }
+
+    #[test]
     fn animator_controller_evaluates_parameter_and_trigger_transitions() {
         let mut ctrl = AnimatorController::default_locomotion();
         let mut tr = LocalTransform::IDENTITY;

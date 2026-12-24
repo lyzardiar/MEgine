@@ -194,6 +194,24 @@ pub(super) fn transactions_and_bindings(editor: &mut Verification) -> VerifyResu
 
 pub(super) fn narrow(editor: &mut Verification, output: &Path) -> VerifyResult {
     open(editor)?;
+    for width in [200.0, 320.0, 440.0] {
+        editor.dimensions = super::super::DIMENSIONS;
+        let tabs = |id: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
+        let available = editor.dimensions[0] as f32 - 3.0;
+        editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (available - width) / available, first: tabs("scene_view"), second: tabs("inspector") };
+        editor.state.dock.maximized = None;
+        select(editor, "Volume_Slider");
+        editor.state.insp_scroll = 0.0;
+        let tree = editor.tree();
+        let bounds = rect(&tree, "InspectorBody");
+        assert!((bounds.width - width).abs() <= 1.0, "Inspector width {bounds:?}");
+        let anchor = rect(&tree, "RectAnchorPresetBtn");
+        let x = rect(&tree, "CanvasEdit_RectPosX");
+        let y = rect(&tree, "CanvasEdit_RectPosY");
+        assert!(anchor.x + anchor.width <= x.x && x.x + x.width <= y.x && (x.y - y.y).abs() < 1.0);
+        for item in [anchor, x, y] { assert_inside(bounds, item, "Rect Transform grid"); }
+        editor.capture(&output.join(format!("inspector-slider-{width}.png")))?;
+    }
     let mut receipts = Vec::new();
     for size in [[1024, 720], [880, 640]] {
         editor.dimensions = size;

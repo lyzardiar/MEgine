@@ -1,12 +1,12 @@
 //! Shared Canvas and Sprite creation menus for the native editor.
 
-use crate::canvas_ops::{scrollbar, standard_controls::StandardControl};
+use crate::canvas_ops::standard_controls::StandardControl;
 use crate::state::{EditorState, OpenMenu};
 use crate::menu_engine::{MenuEntry, item, item_ex, submenu};
 use crate::canvas_layout_actions::content_fit as fit;
 use me_app::App;
 use me_ecs::Entity;
-use me_scene::{RectTransform, UiCanvas};
+use me_scene::RectTransform;
 use me_ui::icons::lucide as ic;
 
 pub(crate) fn sprite_menu(playing: bool) -> MenuEntry {
@@ -71,30 +71,13 @@ pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry>
 pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool, state: &EditorState) -> [MenuEntry; 3] {
     let group_target = if state.open_menu == OpenMenu::Component { state.selected } else { entity };
     let group_editable = enabled && !state.is_playing && group_target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()));
-    let fitter_reason = fit::add_reason(&app.world, entity);
-    let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
+    let shared = |id, icon, kind| crate::inspector_actions::multi_components::entry(state, app, id, icon, kind);
+    let has_rect = group_editable && !state.is_paused && group_target.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
-    let has_graphic = entity.is_some_and(|e| app.world.get::<me_scene::UiImage>(e).is_some() || app.world.get::<me_scene::UiRawImage>(e).is_some());
-    let graphic = |id, label| item_ex(id, Some(ic::IMAGE), label, if has_graphic { "A graphic component already exists" } else { "" }, enabled && !has_graphic && !state.is_playing, false);
-    let button_reason = crate::inspector_2d_actions::button_add_reason(state, app, entity);
-    let canvas_root = entity.is_some_and(|e| app.world.get::<UiCanvas>(e).is_some());
-    let has_sprite = entity.is_some_and(|e| app.world.get::<me_render::SpriteRenderer>(e).is_some());
-    let has_text = entity.is_some_and(|e| app.world.get::<me_scene::UiText>(e).is_some());
-    let entry = |name: &str, id: &str, glyph, added: bool| {
-        item_ex(id, Some(glyph), name, if added { "Already added" } else { "" }, enabled && !added, false)
-    };
-    let input_entry = |id: &str, icon, title: &str, added: bool| {
-        let blocker = entity.and_then(|e| scrollbar::mount_blocker(state, &app.world, e, id));
-        let hint = if added { "Already added" } else { blocker.unwrap_or("") };
-        item_ex(id, Some(icon), title, hint, enabled && !added && blocker.is_none(), false)
-    };
-    let control = |kind: crate::inspector_canvas_control_actions::Control| {
-        let added = entity.is_some_and(|e| kind.present(&app.world, e));
-        input_entry(kind.add_id(), kind.icon(), kind.title(), added)
-    };
+    let control = |kind: crate::inspector_canvas_control_actions::Control| shared(kind.add_id(), kind.icon(), crate::state::CompKind::CanvasControl(kind));
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
-            let mut entries = vec![entry("Sprite Renderer", "Add2D_Sprite", ic::IMAGE, has_sprite), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
+            let mut entries = vec![shared("Add2D_Sprite", ic::IMAGE, crate::state::CompKind::Sprite), crate::inspector_sprite_mask::add_entry(state, app, group_target, enabled), crate::inspector_2d::inspector_sprite_shape_2d::actions::add_entry(state, app, group_target, enabled)];
             entries.push(crate::inspector_sorting_group::actions::add_entry(&app.world, group_target, state.is_playing, group_editable));
             let has_shared = entity.is_some_and(|e| app.world.get::<me_render::sprite_skin::SharedSpriteSkeleton2D>(e).is_some());
             entries.push(item_ex("AddComp_SharedSpriteSkeleton2D", Some(ic::SHAPES), "Shared Sprite Skeleton", "", enabled && !has_shared && !state.is_playing, false));
@@ -102,18 +85,17 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             entries.push(item_ex("AddComp_SpriteSkin2D", Some(ic::SHAPES), "Sprite Skin 2D", if has_skin { "Already added" } else { "" }, enabled && !has_skin && !state.is_playing, false));
             entries.push(crate::inspector_ik2d::add_menu_item(app, state, enabled));
             entries.push(crate::inspector_camera_follow_2d::actions::entry(state, app, group_target));
+            entries.push(crate::inspector_virtual_camera_2d::entry(state, app, group_target));
             entries.extend(crate::lighting_2d_actions::component_entries(&app.world, entity));
             entries
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID, canvas_root), graphic("Add2D_Image", "Image"), {
-                    let reason = crate::inspector_raw_image::add_reason(state, app, entity);
-                    item_ex("Add2D_RawImage", Some(ic::IMAGE), "Raw Image", reason, enabled && reason.is_empty(), false)
-                },
+                shared("Add2D_Canvas", ic::LAYOUT_GRID, crate::state::CompKind::UiCanvas), shared("Add2D_CanvasScaler", ic::SCALING, crate::state::CompKind::CanvasScaler),
+                shared("Add2D_Image", ic::IMAGE, crate::state::CompKind::UiImage), shared("Add2D_RawImage", ic::IMAGE, crate::state::CompKind::UiRawImage),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
-                entry("Text", "Add2D_Text", ic::FILE_TEXT, has_text), item_ex("Add2D_Button", Some(ic::MOUSE_POINTER_2), "Button", button_reason, enabled && button_reason.is_empty(), false),
-                crate::inspector_canvas_group_actions::add_entry(&app.world, group_target, group_editable),
+                shared("Add2D_Text", ic::FILE_TEXT, crate::state::CompKind::UiText), shared("Add2D_Button", ic::MOUSE_POINTER_2, crate::state::CompKind::UiButton),
+                shared(crate::inspector_canvas_group_actions::ADD, ic::LAYERS, crate::state::CompKind::CanvasGroup),
                 crate::inspector_event_trigger::add_entry(state, &app.world, group_target, enabled),
                 MenuEntry::Separator,
                 control(crate::inspector_canvas_control_actions::Control::Mask), control(crate::inspector_canvas_control_actions::Control::Scroll),
@@ -122,10 +104,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             ];
             entries.extend(crate::inspector_drag_drop_actions::add_entries(state, &app.world, group_target, enabled));
             entries.extend(crate::inspector_graphic_effects::entries(state, app, group_target));
-            entries.extend(StandardControl::ALL.into_iter().map(|kind| {
-                let added = entity.is_some_and(|e| kind.present(&app.world, e));
-                input_entry(kind.add_id(), kind.icon(), kind.title(), added)
-            }));
+            entries.extend(StandardControl::ALL.into_iter().map(|kind| shared(kind.add_id(), kind.icon(), crate::state::CompKind::Standard(kind))));
             entries.push(item_ex("Add2D_Navigation", Some(ic::COMPASS), "Navigation", if navigation { "Already added" } else { "" }, enabled && !navigation, false));
             entries
         }),
@@ -133,11 +112,9 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             item_ex("Add2D_LayoutHorizontal", Some(ic::LAYOUT_GRID), "Horizontal Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutVertical", Some(ic::LAYOUT_GRID), "Vertical Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutGrid", Some(ic::LAYOUT_GRID), "Grid Layout Group", "", has_rect, false),
-            item_ex("Add2D_LayoutElement", Some(ic::LAYOUT_GRID), "Layout Element",
-                if canvas_root { "Canvas root is not arranged by a parent group" } else { "" }, has_rect && !canvas_root, false),
-            item_ex(fit::ADD, Some(ic::MAXIMIZE_2), "Content Size Fitter", if !enabled && entity.is_some() && fitter_reason.is_empty() { "Read-only while playing" } else { fitter_reason },
-                enabled && fitter_reason.is_empty(), false),
-            crate::canvas_layout_actions::aspect::add_entry(app, state, entity, enabled),
+            shared("Add2D_LayoutElement", ic::LAYOUT_GRID, crate::state::CompKind::LayoutElement),
+            shared(fit::ADD, ic::MAXIMIZE_2, crate::state::CompKind::ContentSizeFitter),
+            shared(crate::canvas_layout_actions::aspect::ADD, ic::MAXIMIZE_2, crate::state::CompKind::AspectRatioFitter),
         ]),
     ]
 }

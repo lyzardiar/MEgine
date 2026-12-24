@@ -41,13 +41,20 @@ pub(super) fn resolved(node: &PrefabInstanceNode) -> bool {
     matches!(node.source_state, PrefabSourceState::Resolved { .. })
 }
 
-pub(crate) fn revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
+pub(crate) fn revertible(state: &EditorState, entity: Entity, node: &PrefabInstanceNode) -> bool {
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
+        && !state.locked_entities.contains(&node.instance_root.to_bits())
+        && !state.locked_entities.contains(&entity.to_bits())
+}
+
+fn source_revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
     !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
         && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
 }
 
 pub(super) fn can_revert_member(state: &EditorState, entity: Entity, node: &PrefabInstanceNode) -> bool {
-    !state.locked_entities.contains(&entity.to_bits()) && revertible(state, node)
+    !state.locked_entities.contains(&entity.to_bits()) && source_revertible(state, node)
 }
 
 fn locked_members<'a>(state: &'a EditorState, app: &'a App, root: Entity) -> impl Iterator<Item = &'a PrefabInstanceNode> {
@@ -56,7 +63,7 @@ fn locked_members<'a>(state: &'a EditorState, app: &'a App, root: Entity) -> imp
 }
 
 pub(crate) fn can_revert_instance(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
-    revertible(state, node) && locked_members(state, app, node.instance_root).next().is_none()
+    source_revertible(state, node) && locked_members(state, app, node.instance_root).next().is_none()
 }
 
 pub(crate) fn can_unpack(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
@@ -65,10 +72,19 @@ pub(crate) fn can_unpack(state: &EditorState, app: &App, node: &PrefabInstanceNo
         && !apply::writing(state) && locked_members(state, app, node.instance_root).next().is_none()
 }
 
+pub(crate) fn instance_editable(state: &EditorState, app: &App, root: Entity) -> bool {
+    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && !apply::writing(state) && locked_members(state, app, root).next().is_none()
+}
+
+pub(crate) fn revert_all(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
+    can_revert_instance(state, app, node)
+}
+
 pub(super) fn can_revert_position(
     state: &EditorState, app: &App, node: &PrefabInstanceNode, position: &SceneNestedPrefabPosition,
 ) -> bool {
-    if !revertible(state, node) || position.issue.is_some() { return false; }
+    if !source_revertible(state, node) || position.issue.is_some() { return false; }
     let Some(scope) = app.world.get_resource::<PrefabSourceRegistry>()
         .and_then(|registry| registry.get(&node.source))
         .and_then(|entry| entry.nested.as_ref())
@@ -140,7 +156,10 @@ pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
     }
     if is_menu(state.open_menu) || (state.open_menu == OpenMenu::CompContext
         && (crate::inspector_actions::components::stale_component_menu(state)
-            || super::component_context_key(state).as_deref() == Some("mesh"))) { state.close_menus(); }
+            || super::component_context_key(state).as_deref() == Some("mesh")))
+        || matches!(state.open_menu, OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker)
+            && super::component_context_key(state).is_some()
+    { state.close_menus(); }
     state.prefab_ui.owner = None;
     state.prefab_ui.target = None;
     state.prefab_ui.keyboard = None;
@@ -178,7 +197,9 @@ pub(crate) fn dismiss(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn right_click(name: &str, state: &mut EditorState, app: &mut App, point: [f32; 2]) -> bool {
-    let Some(entity) = state.inspected_entity().filter(|entity| linked(app, *entity).is_some()) else { return false };
+    let [entity] = state.inspected_entities() else { return false };
+    let entity = *entity;
+    if linked(app, entity).is_none() { return false; }
     if state.prefab_ui.layout_owner.get().is_some_and(|owner| owner != entity) { return false; }
     let key = state.prefab_ui.field_hits.borrow().iter().find(|(id, _)| id == name).map(|(_, key)| key.clone());
     let Some(key) = key else { return false };
@@ -310,6 +331,9 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
         else if fold == "Fold_DirLight" { state.fold_directional_light = false; }
         else if fold == "Fold_PointLight" { state.fold_point_light = false; }
         else if fold == "Fold_SpotLight" { state.fold_light = false; }
+        else if let Some(crate::state::CompKind::GraphicEffect(kind)) = crate::inspector_actions::comp_from_trigger(&fold) {
+            state.graphic_effects.collapsed[kind as usize] = false;
+        }
         else if let Some(slot) = fold.strip_prefix("Fold_Script_").and_then(|slot| slot.parse::<u32>().ok()) {
             state.script_ui.folded_slots.remove(&(entity, slot));
         } else { state.canvas_fields_folded.remove(fold.as_str()); }
@@ -348,6 +372,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     if !control && component_menu.is_none() { return false; }
     let entity = if hier { state.selected } else { state.inspected_entity() };
     let Some(entity) = entity else { return control };
+    if !hier && state.inspected_entities() != [entity] { return true; }
     if !hier && is_menu(state.open_menu) && state.prefab_ui.owner != Some(entity) { dismiss(state); return true; }
     if !hier && (name.starts_with("RevertField_") || name.starts_with("RevertRemovedComp_") || component_menu.is_some())
         && state.prefab_ui.layout_owner.get().is_some_and(|owner| owner != entity) { return true; }
@@ -580,7 +605,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
             "InspLayerPick" => Some(OpenMenu::LayerPick),
             _ => None,
         } { state.open_menu = menu; return true; }
-        if let Some(field) = id.strip_prefix("Scrub_") {
+        if let Some(field) = crate::insp_widgets::number_control(&id) {
             if crate::inspector_actions::material::uv_field(field) {
                 if let Some(entity) = state.inspected_entity()
                     && crate::inspector_actions::material::begin_uv(state, app, entity, field)
@@ -589,7 +614,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
                 }
                 return true;
             }
-            crate::inspector_actions::begin_transform_edit(state, app, field);
+            crate::inspector_actions::begin_number_edit(state, app, field);
             return true;
         }
         if crate::inspector_panel::script_input::press(state, app, &id, [0.0; 2], true) { return true; }

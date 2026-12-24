@@ -51,7 +51,7 @@ pub(crate) enum Deferred {
     Asset { path: PathBuf, directory: bool, double: bool },
     ProjectContext(crate::project_panel::hit::Context),
     Command(String),
-    Select(Option<me_ecs::Entity>, FocusPanel),
+    Select(crate::selection::Selection, FocusPanel),
     Scene(PathBuf),
     Reimport(PathBuf),
     Play,
@@ -303,7 +303,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, mut rend
                         crate::control_actions::route_dynamic_click(&command, false, state, app, renderer);
                     }
                 }
-                Some(Deferred::Select(entity, panel)) => super::actions::select(state, app, entity, panel),
+                Some(Deferred::Select(selection, panel)) => super::actions::select_group(state, app, selection, panel),
                 Some(Deferred::Scene(path)) => crate::scene_leave::request(crate::scene_leave::Action::Open(path), state, app, renderer),
                 Some(Deferred::Play) => crate::control_actions::toggle_play(state, app),
                 Some(Deferred::Reimport(_)) => unreachable!("reimport decisions are handled before ordinary navigation"),

@@ -49,7 +49,17 @@ fn adaptive(sprite: &SpriteRenderer) -> bool { sprite.draw_mode == SpriteDrawMod
 fn visible(state: &EditorState, app: &App, id: &str) -> bool {
     let Some(sprite) = state.inspected_entity().and_then(|entity| app.world.get::<SpriteRenderer>(entity)) else { return false; };
     if id == FOLD { return true; }
-    if state.canvas_fields_folded.contains(FOLD) || state.inspected_entity().is_none_or(|entity| crate::inspector_2d_actions::object_locked(state, &app.world, entity)) { return false; }
+    if state.canvas_fields_folded.contains(FOLD) { return false; }
+    if state.inspected_entities().len() > 1 {
+        if matches!(id, TRACK | VALUE) || state.is_playing || state.is_paused { return false; }
+        if !state.inspected_entities().iter().all(|&e| !crate::inspector_2d_actions::object_locked(state, &app.world, e) && app.world.get::<SpriteRenderer>(e).is_some_and(|s| match id {
+            TILE => mode(s) == SpriteDrawMode::Tiled,
+            NATURAL | X | Y => mode(s) != SpriteDrawMode::Simple,
+            _ => true,
+        })) { return false; }
+    } else if state.inspected_entity().is_none_or(|entity| crate::inspector_2d_actions::object_locked(state, &app.world, entity)) {
+        return false;
+    }
     match id {
         DRAW => true,
         TILE => mode(sprite) == SpriteDrawMode::Tiled,
@@ -114,9 +124,9 @@ fn stretch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, entity: Ent
         tree.add_child(stack, rail);
         (rail, stack)
     } else {
-        let style = tree.get(stack).unwrap().style;
-        tree.set_style(stack, UiStyle { gap: 8.0, ..style });
-        (stack, stack)
+        let controls = tree.spawn("SpriteStretchControls", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(24.0), gap: 8.0, ..Default::default() });
+        tree.add_child(stack, controls);
+        (controls, controls)
     };
     let rail = tree.spawn(TRACK, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle { direction: FlexDir::Row, width: Some(0.0), height: Some(24.0), flex_grow: 1.0, align_items: Some(Align::Center),
@@ -384,18 +394,25 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     let Some(mut sprite) = app.world.get::<SpriteRenderer>(owner).cloned() else { return true; };
     cancel(state);
     focus(state, id);
+    let multiple = state.inspected_entities().len() > 1;
     let label = if id == DRAW {
         let value = match index { "0" => SpriteDrawMode::Simple, "1" => SpriteDrawMode::Sliced, "2" => SpriteDrawMode::Tiled, _ => return true };
-        if value == mode(&sprite) { return true; }
+        if !multiple && value == mode(&sprite) { return true; }
         sprite.draw_mode = value;
         "Edit Sprite Draw Mode"
     } else {
         let value = match index { "0" => SpriteTileMode::Continuous, "1" => SpriteTileMode::Adaptive, _ => return true };
-        if value == sprite.tile_mode { return true; }
+        if !multiple && value == sprite.tile_mode { return true; }
         sprite.tile_mode = value;
         "Edit Sprite Tile Mode"
     };
-    edit_components(state, app, owner, label, [Edit::Sprite(Some(sprite))]);
+    if multiple {
+        crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::Sprite, |v| {
+            if let crate::inspector_actions::multi_components::Value::Sprite(s) = v {
+                if id == DRAW { s.draw_mode = sprite.draw_mode; } else { s.tile_mode = sprite.tile_mode; }
+            }
+        });
+    } else { edit_components(state, app, owner, label, [Edit::Sprite(Some(sprite))]); }
     true
 }
 

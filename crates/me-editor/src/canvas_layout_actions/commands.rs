@@ -55,9 +55,17 @@ fn use_fixed_size(state: &mut EditorState, app: &mut App, entity: Entity, group:
     if changed { edit_components(state, app, entity, "Use Fixed Size", [Edit::Rect(Some(rect))]); }
 }
 
+pub(super) fn can_bake(state: &EditorState, app: &App, entity: Entity) -> bool {
+    if state.inspected_entities() != [entity] || !components::editable(state, entity, Kind::LayoutGroup)
+        || !app.world.get::<UiLayoutGroup>(entity).is_some_and(|g| g.enabled) { return false; }
+    let Some(frame) = frame(&app.world) else { return false };
+    frame.layout_group_info(entity).is_some() && !frame.nodes.iter().any(|node| state.locked_entities.contains(&node.entity.to_bits())
+        && frame.layout_driver(node.entity).is_some_and(|driver| driver.parent == entity))
+}
+
 fn bake(state: &mut EditorState, app: &mut App, entity: Entity) -> Option<()> {
+    if !can_bake(state, app, entity) { return None; }
     let mut group = *app.world.get::<UiLayoutGroup>(entity)?;
-    if !group.enabled { return None; }
     let frame = frame(&app.world)?;
     let info = frame.layout_group_info(entity)?;
     let mut ops = Vec::new();
@@ -108,29 +116,18 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
         GROUP_MENU | ELEMENT_MENU => {
             let anchor = if name == GROUP_MENU { GROUP_MENU } else { ELEMENT_MENU };
             crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CompContext, anchor);
+            state.context_comp = crate::inspector_actions::comp_from_trigger(name);
         }
-        "LayoutMenu_Reset" => {
-            if let Some(group) = app.world.get::<UiLayoutGroup>(entity) {
-                let kind = [LayoutGroupKind::Horizontal(Default::default()), LayoutGroupKind::Vertical(Default::default()), LayoutGroupKind::Grid(Default::default())][kind_index(group.kind)];
-                set_group(state, app, entity, Some(UiLayoutGroup { kind, ..Default::default() }));
-            }
-        }
-        "LayoutMenu_Remove" => set_group(state, app, entity, None),
         "LayoutMenu_BakeToRects" => {
             if bake(state, app, entity).is_none() { state.status_message = "Layout preview is unavailable for Bake".into(); }
         }
-        "LayoutElemMenu_Reset" => {
-            if app.world.get::<UiLayoutElement>(entity).is_some() { set_element(state, app, entity, Some(UiLayoutElement::default())); }
+        "LayoutElemMenu_Reset" | "LayoutElemMenu_Remove" | "LayoutMenu_Reset" | "LayoutMenu_Remove" => {
+            state.context_comp = Some(if name.starts_with("LayoutElem") { Kind::LayoutElement } else { Kind::LayoutGroup });
+            components::context(if name.ends_with("Reset") { "CompCtx_Reset" } else { "CompCtx_Remove" }, state, app, entity);
         }
-        "LayoutElemMenu_Remove" => set_element(state, app, entity, None),
-        "Add2D_LayoutElement" => {
-            if app.world.get::<RectTransform>(entity).is_some() && app.world.get::<UiCanvas>(entity).is_none() {
-                if app.world.get::<UiLayoutElement>(entity).is_none() { set_element(state, app, entity, Some(UiLayoutElement::default())); }
-                state.canvas_fields_folded.remove(ELEMENT_FOLD);
-            }
-        }
-        "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => set_kind(state, app, entity, kind_named(&name[6..]).unwrap()),
+        "Add2D_LayoutElement" | "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => components::add(state, app, components::targets(state).to_vec(), name),
         "RectSelectLayoutParentBtn" | "RectEditPrefSizeBtn" | "RectConvertPointAnchorBtn" => {
+            if state.inspected_entities().len() > 1 || name != "RectSelectLayoutParentBtn" && !components::editable(state, entity, Kind::LayoutElement) { return true; }
             if let Some((parent, group)) = driven_parent(app, entity) {
                 let rect = *app.world.get::<RectTransform>(entity).unwrap();
                 match name {
@@ -143,20 +140,25 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
                 }
             }
         }
-        "LayoutMovePrevBtn" | "LayoutMoveNextBtn" => move_slot(state, app, entity, name == "LayoutMoveNextBtn"),
+        "LayoutMovePrevBtn" | "LayoutMoveNextBtn" => {
+            if state.inspected_entities().len() == 1 && components::editable(state, entity, Kind::LayoutGroup) { move_slot(state, app, entity, name == "LayoutMoveNextBtn"); }
+        }
         _ => {
             if picker_entries(name).is_some() {
+                if !state.inspected_entities().iter().all(|&e| components::editable(state, e, Kind::LayoutGroup) && app.world.get::<UiLayoutGroup>(e).is_some_and(|g| name == "LayoutKindPickBtn" || matches!(g.kind, LayoutGroupKind::Grid(_)))) { return true; }
                 state.canvas_picker = Some(name.into());
                 state.canvas_picker_page = 0;
                 state.open_menu = OpenMenu::CanvasPicker;
             } else if let Some((picker, index)) = name.strip_prefix("CanvasPick_").and_then(|key| key.rsplit_once('_'))
                 && let Some(entries) = picker_entries(picker) {
-                if let Ok(index) = index.parse::<usize>() && index < entries.len() { apply_picker(state, app, entity, picker, index); }
+                if let Ok(index) = index.parse::<usize>() && index < entries.len() { apply_picker(state, app, picker, index); }
             } else if let Some(field) = name.strip_prefix("CanvasEdit_").filter(|field| field.starts_with("Layout")) {
                 if state.numeric_field.as_deref() != Some(field) || state.focused_input != FocusedInput::InspectorCanvas {
-                    if let Some(value) = field_value(&app.world, entity, field) { focus_number(state, field, value); }
+                    let kind = if override_index(field, false).is_some() { Kind::LayoutElement } else { Kind::LayoutGroup };
+                    if state.inspected_entities().iter().all(|&e| components::editable(state, e, kind))
+                        && let Some(value) = selection_value(state, app, field) { focus_number(state, field, value); }
                 }
-            } else if toggle_group(state, app, entity, name).is_none() && toggle_element(state, app, entity, name).is_none() {
+            } else if toggle_group(state, app, name).is_none() && toggle_element(state, app, name).is_none() {
                 return false;
             }
         }

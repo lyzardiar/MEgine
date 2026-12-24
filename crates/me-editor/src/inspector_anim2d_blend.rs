@@ -1,4 +1,5 @@
 use super::{controller, edit_controller, events};
+use crate::inspector_components::animator::graph as entity_graph;
 use crate::{state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
 use me_anim::{AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, anim2d::ClipRef, controller::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D}};
 use me_app::App;
@@ -57,6 +58,9 @@ fn tree<'a>(state: &'a EditorState, node: &'a AnimatorStateNode) -> Option<&'a B
 
 pub(crate) fn set_focus(state: &mut EditorState, id: &str) {
     state.focus_panel = FocusPanel::Animator;
+    if state.animator2d.active.is_none() && state.animator2d.blend.issue().is_some_and(|(field, _)| field != id) {
+        state.animator2d.blend.error = None;
+    }
     state.animator2d.blend.focus = Some(id.into());
     state.animator2d.blend.reveal.set(true);
 }
@@ -66,13 +70,19 @@ pub(crate) fn clear_focus(state: &mut EditorState) {
     state.animator2d.blend.reveal.set(false);
 }
 
+fn sidebar_field(id: &str) -> bool { id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM") || entity_graph::input(id) }
+
 pub(crate) fn reset(state: &mut EditorState) {
-    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
+    if state.numeric_field.as_deref().is_some_and(sidebar_field) {
+        state.canvas_replace_draft = false;
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
     }
-    if state.canvas_picker.as_deref().is_some_and(|id| id.starts_with("AnimBt")) { state.close_menus(); }
+    if state.canvas_picker.as_deref().is_some_and(animator_picker) {
+        if state.open_menu == OpenMenu::CanvasPicker { state.close_menus(); }
+        state.canvas_picker = None;
+    }
     let parked = state.animator2d.blend.park();
     state.animator2d.blend = Sidebar { parked, ..Default::default() };
 }
@@ -411,6 +421,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 
 pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
     use crate::menu_engine::{item, item_ex};
+    if entity_graph::is_picker(anchor) { return entity_graph::picker(state, app, anchor, state.animator2d.blend.picker_page_size.get().max(1)); }
     if state.is_playing || state.animator2d.active.is_none() || !drafts::bound(state) { return None; }
     let ctrl = controller(state, app)?;
     if anchor == "AnimBtMotion" {
@@ -448,7 +459,7 @@ pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str) -> Option<Vec
     }
 }
 
-fn open_picker(state: &mut EditorState, id: &str) {
+pub(crate) fn open_picker(state: &mut EditorState, id: &str) {
     state.animator2d.blend.picker_focus = None;
     tl::open_picker(state, id, state.inspected_entity());
 }
@@ -461,7 +472,7 @@ pub(crate) fn picker_open(state: &EditorState) -> bool {
     state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().is_some_and(animator_picker)
 }
 
-fn animator_picker(id: &str) -> bool { id.starts_with("AnimBt") || crate::animator_override_layers::is_parameter_picker(id) }
+fn animator_picker(id: &str) -> bool { id.starts_with("AnimBt") || entity_graph::is_picker(id) || crate::animator_override_layers::is_parameter_picker(id) }
 
 pub(crate) fn picker_focused(state: &EditorState, id: &str) -> bool {
     state.open_menu == OpenMenu::CanvasPicker && state.animator2d.blend.picker_focus.as_deref() == Some(id)
@@ -477,6 +488,7 @@ fn picker_key(state: &mut EditorState, app: &mut App, anchor: &str, code: KeyCod
     match code {
         KeyCode::Escape => {
             state.close_menus();
+            if entity_graph::is_picker(anchor) { state.canvas_picker = None; }
             set_focus(state, anchor);
         }
         KeyCode::ArrowDown | KeyCode::ArrowUp | KeyCode::Tab => if !entries.is_empty() {
@@ -490,7 +502,9 @@ fn picker_key(state: &mut EditorState, app: &mut App, anchor: &str, code: KeyCod
                 crate::inspector_2d_actions::handle_command(id, state, app);
             } else {
                 state.close_menus();
-                if crate::animator_override_layers::is_parameter_picker(anchor) {
+                if entity_graph::is_picker(anchor) {
+                    entity_graph::command(state, app, id);
+                } else if crate::animator_override_layers::is_parameter_picker(anchor) {
                     crate::animator_override_layers::command(id, state, app);
                     set_focus(state, anchor);
                 } else { command(id, state, app); }
@@ -523,7 +537,7 @@ fn cancel_draft(state: &mut EditorState) -> bool {
     state.animator2d.blend.error = None;
     state.animator2d.blend.rejected_threshold = None;
     state.animator2d.blend.adding = false;
-    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
+    if state.numeric_field.as_deref().is_some_and(sidebar_field) {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
         state.ime_preedit.clear();
@@ -536,6 +550,7 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
     if state.focus_panel != FocusPanel::Animator { return false; }
     if state.open_menu == OpenMenu::CanvasPicker && let Some(anchor) = state.canvas_picker.clone().filter(|id| animator_picker(id)) {
         state.close_menus();
+        if entity_graph::is_picker(&anchor) { state.canvas_picker = None; }
         set_focus(state, &anchor);
         return true;
     }
@@ -549,7 +564,8 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         state.ime_preedit.clear();
         return true;
     }
-    if state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
+    if state.numeric_field.as_deref().is_some_and(sidebar_field) {
+        if state.numeric_field.as_deref().is_some_and(entity_graph::input) { state.animator2d.blend.error = None; }
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
         state.canvas_replace_draft = false;
@@ -560,6 +576,8 @@ pub(crate) fn escape(state: &mut EditorState) -> bool {
         state.animator2d.blend.error = None;
         return true;
     }
+    if state.tools.anim_pending_src.take().is_some() { return true; }
+    if state.animator2d.active.is_none() && state.animator2d.blend.error.take().is_some() { return true; }
     drafts::bound(state) && cancel_draft(state)
 }
 
@@ -570,7 +588,7 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
         return picker_key(state, app, &anchor, code, shift);
     }
     if state.open_menu != OpenMenu::None { return false; }
-    if code == KeyCode::NumpadEnter && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
+    if code == KeyCode::NumpadEnter && state.numeric_field.as_deref().is_some_and(sidebar_field) {
         crate::inspector_2d_actions::commit_field(state, app);
         return true;
     }
@@ -581,7 +599,7 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
             let other = if axis == 0 { "Y" } else { "X" };
             return command(&format!("Input_AnimBtDir{other}_{row}"), state, app);
         }
-        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(|id| id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM")) {
+        if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref().is_some_and(sidebar_field) {
             crate::inspector_2d_actions::commit_field(state, app);
             if state.animator2d.blend.error.is_some() { return true; }
         }
@@ -589,9 +607,15 @@ pub(crate) fn navigate(state: &mut EditorState, app: &mut App, code: KeyCode, sh
             let controls = state.animator2d.blend.controls.borrow();
             if controls.is_empty() { return false; }
             let current = state.animator2d.blend.focus.as_ref().and_then(|id| controls.iter().position(|control| control == id));
-            let next = current.map_or(if shift { controls.len() - 1 } else { 0 }, |i| {
-                if shift { (i + controls.len() - 1) % controls.len() } else { (i + 1) % controls.len() }
-            });
+            // Enter the selected node or edge first. Reverse Tab still reaches all parameter fields above it.
+            let next = match current {
+                Some(i) if shift => (i + controls.len() - 1) % controls.len(),
+                Some(i) => (i + 1) % controls.len(),
+                None if shift => controls.len() - 1,
+                None if state.tools.anim_sidebar == crate::tool_state::AnimatorSidebarTab::Parameters && !controls[0].starts_with("AnimTab_") =>
+                    controls.iter().position(|id| matches!(id.as_str(), "AnimSSMSource" | "AnimBtMotion" | "Input_AnimGraphStateName" | "Input_AnimGraphBlend")).unwrap_or(0),
+                None => 0,
+            };
             controls[next].clone()
         };
         set_focus(state, &next);

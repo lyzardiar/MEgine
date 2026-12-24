@@ -1,5 +1,5 @@
 use super::*;
-use me_physics::{PhysicsEvents3D, PhysicsWorld3D, SceneLayer};
+use me_physics::{Collider3D, PhysicsEvents3D, PhysicsWorld3D, RigidBody3D, SceneLayer};
 use me_render::{Light2D, SpriteRenderer};
 
 #[test]

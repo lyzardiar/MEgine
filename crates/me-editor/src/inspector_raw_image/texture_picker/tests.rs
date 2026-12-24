@@ -1,6 +1,7 @@
 use super::*;
 use me_asset::{AssetMeta, ImporterKind};
 use me_ui::{UiStyle, WidgetKind};
+use std::path::Path;
 
 #[test]
 fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
@@ -22,7 +23,7 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     let a = spawn("A");
     let b = spawn("B");
     state.select_entity(Some(a), &app);
-    assert!(super::super::command(PICK, &mut state, &mut app, a));
+    assert!(super::super::command(PICK, &mut state, &mut app));
     size(&state, [240.0, 188.0]);
     let mut seen = std::collections::HashSet::new();
     let mut final_id = String::new();
@@ -59,7 +60,7 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     let old_index: usize = final_id.strip_prefix(PREFIX).unwrap().parse().unwrap();
     let other = state.asset_index.iter().position(|entry| !entry.is_dir && entry.path != root.join(&chosen)).unwrap();
     state.asset_index.swap(old_index, other);
-    assert!(super::super::command(&final_id, &mut state, &mut app, a));
+    assert!(super::super::command(&final_id, &mut state, &mut app));
     let texture = &app.world.get::<UiRawImage>(a).unwrap().texture;
     assert_eq!(texture.path, chosen);
     assert_eq!(texture.guid, Some(AssetMeta::for_path(&chosen, ImporterKind::TextureColor).guid));
@@ -76,18 +77,18 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     assert!(app.world.get::<UiRawImage>(a).unwrap().texture.is_empty());
 
     state.select_entity(Some(a), &app);
-    super::super::command("CanvasEdit_RawUvW", &mut state, &mut app, a);
+    super::super::command("CanvasEdit_RawUvW", &mut state, &mut app);
     state.numeric_draft = "-1".into();
     super::super::finish(&mut state, &mut app);
-    super::super::command(PICK, &mut state, &mut app, a);
+    super::super::command(PICK, &mut state, &mut app);
     let id = entries(&state).into_iter().find_map(|entry| match entry {
         MenuEntry::Item { id, .. } if id.starts_with(PREFIX) => Some(id), _ => None,
     }).unwrap();
     state.locked_entities.insert(a.to_bits());
-    super::super::command(&id, &mut state, &mut app, a);
+    super::super::command(&id, &mut state, &mut app);
     state.locked_entities.remove(&a.to_bits());
     state.is_playing = true;
-    super::super::command(&id, &mut state, &mut app, a);
+    super::super::command(&id, &mut state, &mut app);
     state.is_playing = false;
     assert!(app.world.get::<UiRawImage>(a).unwrap().texture.is_empty());
     assert!(state.raw_image_draft.as_ref().is_some_and(|draft| draft.invalid));
@@ -105,9 +106,9 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     let old_tree = render(&state, &mut app);
     let point = crate::workspace::find_rect(&old_tree, &id).unwrap();
     state.select_entity(Some(b), &app);
-    super::super::command(&id, &mut state, &mut app, b);
+    super::super::command(&id, &mut state, &mut app);
     assert!(app.world.get::<UiRawImage>(b).unwrap().texture.is_empty());
-    super::super::command(PICK, &mut state, &mut app, b);
+    super::super::command(PICK, &mut state, &mut app);
     let fresh = render(&state, &mut app);
     assert!(crate::workspace::find_rect(&fresh, &id).is_some());
     let mut input = crate::controls::EditorInputController::default();

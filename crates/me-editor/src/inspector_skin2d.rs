@@ -382,11 +382,11 @@ fn mesh(tree: &mut UiTree, state: &EditorState, panel: UiNodeId, doc: &Draft, wi
 pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, w: f32) {
     let Some(skin) = app.world.get::<SpriteSkin2D>(entity) else { return };
     let width = (w - 16.0).max(120.0);
+    let folded = state.canvas_fields_folded.contains("Fold_SpriteSkin2D");
+    crate::insp_widgets::component_header(tree, state, parent, "Fold_SpriteSkin2D", Some((me_ui::icons::lucide::IMAGE, pk::IC_CANVAS)), "Sprite Skin 2D", !folded, None);
+    if folded { return; }
     let frame = column(tree, parent, "Skin2dComponent", w, 3.0);
     tree.set_style(frame, UiStyle { pad: Some([8.0, 2.0, 8.0, 4.0]), ..tree.get(frame).unwrap().style });
-    let folded = state.canvas_fields_folded.contains("Fold_SpriteSkin2D");
-    action(tree, state, frame, "Fold_SpriteSkin2D", if folded { "▸ Sprite Skin 2D" } else { "▾ Sprite Skin 2D" }, pk::HI, width);
-    if folded { return; }
     if state.is_playing { label(tree, frame, "Skin2d::EnabledValue", if skin.enabled { "Enabled · read-only" } else { "Disabled · read-only" }, pk::MUTED, width); }
     else { action(tree, state, frame, "Chk_Skin2dEnabled", if skin.enabled { "✓ Enabled" } else { "□ Enabled" }, pk::TEXT, width); }
     let member = swap::mode(tree, state, app, frame, entity, width);

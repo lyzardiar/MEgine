@@ -3,6 +3,7 @@
 use crate::canvas_ops::{canvas_ancestor, edit_op, order_key};
 pub(crate) use crate::canvas_ops::standard_controls::StandardControl as Kind;
 use crate::inspector_canvas_control_actions as shared;
+use shared::commit;
 use crate::menu_engine::{MenuEntry, item, item_ex};
 use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
@@ -14,6 +15,7 @@ mod bindings;
 mod colors;
 mod fields;
 mod groups;
+pub(crate) mod selection;
 mod scrollbar;
 mod slider;
 mod options;
@@ -22,12 +24,12 @@ mod options;
 mod tests;
 pub(crate) use bindings::{drop_entity, group_repair_target};
 pub(crate) use colors::StandardColor;
-pub(crate) use fields::{bool_choice, copy_on_input, edit_field, field_ops, float_choice, int_choice, is_field, valid_draft, value};
-pub(crate) use groups::members;
-pub(crate) use scrollbar::{close_picker as close_scrollbar_picker, is_control as is_scrollbar_control, is_picker as is_scrollbar_picker,
+pub(crate) use fields::{callback_choice, copy_on_input, edit_field, field_ops, is_field, parameter, valid_draft, value};
+pub(crate) use groups::{members, switch_reason};
+pub(crate) use scrollbar::{close_picker as close_scrollbar_picker, is_control as is_scrollbar_control,
     keep_picker as keep_scrollbar_picker, order_header as order_scrollbar_header, picker_key as scrollbar_picker_key, scrollbar_binding_issue, scrollbar_rejected_pick};
-pub(crate) use slider::{drag_initial, drag_value};
-pub(crate) use options::{PAGE_SIZE, drop_sprite, page};
+pub(crate) use slider::{drag_initial, drag_value, value_at};
+pub(crate) use options::{PAGE_SIZE, drop_sprite, editable_options, page, set_localization};
 use options::option_index;
 
 impl Kind {
@@ -40,6 +42,15 @@ impl Kind {
             Self::ToggleGroup => ("Fold_UiToggleGroup", "Chk_ToggleGroupEnabled", "Toggle Group", "Menu_UiToggleGroup"),
             Self::Dropdown => ("Fold_UiDropdown", "Chk_DropdownHeaderInteractable", "Dropdown", "Menu_UiDropdown"),
         }
+    }
+
+    pub fn callback(self) -> Option<(&'static str, &'static str)> {
+        Some(match self {
+            Self::Slider => ("Drop_SliderOnChanged", "On Value Changed (Single)"),
+            Self::Toggle => ("Drop_ToggleOnChanged", "On Value Changed (Boolean)"),
+            Self::Dropdown => ("Drop_DropdownOnChanged", "On Value Changed (Int32)"),
+            _ => return None,
+        })
     }
 
     pub fn enabled(self, world: &World, e: Entity) -> Option<bool> {
@@ -88,20 +99,33 @@ pub(crate) fn enum_labels(id: &str) -> Option<&'static [&'static str]> {
     })
 }
 
+pub(crate) fn owns_picker(id: &str) -> bool {
+    enum_labels(id).is_some() || Kind::ALL.iter().any(|kind| kind.header().3 == id) || SLOTS.iter().any(|(_, field, _, _)| *field == id)
+        || id == "Drop_DropdownValue" || option_index(id, "Pick_DropdownOptSprite_").is_some() || option_index(id, "Pick_DropdownOptLocKey_").is_some()
+}
+
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     let world = &app.world;
     let owner = state.inspected_entity()?;
     if scrollbar::is_picker(id) && !scrollbar::allows_command(state, world, owner, id) { return Some(Vec::new()); }
     if let Some(labels) = enum_labels(id) {
         return Some(labels.iter().enumerate().map(|(i, name)| {
-            if id == scrollbar::AXIS {
-                let current = world.get::<UiScrollbar>(owner).unwrap().axis;
-                item_ex(format!("StandardCanvasPick_{id}_{i}"), None, *name, "", true, scrollbar::AXES[i] == current)
-            } else { entry(id, i, name, true) }
+            let checked = state.inspected_entities().iter().all(|&e| match id {
+                scrollbar::AXIS => world.get::<UiScrollbar>(e).is_some_and(|v| v.axis == scrollbar::AXES[i]),
+                "Drop_SliderDirection" => world.get::<UiSlider>(e).is_some_and(|v| v.direction == DIRECTIONS[i]),
+                _ => callback_choice(world, e, id) == Some(i),
+            });
+            item_ex(format!("StandardCanvasPick_{id}_{i}"), None, *name, "", true, checked)
         }).collect());
     }
     if let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.header().3 == id && kind.enabled(world, owner).is_some()) {
-        return Some([entry(id, 0, "Reset", true), entry(kind.header().3, 1, "Remove Component", true)].into());
+        use crate::inspector_actions::multi_components as components;
+        let component = crate::state::CompKind::Standard(kind);
+        let editable = components::editable(state, owner, component);
+        let paste = state.copied_multi_component.as_ref().is_some_and(|(k, _)| *k == component);
+        return Some(vec![entry(id, 0, "Reset", editable), entry(id, 1, "Remove Component", editable), MenuEntry::Separator,
+            entry(id, 2, "Copy Component", true), entry(id, 3, "Paste Component Values", editable && paste),
+            entry(id, 4, "Paste Component As New", components::can_paste_new(state, app))]);
     }
     if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, field, _, _)| *field == id) {
         let selected = scrollbar::slot_index(slot).and_then(|_| slot.binding(world, owner)?.resolve(world));
@@ -133,6 +157,7 @@ fn open(state: &mut EditorState, id: &str) {
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
+    if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
     if (scrollbar::is_control(name) || scrollbar::is_field(name)) && !scrollbar::allows_command(state, &app.world, owner, name) { return true; }
     if scrollbar::is_control(name) { scrollbar::focus(state, name); }
     if scrollbar::picker_is_open(state, name) {
@@ -171,7 +196,13 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
         open(state, name);
         return true;
     }
-    if bindings::handle(name, state, app, owner) || options::handle(name, state, app, owner) { return true; }
+    if options::handle(name, state, app, owner) { return true; }
+    if matches!(name, "Chk_ToggleInvert" | "Chk_DropdownSyncUseText") {
+        fields::toggle_parameter(state, app, name);
+        return true;
+    }
+    if state.inspected_entities().len() > 1 { return false; }
+    if bindings::handle(name, state, app, owner) { return true; }
     match name {
         "Chk_SliderWholeNumbers" => {
             if let Some(mut value) = app.world.get::<UiSlider>(owner).cloned() {
@@ -181,7 +212,6 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
             }
         }
         "Chk_ToggleIsOn" => groups::switch(state, app, owner),
-        "Chk_ToggleInvert" | "Chk_DropdownSyncUseText" => fields::toggle_parameter(state, app, owner, name),
         _ => return false,
     }
     true
@@ -208,6 +238,18 @@ fn header_change(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, 
 
 fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, key: &str) {
     if options::apply_pick(state, app, owner, id, key) { return; }
+    if let Some(kind) = Kind::ALL.into_iter().find(|k| k.callback().is_some_and(|(name, _)| name == id)) {
+        if let Ok(index) = key.parse::<usize>() && enum_labels(id).is_some_and(|labels| index < labels.len())
+            && selection::editable(state, app, kind) {
+            let ops = state.inspected_entities().iter().filter_map(|&e| fields::callback_edit(&app.world, e, id, index).map(|edit| edit_op(e, edit))).collect();
+            commit(state, app, "Change Value Callback", ops);
+        }
+        return;
+    }
+    if state.inspected_entities().len() > 1 {
+        if let Ok(index) = key.parse() { selection::pick(state, app, id, index); }
+        return;
+    }
     if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, field, _, _)| *field == id) {
         if let Some(target) = key.parse().ok().and_then(Entity::try_from_bits) { bindings::bind(state, app, owner, slot, Some(target)); }
         else if scrollbar::slot_index(slot).is_some() { scrollbar::binding_feedback(state, owner, slot, "Target is no longer available. Pick another target.".into()); }
@@ -215,36 +257,9 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
     }
     let Ok(index) = key.parse::<usize>() else { return; };
     if let Some(kind) = Kind::ALL.into_iter().find(|kind| kind.header().3 == id && kind.enabled(&app.world, owner).is_some()) {
-        if kind == Kind::Scrollbar && index > 1 { return; }
-        let remove = index == 1;
-        let ops = match kind {
-            Kind::Slider if !remove => {
-                let current = app.world.get::<UiSlider>(owner).unwrap();
-                slider::direction_ops(&app.world, owner, UiSlider { fill_rect: current.fill_rect, handle_rect: current.handle_rect,
-                    target_graphic: current.target_graphic, ..Default::default() })
-            }
-            Kind::Scrollbar if !remove => {
-                let current = app.world.get::<UiScrollbar>(owner).unwrap();
-                scrollbar::axis_ops(&app.world, owner, UiScrollbar { handle_rect: current.handle_rect, scroll_rect: current.scroll_rect, ..Default::default() })
-            }
-            Kind::Dropdown if !remove => {
-                let current = app.world.get::<UiDropdown>(owner).unwrap();
-                options::edit_ops(&app.world, owner, UiDropdown { caption_image: current.caption_image, caption_text: current.caption_text,
-                    target_graphic: current.target_graphic, ..Default::default() })
-            }
-            Kind::ToggleGroup if !remove => groups::group_ops(app, owner, UiToggleGroup::default()),
-            Kind::Toggle if !remove => {
-                let current = app.world.get::<UiToggle>(owner).unwrap();
-                let reset = UiToggle { group: current.group, graphic: current.graphic, target_graphic: current.target_graphic, ..Default::default() };
-                if let Ok(group) = Slot::ToggleGroup.resolve(&app.world, owner) { groups::bind_ops(app, owner, reset, Some(group), false) }
-                else { vec![edit_op(owner, Edit::Toggle(Some(reset)))] }
-            }
-            _ => vec![edit_op(owner, match kind {
-                Kind::Slider => Edit::Slider(None), Kind::Dropdown => Edit::Dropdown(None), Kind::ToggleGroup => Edit::ToggleGroup(None),
-                Kind::Toggle => Edit::Toggle(None), Kind::Scrollbar => Edit::Scrollbar(None),
-            })],
-        };
-        commit(state, app, if remove { "Remove Standard Control" } else { "Reset Standard Control" }, ops);
+        let Some(&command) = ["CompCtx_Reset", "CompCtx_Remove", "CompCtx_Copy", "CompCtx_Paste", "CompCtx_PasteNew"].get(index) else { return; };
+        state.context_comp = Some(crate::state::CompKind::Standard(kind));
+        crate::inspector_actions::multi_components::context(command, state, app, owner);
         return;
     }
     if id == "Drop_SliderDirection" {
@@ -263,9 +278,4 @@ fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, k
         }
         return;
     }
-    if let Some(edit) = fields::callback_edit(&app.world, owner, id, index) { commit(state, app, "Change Value Callback", vec![edit_op(owner, edit)]); }
-}
-
-fn commit(state: &mut EditorState, app: &mut App, label: &str, ops: Vec<SceneOp>) {
-    if !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: label.into(), ops }).is_some() { state.status_message = label.into(); }
 }

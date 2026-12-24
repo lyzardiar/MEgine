@@ -74,8 +74,7 @@ impl ParamCondition {
     pub fn summary(&self) -> String {
         match self.op {
             ConditionOp::IfTrue | ConditionOp::IfFalse => format!("{} {}", self.param, self.op.symbol()),
-            ConditionOp::Equals => format!("{} == {:.0}", self.param, self.threshold),
-            _ => format!("{} {} {:.2}", self.param, self.op.symbol(), self.threshold),
+            _ => format!("{} {} {}", self.param, self.op.symbol(), self.threshold),
         }
     }
 }
@@ -111,7 +110,7 @@ pub struct AnimatorTransition {
 }
 
 /// Complete Unity Animator Controller graph component.
-#[derive(Component, Clone, Debug, Serialize, Deserialize)]
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AnimatorController {
     pub controller_name: String,
     pub entry_pos: [f32; 2],
@@ -131,7 +130,12 @@ pub struct AnimatorController {
     /// `(transition_index, weight_0_to_1)` for 2D blends, linear progress for 3D.
     pub active_transition: Option<(usize, f32)>,
     #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
     pub base_y: Option<f32>,
+    /// Extra precision between 3D ticks. Authored and archived time remains the public f32 playhead.
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub precise_state_time: f64,
 }
 
 impl Default for AnimatorController {
@@ -272,6 +276,7 @@ impl AnimatorController {
             normalized_time: 0.0,
             active_transition: None,
             base_y: None,
+            precise_state_time: 0.0,
         }
     }
 
@@ -293,6 +298,50 @@ impl AnimatorController {
         }
     }
 
+    /// Validate a controller asset before replacing an entity graph.
+    pub fn validate_asset(&self) -> Result<(), String> {
+        let mut params = std::collections::HashSet::new();
+        for p in &self.parameters {
+            if p.name.trim().is_empty() || !params.insert(p.name.as_str()) || matches!(p.value, AnimatorParamValue::Float(v) if !v.is_finite()) {
+                return Err(format!("Invalid or duplicate parameter '{}'", p.name));
+            }
+        }
+        let mut states = std::collections::HashSet::new();
+        for s in &self.states {
+            if s.name.trim().is_empty() || !states.insert(s.name.as_str()) || s.duration < 0.0
+                || !s.position.into_iter().chain([s.speed, s.duration, s.bob_amp, s.spin_deg]).all(f32::is_finite)
+            {
+                return Err(format!("Invalid or duplicate state '{}'", s.name));
+            }
+            if let Some(tree) = &s.blend_tree_1d { tree.validate(&self.parameters).map_err(|err| err.to_string())?; }
+            if let Some(tree) = &s.blend_tree_2d_directional { tree.validate(&self.parameters)?; }
+        }
+        if !states.contains(self.default_state.as_str()) && !(states.is_empty() && self.default_state.is_empty())
+            || !self.current_state.is_empty() && !states.contains(self.current_state.as_str())
+        {
+            return Err("Missing default or current Animator state".into());
+        }
+        if !self.entry_pos.into_iter().chain(self.any_state_pos).chain(self.exit_pos).chain([self.state_time, self.normalized_time]).all(f32::is_finite)
+            || self.active_transition.is_some_and(|(i, p)| i >= self.transitions.len() || !(0.0..=1.0).contains(&p))
+        {
+            return Err("Invalid Animator position, time or active transition".into());
+        }
+        for (i, t) in self.transitions.iter().enumerate() {
+            if t.from_state != "Any State" && !states.contains(t.from_state.as_str()) || !states.contains(t.to_state.as_str())
+                || !t.duration.is_finite() || t.duration < 0.0 || !t.exit_time.is_finite() || t.exit_time < 0.0
+                || t.condition.as_ref().is_some_and(|c| !c.threshold.is_finite() || !sub_state_machine_2d::valid_condition(&self.parameters, c))
+            {
+                return Err(format!("Invalid transition #{i} ({} -> {})", t.from_state, t.to_state));
+            }
+        }
+        if let Some(graph) = &self.sub_state_machine_2d { graph.validate(self)?; }
+        if let Some(layer) = &self.override_layer_2d {
+            OverrideLayer2D::validate_weight(layer.weight)?;
+            layer.validate_graph(&self.parameters)?;
+        }
+        Ok(())
+    }
+
     pub fn incompatible_3d_extension(&self) -> Option<&'static str> {
         if self.override_layer_2d.is_some() { return Some("override_layer_2d"); }
         self.sub_state_machine_2d.as_ref().map(|_| "sub_state_machine_2d")
@@ -300,18 +349,28 @@ impl AnimatorController {
 
     pub fn evaluate_transitions(&mut self) -> Option<(String, f32)> {
         if self.incompatible_3d_extension().is_some() { return None; }
-        let idx = self.take_matching_transition(f64::from(self.normalized_time))?;
+        let phase = f64::from(self.normalized_time);
+        self.evaluate_at(phase, phase)
+    }
+
+    fn evaluate_at(&mut self, phase: f64, elapsed: f64) -> Option<(String, f32)> {
+        let idx = self.take_matching_transition(phase, elapsed)?;
         let next = self.transitions[idx].to_state.clone();
         let dur = self.transitions[idx].duration;
         self.current_state = next.clone();
         self.state_time = 0.0;
+        self.precise_state_time = 0.0;
         self.normalized_time = 0.0;
-        self.active_transition = Some((idx, 0.0));
+        self.active_transition = (dur > 1e-4).then_some((idx, 0.0));
         Some((next, dur))
     }
 
-    pub(crate) fn take_matching_transition(&mut self, normalized_time: f64) -> Option<usize> {
-        self.take_matching_transition_with(|exit_time| normalized_time < f64::from(exit_time))
+    /// A one-cycle exit repeats. Longer exits use the accumulated playback time, including completed loops.
+    pub(crate) fn take_matching_transition(&mut self, phase: f64, elapsed: f64) -> Option<usize> {
+        self.take_matching_transition_with(|threshold| {
+            let time = if threshold > 1.0 { elapsed } else { phase };
+            !threshold.is_finite() || time < f64::from(threshold)
+        })
     }
 
     pub(crate) fn take_matching_transition_with(&mut self, exit_pending: impl Fn(f32) -> bool) -> Option<usize> {
@@ -355,7 +414,7 @@ impl AnimatorController {
     }
 
     pub fn advance(&mut self, dt: f32, tr: Option<&mut LocalTransform>) -> Option<(String, f32)> {
-        if self.incompatible_3d_extension().is_some() { return None; }
+        if self.incompatible_3d_extension().is_some() || !dt.is_finite() || dt < 0.0 { return None; }
         if self.current_state.is_empty() {
             self.current_state = self.default_state.clone();
         }
@@ -366,20 +425,24 @@ impl AnimatorController {
             .map(|s| (s.speed, s.duration.max(0.1), s.looping, s.bob_amp, s.spin_deg))
             .unwrap_or((1.0, 1.0, true, 0.0, 0.0));
 
-        self.state_time += dt * spd;
-        self.normalized_time = if looping {
-            (self.state_time / dur).fract()
-        } else {
-            (self.state_time / dur).min(1.0)
-        };
+        let previous = self.state_time.abs() / dur;
+        if self.precise_state_time as f32 != self.state_time { self.precise_state_time = f64::from(self.state_time); }
+        self.precise_state_time += f64::from(dt) * f64::from(spd);
+        self.state_time = self.precise_state_time as f32;
+        let elapsed = self.state_time.abs() / dur;
+        let progress = if looping { elapsed.fract() } else { elapsed.min(1.0) };
+        self.normalized_time = if spd < 0.0 { 1.0 - progress } else { progress };
+        let crossed_loop = looping && elapsed.floor() > previous.floor();
+        let phase = if crossed_loop { 1.0 } else { progress };
 
         if let Some((idx, prog)) = self.active_transition {
-            let tdur = self.transitions.get(idx).map(|t| t.duration.max(0.05)).unwrap_or(0.15);
-            let next_p = prog + dt / tdur;
-            self.active_transition = if next_p >= 1.0 { None } else { Some((idx, next_p)) };
+            self.active_transition = self.transitions.get(idx).filter(|tr| tr.duration > 1e-4).and_then(|tr| {
+                let next = prog + dt / tr.duration;
+                (next < 1.0).then_some((idx, next))
+            });
         }
 
-        let switched = self.evaluate_transitions();
+        let switched = self.evaluate_at(f64::from(phase), f64::from(elapsed));
 
         if let Some(t) = tr {
             let base = *self.base_y.get_or_insert(t.translation[1]);
@@ -407,9 +470,9 @@ impl AnimatorController {
             (AnimatorParamValue::Float(v), ConditionOp::Greater) => *v > cond.threshold,
             (AnimatorParamValue::Float(v), ConditionOp::Less) => *v < cond.threshold,
             (AnimatorParamValue::Float(v), ConditionOp::Equals) => (*v - cond.threshold).abs() < 1e-3,
-            (AnimatorParamValue::Int(v), ConditionOp::Greater) => (*v as f32) > cond.threshold,
-            (AnimatorParamValue::Int(v), ConditionOp::Less) => (*v as f32) < cond.threshold,
-            (AnimatorParamValue::Int(v), ConditionOp::Equals) => *v == cond.threshold.round() as i32,
+            (AnimatorParamValue::Int(v), ConditionOp::Greater) => f64::from(*v) > f64::from(cond.threshold),
+            (AnimatorParamValue::Int(v), ConditionOp::Less) => f64::from(*v) < f64::from(cond.threshold),
+            (AnimatorParamValue::Int(v), ConditionOp::Equals) => f64::from(*v) == f64::from(cond.threshold.round()),
             (AnimatorParamValue::Bool(b) | AnimatorParamValue::Trigger(b), ConditionOp::IfTrue) => *b,
             (AnimatorParamValue::Bool(b) | AnimatorParamValue::Trigger(b), ConditionOp::IfFalse) => !*b,
             _ => false,

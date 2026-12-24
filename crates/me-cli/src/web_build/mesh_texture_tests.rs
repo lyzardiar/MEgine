@@ -67,6 +67,7 @@ impl Fixture {
                 guid: None,
                 path: UNPAIRED.into(),
             }),
+            ..Default::default()
         });
         let mut inherited = row.clone();
         inherited.mesh_textures = Some(MeshTextureRefs {
@@ -75,6 +76,7 @@ impl Fixture {
                 guid: None,
                 path: NORMAL.into(),
             }),
+            ..Default::default()
         });
         let prefab = PrefabAsset {
             schema_version: SCENE_SCHEMA_VERSION,
@@ -108,6 +110,7 @@ impl Fixture {
                 guid: None,
                 path: "assets/not-present.png".into(),
             }),
+            ..Default::default()
         });
         me_scene::save_scene_ron(&root.join(OFF), &disabled).unwrap();
         let entries = [SCENE, OFF].map(|path| {

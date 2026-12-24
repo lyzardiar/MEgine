@@ -284,7 +284,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         "Anim2dDriver_Controller" => open_picker(state, "Slot_Anim2dController", state.anim2d.picker_owner),
         "Anim2dDriver_None" => if let Some(owner) = state.anim2d.picker_owner { edit_player(state, app, owner, "Clear Animation 2D Driver", |p| p.driver = AnimationDriver2D::Unassigned); },
         "Btn_Anim2dOpenClip" => { sync(state, app); state.open_dock_panel("timeline", "Timeline", &["project", "console"]); }
-        "Btn_Anim2dOpenController" => { sync(state, app); state.open_dock_panel("animator", "Animator", &["scene_view"]); }
+        "Btn_Anim2dOpenController" => { state.animator2d.entity_graph = None; sync(state, app); state.open_dock_panel("animator", "Animator", &["scene_view"]); }
         "Btn_Tl2dTogglePreview" => if state.anim2d.preview.is_some() { state.anim2d.exit_preview(); } else { state.anim2d.seek(state.anim2d.cursor); },
         "Btn_Tl2dExitPreview" | "Btn_Tl2dExitPreviewGame" => state.anim2d.exit_preview(),
         "Btn_Tl2dPlay" => {

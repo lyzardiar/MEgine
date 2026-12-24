@@ -46,6 +46,7 @@ fn target_maps() -> MeshTextureRefs {
             guid: Some(me_base::AssetGuid::from_hash(b"own")),
         }),
         normal: Some(MeshTextureRef { path: "assets/own_n.png".into(), guid: None }),
+        ..Default::default()
     }
 }
 

@@ -14,6 +14,8 @@ mod apply_checks;
 mod mesh_sections;
 #[path = "inspector_prefab_tests/audio_routes.rs"]
 mod audio_routes;
+#[path = "inspector_prefab_canvas_tests.rs"]
+mod canvas;
 
 const ASSETS: &str = "assets/prefab-instance-overrides";
 const SOURCE: &str = "Prefabs/BannerUnit.prefab.ron";

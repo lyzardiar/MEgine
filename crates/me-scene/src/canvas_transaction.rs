@@ -1,4 +1,4 @@
-//! Reversible edits and compound creation for authored 2D scene components.
+//! Reversible component edits and compound creation for authored scene objects.
 
 use super::{CommittedTransaction, InverseOp, SceneOp, TransactionLog, TxError, mesh_textures, rebind_entity};
 use super::removed_entity::rebind_control_binding;
@@ -76,12 +76,17 @@ pub enum CanvasComponentEdit {
     MeshMaterial(MeshMaterialField),
     /// The layer is the resolved GPU value. The source is the authored slot identity.
     MeshTexture { normal: bool, layer: u32, source: Option<MeshTextureRef> },
+    /// Four-slot material texture edit (Base, Normal, ORM, Emission).
+    MeshMap { map: crate::MaterialMap, layer: u32, source: Option<MeshTextureRef> },
+    Mesh(Option<me_render::MeshRenderer>, Option<Box<crate::MaterialMaps>>),
     /// Only renderer settings belong in this history item. A resolved GPU slot may
     /// change between undo and redo, especially on a skinned model.
     MeshRendererFlags { enabled: bool, cast: me_render::ShadowCastingMode, receive: bool, dynamic: bool },
     DirectionalLight(Option<me_render::DirectionalLight>),
     PointLight(Option<me_render::PointLight>),
     SpotLight(Option<me_render::SpotLight>),
+    Timeline(Option<Box<me_anim::TimelinePlayer>>),
+    Animator(Option<Box<me_anim::AnimatorController>>),
     CameraTargetTexture(Option<crate::CameraTargetTexture>),
     ImageRenderTexture(me_asset::RenderTextureRef),
     /// Set or remove the entire renderer. For skinning repair, submit a default renderer
@@ -227,23 +232,30 @@ impl CanvasComponentEdit {
         }
     }
 
-    fn exchange_mesh_texture(entity: &mut EntityWorldMut<'_>, normal: bool, layer: u32, source: Option<&MeshTextureRef>) -> Self {
-        let previous = {
-            let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else {
-                return Self::MeshTexture { normal, layer, source: source.cloned() };
-            };
-            let slot = if normal { &mut mesh.normal_tex } else { &mut mesh.albedo_tex };
-            std::mem::replace(slot, layer)
+    fn exchange_mesh_map(entity: &mut EntityWorldMut<'_>, map: crate::MaterialMap, layer: u32, source: Option<&MeshTextureRef>) -> (u32, Option<MeshTextureRef>) {
+        let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else {
+            return (layer, source.cloned());
         };
+        let previous = map.layer(&mesh);
+        map.set(&mut mesh, layer);
         let mut textures = entity.get::<MeshTextureRefs>().cloned().unwrap_or_default();
-        let previous_source = textures.get(normal).cloned();
-        textures.set(normal, source.cloned());
+        let previous_source = textures.get_map(map).cloned();
+        textures.set_map(map, source.cloned());
         mesh_textures::write(entity, Some(&textures));
-        Self::MeshTexture { normal, layer: previous, source: previous_source }
+        (previous, previous_source)
+    }
+
+    fn exchange_mesh_texture(entity: &mut EntityWorldMut<'_>, normal: bool, layer: u32, source: Option<&MeshTextureRef>) -> Self {
+        let map = if normal { crate::MaterialMap::Normal } else { crate::MaterialMap::Base };
+        let (layer, source) = Self::exchange_mesh_map(entity, map, layer, source);
+        Self::MeshTexture { normal, layer, source }
     }
 
     pub(crate) fn exchange(&self, mut entity: EntityWorldMut<'_>) -> Self {
         fn swap<T: Component + Clone>(entity: &mut EntityWorldMut<'_>, value: &Option<T>) -> Option<T> {
+            swap_ref(entity, value.as_ref())
+        }
+        fn swap_ref<T: Component + Clone>(entity: &mut EntityWorldMut<'_>, value: Option<&T>) -> Option<T> {
             let before = entity.get::<T>().cloned();
             if let Some(value) = value {
                 entity.insert(value.clone());
@@ -263,6 +275,21 @@ impl CanvasComponentEdit {
                 Self::MeshMaterial(field.exchange(&mut mesh))
             }
             Self::MeshTexture { normal, layer, source } => Self::exchange_mesh_texture(&mut entity, *normal, *layer, source.as_ref()),
+            Self::MeshMap { map, layer, source } => {
+                let (layer, source) = Self::exchange_mesh_map(&mut entity, *map, *layer, source.as_ref());
+                Self::MeshMap { map: *map, layer, source }
+            }
+            Self::Mesh(value, maps) => {
+                let mut next = *value;
+                let previous_textures = mesh_textures::nonempty(entity.get::<MeshTextureRefs>()).cloned();
+                let textures = next.as_ref().and(mesh_textures::nonempty(maps.as_deref()));
+                if let (Some(mesh), Some(previous)) = (&mut next, entity.get::<me_render::MeshRenderer>()) {
+                    mesh_textures::keep_unchanged_bindings(mesh, previous, textures, previous_textures.as_ref());
+                }
+                let old = swap(&mut entity, &next);
+                mesh_textures::write(&mut entity, textures);
+                Self::Mesh(old, previous_textures.map(Box::new))
+            }
             Self::MeshRendererFlags { enabled, cast, receive, dynamic } => {
                 let Some(mut mesh) = entity.get_mut::<me_render::MeshRenderer>() else { return self.clone(); };
                 let before = Self::mesh_renderer_flags(&mesh);
@@ -302,7 +329,14 @@ impl CanvasComponentEdit {
             }
             Self::DirectionalLight(value) => Self::DirectionalLight(swap(&mut entity, value)),
             Self::PointLight(value) => Self::PointLight(swap(&mut entity, value)),
-            Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, value)),
+            Self::SpotLight(value) => Self::SpotLight(swap(&mut entity, &value.map(me_render::SpotLight::normalized))),
+            Self::Timeline(value) => Self::Timeline(swap_ref(&mut entity, value.as_deref()).map(Box::new)),
+            Self::Animator(value) => {
+                let before = swap_ref(&mut entity, value.as_deref());
+                let id = entity.id();
+                entity.world_scope(|world| crate::skinning_3d::invalidate_skinning_instance(world, id));
+                Self::Animator(before.map(Box::new))
+            }
             Self::CameraTargetTexture(value) => Self::CameraTargetTexture(swap(&mut entity, value)),
             Self::ImageRenderTexture(value) => {
                 let Some(mut image) = entity.get_mut::<UiImage>() else { return self.clone(); };
@@ -483,6 +517,27 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             let previous = field.checked_previous(*mesh)?;
             let current = live.get::<MeshTextureRefs>().and_then(|textures| textures.get(*normal));
             current == source.as_ref() && (source.is_some() || previous == field)
+        }
+        CanvasComponentEdit::MeshMap { map, layer, source } => {
+            let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
+            let mut copy = *mesh;
+            map.set(&mut copy, *layer);
+            super::validate_mesh_material(&copy)?;
+            let current = live.get::<MeshTextureRefs>().and_then(|textures| textures.get_map(*map));
+            current == source.as_ref() && (source.is_some() || map.layer(mesh) == *layer)
+        }
+        CanvasComponentEdit::Mesh(value, maps) => {
+            let current = live.get::<me_render::MeshRenderer>();
+            let textures = mesh_textures::nonempty(maps.as_deref());
+            if value.is_none() && textures.is_some() {
+                return Err(TxError::InvalidMeshMaterial("texture references require a MeshRenderer"));
+            }
+            let previous_textures = mesh_textures::nonempty(live.get::<MeshTextureRefs>());
+            let mut next = *value;
+            if let (Some(previous), Some(next)) = (current, &mut next) {
+                mesh_textures::keep_unchanged_bindings(next, previous, textures, previous_textures);
+            }
+            current == next.as_ref() && previous_textures == textures
         }
         CanvasComponentEdit::MeshRendererFlags { enabled, cast, receive, dynamic } => {
             let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
@@ -687,6 +742,14 @@ pub(super) fn validate_canvas_spawn(world: &World, records: &[CanvasSpawn]) -> R
     Ok(())
 }
 
+pub(super) fn spawn_records(world: &mut World, records: &[CanvasSpawn], spawned: &mut Vec<Entity>) -> Result<InverseOp, TxError> {
+    validate_canvas_spawn(world, records)?;
+    let created: Vec<_> = records.iter().map(|record| record.allocate(world)).collect();
+    for (record, &entity) in records.iter().zip(&created) { record.populate(world, entity, &created); }
+    spawned.extend(&created);
+    Ok(InverseOp::DespawnCanvas(created))
+}
+
 impl CanvasSpawn {
     pub(crate) fn spawn(&self, world: &mut World, earlier: &[Entity]) -> Entity {
         let entity = self.allocate(world);
@@ -746,7 +809,7 @@ impl CommittedTransaction {
                 SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => rebind_bits(host_bits),
                 SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. } => rebind_bits(entity_bits),
                 SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnPhysics3D { .. } | SceneOp::SpawnSpriteShape2D { .. }
-                | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
+                | SceneOp::ReorderSpawned { .. } | SceneOp::SetPhysicsSettings2D(_) | SceneOp::SetPhysicsSettings3D(_) => {}
                 SceneOp::SpawnGltfModel { parent, .. } | SceneOp::SpawnStaticGltfModel { parent, .. } | SceneOp::SpawnCameraFollow2D { parent, .. } | SceneOp::SpawnTimelineDirector { parent, .. } => {
                     if let Some(parent) = parent { rebind_entity(entities, parent); }
                 }
@@ -807,7 +870,7 @@ impl CommittedTransaction {
                 | SceneOp::AddLight2D { entity_bits, .. } | SceneOp::UpdateLight2D { entity_bits, .. }
                 | SceneOp::RemoveLight2D { entity_bits } | SceneOp::AddShadowCaster2D { entity_bits, .. } | SceneOp::UpdateShadowCaster2D { entity_bits, .. }
                 | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
-                | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReorderSibling { entity_bits, .. }
+                | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReorderSibling { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
                 | SceneOp::RemoveShadowCaster2D { entity_bits } | SceneOp::SetSpriteLightMode { entity_bits, .. }
                 | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. }
                 | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. }
@@ -908,89 +971,5 @@ impl InverseOp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{AspectRatioFitMode, transaction::{NOOP_TRANSACTION_ID, TransactionBatch}};
-
-    fn fitter_edit(entity: Entity, value: Option<AspectRatioFitter>) -> SceneOp {
-        SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(CanvasComponentEdit::AspectRatioFitter(value)) }
-    }
-
-    fn batch(ops: Vec<SceneOp>) -> TransactionBatch {
-        TransactionBatch { label: "Edit Aspect Ratio Fitter".into(), ops }
-    }
-
-    #[test]
-    fn aspect_ratio_fitter_history_preserves_authored_rect_and_elides_noops() {
-        let mut world = World::new();
-        let rect = RectTransform { anchor_min: [0.1, 0.2], anchor_max: [0.7, 0.8], pivot: [0.25, 0.75], anchored_position: [-7.0, 13.0], size_delta: [60.0, 80.0], rotation_degrees: 210.0 };
-        let entity = world.spawn(rect).id();
-        let mut log = TransactionLog::default();
-        let added = AspectRatioFitter::default();
-        let switched = AspectRatioFitter { mode: AspectRatioFitMode::WidthControlsHeight, ..added };
-        let changed = AspectRatioFitter { aspect_ratio: 1.75, ..switched };
-        let states = [None, Some(added), Some(switched), Some(changed), None];
-        for (index, &state) in states.iter().enumerate().skip(1) {
-            assert_ne!(log.apply(&mut world, batch(vec![fitter_edit(entity, state)])).unwrap().0, NOOP_TRANSACTION_ID);
-            assert_eq!(log.apply(&mut world, batch(vec![fitter_edit(entity, state)])).unwrap().0, NOOP_TRANSACTION_ID);
-            assert_eq!(log.undo_len(), index);
-            assert_eq!(world.get::<AspectRatioFitter>(entity).copied(), state);
-            assert_eq!(world.get::<RectTransform>(entity), Some(&rect));
-        }
-        for &state in states[..4].iter().rev() {
-            log.undo(&mut world).unwrap();
-            assert_eq!(world.get::<AspectRatioFitter>(entity).copied(), state);
-            assert_eq!(world.get::<RectTransform>(entity), Some(&rect));
-        }
-        for &state in &states[1..] {
-            log.redo(&mut world).unwrap();
-            assert_eq!(world.get::<AspectRatioFitter>(entity).copied(), state);
-            assert_eq!(world.get::<RectTransform>(entity), Some(&rect));
-        }
-    }
-
-    #[test]
-    fn aspect_ratio_fitter_undo_removes_only_rect_added_by_attach() {
-        let mut world = World::new();
-        let name = SceneName("Aspect ratio fixture".into());
-        let entity = world.spawn((name.clone(), LocalTransform::default(), WorldTransform::IDENTITY)).id();
-        let mut log = TransactionLog::default();
-        let fitter = AspectRatioFitter { mode: AspectRatioFitMode::HeightControlsWidth, ..Default::default() };
-        log.apply(&mut world, batch(vec![fitter_edit(entity, Some(fitter))])).unwrap();
-        assert_eq!(world.get::<RectTransform>(entity), Some(&RectTransform::default()));
-        log.undo(&mut world).unwrap();
-        assert!(world.get::<AspectRatioFitter>(entity).is_none());
-        assert!(world.get::<RectTransform>(entity).is_none());
-        assert_eq!(world.get::<SceneName>(entity).unwrap().0, name.0);
-        assert!(world.get::<LocalTransform>(entity).is_some() && world.get::<WorldTransform>(entity).is_some());
-        log.redo(&mut world).unwrap();
-        assert_eq!(world.get::<AspectRatioFitter>(entity), Some(&fitter));
-        assert_eq!(world.get::<RectTransform>(entity), Some(&RectTransform::default()));
-    }
-
-    #[test]
-    fn aspect_ratio_fitter_rejects_invalid_edits_and_undo_restores_raw_ratio() {
-        let mut world = World::new();
-        let entity = world.spawn_empty().id();
-        let mut log = TransactionLog::default();
-        let valid = AspectRatioFitter { mode: AspectRatioFitMode::FitInParent, aspect_ratio: 2.0 };
-        for aspect_ratio in [0.0, -0.0, -1.0, f32::from_bits(0x7fc0_1234), f32::INFINITY, f32::NEG_INFINITY] {
-            let invalid = AspectRatioFitter { aspect_ratio, ..valid };
-            let ops = vec![fitter_edit(entity, Some(valid)), fitter_edit(entity, Some(invalid))];
-            assert!(matches!(log.apply(&mut world, batch(ops)), Err(TxError::InvalidAspectRatio)));
-            assert!(world.get::<AspectRatioFitter>(entity).is_none() && world.get::<RectTransform>(entity).is_none());
-            assert_eq!(log.undo_len(), 0);
-
-            let archived = world.spawn(invalid).id();
-            log.apply(&mut world, batch(vec![fitter_edit(archived, Some(valid))])).unwrap();
-            log.undo(&mut world).unwrap();
-            let restored = world.get::<AspectRatioFitter>(archived).unwrap();
-            assert_eq!(restored.mode, invalid.mode);
-            assert_eq!(restored.aspect_ratio.to_bits(), invalid.aspect_ratio.to_bits());
-            assert_eq!(world.get::<RectTransform>(archived), Some(&RectTransform::default()));
-            log.redo(&mut world).unwrap();
-            assert_eq!(world.get::<AspectRatioFitter>(archived), Some(&valid));
-            log.undo(&mut world).unwrap();
-        }
-    }
-}
+#[path = "canvas_transaction_tests.rs"]
+mod tests;

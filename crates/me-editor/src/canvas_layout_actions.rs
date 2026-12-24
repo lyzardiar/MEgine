@@ -1,7 +1,9 @@
 //! Canvas layout authoring commands and reversible author changes.
 
 use crate::canvas_ops::{edit_components, edit_op};
-use crate::menu_engine::{MenuEntry, item, item_ex};
+use crate::inspector_actions::multi_components::{self as components, Value};
+use crate::state::CompKind as Kind;
+use crate::menu_engine::{MenuEntry, item_ex};
 use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, ParentEntity, World};
@@ -37,7 +39,7 @@ pub(crate) const OVERRIDES: [[(&str, &str); 2]; 3] = [
     [("LayoutFlexW", "LayoutElemFlexWToggle"), ("LayoutFlexH", "LayoutElemFlexHToggle")],
 ];
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct KindDraft {
     linear: Option<LinearLayout>,
     grid: Option<GridLayout>,
@@ -103,34 +105,30 @@ pub(crate) fn owns_component_menu(anchor: &str) -> bool {
 }
 
 pub(crate) fn context_entries(state: &EditorState, app: &App) -> Option<Vec<MenuEntry>> {
-    if state.context_anchor_id == aspect::MENU { return Some(aspect::context_entries(state)); }
     use me_ui::icons::lucide as ic;
-    Some(match state.context_anchor_id.as_str() {
-        GROUP_MENU => vec![
-            item("LayoutMenu_Reset", Some(ic::ROTATE_CCW), "Reset to Defaults", ""),
-            item_ex("LayoutMenu_BakeToRects", Some(ic::LAYOUT_GRID), "Bake Current Layout to Children & Disable", "",
-                state.inspected_entity().is_some_and(|e| app.world.get::<UiLayoutGroup>(e).is_some_and(|g| g.enabled)
-                    && frame(&app.world).is_some_and(|f| f.layout_group_info(e).is_some())), false),
-            item("LayoutMenu_Remove", Some(ic::TRASH_2), "Remove Component", ""),
-        ],
-        ELEMENT_MENU => vec![
-            item("LayoutElemMenu_Reset", Some(ic::ROTATE_CCW), "Reset", ""),
-            item("LayoutElemMenu_Remove", Some(ic::TRASH_2), "Remove Component", ""),
-        ],
-        content_fit::MENU => vec![
-            item_ex("FitterMenu_Reset", Some(ic::ROTATE_CCW), "Reset to Unconstrained", "", !state.is_playing, false),
-            item_ex(content_fit::BAKE, Some(ic::MAXIMIZE_2), "Bake Fitted Size to RectTransform & Disable", "",
-                !state.is_playing && state.inspected_entity().is_some_and(|e| content_fit::can_bake(&app.world, e)), false),
-            item_ex("FitterMenu_Remove", Some(ic::TRASH_2), "Remove Component", "", !state.is_playing, false),
-        ],
+    let &[entity] = state.inspected_entities() else { return None };
+    let (reset, remove) = match state.context_comp? {
+        Kind::LayoutGroup => ("LayoutMenu_Reset", "LayoutMenu_Remove"),
+        Kind::LayoutElement => ("LayoutElemMenu_Reset", "LayoutElemMenu_Remove"),
+        Kind::ContentSizeFitter => ("FitterMenu_Reset", "FitterMenu_Remove"),
+        Kind::AspectRatioFitter => ("CompCtx_Reset", aspect::REMOVE),
         _ => return None,
-    })
-}
-
-fn set_group(state: &mut EditorState, app: &mut App, entity: Entity, group: Option<UiLayoutGroup>) {
-    if app.world.get::<UiLayoutGroup>(entity).copied() != group {
-        edit_components(state, app, entity, "Edit Layout Group", [Edit::LayoutGroup(group)]);
+    };
+    let mut entries = crate::context_menus::build_component_context_menu(state, app);
+    for entry in &mut entries {
+        if let MenuEntry::Item { id, .. } = entry {
+            if id == "CompCtx_Reset" { *id = reset.into(); }
+            if id == "CompCtx_Remove" { *id = remove.into(); }
+        }
     }
+    match state.context_comp? {
+        Kind::LayoutGroup => entries.insert(1, item_ex("LayoutMenu_BakeToRects", Some(ic::LAYOUT_GRID), "Bake Current Layout to Children & Disable", "",
+            commands::can_bake(state, app, entity), false)),
+        Kind::ContentSizeFitter => entries.insert(1, item_ex(content_fit::BAKE, Some(ic::MAXIMIZE_2), "Bake Fitted Size to RectTransform & Disable", "",
+            components::editable(state, entity, Kind::ContentSizeFitter) && content_fit::can_bake(&app.world, entity), false)),
+        _ => {}
+    }
+    Some(entries)
 }
 
 fn set_element(state: &mut EditorState, app: &mut App, entity: Entity, element: Option<UiLayoutElement>) {
@@ -139,27 +137,37 @@ fn set_element(state: &mut EditorState, app: &mut App, entity: Entity, element: 
     }
 }
 
-fn set_kind(state: &mut EditorState, app: &mut App, entity: Entity, kind: LayoutGroupKind) {
-    if app.world.get::<RectTransform>(entity).is_none() { return; }
-    let Some(mut group) = app.world.get::<UiLayoutGroup>(entity).copied() else {
-        set_group(state, app, entity, Some(UiLayoutGroup { kind, ..Default::default() }));
-        state.canvas_fields_folded.remove(GROUP_FOLD);
-        return;
-    };
-    if kind_index(group.kind) == kind_index(kind) { return; }
-    let drafts = state.layout_inspector.drafts.entry(entity).or_default();
-    match group.kind {
-        LayoutGroupKind::Horizontal(value) | LayoutGroupKind::Vertical(value) => drafts.linear = Some(value),
-        LayoutGroupKind::Grid(value) => drafts.grid = Some(value),
+pub(crate) fn default_kind(index: usize) -> LayoutGroupKind {
+    match index {
+        0 => LayoutGroupKind::Horizontal(Default::default()),
+        1 => LayoutGroupKind::Vertical(Default::default()),
+        _ => LayoutGroupKind::Grid(Default::default()),
     }
-    group.kind = match kind {
-        LayoutGroupKind::Horizontal(value) => LayoutGroupKind::Horizontal(drafts.linear.unwrap_or(value)),
-        LayoutGroupKind::Vertical(value) => LayoutGroupKind::Vertical(drafts.linear.unwrap_or(value)),
-        LayoutGroupKind::Grid(value) => LayoutGroupKind::Grid(drafts.grid.unwrap_or_else(|| GridLayout {
-            spacing: [drafts.linear.map_or(0.0, |linear| linear.spacing); 2], ..value
-        })),
-    };
-    set_group(state, app, entity, Some(group));
+}
+
+pub(crate) fn switch_kind(state: &mut EditorState, app: &mut App, targets: &[Entity], kind: LayoutGroupKind) {
+    let mut values = Vec::with_capacity(targets.len());
+    let mut drafts = Vec::new();
+    for &e in targets {
+        if !components::editable(state, e, Kind::LayoutGroup) || app.world.get::<RectTransform>(e).is_none() { return; }
+        let Some(mut group) = app.world.get::<UiLayoutGroup>(e).copied() else { return };
+        if kind_index(group.kind) == kind_index(kind) { continue; }
+        let mut draft = state.layout_inspector.drafts.get(&e).copied().unwrap_or_default();
+        match group.kind {
+            LayoutGroupKind::Horizontal(value) | LayoutGroupKind::Vertical(value) => draft.linear = Some(value),
+            LayoutGroupKind::Grid(value) => draft.grid = Some(value),
+        }
+        group.kind = match kind {
+            LayoutGroupKind::Horizontal(value) => LayoutGroupKind::Horizontal(draft.linear.unwrap_or(value)),
+            LayoutGroupKind::Vertical(value) => LayoutGroupKind::Vertical(draft.linear.unwrap_or(value)),
+            LayoutGroupKind::Grid(value) => LayoutGroupKind::Grid(draft.grid.unwrap_or_else(|| GridLayout {
+                spacing: [draft.linear.map_or(0.0, |linear| linear.spacing); 2], ..value
+            })),
+        };
+        drafts.push((e, draft));
+        values.push((e, Value::LayoutGroup(group)));
+    }
+    if components::commit_values(state, app, Kind::LayoutGroup, values, "Change") { state.layout_inspector.drafts.extend(drafts); }
 }
 
 fn grid_constraint(index: usize, count: u32) -> GridConstraint {
@@ -174,45 +182,46 @@ pub(crate) fn constraint_count(value: GridConstraint) -> Option<u32> {
     match value { GridConstraint::Flexible => None, GridConstraint::FixedColumnCount(n) | GridConstraint::FixedRowCount(n) => Some(n) }
 }
 
-fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, index: usize) {
-    let Some(mut group) = app.world.get::<UiLayoutGroup>(entity).copied() else { return };
+fn apply_picker(state: &mut EditorState, app: &mut App, picker: &str, index: usize) {
     if picker == "LayoutKindPickBtn" {
-        let kind = [LayoutGroupKind::Horizontal(Default::default()), LayoutGroupKind::Vertical(Default::default()), LayoutGroupKind::Grid(Default::default())][index];
-        set_kind(state, app, entity, kind);
+        switch_kind(state, app, &state.inspected_entities().to_vec(), default_kind(index));
         return;
     }
-    let LayoutGroupKind::Grid(grid) = &mut group.kind else { return };
-    match picker {
-        "LayoutStartCornerPickBtn" => grid.start_corner = [GridStartCorner::UpperLeft, GridStartCorner::UpperRight, GridStartCorner::LowerLeft, GridStartCorner::LowerRight][index],
-        "LayoutStartAxisPickBtn" => grid.start_axis = [GridStartAxis::Horizontal, GridStartAxis::Vertical][index],
-        "LayoutConstraintPickBtn" => grid.constraint = grid_constraint(index, constraint_count(grid.constraint).unwrap_or(2)),
-        _ => return,
-    }
-    set_group(state, app, entity, Some(group));
+    apply(state, app, Kind::LayoutGroup, |world, e| {
+        let mut group = *world.get::<UiLayoutGroup>(e)?;
+        let LayoutGroupKind::Grid(grid) = &mut group.kind else { return None };
+        match picker {
+            "LayoutStartCornerPickBtn" => grid.start_corner = [GridStartCorner::UpperLeft, GridStartCorner::UpperRight, GridStartCorner::LowerLeft, GridStartCorner::LowerRight][index],
+            "LayoutStartAxisPickBtn" => grid.start_axis = [GridStartAxis::Horizontal, GridStartAxis::Vertical][index],
+            "LayoutConstraintPickBtn" => grid.constraint = grid_constraint(index, constraint_count(grid.constraint).unwrap_or(2)),
+            _ => return None,
+        }
+        Some(Value::LayoutGroup(group))
+    });
 }
 
-fn toggle_group(state: &mut EditorState, app: &mut App, entity: Entity, name: &str) -> Option<()> {
-    let mut group = *app.world.get::<UiLayoutGroup>(entity)?;
-    if name == "LayoutGroupEnableToggle" {
-        group.enabled = !group.enabled;
-    } else if let Some(index) = name.strip_prefix("LayoutAlign_").and_then(|i| i.parse::<usize>().ok()) {
-        group.child_alignment = ALIGNMENTS.get(index)?.0;
-    } else {
-        let linear = match &mut group.kind {
-            LayoutGroupKind::Horizontal(value) | LayoutGroupKind::Vertical(value) => value,
-            LayoutGroupKind::Grid(_) => return None,
-        };
-        let target = match name {
-            "LayoutReverseToggle" => &mut linear.reverse_arrangement,
-            "LayoutCtrlWidthToggle" => &mut linear.child_control_width,
-            "LayoutCtrlHeightToggle" => &mut linear.child_control_height,
-            "LayoutExpandWidthToggle" if linear.child_control_width => &mut linear.child_force_expand_width,
-            "LayoutExpandHeightToggle" if linear.child_control_height => &mut linear.child_force_expand_height,
-            _ => return None,
-        };
-        *target = !*target;
-    }
-    set_group(state, app, entity, Some(group));
+fn group_flag<'a>(group: &'a mut UiLayoutGroup, name: &str) -> Option<&'a mut bool> {
+    if name == "LayoutGroupEnableToggle" { return Some(&mut group.enabled); }
+    let (LayoutGroupKind::Horizontal(linear) | LayoutGroupKind::Vertical(linear)) = &mut group.kind else { return None };
+    Some(match name {
+        "LayoutReverseToggle" => &mut linear.reverse_arrangement,
+        "LayoutCtrlWidthToggle" => &mut linear.child_control_width,
+        "LayoutCtrlHeightToggle" => &mut linear.child_control_height,
+        "LayoutExpandWidthToggle" if linear.child_control_width => &mut linear.child_force_expand_width,
+        "LayoutExpandHeightToggle" if linear.child_control_height => &mut linear.child_force_expand_height,
+        _ => return None,
+    })
+}
+
+fn toggle_group(state: &mut EditorState, app: &mut App, name: &str) -> Option<()> {
+    let alignment = name.strip_prefix("LayoutAlign_").and_then(|i| ALIGNMENTS.get(i.parse::<usize>().ok()?)).map(|entry| entry.0);
+    if alignment.is_none() && !(name.starts_with("Layout") && name.ends_with("Toggle") && !name.starts_with("LayoutElem")) { return None; }
+    let checked = alignment.is_none() && !state.inspected_entities().iter().all(|&e| app.world.get::<UiLayoutGroup>(e).copied().is_some_and(|mut group| group_flag(&mut group, name).copied() == Some(true)));
+    apply(state, app, Kind::LayoutGroup, |world, e| {
+        let mut group = *world.get::<UiLayoutGroup>(e)?;
+        if let Some(alignment) = alignment { group.child_alignment = alignment; } else { *group_flag(&mut group, name)? = checked; }
+        Some(Value::LayoutGroup(group))
+    });
     Some(())
 }
 
@@ -228,17 +237,28 @@ fn override_index(name: &str, toggle: bool) -> Option<(usize, usize)> {
     OVERRIDES.iter().enumerate().find_map(|(row, fields)| fields.iter().position(|(field, check)| if toggle { *check == name } else { *field == name }).map(|axis| (row, axis)))
 }
 
-fn toggle_element(state: &mut EditorState, app: &mut App, entity: Entity, name: &str) -> Option<()> {
-    let mut element = *app.world.get::<UiLayoutElement>(entity)?;
-    if name == "LayoutElemIgnoreToggle" {
-        element.ignore_layout = !element.ignore_layout;
-    } else {
-        if element.ignore_layout { return None; }
-        let (row, axis) = override_index(name, true)?;
-        let value = field_override(&mut element, row, axis);
-        *value = if value.is_some() { None } else { Some(fallback(&app.world, entity, row, axis).0) };
-    }
-    set_element(state, app, entity, Some(element));
+fn apply(state: &mut EditorState, app: &mut App, kind: Kind, mut edit: impl FnMut(&World, Entity) -> Option<Value>) {
+    let Some(values) = state.inspected_entities().iter().map(|&e| Some((e, edit(&app.world, e)?))).collect::<Option<Vec<_>>>() else { return };
+    components::commit_values(state, app, kind, values, "Edit");
+}
+
+fn toggle_element(state: &mut EditorState, app: &mut App, name: &str) -> Option<()> {
+    let field = override_index(name, true);
+    if field.is_none() && name != "LayoutElemIgnoreToggle" { return None; }
+    let checked = !state.inspected_entities().iter().all(|&e| app.world.get::<UiLayoutElement>(e).copied().is_some_and(|mut element| {
+        field.map_or(element.ignore_layout, |(row, axis)| field_override(&mut element, row, axis).is_some())
+    }));
+    apply(state, app, Kind::LayoutElement, |world, e| {
+        let mut element = *world.get::<UiLayoutElement>(e)?;
+        if let Some((row, axis)) = field {
+            if element.ignore_layout { return None; }
+            let value = field_override(&mut element, row, axis);
+            if checked { value.get_or_insert_with(|| fallback(world, e, row, axis).0); } else { *value = None; }
+        } else {
+            element.ignore_layout = checked;
+        }
+        Some(Value::LayoutElement(element))
+    });
     Some(())
 }
 
@@ -268,7 +288,7 @@ fn parent_flex(world: &World, entity: Entity, axis: usize) -> f32 {
     if group.kind.control_axes()[axis] && [linear.child_force_expand_width, linear.child_force_expand_height][axis] { 1.0 } else { 0.0 }
 }
 
-fn group_number<'a>(group: &'a mut UiLayoutGroup, field: &str) -> Option<&'a mut f32> {
+pub(super) fn group_number<'a>(group: &'a mut UiLayoutGroup, field: &str) -> Option<&'a mut f32> {
     match field {
         "LayoutPadLeft" => Some(&mut group.padding.left), "LayoutPadRight" => Some(&mut group.padding.right),
         "LayoutPadTop" => Some(&mut group.padding.top), "LayoutPadBottom" => Some(&mut group.padding.bottom),
@@ -312,25 +332,36 @@ fn field_value(world: &World, entity: Entity, name: &str) -> Option<String> {
     group_number(&mut group, name).map(|value| value.to_string())
 }
 
-pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entity, field: &str) -> bool {
+fn selection_value(state: &EditorState, app: &App, field: &str) -> Option<String> {
+    let mut values = state.inspected_entities().iter().map(|&e| field_value(&app.world, e, field));
+    let first = values.next()??;
+    let mut mixed = false;
+    for value in values { mixed |= value? != first; }
+    Some(if mixed { "—".into() } else { first })
+}
+
+pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entity, field: &str, replace: bool) -> bool {
     if !field.starts_with("Layout") { return false; }
-    if field_value(&app.world, entity, field).is_none() { return true; }
+    if replace && state.numeric_draft == "—" || selection_value(state, app, field).is_none() { return true; }
+    let override_field = override_index(field, false);
+    let kind = if override_field.is_some() { Kind::LayoutElement } else { Kind::LayoutGroup };
+    if state.inspected_entities().iter().any(|&e| !components::editable(state, e, kind)) { return true; }
     if !valid_number(field, &state.numeric_draft) {
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(field.into());
         return true;
     }
     let draft = state.numeric_draft.trim();
-    let override_field = override_index(field, false);
     let mut warning = None;
     if field == "LayoutConstraintCount" {
         let number: i64 = draft.parse().unwrap();
         if number < 1 { warning = Some("⚠ Constraint count must be ≥ 1 (clamped to 1)"); }
-        let mut group = *app.world.get::<UiLayoutGroup>(entity).unwrap();
-        if let LayoutGroupKind::Grid(grid) = &mut group.kind {
+        apply(state, app, kind, |world, e| {
+            let mut group = *world.get::<UiLayoutGroup>(e)?;
+            let LayoutGroupKind::Grid(grid) = &mut group.kind else { return None };
             grid.constraint = grid_constraint(constraint_index(grid.constraint), number.max(1) as u32);
-        }
-        set_group(state, app, entity, Some(group));
+            Some(Value::LayoutGroup(group))
+        });
     } else {
         let mut number: f32 = draft.parse().unwrap();
         if matches!(field, "LayoutCellX" | "LayoutCellY") && number <= 0.0 {
@@ -341,13 +372,17 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entit
             number = 0.0;
         }
         if let Some((row, axis)) = override_field {
-            let mut element = *app.world.get::<UiLayoutElement>(entity).unwrap();
-            *field_override(&mut element, row, axis) = Some(number);
-            set_element(state, app, entity, Some(element));
+            apply(state, app, Kind::LayoutElement, |world, e| {
+                let mut element = *world.get::<UiLayoutElement>(e)?;
+                *field_override(&mut element, row, axis) = Some(number);
+                Some(Value::LayoutElement(element))
+            });
         } else {
-            let mut group = *app.world.get::<UiLayoutGroup>(entity).unwrap();
-            *group_number(&mut group, field).unwrap() = number;
-            set_group(state, app, entity, Some(group));
+            apply(state, app, kind, |world, e| {
+                let mut group = *world.get::<UiLayoutGroup>(e)?;
+                *group_number(&mut group, field)? = number;
+                Some(Value::LayoutGroup(group))
+            });
         }
     }
     if let Some(message) = warning {

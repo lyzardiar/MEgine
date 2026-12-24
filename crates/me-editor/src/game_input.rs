@@ -300,6 +300,8 @@ impl EditorState {
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
         self.reconcile_entity_selection(app);
         self.invalidate_lod_views(app);
+        self.tools.tl_preview = None;
+        crate::tool_state::SelectedKeyframe::sync(self, app);
         crate::physics_2d::sync_one_way_after_edit(self, app);
         self.sync_skinning_3d(app, None);
         app.tick_edit_only();
@@ -429,6 +431,7 @@ impl EditorState {
         self.game_input.pending_mask_checks = enabled.then(Vec::new);
         app.world.resource_mut::<CanvasRuntime>().defer_mask_warnings_for_view(enabled.then_some(2));
     }
+
 
     pub(crate) fn log_canvas_diagnostics(&mut self, app: &mut App) {
         let mut runtime = app.world.resource_mut::<CanvasRuntime>();
@@ -705,7 +708,7 @@ impl crate::NativeEditorRunner {
                 if self.editor_state.active_modal == crate::state::ActiveModal::SceneSaveAs {
                     return crate::workspace::find_rect(tree, "SceneSaveAsName::caret").map(|r| [r.x, r.y, r.width, r.height]);
                 }
-                if self.editor_state.open_menu == crate::state::OpenMenu::AddComponent {
+                if crate::component_search::active(self.editor_state.open_menu) {
                     return crate::workspace::find_rect(tree, "AddCompSearchInput::caret").or_else(|| crate::workspace::find_rect(tree, crate::component_search::INPUT)).map(|rect| [rect.x, rect.y, rect.width, rect.height]);
                 }
                 if self.editor_state.external_projects.routed() {

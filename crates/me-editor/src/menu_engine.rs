@@ -10,6 +10,7 @@ use crate::theme_ext::pk;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
+#[derive(Clone)]
 pub enum MenuEntry {
     Item {
         id: String,
@@ -112,7 +113,7 @@ pub fn menu_popover(
         anchor[1] -= host.y;
     }
     let (w, h) = measure_menu_box(&entries);
-    let search = state.open_menu == crate::state::OpenMenu::AddComponent;
+    let search = crate::component_search::active(state.open_menu);
     let h = if search { h + crate::component_search::HEIGHT } else { h };
     let ring = crate::inspector_particle_2d::ring_menu_open(state);
     let body = ring.then(|| crate::workspace::find_rect(tree, "InspectorBody")).flatten();

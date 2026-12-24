@@ -119,6 +119,7 @@ impl SerializedAnimatorController {
             override_layer_2d: self.override_layer_2d.clone(),
             current_state: self.default_state.clone(),
             state_time: 0.0,
+            precise_state_time: 0.0,
             normalized_time: 0.0,
             active_transition: None,
             base_y: None,

@@ -242,7 +242,7 @@ fn image_fill_draft_cursor_errors_key_focus_and_stepping() {
 }
 
 #[test]
-fn image_fill_missing_source_and_slice_and_prefab_marker() {
+fn image_fill_missing_source_and_slice() {
     let mut f = Fixture::new();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     f.state.assets_root = root.join("assets");
@@ -263,7 +263,6 @@ fn image_fill_missing_source_and_slice_and_prefab_marker() {
     assert_eq!(f.image().sprite_slice_id, 12345);
     f.app.world.get_mut::<UiImage>(f.owner).unwrap().sprite_slice_id = 0;
     assert!(find_rect(&f.form(200.0), ASPECT).is_some());
-
     let mut tree = UiTree::new();
     let root = tree.spawn("PrefabImageInspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
     let template = UiImage { fill: ImageFillConfig { amount: 0.5, ..f.image().fill }, ..f.image().clone() };

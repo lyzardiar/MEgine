@@ -83,6 +83,20 @@ fn live(world: &World, binding: RuntimeEntityBinding) -> Option<Entity> {
 
 fn name(world: &World, entity: Entity) -> &str { world.get::<SceneName>(entity).map_or("Camera", |name| name.0.as_str()) }
 
+fn overlay_in_use(world: &World, entity: Entity) -> bool {
+    world.try_query::<&CameraStack2D>().is_some_and(|mut stacks| stacks.iter(world).any(|s| s.overlays.iter().any(|row| live(world, row.camera) == Some(entity))))
+}
+
+pub(crate) fn removal_blocked(world: &World, entity: Entity) -> bool {
+    world.get::<CameraStack2D>(entity).is_some_and(|s| !s.overlays.is_empty()) || overlay_in_use(world, entity)
+}
+
+pub(crate) fn replacement_allowed(world: &World, entity: Entity, next: &Camera3D) -> bool {
+    let overlay = overlay_in_use(world, entity);
+    (!overlay && world.get::<CameraStack2D>(entity).is_none()) ||
+        (next.active && next.projection == CameraProjection::Orthographic && (!overlay || next.pixel_perfect_2d.is_none()))
+}
+
 fn auxiliary(world: &World, entity: Entity) -> bool {
     world.get_resource::<me_ui_bridge::ScreenCameraTargets2D>().is_some_and(|targets| targets.target(entity) != ScreenCameraTarget2D::Screen)
 }

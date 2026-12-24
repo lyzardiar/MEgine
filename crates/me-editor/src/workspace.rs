@@ -125,6 +125,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
 
     state.sorting_scene.status.borrow_mut().take();
     state.rect_tool_status.borrow_mut().take();
+    state.rect_layout_status.borrow_mut().take();
     crate::sorting_group_gizmos::clear_view(state);
     state.lighting_game_tooltip.set(None);
     build_dock_area(&mut tree, body, app, state, [act_offset, TITLE_H], work_w, body_h);
@@ -172,7 +173,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::inspector_anim2d::blend::layout(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
     if crate::inspector_particle_3d::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    crate::insp_widgets::finalize_sliders(&mut tree);
+    if crate::insp_widgets::finalize_sliders(&mut tree) { compute_workspace_layout(&mut tree, width, height); }
     if let Some(rect) = find_rect(&tree, "scene_view") {
         state.lighting_view_origin.set([rect.x, rect.y]);
         if rect.width > 0.0 && rect.height > 0.0 { state.scene_view_aspect.set(rect.width / rect.height); }
@@ -208,7 +209,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
             let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
             use crate::inspector_image_fill_actions::{alpha, slicing};
             if matches!(field, alpha::FIELD | slicing::FIELD) && !matches!(node.kind, WidgetKind::Button { .. }) { return None; }
-            if node.style.hit_test_transparent && (field == "UiText" || field.starts_with("InlineSprite")) { return None; }
+            if node.style.hit_test_transparent && (state.inspected_entities().len() > 1 || field == "UiText" || field.starts_with("InlineSprite")) { return None; }
             if field.starts_with("Lighting2dIntensity@") { return None; }
             if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor") || field == crate::canvas_layout_actions::aspect::RATIO) { return None; }
             if settings != field.starts_with("P2_Gravity_") { return None; }
@@ -611,13 +612,14 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let prefab = crate::inspector_panel::prefab::hover_status(app, state);
     let material = crate::asset_db::creation::physics_material_2d::hover_status(state);
     let rect_tool_status = state.rect_tool_status.borrow();
-    let message = rect_tool_status.as_deref().or(brush_status.as_deref()).or(bone_path.as_deref())
+    let layout_status = state.rect_layout_status.borrow();
+    let message = rect_tool_status.as_deref().or(layout_status.as_deref()).or(brush_status.as_deref()).or(bone_path.as_deref())
         .or(prefab.as_deref()).or(material.as_deref()).unwrap_or(&state.status_message);
-    let warning = rect_tool_status.is_some() || material.is_some() || state.status_message == crate::inspector_panel::prefab::TOP_LOCK;
+    let warning = rect_tool_status.is_some() || layout_status.is_some() || material.is_some() || state.status_message == crate::inspector_panel::prefab::TOP_LOCK;
     let msg = kit::text_grow(tree, "StatusMsg", message, 11.5, if warning { pk::WARN } else { pk::TEXT }, FontKind::Sans);
     tree.add_child(bar, msg);
 
-    if rect_tool_status.is_none()
+    if rect_tool_status.is_none() && layout_status.is_none()
         && let Some((message, rest)) = brush_status.as_deref().and_then(|status| status.split_once(" · Fallback → ")) {
         if let Some(node) = tree.get_mut(msg) && let WidgetKind::Label { text, .. } = &mut node.kind { message.clone_into(text); }
         let (base, tail) = rest.split_once(" · ").map_or((rest, None), |(base, tail)| (base, Some(tail)));

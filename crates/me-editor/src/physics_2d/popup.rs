@@ -176,7 +176,7 @@ pub(crate) fn popup_press(name: &str, state: &mut EditorState, app: &mut App) ->
         buoyancy::MASK => buoyancy::MASK,
         _ => return false,
     };
-    let Some(entity) = state.inspected_entity().filter(|&e| has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
+    let Some(entity) = state.inspected_entity().filter(|&e| state.inspected_entities().len() == 1 && has_physics(&app.world, e)) else { return name != "InspLayerPick"; };
     let mask = if name == "P2Mask" {
         let Some(collider) = app.world.get::<Collider2D>(entity).filter(|c| c.enabled) else { return true; };
         Some(collider.collision_mask)

@@ -5,7 +5,7 @@ use me_scene::{RectTransform, UiImage};
 
 pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, id: &str, entity: Entity) -> bool {
     let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, field, _, _)| *field == id) else { return false };
-    if let Some(owner) = state.inspected_entity() { bind(state, app, owner, slot, Some(entity)); }
+    if let &[owner] = state.inspected_entities() { bind(state, app, owner, slot, Some(entity)); }
     true
 }
 

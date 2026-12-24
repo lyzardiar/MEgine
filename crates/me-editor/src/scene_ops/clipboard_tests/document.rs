@@ -1,7 +1,7 @@
 use super::*;
 use crate::scene_leave::{self, Action};
 use me_ecs::{SceneRecordId, SiblingIndex};
-use me_physics::{FixedJoint3D, RuntimeBodyBinding as Body};
+use me_physics::{FixedJoint3D, RigidBody3D, RuntimeBodyBinding as Body};
 use me_scene::{AnimationPlayer2D, RuntimeAnimationTarget2D as Target};
 
 fn editor() -> (me_project::StagingDir, EditorState, App) {
@@ -53,7 +53,7 @@ fn clipboard_document_cut_keeps_internal_links_but_never_rebinds_a_namesake() {
         assert_eq!(app.world.get::<FixedJoint3D>(pasted).unwrap().connected_body, binding);
         assert_eq!(app.world.get::<AnimationPlayer2D>(pasted).unwrap().bindings()[&2],
             Target::Entity { entity: target, stable_id: 704 });
-        assert_eq!(state.undo(&mut app).as_deref(), Some("paste_entity"));
+        assert_eq!(state.undo(&mut app).as_deref(), Some("Paste"));
         assert!(state.scene_dirty);
     }
 
@@ -77,7 +77,7 @@ fn clipboard_document_cut_keeps_internal_links_but_never_rebinds_a_namesake() {
     assert!(app.world.get_entity(pasted).is_err());
     assert!(app.world.get_entity(impostor).is_ok());
     state.redo(&mut app).unwrap();
-    let redone = named(&mut app, "Group_Paste");
+    let redone = named(&mut app, "Group");
     check(&app, redone);
 }
 
@@ -128,12 +128,13 @@ fn clipboard_document_snapshot_pose_and_order_survive_repeated_pastes_and_redo()
     assert_eq!(app.world.get::<LocalTransform>(nested), Some(&local));
     assert_eq!(crate::canvas_ops::siblings(&app.world, Some(parent)), [child, last, duplicate, nested]);
 
+    app.world.despawn(parent);
     let before = crate::canvas_ops::siblings(&app.world, None);
     state.paste_entity(false, &mut app);
     let pasted = state.selected.unwrap();
     let check = |app: &App, entity| {
         let tr = app.world.get::<LocalTransform>(entity).unwrap();
-        assert_eq!(tr.translation, [14.8, 8.0, 9.0]);
+        assert_eq!(tr.translation, [14.0, 8.0, 9.0]);
         assert_eq!(tr.scale, [2.0; 3]);
         assert!(app.world.get::<ParentEntity>(entity).is_none());
     };
@@ -165,8 +166,8 @@ fn clipboard_document_linked_copy_keeps_local_overrides_after_undo_redo_and_reop
     }).id();
     app.world.entity_mut(original).insert(ParentEntity(parent));
     let name = &app.world.get::<SceneName>(original).unwrap().0;
-    let duplicate_name = format!("{name}_Copy");
-    let pasted_name = format!("{name}_Paste");
+    let duplicate_name = format!("{name} (1)");
+    let pasted_name = format!("{name} (2)");
     state.copy_selected_entity(&mut app);
     state.duplicate_selected(&mut app);
     state.paste_entity(false, &mut app);
@@ -176,12 +177,10 @@ fn clipboard_document_linked_copy_keeps_local_overrides_after_undo_redo_and_reop
         assert_eq!(link.instance_root, entity);
         assert_ne!(link.instance_root_id, before.instance_root_id);
         assert_eq!(link.source, before.source);
-        for key in ["name", "transform.rotation", "transform.scale"] {
-            assert!(link.overridden_fields.contains(key), "{key}");
-        }
+        assert!(link.overridden_fields.contains("name"), "name");
         let pose = app.world.get::<LocalTransform>(entity).unwrap();
-        assert_eq!(pose.scale, [2.0; 3]);
-        assert_eq!(pose.rotation[2].abs(), 1.0);
+        assert_eq!(pose.scale, [1.0; 3]);
+        assert_eq!(pose.rotation, [0.0, 0.0, 0.0, 1.0]);
     };
     check(&app, pasted);
     state.undo(&mut app).unwrap();

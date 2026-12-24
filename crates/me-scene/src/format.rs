@@ -30,6 +30,7 @@ use me_script::model::ScriptEntityRef;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
+#[cfg(test)]
 use std::path::Path;
 
 mod binary;
@@ -42,6 +43,11 @@ mod physics_material;
 pub use physics_material::PhysicsMaterial2DPaths;
 mod legacy_animation;
 pub use legacy_animation::{SerializedAnimatorController, SerializedTimelinePlayer, start_scene_timelines};
+mod ron_io;
+pub use ron_io::{
+    decode_scene_ron, load_scene_ron, load_scene_ron_bytes_with_diagnostics,
+    load_scene_ron_with_diagnostics, prepare_scene_ron_save, save_scene_ron,
+};
 #[cfg(test)]
 mod buoyancy_effector_archive_tests;
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
@@ -202,7 +208,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 93;
+pub const SCENE_SCHEMA_VERSION: u32 = 94;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -668,6 +674,18 @@ pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option
     Some(snapshot_record(world, row, &|_, entity| entity.to_bits(), |parent| Some(parent.to_bits())).1)
 }
 
+/// Capture only the selected records. Keep snapshot handles for references and document IDs for prefab links.
+pub(crate) fn capture_selection_records(world: &mut World, order: &[Entity]) -> Option<Vec<EntityRecord>> {
+    assign_document_ids(world);
+    let mut query = world.query_filtered::<SceneRecordData, Without<crate::TransientSceneEntity>>();
+    order.iter().map(|&entity| {
+        let row = query.get(world, entity).ok()?;
+        let mut record = snapshot_record(world, row, &|_, e| e.to_bits(), |p| authored_scene_entity(world, p).then(|| p.to_bits())).1;
+        record.snapshot_record_id = Some(record_id(world, entity)).filter(|&id| id != record.stable_id);
+        Some(record)
+    }).collect()
+}
+
 fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
     parent_id_of: impl Fn(Entity) -> Option<u64>) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
@@ -701,7 +719,7 @@ fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, 
         mesh: mesh.map(|mesh| {
             let mut record = SerializedMeshRenderer::from(mesh);
             if let Some(refs) = mesh_textures {
-                refs.clear_resident_layers(&mut record.albedo_tex, &mut record.normal_tex);
+                refs.clear_serialized_layers(&mut record);
             }
             if skinned_mesh_3d.is_some() || static_mesh_3d.is_some()
                 || (record.mesh_id >= 6 && stag.is_some_and(|tag| tag.0 == "ImportedGLB")) {
@@ -942,54 +960,6 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     }
     map
-}
-
-/// Prepare canonical RON for a destination, or return `None` to keep an unchanged text scene's bytes.
-pub fn prepare_scene_ron_save(path: &Path, scene: &SceneAsset) -> Result<Option<String>, SceneFormatError> {
-    let mut scene = scene_for_save(scene)?;
-    crate::render_texture_binding::refresh_for_save(path, &mut scene);
-    crate::navigation::registry::refresh_scene_navmesh_for_save(path, &mut scene);
-    let text = ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?;
-    let preserve_bytes = upgrade::matches_existing_scene_ron(path, &text,
-        scene.entities.iter().all(|record| record.sprite_shape_2d.is_none()),
-        scene.entities.iter().any(|record| record.ui_text.is_some()));
-    Ok((!preserve_bytes).then_some(text))
-}
-
-pub fn save_scene_ron(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
-    let Some(text) = prepare_scene_ron_save(path, scene)? else { return Ok(()) };
-    if let Some(p) = path.parent() {
-        std::fs::create_dir_all(p)?;
-    }
-    std::fs::write(path, text)?;
-    Ok(())
-}
-
-pub fn load_scene_ron(path: &Path) -> Result<SceneAsset, SceneFormatError> {
-    load_scene_ron_with_diagnostics(path).map(|(scene, _)| scene)
-}
-
-pub fn load_scene_ron_with_diagnostics(path: &Path) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
-    load_scene_ron_bytes_with_diagnostics(path, &std::fs::read(path)?)
-}
-
-pub fn load_scene_ron_bytes_with_diagnostics(path: &Path, bytes: &[u8]) -> Result<(SceneAsset, SceneLoadDiagnostics), SceneFormatError> {
-    let text = std::str::from_utf8(bytes).map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let mut diagnostics = SceneLoadDiagnostics::default();
-    let mut scene = decode_scene_ron_with_diagnostics(text, &mut diagnostics)?;
-    crate::physics_material_3d::resolve_scene(path, &mut scene);
-    Ok((crate::render_texture_binding::backfill_for_load(path, scene), diagnostics))
-}
-
-/// Decode in memory without loading external assets, repairing paths or writing files.
-pub fn decode_scene_ron(text: &str) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_ron_with_diagnostics(text, &mut SceneLoadDiagnostics::default())
-}
-
-fn decode_scene_ron_with_diagnostics(text: &str, diagnostics: &mut SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
-    let mut scene: SceneAsset = ron::from_str(text)?;
-    upgrade::restore_legacy_input_focus(&mut scene, text)?;
-    upgrade_scene_with_diagnostics(scene, diagnostics)
 }
 
 #[cfg(test)]

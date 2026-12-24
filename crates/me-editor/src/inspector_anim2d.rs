@@ -1,6 +1,6 @@
 //! Animation Player 2D Inspector and shared Animator graph asset authoring.
 use crate::{insp_widgets::{checkbox_box, component_header, section_body}, kit, state::{EditorState, FocusPanel}, theme_ext::{pk, hex}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
-use me_anim::{AnimatorController, anim2d::{ClipRef, ControllerRef}};
+use me_anim::{AnimatorController, AnimatorParamValue, ConditionOp, anim2d::{ClipRef, ControllerRef}};
 use me_app::App;
 use me_asset::ImporterKind;
 use me_base::AssetGuid;
@@ -21,6 +21,8 @@ pub(crate) const MAGENTA: [f32; 4] = hex(0xFF7A9C);
 #[derive(Default)]
 pub(crate) struct ControllerDocuments {
     pub active: Option<ControllerRef>,
+    pub(crate) entity_graph: Option<Entity>,
+    graph_owner: Option<Entity>,
     pub blend: blend::Sidebar,
     pub graph: crate::animator_sub_state_machine::Session,
     pub layer: layers::Session,
@@ -38,6 +40,7 @@ fn serialize(ctrl: &AnimatorController) -> Result<String, String> {
 }
 
 pub(crate) fn begin_play(state: &mut EditorState, app: &App) {
+    crate::inspector_components::animator::graph::leave(state);
     crate::animator_sub_state_machine::begin_play(state, app);
     crate::animator_override_preview::suspend(state);
 }
@@ -48,8 +51,18 @@ pub(crate) fn end_play(state: &mut EditorState, app: &App, ids: &HashMap<u64, En
 }
 
 pub(crate) fn sync_controller(state: &mut EditorState, app: &App) {
-    let reference = state.inspected_entity().and_then(|e| app.world.get::<AnimationPlayer2D>(e))
+    let entity = state.inspected_entity();
+    if entity != state.animator2d.entity_graph || entity.is_some_and(|e| app.world.get::<AnimatorController>(e).is_none()) { state.animator2d.entity_graph = None; }
+    let reference = entity.filter(|_| state.animator2d.entity_graph.is_none()).and_then(|e| app.world.get::<AnimationPlayer2D>(e))
         .and_then(|player| match &player.driver { AnimationDriver2D::Animator(reference) => Some(reference.clone()), _ => None });
+    let owner = entity.filter(|&e| reference.is_none() && app.world.get::<AnimatorController>(e).is_some());
+    if state.animator2d.graph_owner != owner {
+        blend::reset(state);
+        state.animator2d.graph_owner = owner;
+        state.tools.anim_selected = AnimatorSelection::None;
+        state.tools.anim_pending_src = None;
+        state.animator2d.blend.scroll.set(0.0);
+    }
     let switched = state.animator2d.active != reference;
     if !switched && state.animator2d.asset_revision == Some(state.asset_index_revision) { return; }
     if switched { layers::close_document(state, true); }
@@ -177,7 +190,7 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
-    crate::legacy_animation::edit_controller(state, app, "Edit Animator graph", edit)
+    crate::inspector_actions::fields::animator(state, app, edit)
 }
 
 pub(crate) fn edit_graph<R>(state: &mut EditorState, app: &mut App, edit: impl FnOnce(&mut EditorState, &mut AnimatorController) -> R) -> Option<R> {
@@ -354,6 +367,29 @@ pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id
     } else { kit::text(tree, format!("{id}::value"), value, 11.0, pk::HI, FontKind::Mono, Some((width - 7.0).max(0.0))) };
     tree.add_child(node, text);
     tree.add_child(parent, node);
+}
+
+pub(crate) fn operations(value: &AnimatorParamValue) -> &'static [ConditionOp] {
+    use ConditionOp::*;
+    match value {
+        AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_) => &[Greater, Less, Equals],
+        AnimatorParamValue::Bool(_) | AnimatorParamValue::Trigger(_) => &[IfTrue, IfFalse],
+    }
+}
+
+pub(crate) fn field_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: &str, width: f32) {
+    let row = kit::row(tree, format!("{id}::row"), 22.0, 4.0, [0.0, 0.0]);
+    let caption = kit::text_grow(tree, format!("{id}::label"), label, 11.0, pk::TEXT, FontKind::Sans);
+    tree.add_child(row, caption);
+    field(tree, state, row, id, (width - 86.0).max(48.0), value);
+    tree.add_child(parent, row);
+    field_error(tree, state, parent, id, width);
+}
+
+pub(crate) fn field_error(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, width: f32) {
+    if let Some((_, error)) = state.animator2d.blend.issue().filter(|(field, _)| field == id) {
+        layers::message(tree, parent, &format!("{id}::error"), error, pk::ERR, width);
+    }
 }
 
 pub(crate) fn short(text: &str, count: usize) -> String {

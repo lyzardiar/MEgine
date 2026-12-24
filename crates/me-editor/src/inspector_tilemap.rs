@@ -279,6 +279,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     true
 }
 
+pub(crate) fn set_color(state: &mut EditorState, app: &mut App, entity: Entity, color: [f32; 4]) {
+    let Some(layer) = app.world.get::<Tilemap>(entity) else { return; };
+    if layer.color == color || state.is_playing || state.is_paused || state.locked_entities.contains(&entity.to_bits()) { return; }
+    let style = TilemapStyle { color, ..TilemapStyle::from(layer) };
+    state.commit_tx(app, TransactionBatch { label: "Edit Tilemap Color".into(), ops: vec![SceneOp::SetTilemapStyle { entity_bits: entity.to_bits(), style }] });
+    tile_palette::sync(state, app);
+}
+
 fn field_value(world: &me_ecs::World, entity: Entity, field: &str) -> Option<String> {
     match field {
         "TileGridCellX" | "TileGridCellY" => Some(world.get::<Grid2D>(entity)?.cell_size[usize::from(field.ends_with('Y'))].to_string()),

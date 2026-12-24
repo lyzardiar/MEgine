@@ -56,6 +56,21 @@ impl MenuOwner {
         match self.source {
             Source::Component(kind) => match kind {
                 CompKind::Transform => world.get::<LocalTransform>(entity).is_some(),
+                CompKind::Sprite => world.get::<me_render::SpriteRenderer>(entity).is_some(),
+                CompKind::UiImage => world.get::<me_scene::UiImage>(entity).is_some(),
+                CompKind::UiRawImage => world.get::<me_scene::UiRawImage>(entity).is_some(),
+                CompKind::UiText => world.get::<me_scene::UiText>(entity).is_some(),
+                CompKind::UiButton => world.get::<me_scene::UiButton>(entity).is_some(),
+                CompKind::UiCanvas => world.get::<me_scene::UiCanvas>(entity).is_some(),
+                CompKind::CanvasScaler => world.get::<me_scene::CanvasScaler>(entity).is_some(),
+                CompKind::CanvasGroup => world.get::<me_scene::CanvasGroup>(entity).is_some(),
+                CompKind::UiMask => world.get::<me_scene::UiMask>(entity).is_some(),
+                CompKind::LayoutElement => world.get::<me_scene::UiLayoutElement>(entity).is_some(),
+                CompKind::LayoutGroup => world.get::<me_scene::UiLayoutGroup>(entity).is_some(),
+                CompKind::ContentSizeFitter => world.get::<me_scene::ContentSizeFitter>(entity).is_some(),
+                CompKind::AspectRatioFitter => world.get::<me_scene::AspectRatioFitter>(entity).is_some(),
+                CompKind::Standard(control) => control.present(world, entity),
+                CompKind::CanvasControl(control) => control.present(world, entity),
                 CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => {
                     world.get::<me_render::MeshRenderer>(entity).is_some()
                 }
@@ -71,6 +86,8 @@ impl MenuOwner {
                 CompKind::Camera => world.get::<me_render::Camera3D>(entity).is_some(),
                 CompKind::RigidBody => world.get::<me_physics::RigidBody3D>(entity).is_some(),
                 CompKind::Collider => world.get::<me_physics::Collider3D>(entity).is_some(),
+                CompKind::RigidBody2D => world.get::<me_physics::RigidBody2D>(entity).is_some(),
+                CompKind::Collider2D => world.get::<me_physics::Collider2D>(entity).is_some(),
                 CompKind::AudioSource => {
                     crate::state::audio::actions::source(app, entity).is_some()
                 }

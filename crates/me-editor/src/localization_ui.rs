@@ -4,7 +4,7 @@ use crate::{kit, localization_actions as actions, state::{EditorState, OpenMenu}
 use me_app::App;
 use me_asset::string_table::{self, StringTableEntry, StringTableSource};
 use me_ecs::{Entity, World};
-use me_scene::{CanvasBindingSlot as Slot, DropdownOption, LocalizedParamValue as Param, LocalizedTextBinding as Binding, UiDropdown, UiText};
+use me_scene::{CanvasBindingSlot as Slot, LocalizedParamValue as Param, LocalizedTextBinding as Binding, UiDropdown, UiText};
 use me_script::localization_api::Resolution;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::collections::BTreeSet;
@@ -269,15 +269,23 @@ fn missing_key_card(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wo
     }
 }
 
-pub(crate) fn dropdown(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, _owner: Entity, index: usize, option: &DropdownOption) {
-    let key = &option.localization_key;
-    button(tree, state, parent, &format!("Pick_DropdownOptLocKey_{index}"), if key.is_empty() { "Literal (Use Option Text)" } else { key.as_str() }, CYAN, !state.is_playing);
-    if key.is_empty() { return; }
+fn option_key<'a>(world: &'a World, state: &EditorState, index: usize) -> Option<&'a str> {
+    let read = |e| Some(world.get::<UiDropdown>(e)?.options.get(index)?.localization_key.as_str());
+    let key = read(state.inspected_entity()?)?;
+    state.inspected_entities().iter().all(|&e| read(e) == Some(key)).then_some(key)
+}
+
+pub(crate) fn dropdown(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, index: usize) {
+    let key = option_key(&app.world, state, index);
+    let label = match key { Some("") => "Literal (Use Option Text)", Some(key) => key, None => "—" };
+    let editable = !state.is_playing && !state.is_paused;
+    button(tree, state, parent, &format!("Pick_DropdownOptLocKey_{index}"), label, CYAN, editable);
+    if key == Some("") { return; }
     let row = kit::row(tree, format!("DropdownOptRow_{index}::LocActions"), 23.0, 3.0, [0.0; 2]);
     tree.add_child(parent, row);
-    let exists = actions::catalog(&app.world).and_then(|catalog| catalog.entry(None, None, key)).is_some();
+    let exists = key.and_then(|key| actions::catalog(&app.world)?.entry(None, None, key)).is_some();
     button(tree, state, row, &format!("Btn_DropdownOptLocPing_{index}"), "Locate", pk::TEXT, exists);
-    button(tree, state, row, &format!("Btn_DropdownOptLocClear_{index}"), "Clear", pk::TEXT, !state.is_playing);
+    button(tree, state, row, &format!("Btn_DropdownOptLocClear_{index}"), "Clear", pk::TEXT, editable);
 }
 
 pub(crate) fn placeholder(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, owner: Entity) {
@@ -385,8 +393,10 @@ pub(crate) fn picker_command(id: &str, state: &mut EditorState, app: &mut App) -
         return true;
     }
     if !state.is_playing && (matches!(id, "Pick_UiTextLocTable" | "Pick_UiTextLocKey" | "Btn_LocRelinkExistingKey" | "Btn_LocRelinkTable") || id.starts_with("Pick_DropdownOptLocKey_")) {
+        let option = id.strip_prefix("Pick_DropdownOptLocKey_").and_then(|index| index.parse::<usize>().ok());
+        if id.starts_with("Pick_DropdownOptLocKey_") && !option.is_some_and(|i|
+            crate::inspector_standard_control_actions::editable_options(state, &app.world, owner).is_some_and(|len| i < len)) { return true; }
         state.close_menus();
-        let option = id.strip_prefix("Pick_DropdownOptLocKey_").and_then(|index| index.parse().ok());
         let selecting_table = matches!(id, "Pick_UiTextLocTable" | "Btn_LocRelinkTable");
         state.localization_authoring.picker = Some(actions::Picker { owner, option, selecting_table, query: String::new(), index: 0, param: None });
         state.canvas_picker = Some(id.into());
@@ -399,7 +409,7 @@ pub(crate) fn picker_command(id: &str, state: &mut EditorState, app: &mut App) -
         return true;
     }
     if let Some(index) = id.strip_prefix("Btn_DropdownOptLocPing_").and_then(|index| index.parse::<usize>().ok()) {
-        if let Some((source, entry)) = app.world.get::<UiDropdown>(owner).and_then(|value| value.options.get(index)).and_then(|option| actions::catalog(&app.world)?.entry(None, None, &option.localization_key)) {
+        if let Some((source, entry)) = option_key(&app.world, state, index).and_then(|key| actions::catalog(&app.world)?.entry(None, None, key)) {
             actions::open_table(state, source, Some(entry.entry_id));
         }
         return true;

@@ -203,6 +203,7 @@ fn endpoints(world: &World, owner: Entity, joint: Joint) -> Option<(Pose, Pose)>
 
 pub(crate) fn apply(log: &mut TransactionLog, world: &mut World, batch: TransactionBatch, playing: bool) -> Result<(u64, Vec<Entity>), TxError> {
     let transform = !playing && batch.ops.iter().any(|op| matches!(op, SceneOp::SetTransform { .. } | SceneOp::SetParent { .. }
+        | SceneOp::ReparentEntity { .. } | SceneOp::ReparentToSpawned { .. }
         | SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. } | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. }));
     let authored: Vec<Entity> = batch.ops.iter().filter_map(|op| match op {
         SceneOp::SetCanvasComponent { entity_bits, component } if matches!(component.as_ref(), Edit::RelativeJoint2D(Some(_))) => Entity::try_from_bits(*entity_bits),

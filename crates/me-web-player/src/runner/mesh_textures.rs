@@ -36,7 +36,7 @@ impl MountedMeshTextures {
 
     fn ensure_index(&mut self, world: &World) -> Result<bool, String> {
         let mut referenced = false;
-        visit(world, |_, refs, _| { referenced |= refs.base.is_some() || refs.normal.is_some(); });
+        visit(world, |_, refs, _| { referenced |= !refs.is_empty(); });
         if !referenced { return Ok(false); }
         if self.index.is_none() { self.index = Some(Index::from_vfs(&self.vfs, &self.paths)?); }
         Ok(true)
@@ -76,7 +76,7 @@ mod tests {
         assets.mounted_file("assets/a.png.meta");
         let id = guid.parse().unwrap();
         world.spawn((MeshRenderer::default(), MeshTextureRefs {
-            base: Some(MeshTextureRef { guid: Some(id), path: "assets/old.png".into() }), normal: None,
+            base: Some(MeshTextureRef { guid: Some(id), path: "assets/old.png".into() }), ..Default::default()
         }));
         assert!(assets.ensure_index(&world).unwrap());
         assert_eq!(assets.index.as_ref().unwrap().resolve(Some(id), "assets/old.png").unwrap().path, "assets/a.png");

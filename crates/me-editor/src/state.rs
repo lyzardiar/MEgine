@@ -120,12 +120,14 @@ pub struct EditorState {
     pub(crate) prefab_drag: Option<crate::prefab_input::PrefabDrag>,
     pub(crate) raw_image_picker: Option<crate::inspector_raw_image::texture_picker::Picker>,
     pub(crate) raw_image_draft: Option<crate::inspector_raw_image::Draft>,
-    pub(crate) raw_image_tint_draft: Option<(me_ecs::Entity, [f32; 4])>,
+    pub(crate) raw_image_tint_draft: Option<crate::inspector_raw_image::Tint>,
+    pub(crate) raw_image_texture_picker: Option<(Vec<me_ecs::Entity>, u64)>,
+    pub(crate) raw_image_textures: RefCell<Option<crate::inspector_raw_image::Textures>>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
 
     pub selected: Option<Entity>,
-    pub(crate) entity_selection: crate::scene_ops::multi_selection::Selection,
+    pub(crate) selections: crate::selection::Selections,
     pub(crate) lod_views: crate::lod_viewport::LodViewportState,
     pub gizmo_mode: GizmoMode,
     pub handle_space: HandleSpace,
@@ -217,6 +219,7 @@ pub struct EditorState {
     pub(crate) canvas_fields_folded: std::collections::HashSet<&'static str>,
     pub(crate) rect_tool: bool,
     pub(crate) rect_tool_status: RefCell<Option<String>>,
+    pub(crate) rect_layout_status: RefCell<Option<String>>,
     pub(crate) scene_lighting_2d: bool,
     pub(crate) camera_follow: crate::inspector_camera_follow_2d::State,
     pub(crate) virtual_camera: crate::inspector_virtual_camera_2d::State,
@@ -283,6 +286,9 @@ pub struct EditorState {
     pub(crate) skin_ui: crate::inspector_skinned_3d::SkinUi,
     pub(crate) surface_preview: crate::surface_preview::Authoring,
     pub custom_textures: Vec<(String, u32, bool)>,
+    pub project_textures: me_scene::ProjectTextures,
+    pub(crate) material_assets: crate::asset_db::material_inspector::Inspector,
+    pub(crate) material_drag: Option<crate::controls::material_drop::Drag>,
 
     pub color_target: Option<ColorTarget>,
     pub(crate) canvas_color_owner: Option<(crate::canvas_color::CanvasColor, Entity)>,
@@ -295,6 +301,7 @@ pub struct EditorState {
     pub copied_entity: Option<SceneSubtree>,
     pub copied_transform: Option<LocalTransform>,
     pub(crate) copied_component: Option<crate::inspector_actions::components::Clipboard>,
+    pub(crate) copied_multi_component: Option<(CompKind, crate::inspector_actions::multi_components::Value)>,
     pub(crate) component_paste_new: crate::inspector_actions::components::paste_as_new::State,
     pub clipboard_text: String,
     pub scene_ctx_hit: Option<(Entity, Vec3)>,
@@ -352,6 +359,7 @@ pub struct EditorState {
     pub asset_rename_draft: String,
     pub context_pos: [f32; 2],
     pub hier_drag_entity: Option<Entity>,
+    pub(crate) hier_drag_set: crate::hierarchy_reparent::DragSet,
     pub hier_drop_target: Option<u64>,
     pub visible_hier_order: RefCell<Vec<Entity>>,
 
@@ -498,11 +506,13 @@ impl EditorState {
             raw_image_picker: None,
             raw_image_draft: None,
             raw_image_tint_draft: None,
+            raw_image_texture_picker: None,
+            raw_image_textures: RefCell::default(),
             canvas_tab_order: RefCell::default(),
             sprite_adaptive: Default::default(),
             context_dock_target: None,
             selected: None,
-            entity_selection: Default::default(),
+            selections: Default::default(),
             lod_views: Default::default(),
             gizmo_mode: GizmoMode::Translate,
             handle_space: HandleSpace::Global,
@@ -597,6 +607,7 @@ impl EditorState {
             canvas_fields_folded: ["Fold_RectAnchors", "Fold_UiTextExtra", "Fold_ImageRaycastPadding", "Fold_TextRaycastPadding"].into(),
             rect_tool: false,
             rect_tool_status: Default::default(),
+            rect_layout_status: Default::default(),
             scene_lighting_2d: true,
             camera_follow: Default::default(),
             virtual_camera: Default::default(),
@@ -659,6 +670,9 @@ impl EditorState {
             skin_ui: Default::default(),
             surface_preview: Default::default(),
             custom_textures: Vec::new(),
+            project_textures: Default::default(),
+            material_assets: Default::default(),
+            material_drag: None,
             color_target: None,
             canvas_color_owner: None,
             color_wheel: Default::default(),
@@ -670,6 +684,7 @@ impl EditorState {
             copied_entity: None,
             copied_transform: None,
             copied_component: None,
+            copied_multi_component: None,
             component_paste_new: Default::default(),
             clipboard_text: String::new(),
             scene_ctx_hit: None,
@@ -726,6 +741,7 @@ impl EditorState {
             asset_rename_draft: String::new(),
             context_pos: [120.0, 120.0],
             hier_drag_entity: None,
+            hier_drag_set: Default::default(),
             hier_drop_target: None,
             visible_hier_order: RefCell::new(Vec::new()),
             input_actions: input_actions_editor::EditorInputActions::new(&root),
@@ -915,6 +931,14 @@ impl EditorState {
         } else {
             self.inspected_entity()
         }
+    }
+
+    pub fn multi_selected(&self) -> bool {
+        self.selected_entities().len() > 1
+    }
+
+    pub(crate) fn entity_selected(&self, entity: Entity) -> bool {
+        self.selected == Some(entity) || self.selected_entities().contains(&entity)
     }
 
     pub fn inspected_entity(&self) -> Option<Entity> {

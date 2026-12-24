@@ -6,7 +6,7 @@ use crate::extract::ExtractedScene;
 use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
 use crate::pbr_resources::SharedPipelines;
 use crate::skinning_3d::SkinPaletteBuffer;
-use crate::primitives::{MeshMetadata, extract_wireframe_indices};
+use crate::primitives::{builtin_meshes, extract_wireframe_indices, MeshMetadata};
 use crate::textures::MaterialTextureBank;
 use me_asset::{CookedMesh, CookedVertex};
 use me_gpu::{
@@ -46,6 +46,7 @@ pub struct SceneRenderer {
     environment_revision: u64,
     material_sampler_off: OnceLock<wgpu::Sampler>,
     material_sampler_8x: OnceLock<wgpu::Sampler>,
+    material_layers: Arc<()>,
     mega_buffer: Arc<MegaBuffer>,
     builtin_mesh_count: usize,
     builtin_mega_cursors: (u64, u64),
@@ -96,7 +97,7 @@ impl SceneRenderer {
         let mut mesh_meta = Vec::new();
         let mut mesh_index_fingerprints = Vec::new();
         let mut pick_meshes = Vec::new();
-        for (name, builtin) in crate::primitives::builtin_meshes() {
+        for (name, builtin) in builtin_meshes() {
             let id = meshes.len() as u32;
             let alloc = mega
                 .allocate_mesh(&gpu, bytemuck::cast_slice(&builtin.vertices), std::mem::size_of::<CookedVertex>(), &builtin.indices)
@@ -127,6 +128,7 @@ impl SceneRenderer {
             environment_revision: 0,
             material_sampler_off: OnceLock::new(),
             material_sampler_8x: OnceLock::new(),
+            material_layers: Arc::new(()),
             mega_buffer: Arc::new(mega),
             builtin_mesh_count,
             builtin_mega_cursors,
@@ -160,6 +162,9 @@ impl SceneRenderer {
         )))
     }
 
+    /// Cached project layers expire when the texture bank is reset or this renderer is dropped.
+    pub fn material_layer_lifetime(&self) -> std::sync::Weak<()> { Arc::downgrade(&self.material_layers) }
+
     pub fn clear_custom_assets(&mut self) {
         self.invalidate_frame_debug_resources();
         if let Some(mega) = Arc::get_mut(&mut self.mega_buffer) {
@@ -174,6 +179,7 @@ impl SceneRenderer {
         self.pick_meshes.truncate(self.builtin_mesh_count);
         self.model_materials = Default::default();
         self.textures.reset_custom_layers();
+        self.material_layers = Arc::new(());
     }
 
     pub fn texture_target_sizes(
@@ -192,6 +198,7 @@ impl SceneRenderer {
         self.invalidate_frame_debug_resources();
         self.model_materials = Default::default();
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
+        self.material_layers = Arc::new(());
     }
 
     pub fn material_texture_sizes(&self) -> (u32, u32, u32, u32) {
@@ -214,6 +221,17 @@ impl SceneRenderer {
     /// the lifetime of the bank and share its allocation limit with all other material maps.
     pub fn upload_project_texture(&mut self, normal: bool, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
         self.textures.upload_project_texture(&self.gpu, normal, digest, width, height, rgba)
+    }
+
+    /// Find a resident layer by material texture slot (`0`=Base, `1`=Normal, `2`=ORM, `3`=Emissive)
+    /// and BLAKE3 digest of the verified source bytes.
+    pub fn project_texture_layer_slot(&self, slot: usize, digest: [u8; 32]) -> Option<u32> {
+        self.textures.project_texture_layer_slot(slot, digest)
+    }
+
+    /// Upload decoded RGBA8 pixels once per source digest and material texture slot.
+    pub fn upload_project_texture_slot(&mut self, slot: usize, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
+        self.textures.upload_project_texture_slot(&self.gpu, slot, digest, width, height, rgba)
     }
 
     /// Identity of the resources used by one ordinary, non-skinned preview.
@@ -327,7 +345,8 @@ impl SceneRenderer {
         let id = self.meshes.len() as u32;
         self.meshes.push(alloc);
         self.wire_meshes.push(wire_alloc);
-        self.mesh_meta.push(MeshMetadata::from_cooked(id, name, source_path, false, mesh));
+        let meta = MeshMetadata::from_cooked(id, name, source_path, false, mesh);
+        self.mesh_meta.push(if skin.is_some() { meta.with_skin_stream() } else { meta });
         self.mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&mesh.indices));
         self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(mesh));
         Some((id, skin_alloc))
@@ -339,7 +358,7 @@ impl SceneRenderer {
         ray: me_ecs::Ray3,
         allow: impl FnMut(me_ecs::Entity) -> bool,
     ) -> Option<me_ecs::RayHit3> {
-        crate::gizmo::pick_entity_ray_meshes(world, ray, &self.pick_meshes, allow)
+        crate::gizmo::pick_scene_meshes(world, ray, &self.pick_meshes, allow, Some(self))
     }
 
     pub fn mesh_metadata(&self, mesh_id: u32) -> Option<&MeshMetadata> {

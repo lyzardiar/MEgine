@@ -136,7 +136,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
     let has_clip = state.copied_entity.is_some() && !state.is_playing;
     let hidden = state.selected.is_some_and(|e| state.hidden_entities.contains(&e.to_bits()));
     let locked = state.selected.is_some_and(|e| state.locked_entities.contains(&e.to_bits()));
-    let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
+    let has_parent = !state.is_playing && state.selected_entities().iter().any(|&e| app.world.get::<ParentEntity>(e).is_some());
     let has_child = crate::panels::hierarchy_search::first_child(app, state).is_some();
 
     use crate::inspector_panel::prefab::prefab_ops;
@@ -157,7 +157,7 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Focus Selected", "F", has_sel, false),
         item_ex("HierCopyPathBtn", Some(ic::LINK), "Copy Hierarchy Path", "", has_sel, false),
         item_ex("HierSelectChildrenBtn", Some(ic::LIST_TREE), "Select Child", "", has_child, false),
-        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !state.is_playing && !child_locked, false),
+        item_ex("UnparentBtn", Some(ic::ARROW_LEFT), "Unparent", "", has_parent && !child_locked, false),
         item_ex("HierMoveUpBtn", None, "Move Up", "Alt+Up", has_sel && !state.is_playing && !child_locked, false),
         item_ex("HierMoveDownBtn", None, "Move Down", "Alt+Down", has_sel && !state.is_playing && !child_locked, false),
         MenuEntry::Separator,
@@ -227,29 +227,50 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 
 pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> Vec<MenuEntry> {
     let kind = state.context_comp.unwrap_or(CompKind::Transform);
-    use crate::inspector_actions::components;
+    use crate::inspector_actions::{components, multi_components};
+    let targets = state.inspected_entities();
+    let skin = targets.iter().copied().find(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_some());
+    if targets.len() == 1 && kind == CompKind::MeshFilter && let Some(e) = skin {
+        return crate::skinning_3d::model_actions(state, e, "SkinFilter_Rebind");
+    }
     let owner = components::current_owner(state, app);
     let owner_current = owner.is_some();
-    let blocked = owner.map_or("Reopen the component menu", |owner| components::blocked(state, app, owner));
-    let editable = owner.is_some_and(|owner| blocked.is_empty() && match kind {
-        CompKind::MeshFilter => app.world.get::<me_render::SkinnedMesh3D>(owner).is_none(),
-        CompKind::NavSurface3D | CompKind::NavAgent3D => crate::nav_actions::surface_editable(state, app, owner),
-        CompKind::NavLink3D => crate::nav_actions::link::editable(state, app, owner),
-        _ => true,
-    });
+    let bound = kind == CompKind::MeshFilter && skin.is_some();
+    let blocked = if targets.len() > 1 {
+        multi_components::replace_reason(state, app, kind)
+    } else {
+        owner.map_or("Reopen the component menu", |owner| components::blocked(state, app, owner))
+    };
+    let editable = if targets.len() > 1 {
+        blocked.is_empty() && !bound && multi_components::supports(kind) && targets.iter().all(|&e| multi_components::editable(state, e, kind))
+    } else {
+        owner.is_some_and(|owner| blocked.is_empty() && !bound && match kind {
+            CompKind::MeshFilter => app.world.get::<me_render::SkinnedMesh3D>(owner).is_none(),
+            CompKind::NavSurface3D | CompKind::NavAgent3D => crate::nav_actions::surface_editable(state, app, owner),
+            CompKind::NavLink3D => crate::nav_actions::link::editable(state, app, owner),
+            _ => true,
+        })
+    };
     let reason = if !blocked.is_empty() { blocked }
+        else if bound { "Required by Skinned Mesh 3D" }
         else if !editable { "Component is read-only" }
         else if matches!(kind, CompKind::NavSurface3D | CompKind::NavAgent3D) { state.inspected_entity().map_or("Select an object", |owner| crate::nav_actions::surface_remove_reason(state, app, owner)) }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
         else if components::handles(kind) {
-            state.inspected_entity().map_or("Select a GameObject", |owner| components::remove_reason(state, app, owner, kind))
+            state.inspected_entity().map_or_else(|| multi_components::remove_reason(state, app, kind), |owner| components::remove_reason(state, app, owner, kind))
         } else { "" };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
-    let can_reset = editable && (kind != CompKind::AudioListener || state.inspected_entity().and_then(|entity| app.world.get::<me_audio::AudioListener>(entity)).is_some_and(|listener| !listener.enabled));
-    let can_copy = owner_current && (components::handles(kind) || kind == CompKind::AudioSource);
+    let can_reset = editable && (kind != CompKind::AudioListener || targets.iter().any(|&entity| app.world.get::<me_audio::AudioListener>(entity).is_some_and(|listener| !listener.enabled)));
+    let can_copy = owner_current && targets.len() == 1 && (components::handles(kind) || kind == CompKind::AudioSource);
     let can_paste = editable && if kind == CompKind::AudioSource { state.audio.copied_source.is_some() }
-        else { components::can_paste(state, kind) };
-    let remove_label = if kind == CompKind::MeshRenderer { "Remove Mesh Filter + Mesh Renderer" } else { "Remove Component" };
+        else { components::can_paste(state, kind) || state.copied_multi_component.as_ref().is_some_and(|(source, _)| *source == kind) };
+    let remove = match kind {
+        CompKind::RigidBody2D => "P2RemoveBody",
+        CompKind::Collider2D => "P2RemoveCollider",
+        CompKind::CanvasGroup if targets.len() == 1 => "Remove2D_CanvasGroup",
+        _ => "CompCtx_Remove",
+    };
+    let remove_label = if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer) { "Remove Mesh Filter + Mesh Renderer" } else { "Remove Component" };
     let mut entries = vec![
         item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
         MenuEntry::Separator,
@@ -257,12 +278,30 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
         components::paste_as_new::entry(state, app),
         MenuEntry::Separator,
-        item_ex("CompCtx_Remove", Some(ic::TRASH_2), remove_label, reason, can_remove, false),
+        item_ex(remove, Some(ic::TRASH_2), remove_label, reason, can_remove, false),
         MenuEntry::Separator,
     ];
     components::order::append(&mut entries, state, app);
     entries.extend(crate::inspector_actions::folds::entries(state, app));
-    if kind == CompKind::Camera && let Some(entity) = components::current_owner(state, app) && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
+    if let CompKind::CanvasControl(control) = kind && let &[owner] = targets {
+        let order = state.canvas_controls.order(owner);
+        let present: Vec<_> = order.into_iter().filter(|c| c.present(&app.world, owner)).collect();
+        if let Some(i) = present.iter().position(|c| *c == control) {
+            entries.splice(1..1, [
+                item_ex(format!("CanvasControl_MoveUp_{}", control.key()), None, "Move Up", "", i > 0, false),
+                item_ex(format!("CanvasControl_MoveDown_{}", control.key()), None, "Move Down", "", i + 1 < present.len(), false),
+            ]);
+        }
+    }
+    if kind == CompKind::Transform {
+        let locked = targets.iter().any(|&e| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation"));
+        entries.splice(1..1, [
+            item_ex("CompCtx_ResetPosition", None, "Reset Position", if locked { "Nested placement is locked" } else { "" }, editable && !locked, false),
+            item_ex("CompCtx_ResetRotation", None, "Reset Rotation", "", editable, false),
+            item_ex("CompCtx_ResetScale", None, "Reset Scale", "", editable, false),
+        ]);
+    }
+    if kind == CompKind::Camera && let &[entity] = targets && app.world.get::<me_scene::CameraTargetTexture>(entity).is_some() {
         entries.insert(1, item_ex(crate::render_texture_actions::CAMERA_MENU_MAIN_DISPLAY, None, "Switch to Main Display", "", crate::render_texture_actions::edit_allowed(state, entity), false));
     }
     entries

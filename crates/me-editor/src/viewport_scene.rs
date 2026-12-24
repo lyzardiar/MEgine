@@ -8,7 +8,7 @@ use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
 use me_ecs::WorldTransform;
-use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, ExtractedSpotLight, MeshRenderer, PointLight, RenderPipelineAsset, SpotLight, builtin_mesh_aabb};
+use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, ExtractedSpotLight, MeshRenderer, PointLight, RenderPipelineAsset, SpotLight};
 use me_ui::PaintOutput;
 
 mod camera_guides;
@@ -18,38 +18,36 @@ mod light_guide_tests;
 
 pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConfig {
     let sel = state.selected.filter(|&e| state.scene_pickable(e) && EditorState::is_entity_active(app, e));
-    let gizmo_origin = sel.filter(|&e| gizmo_drag::handles_visible(state, app, e)
+    let sample = crate::timeline_panel::preview::pose(state, app).filter(|(p, _)| sel == Some(p.owner)).map(|(p, tr)| {
+        let local = WorldTransform::from_affine(tr.to_affine()).to_mat4();
+        let parent = app.world.get::<me_ecs::ParentEntity>(p.owner).and_then(|parent| app.world.get::<WorldTransform>(parent.0));
+        WorldTransform { matrix: parent.map_or(local, |wt| wt.to_mat4() * local).to_cols_array() }
+    });
+    let selected_transform = sample.as_ref().or_else(|| app.world.get::<WorldTransform>(sel?));
+    let gizmo_origin = sel.filter(|&e| sample.is_none() && gizmo_drag::handles_visible(state, app, e)
         && !(state.scene_is_2d && state.multi_selected()))
         .and_then(|e| gizmo_drag::gizmo_origin_for(state, app, e));
     let gizmo_rotation = sel.map(|e| state.gizmo_basis_rotation(app, e)).unwrap_or(Quat::IDENTITY);
-    let mesh_owner = sel.filter(|&e| app.world.get::<MeshRenderer>(e).is_some_and(|mesh| mesh.enabled));
-    let selection_model = mesh_owner
-        .and_then(|e| app.world.get::<WorldTransform>(e))
-        .map(|wt| wt.to_mat4());
-    let selection_aabb = mesh_owner
-        .and_then(|e| app.world.get::<MeshRenderer>(e))
-        .map(|mr| {
-            state
-                .mesh_registry_snapshot
-                .iter()
-                .find(|m| m.mesh_id == mr.mesh_id)
-                .map(|m| (m.aabb_min, m.aabb_max))
-                .unwrap_or_else(|| builtin_mesh_aabb(mr.mesh_id))
-        });
+    let active = sel.filter(|&e| app.world.get::<MeshRenderer>(e).is_some_and(|mesh| mesh.enabled))
+        .and_then(|e| crate::scene_camera::bounds::outline(state, app, e, selected_transform?));
+    let other_selections = if state.selected_entities().len() > 1 && state.show_gizmos && !state.rect_tool {
+        state.selected_entities().iter().copied().filter(|&e| Some(e) != sel && state.scene_pickable(e) && EditorState::is_entity_active(app, e))
+            .filter_map(|e| crate::scene_camera::bounds::outline(state, app, e, app.world.get::<WorldTransform>(e)?)).collect()
+    } else { Default::default() };
     let point_light_gizmo = sel.and_then(|e| {
         let pl = app.world.get::<PointLight>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
+        let wt = selected_transform?;
         Some((wt.translation(), pl.range))
     });
     let dir_light_gizmo = sel.and_then(|e| {
         let _dl = app.world.get::<DirectionalLight>(e)?;
-        let wt = app.world.get::<WorldTransform>(e)?;
+        let wt = selected_transform?;
         let dir = (wt.to_mat4() * Vec4::new(0.0, 0.0, -1.0, 0.0)).truncate();
         Some((wt.translation(), dir))
     });
     let spot_light_gizmo = sel.filter(|_| !state.scene_is_2d).and_then(|entity| {
         let spot = app.world.get::<SpotLight>(entity)?;
-        let world = app.world.get::<WorldTransform>(entity)?;
+        let world = selected_transform?;
         ExtractedSpotLight::from_world_transform(entity, *spot, world)
     });
     let camera_guides::Guides { frustum: camera_frustum, outline: camera_frame } = camera_guides::build(app, state, sel);
@@ -70,8 +68,9 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         gizmo_rotation,
         gizmo_scale,
         active_axis: state.hovered_gizmo_axis,
-        selection_model,
-        selection_aabb,
+        selection_model: active.map(|item| item.model),
+        selection_aabb: active.map(|item| (item.min, item.max)),
+        other_selections,
         spot_light_gizmo,
         point_light_gizmo,
         dir_light_gizmo,
@@ -163,12 +162,16 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
 
 /// Build the interactive 3D Preview scene (`view_id: 1`) for either `Mesh` or `Material` mode.
 pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -> ExtractedScene {
-    let mr = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e).copied());
+    let instance = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e).copied());
+    let mr = crate::asset_db::material_inspector::preview(state)
+        .map(|material| MeshRenderer { mesh_id: instance.map_or(1, |m| m.mesh_id), ..material })
+        .or(instance);
     let glb_focus = crate::inspector_skinned_3d::preview_model(state);
-    let meta = if let Some(path) = glb_focus {
-        crate::inspector_skinned_3d::metadata(state, path)
-    } else if state.preview_mode == PreviewMode::Material {
+    let material = crate::inspector_skinned_3d::preview_mode(state) == PreviewMode::Material;
+    let meta = if material {
         resolve_mesh_meta(state, 1)
+    } else if let Some(path) = glb_focus {
+        crate::inspector_skinned_3d::metadata(state, path)
     } else {
         mr.and_then(|mesh| resolve_mesh_meta(state, mesh.mesh_id))
     };
@@ -176,20 +179,30 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
         return ExtractedScene { aspect, debug_mode: state.preview_debug, ..Default::default() };
     };
     let mesh_id = meta.mesh_id;
+    let imported = glb_focus.and_then(|_| crate::inspector_skinned_3d::importer_palette(state));
+    let palette = if material || meta.skin_vertex_stride == 0 { None }
+        else if glb_focus.is_some() { imported.as_deref() }
+        else { state.inspected_entity().and_then(|e| crate::inspector_skinned_3d::instance_palette(app, state, e, &meta)) };
+    let posed = meta.skin_bounds.as_ref().and_then(|bounds| bounds.transformed(me_base::Mat4::IDENTITY, palette?));
+    let (center, radius) = posed.map_or((Vec3::from_array(meta.sphere_center), meta.sphere_radius), |(center, size)| (center, size.length() * 0.5));
     let mut scene = ExtractedScene::interactive_preview(
         mesh_id,
-        if glb_focus.is_some() { crate::inspector_skinned_3d::preview_material(state, mesh_id) } else { mr },
+        if glb_focus.is_some() { crate::inspector_skinned_3d::material_preview(state).or_else(|| crate::inspector_skinned_3d::preview_material(state, mesh_id)) } else { mr },
         state.preview_yaw,
         state.preview_pitch,
         state.preview_zoom,
-        meta.sphere_radius,
-        Vec3::from_array(meta.local_center()),
+        radius,
+        center,
         state.preview_debug,
         aspect,
     );
-    if glb_focus.is_some() {
+    if meta.vertex_count == 0 {
+        scene.draws.clear();
+    } else if glb_focus.is_some() && !material {
         crate::inspector_skinned_3d::apply_preview_palette(state, &mut scene);
-    } else if state.preview_mode == PreviewMode::Mesh
+    } else if let Some(palette) = palette {
+        scene.set_preview_skin_palette(palette);
+    } else if !material
         && let Some(palette) = state.inspected_entity().filter(|&entity| app.world.get::<me_render::SkinnedMesh3D>(entity).is_some_and(|skin| skin.enabled))
             .and_then(|entity| app.world.get::<me_anim::SkinMatrices>(entity))
     {

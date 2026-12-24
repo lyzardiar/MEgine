@@ -72,8 +72,10 @@ fn canvas_nav_fields_preserve_hidden_values_and_focused_color_undo() {
     editor.select(button);
     let tree = editor.inspector(200.0);
     hit(&tree, "UiNavCustomizeBtn");
-    for [a, b] in [["OpenColor_BtnHover", "OpenColor_BtnFocus"], ["OpenColor_BtnFocus", "OpenColor_BtnPress"]] {
-        assert!(rect(&tree, a).y < rect(&tree, b).y);
+    let colors = ["OpenColor_BtnNormal", "OpenColor_BtnHover", "OpenColor_BtnPress", "OpenColor_BtnFocus", "OpenColor_BtnDisabled"];
+    for pair in colors.windows(2) {
+        let (a, b) = (rect(&tree, pair[0]), rect(&tree, pair[1]));
+        assert!(a.y + a.height <= b.y);
     }
 
     editor.command("OpenColor_BtnFocus");

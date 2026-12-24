@@ -150,6 +150,30 @@ enum Field {
     Relative(relative_form::Number),
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct SharedNumber(Field, usize);
+
+impl SharedNumber {
+    pub(crate) fn parse(id: &str) -> Option<Self> {
+        let (field, axis) = Field::parse_key(id)?;
+        matches!(field, Field::GravityScale | Field::LinearDamping | Field::AngularDamping | Field::Velocity | Field::AngularVelocity
+            | Field::Extents | Field::Offset | Field::Radius | Field::HalfLength | Field::Friction | Field::Restitution | Field::Density).then_some(Self(field, axis))
+    }
+
+    pub(crate) fn read(self, world: &World, e: Entity) -> Option<(f32, bool)> {
+        let (values, enabled) = self.0.read(world, Some(e))?;
+        Some((values[self.1], enabled))
+    }
+
+    pub(crate) fn validate(self, input: &str) -> Result<f32, &'static str> { self.0.validate(input) }
+
+    pub(crate) fn write(self, world: &World, e: Entity, value: f32) -> Option<Edit> {
+        let (mut values, _) = self.0.read(world, Some(e))?;
+        values[self.1] = value;
+        self.0.edit(world, e, values)
+    }
+}
+
 impl Field {
     const ALL: [Self; 27] = [
         Self::OneWayUp, Self::OneWayArc, Self::OneWayPenetration,
@@ -606,7 +630,8 @@ pub(crate) fn component_menu(state: &EditorState, app: &App) -> MenuEntry {
     ].into_iter().map(|(id, name)| {
         let body = id == "P2AddBody";
         let present = entity.is_some_and(|e| if body { app.world.get::<RigidBody2D>(e).is_some() } else { app.world.get::<Collider2D>(e).is_some() });
-        let hint = if state.is_playing { "Read-only while playing" } else if entity.is_none() { "Select an object" }
+        let hint = if state.is_playing || state.is_paused { "Read-only while playing" } else if entity.is_none() { "Select an object" }
+            else if entity.is_some_and(|e| state.locked_entities.contains(&e.to_bits())) { "Object is locked" }
             else if entity.is_some_and(|e| app.world.get::<me_physics::CompositeCollider2D>(e).is_some()) { composite::GROUP_CONFLICT }
             else if present { if body { "Already added" } else { "Already added · use Shape to change" } } else { "" };
         item_ex(id, Some(ic::PACKAGE), name, hint, hint.is_empty(), false)
@@ -649,7 +674,7 @@ fn spawn_preset(state: &mut EditorState, app: &mut App, title: &str, kind: Optio
     }
 }
 
-fn body_edit(name: &str, mut rb: Option<RigidBody2D>) -> Option<Edit> {
+pub(crate) fn body_edit(name: &str, mut rb: Option<RigidBody2D>) -> Option<Edit> {
     let edit = match name {
         "P2AddBody" if rb.is_none() => Some(RigidBody2D::default()),
         "P2RemoveBody" if rb.is_some() => None,
@@ -671,7 +696,7 @@ fn body_edit(name: &str, mut rb: Option<RigidBody2D>) -> Option<Edit> {
     Some(Edit::RigidBody2D(edit))
 }
 
-fn shape_for(name: &str) -> Option<ColliderShape2D> {
+pub(crate) fn shape_for(name: &str) -> Option<ColliderShape2D> {
     Some(match name {
         "P2AddBox" | "P2ShapeBox" => ColliderShape2D::default(),
         "P2AddCircle" | "P2ShapeCircle" => ColliderShape2D::Ball { radius: 0.5 },
@@ -682,7 +707,7 @@ fn shape_for(name: &str) -> Option<ColliderShape2D> {
     })
 }
 
-fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
+pub(crate) fn collider_edit(name: &str, current: Option<&Collider2D>) -> Option<Edit> {
     if name == "P2RemoveCollider" { return current.map(|_| Edit::Collider2D(None)); }
     let mut co = if name.starts_with("P2Add") { if current.is_some() { return None; } Collider2D::default() } else { current?.clone() };
     if name == "P2ColliderEnabled" { co.enabled ^= true; }
@@ -762,6 +787,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         component_picker::open(state, name);
         return true;
     }
+    if state.is_paused || state.locked_entities.contains(&e.to_bits()) { return true; }
     if let Some(edit) = body_edit(name, body).or_else(|| collider_edit(name, collider)) {
         let label = if name.starts_with("P2Add") { "Add Physics 2D Component" }
             else if name.starts_with("P2Remove") { "Remove Physics 2D Component" } else { "Edit Physics 2D" };

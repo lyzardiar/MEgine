@@ -143,10 +143,11 @@ pub(crate) fn move_key(state: &mut EditorState, app: &App, track: u8, idx: usize
     let owner = state.inspected_entity();
     let Some(Drag::Timeline { owner: target, value, key, .. }) = &mut state.tools.legacy_animation.drag else { return idx };
     if owner != Some(*target) || app.world.get::<TimelinePlayer>(*target).is_none() { return idx; }
-    let time = fraction * value.duration.max(0.5);
+    let duration = value.duration.max(0.5);
+    let time = (fraction * duration).clamp(0.0, duration);
     let Some(index) = value.move_key(track, idx, time) else { return idx };
     value.time = time;
-    *key = Some(SelectedKeyframe { track, index });
+    *key = Some(SelectedKeyframe { owner: *target, track, index, time });
     index
 }
 

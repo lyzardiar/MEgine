@@ -43,7 +43,12 @@ impl MeshTexturePack {
         for (scene_path, scene) in scenes {
             for row in &scene.entities {
                 let Some(refs) = &row.mesh_textures else { continue };
-                for (channel, reference) in [("Base Map", &refs.base), ("Normal Map", &refs.normal)] {
+                for (channel, reference) in [
+                    ("Base Map", &refs.base),
+                    ("Normal Map", &refs.normal),
+                    ("ORM Map", &refs.orm),
+                    ("Emission Map", &refs.emission),
+                ] {
                     let Some(reference) = reference else { continue };
                     if !seen.insert(reference) {
                         continue;

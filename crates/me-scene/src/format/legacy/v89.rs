@@ -1,10 +1,11 @@
 //! Final layout before 2D material identities and path hints (MSCENE89).
 
 use super::v57::{archived_scene, entity_array_reaches_root};
-use super::v62::decode_scene_layout;
+use super::v93::decode_scene_layout_v93;
 use super::v73::archive_scene;
 use super::v91::{ImageV91, TextV91};
 use crate::format::*;
+use crate::mesh_textures::MeshTextureRefsV93;
 
 archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91]
     SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
@@ -18,26 +19,27 @@ archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [Tex
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
     prefab_audio_tracked: bool,
-    mesh_textures: Option<crate::MeshTextureRefs>);
+    mesh_textures: Option<MeshTextureRefsV93>);
 
 crate::format::binary::preview::preview_reader!(preview_v89, ArchivedSceneV89, 89, ImageV91, row =>
-    crate::format::binary::preview::read_option(&row.mesh_textures)?);
+    crate::format::binary::preview::read_option::<MeshTextureRefsV93>(&row.mesh_textures)?.map(Into::into));
 
 pub(in crate::format) fn decode_bin_v89(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_layout!(payload, 89, ArchivedSceneV89, SceneV89, navmesh_surface_3d,
+    decode_scene_layout_v93!(payload, 89, ArchivedSceneV89, SceneV89, navmesh_surface_3d,
         nav_agent_3d, ui_event_trigger, surface_effector_2d, ui_raw_image, constant_force_2d,
         relative_joint_2d, sprite_shape_2d, buoyancy_effector_2d, navmesh_link_3d,
         one_way_platform_2d, spot_light, timeline_player, animator_controller,
-        collider_material_3d, static_mesh_3d, prefab_audio_tracked, mesh_textures);
+        collider_material_3d, static_mesh_3d, prefab_audio_tracked);
     Err(SceneFormatError::Binary("unrecognized MSCENE89 entity layout".into()))
 }
 
 #[test]
 fn physics_material_mscene89_keeps_inline_bits_mesh_and_audio_tracking() {
-    let refs = crate::MeshTextureRefs {
+    let refs_v93 = MeshTextureRefsV93 {
         base: Some(crate::MeshTextureRef { guid: None, path: "assets/stone.png".into() }),
         normal: None,
     };
+    let refs: crate::MeshTextureRefs = refs_v93.clone().into();
     // A non-empty in-memory GUID must never change the frozen collider layouts.
     let material = Some(me_base::AssetGuid([19; 16]));
     let mut old = SceneV89 {
@@ -53,7 +55,7 @@ fn physics_material_mscene89_keeps_inline_bits_mesh_and_audio_tracking() {
                     friction: 0.375, restitution: -0.0, material, ..Default::default()
                 }),
                 mesh: Some(SerializedMeshRenderer::from(&MeshRenderer::default())),
-                mesh_textures: Some(refs.clone()),
+                mesh_textures: Some(refs_v93),
                 prefab_audio_tracked: true,
                 ..Default::default()
             },

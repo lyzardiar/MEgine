@@ -424,16 +424,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn pixel_snap_frozen_projection_preserves_exact_coordinates() -> Result {
+        let preview = json!({"nodes":{"A":[245.25_f32.next_up(), 147.5], "Negative":[239.75, 192.0_f32.next_down()]}});
+        let frozen: Value = serde_json::from_slice(&serde_json::to_vec_pretty(&preview)?)?;
+        assert_eq!(frozen, preview);
+        Ok(())
+    }
+
+    #[test]
     fn pixel_snap_fixture() -> Result {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(PROJECT);
         let paths = ["Main", "LegacyDefault", "LegacyOff", "LegacyEmpty"];
+        let scenes = me_project::Project::open(&root)?.scene_list()?;
+        assert!(scenes.issues.is_empty(), "{:?}", scenes.issues);
+        assert_eq!(scenes.catalog.enabled().iter().map(|scene| scene.short_name.as_str()).collect::<Vec<_>>(), paths);
+        let textures = me_asset::color_texture::ColorTextureIndex::scan(&root)?;
         for (name, snap) in paths.into_iter().zip([Some(true),Some(true),Some(false),None]) {
             let path = root.join(format!("assets/scenes/{name}.mscene.ron"));
             let scene = me_scene::format::load_scene_ron(&path)?;
             let flags = scene.entities.iter().filter_map(|row| row.ui_canvas.map(|canvas| canvas.pixel_perfect)).collect::<Vec<_>>();
             assert_eq!(flags, snap.into_iter().collect::<Vec<_>>(), "{name}");
             if let Some(raw) = scene.entities.iter().find_map(|entity| entity.ui_raw_image.as_ref()) {
-                assert_eq!(image::open(root.join(&raw.texture.path))?.to_rgba8().get_pixel(0,0).0, [0,255,0,255]);
+                let source = textures.resolve(raw.texture.guid, &raw.texture.path)?;
+                assert_eq!(image::open(&source.path)?.to_rgba8().get_pixel(0,0).0, [0,255,0,255]);
             }
         }
         let targets: Vec<Target> = serde_json::from_str(TRUTH)?;

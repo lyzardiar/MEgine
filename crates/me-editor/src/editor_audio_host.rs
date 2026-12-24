@@ -80,7 +80,7 @@ pub(crate) fn advance_edit_preview(app: &mut App, seconds: f64) {
     }
 }
 
-fn clip_ref(source: &AudioSource) -> AudioClipRef {
+pub(crate) fn clip_ref(source: &AudioSource) -> AudioClipRef {
     if source.clip == AudioClipRef::None && !source.clip_id.is_empty() { AudioClipRef::BuiltIn(source.clip_id.clone()) }
     else { source.clip.clone() }
 }
@@ -103,15 +103,19 @@ fn audio_bus(bus: Bus) -> AudioBus {
     match bus { Bus::Master => AudioBus::Master, Bus::Music => AudioBus::Music, Bus::Sfx => AudioBus::Sfx, Bus::Ui => AudioBus::Ui }
 }
 
+pub(crate) fn authored_clip(clip: Clip) -> AudioClipRef {
+    match clip {
+        Clip::None => AudioClipRef::None,
+        Clip::BuiltIn(name) => AudioClipRef::BuiltIn(name.into()),
+        Clip::Asset { guid, path } => AudioClipRef::Asset { guid, path },
+    }
+}
+
 fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
     let (clip, clip_id) = if let Some(previous) = previous.filter(|previous| project_source(previous).clip == value.clip) {
         (previous.clip.clone(), previous.clip_id.clone())
     } else {
-        (match value.clip {
-            Clip::None => AudioClipRef::None,
-            Clip::BuiltIn(name) => AudioClipRef::BuiltIn(name.into()),
-            Clip::Asset { guid, path } => AudioClipRef::Asset { guid, path },
-        }, String::new())
+        (authored_clip(value.clip), String::new())
     };
     AudioSource {
         clip, clip_id, bus: audio_bus(value.bus), play_on_awake: value.awake, looping: value.looping,
@@ -124,25 +128,18 @@ fn audio_source(value: Source, previous: Option<&AudioSource>) -> AudioSource {
 
 pub(super) fn plan(app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
     use me_ecs::LocalTransform;
-    use me_scene::{SceneName, SceneOp, SerializedAudioSource};
+    use me_scene::{SceneOp, SerializedAudioSource};
     let op = match edit {
         Mutation::Source(entity, value) => {
             let previous = app.world.get::<AudioSource>(entity);
-            let value = value.map(|value| {
-                let mut source = audio_source(value, previous);
-                source.clip = clip_ref(&source);
-                SerializedAudioSource::from(&source)
-            });
+            let value = value.map(|value| SerializedAudioSource::from(&audio_source(value, previous)));
             SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value }
         }
         Mutation::Listener(entity, present) => SceneOp::SetAudioListener { entity_bits: entity.to_bits(), present },
         Mutation::Create { name, parent, source, position } => {
-            let mut authored = me_ecs::World::new();
-            let mut entity = authored.spawn((SceneName(name), LocalTransform::from_translation(Vec3::from_array(position))));
-            if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener::default()); }
-            let entity = entity.id();
-            let subtree = me_scene::capture_scene_subtree(&mut authored, entity)?;
-            SceneOp::PasteSubtree { subtree: Box::new(subtree), parent, root_offset: [0.0; 3] }
+            crate::scene_ops::create::plan(app, parent, &name, LocalTransform::from_translation(Vec3::from_array(position)), |entity| {
+                if let Some(source) = source { entity.insert(audio_source(source, None)); } else { entity.insert(AudioListener::default()); }
+            })?
         }
     };
     Some(TransactionBatch { label: label.into(), ops: vec![op] })

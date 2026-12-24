@@ -133,9 +133,9 @@ pub fn import_gltf_directory(
             tracing::warn!(model = %source.relative, "Move the model into the project to use its base map; using its color factor");
         }
         ops.push(if let Some(binding) = static_binding {
-            SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent: None, triangle_count: tris }
+            SceneOp::SpawnStaticGltfModel { name: name.clone(), mesh, binding, parent: None, triangle_count: tris, translation: [0.0; 3] }
         } else {
-            SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin: skin.map(Box::new), parent: None, triangle_count: tris }
+            SceneOp::SpawnGltfModel { name: name.clone(), mesh, skin: skin.map(Box::new), parent: None, triangle_count: tris, translation: [0.0; 3] }
         });
     }
     if !ops.is_empty() {

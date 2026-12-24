@@ -100,16 +100,16 @@ pub(crate) fn apply_record_patch(
                 mesh.mesh_id = live.filter(|_| before.static_mesh_3d == after.static_mesh_3d)
                     .map_or(crate::skinning_3d::UNRESOLVED_MESH, |live| live.mesh_id);
             }
-            let layer = |normal| {
-                let reference = textures?.get(normal)?;
-                let matches = |refs: Option<&MeshTextureRefs>| refs.and_then(|refs| refs.get(normal))
-                    .is_some_and(|current| mesh_texture_identity(current) == mesh_texture_identity(reference));
-                // Runtime texture slots are meaningful only for the same authored source.
-                let retained = live.filter(|_| matches(before.mesh_textures.as_ref()) && matches(owner.get::<MeshTextureRefs>()));
-                Some(retained.map_or(0, |live| if normal { live.normal_tex } else { live.albedo_tex }))
-            };
-            if let Some(value) = layer(false) { mesh.albedo_tex = value; }
-            if let Some(value) = layer(true) { mesh.normal_tex = value; }
+            if let Some(textures) = textures {
+                for map in crate::MaterialMap::ALL {
+                    let Some(reference) = textures.get_map(map) else { continue };
+                    let matches = |refs: Option<&MeshTextureRefs>| refs.and_then(|refs| refs.get_map(map))
+                        .is_some_and(|current| mesh_texture_identity(current) == mesh_texture_identity(reference));
+                    // Runtime texture slots are meaningful only for the same authored source.
+                    let retained = live.filter(|_| matches(before.mesh_textures.as_ref()) && matches(owner.get::<MeshTextureRefs>()));
+                    map.set(mesh, retained.map_or(0, |live| map.layer(live)));
+                }
+            }
         }
         put(&mut owner, mesh);
         if before.static_mesh_3d != after.static_mesh_3d { crate::skinning_3d::invalidate_static_mesh(&mut owner); }
@@ -224,6 +224,9 @@ pub(crate) fn apply_record_patch(
     }
     component!(ui_rect_mask_2d);
     component!(ui_mask);
+    if before.ui_canvas_group != after.ui_canvas_group {
+        put(&mut owner, after.ui_canvas_group.map(crate::CanvasGroup::normalized));
+    }
     component!(ui_toggle_group);
     component!(light_2d);
     component!(shadow_caster_2d);

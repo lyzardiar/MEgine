@@ -66,6 +66,32 @@ fn ortho_height(state: &EditorState) -> f32 { (state.cam_distance * 0.45).max(0.
 
 pub(crate) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     let Some(entity) = state.selected else { return false };
+    if state.multi_selected() {
+        let selection = state.selected_entities();
+        let overlay = |e| crate::canvas_ops::canvas_ancestor(&app.world, e)
+            .is_some_and(|root| app.world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay));
+        let ui = selection.iter().copied().all(overlay);
+        if !ui && !state.scene_is_2d { return false; }
+        let viewport = state.canvas_reference(&mut app.world);
+        let slot = viewport.window_slot;
+        let frame = ui.then(|| me_ui_bridge::layout_frame(&mut app.world, CanvasView::new(2, viewport, None)));
+        let mut points = Vec::new();
+        for &e in selection {
+            if let Some(frame) = &frame {
+                let Some(node) = frame.node(e) else { return false; };
+                let Some(root) = frame.root(node.canvas) else { return false; };
+                let plane = overlay_plane(viewport, root.layout.logical_size.into());
+                let from_local = node.local_from_plane.and_then(|inverse| inverse.try_inverse()).unwrap_or(node.plane_from_local);
+                for point in corners(node.local_rect) {
+                    points.push(plane.transform_point3(from_local.transform_point2(Vec2::from_array(point)).extend(0.0)));
+                }
+            } else if let Some((rect, _)) = sprite_rect(app, state, e, slot) {
+                points.push(world_at(state, [rect.x, rect.y], slot));
+                points.push(world_at(state, [rect.x + rect.width, rect.y + rect.height], slot));
+            } else { return false; }
+        }
+        return state.frame_world_points(&points, 2.2, 0.6);
+    }
     if crate::sorting_group_gizmos::focus(state, app, entity) { return true; }
     if crate::canvas_ops::canvas_ancestor(&app.world, entity)
         .is_some_and(|root| app.world.get::<UiCanvas>(root).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay))

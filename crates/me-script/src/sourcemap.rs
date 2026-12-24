@@ -1,5 +1,5 @@
 //! Source Map v3 for a single project module. Public coordinates are 1-based UTF-16.
-mod json;
+pub(crate) mod json;
 
 use std::collections::BTreeMap;
 

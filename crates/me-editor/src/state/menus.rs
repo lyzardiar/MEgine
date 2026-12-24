@@ -16,6 +16,7 @@ impl EditorState {
         if crate::inspector_2d::sprite_browser::active(self) { self.ime_preedit.clear(); }
         self.sprite_browser = Default::default();
         self.raw_image_picker = None;
+        self.raw_image_texture_picker = None;
         self.color_wheel.reset_interaction();
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
@@ -34,7 +35,7 @@ impl EditorState {
         self.audio.search_focused = false;
         crate::rule_tile_actions::finish_tint(self);
         self.tile_brush.menu_open = false;
-        if self.open_menu == OpenMenu::AddComponent { self.ime_preedit.clear(); }
+        if crate::component_search::active(self.open_menu) { self.ime_preedit.clear(); }
         // The search field lives inside the popup. Leaving its id here steals the
         // first Tab from the newly added component, even after the popup is gone.
         if self.canvas_controls.focus.as_deref() == Some(crate::component_search::INPUT) {
@@ -57,7 +58,7 @@ impl EditorState {
         crate::render_texture_actions::dismiss(self);
         crate::inspector_camera_stack_2d::dismiss_popup(self);
         if self.font_ui.picker.take().is_some() { self.ime_preedit.clear(); }
-        self.localization_authoring.picker = None;
+        crate::localization_actions::close_picker(self);
         if self.focused_input == FocusedInput::CameraFollowTargetSearch { self.focused_input = FocusedInput::None; self.ime_preedit.clear(); }
         if self.focused_input == FocusedInput::ScriptMenuSearch { self.focused_input = FocusedInput::None; }
         if matches!(self.focused_input, FocusedInput::PhysicsBodySearch | FocusedInput::PhysicsMaterialSearch) {

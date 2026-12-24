@@ -15,16 +15,23 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let title = if mask.show_mask_graphic { "Mask" } else if width < 260.0 { "Mask · Hide" } else { "Mask · Hide Graphic" };
     component_header_checkable(tree, state, parent, actions::FOLD, "Chk_UiMaskEnabled", mask.enabled, Some((actions::SCAN, pk::INFO)), title, open, actions::MENU);
     if !open { return; }
-    let body = tree.spawn("Fold_UiMaskBody", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, pad: Some([8.0, 2.0, 8.0, 8.0]), flex_shrink: 0.0, ..Default::default() });
+    let body = insp_widgets::section_body(tree, "Fold_UiMaskBody");
+    insp_widgets::compact_inspector_section(tree, body, width);
+    let style = tree.get(body).unwrap().style;
+    let [left, _, right, _] = style.padding_sides();
+    tree.set_style(body, UiStyle { gap: 2.0, ..style });
     tree.add_child(parent, body);
-    let mut form = Form { tree, state, inner: width - 16.0, stacked: width < 310.0 };
-    insp_widgets::checkbox_row(form.tree, body, "Chk_UiMaskShowGraphic", "Show Mask Graphic", mask.show_mask_graphic);
+    let mut form = Form { tree, state, inner: width - left - right, stacked: width < 310.0 };
+    let label = "Show Mask Graphic";
+    let row = insp_widgets::checkbox_property(form.tree, body, "Chk_UiMaskShowGraphic_Row", label, kit::measure(label, 12.0, FontKind::SansSemibold).ceil() + 4.0);
+    let check = insp_widgets::checkbox_box(form.tree, "Chk_UiMaskShowGraphic", mask.show_mask_graphic);
+    form.tree.add_child(row, check);
     let image = app.world.get::<UiImage>(entity);
-    let explanation = if mask.show_mask_graphic { "ColorWrites::ALL renders the image and writes Stencil8." }
-        else if image.is_some_and(|image| image.raycast_target) { "ColorWrites::empty() hides the image and writes Stencil8. Opaque pixels still receive rays and scroll." }
-        else { "ColorWrites::empty() hides the image and writes Stencil8." };
+    let explanation = if mask.show_mask_graphic { "The mask image is visible." }
+        else if image.is_some_and(|image| image.raycast_target) { "The hidden image still receives clicks and scrolls on opaque pixels." }
+        else { "The image stays hidden while masking its children." };
     form.text(body, "UiMaskShowGraphic::Hint", explanation, pk::MUTED, form.inner);
-    form.cutoff(body, entity, mask, width < 260.0);
+    form.cutoff(body, entity, mask, width, crate::inspector_panel::prefab::field_overridden(&app.world, entity, "ui_mask.alpha_cutoff"));
 
     let status = diag::status(state, app, entity, mask);
     let source_card = form.card(body, "UiMaskSourceCard", false);
@@ -66,10 +73,7 @@ struct Form<'a> { tree: &'a mut UiTree, state: &'a EditorState, inner: f32, stac
 
 impl Form<'_> {
     fn text(&mut self, parent: UiNodeId, id: &str, text: &str, color: [f32; 4], width: f32) {
-        let text = crate::inspector_canvas_controls::wrap_caption(text, width);
-        let label = kit::text(self.tree, id, &text, 11.0, color, FontKind::Sans, Some(width));
-        self.tree.set_style(label, UiStyle { height: Some(15.0 * text.lines().count().max(1) as f32), clip_children: true, ..self.tree.get(label).unwrap().style });
-        self.tree.add_child(parent, label);
+        crate::canvas_binding_ui::wrapped_label(self.tree, parent, id, text, color, width - 2.0);
     }
 
     fn card(&mut self, parent: UiNodeId, id: &str, diag: bool) -> UiNodeId {
@@ -99,11 +103,14 @@ impl Form<'_> {
         self.tree.add_child(row, button);
     }
 
-    fn cutoff(&mut self, body: UiNodeId, entity: Entity, mask: UiMask, narrow: bool) {
+    fn cutoff(&mut self, body: UiNodeId, entity: Entity, mask: UiMask, panel_width: f32, overridden: bool) {
         let value = me_ui::image_mask::effective_alpha_cutoff(mask.alpha_cutoff);
-        let row = kit::row(self.tree, "UiMaskCutoff::Row", 24.0, 6.0, [0.0; 2]);
+        let narrow = panel_width < 260.0;
+        let (label_width, width) = crate::inspector_style::slider_columns(panel_width, self.inner, 64.0, overridden);
+        let row = kit::row(self.tree, "UiMaskCutoff::Row", 24.0, 4.0, [0.0; 2]);
         self.tree.add_child(body, row);
-        let label = kit::text(self.tree, "UiMaskCutoff::Label", "Alpha Cutoff", 11.0, pk::TEXT, FontKind::Sans, Some(if narrow { self.inner - 70.0 } else { 82.0 }));
+        let label = if narrow { kit::text_grow(self.tree, "UiMaskCutoff::Label", "Alpha Cutoff", 11.0, pk::TEXT, FontKind::Sans) }
+            else { kit::text(self.tree, "UiMaskCutoff::Label", "Alpha Cutoff", 11.0, pk::TEXT, FontKind::Sans, Some(label_width)) };
         self.tree.add_child(row, label);
         let field = field_box(self.tree, actions::NUMBER, self.state.hovered == actions::NUMBER);
         let focused = self.state.numeric_field.as_deref() == Some(actions::FIELD) && self.state.canvas_controls.mask_number_owner.get() == Some(entity);
@@ -116,7 +123,6 @@ impl Form<'_> {
         self.tree.set_style(field, style);
         let number = kit::text(self.tree, "CanvasEdit_UiMaskAlphaCutoff::Value", &display, 11.0, pk::TEXT, FontKind::Mono, None);
         self.tree.add_child(field, number);
-        let width = if narrow { self.inner } else { self.inner - 158.0 };
         let slider = self.tree.spawn(actions::SLIDER, WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle { width: Some(width), height: Some(24.0), flex_shrink: 0.0, ..Default::default() });
         self.tree.add_child(if narrow { body } else { row }, slider);
@@ -131,10 +137,10 @@ impl Form<'_> {
             self.tree.add_child(slider, line);
         }
         let pass = (1..=255).find(|&sample| me_ui::image_mask::mask_alpha_passes(sample as f32 / 255.0, value)).unwrap_or(255);
-        let text = if value == 0.0 { "τ = 0.00: Pass u8 1..=255 · A_sprite = 0 (u8 = 0 & out-of-bounds) is STILL rejected".into() }
-            else { format!("Pass: A_sprite > 0 and ≥ {value:.2} (u8 {pass}..=255 · rejects 0..={})", pass - 1) };
+        let text = if value == 0.0 { "Alpha 1–255 passes. Transparent pixels and areas outside the sprite stay masked.".into() }
+            else { format!("Alpha {pass}–255 passes. Alpha 0–{} is masked.", pass - 1) };
         self.text(body, "UiMaskCutoff::Predicate", &text, if value == 0.0 { pk::WARN } else { pk::TEXT }, self.inner);
-        self.text(body, "UiMaskCutoff::AlphaSource", "Uses raw Sprite Alpha only (ignores UI Image tint and CanvasGroup Alpha).", pk::MUTED, self.inner);
+        self.text(body, "UiMaskCutoff::AlphaSource", "Uses sprite alpha before Image tint and Canvas Group alpha.", pk::MUTED, self.inner);
     }
 }
 

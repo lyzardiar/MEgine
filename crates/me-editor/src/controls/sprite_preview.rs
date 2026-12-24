@@ -47,6 +47,7 @@ impl EditorInputController {
         state.audio.drop_feedback = None;
         state.physics_ui.material_drag_owner = None;
         state.physics_ui.material_hover = None;
+        state.material_drag = None;
         state.render_texture.hover = None;
         crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, None, self.cursor_px, None);
         self.active_drag = None;

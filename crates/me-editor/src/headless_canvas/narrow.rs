@@ -96,6 +96,12 @@ fn verify_layouts(editor: &mut Verification, fixture: &Path, output: &Path) -> V
 fn verify_rect(editor: &mut Verification, output: &Path) -> VerifyResult {
     let entity = editor.entity(BUTTON);
     let authored = *editor.app.world.get::<RectTransform>(entity).unwrap();
+    editor.click("Fold_RectAnchors");
+    let folded = editor.tree();
+    assert!(find_named_rect(&folded, "CanvasEdit_AnchorMinX").is_none());
+    assert!(find_named_rect(&folded, "CanvasEdit_PivotX").is_some());
+    editor.click("Fold_RectAnchors");
+    assert!(find_named_rect(&editor.tree(), "CanvasEdit_AnchorMinX").is_some());
     editor.click("RectAnchorPresetBtn");
     let tree = editor.tree();
     assert!(find_named_rect(&tree, "RectAnchorPresetPopover").is_some());
@@ -110,6 +116,15 @@ fn verify_rect(editor: &mut Verification, output: &Path) -> VerifyResult {
             upper.y + upper.height <= lower.y + 0.5 && (upper.x - lower.x).abs() < 0.5
         })
     }));
+    for (index, cell) in rows.iter().flatten().enumerate() {
+        let [x, y] = center(*cell);
+        let id = hover_name(&tree, x, y);
+        let preset: usize = id.strip_prefix("CanvasPick_RectAnchorPresetBtn_").unwrap().parse().unwrap();
+        let (_, min, max) = crate::inspector_2d_actions::ANCHORS[preset];
+        let (left, right) = [(0.0, 0.0), (0.5, 0.5), (1.0, 1.0), (0.0, 1.0)][index % 4];
+        let (bottom, top) = [(1.0, 1.0), (0.5, 0.5), (0.0, 0.0), (0.0, 1.0)][index / 4];
+        assert_eq!((min, max), ([left, bottom], [right, top]));
+    }
     editor.capture(&output.join("anchor-presets.png"))?;
     editor.controls.modifiers = ModifiersState::SHIFT;
     editor.click("CanvasPick_RectAnchorPresetBtn_0");

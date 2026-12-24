@@ -173,3 +173,125 @@ fn fixed_controller_uses_motion_clocks_and_leaves_entity_transform_alone() {
     assert_ne!(demo_transform.translation, root.translation);
     assert_ne!(demo_transform.rotation, root.rotation);
 }
+
+#[test]
+fn fixed_controller_exits_after_multiple_loops_in_both_directions_and_resets_on_seek() {
+    for speed in [1.0, -1.0] {
+        let mut app = App::new();
+        app.add_plugin(AnimPlugin);
+        app.world.resource_mut::<Time>().fixed_dt = 0.25;
+        let mut ctrl = AnimatorController::default();
+        let state = &mut ctrl.states[0];
+        state.motion = "Loop".into();
+        let edge = &mut ctrl.transitions[0];
+        edge.condition = None;
+        edge.has_exit_time = true;
+        edge.exit_time = 2.5;
+        edge.duration = 0.0;
+        let mut player = AnimatorStateMachine::new("Loop");
+        player.add_clip(AnimationClip { name: "Loop".into(), duration: 1.0, looping: true, tracks: vec![] });
+        let start = if speed < 0.0 { 1.0 } else { 0.0 };
+        player.configure_playback("Loop", true, true, speed, start);
+        player.bind_controller(&mut ctrl, start);
+        let entity = app.world.spawn((SkinPlayback3D, skeleton(), player, SkinMatrices::default(), ctrl)).id();
+        for _ in 0..5 { app.tick_fixed_once(); }
+        app.world.get_mut::<AnimatorStateMachine>(entity).unwrap().seek(start);
+        for _ in 0..9 {
+            app.tick_fixed_once();
+            assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Idle");
+        }
+        app.tick_fixed_once();
+        let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(ctrl.current_state, "Walk");
+        assert_eq!(ctrl.active_transition, None);
+    }
+}
+
+fn spawn_reverse_loop(dt: f32, start: f32, exit_time: f32, conditioned: bool) -> (App, Entity) {
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = dt;
+    let mut ctrl = AnimatorController::default();
+    ctrl.states[0].motion = "Loop".into();
+    let edge = &mut ctrl.transitions[0];
+    edge.has_exit_time = true;
+    edge.exit_time = exit_time;
+    edge.duration = 0.0;
+    if !conditioned {
+        edge.condition = None;
+    }
+    let mut player = AnimatorStateMachine::new("Loop");
+    player.add_clip(AnimationClip { name: "Loop".into(), duration: 1.0, looping: true, tracks: vec![] });
+    player.configure_playback("Loop", true, true, -1.0, start);
+    player.bind_controller(&mut ctrl, start);
+    let entity = app.world.spawn((SkinPlayback3D, skeleton(), player, SkinMatrices::default(), ctrl)).id();
+    (app, entity)
+}
+
+#[test]
+fn reverse_loop_from_default_zero_counts_cycles_and_exit_time_accurately() {
+    let (mut app, entity) = spawn_reverse_loop(0.25, 0.0, 0.8, false);
+    for expected_time in [0.75, 0.5, 0.25] {
+        app.tick_fixed_once();
+        let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(ctrl.current_state, "Idle");
+        assert_eq!(ctrl.state_time, expected_time);
+    }
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Walk");
+
+    let (mut app, entity) = spawn_reverse_loop(0.25, 0.0, 1.25, false);
+    for expected_time in [0.75, 0.5, 0.25, 0.0] {
+        app.tick_fixed_once();
+        let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(ctrl.current_state, "Idle");
+        assert_eq!(ctrl.state_time, expected_time);
+    }
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Walk");
+}
+
+#[test]
+fn reverse_loop_from_duration_does_not_fire_early_after_exact_zero() {
+    let (mut app, entity) = spawn_reverse_loop(0.25, 1.0, 0.8, true);
+    for expected_time in [0.75, 0.5, 0.25, 0.0] {
+        app.tick_fixed_once();
+        let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(ctrl.current_state, "Idle");
+        assert_eq!(ctrl.state_time, expected_time);
+    }
+    app.world.get_mut::<AnimatorController>(entity).unwrap().set_float("Speed", 1.0);
+    for expected_time in [0.75, 0.5, 0.25] {
+        app.tick_fixed_once();
+        let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(ctrl.current_state, "Idle");
+        assert_eq!(ctrl.state_time, expected_time);
+    }
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Walk");
+}
+
+#[test]
+fn reverse_loop_non_aligned_step_crosses_zero_on_exact_tick() {
+    for start in [0.0, 1.0] {
+        let (mut app, entity) = spawn_reverse_loop(0.3, start, 0.95, false);
+        for _ in 0..3 {
+            app.tick_fixed_once();
+            assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Idle");
+        }
+        app.tick_fixed_once();
+        assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Walk");
+
+        let (mut app, entity) = spawn_reverse_loop(0.3, start, 0.95, true);
+        for _ in 0..4 {
+            app.tick_fixed_once();
+            assert_eq!(app.world.get::<AnimatorController>(entity).unwrap().current_state, "Idle");
+        }
+        assert!((app.world.get::<AnimatorController>(entity).unwrap().state_time - 0.8).abs() < 1e-5);
+        app.world.get_mut::<AnimatorController>(entity).unwrap().set_float("Speed", 1.0);
+        app.tick_fixed_once();
+        let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+        assert_eq!(ctrl.current_state, "Idle");
+        assert!((ctrl.state_time - 0.5).abs() < 1e-5);
+    }
+}

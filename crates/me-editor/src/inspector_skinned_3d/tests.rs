@@ -122,7 +122,7 @@ fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
     click(&tree, &mut input, &mut state, &mut app, "GlbClipRow_0", 0.5);
     click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.5);
     let mut scene = ExtractedScene::material_preview(None, 1.0);
-    apply_preview_palette(&state, &mut scene);
+    scene.set_preview_skin_palette(&importer_palette(&state).unwrap());
     assert!((scene.skin_matrices[1].cols[3][0] - 0.5).abs() < 1e-4);
     click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
     assert!(find_rect(&inspector(&app, &state, w, h), "GlbMatSummary").is_some());
@@ -149,6 +149,99 @@ fn skin3d_ui_importer_tabs_diagnostics_and_shared_preview_sample() {
 }
 
 #[test]
+fn skin3d_ui_material_slot_preview_and_factor_export_are_independent_of_mesh_and_scene() {
+    let stage = stage();
+    let path = model(stage.path(), "Robot", 1.0);
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data["materials"].as_array_mut().unwrap().push(serde_json::json!({
+        "name": "Body/Metal", "pbrMetallicRoughness": {"baseColorFactor": [0.1,0.8,0.2,0.7], "metallicFactor": 0.9, "roughnessFactor": 0.2},
+        "emissiveFactor": [0.2,0.1,0.0], "alphaMode":"MASK", "alphaCutoff":0.6, "doubleSided":true
+    }));
+    data["materials"][0]["alphaMode"] = "BLEND".into();
+    std::fs::write(&path, data.to_string()).unwrap();
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.open_project_assets_dir(stage.path().join("assets"));
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let (w, h) = (200.0, 880.0);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "PreviewMode_Mat", 0.5);
+    let blend = material_preview(&state).unwrap();
+    assert_eq!(blend.base_color, [0.4,0.2,0.5,1.0]);
+    assert!(blend.transparent && blend.alpha_cutoff == 0.0 && blend.normal_scale == 1.0);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbPreviewMat_1", 0.5);
+    let scene = crate::viewport_scene::build_preview_scene(&app, &state, 1.4);
+    assert_eq!((scene.draws[0].mesh_id, scene.draws[0].base_color), (1, [0.1,0.8,0.2,0.7]));
+    assert!(scene.draws[0].skin.is_none());
+    let mesh = material_preview(&state).unwrap();
+    assert_eq!((mesh.metallic, mesh.roughness, mesh.emissive), (0.9, 0.2, [0.2,0.1,0.0]));
+    assert_eq!((mesh.alpha_cutoff, mesh.transparent, mesh.double_sided), (0.6, false, true));
+    let tree = inspector(&app, &state, w, h);
+    assert!(rect(&tree, "GlbSaveMat_1").x + rect(&tree, "GlbSaveMat_1").width <= w);
+    click(&tree, &mut input, &mut state, &mut app, "PreviewMode_Mesh", 0.5);
+    assert!(material_preview(&state).is_none());
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbSaveMat_1", 0.5);
+    assert!(state.show_material_preview && state.preview_mode == crate::state::PreviewMode::Material);
+    let saved = state.selected_asset.as_ref().unwrap();
+    assert!(saved.ends_with("Materials/Body_Metal.mat.ron") && me_asset::AssetMeta::sidecar_path(saved).is_file(), "{saved:?}");
+    let restored = crate::asset_db::material_inspector::preview(&state).unwrap();
+    assert_eq!(restored, mesh);
+    assert!(me_scene::MaterialMap::ALL.into_iter().all(|map| crate::asset_db::material_inspector::preserve(&state, map)));
+    let first = saved.clone();
+    let bytes = std::fs::read(&first).unwrap();
+    state.selected_asset = Some(path.clone());
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbSaveMat_1", 0.5);
+    let next = state.selected_asset.as_ref().unwrap();
+    assert!(next.ends_with("Materials/Body_Metal 2.mat.ron") && me_asset::AssetMeta::sidecar_path(next).is_file());
+    assert_eq!(std::fs::read(&first).unwrap(), bytes);
+    assert_eq!(std::fs::read(next).unwrap(), bytes);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(), data);
+}
+
+#[test]
+fn skin3d_ui_implicit_material_previews_and_saves_only_the_default_slot() {
+    let stage = stage();
+    let path = model(stage.path(), "Plain", 1.0);
+    let mut data: serde_json::Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    data.as_object_mut().unwrap().remove("materials");
+    data["meshes"][0]["primitives"][0].as_object_mut().unwrap().remove("material");
+    std::fs::write(&path, data.to_string()).unwrap();
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.open_project_assets_dir(stage.path().join("assets"));
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(path.clone());
+    let mut app = crate::build_editor_app(true);
+    let mut input = EditorInputController::default();
+    let (w, h) = (200.0, 680.0);
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbTab_3", 0.5);
+    let tree = inspector(&app, &state, w, h);
+    assert!(find_rect(&tree, "GlbSaveMat_1").is_none());
+    assert!(preview_command(&mut state, "GlbSaveMat_1"));
+    assert_eq!(state.selected_asset.as_ref(), Some(&path));
+    click(&tree, &mut input, &mut state, &mut app, "GlbPreviewMat_0", 0.5);
+    let mesh = material_preview(&state).unwrap();
+    assert_eq!((mesh.base_color, mesh.metallic, mesh.roughness), ([1.0; 4], 1.0, 1.0));
+    assert!(!stage.path().join("assets/Materials").exists());
+    let tree = inspector(&app, &state, w, h);
+    click(&tree, &mut input, &mut state, &mut app, "GlbSaveMat_0", 0.5);
+    let saved = state.selected_asset.as_ref().unwrap();
+    assert!(saved.ends_with("Materials/Plain Material.mat.ron") && me_asset::AssetMeta::sidecar_path(saved).is_file(), "{saved:?}");
+    assert_eq!(crate::asset_db::material_inspector::preview(&state), Some(mesh));
+    assert_eq!(serde_json::from_slice::<serde_json::Value>(&std::fs::read(path).unwrap()).unwrap(), data);
+}
+
+#[test]
 fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     let stage = stage();
     let path = model(stage.path(), "Bar", 1.0);
@@ -166,7 +259,10 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     assert!({ let label = rect(&tree, "Skin3dModel::label"); label.y + label.height <= rect(&tree, "Slot_Skin3dModel").y });
     click(&tree, &mut input, &mut state, &mut app, "Chk_Skin3dEnabled", 0.5);
     assert!(!app.world.get::<SkinnedMesh3D>(entity).unwrap().enabled);
+    let meta = crate::mesh_inspector::resolve_mesh_meta(&state, 1).unwrap().with_skin_stream();
+    assert!(instance_palette(&app, &state, entity, &meta).is_none());
     state.undo(&mut app).unwrap();
+    assert!(instance_palette(&app, &state, entity, &meta).is_some());
     let tree = reveal(&mut app, &mut state, "Slider_Skin3dTime", 200.0, 640.0);
     let time = rect(&tree, "Slider_Skin3dTime");
     input.cursor_px = [time.x + time.width * 0.1, time.y + 10.0];
@@ -205,6 +301,21 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     let narrow = graph(&state, &app, 440.0);
     assert!(find_rect(&narrow, "AnimatorSidebar").is_none());
     click(&narrow, &mut input, &mut state, &mut app, "Btn_AnimatorSkin3dSidebar", 0.5);
+    for width in [200.0, 320.0, 440.0, 600.0] {
+        let mut tree = graph(&state, &app, width);
+        crate::inspector_anim2d::blend::layout(&mut tree, &state);
+        let picker = rect(&tree, "Pick_AnimStateMotion3D");
+        let view = rect(&tree, "AnimatorSidebar");
+        assert!(picker.x >= view.x && picker.x + picker.width <= view.x + view.width && picker.y >= view.y && picker.y + picker.height <= view.y + view.height);
+        assert_eq!(hover_name(&tree, picker.x + picker.width * 0.5, picker.y + picker.height * 0.5), "Pick_AnimStateMotion3D");
+    }
+    let key = |state: &mut EditorState, app: &mut App, code| crate::inspector_anim2d::blend::navigate(state, app, code, false);
+    use winit::keyboard::KeyCode;
+    for _ in 0..3 { assert!(key(&mut state, &mut app, KeyCode::Tab)); }
+    assert_eq!(state.animator2d.blend.focus(), Some("Pick_AnimStateMotion3D"));
+    assert!(key(&mut state, &mut app, KeyCode::Enter));
+    assert_eq!(state.open_menu, OpenMenu::Skin3dPicker);
+    state.close_menus();
     let narrow = graph(&state, &app, 440.0);
     click(&narrow, &mut input, &mut state, &mut app, "Pick_AnimStateMotion3D", 0.5);
     control_actions::handle_unity_command("SkinClip_1", &mut state, &mut app, None);
@@ -240,7 +351,98 @@ fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
 }
 
 #[test]
+fn skin3d_mesh_filter_search_rebind_preserves_material_clip_and_persisted_guid() {
+    use crate::{component_search, menu_engine::MenuEntry, state::CompKind};
+    use winit::keyboard::KeyCode;
+    let stage = stage();
+    let path = model(stage.path(), "Runner", 1.0);
+    let guid = me_asset::AssetMeta::load_or_create(&path, "assets/Runner.gltf", me_asset::ImporterKind::GltfMesh).unwrap().guid;
+    model(stage.path(), "Broken", 0.2);
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    state.open_project_assets_dir(stage.path().join("assets"));
+    let mut app = crate::build_editor_app(true);
+    let original = SerializedSkinnedMesh3D { model_path: "assets/Removed.gltf".into(), clip_name: "Move".into(), initial_time: 0.4, ..Default::default() };
+    let color = [0.7, 0.1, 0.2, 1.0];
+    let mesh = MeshRenderer { base_color: color, roughness: 0.3, ..Default::default() };
+    let entity = app.world.spawn((SkinnedMesh3D::from(&original), mesh, SceneName("Target".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let other = app.world.spawn((MeshRenderer::default(), SceneName("Other".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    state.select_entity(Some(other), &app);
+    state.inspector_locked = true;
+    state.locked_entity = Some(entity);
+    state.sync_after_scene_edit(&mut app);
+    let mut input = EditorInputController::default();
+    let enter = |state: &mut EditorState, app: &mut App| assert!(component_search::key(Some(KeyCode::Enter), None, false, false, false, state, app, None));
+    let binding = |app: &App| SerializedSkinnedMesh3D::from(app.world.get::<SkinnedMesh3D>(entity).unwrap());
+    let tree = reveal(&mut app, &mut state, "InspMeshField", 200.0, 720.0);
+    click(&tree, &mut input, &mut state, &mut app, "InspMeshField", 0.5);
+    assert_eq!(state.open_menu, OpenMenu::MeshPick);
+    let entries = component_search::entries(&state, &app).0;
+    assert_eq!(entries.len(), 2);
+    assert!(entries.iter().all(|item| matches!(item, MenuEntry::Item { id, .. } if id.starts_with("SkinMesh_Asset_"))));
+    assert!(component_search::text(&mut state, "broken"));
+    enter(&mut state, &mut app);
+    assert!(state.status_message.contains("UnnormalizedWeights"), "{}", state.status_message);
+    assert_eq!(binding(&app), original);
+    let old_mesh = *app.world.get::<MeshRenderer>(entity).unwrap();
+    for kind in [CompKind::MeshFilter, CompKind::MeshRenderer] {
+        state.context_comp = Some(kind);
+        let menu = crate::context_menus::build_component_context_menu(&state, &app);
+        assert!(!menu.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: true, .. } if id == "CompCtx_Remove")));
+        if kind == CompKind::MeshFilter {
+            assert!(menu.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: true, .. } if id == "SkinFilter_Rebind")));
+            for id in ["MatMesh_2", "CompCtx_Reset", "CompCtx_Paste"] { control_actions::handle_unity_command(id, &mut state, &mut app, None); }
+        }
+        control_actions::handle_unity_command("CompCtx_Remove", &mut state, &mut app, None);
+    }
+    assert_eq!(app.world.get::<MeshRenderer>(entity), Some(&old_mesh));
+    let index = state.asset_index.iter().position(|asset| asset.path == path).unwrap();
+    let id = format!("SkinMesh_Asset_{index}");
+    for (locked, playing, paused) in [(true, false, false), (false, true, false), (false, false, true)] {
+        if locked { state.locked_entities.insert(entity.to_bits()); } else { state.locked_entities.remove(&entity.to_bits()); }
+        state.is_playing = playing;
+        state.is_paused = paused;
+        control_actions::handle_unity_command(&id, &mut state, &mut app, None);
+        assert!(crate::skinning_3d::drop_gltf_model(&tree, &mut state, &mut app, None, [0.0; 2], "InspMeshField", &path));
+        assert_eq!(binding(&app), original);
+    }
+    state.is_paused = false;
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+    control_actions::handle_unity_command("SkinFilter_Rebind", &mut state, &mut app, None);
+    assert_eq!(state.component_search.model_anchor, Some("CompMenu_MeshFilter"));
+    state.refresh_assets();
+    assert_eq!(state.open_menu, OpenMenu::None);
+    let tree = reveal(&mut app, &mut state, "InspMeshField", 200.0, 720.0);
+    click(&tree, &mut input, &mut state, &mut app, "InspMeshField", 0.5);
+    assert_eq!(state.open_menu, OpenMenu::MeshPick);
+    assert!(component_search::text(&mut state, "assets RUNN"));
+    assert_eq!(component_search::focused(&state, &app), Some(id));
+    enter(&mut state, &mut app);
+    let expected = SerializedSkinnedMesh3D { model_path: "assets/Runner.gltf".into(), model_guid: Some(guid), ..original.clone() };
+    assert_eq!(binding(&app), expected);
+    assert_eq!(app.world.get::<MeshRenderer>(other).unwrap(), &MeshRenderer::default());
+    assert_eq!(app.world.get::<MeshRenderer>(entity).unwrap().base_color, color);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 1);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Rebind Skinned Mesh 3D"));
+    assert_eq!(binding(&app), original);
+    state.redo(&mut app).unwrap();
+    assert_eq!(binding(&app), expected);
+    let file = stage.path().join("assets/Rebound.mscene.bin");
+    me_scene::save_scene_bin(&file, &me_scene::capture_scene_document(&mut app.world, "Rebound")).unwrap();
+    state.open_scene_document(&file, &mut app).unwrap();
+    state.select_by_name(&mut app, "Target");
+    let restored = state.selected.unwrap();
+    assert_eq!(SerializedSkinnedMesh3D::from(app.world.get::<SkinnedMesh3D>(restored).unwrap()), expected);
+    assert_eq!(app.world.get::<MeshRenderer>(restored).unwrap().base_color, color);
+    assert!((app.world.get::<SkinMatrices>(restored).unwrap().palette[0].cols[3][0] - 0.4).abs() < 1e-4);
+}
+
+#[test]
 fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
+    for field in ["Slot_Skin3dModel", "InspMeshField"] { drag_rebind(field); }
+}
+
+fn drag_rebind(field: &str) {
     let stage = stage();
     let replacement = model(stage.path(), "Replacement", 1.0);
     let mut state = EditorState::for_project(stage.path().to_owned(), stage.path().join("assets"));
@@ -250,7 +452,9 @@ fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     let entity = app.world.spawn((SkinnedMesh3D::from(&missing), MeshRenderer::default(), SceneName("Bar".into()), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
     state.select_entity(Some(entity), &app);
     state.sync_after_scene_edit(&mut app);
-    let mut tree = reveal(&mut app, &mut state, "Slot_Skin3dModel", 200.0, 640.0);
+    let mut tree = reveal(&mut app, &mut state, field, 200.0, 640.0);
+    assert!(tree.iter().any(|(_, node)| node.name.starts_with("MeshFilterCard::missing")));
+    assert!(!tree.iter().any(|(_, node)| node.name.starts_with("MrWorldBounds")));
     assert!(find_rect(&tree, "Btn_Skin3dRebind").is_some());
     assert_eq!(badge(&app, &state, entity).unwrap().1, pk::ERR);
     let index = state.project_items().iter().position(|entry| entry.path == replacement)
@@ -274,8 +478,7 @@ fn skin3d_ui_missing_model_drag_rebind_restores_and_undoes_binding() {
     input.cursor_px = cursor;
     input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
     assert_eq!(state.focus_panel, FocusPanel::Hierarchy);
-    let slot = rect(&tree, "Slot_Skin3dModel");
-    assert_eq!(hover_name(&tree, slot.x + slot.width * 0.5, slot.y + slot.height * 0.5), "Slot_Skin3dModel");
+    let slot = rect(&tree, field);
     input.handle_cursor_moved(slot.x + slot.width * 0.5, slot.y + slot.height * 0.5, Some(&tree), &mut state, &mut app);
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
     let skin = app.world.get::<SkinnedMesh3D>(entity).unwrap();

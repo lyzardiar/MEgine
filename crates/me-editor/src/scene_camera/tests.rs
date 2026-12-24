@@ -426,7 +426,7 @@ fn scene_placement_prefab_release_uses_root_pivot_and_keeps_children() {
     let at = [view.x + view.width * 0.7, view.y + view.height * 0.45];
     let expected = placement_point(&mut editor.app, &editor.state, at, view, None).unwrap();
     editor.input.active_drag = Some(crate::controls::ActiveDrag::SpriteAsset { source: None, path: asset.path, key: None, folder: false,
-        deferred_click: None, start: [0.0, 0.0], moved: true });
+        deferred_click: None, inspector: None, start: [0.0, 0.0], moved: true });
     editor.input.cursor_px = at;
     editor.input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut editor.state, &mut editor.app, None);
     let root = editor.state.selected.unwrap();

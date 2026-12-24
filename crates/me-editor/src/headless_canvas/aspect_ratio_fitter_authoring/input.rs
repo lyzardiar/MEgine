@@ -202,7 +202,8 @@ pub(super) fn confirm_envelope(editor: &mut Verification, checks: &mut Vec<Value
     assert!(!ratio_focused(editor), "Tab moves beyond the ratio field without focusing the readouts");
     focus_frame(editor, checks, "Tab next control");
     let next = editor.state.canvas_controls.focus.as_deref().or(editor.state.physics_ui.keyboard_target.as_deref());
-    assert_eq!(next, Some("CompMenu_UiImage"), "Tab skips the Aspect readouts and reaches the Image component menu");
+    let menu = crate::inspector_image_fill::gradient::MENU;
+    assert_eq!(next, Some(menu), "Tab must skip the Aspect readouts and focus the Image menu");
     tap(editor, KeyCode::Tab);
     assert_eq!(editor.state.canvas_controls.focus.as_deref(), Some("UiImgSpritePickBtn"), "Tab reaches the Image sprite picker");
     let tree = editor.tree();

@@ -102,17 +102,17 @@ fn clipboard_paste_and_duplicate_keep_nested_ui_scripts_and_independent_referenc
     state.duplicate_selected(&mut app);
     let duplicate = state.selected.unwrap();
     assert_ne!(duplicate, root);
-    assert_eq!(app.world.get::<SceneName>(duplicate).unwrap().0, "Panel_Copy");
-    let duplicate_text = assert_tree(&app, duplicate, Some(parent), parent, 1.2);
+    assert_eq!(app.world.get::<SceneName>(duplicate).unwrap().0, "Panel (1)");
+    let duplicate_text = assert_tree(&app, duplicate, Some(parent), parent, 0.0);
     assert_ne!(duplicate_text, text);
     state.paste_entity(false, &mut app);
     let pasted = state.selected.unwrap();
-    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel_Paste");
-    let pasted_text = assert_tree(&app, pasted, None, parent, 0.8);
+    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel (2)");
+    let pasted_text = assert_tree(&app, pasted, Some(parent), parent, 0.0);
     assert_ne!(pasted_text, text);
     assert_ne!(pasted_text, duplicate_text);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 2);
-    assert_eq!(state.undo(&mut app).as_deref(), Some("paste_entity"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Paste"));
     assert!(app.world.get_entity(pasted_text).is_err());
     assert_eq!(state.undo(&mut app).as_deref(), Some("Duplicate Entity"));
     assert!(app.world.get_entity(duplicate_text).is_err());
@@ -135,7 +135,7 @@ fn cut_then_paste_as_child_uses_one_undo_step_per_command_and_replays_both() {
     assert_eq!(state.script_ui.reveal_hierarchy.get(), Some(pasted));
     let pasted_text = assert_tree(&app, pasted, Some(destination), parent, 0.0);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 2);
-    assert_eq!(state.undo(&mut app).as_deref(), Some("paste_entity"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Paste As Child"));
     assert!(app.world.get_entity(pasted).is_err() && app.world.get_entity(pasted_text).is_err());
     assert_eq!(state.undo(&mut app).as_deref(), Some("delete_entity"));
     let restored = named(&mut app, "Panel");
@@ -143,7 +143,7 @@ fn cut_then_paste_as_child_uses_one_undo_step_per_command_and_replays_both() {
     state.redo(&mut app).unwrap();
     assert!(app.world.get_entity(restored).is_err());
     state.redo(&mut app).unwrap();
-    let replayed = named(&mut app, "Panel_Paste");
+    let replayed = named(&mut app, "Panel");
     assert_tree(&app, replayed, Some(destination), parent, 0.0);
 }
 
@@ -197,7 +197,7 @@ fn play_mode_and_locked_prefab_members_block_hierarchy_mutations() {
 
 #[test]
 fn duplicate_keeps_a_live_external_3d_joint_target() {
-    use me_physics::{FixedJoint3D, RuntimeBodyBinding};
+    use me_physics::{FixedJoint3D, RigidBody3D, RuntimeBodyBinding};
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();
     let target = app.world.spawn((LocalTransform::IDENTITY, RigidBody3D::default())).id();
@@ -230,7 +230,7 @@ fn clipboard_history_undo_delete_reconnects_external_script_and_drag_references(
     state.select_entity(Some(restored_again), &app);
     state.paste_entity(true, &mut app);
     let pasted = state.selected.unwrap();
-    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel_Paste");
+    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel (1)");
     assert_eq!(app.world.get::<ScriptComponents>(pasted).unwrap().slots[0].slot_id, slot_id);
     assert_tree(&app, pasted, Some(restored_again), restored_again, 0.0);
 }
@@ -249,11 +249,11 @@ fn clipboard_history_redo_spawn_reconnects_the_exact_external_parent() {
     state.undo(&mut app).unwrap();
     assert!(app.world.get_entity(duplicate).is_err());
     state.redo(&mut app).unwrap();
-    let restored = named(&mut app, "Canvas_Copy");
+    let restored = named(&mut app, "Canvas (1)");
     assert_ne!(restored, duplicate);
     state.select_entity(Some(restored), &app);
     state.paste_entity(true, &mut app);
     let pasted = state.selected.unwrap();
-    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel_Paste");
+    assert_eq!(app.world.get::<SceneName>(pasted).unwrap().0, "Panel (1)");
     assert_tree(&app, pasted, Some(restored), restored, 0.0);
 }

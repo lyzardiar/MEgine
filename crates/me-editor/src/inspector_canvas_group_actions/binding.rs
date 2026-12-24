@@ -41,24 +41,3 @@ pub(crate) fn edit_action_field(state: &mut EditorState, app: &mut App, entity: 
     write_binding(state, app, entity, button);
     true
 }
-
-pub(crate) fn edit_override(state: &mut EditorState, app: &mut App, entity: Entity, name: &str) {
-    let Some(mut button) = app.world.get::<UiButton>(entity).cloned() else { return; };
-    let Binding::SetCanvasGroupState { alpha, interactable, blocks_raycasts, ignore_parent_groups, .. } = &mut button.on_click else { return; };
-    if name == OVERRIDE_ALPHA {
-        *alpha = alpha.is_none().then_some(1.0);
-    } else {
-        let mut changed = false;
-        for ((enable, value, _), field) in BOOLS.into_iter().zip([interactable, blocks_raycasts, ignore_parent_groups]) {
-            if name == enable {
-                *field = field.is_none().then_some(false);
-                changed = true;
-            } else if name == value && let Some(value) = field {
-                *value = !*value;
-                changed = true;
-            }
-        }
-        if !changed { return; }
-    }
-    write_binding(state, app, entity, button);
-}

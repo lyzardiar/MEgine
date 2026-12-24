@@ -1,6 +1,9 @@
 //! UiText font authoring and shared font stack widgets.
 
 mod input;
+mod selection;
+use selection::Shared;
+use crate::inspector_actions::transforms::MIXED;
 pub(crate) mod picker;
 pub(crate) mod widgets;
 
@@ -76,11 +79,12 @@ fn font_caption(app: &App, reference: &FontRef) -> (String, Option<&'static str>
 fn primary_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, stack: &FontStack, project: bool, width: f32, editable: bool) {
     let bridge = bridge::backend(app);
     let caption = |reference: &FontRef| font_caption(app, reference);
+    let shared = Shared::read(state, app, stack, project);
     let primary = if project { ["ProjFontPrimaryPickBtn", "ProjFontPrimaryPingBtn", "ProjFontPrimaryClearBtn"] }
         else { ["UiTextFontPickBtn", "UiTextFontPingBtn", "UiTextFontResetBtn"] };
     let default = if project { stack.fallback.first().map(|font| format!("None · Promotes {}", caption(font).0)).unwrap_or_else(|| "None · EngineBuiltinSans".into()) }
         else { project_primary(app, state) };
-    let (title, issue) = stack.primary.as_ref().map(caption).unwrap_or((default, None));
+    let (title, issue) = if shared.primary_mixed { (MIXED.into(), None) } else { stack.primary.as_ref().map(caption).unwrap_or((default, None)) };
     let line = if project {
         let hdr = row(tree, parent, "FontPrimaryTitle", 20.0, 4.0);
         label(tree, hdr, "FontPrimaryTitle::label", "Primary Font", pk::TEXT);
@@ -88,14 +92,14 @@ fn primary_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorSta
     } else {
         crate::insp_widgets::property_rows(tree, parent, "UiTextFontRow", "Font Asset", 150.0, 4.0).1
     };
-    if !project && stack.primary.is_some() {
+    if !project && !shared.primary_mixed && stack.primary.is_some() {
         let stripe = tree.spawn("UiTextFontRow::override_bar", WidgetKind::Panel,
             UiStyle { width: Some(3.0), height: Some(24.0), absolute_pos: Some([-5.0, 0.0]), corner_radius: 0.0, fill_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default() });
         tree.add_child(line, stripe);
     }
     button(tree, state, line, primary[0], &title, None, editable, issue.is_some());
-    button(tree, state, line, primary[1], "⌖", Some(22.0), stack.primary.is_some() && bridge.is_some(), false);
-    button(tree, state, line, primary[2], if project { "×" } else { "↺" }, Some(22.0), editable && stack.primary.is_some(), false);
+    button(tree, state, line, primary[1], "⌖", Some(22.0), !shared.primary_mixed && stack.primary.is_some() && bridge.is_some(), false);
+    button(tree, state, line, primary[2], if project { "×" } else { "↺" }, Some(22.0), editable && (shared.primary_mixed || stack.primary.is_some()), false);
     if let Some(issue) = issue {
         font_issue(tree, parent, state, issue, project, width, editable);
     }
@@ -105,14 +109,18 @@ pub(crate) fn stack_controls(tree: &mut UiTree, parent: UiNodeId, app: &App, sta
     if project { primary_row(tree, parent, app, state, stack, true, width, editable); }
     let bridge = bridge::backend(app);
     let caption = |reference: &FontRef| font_caption(app, reference);
+    let shared = Shared::read(state, app, stack, project);
+    let count = shared.mixed.len();
     let toggle = if project { "ProjFontStackCountBadge" } else { "Fold_UiTextFallbacks" };
-    let text = format!("{}  {} / 16", if project { "Fallback Fonts" } else { "Fallback Overrides" }, stack.fallback.len());
+    let size = if shared.longest == count { count.to_string() } else { format!("{count}–{}", shared.longest) };
+    let text = format!("{}  {size} / {MAX_FALLBACKS}", if project { "Fallback Fonts" } else { "Fallback Overrides" });
     let header = row(tree, parent, "FontStackHeader", 24.0, 4.0);
     if project { label(tree, header, toggle, &text, pk::HI); }
     else { button(tree, state, header, toggle, &text, None, true, false); }
     if !project && state.font_ui.local_folded { return; }
-    for (i, reference) in stack.fallback.iter().enumerate() {
-        let (title, issue) = caption(reference);
+    for (i, reference) in stack.fallback.iter().take(count).enumerate() {
+        let mixed = shared.mixed[i];
+        let (title, issue) = if mixed { (MIXED.into(), None) } else { caption(reference) };
         let prefix = if project { "ProjFont" } else { "UiTextFb" };
         if project && width >= 460.0 {
             project_row(tree, parent, state, i, stack.fallback.len(), reference, &title, issue, editable, bridge.is_some());
@@ -125,17 +133,18 @@ pub(crate) fn stack_controls(tree: &mut UiTree, parent: UiNodeId, app: &App, sta
         tree.add_child(first, index);
         button(tree, state, first, &format!("{prefix}Pick_{i}"), &title, None, editable, issue.is_some());
         let second = row(tree, group, "FontStackRow::ops", 24.0, 3.0);
-        label(tree, second, "FontStackRow::path", issue.unwrap_or(&reference.path), if issue.is_some() { pk::ERR } else { pk::MUTED });
-        for (suffix, glyph, enabled) in [("Ping", "⌖", bridge.is_some()), ("Up", "↑", editable && i > 0),
-            ("Down", "↓", editable && i + 1 < stack.fallback.len()), ("Remove", "×", editable)] {
+        label(tree, second, "FontStackRow::path", if mixed { MIXED } else { issue.unwrap_or(&reference.path) }, if issue.is_some() { pk::ERR } else { pk::MUTED });
+        for (suffix, glyph, enabled) in [("Ping", "⌖", !mixed && bridge.is_some()), ("Up", "↑", editable && i > 0),
+            ("Down", "↓", editable && i + 1 < count), ("Remove", "×", editable)] {
             button(tree, state, second, &format!("{prefix}{suffix}_{i}"), glyph, Some(22.0), enabled, false);
         }
     }
+    if shared.longest != count { label(tree, parent, "UiTextFbSharedSlots", "Only shared slots are shown", pk::MUTED); }
     let actions = row(tree, parent, "FontStackActions", 24.0, 4.0);
-    button(tree, state, actions, if project { "ProjFontAddFallbackBtn" } else { "UiTextFbAddBtn" }, "+ Add Fallback Font", None, editable && stack.fallback.len() < MAX_FALLBACKS, false);
+    button(tree, state, actions, if project { "ProjFontAddFallbackBtn" } else { "UiTextFbAddBtn" }, if !project && width < 260.0 { "+ Add Font" } else { "+ Add Fallback Font" }, None, editable && shared.longest < MAX_FALLBACKS, false);
     let broken = stack.primary.iter().chain(&stack.fallback).filter(|item| caption(item).1.is_some()).count();
     if project && broken != 0 { button(tree, state, actions, "ProjFontPurgeBrokenBtn", &format!("Remove Broken ({broken})"), None, editable, false); }
-    if !project && !stack.fallback.is_empty() { button(tree, state, actions, "UiTextFbClearAllBtn", "Clear All", Some(60.0), editable, false); }
+    if !project && shared.longest > 0 { button(tree, state, actions, "UiTextFbClearAllBtn", "Clear All", Some(60.0), editable, false); }
 }
 
 fn project_row(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, index: usize, count: usize, reference: &FontRef, title: &str, issue: Option<&str>, editable: bool, locate: bool) {
@@ -178,15 +187,16 @@ fn project_primary(app: &App, state: &EditorState) -> String {
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, entity: Entity, outer_width: f32) {
+    crate::insp_widgets::compact_inspector_section(tree, parent, outer_width);
     let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
     let width = (outer_width - left - right).max(70.0);
     let block = tree.spawn("UiTextFontBlock", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 4.0, width: Some(width), ..Default::default() });
     tree.add_child(parent, block);
     let bridge = bridge::backend(app);
     let stack = bridge::text_stack(app, entity).unwrap_or_default();
-    let editable = bridge.is_some() && !state.is_playing && !state.locked_entities.contains(&entity.to_bits());
+    let editable = bridge.is_some() && selection::writable(state, app, entity);
     stack_controls(tree, block, app, state, &stack, false, width, editable);
-    if let Some(bridge) = &bridge {
+    if let Some(bridge) = &bridge && state.inspected_entities().len() == 1 {
         let glyphs = bridge.missing_glyphs(app, entity);
         if !glyphs.is_empty() {
             let card = card(tree, block, "UiTextMissingGlyphBanner", pk::WARN, WARN_BG);
@@ -265,10 +275,9 @@ pub(crate) fn choose(state: &mut EditorState, app: &mut App, target: Target, ref
         }
         Target::Text(entity, place) => {
             let Some(backend) = bridge::backend(app) else { return; };
-            let Some(mut stack) = bridge::text_stack(app, entity) else { return; };
+            let Some(stack) = bridge::text_stack(app, entity) else { return; };
+            if !Shared::read(state, app, &stack, false).allows(place, &stack) { return; }
             let removing = reference.is_none();
-            if !place.apply(&mut stack, reference) { return; }
-            bridge::deduplicate(&mut stack, |font| backend.resolve(app, font).ok()?.key());
             let label = match place {
                 Placement::Primary if removing => "Reset UI Text Font",
                 Placement::Primary => "Set UI Text Font",
@@ -277,15 +286,13 @@ pub(crate) fn choose(state: &mut EditorState, app: &mut App, target: Target, ref
                 Placement::Replace(_) => "Set UI Text Fallback Font",
                 Placement::Rebind => "Rebind UI Text Font GUID",
             };
-            commit(state, app, entity, stack, label);
+            selection::edit(state, app, entity, label, |app, stack| {
+                if place == Placement::Rebind && !stack.primary.as_ref().zip(reference.as_ref()).is_some_and(|(a, b)| a.path == b.path) { return false; }
+                if place.apply(stack, reference.clone()) { bridge::deduplicate(stack, |font| backend.resolve(app, font).ok()?.key()); }
+                true
+            });
         }
     }
-}
-
-fn commit(state: &mut EditorState, app: &mut App, entity: Entity, stack: FontStack, label: &str) {
-    if state.is_playing || state.locked_entities.contains(&entity.to_bits()) || state.inspected_entity() != Some(entity) { return; }
-    if bridge::text_stack(app, entity).is_none_or(|old| old == stack) { return; }
-    if let Some(edit) = bridge::text_edit(app, entity, stack) { crate::canvas_ops::edit_components(state, app, entity, label, [edit]); }
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
@@ -300,18 +307,24 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     }
     if !id.starts_with("UiTextFont") && !id.starts_with("UiTextFb") && id != "UiTextMissingGlyphAddBtn" { return false; }
     state.font_ui.focus = Some(id.into());
-    let Some(mut stack) = bridge::text_stack(app, entity) else { return true; };
+    let Some(stack) = bridge::text_stack(app, entity) else { return true; };
+    let shared = Shared::read(state, app, &stack, false);
+    if id == "UiTextFontPingBtn" && shared.primary_mixed || indexed(id, false).is_some_and(|(op, index)| op == "Ping" && shared.mixed.get(index) != Some(&false)) { return true; }
     if locate(id, state, app, &stack) { return true; }
-    if state.is_playing || state.locked_entities.contains(&entity.to_bits()) { return true; }
-    if let Some(place) = picker_action(id, false) { return open_picker(state, Target::Text(entity, place), id); }
-    if change_stack(id, &mut stack, false, app) {
-        commit(state, app, entity, stack, match id {
-            "UiTextFbClearAllBtn" => "Clear UI Text Fallback Fonts",
-            _ if id.starts_with("UiTextFbRemove_") => "Remove UI Text Fallback Font",
-            _ if id.starts_with("UiTextFb") => "Reorder UI Text Fallback Fonts",
-            _ => "Reset UI Text Font",
-        });
+    if !selection::writable(state, app, entity) { return true; }
+    if let Some(place) = picker_action(id, false) {
+        if shared.allows(place, &stack) && bridge::backend(app).is_some() { open_picker(state, Target::Text(entity, place), id); }
+        return true;
     }
+    let label = match id {
+        "UiTextFbClearAllBtn" => "Clear UI Text Fallback Fonts",
+        _ if id.starts_with("UiTextFbRemove_") => "Remove UI Text Fallback Font",
+        _ if id.starts_with("UiTextFb") => "Reorder UI Text Fallback Fonts",
+        _ => "Reset UI Text Font",
+    };
+    selection::edit(state, app, entity, label, |app, stack| {
+        change_stack(id, stack, false, app) || matches!(id, "UiTextFontResetBtn" | "UiTextFontRestoreDefaultBtn")
+    });
     true
 }
 
@@ -348,17 +361,24 @@ pub(crate) fn build_sources(tree: &mut UiTree, app: &App, state: &EditorState, p
     }
 }
 
-pub(crate) fn drop_asset(state: &mut EditorState, app: &mut App, id: &str, path: &std::path::Path) -> bool {
+pub(crate) fn drop_asset(state: &mut EditorState, app: &mut App, id: &str, path: &std::path::Path, owners: Option<&(Vec<Entity>, u64)>) -> bool {
     if !crate::font_importer::recognizes(path) { return false; }
     let target = match id {
-        "UiTextFontPickBtn" => state.inspected_entity().map(|entity| Target::Text(entity, Placement::Primary)),
+        _ if picker_action(id, false).is_some() => {
+            if !owners.is_some_and(|(set, revision)| state.inspected_entities() == set && *revision == state.asset_index_revision) || !path.is_file() {
+                state.status_message = "Font drop cancelled because the selection or Project contents changed".into();
+                return true;
+            }
+            let Some(place) = picker_action(id, false).filter(|place| *place != Placement::Rebind) else { return true; };
+            state.inspected_entity().map(|entity| Target::Text(entity, place))
+        }
         "ProjFontPrimaryPickBtn" if font_settings_ui::active(state) => Some(Target::Project(Placement::Primary)),
         _ => None,
     };
     let Some(target) = target else { return false; };
     let Some(backend) = bridge::backend(app) else { return true; };
     let relative = state.rel_path(path);
-    if let Some(face) = backend.choices(app).into_iter().find(|face| face.reference.path == relative) {
+    if let Some(face) = backend.choices(app).into_iter().find(|face| face.reference.path == relative && face.key().is_some()) {
         choose(state, app, target, Some(face.reference));
     }
     true

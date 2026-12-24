@@ -129,7 +129,7 @@ impl Editor {
         self.click_at(at);
         self.hide_menu();
         let spawned = self.snapshot();
-        let entity = spawned.entities.iter().find(|record| record.name.starts_with("SpotLight_")).ok_or("Spot Light menu did not spawn an entity")?;
+        let entity = spawned.entities.iter().find(|record| record.name == "Spot Light").ok_or("Spot Light menu did not spawn an entity")?;
         let payload = fixture::spot(entity)?.ok_or("Spot Light menu did not attach a SpotLight")?;
         require(spawned.entities.len() == before.entities.len() + 1 && entity.point_light.is_none() && entity.dir_light.is_none()
             && entity.translation[1] == 3.0 && (Quat::from_array(entity.rotation) * Vec3::NEG_Z).distance(Vec3::NEG_Y) < 1e-5

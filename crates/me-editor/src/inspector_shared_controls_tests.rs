@@ -6,6 +6,9 @@ use me_ui::{DockNode, DockTab, SplitAxis, UiNode, UiRect, UiTree, WidgetKind};
 use std::path::Path;
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
+#[path = "inspector_edit_tests.rs"]
+mod inspector_edits;
+
 struct Probe {
     app: App,
     state: EditorState,
@@ -92,6 +95,13 @@ fn bottom(rect: UiRect) -> f32 { rect.y + rect.height }
 fn center(rect: UiRect) -> [f32; 2] { [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5] }
 fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1.0, "{a} vs {b}"); }
 
+fn label_fits(tree: &UiTree, id: &str) {
+    let label = node(tree, id);
+    let WidgetKind::Label { text, font_size } = &label.kind else { panic!("{id} is not text"); };
+    let width = crate::kit::measure(text, *font_size, label.style.font);
+    assert!(width <= label.computed_rect.width + 0.1, "{id}: {text} takes {width}px in {}px", label.computed_rect.width);
+}
+
 const CANVAS: &str = "assets/canvas-2d-mvp/scenes/Main.mscene.ron";
 
 #[path = "inspector_shared_controls_tests/textures.rs"]
@@ -126,4 +136,19 @@ fn isolated_identity_sprite(p: &mut Probe) -> (me_project::StagingDir, std::path
     let path = assets.join("sprite.png");
     image::RgbaImage::new(16, 16).save(&path).unwrap();
     (project, path)
+}
+
+#[test]
+fn inspector_virtual_camera_add_search_and_undo() {
+    let mut p = Probe::new(320.0, "HeroSphere", None);
+    assert!(crate::workspace::find_rect(&p.tree(), "VirtualCamera2D_Section").is_none());
+    p.click("OpenAddCompBtn");
+    assert!(crate::component_search::text(&mut p.state, "virtual camera"));
+    assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some(crate::inspector_virtual_camera_2d::ADD));
+    p.tap(KeyCode::Enter);
+    assert!(p.app.world.get::<me_render::VirtualCamera2D>(p.entity).is_some());
+    p.click("Virtual2D_Fold");
+    assert!(crate::workspace::find_rect(&p.tree(), "VirtualCamera2D_Section").is_none());
+    p.state.undo(&mut p.app).unwrap();
+    assert!(p.app.world.get::<me_render::VirtualCamera2D>(p.entity).is_none());
 }

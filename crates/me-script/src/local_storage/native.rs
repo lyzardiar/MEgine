@@ -99,7 +99,7 @@ impl Store {
         let bytes = read_bytes(&folder.join("values-v1.json"))?;
         let mut values = LocalValues::default();
         if let Some(bytes) = &bytes {
-            let entries: BTreeMap<String, String> = serde_json::from_slice(bytes)?;
+            let entries = crate::sourcemap::json::parse_string_map(bytes).map_err(|e| invalid(e.0))?;
             for (key, value) in entries {
                 if !values.set(&key, Some(&value)) { return Err(invalid("project storage exceeds quota")); }
             }
@@ -118,8 +118,8 @@ impl Store {
         regular(&lock_path)?;
         let lock = fs::OpenOptions::new().create(true).truncate(false).read(true).write(true).open(&lock_path)?;
         lock.try_lock().map_err(io::Error::other)?;
-        let entries = values.entries.iter().map(|(key, value)| (key, value.as_ref())).collect::<BTreeMap<_, _>>();
-        let bytes = serde_json::to_vec(&entries)?;
+        let entries = values.entries.iter().map(|(key, value)| (key.as_str(), value.as_ref())).collect::<BTreeMap<_, _>>();
+        let bytes = crate::sourcemap::json::encode_string_map(entries);
         let fingerprint = blake3::hash(&bytes);
         atomic_bytes_checked(&path, &self.folder, &bytes, self.fingerprint.is_some(), || {
             let disk = read_bytes(&path).map_err(|e| ProjectError::at("LocalStorageRead", &path, e))?;

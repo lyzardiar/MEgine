@@ -1,15 +1,13 @@
 //! CanvasGroup Inspector commands, authored edits, and transient alpha preview.
 
 use crate::canvas_ops::edit_components;
-use crate::menu_engine::{MenuEntry, item_ex};
-use crate::state::{EditorState, OpenMenu};
+use crate::state::EditorState;
 use me_app::App;
 use me_ecs::{Entity, World};
 use me_scene::{ButtonClickBinding as Binding, CanvasGroup, RectTransform, UiButton};
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_ui::UiRect;
 use me_ui::normalize_group_alpha;
-use me_ui::icons::lucide as ic;
 
 mod binding;
 pub(crate) use binding::{ACTION_ALPHA, BINDING_NAME, BOOLS, OVERRIDE_ALPHA, edit_action_field, new_binding};
@@ -17,8 +15,6 @@ pub(crate) use binding::{ACTION_ALPHA, BINDING_NAME, BOOLS, OVERRIDE_ALPHA, edit
 pub(crate) const FOLD: &str = "Fold_CanvasGroup";
 pub(crate) const MENU: &str = "CompMenu_CanvasGroup";
 pub(crate) const ADD: &str = "Add2D_CanvasGroup";
-const RESET: &str = "Reset2D_CanvasGroup";
-const REMOVE: &str = "Remove2D_CanvasGroup";
 pub(crate) const SLIDER: &str = "CanvasGroupAlphaSlider";
 pub(crate) const ALPHA: &str = "CanvasGroupAlpha";
 pub(crate) const CHECKS: [&str; 3] = ["CanvasGroupInteractableToggle", "CanvasGroupBlocksRaycastsToggle", "CanvasGroupIgnoreParentToggle"];
@@ -42,33 +38,18 @@ pub(crate) fn alpha_draft(text: &str) -> Option<f32> {
     text.trim().parse::<f32>().ok().filter(|value| value.is_finite()).map(normalize_group_alpha)
 }
 
-pub(crate) fn add_entry(world: &World, entity: Option<Entity>, enabled: bool) -> MenuEntry {
-    let added = entity.is_some_and(|e| world.get::<CanvasGroup>(e).is_some());
-    item_ex(ADD, Some(ic::LAYERS), "Canvas Group", if added { "Already added" } else { "" }, enabled && !added, false)
-}
-
-pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
-    if picker != MENU { return None; }
-    let entity = state.inspected_entity()?;
-    let group = app.world.get::<CanvasGroup>(entity)?;
-    let editable = !state.is_playing && !state.locked_entities.contains(&entity.to_bits());
-    Some(vec![item_ex(RESET, None, "Reset", "", editable && *group != CanvasGroup::default(), false),
-        item_ex(REMOVE, None, "Remove Component", "", editable, false)])
-}
-
-fn add(state: &mut EditorState, app: &mut App, entity: Entity, exempt: bool) {
-    if state.is_playing || app.world.get::<CanvasGroup>(entity).is_some() { return; }
+fn add_exempt(state: &mut EditorState, app: &mut App, entity: Entity) {
+    if state.is_playing || state.is_paused || app.world.get::<CanvasGroup>(entity).is_some() { return; }
     let mut edits = Vec::with_capacity(2);
     if app.world.get::<RectTransform>(entity).is_none() { edits.push(Edit::Rect(Some(RectTransform::default()))); }
-    edits.push(Edit::CanvasGroup(Some(CanvasGroup { ignore_parent_groups: exempt, ..Default::default() })));
-    let label = if exempt { "Exempt From Parent Canvas Groups" } else { "Add Canvas Group" };
-    edit_components(state, app, entity, label, edits);
+    edits.push(Edit::CanvasGroup(Some(CanvasGroup { ignore_parent_groups: true, ..Default::default() })));
+    edit_components(state, app, entity, "Exempt From Parent Canvas Groups", edits);
     state.canvas_fields_folded.remove(FOLD);
     state.set_rect_tool(true);
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
-    if !matches!(name, MENU | ADD | RESET | REMOVE | PING | ADD_EXEMPT | QUICK_EXEMPT | RESTORE) && !is_check(name) { return false; }
+    if !matches!(name, PING | ADD_EXEMPT | QUICK_EXEMPT | RESTORE) && !is_check(name) { return false; }
     if name == PING {
         if let Some(source) = super::inspector_canvas_group::feedback(&app.world, entity).ping() {
             crate::canvas_binding_ui::select_in_hierarchy(state, app, source);
@@ -76,24 +57,13 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         return true;
     }
     if state.locked_entities.contains(&entity.to_bits()) { return true; }
-    if name == MENU {
-        state.canvas_picker = Some(MENU.into());
-        state.canvas_picker_page = 0;
-        state.open_menu = OpenMenu::CanvasPicker;
+    if name == ADD_EXEMPT {
+        if super::inspector_canvas_group::feedback(&app.world, entity).constrained() { add_exempt(state, app, entity); }
         return true;
     }
-    if name == ADD || name == ADD_EXEMPT {
-        if name == ADD || super::inspector_canvas_group::feedback(&app.world, entity).constrained() { add(state, app, entity, name == ADD_EXEMPT); }
-        return true;
-    }
-    if binding::is_check(name) { binding::edit_override(state, app, entity, name); return true; }
+    if binding::is_check(name) { crate::inspector_2d_actions::button::toggle(state, app, entity, name); return true; }
     let Some(mut group) = app.world.get::<CanvasGroup>(entity).copied() else { return true; };
     let label = match name {
-        RESET if !state.is_playing => { group = CanvasGroup::default(); "Reset Canvas Group" }
-        REMOVE if !state.is_playing => {
-            edit_components(state, app, entity, "Remove Canvas Group", [Edit::CanvasGroup(None)]);
-            return true;
-        }
         RESTORE => { group = CanvasGroup { ignore_parent_groups: group.ignore_parent_groups, ..Default::default() }; "Restore Canvas Group" }
         QUICK_EXEMPT => { group.ignore_parent_groups = true; "Edit Canvas Group" }
         _ if name == CHECKS[0] => { group.interactable = !group.interactable; "Edit Canvas Group" }

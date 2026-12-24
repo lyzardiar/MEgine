@@ -434,6 +434,7 @@ mod tests {
                 key: None,
                 folder: false,
                 deferred_click: None,
+                inspector: None,
                 start: [50., 30.],
                 moved: true,
             },

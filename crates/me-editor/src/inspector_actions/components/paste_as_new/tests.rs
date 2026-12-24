@@ -185,6 +185,7 @@ fn paste_as_new_renderer_across_projects_rebinds_both_slots_in_one_edit() {
     let refs = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: None, path: "assets/base.png".into() }),
         normal: Some(MeshTextureRef { guid: None, path: "assets/normal.png".into() }),
+        ..Default::default()
     };
     let source = app.world.spawn((LocalTransform::IDENTITY, mesh, refs.clone())).id();
     let owner = app.world.spawn(LocalTransform::IDENTITY).id();

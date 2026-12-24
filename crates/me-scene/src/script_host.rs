@@ -1,24 +1,28 @@
 //! Authored scene access shared by the Editor and Player script sessions.
 
-use crate::{DropdownOption, SceneName, UiButton, UiCanvas, UiDropdown, UiImage, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
+use crate::{DropdownOption, SceneName, UiCanvas, UiDropdown, UiImage, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
 #[cfg(not(target_arch = "wasm32"))]
 use me_audio::{AudioEngine, AudioSource, MixerCurve, MixerGroupId, MixerGroupRef};
 #[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
-use me_ecs::{DetectChangesMut, Entity, ParentEntity, World};
-use me_physics::{OneWayPlatform2D, FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
-use me_render::{Light2D, Light2DKind, SpriteRenderer};
+use me_ecs::{Entity, World};
+use me_physics::{FixedJoint2D, HingeJoint2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
+use me_render::SpriteRenderer;
 use me_script::localization_api::{BindingWrite, Param};
-use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
+use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
 #[cfg(not(target_arch = "wasm32"))]
 use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup, ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
 
 mod drag_drop;
+mod physics_2d_queries;
 mod physics_3d;
 mod joints_3d;
+mod runtime_commands;
 mod snapshot_access;
 mod virtual_list;
+#[cfg(test)]
+mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod audio_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -44,309 +48,6 @@ impl SceneScriptHost {
 
     pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
         world.get_resource_or_insert_with(drag_drop::CanvasDropRuntimeCounts::default).0.insert(zone, count);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::CanvasGroup;
-    use me_ecs::{LocalTransform, SceneActive, WorldTransform};
-    use me_physics::Collider2D;
-    use me_script::{CanvasGroupState, CanvasGroupWrite};
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn one_shot_2d_checks_source_and_parent_again_at_commit() {
-        let host = SceneScriptHost;
-        let mut world = World::new();
-        let parent = world.spawn(SceneActive(true)).id();
-        let actor = world.spawn((AudioSource { spatial: false, ..Default::default() }, ParentEntity(parent))).id();
-        world.insert_non_send(AudioEngine::new_headless());
-        assert!(host.audio_clip_duration_2d(&world, actor).is_none());
-        world.get_mut::<AudioSource>(actor).unwrap().clip = me_audio::AudioClipRef::BuiltIn("beep".into());
-        assert!(host.audio_clip_duration_2d(&world, actor).is_some());
-        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
-        assert!(host.audio_clip_duration_2d(&world, actor).is_none());
-        let play = ScriptAudioCommand::PlayOneShot2D(actor, 0.5);
-        host.apply_audio_command(&mut world, play.clone());
-        let mut samples = [0.0; 1200];
-        let render = |world: &mut World, samples: &mut [f32]| {
-            world.get_non_send_mut::<AudioEngine>().unwrap().render_mock_into(samples);
-            samples.iter().fold(0_f32, |v, sample| v.max(sample.abs()))
-        };
-        assert_eq!(render(&mut world, &mut samples), 0.0);
-        world.get_mut::<SceneActive>(parent).unwrap().0 = true;
-        host.apply_audio_command(&mut world, play);
-        assert!(render(&mut world, &mut samples) > 0.05);
-        world.get_mut::<AudioSource>(actor).unwrap().spatial = true;
-        assert!(host.audio_clip_duration_2d(&world, actor).is_none());
-    }
-
-    #[cfg(not(target_arch = "wasm32"))]
-    #[test]
-    fn controlled_2d_binds_source_only_at_play_and_tracks_native_completion() {
-        let host = SceneScriptHost;
-        let mut world = World::new();
-        let parent = world.spawn(SceneActive(false)).id();
-        let source = world.spawn((AudioSource {
-            spatial: false, clip: me_audio::AudioClipRef::BuiltIn("beep".into()), ..Default::default()
-        }, ParentEntity(parent))).id();
-        world.insert_non_send(AudioEngine::new_headless());
-        let vm = std::sync::Arc::new(());
-        let key = ScriptVoice { owner: std::sync::Arc::downgrade(&vm), slot: 1 };
-        let send = |world: &mut World, action| host.apply_audio_command(world, ScriptAudioCommand::Voice2D(key.clone(), action));
-        use ScriptVoiceAction::*;
-        send(&mut world, Play(source, 0.9, true));
-        assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Stopped);
-        world.get_mut::<SceneActive>(parent).unwrap().0 = true;
-        send(&mut world, Play(source, 0.9, true));
-        assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Playing);
-        send(&mut world, Pause);
-        world.get_non_send_mut::<AudioEngine>().unwrap().advance_mock(1.0);
-        assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Paused);
-        send(&mut world, Resume);
-        send(&mut world, Update(0.4, false));
-        assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Playing);
-        world.get_non_send_mut::<AudioEngine>().unwrap().advance_mock(1.0);
-        assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Stopped);
-        send(&mut world, Play(source, 1.0, true));
-        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
-        send(&mut world, Stop);
-        assert_eq!(host.audio_voice_state(&world, &key), ScriptVoiceState::Stopped);
-    }
-
-    #[test]
-    fn scene_node_api_text_color_reads_ui_text_independently_of_ui_image() {
-        let mut world = World::new();
-        let host = SceneScriptHost;
-        let node = world.spawn(UiImage::default()).id();
-        assert_eq!(host.get_text_color(&world, node), None);
-        world.entity_mut(node).insert(UiText { color: [0.25, 0.5, 0.75, 0.375], ..Default::default() });
-        assert_eq!(host.get_text_color(&world, node), Some([0.25, 0.5, 0.75, 0.375]));
-        let tint = [0.1, 0.2, 0.3, 0.0];
-        host.apply_runtime_command(&mut world, node, ScriptRuntimeCommand::TextColor(tint));
-        assert_eq!(world.get::<UiText>(node).unwrap().color, tint);
-        assert_eq!(host.get_text_color(&world, node), Some(tint));
-        assert_eq!(world.get::<UiImage>(node).unwrap().color, UiImage::default().color);
-    }
-
-    #[test]
-    fn scene_node_api_image_color_reads_local_tint_and_preserves_zero_alpha() {
-        let mut world = World::new();
-        let host = SceneScriptHost;
-        let node = world.spawn(LocalTransform::IDENTITY).id();
-        assert_eq!(host.get_image_color(&world, node), None);
-        world.entity_mut(node).insert(UiImage { color: [-0.5, 1.25, f32::NAN, 0.375], ..Default::default() });
-        assert_eq!(host.get_image_color(&world, node), Some([0.0, 1.0, 1.0, 0.375]));
-        let tint = [0.25, 0.5, 0.75, 0.0];
-        host.apply_runtime_command(&mut world, node, ScriptRuntimeCommand::ImageColor(tint));
-        assert_eq!(host.get_image_color(&world, node), Some(tint));
-    }
-
-    #[test]
-    fn fixed_rect_preserves_anchored_position_and_skips_stretched_axes() {
-        let mut world = World::new();
-        let host = SceneScriptHost;
-        let node = world.spawn(LocalTransform::IDENTITY).id();
-        let value = ScriptFixedRect::new([0.0, 240.0, 1.0, 0.0]).unwrap();
-        assert_eq!(host.get_fixed_rect(&world, node), None);
-        assert!(!host.set_fixed_rect(&mut world, node, value));
-
-        let rect = crate::RectTransform {
-            anchor_min: [0.25, 1.0], anchor_max: [0.25, 1.0],
-            anchored_position: [-12.0, 35.0], rotation_degrees: 40.0, ..Default::default()
-        };
-        world.entity_mut(node).insert(rect);
-        assert_eq!(host.get_fixed_rect(&world, node).unwrap().components(), [100.0, 100.0, 0.5, 0.5]);
-        assert!(host.set_fixed_rect(&mut world, node, value));
-        assert!(!host.set_fixed_rect(&mut world, node, value));
-        assert_eq!(host.get_fixed_rect(&world, node), Some(value));
-        assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), crate::RectTransform {
-            size_delta: [0.0, 240.0], pivot: [1.0, 0.0], ..rect
-        });
-        assert_eq!(*world.get::<LocalTransform>(node).unwrap(), LocalTransform::IDENTITY);
-
-        for anchor_max in [[1.0, 1.0], [0.25, 0.5]] {
-            let stretched = crate::RectTransform { anchor_max, ..rect };
-            world.entity_mut(node).insert(stretched);
-            assert_eq!(host.get_fixed_rect(&world, node), None);
-            assert!(!host.set_fixed_rect(&mut world, node, value));
-            assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), stretched);
-        }
-    }
-
-    #[test]
-    fn scene_node_api_rect_rotation_changes_only_canvas_angle() {
-        let mut world = World::new();
-        let host = SceneScriptHost;
-        let node = world.spawn(LocalTransform::IDENTITY).id();
-        assert_eq!(host.get_rect_rotation(&world, node), None);
-        assert!(!host.set_rect_rotation(&mut world, node, 45.0));
-        let rect = crate::RectTransform { anchored_position: [-12.0, 7.0], rotation_degrees: 15.0, ..Default::default() };
-        world.entity_mut(node).insert(rect);
-        assert_eq!(host.get_rect_rotation(&world, node), Some(15.0));
-        assert!(host.set_rect_rotation(&mut world, node, -450.0));
-        assert!(!host.set_rect_rotation(&mut world, node, -450.0));
-        assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), crate::RectTransform { rotation_degrees: -450.0, ..rect });
-        assert_eq!(*world.get::<LocalTransform>(node).unwrap(), LocalTransform::IDENTITY);
-    }
-
-    #[test]
-    fn scene_node_api_anchored_position_changes_only_rect_offset() {
-        let mut world = World::new();
-        let host = SceneScriptHost;
-        let node = world.spawn(LocalTransform::IDENTITY).id();
-        let position = [-18.5, 74.0];
-        assert_eq!(host.get_anchored_position(&world, node), None);
-        assert!(!host.set_anchored_position(&mut world, node, position));
-        let rect = crate::RectTransform { pivot: [0.25, 0.5], rotation_degrees: 15.0, ..Default::default() };
-        world.entity_mut(node).insert(rect);
-        assert!(host.set_anchored_position(&mut world, node, position));
-        assert!(!host.set_anchored_position(&mut world, node, position));
-        assert_eq!(host.get_anchored_position(&world, node), Some(position));
-        assert_eq!(*world.get::<crate::RectTransform>(node).unwrap(), crate::RectTransform { anchored_position: position, ..rect });
-        assert_eq!(*world.get::<LocalTransform>(node).unwrap(), LocalTransform::IDENTITY);
-    }
-
-    #[test]
-    fn one_way_runtime_commands_apply_and_revalidate_live_scene() {
-        use ScriptRuntimeCommand::{AllowOneWayPassThrough2D, ClearOneWayPassThrough2D};
-        let mut world = World::new();
-        world.insert_resource(PhysicsWorld2D::default());
-        let host = SceneScriptHost;
-        let actor = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default())).id();
-        let parent = world.spawn(SceneActive(true)).id();
-        let platform = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default(), OneWayPlatform2D::default(), ParentEntity(parent))).id();
-        let accepts = |world: &World| world.resource::<PhysicsWorld2D>().is_one_way_pass_through_active(platform, actor);
-        let request = |world: &mut World| host.apply_runtime_command(world, actor, AllowOneWayPassThrough2D { platform: Some(platform), duration_sec: 0.0 });
-        assert_eq!(host.one_way_support_2d(&world, actor), ScriptOneWaySupport2D::Actor);
-        assert_eq!(host.one_way_support_2d(&world, platform), ScriptOneWaySupport2D::Platform);
-        request(&mut world);
-        assert!(accepts(&world));
-        host.apply_runtime_command(&mut world, actor, ClearOneWayPassThrough2D);
-        assert!(!accepts(&world));
-
-        world.get_mut::<Collider2D>(actor).unwrap().is_sensor = true;
-        request(&mut world);
-        assert!(!accepts(&world));
-        world.get_mut::<Collider2D>(actor).unwrap().is_sensor = false;
-        world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = false;
-        request(&mut world);
-        assert!(!accepts(&world));
-        world.get_mut::<OneWayPlatform2D>(platform).unwrap().enabled = true;
-        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
-        request(&mut world);
-        assert!(!accepts(&world));
-
-        assert!(world.despawn(platform));
-        let replacement = world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, Collider2D::default(), OneWayPlatform2D::default())).id();
-        request(&mut world);
-        let physics = world.resource::<PhysicsWorld2D>();
-        assert!(!physics.is_one_way_pass_through_active(platform, actor));
-        assert!(!physics.is_one_way_pass_through_active(replacement, actor));
-    }
-
-    #[test]
-    fn sorting_group_adapter_updates_only_attached_components_and_tracks_actual_changes() {
-        use me_render::SortingGroup;
-        use me_script::{SortingGroupState, SortingGroupWrite};
-
-        let mut world = World::new();
-        let group = world.spawn(SortingGroup::default()).id();
-        let plain = world.spawn_empty().id();
-        let stale = world.spawn(SortingGroup::default()).id();
-        assert!(world.despawn(stale));
-        let host = SceneScriptHost;
-
-        assert_eq!(host.get_sorting_group(&world, group), Some(SortingGroupState { enabled: true, sorting_layer: "Default".into(), order_in_layer: 0, sort_at_root: false }));
-        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Enabled(false)), Some(true));
-        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Layer(" 未知层 ".into())), Some(true));
-        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Order(i32::MIN)), Some(true));
-        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::SortAtRoot(true)), Some(true));
-        assert_eq!(host.get_sorting_group(&world, group), Some(SortingGroupState { enabled: false, sorting_layer: " 未知层 ".into(), order_in_layer: i32::MIN, sort_at_root: true }));
-
-        world.clear_trackers();
-        assert_eq!(host.apply_sorting_group(&mut world, group, SortingGroupWrite::Order(i32::MIN)), Some(false));
-        assert_eq!(world.query_filtered::<Entity, me_ecs::Changed<SortingGroup>>().iter(&world).count(), 0);
-        for entity in [plain, stale] {
-            assert_eq!(host.apply_sorting_group(&mut world, entity, SortingGroupWrite::Order(5)), None);
-            assert!(host.get_sorting_group(&world, entity).is_none());
-        }
-    }
-
-    #[test]
-    fn canvas_group_adapter_normalizes_attached_group_and_preserves_noop_change_tick() {
-        let mut world = World::new();
-        let group = world.spawn(CanvasGroup { alpha: -0.0, ..CanvasGroup::default() }).id();
-        let plain = world.spawn_empty().id();
-        let host = SceneScriptHost;
-        assert_eq!(host.get_canvas_group(&world, group).unwrap().alpha.to_bits(), (-0.0_f32).to_bits());
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::Alpha(-0.0)), Some(true));
-        assert_eq!(host.get_canvas_group(&world, group).unwrap().alpha.to_bits(), 0);
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::Alpha(-f64::MAX as f32)), Some(false));
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::Alpha(f64::MAX as f32)), Some(true));
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::Interactable(false)), Some(true));
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::BlocksRaycasts(false)), Some(true));
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::IgnoreParentGroups(true)), Some(true));
-        assert_eq!(host.get_canvas_group(&world, group), Some(CanvasGroupState { alpha: 1.0, interactable: false, blocks_raycasts: false, ignore_parent_groups: true }));
-        world.clear_trackers();
-        assert_eq!(host.apply_canvas_group(&mut world, group, CanvasGroupWrite::Alpha(2.0)), Some(false));
-        assert_eq!(world.query_filtered::<Entity, me_ecs::Changed<CanvasGroup>>().iter(&world).count(), 0);
-        assert_eq!(host.apply_canvas_group(&mut world, plain, CanvasGroupWrite::Alpha(0.2)), None);
-        assert!(host.get_canvas_group(&world, plain).is_none());
-    }
-
-    #[test]
-    fn joint_2d_adapter_validates_bindings_and_reads_live_physics() {
-        use crate::record_keys::SceneRecordId;
-        use me_base::{Quat, Vec3};
-        use me_ecs::LocalTransform;
-        use me_physics::{BodyKind, PhysicsPlugin, PhysicsSettings2D, reset_physics_2d, sync_bodies_and_colliders_2d};
-        use ScriptRuntimeCommand::*;
-
-        let mut app = me_app::App::new();
-        app.add_plugin(PhysicsPlugin);
-        let world = &mut app.world;
-        reset_physics_2d(world, PhysicsSettings2D { gravity: [0.0; 2] });
-        let host = SceneScriptHost;
-        let body = world.spawn((SceneRecordId(42), RigidBody2D { kind: BodyKind::Fixed, ..Default::default() })).id();
-        let fixed = world.spawn((FixedJoint2D::default(), LocalTransform::from_trs(Vec3::X, Quat::from_rotation_z(0.5), Vec3::ONE))).id();
-        let binding = RuntimeBodyBinding::Entity { entity: body, stable_id: 42 };
-        let hinge = world.spawn((HingeJoint2D { connected_body: binding, ..Default::default() },
-            RigidBody2D { angular_velocity: 0.75, ..Default::default() }, LocalTransform::from_trs(Vec3::Y, Quat::from_rotation_z(-0.5), Vec3::ONE))).id();
-
-        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(Some((body, 43))));
-        assert_eq!(world.get::<FixedJoint2D>(fixed).unwrap().connected_body, RuntimeBodyBinding::Unassigned);
-        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(Some((body, 42))));
-        assert_eq!(world.get::<FixedJoint2D>(fixed).unwrap().connected_body, binding);
-        let pending = host.get_fixed_joint_2d(world, fixed).unwrap();
-        assert_eq!(pending.connected_entity, Some(body));
-        assert!((pending.local_anchor_b[0] - 1.0).abs() < 1e-5);
-        assert!((pending.reference_angle_deg - 0.5_f32.to_degrees()).abs() < 1e-4);
-        assert!(!pending.is_active);
-        assert!(host.get_hinge_joint_2d(world, hinge).unwrap().current_angle_deg.is_none());
-
-        host.apply_runtime_command(world, hinge, HingeJointLimits { enabled: true, min_deg: -60.0, max_deg: 60.0 });
-        host.apply_runtime_command(world, hinge, HingeJointMotor { enabled: true, speed_deg: 15.0, max_torque: 9.0 });
-        sync_bodies_and_colliders_2d(world);
-        assert!(host.get_fixed_joint_2d(world, fixed).unwrap().is_active);
-        let active = host.get_hinge_joint_2d(world, hinge).unwrap();
-        assert!(active.joint.is_active && active.use_limits && active.use_motor);
-        assert_eq!((active.min_angle_deg, active.max_angle_deg, active.motor_speed_deg, active.max_torque), (-60.0, 60.0, 15.0, 9.0));
-        assert!((active.current_angle_deg.unwrap() - (-0.5_f32).to_degrees()).abs() < 1e-4);
-        assert!((active.current_speed_deg.unwrap() - 0.75_f32.to_degrees()).abs() < 1e-4);
-
-        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(None));
-        host.apply_runtime_command(world, hinge, HingeJointEnabled(false));
-        sync_bodies_and_colliders_2d(world);
-        assert!(!host.get_fixed_joint_2d(world, fixed).unwrap().is_active);
-        let inactive = host.get_hinge_joint_2d(world, hinge).unwrap();
-        assert!(!inactive.joint.is_active && inactive.current_angle_deg.is_none() && inactive.current_speed_deg.is_none());
-        assert!(world.despawn(body));
-        host.apply_runtime_command(world, fixed, FixedJointConnectedBody(Some((body, 42))));
-        assert_eq!(world.get::<FixedJoint2D>(fixed).unwrap().connected_body, RuntimeBodyBinding::Unassigned);
-        assert!(host.get_hinge_joint_2d(world, hinge).unwrap().joint.connected_entity.is_none());
     }
 }
 
@@ -760,71 +461,31 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn prepare_physics_3d(&self, world: &mut World) { crate::joint_bindings::sync_runtime_3d(world); }
 
     fn box_cast_2d(&self, world: &World, query: me_script::ScriptBoxCastQuery2D) -> Option<me_script::ScriptBoxCastHit2D> {
-        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
-            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
-        let hit = world.get_resource::<me_physics::PhysicsWorld2D>()?.box_cast(query.origin.into(), query.size.into(), query.angle_degrees,
-            query.direction.into(), query.max_distance, filter)?;
-        Some(me_script::ScriptBoxCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+        physics_2d_queries::box_cast(world, query)
     }
 
     fn get_contacts_2d(&self, world: &World, entity: Entity, query: me_script::ScriptContactQuery2D) -> Vec<me_script::ScriptContactPoint2D> {
-        use me_physics::{ColliderSlot, ContactQuery2D, PhysicsWorld2D};
-        use me_script::{ScriptColliderSlot2D, ScriptContactPoint2D};
-        let Some(physics) = world.get_resource::<PhysicsWorld2D>() else { return Vec::new(); };
-        let self_slot = query.self_slot.map(|slot| match slot {
-            ScriptColliderSlot2D::Single => ColliderSlot::Single,
-            ScriptColliderSlot2D::Chunk(chunk) => ColliderSlot::Chunk(chunk),
-        });
-        let script_slot = |slot| match slot {
-            ColliderSlot::Single => ScriptColliderSlot2D::Single,
-            ColliderSlot::Chunk(chunk) => ScriptColliderSlot2D::Chunk(chunk),
-        };
-        physics.get_contacts(world, entity, ContactQuery2D { self_slot, other_entity: query.other_entity, layer_mask: query.layer_mask })
-            .into_iter().map(|hit| ScriptContactPoint2D { self_entity: hit.self_entity, self_slot: script_slot(hit.self_slot),
-                other_entity: hit.other_entity, other_slot: script_slot(hit.other_slot), point: hit.point.to_array(),
-                normal: hit.normal.to_array(), separation: hit.separation }).collect()
+        physics_2d_queries::contacts(world, entity, query)
     }
 
     fn overlap_capsule_2d(&self, world: &World, query: me_script::ScriptCapsuleOverlapQuery2D) -> Vec<me_script::ScriptCapsuleOverlapHit2D> {
-        let Some(physics) = world.get_resource::<me_physics::PhysicsWorld2D>() else { return Vec::new(); };
-        let axis = capsule_axis(query.axis);
-        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
-            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
-        physics.overlap_capsule(query.center.into(), query.size.into(), axis, query.angle_degrees, filter).into_iter().map(|hit| {
-            let slot = match hit.slot {
-                me_physics::ColliderSlot::Single => me_script::ScriptColliderSlot2D::Single,
-                me_physics::ColliderSlot::Chunk(chunk) => me_script::ScriptColliderSlot2D::Chunk(chunk),
-            };
-            me_script::ScriptCapsuleOverlapHit2D { entity: hit.entity, slot, is_sensor: hit.is_sensor }
-        }).collect()
+        physics_2d_queries::overlap_capsule(world, query)
     }
 
     fn capsule_cast_2d(&self, world: &World, query: me_script::ScriptCapsuleCastQuery2D) -> Option<me_script::ScriptCapsuleCastHit2D> {
-        let axis = capsule_axis(query.axis);
-        let query = query.sweep;
-        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
-            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
-        let hit: me_physics::PhysicsCapsuleCastHit2D = world.get_resource::<me_physics::PhysicsWorld2D>()?.capsule_cast(query.origin.into(), query.size.into(), axis, query.angle_degrees,
-            query.direction.into(), query.max_distance, filter)?;
-        Some(me_script::ScriptCapsuleCastHit2D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+        physics_2d_queries::capsule_cast(world, query)
     }
 
     fn collider_distance_ref_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptColliderDistanceRef2D> {
-        let reference = world.get_resource::<me_physics::PhysicsWorld2D>()?.collider_distance_ref(entity)?;
-        Some(me_script::ScriptColliderDistanceRef2D::new(reference))
+        physics_2d_queries::collider_distance_ref(world, entity)
     }
 
     fn collider_distance_2d(&self, world: &World, a: &me_script::ScriptColliderDistanceRef2D, b: &me_script::ScriptColliderDistanceRef2D) -> me_script::ScriptColliderDistance2D {
-        let (Some(physics), Some(&a), Some(&b)) = (world.get_resource::<me_physics::PhysicsWorld2D>(), a.downcast_ref(), b.downcast_ref()) else { return Default::default(); };
-        let result = physics.collider_distance(a, b);
-        me_script::ScriptColliderDistance2D { is_valid: result.is_valid, is_overlapped: result.is_overlapped, point_a: result.point_a.to_array(),
-            point_b: result.point_b.to_array(), normal: result.normal.to_array(), distance: result.distance }
+        physics_2d_queries::collider_distance(world, a, b)
     }
 
     fn overlap_point_2d(&self, world: &World, query: me_script::ScriptOverlapPointQuery2D) -> Vec<Entity> {
-        let filter = me_physics::QueryFilter2D { layer_mask: query.layer_mask, include_sensors: query.include_sensors,
-            include_solids: query.include_solids, exclude_entity: query.exclude_entity };
-        world.get_resource::<me_physics::PhysicsWorld2D>().map(|physics| physics.intersect_point(query.point.into(), filter)).unwrap_or_default()
+        physics_2d_queries::overlap_point(world, query)
     }
 
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
@@ -836,16 +497,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
 
     fn one_way_support_2d(&self, world: &World, entity: Entity) -> ScriptOneWaySupport2D {
-        let collider = world.get::<me_physics::Collider2D>(entity);
-        let tilemap = world.get::<me_physics::TilemapCollider2D>(entity);
-        if (collider.is_none() && tilemap.is_none()) || !world.contains_resource::<PhysicsWorld2D>() || !PhysicsWorld2D::can_allow_one_way_pass_through(world, entity, None, 0.0) {
-            return ScriptOneWaySupport2D::Unsupported;
-        }
-        if world.get::<OneWayPlatform2D>(entity).is_some_and(|platform| platform.enabled) && !collider.is_some_and(|value| value.is_sensor) && !tilemap.is_some_and(|value| value.is_sensor) {
-            ScriptOneWaySupport2D::Platform
-        } else {
-            ScriptOneWaySupport2D::Actor
-        }
+        physics_2d_queries::one_way_support(world, entity)
     }
 
     fn trigger_enters_2d(&self, world: &World, cursor: &mut usize) -> Vec<(Entity, Entity)> {
@@ -856,153 +508,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
 
     fn apply_runtime_command(&self, world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
-        use ScriptRuntimeCommand::*;
-        match command {
-            SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
-            StopAgent3D => crate::stop_nav_agent_3d(world, entity),
-            CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),
-            SpotLight { inner, outer, color } => {
-                if let Some(mut light) = world.get_mut::<me_render::SpotLight>(entity) {
-                    *light = me_render::SpotLight { inner_angle_deg: inner, outer_angle_deg: outer, color, ..*light }.normalized();
-                }
-            }
-            CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
-            Joint3D(command) => joints_3d::apply(world, entity, command),
-            BodyVelocity2D(velocity) => {
-                if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }
-            }
-            BodyFrozen2D(frozen) => {
-                if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_frozen(entity, frozen); }
-            }
-            AllowOneWayPassThrough2D { platform, duration_sec } => {
-                world.try_resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
-                    if physics.bypass_change_detection().allow_one_way_pass_through(world, entity, platform, duration_sec) { physics.set_changed(); }
-                });
-            }
-            ClearOneWayPassThrough2D => {
-                if !PhysicsWorld2D::can_allow_one_way_pass_through(world, entity, None, 0.0) { return; }
-                if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>()
-                    && physics.bypass_change_detection().clear_one_way_pass_through(entity) {
-                    physics.set_changed();
-                }
-            }
-            FixedJointEnabled(enabled) => {
-                if let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) { joint.enabled = enabled; }
-            }
-            FixedJointConnectedBody(body) => {
-                let binding = match body {
-                    None => RuntimeBodyBinding::Unassigned,
-                    Some((body, stable_id)) => {
-                        let binding = RuntimeBodyBinding::Entity { entity: body, stable_id };
-                        if body == entity || live_joint_body(world, binding).is_none() { return; }
-                        binding
-                    }
-                };
-                let Some(mut joint) = world.get_mut::<FixedJoint2D>(entity) else { return; };
-                if joint.connected_body == binding { return; }
-                joint.connected_body = binding;
-                if joint.auto_configure_connected_anchor && matches!(binding, RuntimeBodyBinding::Entity { .. })
-                    && let Some(geometry) = effective_joint_gizmo_2d(world, entity, JointKind2D::Fixed)
-                    && geometry.world_anchor_b.is_some()
-                {
-                    let mut joint = world.get_mut::<FixedJoint2D>(entity).unwrap();
-                    joint.local_anchor_b = geometry.local_anchor_b;
-                    joint.reference_angle_deg = geometry.reference_angle_deg;
-                }
-            }
-            HingeJointEnabled(enabled) => {
-                if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) { joint.enabled = enabled; }
-            }
-            HingeJointLimits { enabled, min_deg, max_deg } => {
-                if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) {
-                    joint.use_limits = enabled;
-                    joint.limits.min_angle_deg = min_deg;
-                    joint.limits.max_angle_deg = max_deg;
-                }
-            }
-            HingeJointMotor { enabled, speed_deg, max_torque } => {
-                if let Some(mut joint) = world.get_mut::<HingeJoint2D>(entity) {
-                    joint.use_motor = enabled;
-                    joint.motor.target_speed_deg = speed_deg;
-                    joint.motor.max_torque = max_torque;
-                }
-            }
-            AnimatorFloat(name, value) => {
-                if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {
-                    animator.set_float(&name, value);
-                }
-            }
-            AnimatorBool(name, value) => {
-                if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {
-                    animator.set_bool(&name, value);
-                }
-            }
-            AnimatorOverrideWeight(weight) => {
-                if weight.is_finite() && let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() {
-                    runtime.set_override_weight(entity, weight.clamp(0.0, 1.0) as f32);
-                }
-            }
-            AnimationPaused(true) => {
-                if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.pause_player(entity); }
-            }
-            AnimationPaused(false) => {
-                if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() { runtime.resume_player(entity); }
-            }
-            ReplayAnimation => AnimationRuntime2D::restart_player(world, entity),
-            ReplayAnimationTracked(run) => AnimationRuntime2D::restart_tracked_once(world, entity, run),
-            LightIntensity2D(intensity) => {
-                if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.intensity = intensity; }
-            }
-            LightOuterRadius2D(radius) => {
-                if let Some(mut light) = world.get_mut::<Light2D>(entity) && light.kind == Light2DKind::Point {
-                    light.outer_radius = radius.max(light.inner_radius);
-                }
-            }
-            LightShadows2D(enabled) => {
-                if let Some(mut light) = world.get_mut::<Light2D>(entity) { light.shadows_enabled = enabled; }
-            }
-            ButtonInteractable(interactable) => {
-                if let Some(mut button) = world.get_mut::<UiButton>(entity) { button.interactable = interactable; }
-            }
-            TextColor(color) => {
-                if let Some(mut text) = world.get_mut::<UiText>(entity) { text.color = color; }
-            }
-            ImageColor(color) => {
-                if let Some(mut image) = world.get_mut::<UiImage>(entity) { image.color = color; }
-            }
-            ImageSprite(reference) => {
-                let Some(mut image) = world.get_mut::<UiImage>(entity) else { return; };
-                let (guid, path, slice) = reference.map_or_else(Default::default, |(key, path)| (Some(key.guid), path, key.slice_id));
-                if image.sprite_guid == guid && image.sprite_path == path && image.sprite_slice_id == slice { return; }
-                image.sprite_guid = guid;
-                image.sprite_path = path;
-                image.sprite_slice_id = slice;
-                if let Some(mut pending) = world.get_resource_mut::<ScriptImageSpriteChanges>() {
-                    pending.0.insert(entity);
-                }
-            }
-            GridColumns(columns) => {
-                if let Some(mut layout) = world.get_mut::<crate::UiLayoutGroup>(entity) && let crate::LayoutGroupKind::Grid(grid) = &mut layout.kind {
-                    grid.constraint = if columns == 0 { crate::GridConstraint::Flexible } else { crate::GridConstraint::FixedColumnCount(columns) };
-                }
-            }
-            GridSpacing(spacing) => {
-                if let Some(mut layout) = world.get_mut::<crate::UiLayoutGroup>(entity) && let crate::LayoutGroupKind::Grid(grid) = &mut layout.kind {
-                    grid.spacing = spacing;
-                }
-            }
-            CanvasInputEnabled(enabled) if world.get::<UiCanvas>(entity).is_some() => {
-                world.entity_mut(entity).entry::<ScriptCanvasState>().or_default().into_mut().input_enabled = enabled;
-            }
-            CanvasModal(panel) if world.get::<UiCanvas>(entity).is_some() && panel.is_none_or(|panel| is_canvas_descendant(world, panel, entity)) => {
-                world.entity_mut(entity).entry::<ScriptCanvasState>().or_default().into_mut().modal = panel;
-                if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.consume_edges(); }
-            }
-            CanvasFocus(target) if world.get::<UiCanvas>(entity).is_some() && target.is_none_or(|target| is_canvas_descendant(world, target, entity)) => {
-                world.entity_mut(entity).entry::<ScriptCanvasState>().or_default().into_mut().focus_request = Some(target);
-            }
-            _ => {}
-        }
+        runtime_commands::apply(world, entity, command);
     }
 
     fn apply_canvas_control(&self, world: &mut World, entity: Entity, command: CanvasControlCommand) -> Vec<CanvasValueChange> {
@@ -1040,24 +546,7 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
 }
 
-fn live_joint_body(world: &World, binding: RuntimeBodyBinding) -> Option<Entity> {
+pub(super) fn live_joint_body(world: &World, binding: RuntimeBodyBinding) -> Option<Entity> {
     let RuntimeBodyBinding::Entity { entity, stable_id } = binding else { return None; };
     (world.get_entity(entity).is_ok() && record_id(world, entity) == stable_id).then_some(entity)
-}
-
-fn is_canvas_descendant(world: &World, mut entity: Entity, canvas: Entity) -> bool {
-    for _ in 0..world.entities().len() {
-        let Some(parent) = world.get::<ParentEntity>(entity) else { return false; };
-        if parent.0 == canvas { return true; }
-        if world.get::<UiCanvas>(parent.0).is_some() { return false; }
-        entity = parent.0;
-    }
-    false
-}
-
-fn capsule_axis(axis: me_script::ScriptCapsuleAxis2D) -> me_physics::CapsuleAxis2D {
-    match axis {
-        me_script::ScriptCapsuleAxis2D::Horizontal => me_physics::CapsuleAxis2D::Horizontal,
-        me_script::ScriptCapsuleAxis2D::Vertical => me_physics::CapsuleAxis2D::Vertical,
-    }
 }

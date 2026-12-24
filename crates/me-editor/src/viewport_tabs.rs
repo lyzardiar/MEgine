@@ -333,9 +333,9 @@ pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width:
 
 pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: GamePixelStatus, width: f32, hidden: usize, lit: bool) -> UiNodeId {
     let has_pixel_status = pixel != GamePixelStatus::Disabled;
-    let narrow = width < 360.0;
+    let narrow = width < 360.0 || hidden > 0 && width < 560.0;
     let tight = width < 250.0 && has_pixel_status;
-    let dense_diagnostics = width < 240.0;
+    let dense_diagnostics = width < 240.0 || width < 300.0 && hidden > 0;
     let gap = if dense_diagnostics { 2.0 } else if tight { 3.0 } else if narrow { 4.0 } else if hidden > 0 && width < 440.0 { 5.0 } else { 6.0 };
     let padding = if tight || dense_diagnostics { [6.0, 6.0] } else { [8.0, 8.0] };
     let bar = kit::row(tree, "GameToolbar", GAME_BAR_H, gap, padding);
@@ -367,9 +367,20 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         + kit::text_btn_width("Camera", false, true) + fixed_width(aspect) + fixed_width(locale)
         + action_labels.iter().map(|label| kit::text_btn_width(label, false, false)).sum::<f32>()
         + full_diagnostic.as_deref().map_or(0.0, |label| kit::text_btn_width(label, false, false));
-    let compact = width < if hidden == 0 { 660.0 } else { 720.0 } || width < full_width;
-    let icon_actions = compact;
-    if !compact {
+    let pixel_labels = (has_pixel_status && (hidden == 0 || width >= 380.0)).then(|| match pixel {
+        GamePixelStatus::Active(layout) => {
+            let prefix = if layout.crop() != [0; 4] { "Crop " } else { "" };
+            (format!("Pixel Perfect · {} {}×", pixel.label(), layout.scale), format!("{prefix}{}×", layout.scale), pk::IC_CANVAS)
+        }
+        GamePixelStatus::Unavailable(_) => (pixel.label().into(), if dense_diagnostics { "PP error" } else { "PP unavailable" }.into(), pk::WARN),
+        GamePixelStatus::NoCamera => (pixel.label().into(), "No camera".into(), pk::WARN),
+        GamePixelStatus::Paused => (pixel.label().into(), "Paused".into(), pk::MUTED),
+        GamePixelStatus::Disabled => unreachable!(),
+    });
+    let reserve = pixel_labels.as_ref().map_or(0.0, |(_, short, _)| kit::measure(short, 11.0, FontKind::SansSemibold) + 2.0 + gap);
+    let show_display = width >= if hidden == 0 { 660.0 } else if has_pixel_status { 720.0 } else { 640.0 };
+    let compact = !show_display || width < full_width + reserve;
+    if show_display && !compact {
         let disp = kit::text_btn(tree, state, "GameDisplayLbl", None, "Camera", true, 22.0, true, state.open_menu == OpenMenu::GameCamera, pk::HI);
         tree.get_mut(disp).unwrap().accessible_label = Some("Game preview camera".into());
         tree.add_child(bar, disp);
@@ -394,6 +405,10 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         }
         tree.add_child(bar, badge);
     }
+    let leading = &tree.get(bar).unwrap().children;
+    let fixed = leading.iter().map(|&id| tree.get(id).unwrap().style.width.unwrap_or(0.0)).sum::<f32>() + padding.iter().sum::<f32>() + gap * (leading.len() + action_labels.len()) as f32;
+    let short_actions = 22.0 + ["Max", "Stats", "Gizmos"].iter().map(|s| kit::text_btn_width(s, false, false)).sum::<f32>();
+    let icon_actions = width < 440.0 || compact && fixed + short_actions + reserve > width;
     let actions = [
         ("GameMaxOnPlayBtn", if compact { "Max" } else { action_labels[0] }, icon_actions.then_some(ic::MAXIMIZE_2), state.game_maximize_on_play),
         ("GameMuteBtn", action_labels[1], compact.then_some(ic::BELL), state.game_mute_audio),
@@ -411,21 +426,9 @@ pub(crate) fn build_game_toolbar(tree: &mut UiTree, state: &EditorState, pixel: 
         } else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) }
     }).collect::<Vec<_>>();
     if lit && let GamePixelStatus::Active(layout) = pixel { state.lighting_game_tooltip.set(Some(layout.reference_resolution)); }
-    if has_pixel_status && (hidden == 0 || width >= 380.0) {
-        let (full, short, color) = match pixel {
-            GamePixelStatus::Active(layout) => {
-                let prefix = if layout.crop() != [0; 4] { "Crop " } else { "" };
-                (format!("Pixel Perfect · {} {}×", pixel.label(), layout.scale), format!("{prefix}{}×", layout.scale), pk::IC_CANVAS)
-            }
-            GamePixelStatus::Unavailable(_) => (pixel.label().into(), if tight { "PP error" } else { "PP unavailable" }.into(), pk::WARN),
-            GamePixelStatus::NoCamera => (pixel.label().into(), "No camera".into(), pk::WARN),
-            GamePixelStatus::Paused => (pixel.label().into(), "Paused".into(), pk::MUTED),
-            GamePixelStatus::Disabled => unreachable!(),
-        };
-        let leading = &tree.get(bar).unwrap().children;
-        let controls_width = leading.iter().chain(&actions).map(|&id| tree.get(id).unwrap().style.width.unwrap_or(0.0)).sum::<f32>();
-        // A status plus the flexible spacer adds two children to the fixed controls.
-        let available = width - padding.iter().sum::<f32>() - controls_width - gap * (leading.len() + actions.len() + 1) as f32;
+    if let Some((full, short, color)) = pixel_labels {
+        let actions_width = actions.iter().map(|&id| tree.get(id).unwrap().style.width.unwrap_or(0.0)).sum::<f32>();
+        let available = width - fixed - actions_width - gap;
         let compact_pixel = width < if hidden > 0 { 720.0 } else { 520.0 };
         if let Some(caption) = [(!compact_pixel).then_some(full.as_str()), Some(short.as_str())].into_iter().flatten()
             .find(|caption| kit::measure(caption, 11.0, FontKind::SansSemibold) + 2.0 <= available) {

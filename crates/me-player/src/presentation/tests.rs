@@ -456,7 +456,7 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     let mut app = crate::new_player_app(true);
     let old = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
         MeshRenderer { normal_tex: 17, ..Default::default() },
-        MeshTextureRefs { base: Some(reference.clone()), normal: None })).id();
+        MeshTextureRefs { base: Some(reference.clone()), ..Default::default() })).id();
     let legacy = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
         MeshRenderer { albedo_tex: 7, normal_tex: 8, ..Default::default() })).id();
     app.tick_edit_only(); // Deliberately extract before cold binding.
@@ -478,7 +478,7 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     // A previously resolved source remains resident even if the source later disappears.
     fs::remove_file(&source).unwrap();
     let dynamic = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(), MeshRenderer::default(),
-        MeshTextureRefs { base: Some(reference), normal: None })).id();
+        MeshTextureRefs { base: Some(reference), ..Default::default() })).id();
     app.tick_edit_only();
     canvas.refresh(&mut app);
     presentation.capture(&mut app, &gpu, 64, 64).unwrap();
@@ -487,7 +487,7 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     assert_eq!(draw_layer(&app, legacy), [7, 8]);
 
     let bad = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(), MeshRenderer::default(),
-        MeshTextureRefs { base: Some(MeshTextureRef { guid: None, path: "assets/missing.png".into() }), normal: None })).id();
+        MeshTextureRefs { base: Some(MeshTextureRef { guid: None, path: "assets/missing.png".into() }), ..Default::default() })).id();
     app.tick_edit_only();
     canvas.refresh(&mut app);
     assert!(presentation.capture(&mut app, &gpu, 64, 64).unwrap_err().contains("missing.png"));
@@ -504,9 +504,9 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     normal_meta.write(&normal_file).unwrap();
     let normal = MeshTextureRef { guid: Some(normal_meta.guid), path: normal_path.into() };
     let mut scratch = crate::new_player_app(true);
-    let scratch_mesh = scratch.world.spawn((MeshRenderer::default(), MeshTextureRefs { base: None, normal: Some(normal.clone()) })).id();
+    let scratch_mesh = scratch.world.spawn((MeshRenderer::default(), MeshTextureRefs { normal: Some(normal.clone()), ..Default::default() })).id();
     let missing = scratch.world.spawn((MeshRenderer::default(), MeshTextureRefs {
-        base: Some(MeshTextureRef { guid: None, path: "assets/missing-stage.png".into() }), normal: None,
+        base: Some(MeshTextureRef { guid: None, path: "assets/missing-stage.png".into() }), ..Default::default()
     })).id();
     SpriteRigAssets2D::prepare_player(&mut scratch.world, project.path(), me_scene::scene_record_id).unwrap();
     assert!(presentation.stage_scene(&mut scratch.world, project.path()).err().unwrap().contains("missing-stage.png"));
@@ -520,7 +520,7 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     // The committed world has a different entity ID, as in a scene transition.
     let incoming = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
         MeshRenderer { albedo_tex: me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO, ..Default::default() },
-        MeshTextureRefs { base: None, normal: Some(normal) })).id();
+        MeshTextureRefs { normal: Some(normal), ..Default::default() })).id();
     presentation.commit_scene(&mut app, staged);
     let new_mesh = app.world.get::<MeshRenderer>(incoming).unwrap();
     assert_ne!(new_mesh.normal_tex, 0);
@@ -559,7 +559,7 @@ fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     let write_target = |reference: MeshTextureRef| {
         let mut extra = me_ecs::World::new();
         extra.spawn((SceneRecordId(900), SceneName("Incoming mesh".into()), LocalTransform::IDENTITY,
-            MeshRenderer::default(), MeshTextureRefs { base: Some(reference), normal: None }));
+            MeshRenderer::default(), MeshTextureRefs { base: Some(reference), ..Default::default() }));
         let mut scene = original.clone();
         scene.entities.extend(me_scene::capture_scene_document(&mut extra, "mesh").entities);
         me_scene::save_scene_ron(&scene_path, &scene).unwrap();
@@ -567,7 +567,7 @@ fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     write_target(bad);
     let mut app = crate::load_app(&root, Some(Path::new(me_scene::scene_switch::verify::OUTPOST)), true).unwrap();
     let main = app.world.spawn((SceneName("Main mesh".into()), LocalTransform::IDENTITY, WorldTransform::default(),
-        MeshRenderer::default(), MeshTextureRefs { base: Some(good.clone()), normal: None })).id();
+        MeshRenderer::default(), MeshTextureRefs { base: Some(good.clone()), ..Default::default() })).id();
     let options = ScriptSessionOptions::player(&root, None).with_adapter(me_scene::SceneScriptHost);
     me_scene::scene_switch::begin(&mut app.world, catalog, me_scene::scene_switch::verify::OUTPOST, options, 0);
     crate::begin_player_session(&mut app, &root, None).unwrap();

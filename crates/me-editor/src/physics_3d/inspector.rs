@@ -49,7 +49,7 @@ impl Form<'_> {
 
     pub(super) fn row(&self, tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, force_top: bool) -> UiNodeId {
         let label_width = (self.width - if self.entity.is_some() { if self.width >= 300.0 { 30.0 } else { 20.0 } } else { 0.0 }) * 0.38;
-        let top = force_top || self.width < 260.0 || self.width < 300.0 && (self.entity.is_none() || kit::measure(title, 11.5, FontKind::Sans) > label_width);
+        let top = force_top || self.width < 260.0 || self.width < 300.0 && self.entity.is_none() || kit::measure(title, 11.5, FontKind::Sans) + 1.0 > label_width;
         let row = kit::row(tree, format!("{id}::row"), 24.0, 4.0, [0.0; 2]);
         let label = kit::text(tree, format!("{id}::label"), title, 11.5, pk::TEXT, FontKind::Sans, (!top).then_some(label_width));
         if top { tree.add_child(parent, label); } else { tree.add_child(row, label); }

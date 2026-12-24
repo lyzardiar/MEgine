@@ -3,6 +3,7 @@
 
 pub(crate) mod creator_import;
 
+use crate::asset_db::{DiskAssetEntryMaterialExt, MaterialMapUi};
 use crate::color_picker::attach_color_picker;
 use crate::context_menus::{
     build_component_context_menu, build_console_context_menu, build_dock_tab_context_menu,
@@ -18,9 +19,10 @@ use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
 use crate::state::audio;
 use me_ecs::ParentEntity;
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D};
+use me_physics::{BodyKind, Collider3D, RigidBody3D};
 use me_render::{ExtractedScene, MeshRenderer, ShadowCastingMode};
-use me_scene::{SceneLayer, SceneTag, TransactionLog};
+use me_scene::TransactionLog;
+use crate::inspector_actions::header;
 use me_ui::icons::lucide as ic;
 use me_ui::{UiNodeId, UiRect, UiTree};
 
@@ -82,15 +84,19 @@ fn attach_local_popover(
     let child_locked = state.selected.is_some_and(|entity| prefab::prefab_ops::child_locked(app, entity));
     let can_copy = has_sel && !state.is_playing;
     let has_clip = state.copied_entity.is_some() && !state.is_playing;
-    let has_parent = state.selected.is_some_and(|e| app.world.get::<ParentEntity>(e).is_some());
+    let has_parent = !state.is_playing && state.selected_entities().iter().any(|&e| app.world.get::<ParentEntity>(e).is_some());
     let debug = app.world.resource::<ExtractedScene>().debug_mode;
-    let mesh = state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied();
+    let mesh = crate::asset_db::material_inspector::preview(state).or_else(|| state.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).copied());
     let tx_log = app.world.get_resource::<TransactionLog>();
     let undo_lbl = tx_log.and_then(|l| l.last_undo_label()).map(|s| format!("Undo {s}")).unwrap_or_else(|| "Undo".into());
     let redo_lbl = tx_log.and_then(|l| l.last_redo_label()).map(|s| format!("Redo {s}")).unwrap_or_else(|| "Redo".into());
     let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
     let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
+    let (undo_lbl, redo_lbl, can_undo, can_redo) = if let Some((undo, redo)) = crate::asset_db::material_inspector::history(state) {
+        ("Undo Material Edit".into(), "Redo Material Edit".into(), undo, redo)
+    } else { (undo_lbl, redo_lbl, can_undo, can_redo) };
 
+    let mut search_focus = None;
     let (anchor, mut entries): (&str, Vec<MenuEntry>) = match state.open_menu {
         OpenMenu::PrefabOverrides | OpenMenu::PrefabRevertAll | OpenMenu::PrefabFieldContext | OpenMenu::PrefabComponentContext => return,
         OpenMenu::None | OpenMenu::ScriptDebugPopover | OpenMenu::ScriptAssetPick | OpenMenu::ScriptEntityPick | OpenMenu::ScriptSlotMenu => return,
@@ -102,10 +108,9 @@ fn attach_local_popover(
             return;
         }
         OpenMenu::AnchorPreset => {
-            if let Some(rect) = state.inspected_entity().and_then(|entity| app.world.get::<me_scene::RectTransform>(entity))
-                && let Some(anchor) = find_rect(tree, "RectAnchorPresetBtn")
-            {
-                crate::inspector_2d::attach_anchor_presets(tree, root, state, rect, anchor, [win_w, win_h]);
+            if let Some(anchor) = find_rect(tree, "RectAnchorPresetBtn") {
+                let anchors = crate::inspector_2d::selection::shared_anchors(state, app);
+                crate::inspector_2d::attach_anchor_presets(tree, root, state, anchors, anchor, [win_w, win_h]);
             }
             return;
         }
@@ -356,26 +361,48 @@ fn attach_local_popover(
         OpenMenu::DockTabContext => ("__ANCHOR__", build_dock_tab_context_menu(state)),
         OpenMenu::ConsoleContext => ("__CONTEXT__", build_console_context_menu(state)),
         OpenMenu::AnimatorContext => ("__CONTEXT__", crate::context_menus::build_animator_context_menu(state)),
-        OpenMenu::AddComponent => ("OpenAddCompBtn", add_component_entries(state, app)),
-        OpenMenu::MeshPick => ("InspMeshField", crate::skinning_3d::static_mesh::entries(state, app, win_h)),
+        OpenMenu::AddComponent | OpenMenu::MeshPick | OpenMenu::MaterialPick | OpenMenu::AnimationPick(_) | OpenMenu::TexturePick(_) => {
+            let (entries, focus) = crate::component_search::entries(state, app);
+            search_focus = focus;
+            let anchor = match state.open_menu {
+                OpenMenu::MeshPick => state.component_search.model_anchor.unwrap_or("InspMeshField"),
+                OpenMenu::MaterialPick => "MaterialPickBtn",
+                OpenMenu::AnimationPick(crate::state::CompKind::Animator) => "AnimatorPickBtn",
+                OpenMenu::AnimationPick(_) => "TimelinePickBtn",
+                OpenMenu::TexturePick(map) => map.button(),
+                _ => "OpenAddCompBtn",
+            };
+            (anchor, entries)
+        }
         OpenMenu::ShaderPick => {
-            let editable = state.inspected_entity().is_some_and(|owner| crate::inspector_actions::material::editable(state, app, owner));
+            let editable = crate::asset_db::material_inspector::active(state)
+                || state.inspected_entity().is_some_and(|owner| crate::inspector_actions::material::editable(state, app, owner))
+                || state.multi_selected();
+            let cur = mesh.filter(|m| crate::asset_db::material_inspector::active(state) || state.inspected_entities().iter().all(|&e|
+                app.world.get::<MeshRenderer>(e).is_some_and(|other| other.shading_model == m.shading_model))).map(|m| m.shading_model);
             let entries = crate::inspector_actions::material::SHADERS.iter().enumerate().map(|(id, &label)| {
-                item_ex(format!("Shader_{id}"), None, label, "", editable, mesh.is_some_and(|m| m.shading_model == id as u32))
+                item_ex(format!("Shader_{id}"), None, label, "", editable, cur == Some(id as u32))
             }).collect();
             ("CycleShaderBtn", entries)
         }
+        OpenMenu::LightTypePick => {
+            use crate::state::CompKind;
+            let kind = state.context_comp.unwrap_or(CompKind::DirectionalLight);
+            let anchor = match kind { CompKind::SpotLight => "SpotLightType", CompKind::PointLight => "PointLightType", _ => "DirLightType" };
+            (anchor, crate::inspector_actions::multi_components::light_types(state, app, kind))
+        }
         OpenMenu::ShadowModePick => {
-            let cur = mesh.map(|m| m.cast_shadows).unwrap_or(ShadowCastingMode::On);
-            let editable = mesh.is_some() && state.inspected_entity().is_some_and(|owner|
-                crate::inspector_actions::components::blocked(state, app, owner).is_empty());
+            let cur = mesh.filter(|m| state.inspected_entities().iter().all(|&e|
+                app.world.get::<MeshRenderer>(e).is_some_and(|other| other.cast_shadows == m.cast_shadows))).map(|m| m.cast_shadows);
+            let editable = mesh.is_some() && (state.multi_selected() || state.inspected_entity().is_some_and(|owner|
+                crate::inspector_actions::components::blocked(state, app, owner).is_empty()));
             (
                 "ShadowModePickBtn",
                 vec![
-                    item_ex("ShadowMode_0", None, "Off", "", editable, cur == ShadowCastingMode::Off),
-                    item_ex("ShadowMode_1", None, "On", "", editable, cur == ShadowCastingMode::On),
-                    item_ex("ShadowMode_2", None, "Two Sided", "", editable, cur == ShadowCastingMode::TwoSided),
-                    item_ex("ShadowMode_3", None, "Shadows Only", "", editable, cur == ShadowCastingMode::ShadowsOnly),
+                    item_ex("ShadowMode_0", None, "Off", "", editable, cur == Some(ShadowCastingMode::Off)),
+                    item_ex("ShadowMode_1", None, "On", "", editable, cur == Some(ShadowCastingMode::On)),
+                    item_ex("ShadowMode_2", None, "Two Sided", "", editable, cur == Some(ShadowCastingMode::TwoSided)),
+                    item_ex("ShadowMode_3", None, "Shadows Only", "", editable, cur == Some(ShadowCastingMode::ShadowsOnly)),
                 ],
             )
         }
@@ -392,6 +419,8 @@ fn attach_local_popover(
                 Some(ColorTarget::Emissive) => "OpenColor_Emissive",
                 Some(ColorTarget::LightColor(_, crate::inspector_actions::light3d::LightKind::Directional)) => "OpenColor_DirLight",
                 Some(ColorTarget::LightColor(_, crate::inspector_actions::light3d::LightKind::Point)) => "OpenColor_PointLight",
+                Some(ColorTarget::DirectionalColor) => "OpenColor_Directional",
+                Some(ColorTarget::SpotColor) => "OpenColor_Spot",
                 Some(ColorTarget::CameraClear(_)) => "OpenColor_Camera",
                 Some(ColorTarget::Canvas(target)) => target.trigger(),
                 Some(ColorTarget::GraphicEffect(kind)) => kind.color(),
@@ -414,29 +443,30 @@ fn attach_local_popover(
             return;
         }
         OpenMenu::TagPick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneTag>(e)).map(|t| t.0.as_str()).unwrap_or("Untagged");
+            let cur = header::common(state, app, header::tag);
             let mut items = UNITY_TAGS
                 .iter()
                 .enumerate()
-                .map(|(i, &lbl)| item_ex(TAG_IDS[i], Some(ic::TAG), lbl, "", true, cur == lbl || (cur.is_empty() && i == 0)))
+                .map(|(i, &lbl)| item_ex(TAG_IDS[i], Some(ic::TAG), lbl, "", true, cur == Some(lbl)))
                 .collect();
-            crate::state::tag_layers::append_tags(state, cur, &mut items);
+            crate::state::tag_layers::append_tags(state, cur.unwrap_or(""), &mut items);
             ("InspTagPick", items)
         }
         OpenMenu::LayerPick => {
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<SceneLayer>(e)).map(|l| l.0).unwrap_or(0);
+            let cur = header::common(state, app, header::layer);
             let mut items = UNITY_LAYERS
                 .iter()
                 .enumerate()
-                .map(|(i, &(lid, lbl))| item_ex(LAYER_IDS[i], None, lbl, format!("Layer {lid}"), true, cur == lid))
+                .map(|(i, &(lid, lbl))| item_ex(LAYER_IDS[i], None, lbl, format!("Layer {lid}"), true, cur == Some(lid)))
                 .collect();
-            crate::state::tag_layers::append_layers(state, cur, &mut items);
+            crate::state::tag_layers::append_layers(state, cur.unwrap_or(0), &mut items);
             ("InspLayerPick", items)
         }
         OpenMenu::BodyKindPick => {
             let editable = crate::inspector_actions::components::current_owner(state, app)
-                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty());
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<RigidBody3D>(e)).map(|r| r.kind);
+                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty())
+                || state.multi_selected();
+            let cur = header::common(state, app, |app, e| app.world.get::<RigidBody3D>(e).map(|r| r.kind)).flatten();
             (
                 "RbKindPickBtn",
                 vec![
@@ -448,14 +478,15 @@ fn attach_local_popover(
         }
         OpenMenu::ColliderShapePick => {
             let editable = crate::inspector_actions::components::current_owner(state, app)
-                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty());
-            let cur = state.inspected_entity().and_then(|e| app.world.get::<Collider3D>(e)).map(|c| c.shape);
+                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty())
+                || state.multi_selected();
+            let cur = header::common(state, app, |app, e| app.world.get::<Collider3D>(e).map(|c| crate::inspector_components::physics_3d::shape_kind(c.shape))).flatten();
             (
                 "ColShapePickBtn",
                 vec![
-                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", editable, matches!(cur, Some(ColliderShape3D::Cuboid { .. }))),
-                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", editable, matches!(cur, Some(ColliderShape3D::Ball { .. }))),
-                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", editable, matches!(cur, Some(ColliderShape3D::CapsuleX { .. } | ColliderShape3D::CapsuleY { .. } | ColliderShape3D::CapsuleZ { .. }))),
+                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", editable, cur == Some(0)),
+                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", editable, cur == Some(1)),
+                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", editable, cur == Some(2)),
                 ],
             )
         }
@@ -533,11 +564,11 @@ fn attach_local_popover(
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
     if state.multi_selected() { crate::scene_ops::multi_selection::disable_single_targets(&mut entries); }
-    let (entries, search_focus) = if state.open_menu == OpenMenu::AddComponent {
+    let (entries, search_focus) = if state.open_menu == OpenMenu::AddComponent && search_focus.is_none() {
         let result = crate::component_search::presentation(state, entries, win_h);
         crate::component_search::remember_focus(state, result.1.as_deref());
         result
-    } else { (entries, None) };
+    } else { (entries, search_focus) };
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
     if let Some(marker) = hierarchy_marker(state)
@@ -573,6 +604,9 @@ pub(crate) fn mesh_material_item_current(tree: &UiTree, state: &mut EditorState,
         return true;
     };
     if state.open_menu != menu { return false; }
+    if crate::asset_db::material_inspector::active(state) || state.inspected_entities().len() > 1 {
+        return true;
+    }
     let Some(marker) = mesh_material_popup_marker(state) else {
         state.close_menus();
         return false;
@@ -589,12 +623,21 @@ pub(crate) fn hierarchy_menu(menu: OpenMenu) -> bool {
 }
 
 fn hierarchy_marker(state: &EditorState) -> Option<String> {
-    hierarchy_menu(state.open_menu)
-        .then(|| format!("HierarchyTarget::{:?}::{:?}", state.open_menu, state.selected.map(|e| e.to_bits())))
+    hierarchy_menu(state.open_menu).then(|| {
+        let bits: Vec<_> = state.selected_entities().iter().map(|e| e.to_bits()).collect();
+        format!("HierarchyTarget::{:?}::{bits:?}", state.open_menu)
+    })
+}
+
+fn hierarchy_target_command(name: &str) -> bool {
+    crate::scene_ops::multi_selection::single_target(name) || matches!(name,
+        "HierDupBtn" | "HierCopyBtn" | "HierCutBtn" | "HierDelBtn"
+        | "HierPasteBtn" | "HierPasteChildBtn" | "UnparentBtn" | "CreateParentBtn"
+    )
 }
 
 pub(crate) fn hierarchy_item_current(tree: &UiTree, point: [f32; 2], state: &EditorState, name: &str) -> bool {
-    if !crate::scene_ops::multi_selection::single_target(name) { return true; }
+    if !hierarchy_target_command(name) { return true; }
     let rendered = tree.iter().find_map(|(_, node)| {
         node.name.starts_with("HierarchyTarget::").then_some(node.name.as_str())
     });
@@ -605,26 +648,22 @@ pub(crate) fn hierarchy_item_current(tree: &UiTree, point: [f32; 2], state: &Edi
         &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_none() {
         return true;
     }
-    !state.multi_selected() && hierarchy_marker(state).as_deref() == Some(rendered)
+    hierarchy_marker(state).as_deref() == Some(rendered)
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
-    use crate::inspector_panel::trail;
-    let reason = crate::component_search::unavailable(state, app);
-    if !reason.is_empty() { return vec![item_ex("AddComp_Unavailable", None, reason, "", false, false)]; }
-    let mut entries = build_component_menu_tree(state, app, state.inspected_entity().is_some());
-    entries.push(trail::add_entry(state, app));
-    entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
-    entries
+    crate::component_search::entries(state, app).0
 }
 
 pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled: bool) -> Vec<MenuEntry> {
+    use crate::state::CompKind;
+    let add = |id, icon, kind| crate::inspector_actions::multi_components::entry(state, app, id, icon, kind);
     let scripts = crate::inspector_panel::script_input::menu_entry(state, app);
     let from_inspector = state.open_menu == OpenMenu::AddComponent;
     let target = state.component_menu_target();
     let command = if from_inspector { "InspAddParticle2D" } else { crate::particle_2d_ops::ATTACH };
     let effects = crate::particle_2d_ops::component_menu(state, app, target, command);
-    let audio = audio_component_menu(app, state, target);
+    let audio = submenu("audio", Some(ic::MUSIC), "Audio", vec![add("AddComp_AudioSrc", ic::MUSIC, CompKind::AudioSource), add("AddComp_AudioLst", ic::BELL, CompKind::AudioListener)]);
     if !enabled {
         let follow = || crate::inspector_camera_follow_2d::actions::entry(state, app, None);
         return vec![submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", vec![crate::inspector_sorting_group::actions::add_entry(&app.world, target, state.is_playing, false), crate::inspector_ik2d::add_menu_item(app, state, false), follow()]), submenu("comp-render", Some(ic::SUN), "Rendering", vec![follow()]), scripts, crate::nav_actions::component_menu(app, state, target), crate::inspector_components::physics_3d::component_menu(state, app, target), crate::physics_2d::component_menu(state, app), effects, audio, item_ex("AddComp_Mesh", Some(ic::HEXAGON), "Select a GameObject first", "", false, false)];
@@ -635,21 +674,21 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             "comp-mesh",
             Some(ic::HEXAGON),
             "Mesh",
-            vec![crate::inspector_actions::components::entry(state, app, target, "mesh", "AddComp_Mesh", ic::HEXAGON, "Mesh Filter + Mesh Renderer")],
+            vec![add("AddComp_Mesh", ic::HEXAGON, CompKind::MeshRenderer)],
         ),
         submenu(
             "comp-render",
             Some(ic::SUN),
             "Rendering",
             vec![
-                crate::inspector_actions::components::entry(state, app, target, "camera", "AddComp_Camera", ic::VIDEO, "Camera"),
+                add("AddComp_Camera", ic::VIDEO, CompKind::Camera),
                 item_ex(crate::inspector_lod_group::ADD_COMPONENT, Some(ic::LAYERS), "LOD Group", "",
                     target.is_some_and(|entity| crate::inspector_actions::components::blocked(state, app, entity).is_empty()
                         && app.world.get::<me_render::LodGroup>(entity).is_none()), false),
                 crate::inspector_camera_follow_2d::actions::entry(state, app, target),
-                crate::inspector_actions::components::entry(state, app, target, "dir_light", "AddComp_DirLight", ic::SUN, "Directional Light"),
-                crate::inspector_actions::components::entry(state, app, target, "point_light", "AddComp_Light", ic::LIGHTBULB, "Point Light"),
-                crate::inspector_actions::components::entry(state, app, target, "spot_light", "AddComp_SpotLight", ic::LIGHTBULB, "Spot Light"),
+                add("AddComp_DirLight", ic::SUN, CompKind::DirectionalLight),
+                add("AddComp_Light", ic::LIGHTBULB, CompKind::PointLight),
+                add("AddComp_SpotLight", ic::LIGHTBULB, CompKind::SpotLight),
             ],
         ),
         crate::nav_actions::component_menu(app, state, target),
@@ -660,26 +699,81 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
             Some(ic::ACTIVITY),
             "Animation",
             vec![
-                crate::inspector_actions::components::entry(state, app, target, "timeline", "AddComp_Timeline", ic::HISTORY, "Timeline Player"),
-                crate::inspector_actions::components::entry(state, app, target, "animation_player_2d", "AddComp_AnimationPlayer2D", ic::HISTORY, "Animation Player 2D"),
-                crate::inspector_actions::components::entry(state, app, target, "animator", "AddComp_Animator", ic::GIT_BRANCH, "Animator Controller"),
+                add("AddComp_Timeline", ic::HISTORY, CompKind::Timeline),
+                item_ex("AddComp_AnimationPlayer2D", Some(ic::HISTORY), "Animation Player 2D", "",
+                    !state.is_playing && target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<me_scene::AnimationPlayer2D>(e).is_none()), false),
+                add("AddComp_Animator", ic::GIT_BRANCH, CompKind::Animator),
             ],
         ),
     ];
     entries.push(effects);
     entries.push(crate::physics_2d::component_menu(state, app));
     entries.extend(crate::canvas_menus::component_entries(app, target, enabled, state));
+    if from_inspector {
+        entries.push(crate::inspector_panel::trail::add_entry(state, app));
+        entries.push(crate::inspector_panel::line_renderer_2d::add_entry(state, app));
+    }
     if let Some(target) = target {
         let reason = crate::inspector_actions::components::blocked(state, app, target);
         if !reason.is_empty() { crate::component_search::disable_items(&mut entries, reason); }
     }
+    crate::inspector_actions::multi_components::filter_menu(&mut entries, state, app);
+    if from_inspector && crate::inspector_actions::multi_components::can_paste_new(state, app) && let Some((kind, _)) = &state.copied_multi_component {
+        entries.push(item("CompCtx_PasteNew", Some(ic::CLIPBOARD), &format!("Paste {} As New", kind.label()), ""));
+    }
     entries
 }
 
-fn audio_component_menu(app: &App, state: &EditorState, target: Option<me_ecs::Entity>) -> MenuEntry {
-    let entries = [("AddComp_AudioSrc", ic::MUSIC, "Audio Source"), ("AddComp_AudioLst", ic::BELL, "Audio Listener")];
-    submenu("audio", Some(ic::MUSIC), "Audio", entries.into_iter().map(|(id, icon, label)| {
-        let detail = audio::actions::add_reason(state, app, target, id == "AddComp_AudioLst");
-        item_ex(id, Some(icon), label, detail, detail.is_empty(), false)
-    }).collect())
+pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> Vec<MenuEntry> {
+    let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
+    let mut list = Vec::new();
+    if state.mesh_registry_snapshot.is_empty() {
+        for (id, lbl) in [(0, "Cube"), (1, "Sphere"), (2, "Plane"), (3, "Capsule"), (4, "Cylinder"), (5, "Quad")] {
+            list.push(item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), lbl, "", true, cur == id));
+        }
+    } else {
+        for m in &state.mesh_registry_snapshot {
+            let stats = format!("{} tris", m.triangle_count);
+            list.push(item_ex(format!("MatMesh_{}", m.mesh_id), Some(ic::HEXAGON), m.name.clone(), stats, true, cur == m.mesh_id));
+        }
+    }
+    list
+}
+
+pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, maps: Option<&me_scene::MaterialMaps>, skin: Option<&me_render::SkinnedMesh3D>, query: &str) -> Vec<MenuEntry> {
+    let map = match state.open_menu { OpenMenu::TexturePick(map) => Some(map), _ => None };
+    let (prefix, icon) = match state.open_menu {
+        OpenMenu::MeshPick => ("SkinMesh", ic::HEXAGON),
+        OpenMenu::AnimationPick(crate::state::CompKind::Animator) => ("PickAnimator", ic::GIT_BRANCH),
+        OpenMenu::AnimationPick(_) => ("PickTimeline", ic::ACTIVITY),
+        OpenMenu::TexturePick(map) => (map.prefix(), ic::IMAGE),
+        _ => ("PickMaterial", ic::CIRCLE),
+    };
+    let selected = if state.open_menu == OpenMenu::MeshPick { skin.map(|skin| skin.model_path.as_str()) }
+        else { map.and_then(|map| maps?.get_map(map)).map(|reference| state.project_textures.resolved(reference).path.as_str()) };
+    let query = query.to_lowercase();
+    let words: Vec<_> = query.split_whitespace().collect();
+    let matches = |text: &str| words.iter().all(|word| text.contains(word));
+    let mut files = Vec::new();
+    let accepts = |e: &crate::state::DiskAssetEntry| match state.open_menu {
+        OpenMenu::MeshPick => !e.is_dir && crate::inspector_skinned_3d::is_model(&e.path),
+        OpenMenu::AnimationPick(kind) => !e.is_dir && crate::asset_db::animation::kind(&e.path) == Some(kind),
+        OpenMenu::TexturePick(_) => e.is_material_texture(),
+        _ => e.is_material(),
+    };
+    for (idx, e) in state.asset_index.iter().enumerate().filter(|(_, e)| accepts(e)) {
+        let path = state.rel_path(&e.path);
+        if words.is_empty() || matches(&path.to_lowercase()) { files.push((e.name.as_str(), path, idx)); }
+    }
+    files.sort_unstable();
+    let mut out = Vec::with_capacity(files.len() + 1);
+    if let Some(map) = map {
+        let none = map.empty_label();
+        if matches(&none.to_lowercase()) { out.push(item_ex(format!("{prefix}_None"), Some(ic::X), none, "", true, selected.is_none() && mesh.is_some_and(|m| map.layer(m) == 0))); }
+    }
+    for (name, path, idx) in files {
+        let dir = path.rsplit_once('/').map_or("", |(dir, _)| dir);
+        out.push(item_ex(format!("{prefix}_Asset_{idx}"), Some(icon), name, dir, true, selected == Some(path.as_str())));
+    }
+    out
 }

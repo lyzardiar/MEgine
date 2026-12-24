@@ -17,6 +17,7 @@ const LABEL_W: f32 = 96.0;
 pub(crate) struct SkinUi {
     importer: RefCell<Option<(PathBuf, Option<u64>, Result<Importer, String>)>>,
     tab: Cell<usize>,
+    material: Cell<Option<usize>>,
     pub(crate) folded: bool,
     pub(crate) sidebar: bool,
     pub(crate) picker: Option<(String, Entity, usize)>,
@@ -100,12 +101,24 @@ pub(crate) fn preview_model(state: &EditorState) -> Option<&Path> {
     }
     selected_model(state)
 }
+pub(crate) fn preview_mode(state: &EditorState) -> crate::state::PreviewMode {
+    use crate::state::PreviewMode;
+    if selected_model(state).is_none() { return state.preview_mode; }
+    if state.skin_ui.material.get().is_some() { PreviewMode::Material } else { PreviewMode::Mesh }
+}
+pub(crate) fn show_material_mode_buttons(state: &EditorState) -> bool {
+    selected_model(state).is_some() && state.skin_ui.tab.get() == 3
+}
 fn ensure_importer(state: &EditorState, path: &Path) {
     let mut cache = state.skin_ui.importer.borrow_mut();
     if cache.as_ref().is_none_or(|(cached, revision, _)| cached != path || *revision != Some(state.asset_index_revision)) {
-        if cache.as_ref().is_none_or(|(cached, _, _)| cached != path) { state.skin_ui.tab.set(0); }
-        *cache = Some((path.to_owned(), Some(state.asset_index_revision), Importer::load(state, path)));
-        state.inspected_glb_meta.borrow_mut().take();
+        let same = cache.as_ref().is_some_and(|(cached, _, _)| cached == path);
+        if !same { state.skin_ui.tab.set(0); }
+        state.skin_ui.material.set(None);
+        let loaded = Importer::load(state, path);
+        let failed_reload = same && loaded.is_err();
+        *cache = Some((path.to_owned(), Some(state.asset_index_revision), loaded));
+        if !failed_reload { state.inspected_glb_meta.borrow_mut().take(); }
     }
 }
 pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
@@ -178,17 +191,80 @@ fn with_animation(state: &EditorState, action: impl FnOnce(&mut Importer)) {
     }
 }
 
+fn factors(materials: &[GltfMaterialSummary], index: usize) -> Option<MeshRenderer> {
+    if materials.is_empty() && index == 0 {
+        return Some(MeshRenderer { base_color: [1.0; 4], metallic: 1.0, roughness: 1.0, ..Default::default() });
+    }
+    let mat = materials.get(index)?;
+    Some(MeshRenderer {
+        base_color: mat.base_color, metallic: mat.metallic, roughness: mat.roughness, emissive: mat.emissive,
+        normal_scale: mat.normal_scale, double_sided: mat.double_sided, alpha_cutoff: mat.alpha_cutoff, transparent: mat.transparent,
+        ..Default::default()
+    })
+}
+
+pub(crate) fn material_preview(state: &EditorState) -> Option<MeshRenderer> {
+    let index = state.skin_ui.material.get()?;
+    let cache = state.skin_ui.importer.borrow();
+    let (path, _, model) = cache.as_ref()?;
+    if selected_model(state)? != path { return None; }
+    factors(model.as_ref().ok()?.materials.as_ref().ok()?, index)
+}
+
+fn material_command(state: &mut EditorState, name: &str) -> bool {
+    let save = name.strip_prefix("GlbSaveMat_");
+    let slot = save.or_else(|| name.strip_prefix("GlbPreviewMat_")).and_then(|s| s.parse::<usize>().ok());
+    if slot.is_none() && !matches!(name, "PreviewMode_Mesh" | "PreviewMode_Mat") { return false; }
+    let Some(path) = selected_model(state) else { return false };
+    ensure_importer(state, path);
+    if name == "PreviewMode_Mesh" { state.skin_ui.material.set(None); return true; }
+    let index = slot.or(state.skin_ui.material.get()).unwrap_or_default();
+    let (label, mesh) = {
+        let mut cache = state.skin_ui.importer.borrow_mut();
+        let Some((_, _, Ok(model))) = cache.as_mut() else { return true };
+        let Ok(materials) = &model.materials else { return true };
+        let Some(mesh) = factors(materials, index) else { return true };
+        if save.is_none() {
+            model.playing_since = None;
+            state.skin_ui.material.set(Some(index));
+            state.show_material_preview = true;
+            return true;
+        }
+        let label = match materials.get(index) {
+            Some(mat) => mat.name.clone(),
+            None => format!("{} Material", path.file_stem().and_then(|name| name.to_str()).unwrap_or("Model")),
+        };
+        (label, mesh)
+    };
+    match state.save_material_factors(&label, &mesh) {
+        Ok(path) => {
+            let relative = state.rel_path(&path);
+            crate::inspector_panel::script_assets::locate(state, &relative);
+            state.preview_mode = crate::state::PreviewMode::Material;
+            state.show_material_preview = true;
+            state.insp_scroll = 0.0;
+            state.log("INFO", format!("Saved {relative}. Applying factors keeps destination textures."));
+        }
+        Err(error) => state.log("ERR", format!("Cannot save material: {error}")),
+    }
+    true
+}
+
 pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
+    if material_command(state, name) { return true; }
     if let Some(index) = name.strip_prefix("GlbTab_").and_then(|s| s.parse::<usize>().ok()).filter(|&index| index < 4) {
         if index != 2 { pause_preview(state); }
         state.skin_ui.tab.set(index);
+        if index != 3 { state.skin_ui.material.set(None); }
         state.insp_scroll = 0.0;
     } else if name == "Btn_GlbPrevPlay" {
+        state.skin_ui.material.set(None);
         with_animation(state, |model| {
             model.playing_since = (state.show_material_preview && model.playing_since.is_none() && model.duration() > 0.0)
                 .then(|| (Instant::now(), model.time()));
         });
     } else if let Some(index) = name.strip_prefix("GlbClipRow_").and_then(|s| s.parse().ok()) {
+        state.skin_ui.material.set(None);
         with_animation(state, |model| {
             if model.clip != index { model.select_clip(index); }
         });
@@ -197,6 +273,7 @@ pub(crate) fn preview_command(state: &mut EditorState, name: &str) -> bool {
 }
 pub(crate) fn preview_scrub(state: &EditorState, fraction: f32) {
     if !state.show_material_preview || !fraction.is_finite() { return; }
+    state.skin_ui.material.set(None);
     with_animation(state, |model| {
         model.playing_since = None;
         model.seek(model.duration() * fraction.clamp(0.0, 1.0));
@@ -212,6 +289,21 @@ pub(crate) fn apply_preview_palette(state: &EditorState, scene: &mut ExtractedSc
         scene.set_preview_skin_palette(&palette.palette);
     }
 }
+pub(crate) fn importer_palette(state: &EditorState) -> Option<std::cell::Ref<'_, [me_anim::SkinMatrixGpu]>> {
+    std::cell::Ref::filter_map(state.skin_ui.importer.borrow(), |cache| {
+        let (path, _, model) = cache.as_ref()?;
+        if selected_model(state)? != path { return None; }
+        Some(model.as_ref().ok()?.pose.as_ref()?.1.palette.as_slice())
+    }).ok()
+}
+pub(crate) fn instance_palette<'a>(app: &'a App, state: &EditorState, entity: Entity, meta: &MeshMetadata) -> Option<&'a [me_anim::SkinMatrixGpu]> {
+    meta.instance_palette(&app.world, entity, state.skin_ui.telemetry.get(&entity))
+}
+
+pub(crate) fn posed_bounds(app: &App, state: &EditorState, entity: Entity, meta: &MeshMetadata, model: me_base::Mat4) -> Option<(me_base::Vec3, me_base::Vec3)> {
+    meta.skin_bounds.as_ref()?.transformed(model, instance_palette(app, state, entity, meta)?)
+}
+
 pub(crate) fn metadata(state: &EditorState, path: &Path) -> Option<MeshMetadata> {
     ensure_importer(state, path);
     if let Some((cached, meta)) = state.inspected_glb_meta.borrow().as_ref() && cached == path { return Some(meta.clone()); }
@@ -219,9 +311,7 @@ pub(crate) fn metadata(state: &EditorState, path: &Path) -> Option<MeshMetadata>
     let cache = state.skin_ui.importer.borrow();
     if let Some((_, _, Ok(model))) = cache.as_ref() {
         let mut meta = MeshMetadata::from_cooked(skinning_3d::UNRESOLVED_MESH, name, Some(model.source.relative.clone()), false, &model.cooked.mesh);
-        if let Some(skin) = model.skin() {
-            meta.vram_bytes += (skin.vertices.len() * std::mem::size_of::<me_asset::gltf_skin::SkinVertexData>()) as u64;
-        }
+        if model.skin().is_some() { meta = meta.with_skin_stream(); }
         return Some(meta);
     }
     None
@@ -363,12 +453,21 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
                 }
                 match &model.materials {
                     Ok(materials) => {
-                        if materials.is_empty() { wrapped(tree, summary, "GlbMatSummary::default", "Default glTF material", width - 12.0, pk::MUTED); }
-                        for (index, mat) in materials.iter().enumerate() {
+                        for index in 0..materials.len().max(1) {
+                            let actions = kit::row(tree, &format!("GlbMatActions_{index}"), 26.0, 4.0, [0.0, 0.0]);
+                            tree.add_child(summary, actions);
+                            let button_w = (width - 16.0) * 0.5;
+                            button(tree, state, actions, &format!("GlbPreviewMat_{index}"), "Preview", button_w, state.skin_ui.material.get() == Some(index), pk::INFO);
+                            button(tree, state, actions, &format!("GlbSaveMat_{index}"), "Save Factors", button_w, false, pk::HI);
+                            let Some(mat) = materials.get(index) else {
+                                wrapped(tree, summary, "GlbMatSummary::default", "Default glTF material", width - 12.0, pk::MUTED);
+                                continue;
+                            };
                             let [r, g, b, a] = mat.base_color;
                             let slots = if mat.textures.is_empty() { "None".into() } else { mat.textures.iter().map(|(slot, index)| format!("{slot} #{index}")).collect::<Vec<_>>().join(", ") };
                             wrapped(tree, summary, &format!("GlbMatSummary::{index}"), &format!("{} · Base Color ({r:.2}, {g:.2}, {b:.2}, {a:.2}) · Metallic {:.2} · Roughness {:.2} · Textures: {slots}", mat.name, mat.metallic, mat.roughness), width - 12.0, pk::TEXT);
                         }
+                        wrapped(tree, summary, "GlbMatSummary::hint", "Preview and save use material factors only. Applying the saved material keeps the mesh textures.", width - 12.0, pk::MUTED);
                     }
                     Err(error) => wrapped(tree, summary, "GlbMatSummary::error", error, width - 12.0, SOFT),
                 }
@@ -377,11 +476,10 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
             _ => {
                 let node = card(tree, content, "GlbMetaCard", pk::TITLE_BOX);
                 if let Some(meta) = meta {
-                    let skin_stride = skin.map_or(0, |_| std::mem::size_of::<me_asset::gltf_skin::SkinVertexData>());
-                    let streams = if skin_stride > 0 { format!("Packed vertex: {} B + {skin_stride} B skin", meta.vertex_stride) }
-                        else { format!("Packed vertex: {} B", meta.vertex_stride) };
-                    wrapped(tree, node, "GlbMetaCard::counts", &format!("{} vertices · {} triangles · {:.1} KiB mesh payload", meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0), width - 12.0, pk::INFO);
-                    wrapped(tree, node, "GlbMetaCard::streams", &streams, width - 12.0, pk::TEXT);
+                    let streams = if meta.skin_vertex_stride > 0 { format!("Slot0 Static ({}B) + Slot1 Skin ({}B)", meta.vertex_stride, meta.skin_vertex_stride) }
+                        else { format!("Slot0 Static ({}B only · 0B skin overhead)", meta.vertex_stride) };
+                    wrapped(tree, node, "GlbMetaCard::counts", &format!("{} · {:.1} KiB", crate::mesh_inspector::mesh_counts(meta, " · "), meta.vram_bytes as f32 / 1024.0), width - 12.0, pk::INFO);
+                    wrapped(tree, node, "GlbMetaCard::streams", &format!("Streams: {streams}"), width - 12.0, pk::TEXT);
                     let [x, y, z] = meta.local_size();
                     wrapped(tree, node, "GlbMetaCard::bounds", &format!("Local Bounds: {x:.2} × {y:.2} × {z:.2} m"), width - 12.0, pk::MUTED);
                 }
@@ -457,7 +555,8 @@ pub(crate) fn label_for_clip(name: &str) -> &str { if name.is_empty() { "None (B
 pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, w: f32) {
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return };
     let open = !state.skin_ui.folded;
-    let check = widgets::component_header_checkable(tree, state, content, "Fold_SkinnedMesh3D", if state.is_playing { "Fold_SkinnedMesh3D::read" } else { "Chk_Skin3dEnabled" }, skin.enabled, Some((ic::LAYERS, pk::IC_PHYSICS)), "Skinned Mesh 3D", open, "CompMenu_SkinnedMesh3D");
+    let editable = crate::skinning_3d::read_only(state, entity).is_none();
+    let check = widgets::component_header_checkable(tree, state, content, "Fold_SkinnedMesh3D", if !editable { "Fold_SkinnedMesh3D::read" } else { "Chk_Skin3dEnabled" }, skin.enabled, Some((ic::LAYERS, pk::IC_PHYSICS)), "Skinned Mesh 3D", open, "CompMenu_SkinnedMesh3D");
     tree.set_style(check, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(check).unwrap().style });
     if !open { return; }
     let body = card(tree, content, "Skin3dBody", pk::SIDE);
@@ -467,14 +566,14 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     for issue in issues.iter().filter(|issue| issue.fatal) {
         let fallback = if issue.code == "ModelMissing" { "Mesh omitted" } else { "Fallback: static bind pose" };
         let diagnostic = diagnostic(tree, body, "Skin3dFault", &format!("{} · {} · {fallback} · {}", issue.code, issue.path, issue.detail), width, true);
-        if !state.is_playing {
+        if editable {
             button(tree, state, diagnostic, "Btn_Skin3dRebind", "Rebind Model…", width - 12.0, false, pk::ERR);
             if issue.code != "ModelMissing" { button(tree, state, diagnostic, "Btn_Skin3dReimport", "Reimport", width - 12.0, false, pk::ERR); }
         }
     }
     let row = field(tree, body, "Skin3dModel", "Model Asset", w);
     let name = Path::new(&skin.model_path).file_name().and_then(|name| name.to_str()).unwrap_or("Missing Model");
-    let slot = widgets::picker_field(tree, state, if state.is_playing { "Skin3dModel::read" } else { "Slot_Skin3dModel" }, None, &format!("{name} (Skin #{})", skin.skin_index), state.open_menu == OpenMenu::Skin3dPicker);
+    let slot = widgets::picker_field(tree, state, if !editable { "Skin3dModel::read" } else { "Slot_Skin3dModel" }, None, &format!("{name} (Skin #{})", skin.skin_index), state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor == Some("Slot_Skin3dModel"));
     tree.add_child(row, slot);
     if !state.is_playing {
         let actions = if w < 260.0 {
@@ -496,12 +595,12 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         let missing = issues.iter().any(|issue| issue.code == "ClipMissing");
         let row = field(tree, body, "Skin3dClip", "Animation Clip", w);
         let label = if missing { format!("⚠ Missing Clip '{}' (Bind Pose)", skin.clip_name) } else { label_for_clip(&skin.clip_name).into() };
-        let picker = widgets::picker_field(tree, state, if state.is_playing { "Skin3dClip::read" } else { "Pick_Skin3dClip" }, None, &label, state.open_menu == OpenMenu::Skin3dPicker);
+        let picker = widgets::picker_field(tree, state, if !editable { "Skin3dClip::read" } else { "Pick_Skin3dClip" }, None, &label, state.open_menu == OpenMenu::Skin3dPicker);
         if missing { tree.set_style(picker, UiStyle { border_color: pk::WARN, ..tree.get(picker).unwrap().style }); }
         tree.add_child(row, picker);
         if missing { wrapped(tree, body, "Skin3dClipMissing", &format!("ClipMissing · {label}"), width, pk::WARN); }
     }
-    if !state.is_playing {
+    if editable {
         let flags = kit::row(tree, "Skin3dPlaybackFlags", 22.0, 4.0, [0.0, 0.0]);
         tree.add_child(body, flags);
         for (id, label, checked) in [("Chk_Skin3dPlaying", "Playing", skin.playing), ("Chk_Skin3dLoop", "Loop Time", skin.looping)] {
@@ -527,7 +626,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
         else { state.skin_ui.draft.filter(|&(target, time, _)| target == entity && time).map_or(skin.initial_time, |(_, _, value)| value) };
     let row = field(tree, body, "Skin3dTime", if state.is_playing { "Progress" } else { "Initial Time (s)" }, w);
     let label = if state.is_playing { format!("{time:.2}/{duration:.2}s · F{}", (time * 60.0).round()) } else { format!("{time:.2}s / {duration:.2}s") };
-    slider(tree, row, "Slider_Skin3dTime", time, duration, &label, !state.is_playing && duration > 0.0);
+    slider(tree, row, "Slider_Skin3dTime", time, duration, &label, editable && duration > 0.0);
     let draw = app.world.get_resource::<ExtractedScene>().and_then(|scene| scene.draws.iter().find(|draw| draw.entity == entity));
     let mesh = app.world.get::<MeshRenderer>(entity).map(|mesh| mesh.mesh_id).filter(|&id| id != skinning_3d::UNRESOLVED_MESH);
     let count = app.world.get::<Skeleton>(entity).map_or(0, |skeleton| skeleton.joints.len());

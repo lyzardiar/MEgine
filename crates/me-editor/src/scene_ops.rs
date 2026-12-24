@@ -7,12 +7,10 @@ use crate::state::{EditorState, FocusedInput, ViewportTab};
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
-use me_audio::{AudioListener, AudioSource};
 use crate::state::audio::{self, Lifecycle};
 use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
-use me_physics::{BodyKind, Collider3D, ColliderShape3D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
-use me_render::{Camera3D, DirectionalLight};
+use me_physics::{PhysicsSettings2D, PhysicsSettings3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_scene::{
     capture_scene_document, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
@@ -93,9 +91,10 @@ impl EditorState {
         crate::inspector_image_fill::gradient::cancel(self);
         crate::inspector_graphic_effects::cancel(self);
         crate::inspector_panel::tile_inspector_actions::input::suspend(self);
-        crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self); crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
+        crate::color_picker::finish_input_color_drag(app, self, false);
+        crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if self.is_playing || crate::inspector_panel::prefab::apply::writing(self) { return 0.0; }
+        self.tools.tl_preview = None;
         crate::physics_2d::cancel_one_way_for_play(self, app);
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
@@ -177,6 +176,7 @@ impl EditorState {
         crate::tile_anim_scene_preview::reset_runtime(app);
         me_render::TrailRuntime2D::begin_session(&mut app.world);
         self.tools.play_backup = Some(crate::tool_state::PlayModeRuntimeBackup::capture(app, self.selected));
+        self.selections.before_play = self.capture_selection();
         crate::inspector_anim2d::begin_play(self, app);
         me_scene::skinning_3d::restart_skinning_3d(&mut app.world, &self.project_root);
         let project = me_project::Project::open(&self.project_root);
@@ -215,7 +215,7 @@ impl EditorState {
         }
         self.lod_views = Default::default();
         self.skin2d.brush.cancel();
-        self.entity_selection = Default::default();
+        self.selections.current = crate::selection::Selection::single(self.selected);
         self.is_playing = true; self.nav.link = Default::default();
         crate::localization_preview::install(self, &mut app.world);
         self.set_play_paused(false);
@@ -386,7 +386,8 @@ impl EditorState {
         let part_focus = self.canvas_controls.focus.clone().filter(|id| crate::inspector_skin2d::swap::tab_control(id));
         let toolbar_focus = self.canvas_controls.focus.as_deref() == Some("PlayButton");
         self.selected = None;
-        self.select_entity(restored_sel, app);
+        let restored = std::mem::take(&mut self.selections.before_play);
+        if restored.active() == restored_sel { self.select_entities(restored, app); } else { self.select_entity(restored_sel, app); }
         crate::inspector_anim2d::end_play(self, app, &id_map);
         if toolbar_focus { self.canvas_controls.focus = Some("PlayButton".into()); }
         else if self.focus_panel == crate::state::FocusPanel::Inspector {
@@ -440,7 +441,10 @@ impl EditorState {
             }
         }
     }
-    pub fn undo(&mut self, app: &mut App) -> Option<String> {
+    pub fn undo(&mut self, app: &mut App) -> Option<String> { self.replay_history(app, false) }
+    pub fn redo(&mut self, app: &mut App) -> Option<String> { self.replay_history(app, true) }
+
+    fn replay_history(&mut self, app: &mut App, redo: bool) -> Option<String> {
         crate::color_picker::cancel_stale_canvas_picker(app, self);
         if self.canvas_color_owner.is_some() && self.canvas_controls.color_drag.is_some() {
             crate::color_picker::cancel_canvas_picker(app, self);
@@ -448,69 +452,47 @@ impl EditorState {
         }
         let motion = history::SkinSelection::capture(self, app);
         crate::inspector_particle_2d::cancel_module_drafts(self);
-        if history::cancel_preview(self, app) { return None; }
-        if self.tile_brush.cancel("Undo") { return None; }
+        if history::cancel_preview(self, app) || !redo && self.tile_brush.cancel("Undo") { return None; }
         self.tile_brush.clear_feedback();
         let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
         let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let result = log.undo_with_clipboard(&mut app.world, self.copied_entity.as_mut());
-        app.world.insert_resource(log);
-        let (res, restored) = match self.prefab_history_result(result, "Undo") {
-            Some((label, restored)) => (Some(label), restored),
-            None => (None, Vec::new()),
+        let result = if redo {
+            log.redo_with_clipboard_and_remap(&mut app.world, self.copied_entity.as_mut())
+        } else {
+            log.undo_with_clipboard_and_remap(&mut app.world, self.copied_entity.as_mut())
         };
-        if let Some(ref label) = res {
-            self.scene_dirty = true;
-            self.particle_preview.reset_3d_context(app, self.inspected_entity());
-            self.sync_after_scene_edit(app);
-            self.lod_inspector.cancel();
-            crate::inspector_2d::adaptive::after_history(self, app);
-            effectors.update_focus(self, app, label, false);
-            if label == "delete_entity" && let Some(e) = restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some()) {
-                self.select_entity(Some(e), app);
-            }
-            if let Some(motion) = motion { motion.restore(self, app); }
-            self.log("INFO", format!("Undo `{label}`"));
-            crate::inspector_particle_2d::discard_for_history(self, app, label);
-        }
-        if let Some(label) = &res {
-            crate::inspector_panel::prefab::apply::history_published(self, label);
-            self.check_scene_savepoint(app);
-        }
-        res
-    }
-    pub fn redo(&mut self, app: &mut App) -> Option<String> {
-        crate::color_picker::cancel_stale_canvas_picker(app, self);
-        if self.canvas_color_owner.is_some() && self.canvas_controls.color_drag.is_some() {
-            crate::color_picker::cancel_canvas_picker(app, self);
-            return None;
-        }
-        let motion = history::SkinSelection::capture(self, app);
-        crate::inspector_particle_2d::cancel_module_drafts(self);
-        if history::cancel_preview(self, app) { return None; }
-        self.tile_brush.clear_feedback();
-        let effectors = crate::physics_2d::EffectorPresence::capture(self, app);
-        let mut log = app.world.remove_resource::<TransactionLog>()?;
-        let result = log.redo_with_clipboard(&mut app.world, self.copied_entity.as_mut());
         app.world.insert_resource(log);
-        let res = self.prefab_history_result(result, "Redo");
-        if let Some(ref label) = res {
-            self.scene_dirty = true;
-            self.particle_preview.reset_3d_context(app, self.inspected_entity());
-            self.sync_after_scene_edit(app);
-            self.lod_inspector.cancel();
-            crate::inspector_2d::adaptive::after_history(self, app);
-            effectors.update_focus(self, app, label, true);
-            if let Some(motion) = motion { motion.restore(self, app); }
-            self.log("INFO", format!("Redo `{label}`"));
-            crate::inspector_particle_2d::discard_for_history(self, app, label);
+        let action = if redo { "Redo" } else { "Undo" };
+        let change = self.prefab_history_result(result, action)?;
+        let selection = self.history_selection(app, &change, redo);
+        let restored_light = (!redo && selection.is_none() && change.label == "delete_entity")
+            .then(|| {
+                let mut restored: Vec<_> = change.remapped.values().copied().collect();
+                restored.sort_unstable_by_key(|e| e.to_bits());
+                restored.into_iter().find(|&e| app.world.get::<me_render::Light2D>(e).is_some() || app.world.get::<me_render::ShadowCaster2D>(e).is_some())
+            })
+            .flatten();
+        self.scene_dirty = true;
+        self.particle_preview.reset_3d_context(app, self.inspected_entity());
+        self.sync_after_scene_edit(app);
+        self.lod_inspector.cancel();
+        crate::inspector_2d::adaptive::after_history(self, app);
+        effectors.update_focus(self, app, &change.label, redo);
+        if let Some(selection) = selection {
+            self.select_entities(selection, app);
+            self.script_ui.reveal_hierarchy.set(self.selected);
+        } else if let Some(e) = restored_light {
+            self.select_entity(Some(e), app);
         }
-        if let Some(label) = &res {
-            crate::inspector_panel::prefab::apply::history_published(self, label);
-            self.check_scene_savepoint(app);
-        }
-        res
+        if let Some(motion) = motion { motion.restore(self, app); }
+        let label = change.label;
+        self.log("INFO", format!("{action} `{label}`"));
+        crate::inspector_particle_2d::discard_for_history(self, app, &label);
+        crate::inspector_panel::prefab::apply::history_published(self, &label);
+        self.check_scene_savepoint(app);
+        Some(label)
     }
+
     fn prefab_history_result<T>(&mut self, result: Result<T, me_scene::transaction::TxError>, action: &str) -> Option<T> {
         match result {
             Ok(value) => Some(value),
@@ -539,136 +521,6 @@ impl EditorState {
             self.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
             self.select_entity(Some(root), app);
             self.script_ui.reveal_hierarchy.set(Some(root));
-        }
-    }
-
-    /// Unity-complete GameObject factory: Empty, Child, 6 3D Primitives, Lights, Camera, Audio, Timeline, Physics.
-    pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
-        if parent.is_some() && self.block_single_entity_action() { return; }
-        if kind == "child" && parent.is_none() { return; }
-        let count = app.world.entities().len();
-        let offset_x = ((count % 5) as f32 - 2.0) * 1.1;
-        let from_scene = parent.is_none() && self.open_menu == crate::state::OpenMenu::SceneContext;
-        let context = from_scene.then(|| self.scene_context_position()).flatten();
-        let front = from_scene.then_some(self.scene_ctx_front).flatten();
-        if from_scene { self.clear_scene_context(); }
-        let translation = if parent.is_some() {
-            [0.0, 0.5, 0.0]
-        } else if let Some(point) = context.or(front) {
-            point.to_array()
-        } else {
-            [offset_x, if matches!(kind, "physics_box" | "spot_light") { 3.0 } else { 1.0 }, 0.0]
-        };
-        if matches!(kind, "audio_source" | "audio_listener") {
-            if self.is_playing { return; }
-            if audio::host(app).is_some() {
-                let source = (kind == "audio_source").then(audio::Source::default);
-                let name = if source.is_some() { "Audio Source" } else { "Audio Listener" };
-                audio::actions::create(self, app, name.into(), parent, source, translation);
-                return;
-            }
-        }
-        if kind == "timeline_director" {
-            if self.is_playing { return; }
-            let op = SceneOp::SpawnTimelineDirector { name: format!("TimelineDirector_{count}"), translation, parent };
-            if let Some(spawned) = self.commit_tx(app, TransactionBatch { label: "Create Timeline Director".into(), ops: vec![op] }) {
-                self.select_entity(spawned.first().copied(), app);
-            }
-            return;
-        }
-        let (name, mesh, point_light) = match kind {
-            "empty" | "child" => (format!("GameObject_{count}"), None, None),
-            "sphere" => (format!("Sphere_{count}"), Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25, 0)), None),
-            "plane" => (format!("Plane_{count}"), Some((2, [0.42, 0.46, 0.52, 1.0], 0.05, 0.8, 0)), None),
-            "capsule" => (format!("Capsule_{count}"), Some((3, [0.40, 0.82, 0.65, 1.0], 0.2, 0.32, 0)), None),
-            "cylinder" => (format!("Cylinder_{count}"), Some((4, [0.76, 0.58, 0.92, 1.0], 0.25, 0.35, 0)), None),
-            "quad" => (format!("Quad_{count}"), Some((5, [0.88, 0.88, 0.92, 1.0], 0.05, 0.6, 0)), None),
-            "light" | "point_light" => (format!("PointLight_{count}"), None, Some(([1.0, 0.82, 0.52], 12.0, 14.0))),
-            "spot_light" => (format!("SpotLight_{count}"), None, None),
-            "dir_light" => (format!("DirectionalLight_{count}"), None, None),
-            "camera" => (format!("Camera_{count}"), None, None),
-            "audio_source" => (format!("AudioSource_{count}"), None, None),
-            "audio_listener" => (format!("AudioListener_{count}"), None, None),
-            "physics_box" => (format!("PhysicsCube_{count}"), Some((0, [0.30, 0.78, 0.62, 1.0], 0.15, 0.4, 0)), None),
-            _ => (format!("Cube_{count}"), Some((0, [0.28, 0.62, 0.96, 1.0], 0.2, 0.35, 0)), None),
-        };
-        let translation = match (context, mesh) {
-            (Some(point), Some((mesh_id, ..))) if !self.scene_is_2d => {
-                let (lower, _) = me_render::builtin_mesh_aabb(mesh_id);
-                (point - Vec3::Y * lower[1]).to_array()
-            }
-            _ => translation,
-        };
-        // An entity slot can be recycled or freed during Play. The count is only a
-        // naming hint. Keep the common path allocation-free after formatting it.
-        let mut names = app.world.query::<&SceneName>();
-        let name = if names.iter(&app.world).any(|existing| existing.0 == name) {
-            let occupied: std::collections::HashSet<_> =
-                names.iter(&app.world).map(|existing| existing.0.as_str()).collect();
-            let prefix = name.rsplit_once('_').map_or(name.as_str(), |(prefix, _)| prefix);
-            let mut suffix = u64::from(count) + 1;
-            loop {
-                let candidate = format!("{prefix}_{suffix}");
-                if !occupied.contains(candidate.as_str()) { break candidate; }
-                suffix += 1;
-            }
-        } else { name };
-        if matches!(kind, "empty" | "child") && let Some(parent) = parent {
-            self.create_empty_child(app, parent, name, translation, kind);
-            return;
-        }
-        if matches!(kind, "dir_light" | "camera" | "audio_source" | "audio_listener" | "physics_box") {
-            if self.is_playing || parent.is_some_and(|p| !self.can_add_under(app, p)) { return; }
-            let local = LocalTransform { translation, ..LocalTransform::IDENTITY };
-            let index = crate::canvas_ops::next_sibling(&app.world, parent);
-            let op = parent::authored_node(name, "EditorCreated", local, parent, index, |world, root| {
-                let mut entity = world.entity_mut(root);
-                match kind {
-                    "dir_light" => { entity.insert(DirectionalLight::default()); }
-                    "camera" => { entity.insert(Camera3D { active: false, ..Default::default() }); }
-                    "audio_source" => { entity.insert(AudioSource { clip: me_audio::AudioClipRef::BuiltIn("chime".into()), ..Default::default() }); }
-                    "audio_listener" => { entity.insert(AudioListener::default()); }
-                    "physics_box" => {
-                        let (mesh_id, base_color, metallic, roughness, shading_model) = mesh.expect("physics box mesh");
-                        let renderer = me_render::MeshRenderer { mesh_id, base_color, metallic, roughness, shading_model,
-                            emissive: [0.0; 3], ..Default::default() };
-                        entity.insert((renderer, RigidBody3D::default(), Collider3D::default()));
-                    }
-                    _ => unreachable!(),
-                }
-            });
-            if let Some(root) = self.commit_tx(app, TransactionBatch { label: format!("create_{kind}"), ops: vec![op] })
-                .and_then(|entities| entities.first().copied())
-            {
-                app.tick_edit_only();
-                self.select_entity(Some(root), app);
-            }
-            return;
-        }
-        let batch = TransactionBatch {
-            label: format!("create_{kind}"),
-            ops: vec![if kind == "spot_light" { SceneOp::SpawnSpotLight { name, translation } } else { SceneOp::Spawn {
-                name,
-                tag: "EditorCreated".into(),
-                translation,
-                rotation: [0.0, 0.0, 0.0, 1.0],
-                scale: [1.0, 1.0, 1.0],
-                mesh,
-                point_light,
-            }}],
-        };
-        if let Some(spawned) = self.commit_tx(app, batch)
-            && let Some(&e) = spawned.first()
-        {
-            if let Some(p) = parent {
-                let reparent = TransactionBatch {
-                    label: "set_parent".into(),
-                    ops: vec![SceneOp::SetParent { entity_bits: e.to_bits(), parent_bits: Some(p.to_bits()) }],
-                };
-                let _ = self.commit_tx(app, reparent);
-            }
-            app.tick_edit_only();
-            self.select_entity(Some(e), app);
         }
     }
 
@@ -736,15 +588,6 @@ impl EditorState {
         self.log("INFO", format!("Saved Prefab -> '{relative}'"));
     }
 
-    pub fn unparent_selected(&mut self, app: &mut App) {
-        if self.block_single_entity_action() { return; }
-        let Some(e) = self.selected else { return };
-        if app.world.get::<ParentEntity>(e).is_none() {
-            return;
-        }
-        crate::hierarchy_reparent::move_into(self, app, e, None);
-    }
-
     pub fn reparent_entity(&mut self, child: Entity, new_parent: Option<Entity>, app: &mut App) {
         if new_parent == Some(child) {
             return;
@@ -775,10 +618,8 @@ impl EditorState {
     }
 
     pub fn toggle_active_selected(&mut self, app: &mut App) {
-        if self.block_single_entity_action() { return; }
-        if self.is_playing { return; }
-        let Some(entity) = self.selected else { return };
-        self.toggle_entity_active(app, entity);
+        use crate::inspector_actions::header;
+        header::apply(self, app, header::Change::ToggleActive, true);
     }
 
     pub(crate) fn toggle_entity_active(&mut self, app: &mut App, entity: Entity) {
@@ -822,32 +663,14 @@ impl EditorState {
         let _ = self.commit_tx(app, batch);
     }
 
-    pub fn delete_selected(&mut self, app: &mut App) {
-        if self.block_single_entity_action() { return; }
-        let Some(e) = self.selected else { return };
-        self.delete_entity_tree(e, app);
-    }
-
-    fn delete_entity_tree(&mut self, e: Entity, app: &mut App) -> bool {
-        audio::importer::invalidate_preview(self, app);
-        if self.is_playing && crate::physics_2d::has_physics(&app.world, e) { return false; }
-        crate::color_picker::cancel_canvas_picker(app, self);
-        let ik_host = crate::scene_ik2d_overlay::host_for_deleted_target(self, app, e);
-        let ops = crate::hierarchy_reparent::delete_tree(&mut app.world, e);
-        if ops.is_empty() || self.is_playing && ops.iter().any(|op| matches!(op, SceneOp::Despawn { entity_bits } if crate::physics_2d::has_physics(&app.world, Entity::from_bits(*entity_bits)))) { return false; }
-        let batch = TransactionBatch { label: "delete_entity".into(), ops };
-        if self.commit_tx(app, batch).is_none() { return false; }
-        if let Some(host) = ik_host.filter(|&host| app.world.get_entity(host).is_ok()) { self.select_entity(Some(host), app); } else { self.selected = None; }
-        true
-    }
-    pub fn edit_selected_transform(&mut self, app: &mut App, f: impl FnMut(&mut LocalTransform), label: &str) {
+    pub fn edit_selected_transform(&mut self, app: &mut App, f: impl FnOnce(&mut LocalTransform), label: &str) {
         if self.block_single_entity_action() { return; }
         if let Some(entity) = self.selected {
             self.edit_transform(app, entity, f, label);
         }
     }
 
-    pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, mut f: impl FnMut(&mut LocalTransform), label: &str) {
+    pub(crate) fn edit_transform(&mut self, app: &mut App, e: Entity, f: impl FnOnce(&mut LocalTransform), label: &str) {
         let Some(mut tr) = app.world.get::<LocalTransform>(e).copied() else { return };
         f(&mut tr);
         let mut ops = Vec::new();
@@ -874,61 +697,24 @@ impl EditorState {
     }
 
     pub fn add_component_selected(&mut self, app: &mut App, kind: &str) {
-        if self.block_single_entity_action() { return; }
-        let inspector = matches!(kind, "mesh" | "camera" | "dir_light" | "spot_light" | "point_light" | "light" | "timeline" | "animator" | "audio_source" | "audio_listener")
-            && self.open_menu != crate::state::OpenMenu::Component;
-        let target = if inspector { self.inspected_entity() } else { self.selected };
-        let Some(e) = target else {
+        if self.selected.is_none() {
             self.log("WARN", "Select a GameObject first before adding a Component");
             return;
-        };
-        if crate::inspector_actions::components::add(self, app, e, kind) { return; }
-        if matches!(kind, "audio_source" | "audio_listener") {
-            audio::actions::add(self, app, e, kind == "audio_listener");
-            return;
         }
-        if matches!(kind, "timeline" | "animator") {
-            let components = crate::inspector_actions::components::add_reason(self, app, e, kind);
-            let reason = if self.open_menu == crate::state::OpenMenu::AddComponent && components.is_empty() {
-                crate::component_search::unavailable(self, app)
-            } else {
-                components
-            };
-            if !reason.is_empty() { self.status_message = reason.into(); return; }
-        }
-        match kind {
-            "timeline" => {
-                let player = crate::legacy_animation::default_timeline();
-                crate::legacy_animation::set_timeline(self, app, e, Some(&player), "Add Timeline Player");
-                return;
-            }
-            "animator" => {
-                let controller = me_anim::AnimatorController::default_locomotion();
-                crate::legacy_animation::set_controller(self, app, e, Some(&controller), "Add Animator Controller");
-                return;
-            }
-            _ => {}
-        }
-        let mut em = app.world.entity_mut(e);
-        let label = match kind {
-            "rigidbody" => { em.insert(RigidBody3D::default()); "RigidBody3D" }
-            "rigidbody_static" => { em.insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() }); "RigidBody3D (Static)" }
-            "collider_box" => { em.insert(Collider3D::default()); "BoxCollider3D" }
-            "collider_sphere" => { em.insert(Collider3D { shape: ColliderShape3D::Ball { radius: 0.5 }, ..Default::default() }); "SphereCollider3D" }
-            "collider_capsule" => { em.insert(Collider3D { shape: ColliderShape3D::CapsuleY { half_height: 0.5, radius: 0.35 }, ..Default::default() }); "CapsuleCollider3D" }
-            _ => return,
-        };
-        self.scene_dirty = true;
-        app.tick_edit_only();
-        self.log("INFO", format!("Added {label} component"));
+        crate::inspector_actions::multi_components::add(self, app, self.selected_entities().to_vec(), kind);
     }
 
+    #[cfg(test)]
+    pub(crate) fn add_component_to(&mut self, app: &mut App, e: Entity, kind: &str) {
+        crate::inspector_actions::multi_components::add(self, app, vec![e], kind);
+    }
 }
 
 #[cfg(test)]
 #[path = "scene_physics_3d_tests.rs"]
 mod physics_3d_tests;
 
+pub(crate) mod create;
 mod duplicate;
 pub(crate) mod multi_selection;
 mod history;

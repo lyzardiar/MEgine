@@ -2,6 +2,44 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-24　Inspector、层级与场景编辑
+
+`hub_32826711` 在 Windows Debug 分批验证。每行记录对应版本和范围。不同批次的定向测试有重叠，未合计为整库通过数。
+
+| 批次 | 本地提交范围 | 能力与验证结论 |
+| --- | --- | --- |
+| 1 | `655f646..b477c35` | Transform 输入、组件菜单、动画归档。Editor 188 项、场景 403 项、资产 3 项通过。离屏字体用例补齐依赖后复测通过。 |
+| 2 | `b477c35..30b7845` | 材质及四张贴图，MSCENE82 与旧档兼容。Editor 195 项、场景 406 项通过。Player 加载 RON、二进制、对照及缺图场景均退出 0。 |
+| 3 | `30b7845..3387d90` | Project 拖放、独立材质预览、Animator 状态和过渡。Editor 217 项通过。混合树、子状态机、覆盖层 4 条回放复测通过。 |
+| 4 | `3387d90..b71951a` | Timeline 关键帧、独立预览和动画资产。动画核心 24 项、Editor 229 项通过，2D 动画与 Animator 回放通过。 |
+| 5 | `b71951a..8374f4f` | Animator 退出时间、参数类型和图编辑。核心 30 项通过。Editor 首轮 235 项通过、1 项失败，修正蒙皮预检断言后定向 15 项通过。 |
+| 6 | `8374f4f..2293195` | glTF 材质槽、模型重绑、动态边界和三角形拾取。Editor 223 项、场景 4 项、资产 14 项通过。双端蒙皮阴影有未通过项，见下文。 |
+| 7 | `2293195..4d6c078` | 2D／3D 物理与音频组件剪贴板、混音路由。Editor 首轮 118 项通过、1 项失败，焦点用例复测通过。音频定向 25 项，流式、混音与空间回放各 12、20、12 项通过。 |
+| 8 | `4d6c078..ae0f5f1` | Hierarchy／Scene 选区、Inspector 固定、多选 Transform。Editor 263 项和离屏矩阵通过。 |
+| 9 | `ae0f5f1..ade9e56` | 层级剪贴板、对象引用与历史选区。场景 109 项通过，Editor 首轮 308 项通过、2 项失败，焦点与引用恢复定向 11 项复测通过。 |
+| 10 | `ade9e56..893c676` | 创建预设、插入父级和分组后保持姿态。场景 80 项、Editor 114 项、预制体 4 项通过。 |
+| 11 | `893c676..80e0296` | 多选排序、框选聚焦、操作柄与吸附。Editor 160 项、渲染 3 项、预制体 4 项通过。层级回放 6 项，多边形碰撞 Scene 6 项、运行时 7 项通过。 |
+| 12 | `80e0296..26a9ff2` | 共有组件增删、粘贴、混合值与预览。Editor 194 项、预制体 4 项通过。物理和音频回放通过，窄栏修正后离屏矩阵及 16 项布局复测通过。 |
+| 13 | `26a9ff2..b872698` | Rect Transform、Sprite Renderer、Image、Text、Button 多选及状态图拖放。Editor 223 项通过、1 项默认忽略，另行启用 4 项预制体测试通过，三档宽度离屏矩阵通过。比例缩放定向 31 项和 8 条回放最终通过。 |
+| 14 | `b872698..c413362` | 材质 UV、四个贴图槽、Canvas 和 Tilemap 颜色。Editor 248 项通过、1 项默认忽略，预制体 4 项、应用覆盖 9 项、离屏矩阵和 4 条回放通过。 |
+| 15 | `c413362..04aede7` | Button 单击事件、Image 填充与透明度命中、Text 字体栈。Editor 278 项通过、1 项默认忽略，预制体 4 项通过。修正窄栏后 19 项布局复测、离屏矩阵和 9 条回放通过。 |
+| 16 | `04aede7..1152d21` | Timeline、Animator 资产应用和姿态撤销、音频拖放与整数优先级。Editor 212 项通过、1 项默认忽略，预制体 4 项、离屏矩阵及 7 条回放通过，含音频 12 项、空间音频 12 项、混音器 8 项。 |
+| 17 | `1152d21..1cdbf45` | Canvas Group、Raw Image、固定 Inspector 与顶部菜单目标。Editor 200 项、预制体 4 项、3 条组件与预制体回放通过。调整复选框及 UV 行列后 66 项定向复测、离屏矩阵和 Raw Image 回放通过，后者记录 20 项编辑检查，交互报告无失败项。 |
+| 18 | `1cdbf45..b407f83` | 五种 Canvas 标准控件多选、量程、方向、互斥组与标题联动。Editor 212 项、预制体 4 项、三档离屏矩阵和 4 条回放最终通过。Scrollbar 的 SB-05 已按层级删除规则核对完整子树、其余场景和缺失引用，复测 5/5。 |
+| 19 | `b407f83..4b4e974` | Dropdown 选项、图标和本地化，三种值变化事件、状态色和 Toggle 双组图片。越界选项命令首轮 27/28，修正后 28/28。Editor 223 项、预制体 4 项、离屏矩阵和 Debug 构建通过。复核三档宽度共 12 张画面，标准控件、图片切换、本地化、预制体覆盖 4 条回放退出码均为 0，见 `matrix-batch19/` 和 `replay19/`。 |
+| 20 | `4b4e974..ff9a0b6` | Rect Mask 2D、Scroll Rect 和 Input Field 多选。修复编译及混合拖动失败后，Editor 239 项、预制体 4 项、离屏矩阵及 Debug 构建通过。复核三档宽度共 9 张画面。MS-06 首轮播放时补距无法聚焦，修正后定向 24/24、重新构建与 MS-06 通过，停止播放后还原原值及撤销和重做深度。控件 9/9、滚动条 5/5 和预制体覆盖回放通过，见 `matrix-batch20/` 和 `replay20/`。 |
+| 21 | `ff9a0b6..c81c086` | Layout Element、三种布局组及两种适配器多选。修正编译、顶部固定提示和预览目标后，Editor 264/264、预制体 4/4 通过。复核三档宽度 15 张画面，补齐网格数量标签并对齐宽栏比例设置，定向复测 24/24、离屏矩阵和 Debug 构建通过，复核 6 张画面。自动布局 16/16、内容适配 11/11、控件 9/9、宽高比创作及预制体覆盖回放通过，见 `matrix-batch21-02/` 和 `replay21/`。 |
+| 22 | `c81c086..8806b5d` | Mask、Shadow、Outline 多选与 Canvas 预制体覆盖。场景 16/16、Editor 318/318 通过。另行启用的 4 项预制体检查首轮 3 项通过，修正窄栏 Sprite 还原位置后 4/4。修复真实实例的填充标签挤压并对齐三种滑杆，定向复测 43/43 和多选 9/9 通过。复核三档预制体画面 18 张。Editor 与 CLI 构建、控件和预制体回放通过，覆盖写回、嵌套、变体和四个填充字段。原生 Shift 拖动和 Alt+Tab 切换待测，见 `matrix-batch22-fill-02/` 和 `replay22/`。 |
+| 23 | `8806b5d..06af644` | Canvas 与 Canvas Scaler 多选、组件依赖、相机、导航及分组还原。Editor 303 项通过，另行启用的预制体检查 4/4。场景 31/31，预制体写回 14/14、嵌套 3/3、变体 6/6。修正窄栏布局后复核三档宽度共 12 张面板图。渲染模式、焦点、窄栏及 Raw Image 编辑回放通过。预制体覆盖、写回、嵌套、变体回放依次通过 50、30、17、28 项。见 `matrix-batch23-03/`、`prefab-raw-replay23.tsv` 和 `replay23/`。 |
+
+- 第 23 批在 `a858ba8` 完成编辑和预制体检查。`06af644` 补齐旧纹理读取、四场景打包、JSON 投影精确回读和滑杆输入测试。元数据 4/4、桥接层 10/10，Editor、CLI、Player Debug 构建通过。像素吸附 CPS-01 至 CPS-08 使用原始 `.meta`，Editor 42/42、Player 34/34。两端共有的 34 帧与 82 次点击记录完全一致。Editor 另验 8 项撤销与重做。
+- CPS-09 单独构建仅含回放驱动的历史版 `c7eefdd` 并冻结画面。两版对照项目均启用相同四个场景，在临时纹理配置中显式指定默认尺寸 4096，保持真值、场景和 PNG 字节不变。含历史对照的 Editor 54/54、Player 42/42。相机空间、世界空间和 Scene 预览合计 20 帧像素差为 0，60 次点击与投影记录一致。当前 Player 加载两版二进制场景，42 项画面与记录一致。见 `baseline-build.tsv`、`pixel-checks.tsv` 和 `batch23-cps09-byte-compare.log`。
+- 输入覆盖鼠标按下、拖动和释放，键盘提交、取消、失焦、锁定选区、撤销和重做。200、320、440 像素离屏检查覆盖单选和多选。第 13 批修正渐变回放的相对路径、Sprite 宽栏间距和预制体平面缩放。比例锁下按住 Shift 拖动 X 或 Y 可保持各自的 Z。普通拖动联动三轴。
+- 第 6 批双端蒙皮仍有失败。`batch6-skin-dual-05` 退出 1，Editor 48 项通过、3 项失败。双端脚本 16 项通过、4 项失败，包含 Editor 汇总。固定点 (402, 185) 两帧被前臂遮挡，另两点亮度约 78%，超过规格 65%。独立的投影移动检查通过。保留原采样点、阈值和失败画面。
+- 复现多选输入可执行 `cargo test --offline --locked -p me-editor --bin me-editor -- multi_components::`。离屏组件检查使用 `cargo test --offline --locked -p me-editor --bin me-editor -- --ignored component_inspectors_offscreen`。原始证据在 `tmp/docs-artifacts/hub_32826711/inspector-interactions/`。查 `verified.tsv` 的退出码、复测映射与日志，查看 `matrix-batch17-02/`、`replay17/raw-01/` 和 `skin-dual-05/` 的画面。
+- 未执行原生窗口与高 DPI 交互、逐组件 Unity 像素对照、跨平台、Release 性能和整库联合回归。
+- 合并整合（`6e74f44e` + 备份分支 `agentcrew/hub_32826711-unity-inspector` `66f835f0`）：统一 4 槽 `MeshTextureRefs` 并升级至 `MSCENE94`（兼容 `v89..v93` 归档），整合双边多选、材质资产、剪贴板、过期菜单保护与 6 项审查修复；同步消除 `me-script` 对 `serde_json` 的依赖并拆分 6 个超千行文件使 `check-arch.py`（26 Crate）零错误通过。全工作区 `cargo check --offline --locked --workspace --tests` 退出 0；定向验证 `me-anim` 7/7、`me-script` 19/19（1 ignored）、`me-scene` 47/47、`me-ui-bridge` 6/6、`me-cli` 0 失败、`me-android-player` 6/6、`me-editor` 联合回归 127/127（3 ignored）与拆分模块 29/29 全部通过。
+
 ## 2026-12-20　Creator TypeScript 迁移与原生离线战斗
 
 目标平台 Windows x64，含主编辑器和独立 Player 的 Debug 及 Release。使用普通主编辑器、原生 Play 和独立 Player。原工程只读，源码副本、配方、图集、测试命令与原始记录在本机 `tmp/docs-artifacts/E537/`。下表每项均为定向验证，多个筛选之间可能重叠。各批已列通过项的退出码为 0。
@@ -465,6 +503,22 @@ Windows x64、CustomCreator 3.8.5、Node.js 22.15、Edge 独立游戏窗口，�
 - `E13`～`E15` 对应 `ffbfab9e0e..381c77bf44`（含首尾及 E14 的快捷键补充提交）。20 个 Rust 文件通过语法解析，差异检查退出 0。16 个预设的矩形保持和撤销、搜索结果刷新、切片取样与点选、连续滚动时的后台任务数和 GPU 上传仍待运行。证据见 `tmp/docs-artifacts/editor-audit/E13-15-static.log`。Windows 旧版通过 `start-fast.bat` 离屏截图退出 0，`quick-input.png` 仅作旧版输入框基线。
 
 - 本次静查按面板和入口整理 683 条操作记录、28 个菜单和工作区分组、722 条菜单入口及动态命令组。700 条可追到处理代码，22 条固定禁用。各入口有交叉，数量不代表已通过的用例。明细及复验方法见本地 `tmp/docs-artifacts/editor-audit/index.html` 和 `export/editor-audit.tsv`。待优先复核普通层级剪切遗漏子树、旧 Timeline 和 AnimatorController 随场景保存不全、Build Player 只写清单和 CPU 分项耗时按比例估算。
+
+## 2026-12-12　组件 Inspector
+
+`hub_32826711` 的实体组件改动为 `c76c00f..c83910b`。Windows Debug 构建通过。定向测试 201 项通过，另行执行默认忽略的 8 项也全部通过。13 条编辑器回放最终退出码均为 0。
+
+- 离屏检查网格、灯光、相机、音频、精灵、2D／3D 物理、粒子和带脚本的动画对象。三档宽度共 27 组。验证标题、字段边界、滑块和添加入口。复现命令为 `cargo test -p me-editor --bin me-editor --offline --locked -- component_inspectors_offscreen --ignored`。
+- 回放覆盖 Canvas 标准控件与窄栏、相机堆栈、相机跟随、虚拟相机、2D／3D 粒子与物理、脚本、排序组、蒙皮画笔和空间音频。日志索引见 `tmp/docs-artifacts/inspector-all/verified.tsv`，截图在同目录的 `matrix4/`。未做 Release、原生窗口高 DPI 和逐组件 Unity 像素比对。
+
+### Canvas 控件
+
+`hub_32826711` 覆盖 `502e0bc..b5be235`。Windows Debug 构建通过。定向单测 28 项通过，14 条 Canvas 离屏验证命令退出码均为 0。复用批内未受后续改动影响的结果。
+
+- 检查 200、320、440 像素面板，覆盖 16 个锚点预设的几何与命中、锚点折叠、Shift／Alt、撤销、控件编辑和焦点切换。自动布局 16 项、内容适配 11 项、基础控件 9 项均通过。
+- 本地证据位于 `tmp/docs-artifacts/inspector-unity/`，入口为 `verified.tsv`。可用 `target/debug/me-editor.exe --nographics --verify-canvas-standard-controls tmp/docs-artifacts/inspector-unity/recheck` 复核。
+- 未验证 Unity 逐像素一致性、原生窗口 Shift 拖动与 Alt+Tab、Image 预制体实例覆盖元数据。
+
 
 ## 2026-12-12　v2 专项集成
 

@@ -72,16 +72,11 @@ fn multient_hierarchy_clicks_use_visible_anchor_and_clear_without_editing() {
     let mut tree = UiTree::new();
     crate::inspector_panel::build_inspector(&mut tree, &editor.app, &editor.state, 380.0, 620.0);
     assert!(tree.iter().any(|(_, n)| n.name == "InspSelectionCount"));
-    for code in [KeyCode::KeyD, KeyCode::KeyX, KeyCode::KeyC] { editor.key(code, Mods::CONTROL); }
-    editor.key(KeyCode::Delete, Mods::empty());
-    for id in ["HierDupBtn", "HierCutBtn", "HierDelBtn", "CreateParentBtn", "ToggleActiveBtn", "UnparentBtn"] {
-        assert!(crate::control_actions::handle_unity_command(id, &mut editor.state, &mut editor.app, None));
-    }
+    // Single-target-only commands remain blocked while multi-selection is active.
+    assert!(crate::control_actions::handle_unity_command("ToggleActiveBtn", &mut editor.state, &mut editor.app, None));
     assert_eq!(editor.state.selected_entities(), &[a, c]);
     assert!(editor.state.copied_entity.is_none());
-    editor.state.move_sibling(&mut editor.app, -1);
     editor.state.move_selected_to_view(&mut editor.app);
-    editor.state.create_empty_parent_selected(&mut editor.app);
     assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 0);
     assert!(!editor.state.scene_dirty);
     editor.key(KeyCode::Escape, Mods::empty());

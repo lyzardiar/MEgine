@@ -10,6 +10,8 @@ use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
 
 mod assets;
 pub(crate) use assets::mount;
+#[cfg(test)]
+pub(crate) use assets::mount_test_index;
 
 const RETRY_DELAY: Duration = Duration::from_millis(50);
 const MAX_RETRIES: u8 = 6;

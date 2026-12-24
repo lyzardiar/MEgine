@@ -10,6 +10,7 @@ mod drag;
 mod mouse_button;
 mod animator_graph;
 mod sprite_asset;
+pub(crate) mod material_drop;
 mod sprite_preview;
 mod wheel;
 mod window;
@@ -19,6 +20,7 @@ mod particle_input;
 #[path = "scene_2d_gizmo_input.rs"]
 pub(crate) mod scene_2d_gizmo_input;
 
+use crate::asset_db::material_inspector;
 use crate::control_actions::apply_slider_value;
 pub use crate::controls_ctx::hover_name;
 use crate::controls_ctx::{
@@ -32,7 +34,7 @@ use crate::state::{
 };
 use me_app::App;
 use me_base::Vec3;
-use me_render::{GizmoMode, SceneRenderer};
+use me_render::SceneRenderer;
 use me_ui::pointer::PointerAction;
 use me_ui::{SplitAxis, UiRect, UiTree};
 use std::collections::HashSet;
@@ -86,6 +88,14 @@ fn scene_rmb_dragged(start: [f32; 2], at: [f32; 2]) -> bool {
 impl EditorInputController {
     pub(crate) fn dock_tab_captured(&self) -> bool {
         matches!(self.active_drag, Some(ActiveDrag::DockTab { .. }))
+    }
+
+    pub(crate) fn mask_softness_pointer(&mut self, tree: &UiTree, button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
+        self.canvas_scalar_pointer(tree, button, event, state, app)
+    }
+
+    pub(crate) fn mask_softness_drag(&self) -> bool {
+        self.canvas_scalar_drag()
     }
 
     pub(crate) fn cancel_dock_tab(&mut self, state: &mut EditorState) -> bool {
@@ -198,7 +208,7 @@ impl EditorInputController {
         }
         if self.move_gizmo_to_cursor(state, app) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.as_mut() {
-            if state.script_debug.paused.is_some() || !drag.motion(x, state, app) {
+            if state.script_debug.paused.is_some() || !drag.preview(state, app, x) {
                 self.finish_transform_scrub(state, app, false);
             }
             return;
@@ -282,15 +292,12 @@ impl EditorInputController {
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
-            ActiveDrag::AudioAsset { path, start, .. } => {
-                if (x - start[0]).hypot(y - start[1]) >= 5.0 && let Some(tree) = tree {
-                    crate::state::audio::input::hover_drop(tree, [x, y], state, app, &path);
-                } else { state.audio.drop_feedback = None; }
-            }
+            ActiveDrag::AudioAsset { .. } => {}
             ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 crate::physics_2d::material::drag_hover(state, app, tree, self.cursor_px, crossed.then_some(path.as_path()));
                 if let Some(ActiveDrag::SpriteAsset { moved, .. }) = &mut self.active_drag { *moved = crossed; }
+                material_drop::hover(state, tree.filter(|_| crossed), self.cursor_px);
                 crate::inspector_panel::tile_inspector_actions::input::drag_hover(state, tree, self.cursor_px, (crossed && !folder).then_some(path.as_path())); crate::render_texture_actions::drag_hover(state, tree, self.cursor_px, crossed.then_some(path.as_path())); crate::inspector_2d::inspector_sprite_shape_2d::sprites::refresh_drop(state, tree, self.cursor_px, crossed.then_some(path.as_path()), key);
                 if let Some(tree) = tree.filter(|_| crossed && !folder) { crate::inspector_particle_2d::flipbook_actions::drag_hover(state, app, &hover_name(tree, x, y), &path, key); } else { crate::inspector_particle_2d::flipbook_actions::cancel_drag(state); }
             }
@@ -303,7 +310,7 @@ impl EditorInputController {
             ActiveDrag::HierReparent { entity, stable_id, start, mut active, camera_canvas, preserve_inspector, script_drop_owner, deferred_script_click } => {
                 if !active && (y - start[1]).hypot(x - start[0]) >= 5.0 {
                     active = true;
-                    state.hier_drag_entity = Some(entity);
+                    crate::hierarchy_reparent::begin(state, app, entity);
                     self.active_drag = Some(ActiveDrag::HierReparent { entity, stable_id, start, active, camera_canvas, preserve_inspector, script_drop_owner, deferred_script_click });
                 }
                 if active
@@ -311,7 +318,7 @@ impl EditorInputController {
                 {
                     let over = hover_name(t, x, y);
                     crate::inspector_ik2d::hover_target(state, app, Some(&over), entity); state.camera_follow.drop_hover = over == crate::inspector_camera_follow_2d::PICK;
-                    crate::hierarchy_reparent::track(t, state, app, entity, [x, y]);
+                    crate::hierarchy_reparent::track(t, state, app, [x, y]);
                 }
             }
             ActiveDrag::DockTab { .. } => self.update_dock_tab(state),
@@ -338,10 +345,22 @@ impl EditorInputController {
             ActiveDrag::LeftSplitV { origin_y, available } => {
                 state.left_split_ratio = ((y - origin_y) / available).clamp(0.2, 0.8);
             }
-            ActiveDrag::ScrubUv { kind, start_x } => material::scrub_uv(state, app, &kind, x - start_x),
+            ActiveDrag::ScrubUv { owner, kind, start_x, initial } => {
+                if let Some(owner) = owner {
+                    if owner.valid(state) {
+                        let delta = if (x - start_x).abs() < 3.0 { 0.0 } else { (x - start_x) * 0.01 };
+                        crate::inspector_actions::fields::scrub_uv(state, app, &kind, initial, delta);
+                    } else {
+                        crate::prefab_input::finish(app, state, false);
+                        self.active_drag = None;
+                    }
+                } else {
+                    material::scrub_uv(state, app, &kind, x - start_x);
+                }
+            }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
             ActiveDrag::Slider { id, rect } => {
-                if material::owns_slider(state, &id) && !material::dragging(state) {
+                if material::owns_slider(state, &id) && !material::dragging(state) && !material_inspector::dragging(state) {
                     self.active_drag = None;
                     return;
                 }
@@ -352,7 +371,12 @@ impl EditorInputController {
                     self.active_drag = None;
                     return;
                 }
-                apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app);
+                if !crate::color_picker::valid_canvas_drag(state) {
+                    crate::color_picker::finish_input_color_drag(app, state, false);
+                    self.active_drag = None;
+                } else if !material_inspector::changed_target(state) {
+                    apply_slider_value(&id, crate::audio_mixer_input::slider_fraction(&id, rect, [x, y]), state, app);
+                }
             }
             ActiveDrag::FrameDebugPan { rect } => Self::pan_frame_debugger(rect, [dx, dy], state),
             ActiveDrag::FrameDebugPick { rect, start, dragged, can_confirm } => {
@@ -369,12 +393,9 @@ impl EditorInputController {
                 if left { fd.left_width = Some((start_width + x - start_x).clamp(260.0, 380.0)); }
                 else { fd.right_width = Some((start_width + start_x - x).clamp(280.0, 400.0)); }
             }
-            ActiveDrag::TimelineKey { track, idx, lane_x, lane_w } => {
-                let new_idx = apply_timeline_key_drag(track, idx, x, lane_x, lane_w, state, app);
-                self.active_drag = Some(ActiveDrag::TimelineKey { track, idx: new_idx, lane_x, lane_w });
-            }
-            ActiveDrag::AnimNode { state_idx, start_cursor, start_pos } => {
-                if state.animator2d.drag_before.is_none() && !crate::legacy_animation::is_dragging(state) {
+            ActiveDrag::TimelineKey { key, start_x, lane_w } => apply_timeline_key_drag(key, x - start_x, lane_w, state, app),
+            ActiveDrag::AnimNode { owner, state_idx, start_cursor, start_pos } => {
+                if state.inspected_entity() != Some(owner) || (state.animator2d.drag_before.is_none() && !crate::legacy_animation::is_dragging(state)) {
                     self.active_drag = None;
                     return;
                 }

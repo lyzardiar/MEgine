@@ -36,9 +36,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let Some(enabled) = enabled else { continue; };
         let fold = kind.fold_id();
         let open = !state.canvas_fields_folded.contains(fold);
-        let menu = kind.menu_id();
         let title = if kind == Control::Input && app.world.get::<UiInputField>(e).is_some_and(|input| input.read_only) { "Input Field · RO" } else { kind.title() };
-        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, menu);
+        component_header_checkable(tree, state, parent, fold, check, enabled, Some((kind.icon(), pk::IC_CANVAS)), title, open, kind.menu_id());
         appearance::highlight_check(tree, state, check);
         if !open {
             if kind == Control::Scroll { crate::inspector_virtual_list::build(tree, app, state, parent, e); }
@@ -70,7 +69,17 @@ impl Form<'_> {
         self.width - left - right
     }
 
+    pub(crate) fn event_form(&mut self, id: &str, title: &str) -> Form<'_> {
+        let width = self.inner_width();
+        let body = crate::inspector_style::event(self.tree, self.body, id, title);
+        Form { tree: self.tree, app: self.app, state: self.state, e: self.e, body, width }
+    }
+
     pub(crate) fn row(&mut self, id: &str, title: &str, height: f32, stacked: bool) -> UiNodeId {
+        let label_width = crate::inspector_style::label_width(self.width);
+        let simple = id.starts_with("Chk_") || id.starts_with("OpenColor_") || id.starts_with("Input_") && !id.starts_with("Input_DropdownOpt");
+        let fits = title.is_empty() || kit::measure(title, 11.0, FontKind::Sans) + 2.0 <= label_width;
+        let stacked = !fits || stacked && (!simple || self.inner_width() - label_width < 78.0);
         let group = if stacked && !title.is_empty() {
             let group = self.tree.spawn(format!("{id}::group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
             let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::MUTED, FontKind::Sans, None);
@@ -81,10 +90,7 @@ impl Form<'_> {
         let row = kit::row(self.tree, format!("{id}::row"), height, 4.0, [0.0; 2]);
         self.tree.add_child(group, row);
         if !stacked && !title.is_empty() {
-            let width = if self.width >= 300.0 && self.tree.get(self.body).is_some_and(|n| n.name.starts_with(Control::Input.fold_id())) {
-                widgets::LABEL_W + 4.0
-            } else { (self.inner_width() - 4.0) * 0.38 };
-            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some(width));
+            let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::TEXT, FontKind::Sans, Some(label_width));
             self.tree.add_child(row, label);
         }
         row
@@ -109,7 +115,11 @@ impl Form<'_> {
     }
 
     pub(crate) fn field_box(&mut self, row: UiNodeId, id: &str, axis: &str, display: Option<&str>, disabled: Option<&str>, height: f32) {
-        let stored = actions::value(&self.app.world, self.e, id).unwrap_or_default();
+        let stored = if self.state.inspected_entities().len() > 1 && crate::inspector_standard_control_actions::is_field(id) {
+            crate::inspector_standard_control_actions::selection::stored(self.state, self.app, id)
+        } else if self.state.inspected_entities().len() > 1 && actions::selection::field_kind(id).is_some() {
+            actions::selection::stored(self.state, self.app, id)
+        } else { actions::value(&self.app.world, self.e, id).unwrap_or_default() };
         let soft_read_only = self.state.is_playing && SOFTNESS.contains(&id)
             || id == "Input_FieldCaretWidth" && !actions::caret_width_editable(self.state, &self.app.world, self.e)
             || id.starts_with("Input_InputEvent") && !actions::event_editable(self.state, self.e);
@@ -118,7 +128,8 @@ impl Form<'_> {
         let button = field_box(self.tree, id, self.state.hovered == id && !soft_read_only);
         let style = self.tree.get(button).unwrap().style;
         let flash = !soft_read_only && self.state.canvas_controls.flash.as_ref().is_some_and(|(e, field, t)| *e == self.e && field == id && t.elapsed().as_millis() < 200);
-        let border = if flash || active && !actions::valid_draft(id, &self.state.numeric_draft) { RED } else if active { pk::PINK } else { style.border_color };
+        let mixed = self.state.canvas_replace_draft && self.state.numeric_draft == "—" && self.state.inspected_entities().len() > 1;
+        let border = if flash || active && !mixed && !actions::valid_draft(id, &self.state.numeric_draft) { RED } else if active { pk::PINK } else { style.border_color };
         self.tree.set_style(button, UiStyle { height: Some(height), pad: Some([4.0, 0.0, 4.0, 0.0]), gap: 3.0, border_color: border, clip_children: true, hit_test_transparent: soft_read_only, ..style });
         if disabled.is_some() { self.tree.get_mut(button).unwrap().kind = WidgetKind::Panel; }
         if !axis.is_empty() {
@@ -126,7 +137,7 @@ impl Form<'_> {
             self.tree.add_child(button, lbl);
         }
         let child = if active {
-            let value = if display.is_some() {
+            let value = if display.is_some() && !mixed {
                 "•".repeat(self.state.numeric_draft.chars().count())
             } else { self.state.numeric_draft.clone() };
             self.tree.spawn(format!("{id}::Draft"), WidgetKind::TextInput { value, placeholder: String::new(), focused: true, ime_preedit: if display.is_some() { String::new() } else { self.state.ime_preedit.clone() } },
@@ -230,7 +241,7 @@ impl Form<'_> {
         result
     }
 
-    fn mask(&mut self, mask: &RectMask2D) {
+    pub(crate) fn mask(&mut self, mask: &RectMask2D) {
         self.caption("Lbl_MaskPadding", "Padding (L / B / R / T)", pk::MUTED);
         let narrow = self.narrow();
         for (i, group) in PADDING.chunks(if narrow { 2 } else { 4 }).enumerate() {
@@ -251,6 +262,7 @@ impl Form<'_> {
             self.field_box(row, id, axis, None, None, 24.0);
         }
         self.caption("Lbl_MaskSoftnessUnit", "Logical px · 0 = hard edge per axis · 0–1024", pk::MUTED);
+        if self.state.inspected_entities().len() > 1 { return; }
         if self.state.is_playing { self.caption("Lbl_MaskSoftnessReadOnly", "Read-only in Play Mode.", pk::MUTED); }
         if let Some(frame) = self.state.canvas_controls.frame.borrow().as_ref() {
             let info = crate::canvas_clip_gizmos::effective_clip(frame, &self.app.world, self.e);
@@ -267,6 +279,31 @@ impl Form<'_> {
         }
         if crate::canvas_clip_gizmos::rotated_ancestor(&self.app.world, self.e) {
             self.caption("Lbl_MaskRotated", "Rotated ancestor detected: clipping uses canvas-space AABB.", pk::IC_CANVAS);
+        }
+    }
+
+    pub(crate) fn scroll_positions(&mut self, norm: [Option<f32>; 2], clamped: bool) {
+        let blocked = if self.state.is_paused { [Some("Paused"); 2] } else { actions::scroll::blocked(self.state, &self.app.world) };
+        let stacked = self.narrow() || blocked.iter().any(Option::is_some);
+        let row = self.row("ScrollNorm", "Normalized Position", 24.0, stacked);
+        for (i, id) in NORM.into_iter().enumerate() {
+            let target = if stacked && i == 1 { self.row("ScrollNormY", "", 24.0, false) } else { row };
+            let current = norm[i].map(|n| format!("{n:.2}"));
+            let display = if self.state.numeric_field.as_deref() == Some(id) { None } else { current.as_deref() };
+            self.field_box(target, id, ["X", "Y"][i], display, blocked[i], 24.0);
+        }
+        if clamped && !self.narrow() && blocked.iter().any(Option::is_none) {
+            let sliders = self.row("ScrollNormSliders", "", 20.0, false);
+            for i in 0..2 {
+                if blocked[i].is_some() { continue; }
+                let id = format!("Slider_CanvasScrollNorm{i}");
+                if let Some(value) = norm[i] { widgets::slider_bar(self.tree, sliders, &id, value, 0.0, 1.0); }
+                else { widgets::slider_rail(self.tree, sliders, &id); }
+            }
+        }
+        if blocked[1].is_none() {
+            let row = self.row("ScrollJump", "", 24.0, false);
+            for (id, label) in [("Btn_ScrollJumpTop", "Top"), ("Btn_ScrollJumpCenter", if self.narrow() { "Ctr" } else { "Center" }), ("Btn_ScrollJumpBottom", if self.narrow() { "Btm" } else { "Bottom" })] { self.button(row, id, label, true); }
         }
     }
 
@@ -309,26 +346,7 @@ impl Form<'_> {
         let status = self.app.world.get_resource::<me_ui_bridge::CanvasRuntime>().and_then(|runtime| runtime.scroll_status(&self.app.world, self.e));
         let overflow = status.map(|status| status.overflow).or_else(|| geometry.as_ref().map(|g| g.math([true; 2], scroll.movement_type).overflow().to_array())).unwrap_or_default();
         let norm = status.map_or(scroll.normalized_position, |status| status.normalized_position);
-        let stacked = self.narrow() || overflow[1] == 0.0;
-        let row = self.row("ScrollNorm", "Normalized Position", 24.0, stacked);
-        for (i, id) in NORM.into_iter().enumerate() {
-            let target = if stacked && i == 1 { self.row("ScrollNormY", "", 24.0, false) } else { row };
-            let pinned = (overflow[i] <= 0.0).then_some(if i == 0 { "0.00 (No Overflow)" } else { "1.00 (Top Pinned · Δy = 0)" });
-            let current = format!("{:.2}", norm[i]);
-            let drafting = self.state.numeric_field.as_deref() == Some(id);
-            self.field_box(target, id, ["X", "Y"][i], (!drafting).then_some(current.as_str()), pinned, 24.0);
-        }
-        if scroll.movement_type == ScrollMovementType::Clamped && !self.narrow() {
-            let sliders = self.row("ScrollNormSliders", "", 16.0, false);
-            for i in 0..2 {
-                if overflow[i] <= 0.0 { continue; }
-                let slider = self.tree.spawn(format!("Slider_CanvasScrollNorm{i}"), WidgetKind::Slider { label: ["X", "Y"][i].into(), value: norm[i], min: 0.0, max: 1.0 },
-                    UiStyle { width: Some(0.0), height: Some(16.0), flex_grow: 1.0, corner_radius: 3.0, ..Default::default() });
-                self.tree.add_child(sliders, slider);
-            }
-        }
-        let row = self.row("ScrollJump", "", 24.0, false);
-        for (id, label) in [("Btn_ScrollJumpTop", "Top"), ("Btn_ScrollJumpCenter", if self.narrow() { "Ctr" } else { "Center" }), ("Btn_ScrollJumpBottom", if self.narrow() { "Btm" } else { "Bottom" })] { self.button(row, id, label, true); }
+        self.scroll_positions(norm.map(Some), scroll.movement_type == ScrollMovementType::Clamped);
         if let Some(status) = status {
             let [vw, vh] = status.viewport_size;
             let [cw, ch] = status.content_size;
@@ -430,28 +448,29 @@ impl Form<'_> {
             ("List_InputOnSubmit", "On Submit", "Submit", &input.on_submit, history.as_ref().map(|h| (h.submitted, &h.last_submitted))),
             ("List_InputOnEndEdit", "On End Edit", "EndEdit", &input.on_end_edit, history.as_ref().map(|h| (h.end_edit, &h.last_end_edit))),
         ] {
-            let row = self.row(id, title, 24.0, self.narrow());
-            self.picker(row, id, match event { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 });
+            let mut form = self.event_form(id, title);
+            let row = form.row(id, "", 24.0, false);
+            form.picker(row, id, match event { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 });
             match event {
                 InputTextBinding::None => {},
                 InputTextBinding::SyncText { target_name, .. } => {
-                    self.field(&format!("Input_InputEvent{key}_Target"), "Target Text Name");
-                    if let Err(issue) = InputTextBinding::sync_target(&self.app.world, target_name) {
-                        self.caption(&format!("{id}::TargetIssue"), issue, AMBER);
+                    form.field(&format!("Input_InputEvent{key}_Target"), "Target Text Name");
+                    if let Err(issue) = InputTextBinding::sync_target(&form.app.world, target_name) {
+                        form.caption(&format!("{id}::TargetIssue"), issue, AMBER);
                     }
-                    self.field(&format!("Input_InputEvent{key}_Prefix"), "Prefix");
+                    form.field(&format!("Input_InputEvent{key}_Prefix"), "Prefix");
                 }
                 InputTextBinding::ScriptCallback { fn_name } => {
-                    self.field(&format!("Input_InputEvent{key}_Function"), "JS Function");
-                    if fn_name.trim().is_empty() { self.caption(&format!("{id}::FunctionIssue"), "Enter a global JS function name.", AMBER); }
+                    form.field(&format!("Input_InputEvent{key}_Function"), "JS Function");
+                    if fn_name.trim().is_empty() { form.caption(&format!("{id}::FunctionIssue"), "Enter a global JS function name.", AMBER); }
                 }
             }
             if key == "EndEdit" && !matches!(event, InputTextBinding::None) {
-                self.caption("Lbl_InputEndEdit", "Runs on blur, after submit, or after Escape restores the original value.", pk::MUTED);
+                form.caption("Lbl_InputEndEdit", "Runs on blur, after submit, or after Escape restores the original value.", pk::MUTED);
             }
             if let Some((count, last)) = recent {
-                let last = last.as_deref().unwrap_or("—");
-                self.caption(&format!("{id}::History"), &format!("Triggered: {count} · Last: {last}"), pk::MUTED);
+                let last = if password && !shown && last.is_some() { "••••" } else { last.as_deref().unwrap_or("—") };
+                form.caption(&format!("{id}::History"), &format!("Triggered: {count} · Last: {last}"), pk::MUTED);
             }
         }
     }

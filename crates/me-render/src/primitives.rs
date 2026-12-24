@@ -17,6 +17,8 @@ pub struct MeshMetadata {
     pub triangle_count: u32,
     pub submesh_count: u32,
     pub vertex_stride: u32,
+    pub skin_vertex_stride: u32,
+    pub skin_bounds: Option<crate::skinning_3d::SkinBounds>,
     pub vram_bytes: u64,
     pub aabb_min: [f32; 3],
     pub aabb_max: [f32; 3],
@@ -44,12 +46,22 @@ impl MeshMetadata {
             triangle_count: (mesh.indices.len() / 3) as u32,
             submesh_count: 1,
             vertex_stride: stride,
+            skin_vertex_stride: 0,
+            skin_bounds: None,
             vram_bytes: vb + ib,
             aabb_min: mesh.aabb_min,
             aabb_max: mesh.aabb_max,
             sphere_center: mesh.sphere_center,
             sphere_radius: mesh.sphere_radius.max(0.05),
         }
+    }
+
+    pub fn with_skin_stream(mut self) -> Self {
+        if self.skin_vertex_stride == 0 {
+            self.skin_vertex_stride = me_gpu::resources::SKIN_VERTEX_STRIDE as u32;
+            self.vram_bytes += self.vertex_count as u64 * me_gpu::resources::SKIN_VERTEX_STRIDE;
+        }
+        self
     }
 
     pub fn local_center(&self) -> [f32; 3] {
@@ -362,6 +374,22 @@ pub fn create_quad_mesh(half_size: f32) -> CookedMesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inspector_metadata_matches_uploaded_geometry_and_counts_the_skin_stream_once() {
+        for (id, (name, mesh)) in builtin_meshes().into_iter().enumerate() {
+            let meta = builtin_mesh_metadata(id as u32).unwrap();
+            assert_eq!(meta.name, name);
+            assert_eq!(meta.vertex_count as usize, mesh.vertices.len());
+            assert_eq!(meta.triangle_count as usize * 3, mesh.indices.len());
+            assert_eq!((meta.aabb_min, meta.aabb_max), (mesh.aabb_min, mesh.aabb_max));
+            assert_eq!(meta.skin_vertex_stride, 0);
+            let skinned = meta.clone().with_skin_stream().with_skin_stream();
+            assert_eq!(skinned.skin_vertex_stride, 24);
+            assert_eq!(skinned.vram_bytes - meta.vram_bytes, meta.vertex_count as u64 * 24);
+        }
+        assert!(builtin_mesh_metadata(6).is_none() && builtin_mesh_metadata(u32::MAX).is_none());
+    }
 
     #[test]
     fn all_six_unity_primitives_produce_valid_metadata_wireframe_and_bounds() {

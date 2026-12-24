@@ -37,8 +37,8 @@ impl FieldDrag {
         else if crate::inspector_virtual_list::input::is_field(name) { crate::inspector_virtual_list::input::Drag::begin(name, x, state, app).map(Self::VirtualList) }
         else {
             let drag = ScalarDrag::begin(name, rect, x, state, app)?;
-            if drag.is_softness() {
-                let mut active = state.canvas_controls.mask_softness_drag.borrow_mut();
+            if drag.tracked() {
+                let mut active = state.canvas_controls.canvas_scalar_drag.borrow_mut();
                 if active.is_some() { return None; }
                 *active = Some(drag.clone());
             }
@@ -46,7 +46,7 @@ impl FieldDrag {
         }
     }
 
-    fn is_softness(&self) -> bool { matches!(self, Self::Other(drag) if drag.is_softness()) }
+    fn tracked(&self) -> bool { matches!(self, Self::Other(drag) if drag.tracked()) }
 
     pub(crate) fn update_from_pointer(&self, x: f32, shift: bool, state: &mut EditorState, app: &mut App) {
         self.update(x, shift, state, app);
@@ -66,14 +66,14 @@ impl crate::controls::EditorInputController {
     pub(crate) fn begin_canvas_field(&mut self, name: &str, rect: UiRect, state: &mut EditorState, app: &mut App) -> bool {
         if state.numeric_field.as_deref() == Some(name) && !SOFTNESS.contains(&name) { return false; }
         let Some(drag) = FieldDrag::begin(name, rect, self.cursor_px[0], state, app) else { return false };
-        if drag.is_softness() { state.focus_panel = FocusPanel::Inspector; }
+        if drag.tracked() { state.focus_panel = FocusPanel::Inspector; }
         drag.update(self.cursor_px[0], self.modifiers.shift_key(), state, app);
         self.active_drag = Some(ActiveDrag::CanvasField(drag));
         true
     }
 
-    pub(crate) fn mask_softness_pointer(&mut self, tree: &UiTree, button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
-        if self.mask_softness_drag() {
+    pub(crate) fn canvas_scalar_pointer(&mut self, tree: &UiTree, button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
+        if self.canvas_scalar_drag() {
             if button == MouseButton::Left && event == ElementState::Released
                 && let Some(ActiveDrag::CanvasField(drag)) = self.active_drag.take() {
                 drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true);
@@ -88,10 +88,10 @@ impl crate::controls::EditorInputController {
 
     pub(crate) fn canvas_range_drag(&self, state: &EditorState) -> bool {
         matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::DragDropAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff)))
-            || self.image_fill_drag(state) || self.mask_softness_drag()
+            || self.image_fill_drag(state) || self.canvas_scalar_drag()
     }
-    pub(crate) fn mask_softness_drag(&self) -> bool {
-        matches!(&self.active_drag, Some(ActiveDrag::CanvasField(drag)) if drag.is_softness())
+    pub(crate) fn canvas_scalar_drag(&self) -> bool {
+        matches!(&self.active_drag, Some(ActiveDrag::CanvasField(drag)) if drag.tracked())
     }
     pub(crate) fn image_fill_drag(&self, state: &EditorState) -> bool {
         matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::ImageFill))) && fills::drag_active(state)
@@ -103,12 +103,12 @@ pub(crate) fn cancel_range_previews(state: &EditorState, app: &mut App) -> bool 
     let drag_alpha = state.canvas_controls.drag_drop_alpha.take().is_some();
     let cutoff = UiMaskCutoffDragSession::cancel(state, app);
     let sprite_cutoff = CutoffDrag::cancel(state);
-    let softness = cancel_softness_preview(state, app);
-    fills::cancel_drag(state, app) || cutoff || sprite_cutoff || softness || drag_alpha
+    let scalar = cancel_scalar_preview(state, app);
+    fills::cancel_drag(state, app) || cutoff || sprite_cutoff || scalar || drag_alpha
 }
 
-pub(crate) fn cancel_softness_preview(state: &EditorState, app: &mut App) -> bool {
-    let Some(drag) = state.canvas_controls.mask_softness_drag.take() else { return false };
+pub(crate) fn cancel_scalar_preview(state: &EditorState, app: &mut App) -> bool {
+    let Some(drag) = state.canvas_controls.canvas_scalar_drag.take() else { return false };
     let _ = drag.preview.borrow_mut().log.undo(&mut app.world);
     true
 }
@@ -119,6 +119,7 @@ struct ScalarPreview { log: TransactionLog, moved: bool }
 #[derive(Clone)]
 pub(crate) struct ScalarDrag {
     owner: Entity,
+    selection: Vec<Entity>,
     id: &'static str,
     initial: f32,
     start: f32,
@@ -135,8 +136,8 @@ impl ScalarDrag {
     fn begin(name: &str, rect: UiRect, start: f32, state: &EditorState, app: &App) -> Option<Self> {
         let owner = state.inspected_entity()?;
         let preview = Rc::new(RefCell::new(ScalarPreview::default()));
-        if let Some((id, initial, step)) = standard::drag_initial(&app.world, owner, name) {
-            return Some(Self { owner, id, initial, start, slider: step.is_none().then_some(rect), step: step.unwrap_or_default(), preview });
+        if state.inspected_entities().len() == 1 && let Some((id, initial, step)) = standard::drag_initial(&app.world, owner, name) {
+            return Some(Self { owner, selection: vec![owner], id, initial, start, slider: step.is_none().then_some(rect), step: step.unwrap_or_default(), preview });
         }
         let (id, slider) = match name {
             "Slider_CanvasScrollNorm0" => (NORM[0], Some(rect)),
@@ -146,13 +147,27 @@ impl ScalarDrag {
         if !axis_editable(state, &app.world, owner, id) { return None; }
         let initial = number(&value(&app.world, owner, id)?)?;
         let initial = if SOFTNESS.contains(&id) { initial.min(1024.0) } else { initial };
-        Some(Self { owner, id, initial, start, slider, step: step(id)?, preview })
+        Some(Self { owner, selection: state.inspected_entities().to_vec(), id, initial, start, slider, step: step(id)?, preview })
     }
 
     fn is_softness(&self) -> bool { SOFTNESS.contains(&self.id) }
+    fn tracked(&self) -> bool { self.is_softness() || PADDING.contains(&self.id) || NORM.contains(&self.id) || self.selection.len() > 1 }
 
-    fn current_softness(&self, state: &EditorState) -> bool {
-        state.canvas_controls.mask_softness_drag.borrow().as_ref().is_some_and(|drag| Rc::ptr_eq(&self.preview, &drag.preview))
+    fn valid(&self, state: &EditorState, app: &App) -> bool {
+        self.selection == state.inspected_entities() && axis_editable(state, &app.world, self.owner, self.id)
+    }
+
+    fn multi_batch(&self, state: &EditorState, app: &mut App, x: f32) -> Option<TransactionBatch> {
+        selection::field_ops(state, app, self.id, |world, e| {
+            if self.slider.is_some() { return self.draft(world, x); }
+            let initial = number(&value(world, e, self.id)?)?;
+            let initial = if self.is_softness() { initial.min(1024.0) } else { initial };
+            Some((initial + ((x - self.start) / 3.0).trunc() * self.step).to_string())
+        })
+    }
+
+    fn current_preview(&self, state: &EditorState) -> bool {
+        state.canvas_controls.canvas_scalar_drag.borrow().as_ref().is_some_and(|drag| Rc::ptr_eq(&self.preview, &drag.preview))
     }
 
     fn draft(&self, world: &World, x: f32) -> Option<String> {
@@ -179,10 +194,10 @@ impl ScalarDrag {
     }
 
     pub fn update(&self, x: f32, state: &EditorState, app: &mut App) {
-        if self.is_softness() {
-            if !self.current_softness(state) { return; }
-            if !axis_editable(state, &app.world, self.owner, self.id) {
-                cancel_softness_preview(state, app);
+        if self.tracked() {
+            if !self.current_preview(state) { return; }
+            if !self.valid(state, app) {
+                cancel_scalar_preview(state, app);
                 return;
             }
         }
@@ -191,28 +206,37 @@ impl ScalarDrag {
         if self.id == "Input_FieldCaretWidth" && !axis_editable(state, &app.world, self.owner, self.id) { return; }
         let Some(draft) = self.draft(&app.world, x) else { return; };
         preview.moved = true;
-        if let Some((label, ops)) = standard::field_ops(&app.world, self.owner, self.id, &draft) && !ops.is_empty() {
+        if self.selection.len() > 1 {
+            if let Some(batch) = self.multi_batch(state, app, x) && writable(state, &batch.ops) {
+                let _ = preview.log.apply(&mut app.world, batch);
+            }
+        } else if let Some((label, ops)) = standard::field_ops(&app.world, self.owner, self.id, &draft) && !ops.is_empty() {
             let _ = preview.log.apply(&mut app.world, TransactionBatch { label: label.into(), ops });
         } else if let Some((label, edit, movement)) = field_change(&app.world, self.owner, self.id, &draft) {
-            let ops = edit_ops(app, self.owner, edit, movement);
-            let _ = preview.log.apply(&mut app.world, TransactionBatch { label: label.into(), ops });
+            let mut edits = ControlEdits::default();
+            let runtime = PADDING.contains(&self.id) || NORM.contains(&self.id);
+            if edits.push(state, app, self.owner, edit, movement).is_some() && !edits.ops.is_empty()
+                && (writable(state, &edits.ops) || runtime && unlocked(state, &edits.ops)) {
+                let _ = preview.log.apply(&mut app.world, TransactionBatch { label: label.into(), ops: edits.ops });
+            }
         }
     }
 
     pub fn finish(self, x: f32, state: &mut EditorState, app: &mut App, save: bool) {
-        if self.is_softness() {
-            if !self.current_softness(state) { return; }
-            cancel_softness_preview(state, app);
-            if !axis_editable(state, &app.world, self.owner, self.id) { return; }
+        if self.tracked() {
+            if !self.current_preview(state) { return; }
+            cancel_scalar_preview(state, app);
         } else {
             let _ = self.preview.borrow_mut().log.undo(&mut app.world);
         }
         if self.id == "Input_FieldCaretWidth" && !axis_editable(state, &app.world, self.owner, self.id) { return; }
-        if !save { return; }
+        if !save || !self.valid(state, app) { return; }
         if let Some(draft) = self.draft(&app.world, x) {
             if self.is_softness() { cancel_softness_draft(state); }
-            edit_field(state, app, self.owner, self.id, &draft);
-        } else if !self.is_softness() || !self.preview.borrow().moved && softness_draft(state) != Some(self.id) {
+            if self.selection.len() > 1 {
+                if let Some(batch) = self.multi_batch(state, app, x) { commit(state, app, &batch.label, batch.ops); }
+            } else { edit_field(state, app, self.owner, self.id, &draft); }
+        } else if !self.tracked() || !self.preview.borrow().moved && softness_draft(state) != Some(self.id) {
             start_field(state, app, self.owner, self.id);
         }
     }

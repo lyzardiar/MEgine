@@ -48,8 +48,8 @@ pub struct MaterialTextureBank {
     next_orm_layer: u32,
     next_emissive_layer: u32,
     project_generation: u64,
-    // Base and Normal can read the same bytes, but require different storage and mips.
-    project_layers: [HashMap<[u8; 32], u32>; 2],
+    // Base, Normal, ORM, and Emissive can read the same bytes, but require different storage and mips.
+    project_layers: [HashMap<[u8; 32], u32>; 4],
 }
 
 impl MaterialTextureBank {
@@ -239,22 +239,37 @@ impl MaterialTextureBank {
     pub(crate) fn project_texture_generation(&self) -> u64 { self.project_generation }
 
     pub(crate) fn project_texture_layer(&self, normal: bool, digest: [u8; 32]) -> Option<u32> {
-        self.project_layers[usize::from(normal)].get(&digest).copied()
+        self.project_texture_layer_slot(usize::from(normal), digest)
     }
 
     pub(crate) fn upload_project_texture(&mut self, gpu: &GpuDevice, normal: bool, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
+        self.upload_project_texture_slot(gpu, usize::from(normal), digest, width, height, rgba)
+    }
+
+    pub(crate) fn project_texture_layer_slot(&self, slot: usize, digest: [u8; 32]) -> Option<u32> {
+        self.project_layers.get(slot)?.get(&digest).copied()
+    }
+
+    pub(crate) fn upload_project_texture_slot(&mut self, gpu: &GpuDevice, slot: usize, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
+        if slot >= 4 {
+            return Err("Invalid material texture slot".into());
+        }
         let len = width.checked_mul(height).and_then(|pixels| pixels.checked_mul(4));
         if width == 0 || height == 0 || len.map(|len| len as usize) != Some(rgba.len()) {
             return Err(format!("Invalid RGBA8 project texture ({width}×{height}, {} bytes)", rgba.len()));
         }
-        if let Some(layer) = self.project_texture_layer(normal, digest) { return Ok(layer); }
-        let layer = if normal { self.upload_normal_rgba(gpu, width, height, rgba) }
-            else { self.upload_albedo_rgba(gpu, width, height, rgba) };
+        if let Some(layer) = self.project_texture_layer_slot(slot, digest) { return Ok(layer); }
+        let (layer, role) = match slot {
+            0 => (self.upload_albedo_rgba(gpu, width, height, rgba), "Base"),
+            1 => (self.upload_normal_rgba(gpu, width, height, rgba), "Normal"),
+            2 => (self.upload_orm_rgba(gpu, width, height, rgba), "ORM"),
+            3 => (self.upload_emissive_rgba(gpu, width, height, rgba), "Emissive"),
+            _ => unreachable!(),
+        };
         if layer == 0 {
-            let role = if normal { "Normal" } else { "Base" };
             return Err(format!("{role} map texture array is full"));
         }
-        self.project_layers[usize::from(normal)].insert(digest, layer);
+        self.project_layers[slot].insert(digest, layer);
         Ok(layer)
     }
 

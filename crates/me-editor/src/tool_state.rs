@@ -4,6 +4,7 @@
 //! - `Animator`: Blueprint state-machine pan/selection, `Layers | Parameters` sidebar, interactive transition authoring
 //! - `Lighting`: 3-tab `Environment | Realtime Lights | Post-Processing` controls (Fog, IBL, Bloom, SSAO, Exposure).
 
+use me_anim::TimelinePlayer;
 use me_app::App;
 use me_ecs::Entity;
 use std::cell::Cell;
@@ -143,10 +144,39 @@ pub enum TimelineViewMode {
     Curves,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SelectedKeyframe {
+    pub owner: Entity,
     pub track: u8,
     pub index: usize,
+    pub time: f32,
+}
+
+impl SelectedKeyframe {
+    pub fn read(state: &crate::state::EditorState, app: &App, track: u8, index: usize) -> Option<Self> {
+        let owner = state.inspected_entity()?;
+        let time = Self::time_at(app.world.get::<TimelinePlayer>(owner)?, track, index)?;
+        Some(Self { owner, track, index, time })
+    }
+
+    fn time_at(tl: &TimelinePlayer, track: u8, index: usize) -> Option<f32> {
+        Some(match track {
+            0 => tl.translation_keys.get(index)?.0,
+            1 => tl.rotation_keys.get(index)?.0,
+            2 => tl.scale_keys.get(index)?.0,
+            _ => return None,
+        })
+    }
+
+    pub fn sync(state: &mut crate::state::EditorState, app: &App) {
+        if let Some(key) = state.tools.tl_selected_key && app.world.get::<TimelinePlayer>(key.owner).is_none_or(|tl| !key.matches(state.inspected_entity(), tl)) {
+            state.tools.tl_selected_key = None;
+        }
+    }
+
+    pub fn matches(self, owner: Option<Entity>, tl: &TimelinePlayer) -> bool {
+        Some(self.owner) == owner && Self::time_at(tl, self.track, self.index) == Some(self.time)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -280,10 +310,12 @@ pub struct ToolWindowState {
 
     // Timeline / Animation
     pub(crate) legacy_animation: crate::legacy_animation::State,
+    pub(crate) tl_preview: Option<crate::timeline_panel::preview::Preview>,
     pub tl_auto_key: bool,
     pub tl_view: TimelineViewMode,
     pub tl_selected_key: Option<SelectedKeyframe>,
     pub tl_expand_pos: bool,
+    pub tl_scroll: f32,
     pub tl_curve_track: u8,
 
     // Animator Graph
@@ -340,10 +372,12 @@ impl Default for ToolWindowState {
             prof_view: ProfilerViewMode::Hierarchy,
             prof_collapsed: HashSet::new(),
             legacy_animation: Default::default(),
+            tl_preview: None,
             tl_auto_key: false,
             tl_view: TimelineViewMode::Dopesheet,
             tl_selected_key: None,
             tl_expand_pos: false,
+            tl_scroll: 0.0,
             tl_curve_track: 0,
             anim_sidebar: AnimatorSidebarTab::Parameters,
             anim_pan: [16.0, 14.0],

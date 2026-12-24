@@ -47,7 +47,7 @@ fn cut_paste_moves_only_incoming_slots_and_replays_the_original_missing_values()
     let pasted = state.selected.unwrap();
     let ids = check(&app, pasted);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 2);
-    assert_eq!(state.undo(&mut app).as_deref(), Some("paste_entity"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Paste As Child"));
     assert_eq!(slot(&app, owner, 1), Some(Target::Missing(530)));
     assert_eq!(slot(&app, owner, 2), Some(Target::Missing(531)));
     assert_eq!(slot(&app, destination, 9), Some(Target::Missing(531)));
@@ -57,8 +57,8 @@ fn cut_paste_moves_only_incoming_slots_and_replays_the_original_missing_values()
     assert_bound(&app, owner, 1, restored);
     assert_bound(&app, owner, 2, leaf);
     assert_eq!(state.redo(&mut app).as_deref(), Some("delete_entity"));
-    assert_eq!(state.redo(&mut app).as_deref(), Some("paste_entity"));
-    let replayed = named(&mut app, "Panel_Paste");
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Paste As Child"));
+    let replayed = named(&mut app, "Panel");
     assert_ne!(pasted, replayed);
     assert_eq!(check(&app, replayed), ids);
     state.paste_entity(false, &mut app);
@@ -164,7 +164,7 @@ fn cut_in_a_mixed_batch_rolls_back_and_resolves_only_its_own_spawn_range() {
     state.undo(&mut app).unwrap();
     assert_eq!(slot(&app, owner, 1), Some(Target::Missing(root.to_bits())));
     state.redo(&mut app).unwrap();
-    let replayed = named(&mut app, "Panel_Paste");
+    let replayed = named(&mut app, "Panel");
     assert_bound(&app, owner, 1, replayed);
     let document = capture_scene_document(&mut app.world, "Moved");
     let owner_id = scene_record_id(&app.world, owner).unwrap();

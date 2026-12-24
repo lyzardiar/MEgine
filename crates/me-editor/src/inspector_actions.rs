@@ -2,23 +2,32 @@
 //! Component `⋮` Context Menu (`Reset / Copy / Paste / Remove / Collapse / Expand`),
 //! Dual-mode 3D Preview controls, Tag/Layer/Physics/Audio pickers, and numeric/name commits.
 
+use crate::asset_db::{DiskAssetEntryMaterialExt, MaterialMapUi, material_inspector};
 use crate::color_picker::{apply_color, current_color, SWATCHES};
 use crate::state::{
-    euler_deg_to_quat, quat_to_euler_deg, ColorTarget, CompKind, EditorState, FocusedInput,
+    ColorTarget, CompKind, EditorState, FocusedInput,
     OpenMenu, PreviewMode, UNITY_LAYERS, UNITY_TAGS,
 };
+use crate::inspector_components::animator;
+use header::Change;
 use me_anim::AnimatorController;
 use me_app::App;
 use me_ecs::LocalTransform;
-use me_render::SceneRenderer;
+use me_render::{Camera3D, SceneRenderer, ShadowCastingMode};
 use me_scene::{SceneName, SceneOp, SceneStatic, SceneTag, TransactionBatch, transaction::CanvasComponentEdit};
+use multi_components::Value;
 
 pub(crate) mod components;
+pub(crate) mod multi_components;
 pub(crate) mod folds;
 pub(crate) mod camera;
 pub(crate) mod light3d;
 pub(crate) mod mesh_renderer;
 pub(crate) mod material;
+pub(crate) mod fields;
+pub(crate) mod header;
+pub(crate) mod physics;
+pub(crate) mod transforms;
 
 #[cfg(test)]
 mod header_tests;
@@ -26,12 +35,25 @@ mod header_tests;
 pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
     match name {
         "CompMenu_Transform" | "Fold_Transform" => Some(CompKind::Transform),
+        "CompMenu_Sprite" | "Fold_Sprite" => Some(CompKind::Sprite),
+        "CompMenu_UiImage" | "Fold_UiImage" => Some(CompKind::UiImage),
+        "CompMenu_UiRawImage" | "Fold_UiRawImage" => Some(CompKind::UiRawImage),
+        "CompMenu_UiText" | "Fold_UiText" => Some(CompKind::UiText),
+        "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
+        "CompMenu_Canvas" | "Fold_Canvas" => Some(CompKind::UiCanvas),
+        "CompMenu_CanvasScaler" | "Fold_CanvasScaler" => Some(CompKind::CanvasScaler),
+        "CompMenu_CanvasGroup" | "Fold_CanvasGroup" => Some(CompKind::CanvasGroup),
+        "CompMenu_UiMask" | "Fold_UiMask" => Some(CompKind::UiMask),
+        crate::canvas_layout_actions::ELEMENT_MENU | crate::canvas_layout_actions::ELEMENT_FOLD => Some(CompKind::LayoutElement),
+        crate::canvas_layout_actions::GROUP_MENU | crate::canvas_layout_actions::GROUP_FOLD => Some(CompKind::LayoutGroup),
+        crate::canvas_layout_actions::content_fit::MENU | crate::canvas_layout_actions::content_fit::FOLD => Some(CompKind::ContentSizeFitter),
+        crate::canvas_layout_actions::aspect::MENU | crate::canvas_layout_actions::aspect::FOLD => Some(CompKind::AspectRatioFitter),
         "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
         "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
         "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
-        "CompMenu_DirLight" | "Fold_DirLight" => Some(CompKind::DirectionalLight),
+        "CompMenu_DirLight" | "Fold_DirLight" | "Fold_Light" => Some(CompKind::DirectionalLight),
         "CompMenu_PointLight" | "Fold_PointLight" => Some(CompKind::PointLight),
-        "CompMenu_SpotLight" | "Fold_SpotLight" | "Fold_Light" => Some(CompKind::SpotLight),
+        "CompMenu_SpotLight" | "Fold_SpotLight" => Some(CompKind::SpotLight),
         "CompMenu_Light2D" | "Fold_Light2D" => Some(CompKind::Light2D),
         "CompMenu_UiShadow" | "Fold_UiShadow" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Shadow)),
         "CompMenu_UiOutline" | "Fold_UiOutline" => Some(CompKind::GraphicEffect(crate::inspector_graphic_effects::Kind::Outline)),
@@ -39,6 +61,8 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_Camera" | "Fold_Camera" => Some(CompKind::Camera),
         "CompMenu_RigidBody" | "Fold_RigidBody" => Some(CompKind::RigidBody),
         "CompMenu_Collider" | "Fold_Collider" => Some(CompKind::Collider),
+        "P2BodyMenu" | "P2FoldBody" => Some(CompKind::RigidBody2D),
+        "P2ColliderMenu" | "P2FoldCollider" => Some(CompKind::Collider2D),
         "CompMenu_AudioSrc" | "Fold_Audio" => Some(CompKind::AudioSource),
         "CompMenu_AudioLst" | "Fold_AudioLst" => Some(CompKind::AudioListener),
         "CompMenu_Timeline" | "Fold_Timeline" => Some(CompKind::Timeline),
@@ -46,46 +70,51 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_NavSurface3D" | "Fold_NavSurface3D" => Some(CompKind::NavSurface3D),
         "CompMenu_NavAgent3D" | "Fold_NavAgent3D" => Some(CompKind::NavAgent3D),
         "CompMenu_NavLink3D" | "Fold_NavLink3D" => Some(CompKind::NavLink3D),
-        _ => None,
+        _ => crate::inspector_standard_control_actions::Kind::ALL.into_iter().find(|k| name == k.header().0 || name == k.header().3).map(CompKind::Standard)
+            .or_else(|| crate::inspector_canvas_control_actions::Control::ALL.into_iter().find(|k| name == k.fold_id() || name == k.menu_id()).map(CompKind::CanvasControl)),
     }
 }
 
 pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
     if matches!(id, "Slider_ColorR" | "Slider_ColorG" | "Slider_ColorB" | "Slider_ColorA") {
         let mut c = current_color(app, state);
-        match id {
-            "Slider_ColorR" => c[0] = t,
-            "Slider_ColorG" => c[1] = t,
-            "Slider_ColorB" => c[2] = t,
-            _ => c[3] = t,
-        }
-        apply_color(app, state, c);
+        let channel = match id { "Slider_ColorR" => 0, "Slider_ColorG" => 1, "Slider_ColorB" => 2, _ => 3 };
+        c[channel] = t;
+        if !crate::color_picker::apply_selection(app, state, c, Some(channel)) { apply_color(app, state, c); }
         return true;
     }
 
-    if light3d::slider(id, t, state, app) { return true; }
-    let Some(e) = state.inspected_entity() else { return false };
-    if let Some(field) = id.strip_prefix("Slider_Spot") {
-        if !t.is_finite() { return true; }
-        let t = t.clamp(0.0, 1.0);
-        let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
-        match field {
-            "Red" => light.color[0] = t,
-            "Green" => light.color[1] = t,
-            "Blue" => light.color[2] = t,
-            "Intensity" => light.intensity = t * 100.0,
-            "Range" => light.range = 0.05 + t * 59.95,
-            "InnerAngle" => { light.inner_angle_deg = t * 179.0; light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg); }
-            "OuterAngle" => light.outer_angle_deg = 1.0 + t * 178.0,
-            "ShadowBias" => light.shadow_bias = t * 0.05,
-            "ShadowNear" => light.shadow_near = 0.05 + t * 1.95,
-            _ => return false,
-        }
-        light3d::set_spot(state, app, e, light);
-        return true;
+    if material_inspector::active(state) {
+        return fields::set(state, app, id, t, true);
     }
-    if camera::slider(state, app, e, id, t) { return true; }
-    material::slider(state, app, e, id, t)
+    if material_inspector::changed_target(state) { return true; }
+
+    let single = state.inspected_entities().len() == 1;
+    if (id.starts_with("Slider_Sun") || single) && light3d::slider(id, t, state, app) { return true; }
+    if single && let Some(e) = state.inspected_entity() {
+        if let Some(field) = id.strip_prefix("Slider_Spot") {
+            if !t.is_finite() { return true; }
+            let t = t.clamp(0.0, 1.0);
+            let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
+            match field {
+                "Red" => light.color[0] = t,
+                "Green" => light.color[1] = t,
+                "Blue" => light.color[2] = t,
+                "Intensity" => light.intensity = t * 100.0,
+                "Range" => light.range = 0.05 + t * 59.95,
+                "InnerAngle" => { light.inner_angle_deg = t * 179.0; light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg); }
+                "OuterAngle" => light.outer_angle_deg = 1.0 + t * 178.0,
+                "ShadowBias" => light.shadow_bias = t * 0.05,
+                "ShadowNear" => light.shadow_near = 0.05 + t * 1.95,
+                _ => return false,
+            }
+            light3d::set_spot(state, app, e, light);
+            return true;
+        }
+        if camera::slider(state, app, e, id, t) { return true; }
+        if material::slider(state, app, e, id, t) { return true; }
+    }
+    animator::slider(state, app, id, t) || fields::set(state, app, id, t, true)
 }
 
 pub fn handle_inspector_command(
@@ -99,9 +128,11 @@ pub fn handle_inspector_command(
     if components::paste_as_new::command(name, state, app) { return true; }
     if crate::surface_preview::command(name, state, app) { return true; }
     if crate::asset_db::typed_material::command(name, state, app) { return true; }
+    if material_inspector::command(state, app, name, renderer.as_deref_mut()) { return true; }
+    if animator::command(state, app, name) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
     if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
-    if name.starts_with("CompMenu_")
+    if (name.starts_with("CompMenu_") || crate::inspector_canvas_control_actions::Control::ALL.iter().any(|k| k.menu_id() == name))
         && let Some(kind) = comp_from_trigger(name)
     {
         components::set_context(state, kind);
@@ -118,6 +149,8 @@ pub fn handle_inspector_command(
         "OpenColor_Base" => Some(ColorTarget::BaseColor),
         "OpenColor_Emissive" => Some(ColorTarget::Emissive),
         "OpenColor_Light" | "OpenColor_DirLight" | "OpenColor_PointLight" => light3d::color_target(name, state, app),
+        "OpenColor_Directional" => Some(ColorTarget::DirectionalColor),
+        "OpenColor_Spot" => Some(ColorTarget::SpotColor),
         "OpenColor_Camera" => {
             let Some(e) = state.inspected_entity().filter(|&e| camera::editable(state, app, e)) else { return true; };
             Some(ColorTarget::CameraClear(e))
@@ -125,12 +158,13 @@ pub fn handle_inspector_command(
         id => crate::canvas_color::CanvasColor::from_trigger(id).map(ColorTarget::Canvas),
     } {
         crate::color_picker::cancel_canvas_picker(app, state);
-        if matches!(target, ColorTarget::BaseColor | ColorTarget::Emissive) {
+        if matches!(target, ColorTarget::BaseColor | ColorTarget::Emissive) && !material_inspector::active(state) {
             let Some(owner) = state.inspected_entity().filter(|&e| material::editable(state, app, e)) else { return true };
             state.skin_ui.mesh_menu_owner = Some((OpenMenu::ColorPicker, owner));
         }
         if matches!(target, ColorTarget::Canvas(crate::canvas_color::CanvasColor::DropZone(_)))
             && state.inspected_entity().is_none_or(|e| !crate::inspector_drag_drop_actions::editable(state, e) || app.world.get::<me_scene::UiDropZone>(e).is_none()) { return true; }
+        if let ColorTarget::Canvas(crate::canvas_color::CanvasColor::Standard(color)) = target && !color.editable(state, app) { return true; }
         if state.open_menu == OpenMenu::ColorPicker && state.color_target.as_ref() == Some(&target) {
             state.open_menu = OpenMenu::None;
         } else {
@@ -160,7 +194,8 @@ pub fn handle_inspector_command(
                 }
             };
             crate::inspector_2d::adaptive::cancel(state);
-            if state.inspected_entity() != state.selected {
+            if state.inspected_entities() != state.selected_entities() {
+                crate::state::audio::input::leave_entity(state);
                 crate::inspector_particle_2d::on_selection(state);
                 crate::inspector_particle_3d::discard(state);
                 state.particle_preview.reset_3d_context(app, state.inspected_entity());
@@ -170,6 +205,7 @@ pub fn handle_inspector_command(
             state.inspector_locked = !state.inspector_locked;
             state.locked_entity = if state.inspector_locked && asset.is_none() { state.selected } else { None };
             state.locked_asset = asset;
+            state.selections.locked = if state.inspector_locked { state.capture_selection() } else { Default::default() };
             state.close_menus();
             return true;
         }
@@ -188,7 +224,9 @@ pub fn handle_inspector_command(
         }
         "PreviewMode_Mesh" => { state.preview_mode = PreviewMode::Mesh; return true; }
         "PreviewMode_Mat" => {
-            if crate::inspector_skinned_3d::preview_model(state).is_none() { state.preview_mode = PreviewMode::Material; }
+            if crate::inspector_skinned_3d::preview_model(state).is_none() || crate::inspector_skinned_3d::show_material_mode_buttons(state) {
+                state.preview_mode = PreviewMode::Material;
+            }
             return true;
         }
         id if let Some(mode) = crate::mesh_inspector::preview_shading(id) => {
@@ -216,6 +254,11 @@ pub fn handle_inspector_command(
         "Fold_Light" | "Fold_SpotLight" => { state.fold_light = !state.fold_light; return true; }
         "Fold_DirLight" => { state.fold_directional_light = !state.fold_directional_light; return true; }
         "Fold_PointLight" => { state.fold_point_light = !state.fold_point_light; return true; }
+        "DirLightType" | "PointLightType" | "SpotLightType" => {
+            state.context_comp = Some(match name { "DirLightType" => CompKind::DirectionalLight, "PointLightType" => CompKind::PointLight, _ => CompKind::SpotLight });
+            state.open_menu = OpenMenu::LightTypePick;
+            return true;
+        }
         "Fold_Camera" => { state.fold_camera = !state.fold_camera; return true; }
         "Fold_Timeline" => { state.fold_timeline = !state.fold_timeline; return true; }
         "Fold_Animator" => { state.fold_animator = !state.fold_animator; return true; }
@@ -226,11 +269,11 @@ pub fn handle_inspector_command(
             return true;
         }
         "SaveMatAssetBtn" => {
-            state.save_material_from_entity(app);
+            state.save_authored_material_from_entity(app);
             return true;
         }
         "InspEntityName" => {
-            if let Some(e) = state.inspected_entity() {
+            if let &[e] = state.inspected_entities() && !state.locked_entities.contains(&e.to_bits()) {
                 state.insp_name_draft = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_default();
                 state.focused_input = FocusedInput::InspectorName;
             }
@@ -239,20 +282,73 @@ pub fn handle_inspector_command(
         _ => {}
     }
 
-    if let Some(idx) = name.strip_prefix("PickAlbTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
+    if let Some(idx) = name.strip_prefix("PickAlbTex_Asset_").and_then(|s| s.parse::<usize>().ok())
+        && state.skin_ui.mesh_menu_owner.is_some_and(|(m, _)| m == OpenMenu::AlbedoTexPick)
+    {
         if mesh_renderer::accept_menu(state, OpenMenu::AlbedoTexPick) {
             state.assign_project_texture(idx, false, app, renderer);
         }
         return true;
     }
-    if let Some(idx) = name.strip_prefix("PickNormTex_Asset_").and_then(|s| s.parse::<usize>().ok()) {
+    if let Some(idx) = name.strip_prefix("PickNormTex_Asset_").and_then(|s| s.parse::<usize>().ok())
+        && state.skin_ui.mesh_menu_owner.is_some_and(|(m, _)| m == OpenMenu::NormalTexPick)
+    {
         if mesh_renderer::accept_menu(state, OpenMenu::NormalTexPick) {
             state.assign_project_texture(idx, true, app, renderer);
         }
         return true;
     }
 
-    let Some(e) = state.inspected_entity() else { return false };
+    if material_inspector::active(state)
+        && let Some(id) = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|id| *id <= 3)
+    {
+        material_inspector::edit_mesh(state, |m| m.shading_model = id);
+        return true;
+    }
+
+    let multiple = state.inspected_entities().len() > 1;
+    let Some(e) = state.inspected_entity().or_else(|| state.inspected_entities().last().copied()) else { return false };
+    if let Some((prefix, suffix)) = name.split_once('_') {
+        let index = suffix.strip_prefix("Asset_").and_then(|s| s.parse::<usize>().ok());
+        if matches!(prefix, "PickTimeline" | "PickAnimator") {
+            let kind = if prefix == "PickTimeline" { CompKind::Timeline } else { CompKind::Animator };
+            if let Some(path) = index.and_then(|i| state.asset_index.get(i)).map(|a| a.path.clone())
+                && let Err(err) = state.apply_animation(e, kind, &path, app, crate::asset_db::animation::Destination::Field)
+            { state.log("ERR", format!("Apply {} failed: {err}", kind.label())); }
+            return true;
+        }
+        if prefix == "PickMaterial" {
+            if let Some(path) = index.and_then(|i| state.asset_index.get(i)).filter(|a| a.is_material()).map(|a| a.path.clone())
+                && let Err(err) = state.apply_material(&path, app, renderer)
+            {
+                state.log("ERR", format!("Apply '{}' failed: {err}", state.asset_rel(&path)));
+            }
+            return true;
+        }
+        if let Some(map) = crate::asset_db::MaterialMap::ALL.into_iter().find(|map| prefix == map.prefix()) {
+            if let Some(idx) = index { state.assign_project_texture(idx, map, app, renderer); return true; }
+            if suffix == "None" {
+                let legacy_menu = match map {
+                    crate::asset_db::MaterialMap::Base => Some(OpenMenu::AlbedoTexPick),
+                    crate::asset_db::MaterialMap::Normal => Some(OpenMenu::NormalTexPick),
+                    _ => None,
+                };
+                let from_legacy = legacy_menu.is_some_and(|m| state.skin_ui.mesh_menu_owner.is_some_and(|(open, _)| open == m));
+                let has_project_map = state.inspected_entities().iter().any(|&t| {
+                    app.world.get::<me_scene::MaterialMaps>(t).is_some_and(|m| m.get_map(map).is_some())
+                });
+                if !from_legacy || has_project_map {
+                    if let Some(m) = legacy_menu && from_legacy && !mesh_renderer::accept_menu(state, m) {
+                        return true;
+                    }
+                    let targets = state.inspected_entities().to_vec();
+                    if let Err(err) = fields::materials(state, app, &targets, |m, maps| { map.set(m, 0); maps.set_map(map, None); }) { state.log("ERR", err); }
+                    return true;
+                }
+            }
+        }
+    }
+    if name.starts_with("LightType_") { multi_components::change_light(name, state, app); return true; }
     if state.context_comp == Some(CompKind::NavSurface3D) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove") {
         if let Some(current) = app.world.get::<me_scene::NavMeshSurface3D>(e) {
             let (surface, label) = if name == "CompCtx_Remove" {
@@ -267,47 +363,80 @@ pub fn handle_inspector_command(
         }
         return true;
     }
-    if components::context(state, app, e, name) { return true; }
-    if name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
-    if mesh_renderer::command(state, app, e, name) || material::command(state, app, e, name) { return true; }
-    if crate::state::tag_layers::assign(state, app, e, name) { return true; }
-    if crate::prefab_input::command(state, app, e, name) { return true; }
-    if let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
+    if !multiple && components::context(state, app, e, name) { return true; }
+    if !multiple && name == "CamActiveToggle" && !camera::editable(state, app, e) { return true; }
+    if !multiple && (mesh_renderer::command(state, app, e, name) || material::command(state, app, e, name)) { return true; }
+    if !multiple && crate::state::tag_layers::assign(state, app, e, name) { return true; }
+    if !multiple && crate::prefab_input::command(state, app, e, name) { return true; }
+    if !multiple && let Some(kind @ (CompKind::AudioSource | CompKind::AudioListener)) = state.context_comp
         && let Some(action) = name.strip_prefix("CompCtx_")
         && crate::state::audio::actions::edit_component(state, app, e, &action.to_ascii_lowercase(), kind == CompKind::AudioListener)
     {
         if action == "Copy" { components::paste_as_new::record_copy(state, app, e, kind); }
         return true;
     }
+    if name.starts_with("CompCtx_") && multi_components::context(name, state, app, e) { return true; }
+    let locked = state.locked_entities.contains(&e.to_bits());
     match name {
         "InspActiveToggle" => {
-            state.toggle_entity_active(app, e);
+            if multiple { header::apply(state, app, Change::ToggleActive, false); }
+            else { state.toggle_entity_active(app, e); }
             return true;
         }
         "InspStaticToggle" => {
-            let next = !app.world.get::<SceneStatic>(e).is_some_and(|value| value.0);
-            let edit = CanvasComponentEdit::Static(Some(SceneStatic(next)));
-            crate::canvas_ops::edit_components(state, app, e, "Set GameObject Static", [edit]);
-            return true;
-        }
-        "SpotEnabledToggle" | "SpotShadowsToggle" => {
-            let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
-            if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
-            light3d::set_spot(state, app, e, light);
-            return true;
-        }
-        "DirLightShadowsToggle" => { light3d::toggle_shadows(state, app, e); return true; }
-        "CamActiveToggle" => {
-            if let Some(camera) = app.world.get::<me_render::Camera3D>(e) {
-                let op = SceneOp::SetCameraActive { entity_bits: e.to_bits(), active: !camera.active };
-                state.commit_tx(app, TransactionBatch { label: "Toggle Camera Active".into(), ops: vec![op] });
+            if multiple { header::apply(state, app, Change::ToggleStatic, false); }
+            else {
+                let next = !app.world.get::<SceneStatic>(e).is_some_and(|value| value.0);
+                let edit = CanvasComponentEdit::Static(Some(SceneStatic(next)));
+                crate::canvas_ops::edit_components(state, app, e, "Set GameObject Static", [edit]);
             }
+            return true;
+        }
+        "MrEnabledToggle" => fields::mesh(state, app, e, |m| m.enabled = !m.enabled),
+        "MrRecvShadowsToggle" => fields::mesh(state, app, e, |m| m.receive_shadows = !m.receive_shadows),
+        "MrDynOccToggle" => fields::mesh(state, app, e, |m| m.dynamic_occlusion = !m.dynamic_occlusion),
+        "MatTransparentToggle" => fields::mesh(state, app, e, |m| m.transparent = !m.transparent),
+        "MatDoubleSidedToggle" => fields::mesh(state, app, e, |m| m.double_sided = !m.double_sided),
+        "SpotEnabledToggle" | "SpotShadowsToggle" => {
+            if multiple {
+                fields::edit_selection(state, app, CompKind::SpotLight, |v| {
+                    if let Value::Spot(light) = v {
+                        if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
+                    }
+                });
+            } else {
+                let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
+                if name == "SpotEnabledToggle" { light.enabled = !light.enabled; } else { light.cast_shadows = !light.cast_shadows; }
+                light3d::set_spot(state, app, e, light);
+            }
+            return true;
+        }
+        "DirLightShadowsToggle" => {
+            if multiple {
+                fields::edit_selection(state, app, CompKind::DirectionalLight, |v| if let Value::Directional(l) = v { l.cast_shadows = !l.cast_shadows; });
+            } else {
+                light3d::toggle_shadows(state, app, e);
+            }
+            return true;
+        }
+        "CamActiveToggle" if !locked => {
+            let Some(mut camera) = app.world.get::<Camera3D>(e).copied() else { return false; };
+            camera.active = !camera.active;
+            if !crate::inspector_camera_stack_2d::replacement_allowed(&app.world, e, &camera) {
+                state.status_message = "Camera Stack requires an active orthographic camera".into();
+                return true;
+            }
+            let op = SceneOp::SetCameraActive { entity_bits: e.to_bits(), active: camera.active };
+            state.commit_tx(app, TransactionBatch { label: "Set Camera Active".into(), ops: vec![op] });
             return true;
         }
         "TlPlayToggle" => { crate::legacy_animation::toggle_preview(state, app); return true; }
         "TlLoopToggle" => {
             crate::legacy_animation::edit_timeline(state, app, "Set Timeline looping", |tl| tl.looping = !tl.looping);
             return true;
+        }
+        "TlTransportLoop" => {
+            fields::timeline(state, app, |tl| tl.looping = !tl.looping);
         }
         "CompCtx_Reset" | "CompCtx_Remove" if matches!(state.context_comp, Some(CompKind::NavAgent3D | CompKind::NavLink3D)) => {
             if components::current_owner(state, app) == Some(e) {
@@ -325,19 +454,34 @@ pub fn handle_inspector_command(
         "CompCtx_Copy" | "CompCtx_Paste" => return true,
         "CompCtx_Remove" => remove_component(state, app, e),
         other => {
-            if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
+            if locked { return false; }
+            if let Some(id) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|id| *id <= 3) {
+                fields::edit_selection(state, app, CompKind::Material, |v| if let Value::Mesh(m, _) = v { m.shading_model = id; });
+            } else if let Some(mode) = other.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).filter(|mode| *mode <= 3) {
+                fields::edit_selection(state, app, CompKind::MeshRenderer, |v| if let Value::Mesh(m, _) = v { m.cast_shadows = ShadowCastingMode::from_u8(mode); });
+            } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
+                if state.inspected_entities().iter().all(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_none()) {
+                    fields::edit_selection(state, app, CompKind::MeshFilter, |v| if let Value::Mesh(m, _) = v { m.mesh_id = mid; });
+                }
+            } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
-                let current = app.world.get::<SceneTag>(e).map_or("Untagged", |value| value.0.as_str());
-                if current != tag {
-                    let edit = CanvasComponentEdit::Tag(Some(SceneTag(tag.into())));
-                    crate::canvas_ops::edit_components(state, app, e, "Set GameObject Tag", [edit]);
+                if multiple {
+                    header::apply(state, app, Change::Tag(tag), false);
+                } else {
+                    let current = app.world.get::<SceneTag>(e).map_or("Untagged", |value| value.0.as_str());
+                    if current != tag {
+                        let edit = CanvasComponentEdit::Tag(Some(SceneTag(tag.into())));
+                        crate::canvas_ops::edit_components(state, app, e, "Set GameObject Tag", [edit]);
+                    }
                 }
                 return true;
             } else if let Some(i) = other.strip_prefix("SetLayer_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&(lid, _)) = UNITY_LAYERS.get(i)
             {
-                if crate::inspector_components::physics_3d::has_physics(&app.world, e) {
+                if multiple {
+                    header::apply(state, app, Change::Layer(lid), false);
+                } else if crate::inspector_components::physics_3d::has_physics(&app.world, e) {
                     crate::inspector_components::physics_3d::set_layer(state, app, e, lid);
                 } else {
                     let op = SceneOp::SetSceneLayer { entity_bits: e.to_bits(), layer: lid };
@@ -349,62 +493,50 @@ pub fn handle_inspector_command(
             }
         }
     }
-    state.scene_dirty = true;
-    app.tick_edit_only();
     true
 }
 
 fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     let Some(kind) = state.context_comp else { return };
     match kind {
-        CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); return; }
-        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); return; }
-        CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
-        CompKind::Transform | CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material
-        | CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight | CompKind::Camera => return,
-        CompKind::AudioSource | CompKind::AudioListener => return,
+        CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Reset", state, app); }
+        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Reset"); }
         CompKind::Timeline => {
             let value = crate::legacy_animation::default_timeline();
             crate::legacy_animation::set_timeline(state, app, e, Some(&value), "Reset Timeline Player");
-            return;
         }
         CompKind::Animator => {
             crate::legacy_animation::set_controller(state, app, e, Some(&AnimatorController::default_locomotion()), "Reset Animator Controller");
-            return;
         }
-        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); return; }
-        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); return; }
-        CompKind::NavSurface3D => return,
+        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); }
+        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); }
+        _ => {}
     }
 }
 
 fn remove_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
     let Some(kind) = state.context_comp else { return };
     match kind {
-        CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Remove", state, app); return; }
-        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Remove"); return; }
-        CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::DirectionalLight | CompKind::PointLight | CompKind::SpotLight | CompKind::Camera => return,
-        CompKind::AudioSource | CompKind::AudioListener => return,
+        CompKind::RigidBody | CompKind::Collider => { crate::inspector_components::physics_3d::command("CompCtx_Remove", state, app); }
+        CompKind::ScriptSlot(id) => { crate::inspector_panel::script_actions::slot_action(state, app, e, id, "Remove"); }
         CompKind::Timeline => {
             crate::legacy_animation::set_timeline(state, app, e, None, "Remove Timeline Player");
-            return;
         }
         CompKind::Animator => {
             crate::legacy_animation::set_controller(state, app, e, None, "Remove Animator Controller");
-            return;
         }
-        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); return; }
-        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); return; }
-        CompKind::NavSurface3D => return,
-        CompKind::Transform | CompKind::Material | CompKind::Light2D | CompKind::ShadowCaster2D | CompKind::GraphicEffect(_) => return,
+        CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, None, "Remove NavMesh Agent 3D"); }
+        CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, None, "Remove NavMesh Link 3D"); }
+        _ => {}
     }
 }
 
 pub fn commit_inspector_name(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let new_name = state.insp_name_draft.trim().to_owned();
-    let Some(e) = state.inspected_entity() else { return };
-    if new_name.is_empty() {
+    let &[e] = state.inspected_entities() else { return };
+    if state.locked_entities.contains(&e.to_bits()) { return; }
+    if new_name.is_empty() || app.world.get::<SceneName>(e).is_some_and(|name| name.0 == new_name) {
         return;
     }
     let batch = TransactionBatch {
@@ -420,7 +552,7 @@ fn transform_number(app: &App, entity: me_ecs::Entity, field: &str) -> Option<f3
     let axis = match axis { "X" => 0, "Y" => 1, "Z" => 2, _ => return None };
     match kind {
         "Pos" => Some(transform.translation[axis]),
-        "Rot" => Some(quat_to_euler_deg(transform.rotation)[axis]),
+        "Rot" => Some(crate::state::quat_to_euler_deg(transform.rotation)[axis]),
         "Scale" => Some(transform.scale[axis]),
         _ => None,
     }
@@ -440,41 +572,71 @@ pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &s
     state.focused_input = FocusedInput::InspectorNumber;
 }
 
+pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str) {
+    if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
+    let draft = if let Some(axis) = transforms::Axis::parse(field) {
+        state.transform_number_owner = state.inspected_entity();
+        axis.draft(state, app)
+    } else if let Some(param) = animator::number(field) { param.read(state, app) }
+        else if let Some(number) = physics::Number::parse(field) { number.draft(state, app) }
+        else { fields::draft(state, app, field) };
+    let Some(draft) = draft else { return; };
+    state.numeric_field = Some(field.into());
+    state.numeric_draft = draft;
+    state.canvas_replace_draft = true;
+    state.focused_input = FocusedInput::InspectorNumber;
+}
+
 pub(crate) fn finite_number(input: &str) -> Option<f32> {
     input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
 }
 
+pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
+    let input = &state.numeric_draft;
+    if input == transforms::MIXED && state.canvas_replace_draft { return true; }
+    if field == "Slider_MultiMaskCutoff_Val" { return crate::inspector_2d::inspector_ui_mask_actions::parse_cutoff(input).is_some(); }
+    if let Some(number) = physics::Number::parse(field) { return number.validate(input).is_ok(); }
+    if fields::whole_number(field) { return crate::state::audio::actions::parse_number("AudioEdit_Priority", input).is_some() && finite_number(input).is_some(); }
+    if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
+    else { finite_number(input).is_some() }
+}
+
+pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: bool) -> [f32; 3] {
+    if linked && scale[axis] != 0.0 {
+        let factor = f64::from(value) / f64::from(scale[axis]);
+        let next = scale.map(|v| (f64::from(v) * factor) as f32);
+        if !next.iter().all(|v| v.is_finite()) { return scale; }
+        scale = next;
+    } else if linked && scale == [0.0; 3] {
+        return [value; 3];
+    }
+    scale[axis] = value;
+    scale
+}
+
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
-    let value = finite_number(&state.numeric_draft);
-    if value.is_none() && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis) { return; }
+    if state.numeric_field.as_deref().is_some_and(|field| crate::insp_widgets::is_number_field(field) && !valid_number(field, state)) { return; }
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
-    if material::uv_field(&field) {
-        state.canvas_replace_draft = false;
+    state.canvas_replace_draft = false;
+    let value = finite_number(&state.numeric_draft);
+    if material::uv_field(&field) && state.skin_ui.uv_number.is_some() {
         material::commit_uv(state, app, &field, value);
         return;
     }
+    if let Some(param) = animator::number(&field) { param.commit(state, app); return; }
+    if let Some(number) = physics::Number::parse(&field) { number.commit(state, app); return; }
     let Some(val) = value else { return };
-    let Some(entity) = state.transform_number_owner.take().filter(|&owner| Some(owner) == state.inspected_entity()) else { return; };
-    let Some(old) = transform_number(app, entity, &field) else { return; };
-    if old == val || crate::insp_widgets::fmt_num(old) == state.numeric_draft.trim() { return; }
-    if let Some(axis) = crate::controls_ctx::scale_field_axis(&field) {
-        let Some(tr) = app.world.get::<LocalTransform>(entity) else { return; };
-        let Some(scale) = crate::controls_ctx::edit_scale_axis(tr.scale, axis, val, state.uniform_scale_lock) else {
-            state.status_message = "Locked scale needs a nonzero axis and a finite, nonzero multiplier".into();
+    if let Some(axis) = transforms::Axis::parse(&field) {
+        if state.inspected_entities().len() == 1
+            && let Some(owner) = state.transform_number_owner.take()
+            && Some(owner) != state.inspected_entity()
+        {
             return;
-        };
-        state.edit_transform(app, entity, |tr| tr.scale = scale, "edit_transform_num");
-        return;
+        }
+        state.transform_number_owner = None;
+        axis.apply(state, app, val);
+    } else {
+        fields::set(state, app, &field, val, false);
     }
-    let update = |tr: &mut LocalTransform| match field.as_str() {
-            "Pos_X" => tr.translation[0] = val,
-            "Pos_Y" => tr.translation[1] = val,
-            "Pos_Z" => tr.translation[2] = val,
-            "Rot_X" => { let mut d = quat_to_euler_deg(tr.rotation); d[0] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Rot_Y" => { let mut d = quat_to_euler_deg(tr.rotation); d[1] = val; tr.rotation = euler_deg_to_quat(d); }
-            "Rot_Z" => { let mut d = quat_to_euler_deg(tr.rotation); d[2] = val; tr.rotation = euler_deg_to_quat(d); }
-            _ => {}
-    };
-    state.edit_transform(app, entity, update, "edit_transform_num");
 }

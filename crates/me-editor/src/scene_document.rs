@@ -34,18 +34,24 @@ fn is_binary_scene(path: &Path) -> bool {
 
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
+        self.select_entities(crate::selection::Selection::single(entity), app);
+    }
+
+    pub(crate) fn select_entities(&mut self, selection: crate::selection::Selection, app: &App) {
+        let entity = selection.active();
+        let changed = self.selected_entities() != selection.entities();
         if self.selected != entity { crate::timeline_2d_actions::events::finish_input(self); }
-        if (self.selected != entity || self.multi_selected())
+        if changed
             && (crate::menus::hierarchy_menu(self.open_menu) || self.open_menu == crate::state::OpenMenu::Component)
         {
             self.close_menus();
         }
-        self.entity_selection = Default::default();
         self.prefab_asset_focus = false;
+        crate::asset_db::material_inspector::leave(self);
         if !self.inspector_locked && matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.render_texture.draft = None; }
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Hierarchy) { self.rule_tile.show_inspector = false; self.skin2d.inspect_asset = false; crate::inspector_panel::tile_inspector_actions::input::leave_inspector(self); }
-        let discard_bounds = self.selected != entity && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
-        if self.selected != entity {
+        let discard_bounds = changed && self.camera_follow.polygon.as_ref().is_some_and(|draft| draft.changed(self));
+        if changed {
             crate::legacy_animation::reset_selection(self);
             crate::inspector_camera_follow_2d::polygon::discard(self, false);
             self.nav.link.mode = None;
@@ -73,23 +79,31 @@ impl EditorState {
             if !self.inspector_locked || self.locked_entity.is_none() || self.locked_asset.is_some() { self.lod_inspector.cancel(); }
             crate::lighting_2d_input::clear_selection(self);
         }
-        if self.selected != entity && !self.inspector_locked {
+        if changed && !self.inspector_locked {
+            crate::state::audio::input::leave_entity(self);
+            crate::inspector_components::animator::graph::leave(self);
+            self.tools.tl_selected_key = None;
+            self.tools.tl_preview = None;
+            self.tools.tl_scroll = 0.0;
+            if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::AnchorPreset | crate::state::OpenMenu::CompContext)
+                || self.open_menu == crate::state::OpenMenu::ColorPicker && matches!(self.color_target, Some(crate::state::ColorTarget::Canvas(_))) { self.close_menus(); }
             crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
-                && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)) { self.close_menus(); }
+                && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)
+                    || crate::canvas_layout_actions::picker_entries(id).is_some() || crate::inspector_image_fill_actions::is_picker(id) || matches!(id, "CompMenu_UiImage" | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SortingLayerPickBtn" | crate::inspector_2d_actions::button::PICK)) { self.close_menus(); }
             self.canvas_swap.inspect(entity);
             crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);
-            crate::inspector_canvas_control_actions::cancel_softness_draft(self);
+            crate::inspector_canvas_control_actions::leave(self);
             if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
             if crate::inspector_2d::text_overflow::picked(self) || crate::inspector_tilemap::picked(self)
                 || crate::inspector_event_trigger::picker_open(self) { self.close_menus(); }
             if crate::inspector_raw_image::texture_picker::active(self) || crate::physics_2d::interpolation::is_open(self) { self.close_menus(); }
             if crate::physics_2d::popup::area_popup_panel(self).is_some() { self.close_menus(); }
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
-                && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::is_scrollbar_picker) { self.close_menus(); }
+                && self.canvas_picker.as_deref().is_some_and(crate::inspector_standard_control_actions::owns_picker) { self.close_menus(); }
             crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
-            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker) || crate::physics_2d::material::picker::is_open(self) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
+            if matches!(self.open_menu, crate::state::OpenMenu::PhysicsBodies | crate::state::OpenMenu::Physics3dLayers | crate::state::OpenMenu::Composite2DPicker | crate::state::OpenMenu::Skin3dPicker | crate::state::OpenMenu::MeshPick) || crate::physics_2d::material::picker::is_open(self) || crate::render_texture_actions::is_open(self) || crate::inspector_camera_follow_2d::picker::is_open(self) || crate::inspector_font_ui::picker::active(self) { self.close_menus(); }
             if self.focused_input == crate::state::FocusedInput::InspectorNumber
                 && self.numeric_field.as_deref().is_some_and(crate::inspector_actions::material::uv_field) {
                 self.focused_input = crate::state::FocusedInput::None;
@@ -99,6 +113,7 @@ impl EditorState {
             }
             self.insp_scroll = 0.0;
             self.canvas_controls.focus = None;
+            self.font_ui.focus = None;
             self.script_ui.reveal.set(None);
             self.script_ui.focus_reveal.set(false);
             self.script_ui.reveal_scroll.set(None);
@@ -109,13 +124,14 @@ impl EditorState {
             crate::physics_2d::cancel_buoyancy_draft(self);
             self.physics_ui.clear_composite_error();
             self.physics_ui.keyboard_target = None;
-            if self.focused_input == crate::state::FocusedInput::InspectorCanvas {
+            if matches!(self.focused_input, crate::state::FocusedInput::InspectorCanvas | crate::state::FocusedInput::InspectorNumber | crate::state::FocusedInput::InspectorName) {
                 self.focused_input = crate::state::FocusedInput::None;
                 self.numeric_field = None;
             }
         }
-            crate::inspector_sorting_group::actions::selection_changed(self);
+        crate::inspector_sorting_group::actions::selection_changed(self);
         self.selected = entity;
+        self.selections.current = selection;
         if self.canvas_color_owner.is_some_and(|(target, owner)| {
             self.color_target == Some(crate::state::ColorTarget::Canvas(target)) && self.inspected_entity() != Some(owner)
         }) {
@@ -140,7 +156,10 @@ impl EditorState {
                 name: name.clone(),
                 entity_bits: e.to_bits(),
             });
-            self.status_message = format!("Selected '{name}'");
+            self.status_message = match self.selected_entities().len() {
+                1 => format!("Selected '{name}'"),
+                count => format!("{count} GameObjects selected"),
+            };
         }
         if discard_bounds { self.log("INFO", "Unapplied bounds changes discarded"); }
         crate::tile_palette::select_from_hierarchy(self, &app.world, entity);
@@ -153,7 +172,7 @@ impl EditorState {
                 if bits == crate::panels::SCENE_ROOT_KEY { Some(bits) } else { ids.get(&bits).map(|e| e.to_bits()) }
             }).collect();
         }
-        self.locked_entity = self.locked_entity.and_then(|e| ids.get(&e.to_bits()).copied());
+        self.remap_groups(ids);
         self.particle_inspector.prefab.remap(ids);
         self.tools.sprite_shape.remap(ids);
         self.camera_follow.pinned = self.camera_follow.pinned.and_then(|e| ids.get(&e.to_bits()).copied());
@@ -201,6 +220,7 @@ impl EditorState {
             return Err(format!("Open {} failed: {error}", path.display()));
         }
         self.reset_scene_editor_state(app);
+        self.project_textures.invalidate();
         self.physics_ui.archive_diagnostics = diagnostics;
         for warning in warnings { self.log("WARN", warning); }
         if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
@@ -252,6 +272,7 @@ impl EditorState {
 
     pub(crate) fn warn_scene_replacement(&mut self, app: &mut App) {
         crate::color_picker::cancel_canvas_picker(app, self);
+        crate::color_picker::finish_input_color_drag(app, self, false);
         crate::prefab_input::finish(app, self, false);
         crate::color_picker::cancel_linked_color_drag(app, self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
@@ -269,7 +290,7 @@ impl EditorState {
         self.audio.deferred = None;
         // Only a completed replacement severs external clipboard bindings. Save As,
         // a cancelled dirty-scene prompt and Play/Stop keep the same document.
-        if let Some(subtree) = &mut self.copied_entity { subtree.detach_source_scene(); }
+        if let Some(clipboard) = &mut self.copied_entity { clipboard.detach_scene(); }
         self.cancel_agent("Stopped because the scene changed. Send a new request for this scene.");
         self.scene_disk_revision = None;
         self.scene_meta_identity = None;
@@ -332,6 +353,8 @@ impl EditorState {
         self.locked_entities.clear();
         self.collapsed_nodes.clear();
         self.locked_entity = None;
+        self.selections = Default::default();
+        self.visible_hier_order.borrow_mut().clear();
         crate::inspector_panel::prefab::prefab_ops::on_selection(self, app);
         self.selected = None;
         crate::timeline_2d_actions::activate(self, None, None, false);
@@ -360,8 +383,7 @@ impl EditorState {
     fn reload_prefab_registry(&mut self, app: &mut App, published: Option<&me_scene::transaction::PrefabApplyPreview>, index: Option<me_asset::PrefabAssetIndex>) -> Result<(), String> {
         let expected = published.map(me_scene::transaction::PrefabApplyPreview::source);
         if app.world.query::<&me_scene::PrefabInstanceNode>().iter(&app.world).next().is_none() && expected.is_none() { return Ok(()); }
-        crate::prefab_input::finish(app, self, false);
-        crate::color_picker::cancel_linked_color_drag(app, self);
+        crate::color_picker::finish_input_color_drag(app, self, false);
         crate::inspector_image_fill_actions::cancel_drag(self, app);
         let registry = app.world.get_resource_or_insert_with(PrefabSourceRegistry::default);
         let registry = registry.into_inner();
@@ -452,7 +474,7 @@ impl EditorState {
         }
         crate::legacy_animation::cancel_drag(self);
         crate::physics_2d::joints_gizmo::finish(self, app, false);
-        crate::inspector_canvas_control_actions::cancel_softness_preview(self, app);
+        crate::inspector_canvas_control_actions::cancel_scalar_preview(self, app);
         crate::state::audio::input::cancel_drag(self, app);
         crate::inspector_actions::material::cancel(self, app);
         self.reload_prefab_sources(app);
@@ -473,6 +495,7 @@ impl EditorState {
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
         let mut snapshot = capture_scene_document(&mut app.world, title);
         let savepoint = savepoint::Savepoint::saved(app, &snapshot);
+        me_scene::ProjectTextures::refresh_document_maps(&self.project_root, &mut snapshot);
         canonicalize_sprite_references(&self.project_root, &mut snapshot);
         let _ = me_scene::sprite_shape_references::normalize_sprite_shape_references_for_save(&self.project_root, &mut snapshot.entities);
         crate::state::audio::production::canonicalize_paths(app, &self.project_root, &mut snapshot);

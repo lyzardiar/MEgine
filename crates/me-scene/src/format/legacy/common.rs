@@ -17,6 +17,7 @@ impl From<AudioListenerUnit> for crate::SerializedAudioListener {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct MeshRecord {
     mesh_id: u32,
     enabled: bool,
@@ -42,6 +43,20 @@ pub(super) struct MeshRecord {
 
 impl From<MeshRecord> for SerializedMeshRenderer {
     fn from(old: MeshRecord) -> Self {
+        Self {
+            mesh_id: old.mesh_id, enabled: old.enabled, base_color: old.base_color, metallic: old.metallic, roughness: old.roughness,
+            emissive: old.emissive, shading_model: old.shading_model, albedo_tex: old.albedo_tex, normal_tex: old.normal_tex,
+            orm_tex: old.orm_tex, emissive_tex: old.emissive_tex, alpha_cutoff: old.alpha_cutoff, double_sided: old.double_sided,
+            transparent: old.transparent, cast_shadows: old.cast_shadows, receive_shadows: old.receive_shadows,
+            dynamic_occlusion: old.dynamic_occlusion, normal_scale: old.normal_scale, uv_tiling: old.uv_tiling,
+            uv_offset: old.uv_offset,
+        }
+    }
+}
+
+#[cfg(test)]
+impl From<SerializedMeshRenderer> for MeshRecord {
+    fn from(old: SerializedMeshRenderer) -> Self {
         Self {
             mesh_id: old.mesh_id, enabled: old.enabled, base_color: old.base_color, metallic: old.metallic, roughness: old.roughness,
             emissive: old.emissive, shading_model: old.shading_model, albedo_tex: old.albedo_tex, normal_tex: old.normal_tex,

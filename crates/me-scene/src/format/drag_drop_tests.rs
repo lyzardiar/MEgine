@@ -88,6 +88,26 @@ fn value_cleanup_is_idempotent_at_utf8_boundary() {
 }
 
 #[test]
+fn clipboard_reconnects_external_drag_drop_targets_only_in_the_original_scene() {
+    let mut world = World::new();
+    let ids = try_restore_scene_snapshot(&mut world, &scene(COMPONENTS)).unwrap();
+    let (host, target) = (ids[&11], ids[&15]);
+    world.entity_mut(target).remove::<me_ecs::ParentEntity>();
+    let mut subtree = crate::SceneSubtree::capture_selection(&mut world, &[host]).unwrap();
+    let paste = |world: &mut World, tree: &crate::SceneSubtree| {
+        let op = SceneOp::PasteSubtree { subtree: Box::new(tree.clone()), parent: None, root_offset: [0.0; 3] };
+        TransactionLog::default().apply(world, TransactionBatch { label: "Paste".into(), ops: vec![op] }).unwrap().1[0]
+    };
+    let copy = paste(&mut world, &subtree);
+    assert_targets(&world, copy, target);
+    subtree.detach_scene();
+    let detached = paste(&mut world, &subtree);
+    for slot in SLOTS {
+        assert_eq!(slot.binding(&world, detached).unwrap().status(&world), CanvasEntityBinding::Missing(15));
+    }
+}
+
+#[test]
 fn prefab_copies_and_delete_undo_keep_instance_bindings_local() {
     let prefab = PrefabAsset { schema_version: 2, name: "Drag and drop".into(), entities: scene(COMPONENTS).entities };
     let mut world = World::new();

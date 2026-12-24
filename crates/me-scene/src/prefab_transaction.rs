@@ -127,6 +127,7 @@ pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<
         }
         SceneOp::Despawn { entity_bits } => (*entity_bits, true, None, None),
         SceneOp::ReorderSibling { entity_bits, new_sibling_index } => (*entity_bits, false, Some(Some(*new_sibling_index)), None),
+        SceneOp::ReparentToSpawned { entity_bits, .. } => (*entity_bits, false, None, None),
         SceneOp::ReparentEntity { entity_bits, new_parent_bits, new_sibling_index, .. } => (*entity_bits, false, Some(Some(*new_sibling_index)), Some(*new_parent_bits)),
         SceneOp::SetParent { entity_bits, parent_bits } => (*entity_bits, false, None, Some(*parent_bits)),
         SceneOp::SetCanvasComponent { entity_bits, component } => match component.as_ref() {
@@ -141,7 +142,7 @@ pub(super) fn validate_topology(world: &World, op: &SceneOp, unpacked: &HashSet<
     if deleting { return Err(TxError::CannotDeletePrefabChildMember(bits)); }
     let sibling_changed = sibling.is_some_and(|index| world.get::<SiblingIndex>(entity).map_or(0, |index| index.0) != index.unwrap_or(0));
     let parent_changed = parent.is_some_and(|parent| world.get::<ParentEntity>(entity).map(|parent| parent.0.to_bits()) != parent);
-    if sibling_changed || parent_changed { return Err(TxError::PrefabTopologyLocked(bits)); }
+    if sibling_changed || parent_changed || matches!(op, SceneOp::ReparentToSpawned { .. }) { return Err(TxError::PrefabTopologyLocked(bits)); }
     Ok(())
 }
 
@@ -215,7 +216,7 @@ fn unpack(world: &mut World, bits: u64) -> Result<InverseOp, TxError> {
 
 pub(super) fn clear_keys(record: &mut EntityRecord, key: &str, component: bool) {
     if let Some(link) = &mut record.prefab_link {
-        link.overridden_fields.retain(|field| field != key && !(component && field.strip_prefix(key).is_some_and(|suffix| suffix.starts_with('.'))));
+        link.overridden_fields.retain(|field| field != key && !(component && crate::prefab_diff::in_component_scope(field, key)));
     }
 }
 
@@ -228,7 +229,19 @@ fn revert_node(world: &mut World, bits: u64, key: &str, component: bool) -> Resu
     let map = source_ids(world, node.instance_root);
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     let mut after = before.clone();
-    copy_prefab_field(&mut after, &upstream, &map, &key)?;
+    if component && matches!(key.as_str(), "ui_canvas" | "canvas_scaler") && let (Some(local), Some(source)) = (before.ui_canvas, upstream.ui_canvas) {
+        let scaler = if key.as_str() == "ui_canvas" {
+            copy_prefab_field(&mut after, &upstream, &map, &key)?;
+            local
+        } else { source };
+        let canvas = after.ui_canvas.as_mut().ok_or(crate::prefab_diff::PrefabDiffError::ComponentMissing)?;
+        canvas.scale_mode = scaler.scale_mode;
+        canvas.reference_resolution = scaler.reference_resolution;
+        canvas.match_width_or_height = scaler.match_width_or_height;
+        canvas.scale_factor = scaler.scale_factor;
+    } else {
+        copy_prefab_field(&mut after, &upstream, &map, &key)?;
+    }
     clear_keys(&mut after, key.as_str(), component);
     change_record(world, entity, before, after)
 }
@@ -490,7 +503,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
-        | SceneOp::WrapWithSpawnedParent { entity_bits, .. }
+        | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
         | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
@@ -509,7 +522,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::RemoveLodGroup { entity_bits } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
-            if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_) | CanvasComponentEdit::CanvasGroup(_)) { return Ok(None); }
+            if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_)) { return Ok(None); }
             if matches!(component.as_ref(), CanvasComponentEdit::LightMode2D(_))
                 && Entity::try_from_bits(*entity_bits).is_none_or(|entity| world.get::<Tilemap>(entity).is_none()) { return Ok(None); }
             *entity_bits

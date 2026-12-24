@@ -302,7 +302,7 @@ impl EditorState {
     }
 
     pub(crate) fn canvas_control_menu(&mut self, app: &mut App, command: &str) -> bool {
-        if self.inspected_entity().is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
+        if crate::inspector_actions::multi_components::target(self).is_some_and(|entity| scrollbar::mount_blocker(self, &app.world, entity, command).is_some()) { return true; }
         match command {
             crate::inspector_virtual_list_actions::CREATE => crate::inspector_virtual_list_actions::create(self, app),
             "Menu_CreateUiMask" => { self.scene_ctx_point_2d.take(); self.create_ui_mask(app); }
@@ -383,23 +383,6 @@ impl EditorState {
             self.reparent_entity(entity, Some(parent), app);
             self.select_entity(Some(entity), app);
         }
-    }
-
-    pub(crate) fn move_sibling(&mut self, app: &mut App, delta: isize) {
-        if self.block_single_entity_action() { return; }
-        let Some(entity) = self.selected else { return };
-        let parent = parent_of(&app.world, entity);
-        let siblings = siblings(&app.world, parent);
-        let Some(index) = siblings.iter().position(|&e| e == entity) else { return };
-        let Some(next) = index.checked_add_signed(delta).filter(|&i| i < siblings.len()) else { return };
-        crate::hierarchy_reparent::place(self, app, entity, parent, next);
-    }
-
-    pub(crate) fn drop_sibling(&mut self, app: &mut App, entity: Entity, target: Entity, after: bool) {
-        let parent = parent_of(&app.world, target);
-        let siblings = siblings(&app.world, parent);
-        let Some(index) = siblings.into_iter().filter(|&e| e != entity).position(|e| e == target) else { return };
-        crate::hierarchy_reparent::place(self, app, entity, parent, index + usize::from(after));
     }
 }
 

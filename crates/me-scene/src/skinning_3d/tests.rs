@@ -171,6 +171,32 @@ fn skinning_3d_preflight_and_editor_diagnostics_follow_fault_policy() {
 }
 
 #[test]
+fn skinning_3d_replacing_an_existing_controller_resamples_on_undo_redo() {
+    let fixture = Fixture::new();
+    let model = fixture.model("Arm", 1.0);
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    let mut controller = AnimatorController::default_locomotion();
+    controller.states[0].motion = "Move".into();
+    let entity = world.spawn((LocalTransform::IDENTITY, binding(&model, 0.25), controller.clone())).id();
+    let missing_clip = |world: &mut World| {
+        assert!(sync_skinning_3d(world, &fixture.0, None));
+        skinning_issues(world, entity).iter().any(|issue| issue.code == "ClipMissing")
+    };
+    assert!(!missing_clip(&mut world));
+    controller.states[0].motion = "Other".into();
+    let component = crate::CanvasComponentEdit::Animator(Some(Box::new(controller)));
+    let op = SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(component) };
+    log.apply(&mut world, TransactionBatch { label: "Replace Controller".into(), ops: vec![op] }).unwrap();
+    assert!(missing_clip(&mut world));
+    log.undo(&mut world).unwrap();
+    assert!(!missing_clip(&mut world));
+    log.redo(&mut world).unwrap();
+    assert!(missing_clip(&mut world));
+    assert!(!sync_skinning_3d(&mut world, &fixture.0, None));
+}
+
+#[test]
 fn skinning_3d_copy_rebind_undo_and_redo_resample() {
     let fixture = Fixture::new();
     let model = fixture.model("Arm", 1.0);
@@ -310,4 +336,58 @@ fn static_mesh_missing_changed_type_and_legacy_import_do_not_draw_an_unrelated_s
     )])"#).unwrap();
     let entities = restore_scene_snapshot(&mut world, &legacy);
     assert_eq!(world.get::<MeshRenderer>(entities[&1]).unwrap().mesh_id, UNRESOLVED_MESH);
+}
+
+#[test]
+fn skinning_3d_prefab_animator_override_revert_undo_redo_resamples() {
+    let fixture = Fixture::new();
+    let model = fixture.model("Arm", 1.0);
+    let mut controller = AnimatorController::default_locomotion();
+    controller.states[0].motion = "Move".into();
+
+    let mut author = World::new();
+    author.spawn((LocalTransform::IDENTITY, binding(&model, 0.25), controller.clone()));
+    let scene = capture_scene_document(&mut author, "SkinnedPrefab");
+    let prefab = crate::PrefabAsset {
+        schema_version: crate::format::SCENE_SCHEMA_VERSION,
+        name: "SkinnedPrefab".into(),
+        entities: scene.entities,
+    };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Skinned.prefab.ron".into() };
+    let mut world = World::new();
+    let entity = crate::instantiate_linked_prefab(&mut world, &prefab, source, me_base::Vec3::ZERO).unwrap()[0];
+    let mut log = TransactionLog::default();
+
+    let has_clip_missing = |world: &World| {
+        skinning_issues(world, entity).iter().any(|issue| issue.code == "ClipMissing")
+    };
+
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(!has_clip_missing(&world));
+    assert_eq!(pose(&world, entity), 0.25);
+
+    controller.states[0].motion = "MissingClip".into();
+    let override_op = SceneOp::SetPrefabField {
+        entity_bits: entity.to_bits(),
+        field_key: "animator_controller.states".into(),
+        value: Some(crate::prefab_diff::PrefabFieldValue::new(&controller.states).unwrap()),
+    };
+    log.apply(&mut world, TransactionBatch { label: "Override Animator".into(), ops: vec![override_op] }).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(has_clip_missing(&world));
+
+    let revert_op = SceneOp::RevertPrefabComponent { entity_bits: entity.to_bits(), component_key: "animator_controller".into() };
+    log.apply(&mut world, TransactionBatch { label: "Revert Animator".into(), ops: vec![revert_op] }).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(!has_clip_missing(&world));
+    assert_eq!(pose(&world, entity), 0.25);
+
+    log.undo(&mut world).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(has_clip_missing(&world));
+
+    log.redo(&mut world).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(!has_clip_missing(&world));
+    assert_eq!(pose(&world, entity), 0.25);
 }

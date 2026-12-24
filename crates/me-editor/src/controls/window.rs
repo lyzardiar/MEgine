@@ -20,7 +20,6 @@ impl crate::NativeEditorRunner {
         if self.editor_state.numeric_field.as_deref().is_some_and(crate::inspector_canvas_group_actions::is_alpha_field) {
             crate::keyboard::finish_text_focus(&mut self.editor_state, &mut self.app);
         }
-        if crate::color_picker::finish_input_color_drag(&mut self.app, &mut self.editor_state, false) { self.controls.active_drag = None; }
         self.controls.handle_window_focus_lost(&mut self.editor_state, &mut self.app);
     }
 }
@@ -100,10 +99,41 @@ impl EditorInputController {
 
     pub(crate) fn finish_transform_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
         if !matches!(self.active_drag, Some(ActiveDrag::ScrubTransform(_))) { return; }
-        if let Some(ActiveDrag::ScrubTransform(mut drag)) = self.active_drag.take() {
-            let commit = commit && state.script_debug.paused.is_none() && drag.motion(self.cursor_px[0], state, app);
-            drag.finish(commit, state, app);
+        if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.take() {
+            if commit && state.script_debug.paused.is_none() {
+                drag.finish(state, app, self.cursor_px[0]);
+            } else if drag.restore(app) {
+                state.sync_after_scene_edit(app);
+            }
         }
+    }
+
+    pub(crate) fn cancel_prefab_transform_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        use crate::{controls::ActiveDrag, rect_tool::RectDrag};
+        use me_ecs::LocalTransform;
+        use me_scene::PrefabInstanceNode;
+
+        let restore_local = |app: &mut App, owner, initial: LocalTransform| {
+            if app.world.get::<PrefabInstanceNode>(owner).is_none() { return false; }
+            let Some(mut live) = app.world.get_mut::<LocalTransform>(owner) else { return false; };
+            *live = initial;
+            true
+        };
+        let restored = match self.active_drag.as_ref() {
+            Some(ActiveDrag::Gizmo(drag)) => { drag.restore(app); true }
+            Some(ActiveDrag::ScrubTransform(drag)) => drag.restore(app),
+            Some(ActiveDrag::Rect(RectDrag::Sprite { entity, initial, .. })) => restore_local(app, *entity, *initial),
+            Some(ActiveDrag::Rect(drag @ RectDrag::Ui { entity, .. })) if app.world.get::<PrefabInstanceNode>(*entity).is_some() => {
+                crate::rect_tool::cancel(drag, app);
+                true
+            }
+            _ => false,
+        };
+        if restored {
+            self.active_drag = None;
+            state.sync_after_scene_edit(app);
+        }
+        restored
     }
 
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
@@ -137,6 +167,9 @@ impl EditorInputController {
         if crate::preview_lighting::finish(state, app, crate::preview_lighting::Gesture::Slider, false) {
             self.active_drag = None;
         }
+        if let Some(p) = state.tools.tl_preview.as_mut() { p.running = false; }
+        if matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id == "Slider_TlPreview") { self.active_drag = None; }
+        if crate::color_picker::finish_input_color_drag(app, state, false) || matches!(self.active_drag, Some(ActiveDrag::ScrubUv { .. })) { self.active_drag = None; }
         self.cancel_one_way_drag(state, app);
         if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }
         state.tools.frame_dbg.pixel_history.cancel_pick();

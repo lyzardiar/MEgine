@@ -44,7 +44,7 @@ pub(crate) fn begin_color(state: &mut EditorState, app: &App) {
 }
 
 pub(crate) fn keep_menu(state: &EditorState, id: &str) -> bool {
-    (id == crate::component_search::INPUT && state.open_menu == OpenMenu::AddComponent) || sorting_group::keep_menu(state, id) ||
+    (id == crate::component_search::INPUT && crate::component_search::active(state.open_menu)) || sorting_group::keep_menu(state, id) ||
         id == "Create_ShadowCaster2D" && state.open_menu == OpenMenu::HierContext ||
         state.open_menu == OpenMenu::CanvasPicker && actions::layer_picker_anchor(id).is_some()
 }

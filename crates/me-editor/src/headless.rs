@@ -241,7 +241,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.dock.set_split_ratio("r01", 0.52);
         editor_state.tools.tl_auto_key = true;
         editor_state.tools.tl_expand_pos = true;
-        editor_state.tools.tl_selected_key = Some(crate::tool_state::SelectedKeyframe { track: 0, index: 1 });
         if args.iter().any(|a| a == "--curves-demo") {
             editor_state.tools.tl_view = crate::tool_state::TimelineViewMode::Curves;
         }
@@ -269,6 +268,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                 ],
                 curve_mode: me_anim::CurveInterpMode::Smooth,
             });
+            editor_state.tools.tl_selected_key = crate::tool_state::SelectedKeyframe::read(&editor_state, &app, 0, 1);
         }
     }
     if args.iter().any(|a| a == "--animator-demo") {
@@ -511,8 +511,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         );
         return;
     }
-    crate::mesh_inspector::sync_selected_glb_preview(&editor_state, &mut compositor.scene_renderer);
-    editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
+    crate::mesh_inspector::sync_mesh_inspector(&mut editor_state, &mut compositor.scene_renderer);
 
     crate::font_watcher::frame_start(&mut editor_state, &mut app, &mut compositor, std::time::Instant::now());
     let mut needs_stats = editor_state.game_show_stats;

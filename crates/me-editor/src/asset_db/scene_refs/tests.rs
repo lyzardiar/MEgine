@@ -76,6 +76,7 @@ fn mesh_texture_references_prefer_authored_slots_and_survive_project_trash() {
     let authored = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: Some(guid), path: state.rel_path(&other) }),
         normal: Some(MeshTextureRef { guid: None, path: state.rel_path(&normal) }),
+        ..Default::default()
     };
     let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), authored.clone())).id();
     assert_eq!(search(&state, &app, &base), [Hit { entity: owner, fields: vec!["Albedo".into()] }]);
@@ -218,6 +219,8 @@ fn mesh_registry_uses_source_and_slot_not_mesh_label() {
             triangle_count: 0,
             submesh_count: 0,
             vertex_stride: 0,
+            skin_vertex_stride: 0,
+            skin_bounds: None,
             vram_bytes: 0,
             aabb_min: [0.; 3],
             aabb_max: [0.; 3],

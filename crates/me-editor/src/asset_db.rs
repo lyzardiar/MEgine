@@ -3,14 +3,14 @@
 //! `Copy Path`, `Reimport`, `Find References In Scene`, `Save .mat`, and live project texture loading.
 
 use crate::state::{AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput};
-use me_anim::{AnimatorController, TimelinePlayer};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind, PrefabAssetIndex, SpriteKey, SpriteMode, SpriteSlice};
 use me_base::{AssetGuid, Vec3};
+use me_ecs::Entity;
 pub(crate) mod scene_refs;
 pub(crate) mod project_refs;
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, prefab_instance::RegisteredPrefabSource};
+use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneName, prefab_instance::RegisteredPrefabSource};
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
 use std::cell::Ref;
 use std::path::{Path, PathBuf};
@@ -63,6 +63,27 @@ fn multiple_sprite_meta(mut meta: AssetMeta) -> Option<AssetMeta> {
 }
 
 mod material;
+mod material_authoring;
+mod authored;
+pub(crate) mod animation;
+pub(crate) use material_authoring::{DiskAssetEntryMaterialExt, MaterialMapUi, inspector as material_inspector};
+pub(crate) use me_scene::MaterialMap;
+
+pub trait ProjectTextureSlot {
+    fn assign_to(self, state: &mut EditorState, asset_idx: usize, app: &mut App, renderer: Option<&mut SceneRenderer>);
+}
+
+impl ProjectTextureSlot for bool {
+    fn assign_to(self, state: &mut EditorState, asset_idx: usize, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        state.assign_project_texture_bool(asset_idx, self, app, renderer);
+    }
+}
+
+impl ProjectTextureSlot for MaterialMap {
+    fn assign_to(self, state: &mut EditorState, asset_idx: usize, app: &mut App, renderer: Option<&mut SceneRenderer>) {
+        state.assign_project_material_map(asset_idx, self, app, renderer);
+    }
+}
 
 impl EditorState {
     pub(crate) fn prefab_workspace_source(&self, path: &Path) -> Result<PrefabSourceRef, String> {
@@ -243,7 +264,9 @@ impl EditorState {
             }
         };
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
+        self.asset_rename_draft = if let Some((ext, _)) = authored::format(p).filter(|_| p.is_file()) {
+            name[..name.len() - ext.len()].to_owned()
+        } else if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
     }
 
@@ -266,6 +289,7 @@ impl EditorState {
             });
         match result {
             Ok((path, true)) => {
+                self.material_assets.renamed(&source, &path);
                 self.log("INFO", format!("Renamed asset to '{}'", self.asset_rel(&path)));
                 true
             }
@@ -317,7 +341,7 @@ impl EditorState {
             Ok(path) => {
                 self.refresh_assets();
                 self.log("INFO", format!("Duplicated asset '{}'", self.asset_rel(&path)));
-                self.selected_asset = Some(path);
+                crate::control_actions::inspect_asset(self, path);
             }
             Err(error) => self.log("ERR", format!("Duplicate failed: {error}")),
         }
@@ -341,7 +365,12 @@ impl EditorState {
                 self.project_sprite_slice = 0;
                 self.refresh_assets();
                 self.log("INFO", format!("Created {kind} '{}'", self.asset_rel(&path)));
-                self.selected_asset = Some(path);
+                if kind == "material" {
+                    self.focus_panel = FocusPanel::Project;
+                    crate::control_actions::inspect_asset(self, path);
+                } else {
+                    self.selected_asset = Some(path);
+                }
             }
             Err(error) => self.log("ERR", format!("Create {kind} failed: {error}")),
         }
@@ -359,6 +388,16 @@ impl EditorState {
     }
 
     pub fn assign_project_texture(
+        &mut self,
+        asset_idx: usize,
+        slot: impl ProjectTextureSlot,
+        app: &mut App,
+        renderer: Option<&mut SceneRenderer>,
+    ) {
+        slot.assign_to(self, asset_idx, app, renderer);
+    }
+
+    pub(crate) fn assign_project_texture_bool(
         &mut self,
         asset_idx: usize,
         is_normal: bool,
@@ -410,47 +449,25 @@ impl EditorState {
         } else if typed_material::is_asset(path) {
             typed_material::open(self, path);
         } else if name.ends_with(".mat.ron") {
-            self.apply_editor_material(path, app, renderer);
+            let is_editor_schema = std::fs::read_to_string(path).is_ok_and(|text| {
+                text.contains("schema_version") || text.contains("details:")
+            });
+            if is_editor_schema {
+                self.apply_editor_material(path, app, renderer);
+            } else if let Err(err) = self.apply_material(path, app, renderer) {
+                self.log("ERR", format!("Apply '{name}' failed: {err}"));
+            }
+        } else if material_inspector::recognizes(path) {
+            if let Err(err) = self.apply_material(path, app, renderer) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
         } else if me_asset::SpriteRig2DAsset::is_asset_path(path) {
             crate::control_actions::inspect_asset(self, path.to_owned());
             self.open_dock_panel("inspector", "Inspector", &["lighting"]);
             self.focus_panel = FocusPanel::Project;
         } else if name.ends_with(".anim2d.ron") {
             crate::timeline_2d_actions::open_clip(self, app, path);
-        } else if name.ends_with(".timeline.ron") {
-            if self.is_playing { self.log("WARN", "Exit Play Mode before importing animation"); return; }
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<TimelinePlayer>(&s).ok()) {
-                Some(tl) => {
-                    if let Some(e) = self.inspected_entity() {
-                        if !crate::legacy_animation::set_timeline(self, app, e, Some(&tl), "Import Timeline clip") { return; }
-                        crate::legacy_animation::reset_selection(self);
-                        self.anim2d.legacy = true;
-                        self.anim2d.exit_preview();
-                        self.open_dock_panel("timeline", "Timeline", &["project", "console"]);
-                        self.focus_panel = FocusPanel::Timeline;
-                        self.log("INFO", format!("Imported Timeline '{name}' into the GameObject. Use Save Scene to keep edits."));
-                    } else {
-                        self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
-                    }
-                }
-                None => self.log("ERR", format!("Invalid Timeline RON '{name}'")),
-            }
-        } else if name.ends_with(".controller.ron") {
-            if self.is_playing { self.log("WARN", "Exit Play Mode before importing animation"); return; }
-            match std::fs::read_to_string(path).ok().and_then(|s| ron::from_str::<AnimatorController>(&s).ok()) {
-                Some(ctrl) => {
-                    if let Some(e) = self.inspected_entity() {
-                        if !crate::legacy_animation::set_controller(self, app, e, Some(&ctrl), "Import Animator Controller") { return; }
-                        crate::legacy_animation::reset_selection(self);
-                        self.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
-                        self.focus_panel = FocusPanel::Animator;
-                        self.log("INFO", format!("Imported Animator Controller '{name}' into the GameObject. Use Save Scene to keep edits."));
-                    } else {
-                        self.log("WARN", format!("Select a GameObject first to attach '{name}'"));
-                    }
-                }
-                None => self.log("ERR", format!("Invalid AnimatorController RON '{name}'")),
-            }
+        } else if let Some(kind) = animation::kind(path) {
+            let Some(e) = self.inspected_entity() else { self.log("WARN", format!("Select a GameObject first to attach '{name}'")); return; };
+            if let Err(err) = self.apply_animation(e, kind, path, app, animation::Destination::Open) { self.log("ERR", format!("Apply '{name}' failed: {err}")); }
         } else if ext == "glb" || ext == "gltf" {
             if let Some(renderer) = renderer { self.instantiate_model_3d(app, renderer, path, None); }
         } else if ext == "hdr" {
@@ -469,7 +486,7 @@ impl EditorState {
             if let Some(idx) = self.asset_index.iter().position(|e| e.path == path)
                 && self.inspected_entity().and_then(|e| app.world.get::<MeshRenderer>(e)).is_some()
             {
-                self.assign_project_texture(idx, is_normal, app, renderer);
+                self.assign_project_texture(idx, if is_normal { MaterialMap::Normal } else { MaterialMap::Base }, app, renderer);
             } else {
                 self.open_dock_panel("inspector", "Inspector", &["lighting"]);
                 self.log("INFO", format!("Opened texture '{name}' in Inspector"));

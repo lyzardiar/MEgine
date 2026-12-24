@@ -117,6 +117,9 @@ pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
     overlay.camera_pos = scene.camera.position;
     if id == 2 {
         overlay.lod_reference = None;
+        overlay.selection_model = None;
+        overlay.selection_aabb = None;
+        overlay.other_selections = Default::default();
         overlay.physics_outlines = Default::default();
         overlay.show_grid = false;
         overlay.show_gizmos = true;
@@ -315,6 +318,8 @@ mod tests {
         let scene = ExtractedScene { active_camera: Some(me_ecs::Entity::PLACEHOLDER), ..Default::default() };
         let desc = ViewportOverlayConfig {
             show_grid: false, show_gizmos: false,
+            selection_model: Some(Mat4::IDENTITY),
+            other_selections: std::sync::Arc::new([me_render::overlay::SelectionBox { model: Mat4::IDENTITY, min: [-1.0; 3], max: [1.0; 3] }]),
             physics_outlines: std::sync::Arc::new([me_render::ColliderOutline3D {
                 shape: me_render::ColliderOutlineShape3D::Sphere(0.5), center: me_base::Vec3::ZERO,
                 rotation: me_base::Quat::IDENTITY, sensor: true, selected: true,
@@ -323,7 +328,9 @@ mod tests {
         };
         let viewport = |id| viewport_overlay(id, &scene, [64, 64], 4096, desc.clone(), true, None, None);
         assert_eq!(viewport(0).unwrap().0.physics_outlines.len(), 1);
-        assert!(viewport(2).unwrap().0.physics_outlines.is_empty());
+        let game = viewport(2).unwrap().0;
+        assert!(game.physics_outlines.is_empty() && game.other_selections.is_empty() && game.selection_model.is_none());
+        assert_eq!(viewport(0).unwrap().0.other_selections.len(), 1);
         assert!(viewport(1).is_none());
     }
 

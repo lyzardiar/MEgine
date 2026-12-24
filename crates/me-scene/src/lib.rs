@@ -38,6 +38,10 @@ mod scrollbar_tests;
 pub mod format;
 pub mod mesh_textures;
 pub use mesh_textures::{MeshTextureRef, MeshTextureRefs};
+mod material_maps;
+pub mod project_textures;
+pub use project_textures::ProjectTextures;
+pub use material_maps::{MaterialMap, MaterialMaps, TextureReference};
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_switch;
 pub mod vfs_io;
@@ -112,7 +116,7 @@ pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
 pub use format::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D, SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
-pub use hierarchy::scene_preorder;
+pub use hierarchy::{scene_preorder, selected_subtrees};
 pub use transaction::{NOOP_TRANSACTION_ID, reparent_local_preserving_world, validate_reparent};
 pub use transaction::bind_sprite_ik_target;
 pub use format::{

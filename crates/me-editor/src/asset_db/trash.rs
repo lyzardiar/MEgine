@@ -156,6 +156,7 @@ fn confirm(state: &mut EditorState, app: &mut App) {
     };
     state.selected_asset = None;
     state.project_sprite_slice = 0;
+    state.material_assets.deleted(&path);
     state.expanded_dirs.retain(|dir| !dir.starts_with(&path));
     if state.rename_asset_path.as_ref().is_some_and(|p| p.starts_with(&path)) {
         state.rename_asset_path = None;

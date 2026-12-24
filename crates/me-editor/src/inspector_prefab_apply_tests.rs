@@ -227,6 +227,27 @@ fn prefab_nested_scene_confirmation_binds_both_sources_at_200px() {
 }
 
 #[test]
+fn prefab_apply_rechecks_locks_and_pause_before_writing() {
+    for lock in [true, false] {
+        let mut editor = changed_instances();
+        editor.select(101);
+        let source = editor.project.asset(SOURCE);
+        let original = fs::read(&source).unwrap();
+        let history = editor.undo_len();
+        field(&mut editor, "OpenColor_Sprite");
+        click(&mut editor, apply::CONFIRM);
+        assert!(apply::writing(&editor.state));
+        if lock { editor.state.locked_entities.insert(editor.entity(101).to_bits()); } else { editor.state.is_paused = true; }
+        apply::finish_write(&mut editor.state, &mut editor.app);
+        assert!(!apply::writing(&editor.state));
+        assert_eq!(fs::read(&source).unwrap(), original);
+        assert_eq!(editor.undo_len(), history);
+        assert_eq!(editor.sprite(101).color, RED);
+        assert!(editor.node(101).overridden_fields.contains("sprite.color"));
+    }
+}
+
+#[test]
 fn prefab_apply_field_confirmation_is_scoped_and_safe_by_default() {
     let mut editor = changed_instances();
     editor.select(101);

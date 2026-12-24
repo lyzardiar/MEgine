@@ -3,7 +3,8 @@
 use crate::control_actions::{parse_dock_tab_id, zoom_camera};
 use crate::dock_host::DOCK_TAB_H;
 use crate::inspector_actions::comp_from_trigger;
-use crate::state::{euler_deg_to_quat, quat_to_euler_deg, EditorState, FocusPanel, OpenMenu};
+use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
+use crate::theme_ext::{euler_deg_to_quat, quat_to_euler_deg};
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 #[cfg(test)]
@@ -64,6 +65,9 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {
     loop {
         let n = tree.get(id)?;
+        if n.name.starts_with("TlKey_") && let Some((key, _)) = n.name.split_once("::") {
+            return Some((key.to_owned(), n.computed_rect));
+        }
         if !n.name.contains("::") && !n.name.starts_with("SortingGroupBounds_") || crate::scene_skin2d_overlay::handle_id(&n.name).is_some() || crate::scene_ik2d_overlay::is_handle(&n.name) {
             return Some((n.name.clone(), n.computed_rect));
         }
@@ -288,6 +292,7 @@ pub(crate) fn commit_transform_drag(
     }
 }
 
+
 pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     if tab_id != "scene_view" { crate::inspector_panel::line_renderer_2d::scene::blur(state); }
     state.focus_panel = match tab_id {
@@ -314,17 +319,22 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     }
 }
 
-pub(crate) fn apply_timeline_key_drag(
-    track: u8,
-    idx: usize,
-    x: f32,
-    lane_x: f32,
-    lane_w: f32,
-    state: &mut EditorState,
-    app: &mut App,
-) -> usize {
-    let fraction = ((x - lane_x) / lane_w.max(1.0)).clamp(0.0, 1.0);
-    crate::legacy_animation::move_key(state, app, track, idx, fraction)
+pub(crate) fn apply_timeline_key_drag(key: crate::tool_state::SelectedKeyframe, dx: f32, lane_w: f32, state: &mut EditorState, app: &mut App) {
+    if state.inspected_entity() != Some(key.owner) || state.prefab_drag.is_none() || !dx.is_finite() { return; }
+    let pos = crate::inspector_actions::fields::timeline(state, app, |tl| {
+        if !key.matches(Some(key.owner), tl) || dx.abs() < 2.0 { return Some(key); }
+        let dur = tl.duration.max(0.5);
+        let time = ((key.time + dx * dur / lane_w.max(1.0)) * 60.0).round() / 60.0;
+        let time = time.clamp(0.0, dur);
+        if (time - key.time).abs() < 1e-5 { return Some(key); }
+        let index = tl.move_key(key.track, key.index, time)?;
+        tl.time = time;
+        Some(crate::tool_state::SelectedKeyframe { index, time, ..key })
+    });
+    if let Some(moved) = pos {
+        state.tools.tl_selected_key = Some(moved.unwrap_or(key));
+        if moved.is_none() { state.status_message = "A key already exists at that frame".into(); }
+    }
 }
 
 pub(crate) fn apply_anim_node_drag(
@@ -408,6 +418,7 @@ pub(crate) fn scrub_transform_value(kind: &str, dx: f32, initial: LocalTransform
     }
     tr
 }
+
 
 pub(crate) fn route_wheel_scroll(cursor_px: [f32; 2], delta: MouseScrollDelta, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
     let lines = match delta {
@@ -650,10 +661,15 @@ mod tests {
 
         state.save_selected_as_prefab(&mut app);
         let prefab_path = state.selected_asset.clone().unwrap();
+        assert!(prefab_path.ends_with("Prefabs/HeroSphere.prefab.ron"));
+        assert!(me_asset::AssetMeta::sidecar_path(&prefab_path).is_file());
         let before = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
         state.open_asset(&prefab_path, &mut app, None);
         let after = app.world.query::<&me_scene::SceneName>().iter(&app.world).count();
         assert_eq!(after, before + 1);
+        let spawned = state.selected.unwrap();
+        assert!(app.world.get::<me_anim::TimelinePlayer>(spawned).is_some());
+        assert!((app.world.get::<MeshRenderer>(spawned).unwrap().base_color[0] - 0.85).abs() < 1e-3);
     }
 
     #[test]
@@ -688,7 +704,8 @@ pub(crate) fn finish_text_focus_on_press(name: &str, state: &mut EditorState, ap
     if !(name == "scene_view" && (crate::physics_2d::relative_draft_active(state) || crate::physics_2d::buoyancy_draft_active(state))) && !matches!(
         name,
         "AgentPromptInput" | "HierarchySearchInput" | "HierRenameInput" | "ProjRenameInput" | "InspEntityName" | "AssetSearchInput" | "ProjectSearchInput" | "ConsoleSearchInput" | "ScriptMenuSearchInput" | "P2ConnectedBodySearch" | "ConnectedBodyPopup" | "P2ConnectedBodyList" | crate::rule_tile_actions::GROUP | crate::rule_tile_actions::COND_GROUP
-    ) && !name.starts_with("Scrub_") && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
+    ) && !(state.focused_input == FocusedInput::InspectorNumber && crate::insp_widgets::number_control(name).is_some_and(|field| state.numeric_field.as_deref() == Some(field)))
+        && !crate::inspector_components::physics_3d::same_group(state, name) && !crate::physics_2d::same_draft_group(state, name) && !crate::inspector_raw_image::same_group(state, name) && !crate::inspector_anim2d::blend::same_direction_group(state, name) && !crate::inspector_particle_2d::keep_text_focus(state, name)
         && !crate::inspector_particle_3d::keep_text_focus(state, name)
         && !crate::inspector_2d::adaptive::same_field(state, name) && !crate::inspector_camera_follow_2d::input::same_field(state, name) && !crate::inspector_sprite_mask::keep_number_focus(state, name) && !crate::inspector_2d::inspector_sprite_shape_2d::fields::keep_focus(state, name)
         && !((crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_virtual_list::input::is_field(name)) && state.numeric_field.as_deref() == Some(name)) && !crate::inspector_virtual_list::input::keeps_draft(state, name)

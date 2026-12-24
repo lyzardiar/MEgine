@@ -31,7 +31,12 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) const FIELD_REVERT_WIDTH: f32 = 18.0;
 pub(crate) const TOP_LOCK: &str = "Cannot delete or reparent Prefab child directly — Uncheck Active to hide, or Unpack Prefab first.";
+
+pub(crate) fn field_overridden(world: &me_ecs::World, entity: Entity, key: &str) -> bool {
+    world.get::<PrefabInstanceNode>(entity).is_some_and(|node| node.overridden_fields.contains(key))
+}
 
 pub(crate) fn hierarchy_mark(app: &App, entity: Entity) -> Option<(char, [f32; 4], [f32; 4], f32)> {
     let node = linked(app, entity)?;
@@ -63,7 +68,7 @@ fn has_nested_source(app: &App, node: &PrefabInstanceNode) -> bool {
 pub(crate) fn editable_instance_source(state: &EditorState, app: &App, entity: Entity) -> Option<(PathBuf, me_base::AssetGuid)> {
     let node = linked(app, entity)?;
     let entry = registered_source(app, node)?;
-    if !revertible(state, node) || entry.template.is_none() || entry.variant.is_some()
+    if !revertible(state, entity, node) || entry.template.is_none() || entry.variant.is_some()
         || entry.variant_issue.is_some() || entry.nested.is_some() || entry.nested_issue.is_some() {
         return None;
     }
@@ -378,7 +383,7 @@ pub(crate) fn hover_status(app: &App, state: &EditorState) -> Option<String> {
     }
     if let Some(key) = state.hovered.strip_prefix("PrefabOrigin_") { return fields::origin_status(app, entity, node, key); }
     let key = state.hovered.strip_prefix("RevertField_")?.parse().ok()?;
-    if !revertible(state, node) { return None; }
+    if !revertible(state, entity, node) { return None; }
     let target = revert_target(app, entity, node);
     if state.hovered == "RevertField_tilemap.cells" { return Some(format!("Revert Painted Cells to {target}")); }
     let value = me_scene::prefab_diff::read_prefab_field(source_record(app, node)?, &key).ok()??;
@@ -490,22 +495,51 @@ fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) ->
 
 pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::PrefabComponentContext { return state.prefab_ui.target.clone(); }
-    if state.open_menu == OpenMenu::CanvasPicker { return Some(match state.canvas_picker.as_deref()? {
-        crate::inspector_lod_group::MENU if state.lod_inspector.menu_matches(state.inspected_entity(), state.scene_is_2d) => "lod_group",
-        "P2BodyMenu" => "rigid_body_2d", "P2ColliderMenu" => "collider_2d",
-        crate::inspector_image_fill::gradient::MENU => "ui_image",
-        crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",
-        "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
-        _ => return None,
-    }.into()); }
+    if state.open_menu == OpenMenu::CanvasPicker {
+        return Some(match state.canvas_picker.as_deref()? {
+            crate::inspector_lod_group::MENU if state.lod_inspector.menu_matches(state.inspected_entity(), state.scene_is_2d) => "lod_group",
+            "P2BodyMenu" => "rigid_body_2d",
+            "P2ColliderMenu" => "collider_2d",
+            crate::inspector_image_fill::gradient::MENU => "ui_image",
+            crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",
+            "CompMenu_LayoutGroup" => "layout_group",
+            "CompMenu_LayoutElement" => "layout_element",
+            picker => return crate::inspector_actions::comp_from_trigger(picker).and_then(|kind| match kind {
+                CompKind::Sprite => Some("sprite"), CompKind::UiImage => Some("ui_image"), CompKind::UiText => Some("ui_text"),
+                CompKind::UiButton => Some("ui_button"), CompKind::UiRawImage => Some("ui_raw_image"), CompKind::UiMask => Some("ui_mask"),
+                CompKind::CanvasGroup => Some("ui_canvas_group"), CompKind::UiCanvas => Some("ui_canvas"), CompKind::CanvasScaler => Some("canvas_scaler"),
+                CompKind::LayoutGroup => Some("layout_group"), CompKind::LayoutElement => Some("layout_element"),
+                CompKind::ContentSizeFitter => Some("content_size_fitter"), CompKind::AspectRatioFitter => Some("aspect_ratio_fitter"),
+                CompKind::Standard(k) => fields::fold_component(k.header().0),
+                CompKind::CanvasControl(c) => fields::fold_component(c.fold_id()),
+                CompKind::Transform => Some("transform"), CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => Some("mesh"),
+                CompKind::DirectionalLight => Some("dir_light"), CompKind::PointLight => Some("point_light"), CompKind::SpotLight => Some("spot_light"),
+                CompKind::Camera => Some("camera"), CompKind::AudioSource => Some("audio_source"), CompKind::AudioListener => Some("audio_listener"),
+                CompKind::Timeline => Some("timeline"), CompKind::Animator => Some("animator"),
+                CompKind::Light2D => Some("light_2d"), CompKind::ShadowCaster2D => Some("shadow_caster_2d"),
+                CompKind::RigidBody2D => Some("rigid_body_2d"), CompKind::Collider2D => Some("collider_2d"),
+                CompKind::NavSurface3D => Some("navmesh_surface_3d"), CompKind::NavLink3D => Some("navmesh_link_3d"),
+                CompKind::GraphicEffect(k) => Some(k.component()),
+                _ => None,
+            }).map(Into::into),
+        }.into());
+    }
     if state.open_menu == OpenMenu::CompContext && (crate::inspector_actions::components::stale_component_menu(state)
         || crate::canvas_layout_actions::owns_component_menu(&state.context_anchor_id)) { return None; }
     Some(match state.context_comp? {
+        CompKind::Sprite => "sprite", CompKind::UiImage => "ui_image", CompKind::UiText => "ui_text", CompKind::UiButton => "ui_button",
+        CompKind::UiRawImage => "ui_raw_image", CompKind::UiMask => "ui_mask", CompKind::CanvasGroup => "ui_canvas_group",
+        CompKind::UiCanvas => "ui_canvas", CompKind::CanvasScaler => "canvas_scaler",
+        CompKind::LayoutGroup => "layout_group", CompKind::LayoutElement => "layout_element",
+        CompKind::ContentSizeFitter => "content_size_fitter", CompKind::AspectRatioFitter => "aspect_ratio_fitter",
+        CompKind::Standard(kind) => fields::fold_component(kind.header().0)?,
+        CompKind::CanvasControl(control) => fields::fold_component(control.fold_id())?,
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
-        CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light",
-        CompKind::SpotLight => "spot_light", CompKind::Camera => "camera",
-        CompKind::AudioSource => "audio_source", CompKind::AudioListener => "audio_listener",
+        CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::SpotLight => "spot_light",
+        CompKind::Camera => "camera", CompKind::AudioSource => "audio_source", CompKind::AudioListener => "audio_listener",
+        CompKind::Timeline => "timeline", CompKind::Animator => "animator",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
+        CompKind::RigidBody2D => "rigid_body_2d", CompKind::Collider2D => "collider_2d",
         CompKind::NavSurface3D => "navmesh_surface_3d",
         CompKind::NavLink3D => "navmesh_link_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
@@ -515,8 +549,8 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
 }
 
 pub(crate) fn augment_component_entries(app: &App, state: &EditorState, entries: Vec<crate::menu_engine::MenuEntry>) -> Vec<crate::menu_engine::MenuEntry> {
-    let (Some(entity), Some(key)) = (state.inspected_entity(), component_context_key(state)) else { return entries; };
-    let mut prefab = inspector_prefab_popup::component_entries(app, state, entity, &key);
+    let ([entity], Some(key)) = (state.inspected_entities(), component_context_key(state)) else { return entries; };
+    let mut prefab = inspector_prefab_popup::component_entries(app, state, *entity, &key);
     if prefab.is_empty() { return entries; }
     prefab.push(crate::menu_engine::MenuEntry::Separator);
     prefab.extend(entries);

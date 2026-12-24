@@ -38,19 +38,21 @@ pub(crate) mod script_actions;
 pub(crate) mod script_ui;
 
 use crate::insp_widgets::{
-    checkbox_box, checkbox_row, color_swatch_btn, component_header, field_box, fmt_num,
-    picker_field, prop_row, section_body, slider_row, FIELD_H,
+    checkbox_value, checkbox_row, color_swatch_btn, component_header, field_box,
+    picker_field, prop_row, section_body, inspector_slider, FIELD_H,
 };
 use crate::inspector_components::{build_asset_inspector, build_extended_components};
 use crate::kit;
 use crate::mesh_inspector::{
     PreviewDrawerLayout, attach_dual_preview_drawer, build_unity_mesh_sections, resolve_mesh_meta,
 };
-use crate::state::{layer_name, quat_to_euler_deg, EditorState, FocusedInput, OpenMenu};
+use crate::inspector_actions::{header, transforms};
+use crate::state::{layer_name, EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
-use me_ecs::LocalTransform;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
+#[path = "inspector_multi.rs"]
+mod multi;
 #[path = "inspector_prefab.rs"]
 pub(crate) mod prefab;
 #[path = "inspector_prefab_nested_asset.rs"]
@@ -58,9 +60,15 @@ pub(crate) mod nested_asset;
 #[path = "inspector_asset_lock.rs"]
 pub(crate) mod asset_lock;
 
-use me_scene::{SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag};
+use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+
+fn light_type(tree: &mut UiTree, state: &EditorState, sec: UiNodeId, id: &str, value: &str, kind: crate::state::CompKind) {
+    let row = crate::insp_widgets::property_rows(tree, sec, &format!("{id}Row"), "Type", 90.0, 4.0).1;
+    let picker = picker_field(tree, state, id, None, value, state.open_menu == OpenMenu::LightTypePick && state.context_comp == Some(kind));
+    tree.add_child(row, picker);
+}
 
 pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
     if !asset_lock::selected_preview(state).is_some_and(crate::timeline_2d_actions::is_clip) {
@@ -76,27 +84,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if state.audio.deferred.is_some() && let Some(draft) = &state.audio.draft {
         return crate::state::audio::importer_ui::build(tree, app, state, &draft.path, w, h);
     }
-    if state.multi_selected() && !state.inspector_locked {
-        let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle {
-            width: Some(w), height: Some(h), direction: FlexDir::Column, gap: 8.0,
-            pad: Some([12.0; 4]), fill_color: pk::SIDE, clip_children: true, ..Default::default()
-        });
-        let count = format!("{} GameObjects selected", state.selected_entities().len());
-        let name = state.selected.and_then(|e| app.world.get::<SceneName>(e)).map_or("Unnamed", |name| name.0.as_str());
-        let primary = format!("Primary  {name}");
-        for (id, text, color) in [
-            ("InspSelectionCount", count.as_str(), pk::HI),
-            ("InspSelectionPrimary", primary.as_str(), pk::TEXT),
-            ("InspSelectionHint", "Ctrl-click to toggle selection", pk::MUTED),
-            ("InspSelectionEdit", "Select one object to edit components", pk::MUTED),
-        ] {
-            let row = kit::text(tree, id, text, 12.0, color, FontKind::Sans, Some((w - 24.0).max(1.0)));
-            tree.add_child(body, row);
-        }
-        return body;
-    }
     if state.inspector_locked && let Some(asset) = &state.locked_asset {
         return asset_lock::build(tree, state, asset, w, h);
+    }
+    if let Some(path) = crate::asset_db::material_inspector::path(state) {
+        return crate::asset_db::material_inspector::build(tree, app, state, path, w, h);
     }
     if crate::state::input_actions_editor::inspector_selected(state) {
         use crate::state::input_actions_editor::{Surface, build};
@@ -150,12 +142,19 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         return build_asset_inspector(tree, state, asset_path, w, h);
     }
 
-    let sel = state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok());
-    let mesh_comp = sel.and_then(|e| app.world.get::<MeshRenderer>(e).copied());
+    let targets = state.inspected_entities();
+    let multiple = targets.len() > 1;
+    let sel = if multiple {
+        targets.first().copied().filter(|e| app.world.get_entity(*e).is_ok())
+    } else {
+        state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok())
+    };
+    let locked = targets.iter().any(|e| state.locked_entities.contains(&e.to_bits()));
+    let mesh_comp = sel.filter(|_| !multiple).and_then(|e| app.world.get::<MeshRenderer>(e).copied());
     let outer = tree.spawn(
         "InspectorOuter",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: crate::inspector_style::SURFACE, flex_shrink: 0.0, ..Default::default() },
     );
 
     let lock_h = crate::script_debug_ui::inspector_lock(tree, outer, state, w);
@@ -192,22 +191,28 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, gap: 0.0, corner_radius: 0.0, absolute_pos: Some([0.0, -state.prefab_ui.reveal_scroll.get().or(state.script_ui.reveal_scroll.get()).unwrap_or(state.insp_scroll).max(0.0)]), width: Some(w), ..Default::default() },
     );
-    prefab::build_banner(tree, app, state, content, e, w);
-    crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
+    if !multiple {
+        prefab::build_banner(tree, app, state, content, e, w);
+        crate::inspector_virtual_list::banner(tree, app, state, content, e, w);
+    }
 
     // Unity Header Row 1: [x] Active | Icon | Editable Name | [ ] Static
     let name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
-    let active = app.world.get::<SceneActive>(e).map(|a| a.0).unwrap_or(true);
-    let is_static = app.world.get::<SceneStatic>(e).map(|s| s.0).unwrap_or(false);
-    let ui = app.world.get::<me_scene::RectTransform>(e).is_some();
-    let hdr = kit::row(tree, "InspNameRow", if ui { 30.0 } else { 36.0 }, 6.0, [10.0, 10.0]);
-    let act_cb = checkbox_box(tree, "InspActiveToggle", active);
+    let active = header::common(state, app, header::active);
+    let is_static = header::common(state, app, header::is_static);
+    let start = tree.get(content).unwrap().children.len();
+    let hdr = kit::row(tree, "InspNameRow", 30.0, 3.0, [10.0, 10.0]);
+    let act_cb = checkbox_value(tree, "InspActiveToggle", active, !locked);
     tree.add_child(hdr, act_cb);
-    prefab::decorate_header_field(tree, app, state, e, w, "active");
-    let (glyph, color) = node_icon(app, e);
+    if !multiple { prefab::decorate_header_field(tree, app, state, e, w, "active"); }
+    let (glyph, color) = if multiple { (ic::LAYERS, pk::IC_NODE) } else { node_icon(app, e) };
     let i = kit::icon(tree, "InspNameRow::ic", glyph, 14.0, color);
     tree.add_child(hdr, i);
-    if state.focused_input == FocusedInput::InspectorName {
+    if multiple {
+        let label = if w < 260.0 { format!("{} selected", targets.len()) } else { format!("{} GameObjects", targets.len()) };
+        let count = kit::text_grow(tree, "InspSelectionCount", &label, 12.0, pk::HI, FontKind::SansSemibold);
+        tree.add_child(hdr, count);
+    } else if state.focused_input == FocusedInput::InspectorName {
         let inp = tree.spawn(
             "InspEntityName",
             WidgetKind::TextInput {
@@ -238,47 +243,52 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         tree.add_child(field, t);
         tree.add_child(hdr, field);
     }
-    prefab::decorate_header_field(tree, app, state, e, w, "name");
-    let st_cb = checkbox_box(tree, "InspStaticToggle", is_static);
+    if !multiple { prefab::decorate_header_field(tree, app, state, e, w, "name"); }
+    let st_cb = checkbox_value(tree, "InspStaticToggle", is_static, !locked);
     tree.add_child(hdr, st_cb);
-    let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.0, if is_static { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
+    let st_lbl = kit::text(tree, "InspStaticToggle::lbl", "Static", 11.0, if is_static == Some(true) { pk::HI } else { pk::MUTED }, FontKind::Sans, None);
     tree.add_child(hdr, st_lbl);
     tree.add_child(content, hdr);
 
     // Unity Header Row 2: Tag dropdown | Layer dropdown
-    let tag_str = app.world.get::<SceneTag>(e).map(|t| if t.0.is_empty() { "Untagged" } else { t.0.as_str() }).unwrap_or("Untagged");
-    let layer = app.world.get::<SceneLayer>(e).map_or(0, |l| l.0);
-    let physics_3d = crate::inspector_components::physics_3d::has_physics(&app.world, e);
-    let physics = physics_3d || crate::physics_2d::has_physics(&app.world, e);
-    let layer_str = if let Some(name) = state.tag_layers.layer(state, layer) {
-        format!("{name} ({layer})")
-    } else if !physics_3d && !physics && !crate::state::UNITY_LAYERS.iter().any(|&(id, _)| id == layer) {
-        format!("Layer {layer}")
-    } else if physics_3d { crate::inspector_components::physics_3d::layer_label(layer) } else if physics { crate::physics_2d::layer_label(layer) } else { layer_name(layer).into() };
-    let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [if ui && w >= 300.0 { 34.0 } else { 10.0 }, 10.0]);
+    let tag_str = header::common(state, app, header::tag).unwrap_or(transforms::MIXED);
+    let layer = header::common(state, app, header::layer);
+    let physics_3d = !multiple && crate::inspector_components::physics_3d::has_physics(&app.world, e);
+    let physics = targets.iter().any(|&t| crate::inspector_components::physics_3d::has_physics(&app.world, t) || crate::physics_2d::has_physics(&app.world, t));
+    let layer_str = match layer {
+        Some(layer) if let Some(name) = state.tag_layers.layer(state, layer) => format!("{name} ({layer})"),
+        Some(layer) if !physics_3d && !physics && !crate::state::UNITY_LAYERS.iter().any(|&(id, _)| id == layer) => format!("Layer {layer}"),
+        Some(layer) if physics_3d => crate::inspector_components::physics_3d::layer_label(layer),
+        Some(layer) if physics => crate::physics_2d::layer_label(layer),
+        Some(layer) => layer_name(layer).into(),
+        None => transforms::MIXED.into(),
+    };
+    let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::MUTED, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
     let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::MUTED, FontKind::Sans, None);
     let layer_id = if physics_3d { "InspLayerBtn" } else if physics && state.is_playing { "InspLayerPick::readonly" } else { "InspLayerPick" };
     let lf = picker_field(tree, state, layer_id, None, &layer_str, matches!(state.open_menu, OpenMenu::LayerPick | OpenMenu::PhysicsLayers | OpenMenu::Physics3dLayers));
-    if physics_3d && state.is_playing { crate::inspector_components::physics_3d::make_readonly(tree, lf); }
-    if physics_3d && layer > 31 { tree.set_style(lf, UiStyle { border_color: pk::ERR, ..tree.get(lf).unwrap().style }); }
+    if locked { crate::inspector_components::physics_3d::make_readonly(tree, tf); }
+    if locked || physics && state.is_playing { crate::inspector_components::physics_3d::make_readonly(tree, lf); }
+    if physics_3d && layer.is_some_and(|l| l > 31) { tree.set_style(lf, UiStyle { border_color: pk::ERR, ..tree.get(lf).unwrap().style }); }
     tree.add_child(meta, tl);
     tree.add_child(meta, tf);
     tree.add_child(content, meta);
-    let layer_row = if (physics || ui) && w < 260.0 {
+    let layer_row = if w < 260.0 {
         let row = kit::row(tree, "InspPhysicsLayerRow", 28.0, 6.0, [10.0, 10.0]);
         tree.add_child(content, row);
         row
     } else { meta };
     tree.add_child(layer_row, ll);
     tree.add_child(layer_row, lf);
+    if meta != layer_row {
+        for id in [tl, ll] { tree.set_style(id, UiStyle { width: Some(42.0), ..tree.get(id).unwrap().style }); }
+    }
 
     // Transform component (with Unity `⋮` kebab menu!)
-    if let Some(tr) = app.world.get::<LocalTransform>(e).filter(|_| app.world.get::<me_scene::RectTransform>(e).is_none()
-        && app.world.get::<me_ecs::tilemap::Tilemap>(e).is_none()
-        && (!state.is_playing || app.world.get::<me_ecs::tilemap::Grid2D>(e).is_none())
-        || app.world.get::<me_scene::UiCanvas>(e).is_some_and(|canvas| canvas.render_mode == me_scene::CanvasRenderMode::WorldSpace)) {
+    if locked { crate::insp_widgets::property_message(tree, content, "InspSelectionLocked", "Locked in Hierarchy", pk::MUTED); }
+    if targets.iter().all(|&t| transforms::visible(state, app, t)) {
         let open = !state.fold_transform;
         component_header(
             tree,
@@ -290,13 +300,22 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             open,
             Some(("CompMenu_Transform", ic::MORE_VERTICAL)),
         );
-        if open {
+        if open && let Some([position, rotation, scale]) = transforms::common(state, app) {
             let sec = section_body(tree, "InspTransformBody");
             tree.add_child(content, sec);
-            vec3_row(tree, state, sec, "Pos", "Position", tr.translation, false);
-            vec3_row(tree, state, sec, "Rot", "Rotation", quat_to_euler_deg(tr.rotation), false);
-            vec3_row(tree, state, sec, "Scale", "Scale", tr.scale, true);
+            vec3_row(tree, state, sec, "Pos", "Position", position, locked);
+            vec3_row(tree, state, sec, "Rot", "Rotation", rotation, locked);
+            vec3_row(tree, state, sec, "Scale", "Scale", scale, locked);
         }
+    }
+
+    if multiple {
+        multi::build(tree, app, state, content, w);
+        crate::inspector_style::sections(tree, content, start);
+        add_button(tree, state, content, w);
+        tree.add_child(body, content);
+        tree.add_child(outer, body);
+        return outer;
     }
 
     crate::inspector_sorting_group::build(tree, app, state, content, e, w);
@@ -308,18 +327,19 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         crate::inspector_skinned_3d::entity_section(tree, app, state, content, e, w);
     }
 
-    // DirectionalLight / PointLight components
+    // Keep the sections independent for scenes that already contain several light types.
     if let Some(dl) = app.world.get::<DirectionalLight>(e) {
         let open = !state.fold_directional_light;
         component_header(tree, state, content, "Fold_DirLight", Some((ic::SUN, pk::IC_LIGHT)), "Directional Light", open, Some(("CompMenu_DirLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspDirLightBody");
+            tree.add_child(content, sec);
+            light_type(tree, state, sec, "DirLightType", "Directional", crate::state::CompKind::DirectionalLight);
             let r = prop_row(tree, sec, "DirLightColorRow", "Color");
             let sw = color_swatch_btn(tree, state, "OpenColor_DirLight", [dl.color[0], dl.color[1], dl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity, 0.0, 10.0);
+            inspector_slider(tree, state, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity);
             checkbox_row(tree, sec, "DirLightShadowsToggle", "Cast Shadows", dl.cast_shadows);
-            tree.add_child(content, sec);
         }
     }
     if let Some(pl) = app.world.get::<PointLight>(e) {
@@ -327,40 +347,36 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         component_header(tree, state, content, "Fold_PointLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Point Light", open, Some(("CompMenu_PointLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspPtLightBody");
+            tree.add_child(content, sec);
+            light_type(tree, state, sec, "PointLightType", "Point", crate::state::CompKind::PointLight);
             let r = prop_row(tree, sec, "PointLightColorRow", "Color");
             let sw = color_swatch_btn(tree, state, "OpenColor_PointLight", [pl.color[0], pl.color[1], pl.color[2], 1.0]);
             tree.add_child(r, sw);
-            slider_row(tree, sec, "Slider_PointLightIntensity", "Intensity", pl.intensity, 0.0, 40.0);
-            slider_row(tree, sec, "Slider_LightRange", "Range", pl.range, 0.5, 60.0);
+            inspector_slider(tree, state, sec, "Slider_LightIntensity", "Intensity", pl.intensity);
+            inspector_slider(tree, state, sec, "Slider_LightRange", "Range", pl.range);
             point_shadow::draw(tree, sec, app, state, e);
-            tree.add_child(content, sec);
         }
     }
 
     if let Some(light) = app.world.get::<me_render::SpotLight>(e) {
         let open = !state.fold_light;
-        component_header(tree, state, content, "Fold_SpotLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, Some(("CompMenu_SpotLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspSpotLightBody");
+            tree.add_child(content, sec);
+            light_type(tree, state, sec, "SpotLightType", "Spot", crate::state::CompKind::SpotLight);
             checkbox_row(tree, sec, "SpotEnabledToggle", "Enabled", light.enabled);
             checkbox_row(tree, sec, "SpotShadowsToggle", "Cast Shadows", light.cast_shadows);
-            for (id, caption, value, min, max) in [
-                ("Slider_SpotIntensity", "Intensity", light.intensity, 0.0, 100.0),
-                ("Slider_SpotRange", "Range", light.range, 0.05, 60.0),
-                ("Slider_SpotInnerAngle", "Inner Angle", light.inner_angle_deg, 0.0, 179.0),
-                ("Slider_SpotOuterAngle", "Outer Angle", light.outer_angle_deg, 1.0, 179.0),
-                ("Slider_SpotRed", "Red", light.color[0], 0.0, 1.0),
-                ("Slider_SpotGreen", "Green", light.color[1], 0.0, 1.0),
-                ("Slider_SpotBlue", "Blue", light.color[2], 0.0, 1.0),
-                ("Slider_SpotShadowBias", "Shadow Bias", light.shadow_bias, 0.0, 0.05),
-                ("Slider_SpotShadowNear", "Shadow Near", light.shadow_near, 0.05, 2.0),
-            ] {
-                let row = crate::insp_widgets::property_rows(tree, sec, &format!("{id}_Row"), caption, 88.0, 4.0).1;
-                let slider = tree.spawn(id, WidgetKind::Slider { label: format!("{value:.3}"), value, min, max },
-                    UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(FIELD_H), corner_radius: 3.0, fill_color: pk::INPUT, ..Default::default() });
-                tree.add_child(row, slider);
-            }
-            tree.add_child(content, sec);
+            let r = prop_row(tree, sec, "SpotColorRow", "Color");
+            let sw = color_swatch_btn(tree, state, "OpenColor_Spot", [light.color[0], light.color[1], light.color[2], 1.0]);
+            tree.add_child(r, sw);
+            for (id, label, value) in [
+                ("Slider_SpotIntensity", "Intensity", light.intensity),
+                ("Slider_SpotRange", "Range", light.range),
+                ("Slider_SpotInnerAngle", "Inner Angle", light.inner_angle_deg),
+                ("Slider_SpotOuterAngle", "Outer Angle", light.outer_angle_deg),
+                ("Slider_SpotShadowBias", "Shadow Bias", light.shadow_bias),
+                ("Slider_SpotShadowNear", "Shadow Near", light.shadow_near),
+            ] { inspector_slider(tree, state, sec, id, label, value); }
         }
     }
 
@@ -379,10 +395,10 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             tree.add_child(r, sw);
             crate::inspector_2d::camera_fields(tree, app, state, sec, cam, e);
             if cam.projection == me_render::CameraProjection::Perspective {
-                slider_row(tree, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees, 20.0, 120.0);
+                inspector_slider(tree, state, sec, "Slider_CamFov", "Field of View", cam.fov_y_degrees);
             }
-            slider_row(tree, sec, "Slider_CamNear", "Near Clip", cam.near, 0.02, 5.0);
-            slider_row(tree, sec, "Slider_CamFar", "Far Clip", cam.far, 20.0, 2000.0);
+            inspector_slider(tree, state, sec, "Slider_CamNear", "Near Clip", cam.near);
+            inspector_slider(tree, state, sec, "Slider_CamFar", "Far Clip", cam.far);
         }
     }
 
@@ -408,38 +424,11 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     script::build(tree, app, state, content, e, w);
 
     state.inspector_order.publish(tree, content, e, state);
+    crate::inspector_style::sections(tree, content, start);
     state.inspector_folds.publish(tree, content, e);
     prefab::decorate(tree, app, state, content, e, w);
 
-    // + Add Component button
-    let sep = kit::hline(tree, "InspAddSep");
-    tree.add_child(content, sep);
-    let wrap = kit::row(tree, "InspAddWrap", 50.0, 0.0, [14.0, 14.0]);
-    if ui { tree.set_style(wrap, UiStyle { justify: Some(Align::Center), ..tree.get(wrap).unwrap().style }); }
-    let add = tree.spawn(
-        "OpenAddCompBtn",
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle {
-            direction: FlexDir::Row,
-            flex_grow: if ui { 0.0 } else { 1.0 },
-            width: ui.then_some(230.0_f32.min(w - 28.0)),
-            height: Some(28.0),
-            gap: 6.0,
-            corner_radius: 5.0,
-            border_width: 1.0,
-            border_color: pk::INPUT_BORDER,
-            fill_color: if state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn") { pk::HOVER } else if ui { pk::PRESSED } else { pk::CLEAR },
-            align_items: Some(Align::Center),
-            justify: Some(Align::Center),
-            ..Default::default()
-        },
-    );
-    let pi = kit::icon(tree, "OpenAddCompBtn::ic", ic::PLUS, 13.0, pk::HI);
-    let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.5, pk::HI, FontKind::Sans, None);
-    tree.add_child(add, pi);
-    tree.add_child(add, pt);
-    tree.add_child(wrap, add);
-    tree.add_child(content, wrap);
+    add_button(tree, state, content, w);
     tree.add_child(body, content);
     tree.add_child(outer, body);
 
@@ -472,6 +461,31 @@ fn play_notice(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32,
     h
 }
 
+fn add_button(tree: &mut UiTree, state: &EditorState, content: UiNodeId, w: f32) {
+    let sep = kit::hline(tree, "InspAddSep");
+    tree.get_mut(sep).unwrap().style.fill_color = crate::inspector_style::EDGE;
+    tree.add_child(content, sep);
+    let wrap = kit::row(tree, "InspAddWrap", 50.0, 0.0, [14.0, 14.0]);
+    tree.set_style(wrap, UiStyle { justify: Some(Align::Center), ..tree.get(wrap).unwrap().style });
+    let highlight = state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn");
+    let add = tree.spawn(
+        "OpenAddCompBtn",
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle {
+            direction: FlexDir::Row, width: Some((w - 30.0).clamp(100.0, 230.0)), height: Some(24.0), gap: 6.0,
+            corner_radius: 2.0, border_width: 1.0, border_color: crate::inspector_style::EDGE,
+            fill_color: if highlight { crate::theme_ext::hex(0x606060) } else { crate::theme_ext::hex(0x505050) },
+            align_items: Some(Align::Center), justify: Some(Align::Center), ..Default::default()
+        },
+    );
+    let pi = kit::icon(tree, "OpenAddCompBtn::ic", ic::PLUS, 13.0, pk::HI);
+    let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.5, pk::HI, FontKind::Sans, None);
+    tree.add_child(add, pi);
+    tree.add_child(add, pt);
+    tree.add_child(wrap, add);
+    tree.add_child(content, wrap);
+}
+
 fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
     if app.world.get::<Camera3D>(e).is_some() {
         (ic::VIDEO, pk::IC_CAMERA)
@@ -497,49 +511,9 @@ fn node_icon(app: &App, e: me_ecs::Entity) -> (char, [f32; 4]) {
     }
 }
 
-fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [f32; 3], scale_lock: bool) {
-    let (row, axes) = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 3.0 * 54.0 + 3.0 * 8.0 + 20.0, 4.0);
-    let mut error_axis = None;
-    for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
-        let field_key = format!("{prefix}_{ax}");
-        let id = format!("Scrub_{field_key}");
-        let editing = state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(field_key.as_str());
-        let invalid = editing && crate::inspector_actions::finite_number(&state.numeric_draft).is_none();
-        if invalid { error_axis = Some(ax); }
-        let f = tree.spawn(
-            id.clone(),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle {
-                direction: FlexDir::Row,
-                flex_grow: 1.0,
-                width: Some(0.0),
-                height: Some(FIELD_H),
-                gap: 4.0,
-                pad: Some([4.0, 0.0, 3.0, 0.0]),
-                corner_radius: 4.0,
-                border_width: 1.0,
-                border_color: if invalid { pk::ERR } else if editing { pk::PINK } else { pk::INPUT_BORDER },
-                fill_color: pk::INPUT,
-                align_items: Some(Align::Center),
-                ..Default::default()
-            },
-        );
-        let a = kit::text(tree, format!("{id}::ax"), ax, 10.5, color, FontKind::SansSemibold, None);
-        tree.add_child(f, a);
-        if editing {
-            let inp = tree.spawn(
-                format!("{id}::inp"),
-                WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "0".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
-                UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, text_align: TextAlign::Left, font_size: 12.0, ..Default::default() },
-            );
-            tree.add_child(f, inp);
-        } else {
-            let t = kit::text_grow(tree, format!("{id}::v"), &fmt_num(val), 12.0, pk::HI, FontKind::Sans);
-            tree.add_child(f, t);
-        }
-        tree.add_child(axes, f);
-    }
-    if scale_lock {
+fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &str, label: &str, v: [Option<f32>; 3], locked: bool) {
+    let (row, axes) = crate::insp_widgets::property_rows(tree, parent, &format!("{prefix}_Row"), label, 3.0 * 54.0 + 2.0 * 4.0, 4.0);
+    if prefix == "Scale" {
         let lb = kit::icon_btn(
             tree,
             state,
@@ -551,9 +525,22 @@ fn vec3_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, prefix: &s
             if state.uniform_scale_lock { pk::PINK } else { pk::MUTED },
         );
         tree.add_child(row, lb);
-    } else if row == axes {
-        let slot = tree.spawn(format!("{prefix}_Row::lock-slot"), WidgetKind::Panel, UiStyle { width: Some(20.0), flex_shrink: 0.0, hit_test_transparent: true, ..Default::default() });
-        tree.add_child(row, slot);
+        if row == axes {
+            let caption = tree.get(row).unwrap().children[0];
+            let style = tree.get(caption).unwrap().style;
+            tree.set_style(caption, UiStyle { width: style.width.map(|w| w - 24.0), flex_shrink: 0.0, ..style });
+        }
+    }
+    let mut error_axis = None;
+    for (ax, color, val) in [("X", pk::AXIS_X, v[0]), ("Y", pk::AXIS_Y, v[1]), ("Z", pk::AXIS_Z, v[2])] {
+        let id = format!("Scrub_{prefix}_{ax}");
+        let axis = Some((ax, color));
+        let invalid = match val {
+            Some(v) => crate::insp_widgets::number_box(tree, state, axes, &id, v, axis),
+            None => crate::insp_widgets::number_text(tree, state, axes, &id, transforms::MIXED.into(), false, axis),
+        };
+        if locked && let Some(&field) = tree.get(axes).unwrap().children.last() { crate::inspector_components::physics_3d::make_readonly(tree, field); }
+        if invalid { error_axis = Some(ax); }
     }
     if let Some(axis) = error_axis {
         crate::insp_widgets::property_message(tree, parent, &format!("{prefix}_Error"), &format!("{label} {axis}: enter a finite number."), pk::ERR);

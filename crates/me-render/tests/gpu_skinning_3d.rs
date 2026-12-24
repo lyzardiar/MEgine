@@ -257,13 +257,34 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     rest.pipeline.additional_light_shadows = true;
     rest.point_lights = vec![ExtractedPointLight { position: Vec3::new(1.0, 5.0, 2.5), color: Vec3::ONE, intensity: 6.0, range: 9.0 }];
     let (f0, d0, _) = capture(&rest, &mut renderer, "f0");
+    let pick = |app: &mut App, renderer: &SceneRenderer, x, y| {
+        let ray = me_ecs::Ray3 { origin: Vec3::new(x, y, 3.0), direction: Vec3::NEG_Z };
+        renderer.pick_entity_ray_exact(&mut app.world, ray, |e| e == a || e == b)
+    };
+    assert_eq!(pick(&mut app, &renderer, 2.1, 0.2).unwrap().entity, b);
+    assert!(pick(&mut app, &renderer, 1.5, 0.9).is_none());
 
     let tip = SkinMatrixGpu::from_mat4(Mat4::from_translation(Vec3::X) * Mat4::from_rotation_z(std::f32::consts::FRAC_PI_2) * Mat4::from_translation(Vec3::NEG_X));
+    let bounds = renderer.mesh_metadata(mesh_id).unwrap().skin_bounds.as_ref().unwrap();
+    let (center, size) = bounds.transformed(Mat4::from_translation(A), &[ROOT; 2]).unwrap();
+    assert!(center.abs_diff_eq(A + Vec3::X, 1e-5) && size.abs_diff_eq(Vec3::new(2.0, 0.4, 0.4), 1e-5));
+    let (center, size) = bounds.transformed(Mat4::from_translation(B), &[ROOT, tip]).unwrap();
+    assert!(center.abs_diff_eq(Vec3::new(1.1, 0.6, 0.0), 1e-5) && size.abs_diff_eq(Vec3::new(1.2, 1.2, 0.4), 1e-5));
+    assert!(bounds.transformed(Mat4::IDENTITY, &[ROOT]).is_none());
+    assert!(renderer.mesh_metadata(0).unwrap().skin_bounds.is_none());
     app.world.get_mut::<SkinMatrices>(b).unwrap().palette[1] = tip;
     let mut bent = extracted(&mut app);
     bent.pipeline.additional_light_shadows = true;
     bent.point_lights.clone_from(&rest.point_lights);
     let (f30, d30, events) = capture(&bent, &mut renderer, "f30");
+    let hit = pick(&mut app, &renderer, 1.5, 0.9).unwrap();
+    assert_eq!(hit.entity, b);
+    assert!((hit.distance - 2.8).abs() < 1e-4 && hit.point.abs_diff_eq(Vec3::new(1.5, 0.9, 0.2), 1e-4));
+    assert!(pick(&mut app, &renderer, 2.1, 0.2).is_none(), "vacated bind pose");
+    assert!(pick(&mut app, &renderer, 0.75, 0.9).is_none(), "empty corner inside posed AABB");
+    assert_eq!(pick(&mut app, &renderer, -0.9, 0.2).unwrap().entity, a);
+    let ray = me_ecs::Ray3 { origin: Vec3::new(1.5, 0.9, 3.0), direction: Vec3::NEG_Z };
+    assert!(renderer.pick_entity_ray_exact(&mut app.world, ray, |e| e != b).is_none());
     let a_telemetry = renderer.skin_instance_telemetry(a).unwrap();
     let b_telemetry = renderer.skin_instance_telemetry(b).unwrap();
     assert_eq!(a_telemetry.skin_info, [1, 2, 0, 0]);
@@ -409,6 +430,8 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     disabled.point_lights.clone_from(&rest.point_lights);
     let (disabled_color, disabled_depth, _) = capture(&disabled, &mut renderer, "disabled");
     assert_eq!(renderer.skin_instance_telemetry(b).unwrap().status, SkinPaletteStatus::Disabled);
+    assert_eq!(pick(&mut app, &renderer, 2.1, 0.2).unwrap().entity, b);
+    assert!(pick(&mut app, &renderer, 1.5, 0.9).is_none());
     assert_eq!(renderer.skin_instance_telemetry(b).unwrap().skin_info, [0; 4]);
     assert_eq!(changed(&disabled_color, &f0, 0), 0);
     assert!((0..3).all(|i| changed(&disabled_depth[i], &d0[i], 0) == 0));
@@ -418,6 +441,7 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     renderer.render_urp_with_debug(&short, frame_target(), None);
     assert_eq!(renderer.skin_instance_telemetry(b).unwrap().status, SkinPaletteStatus::MissingSkinPalette);
     assert_eq!(renderer.skin_instance_telemetry(b).unwrap().skin_info, [0; 4]);
+    assert_eq!(pick(&mut app, &renderer, 2.1, 0.2).unwrap().entity, b);
     app.world.entity_mut(b).remove::<SkinMatrices>();
     let missing = extracted(&mut app);
     renderer.render_urp_with_debug(&missing, frame_target(), None);

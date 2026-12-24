@@ -1,10 +1,11 @@
 use super::*;
 use me_audio::{AudioListener, AudioSource};
+use me_physics::{Collider3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 
 fn check_components(app: &App, entity: Entity, kind: &str) {
     let world = &app.world;
-    assert_eq!(world.get::<me_scene::SceneTag>(entity).unwrap().0, "EditorCreated");
+    assert_eq!(world.get::<me_scene::SceneTag>(entity).unwrap().0, "Untagged");
     match kind {
         "camera" => assert!(!world.get::<Camera3D>(entity).unwrap().active),
         "dir_light" => assert!(world.get::<DirectionalLight>(entity).is_some()),
@@ -31,20 +32,19 @@ fn check_components(app: &App, entity: Entity, kind: &str) {
 fn gameobject_creation_replays_components_and_rebinds_later_edits() {
     for (kind, prefix, command) in [
         ("camera", "Camera", Some("CreateCameraBtn")),
-        ("dir_light", "DirectionalLight", Some("CreateDirLightBtn")),
-        ("audio_listener", "AudioListener", Some("CreateAudioListenerBtn")),
-        ("audio_source", "AudioSource", None),
-        ("physics_box", "PhysicsCube", None),
-        ("point_light", "PointLight", Some("CreateLightBtn")),
-        ("spot_light", "SpotLight", Some("CreateSpotLightBtn")),
+        ("dir_light", "Directional Light", Some("CreateDirLightBtn")),
+        ("audio_listener", "Audio Listener", Some("CreateAudioListenerBtn")),
+        ("audio_source", "Audio Source", None),
+        ("physics_box", "Physics Cube", None),
+        ("point_light", "Point Light", Some("CreateLightBtn")),
+        ("spot_light", "Spot Light", Some("CreateSpotLightBtn")),
         ("cube", "Cube", Some("CreateCubeBtn")),
     ] {
         let mut app = crate::build_editor_shell_app(true);
         app.world.remove_non_send::<audio::Host>();
         let mut state = EditorState::default();
         let occupied = app.world.spawn(LocalTransform::IDENTITY).id();
-        let count = app.world.entities().len();
-        let occupied_name = format!("{prefix}_{count}");
+        let occupied_name = prefix.to_owned();
         app.world.entity_mut(occupied).insert(SceneName(occupied_name.clone()));
         if let Some(id) = command {
             assert!(crate::control_actions::handle_unity_command(id, &mut state, &mut app, None));
@@ -52,7 +52,7 @@ fn gameobject_creation_replays_components_and_rebinds_later_edits() {
             state.spawn_gameobject(kind, None, &mut app);
         }
         let first = state.selected.unwrap();
-        let expected_name = format!("{prefix}_{}", count + 1);
+        let expected_name = format!("{prefix} (1)");
         assert_eq!(app.world.get::<SceneName>(first).unwrap().0, expected_name);
         check_components(&app, first, kind);
         let pose = *app.world.get::<LocalTransform>(first).unwrap();

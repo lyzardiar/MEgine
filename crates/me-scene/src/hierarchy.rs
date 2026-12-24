@@ -52,6 +52,16 @@ pub fn scene_preorder(world: &mut World) -> Vec<Entity> {
     preorder(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node), false).into_iter().map(|(entity, _, _, _)| entity).collect()
 }
 
+/// Return the selected authored hierarchies once, parents before children, even if the selection overlaps.
+pub fn selected_subtrees(world: &mut World, selection: &[Entity]) -> Vec<Entity> {
+    if selection.is_empty() || selection.iter().any(|&e| !crate::format::authored_scene_entity(world, e)) { return Vec::new(); }
+    let mut included: HashSet<_> = selection.iter().copied().collect();
+    scene_preorder(world).into_iter().filter(|&e| {
+        included.contains(&e) || (crate::format::authored_scene_entity(world, e)
+            && world.get::<ParentEntity>(e).is_some_and(|p| included.contains(&p.0)) && included.insert(e))
+    }).collect()
+}
+
 fn hierarchy_node((entity, parent, sibling, ordinal, order, sprite, mask, particle, body, collider, collider_2d, tilemap_collider, listener, camera_stack, (group, tilemap, trail, particle_3d, line)): QueriedNode<'_>) -> HierarchyNode<'_> {
     (entity, parent, sibling, ordinal, order, sprite || mask || particle || body || collider || collider_2d || tilemap_collider || listener || camera_stack || group || tilemap || trail || particle_3d || line)
 }

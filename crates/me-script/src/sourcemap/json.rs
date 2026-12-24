@@ -1,7 +1,8 @@
 use super::SourceMapError;
+use std::collections::BTreeMap;
 use std::fmt::Write;
 
-pub(super) fn quote(value: &str) -> String {
+pub(crate) fn quote(value: &str) -> String {
     let mut result = String::from("\"");
     for ch in value.chars() {
         match ch {
@@ -41,20 +42,74 @@ pub(super) fn map_fields(input: &str) -> Result<(String, String, String, usize),
     Ok((file.unwrap_or_default(), source.clone(), mappings.ok_or(SourceMapError("missing mappings"))?, names.unwrap_or(0)))
 }
 
-struct Json<'a>(&'a str);
+pub(crate) fn parse_string_map(bytes: &[u8]) -> Result<BTreeMap<String, String>, SourceMapError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| SourceMapError("invalid UTF-8 JSON"))?;
+    let mut input = Json::new(text);
+    input.require('{')?;
+    let mut out = BTreeMap::new();
+    if !input.take('}') {
+        loop {
+            let key = input.string()?;
+            input.require(':')?;
+            let value = input.string()?;
+            out.insert(key, value);
+            if input.take('}') { break; }
+            input.require(',')?;
+        }
+    }
+    input.finish()?;
+    Ok(out)
+}
 
-impl Json<'_> {
-    fn take(&mut self, ch: char) -> bool {
+pub(crate) fn encode_string_map<'a>(entries: impl IntoIterator<Item = (&'a str, &'a str)>) -> Vec<u8> {
+    let mut out = String::from("{");
+    for (index, (key, value)) in entries.into_iter().enumerate() {
+        if index > 0 { out.push(','); }
+        out.push_str(&quote(key));
+        out.push(':');
+        out.push_str(&quote(value));
+    }
+    out.push('}');
+    out.into_bytes()
+}
+
+pub(crate) struct Json<'a>(&'a str);
+
+impl<'a> Json<'a> {
+    pub(crate) fn new(input: &'a str) -> Self { Self(input) }
+
+    pub(crate) fn finish(self) -> Result<(), SourceMapError> {
+        self.0.trim_matches([' ', '\n', '\r', '\t']).is_empty().then_some(()).ok_or(SourceMapError("trailing JSON tokens"))
+    }
+
+    pub(crate) fn take(&mut self, ch: char) -> bool {
         self.0 = self.0.trim_start_matches([' ', '\n', '\r', '\t']);
         if let Some(rest) = self.0.strip_prefix(ch) { self.0 = rest; return true; }
         false
     }
 
-    fn require(&mut self, ch: char) -> Result<(), SourceMapError> {
+    pub(crate) fn require(&mut self, ch: char) -> Result<(), SourceMapError> {
         self.take(ch).then_some(()).ok_or(SourceMapError("malformed JSON"))
     }
 
-    fn string(&mut self) -> Result<String, SourceMapError> {
+    pub(crate) fn u32(&mut self) -> Result<u32, SourceMapError> {
+        self.0 = self.0.trim_start_matches([' ', '\n', '\r', '\t']);
+        let end = self.0.bytes().take_while(u8::is_ascii_digit).count();
+        let digits = self.0.get(..end).filter(|s| !s.is_empty() && (s.len() == 1 || !s.starts_with('0'))).ok_or(SourceMapError("expected JSON unsigned integer"))?;
+        let value = digits.parse::<u32>().map_err(|_| SourceMapError("JSON integer out of range"))?;
+        self.0 = &self.0[end..];
+        Ok(value)
+    }
+
+    pub(crate) fn raw_object(&mut self) -> Result<&'a str, SourceMapError> {
+        self.0 = self.0.trim_start_matches([' ', '\n', '\r', '\t']);
+        let start = self.0;
+        if !start.starts_with('{') { return Err(SourceMapError("expected JSON object")); }
+        self.skip_value(0)?;
+        Ok(&start[..start.len() - self.0.len()])
+    }
+
+    pub(crate) fn string(&mut self) -> Result<String, SourceMapError> {
         self.require('"')?;
         let mut output = String::new();
         while let Some(ch) = self.0.chars().next() {
@@ -106,7 +161,7 @@ impl Json<'_> {
         Ok(values)
     }
 
-    fn skip_value(&mut self, depth: u8) -> Result<(), SourceMapError> {
+    pub(crate) fn skip_value(&mut self, depth: u8) -> Result<(), SourceMapError> {
         if depth == 32 { return Err(SourceMapError("JSON nesting limit")); }
         let object = self.take('{');
         if object || self.take('[') {

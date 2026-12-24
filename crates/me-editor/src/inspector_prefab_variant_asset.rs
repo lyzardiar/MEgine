@@ -120,7 +120,7 @@ impl Panel<'_> {
             let mut components = BTreeSet::new();
             for field in &patch.fields {
                 let Ok(key) = field.key.parse::<PrefabFieldId>() else { continue; };
-                let component = key.component_key().and_then(|host| host.parse::<PrefabFieldId>().ok()).filter(|host| host.component_key() == Some(host.as_str()));
+                let component = key.inspector_component().and_then(|host| host.parse::<PrefabFieldId>().ok()).filter(|host| host.component_key() == Some(host.as_str()));
                 let is_component = component.as_ref() == Some(&key);
                 let row = format!("Member{member}::{}", key.as_str());
                 let origin = if variant.orphan_keys.get(&member).is_some_and(|keys| keys.contains(&key)) { "Variant · Missing member" }

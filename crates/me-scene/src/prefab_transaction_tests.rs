@@ -84,6 +84,39 @@ fn navmesh_surface_binding_and_removal_are_local_prefab_overrides() {
 }
 
 #[test]
+fn prefab_canvas_component_reverts_split_inline_scaler_and_keep_local_references() {
+    use crate::{CanvasScaleMode, CanvasScaler};
+    let (mut world, a, b) = fixture();
+    let root = a[0];
+    let mut log = TransactionLog::default();
+    let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, reference_resolution: [800.0, 600.0], match_width_or_height: 0.25, scale_factor: 3.0 };
+    let canvas = UiCanvas { first_selected: RuntimeCanvasEntityBinding::bind_in_world(&world, b[1]), sorting_order: 7, ..Default::default() };
+    log.apply(&mut world, batch(vec![edit(root, CanvasComponentEdit::Scaler(Some(scaler))), edit(root, CanvasComponentEdit::Canvas(Some(canvas)))])).unwrap();
+    let all = keys(&world, root).clone();
+    assert_eq!(all.len(), 6);
+    for key in crate::prefab_diff::EMBEDDED_SCALER_FIELDS {
+        assert!(all.contains(*key));
+        assert_eq!(key.parse::<PrefabFieldId>().unwrap().inspector_component(), Some("canvas_scaler"));
+    }
+    one(&mut log, &mut world, component(root, "canvas_scaler"));
+    assert_eq!(world.get::<CanvasScaler>(root), Some(&CanvasScaler::default()));
+    assert_eq!(canvas_target(&world, root), Some(b[1]));
+    assert_eq!(keys(&world, root), &BTreeSet::from(["ui_canvas.first_selected".into(), "ui_canvas.sorting_order".into()]));
+    log.undo(&mut world).unwrap();
+    assert_eq!(keys(&world, root), &all);
+    one(&mut log, &mut world, component(root, "ui_canvas"));
+    assert_eq!(world.get::<CanvasScaler>(root), Some(&scaler));
+    assert_eq!(canvas_target(&world, root), Some(a[1]));
+    assert_eq!(keys(&world, root).len(), 4);
+    log.undo(&mut world).unwrap();
+    assert_eq!(canvas_target(&world, root), Some(b[1]));
+    log.redo(&mut world).unwrap();
+    assert_eq!(canvas_target(&world, root), Some(a[1]));
+    assert_eq!(world.get::<CanvasScaler>(root), Some(&scaler));
+    assert!(keys(&world, b[0]).is_empty());
+}
+
+#[test]
 fn prefab_ordinary_edits_track_for_online_offline_noop_and_rollback() {
     let (mut world, a, b) = fixture();
     let root = a[0];
@@ -637,4 +670,94 @@ fn legacy_animation_prefab_readd_and_upstream_removal_preserve_local_tracks_and_
     assert_eq!(world.get::<AnimatorController>(owner).unwrap().states[0].motion, "Local.anim");
     assert_eq!(world.get::<TimelinePlayer>(owner).unwrap().translation_keys[0].1.x, 3.0);
     assert!(world.get::<AnimatorController>(peer).is_none() && world.get::<TimelinePlayer>(peer).is_none());
+}
+
+#[test]
+fn prefab_mesh_material_maps_sync_on_override_revert_undo_redo_and_reconcile() {
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Mesh.prefab.ron".into() };
+    let state = PrefabSourceState::Resolved {
+        resolved_guid: None,
+        resolved_path: source.path.clone(),
+        source_schema_version: SCENE_SCHEMA_VERSION,
+    };
+    let mesh = me_render::MeshRenderer { albedo_tex: 5, normal_tex: 6, orm_tex: 7, emissive_tex: 8, ..Default::default() };
+    let mut root_record = record(1, "Mesh", "");
+    root_record.mesh = Some(crate::format::SerializedMeshRenderer::from(&mesh));
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "MeshPrefab".into(), entities: vec![root_record] };
+    let mut world = World::new();
+    let entity = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap()[0];
+    let mut log = TransactionLog::default();
+
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().normal_tex, 6);
+
+    let normal_ref = crate::TextureReference { path: "assets/normal.png".into(), guid: Some(me_base::AssetGuid([2; 16])) };
+    let orm_ref = crate::TextureReference { path: "assets/orm.png".into(), guid: Some(me_base::AssetGuid([4; 16])) };
+    let emission_ref = crate::TextureReference { path: "assets/emission.png".into(), guid: Some(me_base::AssetGuid([5; 16])) };
+    one(&mut log, &mut world, SceneOp::SetPrefabField {
+        entity_bits: entity.to_bits(),
+        field_key: "mesh.normal_tex".into(),
+        value: Some(PrefabFieldValue::new(&normal_ref).unwrap()),
+    });
+    one(&mut log, &mut world, SceneOp::SetPrefabField {
+        entity_bits: entity.to_bits(),
+        field_key: "mesh.orm_tex".into(),
+        value: Some(PrefabFieldValue::new(&orm_ref).unwrap()),
+    });
+    one(&mut log, &mut world, SceneOp::SetPrefabField {
+        entity_bits: entity.to_bits(),
+        field_key: "mesh.emissive_tex".into(),
+        value: Some(PrefabFieldValue::new(&emission_ref).unwrap()),
+    });
+    let maps = world.get::<crate::MaterialMaps>(entity).unwrap();
+    assert_eq!(maps.normal.as_ref(), Some(&normal_ref));
+    assert_eq!(maps.orm.as_ref(), Some(&orm_ref));
+    assert_eq!(maps.emission.as_ref(), Some(&emission_ref));
+    let live = world.get::<me_render::MeshRenderer>(entity).unwrap();
+    assert_eq!((live.albedo_tex, live.normal_tex, live.orm_tex, live.emissive_tex), (5, 0, 0, 0));
+    assert!(keys(&world, entity).contains("mesh.normal_tex"));
+    assert!(keys(&world, entity).contains("mesh.orm_tex"));
+    assert!(keys(&world, entity).contains("mesh.emissive_tex"));
+
+    for key in ["mesh.normal_tex", "mesh.orm_tex", "mesh.emissive_tex"] {
+        one(&mut log, &mut world, field(entity, key));
+    }
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    let live = world.get::<me_render::MeshRenderer>(entity).unwrap();
+    assert_eq!((live.albedo_tex, live.normal_tex, live.orm_tex, live.emissive_tex), (5, 6, 7, 8));
+    assert!(keys(&world, entity).is_empty());
+
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<crate::MaterialMaps>(entity).and_then(|maps| maps.emission.as_ref()), Some(&emission_ref));
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().emissive_tex, 0);
+
+    log.redo(&mut world).unwrap();
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().emissive_tex, 8);
+
+    let base_ref = crate::TextureReference { path: "assets/base.png".into(), guid: Some(me_base::AssetGuid([3; 16])) };
+    prefab.entities[0].mesh_textures = Some(crate::MaterialMaps { base: Some(base_ref.clone()), ..Default::default() });
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert_eq!(world.get::<crate::MaterialMaps>(entity).and_then(|maps| maps.base.as_ref()), Some(&base_ref));
+    let live = world.get::<me_render::MeshRenderer>(entity).unwrap();
+    assert_eq!((live.albedo_tex, live.normal_tex, live.orm_tex, live.emissive_tex), (0, 6, 7, 8));
+
+    prefab.entities[0].mesh_textures = None;
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().albedo_tex, 5);
+
+    prefab.entities[0].mesh_textures = Some(crate::MaterialMaps { base: Some(base_ref), ..Default::default() });
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert!(world.get::<crate::MaterialMaps>(entity).is_some());
+
+    prefab.entities[0].mesh = None;
+    prefab.entities[0].mesh_textures = None;
+    world.resource_mut::<PrefabSourceRegistry>().remember(source, state, prefab);
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert!(world.get::<me_render::MeshRenderer>(entity).is_none());
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
 }

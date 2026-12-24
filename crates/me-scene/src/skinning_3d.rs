@@ -414,8 +414,8 @@ impl Assets {
             if static_model {
                 return renderer.upload_checked_static_model(key.clone(), name, path, &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false));
             }
-            if let Some(Ok(skin)) = &cooked.skin {
-                if let Some(id) = renderer.upload_cooked_skin_mesh(key.clone(), name, path.clone(), &cooked.mesh, skin) { return (id, false); }
+            if let Some(Ok(_)) = &cooked.skin {
+                if let Some(id) = renderer.upload_shared_skin_model(key.clone(), name, path.clone(), cooked) { return (id, false); }
                 return (renderer.upload_named_mesh(name, Some(path), &cooked.mesh).unwrap_or(UNRESOLVED_MESH), true);
             }
             renderer.upload_named_mesh(name, Some(path), &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false))

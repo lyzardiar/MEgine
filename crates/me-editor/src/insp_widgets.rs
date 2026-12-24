@@ -60,7 +60,7 @@ pub fn component_header_checkable(
     parent: UiNodeId,
     fold_id: &str,
     check_id: &str,
-    checked: bool,
+    checked: impl Into<Option<bool>>,
     icon_spec: Option<(char, [f32; 4])>,
     title: &str,
     open: bool,
@@ -85,7 +85,9 @@ pub fn component_header_checkable(
     );
     let chev = kit::icon(tree, format!("{fold_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::MUTED);
     tree.add_child(h, chev);
-    let cb = checkbox_box(tree, check_id, checked);
+    let checked = checked.into();
+    let cb = checkbox_value(tree, check_id, checked, true);
+    let checked = checked != Some(false);
     tree.add_child(h, cb);
     if let Some((g, c)) = icon_spec {
         let i = kit::icon(tree, format!("{fold_id}::ic"), g, 13.5, if checked { c } else { pk::DIM });
@@ -161,8 +163,8 @@ pub(crate) fn property_rows(tree: &mut UiTree, parent: UiNodeId, name: &str, lab
     let width = inspector_available_width(tree, parent);
     compact_inspector_section(tree, parent, width);
     let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
-    let label_width = if width < 260.0 { 68.0 } else if width < 300.0 { 76.0 } else { LABEL_W };
-    let column_gap = if width < 300.0 { 5.0 } else { 8.0 };
+    let label_width = if width < 260.0 { 68.0 } else if width.is_finite() { crate::inspector_style::label_width(width) } else { LABEL_W };
+    let column_gap = 4.0;
     let stacked = min_controls > 0.0 && (kit::measure(label, 12.0, FontKind::Sans) + 1.0 > label_width
         || width - left - right - label_width - column_gap < min_controls);
     let caption = kit::text(tree, format!("{name}::lbl"), label, 12.0, pk::TEXT, FontKind::Sans, (!stacked).then_some(label_width));
@@ -193,6 +195,17 @@ pub fn checkbox_box(tree: &mut UiTree, id: &str, checked: bool) -> UiNodeId {
     checkbox_control(tree, id, checked, true)
 }
 
+pub(crate) fn checkbox_value(tree: &mut UiTree, id: &str, value: Option<bool>, enabled: bool) -> UiNodeId {
+    let control = checkbox_control(tree, id, value == Some(true), enabled);
+    if value.is_none() {
+        let mark = tree.get(control).unwrap().children[0];
+        let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0), corner_radius: 0.0, flex_shrink: 0.0,
+            hit_test_transparent: true, fill_color: if enabled { pk::WHITE } else { pk::MUTED }, ..Default::default() });
+        tree.add_child(mark, line);
+    }
+    control
+}
+
 pub(crate) fn checkbox_control(tree: &mut UiTree, id: &str, checked: bool, enabled: bool) -> UiNodeId {
     let b = tree.spawn(
         id,
@@ -216,9 +229,24 @@ pub(crate) fn checkbox_control(tree: &mut UiTree, id: &str, checked: bool, enabl
 }
 
 pub fn checkbox_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, checked: bool) {
-    let r = prop_row(tree, parent, &format!("{id}_Row"), label);
+    let r = property_rows(tree, parent, &format!("{id}_Row"), label, 20.0, 4.0).1;
     let cb = checkbox_box(tree, id, checked);
     tree.add_child(r, cb);
+}
+
+pub(crate) fn checkbox_property(tree: &mut UiTree, parent: UiNodeId, name: &str, label: &str, group_width: f32) -> UiNodeId {
+    let width = inspector_available_width(tree, parent);
+    compact_inspector_section(tree, parent, width);
+    let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
+    let available = width - left - right - 24.0;
+    let measured = kit::measure(label, 12.0, FontKind::Sans).ceil() + 2.0;
+    if measured > available { return property_rows(tree, parent, name, label, 20.0, 4.0).1; }
+    let row = prop_row(tree, parent, name, label);
+    let caption = tree.get(row).unwrap().children[0];
+    let style = tree.get(caption).unwrap().style;
+    let column = style.width.unwrap_or_default().max(group_width).max(measured).min(available);
+    tree.set_style(caption, UiStyle { width: Some(column), flex_shrink: 0.0, ..style });
+    row
 }
 
 pub fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
@@ -322,9 +350,20 @@ fn camera_far_slider_shows_the_full_value_without_shifting_the_track() {
     assert_eq!(slider_readout(0.5, 0.0, 1.0).1, 48.0);
 }
 
-pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
-    let r = prop_row(tree, parent, &format!("{id}_Row"), label);
+pub(crate) fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) -> UiNodeId {
+    let r = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
+    slider_bar(tree, r, id, value, min, max);
+    r
+}
+
+pub(crate) fn slider_bar(tree: &mut UiTree, r: UiNodeId, id: &str, value: f32, min: f32, max: f32) {
+    slider_rail(tree, r, id);
     let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
+    let t = if t.is_finite() { t } else { 0.0 };
+    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
+}
+
+pub(crate) fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
     let hit = tree.spawn(
         id,
         WidgetKind::Panel,
@@ -333,10 +372,14 @@ pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, va
     let track = tree.spawn(
         format!("{id}::track"),
         WidgetKind::Panel,
-        UiStyle { flex_grow: 1.0, height: Some(3.0), corner_radius: 1.5, fill_color: pk::INPUT_BORDER, ..Default::default() },
+        UiStyle { flex_grow: 1.0, height: Some(3.0), corner_radius: 1.5, fill_color: crate::inspector_style::EDGE, ..Default::default() },
     );
     tree.add_child(hit, track);
     tree.add_child(r, hit);
+}
+
+pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
+    let r = slider_track(tree, parent, id, label, value, min, max);
     let (text, width) = slider_readout(value, min, max);
     let num = tree.spawn(
         format!("{id}_Val"),
@@ -356,44 +399,125 @@ pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, va
         },
     );
     tree.add_child(r, num);
-    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
+}
+
+pub(crate) fn inspector_slider(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32) {
+    let limits = crate::inspector_actions::fields::range(id).expect("Inspector slider binding");
+    inspector_slider_range(tree, state, parent, id, label, value, limits);
+}
+
+pub(crate) fn inspector_slider_range(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: f32, limits: (f32, f32)) {
+    selection_slider(tree, state, parent, id, label, Some(value), limits);
+}
+
+pub(crate) fn selection_slider(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: Option<f32>, (min, max): (f32, f32)) {
+    selection_slider_at(tree, state, parent, id, label, value, value.map(|v| (v, min, max)));
+}
+
+pub(crate) fn selection_slider_at(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, label: &str, value: Option<f32>, track: Option<(f32, f32, f32)>) {
+    let row = property_rows(tree, parent, &format!("{id}_Row"), label, 108.0, 4.0).1;
+    if let Some((position, min, max)) = track { slider_bar(tree, row, id, position, min, max); }
+    else { slider_rail(tree, row, id); }
+    let field = format!("{id}_Val");
+    let invalid = if let Some(value) = value {
+        number_box(tree, state, row, &field, value, None)
+    } else {
+        number_text(tree, state, row, &field, crate::inspector_actions::transforms::MIXED.into(), false, None)
+    };
+    if invalid {
+        let message = if crate::inspector_actions::fields::whole_number(id) { "Use a whole number (0–255)." } else { "Enter a finite number." };
+        property_message(tree, parent, &format!("{id}_Error"), message, pk::ERR);
+    }
+}
+
+pub(crate) fn number_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, value: f32, axis: Option<(&str, [f32; 4])>) -> bool {
+    let text = if value != 0.0 && value.abs() < 0.001 || value.abs() >= 1e6 { format!("{value:.2e}") } else { fmt_num(value) };
+    number_text(tree, state, row, id, text, !value.is_finite(), axis)
+}
+
+pub(crate) fn integer_box(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, value: i32) -> bool {
+    number_text(tree, state, row, id, value.to_string(), false, None)
+}
+
+pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, text: String, invalid: bool, axis: Option<(&str, [f32; 4])>) -> bool {
+    let field_id = number_control(id);
+    let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == field_id;
+    let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), state) } else { invalid };
+    let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_") || id.starts_with("Scrub_Multi_");
+    let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
+    let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(if grow { 0.0 } else { 60.0 }), height: Some(FIELD_H),
+        flex_grow: if grow { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
+        pad: Some([4.0, 0.0, 3.0, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
+        border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
+        fill_color: pk::INPUT, ..Default::default()
+    });
+    if let Some((axis, color)) = axis {
+        let a = kit::text(tree, format!("{id}::ax"), axis, 10.5, color, FontKind::SansSemibold, None);
+        tree.add_child(field, a);
+    }
+    let content = if editing {
+        tree.spawn(format!("{id}::inp"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "0".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
+            UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, font_size: 12.0,
+                fill_color: if state.canvas_replace_draft { crate::theme_ext::hex(0x315880) } else { [0.0; 4] }, ..Default::default() })
+    } else {
+        let label = kit::text_grow(tree, format!("{id}::v"), &text, 12.0, pk::HI, FontKind::Sans);
+        if axis.is_none() { tree.set_style(label, UiStyle { text_align: TextAlign::Right, ..tree.get(label).unwrap().style }); }
+        label
+    };
+    tree.add_child(field, content);
+    tree.add_child(row, field);
+    invalid
 }
 
 thread_local! {
     pub static SLIDER_FRACTIONS: std::cell::RefCell<Vec<(String, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-pub fn finalize_sliders(tree: &mut UiTree) {
+pub fn finalize_sliders(tree: &mut UiTree) -> bool {
     let list: Vec<(String, f32)> = SLIDER_FRACTIONS.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    if list.is_empty() {
-        return;
-    }
-    let ids: Vec<(UiNodeId, f32, f32)> = list
+    if list.is_empty() { return false; }
+    let ids: Vec<_> = list
         .iter()
-        .filter_map(|(name, t)| tree.iter().find(|(_, n)| &n.name == name).map(|(id, n)| (id, n.computed_rect.width, *t)))
+        .filter_map(|(name, t)| tree.iter().find(|(_, n)| &n.name == name).map(|(id, n)| (id, n.computed_rect.width, n.computed_rect.height, *t)))
         .collect();
-    for (id, w, t) in ids {
-        let fill = tree.spawn(
-            "SliderFill::fill",
-            WidgetKind::Panel,
-            UiStyle { width: Some((w * t).max(2.0)), height: Some(3.0), corner_radius: 1.5, fill_color: pk::PINK, absolute_pos: Some([0.0, FIELD_H * 0.5 - 1.5]), ..Default::default() },
-        );
-        let thumb = tree.spawn(
-            "SliderFill::thumb",
-            WidgetKind::Panel,
-            UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, absolute_pos: Some([(w * t - 6.0).clamp(0.0, (w - 12.0).max(0.0)), FIELD_H * 0.5 - 6.0]), ..Default::default() },
-        );
-        tree.add_child(id, fill);
-        tree.add_child(id, thumb);
+    if ids.is_empty() { return false; }
+    for (id, w, h, t) in ids {
+        slider_marks(tree, id, w, h, t);
     }
+    true
+}
+
+pub(crate) fn slider_marks(tree: &mut UiTree, id: UiNodeId, w: f32, h: f32, t: f32) {
+    let fill = tree.spawn(
+        "SliderFill::fill",
+        WidgetKind::Panel,
+        UiStyle { width: Some((w * t).max(2.0)), height: Some(3.0), corner_radius: 1.5, fill_color: crate::theme_ext::hex(0x828282), hit_test_transparent: true, absolute_pos: Some([0.0, h * 0.5 - 1.5]), ..Default::default() },
+    );
+    let thumb = tree.spawn(
+        "SliderFill::thumb",
+        WidgetKind::Panel,
+        UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, hit_test_transparent: true, absolute_pos: Some([(w * t - 6.0).clamp(0.0, (w - 12.0).max(0.0)), h * 0.5 - 6.0]), ..Default::default() },
+    );
+    tree.add_child(id, fill);
+    tree.add_child(id, thumb);
 }
 
 pub(crate) fn is_transform_axis(field: &str) -> bool {
-    matches!(field.split_once('_'), Some(("Pos" | "Rot" | "Scale", "X" | "Y" | "Z")))
+    crate::inspector_actions::transforms::Axis::parse(field).is_some()
+}
+
+pub(crate) fn is_number_field(field: &str) -> bool {
+    is_transform_axis(field) || crate::inspector_components::animator::number(field).is_some() || crate::inspector_actions::physics::Number::parse(field).is_some() || (field.starts_with("Uv") || field.ends_with("_Val")) && crate::inspector_actions::fields::supports(field)
+}
+
+pub(crate) fn number_control(id: &str) -> Option<&str> {
+    let field = id.strip_prefix("Scrub_").or_else(|| id.starts_with("Slider_").then_some(id))?;
+    is_number_field(field).then_some(field)
 }
 
 pub(crate) fn shared_tab_control(id: &str) -> bool {
-    id.strip_prefix("Scrub_").is_some_and(is_transform_axis)
+    number_control(id).is_some()
         || crate::inspector_2d::canvas_renderer::tab_control(id)
         || crate::mesh_inspector::RENDERER_GROUPS.contains(&id)
         || matches!(id, "Fold_Transform" | "CompMenu_Transform" | "InspUniformScaleBtn" | "Fold_Sprite" | "SpriteEnableToggle"

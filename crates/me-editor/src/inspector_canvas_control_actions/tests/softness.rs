@@ -149,6 +149,37 @@ fn mask_softness_authoring_layout_and_transactions() {
 }
 
 #[test]
+fn play_padding_allows_single_mask_adjustment_and_restores_author_values() {
+    let (mut editor, owner) = fixture();
+    editor.app.world.get_mut::<RectMask2D>(owner).unwrap().padding = [1.0, 2.0, 3.0, 4.0];
+    let padding = |editor: &Editor, e| editor.app.world.get::<RectMask2D>(e).unwrap().padding;
+    let original = padding(&editor, owner);
+    let base = history(&editor);
+    editor.state.enter_play_mode_dispatching(&mut editor.app, |_, _, _| Ok(()));
+    let tree = narrow_tree(&mut editor);
+    let top = center(rect(&tree, PADDING[3]));
+    click_at(&mut editor, &tree, top);
+    assert_eq!(editor.state.numeric_field.as_deref(), Some(PADDING[3]));
+    enter(&mut editor, "12.5");
+    assert_eq!(padding(&editor, owner)[3], 12.5);
+    press(&mut editor, &tree, top);
+    move_to(&mut editor, &tree, [top[0] + 6.0, top[1]]);
+    assert_eq!(padding(&editor, owner)[3], 14.5);
+    editor.key(KeyCode::Escape, NO_MODIFIERS);
+    left(&mut editor, &tree, ElementState::Released);
+    assert_eq!(padding(&editor, owner)[3], 12.5);
+    editor.state.locked_entities.insert(owner.to_bits());
+    editor.command("Btn_MaskPadReset");
+    assert_eq!(padding(&editor, owner)[3], 12.5);
+    editor.state.locked_entities.remove(&owner.to_bits());
+    editor.command("Btn_MaskPadReset");
+    assert_eq!(padding(&editor, owner), [0.0; 4]);
+    editor.state.exit_play_mode(&mut editor.app);
+    assert_eq!(padding(&editor, editor.state.inspected_entity().unwrap()), original);
+    assert_eq!(history(&editor), base);
+}
+
+#[test]
 fn mask_softness_authoring_play_restores_snapshot_and_history() {
     let (mut editor, owner) = fixture();
     editor.app.world.get_mut::<RectMask2D>(owner).unwrap().softness = [2048, 0];

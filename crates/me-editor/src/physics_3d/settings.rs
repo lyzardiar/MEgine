@@ -36,7 +36,7 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
         .then_some(state.context_comp).flatten().filter(|kind| matches!(kind, CompKind::RigidBody | CompKind::Collider));
     if !(actions::focusable(name, false) || name.starts_with("Btn_Phys3dFallback_") || context.is_some() || name.starts_with("RbKind_") || name.starts_with("ColShape_")
         || matches!(name, "AddComp_RigidBody" | "AddComp_BoxCollider3D" | "AddComp_SphereCollider3D" | "AddComp_CapsuleCollider3D")) { return false; }
-    if state.is_playing { return true; }
+    if state.is_playing || state.is_paused { return true; }
     let entity = if actions::is_attachment(name) && state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
     if name.starts_with("Btn_Phys3dFallback_") {
         let entity = if name.ends_with("Input_Phys3dGravX") { None } else { entity };
@@ -90,6 +90,7 @@ pub(super) fn entity_command(name: &str, state: &mut EditorState, app: &mut App)
         if let Some(ancestor) = scaled_ancestor(app, entity) { state.select_entity(Some(ancestor), app); state.focus_panel = FocusPanel::Inspector; }
         return true;
     }
+    if state.locked_entities.contains(&entity.to_bits()) { return true; }
     let raw_layer = super::raw_layer(&app.world, entity);
     let op = match name {
         "Btn_Phys3dClampLayer31" if raw_layer > 31 => Some(SceneOp::SetSceneLayer { entity_bits: entity.to_bits(), layer: 31 }),

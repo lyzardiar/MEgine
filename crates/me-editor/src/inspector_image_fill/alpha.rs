@@ -28,30 +28,33 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
         disable(tree, choice);
     }
 
-    if let Some(value) = image.alpha_hit_threshold {
-        let row = canvas_binding_ui::property_row(tree, body, "UiImgAlphaThresholdRow", "Alpha Threshold");
-        let enabled = reason.is_none();
-        let active = enabled && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(FIELD);
-        let invalid = active && parse(&state.numeric_draft).is_none();
-        let input = field_box(tree, NUMBER, enabled && state.hovered == NUMBER);
-        let style = tree.get(input).unwrap().style;
-        let focused = enabled && (active || state.canvas_controls.focus.as_deref() == Some(FIELD));
-        let border_color = if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color };
-        tree.set_style(input, UiStyle { clip_children: true, border_color, ..style });
-        number_content(tree, state, input, NUMBER, &value.to_string(), active, if width < 260.0 { inner } else { (inner - 110.0).max(16.0) });
-        tree.add_child(row, input);
-        if !enabled { disable(tree, input); }
-        if invalid && state.canvas_controls.image_fill.show_error {
-            canvas_binding_ui::wrapped_label(tree, body, RANGE_ERROR, "Enter a finite number from 0 to 1.", pk::ERR, inner);
-        }
-        if unavailable {
-            canvas_binding_ui::wrapped_label(tree, body, SOURCE_WARNING, "Sprite alpha unavailable. Image pointer hits pass through.", pk::WARN, inner);
-        }
-    }
+    if let Some(value) = image.alpha_hit_threshold { threshold(tree, state, body, width, Some(value), reason.is_none(), unavailable); }
     if let Some(reason) = reason { canvas_binding_ui::wrapped_label(tree, body, LOCK_REASON, reason, pk::MUTED, inner); }
 }
 
-fn disable(tree: &mut UiTree, id: UiNodeId) {
+pub(crate) fn threshold(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, value: Option<f32>, enabled: bool, unavailable: bool) {
+    let inner = inner_width(tree, body, width);
+    let row = canvas_binding_ui::property_row(tree, body, "UiImgAlphaThresholdRow", "Alpha Threshold");
+    let active = enabled && state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(FIELD);
+    let invalid = active && !(state.canvas_replace_draft && state.numeric_draft == MIXED) && parse(&state.numeric_draft).is_none();
+    let input = field_box(tree, NUMBER, enabled && state.hovered == NUMBER);
+    let style = tree.get(input).unwrap().style;
+    let focused = enabled && (active || state.canvas_controls.focus.as_deref() == Some(FIELD));
+    let border_color = if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color };
+    tree.set_style(input, UiStyle { clip_children: true, border_color, ..style });
+    let value = value.map_or_else(|| MIXED.into(), |v| v.to_string());
+    number_content(tree, state, input, NUMBER, &value, active, if width < 260.0 { inner } else { (inner - 110.0).max(16.0) });
+    tree.add_child(row, input);
+    if !enabled { disable(tree, input); }
+    if invalid && state.canvas_controls.image_fill.show_error {
+        canvas_binding_ui::wrapped_label(tree, body, RANGE_ERROR, "Enter a finite number from 0 to 1.", pk::ERR, inner);
+    }
+    if unavailable {
+        canvas_binding_ui::wrapped_label(tree, body, SOURCE_WARNING, "Sprite alpha unavailable. Image pointer hits pass through.", pk::WARN, inner);
+    }
+}
+
+pub(super) fn disable(tree: &mut UiTree, id: UiNodeId) {
     let node = tree.get_mut(id).unwrap();
     node.kind = WidgetKind::Panel;
     node.style.hit_test_transparent = true;

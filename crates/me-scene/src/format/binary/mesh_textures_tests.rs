@@ -9,7 +9,7 @@ fn mesh_textures_round_trip_sources_without_resident_layers() {
     let base = MeshTextureRef { guid: Some(AssetGuid::from_bytes([7; 16])), path: "assets/stone.png".into() };
     let normal = MeshTextureRef { guid: None, path: "assets/stone-n.png".into() };
     for (base_ref, normal_ref) in [(Some(base.clone()), None), (None, Some(normal.clone())), (Some(base), Some(normal)), (None, None)] {
-        let refs = MeshTextureRefs { base: base_ref, normal: normal_ref };
+        let refs = MeshTextureRefs { base: base_ref, normal: normal_ref, ..Default::default() };
         let mut world = World::new();
         let owner = world.spawn((LocalTransform::IDENTITY, MeshRenderer {
             albedo_tex: MODEL_SOURCE_ALBEDO, normal_tex: 41, orm_tex: 5, emissive_tex: 6, ..Default::default()
@@ -47,7 +47,7 @@ fn mesh_textures_round_trip_sources_without_resident_layers() {
 #[test]
 fn mesh_textures_require_a_mesh_on_capture_and_restore() {
     let refs = MeshTextureRefs {
-        base: Some(MeshTextureRef { guid: None, path: "assets/check.png".into() }), normal: None,
+        base: Some(MeshTextureRef { guid: None, path: "assets/check.png".into() }), ..Default::default()
     };
     let mut world = World::new();
     let entity = world.spawn((LocalTransform::IDENTITY, refs.clone())).id();

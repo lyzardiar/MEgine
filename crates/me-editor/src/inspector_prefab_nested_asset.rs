@@ -220,7 +220,7 @@ impl Panel<'_> {
             let mut components = BTreeSet::new();
             for key in &member.prefab_link.as_ref().unwrap().overridden_fields {
                 let Ok(field) = parse_field(key) else { continue };
-                if let Some(component) = field.component_key() { components.insert(component.to_owned()); }
+                if let Some(component) = field.inspector_component() { components.insert(component.to_owned()); }
                 if field.is_root_placement(id == root) { continue; }
                 self.lines(&format!("Field{id}/{key}"), key, pk::MUTED);
                 self.action(&format!("{FIELD}{id}/{key}"), "Revert Field to Child", can_edit);

@@ -67,8 +67,14 @@ fn popup_draft(state: &EditorState, app: &App) -> Option<&'static str> {
             Some(ColorTarget::Trail(_)) if crate::inspector_panel::trail::color_changed(state, app) => Some("Trail Renderer 2D color"),
             Some(ColorTarget::LineRenderer2D) if crate::inspector_panel::line_renderer_2d::color_changed(state, app) => Some("Line Renderer 2D color"),
             Some(ColorTarget::ParticleStart) if crate::inspector_particle_2d::start_color_changed(state, app) => Some("Particle System 2D start color"),
-            _ if state.raw_image_tint_draft.is_some_and(|(entity, tint)| {
-                app.world.get::<me_scene::UiRawImage>(entity).is_none_or(|raw| raw.preview_tint() != tint)
+            _ if state.raw_image_tint_draft.as_ref().is_some_and(|draft| {
+                draft.changed.contains(&true)
+                    && (state.inspected_entities().is_empty() || state.inspected_entities().iter().any(|&entity| {
+                        app.world.get::<me_scene::UiRawImage>(entity).is_none_or(|raw| {
+                            let original = raw.preview_tint();
+                            (0..4).any(|i| draft.changed[i] && original[i] != draft.color[i])
+                        })
+                    }))
             }) => Some("Raw Image tint"),
             _ => None,
         },

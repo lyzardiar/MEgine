@@ -16,6 +16,7 @@ mod reverse;
 mod light3d;
 pub use light3d::Light3DEdit;
 use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
+pub use reverse::HistoryChange;
 #[path = "audio_transaction.rs"] mod audio_transaction;
 #[path = "particle_2d_transaction.rs"] pub(crate) mod particle_2d_transaction;
 pub use particle_2d_transaction::ParticleEdit;
@@ -234,6 +235,11 @@ pub enum SceneOp {
     /// A wrapper spawned earlier in the batch replaces the child at its original sibling position.
     #[serde(skip)]
     WrapWithSpawnedParent { entity_bits: u64, parent_index: usize, new_local: LocalTransform },
+    /// Resolve a parent created earlier in the same batch on each replay.
+    #[serde(skip)]
+    ReparentToSpawned { entity_bits: u64, parent_index: usize, new_sibling_index: u32, new_local: LocalTransform },
+    #[serde(skip)]
+    ReorderSpawned { index: usize, new_sibling_index: u32 },
     ReorderSibling { entity_bits: u64, new_sibling_index: u32 },
     /// Author binding only. Renderer repairs can share the same batch via CanvasComponentEdit::Sprite.
     SetSharedSpriteSkeleton2D { entity_bits: u64, value: Option<me_render::sprite_skin::SharedSpriteSkeleton2D> },
@@ -569,15 +575,7 @@ fn apply_single_op(
             style.apply_to(&mut world.get_mut::<Tilemap>(entity).expect("validated Tilemap"));
             Ok(InverseOp::RestoreTilemapStyle(entity, previous))
         }
-        SceneOp::SpawnCanvas(records) => {
-            validate_canvas_spawn(world, records)?;
-            let created: Vec<_> = records.iter().map(|record| record.allocate(world)).collect();
-            for (record, &entity) in records.iter().zip(&created) {
-                record.populate(world, entity, &created);
-            }
-            spawned.extend(&created);
-            Ok(InverseOp::DespawnCanvas(created))
-        }
+        SceneOp::SpawnCanvas(records) => canvas_transaction::spawn_records(world, records, spawned),
         SceneOp::InstantiatePrefab { prefab, source, root_offset, canvas_parent } => {
             if let Some(parent) = canvas_parent { CanvasEntityTarget::Existing(*parent).validate(world, spawned.len())?; }
             let created = crate::instantiate_linked_prefab(world, prefab, source.clone(), me_base::Vec3::from_array(*root_offset))?;
@@ -813,7 +811,8 @@ fn apply_single_op(
             sorting_group_transaction::wrap(world, *entity_bits, parent, *new_local, effects)
         }
         SceneOp::AddSortingGroup { .. } | SceneOp::UpdateSortingGroup { .. } | SceneOp::RemoveSortingGroup { .. }
-        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, effects),
+        | SceneOp::ReparentToSpawned { .. } | SceneOp::ReorderSpawned { .. }
+        | SceneOp::ReparentEntity { .. } | SceneOp::ReorderSibling { .. } | SceneOp::SetParent { .. } => sorting_group_transaction::apply(world, op, spawned, effects),
         SceneOp::SetMeshMaterial { entity_bits, material, textures } => {
             let (entity, previous) = material_target(world, *entity_bits, material)?;
             let mut live = world.entity_mut(entity);

@@ -148,7 +148,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         Action::Reset | Action::Remove => {
             let remove = action == Action::Remove;
             let edit = kind.edit(&app.world, owner, remove);
-            let jump = (!remove && kind == Control::Scroll).then_some(true);
+            let jump = (!remove && kind == Control::Scroll).then_some(super::ScrollMove::Jump);
             apply(
                 state,
                 app,

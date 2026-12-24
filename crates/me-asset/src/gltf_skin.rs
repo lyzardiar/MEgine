@@ -26,6 +26,10 @@ pub fn gltf_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, 
         GltfMaterialSummary {
             name: material.name().map_or_else(|| format!("Material #{index}"), str::to_owned),
             base_color: pbr.base_color_factor(), metallic: pbr.metallic_factor(), roughness: pbr.roughness_factor(),
+            emissive: material.emissive_factor(), double_sided: material.double_sided(),
+            transparent: material.alpha_mode() == gltf::material::AlphaMode::Blend,
+            alpha_cutoff: if material.alpha_mode() == gltf::material::AlphaMode::Mask { material.alpha_cutoff().unwrap_or(0.5) } else { 0.0 },
+            normal_scale: material.normal_texture().map_or(1.0, |tex| tex.scale()),
             textures: ["Base Color", "Metallic/Roughness", "Normal", "Occlusion", "Emissive"].into_iter().zip([
                 pbr.base_color_texture().map(|info| info.texture().index()), pbr.metallic_roughness_texture().map(|info| info.texture().index()),
                 material.normal_texture().map(|info| info.texture().index()), material.occlusion_texture().map(|info| info.texture().index()),
@@ -40,6 +44,11 @@ pub struct GltfMaterialSummary {
     pub base_color: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
+    pub emissive: [f32; 3],
+    pub double_sided: bool,
+    pub transparent: bool,
+    pub alpha_cutoff: f32,
+    pub normal_scale: f32,
     pub textures: Vec<(&'static str, usize)>,
 }
 

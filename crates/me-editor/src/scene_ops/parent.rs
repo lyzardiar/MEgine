@@ -53,6 +53,7 @@ impl EditorState {
     }
 
     pub fn create_empty_parent_selected(&mut self, app: &mut App) {
+        if self.multi_selected() { self.group_selected_entities(app); return; }
         if self.block_single_entity_action() { return; }
         if self.is_playing { return; }
         let Some(child) = self.selected else { return };

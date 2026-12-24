@@ -92,7 +92,7 @@ impl EditorState {
         if crate::inspector_2d::sprite_browser::active(self) {
             return crate::inspector_2d::sprite_browser::search_owner(self).map(TextOwner::SpriteSearch);
         }
-        if self.open_menu == crate::state::OpenMenu::AddComponent { return Some(TextOwner::ComponentSearch); }
+        if crate::component_search::active(self.open_menu) { return Some(TextOwner::ComponentSearch); }
         crate::inspector_font_ui::ime_field(self).map(TextOwner::FontPanel)
             .or_else(|| (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input)))
     }

@@ -13,11 +13,15 @@ pub(crate) use static_mesh::static_source;
 pub(crate) fn drop_gltf_model(tree: &me_ui::UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>, [x, y]: [f32; 2], hit: &str, path: &Path) -> bool {
     if !ui::is_model(path) { return false; }
     if hit == "InspMeshField" {
-        static_mesh::assign(state, app, renderer, path);
+        if let Some(entity) = state.inspected_entity() && app.world.get::<SkinnedMesh3D>(entity).is_some() {
+            if read_only(state, entity).is_none() { rebind(state, app, renderer, entity, path); }
+        } else {
+            static_mesh::assign(state, app, renderer, path);
+        }
         return true;
     }
     if hit == "Slot_Skin3dModel" && let Some(entity) = state.inspected_entity() {
-        if !state.is_playing { rebind(state, app, renderer, entity, path); }
+        if read_only(state, entity).is_none() { rebind(state, app, renderer, entity, path); }
         return true;
     }
     if hit != "scene_view" && crate::controls_ctx::region_at(tree, x, y, &["HierarchyBody", "HierarchySection"]).is_none() { return false; }
@@ -43,6 +47,7 @@ impl EditorState {
             Ok((entity, name, tris)) => {
                 self.focus_panel = FocusPanel::Hierarchy;
                 self.select_entity(Some(entity), app);
+                renderer.all_meshes().clone_into(&mut self.mesh_registry_snapshot);
                 if position.is_none() { self.focus_selected(app); }
                 self.log("INFO", format!("Imported '{name}' ({tris} tris) into scene"));
             }
@@ -60,6 +65,7 @@ impl EditorState {
 
     /// The Inspector and Animator use this operation for one authored edit and immediate sampling.
     pub fn edit_skinned_mesh_3d(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>, entity: Entity, binding: SerializedSkinnedMesh3D, label: &str) -> Result<(), String> {
+        if let Some(reason) = read_only(self, entity) { return Err(reason.into()); }
         let current = app.world.get::<SkinnedMesh3D>(entity).ok_or("entity has no SkinnedMesh3D")?;
         if SerializedSkinnedMesh3D::from(current) == binding { return Ok(()); }
         let ops = vec![SceneOp::SetSkinnedMesh3D { entity_bits: entity.to_bits(), binding: Box::new(binding) }];
@@ -69,6 +75,7 @@ impl EditorState {
     }
 
     pub fn rebind_skinned_mesh_3d(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>, entity: Entity, path: &Path, skin_index: u32) -> Result<(), String> {
+        if let Some(reason) = read_only(self, entity) { return Err(reason.into()); }
         let mut binding = app.world.get::<SkinnedMesh3D>(entity).map(SerializedSkinnedMesh3D::from).ok_or("entity has no SkinnedMesh3D")?;
         let source = ModelSource::from_file(&self.project_root, &self.absolute_scene_path(path))?;
         let cooked = skinning_3d::load_gltf_import(&mut app.world, &self.project_root, &source, skin_index)?;
@@ -96,7 +103,10 @@ impl EditorState {
 }
 
 fn rebind(state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>, entity: Entity, path: &Path) {
-    if let Err(error) = state.rebind_skinned_mesh_3d(app, renderer, entity, path, 0) { state.log("ERR", error); }
+    if let Some(reason) = read_only(state, entity) { state.status_message = reason.into(); return; }
+    if let Err(error) = state.rebind_skinned_mesh_3d(app, renderer, entity, path, 0) {
+        state.log("ERR", format!("Cannot bind {}: {error}", state.rel_path(path)));
+    }
 }
 
 pub(crate) fn clip_names(app: &App, entity: Entity) -> Vec<String> {
@@ -104,6 +114,23 @@ pub(crate) fn clip_names(app: &App, entity: Entity) -> Vec<String> {
     names.sort_unstable();
     names.insert(0, String::new());
     names
+}
+
+pub(crate) fn read_only(state: &EditorState, entity: Entity) -> Option<&'static str> {
+    if state.is_playing || state.is_paused { Some("Read-only while playing") }
+    else if state.locked_entities.contains(&entity.to_bits()) { Some("Object is locked") }
+    else { None }
+}
+
+pub(crate) fn model_actions(state: &EditorState, entity: Entity, rebind_id: &str) -> Vec<MenuEntry> {
+    let reason = read_only(state, entity);
+    let (locate_id, inspect_id) = if rebind_id == "SkinMenu_Rebind" {
+        ("SkinMenu_Locate", "SkinMenu_Inspect")
+    } else {
+        ("Btn_Skin3dLocate", "Btn_Skin3dInspect")
+    };
+    vec![item_ex(rebind_id, None, "Rebind Model…", reason.unwrap_or_default(), reason.is_none(), false),
+        item(locate_id, None, "Locate Model", ""), item(inspect_id, None, "Open Model Importer", "")]
 }
 
 fn model_paths(state: &EditorState) -> impl Iterator<Item = &Path> {
@@ -130,11 +157,11 @@ pub(crate) fn open_picker(state: &mut EditorState, entity: Entity, anchor: &str)
 
 pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32) -> Option<(&'a str, Vec<MenuEntry>)> {
     let (anchor, entity, start) = state.skin_ui.picker.as_ref()?;
-    if state.open_menu != OpenMenu::Skin3dPicker || state.inspected_entity() != Some(*entity) || state.is_playing { return None; }
+    if state.open_menu != OpenMenu::Skin3dPicker || state.inspected_entity() != Some(*entity) { return None; }
     let binding = app.world.get::<SkinnedMesh3D>(*entity)?;
-    let mut entries = if anchor == "CompMenu_SkinnedMesh3D" {
-        vec![item("SkinMenu_Rebind", None, "Rebind Model…", ""), item("SkinMenu_Locate", None, "Locate Model", ""), item("SkinMenu_Inspect", None, "Open Model Importer", "")]
-    } else if model_picker(anchor) {
+    if anchor == "CompMenu_SkinnedMesh3D" { return Some((anchor, model_actions(state, *entity, "SkinMenu_Rebind"))); }
+    if read_only(state, *entity).is_some() { return None; }
+    let mut entries: Vec<MenuEntry> = if model_picker(anchor) {
         // The asset index can refresh between rendering a row and activating it.
         model_paths(state).map(|path| {
             let relative = state.rel_path(path);
@@ -152,7 +179,7 @@ pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32)
     let mut page: Vec<_> = entries.drain(start..end).collect();
     if start > 0 { page.insert(0, item(format!("SkinPage_{}", start.saturating_sub(visible)), None, "Previous page", "")); }
     if more { page.push(item(format!("SkinPage_{end}"), None, "Next page", "")); }
-    Some((if anchor == "SkinMenu_Rebind" { "CompMenu_SkinnedMesh3D" } else { anchor }, page))
+    Some((anchor, page))
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> bool {
@@ -166,14 +193,16 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
                 return true;
             }
             let path = if name == "Btn_Skin3dReimport" {
-                state.inspected_entity().and_then(|entity| app.world.get::<SkinnedMesh3D>(entity)).map(|skin| state.absolute_scene_path(Path::new(&skin.model_path)))
+                state.inspected_entity().filter(|&entity| read_only(state, entity).is_none()).and_then(|entity| app.world.get::<SkinnedMesh3D>(entity)).map(|skin| state.absolute_scene_path(Path::new(&skin.model_path)))
             } else { ui::selected_model(state).map(Path::to_owned) };
             if let Some(path) = path {
                 let Some(renderer) = renderer else {
                     state.log("WARN", "Model reimport needs a renderer");
                     return true;
                 };
-                match state.reimport_skinned_model_3d(app, renderer, &path) {
+                let result = state.reimport_skinned_model_3d(app, renderer, &path);
+                ui::invalidate_importer(state);
+                match result {
                     Ok(()) => state.log("INFO", format!("Reimported {}", state.rel_path(&path))),
                     Err(error) => state.log("ERR", format!("Model reimport failed: {error}")),
                 }
@@ -198,28 +227,48 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
         "SkinMenu_Inspect" => "Btn_Skin3dInspect",
         _ => name,
     };
-    if state.is_playing { return false; }
     let Some(entity) = state.inspected_entity() else { return false };
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return false };
-    let mut binding = SerializedSkinnedMesh3D::from(skin);
-    let label = match name {
-        "Slot_Skin3dModel" | "Btn_Skin3dRebind" | "CompMenu_SkinnedMesh3D" | "Pick_Skin3dClip" | "Pick_AnimStateMotion3D" => {
+    if let Some(index) = name.strip_prefix("SkinMesh_Asset_").and_then(|s| s.parse::<usize>().ok()) {
+        if let Some(path) = state.asset_index.get(index).filter(|entry| !entry.is_dir && ui::is_model(&entry.path)).map(|entry| entry.path.clone()) {
+            rebind(state, app, renderer, entity, &path);
+        }
+        return true;
+    }
+    match name {
+        "Slot_Skin3dModel" | "Btn_Skin3dRebind" | "SkinMenu_Rebind" => {
+            if let Some(reason) = read_only(state, entity) { state.status_message = reason.into(); return true; }
             open_picker(state, entity, name);
             return true;
         }
-        "SkinMenu_Rebind" => { open_picker(state, entity, "SkinMenu_Rebind"); return true; }
+        "SkinFilter_Rebind" => {
+            if let Some(reason) = read_only(state, entity) { state.status_message = reason.into(); return true; }
+            crate::component_search::reset(state);
+            state.component_search.model_anchor = Some("CompMenu_MeshFilter");
+            state.open_menu = OpenMenu::MeshPick;
+            return true;
+        }
+        "CompMenu_SkinnedMesh3D" | "Pick_Skin3dClip" | "Pick_AnimStateMotion3D" => {
+            if name == "CompMenu_SkinnedMesh3D" || read_only(state, entity).is_none() { open_picker(state, entity, name); }
+            return true;
+        }
         "Btn_Skin3dLocate" | "Btn_Skin3dInspect" => {
-            if !crate::inspector_panel::script_assets::locate(state, &binding.model_path) {
-                state.log("WARN", format!("Cannot locate model '{}'", binding.model_path));
+            if !crate::inspector_panel::script_assets::locate(state, &skin.model_path) {
+                state.log("WARN", format!("Cannot locate model '{}'", skin.model_path));
             } else if name == "Btn_Skin3dLocate" {
                 state.focus_panel = FocusPanel::Inspector;
-            } else {
+            } else if state.focus_panel == FocusPanel::Project {
                 state.inspector_locked = false;
                 state.locked_entity = None;
                 state.insp_scroll = 0.0;
             }
             return true;
         }
+        _ => {}
+    }
+    if read_only(state, entity).is_some() { return false; }
+    let mut binding = SerializedSkinnedMesh3D::from(skin);
+    let label = match name {
         "Chk_Skin3dEnabled" => { binding.enabled = !binding.enabled; "Toggle Skinned Mesh 3D" }
         "Chk_Skin3dPlaying" => { binding.playing = !binding.playing; "Set Skin Playing" }
         "Chk_Skin3dLoop" => { binding.looping = !binding.looping; "Set Skin Loop Time" }
@@ -260,9 +309,10 @@ pub(crate) fn edit_slider(state: &mut EditorState, app: &mut App, name: &str, fr
     if name == "Slider_GlbPrevTime" { ui::preview_scrub(state, fraction); return true; }
     let time = name == "Slider_Skin3dTime";
     if !time && name != "Slider_Skin3dSpeed" { return false; }
-    if state.is_playing || !fraction.is_finite() { return true; }
+    if !fraction.is_finite() { return true; }
     let Some(entity) = state.inspected_entity() else { return true };
-    if state.skin_ui.draft.is_some_and(|(target, field, _)| target != entity || field != time)
+    if read_only(state, entity).is_some()
+        || state.skin_ui.draft.is_some_and(|(target, field, _)| target != entity || field != time)
         || app.world.get::<SkinnedMesh3D>(entity).is_none() { return true; }
     let fraction = fraction.clamp(0.0, 1.0);
     let value = if time {
@@ -289,7 +339,7 @@ pub(crate) fn finish_slider(state: &mut EditorState, app: &mut App, renderer: Op
     let Some((entity, time, value)) = state.skin_ui.draft.take() else { return false };
     let Some(skin) = app.world.get::<SkinnedMesh3D>(entity) else { return true };
     let mut binding = SerializedSkinnedMesh3D::from(skin);
-    if commit && !state.is_playing && state.inspected_entity() == Some(entity) {
+    if commit && state.inspected_entity() == Some(entity) && read_only(state, entity).is_none() {
         let label = if time { binding.initial_time = value; "Scrub Skin Initial Time" } else { binding.speed = value; "Set Skin Speed" };
         if let Err(error) = state.edit_skinned_mesh_3d(app, renderer, entity, binding, label) { state.log("ERR", error); }
     } else if time && !state.is_playing { sample_scrub(app, entity, binding.initial_time); }
@@ -297,7 +347,7 @@ pub(crate) fn finish_slider(state: &mut EditorState, app: &mut App, renderer: Op
 }
 
 pub(crate) fn hover_status(state: &EditorState, app: &App) -> Option<String> {
-    if state.hovered != "Slot_Skin3dModel" { return None; }
+    if !matches!(state.hovered.as_str(), "Slot_Skin3dModel" | "InspMeshField") { return None; }
     let skin = app.world.get::<SkinnedMesh3D>(state.inspected_entity()?)?;
     Some(format!("{} · GUID {}", skin.model_path, skin.model_guid.map_or_else(|| "—".into(), |guid| guid.to_string())))
 }

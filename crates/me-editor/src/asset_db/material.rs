@@ -120,7 +120,7 @@ impl MaterialRonAsset {
                 // Decode both inputs before any GPU work. A failed upload never commits a partial mesh.
                 let base = PreparedMap::load(state, details.albedo.as_ref(), false, renderer.as_deref())?;
                 let normal = PreparedMap::load(state, details.normal.as_ref(), true, renderer.as_deref())?;
-                let maps = MeshTextureRefs { base: base.source.clone(), normal: normal.source.clone() };
+                let maps = MeshTextureRefs { base: base.source.clone(), normal: normal.source.clone(), ..Default::default() };
                 textures = (!maps.is_empty()).then_some(maps);
                 mesh.albedo_tex = base.upload(state, renderer.as_deref_mut())?;
                 mesh.normal_tex = normal.upload(state, renderer)?;
@@ -182,7 +182,16 @@ fn publish(state: &EditorState, name: &str, text: &str) -> std::io::Result<PathB
     {
         return Err(std::io::Error::other("Rename the object to a valid file name without paths or reserved characters"));
     }
-    let folder = super::creation::export_folder(state, "Materials")?;
+    let mut folder = super::creation::export_folder(state, "Materials")?;
+    if cfg!(windows) {
+        let root = state.assets_root.canonicalize()?;
+        let canon = folder.canonicalize()?;
+        if let Some(actual) = canon.file_name().and_then(|n| n.to_str())
+            .filter(|n| canon.parent() == Some(root.as_path()) && n.eq_ignore_ascii_case("Materials"))
+        {
+            folder = state.assets_root.join(actual);
+        }
+    }
     super::creation::template(state, &folder, name, "mat.ron", text)
 }
 

@@ -50,7 +50,7 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wo
             buttons(tree, state, body, &[("FixOrphanUiBtn", "Move Under Canvas".into())], width, inner);
         }
     }
-    alpha_row(tree, state, body, entity, width, inner, local.alpha);
+    alpha_row(tree, state, body, entity, width, inner, local.alpha, crate::inspector_panel::prefab::field_overridden(world, entity, "ui_canvas_group.alpha"));
     for ((id, label), checked) in actions::CHECKS.into_iter().zip(["Interactable", "Blocks Raycasts", "Ignore Parent Groups"]).zip([local.interactable, local.blocks_raycasts, local.ignore_parent_groups]) {
         let row = kit::row(tree, format!("{id}::Row"), 22.0, 6.0, [0.0; 2]);
         check(tree, state, row, id, label, checked);
@@ -84,19 +84,20 @@ fn card(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
     card
 }
 
-fn alpha_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, entity: Entity, width: f32, inner: f32, alpha: f32) {
+fn alpha_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, entity: Entity, width: f32, inner: f32, alpha: f32, overridden: bool) {
     let group = tree.spawn("CanvasGroupAlpha::group", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 5.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(body, group);
     let narrow = width < 260.0;
     let number_width = if narrow { 64.0 } else { 52.0 };
-    let label_width = if narrow { inner - number_width - 6.0 } else if width < 300.0 { 76.0 } else { 96.0 };
-    let row = kit::row(tree, "CanvasGroupAlpha::Row", 24.0, 6.0, [0.0; 2]);
-    let label = kit::text(tree, "CanvasGroupAlpha::Label", "Alpha", 12.0, pk::TEXT, FontKind::Sans, Some(label_width.max(0.0)));
+    let (label_width, track) = crate::inspector_style::slider_columns(width, inner, number_width, overridden);
+    let row = kit::row(tree, "CanvasGroupAlpha::Row", 24.0, 4.0, [0.0; 2]);
+    let label = if narrow { kit::text_grow(tree, "CanvasGroupAlpha::Label", "Alpha", 12.0, pk::TEXT, FontKind::Sans) }
+        else { kit::text(tree, "CanvasGroupAlpha::Label", "Alpha", 12.0, pk::TEXT, FontKind::Sans, Some(label_width)) };
     tree.add_child(row, label);
     tree.add_child(group, row);
-    if !narrow { slider(tree, row, inner - label_width - number_width - 12.0, alpha); }
+    if !narrow { slider(tree, row, track, alpha); }
     alpha_input(tree, state, row, entity, actions::ALPHA, alpha, number_width);
-    if narrow { slider(tree, group, inner, alpha); }
+    if narrow { slider(tree, group, track, alpha); }
 }
 
 fn slider(tree: &mut UiTree, parent: UiNodeId, width: f32, alpha: f32) {
