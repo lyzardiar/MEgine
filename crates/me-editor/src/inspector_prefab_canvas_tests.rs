@@ -200,6 +200,63 @@ fn image_toggles_and_corner_radius_use_the_visible_inspector_fields() {
 }
 
 #[test]
+fn filled_image_overrides_keep_their_label_slider_and_revert_targets() {
+    use crate::inspector_image_fill_actions::{CLOCKWISE, METHOD, NUMBER, ORIGIN, SLIDER};
+    use me_base::{ImageFillConfig, ImageFillMethod, SpriteDrawMode};
+    let template = UiImage { sprite_path: "assets/Panel.png".into(), draw_mode: SpriteDrawMode::Filled, fill: ImageFillConfig { amount: 0.5, ..ImageFillConfig::DEFAULT }, ..Default::default() };
+    let keys = [("ui_image.fill.amount", NUMBER, "UiImgFillAmountRow::Label"), ("ui_image.fill.method", METHOD, "UiImgFillMethodPickBtnRow::lbl"),
+        ("ui_image.fill.origin", ORIGIN, "UiImgFillOriginPickBtnRow::lbl"), ("ui_image.fill.clockwise", CLOCKWISE, "UiImgFillClockwiseToggleRow::Label")];
+    for width in [200.0, 259.0, 260.0, 320.0, 440.0] {
+        let (mut editor, left, right) = pair(template.clone());
+        let value = |editor: &Inspector, e| editor.app.world.get::<UiImage>(e).unwrap().clone();
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, keys[0].0, &0.375_f32));
+        let tree = editor.tree(width);
+        assert_eq!(tree.iter().filter(|(_, n)| n.name.starts_with("UiImgFill") && n.name.ends_with("::ovr_bar")).count(), 1);
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, keys[1].0, &ImageFillMethod::Radial180));
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, keys[2].0, &2_u8));
+        click(&mut editor, width, CLOCKWISE, MouseButton::Left);
+        let edited = value(&editor, left);
+        assert_eq!(changed(&editor, left).len(), 4);
+        focus(&mut editor.state, NUMBER.into());
+        let tree = editor.tree(width);
+        crate::inspector_image_fill::checks::validate_layout(&tree, width).unwrap();
+        let label = rect(&tree, keys[0].2);
+        assert!(label.width >= crate::kit::measure("Fill Amount", 12.0, me_ui::FontKind::SansSemibold), "{width}px {label:?}");
+        hit_row(&tree, &[NUMBER, "RevertField_ui_image.fill.amount"]);
+        for (key, id, name) in keys {
+            let row = name.split_once("::").unwrap().0;
+            let mark = format!("{row}::ovr_bar");
+            let style = |id: &str| tree.iter().find(|(_, n)| n.name == id).unwrap_or_else(|| panic!("{width}px missing {id}")).1.style;
+            assert_eq!((style(&mark).width, style(&mark).fill_color, style(&mark).corner_radius), (Some(2.0), pk::IC_CANVAS, 0.0), "{mark}");
+            assert_eq!(style(name).text_color, pk::HI, "{name}");
+            let history = editor.undo_len();
+            click(&mut editor, width, &format!("RevertField_{key}"), MouseButton::Left);
+            let mut expected = edited.clone();
+            match id {
+                NUMBER => expected.fill.amount = template.fill.amount,
+                METHOD => expected.fill.method = template.fill.method,
+                ORIGIN => expected.fill.origin = template.fill.origin,
+                CLOCKWISE => expected.fill.clockwise = template.fill.clockwise,
+                _ => unreachable!(),
+            }
+            assert_eq!(value(&editor, left), expected);
+            assert_eq!(editor.undo_len(), history + 1);
+            assert_eq!(changed(&editor, left).len(), 3);
+            assert!(!changed(&editor, left).contains(&key));
+            editor.state.undo(&mut editor.app).unwrap();
+            assert_eq!(value(&editor, left), edited);
+            assert_eq!(value(&editor, right), template);
+            assert!(changed(&editor, right).is_empty());
+        }
+        click(&mut editor, width, SLIDER, MouseButton::Right);
+        assert_eq!(editor.state.prefab_ui.target.as_deref(), Some(keys[0].0));
+        click(&mut editor, width, "FieldCtx_RevertField", MouseButton::Left);
+        assert_eq!(value(&editor, left).fill.amount, template.fill.amount);
+        assert_eq!(value(&editor, right), template);
+    }
+}
+
+#[test]
 fn raw_uv_inputs_revert_the_serialized_rect_as_one_change() {
     let (mut editor, left, right) = pair(me_scene::UiRawImage::default());
     for id in ["CanvasEdit_RawUvX", "CanvasEdit_RawUvY", "CanvasEdit_RawUvW", "CanvasEdit_RawUvH"] {

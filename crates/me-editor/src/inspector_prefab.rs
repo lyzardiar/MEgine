@@ -28,7 +28,12 @@ use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
 use std::path::{Component, Path, PathBuf};
 
+pub(crate) const FIELD_REVERT_WIDTH: f32 = 18.0;
 pub(crate) const TOP_LOCK: &str = "Cannot delete or reparent Prefab child directly — Uncheck Active to hide, or Unpack Prefab first.";
+
+pub(crate) fn field_overridden(world: &me_ecs::World, entity: Entity, key: &str) -> bool {
+    world.get::<PrefabInstanceNode>(entity).is_some_and(|node| node.overridden_fields.contains(key))
+}
 
 pub(crate) fn hierarchy_mark(app: &App, entity: Entity) -> Option<(char, [f32; 4], [f32; 4], f32)> {
     let node = linked(app, entity)?;

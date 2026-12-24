@@ -398,13 +398,30 @@ fn verify_prefab_inspectors() {
         assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, key, &false));
     }
     assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, "ui_shadow.offset", &[3.0_f32, -3.5]));
-    for width in [200.0, 320.0, 440.0] {
-        inspector_width(&mut editor, width);
-        for (name, key, field) in [("Alpha", "ui_canvas_group.alpha", "CanvasEdit_CanvasGroupAlpha"), ("Mask", "ui_mask.alpha_cutoff", "CanvasEdit_UiMaskAlphaCutoff"),
-            ("Effects", "ui_outline.width", "CgeWidth"), ("Slider", "ui_slider.value", "Input_SliderValue"), ("Image", "ui_image.corner_radius", "CanvasEdit_UiImageRadius")] {
+    for (name, key, field) in [("Alpha", "ui_canvas_group.alpha", "CanvasEdit_CanvasGroupAlpha"), ("Mask", "ui_mask.alpha_cutoff", "CanvasEdit_UiMaskAlphaCutoff"),
+        ("Effects", "ui_outline.width", "CgeWidth"), ("Slider", "ui_slider.value", "Input_SliderValue"), ("Image", "ui_image.corner_radius", "CanvasEdit_UiImageRadius"),
+        ("Fill", "ui_image.fill.amount", crate::inspector_image_fill_actions::NUMBER)] {
+        if name == "Fill" {
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, "ui_image.draw_mode", &me_base::SpriteDrawMode::Filled));
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, "ui_image.fill.method", &me_base::ImageFillMethod::Radial180));
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, "ui_image.fill.origin", &2_u8));
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, key, &0.375_f32));
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, "ui_image.fill.clockwise", &false));
+        }
+        for width in [200.0, 320.0, 440.0] {
+            inspector_width(&mut editor, width);
             editor.state.insp_scroll = 0.0;
             let revert = format!("RevertField_{key}");
             let tree = reveal(&mut editor, &revert);
+            if name == "Fill" { crate::inspector_image_fill::checks::validate_layout(&tree, width).unwrap(); }
+            if width >= 260.0 {
+                let start = node(&tree, "UiImgDrawModePickBtn").computed_rect.x;
+                for slider in ["CanvasGroupAlphaSlider", "UiMaskCutoffSlider", crate::inspector_image_fill_actions::SLIDER] {
+                    if slider == crate::inspector_image_fill_actions::SLIDER && name != "Fill" { continue; }
+                    let r = node(&tree, slider).computed_rect;
+                    assert!((r.x - start).abs() <= 1.0 && r.width >= 20.0, "{width}px {slider} {r:?} expected x={start}");
+                }
+            }
             let [panel, input, button] = ["InspectorBody", field, &revert].map(|id| node(&tree, id).computed_rect);
             assert!(input.width >= 36.0 && button.width >= 18.0 && button.x >= panel.x && button.x + button.width <= panel.x + panel.width + 0.5,
                 "{width}px {key} input {input:?} revert {button:?} panel {panel:?}");

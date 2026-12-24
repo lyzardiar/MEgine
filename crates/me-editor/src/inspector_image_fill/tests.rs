@@ -242,7 +242,7 @@ fn image_fill_draft_cursor_errors_key_focus_and_stepping() {
 }
 
 #[test]
-fn image_fill_missing_source_and_slice_and_prefab_marker() {
+fn image_fill_missing_source_and_slice() {
     let mut f = Fixture::new();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     f.state.assets_root = root.join("assets");
@@ -263,21 +263,6 @@ fn image_fill_missing_source_and_slice_and_prefab_marker() {
     assert_eq!(f.image().sprite_slice_id, 12345);
     f.app.world.get_mut::<UiImage>(f.owner).unwrap().sprite_slice_id = 0;
     assert!(find_rect(&f.form(200.0), ASPECT).is_some());
-
-    let mut tree = UiTree::new();
-    let root = tree.spawn("PrefabImageInspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
-    let template = UiImage { fill: ImageFillConfig { amount: 0.5, ..f.image().fill }, ..f.image().clone() };
-    build(&mut tree, &f.state, root, f.image(), Some(&template), &f.app, f.owner, false, false, f.image().color);
-    let markers: Vec<_> = tree.iter().filter(|(_, node)| node.name == "UiImageFill::Override").collect();
-    assert_eq!(markers.len(), 1);
-    assert_eq!((markers[0].1.style.width, markers[0].1.style.fill_color), (Some(2.0), pk::IC_CANVAS));
-    assert_eq!(node(&tree, "UiImgFillAmountRow::Label").style.text_color, pk::HI);
-    assert!(actions::revert_from_source(&mut f.state, &mut f.app, f.owner, Some(&template),
-        me_scene::prefab_image_fill::PrefabImageRevert::Field(Field::Amount)));
-    assert_eq!(f.image().fill.amount, 0.5);
-    assert_eq!(f.image().sprite_path, panel);
-    assert_eq!(f.state.undo(&mut f.app).as_deref(), Some("Revert UI Image to Prefab"));
-    assert_eq!(f.image().fill.amount, 0.375);
 }
 
 #[test]

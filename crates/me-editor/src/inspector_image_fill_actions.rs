@@ -248,15 +248,6 @@ pub(crate) fn finish_drag(state: &mut EditorState, app: &mut App, x: f32, shift:
 
 pub(crate) fn drag_active(state: &EditorState) -> bool { state.canvas_controls.image_fill.drag.borrow().is_some() }
 
-/// Build and apply the value edit once the shared Prefab layer resolves the source.
-#[allow(dead_code)] // Inspector source discovery is provided by task_d56b1fda.
-pub(crate) fn revert_from_source(state: &mut EditorState, app: &mut App, entity: Entity, source: Option<&UiImage>, revert: me_scene::prefab_image_fill::PrefabImageRevert) -> bool {
-    if state.is_playing || state.locked_entities.contains(&entity.to_bits()) { return false; }
-    let Some(edit) = me_scene::prefab_image_fill::revert_prefab_image(source, app.world.get::<UiImage>(entity), revert) else { return false; };
-    edit_components(state, app, entity, "Revert UI Image to Prefab", [edit]);
-    true
-}
-
 pub(crate) fn cancel_drag(state: &EditorState, app: &mut App) -> bool {
     let Some(drag) = state.canvas_controls.image_fill.drag.borrow_mut().take() else { return false; };
     drag.restore(app);

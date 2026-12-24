@@ -334,7 +334,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     let strip_id = if header { &control_name } else { &name };
     let height = tree.get(anchor).unwrap().style.height.unwrap_or(24.0);
     let bar = strip(tree, anchor, strip_id, if header { -3.0 } else { -6.0 }, height);
-    if key.starts_with("sprite_shape_2d.") { tree.set_style(bar, UiStyle { width: Some(2.0), fill_color: pk::IC_CANVAS, ..tree.get(bar).unwrap().style }); }
+    if key.starts_with("sprite_shape_2d.") || key.starts_with("ui_image.fill.") { tree.set_style(bar, UiStyle { width: Some(2.0), fill_color: pk::IC_CANVAS, ..tree.get(bar).unwrap().style }); }
     if header {
         mark_label(tree, control, false);
         let label_id = match key { "is_static" => "InspStaticToggle::lbl", "tag" => "InspTag::l", "layer" => "InspLayer::l", _ => "" };
@@ -343,12 +343,13 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
             tree.set_style(label, UiStyle { text_color: pk::HI, font: FontKind::SansSemibold, ..style });
         }
     } else {
-        let compact_label = width < 230.0 && !matches!(key, crate::inspector_image_fill::gradient::KEY | "ui_shadow.offset" | "ui_outline.width");
-        mark_label(tree, title.unwrap_or(row), compact_label);
+        let caption = tree.get(row).unwrap().parent.filter(|&id| tree.get(id).unwrap().name.ends_with("RowGroup")).or(title).unwrap_or(row);
+        let compact_label = width < 230.0 && !matches!(key, crate::inspector_image_fill::gradient::KEY | "ui_image.fill.amount" | "ui_shadow.offset" | "ui_outline.width");
+        mark_label(tree, caption, compact_label);
     }
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
-    let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { 18.0 }) };
+    let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { super::FIELD_REVERT_WIDTH }) };
     let target = if key == "sprite.order_in_layer" { tree.get(control).unwrap().parent.unwrap_or(row) } else { title.unwrap_or(row) };
     let target_style = tree.get(target).unwrap().style;
     if width < 230.0 && target_style.direction == FlexDir::Row && !header {

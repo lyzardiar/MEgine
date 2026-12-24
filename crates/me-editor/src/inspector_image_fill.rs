@@ -10,7 +10,7 @@ use crate::state::{EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use crate::{canvas_binding_ui, kit};
 use me_base::SpriteDrawMode;
-use me_scene::{UiImage, prefab_image_fill::{PrefabImageFillField as Field, prefab_image_fill_overrides}};
+use me_scene::{UiImage, prefab_image_fill::PrefabImageFillField};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -25,7 +25,7 @@ const SPRITE: &str = "UiImgSpritePickBtn";
 const LOCATE: &str = "UiImgPingAssetBtn";
 const ASPECT: &str = "UiImgPreserveAspectToggle";
 
-pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, template: Option<&UiImage>, app: &me_app::App, entity: me_ecs::Entity, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
+pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, image: &UiImage, app: &me_app::App, entity: me_ecs::Entity, mask_enabled: bool, alpha_unavailable: bool, tint: [f32; 4]) {
     let width = inspector_available_width(tree, body);
     compact_inspector_section(tree, body, width);
     let mut source = source::resolve(state, image);
@@ -51,22 +51,14 @@ pub(crate) fn build(tree: &mut UiTree, state: &EditorState, body: UiNodeId, imag
     if !rt { picker(tree, state, body, actions::DRAW_MODE, "Image Type", &format!("{:?}", image.draw_mode)); }
     let filled = !rt && image.draw_mode == SpriteDrawMode::Filled;
     if filled {
-        let mut overrides = [false; 4];
-        if let Some(template) = template {
-            for field in prefab_image_fill_overrides(template.fill, image.fill) { overrides[field as usize] = true; }
-        }
         let fill = image.fill.normalized();
-        let method = picker(tree, state, body, actions::METHOD, "Fill Method", actions::METHOD_NAMES[fill.method as usize]);
-        if overrides[Field::Method as usize] { mark(tree, method, "UiImgFillMethodPickBtnRow::lbl"); }
-        let origin = picker(tree, state, body, actions::ORIGIN, "Fill Origin", actions::origin_names(fill.method)[usize::from(fill.origin)]);
-        if overrides[Field::Origin as usize] { mark(tree, origin, "UiImgFillOriginPickBtnRow::lbl"); }
+        picker(tree, state, body, actions::METHOD, "Fill Method", actions::METHOD_NAMES[fill.method as usize]);
+        picker(tree, state, body, actions::ORIGIN, "Fill Origin", actions::origin_names(fill.method)[usize::from(fill.origin)]);
         let preview_amount = crate::timeline_2d_actions::image_fill_amount(state, app, entity);
         let editable = actions::available(state, app, actions::AMOUNT);
-        amount_row(tree, state, body, width, Some(preview_amount.unwrap_or(fill.amount)), overrides[Field::Amount as usize], editable);
-        if actions::radial(fill.method) {
-            let row = check(tree, body, actions::CLOCKWISE, "Clockwise", fill.clockwise);
-            if overrides[Field::Clockwise as usize] { mark(tree, row, "UiImgFillClockwiseToggleRow::Label"); }
-        }
+        let overridden = crate::inspector_panel::prefab::field_overridden(&app.world, entity, PrefabImageFillField::Amount.key());
+        amount_row(tree, state, body, width, Some(preview_amount.unwrap_or(fill.amount)), overridden, editable);
+        if actions::radial(fill.method) { check(tree, body, actions::CLOCKWISE, "Clockwise", fill.clockwise); }
     }
 
     gradient::build(tree, state, body, image, tint);
@@ -91,7 +83,7 @@ fn inner_width(tree: &UiTree, body: UiNodeId, width: f32) -> f32 {
     (if width.is_finite() { width } else { 320.0 } - left - right).max(0.0)
 }
 
-fn check(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str, value: bool) -> UiNodeId {
+fn check(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str, value: bool) {
     let row = kit::row(tree, format!("{id}Row"), 24.0, 6.0, [0.0; 2]);
     let control = checkbox_box(tree, id, value);
     tree.set_style(control, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(control).unwrap().style });
@@ -99,29 +91,18 @@ fn check(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str, value: bool) 
     tree.add_child(row, control);
     tree.add_child(row, label);
     tree.add_child(body, row);
-    row
-}
-
-fn mark(tree: &mut UiTree, row: UiNodeId, label: &str) {
-    let label = tree.iter().find_map(|(id, node)| (node.name == label).then_some(id));
-    if let Some(label) = label { tree.set_style(label, UiStyle { text_color: pk::HI, ..tree.get(label).unwrap().style }); }
-    let parent = tree.get(row).and_then(|node| node.parent).filter(|&id| tree.get(id).is_some_and(|node| node.name.ends_with("RowGroup"))).unwrap_or(row);
-    let stripe = tree.spawn("UiImageFill::Override", WidgetKind::Panel, UiStyle { absolute_pos: Some([-4.0, 2.0]), width: Some(2.0), height: Some(18.0),
-        fill_color: pk::IC_CANVAS, corner_radius: 0.0, hit_test_transparent: true, ..Default::default() });
-    tree.add_child(parent, stripe);
 }
 
 pub(crate) fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, amount: Option<f32>, overridden: bool, editable: bool) {
     let inner = inner_width(tree, body, width);
     let narrow = width < 260.0;
     let number_width = if narrow { 64.0 } else { 56.0 };
-    let label_width = if narrow { (inner - number_width - 6.0).max(0.0) } else if width < 300.0 { 76.0 } else { 96.0 };
-    let row = kit::row(tree, "UiImgFillAmountRow", 24.0, 6.0, [0.0; 2]);
+    let (label_width, track) = crate::inspector_style::slider_columns(width, inner, number_width, overridden);
+    let row = kit::row(tree, "UiImgFillAmountRow", 24.0, 4.0, [0.0; 2]);
     let label = kit::text(tree, "UiImgFillAmountRow::Label", "Fill Amount", 12.0, pk::TEXT, FontKind::Sans, Some(label_width));
     tree.add_child(row, label);
     tree.add_child(body, row);
-    if overridden { mark(tree, row, "UiImgFillAmountRow::Label"); }
-    if !narrow { slider(tree, row, state, (inner - label_width - number_width - 12.0).max(20.0), amount, editable); }
+    if !narrow { slider(tree, row, state, track, amount, editable); }
 
     let active = editable && actions::draft_active(state);
     let invalid = active && !(state.canvas_replace_draft && state.numeric_draft == MIXED) && actions::draft_value(&state.numeric_draft).is_none();
@@ -134,7 +115,7 @@ pub(crate) fn amount_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId,
     number_content(tree, state, input, id, &value, active, number_width);
     if !editable { alpha::disable(tree, input); }
     tree.add_child(row, input);
-    if narrow { slider(tree, body, state, inner, amount, editable); }
+    if narrow { slider(tree, body, state, track, amount, editable); }
     if invalid && state.canvas_controls.image_fill.show_error {
         canvas_binding_ui::wrapped_label(tree, body, "UiImgFillAmountError", "Enter a finite number between 0 and 1", pk::ERR, inner);
     }

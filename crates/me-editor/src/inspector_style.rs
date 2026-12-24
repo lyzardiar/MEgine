@@ -13,6 +13,13 @@ pub(crate) fn label_width(width: f32) -> f32 {
     if width < 226.0 { 62.0 } else { (width * 0.38 - 10.0).clamp(76.0, 166.0) }
 }
 
+pub(crate) fn slider_columns(width: f32, inner: f32, number: f32, overridden: bool) -> (f32, f32) {
+    let available = inner - number - 4.0 - if overridden { crate::inspector_panel::prefab::FIELD_REVERT_WIDTH + 4.0 } else { 0.0 };
+    if width < 260.0 { return (available.max(0.0), inner); }
+    let label = label_width(width);
+    (label, (available - label - 4.0).max(20.0))
+}
+
 pub(crate) fn sections(tree: &mut UiTree, parent: UiNodeId, start: usize) {
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
     let end = tree.get(parent).unwrap().children.len();
