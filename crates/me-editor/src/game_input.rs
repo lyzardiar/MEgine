@@ -307,7 +307,9 @@ impl EditorState {
     }
 
     pub(crate) fn sync_after_scene_edit(&mut self, app: &mut App) {
-        self.reconcile_entity_selection(app);
+        // A committed edit can remove group members. Keep survivors in both the Hierarchy and pinned Inspector.
+        self.prune_selection(app);
+        crate::inspector_actions::components::selection_changed(self);
         self.invalidate_lod_views(app);
         self.tools.tl_preview = None;
         crate::tool_state::SelectedKeyframe::sync(self, app);

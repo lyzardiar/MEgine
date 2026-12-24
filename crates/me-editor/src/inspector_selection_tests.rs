@@ -293,6 +293,26 @@ fn hierarchy_toggle_extend_shrink_and_filtered_select_all() {
 }
 
 #[test]
+fn pinned_inspector_prunes_removed_targets_and_closes_the_old_component_menu() {
+    let (mut p, [a, b, c, d, _]) = Probe::hierarchy(320.0);
+    p.pick(a, ModifiersState::empty());
+    p.pick(b, ModifiersState::CONTROL);
+    p.click("InspLockBtn");
+    p.pick(c, ModifiersState::empty());
+    p.pick(d, ModifiersState::CONTROL);
+    p.click("CompMenu_Transform");
+    assert_eq!(p.state.open_menu, crate::state::OpenMenu::CompContext);
+    p.app.world.despawn(b);
+    p.app.world.despawn(c);
+    p.state.sync_after_scene_edit(&mut p.app);
+    assert_eq!(p.state.inspected_entities(), &[a]);
+    assert_eq!(p.state.inspected_entity(), Some(a));
+    assert_eq!(p.state.selected_entities(), &[d]);
+    assert_eq!(p.state.open_menu, crate::state::OpenMenu::None);
+    assert!(p.state.component_menu_owner.is_none());
+}
+
+#[test]
 fn hierarchy_lock_and_play_restore_both_selections_without_stale_handles() {
     let (mut p, [a, b, c, d, _]) = Probe::hierarchy(320.0);
     p.pick(a, ModifiersState::empty());
