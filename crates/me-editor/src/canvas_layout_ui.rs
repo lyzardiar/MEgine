@@ -289,9 +289,7 @@ fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, groups: &G
     pick(tree, state, axis, "LayoutStartAxisPickBtn", groups.grid(|g| actions::AXES[usize::from(g.start_axis == GridStartAxis::Vertical)]), groups.enabled);
     let line = property(tree, body, "LayoutConstraintRow", "Constraint");
     pick(tree, state, line, "LayoutConstraintPickBtn", groups.grid(|g| actions::CONSTRAINTS[actions::constraint_index(g.constraint)]), groups.enabled);
-    let count = if inspector_available_width(tree, body) < 365.0 {
-        if compact(tree, body) { row(tree, body, "LayoutConstraintCountRow") } else { prop_row(tree, body, "LayoutConstraintCountRow", "") }
-    } else { line };
+    let count = crate::insp_widgets::property_rows(tree, body, "LayoutConstraintCountRow", "Constraint Count", 60.0, 4.0).1;
     let fixed = groups.grid(|g| actions::constraint_count(g.constraint).is_some());
     let value = groups.grid(|g| actions::constraint_count(g.constraint)).flatten().map(|n| n.to_string());
     let value = value.as_deref().unwrap_or(if fixed == Some(false) { "Auto" } else { "—" });
@@ -299,10 +297,6 @@ fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, groups: &G
         field_in_row(tree, state, count, "LayoutConstraintCount", value, 24.0);
     } else {
         display_field(tree, count, "CanvasEdit_LayoutConstraintCount", value, false);
-    }
-    if count == line {
-        let field = *tree.get(count).unwrap().children.last().unwrap();
-        tree.set_style(field, UiStyle { width: Some(54.0), flex_grow: 0.0, flex_shrink: 0.0, ..tree.get(field).unwrap().style });
     }
 }
 

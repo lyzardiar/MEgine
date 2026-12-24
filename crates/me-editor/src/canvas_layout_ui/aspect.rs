@@ -54,17 +54,20 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if !open { return; }
     let body = section_body(tree, "Fold_AspectRatioFitter::body");
     let width = inspector_available_width(tree, parent);
-    tree.set_style(body, UiStyle { gap: 4.0, pad: Some([8.0, 2.0, 8.0, 8.0]), ..tree.get(body).unwrap().style });
+    let stacked = width < 310.0 || !width.is_finite();
+    if stacked { tree.set_style(body, UiStyle { gap: 4.0, pad: Some([8.0, 2.0, 8.0, 8.0]), ..tree.get(body).unwrap().style }); }
     tree.add_child(parent, body);
-    let inner = if width.is_finite() { (width - 16.0).max(1.0) } else { 184.0 };
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    let inner = if width.is_finite() { (width - left - right).max(1.0) } else { 184.0 };
 
-    let group = field_group(tree, body, "AspectMode", "Aspect Mode");
+    let field = |tree: &mut UiTree, id: &str, title: &str| if stacked { field_group(tree, body, id, title) } else { prop_row(tree, body, &format!("AspectFitter::{id}Group"), title) };
+    let group = field(tree, "AspectMode", "Aspect Mode");
     let value = common_for(targets, app, |app, e| commands::mode_label(app.world.get::<AspectRatioFitter>(e).unwrap().mode)).unwrap_or("—");
-    let visible = crate::inspector_canvas_controls::wrap_caption(value, (inner - 32.0).max(12.0));
+    let visible = if stacked { crate::inspector_canvas_controls::wrap_caption(value, (inner - 32.0).max(12.0)) } else { value.to_owned() };
     let height = (visible.lines().count() as f32 * 16.0 + 8.0).max(24.0);
     let picker = crate::insp_widgets::picker_field(tree, state, commands::PICK, None, &visible, commands::picked(state));
     let style = tree.get(picker).unwrap().style;
-    tree.set_style(picker, UiStyle { width: None, height: Some(height), flex_grow: 0.0, flex_shrink: 0.0,
+    tree.set_style(picker, UiStyle { width: if stacked { None } else { style.width }, height: Some(height), flex_grow: if stacked { 0.0 } else { style.flex_grow }, flex_shrink: 0.0,
         border_color: if state.canvas_controls.focus.as_deref() == Some(commands::PICK) { pk::PINK } else { style.border_color }, ..style });
     let text = tree.get(picker).unwrap().children[0];
     tree.get_mut(text).unwrap().kind = WidgetKind::Label { text: visible, font_size: 11.0 };
@@ -72,7 +75,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if !editable { tree.get_mut(picker).unwrap().kind = WidgetKind::Panel; }
     tree.add_child(group, picker);
 
-    let group = field_group(tree, body, "AspectRatio", "Aspect Ratio (W/H)");
+    let group = field(tree, "AspectRatio", "Aspect Ratio (W/H)");
     let ratio = common_for(targets, app, |app, e| app.world.get::<AspectRatioFitter>(e).unwrap().aspect_ratio).map(|v| v.to_string());
     field_in_row(tree, state, group, commands::RATIO, ratio.as_deref().unwrap_or("—"), 24.0);
     let input = *tree.get(group).unwrap().children.last().unwrap();

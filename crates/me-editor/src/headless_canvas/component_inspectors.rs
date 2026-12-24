@@ -214,6 +214,17 @@ fn verify_component_inspectors() {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
             }
+            if name == "Grid" {
+                let label = node(&tree, "LayoutConstraintCountRow::lbl");
+                assert!(matches!(&label.kind, me_ui::WidgetKind::Label { text, .. } if text == "Constraint Count"));
+                let input = node(&tree, "CanvasEdit_LayoutConstraintCount").computed_rect;
+                let r = label.computed_rect;
+                assert!(r.y + r.height <= input.y || r.x + r.width <= input.x, "{width} {r:?} {input:?}");
+            }
+            if name == "Aspect" {
+                let [mode, ratio] = ["CanvasPick_AspectMode", "CanvasEdit_AspectRatio"].map(|id| node(&tree, id).computed_rect);
+                assert!((mode.x - ratio.x).abs() < 0.5 && (mode.width - ratio.width).abs() < 0.5 && mode.y + mode.height <= ratio.y, "{width} {mode:?} {ratio:?}");
+            }
             if name == "Scroll" {
                 assert_eq!(find_named_rect(&tree, "Slider_CanvasScrollNorm1").is_some(), width > 260.0);
                 assert!(find_named_rect(&tree, "Slider_CanvasScrollNorm0").is_none());
