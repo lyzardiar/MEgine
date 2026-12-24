@@ -78,16 +78,21 @@ fn build_slot(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeI
         else if runtime.is_some_and(|runtime| runtime.currently_enabled) { pk::OK }
         else { pk::MUTED };
     let header_id = format!("Fold_Script_{id}");
-    let header = kit::row(tree, &header_id, 24.0, if compact { 2.0 } else { 3.0 }, [if compact { 7.0 } else { ROW_PAD }; 2]);
+    let top = kit::hline(tree, format!("{header_id}::top"));
+    tree.get_mut(top).unwrap().style.fill_color = crate::inspector_style::EDGE;
+    tree.add_child(parent, top);
+    let header = kit::row(tree, &header_id, 23.0, if compact { 2.0 } else { 4.0 }, [3.0, 4.0]);
     let header_style = tree.get(header).unwrap().style;
     let error = fault.is_some() || compile.is_some();
+    let flashing = state.script_ui.flashing(&header_id);
+    let kb_focused = state.script_ui.keyboard.as_deref() == Some(&header_id);
     tree.set_style(header, UiStyle {
         fill_color: if error { FAULT } else if state.hovered == header_id { pk::HOVER } else { crate::inspector_style::HEADER },
-        border_color: if state.script_ui.flashing(&header_id) { pk::ERR } else if state.script_ui.keyboard.as_deref() == Some(&header_id) { pk::PINK } else { hex(0x2B2B2B) },
-        border_width: 1.0, ..header_style
+        border_color: if flashing { pk::ERR } else if kb_focused { pk::PINK } else { crate::inspector_style::EDGE },
+        border_width: if flashing || kb_focused { 1.0 } else { 0.0 }, ..header_style
     });
     focus(tree, state, header, true);
-    let fold = kit::icon(tree, format!("{header_id}::arrow"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, tint);
+    let fold = kit::icon(tree, format!("{header_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, tint);
     tree.add_child(header, fold);
     toggle(tree, state, header, &format!("ScriptEnable_{id}"), slot.enabled, if compact { 14.0 } else { 16.0 }, authored);
     if !compact {

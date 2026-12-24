@@ -53,7 +53,7 @@ fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
     let mut layout_changed = false;
     let header = row && node.children.first().and_then(|child| tree.get(*child)).is_some_and(|child| child.name.ends_with("::chev"));
     if header {
-        style.fill_color = if style.fill_color == pk::CLEAR { HEADER } else if style.fill_color == pk::HOVER { hex(0x505050) } else { style.fill_color };
+        style.fill_color = if style.fill_color == pk::CLEAR || style.fill_color == pk::INPUT { HEADER } else if style.fill_color == pk::HOVER { hex(0x505050) } else { style.fill_color };
         if style.height == Some(28.0) { style.height = Some(23.0); }
         style.gap = 4.0;
         style.pad = Some([3.0, 0.0, 4.0, 0.0]);

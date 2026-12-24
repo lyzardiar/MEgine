@@ -97,7 +97,7 @@ pub fn build_asset_inspector(tree: &mut UiTree, state: &EditorState, path: &Path
     let body = tree.spawn(
         "InspectorBody",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: crate::inspector_style::SURFACE, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let visual = is_file && has_viewer;
     let content = tree.spawn(

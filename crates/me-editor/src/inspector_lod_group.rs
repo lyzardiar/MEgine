@@ -224,7 +224,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if !open { return; }
     state.lod_inspector.layout_owner.set(Some(owner));
     let section = tree.spawn("LodGroup_Fields", WidgetKind::Panel, UiStyle {
-        direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, flex_shrink: 0.0, fill_color: pk::SIDE,
+        direction: FlexDir::Column, width: Some(outer), padding: 8.0, gap: 4.0, flex_shrink: 0.0, fill_color: crate::inspector_style::SURFACE,
         corner_radius: 0.0, ..Default::default()
     });
     tree.add_child(parent, section);

@@ -51,7 +51,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let width = (outer_width - 16.0).max(1.0);
     let section = tree.spawn("CameraStack2D_Section", WidgetKind::Panel, UiStyle {
         direction: FlexDir::Column, width: Some(outer_width), padding: 8.0, gap: 4.0, flex_shrink: 0.0, corner_radius: 0.0,
-        fill_color: pk::SIDE, ..Default::default()
+        fill_color: crate::inspector_style::SURFACE, ..Default::default()
     });
     tree.add_child(parent, section);
 

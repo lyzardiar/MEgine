@@ -124,17 +124,18 @@ fn feedback(status: BuoyancyStatus2D) -> (&'static str, Option<&'static str>) {
 
 fn header(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, open: bool, checked: bool, editable: bool) {
     let line = kit::hline(tree, "P2FoldBuoyancyEffector::top");
+    tree.get_mut(line).unwrap().style.fill_color = crate::inspector_style::EDGE;
     tree.add_child(parent, line);
     let title_color = if checked { pk::HI } else { pk::MUTED };
     let wrap = kit::measure(TITLE, 12.0, FontKind::SansSemibold) > form.width - if editable { 94.0 } else { 64.0 };
-    let row = kit::row(tree, "P2BuoyancyHeader", if wrap { 40.0 } else { 28.0 }, 5.0, [5.0, 7.0]);
+    let row = kit::row(tree, "P2BuoyancyHeader", if wrap { 36.0 } else { 23.0 }, 4.0, [3.0, 4.0]);
     tree.get_mut(row).unwrap().style.fill_color = crate::inspector_style::HEADER;
-    let fold = kit::icon_btn(tree, form.state, FOLD, if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 24.0, 12.0, false, pk::MUTED);
+    let fold = kit::icon_btn(tree, form.state, FOLD, if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 20.0, 12.0, false, pk::MUTED);
     tree.get_mut(fold).unwrap().accessible_label = Some(TITLE.into());
     tree.add_child(row, fold);
     let check_id = if editable { ENABLE } else { "P2BuoyancyEnabled::readonly" };
     let hit = tree.spawn(check_id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        width: Some(24.0), height: Some(24.0), align_items: Some(Align::Center), justify: Some(Align::Center),
+        width: Some(20.0), height: Some(20.0), align_items: Some(Align::Center), justify: Some(Align::Center),
         corner_radius: 3.0, fill_color: if form.state.hovered == check_id { pk::HOVER } else { pk::CLEAR }, hit_test_transparent: !editable, flex_shrink: 0.0, ..Default::default()
     });
     tree.get_mut(hit).unwrap().accessible_label = Some("Enabled".into());
@@ -155,7 +156,7 @@ fn header(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, open: bool, chec
         tree.add_child(row, title);
     }
     if editable {
-        let menu = kit::icon_btn(tree, form.state, MENU, ic::MORE_VERTICAL, 24.0, 13.0, false, pk::TEXT);
+        let menu = kit::icon_btn(tree, form.state, MENU, ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
         tree.get_mut(menu).unwrap().accessible_label = Some("Component actions".into());
         tree.add_child(row, menu);
     }

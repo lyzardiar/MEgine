@@ -360,6 +360,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     if let Some(light) = app.world.get::<me_render::SpotLight>(e) {
         let open = !state.fold_light;
+        component_header(tree, state, content, "Fold_SpotLight", Some((ic::LIGHTBULB, pk::IC_LIGHT)), "Spot Light", open, Some(("CompMenu_SpotLight", ic::MORE_VERTICAL)));
         if open {
             let sec = section_body(tree, "InspSpotLightBody");
             tree.add_child(content, sec);

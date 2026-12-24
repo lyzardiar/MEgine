@@ -18,6 +18,8 @@ use winit::event::{ElementState, MouseButton};
 
 #[cfg(test)]
 mod component_inspectors;
+#[cfg(test)]
+mod component_inspectors_extended;
 mod animated_tiles;
 mod physics_one_way;
 mod atlas;

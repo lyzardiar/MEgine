@@ -66,17 +66,43 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let view = geometry::framing(app, camera);
     let editable = !state.locked_entities.contains(&camera.to_bits());
     let mut ui = Panel { tree, state, inner, width, editable };
-    let top = ui.tree.spawn("Fold_CameraFollow2D::top", WidgetKind::Panel, UiStyle { height: Some(1.0), corner_radius: 0.0, flex_shrink: 0.0, fill_color: pk::INPUT_BORDER, ..Default::default() });
+    let top = ui.tree.spawn("Fold_CameraFollow2D::top", WidgetKind::Panel, UiStyle { height: Some(1.0), corner_radius: 0.0, flex_shrink: 0.0, fill_color: crate::inspector_style::EDGE, ..Default::default() });
     ui.tree.add_child(parent, top);
-    let header = ui.row(parent, "CameraFollowHeader", 28.0, [8.0; 2]);
+    let header = ui.row(parent, "CameraFollowHeader", 23.0, [3.0, 4.0]);
     ui.tree.get_mut(header).unwrap().style.fill_color = crate::inspector_style::HEADER;
     let open = !state.camera_follow.folded.contains(FOLD);
-    let fold = ui.button(header, FOLD, "Camera Follow 2D", Some(if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), 0.0, 28.0, true, pk::HI, false);
+    let fold = ui.button(header, FOLD, "Camera Follow 2D", Some(if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }), 0.0, 23.0, true, if follow.enabled { pk::HI } else { pk::MUTED }, false);
+    let fold_focused = ui.state.camera_follow.focus.as_deref() == Some(FOLD) && ui.state.focus_panel == FocusPanel::Inspector;
     let header_style = ui.tree.get(fold).unwrap().style;
-    ui.tree.set_style(fold, UiStyle { flex_grow: 1.0, flex_shrink: 1.0, ..header_style });
-    ui.button(header, "CamFollow2DEnabled", "", Some(if follow.enabled { ic::CHECK } else { ic::SQUARE }), 16.0, 16.0, editable, pk::IC_CAMERA, follow.enabled);
-    if !narrow { ui.button(header, "CamFollow2DPinGizmoBtn", "", Some(ic::PIN), 20.0, 20.0, true, pk::PINK, state.camera_follow.pinned == Some(camera)); }
-    ui.button(header, MENU, "", Some(ic::MORE_VERTICAL), 22.0, 22.0, true, pk::TEXT, false);
+    ui.tree.set_style(fold, UiStyle {
+        flex_grow: 1.0, flex_shrink: 1.0, gap: 4.0, pad: Some([0.0, 0.0, 2.0, 0.0]),
+        fill_color: if ui.state.hovered == FOLD { pk::HOVER } else { pk::CLEAR },
+        border_width: if fold_focused { 1.5 } else { 0.0 }, ..header_style
+    });
+    let en = ui.button(header, "CamFollow2DEnabled", "", Some(if follow.enabled { ic::CHECK } else { ic::SQUARE }), 20.0, 20.0, editable, if follow.enabled { pk::IC_CAMERA } else { pk::MUTED }, false);
+    let en_focused = editable && ui.state.camera_follow.focus.as_deref() == Some("CamFollow2DEnabled") && ui.state.focus_panel == FocusPanel::Inspector;
+    let en_style = ui.tree.get(en).unwrap().style;
+    ui.tree.set_style(en, UiStyle {
+        fill_color: if editable && ui.state.hovered == "CamFollow2DEnabled" { pk::HOVER } else { pk::CLEAR },
+        border_width: if en_focused { 1.5 } else { 0.0 }, corner_radius: 3.0, ..en_style
+    });
+    if !narrow {
+        let pinned = state.camera_follow.pinned == Some(camera);
+        let pin = ui.button(header, "CamFollow2DPinGizmoBtn", "", Some(ic::PIN), 20.0, 20.0, true, pk::PINK, pinned);
+        let pin_focused = ui.state.camera_follow.focus.as_deref() == Some("CamFollow2DPinGizmoBtn") && ui.state.focus_panel == FocusPanel::Inspector;
+        let pin_style = ui.tree.get(pin).unwrap().style;
+        ui.tree.set_style(pin, UiStyle {
+            fill_color: if pinned { pk::SEL } else if ui.state.hovered == "CamFollow2DPinGizmoBtn" { pk::HOVER } else { pk::CLEAR },
+            border_width: if pin_focused { 1.5 } else { 0.0 }, corner_radius: 3.0, ..pin_style
+        });
+    }
+    let menu = ui.button(header, MENU, "", Some(ic::MORE_VERTICAL), 22.0, 22.0, true, pk::TEXT, false);
+    let menu_focused = ui.state.camera_follow.focus.as_deref() == Some(MENU) && ui.state.focus_panel == FocusPanel::Inspector;
+    let menu_style = ui.tree.get(menu).unwrap().style;
+    ui.tree.set_style(menu, UiStyle {
+        fill_color: if ui.state.hovered == MENU { pk::HOVER } else { pk::CLEAR },
+        border_width: if menu_focused { 1.5 } else { 0.0 }, corner_radius: 3.0, ..menu_style
+    });
     if !open { return; }
     let pad = (width - inner) * 0.5;
     let body = ui.tree.spawn("CameraFollowBody", WidgetKind::Panel, UiStyle { width: Some(width), gap: 5.0, pad: Some([pad, 4.0, pad, 10.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default() });

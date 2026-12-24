@@ -559,7 +559,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     let check = widgets::component_header_checkable(tree, state, content, "Fold_SkinnedMesh3D", if !editable { "Fold_SkinnedMesh3D::read" } else { "Chk_Skin3dEnabled" }, skin.enabled, Some((ic::LAYERS, pk::IC_PHYSICS)), "Skinned Mesh 3D", open, "CompMenu_SkinnedMesh3D");
     tree.set_style(check, UiStyle { width: Some(20.0), height: Some(20.0), ..tree.get(check).unwrap().style });
     if !open { return; }
-    let body = card(tree, content, "Skin3dBody", pk::SIDE);
+    let body = card(tree, content, "Skin3dBody", crate::inspector_style::SURFACE);
     tree.set_style(body, UiStyle { gap: 4.0, pad: Some([10.0, 4.0, 10.0, 8.0]), ..tree.get(body).unwrap().style });
     let width = w - 20.0;
     let issues = skinning_3d::skinning_issues(&app.world, entity);

@@ -175,22 +175,60 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     let view = world.get_resource::<UiState>();
     let width = (outer - 16.0).max(184.0);
     let mut ui = Panel { tree, state, outer };
-    let body = ui.column(parent, "SpriteIk2D", UiStyle { width: Some(outer), pad: Some([8.0, 0.0, 8.0, 0.0]), ..Default::default() });
+    let body = ui.column(parent, "SpriteIk2D", UiStyle { width: Some(outer), gap: 0.0, ..Default::default() });
     let edit = author::editable(state, host);
-    let header = ui.row(body, "SpriteIk2D::header", width);
-    ui.tree.get_mut(header).unwrap().style.fill_color = crate::inspector_style::HEADER;
+    let top = kit::hline(ui.tree, "Fold_SpriteIk2D::top");
+    ui.tree.get_mut(top).unwrap().style.fill_color = crate::inspector_style::EDGE;
+    ui.tree.add_child(body, top);
+    let header = ui.tree.spawn("SpriteIk2D::header", WidgetKind::Panel, UiStyle {
+        width: Some(outer), direction: FlexDir::Row, height: Some(23.0), gap: 4.0, pad: Some([3.0, 0.0, 4.0, 0.0]),
+        align_items: Some(Align::Center), flex_shrink: 0.0, fill_color: crate::inspector_style::HEADER, ..Default::default()
+    });
+    ui.tree.add_child(body, header);
     let folded = state.canvas_fields_folded.contains("Fold_SpriteIk2D");
-    let title = match (folded, ik.enabled) {
-        (false, true) => "▾ Sprite IK 2D", (true, true) => "▸ Sprite IK 2D",
-        (false, false) => "▾ Sprite IK 2D · Bypassed", (true, false) => "▸ Sprite IK 2D · Bypassed",
-    };
-    ui.button(header, "Chk_Ik2dEnabled", if ik.enabled { "✓" } else { "□" }, 22.0, edit);
-    ui.tinted(header, "Fold_SpriteIk2D", title, width - 52.0, true, pk::IC_ANIM, None);
-    ui.button(header, "CompMenu_SpriteIk2D", "⋮", 22.0, edit);
+    let title = if ik.enabled { "Sprite IK 2D" } else { "Sprite IK 2D · Bypassed" };
+    let fold_focused = ui.state.canvas_controls.focus.as_deref() == Some("Fold_SpriteIk2D");
+    let fold = ui.tree.spawn("Fold_SpriteIk2D", WidgetKind::Button { label: String::new(), hovered: ui.state.hovered == "Fold_SpriteIk2D", pressed: false }, UiStyle {
+        direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(23.0), gap: 4.0,
+        pad: Some([0.0, 0.0, 2.0, 0.0]), align_items: Some(Align::Center), clip_children: true,
+        fill_color: if ui.state.hovered == "Fold_SpriteIk2D" { pk::HOVER } else { pk::CLEAR },
+        border_width: if fold_focused { 1.0 } else { 0.0 }, border_color: if fold_focused { pk::IC_ANIM } else { pk::CLEAR }, corner_radius: 0.0, ..Default::default()
+    });
+    let chev = kit::icon(ui.tree, "Fold_SpriteIk2D::chev", if folded { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN }, 12.0, pk::MUTED);
+    ui.tree.add_child(fold, chev);
+    let cb = crate::insp_widgets::checkbox_control(ui.tree, "Chk_Ik2dEnabled", ik.enabled, edit);
+    let title_lbl = kit::text_grow(ui.tree, "Fold_SpriteIk2D::lbl", title, 12.0, if ik.enabled { pk::HI } else { pk::MUTED }, FontKind::SansSemibold);
+    ui.tree.add_child(fold, title_lbl);
+    ui.tree.add_child(header, fold);
+    ui.tree.add_child(header, cb);
+    if edit {
+        let menu = kit::icon_btn(ui.tree, ui.state, "CompMenu_SpriteIk2D", ic::MORE_VERTICAL, 22.0, 13.0, false, pk::TEXT);
+        ui.tree.add_child(header, menu);
+    } else {
+        let menu = ui.tree.spawn("CompMenu_SpriteIk2D", WidgetKind::Panel, UiStyle {
+            width: Some(22.0), height: Some(22.0), align_items: Some(Align::Center), justify: Some(Align::Center),
+            flex_shrink: 0.0, hit_test_transparent: true, ..Default::default()
+        });
+        let icon = kit::icon(ui.tree, "CompMenu_SpriteIk2D::ic", ic::MORE_VERTICAL, 13.0, pk::MUTED);
+        ui.tree.add_child(menu, icon);
+        ui.tree.add_child(header, menu);
+    }
     if folded { return; }
+    let body = ui.column(body, "SpriteIk2D::body", UiStyle { width: Some(outer), pad: Some([8.0, 4.0, 8.0, 6.0]), ..Default::default() });
     ui.weight(body, None, ik.weight, width, edit);
     let show_gizmos = state.ik2d_show_gizmos;
-    ui.button(body, "Chk_Ik2dShowGizmos", if show_gizmos { "✓ Show IK Gizmos" } else { "□ Show IK Gizmos" }, width, true);
+    let gizmo_focused = ui.state.canvas_controls.focus.as_deref() == Some("Chk_Ik2dShowGizmos");
+    let gizmo_btn = ui.tree.spawn("Chk_Ik2dShowGizmos", WidgetKind::Button { label: String::new(), hovered: ui.state.hovered == "Chk_Ik2dShowGizmos", pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(width), height: Some(24.0), gap: 5.0, pad: Some([5.0, 0.0, 5.0, 0.0]),
+        align_items: Some(Align::Center), flex_shrink: 0.0, clip_children: true, corner_radius: 2.0,
+        fill_color: if ui.state.hovered == "Chk_Ik2dShowGizmos" { pk::INPUT_BORDER } else { pk::INPUT },
+        border_width: 1.0, border_color: if gizmo_focused { pk::IC_ANIM } else { pk::INPUT_BORDER }, ..Default::default()
+    });
+    let gizmo_ic = kit::icon(ui.tree, "Chk_Ik2dShowGizmos::ic", if show_gizmos { ic::CHECK } else { ic::SQUARE }, 12.0, if show_gizmos { pk::IC_ANIM } else { pk::MUTED });
+    let gizmo_lbl = kit::text_grow(ui.tree, "Chk_Ik2dShowGizmos::lbl", "Show IK Gizmos", 11.0, pk::HI, FontKind::Sans);
+    ui.tree.add_child(gizmo_btn, gizmo_ic);
+    ui.tree.add_child(gizmo_btn, gizmo_lbl);
+    ui.tree.add_child(body, gizmo_btn);
     ui.separator(body, width);
     let rig = draw_upstream(&mut ui, body, author::upstream(world, host), width);
     let can_add = edit && rig.is_some() && ik.solvers.len() < MAX_IK_SOLVERS_PER_SKIN && ik.next_solver_id < u32::MAX;

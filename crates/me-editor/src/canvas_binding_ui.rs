@@ -199,7 +199,23 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
         _ => return,
     };
     wrapped_label(tree, banner, "CanvasStatusBanner::help", message, pk::TEXT, inspector_available_width(tree, body) - 20.0);
-    if let Some((id, caption)) = fix { action(tree, state, banner, id, caption); }
+    if let Some((id, caption)) = fix {
+        if id == "CanvasBindActiveCamBtn" {
+            let btn = kit::text_btn(tree, state, id, None, caption, false, 24.0, true, false, pk::HI);
+            let style = tree.get(btn).unwrap().style;
+            tree.set_style(btn, UiStyle {
+                fill_color: if state.hovered == id { crate::theme_ext::hex(0x5A5A5A) } else { crate::theme_ext::hex(0x505050) },
+                border_width: 1.0,
+                border_color: crate::inspector_style::EDGE,
+                corner_radius: 2.0,
+                pad: Some([8.0, 0.0, 8.0, 0.0]),
+                ..style
+            });
+            tree.add_child(banner, btn);
+        } else {
+            action(tree, state, banner, id, caption);
+        }
+    }
 }
 
 pub(crate) fn wrapped_label(tree: &mut UiTree, parent: UiNodeId, id: &str, message: &str, color: [f32; 4], wrap_width: f32) {
