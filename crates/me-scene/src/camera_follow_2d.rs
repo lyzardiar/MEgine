@@ -34,21 +34,46 @@ impl Plugin for CameraFollow2DPlugin {
     }
 }
 
+fn has_live_component<T: Component>(world: &World) -> bool {
+    let Some(id) = world.components().component_id::<T>() else { return false };
+    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+}
+
 /// Call after script session startup and before the first render. Pending script requests from startup are retained.
 pub fn begin_play_camera_follow_2d(world: &mut World) {
+    begin_play_camera_follow_2d_with_propagate(world, true);
+}
+
+/// Same as `begin_play_camera_follow_2d`, allowing callers that immediately invoke
+/// `propagate_transforms_system` (e.g. `tick_edit_only`) to skip a redundant full-world propagation
+/// when no 2D follow camera, virtual camera rig, or 2D physics body is active.
+pub fn begin_play_camera_follow_2d_with_propagate(world: &mut World, always_propagate: bool) {
     world.init_resource::<CameraFollowViewport2D>();
     world.insert_resource(CameraFollowSession { playing: true, ..Default::default() });
     clear_center_history(world);
-    if world.contains_resource::<me_physics::PhysicsWorld2D>() {
+    let has_follow = has_live_component::<CameraFollow2D>(world);
+    let has_virtual = has_live_component::<me_render::VirtualCameraRig2D>(world);
+    let has_physics_2d = has_live_component::<me_physics::RigidBody2D>(world)
+        || has_live_component::<me_physics::Collider2D>(world)
+        || has_live_component::<me_physics::TilemapCollider2D>(world);
+    if (has_follow || has_physics_2d) && world.contains_resource::<me_physics::PhysicsWorld2D>() {
         me_physics::sync_bodies_and_colliders_2d(world);
         world.resource_mut::<me_physics::PhysicsWorld2D>().settle_display_samples();
     }
-    advance(world, None, true);
+    if has_follow {
+        advance(world, None, true);
+    }
     world.init_resource::<HierarchyBuckets>();
-    world.run_system_once(propagate_transforms_system).expect("runtime display startup transform propagation");
-    publish_display(world, 0.0, false);
+    if always_propagate || has_follow || has_virtual || has_physics_2d {
+        world.run_system_once(propagate_transforms_system).expect("runtime display startup transform propagation");
+    }
+    if has_follow || has_physics_2d {
+        publish_display(world, 0.0, false);
+    }
     crate::virtual_camera_2d::clear(world);
-    crate::virtual_camera_2d::publish(world, 0);
+    if has_virtual {
+        crate::virtual_camera_2d::publish(world, 0);
+    }
 }
 
 /// Clear session-local simulation and diagnostics when the host stops Play.

@@ -21,50 +21,97 @@ pub fn ensure_relative_joint_target_id(world: &mut World, entity: Entity) -> u64
     record_id(world, entity)
 }
 
+fn any_with_component<T: Component>(world: &World) -> bool {
+    let Some(id) = world.components().component_id::<T>() else { return false };
+    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+}
+
+fn any_joint(world: &World) -> bool {
+    any_with_component::<me_physics::RelativeJoint2D>(world)
+        || any_with_component::<me_physics::FixedJoint2D>(world)
+        || any_with_component::<me_physics::HingeJoint2D>(world)
+        || any_with_component::<me_physics::FixedJoint3D>(world)
+        || any_with_component::<me_physics::HingeJoint3D>(world)
+}
+
 /// Return both live document IDs and IDs held by unresolved entity references.
 pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
-    let mut occupied: HashSet<_> = world.query_filtered::<&SceneRecordId, Without<TransientSceneEntity>>().iter(world).map(|id| id.0).collect();
-    crate::format::camera_follow::reserve_missing_ids(world, &mut occupied);
-    crate::format::virtual_camera::reserve_missing_ids(world, &mut occupied);
-    crate::format::camera_stack::reserve_missing_ids(world, &mut occupied);
-    crate::format::lod_group::reserve_missing_ids(world, &mut occupied);
-    crate::format::composite_2d::reserve_missing_ids(world, &mut occupied);
+    let mut occupied = if any_with_component::<SceneRecordId>(world) {
+        world.query_filtered::<&SceneRecordId, Without<TransientSceneEntity>>().iter(world).map(|id| id.0).collect()
+    } else {
+        HashSet::new()
+    };
+    if any_with_component::<me_render::CameraFollow2D>(world) { crate::format::camera_follow::reserve_missing_ids(world, &mut occupied); }
+    if any_with_component::<me_render::VirtualCameraRig2D>(world) { crate::format::virtual_camera::reserve_missing_ids(world, &mut occupied); }
+    if any_with_component::<me_render::CameraStack2D>(world) { crate::format::camera_stack::reserve_missing_ids(world, &mut occupied); }
+    if any_with_component::<me_render::LodGroup>(world) { crate::format::lod_group::reserve_missing_ids(world, &mut occupied); }
+    if any_with_component::<me_physics::CompositeMember2D>(world) { crate::format::composite_2d::reserve_missing_ids(world, &mut occupied); }
     let missing_id = |binding: RuntimeCanvasEntityBinding, world: &World| match binding.status(world) {
         CanvasEntityBinding::Missing(id) => Some(id),
         _ => None,
     };
-    occupied.extend(world.query_filtered::<&UiVirtualList, Without<TransientSceneEntity>>().iter(world).flat_map(|list| [list.scroll_rect, list.row_template]).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&ScrollRect, Without<TransientSceneEntity>>().iter(world).flat_map(|scroll| [scroll.viewport, scroll.content]).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiInputField, Without<TransientSceneEntity>>().iter(world).flat_map(|input| [input.text_entity, input.placeholder_entity]).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiCanvas, Without<TransientSceneEntity>>().iter(world).flat_map(|canvas| [canvas.first_selected, canvas.camera_binding]).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&AnimationPlayer2D, Without<TransientSceneEntity>>().iter(world).flat_map(|player| player.bindings().values()).filter_map(|binding| {
-        binding.target(world).is_none().then(|| binding.stable_id())
-    }));
-    occupied.extend(world.query_filtered::<&crate::UiEventTrigger, Without<TransientSceneEntity>>().iter(world).flat_map(|trigger| {
-        crate::CanvasTriggerKind::ALL.into_iter().flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target))
-    }).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiNavigation, Without<TransientSceneEntity>>().iter(world).flat_map(|nav| nav.bindings()).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiSlider, Without<TransientSceneEntity>>().iter(world).flat_map(|slider| slider.bindings()).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiScrollbar, Without<TransientSceneEntity>>().iter(world).flat_map(|scrollbar| scrollbar.bindings()).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiToggle, Without<TransientSceneEntity>>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiDropdown, Without<TransientSceneEntity>>().iter(world).flat_map(|dropdown| dropdown.bindings()).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiDragSource, Without<TransientSceneEntity>>().iter(world).flat_map(|source| {
-        std::iter::once(source.preview_entity).chain(source.on_drag_event.target().copied())
-    }).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&UiDropZone, Without<TransientSceneEntity>>().iter(world).flat_map(|zone| {
-        std::iter::once(zone.target_graphic).chain(zone.on_drop_event.target().copied())
-    }).filter_map(|binding| missing_id(binding, world)));
-    occupied.extend(world.query_filtered::<&ScriptComponents, Without<TransientSceneEntity>>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
-        .filter_map(|field| match field.value {
-            ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some(id),
-            ScriptFieldValue::EntityRef(ScriptEntityRef::Bound { entity_bits, stable_id })
-                if Entity::try_from_bits(entity_bits).is_none_or(|entity| world.get::<LocalTransform>(entity).is_none()) => Some(stable_id),
-            _ => None,
+    if any_with_component::<UiVirtualList>(world) {
+        occupied.extend(world.query_filtered::<&UiVirtualList, Without<TransientSceneEntity>>().iter(world).flat_map(|list| [list.scroll_rect, list.row_template]).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<ScrollRect>(world) {
+        occupied.extend(world.query_filtered::<&ScrollRect, Without<TransientSceneEntity>>().iter(world).flat_map(|scroll| [scroll.viewport, scroll.content]).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiInputField>(world) {
+        occupied.extend(world.query_filtered::<&UiInputField, Without<TransientSceneEntity>>().iter(world).flat_map(|input| [input.text_entity, input.placeholder_entity]).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiCanvas>(world) {
+        occupied.extend(world.query_filtered::<&UiCanvas, Without<TransientSceneEntity>>().iter(world).flat_map(|canvas| [canvas.first_selected, canvas.camera_binding]).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<AnimationPlayer2D>(world) {
+        occupied.extend(world.query_filtered::<&AnimationPlayer2D, Without<TransientSceneEntity>>().iter(world).flat_map(|player| player.bindings().values()).filter_map(|binding| {
+            binding.target(world).is_none().then(|| binding.stable_id())
         }));
-    occupied.extend(world.query_filtered::<&me_vfx::ParticleSystem2D, Without<TransientSceneEntity>>().iter(world).flat_map(crate::particle_references::slots)
-        .filter_map(|(_, slot)| slot.map(|slot| slot.target.record_id())));
-    crate::joint_bindings::reserve_missing_ids(world, &mut occupied);
-    crate::transaction::sprite_ik_transaction::reserve_missing_ids(world, &mut occupied);
+    }
+    if any_with_component::<crate::UiEventTrigger>(world) {
+        occupied.extend(world.query_filtered::<&crate::UiEventTrigger, Without<TransientSceneEntity>>().iter(world).flat_map(|trigger| {
+            crate::CanvasTriggerKind::ALL.into_iter().flat_map(|kind| trigger.bindings(kind).iter().map(|row| row.target))
+        }).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiNavigation>(world) {
+        occupied.extend(world.query_filtered::<&UiNavigation, Without<TransientSceneEntity>>().iter(world).flat_map(|nav| nav.bindings()).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiSlider>(world) {
+        occupied.extend(world.query_filtered::<&UiSlider, Without<TransientSceneEntity>>().iter(world).flat_map(|slider| slider.bindings()).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiScrollbar>(world) {
+        occupied.extend(world.query_filtered::<&UiScrollbar, Without<TransientSceneEntity>>().iter(world).flat_map(|scrollbar| scrollbar.bindings()).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiToggle>(world) {
+        occupied.extend(world.query_filtered::<&UiToggle, Without<TransientSceneEntity>>().iter(world).flat_map(|toggle| toggle.bindings()).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiDropdown>(world) {
+        occupied.extend(world.query_filtered::<&UiDropdown, Without<TransientSceneEntity>>().iter(world).flat_map(|dropdown| dropdown.bindings()).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiDragSource>(world) {
+        occupied.extend(world.query_filtered::<&UiDragSource, Without<TransientSceneEntity>>().iter(world).flat_map(|source| {
+            std::iter::once(source.preview_entity).chain(source.on_drag_event.target().copied())
+        }).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<UiDropZone>(world) {
+        occupied.extend(world.query_filtered::<&UiDropZone, Without<TransientSceneEntity>>().iter(world).flat_map(|zone| {
+            std::iter::once(zone.target_graphic).chain(zone.on_drop_event.target().copied())
+        }).filter_map(|binding| missing_id(binding, world)));
+    }
+    if any_with_component::<ScriptComponents>(world) {
+        occupied.extend(world.query_filtered::<&ScriptComponents, Without<TransientSceneEntity>>().iter(world).flat_map(|scripts| scripts.slots.iter().flat_map(|slot| &slot.fields))
+            .filter_map(|field| match field.value {
+                ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(id)) => Some(id),
+                ScriptFieldValue::EntityRef(ScriptEntityRef::Bound { entity_bits, stable_id })
+                    if Entity::try_from_bits(entity_bits).is_none_or(|entity| world.get::<LocalTransform>(entity).is_none()) => Some(stable_id),
+                _ => None,
+            }));
+    }
+    if any_with_component::<me_vfx::ParticleSystem2D>(world) {
+        occupied.extend(world.query_filtered::<&me_vfx::ParticleSystem2D, Without<TransientSceneEntity>>().iter(world).flat_map(crate::particle_references::slots)
+            .filter_map(|(_, slot)| slot.map(|slot| slot.target.record_id())));
+    }
+    if any_joint(world) { crate::joint_bindings::reserve_missing_ids(world, &mut occupied); }
+    if any_with_component::<me_render::SpriteIk2D>(world) { crate::transaction::sprite_ik_transaction::reserve_missing_ids(world, &mut occupied); }
     occupied
 }
 
@@ -73,6 +120,7 @@ pub(crate) fn assign_document_ids(world: &mut World) -> HashMap<Entity, (u64, u6
 }
 
 pub(crate) fn assign_document_ids_reserving(world: &mut World, reserved: impl Iterator<Item = u64>) -> HashMap<Entity, (u64, u64)> {
+    if !any_with_component::<LocalTransform>(world) { return HashMap::new(); }
     let mut unassigned: Vec<_> = world.query_filtered::<Entity, (With<LocalTransform>, Without<SceneRecordId>, Without<TransientSceneEntity>)>().iter(world).collect();
     if unassigned.is_empty() { return HashMap::new(); }
     let mut occupied = occupied_document_ids(world);
@@ -80,6 +128,7 @@ pub(crate) fn assign_document_ids_reserving(world: &mut World, reserved: impl It
     unassigned.sort_unstable_by_key(|entity| entity.to_bits());
     let mut next = 1;
     let mut reassigned = HashMap::new();
+    let mut batch = Vec::with_capacity(unassigned.len());
     for entity in unassigned {
         let mut id = entity.to_bits();
         if !occupied.insert(id) {
@@ -87,9 +136,14 @@ pub(crate) fn assign_document_ids_reserving(world: &mut World, reserved: impl It
             id = next;
             reassigned.insert(entity, id);
         }
-        world.entity_mut(entity).insert(SceneRecordId(id));
+        batch.push((entity, SceneRecordId(id)));
     }
-    if !reassigned.is_empty() {
+    world.insert_batch(batch);
+    if any_with_component::<me_render::CameraFollow2D>(world) {
+        crate::format::camera_follow::sync_document_ids(world);
+    }
+    if reassigned.is_empty() { return HashMap::new(); }
+    if any_with_component::<ScriptComponents>(world) {
         for mut scripts in world.query_filtered::<&mut ScriptComponents, Without<TransientSceneEntity>>().iter_mut(world) {
             let mut changed = false;
             for reference in scripts.bypass_change_detection().entity_refs_mut() {
@@ -103,36 +157,127 @@ pub(crate) fn assign_document_ids_reserving(world: &mut World, reserved: impl It
             if changed { scripts.set_changed(); }
         }
     }
-    crate::joint_bindings::reassign_target_ids(world, &reassigned);
-    crate::format::camera_follow::sync_document_ids(world);
+    if any_joint(world) { crate::joint_bindings::reassign_target_ids(world, &reassigned); }
     let stack_ids = reassigned.iter().map(|(&entity, &id)| (entity, (entity.to_bits(), id))).collect();
-    crate::format::camera_stack::reassign_world(world, &stack_ids);
-    crate::format::virtual_camera::reassign_world(world, &stack_ids);
-    crate::format::lod_group::reassign_world(world, &stack_ids);
-    crate::format::composite_2d::reassign_world(world, &stack_ids);
-    for mut trigger in world.query_filtered::<&mut crate::UiEventTrigger, Without<TransientSceneEntity>>().iter_mut(world) {
-        let mut changed = false;
-        for kind in crate::CanvasTriggerKind::ALL {
-            for row in trigger.bypass_change_detection().bindings_mut(kind) {
-                if let Some(entity) = row.target.target() && let Some(&stable_id) = reassigned.get(&entity) {
-                    row.target = RuntimeCanvasEntityBinding::Entity { entity, stable_id };
-                    changed = true;
+    if any_with_component::<me_render::CameraStack2D>(world) { crate::format::camera_stack::reassign_world(world, &stack_ids); }
+    if any_with_component::<me_render::VirtualCameraRig2D>(world) { crate::format::virtual_camera::reassign_world(world, &stack_ids); }
+    if any_with_component::<me_render::LodGroup>(world) { crate::format::lod_group::reassign_world(world, &stack_ids); }
+    if any_with_component::<me_physics::CompositeMember2D>(world) { crate::format::composite_2d::reassign_world(world, &stack_ids); }
+    if any_with_component::<crate::UiEventTrigger>(world) {
+        for mut trigger in world.query_filtered::<&mut crate::UiEventTrigger, Without<TransientSceneEntity>>().iter_mut(world) {
+            let mut changed = false;
+            for kind in crate::CanvasTriggerKind::ALL {
+                for row in trigger.bypass_change_detection().bindings_mut(kind) {
+                    if let Some(entity) = row.target.target() && let Some(&stable_id) = reassigned.get(&entity) {
+                        row.target = RuntimeCanvasEntityBinding::Entity { entity, stable_id };
+                        changed = true;
+                    }
                 }
             }
-        }
-        if changed { trigger.set_changed(); }
-    }
-    for (entity, id) in reassigned {
-        for slot in CanvasBindingSlot::ALL {
-            for (owner, _) in slot.matching(world, entity) {
-                slot.set(world, owner, RuntimeCanvasEntityBinding::Entity { entity, stable_id: id });
-            }
-            if slot.binding(world, entity).and_then(RuntimeCanvasEntityBinding::target) == Some(entity) {
-                slot.set(world, entity, RuntimeCanvasEntityBinding::Entity { entity, stable_id: id });
-            }
+            if changed { trigger.set_changed(); }
         }
     }
+    reassign_canvas_binding_slots(world, &reassigned);
     stack_ids
+}
+
+fn remap_canvas_binding(binding: &mut RuntimeCanvasEntityBinding, reassigned: &HashMap<Entity, u64>) -> bool {
+    let Some(entity) = binding.target() else { return false };
+    let Some(&stable_id) = reassigned.get(&entity) else { return false };
+    let next = RuntimeCanvasEntityBinding::Entity { entity, stable_id };
+    if *binding == next { return false; }
+    *binding = next;
+    true
+}
+
+fn reassign_canvas_binding_slots(world: &mut World, reassigned: &HashMap<Entity, u64>) {
+    if any_with_component::<UiVirtualList>(world) {
+        for mut list in world.query_filtered::<&mut UiVirtualList, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = list.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.scroll_rect, reassigned) | remap_canvas_binding(&mut inner.row_template, reassigned);
+            if changed { list.set_changed(); }
+        }
+    }
+    if any_with_component::<ScrollRect>(world) {
+        for mut scroll in world.query_filtered::<&mut ScrollRect, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = scroll.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.viewport, reassigned) | remap_canvas_binding(&mut inner.content, reassigned);
+            if changed { scroll.set_changed(); }
+        }
+    }
+    if any_with_component::<UiInputField>(world) {
+        for mut input in world.query_filtered::<&mut UiInputField, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = input.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.text_entity, reassigned) | remap_canvas_binding(&mut inner.placeholder_entity, reassigned);
+            if changed { input.set_changed(); }
+        }
+    }
+    if any_with_component::<UiCanvas>(world) {
+        for mut canvas in world.query_filtered::<&mut UiCanvas, Without<TransientSceneEntity>>().iter_mut(world) {
+            if remap_canvas_binding(&mut canvas.bypass_change_detection().first_selected, reassigned) { canvas.set_changed(); }
+        }
+    }
+    if any_with_component::<UiDragSource>(world) {
+        for mut source in world.query_filtered::<&mut UiDragSource, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = source.bypass_change_detection();
+            let mut changed = remap_canvas_binding(&mut inner.preview_entity, reassigned);
+            if let Some(target) = inner.on_drag_event.target_mut() { changed |= remap_canvas_binding(target, reassigned); }
+            if changed { source.set_changed(); }
+        }
+    }
+    if any_with_component::<UiDropZone>(world) {
+        for mut zone in world.query_filtered::<&mut UiDropZone, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = zone.bypass_change_detection();
+            let mut changed = remap_canvas_binding(&mut inner.target_graphic, reassigned);
+            if let Some(target) = inner.on_drop_event.target_mut() { changed |= remap_canvas_binding(target, reassigned); }
+            if changed { zone.set_changed(); }
+        }
+    }
+    if any_with_component::<UiDropdown>(world) {
+        for mut dropdown in world.query_filtered::<&mut UiDropdown, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = dropdown.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.caption_text, reassigned)
+                | remap_canvas_binding(&mut inner.caption_image, reassigned)
+                | remap_canvas_binding(&mut inner.target_graphic, reassigned);
+            if changed { dropdown.set_changed(); }
+        }
+    }
+    if any_with_component::<UiToggle>(world) {
+        for mut toggle in world.query_filtered::<&mut UiToggle, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = toggle.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.group, reassigned)
+                | remap_canvas_binding(&mut inner.graphic, reassigned)
+                | remap_canvas_binding(&mut inner.target_graphic, reassigned);
+            if changed { toggle.set_changed(); }
+        }
+    }
+    if any_with_component::<UiSlider>(world) {
+        for mut slider in world.query_filtered::<&mut UiSlider, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = slider.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.fill_rect, reassigned)
+                | remap_canvas_binding(&mut inner.handle_rect, reassigned)
+                | remap_canvas_binding(&mut inner.target_graphic, reassigned);
+            if changed { slider.set_changed(); }
+        }
+    }
+    if any_with_component::<UiScrollbar>(world) {
+        for mut scrollbar in world.query_filtered::<&mut UiScrollbar, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = scrollbar.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.handle_rect, reassigned)
+                | remap_canvas_binding(&mut inner.scroll_rect, reassigned);
+            if changed { scrollbar.set_changed(); }
+        }
+    }
+    if any_with_component::<UiNavigation>(world) {
+        for mut nav in world.query_filtered::<&mut UiNavigation, Without<TransientSceneEntity>>().iter_mut(world) {
+            let inner = nav.bypass_change_detection();
+            let changed = remap_canvas_binding(&mut inner.select_on_up, reassigned)
+                | remap_canvas_binding(&mut inner.select_on_down, reassigned)
+                | remap_canvas_binding(&mut inner.select_on_left, reassigned)
+                | remap_canvas_binding(&mut inner.select_on_right, reassigned);
+            if changed { nav.set_changed(); }
+        }
+    }
 }
 
 /// Reapply authored identity after a replay allocated new ECS handles.

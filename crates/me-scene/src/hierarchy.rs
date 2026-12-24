@@ -41,7 +41,30 @@ pub(crate) fn refresh_group_order(world: &mut World, force: bool) {
     world.run_system_once(me_ecs::propagate_transforms_system).expect("sorting group transaction transform propagation");
 }
 
+fn any_ordered_component(world: &World) -> bool {
+    let has = |id: Option<bevy_ecs::component::ComponentId>| {
+        id.is_some_and(|id| world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id)))
+    };
+    let c = world.components();
+    has(c.component_id::<HierarchyOrder>())
+        || has(c.component_id::<SpriteRenderer>())
+        || has(c.component_id::<SpriteMask2D>())
+        || has(c.component_id::<ParticleSystem2D>())
+        || has(c.component_id::<RigidBody3D>())
+        || has(c.component_id::<Collider3D>())
+        || has(c.component_id::<Collider2D>())
+        || has(c.component_id::<TilemapCollider2D>())
+        || has(c.component_id::<me_audio::AudioListener>())
+        || has(c.component_id::<CameraStack2D>())
+        || has(c.component_id::<SortingGroup>())
+        || has(c.component_id::<Tilemap>())
+        || has(c.component_id::<TrailRenderer2D>())
+        || has(c.component_id::<ParticleSystem3D>())
+        || has(c.component_id::<LineRenderer2D>())
+}
+
 pub(crate) fn update_hierarchy_order(world: &mut World) {
+    if !any_ordered_component(world) { return; }
     let updates = changed_orders(world.query_filtered::<HierarchyNodes, HierarchyFilter>().iter(world).map(hierarchy_node));
     for (entity, order) in updates {
         if let Some(order) = order { world.entity_mut(entity).insert(order); } else { world.entity_mut(entity).remove::<HierarchyOrder>(); }

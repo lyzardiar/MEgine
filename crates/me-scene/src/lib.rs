@@ -36,6 +36,8 @@ mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
 pub mod format;
+pub mod play_snapshot;
+pub use play_snapshot::{BaseEntityRecord, PlayWorldSnapshot};
 pub mod mesh_textures;
 pub use mesh_textures::{MeshTextureRef, MeshTextureRefs};
 mod material_maps;

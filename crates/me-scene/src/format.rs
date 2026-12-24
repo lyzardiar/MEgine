@@ -38,7 +38,7 @@ mod canvas_renderer;
 pub use canvas_renderer::CanvasRendererSettings;
 mod error;
 pub use error::SceneFormatError;
-use error::particle_record_errors;
+pub(crate) use error::particle_record_errors;
 mod physics_material;
 pub use physics_material::PhysicsMaterial2DPaths;
 mod legacy_animation;
@@ -125,7 +125,7 @@ mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
 pub use me_render::SpriteShape2D as SerializedSpriteShape2D;
 pub(crate) use spawn::spawn_prepared_records;
-pub(crate) use spawn::{prepare_spawn_records, spawn_record, spawn_records};
+pub(crate) use spawn::{prepare_spawn_records, resolve_record_bindings, spawn_record, spawn_record_with_id, spawn_records};
 pub(crate) use upgrade::scene_for_save;
 use upgrade::upgrade_scene_with_diagnostics;
 #[cfg(test)]
@@ -576,7 +576,7 @@ pub struct PrefabAsset {
     pub entities: Vec<EntityRecord>,
 }
 
-type SceneRecordData = (
+pub(crate) type SceneRecordData = (
     Entity,
     Option<&'static SceneName>,
     Option<&'static SceneTag>,
@@ -640,11 +640,12 @@ pub fn live_document_fingerprint(world: &mut World, name: &str) -> Option<blake3
 }
 
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
+    let mut order: Vec<_> = world.query_filtered::<(Entity, Option<&SiblingIndex>, Option<&SiblingOrdinal>), (With<LocalTransform>, Without<crate::TransientSceneEntity>)>()
+        .iter(world).map(|(e, s, o)| (sibling_sort_key(e, s, o), e)).collect();
+    order.sort_unstable_by_key(|(key, _)| *key);
     let mut query = world.query_filtered::<SceneRecordData, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
     let live_parent = |parent| authored_scene_entity(world, parent).then(|| id_of(world, parent));
-    let mut entities: Vec<_> = query.iter(world).map(|row| snapshot_record(world, row, &id_of, live_parent)).collect();
-    entities.sort_unstable_by_key(|(key, _)| *key);
-    let mut entities: Vec<_> = entities.into_iter().map(|(_, record)| record).collect();
+    let mut entities: Vec<_> = order.into_iter().filter_map(|(_, e)| query.get(world, e).ok().map(|row| snapshot_record(world, row, &id_of, live_parent).1)).collect();
     let mirrors: std::collections::HashSet<_> = canvas_bindings::password_text_mirrors(&entities).collect();
     if !mirrors.is_empty() {
         for record in &mut entities {
@@ -686,7 +687,7 @@ pub(crate) fn capture_selection_records(world: &mut World, order: &[Entity]) -> 
     }).collect()
 }
 
-fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
+pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>::Item<'_, '_>, id_of: &impl Fn(&World, Entity) -> u64,
     parent_id_of: impl Fn(Entity) -> Option<u64>) -> ((u32, usize, u32), EntityRecord) {
     let (e, sname, stag, sact, slay, sstat, parent, local, mesh, cam, dlight, plight, sibling, ordinal, canvas_components) = row;
     let (sprite, rect, canvas, scaler, image, text, button, animation, layout_group, layout_element, mask, scroll, input) = canvas_components;

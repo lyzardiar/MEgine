@@ -50,12 +50,14 @@ pub(crate) fn spawn_prepared_records(
         let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
         // Clipboard Tilemap layers must retain their authored local TRS under a Grid, even in a mixed selection.
         let offset = root_offset.filter(|_| rec.parent_id.is_none() && (external_binding_ids.is_none() || rec.tilemap.is_none()));
-        let entity = spawn_record(world, rec, sibling_index, Some(ordinal), offset, tilemap);
-        if let Some(ids) = document_ids {
-            world.entity_mut(entity).insert(SceneRecordId(ids[&rec.stable_id]));
+        let record_id = if let Some(ids) = document_ids {
+            Some(SceneRecordId(ids[&rec.stable_id]))
         } else if restoring_scene {
-            world.entity_mut(entity).insert(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id)));
-        }
+            Some(SceneRecordId(rec.snapshot_record_id.unwrap_or(rec.stable_id)))
+        } else {
+            None
+        };
+        let entity = spawn_record_with_id(world, rec, sibling_index, Some(ordinal), offset, tilemap, record_id);
         if schema_version < 13 && let Some(mut button) = world.get_mut::<UiButton>(entity) {
             canvas_bindings::upgrade_legacy_button(&mut button);
         }
@@ -66,11 +68,28 @@ pub(crate) fn spawn_prepared_records(
             text.text.clear();
         }
     }
+    resolve_record_bindings(world, records, &id_map, external_targets, external_binding_ids, document_ids, restoring_snapshot, true);
+    if restoring_scene { crate::prefab_instance::restore_prefab_links(world, records, &id_map); }
+    crate::hierarchy::update_hierarchy_order(world);
+    id_map
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn resolve_record_bindings<'a>(
+    world: &mut World,
+    records: impl IntoIterator<Item = &'a EntityRecord> + Clone,
+    id_map: &HashMap<u64, Entity>,
+    external_targets: Option<&HashMap<u64, Entity>>,
+    external_binding_ids: Option<&HashMap<u64, u64>>,
+    document_ids: Option<&HashMap<u64, u64>>,
+    restoring_snapshot: bool,
+    attach_parents: bool,
+) {
     let mut authored_targets = HashMap::new();
-    let has_ik = records.iter().any(|rec| rec.sprite_ik_2d.is_some());
+    let has_ik = records.clone().into_iter().any(|rec| rec.sprite_ik_2d.is_some());
     if has_ik { crate::record_keys::assign_document_ids(world); }
     if external_targets.is_some_and(|targets| targets.values().any(|&entity| world.get::<LocalTransform>(entity).is_none()))
-        && (has_ik || records.iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || rec.relative_joint_2d.is_some() || joints_3d::has_joint(rec)))
+        && (has_ik || records.clone().into_iter().any(|rec| rec.fixed_joint_2d.is_some() || rec.hinge_joint_2d.is_some() || rec.relative_joint_2d.is_some() || joints_3d::has_joint(rec)))
     {
         authored_targets.extend(world.query_filtered::<(Entity, &SceneRecordId), With<LocalTransform>>()
             .iter(world).map(|(entity, id)| (id.0, entity)));
@@ -78,7 +97,7 @@ pub(crate) fn spawn_prepared_records(
     for rec in records {
         let entity = id_map[&rec.stable_id];
         let lookup = |id| id_map.get(&id).copied().or_else(|| external_targets?.get(&id).copied());
-        if let Some(parent) = rec.parent_id.and_then(lookup).filter(|&parent| world.get::<LocalTransform>(parent).is_some()) {
+        if attach_parents && let Some(parent) = rec.parent_id.and_then(lookup).filter(|&parent| world.get::<LocalTransform>(parent).is_some()) {
             world.entity_mut(entity).insert(ParentEntity(parent));
         }
         let resolve_target = |id| lookup(id).filter(|&target| world.get::<LocalTransform>(target).is_some());
@@ -146,28 +165,41 @@ pub(crate) fn spawn_prepared_records(
         if let Some(player) = player { owner.insert(player); }
         if let Some(scripts) = scripts { owner.insert(scripts); }
     }
-    if restoring_scene { crate::prefab_instance::restore_prefab_links(world, records, &id_map); }
-    crate::hierarchy::update_hierarchy_order(world);
-    id_map
 }
 
 pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index: u32, ordinal: Option<usize>, offset: Option<Vec3>, tilemap: Option<Tilemap>) -> Entity {
+    spawn_record_with_id(world, rec, sibling_index, ordinal, offset, tilemap, None)
+}
+
+pub(crate) fn spawn_record_with_id(
+    world: &mut World,
+    rec: &EntityRecord,
+    sibling_index: u32,
+    ordinal: Option<usize>,
+    offset: Option<Vec3>,
+    tilemap: Option<Tilemap>,
+    record_id: Option<SceneRecordId>,
+) -> Entity {
     let mut translation = Vec3::from_array(rec.translation);
     if let Some(offset) = offset { translation += offset; }
-    let mut cmd = world.spawn((
-        SceneName(rec.name.clone()),
-        SceneTag(rec.tag.clone()),
-        SceneActive(rec.active),
-        SceneLayer(rec.layer),
-        SceneStatic(rec.is_static),
-        SiblingIndex(sibling_index),
-        LocalTransform::from_trs(
-            translation,
-            Quat::from_array(rec.rotation),
-            Vec3::from_array(rec.scale),
-        ),
-        WorldTransform::IDENTITY,
-    ));
+    let name = SceneName(rec.name.clone());
+    let tag = SceneTag(rec.tag.clone());
+    let active = SceneActive(rec.active);
+    let layer = SceneLayer(rec.layer);
+    let is_static = SceneStatic(rec.is_static);
+    let sibling = SiblingIndex(sibling_index);
+    let local = LocalTransform::from_trs(
+        translation,
+        Quat::from_array(rec.rotation),
+        Vec3::from_array(rec.scale),
+    );
+    let world_tf = WorldTransform::IDENTITY;
+    let mut cmd = match (ordinal, record_id) {
+        (Some(ordinal), Some(id)) => world.spawn((name, tag, active, layer, is_static, sibling, SiblingOrdinal(ordinal), id, local, world_tf)),
+        (Some(ordinal), None) => world.spawn((name, tag, active, layer, is_static, sibling, SiblingOrdinal(ordinal), local, world_tf)),
+        (None, Some(id)) => world.spawn((name, tag, active, layer, is_static, sibling, id, local, world_tf)),
+        (None, None) => world.spawn((name, tag, active, layer, is_static, sibling, local, world_tf)),
+    };
     if let Some(mesh) = &rec.mesh {
         let mut mesh = materialize_mesh(mesh);
         if let Some(refs) = rec.mesh_textures.as_ref().filter(|refs| !refs.is_empty()) {
@@ -224,7 +256,6 @@ pub(crate) fn spawn_record(world: &mut World, rec: &EntityRecord, sibling_index:
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
     if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
     if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
-    if let Some(ordinal) = ordinal { cmd.insert(SiblingOrdinal(ordinal)); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
     if let Some(scaler) = rec.canvas_scaler { cmd.insert(scaler); }
