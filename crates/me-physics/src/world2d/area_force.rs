@@ -16,6 +16,7 @@ impl PhysicsWorld2D {
 
     pub(super) fn apply_area_forces(&mut self, world: &World, dt: f32) {
         self.area_force_contributions.clear();
+        if !super::has_live_component::<AreaDirectionalForce2D>(world) { return; }
         let mut regions: Vec<_> = self.collider_to_entity.iter().filter_map(|(&handle, owner)| {
             if !owner.is_sensor || owner.slot != ColliderSlot::Single { return None; }
             let config = world.get::<AreaDirectionalForce2D>(owner.entity)?.normalized();
@@ -60,8 +61,8 @@ impl PhysicsWorld2D {
 
         for (handle, (force, count)) in accumulated {
             let Some(entity) = self.body_entity(handle) else { continue; };
+            self.ensure_mass_properties(entity);
             let body = &mut self.rigid_body_set[handle];
-            body.recompute_mass_properties_from_colliders(&self.collider_set);
             let mass = body.mass();
             if !mass.is_finite() || mass <= 0.0 { continue; }
             self.area_force_contributions.insert(entity, count);

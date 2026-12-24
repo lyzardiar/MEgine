@@ -54,7 +54,7 @@ impl PhysicsEvents3D {
         }
     }
 
-    pub(crate) fn append_step(&mut self, mut transitions: Vec<Transition>, orders: &HashMap<Entity, u32>) {
+    pub(crate) fn append_step(&mut self, transitions: &mut [Transition], orders: &HashMap<Entity, u32>) {
         if transitions.is_empty() { return; }
         transitions.sort_unstable_by_key(|event| {
             let (a, b) = event.pair.ordered_entities(orders);

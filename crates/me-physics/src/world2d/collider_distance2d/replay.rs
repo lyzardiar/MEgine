@@ -301,8 +301,8 @@ impl Replay<'_> {
         let (a_ref, b_ref) = (self.reference(a), self.reference(b));
         // Publish the same entities to a second physics world to isolate the session check.
         let mut foreign = PhysicsWorld2D::default();
-        let frames = foreign.synchronize(&mut self.app.world, &mut PhysicsEvents2D::default(), false);
-        foreign.push_transforms(frames, None);
+        foreign.synchronize(&mut self.app.world, &mut PhysicsEvents2D::default(), false);
+        foreign.push_transforms(None);
         foreign.publish_collider_distances();
         let foreign_ref = foreign.collider_distance_ref(b);
         if !b_ref.zip(foreign_ref).is_some_and(|(local, other)| local.entity == other.entity && local.handle == other.handle && local.session != other.session) {

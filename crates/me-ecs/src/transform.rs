@@ -188,6 +188,15 @@ struct BucketEntry {
     dirty: bool,
 }
 
+#[derive(Default)]
+struct RebuildScratch {
+    raw: Vec<(Entity, LocalTransform, Option<Entity>)>,
+    parent_map: HashMap<Entity, Option<Entity>>,
+    depth_cache: HashMap<Entity, u16>,
+    chain: Vec<Entity>,
+    by_depth: Vec<Vec<(Entity, LocalTransform, Option<Entity>)>>,
+}
+
 /// Cached depth-bucketed flat hierarchy buffer for zero-recursion parallel propagation.
 #[derive(Resource, Default)]
 pub struct HierarchyBuckets {
@@ -196,6 +205,7 @@ pub struct HierarchyBuckets {
     entries: Vec<BucketEntry>,
     /// Fast dense lookup indexed by `entity.index_u32()` -> flat slot in `entries` (`u32::MAX` = absent).
     entity_index_to_slot: Vec<u32>,
+    scratch: RebuildScratch,
 }
 
 impl HierarchyBuckets {
@@ -317,38 +327,50 @@ fn rebuild_hierarchy_buckets(
     buckets.levels.clear();
     buckets.entity_index_to_slot.clear();
 
-    let raw: Vec<(Entity, LocalTransform, Option<Entity>)> = q_all
-        .iter()
-        .map(|(e, l, p)| (e, *l, p.map(|x| x.0)))
-        .collect();
-
-    let mut max_index = 0usize;
-    let mut parent_map: HashMap<Entity, Option<Entity>> = HashMap::with_capacity(raw.len());
-    for &(e, _, p) in &raw {
-        max_index = max_index.max(e.index_u32() as usize);
-        parent_map.insert(e, p);
+    let mut scratch = std::mem::take(&mut buckets.scratch);
+    scratch.raw.clear();
+    scratch.parent_map.clear();
+    scratch.depth_cache.clear();
+    scratch.chain.clear();
+    for level_nodes in &mut scratch.by_depth {
+        level_nodes.clear();
     }
 
-    if !raw.is_empty() {
+    scratch.raw.extend(q_all.iter().map(|(e, l, p)| (e, *l, p.map(|x| x.0))));
+
+    let mut max_index = 0usize;
+    scratch.parent_map.reserve(scratch.raw.len());
+    scratch.depth_cache.reserve(scratch.raw.len());
+    for &(e, _, p) in &scratch.raw {
+        max_index = max_index.max(e.index_u32() as usize);
+        scratch.parent_map.insert(e, p);
+    }
+
+    if !scratch.raw.is_empty() {
         buckets.entity_index_to_slot.resize(max_index + 1, u32::MAX);
     }
 
-    let mut depth_cache: HashMap<Entity, u16> = HashMap::with_capacity(raw.len());
-    let mut by_depth: Vec<Vec<(Entity, LocalTransform, Option<Entity>)>> = Vec::new();
-
-    for (e, local, parent) in raw {
-        let depth = compute_depth(e, &parent_map, &mut depth_cache);
+    for &(e, local, parent) in &scratch.raw {
+        let depth = compute_depth(
+            e,
+            &scratch.parent_map,
+            &mut scratch.depth_cache,
+            &mut scratch.chain,
+        );
         let d = depth as usize;
-        if by_depth.len() <= d {
-            by_depth.resize_with(d + 1, Vec::new);
+        if scratch.by_depth.len() <= d {
+            scratch.by_depth.resize_with(d + 1, Vec::new);
         }
-        by_depth[d].push((e, local, parent));
+        scratch.by_depth[d].push((e, local, parent));
     }
 
-    buckets.entries.reserve(parent_map.len());
-    for level_nodes in by_depth {
+    buckets.entries.reserve(scratch.parent_map.len());
+    for level_nodes in &mut scratch.by_depth {
+        if level_nodes.is_empty() {
+            continue;
+        }
         let start = buckets.entries.len();
-        for (entity, local, parent) in level_nodes {
+        for &(entity, local, parent) in level_nodes.iter() {
             let parent_idx = parent
                 .and_then(|p| buckets.slot_of(p))
                 .unwrap_or(usize::MAX);
@@ -365,18 +387,26 @@ fn rebuild_hierarchy_buckets(
         if end > start {
             buckets.levels.push((start, end));
         }
+        level_nodes.clear();
     }
+
+    scratch.raw.clear();
+    scratch.parent_map.clear();
+    scratch.depth_cache.clear();
+    scratch.chain.clear();
+    buckets.scratch = scratch;
 }
 
 fn compute_depth(
     entity: Entity,
     parent_map: &HashMap<Entity, Option<Entity>>,
     cache: &mut HashMap<Entity, u16>,
+    chain: &mut Vec<Entity>,
 ) -> u16 {
     if let Some(&d) = cache.get(&entity) {
         return d;
     }
-    let mut chain = Vec::new();
+    chain.clear();
     let mut cur = entity;
     let mut start_depth = 0u16;
     const MAX_DEPTH: usize = 128;
@@ -401,7 +431,7 @@ fn compute_depth(
     }
 
     let mut d = start_depth;
-    for node in chain.into_iter().rev() {
+    for node in chain.drain(..).rev() {
         cache.insert(node, d);
         d = d.saturating_add(1);
     }

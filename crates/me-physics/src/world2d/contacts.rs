@@ -49,6 +49,7 @@ pub(super) struct ContactSnapshot {
     fixed_step: u64,
     points: Vec<Contact>,
     by_entity: HashMap<Entity, Vec<(usize, usize)>>,
+    vec_pool: Vec<Vec<(usize, usize)>>,
 }
 
 fn positive_zero(value: f32) -> f32 { if value == 0.0 { 0.0 } else { value } }
@@ -57,7 +58,13 @@ fn clean_vector(value: Vec2) -> Vec2 { Vec2::from_array(value.to_array().map(pos
 
 impl PhysicsWorld2D {
     pub(super) fn publish_contacts(&mut self, world: &World) {
-        let mut snapshot = ContactSnapshot { fixed_step: self.fixed_steps, ..Default::default() };
+        let mut snapshot = std::mem::take(&mut self.contacts);
+        snapshot.fixed_step = self.fixed_steps;
+        snapshot.points.clear();
+        for (_, mut indices) in snapshot.by_entity.drain() {
+            indices.clear();
+            if snapshot.vec_pool.len() < 4096 { snapshot.vec_pool.push(indices); }
+        }
         let endpoint = |handle| {
             let owner = self.collider_to_entity.get(&handle)?;
             let collider = self.collider_set.get(handle)?;
@@ -78,8 +85,9 @@ impl PhysicsWorld2D {
                     if !point.is_finite() || !separation.is_finite() || separation > 0.0 { continue; }
                     let index = snapshot.points.len();
                     snapshot.points.push(Contact { ends: [a, b], point: clean_vector(point), normal: clean_vector(normal), separation: positive_zero(separation) });
-                    snapshot.by_entity.entry(a.entity).or_default().push((index, 0));
-                    snapshot.by_entity.entry(b.entity).or_default().push((index, 1));
+                    let pool = &mut snapshot.vec_pool;
+                    snapshot.by_entity.entry(a.entity).or_insert_with(|| pool.pop().unwrap_or_default()).push((index, 0));
+                    snapshot.by_entity.entry(b.entity).or_insert_with(|| pool.pop().unwrap_or_default()).push((index, 1));
                 }
             }
         }

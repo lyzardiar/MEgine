@@ -29,34 +29,67 @@ pub struct ParticleQuerySnapshot2D {
     physics: PhysicsWorld2D,
     sources: Vec<SnapshotSource>,
     disabled: usize,
+    scratch_hierarchy: HashMap<Entity, crate::transforms2d::HierarchyTransform>,
+    scratch_entities: Vec<(Entity, LocalTransform, u32)>,
+    scratch_sources: Vec<SnapshotSource>,
 }
 
 impl ParticleQuerySnapshot2D {
     /// Capture live author transforms and already computed tile chunks without running a provider or a solver.
     pub fn capture(world: &mut World) -> Self {
-        let (sources, disabled) = Self::sources(world);
-        Self::build(world, sources, disabled)
+        let mut hierarchy = HashMap::new();
+        let mut entities = Vec::new();
+        let mut sources = Vec::new();
+        let disabled = Self::sources_into(world, &mut hierarchy, &mut entities, &mut sources);
+        let mut snapshot = Self::build(world, sources, disabled);
+        snapshot.scratch_hierarchy = hierarchy;
+        snapshot.scratch_entities = entities;
+        snapshot
     }
 
     /// Reuse the previous query world while the effective geometry stays unchanged.
     pub fn refresh(snapshot: &mut Option<Self>, world: &mut World) -> bool {
-        let (sources, disabled) = Self::sources(world);
-        if let Some(current) = snapshot.as_mut().filter(|current| current.sources == sources) {
-            current.disabled = disabled;
-            return false;
+        if let Some(current) = snapshot.as_mut() {
+            let disabled = Self::sources_into(
+                world,
+                &mut current.scratch_hierarchy,
+                &mut current.scratch_entities,
+                &mut current.scratch_sources,
+            );
+            if current.sources == current.scratch_sources {
+                current.disabled = disabled;
+                return false;
+            }
+            let hierarchy = std::mem::take(&mut current.scratch_hierarchy);
+            let entities = std::mem::take(&mut current.scratch_entities);
+            let sources = std::mem::take(&mut current.scratch_sources);
+            let mut next = Self::build(world, sources, disabled);
+            next.scratch_hierarchy = hierarchy;
+            next.scratch_entities = entities;
+            next.scratch_sources = std::mem::take(&mut current.sources);
+            *snapshot = Some(next);
+            true
+        } else {
+            *snapshot = Some(Self::capture(world));
+            true
         }
-        *snapshot = Some(Self::build(world, sources, disabled));
-        true
     }
 
-    fn sources(world: &mut World) -> (Vec<SnapshotSource>, usize) {
-        let mut hierarchy = HashMap::new();
+    fn sources_into(
+        world: &mut World,
+        hierarchy: &mut HashMap<Entity, crate::transforms2d::HierarchyTransform>,
+        entities: &mut Vec<(Entity, LocalTransform, u32)>,
+        sources: &mut Vec<SnapshotSource>,
+    ) -> usize {
+        hierarchy.clear();
+        entities.clear();
+        sources.clear();
         let mut query = world.query_filtered::<(Entity, &LocalTransform, Option<&HierarchyOrder>), Or<(With<Collider2D>, With<TilemapCollider2D>)>>();
-        let entities: Vec<_> = query.iter(world).map(|(entity, local, order)| (entity, *local, order.map_or(u32::MAX, |order| order.0))).collect();
-        let mut sources = Vec::with_capacity(entities.len());
+        entities.extend(query.iter(world).map(|(entity, local, order)| (entity, *local, order.map_or(u32::MAX, |order| order.0))));
+        sources.reserve(entities.len());
         let mut disabled = 0;
-        for (entity, local, order) in entities {
-            let node = hierarchy_transform(world, entity, &mut hierarchy);
+        for &(entity, local, order) in entities.iter() {
+            let node = hierarchy_transform(world, entity, hierarchy);
             let frame = TransformFrame::new(node.matrix, &local);
             if !node.active { continue; }
             let row = world.entity(entity);
@@ -75,7 +108,7 @@ impl ParticleQuerySnapshot2D {
                 local_scale: local.scale.map(f32::to_bits), collider: collider.cloned(), dynamic_edge, tilemap, chunks, layer });
         }
         sources.sort_unstable_by_key(|source| (source.order, source.entity.to_bits()));
-        (sources, disabled)
+        disabled
     }
 
     fn build(world: &World, sources: Vec<SnapshotSource>, disabled: usize) -> Self {
@@ -91,7 +124,7 @@ impl ParticleQuerySnapshot2D {
             physics.sync_colliders(world, source.entity, frame, matrix, None, polygon.or(edge), &mut events);
         }
         physics.refresh_queries();
-        Self { physics, sources, disabled }
+        Self { physics, sources, disabled, scratch_hierarchy: HashMap::new(), scratch_entities: Vec::new(), scratch_sources: Vec::new() }
     }
 
     pub fn queries(&self) -> &PhysicsWorld2D { &self.physics }
@@ -137,8 +170,8 @@ fn synchronize_physics(world: &mut World, dt: Option<f32>) {
     }
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld2D>| {
         let mut events = PhysicsEvents2D::default();
-        let frames = physics.synchronize(world, &mut events, false);
-        physics.push_transforms(frames, dt);
+        physics.synchronize(world, &mut events, false);
+        physics.push_transforms(dt);
         if let Some(dt) = dt {
             physics.apply_area_forces(world, dt);
             physics.apply_constant_forces(world, dt);
@@ -179,8 +212,8 @@ impl PhysicsWorld2D {
     /// Refresh a separate editor preview world through the normal collider publication path.
     /// Edit preview uses private event storage and never steps, writes back or repairs author references.
     pub fn sync_composite_preview_2d(&mut self, world: &mut World) {
-        let frames = self.synchronize(world, &mut PhysicsEvents2D::default(), true);
-        self.push_transforms(frames, None);
+        self.synchronize(world, &mut PhysicsEvents2D::default(), true);
+        self.push_transforms(None);
         self.refresh_queries();
         self.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
     }

@@ -3,9 +3,11 @@ use super::*;
 
 impl PhysicsWorld2D {
     pub(super) fn cleanup(&mut self, world: &World, active: &HashSet<Entity>, events: &mut PhysicsEvents2D) {
-        let mut removed: Vec<_> = self.orders.keys().copied().filter(|entity| !active.contains(entity)).collect();
+        let mut removed = std::mem::take(&mut self.scratch.removed);
+        removed.clear();
+        removed.extend(self.orders.keys().copied().filter(|entity| !active.contains(entity)));
         removed.sort_by_key(|entity| order_key(&self.orders, *entity));
-        for entity in removed {
+        for &entity in &removed {
             self.ignored_collisions.revoke(entity);
             self.remove_body_and_colliders(world, entity, events);
             if world.get::<Collider2D>(entity).is_none() { self.edge_cache.remove(&entity); }
@@ -16,6 +18,7 @@ impl PhysicsWorld2D {
                 self.edge_diagnostic_counts.remove(&entity);
             }
         }
+        self.scratch.removed = removed;
     }
 
     fn remove_body_and_colliders(&mut self, world: &World, entity: Entity, events: &mut PhysicsEvents2D) {
@@ -49,6 +52,9 @@ impl PhysicsWorld2D {
             self.replaced_colliders.push(ColliderReplacement { handle, owner, slot });
         } else {
             self.overlaps.remove_collider(handle, world, &self.orders, events);
+        }
+        if let Some(parent) = self.collider_set[handle].parent() {
+            self.mark_mass_properties_dirty(parent);
         }
         self.collider_set.remove(handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
     }
@@ -85,7 +91,7 @@ impl PhysicsWorld2D {
             }
         }
         let handle = self.rigid_body_set.insert(body);
-        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default(), point_velocity: None });
+        self.entity_to_body.insert(entity, BodyBinding { handle, config, observed_pose: frame.pose, frozen: None, display: BodyDisplayHistory::default(), point_velocity: None, mass_properties_dirty: true, last_collider_count: 0 });
         self.body_to_entity.insert(handle, entity);
         Some(handle)
     }
@@ -102,21 +108,29 @@ impl PhysicsWorld2D {
         let specs = collider_specs(frame, matrix, parent.is_some(), group, collider,
             world.get::<TilemapCollider2D>(entity).copied(), computed, outline,
             world.get_resource::<crate::PhysicsMaterial2DRegistry>());
-        let mut wake = Vec::new();
-        let mut previous = self.entity_to_colliders.remove(&entity).unwrap_or_default();
-        let mut current = BTreeMap::new();
+        if specs.is_empty() && !self.entity_to_colliders.contains_key(&entity) { return; }
+        let mut wake = std::mem::take(&mut self.scratch.wake);
+        let mut seen = std::mem::take(&mut self.scratch.seen_slots);
+        let mut stale = std::mem::take(&mut self.scratch.stale_slots);
+        wake.clear();
+        seen.clear();
+        stale.clear();
+        let mut current = self.entity_to_colliders.remove(&entity).unwrap_or_default();
+        let mut mass_dirty = false;
         for (slot, spec) in specs {
-            let mut previous = previous.remove(&slot);
-            if let Some(mut binding) = previous.take_if(|previous| {
-                self.collider_set[previous.handle].parent() == parent && previous.spec.geometry.matches(&spec.geometry)
-            }) {
+            seen.insert(slot);
+            if let Some(binding) = current.get_mut(&slot)
+                && self.collider_set[binding.handle].parent() == parent
+                && binding.spec.geometry.matches(&spec.geometry)
+            {
+                let handle = binding.handle;
                 let pose_dirty = pose_changed(binding.spec.pose, spec.pose);
                 let surface_dirty = binding.spec.surface != spec.surface;
-                let owner = self.collider_to_entity.get_mut(&binding.handle).unwrap();
+                let owner = self.collider_to_entity.get_mut(&handle).unwrap();
                 owner.particle_enabled = particle_enabled;
                 if pose_dirty || surface_dirty {
                     let mut material_dirty = false;
-                    let collider = &mut self.collider_set[binding.handle];
+                    let collider = &mut self.collider_set[handle];
                     if surface_dirty {
                         material_dirty = spec.surface.apply(collider);
                         owner.group = group;
@@ -124,35 +138,38 @@ impl PhysicsWorld2D {
                             collider.set_sensor(spec.surface.sensor);
                             owner.is_sensor = spec.surface.sensor;
                             owner.sensor_generation += 1;
-                            self.changed_sensors.insert(binding.handle);
+                            self.changed_sensors.insert(handle);
                         }
                         binding.spec.surface = spec.surface;
+                        mass_dirty = true;
                     }
                     if pose_dirty {
                         if parent.is_some() {
                             collider.set_position_wrt_parent(spec.pose);
+                            mass_dirty = true;
                         } else {
                             collider.set_position(spec.pose);
                         }
                         binding.spec.pose = spec.pose;
                     }
                     if material_dirty {
-                        self.collect_material_wakeups(binding.handle, &mut wake);
+                        self.collect_material_wakeups(handle, &mut wake);
                     }
                 }
                 if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry {
-                    self.edge_colliders.insert(binding.handle, Arc::clone(edge));
+                    self.edge_colliders.insert(handle, Arc::clone(edge));
                     binding.spec.geometry = spec.geometry;
+                    mass_dirty = true;
                 }
-                current.insert(slot, binding);
                 continue;
             }
 
             let shape = spec.geometry.build(frame, computed, slot);
-            if let Some(previous) = previous {
+            if let Some(previous) = current.remove(&slot) {
                 let replacing = shape.is_some() && self.collider_set[previous.handle].parent() == parent
                     && previous.spec.surface.sensor == spec.surface.sensor;
                 self.remove_collider(world, previous.handle, replacing.then_some(slot), events);
+                mass_dirty = true;
             }
             if let Some(shape) = shape {
                 let mut collider = spec.surface.build(shape, spec.pose);
@@ -175,23 +192,39 @@ impl PhysicsWorld2D {
                 }
                 if self.relative_joints.contact_owners.contains(&entity) { self.sync_contact_hooks(handle); }
                 current.insert(slot, ColliderBinding { handle, spec });
+                mass_dirty = true;
             }
         }
-        let surviving_chunk = current.range(ColliderSlot::Chunk([i32::MIN; 2])..).next().map(|(_, binding)| binding.spec.surface.sensor);
-        for (slot, binding) in previous {
-            // A contour may move to another owner chunk after a split or merge.
-            // Keep the old pair counted until the solver sees the new owner.
-            let replacing = matches!(slot, ColliderSlot::Chunk(_)) && surviving_chunk == Some(binding.spec.surface.sensor);
-            self.remove_collider(world, binding.handle, replacing.then_some(slot), events);
+        if seen.len() < current.len() {
+            let surviving_chunk = current.range(ColliderSlot::Chunk([i32::MIN; 2])..)
+                .find(|(slot, _)| seen.contains(slot))
+                .map(|(_, binding)| binding.spec.surface.sensor);
+            for &slot in current.keys() {
+                if !seen.contains(&slot) { stale.push(slot); }
+            }
+            for &slot in &stale {
+                let binding = current.remove(&slot).unwrap();
+                // A contour may move to another owner chunk after a split or merge.
+                // Keep the old pair counted until the solver sees the new owner.
+                let replacing = matches!(slot, ColliderSlot::Chunk(_)) && surviving_chunk == Some(binding.spec.surface.sensor);
+                self.remove_collider(world, binding.handle, replacing.then_some(slot), events);
+            }
+            mass_dirty = true;
+        }
+        if mass_dirty && let Some(parent) = parent {
+            self.mark_mass_properties_dirty(parent);
         }
         if !current.is_empty() {
             self.entity_to_colliders.insert(entity, current);
         }
         wake.sort_unstable_by_key(|handle| handle.into_raw_parts());
         wake.dedup();
-        for handle in wake {
+        for &handle in &wake {
             self.island_manager.wake_up(&mut self.rigid_body_set, handle, true);
         }
+        self.scratch.wake = wake;
+        self.scratch.seen_slots = seen;
+        self.scratch.stale_slots = stale;
     }
 
     fn collect_material_wakeups(&self, handle: ColliderHandle, wake: &mut Vec<RigidBodyHandle>) {

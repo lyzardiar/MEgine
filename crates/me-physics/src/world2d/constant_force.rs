@@ -9,19 +9,24 @@ mod tests;
 
 impl PhysicsWorld2D {
     pub(super) fn apply_constant_forces(&mut self, world: &mut World, dt: f32) {
+        if !super::has_live_component::<ConstantForce2D>(world) { return; }
         let mut query = world.query::<(Entity, &ConstantForce2D)>();
         for (entity, config) in query.iter(world) {
             if !config.enabled { continue; }
-            let Some(binding) = self.entity_to_body.get(&entity).filter(|binding| binding.frozen.is_none()) else { continue; };
-            let Some(body) = self.rigid_body_set.get_mut(binding.handle).filter(|body| body.is_enabled() && body.is_dynamic()) else { continue; };
-            let angle = f64::from(body.rotation().angle());
-            if !angle.is_finite() || !body.translation().is_finite() { continue; }
+            let Some((handle, lock_rotation)) = self.entity_to_body.get(&entity)
+                .filter(|binding| binding.frozen.is_none())
+                .map(|binding| (binding.handle, binding.config.lock_rotation)) else { continue; };
+            let Some((angle, translation_finite)) = self.rigid_body_set.get(handle)
+                .filter(|body| body.is_enabled() && body.is_dynamic())
+                .map(|body| (f64::from(body.rotation().angle()), body.translation().is_finite())) else { continue; };
+            if !angle.is_finite() || !translation_finite { continue; }
             let config = config.normalized();
-            body.recompute_mass_properties_from_colliders(&self.collider_set);
+            self.ensure_mass_properties(entity);
+            let body = &mut self.rigid_body_set[handle];
 
             let linear = linear_impulse(body, config, angle, f64::from(dt));
             if let Ok(impulse) = linear && impulse != Vec2::ZERO { body.apply_impulse(impulse, true); }
-            let angular = if binding.config.lock_rotation {
+            let angular = if lock_rotation {
                 Ok(0.0)
             } else {
                 checked_impulse(f64::from(config.torque) * f64::from(dt), body.mass_properties().effective_world_inv_inertia, body.angvel())

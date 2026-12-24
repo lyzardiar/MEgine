@@ -88,8 +88,10 @@ impl PhysicsWorld2D {
             self.buoyancy_reports.push(BuoyancyStepReport2D { step: self.fixed_steps + 1, ..Default::default() });
         }
         if !dt.is_finite() || dt <= 0.0 { return; }
+        if !self.buoyancy_capture_enabled && !super::has_live_component::<BuoyancyEffector2D>(world) { return; }
 
-        let mut hierarchy = HashMap::new();
+        let mut hierarchy = std::mem::take(&mut self.scratch.buoyancy_hierarchy);
+        hierarchy.clear();
         let mut query = world.query::<(Entity, &BuoyancyEffector2D)>();
         let mut liquids: Vec<_> = query.iter(world).filter_map(|(entity, config)| {
             let config = config.normalized();
@@ -98,6 +100,7 @@ impl PhysicsWorld2D {
             let id = self.buoyancy_capture_enabled.then(|| stable_id(world, entity)).flatten();
             Some(Liquid { entity, id, config, height: f64::from(source.height?) })
         }).collect();
+        self.scratch.buoyancy_hierarchy = hierarchy;
         if liquids.is_empty() && !self.buoyancy_capture_enabled { return; }
         liquids.sort_unstable_by_key(|liquid| order(world, liquid.entity));
 
@@ -111,8 +114,8 @@ impl PhysicsWorld2D {
 
         let gravity_down = f64::from((-self.gravity.y).max(0.0));
         for (entity, handle) in bodies {
+            self.ensure_mass_properties(entity);
             let body = &mut self.rigid_body_set[handle];
-            body.recompute_mass_properties_from_colliders(&self.collider_set);
             let mass = f64::from(body.mass());
             let center = body.center_of_mass();
             let linear = body.linvel();

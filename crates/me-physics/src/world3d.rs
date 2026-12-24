@@ -37,6 +37,23 @@ struct ColliderSpec {
 struct ColliderBinding3D {
     handle: ColliderHandle,
     spec: ColliderSpec,
+    aabb_dirty: bool,
+}
+
+#[derive(Default)]
+struct SyncScratch3D {
+    frames: HashMap<Entity, TransformFrame3D>,
+    entities: Vec<Entity>,
+    states: HashMap<Entity, EntityState>,
+    changed: HashSet<Entity>,
+    moved: HashSet<Entity>,
+    wake: Vec<Entity>,
+    removed_colliders: Vec<Entity>,
+    removed_bodies: Vec<Entity>,
+    refresh_handles: Vec<ColliderHandle>,
+    writeback_hierarchy: HashMap<Entity, TransformFrame3D>,
+    writeback_bodies: Vec<(usize, Entity, Pose)>,
+    transitions: Vec<Transition>,
 }
 
 #[derive(Clone, Copy)]
@@ -88,6 +105,7 @@ pub struct PhysicsWorld3D {
     removed_colliders: bool,
     diagnostics: HashSet<(Entity, Diagnostic)>,
     warned_gravity: bool,
+    scratch: SyncScratch3D,
 }
 
 impl Default for PhysicsWorld3D {
@@ -115,6 +133,7 @@ impl Default for PhysicsWorld3D {
             removed_colliders: false,
             diagnostics: HashSet::new(),
             warned_gravity: false,
+            scratch: SyncScratch3D::default(),
         }
     }
 }
@@ -171,14 +190,23 @@ impl PhysicsWorld3D {
         if self.diagnostics.insert((entity, code)) { tracing::warn!(?entity, "{message}"); }
     }
 
-    fn read_states(&mut self, world: &World, query: &mut PhysicsQuery3D, frames: &mut HashMap<Entity, TransformFrame3D>) -> (Vec<Entity>, HashMap<Entity, EntityState>) {
-        let mut entities: Vec<_> = query.iter(world).map(|(entity, order)| {
+    fn read_states(
+        &mut self,
+        world: &World,
+        query: &mut PhysicsQuery3D,
+        frames: &mut HashMap<Entity, TransformFrame3D>,
+        entities: &mut Vec<Entity>,
+        states: &mut HashMap<Entity, EntityState>,
+    ) {
+        entities.clear();
+        entities.extend(query.iter(world).map(|(entity, order)| {
             self.orders.insert(entity, order.map_or(u32::MAX, |order| order.0));
             entity
-        }).collect();
+        }));
         entities.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
-        let mut states = HashMap::with_capacity(entities.len());
-        for &entity in &entities {
+        states.clear();
+        states.reserve(entities.len());
+        for &entity in entities.iter() {
             let frame = hierarchy_transform(world, entity, frames);
             if !frame.active { continue; }
             let body = world.get::<RigidBody3D>(entity).copied().filter(|body| body.enabled);
@@ -212,13 +240,19 @@ impl PhysicsWorld3D {
             });
             states.insert(entity, EntityState { frame, body: body.map(RigidBody3D::sanitized), collider });
         }
-        (entities, states)
     }
 
-    fn cleanup_removed_or_inactive_3d(&mut self, states: &HashMap<Entity, EntityState>, changed: &mut HashSet<Entity>) {
-        let mut colliders: Vec<_> = self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider).is_none()).collect();
-        colliders.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
-        for entity in colliders {
+    fn cleanup_removed_or_inactive_3d(
+        &mut self,
+        states: &HashMap<Entity, EntityState>,
+        changed: &mut HashSet<Entity>,
+        removed_colliders: &mut Vec<Entity>,
+        removed_bodies: &mut Vec<Entity>,
+    ) {
+        removed_colliders.clear();
+        removed_colliders.extend(self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider).is_none()));
+        removed_colliders.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        for &entity in removed_colliders.iter() {
             let binding = self.entity_to_collider.remove(&entity).unwrap();
             self.collider_to_entity.remove(&binding.handle);
             self.collider_set.remove(binding.handle, &mut self.island_manager, &mut self.rigid_body_set, &mut self.soft_body_set, true);
@@ -226,14 +260,16 @@ impl PhysicsWorld3D {
             changed.insert(entity);
         }
 
-        let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
+        removed_bodies.clear();
+        removed_bodies.extend(self.entity_to_body.iter().filter_map(|(&entity, binding)| {
             let next_body = states.get(&entity).and_then(|state| state.body);
             next_body.is_none_or(|body| body.kind != binding.config.kind).then_some(entity)
-        }).collect();
-        bodies.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
-        for entity in bodies {
-            if let Some(collider) = self.collider_handle(entity) {
-                self.collider_set.set_parent(collider, None, &mut self.rigid_body_set);
+        }));
+        removed_bodies.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        for &entity in removed_bodies.iter() {
+            if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
+                self.collider_set.set_parent(binding.handle, None, &mut self.rigid_body_set);
+                binding.aabb_dirty = true;
             }
             let binding = self.entity_to_body.remove(&entity).unwrap();
             self.body_to_entity.remove(&binding.handle);
@@ -277,8 +313,10 @@ impl PhysicsWorld3D {
             let reparent = self.collider_set[handle].parent() != parent;
             if reparent { self.collider_set.set_parent(handle, parent, &mut self.rigid_body_set); }
             if previous == spec && !reparent { return false; }
+            let shape_dirty = spec.shape != previous.shape;
+            let offset_dirty = spec.offset != previous.offset;
             let collider = &mut self.collider_set[handle];
-            if spec.shape != previous.shape { collider.set_shape(spec.shape.rapier_shape()); }
+            if shape_dirty { collider.set_shape(spec.shape.rapier_shape()); }
             if spec.groups != previous.groups { collider.set_collision_groups(spec.groups); }
             if spec.is_sensor != previous.is_sensor {
                 collider.set_sensor(spec.is_sensor);
@@ -287,8 +325,9 @@ impl PhysicsWorld3D {
             if spec.friction != previous.friction { collider.set_friction(spec.friction); }
             if spec.restitution != previous.restitution { collider.set_restitution(spec.restitution); }
             if spec.density != previous.density { collider.set_density(spec.density); }
-            if reparent || spec.offset != previous.offset { collider.set_position_wrt_parent(relative); }
+            if reparent || offset_dirty { collider.set_position_wrt_parent(relative); }
             binding.spec = spec;
+            binding.aabb_dirty |= reparent || shape_dirty || offset_dirty;
         } else {
             let pose = if parent.is_some() { relative } else { frame.with_offset(spec.offset) };
             let collider = ColliderBuilder::new(spec.shape.rapier_shape()).position(pose).sensor(spec.is_sensor).density(spec.density)
@@ -298,7 +337,7 @@ impl PhysicsWorld3D {
                 Some(parent) => self.collider_set.insert_with_parent(collider, parent, &mut self.rigid_body_set),
                 None => self.collider_set.insert(collider),
             };
-            self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec });
+            self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec, aabb_dirty: true });
         }
         let handle = self.entity_to_collider[&entity].handle;
         self.collider_to_entity.insert(handle, ColliderOwner3D { entity, groups: spec.groups, is_sensor: spec.is_sensor });
@@ -307,33 +346,50 @@ impl PhysicsWorld3D {
 
     fn synchronize(&mut self, world: &mut World, query: &mut PhysicsQuery3D, dt: Option<f32>, transitions: &mut Vec<Transition>) {
         self.apply_settings(*world.resource::<PhysicsSettings3D>());
-        let mut frames = HashMap::new();
-        let (entities, states) = self.read_states(world, query, &mut frames);
+        let mut frames = std::mem::take(&mut self.scratch.frames);
+        let mut entities = std::mem::take(&mut self.scratch.entities);
+        let mut states = std::mem::take(&mut self.scratch.states);
+        let mut changed = std::mem::take(&mut self.scratch.changed);
+        let mut moved = std::mem::take(&mut self.scratch.moved);
+        let mut wake = std::mem::take(&mut self.scratch.wake);
+        let mut removed_colliders = std::mem::take(&mut self.scratch.removed_colliders);
+        let mut removed_bodies = std::mem::take(&mut self.scratch.removed_bodies);
+        frames.clear();
+        changed.clear();
+        moved.clear();
+        wake.clear();
+        self.read_states(world, query, &mut frames, &mut entities, &mut states);
         let joints = self.cleanup_invalid_joints_3d(world, &mut frames);
-        let mut changed = HashSet::new();
-        self.cleanup_removed_or_inactive_3d(&states, &mut changed);
+        self.cleanup_removed_or_inactive_3d(&states, &mut changed, &mut removed_colliders, &mut removed_bodies);
         for &entity in &entities {
             let Some(state) = states.get(&entity) else { continue; };
             if let Some(config) = state.body && self.sync_body(entity, config, state.frame.pose()) { changed.insert(entity); }
             if let Some(spec) = state.collider && self.sync_collider(entity, spec, state.frame) { changed.insert(entity); }
         }
-        let mut wake = self.overlaps.neighbors_to_wake(&changed);
+        wake.extend(self.overlaps.neighbors_to_wake(&changed));
         if dt.is_some() {
             self.overlaps.close_invalid(world, &self.orders,
                 |entity| self.entity_to_collider.get(&entity).and_then(|binding| self.collider_to_entity.get(&binding.handle)).copied(), transitions);
         }
-        let mut moved = HashSet::new();
-        for entity in &entities {
-            if let Some(state) = states.get(entity) && self.push_transform(*entity, state.frame, dt) { moved.insert(*entity); }
+        for &entity in &entities {
+            if let Some(state) = states.get(&entity) && self.push_transform(entity, state.frame, dt) { moved.insert(entity); }
         }
         wake.extend(self.overlaps.neighbors_to_wake(&moved));
-        wake.extend(changed);
-        wake.extend(moved);
+        wake.extend(changed.iter().copied());
+        wake.extend(moved.iter().copied());
         wake.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
         wake.dedup();
-        for entity in wake { self.wake_body(entity); }
+        for &entity in &wake { self.wake_body(entity); }
         self.sync_joints_3d(joints, dt.is_some(), transitions);
         self.diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
+        self.scratch.frames = frames;
+        self.scratch.entities = entities;
+        self.scratch.states = states;
+        self.scratch.changed = changed;
+        self.scratch.moved = moved;
+        self.scratch.wake = wake;
+        self.scratch.removed_colliders = removed_colliders;
+        self.scratch.removed_bodies = removed_bodies;
     }
 
     fn push_transform(&mut self, entity: Entity, frame: TransformFrame3D, dt: Option<f32>) -> bool {
@@ -350,14 +406,16 @@ impl PhysicsWorld3D {
                 }
             } else if externally_moved {
                 self.rigid_body_set[binding.handle].set_position(pose, true);
+                if let Some(collider) = self.entity_to_collider.get_mut(&entity) { collider.aabb_dirty = true; }
             }
             binding.observed_pose = pose;
             return externally_moved;
         }
-        if let Some(binding) = self.entity_to_collider.get(&entity) {
+        if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
             let pose = frame.with_offset(binding.spec.offset);
             if pose_changed(*self.collider_set[binding.handle].position(), pose) {
                 self.collider_set[binding.handle].set_position(pose);
+                binding.aabb_dirty = true;
                 return true;
             }
         }
@@ -365,19 +423,33 @@ impl PhysicsWorld3D {
     }
 
     fn refresh_queries(&mut self) {
-        let mut handles: Vec<_> = self.collider_to_entity.keys().copied().collect();
+        let mut handles = std::mem::take(&mut self.scratch.refresh_handles);
+        handles.clear();
+        handles.extend(self.collider_to_entity.keys().copied());
         handles.sort_unstable_by_key(|handle| handle.into_raw_parts());
-        for handle in handles {
+        for &handle in &handles {
+            let mut pose_dirty = false;
             let collider = &self.collider_set[handle];
             if let (Some(parent), Some(relative)) = (collider.parent(), collider.position_wrt_parent()) {
                 let pose = *self.rigid_body_set[parent].position() * *relative;
-                if pose_changed(*collider.position(), pose) { self.collider_set[handle].set_position(pose); }
+                if pose_changed(*collider.position(), pose) {
+                    self.collider_set[handle].set_position(pose);
+                    pose_dirty = true;
+                }
             }
-            let aabb = self.collider_set[handle].compute_aabb();
-            if aabb.mins.is_finite() && aabb.maxs.is_finite() {
-                self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+            let entity = self.collider_to_entity[&handle].entity;
+            let dirty = pose_dirty || self.entity_to_collider.get(&entity).is_none_or(|binding| binding.aabb_dirty);
+            if dirty {
+                let aabb = self.collider_set[handle].compute_aabb();
+                if aabb.mins.is_finite() && aabb.maxs.is_finite() {
+                    self.broad_phase.set_aabb(&self.integration_parameters, handle, aabb);
+                }
+                if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
+                    binding.aabb_dirty = false;
+                }
             }
         }
+        self.scratch.refresh_handles = handles;
     }
 
     fn step_rapier_3d(&mut self, dt: f32, collector: &EventCollector3D) {
@@ -390,14 +462,17 @@ impl PhysicsWorld3D {
     }
 
     fn writeback(&mut self, world: &mut World) {
-        let mut hierarchy = HashMap::new();
-        let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
+        let mut hierarchy = std::mem::take(&mut self.scratch.writeback_hierarchy);
+        let mut bodies = std::mem::take(&mut self.scratch.writeback_bodies);
+        hierarchy.clear();
+        bodies.clear();
+        bodies.extend(self.entity_to_body.iter().filter_map(|(&entity, binding)| {
             let body = &self.rigid_body_set[binding.handle];
             (!body.is_fixed() && !body.is_sleeping()).then(|| (hierarchy_transform(world, entity, &mut hierarchy).depth, entity, *body.position()))
-        }).collect();
+        }));
         bodies.sort_unstable_by_key(|&(depth, entity, _)| (depth, order_key(&self.orders, entity)));
         hierarchy.clear();
-        for (_, entity, pose) in bodies {
+        for &(_, entity, pose) in &bodies {
             let Some(local) = world.get::<LocalTransform>(entity).copied() else { continue; };
             let frame = hierarchy_transform(world, entity, &mut hierarchy);
             let parent = world.get::<ParentEntity>(entity).map_or_else(TransformFrame3D::default, |link| hierarchy_transform(world, link.0, &mut hierarchy));
@@ -409,6 +484,8 @@ impl PhysicsWorld3D {
             }
             self.entity_to_body.get_mut(&entity).unwrap().observed_pose = observed;
         }
+        self.scratch.writeback_hierarchy = hierarchy;
+        self.scratch.writeback_bodies = bodies;
     }
 }
 
@@ -464,12 +541,15 @@ pub fn sync_bodies_and_colliders_3d(world: &mut World) {
 pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery3D) {
     let dt = world.resource::<Time>().fixed_dt.max(1e-4);
     world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld3D>| {
-        let mut transitions = Vec::new();
+        let mut transitions = std::mem::take(&mut physics.scratch.transitions);
+        transitions.clear();
         physics.synchronize(world, query, Some(dt), &mut transitions);
         let collector = EventCollector3D::default();
         physics.step_rapier_3d(dt, &collector);
         physics.collect_events(collector, &mut transitions);
-        world.resource_mut::<PhysicsEvents3D>().append_step(transitions, &physics.orders);
+        world.resource_mut::<PhysicsEvents3D>().append_step(&mut transitions, &physics.orders);
+        transitions.clear();
+        physics.scratch.transitions = transitions;
         physics.writeback(world);
         physics.orders.retain(|entity, _| world.get_entity(*entity).is_ok());
     });

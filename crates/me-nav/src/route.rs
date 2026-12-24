@@ -1,4 +1,4 @@
-use std::{cmp::Reverse, collections::BinaryHeap};
+use std::{cmp::Reverse, collections::{BinaryHeap, HashMap, hash_map::Entry}};
 
 use me_base::Vec3;
 
@@ -29,20 +29,24 @@ fn midpoint(a: Vec3, b: Vec3) -> Vec3 {
 }
 
 pub(super) fn search(mesh: &NavMesh3D, start: SurfacePoint, end: SurfacePoint) -> Option<Vec<Portal>> {
-    let mut nodes = vec![Node { g: f64::INFINITY, entry: Vec3::ZERO, parent: u32::MAX, portal: None, open: None }; mesh.polygons().len()];
+    if start.poly == end.poly { return Some(Vec::new()); }
+    let mut nodes: HashMap<u32, Node> = HashMap::new();
     let first = quant_um(distance_squared(start.position, end.position).sqrt());
-    nodes[start.poly as usize] = Node { g: 0.0, entry: start.position, parent: start.poly, portal: None, open: Some(first) };
+    nodes.insert(start.poly, Node { g: 0.0, entry: start.position, parent: start.poly, portal: None, open: Some(first) });
     let mut pending = BinaryHeap::from([Reverse((first, start.poly))]);
     while let Some(Reverse((key, id))) = pending.pop() {
-        let current = nodes[id as usize];
-        if current.open != Some(key) { continue; }
-        nodes[id as usize].open = None;
+        let current = {
+            let node = nodes.get_mut(&id)?;
+            if node.open != Some(key) { continue; }
+            node.open = None;
+            *node
+        };
         if id == end.poly {
             let mut path = Vec::new();
             let mut cursor = id;
             while cursor != start.poly {
                 if path.len() == nodes.len() { return None; }
-                let node = &nodes[cursor as usize];
+                let node = nodes.get(&cursor)?;
                 path.push(node.portal?);
                 cursor = node.parent;
             }
@@ -59,10 +63,17 @@ pub(super) fn search(mesh: &NavMesh3D, start: SurfacePoint, end: SurfacePoint) -
             let h = distance_squared(middle, end.position).sqrt();
             let mut g = current.g + distance_squared(current.entry, middle).sqrt();
             if other == end.poly { g += h; }
-            let next = &mut nodes[other as usize];
-            if next.portal.is_some() && (quant_um(g), id) >= (quant_um(next.g), next.parent) { continue; }
             let key = quant_um(if other == end.poly { g } else { g + h });
-            *next = Node { g, entry: middle, parent: id, portal: Some(Portal { right, left, next_poly: other }), open: Some(key) };
+            match nodes.entry(other) {
+                Entry::Occupied(mut entry) => {
+                    let next = entry.get_mut();
+                    if next.portal.is_some() && (quant_um(g), id) >= (quant_um(next.g), next.parent) { continue; }
+                    *next = Node { g, entry: middle, parent: id, portal: Some(Portal { right, left, next_poly: other }), open: Some(key) };
+                }
+                Entry::Vacant(entry) => {
+                    entry.insert(Node { g, entry: middle, parent: id, portal: Some(Portal { right, left, next_poly: other }), open: Some(key) });
+                }
+            }
             pending.push(Reverse((key, other)));
         }
     }

@@ -101,8 +101,8 @@ impl Default for TrailRuntime {
 
 impl TrailRuntime {
     pub(super) fn clear(&mut self) {
-        self.histories = HashMap::new();
-        self.pool = PointPool::default();
+        self.histories.clear();
+        self.pool.clear();
         self.points_dropped_budget = 0;
     }
 
@@ -250,6 +250,12 @@ struct PointNode {
 }
 
 impl PointPool {
+    fn clear(&mut self) {
+        self.nodes.clear();
+        self.free = None;
+        self.retained = 0;
+    }
+
     fn insert(&mut self, point: ParticleTrailPoint2D) -> usize {
         let node = PointNode { point, next: None };
         let index = if let Some(index) = self.free {

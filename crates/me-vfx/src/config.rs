@@ -341,6 +341,30 @@ impl ParticleSystem2D {
     pub fn sample_size_curve(&self, t: f32) -> f32 { sample_size_curve(&self.size_curve, t) }
 
     pub fn sample_color_gradient(&self, t: f32) -> [f32; 4] { sample_color_gradient(&self.color_gradient, t) }
+
+    pub(crate) fn eq_ignoring_max_particles(&self, other: &Self) -> bool {
+        let Self {
+            enabled, play_on_awake, duration, looping, prewarm, rate_per_second, bursts, max_particles: _,
+            ring_buffer, shape, direction_degrees, start_speed, lifetime, acceleration, start_size, size_curve,
+            start_color, color_gradient, seed, simulation_space, sprite_guid, sprite_path, sprite_slice_id,
+            sorting_layer, order_in_layer, sort_mode, blend_mode, light_mode, flipbook, collision, trigger_only,
+            sub_emitters, noise, limit_velocity, trails,
+        } = self;
+        *enabled == other.enabled && *play_on_awake == other.play_on_awake && *duration == other.duration
+            && *looping == other.looping && *prewarm == other.prewarm && *rate_per_second == other.rate_per_second
+            && *bursts == other.bursts && *ring_buffer == other.ring_buffer && *shape == other.shape
+            && *direction_degrees == other.direction_degrees && *start_speed == other.start_speed
+            && *lifetime == other.lifetime && *acceleration == other.acceleration && *start_size == other.start_size
+            && *size_curve == other.size_curve && *start_color == other.start_color
+            && *color_gradient == other.color_gradient && *seed == other.seed
+            && *simulation_space == other.simulation_space && *sprite_guid == other.sprite_guid
+            && *sprite_path == other.sprite_path && *sprite_slice_id == other.sprite_slice_id
+            && *sorting_layer == other.sorting_layer && *order_in_layer == other.order_in_layer
+            && *sort_mode == other.sort_mode && *blend_mode == other.blend_mode && *light_mode == other.light_mode
+            && *flipbook == other.flipbook && *collision == other.collision && *trigger_only == other.trigger_only
+            && *sub_emitters == other.sub_emitters && *noise == other.noise
+            && *limit_velocity == other.limit_velocity && *trails == other.trails
+    }
 }
 
 pub(crate) fn invalid(field: impl fmt::Display, reason: ParticleValidationReason) -> ParticleValidationError {
