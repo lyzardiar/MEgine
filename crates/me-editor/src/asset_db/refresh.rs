@@ -308,6 +308,7 @@ impl EditorState {
         }
         self.project_sprite_sources = snapshot.sprites;
         self.script_ui.invalidate_assets();
+        self.project_textures.invalidate();
         self.sprite_normal_runtime.clear();
         self.asset_index_revision = self.asset_index_revision.wrapping_add(1);
         crate::physics_material_2d::install(self, snapshot.catalog.physics_materials_2d);
