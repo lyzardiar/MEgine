@@ -1,9 +1,12 @@
 //! Game View pointer, wheel, keyboard and text input.
 
+mod anchor;
 pub(crate) mod camera;
 pub(crate) mod resolution;
 mod text;
 pub(crate) mod touch;
+#[cfg(test)]
+pub(crate) use anchor::editor_anchor;
 pub(crate) use text::reverse_tab_fixed_steps_and_lifecycle_replay;
 
 use crate::controls_ctx::{find_named_rect, hover_name};
@@ -718,39 +721,7 @@ impl crate::NativeEditorRunner {
             let mut request = self.app.world.resource::<CanvasRuntime>().nav_ime_request(&self.app.world);
             request.cursor_area_px = request.cursor_area_px.map(local);
             let cursor = [self.cursor_phys.0 as f32 - origin.x, self.cursor_phys.1 as f32 - origin.y];
-            let editor_anchor = self.last_tree.as_ref().and_then(|tree| {
-                if self.editor_state.active_modal == crate::state::ActiveModal::SceneOpen {
-                    return crate::workspace::find_rect(tree, "SceneOpenSearch").map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if self.editor_state.active_modal == crate::state::ActiveModal::SceneSaveAs {
-                    return crate::workspace::find_rect(tree, "SceneSaveAsName::caret").map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if crate::component_search::active(self.editor_state.open_menu) {
-                    return crate::workspace::find_rect(tree, "AddCompSearchInput::caret").or_else(|| crate::workspace::find_rect(tree, crate::component_search::INPUT)).map(|rect| [rect.x, rect.y, rect.width, rect.height]);
-                }
-                if self.editor_state.external_projects.routed() {
-                    return self.editor_state.external_projects.ime_field().and_then(|field| crate::workspace::find_rect(tree, field)).map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if crate::inspector_2d::sprite_browser::search_owner(&self.editor_state).is_some() {
-                    return crate::workspace::find_rect(tree, "SpriteBrowserSearch::caret").map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if let Some(field) = crate::inspector_font_ui::ime_field(&self.editor_state) {
-                    return crate::workspace::find_rect(tree, field).map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if self.editor_state.focused_input == crate::state::FocusedInput::CameraStackSearch {
-                    return crate::workspace::find_rect(tree, crate::inspector_camera_stack_2d::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if crate::render_texture_actions::is_open(&self.editor_state) {
-                    return crate::workspace::find_rect(tree, crate::render_texture_actions::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if crate::inspector_camera_follow_2d::picker::is_open(&self.editor_state) {
-                    return crate::workspace::find_rect(tree, crate::inspector_camera_follow_2d::picker::SEARCH).map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                if let Some(id) = crate::inspector_2d::text_edit::caret_id(&self.editor_state) {
-                    return crate::workspace::find_rect(tree, id).map(|r| [r.x, r.y, r.width, r.height]);
-                }
-                crate::rule_tile_ui::ime_anchor(tree, &self.editor_state)
-            });
+            let editor_anchor = self.last_tree.as_ref().and_then(|tree| anchor::editor_anchor(tree, &self.editor_state));
             self.editor_state.sync_game_text_window(window, &self.app, cursor, request, editor_anchor.map(local));
         }
     }

@@ -9,7 +9,7 @@ use me_ui_bridge::{CanvasImeRequest, CanvasNavInput, CanvasRuntime};
 use winit::event::Ime;
 use winit::window::Window;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum TextOwner {
     ProjectName(u8),
     SceneOpen,
@@ -19,6 +19,7 @@ enum TextOwner {
     Editor(FocusedInput),
     FontPanel(&'static str),
     ExternalPath,
+    ColorPicker(usize),
     Game(Entity),
 }
 
@@ -31,6 +32,7 @@ pub(super) struct GameTextInput {
     owner: Option<TextOwner>,
     ime: ImeSession<TextOwner>,
     caret: Option<([f64; 2], [f64; 2])>,
+    last_ime_anchor: Option<[f32; 4]>,
     preedit: Option<Preedit>,
     typed_before_preedit: Option<usize>,
     preedit_cleared: bool,
@@ -86,6 +88,7 @@ impl EditorState {
         if self.active_modal == crate::state::ActiveModal::SceneSaveAs { return Some(TextOwner::SceneSaveAs); }
         if crate::state::tag_layers::active(self) { return crate::state::tag_layers::ime_owner(self).map(TextOwner::ProjectName); }
         if self.external_projects.routed() { return self.external_projects.ime_active().then_some(TextOwner::ExternalPath); }
+        if let Some(channel) = crate::color_picker::wheel::ime_field(self) { return Some(TextOwner::ColorPicker(channel)); }
         if self.game_captured() {
             return request.allowed.then(|| app.world.resource::<CanvasRuntime>().focused_input()).flatten().map(TextOwner::Game);
         }
@@ -115,7 +118,10 @@ impl EditorState {
     pub(crate) fn route_native_ime(&mut self, app: &mut App, event: Ime) {
         if self.game_input.actions.listening(&app.world) { return; }
         let owner = self.text_owner(app, app.world.resource::<CanvasRuntime>().nav_ime_request(&app.world));
-        if event == Ime::Enabled { self.game_input.text.caret = None; }
+        if event == Ime::Enabled {
+            self.game_input.text.caret = None;
+            self.game_input.text.last_ime_anchor = None;
+        }
         if owner != self.game_input.text.owner || !self.game_input.text.ime.accepts(owner, &event) { return; }
         match owner {
             Some(TextOwner::Game(_)) => {
@@ -185,6 +191,12 @@ impl EditorState {
                 Ime::Disabled => self.external_projects.set_preedit(String::new()),
                 Ime::Enabled => unreachable!(),
             },
+            Some(TextOwner::ColorPicker(_)) => match event {
+                Ime::Preedit(text, cursor) => self.color_wheel.set_ime_preedit(text, cursor),
+                Ime::Commit(text) => self.color_wheel.commit_ime(&text),
+                Ime::Disabled => self.color_wheel.clear_ime(),
+                Ime::Enabled => unreachable!(),
+            },
             None => {}
         }
     }
@@ -197,7 +209,11 @@ impl EditorState {
             let input = &mut self.game_input.text;
             input.ime = ImeSession::default();
             input.caret = None;
+            input.last_ime_anchor = None;
             self.ime_preedit.clear();
+            if matches!(previous, Some(TextOwner::ColorPicker(_))) {
+                self.color_wheel.clear_ime();
+            }
         }
         (previous, owner)
     }
@@ -212,21 +228,33 @@ impl EditorState {
         let (previous, owner) = self.sync_text_owner(app, request);
         let input = &mut self.game_input.text;
         let switched = input.native_window.replace(window.id()) != Some(window.id());
-        if switched { input.caret = None; }
+        if switched {
+            input.caret = None;
+            input.last_ime_anchor = None;
+        }
         let changed = previous != owner || switched;
         if changed {
             if previous.is_some() { window.set_ime_allowed(false); }
             if owner.is_some() { window.set_ime_allowed(true); }
         }
-        let physical = match owner {
-            Some(TextOwner::Game(_)) => request.cursor_area_px,
-            Some(TextOwner::ProjectName(_) | TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath | TextOwner::SpriteSearch(_)) if editor_anchor.is_some() => editor_anchor,
-            Some(TextOwner::ProjectName(_) | TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_) | TextOwner::ExternalPath | TextOwner::SpriteSearch(_)) if changed => Some([cursor[0], cursor[1], 0.0, 0.0]),
-            _ => return,
+        let (physical, anchor_changed) = match owner {
+            Some(TextOwner::Game(_)) => {
+                input.last_ime_anchor = None;
+                (request.cursor_area_px, false)
+            }
+            Some(_) => {
+                let anchor_changed = editor_anchor != input.last_ime_anchor;
+                input.last_ime_anchor = editor_anchor;
+                (editor_anchor.or_else(|| changed.then_some([cursor[0], cursor[1], 0.0, 0.0])), anchor_changed)
+            }
+            None => {
+                input.last_ime_anchor = None;
+                return;
+            }
         };
         let caret = physical.map(|area| logical_candidate_area(area, window.scale_factor()));
         let input = &mut self.game_input.text;
-        if caret != input.caret {
+        if caret != input.caret || ((changed || anchor_changed) && caret.is_some()) {
             input.caret = caret;
             if let Some(area) = caret { set_ime_cursor_area(window, area); }
         }
@@ -235,4 +263,6 @@ impl EditorState {
 
 #[allow(dead_code, unused_imports)]
 mod tests;
+#[cfg(test)]
+mod ime_anchor_tests;
 pub(crate) use tests::reverse_tab_fixed_steps_and_lifecycle_replay;

@@ -30,6 +30,8 @@ pub(crate) struct Wheel {
     mode: Mode,
     palette: Palette,
     notice: Option<&'static str>,
+    ime_preedit: String,
+    ime_preedit_cursor: Option<(usize, usize)>,
     pub(super) generation: u64,
 }
 
@@ -42,9 +44,36 @@ pub(crate) fn active(state: &EditorState) -> bool {
         Some(ColorTarget::Canvas(Image | Text | Sprite | Normal | Hover | Press | Disabled | Focus | InputNormal | InputFocused | InputDisabled | InputCaret | InputSelection | Standard(_))))
 }
 
+pub(crate) fn ime_field(state: &EditorState) -> Option<usize> {
+    active(state).then(|| state.color_wheel.draft.as_ref().map(|d| d.channel)).flatten()
+}
+
+pub(crate) fn ime_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 4]> {
+    let id = FIELDS.get(ime_field(state)?)?;
+    let rect = find_named_rect(tree, &format!("{id}::caret")).or_else(|| find_named_rect(tree, id))?;
+    Some([rect.x, rect.y, rect.width, rect.height])
+}
+
 impl Wheel {
     fn field_error(&self, color: [f32; 4]) -> Option<&'static str> {
         self.draft.as_ref()?.parse(self.mode, color, self.hsv(color)).err()
+    }
+
+    pub(crate) fn set_ime_preedit(&mut self, text: String, cursor: Option<(usize, usize)>) {
+        self.ime_preedit = text;
+        self.ime_preedit_cursor = cursor;
+    }
+
+    pub(crate) fn clear_ime(&mut self) {
+        self.ime_preedit.clear();
+        self.ime_preedit_cursor = None;
+    }
+
+    pub(crate) fn commit_ime(&mut self, text: &str) {
+        self.clear_ime();
+        if let Some(draft) = &mut self.draft {
+            draft.insert(text);
+        }
     }
 
     pub(crate) fn reset_interaction(&mut self) {
@@ -55,6 +84,7 @@ impl Wheel {
         self.selection_drag = None;
         self.sampling = false;
         self.notice = None;
+        self.clear_ime();
         self.palette.clear_selection();
     }
 
@@ -90,6 +120,7 @@ fn commit(state: &mut EditorState, app: &mut App) -> bool {
     let Ok(edit) = draft.parse(state.color_wheel.mode, color, hsv) else { return false };
     state.color_wheel.draft = None;
     state.color_wheel.selection_drag = None;
+    state.color_wheel.clear_ime();
     if let Some(edit) = edit {
         if let Some([h, s, _]) = edit.hsv {
             state.color_wheel.hue = h;
@@ -148,7 +179,10 @@ pub(crate) fn blur(state: &mut EditorState, app: &mut App) {
     finish(state, app, false);
     state.color_wheel.selection_drag = None;
     state.color_wheel.sampling = false;
-    if state.color_wheel.draft.is_none() { state.close_menus(); }
+    if state.color_wheel.draft.is_none() {
+        state.color_wheel.clear_ime();
+        state.close_menus();
+    }
 }
 
 pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<'_>, ctrl: bool, shift: bool) -> bool {
@@ -157,10 +191,16 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
     use KeyCode::*;
     if input.code == Some(Escape) {
         state.color_wheel.selection_drag = None;
+        if !state.color_wheel.ime_preedit.is_empty() {
+            state.color_wheel.clear_ime();
+            return true;
+        }
+        state.color_wheel.clear_ime();
         if state.color_wheel.draft.take().is_none() && !std::mem::take(&mut state.color_wheel.sampling) { blur(state, app); }
         return true;
     }
     if state.color_wheel.drag.is_some() { return true; }
+    let composing = !state.color_wheel.ime_preedit.is_empty();
     let Some(draft) = &mut state.color_wheel.draft else {
         match input.code {
             Some(KeyZ | KeyY) if ctrl => return false,
@@ -171,6 +211,7 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         }
         return true;
     };
+    if composing { return true; }
     match input.code {
         Some(Enter | NumpadEnter | Tab) => {
             let next = (draft.channel + if shift { FIELDS.len() - 1 } else { 1 }) % FIELDS.len();
@@ -224,6 +265,7 @@ fn edit_key(
 fn focus(state: &mut EditorState, app: &App, channel: usize) {
     let color = current_color(app, state);
     let wheel = &mut state.color_wheel;
+    wheel.clear_ime();
     wheel.draft = Some(Draft::new(channel, wheel.mode.display(color, wheel.hsv(color), channel)));
 }
 
@@ -302,6 +344,8 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
         && field == Some(draft.channel)
     {
         if let Some(rect) = find_named_rect(tree, &format!("{id}::editor")) {
+            wheel.ime_preedit.clear();
+            wheel.ime_preedit_cursor = None;
             place_caret(draft, rect, x, false);
             wheel.selection_drag = Some(rect);
         }
@@ -374,11 +418,37 @@ fn place_caret(draft: &mut Draft, rect: UiRect, x: f32, extend: bool) {
     draft.edit.move_to(&draft.value, low, extend);
 }
 
-fn draw_draft(tree: &mut UiTree, input: UiNodeId, id: &str, draft: &Draft, field_width: f32) {
+fn clamp_boundary(text: &str, offset: usize) -> usize {
+    let mut index = offset.min(text.len());
+    while index > 0 && !text.is_char_boundary(index) { index -= 1; }
+    index
+}
+
+fn char_to_byte(text: &str, index: usize) -> usize {
+    text.char_indices().nth(index).map_or(text.len(), |(offset, _)| offset)
+}
+
+fn draw_draft(tree: &mut UiTree, input: UiNodeId, id: &str, draft: &Draft, field_width: f32, preedit: &str, preedit_cursor: Option<(usize, usize)>) {
     let width = field_width - 2.0 * FIELD_PADDING;
-    let caret = prefix_width(&draft.value, draft.edit.caret());
-    let content = field_text_width(&draft.value);
-    let scroll = draft.scroll_x.get().min(caret).max(caret - width + 1.0)
+    let selection = draft.edit.selection();
+    let (display, caret_x, preedit_span) = if preedit.is_empty() {
+        let caret = prefix_width(&draft.value, draft.edit.caret());
+        (draft.value.clone(), caret, None)
+    } else {
+        let start = char_to_byte(&draft.value, selection.start);
+        let end = char_to_byte(&draft.value, selection.end);
+        let mut shown = String::with_capacity(draft.value.len() + preedit.len());
+        shown.push_str(&draft.value[..start]);
+        shown.push_str(preedit);
+        shown.push_str(&draft.value[end..]);
+        let preedit_start_x = field_text_width(&draft.value[..start]);
+        let preedit_w = field_text_width(preedit);
+        let cursor_byte = preedit_cursor.map_or(preedit.len(), |(_, c)| clamp_boundary(preedit, c));
+        let caret = preedit_start_x + field_text_width(&preedit[..cursor_byte]);
+        (shown, caret, Some((preedit_start_x, preedit_w)))
+    };
+    let content = field_text_width(&display);
+    let scroll = draft.scroll_x.get().min(caret_x).max(caret_x - width + 1.0)
         .clamp(0.0, (content - width + 1.0).max(0.0));
     draft.scroll_x.set(scroll);
     let viewport = tree.spawn(format!("{id}::editor"), WidgetKind::Panel, UiStyle {
@@ -387,8 +457,7 @@ fn draw_draft(tree: &mut UiTree, input: UiNodeId, id: &str, draft: &Draft, field
     });
     tree.add_child(input, viewport);
 
-    let selection = draft.edit.selection();
-    if !selection.is_empty() {
+    if preedit.is_empty() && !selection.is_empty() {
         let start = prefix_width(&draft.value, selection.start);
         let mark = tree.spawn(format!("{id}::selection"), WidgetKind::Panel, UiStyle {
             absolute_pos: Some([start - scroll, 2.0]),
@@ -397,14 +466,21 @@ fn draw_draft(tree: &mut UiTree, input: UiNodeId, id: &str, draft: &Draft, field
         });
         tree.add_child(viewport, mark);
     }
-    let text = tree.spawn(format!("{id}::value"), WidgetKind::Label { text: draft.value.clone(), font_size: FIELD_FONT_SIZE },
+    let text = tree.spawn(format!("{id}::value"), WidgetKind::Label { text: display, font_size: FIELD_FONT_SIZE },
         UiStyle {
             absolute_pos: Some([-scroll, 0.0]), width: Some(content.max(width) + 2.0), height: Some(FIELD_HEIGHT),
             font: FontKind::Mono, text_color: pk::HI, text_align: TextAlign::Left, hit_test_transparent: true, ..Default::default()
         });
     tree.add_child(viewport, text);
+    if let Some((start_x, span_w)) = preedit_span {
+        let underline = tree.spawn(format!("{id}::preedit"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([start_x - scroll, FIELD_HEIGHT - 3.0]), width: Some(span_w), height: Some(1.0),
+            fill_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(viewport, underline);
+    }
     let cursor = tree.spawn(format!("{id}::caret"), WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([caret - scroll, 3.0]), width: Some(1.0), height: Some(FIELD_HEIGHT - 6.0),
+        absolute_pos: Some([caret_x - scroll, 3.0]), width: Some(1.0), height: Some(FIELD_HEIGHT - 6.0),
         fill_color: pk::HI, hit_test_transparent: true, ..Default::default()
     });
     tree.add_child(viewport, cursor);
@@ -416,17 +492,19 @@ fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], 
     let draft = wheel.draft.as_ref().filter(|d| d.channel == channel);
     let hsv = wheel.hsv(rgba);
     let value = draft.map_or_else(|| wheel.mode.display(rgba, hsv, channel), |d| d.value.clone());
+    let preedit = if draft.is_some() { wheel.ime_preedit.as_str() } else { "" };
+    let preedit_cursor = if draft.is_some() { wheel.ime_preedit_cursor } else { None };
     let border = if draft.is_some_and(|d| d.parse(wheel.mode, rgba, hsv).is_err()) { pk::ERR }
         else if draft.is_some() || state.hovered == id { pk::IC_CANVAS } else { pk::INPUT_BORDER };
     let width = if channel == 4 { 92.0 } else { 52.0 };
     // Keep the field's TextInput identity. The focused viewport paints its text and movable caret.
-    let input = tree.spawn(id, WidgetKind::TextInput { value, placeholder: String::new(), focused: draft.is_some(), ime_preedit: String::new() },
+    let input = tree.spawn(id, WidgetKind::TextInput { value, placeholder: String::new(), focused: draft.is_some(), ime_preedit: preedit.to_owned() },
         UiStyle { width: Some(width), height: Some(FIELD_HEIGHT), font: FontKind::Mono, font_size: FIELD_FONT_SIZE,
         text_color: if draft.is_some() { [0.0; 4] } else { pk::HI }, text_align: TextAlign::Left,
         padding: FIELD_PADDING, clip_children: true, fill_color: pk::TITLE,
         border_color: border, border_width: 1.0, corner_radius: 2.0, flex_shrink: 0.0, ..Default::default() });
     tree.add_child(row, input);
-    if let Some(draft) = draft { draw_draft(tree, input, id, draft, width); }
+    if let Some(draft) = draft { draw_draft(tree, input, id, draft, width, preedit, preedit_cursor); }
 }
 
 pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &EditorState, anchor: UiRect, win: [f32; 2]) {

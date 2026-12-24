@@ -139,6 +139,11 @@ impl UiPainter {
                 1 => &mut out.overlay_text_quads,
                 _ => &mut out.text_quads,
             };
+            let target_sdf = match layer {
+                2 => &mut out.popup_sdf_rects,
+                1 => &mut out.overlay_sdf_rects,
+                _ => &mut out.sdf_rects,
+            };
             let st = &node.style;
             let [pl, _, pr, _] = st.padding_sides();
             let inset = UiRect {
@@ -208,7 +213,7 @@ impl UiPainter {
                 } => {
                     let (shown, color) = if value.is_empty() && ime_preedit.is_empty() {
                         (std::borrow::Cow::Borrowed(placeholder.as_str()), [0.46, 0.50, 0.58, 1.0])
-                    } else if *focused && explicit {
+                    } else if *focused {
                         (std::borrow::Cow::Owned(format!("{value}{ime_preedit}|")), st.text_color)
                     } else {
                         (std::borrow::Cow::Borrowed(value.as_str()), st.text_color)
@@ -216,6 +221,38 @@ impl UiPainter {
                     let size = if st.font_size > 0.0 { st.font_size } else { 12.5 };
                     let rect = if explicit { inset } else { r };
                     run(&shown, st.font, size, st.text_align, rect, color, target_text);
+                    if *focused && !ime_preedit.is_empty() {
+                        let phys_size = size * s;
+                        let phys_rect = scale_rect(rect, s);
+                        let max_w = (phys_rect.width - if explicit { 0.0 } else { 4.0 }).max(16.0);
+                        let prefix_w = if value.is_empty() {
+                            0.0
+                        } else {
+                            ctx.text_engine.measure_with(value, phys_size, st.font, max_w).width
+                        };
+                        let preedit_w = ctx.text_engine.measure_with(ime_preedit, phys_size, st.font, max_w).width;
+                        let line_h = (phys_size * 1.35).max(phys_size + 2.0);
+                        let start_x = phys_rect.x + if explicit { 0.0 } else { 6.0 } + prefix_w;
+                        let top_y = phys_rect.y + if explicit {
+                            ((phys_rect.height - line_h) * 0.5).max(0.0)
+                        } else {
+                            ((phys_rect.height - line_h) * 0.5).clamp(2.0, 6.0)
+                        };
+                        let underline_y = (top_y + line_h - (1.5 * s)).min(phys_rect.y + phys_rect.height - 1.0);
+                        if preedit_w > 0.5 {
+                            target_sdf.push(SdfRectInstance {
+                                bounds: [start_x, underline_y, preedit_w, (1.5 * s).max(1.0)],
+                                corner_radii: [0.0; 4],
+                                fill_color: st.text_color,
+                                border_color: [0.0; 4],
+                                clip_rect: phys_clip,
+                                border_width: 0.0,
+                                shadow_blur: 0.0,
+                                shadow_offset_x: 0.0,
+                                shadow_offset_y: 0.0,
+                            });
+                        }
+                    }
                 }
                 _ => {}
             }
