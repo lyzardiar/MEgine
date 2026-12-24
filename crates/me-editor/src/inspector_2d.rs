@@ -475,6 +475,8 @@ pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
     let open = !state.canvas_fields_folded.contains(id);
     let menu = match id {
         "Fold_Sprite" => Some("CompMenu_Sprite"),
+        "Fold_Canvas" => Some("CompMenu_Canvas"),
+        "Fold_CanvasScaler" => Some("CompMenu_CanvasScaler"),
         "Fold_UiImage" => Some(crate::inspector_image_fill::gradient::MENU),
         "Fold_UiRawImage" => Some("CompMenu_UiRawImage"),
         "Fold_UiText" => Some("CompMenu_UiText"),

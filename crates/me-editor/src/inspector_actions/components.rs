@@ -22,6 +22,8 @@ pub(crate) enum Value {
     RawImage(Box<me_scene::UiRawImage>),
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
+    UiCanvas(me_scene::UiCanvas),
+    CanvasScaler(me_scene::CanvasScaler),
     CanvasGroup(me_scene::CanvasGroup),
     UiMask(me_scene::UiMask),
     GraphicEffect(crate::inspector_graphic_effects::Effect),
@@ -64,6 +66,8 @@ impl Value {
             Kind::UiRawImage => Self::RawImage(Box::new(world.get::<me_scene::UiRawImage>(e)?.clone())),
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
+            Kind::UiCanvas => Self::UiCanvas(*world.get(e)?),
+            Kind::CanvasScaler => Self::CanvasScaler(*world.get(e)?),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
             Kind::UiMask => Self::UiMask(*world.get(e)?),
             Kind::GraphicEffect(kind) => Self::GraphicEffect(kind.read(world, e)?),
@@ -104,6 +108,8 @@ impl Value {
             Kind::UiRawImage => Self::RawImage(Box::default()),
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
+            Kind::UiCanvas => Self::UiCanvas(Default::default()),
+            Kind::CanvasScaler => Self::CanvasScaler(Default::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
             Kind::UiMask => Self::UiMask(Default::default()),
             Kind::GraphicEffect(kind) => Self::GraphicEffect(kind.default_value()),
@@ -136,9 +142,13 @@ impl Value {
         })
     }
 
-    // The three Mesh sections share one ECS component. Only replace the visible section.
     fn section(self, kind: Kind, app: &App, e: Entity) -> Self {
         if matches!(kind, Kind::Standard(_) | Kind::CanvasControl(_)) { return standard::selection::local_bindings(self, &app.world, e); }
+        if let Self::UiCanvas(source) = self {
+            let local = app.world.get::<me_scene::UiCanvas>(e).copied().unwrap_or_default();
+            return Self::UiCanvas(me_scene::UiCanvas { camera_binding: local.camera_binding, first_selected: local.first_selected, ..source });
+        }
+        // The three Mesh sections share one ECS component. Only replace the visible section.
         let Self::Mesh(source, maps) = self else { return self; };
         let maps = if kind == Kind::Material { maps } else { app.world.get::<MaterialMaps>(e).cloned().unwrap_or_default() };
         let live = app.world.get::<MeshRenderer>(e).copied().unwrap_or_default();
@@ -162,6 +172,8 @@ impl Value {
             Self::RawImage(v) => Edit::RawImage(Some(*v)),
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
+            Self::UiCanvas(v) => Edit::Canvas(Some(v)),
+            Self::CanvasScaler(v) => Edit::Scaler(Some(v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
             Self::UiMask(v) => Edit::UiMask(Some(v)),
             Self::GraphicEffect(v) => v.kind().edit(Some(v)),
@@ -196,7 +208,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::UiMask | Kind::GraphicEffect(_) | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiCanvas | Kind::CanvasScaler | Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::UiMask | Kind::GraphicEffect(_) | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -211,6 +223,8 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiRawImage => app.world.get::<me_scene::UiRawImage>(e).is_some(),
         Kind::UiText => app.world.get::<UiText>(e).is_some(),
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
+        Kind::UiCanvas => app.world.get::<me_scene::UiCanvas>(e).is_some(),
+        Kind::CanvasScaler => app.world.get::<me_scene::CanvasScaler>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
         Kind::UiMask => app.world.get::<me_scene::UiMask>(e).is_some(),
         Kind::GraphicEffect(kind) => kind.read(&app.world, e).is_some(),
@@ -258,6 +272,8 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_RawImage" => Kind::UiRawImage,
         "Add2D_Text" => Kind::UiText,
         "Add2D_Button" => Kind::UiButton,
+        "Add2D_Canvas" => Kind::UiCanvas,
+        "Add2D_CanvasScaler" => Kind::CanvasScaler,
         "Add2D_CanvasGroup" => Kind::CanvasGroup,
         crate::inspector_2d::inspector_ui_mask_actions::ADD => Kind::UiMask,
         "Add2D_LayoutElement" => Kind::LayoutElement,
@@ -316,11 +332,15 @@ fn commit_components(state: &mut EditorState, app: &mut App, kind: Kind, values:
             state.status_message = "Camera Stack requires an active orthographic camera".into();
             return false;
         }
+        let add_canvas = before.is_none() && kind == Kind::CanvasScaler && !exists(app, e, Kind::UiCanvas);
         if before.is_none() {
             added = true;
             if requires_rect(kind) && app.world.get::<me_scene::RectTransform>(e).is_none() {
-                ops.push(edit_op(e, Edit::Rect(Some(Default::default()))));
+                let rect = if matches!(kind, Kind::UiCanvas | Kind::CanvasScaler) { crate::canvas_ops::stretch_rect() } else { Default::default() };
+                ops.push(edit_op(e, Edit::Rect(Some(rect))));
             }
+            // Record required components before Canvas so Undo also removes implicit ECS additions.
+            if kind == Kind::UiCanvas && !exists(app, e, Kind::CanvasScaler) { ops.push(edit_op(e, Edit::Scaler(Some(Default::default())))); }
             if kind == Kind::UiButton && !exists(app, e, Kind::UiImage) { ops.push(edit_op(e, Edit::Image(Some(UiImage::default())))); }
         }
         if let Value::Text(_, overflow) = &value && *overflow != app.world.get::<UiTextOverflow>(e).copied() {
@@ -328,6 +348,7 @@ fn commit_components(state: &mut EditorState, app: &mut App, kind: Kind, values:
         }
         if let Some(Value::AudioSource(old)) = before && state.audio.preview_owner == Some(audio::Owner::Source(e)) { audio_before = Some((e, old)); }
         ops.push(value.op(e));
+        if add_canvas { ops.push(edit_op(e, Edit::Canvas(Some(Default::default())))); }
     }
     if ops.is_empty() || state.commit_tx(app, TransactionBatch { label: format!("{verb} {}", kind.label()), ops }).is_none() { return false; }
     if let Some((e, old)) = audio_before { audio::actions::sync_source_edit(state, app, e, &old); }
@@ -364,6 +385,8 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiRawImage => Edit::RawImage(None),
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
+        Kind::UiCanvas => Edit::Canvas(None),
+        Kind::CanvasScaler => Edit::Scaler(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
         Kind::UiMask => Edit::UiMask(None),
         Kind::GraphicEffect(kind) => kind.edit(None),

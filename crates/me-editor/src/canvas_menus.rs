@@ -68,7 +68,6 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let shared = |id, icon, kind| crate::inspector_actions::components::entry(state, app, id, icon, kind);
     let has_rect = group_editable && !state.is_paused && group_target.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
-    let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     let control = |kind: crate::inspector_canvas_control_actions::Control| shared(kind.add_id(), kind.icon(), crate::state::CompKind::CanvasControl(kind));
     [
         submenu("comp-render-2d", Some(ic::IMAGE), "Rendering 2D", {
@@ -86,7 +85,8 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
         }),
         submenu("comp-ui", Some(ic::LAYOUT_GRID), "UI", {
             let mut entries = vec![
-                entry("Canvas", "Add2D_Canvas", ic::LAYOUT_GRID), shared("Add2D_Image", ic::IMAGE, crate::state::CompKind::UiImage), shared("Add2D_RawImage", ic::IMAGE, crate::state::CompKind::UiRawImage),
+                shared("Add2D_Canvas", ic::LAYOUT_GRID, crate::state::CompKind::UiCanvas), shared("Add2D_CanvasScaler", ic::SCALING, crate::state::CompKind::CanvasScaler),
+                shared("Add2D_Image", ic::IMAGE, crate::state::CompKind::UiImage), shared("Add2D_RawImage", ic::IMAGE, crate::state::CompKind::UiRawImage),
                 crate::inspector_2d::inspector_ui_mask_actions::add_entry(&app.world, group_target, group_editable),
                 shared("Add2D_Text", ic::FILE_TEXT, crate::state::CompKind::UiText), shared("Add2D_Button", ic::MOUSE_POINTER_2, crate::state::CompKind::UiButton),
                 shared(crate::inspector_canvas_group_actions::ADD, ic::LAYERS, crate::state::CompKind::CanvasGroup),

@@ -434,6 +434,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     Some(match kind {
         CompKind::Sprite => "sprite", CompKind::UiImage => "ui_image", CompKind::UiText => "ui_text", CompKind::UiButton => "ui_button",
         CompKind::UiRawImage => "ui_raw_image", CompKind::UiMask => "ui_mask", CompKind::CanvasGroup => "ui_canvas_group",
+        CompKind::UiCanvas => "ui_canvas", CompKind::CanvasScaler => "canvas_scaler",
         CompKind::LayoutGroup => "layout_group", CompKind::LayoutElement => "layout_element",
         CompKind::ContentSizeFitter => "content_size_fitter", CompKind::AspectRatioFitter => "aspect_ratio_fitter",
         CompKind::Standard(kind) => fields::fold_component(kind.header().0)?,

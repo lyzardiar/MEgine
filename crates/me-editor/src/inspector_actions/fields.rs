@@ -42,6 +42,8 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::RawImage(v) => set!(me_scene::UiRawImage, *v),
         Value::Text(v, _) => set!(me_scene::UiText, *v),
         Value::Button(v) => set!(me_scene::UiButton, *v),
+        Value::UiCanvas(v) => set!(me_scene::UiCanvas, v),
+        Value::CanvasScaler(v) => set!(me_scene::CanvasScaler, v),
         Value::CanvasGroup(v) => set!(me_scene::CanvasGroup, v),
         Value::UiMask(v) => set!(me_scene::UiMask, v),
         Value::GraphicEffect(v) => v.put(&mut app.world, e),

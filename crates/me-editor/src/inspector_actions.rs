@@ -31,6 +31,8 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_UiRawImage" | "Fold_UiRawImage" => Some(CompKind::UiRawImage),
         "CompMenu_UiText" | "Fold_UiText" => Some(CompKind::UiText),
         "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
+        "CompMenu_Canvas" | "Fold_Canvas" => Some(CompKind::UiCanvas),
+        "CompMenu_CanvasScaler" | "Fold_CanvasScaler" => Some(CompKind::CanvasScaler),
         "CompMenu_CanvasGroup" | "Fold_CanvasGroup" => Some(CompKind::CanvasGroup),
         "CompMenu_UiMask" | "Fold_UiMask" => Some(CompKind::UiMask),
         crate::canvas_layout_actions::ELEMENT_MENU | crate::canvas_layout_actions::ELEMENT_FOLD => Some(CompKind::LayoutElement),

@@ -54,6 +54,7 @@ pub(crate) fn remove_reason(state: &EditorState, app: &App, kind: Kind) -> &'sta
         match kind {
             Kind::UiImage if app.world.get::<UiButton>(e).is_some() => return "Required by Button",
             Kind::UiImage if app.world.get::<me_scene::UiMask>(e).is_some() => return "Required by Mask",
+            Kind::CanvasScaler if exists(app, e, Kind::UiCanvas) => return "Required by Canvas",
             Kind::UiText if app.world.get::<me_scene::UiTextLinks>(e).is_some() => return "Required by Text Links",
             Kind::UiText if app.world.get::<me_scene::LocalizedTextBinding>(e).is_some() => return "Required by Localized Text",
             _ => {}
@@ -70,6 +71,10 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiRawImage => { state.canvas_fields_folded.remove(crate::inspector_raw_image::FOLD); }
         Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
+        Kind::UiCanvas | Kind::CanvasScaler => {
+            state.canvas_fields_folded.remove("Fold_Canvas");
+            state.canvas_fields_folded.remove("Fold_CanvasScaler");
+        }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
         Kind::UiMask => { state.canvas_fields_folded.remove("Fold_UiMask"); }
         Kind::GraphicEffect(effect) => state.graphic_effects.collapsed[effect as usize] = false,

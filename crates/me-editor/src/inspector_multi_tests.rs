@@ -3,6 +3,8 @@ use crate::selection::Selection;
 
 #[path = "inspector_multi_canvas_tests.rs"]
 mod canvas;
+#[path = "inspector_multi_canvas_root_tests.rs"]
+mod canvas_root;
 #[path = "inspector_multi_image_tests.rs"]
 mod canvas_image;
 #[path = "inspector_multi_font_tests.rs"]

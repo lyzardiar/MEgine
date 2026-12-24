@@ -217,26 +217,9 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
 }
 
 pub(crate) fn add_component(state: &mut EditorState, app: &mut App, entity: Entity, kind: &str) {
-    if matches!(kind, "Sprite" | "Image" | "RawImage" | "Text" | "Button" | "CanvasGroup") {
+    if matches!(kind, "Sprite" | "Image" | "RawImage" | "Text" | "Button" | "Canvas" | "CanvasScaler" | "CanvasGroup") {
         crate::inspector_actions::components::add(state, app, vec![entity], &format!("Add2D_{kind}"));
-        return;
-    }
-    if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); return; }
-    let world = &app.world;
-    let mut edits = Vec::new();
-    if world.get::<RectTransform>(entity).is_none() {
-        let rect = if kind == "Canvas" { crate::canvas_ops::stretch_rect() } else { RectTransform::default() };
-        edits.push(Edit::Rect(Some(rect)));
-    }
-    match kind {
-        "Canvas" if world.get::<UiCanvas>(entity).is_none() => {
-            if world.get::<CanvasScaler>(entity).is_none() { edits.push(Edit::Scaler(Some(CanvasScaler::default()))); }
-            edits.push(Edit::Canvas(Some(UiCanvas::default())));
-        }
-        _ => return,
-    }
-    edit_components(state, app, entity, "Add 2D Component", edits);
-    state.set_rect_tool(true);
+    } else if kind == "Navigation" { crate::canvas_nav_actions::add(state, app, entity); }
 }
 
 fn toggle(world: &World, entity: Entity, name: &str) -> Option<Edit> {
