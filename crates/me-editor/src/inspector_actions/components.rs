@@ -24,6 +24,7 @@ pub(crate) enum Value {
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
     LayoutElement(me_scene::UiLayoutElement),
+    LayoutGroup(me_scene::UiLayoutGroup),
     Mask(me_scene::RectMask2D),
     Scroll(me_scene::ScrollRect),
     Input(Box<me_scene::UiInputField>),
@@ -61,6 +62,7 @@ impl Value {
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
             Kind::LayoutElement => Self::LayoutElement(*world.get(e)?),
+            Kind::LayoutGroup => Self::LayoutGroup(*world.get(e)?),
             Kind::CanvasControl(Canvas::Mask) => Self::Mask(*world.get(e)?),
             Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(*world.get(e)?),
             Kind::CanvasControl(Canvas::Input) => Self::Input(Box::new(world.get::<me_scene::UiInputField>(e)?.clone())),
@@ -96,6 +98,7 @@ impl Value {
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
             Kind::LayoutElement => Self::LayoutElement(Default::default()),
+            Kind::LayoutGroup => Self::LayoutGroup(Default::default()),
             Kind::CanvasControl(Canvas::Mask) => Self::Mask(Default::default()),
             Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(Default::default()),
             Kind::CanvasControl(Canvas::Input) => Self::Input(Box::default()),
@@ -149,6 +152,7 @@ impl Value {
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
             Self::LayoutElement(v) => Edit::LayoutElement(Some(v)),
+            Self::LayoutGroup(v) => Edit::LayoutGroup(Some(v)),
             Self::Mask(v) => Edit::RectMask2D(Some(v)),
             Self::Scroll(v) => Edit::ScrollRect(Some(v)),
             Self::Input(v) => Edit::InputField(Some(*v)),
@@ -176,7 +180,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::LayoutElement | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::LayoutElement | Kind::LayoutGroup | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -193,6 +197,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
         Kind::LayoutElement => app.world.get::<me_scene::UiLayoutElement>(e).is_some(),
+        Kind::LayoutGroup => app.world.get::<me_scene::UiLayoutGroup>(e).is_some(),
         Kind::Standard(k) => k.present(&app.world, e),
         Kind::CanvasControl(k) => k.present(&app.world, e),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
@@ -234,6 +239,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_Button" => Kind::UiButton,
         "Add2D_CanvasGroup" => Kind::CanvasGroup,
         "Add2D_LayoutElement" => Kind::LayoutElement,
+        "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => Kind::LayoutGroup,
         "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
         "AddComp_Camera" | "camera" => Kind::Camera,
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
@@ -335,6 +341,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
         Kind::LayoutElement => Edit::LayoutElement(None),
+        Kind::LayoutGroup => Edit::LayoutGroup(None),
         Kind::CanvasControl(Canvas::Mask) => Edit::RectMask2D(None),
         Kind::CanvasControl(Canvas::Scroll) => Edit::ScrollRect(None),
         Kind::CanvasControl(Canvas::Input) => Edit::InputField(None),
@@ -410,6 +417,9 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
             }
             let edits = targets.iter().map(|&entity| {
                 let mut value = source.clone().section(kind, app, entity);
+                if reset && let Value::LayoutGroup(group) = &mut value && let Some(before) = app.world.get::<me_scene::UiLayoutGroup>(entity) {
+                    group.kind = crate::canvas_layout_actions::default_kind(crate::canvas_layout_actions::kind_index(before.kind));
+                }
                 if reset && let Value::Camera(camera) = &mut value && let Some(before) = app.world.get::<Camera3D>(entity) {
                     camera.active = before.active;
                     camera.projection = before.projection;

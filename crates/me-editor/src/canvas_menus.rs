@@ -67,7 +67,7 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let group_editable = enabled && !state.is_playing && group_target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()));
     let shared = |id, icon, kind| crate::inspector_actions::components::entry(state, app, id, icon, kind);
     let fitter_reason = fit::add_reason(&app.world, entity);
-    let has_rect = enabled && entity.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
+    let has_rect = group_editable && !state.is_paused && group_target.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
     let control = |kind: crate::inspector_canvas_control_actions::Control| shared(kind.add_id(), kind.icon(), crate::state::CompKind::CanvasControl(kind));

@@ -10,7 +10,11 @@ pub(crate) fn tag(app: &App, e: Entity) -> &str { app.world.get::<SceneTag>(e).f
 pub(crate) fn layer(app: &App, e: Entity) -> u8 { app.world.get::<SceneLayer>(e).map_or(0, |l| l.0) }
 
 pub(crate) fn common<'a, T: PartialEq>(state: &EditorState, app: &'a App, read: impl Fn(&'a App, Entity) -> T) -> Option<T> {
-    let (&first, rest) = state.inspected_entities().split_first()?;
+    common_for(state.inspected_entities(), app, read)
+}
+
+pub(crate) fn common_for<'a, T: PartialEq>(targets: &[Entity], app: &'a App, read: impl Fn(&'a App, Entity) -> T) -> Option<T> {
+    let (&first, rest) = targets.split_first()?;
     let value = read(app, first);
     rest.iter().all(|&e| read(app, e) == value).then_some(value)
 }

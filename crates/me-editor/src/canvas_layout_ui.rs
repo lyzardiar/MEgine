@@ -1,10 +1,9 @@
 //! Native PinK Inspector for Canvas layout authoring.
 
 use crate::canvas_layout_actions as actions;
-use crate::inspector_actions::{components, header::common};
-use crate::insp_widgets::checkbox_value;
+use crate::inspector_actions::{components, header::common_for};
 use crate::state::CompKind as Kind;
-use crate::insp_widgets::{checkbox_box, compact_inspector_section, component_header, fmt_num, inspector_available_width, prop_row, section_body};
+use crate::insp_widgets::{checkbox_value, compact_inspector_section, component_header, fmt_num, inspector_available_width, prop_row, section_body};
 use crate::inspector_2d::{field_in_row, field_in_row_with_prefix, label, number, pair};
 use crate::kit;
 use crate::state::{EditorState, OpenMenu};
@@ -25,17 +24,7 @@ pub(crate) use driven_rect::build_driven_rect;
 const DRIVEN_BG: [f32; 4] = [24.0 / 255.0, 26.0 / 255.0, 34.0 / 255.0, 1.0];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
-    if let Some(&group) = app.world.get::<UiLayoutGroup>(entity) {
-        let kind = actions::KINDS[actions::kind_index(group.kind)];
-        let title = format!("{kind} Layout Group");
-        let open = !state.canvas_fields_folded.contains(actions::GROUP_FOLD);
-        group_header(tree, state, parent, &title, open, group.enabled);
-        if open {
-            let body = component_body(tree, parent, actions::GROUP_FOLD);
-            build_group(tree, app, state, body, entity, group);
-        }
-    }
-    build_shared(tree, app, state, parent);
+    build_shared(tree, app, state, parent, &[entity]);
     if let Some(&fitter) = app.world.get::<me_scene::ContentSizeFitter>(entity) {
         content_fit::build(tree, app, state, parent, entity, fitter);
     }
@@ -113,25 +102,18 @@ fn display_field_source(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &s
     tree.add_child(parent, node);
 }
 
-fn toggle(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: bool, enabled: bool) {
+fn toggle(tree: &mut UiTree, parent: UiNodeId, id: &str, title: &str, checked: Option<bool>, enabled: bool) {
     let group = kit::row(tree, format!("{id}::row"), 24.0, 5.0, [0.0; 2]);
-    let check = checkbox_box(tree, id, checked);
-    if !enabled {
-        let node = tree.get(check).unwrap();
-        let style = node.style;
-        tree.get_mut(check).unwrap().kind = WidgetKind::Panel;
-        tree.set_style(check, UiStyle { fill_color: pk::INPUT, border_color: pk::DIM, ..style });
-        if let Some(icon) = tree.get(check).and_then(|node| node.children.first()).copied() {
-            tree.set_style(icon, UiStyle { text_color: pk::DIM, ..tree.get(icon).unwrap().style });
-        }
-    }
+    let check = checkbox_value(tree, id, checked, enabled);
     let text = kit::text(tree, format!("{id}::label"), title, 12.0, if enabled { pk::TEXT } else { pk::MUTED }, FontKind::Sans, None);
     tree.add_child(group, check);
     tree.add_child(group, text);
     tree.add_child(parent, group);
 }
 
-fn pick(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: &str) {
+fn pick(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, value: Option<&str>, enabled: bool) {
+    let value = value.unwrap_or("—");
+    if !enabled { display_field(tree, parent, id, value, false); return; }
     let open = state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(id);
     let field = crate::insp_widgets::picker_field(tree, state, id, None, value, open);
     tree.add_child(parent, field);
@@ -147,39 +129,81 @@ fn pair_property(tree: &mut UiTree, body: UiNodeId, id: &str, title: &str) -> Ui
     line
 }
 
-fn pair_fields(tree: &mut UiTree, state: &EditorState, line: UiNodeId, fields: [(&str, &str, f32); 2]) {
-    for (id, prefix, value) in fields {
-        field_in_row_with_prefix(tree, state, line, id, &fmt_num(value), 24.0, Some(prefix));
+struct Groups<'a> {
+    state: &'a EditorState,
+    app: &'a App,
+    targets: &'a [Entity],
+    enabled: bool,
+}
+
+impl Groups<'_> {
+    fn value<T: PartialEq>(&self, read: impl Fn(UiLayoutGroup) -> T) -> Option<T> {
+        common_for(self.targets, self.app, |app, e| read(*app.world.get::<UiLayoutGroup>(e).unwrap()))
+    }
+
+    fn linear<T: PartialEq>(&self, read: impl Fn(LinearLayout) -> T) -> Option<T> {
+        self.value(|group| match group.kind {
+            LayoutGroupKind::Horizontal(linear) | LayoutGroupKind::Vertical(linear) => Some(read(linear)),
+            LayoutGroupKind::Grid(_) => None,
+        }).flatten()
+    }
+
+    fn grid<T: PartialEq>(&self, read: impl Fn(GridLayout) -> T) -> Option<T> {
+        self.value(|group| match group.kind { LayoutGroupKind::Grid(grid) => Some(read(grid)), _ => None }).flatten()
+    }
+
+    fn field(&self, tree: &mut UiTree, line: UiNodeId, id: &str, prefix: Option<&str>) {
+        let value = self.value(|mut group| actions::group_number(&mut group, id).copied()).flatten().map(fmt_num);
+        let value = value.as_deref().unwrap_or("—");
+        if self.enabled { field_in_row_with_prefix(tree, self.state, line, id, value, 24.0, prefix); }
+        else { display_field(tree, line, &format!("CanvasEdit_{id}"), &format!("{}{value}", prefix.unwrap_or("")), false); }
+    }
+
+    fn pair(&self, tree: &mut UiTree, line: UiNodeId, fields: [(&str, &str); 2]) {
+        for (id, prefix) in fields { self.field(tree, line, id, Some(prefix)); }
     }
 }
 
-fn build_group(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, entity: Entity, group: UiLayoutGroup) {
+fn build_group(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, targets: &[Entity]) {
+    let Some(&entity) = targets.last() else { return };
+    if !targets.iter().all(|&e| components::exists(app, e, Kind::LayoutGroup)) { return; }
+    let groups = Groups { state, app, targets, enabled: targets.iter().all(|&e| components::editable(state, e, Kind::LayoutGroup)) };
+    let kind = groups.value(|g| actions::KINDS[actions::kind_index(g.kind)]);
+    let title = kind.map_or_else(|| "Layout Group".to_owned(), |k| format!("{k} Layout Group"));
+    let active = groups.value(|g| g.enabled);
+    let open = !state.canvas_fields_folded.contains(actions::GROUP_FOLD);
+    group_header(tree, state, parent, &title, open, active != Some(false));
+    if !open { return; }
+    let body = component_body(tree, parent, actions::GROUP_FOLD);
     let compact = compact(tree, body);
-    let kind = actions::KINDS[actions::kind_index(group.kind)];
-    if compact {
-        toggle(tree, body, "LayoutGroupEnableToggle", "Enabled", group.enabled, true);
-        let line = property(tree, body, "LayoutKindRow", "Layout Kind");
-        pick(tree, state, line, "LayoutKindPickBtn", kind);
+    let line = if compact {
+        toggle(tree, body, "LayoutGroupEnableToggle", "Enabled", active, groups.enabled);
+        property(tree, body, "LayoutKindRow", "Layout Kind")
     } else {
         let line = row(tree, body, "LayoutKindRow");
-        toggle(tree, line, "LayoutGroupEnableToggle", "Enabled", group.enabled, true);
+        toggle(tree, line, "LayoutGroupEnableToggle", "Enabled", active, groups.enabled);
         label(tree, line, "LayoutKindRow::label", "Layout Kind", pk::TEXT);
-        pick(tree, state, line, "LayoutKindPickBtn", kind);
-    }
-    let pad = group.padding;
+        line
+    };
+    pick(tree, state, line, "LayoutKindPickBtn", kind, groups.enabled);
     let upper = pair_property(tree, body, "LayoutPaddingFirstRow", "Padding");
-    pair_fields(tree, state, upper, [("LayoutPadLeft", "L", pad.left), ("LayoutPadRight", "R", pad.right)]);
+    groups.pair(tree, upper, [("LayoutPadLeft", "L"), ("LayoutPadRight", "R")]);
     let lower = if compact { row(tree, body, "LayoutPaddingSecondRow") } else { pair_property(tree, body, "LayoutPaddingSecondRow", "") };
-    pair_fields(tree, state, lower, [("LayoutPadTop", "T", pad.top), ("LayoutPadBottom", "B", pad.bottom)]);
-    if let LayoutGroupKind::Horizontal(linear) | LayoutGroupKind::Vertical(linear) = group.kind {
-        number(tree, state, body, "LayoutSpacing", "Spacing", linear.spacing);
+    groups.pair(tree, lower, [("LayoutPadTop", "T"), ("LayoutPadBottom", "B")]);
+    let grid = groups.value(|g| matches!(g.kind, LayoutGroupKind::Grid(_)));
+    if grid == Some(false) {
+        let line = property(tree, body, "LayoutSpacingRow", "Spacing");
+        groups.field(tree, line, "LayoutSpacing", None);
     }
-    alignment(tree, state, body, group, compact);
-    match group.kind {
-        LayoutGroupKind::Horizontal(linear) | LayoutGroupKind::Vertical(linear) => build_linear(tree, body, linear, compact),
-        LayoutGroupKind::Grid(grid) => build_grid(tree, state, body, grid),
+    alignment(tree, state, body, groups.value(|g| g.child_alignment), groups.enabled, compact);
+    match grid {
+        Some(false) => build_linear(tree, body, &groups, compact),
+        Some(true) => build_grid(tree, state, body, &groups),
+        None => hint(tree, body, "LayoutMixedKind", "Choose a common layout kind to edit spacing and child sizes.", pk::MUTED),
     }
-    if let Some(info) = actions::frame(&app.world).and_then(|frame| frame.layout_group_info(entity)).filter(|_| group.enabled) {
+    clamp_hint(tree, state, body, entity, false);
+    if targets.len() != 1 || active != Some(true) { return; }
+    if let Some(info) = actions::frame(&app.world).and_then(|frame| frame.layout_group_info(entity)) {
         let [w, h] = info.inner.size().to_array();
         let mut summary = format!("Inner: {} × {} px · {} active children ({} inactive, {} Ignore, {} other skipped)",
             fmt_num(w), fmt_num(h), info.participating, info.inactive, info.ignored, info.skipped.saturating_sub(info.inactive + info.ignored));
@@ -192,16 +216,15 @@ fn build_group(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
             hint(tree, body, "LayoutOverflowHint", warning, pk::WARN);
         }
     }
-    clamp_hint(tree, state, body, entity, false);
 }
 
 fn clamp_hint(tree: &mut UiTree, state: &EditorState, body: UiNodeId, entity: Entity, element: bool) {
     if let Some(message) = state.layout_inspector.clamp_hint(entity, element) { hint(tree, body, "LayoutClampHint", message, pk::WARN); }
 }
 
-fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, group: UiLayoutGroup, compact: bool) {
-    let selected = actions::ALIGNMENTS.iter().position(|&(value, _)| value == group.child_alignment).unwrap_or_default();
-    let name = actions::ALIGNMENTS[selected].1;
+fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, value: Option<me_scene::LayoutAlignment>, enabled: bool, compact: bool) {
+    let selected = actions::ALIGNMENTS.iter().position(|&(v, _)| Some(v) == value);
+    let name = selected.map_or("—", |i| actions::ALIGNMENTS[i].1);
     let size = if compact { 20.0 } else { 22.0 };
     let height = size * 3.0 + 6.0;
     let line = if compact {
@@ -217,12 +240,13 @@ fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, group: UiLa
         for x in 0..3 {
             let index = y * 3 + x;
             let id = format!("LayoutAlign_{index}");
-            let active = selected == index;
-            let tile = tree.spawn(&id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            let active = selected == Some(index);
+            let kind = if enabled { WidgetKind::Button { label: String::new(), hovered: false, pressed: false } } else { WidgetKind::Panel };
+            let tile = tree.spawn(&id, kind, UiStyle {
                 width: Some(size), height: Some(size), border_width: 1.0, corner_radius: 3.0, flex_shrink: 0.0,
                 align_items: Some(Align::Center), justify: Some(Align::Center),
                 border_color: if active { pk::IC_CANVAS } else { pk::INPUT_BORDER },
-                fill_color: if state.hovered == id { pk::HOVER } else { pk::INPUT }, ..Default::default()
+                fill_color: if enabled && state.hovered == id { pk::HOVER } else { pk::INPUT }, hit_test_transparent: !enabled, ..Default::default()
             });
             let dot = tree.spawn(format!("{id}::dot"), WidgetKind::Panel, UiStyle {
                 width: Some(5.0), height: Some(5.0), corner_radius: 3.0, fill_color: if active { pk::IC_CANVAS } else { pk::DIM }, ..Default::default()
@@ -239,43 +263,46 @@ fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, group: UiLa
     }
 }
 
-fn build_linear(tree: &mut UiTree, body: UiNodeId, linear: LinearLayout, compact: bool) {
-    toggle(tree, body, "LayoutReverseToggle", "Reverse Arrangement", linear.reverse_arrangement, true);
-    hint(tree, body, "LayoutReverseHint", "Flips visual slot order only; draw & hit order follow Hierarchy", pk::MUTED);
+fn build_linear(tree: &mut UiTree, body: UiNodeId, groups: &Groups, compact: bool) {
+    toggle(tree, body, "LayoutReverseToggle", "Reverse Arrangement", groups.linear(|v| v.reverse_arrangement), groups.enabled);
+    hint(tree, body, "LayoutReverseHint", "Flips visual slot order only. The draw & hit order follow Hierarchy.", pk::MUTED);
     let [w, h] = if compact { ["W", "H"] } else { ["Width", "Height"] };
+    let width = groups.linear(|v| v.child_control_width);
+    let height = groups.linear(|v| v.child_control_height);
     let control = property(tree, body, "LayoutControlSizeRow", if compact { "Control Child Size" } else { "Control Size" });
-    toggle(tree, control, "LayoutCtrlWidthToggle", w, linear.child_control_width, true);
-    toggle(tree, control, "LayoutCtrlHeightToggle", h, linear.child_control_height, true);
+    toggle(tree, control, "LayoutCtrlWidthToggle", w, width, groups.enabled);
+    toggle(tree, control, "LayoutCtrlHeightToggle", h, height, groups.enabled);
     let expand = property(tree, body, "LayoutForceExpandRow", "Force Expand");
-    toggle(tree, expand, "LayoutExpandWidthToggle", w, linear.child_force_expand_width, linear.child_control_width);
-    toggle(tree, expand, "LayoutExpandHeightToggle", h, linear.child_force_expand_height, linear.child_control_height);
-    if !linear.child_control_width || !linear.child_control_height {
+    toggle(tree, expand, "LayoutExpandWidthToggle", w, groups.linear(|v| v.child_force_expand_width), groups.enabled && width == Some(true));
+    toggle(tree, expand, "LayoutExpandHeightToggle", h, groups.linear(|v| v.child_force_expand_height), groups.enabled && height == Some(true));
+    if width != Some(true) || height != Some(true) {
         hint(tree, body, "LayoutForceExpand::requires", "(Requires Control Size)", pk::MUTED);
     }
 }
 
-fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, grid: GridLayout) {
-    let [x, y] = grid.cell_size;
+fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, groups: &Groups) {
     let cells = pair_property(tree, body, "LayoutCellSizeRow", "Cell Size");
-    pair_fields(tree, state, cells, [("LayoutCellX", "X", x), ("LayoutCellY", "Y", y)]);
-    let [x, y] = grid.spacing;
+    groups.pair(tree, cells, [("LayoutCellX", "X"), ("LayoutCellY", "Y")]);
     let spacing = pair_property(tree, body, "LayoutGridSpacingRow", "Grid Spacing");
-    pair_fields(tree, state, spacing, [("LayoutGridSpaceX", "X", x), ("LayoutGridSpaceY", "Y", y)]);
+    groups.pair(tree, spacing, [("LayoutGridSpaceX", "X"), ("LayoutGridSpaceY", "Y")]);
     let corner = property(tree, body, "LayoutStartCornerRow", "Start Corner");
-    pick(tree, state, corner, "LayoutStartCornerPickBtn", actions::CORNERS[match grid.start_corner {
+    pick(tree, state, corner, "LayoutStartCornerPickBtn", groups.grid(|grid| actions::CORNERS[match grid.start_corner {
         GridStartCorner::UpperLeft => 0, GridStartCorner::UpperRight => 1, GridStartCorner::LowerLeft => 2, GridStartCorner::LowerRight => 3,
-    }]);
+    }]), groups.enabled);
     let axis = property(tree, body, "LayoutStartAxisRow", "Start Axis");
-    pick(tree, state, axis, "LayoutStartAxisPickBtn", actions::AXES[usize::from(grid.start_axis == GridStartAxis::Vertical)]);
+    pick(tree, state, axis, "LayoutStartAxisPickBtn", groups.grid(|g| actions::AXES[usize::from(g.start_axis == GridStartAxis::Vertical)]), groups.enabled);
     let line = property(tree, body, "LayoutConstraintRow", "Constraint");
-    pick(tree, state, line, "LayoutConstraintPickBtn", actions::CONSTRAINTS[actions::constraint_index(grid.constraint)]);
+    pick(tree, state, line, "LayoutConstraintPickBtn", groups.grid(|g| actions::CONSTRAINTS[actions::constraint_index(g.constraint)]), groups.enabled);
     let count = if inspector_available_width(tree, body) < 365.0 {
         if compact(tree, body) { row(tree, body, "LayoutConstraintCountRow") } else { prop_row(tree, body, "LayoutConstraintCountRow", "") }
     } else { line };
-    if let Some(value) = actions::constraint_count(grid.constraint) {
-        field_in_row(tree, state, count, "LayoutConstraintCount", &value.to_string(), 24.0);
+    let fixed = groups.grid(|g| actions::constraint_count(g.constraint).is_some());
+    let value = groups.grid(|g| actions::constraint_count(g.constraint)).flatten().map(|n| n.to_string());
+    let value = value.as_deref().unwrap_or(if fixed == Some(false) { "Auto" } else { "—" });
+    if fixed == Some(true) && groups.enabled {
+        field_in_row(tree, state, count, "LayoutConstraintCount", value, 24.0);
     } else {
-        display_field(tree, count, "CanvasEdit_LayoutConstraintCount", "Auto", false);
+        display_field(tree, count, "CanvasEdit_LayoutConstraintCount", value, false);
     }
     if count == line {
         let field = *tree.get(count).unwrap().children.last().unwrap();
@@ -283,16 +310,16 @@ fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, grid: Grid
     }
 }
 
-pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId) {
-    let Some(entity) = state.inspected_entity() else { return };
-    let targets = state.inspected_entities();
+pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, targets: &[Entity]) {
+    let Some(&entity) = targets.last() else { return };
+    build_group(tree, app, state, parent, targets);
     if !targets.iter().all(|&e| components::exists(app, e, Kind::LayoutElement)) { return; }
     let open = !state.canvas_fields_folded.contains(actions::ELEMENT_FOLD);
     component_header(tree, state, parent, actions::ELEMENT_FOLD, Some((ic::LAYOUT_GRID, pk::IC_CANVAS)), "Layout Element", open, Some((actions::ELEMENT_MENU, ic::MORE_VERTICAL)));
     if !open { return; }
     let body = component_body(tree, parent, actions::ELEMENT_FOLD);
     let enabled = targets.iter().all(|&e| components::editable(state, e, Kind::LayoutElement));
-    let ignore = common(state, app, |app, e| app.world.get::<UiLayoutElement>(e).unwrap().ignore_layout);
+    let ignore = common_for(targets, app, |app, e| app.world.get::<UiLayoutElement>(e).unwrap().ignore_layout);
     let line = property(tree, body, "LayoutElemIgnoreToggle::row", "Ignore Layout");
     let check = checkbox_value(tree, "LayoutElemIgnoreToggle", ignore, enabled);
     tree.add_child(line, check);
@@ -319,12 +346,12 @@ pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, pa
                 let mut element = *app.world.get::<UiLayoutElement>(e).unwrap();
                 *actions::field_override(&mut element, row_index, axis)
             };
-            let checked = common(state, app, |app, e| read(app, e).is_some());
+            let checked = common_for(targets, app, |app, e| read(app, e).is_some());
             let toggle = checkbox_value(tree, check, checked, enabled);
             tree.add_child(line, toggle);
             let text = match checked {
-                Some(true) => common(state, app, read).flatten().map(fmt_num),
-                Some(false) => common(state, app, |app, e| actions::fallback(&app.world, e, row_index, axis)).map(|(value, source)| format!("{source} ({})", fmt_num(value))),
+                Some(true) => common_for(targets, app, read).flatten().map(fmt_num),
+                Some(false) => common_for(targets, app, |app, e| actions::fallback(&app.world, e, row_index, axis)).map(|(value, source)| format!("{source} ({})", fmt_num(value))),
                 None => None,
             };
             let text = text.as_deref().unwrap_or("—");

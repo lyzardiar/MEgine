@@ -72,7 +72,7 @@ impl EditorState {
             crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)
-                    || crate::inspector_image_fill_actions::is_picker(id) || matches!(id, "CompMenu_UiImage" | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SortingLayerPickBtn" | crate::inspector_2d_actions::button::PICK)) { self.close_menus(); }
+                    || crate::canvas_layout_actions::picker_entries(id).is_some() || crate::inspector_image_fill_actions::is_picker(id) || matches!(id, "CompMenu_UiImage" | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn" | "SortingLayerPickBtn" | crate::inspector_2d_actions::button::PICK)) { self.close_menus(); }
             self.canvas_swap.inspect(entity);
             crate::inspector_skin2d::swap::leave_binding(self);
             crate::canvas_layout_actions::aspect::cancel_ratio(self);

@@ -16,8 +16,8 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
-        if kind == Kind::LayoutElement {
-            if app.world.get::<me_scene::UiCanvas>(e).is_some() { return "Canvas root is not arranged by a parent group"; }
+        if matches!(kind, Kind::LayoutElement | Kind::LayoutGroup) {
+            if kind == Kind::LayoutElement && app.world.get::<me_scene::UiCanvas>(e).is_some() { return "Canvas root is not arranged by a parent group"; }
             if app.world.get::<me_scene::RectTransform>(e).is_none() { return "Requires Rect Transform"; }
         }
         if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
@@ -67,6 +67,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
         Kind::LayoutElement => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::ELEMENT_FOLD); }
+        Kind::LayoutGroup => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::GROUP_FOLD); }
         Kind::Standard(control) => { state.canvas_fields_folded.remove(control.header().0); }
         Kind::CanvasControl(control) => { state.canvas_fields_folded.remove(control.fold_id()); }
         Kind::DirectionalLight => state.fold_light = false,
@@ -94,10 +95,15 @@ pub(super) fn insert(state: &mut EditorState, app: &mut App, entities: Vec<Entit
 
 pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, id: &str) {
     let Some(kind) = kind_for_add(id) else { return; };
+    if kind == Kind::LayoutGroup && let [e] = entities.as_slice() && exists(app, *e, kind) {
+        crate::canvas_layout_actions::switch_kind(state, app, &entities, crate::canvas_layout_actions::kind_named(&id[6..]).unwrap());
+        return;
+    }
     let reason = reason(state, app, &entities, kind);
     if !reason.is_empty() { state.status_message = reason.into(); return; }
     let Some(mut value) = Value::defaults(kind) else { return; };
     match &mut value {
+        Value::LayoutGroup(group) => group.kind = crate::canvas_layout_actions::kind_named(&id[6..]).unwrap(),
         Value::Body3D(body) if id == "rigidbody_static" => body.kind = me_physics::BodyKind::Fixed,
         Value::Collider3D(col) => {
             let shape = match id {

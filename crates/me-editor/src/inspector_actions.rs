@@ -33,6 +33,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
         "CompMenu_CanvasGroup" | "Fold_CanvasGroup" => Some(CompKind::CanvasGroup),
         crate::canvas_layout_actions::ELEMENT_MENU | crate::canvas_layout_actions::ELEMENT_FOLD => Some(CompKind::LayoutElement),
+        crate::canvas_layout_actions::GROUP_MENU | crate::canvas_layout_actions::GROUP_FOLD => Some(CompKind::LayoutGroup),
         "CompMenu_MeshFilter" | "Fold_MeshFilter" => Some(CompKind::MeshFilter),
         "CompMenu_MeshRenderer" | "Fold_Mesh" => Some(CompKind::MeshRenderer),
         "CompMenu_Material" | "Fold_Material" => Some(CompKind::Material),
@@ -301,7 +302,8 @@ fn set_all_folds(state: &mut EditorState, collapsed: bool) {
     state.fold_light = collapsed;
     let controls = crate::inspector_standard_control_actions::Kind::ALL.map(|k| k.header().0);
     let canvas = crate::inspector_canvas_control_actions::Control::ALL.map(|k| k.fold_id());
-    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider", crate::canvas_layout_actions::ELEMENT_FOLD].into_iter().chain(crate::inspector_2d::FOLDS).chain(controls).chain(canvas) {
+    let layout = [crate::canvas_layout_actions::ELEMENT_FOLD, crate::canvas_layout_actions::GROUP_FOLD];
+    for key in ["Fold_PointLight", "Fold_SpotLight", "P2FoldBody", "P2FoldCollider"].into_iter().chain(crate::inspector_2d::FOLDS).chain(controls).chain(canvas).chain(layout) {
         if collapsed { state.canvas_fields_folded.insert(key); } else { state.canvas_fields_folded.remove(key); }
     }
     state.fold_camera = collapsed;
