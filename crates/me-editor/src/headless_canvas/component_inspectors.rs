@@ -360,6 +360,75 @@ fn verify_component_inspectors() {
     texture_roundtrip(editor, &output);
 }
 
+#[test]
+#[ignore = "linked Canvas Inspector screenshots require a GPU"]
+fn prefab_canvas_inspectors_offscreen() {
+    std::thread::Builder::new().name("prefab-inspectors".into()).stack_size(8 * 1024 * 1024)
+        .spawn(verify_prefab_inspectors).unwrap().join().unwrap();
+}
+
+fn verify_prefab_inspectors() {
+    use me_ecs::{LocalTransform, ParentEntity};
+    use me_scene::{CanvasGroup, PrefabAsset, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, UiMask, UiOutline, UiShadow, UiSlider};
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let output = std::env::var_os("ME_INSPECTOR_OUTPUT").map(std::path::PathBuf::from).unwrap_or_else(|| root.join("tmp/docs-artifacts/inspector-all/components"));
+    std::fs::create_dir_all(&output).unwrap();
+    let mut editor = Verification::new(&root).unwrap();
+    editor.state.new_2d_scene(&mut editor.app);
+    let world = &mut editor.app.world;
+    let canvas = world.spawn((SceneName("Canvas".into()), LocalTransform::IDENTITY, crate::canvas_ops::stretch_rect(), UiCanvas::default())).id();
+    let host = world.spawn((SceneName("Volume".into()), LocalTransform::IDENTITY, ParentEntity(canvas), RectTransform::default(), UiImage::default(),
+        UiMask::default(), UiShadow::default(), UiOutline::default(), CanvasGroup::default(), UiSlider::default())).id();
+    let scene = me_scene::capture_scene_document(world, "Sound");
+    let entities = [canvas, host].map(|e| {
+        let id = me_scene::scene_record_id(world, e).unwrap();
+        scene.entities.iter().find(|record| record.stable_id == id).unwrap().clone()
+    });
+    let prefab = PrefabAsset { schema_version: me_scene::SCENE_SCHEMA_VERSION, name: "Sound".into(), entities: entities.to_vec() };
+    let source = PrefabSourceRef { guid: Some(me_base::AssetGuid::from_hash(b"sound-ui")), path: "assets/Sound.prefab.ron".into() };
+    let entity = me_scene::instantiate_linked_prefab(world, &prefab, source, me_base::Vec3::ZERO).unwrap()[1];
+    editor.state.select_entity(Some(entity), &editor.app);
+    editor.state.show_activity_bar = false;
+    editor.state.dock.maximized = None;
+    editor.state.focus_panel = crate::state::FocusPanel::Inspector;
+    for (key, value) in [("ui_canvas_group.alpha", 0.62_f32), ("ui_mask.alpha_cutoff", 0.35), ("ui_outline.width", 3.5), ("ui_slider.value", 0.5), ("ui_image.corner_radius", 6.0)] {
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, key, &value));
+    }
+    for key in ["ui_canvas_group.blocks_raycasts", "ui_canvas_group.interactable", "ui_mask.show_mask_graphic", "ui_shadow.enabled"] {
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, key, &false));
+    }
+    assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, "ui_shadow.offset", &[3.0_f32, -3.5]));
+    for width in [200.0, 320.0, 440.0] {
+        inspector_width(&mut editor, width);
+        for (name, key, field) in [("Alpha", "ui_canvas_group.alpha", "CanvasEdit_CanvasGroupAlpha"), ("Mask", "ui_mask.alpha_cutoff", "CanvasEdit_UiMaskAlphaCutoff"),
+            ("Effects", "ui_outline.width", "CgeWidth"), ("Slider", "ui_slider.value", "Input_SliderValue"), ("Image", "ui_image.corner_radius", "CanvasEdit_UiImageRadius")] {
+            editor.state.insp_scroll = 0.0;
+            let revert = format!("RevertField_{key}");
+            let tree = reveal(&mut editor, &revert);
+            let [panel, input, button] = ["InspectorBody", field, &revert].map(|id| node(&tree, id).computed_rect);
+            assert!(input.width >= 36.0 && button.width >= 18.0 && button.x >= panel.x && button.x + button.width <= panel.x + panel.width + 0.5,
+                "{width}px {key} input {input:?} revert {button:?} panel {panel:?}");
+            assert!(input.x + input.width <= button.x + 0.5 && (input.y + input.height * 0.5 - button.y - button.height * 0.5).abs() <= 1.0,
+                "{width}px {key} {input:?} {button:?}");
+            let cutoff = node(&tree, "UiMaskCutoff::Label");
+            assert!(cutoff.computed_rect.width >= crate::kit::measure("Alpha Cutoff", 11.0, me_ui::FontKind::SansSemibold), "{width}px {:?}", cutoff.computed_rect);
+            let show = node(&tree, "Chk_UiMaskShowGraphic_Row::lbl").computed_rect;
+            assert!(show.width >= crate::kit::measure("Show Mask Graphic", 12.0, me_ui::FontKind::SansSemibold) + 2.0, "{width}px {show:?}");
+            assert!((node(&tree, "CgeOffsetX").computed_rect.x - node(&tree, "CgeOffsetY").computed_rect.x).abs() < 0.5);
+            if width == 200.0 {
+                for id in ["UiMaskShowGraphic::Hint", "UiMaskCutoff::AlphaSource", "UiMaskUnboundSpriteCard::Message"] {
+                    let first = node(&tree, id).computed_rect;
+                    let next = node(&tree, &format!("{id}::line_1")).computed_rect;
+                    assert!(next.y >= first.y + first.height - 0.1, "{id} {first:?} {next:?}");
+                }
+            }
+            let image = editor.capture_tree(&tree, None, &output.join(format!("Prefab{name}-{width}.png"))).unwrap();
+            image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
+                .save(output.join(format!("Prefab{name}-{width}-panel.png"))).unwrap();
+        }
+    }
+}
+
 fn verify_animator(editor: &mut Verification, actor: me_ecs::Entity, output: &std::path::Path) {
     use super::auto_layout::{undo, redo};
     use me_anim::{AnimatorController, AnimatorParamValue as Param};

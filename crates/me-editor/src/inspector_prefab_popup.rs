@@ -25,7 +25,7 @@ pub(crate) fn component_entries(app: &App, state: &EditorState, entity: Entity, 
     let (id, text) = if added { ("CompCtx_RemoveAddedComp", "Revert Added Component".into()) }
         else { ("CompCtx_RevertComp", format!("Revert Component to {target}")) };
     let reason = key.parse().ok().map_or(Some("Unsupported Prefab component"), |key| apply::scope_reason(app, state, entity, &PrefabApplyScope::Component(key)));
-    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, node), false),
+    vec![item_ex(id, Some(ic::ROTATE_CCW), text, "", revertible(state, entity, node), false),
         item_ex(apply::COMPONENT, None, format!("Apply Component to {target}…"), reason.unwrap_or_default(), reason.is_none(), false)]
 }
 
@@ -40,7 +40,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
     }
     let Some(entity) = state.inspected_entity().filter(|entity| state.prefab_ui.owner == Some(*entity)) else { return; };
     let Some(node) = linked(app, entity).cloned() else { return; };
-    let can_revert = revertible(state, &node);
+    let can_revert = revertible(state, entity, &node);
     let target = state.prefab_ui.target.as_deref().unwrap_or_default();
     let (anchor, entries) = match state.open_menu {
         OpenMenu::PrefabOverrides => return differences(tree, root, app, state, &node, win),
@@ -50,7 +50,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &E
                 ("Revert All to P's Effective Values + Reset Outer Root Name & Origin", NESTED_REVERT_SCOPE)
             } else { ("Revert All + Reset Root Name & Origin", "") };
             ([rect.x, rect.y, rect.width, rect.height],
-                vec![item_ex("PrefabRevertWithOriginItem", Some(ic::ROTATE_CCW), label, detail, can_revert, false)])
+                vec![item_ex("PrefabRevertWithOriginItem", Some(ic::ROTATE_CCW), label, detail, super::prefab_ops::revert_all(state, app, &node), false)])
         }
         OpenMenu::PrefabFieldContext => {
             let [x, y] = state.prefab_ui.anchor;
@@ -98,7 +98,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let base = super::prefab_ops::variant_base(app, link);
     let mut rows = Vec::new();
     for entity in members(app, link.instance_root) {
-        let enabled = linked(app, entity).is_some_and(|node| revertible(state, node));
+        let enabled = linked(app, entity).is_some_and(|node| revertible(state, entity, node));
         rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key), enabled }));
     }
     *state.prefab_ui.popup_rows.borrow_mut() = rows.iter().map(|row| (row.id.clone(), row.enabled)).collect();
@@ -201,7 +201,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let footer = kit::row(tree, "PrefabOverridesPopup::footer", 24.0, 6.0, [0.0; 2]);
     tree.add_child(card, footer);
     let size = [((width - 18.0) * 0.5).min(86.0), 20.0];
-    button(tree, state, footer, "PrefabPopupRevertAllBtn", if nested_revert { "Revert All to P" } else { "Revert All" }, None, size, revertible(state, link), false);
+    button(tree, state, footer, "PrefabPopupRevertAllBtn", if nested_revert { "Revert All to P" } else { "Revert All" }, None, size, super::prefab_ops::revert_all(state, app, link), false);
     button(tree, state, footer, apply::ALL, "Apply All…", None, size, reason.is_none(), false);
     if locate_base {
         button(tree, state, card, "PrefabPopupSelectBaseBtn", "Select Base", Some(ic::LINK), [width - 10.0, 24.0], true, false);

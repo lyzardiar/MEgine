@@ -247,7 +247,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     tree.add_child(banner, row);
     let total = count(app, node.instance_root);
     let confirming = state.prefab_ui.apply.session.is_some();
-    let can_revert = revertible(state, node);
+    let can_revert = prefab_ops::revert_all(state, app, node);
     let toggle = if !resolved(node) { format!("Stored ({total})") } else if narrow { format!("Ovr ({total})") }
         else if compact { format!("Overrides ({total})") } else { format!("Overrides ({total}) ▾") };
     let widths = if narrow { [48.0, 54.0, 18.0, 56.0] } else if compact { [84.0, 52.0, 18.0, 48.0] } else { [105.0, 68.0, 18.0, 58.0] };
@@ -268,7 +268,7 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
         button(tree, state, row, "PrefabRescanSourceBtn", "Re-scan", None, [62.0, 20.0], !state.is_playing, false);
         space(tree, row, "PrefabBannerActions::gap3", 6.0);
     }
-    button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], !state.is_playing, false);
+    button(tree, state, row, "PrefabUnpackBtn", "Unpack", None, [if resolved(node) { widths[3] } else { 54.0 }, 20.0], prefab_ops::instance_editable(state, app, node.instance_root), false);
     if (is_variant || nested_parent) && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
     if let Some(issue) = nested_issue {
         wrapped_notice(tree, banner, "PrefabNestedIssue", &format!("Position #{} · {}", issue.position, nested_failure_label(&issue.failure)), pk::ERR, width, pad);
@@ -356,7 +356,7 @@ pub(crate) fn hover_status(app: &App, state: &EditorState) -> Option<String> {
     }
     if let Some(key) = state.hovered.strip_prefix("PrefabOrigin_") { return fields::origin_status(app, entity, node, key); }
     let key = state.hovered.strip_prefix("RevertField_")?.parse().ok()?;
-    if !revertible(state, node) { return None; }
+    if !revertible(state, entity, node) { return None; }
     let target = revert_target(app, entity, node);
     if state.hovered == "RevertField_tilemap.cells" { return Some(format!("Revert Painted Cells to {target}")); }
     let value = me_scene::prefab_diff::read_prefab_field(source_record(app, node)?, &key).ok()??;
@@ -419,15 +419,20 @@ pub(crate) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
 
 pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::PrefabComponentContext { return state.prefab_ui.target.clone(); }
-    if state.open_menu == OpenMenu::CanvasPicker { return Some(match state.canvas_picker.as_deref()? {
-        "P2BodyMenu" => "rigid_body_2d", "P2ColliderMenu" => "collider_2d",
-        crate::inspector_image_fill::gradient::MENU => "ui_image",
-        crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",
-        "CompMenu_LayoutGroup" => "layout_group", "CompMenu_LayoutElement" => "layout_element",
-        _ => return None,
-    }.into()); }
-    Some(match state.context_comp? {
+    let kind = if state.open_menu == OpenMenu::CanvasPicker {
+        match state.canvas_picker.as_deref()? {
+            crate::inspector_image_fill::gradient::MENU => return Some("ui_image".into()),
+            crate::inspector_2d::inspector_sprite_shape_2d::MENU => return Some("sprite_shape_2d".into()),
+            picker => crate::inspector_actions::comp_from_trigger(picker)?,
+        }
+    } else { state.context_comp? };
+    Some(match kind {
         CompKind::Sprite => "sprite", CompKind::UiImage => "ui_image", CompKind::UiText => "ui_text", CompKind::UiButton => "ui_button",
+        CompKind::UiRawImage => "ui_raw_image", CompKind::UiMask => "ui_mask", CompKind::CanvasGroup => "ui_canvas_group",
+        CompKind::LayoutGroup => "layout_group", CompKind::LayoutElement => "layout_element",
+        CompKind::ContentSizeFitter => "content_size_fitter", CompKind::AspectRatioFitter => "aspect_ratio_fitter",
+        CompKind::Standard(kind) => fields::fold_component(kind.header().0)?,
+        CompKind::CanvasControl(control) => fields::fold_component(control.fold_id())?,
         CompKind::Transform => "transform", CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => "mesh",
         CompKind::DirectionalLight => "dir_light", CompKind::PointLight => "point_light", CompKind::SpotLight => "spot_light",
         CompKind::Camera => "camera", CompKind::Timeline => "timeline", CompKind::Animator => "animator",

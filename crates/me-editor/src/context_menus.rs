@@ -134,12 +134,12 @@ pub fn build_hierarchy_context_menu(app: &App, state: &EditorState) -> Vec<MenuE
         item_ex("Win_Inspector", Some(ic::SETTINGS), "Properties...", "", has_sel, false),
     ];
     if let Some(node) = state.selected.and_then(|entity| app.world.get::<me_scene::PrefabInstanceNode>(entity)) {
-        let resolve = matches!(node.source_state, me_scene::PrefabSourceState::Resolved { .. });
+        use crate::inspector_panel::prefab::prefab_ops;
         let locate = !matches!(node.source_state, me_scene::PrefabSourceState::MissingAsset | me_scene::PrefabSourceState::UnsupportedVersion { .. });
         let children = vec![
             item_ex("HierPrefabSelectAsset", Some(ic::PACKAGE), "Select Prefab Asset", "", locate, false),
-            item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", resolve && !state.is_playing, false),
-            item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", !state.is_playing, false),
+            item_ex("HierPrefabRevertAll", Some(ic::ROTATE_CCW), "Revert All", "", prefab_ops::revert_all(state, app, node), false),
+            item_ex("HierPrefabUnpack", None, "Unpack Prefab", "", prefab_ops::instance_editable(state, app, node.instance_root), false),
         ];
         entries.insert(0, MenuEntry::Separator);
         if child_locked {

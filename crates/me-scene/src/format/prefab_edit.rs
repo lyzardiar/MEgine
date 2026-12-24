@@ -189,6 +189,9 @@ pub(crate) fn apply_record_patch(
     }
     component!(ui_rect_mask_2d);
     component!(ui_mask);
+    if before.ui_canvas_group != after.ui_canvas_group {
+        put(&mut owner, after.ui_canvas_group.map(crate::CanvasGroup::normalized));
+    }
     component!(ui_toggle_group);
     component!(light_2d);
     component!(shadow_caster_2d);

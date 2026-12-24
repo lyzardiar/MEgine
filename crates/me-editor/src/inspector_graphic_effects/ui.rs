@@ -3,6 +3,7 @@
 use super::*;
 use crate::{insp_widgets::{checkbox_value, field_box, inspector_available_width}, kit, theme_ext::pk};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::icons::lucide as ic;
 
 pub(crate) fn is_control(name: &str) -> bool {
     Kind::ALL.into_iter().any(|kind| [kind.fold(), kind.enabled(), kind.menu(), kind.color()].contains(&name))
@@ -43,28 +44,33 @@ pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, pa
         let Some(effects) = entities.iter().enumerate().map(|(i, &e)| draft.map(|d| d.targets[i].value).or_else(|| kind.read(&app.world, e))).collect::<Option<Vec<_>>>() else { continue };
         let active = entities.iter().all(|&e| editable(state, e));
         let value = effects[0];
-        let section = tree.spawn(format!("{}::Section", kind.fold()), WidgetKind::Panel, UiStyle {
-            direction: FlexDir::Column, gap: 4.0, pad: Some([8.0, 4.0, 8.0, 8.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()
-        });
-        tree.add_child(parent, section);
-        let header = kit::row(tree, format!("{}::Header", kind.fold()), 24.0, 4.0, [0.0, 0.0]);
-        tree.add_child(section, header);
+        let line = kit::hline(tree, format!("{}::top", kind.fold()));
+        tree.add_child(parent, line);
+        let header = kit::row(tree, format!("{}::Header", kind.fold()), 23.0, 4.0, [3.0, 4.0]);
+        tree.set_style(header, UiStyle { fill_color: crate::inspector_style::HEADER, ..tree.get(header).unwrap().style });
+        tree.add_child(parent, header);
         let collapsed = state.graphic_effects.collapsed[kind as usize];
-        let fold = button(tree, state, kind.fold(), if collapsed { "▸" } else { "▾" }, 24.0, false);
+        let fold = kit::icon_btn(tree, state, kind.fold(), if collapsed { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN }, 20.0, 12.0, false, pk::MUTED);
+        focus(tree, fold, state.canvas_controls.focus.as_deref() == Some(kind.fold()), false, false);
         tree.add_child(header, fold);
         let enabled = effects.iter().all(|v| v.enabled() == value.enabled()).then_some(value.enabled());
         let toggle = checkbox_value(tree, kind.enabled(), enabled, active);
-        let style = tree.get(toggle).unwrap().style;
-        tree.set_style(toggle, UiStyle { width: Some(24.0), height: Some(24.0), fill_color: if active { style.fill_color } else { pk::INPUT }, ..style });
         focus(tree, toggle, state.canvas_controls.focus.as_deref() == Some(kind.enabled()), false, !active);
         tree.add_child(header, toggle);
-        let caption = kit::text_grow(tree, format!("{}::Title", kind.fold()), kind.title(), 12.0, pk::TEXT, FontKind::SansSemibold);
+        let icon = kit::icon(tree, format!("{}::effect", kind.fold()), if kind == Kind::Shadow { ic::LAYERS } else { ic::SQUARE }, 13.5, if enabled == Some(false) { pk::DIM } else { pk::IC_CANVAS });
+        tree.add_child(header, icon);
+        let caption = kit::text_grow(tree, format!("{}::Title", kind.fold()), kind.title(), 12.0, if enabled == Some(false) { pk::MUTED } else { pk::HI }, FontKind::SansSemibold);
         tree.add_child(header, caption);
-        let menu = button(tree, state, kind.menu(), "⋯", 24.0, !active);
+        let menu = kit::icon_btn(tree, state, kind.menu(), ic::MORE_VERTICAL, 22.0, 13.0, false, if active { pk::TEXT } else { pk::MUTED });
+        focus(tree, menu, state.canvas_controls.focus.as_deref() == Some(kind.menu()), false, !active);
         tree.add_child(header, menu);
         if collapsed { continue; }
 
-        let wrap = (width - 16.0).max(84.0);
+        let section = crate::insp_widgets::section_body(tree, &format!("{}::Section", kind.fold()));
+        crate::insp_widgets::compact_inspector_section(tree, section, width);
+        tree.add_child(parent, section);
+        let [left, _, right, _] = tree.get(section).unwrap().style.padding_sides();
+        let wrap = (width - left - right).max(84.0);
         if entities.iter().any(|&e| host_reason(&app.world, Some(e)).is_some()) {
             crate::canvas_binding_ui::wrapped_label(tree, section, &format!("{}::Inactive", kind.fold()), "Inactive · Requires one Canvas graphic", pk::WARN, wrap);
         }

@@ -39,8 +39,18 @@ pub(super) fn resolved(node: &PrefabInstanceNode) -> bool {
     matches!(node.source_state, PrefabSourceState::Resolved { .. })
 }
 
-pub(crate) fn revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
-    !state.is_playing && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
+pub(crate) fn instance_editable(state: &EditorState, app: &App, root: Entity) -> bool {
+    !state.is_playing && !state.is_paused && !state.locked_entities.iter().any(|&bits| Entity::try_from_bits(bits)
+        .and_then(|entity| linked(app, entity)).is_some_and(|member| member.instance_root == root))
+}
+
+pub(crate) fn revert_all(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
+    revertible(state, node.instance_root, node) && instance_editable(state, app, node.instance_root)
+}
+
+pub(crate) fn revertible(state: &EditorState, entity: Entity, node: &PrefabInstanceNode) -> bool {
+    !state.is_playing && !state.is_paused && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
+        && !state.locked_entities.contains(&node.instance_root.to_bits()) && !state.locked_entities.contains(&entity.to_bits())
 }
 
 pub(super) fn source_path(state: &EditorState, node: &PrefabInstanceNode) -> Option<PathBuf> {
@@ -101,7 +111,9 @@ pub(crate) fn on_selection(state: &mut EditorState, app: &App) {
             state.ime_preedit.clear();
         }
     }
-    if is_menu(state.open_menu) { state.close_menus(); }
+    if is_menu(state.open_menu) || matches!(state.open_menu, OpenMenu::CompContext | OpenMenu::ScriptSlotMenu | OpenMenu::CanvasPicker) && super::component_context_key(state).is_some() {
+        state.close_menus();
+    }
     state.prefab_ui.owner = None;
     state.prefab_ui.target = None;
     state.prefab_ui.keyboard = None;
@@ -138,7 +150,9 @@ pub(crate) fn dismiss(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn right_click(name: &str, state: &mut EditorState, app: &mut App, point: [f32; 2]) -> bool {
-    let Some(entity) = state.inspected_entity().filter(|entity| linked(app, *entity).is_some()) else { return false };
+    let [entity] = state.inspected_entities() else { return false };
+    let entity = *entity;
+    if linked(app, entity).is_none() { return false; }
     let key = state.prefab_ui.field_hits.borrow().iter().find(|(id, _)| id == name).map(|(_, key)| key.clone());
     let Some(key) = key else { return false };
     crate::keyboard::finish_text_focus(state, app);
@@ -231,6 +245,9 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
     let fold = key.parse::<PrefabFieldId>().ok().and_then(|key| key.component_key().and_then(component_fold));
     if let Some(fold) = fold {
         if fold == "Fold_Transform" { state.fold_transform = false; }
+        else if let Some(crate::state::CompKind::GraphicEffect(kind)) = crate::inspector_actions::comp_from_trigger(&fold) {
+            state.graphic_effects.collapsed[kind as usize] = false;
+        }
         else if let Some(slot) = fold.strip_prefix("Fold_Script_").and_then(|slot| slot.parse::<u32>().ok()) {
             state.script_ui.folded_slots.remove(&(entity, slot));
         } else { state.canvas_fields_folded.remove(fold.as_str()); }
@@ -264,9 +281,10 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
     if !control && component_menu.is_none() { return false; }
     let entity = if hier { state.selected } else { state.inspected_entity() };
     let Some(entity) = entity else { return control };
+    if !hier && state.inspected_entities() != [entity] { return true; }
     let Some(node) = linked(app, entity).cloned() else { return control };
     if !hier && is_menu(state.open_menu) && state.prefab_ui.owner != Some(entity) { dismiss(state); return true; }
-    let can_revert = revertible(state, &node);
+    let can_revert = revertible(state, entity, &node);
     if !hier && name != "PrefabSelectAssetBtn" { state.focus_panel = FocusPanel::Inspector; }
     crate::keyboard::finish_text_focus(state, app);
     if let Some(key) = component_menu {
@@ -291,7 +309,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
             if nested_child_path(state, &position).is_none() { return true; }
             select_nested_asset(state, &position.child);
         }
-        "PrefabRevertNestedPositionBtn" if can_revert => {
+        "PrefabRevertNestedPositionBtn" if revert_all(state, app, &node) => {
             match revert_scene_position(&mut app.world, entity) {
                 Ok(batch) if !batch.ops.is_empty() => { state.commit_tx(app, batch); }
                 Ok(_) => {}
@@ -312,7 +330,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
                 focus(state, "PrefabOverridesPopup".into());
             }
         }
-        "PrefabRevertMenuBtn" if can_revert => {
+        "PrefabRevertMenuBtn" if revert_all(state, app, &node) => {
             if state.open_menu == OpenMenu::PrefabRevertAll { dismiss(state); }
             else { menu(state, entity, OpenMenu::PrefabRevertAll, None, [0.0; 2]); focus(state, "PrefabRevertWithOriginItem".into()); }
         }
@@ -332,12 +350,12 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
                 apply::open(state, app, entity, PrefabApplyScope::Component(key));
             }
         }
-        "PrefabUnpackBtn" | "HierPrefabUnpack" if !state.is_playing => {
+        "PrefabUnpackBtn" | "HierPrefabUnpack" if instance_editable(state, app, node.instance_root) => {
             state.close_menus();
             state.prefab_ui.keyboard = None;
             transact(state, app, "Unpack Prefab", SceneOp::UnpackPrefabInstance { instance_root_bits: node.instance_root.to_bits() });
         }
-        "PrefabRevertAllBtn" | "PrefabPopupRevertAllBtn" | "HierPrefabRevertAll" | "PrefabRevertWithOriginItem" if can_revert => {
+        "PrefabRevertAllBtn" | "PrefabPopupRevertAllBtn" | "HierPrefabRevertAll" | "PrefabRevertWithOriginItem" if revert_all(state, app, &node) => {
             state.close_menus();
             focus(state, "PrefabRevertAllBtn".into());
             let bits = node.instance_root.to_bits();
@@ -376,7 +394,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
                     && let Some(target_node) = linked(app, target).filter(|target_node| target_node.overridden_fields.contains(key))
                 {
                     if selecting { dismiss(state); jump(state, app, target, key); }
-                    else if revertible(state, target_node) {
+                    else if revertible(state, target, target_node) {
                         let component = key.parse::<PrefabFieldId>().is_ok_and(|field| field.component_key() == Some(key));
                         revert_item(state, app, target, key, component, true);
                     }
@@ -415,7 +433,7 @@ pub(crate) fn key(code: KeyCode, shift: bool, state: &mut EditorState, app: &mut
             order.push(id.clone());
             if *enabled && let Some(id) = revert_id(id) { order.push(id); }
         }
-        if state.inspected_entity().and_then(|entity| linked(app, entity)).is_some_and(|node| revertible(state, node)) {
+        if state.inspected_entity().and_then(|entity| linked(app, entity)).is_some_and(|node| revert_all(state, app, node)) {
             order.push("PrefabPopupRevertAllBtn".into());
         }
         order.extend(state.prefab_ui.apply.actions.borrow().iter().map(|id| (*id).to_owned()));

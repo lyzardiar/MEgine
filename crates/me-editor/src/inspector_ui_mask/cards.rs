@@ -49,7 +49,8 @@ impl Form<'_> {
                     let button_width = if self.stacked { 54.0 } else { 110.0 };
                     let width = width - button_width - 4.0;
                     let info = if self.stacked { format!("[d={depth}] {name}{opaque}") } else { format!("[d={depth}] {name} (#{id}) · Slice #{source}{opaque}") };
-                    self.text(row, &format!("UiMaskDepth9Card::AncestorLabel{depth}"), &fit(&info, width), pk::TEXT, width);
+                    let caption = kit::text(self.tree, format!("UiMaskDepth9Card::AncestorLabel{depth}"), &fit(&info, width), 11.0, pk::TEXT, FontKind::Sans, Some(width));
+                    self.tree.add_child(row, caption);
                     let label = if self.stacked { format!("Sel #{depth}") } else { format!("Select Ancestor #{depth}") };
                     self.button(row, &format!("Btn_UiMaskSelectAncestor_{depth}"), &label, button_width);
                 }

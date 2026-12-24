@@ -89,9 +89,10 @@ fn alpha_row(tree: &mut UiTree, state: &EditorState, body: UiNodeId, entity: Ent
     tree.add_child(body, group);
     let narrow = width < 260.0;
     let number_width = if narrow { 64.0 } else { 52.0 };
-    let label_width = if narrow { inner - number_width - 6.0 } else if width < 300.0 { 76.0 } else { 96.0 };
+    let label_width = if width < 300.0 { 76.0 } else { 96.0 };
     let row = kit::row(tree, "CanvasGroupAlpha::Row", 24.0, 6.0, [0.0; 2]);
-    let label = kit::text(tree, "CanvasGroupAlpha::Label", "Alpha", 12.0, pk::TEXT, FontKind::Sans, Some(label_width.max(0.0)));
+    let label = if narrow { kit::text_grow(tree, "CanvasGroupAlpha::Label", "Alpha", 12.0, pk::TEXT, FontKind::Sans) }
+        else { kit::text(tree, "CanvasGroupAlpha::Label", "Alpha", 12.0, pk::TEXT, FontKind::Sans, Some(label_width)) };
     tree.add_child(row, label);
     tree.add_child(group, row);
     if !narrow { slider(tree, row, inner - label_width - number_width - 12.0, alpha); }

@@ -100,7 +100,7 @@ impl Session {
 
     pub(super) fn visible(&self, state: &EditorState, app: &App) -> bool {
         match &self.target {
-            Target::Instance { owner, root } => state.inspected_entity() == Some(*owner)
+            Target::Instance { owner, root } => state.inspected_entities() == [*owner]
                 && linked(app, *owner).is_some_and(|node| node.instance_root == *root),
             Target::Variant { asset, .. } => !state.inspector_locked && state.selected_asset.as_ref() == Some(asset)
                 && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::Inspector),
@@ -176,8 +176,15 @@ fn has_changes(app: &App, entity: Entity, node: &PrefabInstanceNode, scope: &Pre
     }
 }
 
+fn target_locked(app: &App, state: &EditorState, entity: Entity, root: Entity, scope: &PrefabApplyScope) -> bool {
+    state.locked_entities.contains(&entity.to_bits()) || state.locked_entities.contains(&root.to_bits())
+        || matches!(scope, PrefabApplyScope::Instance) && !prefab_ops::instance_editable(state, app, root)
+}
+
 pub(crate) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope: &PrefabApplyScope) -> Option<&'static str> {
     let Some(node) = linked(app, entity) else { return Some("Prefab source unresolved") };
+    if state.is_paused { return Some("Apply disabled while paused"); }
+    if !state.is_playing && target_locked(app, state, entity, node.instance_root, scope) { return Some("Prefab target is locked"); }
     let reason = disabled(state, node, has_changes(app, entity, node, scope));
     if !super::resolved(node) || state.is_playing || pending_reason(state, node).is_some() || writing(state) { return reason; }
     let nested_member = |entity| linked(app, entity).is_some_and(|member| {
@@ -222,7 +229,7 @@ pub(super) fn open(state: &mut EditorState, app: &mut App, owner: Entity, scope:
 
 /// Open the same confirmation card from the variant asset Inspector.
 pub(crate) fn open_variant_revert(state: &mut EditorState, app: &mut App, source: PrefabSourceRef, member: Option<u64>, scope: PrefabApplyScope) {
-    if state.is_playing || state.inspector_locked || writing(state) { return; }
+    if state.is_playing || state.is_paused || state.inspector_locked || writing(state) { return; }
     let Some(asset) = state.selected_asset.clone() else { return; };
     if state.rel_path(&asset) != source.path { return; }
     if let Some(reason) = source_pending_reason(state, &source) {
@@ -278,7 +285,10 @@ fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_row
         PrefabApplyScope::Instance => None,
     };
     if let Some(component) = component {
-        targets.extend(component_fold(component));
+        if let Some(fold) = component_fold(component) {
+            if let Some(suffix) = fold.strip_prefix("Fold_") { targets.push(format!("Menu_{suffix}")); }
+            targets.push(fold);
+        }
         targets.push(ghost_menu(component));
     }
     targets.push("PrefabOverridesBtn".into());
@@ -339,8 +349,10 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 pub(crate) fn finish_write(state: &mut EditorState, app: &mut App) {
     if !writing(state) { return; }
     let mut session = state.prefab_ui.apply.session.take().unwrap();
-    if state.is_playing || !session.visible(state, app) || state.open_menu != OpenMenu::PrefabOverrides {
+    let locked = matches!(session.target, Target::Instance { owner, root } if target_locked(app, state, owner, root, &session.scope));
+    if locked || state.is_playing || state.is_paused || !session.visible(state, app) || state.open_menu != OpenMenu::PrefabOverrides {
         state.close_menus();
+        if locked || state.is_paused { state.status_message = "Apply cancelled. Prefab target is locked or paused.".into(); }
         return;
     }
     let Some(confirmed) = session.preview.as_ref() else { return };

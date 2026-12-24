@@ -150,7 +150,7 @@ fn focus_picker(draft: &mut Draft, focus: usize) {
 
 fn can_revert(state: &EditorState, app: &App, owner: Entity) -> bool {
     editable(state, owner) && app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| node.overridden_fields.contains(KEY)
-        && crate::inspector_panel::prefab::prefab_ops::revertible(state, node))
+        && crate::inspector_panel::prefab::prefab_ops::revertible(state, owner, node))
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {

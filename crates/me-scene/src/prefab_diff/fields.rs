@@ -229,6 +229,7 @@ const CANVAS: &[Component] = &[
     component!(ui_button: interactable, normal_color, hovered_color, focused_color, pressed_color, disabled_color, on_click;),
     component!(ui_rect_mask_2d: enabled, padding, softness;),
     component!(ui_mask: enabled, show_mask_graphic, alpha_cutoff;),
+    component!(ui_canvas_group: alpha, interactable, blocks_raycasts, ignore_parent_groups;),
     component!(ui_scroll_rect: enabled, viewport, content, horizontal, vertical, movement_type, scroll_sensitivity, drag_threshold_px, normalized_position;),
     component!(navmesh_surface_3d: enabled, settings, asset_guid, asset_path;),
     super::nav_link::COMPONENT,
