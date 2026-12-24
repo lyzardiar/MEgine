@@ -2,7 +2,6 @@
 
 use super::*;
 use me_scene::{AspectRatioFitMode as Mode, AspectRatioFitter};
-use me_ui::icons::lucide as ic;
 use winit::keyboard::KeyCode;
 
 pub(crate) const TITLE: &str = "Aspect Ratio Fitter";
@@ -14,21 +13,20 @@ pub(crate) const RATIO: &str = "AspectRatio";
 pub(crate) const FIELD: &str = "CanvasEdit_AspectRatio";
 pub(crate) const RATIO_ERROR: &str = "Enter a finite ratio greater than 0.";
 const OPTION: &str = "AspectModeOption_";
-const REMOVE: &str = "AspectFitterMenu_Remove";
+pub(super) const REMOVE: &str = "AspectFitterMenu_Remove";
 const MODES: [(Mode, &str); 5] = [(Mode::None, "None"), (Mode::WidthControlsHeight, "Width Controls Height"),
     (Mode::HeightControlsWidth, "Height Controls Width"), (Mode::FitInParent, "Fit In Parent"), (Mode::EnvelopeParent, "Envelope Parent")];
 
 pub(crate) fn mode_label(mode: Mode) -> &'static str { MODES.iter().find(|(value, _)| *value == mode).unwrap().1 }
 
-pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool { !state.locked_entities.contains(&entity.to_bits()) }
+pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool { components::editable(state, entity, Kind::AspectRatioFitter) }
 
-pub(crate) fn add_entry(app: &App, state: &EditorState, entity: Option<Entity>, enabled: bool) -> MenuEntry {
-    let reason = match entity {
-        Some(entity) if app.world.get::<AspectRatioFitter>(entity).is_some() => "Already added",
-        Some(entity) if !editable(state, entity) => "Entity is locked",
-        _ => "",
-    };
-    item_ex(ADD, Some(ic::MAXIMIZE_2), TITLE, reason, enabled && entity.is_some() && reason.is_empty(), false)
+fn available(state: &EditorState, app: &App) -> bool {
+    state.inspected_entities().iter().all(|&e| editable(state, e) && app.world.get::<AspectRatioFitter>(e).is_some())
+}
+
+fn common<T: PartialEq>(state: &EditorState, app: &App, read: impl Fn(&AspectRatioFitter) -> T) -> Option<T> {
+    crate::inspector_actions::header::common(state, app, |app, e| app.world.get::<AspectRatioFitter>(e).map(&read)).flatten()
 }
 
 pub(crate) fn picked(state: &EditorState) -> bool { state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(PICK) }
@@ -42,7 +40,7 @@ pub(crate) fn mode_in_view(state: &EditorState) -> bool {
 }
 
 pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
-    state.open_menu == OpenMenu::Component && name == ADD || picked(state) && (name == PICK || name.starts_with(OPTION))
+    picked(state) && (name == PICK || name.starts_with(OPTION))
 }
 
 pub(crate) fn close_picker(state: &mut EditorState) {
@@ -51,17 +49,10 @@ pub(crate) fn close_picker(state: &mut EditorState) {
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
-    let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.layout_inspector.aspect_picker_owner) else { return Vec::new(); };
-    let Some(fitter) = app.world.get::<AspectRatioFitter>(entity) else { return Vec::new(); };
-    MODES.iter().enumerate().map(|(i, (mode, label))| item_ex(format!("{OPTION}{i}"), None, *label, "", editable(state, entity), *mode == fitter.mode)).collect()
-}
-
-pub(crate) fn context_entries(state: &EditorState) -> Vec<MenuEntry> {
-    vec![item_ex(REMOVE, Some(ic::TRASH_2), "Remove Component", "", state.inspected_entity().is_some_and(|e| editable(state, e)), false)]
-}
-
-fn put(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, value: Option<AspectRatioFitter>) {
-    edit_components(state, app, entity, label, [Edit::AspectRatioFitter(value)]);
+    if state.inspected_entity().is_none() || state.inspected_entity() != state.layout_inspector.aspect_picker_owner { return Vec::new(); }
+    let selected = common(state, app, |f| f.mode);
+    let enabled = available(state, app);
+    MODES.iter().enumerate().map(|(i, (mode, label))| item_ex(format!("{OPTION}{i}"), None, *label, "", enabled, Some(*mode) == selected)).collect()
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
@@ -69,18 +60,17 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         if !state.canvas_fields_folded.remove(FOLD) { state.canvas_fields_folded.insert(FOLD); }
         return true;
     }
-    if name == ADD {
-        if editable(state, entity) && app.world.get::<AspectRatioFitter>(entity).is_none() && app.world.get::<me_ecs::LocalTransform>(entity).is_some() {
-            put(state, app, entity, "Add Aspect Ratio Fitter", Some(AspectRatioFitter::default()));
-            state.canvas_fields_folded.remove(FOLD);
-        }
+    if !matches!(name, PICK | FIELD | MENU | REMOVE) && !name.starts_with(OPTION) { return false; }
+    if !available(state, app) {
+        if picked(state) { state.close_menus(); }
         return true;
     }
-    if !matches!(name, PICK | FIELD | MENU | REMOVE) && !name.starts_with(OPTION) { return false; }
-    let Some(fitter) = app.world.get::<AspectRatioFitter>(entity).copied().filter(|_| editable(state, entity)) else { return true; };
     match name {
-        MENU => { state.context_anchor_id = MENU.into(); state.open_menu = OpenMenu::CompContext; }
-        REMOVE => put(state, app, entity, "Remove Aspect Ratio Fitter", None),
+        MENU => { state.context_comp = Some(Kind::AspectRatioFitter); state.context_anchor_id = MENU.into(); state.open_menu = OpenMenu::CompContext; }
+        REMOVE => {
+            state.context_comp = Some(Kind::AspectRatioFitter);
+            components::context("CompCtx_Remove", state, app, entity);
+        }
         PICK => {
             if !mode_in_view(state) { return true; }
             state.canvas_controls.focus = Some(PICK.into());
@@ -90,12 +80,14 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
                 state.canvas_picker = Some(PICK.into());
                 state.open_menu = OpenMenu::CanvasPicker;
                 state.layout_inspector.aspect_picker_owner = Some(entity);
-                state.hovered = format!("{OPTION}{}", MODES.iter().position(|(mode, _)| *mode == fitter.mode).unwrap());
+                let mode = common(state, app, |f| f.mode);
+                state.hovered = MODES.iter().position(|(m, _)| Some(*m) == mode).map_or_else(String::new, |i| format!("{OPTION}{i}"));
             }
         }
         FIELD => {
             if state.numeric_field.as_deref() != Some(RATIO) || state.focused_input != FocusedInput::InspectorCanvas {
-                focus_number(state, RATIO, fitter.aspect_ratio.to_string());
+                let ratio = common(state, app, |f| f.aspect_ratio).map_or_else(|| "—".into(), |v| v.to_string());
+                focus_number(state, RATIO, ratio);
                 state.layout_inspector.aspect_ratio_owner = Some(entity);
             }
             state.canvas_controls.focus = Some(FIELD.into());
@@ -103,8 +95,8 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         _ if picked(state) && state.layout_inspector.aspect_picker_owner == Some(entity) => {
             state.close_menus();
             state.canvas_controls.focus = Some(PICK.into());
-            if let Some((mode, _)) = option_index(name).and_then(|i| MODES.get(i)) && *mode != fitter.mode {
-                put(state, app, entity, "Change Aspect Mode", Some(AspectRatioFitter { mode: *mode, ..fitter }));
+            if let Some(&(mode, _)) = option_index(name).and_then(|i| MODES.get(i)) && common(state, app, |f| f.mode) != Some(mode) {
+                apply(state, app, Kind::AspectRatioFitter, |world, e| Some(Value::AspectRatioFitter(AspectRatioFitter { mode, ..*world.get::<AspectRatioFitter>(e)? })));
             }
         }
         _ => {}
@@ -154,11 +146,10 @@ pub(crate) fn cancel_ratio(state: &mut EditorState) -> bool {
 
 pub(crate) fn finish_ratio(state: &mut EditorState, app: &mut App) -> bool {
     if state.focused_input != FocusedInput::InspectorCanvas || state.numeric_field.as_deref() != Some(RATIO) { return false; }
-    if let Some(entity) = state.inspected_entity().filter(|e| Some(*e) == state.layout_inspector.aspect_ratio_owner && editable(state, *e))
-        && let Some(fitter) = app.world.get::<AspectRatioFitter>(entity).copied() {
-        let Some(aspect_ratio) = valid_ratio(&state.numeric_draft) else { return true; };
-        cancel_ratio(state);
-        if aspect_ratio != fitter.aspect_ratio { put(state, app, entity, "Change Aspect Ratio", Some(AspectRatioFitter { aspect_ratio, ..fitter })); }
-    } else { cancel_ratio(state); }
+    if state.inspected_entity().is_none() || state.inspected_entity() != state.layout_inspector.aspect_ratio_owner
+        || !available(state, app) || state.canvas_replace_draft && state.numeric_draft == "—" { return cancel_ratio(state); }
+    let Some(aspect_ratio) = valid_ratio(&state.numeric_draft) else { return true; };
+    cancel_ratio(state);
+    apply(state, app, Kind::AspectRatioFitter, |world, e| Some(Value::AspectRatioFitter(AspectRatioFitter { aspect_ratio, ..*world.get::<AspectRatioFitter>(e)? })));
     true
 }

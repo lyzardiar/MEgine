@@ -151,10 +151,6 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         state.open_menu = OpenMenu::CanvasPicker;
         return true;
     }
-    if name == aspect::ADD && state.open_menu == OpenMenu::Component {
-        state.close_menus();
-        return state.selected.is_some_and(|entity| aspect::handle(name, state, app, entity));
-    }
     let Some(entity) = state.inspected_entity() else { return false };
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
     if crate::inspector_raw_image::command(name, state, app) { return true; }

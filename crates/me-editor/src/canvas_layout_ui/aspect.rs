@@ -47,9 +47,9 @@ pub(crate) fn parent_relationship(mode: Mode) -> Option<&'static str> {
     }
 }
 
-pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, fitter: AspectRatioFitter) {
+pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, targets: &[Entity]) {
     let open = !state.canvas_fields_folded.contains(commands::FOLD);
-    let editable = commands::editable(state, entity);
+    let editable = targets.iter().all(|&e| commands::editable(state, e));
     component_header(tree, state, parent, commands::FOLD, Some((ic::MAXIMIZE_2, pk::IC_CANVAS)), TITLE, open, editable.then_some((commands::MENU, ic::MORE_VERTICAL)));
     if !open { return; }
     let body = section_body(tree, "Fold_AspectRatioFitter::body");
@@ -59,7 +59,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let inner = if width.is_finite() { (width - 16.0).max(1.0) } else { 184.0 };
 
     let group = field_group(tree, body, "AspectMode", "Aspect Mode");
-    let value = commands::mode_label(fitter.mode);
+    let value = common_for(targets, app, |app, e| commands::mode_label(app.world.get::<AspectRatioFitter>(e).unwrap().mode)).unwrap_or("—");
     let visible = crate::inspector_canvas_controls::wrap_caption(value, (inner - 32.0).max(12.0));
     let height = (visible.lines().count() as f32 * 16.0 + 8.0).max(24.0);
     let picker = crate::insp_widgets::picker_field(tree, state, commands::PICK, None, &visible, commands::picked(state));
@@ -73,16 +73,18 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(group, picker);
 
     let group = field_group(tree, body, "AspectRatio", "Aspect Ratio (W/H)");
-    field_in_row(tree, state, group, commands::RATIO, &fitter.aspect_ratio.to_string(), 24.0);
+    let ratio = common_for(targets, app, |app, e| app.world.get::<AspectRatioFitter>(e).unwrap().aspect_ratio).map(|v| v.to_string());
+    field_in_row(tree, state, group, commands::RATIO, ratio.as_deref().unwrap_or("—"), 24.0);
     let input = *tree.get(group).unwrap().children.last().unwrap();
     let style = tree.get(input).unwrap().style;
     let drafting = state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(commands::RATIO);
-    let invalid = drafting && commands::valid_ratio(&state.numeric_draft).is_none();
+    let invalid = drafting && !(state.canvas_replace_draft && state.numeric_draft == "—") && commands::valid_ratio(&state.numeric_draft).is_none();
     let focused = state.canvas_controls.focus.as_deref() == Some(commands::FIELD);
     tree.set_style(input, UiStyle { clip_children: true, border_color: if invalid { pk::ERR } else if focused { pk::PINK } else { style.border_color }, ..style });
     if !editable { tree.get_mut(input).unwrap().kind = WidgetKind::Panel; }
     if invalid { wrap(tree, body, "RatioError", commands::RATIO_ERROR, pk::ERR, inner); }
 
+    let &[entity] = targets else { return };
     let world = &app.world;
     let frame = actions::frame(world);
     let status = frame.and_then(|frame| frame.aspect_fit_status(entity));

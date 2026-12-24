@@ -25,6 +25,8 @@ pub(crate) enum Value {
     CanvasGroup(me_scene::CanvasGroup),
     LayoutElement(me_scene::UiLayoutElement),
     LayoutGroup(me_scene::UiLayoutGroup),
+    ContentSizeFitter(me_scene::ContentSizeFitter),
+    AspectRatioFitter(me_scene::AspectRatioFitter),
     Mask(me_scene::RectMask2D),
     Scroll(me_scene::ScrollRect),
     Input(Box<me_scene::UiInputField>),
@@ -63,6 +65,8 @@ impl Value {
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
             Kind::LayoutElement => Self::LayoutElement(*world.get(e)?),
             Kind::LayoutGroup => Self::LayoutGroup(*world.get(e)?),
+            Kind::ContentSizeFitter => Self::ContentSizeFitter(*world.get(e)?),
+            Kind::AspectRatioFitter => Self::AspectRatioFitter(*world.get(e)?),
             Kind::CanvasControl(Canvas::Mask) => Self::Mask(*world.get(e)?),
             Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(*world.get(e)?),
             Kind::CanvasControl(Canvas::Input) => Self::Input(Box::new(world.get::<me_scene::UiInputField>(e)?.clone())),
@@ -99,6 +103,8 @@ impl Value {
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
             Kind::LayoutElement => Self::LayoutElement(Default::default()),
             Kind::LayoutGroup => Self::LayoutGroup(Default::default()),
+            Kind::ContentSizeFitter => Self::ContentSizeFitter(Default::default()),
+            Kind::AspectRatioFitter => Self::AspectRatioFitter(Default::default()),
             Kind::CanvasControl(Canvas::Mask) => Self::Mask(Default::default()),
             Kind::CanvasControl(Canvas::Scroll) => Self::Scroll(Default::default()),
             Kind::CanvasControl(Canvas::Input) => Self::Input(Box::default()),
@@ -153,6 +159,8 @@ impl Value {
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
             Self::LayoutElement(v) => Edit::LayoutElement(Some(v)),
             Self::LayoutGroup(v) => Edit::LayoutGroup(Some(v)),
+            Self::ContentSizeFitter(v) => Edit::ContentSizeFitter(Some(v)),
+            Self::AspectRatioFitter(v) => Edit::AspectRatioFitter(Some(v)),
             Self::Mask(v) => Edit::RectMask2D(Some(v)),
             Self::Scroll(v) => Edit::ScrollRect(Some(v)),
             Self::Input(v) => Edit::InputField(Some(*v)),
@@ -180,7 +188,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::LayoutElement | Kind::LayoutGroup | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -198,6 +206,8 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
         Kind::LayoutElement => app.world.get::<me_scene::UiLayoutElement>(e).is_some(),
         Kind::LayoutGroup => app.world.get::<me_scene::UiLayoutGroup>(e).is_some(),
+        Kind::ContentSizeFitter => app.world.get::<me_scene::ContentSizeFitter>(e).is_some(),
+        Kind::AspectRatioFitter => app.world.get::<me_scene::AspectRatioFitter>(e).is_some(),
         Kind::Standard(k) => k.present(&app.world, e),
         Kind::CanvasControl(k) => k.present(&app.world, e),
         Kind::MeshRenderer | Kind::MeshFilter | Kind::Material => app.world.get::<MeshRenderer>(e).is_some(),
@@ -223,6 +233,7 @@ const LIGHTS: [Kind; 3] = [Kind::DirectionalLight, Kind::PointLight, Kind::SpotL
 pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     if !state.is_playing && !state.is_paused { return true; }
+    if kind == Kind::AspectRatioFitter { return !state.is_paused && state.inspected_entities() == [e]; }
     !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
 }
 
@@ -240,6 +251,8 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_CanvasGroup" => Kind::CanvasGroup,
         "Add2D_LayoutElement" => Kind::LayoutElement,
         "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => Kind::LayoutGroup,
+        crate::canvas_layout_actions::content_fit::ADD => Kind::ContentSizeFitter,
+        crate::canvas_layout_actions::aspect::ADD => Kind::AspectRatioFitter,
         "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
         "AddComp_Camera" | "camera" => Kind::Camera,
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
@@ -342,6 +355,8 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::CanvasGroup => Edit::CanvasGroup(None),
         Kind::LayoutElement => Edit::LayoutElement(None),
         Kind::LayoutGroup => Edit::LayoutGroup(None),
+        Kind::ContentSizeFitter => Edit::ContentSizeFitter(None),
+        Kind::AspectRatioFitter => Edit::AspectRatioFitter(None),
         Kind::CanvasControl(Canvas::Mask) => Edit::RectMask2D(None),
         Kind::CanvasControl(Canvas::Scroll) => Edit::ScrollRect(None),
         Kind::CanvasControl(Canvas::Input) => Edit::InputField(None),

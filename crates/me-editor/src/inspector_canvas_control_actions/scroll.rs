@@ -22,7 +22,12 @@ pub(crate) fn blocked(state: &EditorState, world: &World) -> [Option<&'static st
         let axes = [scroll.horizontal, scroll.vertical];
         let overflow = g.math(axes, scroll.movement_type).overflow();
         for i in 0..2 {
-            if overflow[i] <= 0.0 { reasons[i] = Some(if state.inspected_entities().len() > 1 { "No overflow" } else { ["0.00 (No Overflow)", "1.00 (Top Pinned)"][i] }); }
+            if overflow[i] <= 0.0 {
+                reasons[i] = Some(if state.inspected_entities().len() > 1 { "No overflow" }
+                    else if i == 0 { "0.00 (No Overflow)" }
+                    else if crate::canvas_layout_actions::content_fit::scroll_uses_layout(world, g.content) { "1.00 (Top Pinned · Δy = 0)" }
+                    else { "1.00 (Top Pinned)" });
+            }
             else if !axes[i] { reasons[i] = Some("Axis disabled"); }
         }
     }

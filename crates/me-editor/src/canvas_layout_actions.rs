@@ -101,33 +101,30 @@ pub(crate) fn picker_entries(picker: &str) -> Option<&'static [&'static str]> {
 }
 
 pub(crate) fn context_entries(state: &EditorState, app: &App) -> Option<Vec<MenuEntry>> {
-    let [entity] = state.inspected_entities() else { return None };
-    if state.context_anchor_id == aspect::MENU { return Some(aspect::context_entries(state)); }
     use me_ui::icons::lucide as ic;
-    Some(match state.context_anchor_id.as_str() {
-        GROUP_MENU | ELEMENT_MENU => {
-            let group = state.context_anchor_id == GROUP_MENU;
-            let mut entries = crate::context_menus::build_component_context_menu(state, app);
-            for entry in &mut entries {
-                if let MenuEntry::Item { id, .. } = entry {
-                    if id == "CompCtx_Reset" { *id = if group { "LayoutMenu_Reset" } else { "LayoutElemMenu_Reset" }.into(); }
-                    if id == "CompCtx_Remove" { *id = if group { "LayoutMenu_Remove" } else { "LayoutElemMenu_Remove" }.into(); }
-                }
-            }
-            if group {
-                entries.insert(1, item_ex("LayoutMenu_BakeToRects", Some(ic::LAYOUT_GRID), "Bake Current Layout to Children & Disable", "",
-                    commands::can_bake(state, app, *entity), false));
-            }
-            entries
-        }
-        content_fit::MENU => vec![
-            item_ex("FitterMenu_Reset", Some(ic::ROTATE_CCW), "Reset to Unconstrained", "", !state.is_playing, false),
-            item_ex(content_fit::BAKE, Some(ic::MAXIMIZE_2), "Bake Fitted Size to RectTransform & Disable", "",
-                !state.is_playing && state.inspected_entity().is_some_and(|e| content_fit::can_bake(&app.world, e)), false),
-            item_ex("FitterMenu_Remove", Some(ic::TRASH_2), "Remove Component", "", !state.is_playing, false),
-        ],
+    let &[entity] = state.inspected_entities() else { return None };
+    let (reset, remove) = match state.context_comp? {
+        Kind::LayoutGroup => ("LayoutMenu_Reset", "LayoutMenu_Remove"),
+        Kind::LayoutElement => ("LayoutElemMenu_Reset", "LayoutElemMenu_Remove"),
+        Kind::ContentSizeFitter => ("FitterMenu_Reset", "FitterMenu_Remove"),
+        Kind::AspectRatioFitter => ("CompCtx_Reset", aspect::REMOVE),
         _ => return None,
-    })
+    };
+    let mut entries = crate::context_menus::build_component_context_menu(state, app);
+    for entry in &mut entries {
+        if let MenuEntry::Item { id, .. } = entry {
+            if id == "CompCtx_Reset" { *id = reset.into(); }
+            if id == "CompCtx_Remove" { *id = remove.into(); }
+        }
+    }
+    match state.context_comp? {
+        Kind::LayoutGroup => entries.insert(1, item_ex("LayoutMenu_BakeToRects", Some(ic::LAYOUT_GRID), "Bake Current Layout to Children & Disable", "",
+            commands::can_bake(state, app, entity), false)),
+        Kind::ContentSizeFitter => entries.insert(1, item_ex(content_fit::BAKE, Some(ic::MAXIMIZE_2), "Bake Fitted Size to RectTransform & Disable", "",
+            components::editable(state, entity, Kind::ContentSizeFitter) && content_fit::can_bake(&app.world, entity), false)),
+        _ => {}
+    }
+    Some(entries)
 }
 
 fn set_element(state: &mut EditorState, app: &mut App, entity: Entity, element: Option<UiLayoutElement>) {

@@ -60,7 +60,7 @@ pub fn component_header_checkable(
     parent: UiNodeId,
     fold_id: &str,
     check_id: &str,
-    checked: bool,
+    checked: impl Into<Option<bool>>,
     icon_spec: Option<(char, [f32; 4])>,
     title: &str,
     open: bool,
@@ -85,7 +85,9 @@ pub fn component_header_checkable(
     );
     let chev = kit::icon(tree, format!("{fold_id}::chev"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::MUTED);
     tree.add_child(h, chev);
-    let cb = checkbox_box(tree, check_id, checked);
+    let checked = checked.into();
+    let cb = checkbox_value(tree, check_id, checked, true);
+    let checked = checked != Some(false);
     tree.add_child(h, cb);
     if let Some((g, c)) = icon_spec {
         let i = kit::icon(tree, format!("{fold_id}::ic"), g, 13.5, if checked { c } else { pk::DIM });

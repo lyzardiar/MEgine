@@ -1,4 +1,5 @@
 use super::*;
+use me_scene::{AspectRatioFitMode as Mode, AspectRatioFitter as Aspect, ContentFitMode as Fit, ContentSizeFitter as Fitter};
 use me_scene::{GridConstraint as Constraint, GridLayout, GridStartAxis, GridStartCorner, LayoutAlignment, LayoutGroupKind as Layout, LinearLayout, RectTransform, UiCanvas, UiLayoutElement as Element, UiLayoutGroup as Group};
 
 fn pair(p: &mut Probe) -> [Entity; 2] {
@@ -230,4 +231,148 @@ fn group_reset_paste_and_remove_use_the_pinned_selection_and_respect_locks() {
     assert_eq!(p.history(), (3, 0));
     for _ in 0..3 { p.undo(); }
     assert_eq!(groups(&p, [a, b]), values);
+}
+
+#[test]
+fn content_fitter_adds_only_missing_dependencies_and_preserves_other_axis() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let [a, b] = [p.entity, p.object("No Rect")];
+        let old = Fitter { enabled: false, vertical_fit: Fit::MinSize, ..Default::default() };
+        p.app.world.entity_mut(a).insert((RectTransform::default(), old));
+        select(&mut p, &[a, b]);
+        assert!(!visible(&p.tree(), "Fold_ContentSizeFitter"));
+        assert_eq!(p.search("Content Size Fitter").as_deref(), Some("Add2D_ContentSizeFitter"));
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (1, 0));
+        assert!(p.app.world.get::<RectTransform>(b).is_some());
+        p.undo();
+        assert!(p.app.world.get::<RectTransform>(b).is_none());
+        assert!(p.app.world.get::<Fitter>(b).is_none());
+        assert_eq!(p.app.world.get::<Fitter>(a), Some(&old));
+        p.redo();
+        assert!(visible(&p.tree(), "FitterEnableToggle::mixed"));
+        assert!(visible(&p.tree(), "FitterVertPickBtn::readonly"));
+        p.click("FitterEnableToggle");
+        p.click("Fold_ContentSizeFitter");
+        assert!(!visible(&p.tree(), "FitterHorizPickBtn"));
+        p.click("Fold_ContentSizeFitter");
+        pick(&mut p, "FitterHorizPickBtn", 2);
+        let both = [a, b].map(|e| *p.app.world.get::<Fitter>(e).unwrap());
+        assert_eq!(both.map(|v| v.modes()), [[Fit::PreferredSize, Fit::MinSize], [Fit::PreferredSize, Fit::Unconstrained]]);
+        p.menu("CompMenu_ContentSizeFitter", "CompCtx_Reset");
+        assert!([a, b].into_iter().all(|e| p.app.world.get::<Fitter>(e) == Some(&Fitter::default())));
+        p.menu("CompMenu_ContentSizeFitter", "CompCtx_Remove");
+        assert!([a, b].into_iter().all(|e| p.app.world.get::<Fitter>(e).is_none() && p.app.world.get::<RectTransform>(e).is_some()));
+        assert_eq!(p.history(), (5, 0));
+        p.undo();
+        p.undo();
+        assert_eq!([a, b].map(|e| *p.app.world.get::<Fitter>(e).unwrap()), both);
+    }
+}
+
+#[test]
+fn content_fitter_rejects_screen_roots_and_protects_locked_or_playing_targets() {
+    let mut p = Probe::empty(320.0);
+    let [a, b] = pair(&mut p);
+    p.app.world.entity_mut(a).insert(UiCanvas::default());
+    p.command("Add2D_ContentSizeFitter");
+    assert!([a, b].into_iter().all(|e| p.app.world.get::<Fitter>(e).is_none()));
+    p.app.world.entity_mut(a).remove::<UiCanvas>();
+    p.command("Add2D_ContentSizeFitter");
+    p.click("FitterHorizPickBtn");
+    p.state.locked_entities.insert(a.to_bits());
+    p.command("CanvasPick_FitterHorizPickBtn_2");
+    p.command("FitterEnableToggle");
+    assert!(visible(&p.tree(), "FitterHorizPickBtn::readonly"));
+    p.state.locked_entities.clear();
+    p.state.is_playing = true;
+    p.command("FitterEnableToggle");
+    assert!(visible(&p.tree(), "FitterEnableToggle::readonly"));
+    assert!([a, b].into_iter().all(|e| p.app.world.get::<Fitter>(e) == Some(&Fitter::default())));
+    assert_eq!(p.history(), (1, 0));
+}
+
+#[test]
+fn aspect_fitter_mixed_ratio_keyboard_and_clipboard_keep_each_mode_until_changed() {
+    for width in [200.0, 320.0, 440.0] {
+        let mut p = Probe::empty(width);
+        let [a, b] = [p.entity, p.object("No Rect")];
+        let first = Aspect { mode: Mode::FitInParent, aspect_ratio: 2.0 };
+        p.app.world.entity_mut(a).insert(first);
+        p.menu("CompMenu_AspectRatioFitter", "CompCtx_Copy");
+        select(&mut p, &[a, b]);
+        assert_eq!(p.search("Aspect Ratio Fitter").as_deref(), Some("Add2D_AspectRatioFitter"));
+        p.tap(KeyCode::Enter);
+        assert!(p.app.world.get::<RectTransform>(b).is_some());
+        p.undo();
+        assert!(p.app.world.get::<RectTransform>(b).is_none());
+        assert_eq!(p.app.world.get::<Aspect>(a), Some(&first));
+        p.redo();
+        assert_eq!(text(&p.tree(), "CanvasEdit_AspectRatio::value"), "—");
+        p.click("CanvasEdit_AspectRatio");
+        p.tap(KeyCode::Enter);
+        assert_eq!(p.history(), (1, 0));
+        enter(&mut p, "CanvasEdit_AspectRatio", "0");
+        assert_eq!(p.state.numeric_field.as_deref(), Some("AspectRatio"));
+        assert!(visible(&p.tree(), "AspectFitter::RatioError"));
+        p.replace_number("1.5");
+        p.tap(KeyCode::NumpadEnter);
+        assert_eq!([a, b].map(|e| *p.app.world.get::<Aspect>(e).unwrap()), [Mode::FitInParent, Mode::None].map(|mode| Aspect { mode, aspect_ratio: 1.5 }));
+        p.click("CanvasPick_AspectMode");
+        p.tap(KeyCode::End);
+        p.tap(KeyCode::Enter);
+        assert!([a, b].into_iter().all(|e| p.app.world.get::<Aspect>(e) == Some(&Aspect { mode: Mode::EnvelopeParent, aspect_ratio: 1.5 })));
+        p.menu("CompMenu_AspectRatioFitter", "CompCtx_Paste");
+        assert!([a, b].into_iter().all(|e| p.app.world.get::<Aspect>(e) == Some(&first)));
+        p.menu("CompMenu_AspectRatioFitter", "CompCtx_Remove");
+        assert!([a, b].into_iter().all(|e| p.app.world.get::<Aspect>(e).is_none()));
+        assert_eq!(p.history(), (5, 0));
+        for _ in 0..4 { p.undo(); }
+        assert_eq!([a, b].map(|e| *p.app.world.get::<Aspect>(e).unwrap()), [first, Aspect::default()]);
+    }
+}
+
+#[test]
+fn fitters_use_pinned_inspector_and_live_component_targets_independently() {
+    let mut p = Probe::empty(320.0);
+    let [a, b] = pair(&mut p);
+    let c = p.object("Hierarchy");
+    p.click("InspLockBtn");
+    select(&mut p, &[c]);
+    assert_eq!(p.search("Content Size Fitter").as_deref(), Some("Add2D_ContentSizeFitter"));
+    p.tap(KeyCode::Enter);
+    p.state.open_menu = OpenMenu::Component;
+    p.command("Add2D_AspectRatioFitter");
+    assert_eq!(p.state.inspected_entities(), [a, b]);
+    assert!([a, b].into_iter().all(|e| p.app.world.get::<Fitter>(e).is_some() && p.app.world.get::<Aspect>(e).is_none()));
+    assert!(p.app.world.get::<Fitter>(c).is_none() && p.app.world.get::<Aspect>(c).is_some());
+    p.undo();
+    assert!(p.app.world.get::<RectTransform>(c).is_none());
+    p.undo();
+    assert!([a, b].into_iter().all(|e| p.app.world.get::<Fitter>(e).is_none() && p.app.world.get::<RectTransform>(e).is_some()));
+}
+
+#[test]
+fn aspect_fitter_cancels_changed_selection_and_protects_locked_or_playing_targets() {
+    let mut p = Probe::empty(320.0);
+    let [a, b] = pair(&mut p);
+    let c = p.object("Third");
+    for e in [a, b, c] { p.app.world.entity_mut(e).insert(Aspect::default()); }
+    p.click("CanvasEdit_AspectRatio");
+    p.replace_number("4");
+    select(&mut p, &[c, b]);
+    p.tap(KeyCode::Enter);
+    p.click("CanvasEdit_AspectRatio");
+    p.replace_number("2");
+    p.state.locked_entities.insert(c.to_bits());
+    p.tap(KeyCode::Enter);
+    assert!(matches!(node(&p.tree(), "CanvasEdit_AspectRatio").kind, WidgetKind::Panel));
+    p.state.locked_entities.clear();
+    p.state.is_playing = true;
+    p.command("CanvasEdit_AspectRatio");
+    assert!(p.state.numeric_field.is_none());
+    assert!(matches!(node(&p.tree(), "CanvasPick_AspectMode").kind, WidgetKind::Panel));
+    assert!([a, b, c].into_iter().all(|e| p.app.world.get::<Aspect>(e) == Some(&Aspect::default())));
+    assert_eq!(p.history(), (0, 0));
 }

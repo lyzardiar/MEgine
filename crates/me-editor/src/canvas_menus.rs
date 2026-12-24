@@ -66,7 +66,6 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
     let group_target = if state.open_menu == OpenMenu::Component { state.selected } else { entity };
     let group_editable = enabled && !state.is_playing && group_target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()));
     let shared = |id, icon, kind| crate::inspector_actions::components::entry(state, app, id, icon, kind);
-    let fitter_reason = fit::add_reason(&app.world, entity);
     let has_rect = group_editable && !state.is_paused && group_target.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let entry = |name: &str, id: &str, glyph| item_ex(id, Some(glyph), name, "", enabled, false);
@@ -108,9 +107,8 @@ pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool
             item_ex("Add2D_LayoutVertical", Some(ic::LAYOUT_GRID), "Vertical Layout Group", "", has_rect, false),
             item_ex("Add2D_LayoutGrid", Some(ic::LAYOUT_GRID), "Grid Layout Group", "", has_rect, false),
             shared("Add2D_LayoutElement", ic::LAYOUT_GRID, crate::state::CompKind::LayoutElement),
-            item_ex(fit::ADD, Some(ic::MAXIMIZE_2), "Content Size Fitter", if !enabled && entity.is_some() && fitter_reason.is_empty() { "Read-only while playing" } else { fitter_reason },
-                enabled && fitter_reason.is_empty(), false),
-            crate::canvas_layout_actions::aspect::add_entry(app, state, entity, enabled),
+            shared(fit::ADD, ic::MAXIMIZE_2, crate::state::CompKind::ContentSizeFitter),
+            shared(crate::canvas_layout_actions::aspect::ADD, ic::MAXIMIZE_2, crate::state::CompKind::AspectRatioFitter),
         ]),
     ]
 }

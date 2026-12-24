@@ -42,6 +42,12 @@ fn verify_component_inspectors() {
     let [grid_a, grid_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiLayoutGroup {
         kind: me_scene::LayoutGroupKind::Grid(me_scene::GridLayout { cell_size: [if v { 120.0 } else { 160.0 }, 96.0], constraint: me_scene::GridConstraint::FixedColumnCount(if v { 3 } else { 4 }), ..Default::default() }), ..Default::default()
     })).id());
+    let [fit_a, fit_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::ContentSizeFitter {
+        enabled: true, horizontal_fit: if v { me_scene::ContentFitMode::MinSize } else { me_scene::ContentFitMode::Unconstrained }, vertical_fit: me_scene::ContentFitMode::PreferredSize,
+    })).id());
+    let [aspect_a, aspect_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::AspectRatioFitter {
+        mode: if v { me_scene::AspectRatioFitMode::FitInParent } else { me_scene::AspectRatioFitMode::WidthControlsHeight }, aspect_ratio: if v { 1.5 } else { 2.0 },
+    })).id());
     let [mask_a, mask_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::RectMask2D {
         enabled: v, padding: [4.0, 8.0, if v { 2.0 } else { 8.0 }, 0.0], softness: [u32::from(v), 12],
     })).id());
@@ -181,6 +187,8 @@ fn verify_component_inspectors() {
             ("LayoutElement", element_a, element_b, &["LayoutElemIgnoreToggle", "LayoutElemMinWToggle::mixed", "CanvasEdit_LayoutMinW", "CanvasEdit_LayoutPrefW", "CanvasEdit_LayoutFlexH"]),
             ("Linear", linear_a, linear_b, &["LayoutGroupEnableToggle::mixed", "LayoutKindPickBtn", "CanvasEdit_LayoutPadRight", "CanvasEdit_LayoutSpacing", "LayoutAlign_8", "LayoutCtrlWidthToggle::mixed", "LayoutExpandHeightToggle"]),
             ("Grid", grid_a, grid_b, &["LayoutKindPickBtn", "CanvasEdit_LayoutCellX", "CanvasEdit_LayoutCellY", "LayoutStartCornerPickBtn", "LayoutStartAxisPickBtn", "LayoutConstraintPickBtn", "CanvasEdit_LayoutConstraintCount"]),
+            ("ContentFit", fit_a, fit_b, &["FitterEnableToggle", "FitterHorizPickBtn", "FitterVertPickBtn"]),
+            ("Aspect", aspect_a, aspect_b, &["CanvasPick_AspectMode", "CanvasEdit_AspectRatio"]),
             ("Mask", mask_a, mask_b, &["Chk_RectMaskEnabled::mixed", "Input_MaskPadLeft", "Input_MaskPadRight", "Btn_MaskPadReset", "Input_MaskSoftnessX", "Input_MaskSoftnessY"]),
             ("Scroll", scroll_a, scroll_b, &["Chk_ScrollHorizontal::mixed", "Chk_ScrollVertical", "Drop_ScrollMovementType", "Input_ScrollSensitivity", "Input_ScrollDragThreshold", "Input_ScrollNormX", "Input_ScrollNormY", "Btn_ScrollJumpBottom"]),
             ("Input", input_a, input_b, &["Chk_InputInteractable::mixed", "Chk_InputReadOnly::mixed", "Input_FieldInitialText", "Input_FieldCharLimit", "Drop_FieldLineType", "Drop_FieldContentType", "Color_InputNormal", "Color_InputFocused", "Color_InputDisabled", "List_InputOnValueChanged", "Input_InputEventChanged_Target", "Input_InputEventChanged_Prefix", "List_InputOnSubmit", "Input_InputEventSubmit_Function"]),

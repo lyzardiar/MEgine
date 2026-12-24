@@ -16,6 +16,10 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
+        if kind == Kind::ContentSizeFitter {
+            let reason = crate::canvas_layout_actions::content_fit::add_reason(&app.world, Some(e));
+            if !reason.is_empty() { return reason; }
+        }
         if matches!(kind, Kind::LayoutElement | Kind::LayoutGroup) {
             if kind == Kind::LayoutElement && app.world.get::<me_scene::UiCanvas>(e).is_some() { return "Canvas root is not arranged by a parent group"; }
             if app.world.get::<me_scene::RectTransform>(e).is_none() { return "Requires Rect Transform"; }
@@ -68,6 +72,8 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
         Kind::LayoutElement => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::ELEMENT_FOLD); }
         Kind::LayoutGroup => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::GROUP_FOLD); }
+        Kind::ContentSizeFitter => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::content_fit::FOLD); }
+        Kind::AspectRatioFitter => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::aspect::FOLD); }
         Kind::Standard(control) => { state.canvas_fields_folded.remove(control.header().0); }
         Kind::CanvasControl(control) => { state.canvas_fields_folded.remove(control.fold_id()); }
         Kind::DirectionalLight => state.fold_light = false,

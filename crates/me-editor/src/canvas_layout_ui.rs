@@ -25,10 +25,6 @@ const DRIVEN_BG: [f32; 4] = [24.0 / 255.0, 26.0 / 255.0, 34.0 / 255.0, 1.0];
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
     build_shared(tree, app, state, parent, &[entity]);
-    if let Some(&fitter) = app.world.get::<me_scene::ContentSizeFitter>(entity) {
-        content_fit::build(tree, app, state, parent, entity, fitter);
-    }
-    if let Some(&fitter) = app.world.get::<me_scene::AspectRatioFitter>(entity) { aspect::build(tree, app, state, parent, entity, fitter); }
 }
 
 fn group_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, title: &str, open: bool, enabled: bool) {
@@ -311,8 +307,15 @@ fn build_grid(tree: &mut UiTree, state: &EditorState, body: UiNodeId, groups: &G
 }
 
 pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, targets: &[Entity]) {
-    let Some(&entity) = targets.last() else { return };
+    if targets.is_empty() { return; }
     build_group(tree, app, state, parent, targets);
+    build_element(tree, app, state, parent, targets);
+    if targets.iter().all(|&e| components::exists(app, e, Kind::ContentSizeFitter)) { content_fit::build(tree, app, state, parent, targets); }
+    if targets.iter().all(|&e| components::exists(app, e, Kind::AspectRatioFitter)) { aspect::build(tree, app, state, parent, targets); }
+}
+
+fn build_element(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, targets: &[Entity]) {
+    let Some(&entity) = targets.last() else { return };
     if !targets.iter().all(|&e| components::exists(app, e, Kind::LayoutElement)) { return; }
     let open = !state.canvas_fields_folded.contains(actions::ELEMENT_FOLD);
     component_header(tree, state, parent, actions::ELEMENT_FOLD, Some((ic::LAYOUT_GRID, pk::IC_CANVAS)), "Layout Element", open, Some((actions::ELEMENT_MENU, ic::MORE_VERTICAL)));

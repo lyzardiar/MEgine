@@ -37,6 +37,8 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Image(v) => set!(me_scene::UiImage, *v),
         Value::LayoutElement(v) => set!(me_scene::UiLayoutElement, v),
         Value::LayoutGroup(v) => set!(me_scene::UiLayoutGroup, v),
+        Value::ContentSizeFitter(v) => set!(me_scene::ContentSizeFitter, v),
+        Value::AspectRatioFitter(v) => set!(me_scene::AspectRatioFitter, v),
         Value::RawImage(v) => set!(me_scene::UiRawImage, *v),
         Value::Text(v, _) => set!(me_scene::UiText, *v),
         Value::Button(v) => set!(me_scene::UiButton, *v),

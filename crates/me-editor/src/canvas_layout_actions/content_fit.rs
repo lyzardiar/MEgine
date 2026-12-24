@@ -1,6 +1,6 @@
 //! Content Size Fitter commands shared by the Inspector and Canvas creation menus.
 
-use super::{Edit, TransactionBatch, edit_components, edit_op, frame, rect_for_slot};
+use super::{Edit, Kind, TransactionBatch, Value, apply, components, edit_components, edit_op, frame, rect_for_slot};
 use crate::state::{EditorState, OpenMenu};
 use me_app::App;
 use me_ecs::{Entity, World};
@@ -86,6 +86,7 @@ pub(crate) fn scroll_uses_layout(world: &World, content: Entity) -> bool {
 
 fn setup(state: &mut EditorState, app: &mut App, owner: Entity) -> Option<()> {
     let entity = setup_target(&app.world, owner)?;
+    if !components::editable(state, entity, Kind::ContentSizeFitter) { return None; }
     let mut rect = *app.world.get::<RectTransform>(entity)?;
     rect.anchor_min = [0.0, 1.0];
     rect.anchor_max = [1.0, 1.0];
@@ -167,6 +168,7 @@ fn diagnostic_action(state: &mut EditorState, app: &mut App, selected: Entity, n
             state.select_entity(Some(target), app);
         }
         "Btn_FitterFixChildAnchor" | "Btn_FitterUseFixedAnchor" => {
+            if !components::editable(state, entity, Kind::ContentSizeFitter) { return None; }
             let mut rect = *app.world.get::<RectTransform>(entity)?;
             rect.anchor_min[axis] = 0.5;
             rect.anchor_max[axis] = 0.5;
@@ -174,6 +176,7 @@ fn diagnostic_action(state: &mut EditorState, app: &mut App, selected: Entity, n
             edit_components(state, app, entity, "Use Fixed Anchor", [Edit::Rect(Some(rect))]);
         }
         _ => {
+            if !components::editable(state, entity, Kind::ContentSizeFitter) { return None; }
             let mut fitter = *app.world.get::<ContentSizeFitter>(entity)?;
             if command == "Btn_FitterDisable" { fitter.enabled = false; }
             else { set_mode(&mut fitter, axis, ContentFitMode::Unconstrained); }
@@ -223,39 +226,39 @@ pub(super) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
     let pick = PICKERS.iter().position(|&id| id == name);
     let option = name.strip_prefix("CanvasPick_").and_then(|key| key.rsplit_once('_'))
         .and_then(|(key, value)| Some((PICKERS.iter().position(|&id| id == key)?, *VALUES.get(value.parse::<usize>().ok()?)?)));
-    if !matches!(name, ADD | MENU | ENABLE | SETUP | TEXT | BAKE | "FitterMenu_Reset" | "FitterMenu_Remove")
+    if !matches!(name, MENU | ENABLE | SETUP | TEXT | BAKE | "FitterMenu_Reset" | "FitterMenu_Remove")
         && !name.starts_with("Btn_Fitter") && pick.is_none() && option.is_none() { return false; }
-    if state.is_playing { return true; }
+    let targets = state.inspected_entities();
+    if targets.is_empty() || !targets.iter().all(|&e| components::editable(state, e, Kind::ContentSizeFitter)) { return true; }
+    if targets.len() > 1 && (matches!(name, BAKE | TEXT | SETUP) || name.starts_with("Btn_Fitter")) { return true; }
     match name {
-        ADD => add(state, app, entity, [false; 2]),
         TEXT => { if let Some(axes) = text_axes(app, entity) { add(state, app, entity, axes); } }
         SETUP => { setup(state, app, entity); }
-        MENU => { state.context_anchor_id = MENU.into(); state.open_menu = OpenMenu::CompContext; }
+        MENU => { state.context_comp = Some(Kind::ContentSizeFitter); state.context_anchor_id = MENU.into(); state.open_menu = OpenMenu::CompContext; }
         BAKE => {
             if bake(state, app, entity).is_none() { state.status_message = "Fitted layout preview is unavailable for Bake".into(); }
         }
         _ if name.starts_with("Btn_Fitter") => { diagnostic_action(state, app, entity, name); }
+        "FitterMenu_Reset" | "FitterMenu_Remove" => {
+            state.context_comp = Some(Kind::ContentSizeFitter);
+            components::context(if name == "FitterMenu_Reset" { "CompCtx_Reset" } else { "CompCtx_Remove" }, state, app, entity);
+        }
+        ENABLE => {
+            let enabled = !targets.iter().all(|&e| app.world.get::<ContentSizeFitter>(e).is_some_and(|v| v.enabled));
+            apply(state, app, Kind::ContentSizeFitter, |world, e| Some(Value::ContentSizeFitter(ContentSizeFitter { enabled, ..*world.get::<ContentSizeFitter>(e)? })));
+        }
         _ => {
-            let Some(mut fitter) = app.world.get::<ContentSizeFitter>(entity).copied() else { return true; };
-            let changed = match name {
-                ENABLE => { fitter.enabled = !fitter.enabled; Some(fitter) }
-                "FitterMenu_Reset" => Some(ContentSizeFitter::default()),
-                "FitterMenu_Remove" => None,
-                _ if fitter.enabled => {
-                    if let Some(axis) = pick {
-                        state.canvas_picker = Some(PICKERS[axis].into());
-                        state.canvas_picker_page = 0;
-                        state.open_menu = OpenMenu::CanvasPicker;
-                        return true;
-                    }
-                    let Some((axis, mode)) = option else { return true; };
+            if !targets.iter().all(|&e| app.world.get::<ContentSizeFitter>(e).is_some_and(|v| v.enabled)) { return true; }
+            if let Some(axis) = pick {
+                state.canvas_picker = Some(PICKERS[axis].into());
+                state.canvas_picker_page = 0;
+                state.open_menu = OpenMenu::CanvasPicker;
+            } else if let Some((axis, mode)) = option {
+                apply(state, app, Kind::ContentSizeFitter, |world, e| {
+                    let mut fitter = *world.get::<ContentSizeFitter>(e)?;
                     set_mode(&mut fitter, axis, mode);
-                    Some(fitter)
-                }
-                _ => return true,
-            };
-            if app.world.get::<ContentSizeFitter>(entity).copied() != changed {
-                edit_components(state, app, entity, "Edit Content Size Fitter", [Edit::ContentSizeFitter(changed)]);
+                    Some(Value::ContentSizeFitter(fitter))
+                });
             }
         }
     }
