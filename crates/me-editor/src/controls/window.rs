@@ -92,8 +92,8 @@ impl EditorInputController {
 
     pub(crate) fn cancel_canvas_field_drag(&mut self, state: &mut EditorState, app: &mut App) -> bool {
         use crate::controls::ActiveDrag;
-        if !matches!(self.active_drag, Some(ActiveDrag::CanvasField(_))) { return false; }
-        if let Some(ActiveDrag::CanvasField(drag)) = self.active_drag.take() { drag.finish(self.cursor_px[0], false, state, app, false); }
+        if !matches!(self.active_drag, Some(ActiveDrag::CanvasField(..))) { return false; }
+        if let Some(ActiveDrag::CanvasField(drag, _)) = self.active_drag.take() { drag.finish(self.cursor_px[0], false, state, app, false); }
         true
     }
 

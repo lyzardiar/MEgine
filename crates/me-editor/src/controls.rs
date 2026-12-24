@@ -182,6 +182,18 @@ impl EditorInputController {
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        let first_thumb_move = match &mut self.active_drag {
+            Some(ActiveDrag::Slider { thumb, .. }) => {
+                if thumb.as_ref().is_some_and(|grab| !grab.moved(x, state)) { return; }
+                thumb.take().is_some()
+            }
+            Some(ActiveDrag::CanvasField(_, thumb_x)) => {
+                if *thumb_x == Some(x) { return; }
+                *thumb_x = None;
+                false
+            }
+            _ => false,
+        };
         if self.dock_tab_captured() {
             self.update_dock_tab(state);
             return;
@@ -290,7 +302,7 @@ impl EditorInputController {
             ActiveDrag::Gizmo(_) | ActiveDrag::ScrubTransform(_) | ActiveDrag::HierarchyScroll(_) => return, // Already handled above.
             ActiveDrag::Mask(drag) => crate::canvas_clip_gizmos::update(&drag, [x, y], app),
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
-            ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
+            ActiveDrag::CanvasField(drag, _) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
             ActiveDrag::AudioAsset { source, mut pointer } => {
                 pointer.motion(tree, self.cursor_px, state, app);
@@ -362,8 +374,8 @@ impl EditorInputController {
                 }
             }
             ActiveDrag::LocalizationParam(drag) => drag.update(app, x),
-            ActiveDrag::Slider { id, rect } => {
-                if material::owns_slider(state, &id) && !material::dragging(state) && !material_inspector::dragging(state) {
+            ActiveDrag::Slider { id, rect, .. } => {
+                if material::owns_slider(state, &id) && !material::dragging(state) && !material_inspector::dragging(state) && !(first_thumb_move && state.prefab_drag.is_some()) {
                     self.active_drag = None;
                     return;
                 }

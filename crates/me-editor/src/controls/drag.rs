@@ -1,7 +1,27 @@
 use super::sprite_preview;
 use crate::gizmo_drag::GizmoDragState;
+use crate::state::EditorState;
 use me_ecs::Entity;
 use me_ui::{SplitAxis, UiRect};
+use std::path::PathBuf;
+
+// A thumb press delays the first preview. Keep its targets until the regular
+// component or asset transaction takes ownership on horizontal motion.
+#[derive(Clone, Debug)]
+pub(crate) struct SliderThumb { x: f32, entities: Box<[Entity]>, asset: Option<PathBuf> }
+
+impl SliderThumb {
+    pub(crate) fn moved(&self, x: f32, state: &EditorState) -> bool {
+        self.x != x && self.entities.as_ref() == state.inspected_entities() && (state.inspector_locked || self.asset == state.selected_asset)
+    }
+}
+
+impl ActiveDrag {
+    pub(crate) fn slider(id: String, rect: UiRect, thumb_x: Option<f32>, state: &EditorState) -> Self {
+        let thumb = thumb_x.map(|x| SliderThumb { x, entities: state.inspected_entities().into(), asset: state.selected_asset.clone() });
+        Self::Slider { id, rect, thumb }
+    }
+}
 
 #[derive(Clone, Debug)]
 pub(crate) enum ActiveDrag {
@@ -14,7 +34,7 @@ pub(crate) enum ActiveDrag {
     Gizmo(GizmoDragState),
     Rect(crate::rect_tool::RectDrag),
     Mask(crate::canvas_clip_gizmos::MaskDrag),
-    CanvasField(crate::inspector_canvas_control_actions::FieldDrag),
+    CanvasField(crate::inspector_canvas_control_actions::FieldDrag, Option<f32>),
     LocalizationParam(crate::localization_actions::ParamDrag),
     AudioAsset { source: Option<std::sync::Arc<crate::asset_db::relocation::MoveSource>>, pointer: crate::state::audio::input::AssetPointer },
     SpriteAsset { source: Option<std::sync::Arc<crate::asset_db::relocation::MoveSource>>, path: std::path::PathBuf, key: Option<me_asset::SpriteKey>, folder: bool, deferred_click: Option<bool>, inspector: Option<super::sprite_asset::Owners>, start: [f32; 2], moved: bool },
@@ -36,7 +56,7 @@ pub(crate) enum ActiveDrag {
     FloatResize { wid: u64, start_pos: [f32; 2], start_size: [f32; 2] },
     ScrubTransform(crate::inspector_actions::transforms::Scrub),
     ScrubUv { owner: Option<crate::asset_db::material_inspector::Target>, kind: String, start_x: f32, initial: Option<f32> },
-    Slider { id: String, rect: UiRect },
+    Slider { id: String, rect: UiRect, thumb: Option<SliderThumb> },
     FrameDebugPan { rect: UiRect },
     FrameDebugPick { rect: UiRect, start: [f32; 2], dragged: bool, can_confirm: bool },
     FrameDebugSplit { left: bool, start_x: f32, start_width: f32 },

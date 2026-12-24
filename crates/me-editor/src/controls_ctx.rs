@@ -18,7 +18,7 @@ pub(crate) fn inspector_pointer(tree: &UiTree, point: [f32; 2], button: MouseBut
         || crate::inspector_lod_group::pointer(tree, point, button, event, state, app)
 }
 
-pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, state: &mut EditorState, app: &mut App) -> Option<(String, UiRect)> {
+pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, state: &mut EditorState, app: &mut App) -> Option<(String, UiRect, Option<f32>)> {
     if let Some(panel) = crate::physics_2d::popup::area_popup_panel(state)
         && (button != MouseButton::Left || region_at(tree, x, y, &[panel]).is_none()) {
         state.close_menus();
@@ -59,7 +59,8 @@ pub(crate) fn pointer_hit(tree: &UiTree, [x, y]: [f32; 2], button: MouseButton, 
         crate::inspector_panel::script_input::blur(state, app);
         state.close_menus();
     }
-    hit
+    let (name, rect) = hit?;
+    Some((name, rect, crate::inspector_style::slider_grab(tree, target?, [x, y])))
 }
 
 pub fn resolve_hit(tree: &UiTree, mut id: UiNodeId) -> Option<(String, UiRect)> {

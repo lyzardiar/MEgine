@@ -446,6 +446,7 @@ mod tests {
             ActiveDrag::Slider {
                 id: "Slider_SpotIntensity".into(),
                 rect: region(1),
+                thumb: None,
             },
         ] {
             controls.active_drag = Some(drag);

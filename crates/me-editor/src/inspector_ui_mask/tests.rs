@@ -127,6 +127,33 @@ pub(crate) fn ui_mask_editor_create_add_reset_remove_and_play_restore() {
     assert_eq!(e.state.scene_dirty, dirty);
 }
 
+#[test]
+fn ui_mask_cutoff_thumb_click_preserves_endpoints_precision_and_history() {
+    let mut e = Editor::new();
+    let owner = e.entity(e.canvas, Some(image(1)));
+    e.select(owner);
+    for value in [0.0, 1.0, 0.123] {
+        e.app.world.get_mut::<UiMask>(owner).unwrap().alpha_cutoff = value;
+        let tree = e.form(owner, 0.0);
+        let thumb = find_rect(&tree, "UiMaskCutoffSlider::Thumb").unwrap();
+        let (x, y) = (thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5);
+        for phase in [ElementState::Pressed, ElementState::Released] {
+            e.pointer(&tree, x, if phase.is_pressed() { y } else { y + 15.0 }, phase);
+            assert_eq!(e.mask(owner).alpha_cutoff, value);
+            assert_eq!(e.history(), 0);
+        }
+    }
+    let tree = e.form(owner, 0.0);
+    let rail = find_rect(&tree, actions::SLIDER).unwrap();
+    let thumb = find_rect(&tree, "UiMaskCutoffSlider::Thumb").unwrap();
+    let y = thumb.y + thumb.height * 0.5;
+    e.pointer(&tree, thumb.x + 2.0, y, ElementState::Pressed);
+    e.pointer(&tree, rail.x + rail.width, y, ElementState::Released);
+    assert_eq!((e.mask(owner).alpha_cutoff, e.history()), (1.0, 1));
+    e.state.undo(&mut e.app).unwrap();
+    assert_eq!(e.mask(owner).alpha_cutoff, 0.123);
+}
+
 #[cfg_attr(test, test)]
 pub(crate) fn ui_mask_editor_cutoff_narrow_hit_invalid_number_and_cancel() {
     let mut e = Editor::new();

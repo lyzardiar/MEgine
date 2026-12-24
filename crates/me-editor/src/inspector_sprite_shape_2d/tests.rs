@@ -100,14 +100,24 @@ fn sprite_shape_inspector_narrow_layout_and_preview_history() {
 
     let field = rect("Slider_ShapeEdgeWidth");
     let initial = history(&app);
+    let thumb = rect("Slider_ShapeDetailTol::Thumb");
+    let mut input = crate::controls::EditorInputController::default();
+    input.cursor_px = [thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5];
+    assert_eq!(crate::controls::hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), "Slider_ShapeDetailTol");
+    let tolerance = app.world.get::<SpriteShape2D>(owner).unwrap().spline_detail_tolerance;
+    for phase in [winit::event::ElementState::Pressed, winit::event::ElementState::Released] {
+        input.handle_mouse_button(winit::event::MouseButton::Left, phase, &tree, &mut state, &mut app, None);
+        assert_eq!(app.world.get::<SpriteShape2D>(owner).unwrap().spline_detail_tolerance, tolerance);
+        assert_eq!(history(&app), initial);
+    }
     let old = app.world.get::<SpriteShape2D>(owner).unwrap().edge_width;
-    assert!(super::fields::Slider::press(&mut state, &mut app, &tree, "Slider_ShapeEdgeWidth", field.x + field.width * 0.5));
+    assert!(super::fields::Slider::press(&mut state, &mut app, field, "Slider_ShapeEdgeWidth", field.x + field.width * 0.5, None));
     assert!(!gizmo::begin(&mut state, &app, owner));
     assert_ne!(app.world.get::<SpriteShape2D>(owner).unwrap().edge_width, old);
     assert_eq!(history(&app), initial);
     assert!(crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(&mut state, &mut app));
     assert_eq!(app.world.get::<SpriteShape2D>(owner).unwrap().edge_width, old);
-    assert!(super::fields::Slider::press(&mut state, &mut app, &tree, "Slider_ShapeEdgeWidth", field.x + field.width));
+    assert!(super::fields::Slider::press(&mut state, &mut app, field, "Slider_ShapeEdgeWidth", field.x + field.width, None));
     assert!(super::fields::Slider::finish(&mut state, &mut app, true));
     assert_eq!(history(&app), initial + 1);
     assert!(state.undo(&mut app).is_some());

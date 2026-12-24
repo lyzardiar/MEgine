@@ -140,6 +140,12 @@ fn image_fill_drag_cancels_and_commits_once_with_live_views_and_play_restore() {
     let count = f.tx();
     f.state.scene_dirty = false;
     let tree = f.form(200.0);
+    let thumb = find_rect(&tree, "UiImgFillAmountSlider::Handle").unwrap();
+    for pressed in [true, false] {
+        f.button(&tree, [thumb.x + 2.0, thumb.y + 6.0], pressed);
+        assert_eq!(f.image(), &before);
+        assert_eq!(f.tx(), count);
+    }
     f.input.modifiers = ModifiersState::SHIFT;
     f.drag_at(&tree, 0.372, true);
     assert!(f.input.image_fill_drag(&f.state));

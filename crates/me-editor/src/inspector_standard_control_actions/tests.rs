@@ -170,6 +170,39 @@ fn standard_inspector_scrollbar_bindings_preserve_identity_and_focus() {
 }
 
 #[test]
+fn standard_inspector_thumb_click_and_rail_seek_use_separate_ranges() {
+    use winit::event::{ElementState, MouseButton};
+    let mut ed = Editor::new();
+    let owner = ed.create("Menu_CreateUiSlider");
+    let mut input = crate::controls::EditorInputController::default();
+    let depth = |ed: &Editor| ed.app.world.resource::<me_scene::TransactionLog>().undo_len();
+    let value = |ed: &Editor| ed.app.world.get::<UiSlider>(owner).unwrap().value;
+    let before = depth(&ed);
+    for width in [200.0, 320.0, 440.0] {
+        for expected in [0.0, 1.0, 0.123] {
+            ed.app.world.get_mut::<UiSlider>(owner).unwrap().value = expected;
+            let tree = ed.form(owner, width);
+            let thumb = find_rect(&tree, "Slider_SliderValue::Thumb").unwrap();
+            input.cursor_px = [thumb.x + 2.0, thumb.y + thumb.height * 0.5];
+            assert_eq!(hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), "Slider_SliderValue");
+            for phase in [ElementState::Pressed, ElementState::Released] {
+                input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut ed.state, &mut ed.app, None);
+                assert_eq!((value(&ed), depth(&ed)), (expected, before), "{width} {phase:?}");
+            }
+        }
+    }
+    let tree = ed.form(owner, 320.0);
+    let rail = find_rect(&tree, "Slider_SliderValue").unwrap();
+    input.cursor_px = [rail.x + rail.width * 0.75, rail.y + rail.height * 0.5];
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut ed.state, &mut ed.app, None);
+    }
+    assert_eq!((value(&ed), depth(&ed)), (0.75, before + 1));
+    ed.undo();
+    assert_eq!(value(&ed), 0.123);
+}
+
+#[test]
 fn standard_inspector_slider_one_transaction_for_range_axis_and_scrub() {
     let mut ed = Editor::new();
     let owner = ed.create("Menu_CreateUiSlider");

@@ -364,7 +364,7 @@ impl crate::controls::EditorInputController {
         if !low_pass::start_drag(name, state, app) && !reverb::start_drag(name, state, app) && !compressor::start_drag(name, state, app) && !echo::start_drag(name, state, app) && !start_fader(name, state, app) { return false; }
         let fraction = slider_fraction(name, rect, self.cursor_px);
         set_slider(name, fraction, state, app);
-        self.active_drag = Some(crate::controls::ActiveDrag::Slider { id: name.into(), rect });
+        self.active_drag = Some(crate::controls::ActiveDrag::Slider { id: name.into(), rect, thumb: None });
         true
     }
 }

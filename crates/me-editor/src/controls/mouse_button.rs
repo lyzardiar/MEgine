@@ -353,7 +353,7 @@ impl EditorInputController {
                 }
                 Some(ActiveDrag::ScrubTransform(drag)) => { drag.finish(state, app, self.cursor_px[0]); return; }
                 Some(ActiveDrag::Mask(drag)) => crate::canvas_clip_gizmos::finish(drag, state, app, true),
-                Some(ActiveDrag::CanvasField(drag)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true),
+                Some(ActiveDrag::CanvasField(drag, thumb_x)) => drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, thumb_x != Some(self.cursor_px[0])),
                 Some(ActiveDrag::Rect(drag)) => crate::rect_tool::finish(drag, state, app, find_named_rect(tree, "scene_view")),
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
@@ -368,7 +368,7 @@ impl EditorInputController {
             return;
         }
         let previous_focus = state.focus_panel;
-        let Some((name, rect)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };
+        let Some((name, rect, thumb_x)) = crate::controls_ctx::pointer_hit(tree, self.cursor_px, button, state, app) else { return; };
         if button == MouseButton::Left && crate::gpu_profiler_ui::press(tree, self.cursor_px, &name, state, app) {
             self.space_held = false;
             self.cancel_camera_fly();
@@ -541,7 +541,7 @@ impl EditorInputController {
         if crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1], &["SceneToolsOverlay", "SceneViewOverlay"]).is_some() {
             state.focus_panel = FocusPanel::Scene;
         }
-        if crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::press(state, app, tree, &name, self.cursor_px[0]) { return; }
+        if crate::inspector_2d::inspector_sprite_shape_2d::fields::Slider::press(state, app, rect, &name, self.cursor_px[0], thumb_x) { return; }
         if let Some(drag) = crate::localization_actions::ParamDrag::begin(state, app, &name, self.cursor_px[0]) {
             self.active_drag = Some(ActiveDrag::LocalizationParam(drag));
             return;
@@ -814,7 +814,7 @@ impl EditorInputController {
             self.active_drag = Some(ActiveDrag::OneWay(drag));
             return;
         }
-        if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, state, app) { return; }
+        if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, thumb_x, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
             let graph = name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER;
             let timeline = name == "Slider_TlClipDur";
@@ -837,9 +837,9 @@ impl EditorInputController {
                 crate::rule_tile_actions::begin_tint(state);
                 crate::lighting_2d_input::begin_color(state, app);
             }
-            apply_slider_value(&name, t, state, app);
+            if thumb_x.is_none() { apply_slider_value(&name, t, state, app); }
             let id = if scrub && crate::timeline_panel::preview::current(state).is_some() { "Slider_TlPreview".into() } else { name.clone() };
-            self.active_drag = Some(ActiveDrag::Slider { id, rect });
+            self.active_drag = Some(ActiveDrag::slider(id, rect, thumb_x, state));
             if !name.starts_with("Slider_Color") {
                 state.close_menus();
             }

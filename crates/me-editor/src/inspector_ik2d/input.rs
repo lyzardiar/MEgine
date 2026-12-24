@@ -146,14 +146,14 @@ pub(crate) fn cancel(state: &mut EditorState, app: &mut App) -> bool {
     finish(state, app, false)
 }
 
-pub(super) fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fraction: f32) -> bool {
+pub(super) fn press_slider(state: &mut EditorState, app: &mut App, id: &str, fraction: Option<f32>) -> bool {
     let field = if id == "Slider_IkGlobalWeight" { Some(Field::GlobalWeight) }
         else { commands::control_id(id).filter(|(prefix, _)| *prefix == "Slider_IkChainWeight").map(|(_, cid)| Field::ChainWeight(cid)) };
     let Some(field) = field else { return false };
     if let Some(host) = state.inspected_entity().filter(|&host| author::editable(state, host))
         && (matches!(field, Field::GlobalWeight) || author::rig(&app.world, host).is_some()) {
         cancel(state, app);
-        if begin(app, host, field).is_some() { move_slider(state, app, fraction); }
+        if begin(app, host, field).is_some() && let Some(fraction) = fraction { move_slider(state, app, fraction); }
     }
     true
 }
@@ -185,8 +185,8 @@ impl EditorInputController {
         let slider_active = matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if ik_slider(id));
         let [x, y] = self.cursor_px;
         let left_press = button == MouseButton::Left && event.is_pressed();
-        let hit = || tree.hit_test(x, y).and_then(|hit| resolve_hit(tree, hit));
-        if left_press && (slider_active || state.ik2d_drag.is_some()) && hit().is_some_and(|(id, _)| matches!(id.as_str(), "Scene2DBtn" | "PlayButton")) {
+        let hit = || tree.hit_test(x, y).and_then(|hit| resolve_hit(tree, hit).map(|(id, rect)| (id, rect, hit)));
+        if left_press && (slider_active || state.ik2d_drag.is_some()) && hit().is_some_and(|(id, ..)| matches!(id.as_str(), "Scene2DBtn" | "PlayButton")) {
             self.cancel_ik_inspector(state, app);
             crate::scene_ik2d_overlay::finish(state, app, false);
             return false;
@@ -201,16 +201,19 @@ impl EditorInputController {
         }
         if !left_press || self.active_drag.is_some() || state.ik2d_drag.is_some()
             || state.active_modal != ActiveModal::None || state.open_menu != OpenMenu::None || state.is_playing { return false; }
-        let Some((id, rect)) = hit().filter(|(id, _)| ik_slider(id)) else { return false; };
+        let Some((id, rect, target)) = hit().filter(|(id, ..)| ik_slider(id)) else { return false; };
         crate::keyboard::finish_text_focus(state, app);
         state.focus_panel = FocusPanel::Inspector;
-        if press_slider(state, app, &id, (x - rect.x) / rect.width.max(1.0)) { self.active_drag = Some(ActiveDrag::Slider { id, rect }); }
+        let thumb_x = crate::inspector_style::slider_grab(tree, target, [x, y]);
+        let fraction = thumb_x.is_none().then(|| (x - rect.x) / rect.width.max(1.0));
+        if press_slider(state, app, &id, fraction) { self.active_drag = Some(ActiveDrag::slider(id, rect, thumb_x, state)); }
         true
     }
 
     pub(crate) fn ik_inspector_motion(&mut self, state: &EditorState, app: &mut App) -> bool {
-        let Some(ActiveDrag::Slider { id, rect }) = &self.active_drag else { return false; };
+        let Some(ActiveDrag::Slider { id, rect, thumb }) = &self.active_drag else { return false; };
         if !ik_slider(id) { return false; }
+        if thumb.as_ref().is_some_and(|grab| !grab.moved(self.cursor_px[0], state)) { return true; }
         move_slider(state, app, (self.cursor_px[0] - rect.x) / rect.width.max(1.0));
         true
     }

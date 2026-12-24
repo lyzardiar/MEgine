@@ -708,6 +708,13 @@ fn skin3d_animation_transport_survives_scroll_drags_wraps_and_pauses_on_hide() {
     let tree = ui(&app, &state);
     assert!(tree.iter().any(|(_, node)| node.name == "Btn_GlbPrevPlay::lbl"
         && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Pause")));
+    let thumb = rect(&tree, "Slider_GlbPrevTime::Thumb");
+    input.cursor_px = [thumb.x + 6.0, thumb.y + 6.0];
+    assert_eq!(hover_name(&tree, input.cursor_px[0], input.cursor_px[1]), "Slider_GlbPrevTime");
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut state, &mut app, None);
+        assert_eq!(read(&state), (13, 0.0, true));
+    }
     {
         let mut cache = state.skin_ui.importer.borrow_mut();
         let (_, _, Ok(model)) = cache.as_mut().unwrap() else { unreachable!() };
@@ -791,6 +798,13 @@ fn skin3d_playback_labels_and_signed_speed_edit_once_and_cancel_on_target_change
     let before = history(&app);
     let tree = reveal(&mut app, &mut state, "Slider_Skin3dTime", 200.0, 640.0);
     let track = rect(&tree, "Slider_Skin3dTime");
+    let thumb = rect(&tree, "Slider_Skin3dTime::Thumb");
+    input.cursor_px = [thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5];
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut state, &mut app, None);
+        assert_eq!(authored(&app).initial_time, 0.0);
+        assert_eq!(history(&app), before);
+    }
     input.cursor_px = [track.x + track.width * 0.5, track.y + 11.0];
     input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
     let sampled = |app: &App| app.world.get::<SkinMatrices>(entity).unwrap().palette[0].cols[3][0];

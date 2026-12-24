@@ -127,21 +127,23 @@ pub(super) fn slider_for_field(field: &str) -> Option<(&'static str, f32, f32)> 
 }
 
 #[derive(Clone, Copy)]
-pub(crate) struct Slider { owner: Entity, point: Option<usize>, field: Field, bounds: me_ui::UiRect, min: f32, max: f32 }
+pub(crate) struct Slider { owner: Entity, point: Option<usize>, field: Field, bounds: me_ui::UiRect, min: f32, max: f32, thumb_x: Option<f32> }
 
 impl Slider {
-    pub(crate) fn press(state: &mut EditorState, app: &mut App, tree: &me_ui::UiTree, id: &str, x: f32) -> bool {
+    pub(crate) fn press(state: &mut EditorState, app: &mut App, bounds: me_ui::UiRect, id: &str, x: f32, thumb_x: Option<f32>) -> bool {
         let Some(&(_, field, min, max)) = SLIDERS.iter().find(|(slider, _, _, _)| *slider == id) else { return false };
-        if let Some(owner) = state.inspected_entity() && let Some(bounds) = crate::workspace::find_rect(tree, id)
-            && actions::begin(state, app, owner) {
-            state.canvas_controls.sprite_shape.slider = Some(Self { owner, point: actions::selected_point(state, app, owner), field: Field::named(field).unwrap(), bounds, min, max });
+        if let Some(owner) = state.inspected_entity() && actions::begin(state, app, owner) {
+            state.canvas_controls.sprite_shape.slider = Some(Self { owner, point: actions::selected_point(state, app, owner), field: Field::named(field).unwrap(), bounds, min, max, thumb_x });
             Self::motion(state, app, x);
         }
         true
     }
 
     pub(crate) fn motion(state: &mut EditorState, app: &mut App, x: f32) -> bool {
-        let Some(drag) = state.canvas_controls.sprite_shape.slider else { return false };
+        let Some(drag) = state.canvas_controls.sprite_shape.slider.as_mut() else { return false };
+        if drag.thumb_x == Some(x) { return true; }
+        drag.thumb_x = None;
+        let drag = *drag;
         let value = drag.min + (drag.max - drag.min) * ((x - drag.bounds.x) / drag.bounds.width.max(1.0)).clamp(0.0, 1.0);
         actions::preview(state, app, drag.owner, |shape| drag.field.write(shape, drag.point, &value.to_string()));
         true

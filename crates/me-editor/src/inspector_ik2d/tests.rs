@@ -53,7 +53,7 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
     assert_eq!(request.name, "Arm_IK Chain 1_Target");
     assert!(request.local.translation_vec().abs_diff_eq(Vec3::new(2.0, 0.0, 0.0), 1e-5));
     let count = app.world.resource::<TransactionLog>().undo_len();
-    assert!(super::input::press_slider(&mut state, &mut app, "Slider_IkChainWeight_1", 0.25));
+    assert!(super::input::press_slider(&mut state, &mut app, "Slider_IkChainWeight_1", Some(0.25)));
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].weight, 0.25);
     assert!(cancel(&mut state, &mut app));
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].weight, 1.0);
@@ -93,6 +93,15 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
         let slider = rect("Slider_IkGlobalWeight");
         if width == 200.0 { assert!(slider.y >= input.y + input.height); }
         else { assert!((slider.y - input.y).abs() < 3.0); }
+        let thumb = rect("Slider_IkChainWeight_1::Thumb");
+        let mut pointer = crate::controls::EditorInputController::default();
+        pointer.cursor_px = [thumb.x + thumb.width * 0.5, thumb.y + thumb.height * 0.5];
+        let before = app.world.resource::<TransactionLog>().undo_len();
+        for phase in [winit::event::ElementState::Pressed, winit::event::ElementState::Released] {
+            assert!(pointer.ik_inspector_pointer(winit::event::MouseButton::Left, phase, &tree, &mut state, &mut app));
+            assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].weight, 1.0);
+            assert_eq!(app.world.resource::<TransactionLog>().undo_len(), before);
+        }
     }
     invoke(&mut app, &mut state, "Btn_IkAddChain");
     let count = app.world.resource::<TransactionLog>().undo_len();

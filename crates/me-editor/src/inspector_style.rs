@@ -41,6 +41,26 @@ pub(crate) fn slider_parts(tree: &mut UiTree, hit: UiNodeId, id: &str, fraction:
     tree.add_child(hit, track);
 }
 
+// Only a rail press seeks immediately. Keep the exact authored value until
+// the pointer moves horizontally, even when the thumb is at an endpoint.
+pub(crate) fn slider_grab(tree: &UiTree, hit: UiNodeId, [x, y]: [f32; 2]) -> Option<f32> {
+    let node = tree.get(hit)?;
+    let node = if node.name.contains("::") { tree.get(node.parent?)? } else { node };
+    let first = tree.get(*node.children.first()?)?;
+    let owner = Some(node.name.as_str());
+    // Flex rails nest the thumb in Track, image fill uses Content. Absolute
+    // marks (including those added after layout) are siblings of the track.
+    let thumb = if first.name.strip_suffix("::Track") == owner && first.children.len() == 3 {
+        tree.get(first.children[1])?
+    } else if first.name.strip_suffix("::Content") == owner {
+        tree.get(*first.children.last()?)?
+    } else {
+        tree.get(*node.children.last()?)?
+    };
+    let handle = thumb.name == "SliderFill::thumb" || thumb.name.strip_suffix("::Handle") == owner || thumb.name.strip_suffix("::Thumb") == owner;
+    (handle && thumb.computed_rect.contains(x, y)).then_some(x)
+}
+
 pub(crate) fn sections(tree: &mut UiTree, parent: UiNodeId, start: usize) {
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
     let end = tree.get(parent).unwrap().children.len();

@@ -63,20 +63,21 @@ impl FieldDrag {
 }
 
 impl crate::controls::EditorInputController {
-    pub(crate) fn begin_canvas_field(&mut self, name: &str, rect: UiRect, state: &mut EditorState, app: &mut App) -> bool {
+    pub(crate) fn begin_canvas_field(&mut self, name: &str, rect: UiRect, thumb_x: Option<f32>, state: &mut EditorState, app: &mut App) -> bool {
         if state.numeric_field.as_deref() == Some(name) && !SOFTNESS.contains(&name) { return false; }
         let Some(drag) = FieldDrag::begin(name, rect, self.cursor_px[0], state, app) else { return false };
         if drag.tracked() { state.focus_panel = FocusPanel::Inspector; }
-        drag.update(self.cursor_px[0], self.modifiers.shift_key(), state, app);
-        self.active_drag = Some(ActiveDrag::CanvasField(drag));
+        let thumb_x = thumb_x.filter(|_| !matches!(drag, FieldDrag::ImageFill) || !self.modifiers.shift_key());
+        if thumb_x.is_none() { drag.update(self.cursor_px[0], self.modifiers.shift_key(), state, app); }
+        self.active_drag = Some(ActiveDrag::CanvasField(drag, thumb_x));
         true
     }
 
     pub(crate) fn canvas_scalar_pointer(&mut self, tree: &UiTree, button: MouseButton, event: ElementState, state: &mut EditorState, app: &mut App) -> bool {
         if self.canvas_scalar_drag() {
             if button == MouseButton::Left && event == ElementState::Released
-                && let Some(ActiveDrag::CanvasField(drag)) = self.active_drag.take() {
-                drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, true);
+                && let Some(ActiveDrag::CanvasField(drag, thumb_x)) = self.active_drag.take() {
+                drag.finish(self.cursor_px[0], self.modifiers.shift_key(), state, app, thumb_x != Some(self.cursor_px[0]));
             }
             return true;
         }
@@ -87,14 +88,14 @@ impl crate::controls::EditorInputController {
     }
 
     pub(crate) fn canvas_range_drag(&self, state: &EditorState) -> bool {
-        matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::DragDropAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff)))
+        matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::GroupAlpha | FieldDrag::DragDropAlpha | FieldDrag::UiMaskCutoff | FieldDrag::SpriteMaskCutoff, _)))
             || self.image_fill_drag(state) || self.canvas_scalar_drag()
     }
     pub(crate) fn canvas_scalar_drag(&self) -> bool {
-        matches!(&self.active_drag, Some(ActiveDrag::CanvasField(drag)) if drag.tracked())
+        matches!(&self.active_drag, Some(ActiveDrag::CanvasField(drag, _)) if drag.tracked())
     }
     pub(crate) fn image_fill_drag(&self, state: &EditorState) -> bool {
-        matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::ImageFill))) && fills::drag_active(state)
+        matches!(self.active_drag, Some(ActiveDrag::CanvasField(FieldDrag::ImageFill, _))) && fills::drag_active(state)
     }
 }
 

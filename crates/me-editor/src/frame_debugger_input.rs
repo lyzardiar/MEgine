@@ -90,7 +90,7 @@ impl EditorInputController {
                     debugger::command("Btn_FdExposureReset", state, app, false);
                 } else if name.starts_with("Slider_Fd") && state.tools.frame_dbg.status == Status::Frozen {
                     apply_slider_value(name, ((x - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0), state, app);
-                    self.active_drag = Some(ActiveDrag::Slider { id: name.to_owned(), rect });
+                    self.active_drag = Some(ActiveDrag::Slider { id: name.to_owned(), rect, thumb: None });
                 } else if name == "FdAttachmentViewport" && button == MouseButton::Left && state.tools.frame_dbg.pixel_history.picking {
                     let fd = &mut state.tools.frame_dbg;
                     fd.pixel_history.focus = PixelFocus::Image;

@@ -4,6 +4,7 @@ use crate::controls_ctx::find_named_rect;
 use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorLayout, FocusedInput};
 use me_scene::{RectTransform, SceneName, TransactionLog};
+use winit::event::{ElementState, MouseButton};
 use winit::keyboard::KeyCode;
 
 fn fixture() -> (App, EditorState) {
@@ -88,6 +89,13 @@ fn drag_drop_editor_narrow_hit_regions_preview_and_play_readonly() {
 
     let before = history(&app);
     let mut input = EditorInputController::default();
+    let thumb = find_named_rect(&tree, "DragPreviewAlphaSlider::Handle").unwrap();
+    input.cursor_px = [thumb.x + 2.0, thumb.y + 6.0];
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut state, &mut app, None);
+        assert_eq!(AlphaDrag::preview(&state, e), phase.is_pressed().then_some(0.75));
+        assert_eq!((app.world.get::<UiDragSource>(e).unwrap().preview_alpha, history(&app)), (0.75, before));
+    }
     command(&mut state, &mut app, "CanvasEdit_DragPayloadQty");
     assert_eq!(state.focused_input, FocusedInput::InspectorCanvas);
     for key in [KeyCode::KeyQ, KeyCode::KeyW, KeyCode::KeyE, KeyCode::KeyR, KeyCode::KeyT, KeyCode::KeyF, KeyCode::Delete, KeyCode::Backspace] {

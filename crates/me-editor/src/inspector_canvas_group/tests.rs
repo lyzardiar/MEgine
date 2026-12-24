@@ -180,6 +180,12 @@ fn canvas_group_alpha_preview_cancels_and_commits_once() {
     let slider = bounds(&tree, actions::SLIDER);
     let before = ed.tx();
     let (x, y) = (slider.x + slider.width * 0.5, slider.y + slider.height * 0.5);
+    let thumb = bounds(&tree, "CanvasGroupAlphaSlider::Handle");
+    ed.input.handle_cursor_moved(thumb.x + 6.0, y, Some(&tree), &mut ed.state, &mut ed.app);
+    for phase in [ElementState::Pressed, ElementState::Released] {
+        ed.input.handle_mouse_button(MouseButton::Left, phase, &tree, &mut ed.state, &mut ed.app, None);
+        assert_eq!((ed.group(owner).unwrap().alpha, ed.tx()), (1.0, before));
+    }
     ed.input.handle_cursor_moved(x, y, Some(&tree), &mut ed.state, &mut ed.app);
     ed.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut ed.state, &mut ed.app, None);
     assert_eq!(ed.group(owner).unwrap().alpha, 0.5);

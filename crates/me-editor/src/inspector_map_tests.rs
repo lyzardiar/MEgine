@@ -12,6 +12,42 @@ fn assign(p: &mut Probe, path: &Path, map: MaterialMap, layer: u32) {
 }
 
 #[test]
+fn inspector_material_thumb_preserves_endpoints_and_captures_the_pressed_owner() {
+    let mut p = Probe::empty(320.0);
+    let before = MeshRenderer { metallic: 0.0, ..Default::default() };
+    let other = p.object("Other mesh");
+    for entity in [p.entity, other] { p.app.world.entity_mut(entity).insert(before); }
+    let history = p.history();
+    let id = "Slider_Metallic";
+    let tree = p.tree();
+    p.state.insp_scroll = (rect(&tree, id).y - rect(&tree, "InspectorBody").y - 20.0).max(0.0);
+    let tree = p.tree();
+    let rail = rect(&tree, id);
+    let thumb = node(&tree, id).children.iter().filter_map(|&child| tree.get(child)).find(|n| n.name == "SliderFill::thumb").unwrap();
+    let point = center(thumb.computed_rect);
+    p.click_point(&tree, point, id);
+    assert_eq!((p.mesh(), p.history()), (before, history));
+    for switch in [true, false] {
+        p.input.cursor_px = point;
+        p.input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut p.state, &mut p.app, None);
+        assert_eq!(p.mesh(), before);
+        if switch { p.state.select_entity(Some(other), &p.app); }
+        p.input.handle_cursor_moved(rail.x + rail.width * 0.75, point[1], Some(&tree), &mut p.state, &mut p.app);
+        assert_eq!(p.history(), history);
+        p.release();
+        if switch {
+            assert_eq!((p.mesh(), p.history()), (before, history));
+            p.state.select_entity(Some(p.entity), &p.app);
+        } else {
+            assert!((p.mesh().metallic - 0.75).abs() < 0.0001);
+            assert_eq!(p.history().0, history.0 + 1);
+            p.undo();
+        }
+        assert_eq!(p.mesh(), before);
+    }
+}
+
+#[test]
 fn shared_renderer_menu_disables_remove_when_a_non_primary_mesh_has_a_skin() {
     use crate::menu_engine::MenuEntry;
     let mut p = Probe::empty(320.0);
