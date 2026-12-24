@@ -186,7 +186,7 @@ fn results<'a>(state: &'a EditorState, app: &App) -> std::borrow::Cow<'a, [MenuE
                 crate::menus::asset_entries(state, asset.as_ref().or(mesh), maps, skin, &search.query)
             }));
         }
-        _ => crate::menus::add_component_entries(state, app),
+        _ => crate::menus::build_component_menu_tree(state, app, state.inspected_entity().is_some()),
     };
     Cow::Owned(matches(entries, &search.query))
 }

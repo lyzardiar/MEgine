@@ -62,7 +62,7 @@ fn same_font(old: &FontRef, new: &FontRef) -> bool {
 
 pub(crate) fn primary(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorState, entity: Entity) {
     let stack = bridge::text_stack(app, entity).unwrap_or_default();
-    let editable = bridge::backend(app).is_some() && !state.is_playing && !state.locked_entities.contains(&entity.to_bits());
+    let editable = bridge::backend(app).is_some() && selection::writable(state, app, entity);
     let width = crate::insp_widgets::inspector_available_width(tree, parent);
     let [left, _, right, _] = tree.get(parent).unwrap().style.padding_sides();
     primary_row(tree, parent, app, state, &stack, false, width - left - right, editable);
@@ -298,7 +298,7 @@ pub(crate) fn choose(state: &mut EditorState, app: &mut App, target: Target, ref
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if picker::command(id, state, app) { return true; }
     if id == "Fold_UiTextFallbacks" { state.font_ui.local_folded = !state.font_ui.local_folded; return true; }
-    let Some(entity) = state.inspected_entity() else { return false; };
+    let Some(entity) = state.active_inspected_entity() else { return false; };
     if id.starts_with("Btn_FontSourceSelect") {
         if let Some(target) = sources(app, entity).into_iter().find_map(|(key, _, target)| (key == id).then_some(target)).flatten() {
             state.select_entity(Some(target), app);
@@ -370,7 +370,7 @@ pub(crate) fn drop_asset(state: &mut EditorState, app: &mut App, id: &str, path:
                 return true;
             }
             let Some(place) = picker_action(id, false).filter(|place| *place != Placement::Rebind) else { return true; };
-            state.inspected_entity().map(|entity| Target::Text(entity, place))
+            state.active_inspected_entity().map(|entity| Target::Text(entity, place))
         }
         "ProjFontPrimaryPickBtn" if font_settings_ui::active(state) => Some(Target::Project(Placement::Primary)),
         _ => None,

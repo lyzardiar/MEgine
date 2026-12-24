@@ -106,7 +106,7 @@ pub(crate) fn owns_picker(id: &str) -> bool {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, id: &str) -> Option<Vec<MenuEntry>> {
     let world = &app.world;
-    let owner = state.inspected_entity()?;
+    let owner = state.active_inspected_entity()?;
     if scrollbar::is_picker(id) && !scrollbar::allows_command(state, world, owner, id) { return Some(Vec::new()); }
     if let Some(labels) = enum_labels(id) {
         return Some(labels.iter().enumerate().map(|(i, name)| {

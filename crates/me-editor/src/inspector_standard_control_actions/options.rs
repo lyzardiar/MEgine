@@ -74,7 +74,7 @@ pub(super) fn picker_entries(state: &EditorState, world: &World, owner: Entity, 
 
 pub(crate) fn editable_options(state: &EditorState, world: &World, owner: Entity) -> Option<usize> {
     let targets = state.inspected_entities();
-    if state.inspected_entity() != Some(owner) || targets.is_empty() || state.is_playing || state.is_paused { return None; }
+    if state.active_inspected_entity() != Some(owner) || targets.is_empty() || state.is_playing || state.is_paused { return None; }
     targets.iter().try_fold(DROPDOWN_MAX_OPTIONS, |len, &e| {
         if state.locked_entities.contains(&e.to_bits()) { return None; }
         Some(len.min(world.get::<UiDropdown>(e)?.options.len()))
@@ -158,7 +158,7 @@ pub(super) fn apply_pick(state: &mut EditorState, app: &mut App, owner: Entity, 
 
 pub(crate) fn drop_sprite(state: &mut EditorState, app: &mut App, id: &str, path: &Path, key: Option<me_asset::SpriteKey>) -> bool {
     let Some(index) = option_index(id, "Pick_DropdownOptSprite_") else { return false; };
-    if let Some(owner) = state.inspected_entity() && editable_options(state, &app.world, owner).is_some_and(|len| index < len) {
+    if let Some(owner) = state.active_inspected_entity() && editable_options(state, &app.world, owner).is_some_and(|len| index < len) {
         if let Some(key) = key { set_sprite(state, app, index, (Some(key.guid), state.rel_path(path), key.slice_id)); }
         else if crate::canvas_ops::image_asset(path) { bind_asset(state, app, index, path, 0); }
     }

@@ -48,7 +48,7 @@ pub(crate) fn is_picker(id: &str) -> bool { matches!(id, DRAW_MODE | METHOD | OR
 
 pub(crate) fn available(state: &EditorState, app: &App, id: &str) -> bool {
     let targets = state.inspected_entities();
-    let Some(first) = state.inspected_entity().and_then(|e| app.world.get::<UiImage>(e)) else { return false; };
+    let Some(first) = state.active_inspected_entity().and_then(|e| app.world.get::<UiImage>(e)) else { return false; };
     if targets.is_empty() || targets.len() > 1 && (state.is_playing || state.is_paused) { return false; }
     if matches!(id, AMOUNT | SLIDER) {
         let properties = [TrackProperty2D::ImageFillAmount];
@@ -84,7 +84,7 @@ fn options(picker: &str, state: &EditorState, app: &App) -> Option<&'static [&'s
     match picker {
         DRAW_MODE => Some(DRAW_NAMES),
         METHOD => Some(METHOD_NAMES),
-        ORIGIN => Some(origin_names(app.world.get::<UiImage>(state.inspected_entity()?)?.fill.method)),
+        ORIGIN => Some(origin_names(app.world.get::<UiImage>(state.active_inspected_entity()?)?.fill.method)),
         alpha::PICK => Some(&alpha::SHAPES),
         _ => None,
     }

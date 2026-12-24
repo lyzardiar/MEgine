@@ -107,13 +107,14 @@ impl Form<'_> {
             Kind::UiText => {
                 let read = |e| app.world.get::<UiText>(e).unwrap();
                 self.canvas_field(tree, "UiText", "Text");
-                crate::inspector_font_ui::build(tree, sec, app, state, state.inspected_entity().unwrap(), inspector_available_width(tree, sec));
+                let entity = state.active_inspected_entity().unwrap();
+                crate::inspector_font_ui::primary(tree, sec, app, state, entity);
+                crate::inspector_font_ui::build(tree, sec, app, state, entity, inspector_available_width(tree, sec));
                 self.canvas_field(tree, "UiFontSize", "Font Size");
                 self.canvas_field(tree, "UiLineHeight", "Line Height");
                 self.canvas_color(tree, Color::Text, "Color");
                 picker(tree, "UiAlignHPickBtn", "Horizontal", header::common(state, app, |_, e| read(e).h_align).map(|v| format!("{v:?}")));
                 picker(tree, "UiAlignVPickBtn", "Vertical", header::common(state, app, |_, e| read(e).v_align).map(|v| format!("{v:?}")));
-                let entity = state.inspected_entity().unwrap();
                 ui::text_overflow::build(tree, state, &app.world, sec, entity, ui::text_overflow::input_role(&app.world, entity));
             }
             Kind::UiButton => {

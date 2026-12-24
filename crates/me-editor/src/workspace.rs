@@ -81,7 +81,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         let view = crate::game_input::sync_game_view(app, state, slot).1;
         app.world.resource_scope(|world, mut runtime: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| crate::game_input::layout_game_canvas(world, &mut runtime, view));
     }
-    let control_frame = state.inspected_entity().filter(|&e| app.world.get::<me_scene::RectMask2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some())
+    let control_frame = state.active_inspected_entity().filter(|&e| app.world.get::<me_scene::RectMask2D>(e).is_some() || app.world.get::<me_scene::ScrollRect>(e).is_some())
         .map(|_| crate::inspector_canvas_control_actions::frame(app));
     *state.canvas_controls.frame.borrow_mut() = control_frame;
     crate::sprite_authoring_ui::begin_frame(state);

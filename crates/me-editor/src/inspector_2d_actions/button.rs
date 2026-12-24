@@ -20,7 +20,7 @@ pub(crate) fn name(binding: &Binding) -> &'static str {
 
 pub(crate) fn shared<'a>(state: &EditorState, app: &'a App) -> Option<&'a Binding> {
     let read = |e| app.world.get::<UiButton>(e).map(|v| &v.on_click);
-    let first = read(state.inspected_entity()?)?;
+    let first = read(state.active_inspected_entity()?)?;
     state.inspected_entities().iter().all(|&e| read(e).is_some_and(|v| discriminant(v) == discriminant(first))).then_some(first)
 }
 

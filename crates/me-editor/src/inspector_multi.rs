@@ -108,7 +108,7 @@ impl Form<'_> {
     fn picker(&self, tree: &mut UiTree, id: &str, label: &str, value: Option<&str>, menu: OpenMenu) {
         if !self.enabled { return summary(tree, self.sec, &format!("Readonly{id}"), label, value.map(str::to_owned)); }
         let row = property_rows(tree, self.sec, &format!("{id}Row"), label, 108.0, 4.0).1;
-        let open = if id == "AudioOutputGroupPickBtn" { self.state.mixer_group_picker == self.state.inspected_entity() }
+        let open = if id == "AudioOutputGroupPickBtn" { self.state.mixer_group_picker == self.state.active_inspected_entity() }
             else { self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id)) };
         let control = picker_field(tree, self.state, id, None, value.unwrap_or("—"), open);
         crate::controls::material_drop::highlight(self.state, tree, control);
@@ -148,7 +148,7 @@ impl Form<'_> {
         use crate::{insp_widgets as ui, inspector_components::animator};
         use me_anim::{AnimatorController, AnimatorParamValue as Param};
         let Self { state, app, sec, enabled } = *self;
-        let Some(ctrl) = state.inspected_entity().and_then(|e| app.world.get::<AnimatorController>(e)) else { return; };
+        let Some(ctrl) = state.active_inspected_entity().and_then(|e| app.world.get::<AnimatorController>(e)) else { return; };
         for i in 0..ctrl.parameters.len() {
             let Some((param, mixed)) = animator::shared(state, app, i) else { continue; };
             let label = &param.name;
@@ -223,7 +223,7 @@ impl Form<'_> {
             Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight => {
                 let (id, name, color, target, intensity) = match kind {
                     Kind::DirectionalLight => ("DirLightType", "Directional", "OpenColor_Directional", ColorTarget::DirectionalColor, "Slider_DirLightIntensity"),
-                    Kind::PointLight => ("PointLightType", "Point", "OpenColor_Light", ColorTarget::LightColor(state.inspected_entity().unwrap(), crate::inspector_actions::light3d::LightKind::Point), "Slider_LightIntensity"),
+                    Kind::PointLight => ("PointLightType", "Point", "OpenColor_Light", ColorTarget::LightColor(state.active_inspected_entity().unwrap(), crate::inspector_actions::light3d::LightKind::Point), "Slider_LightIntensity"),
                     _ => ("SpotLightType", "Spot", "OpenColor_Spot", ColorTarget::SpotColor, "Slider_SpotIntensity"),
                 };
                 if self.enabled { light_type(tree, state, sec, id, name, kind); }
@@ -240,7 +240,7 @@ impl Form<'_> {
                 let clear = header::common(state, app, |a, e| a.world.get::<Camera3D>(e).unwrap().clear_flags);
                 self.picker(tree, "CamProjPickBtn", "Projection", proj.map(|v| if v == CameraProjection::Perspective { "Perspective" } else { "Orthographic" }), OpenMenu::CanvasPicker);
                 self.picker(tree, "CamClearFlagsPickBtn", "Clear Flags", clear.map(|v| if v == CameraClearFlags::SolidColor { "Solid Color" } else { "Skybox" }), OpenMenu::CanvasPicker);
-                self.color(tree, "OpenColor_Camera", "Background", ColorTarget::CameraClear(state.inspected_entity().unwrap()));
+                self.color(tree, "OpenColor_Camera", "Background", ColorTarget::CameraClear(state.active_inspected_entity().unwrap()));
                 match proj {
                     Some(CameraProjection::Orthographic) => slider(tree, "Slider_CamOrtho", "Size"),
                     Some(CameraProjection::Perspective) => slider(tree, "Slider_CamFov", "Field of View"),
@@ -271,7 +271,7 @@ impl Form<'_> {
                 });
                 let group = output.map(|id| state.mixer.group(id).map_or("Missing Group", |g| g.name.as_str()));
                 self.picker(tree, "AudioOutputGroupPickBtn", "Output Group", group, OpenMenu::None);
-                if self.enabled && state.mixer_group_picker == state.inspected_entity() {
+                if self.enabled && state.mixer_group_picker == state.active_inspected_entity() {
                     let [left, _, right, _] = tree.get(sec).unwrap().style.padding_sides();
                     let width = crate::insp_widgets::inspector_available_width(tree, sec) - left - right;
                     crate::inspector_audio_routing::picker(tree, app, state, sec, width);

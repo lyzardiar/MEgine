@@ -952,4 +952,10 @@ impl EditorState {
             self.selected
         }
     }
+
+    pub(crate) fn active_inspected_entity(&self) -> Option<Entity> {
+        self.inspected_entity()
+            .or_else(|| self.selected.filter(|e| self.inspected_entities().contains(e)))
+            .or_else(|| self.inspected_entities().first().copied())
+    }
 }

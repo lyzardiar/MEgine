@@ -165,7 +165,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
             state.focus_panel = FocusPanel::Timeline;
             let delta = if name == "TlStepBackBtn" { -0.1 } else { 0.1 };
             if let Some(owner) = state.inspected_entity() && let Some(value) = legacy::timeline(state, app, owner) {
-                let time = legacy::preview_clock(state, owner, value).0;
+                let time = crate::timeline_panel::preview::current(state)
+                    .filter(|preview| preview.owner == owner)
+                    .map_or_else(|| legacy::preview_clock(state, owner, value).0, |preview| preview.time);
                 legacy::scrub(state, app, time + delta);
             }
         }
@@ -174,7 +176,9 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
                 && let Some(tr) = app.world.get::<LocalTransform>(owner).copied()
                 && let Some(value) = legacy::timeline(state, app, owner)
             {
-                let time = legacy::preview_clock(state, owner, value).0;
+                let time = crate::timeline_panel::preview::current(state)
+                    .filter(|preview| preview.owner == owner)
+                    .map_or_else(|| legacy::preview_clock(state, owner, value).0, |preview| preview.time);
                 legacy::edit_timeline(state, app, "Record Timeline keys", |tl| {
                     tl.time = time;
                     tl.record_transform(&tr);

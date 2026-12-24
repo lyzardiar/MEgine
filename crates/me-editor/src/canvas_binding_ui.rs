@@ -275,7 +275,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
             let mode = selection::mode(state, app);
             Some(MODES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
         }
-        "CanvasScaleModePickBtn" => {
+        "CanvasScaleModePickBtn" if state.inspected_entities().len() > 1 => {
             let mode = selection::scale(state, app);
             Some(SCALES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
         }

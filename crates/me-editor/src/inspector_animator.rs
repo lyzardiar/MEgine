@@ -53,7 +53,8 @@ fn matching(ctrl: &AnimatorController, name: &str, value: &Param) -> Option<usiz
 
 // The active controller defines display order only. A duplicate name is ambiguous, even with different types.
 pub(crate) fn shared<'a>(state: &EditorState, app: &'a App, i: usize) -> Option<(&'a AnimatorParam, bool)> {
-    let param = app.world.get::<AnimatorController>(state.inspected_entity()?)?.parameters.get(i)?;
+    let owner = state.active_inspected_entity()?;
+    let param = app.world.get::<AnimatorController>(owner)?.parameters.get(i)?;
     let mut mixed = false;
     if state.inspected_entities().len() > 1 {
         for &e in state.inspected_entities() {

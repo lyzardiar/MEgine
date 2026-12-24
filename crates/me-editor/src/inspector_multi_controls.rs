@@ -15,7 +15,7 @@ impl Form<'_> {
         };
         let label_width = kit::measure(if kind == Control::Scroll { "Horizontal" } else { title }, 12.0, FontKind::Sans).ceil() + 2.0;
         self.standard_check(tree, check, title, selection::checked(state, app, check), label_width);
-        let Some(e) = state.inspected_entity() else { return; };
+        let Some(e) = state.active_inspected_entity() else { return; };
         if kind == Control::Input { return self.shared_input(tree, e, label_width); }
         if kind == Control::Scroll {
             for (id, label) in [(CHECKS[2], "Horizontal"), (CHECKS[3], "Vertical")] {
@@ -43,7 +43,7 @@ impl Form<'_> {
     fn control_field(&self, tree: &mut UiTree, id: &str, label: &str) {
         let Self { state, app, sec, .. } = *self;
         if !self.enabled { return summary(tree, sec, &format!("Readonly{id}"), label, Some(selection::stored(state, app, id))); }
-        let Some(e) = state.inspected_entity() else { return; };
+        let Some(e) = state.active_inspected_entity() else { return; };
         let width = crate::insp_widgets::inspector_available_width(tree, sec);
         CanvasForm { tree, app, state, e, body: sec, width }.field(id, label);
     }

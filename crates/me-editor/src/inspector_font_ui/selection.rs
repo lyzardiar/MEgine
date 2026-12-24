@@ -36,7 +36,7 @@ impl Shared {
 }
 
 pub(super) fn writable(state: &EditorState, app: &App, entity: Entity) -> bool {
-    state.inspected_entity() == Some(entity) && !state.is_playing && !state.is_paused && state.inspected_entities().iter()
+    state.active_inspected_entity() == Some(entity) && !state.is_playing && !state.is_paused && state.inspected_entities().iter()
         .all(|&e| !state.locked_entities.contains(&e.to_bits()) && app.world.get::<UiText>(e).is_some())
 }
 

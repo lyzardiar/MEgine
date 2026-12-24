@@ -87,7 +87,7 @@ pub(super) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         return true;
     }
     if let Some(kind) = field_kind(id) {
-        if state.numeric_field.as_deref() != Some(id) && editable(state, &app.world, kind) && let Some(e) = state.inspected_entity() { start_field(state, app, e, id); }
+        if state.numeric_field.as_deref() != Some(id) && editable(state, &app.world, kind) && let Some(e) = state.active_inspected_entity() { start_field(state, app, e, id); }
         return true;
     }
     // Per-owner binding and repair commands must never fall through to the last selection.
