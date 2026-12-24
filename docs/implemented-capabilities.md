@@ -2,7 +2,7 @@
 
 ## 交付结果
 
-截至 2026-12-24，表中结果按实际验证的平台和候选版本记录（含 E01–E677 与编辑器交互 `06af644` 更新）。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
+截至 2026-12-24，表中结果按实际验证的平台和候选版本记录（含 E01–E677 与编辑器交互 `a9eca15b` 更新）。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
 
 ### 启动与 Project
 
@@ -55,8 +55,8 @@
 | Scene 操作 | F 按世界包围盒取景，支持六轴、极点环绕、WASD 漫游、局部和世界变换、中心平移及等比缩放、外环绕视线旋转。右键移动 3 px 后开始拖动。相机在父级变换下可对齐与撤销。 | Rect 工具限 2D。拒绝奇异变换和无法表达的剪切。按工程记忆 0.05–1000 米的吸附步长，最多三位小数。旋转吸附为 15°，未分轴设置。 |
 | Scene 选择与图标 | Hierarchy 和 Scene 可组合选择，2D 与 3D Move 变换根节点，避免父子重复位移，整组可撤销。相机和灯光标记的绘制与命中避开工具栏和正在编辑的 Rect。Scene 路径可在 Project 定位，保留未保存内容。 | 不支持成组旋转缩放或批量删除。Canvas 与受动画控制的对象有额外限制。路径仅链接项目资产目录内有效场景。 |
 | Scene 命中与三视图 | 球体空角、精灵切片和网格透明孔可选到后方对象。旋转环侧视按近侧圆弧起拖。2 by 3 布局里拖动 Scene 或缩放模型预览，Game 保持原画面。 | 使用上传的网格 UV 和纹理基础层 Alpha。缺少取样数据回退几何，未模拟自定义片元着色器和远处 mip。保留 UV 每顶点增加 8 字节，变化的 Alpha 每纹素最多增加 1 字节。 |
-| Inspector 与 Prefab | Active、Tag、Layer、Static 和按比例缩放可撤销。添加组件支持中文输入和键盘筛选。网格、渲染器和材质可分项应用或还原。覆盖列表能展开并定位相机、材质、UV 与灯光字段，右键可还原单项。关闭添加组件后释放搜索焦点。堆叠字段的还原按钮跟随标题。变体可定位 Base 并核对整份还原后的磁盘结果，受锁实例拒绝解包。可单独还原 Image 的 Preserve Aspect 并保留 Raycast Target 覆盖。 | 限已登记属性。已测锁定对象、错误回退和兄弟实例隔离。静态资源可锁定只读，重命名跟随，替换同名文件后停止显示旧内容。 |
-| 组件菜单和粘贴 | 展开及收起所有顶层组件，包括滚出视口的组件。Mesh Renderer 的材质、光照和附加设置可单独折叠。过期菜单拒绝操作。Transform 菜单可粘贴相机、三种 3D 灯、内置网格及部分音频源为新组件。顶栏操作 Hierarchy 当前选择，Inspector 菜单操作固定对象。两个入口添加 Mesh Filter 和 Mesh Renderer 都只需一次撤销。 | 不替换已有组件，新相机默认关闭，不复制外部网格或纹理。音频粘贴限有宿主、无混音组的空片段或支持的内置片段。播放、锁定和重复添加分别提示。 |
+| Inspector 与 Prefab | Active、Tag、Layer、Static 和按比例缩放可撤销。添加组件支持中文输入和键盘筛选。对象改变或资产目录刷新后，旧菜单不能修改新目标。网格、渲染器和材质可分项应用或还原。覆盖标记与还原按钮能跟随字段换行。覆盖列表能展开并定位相机、材质、UV 与灯光字段，右键可还原单项。关闭添加组件后释放搜索焦点。变体可定位 Base 并核对整份还原后的磁盘结果，受锁实例拒绝解包。可单独还原 Image 的 Preserve Aspect 并保留 Raycast Target 覆盖。 | 限已登记属性。已测锁定对象、错误回退和兄弟实例隔离。静态资源可锁定只读，重命名跟随，替换同名文件后停止显示旧内容。 |
+| 组件菜单和粘贴 | 展开及收起所有顶层组件，包括滚出视口的组件。Mesh Renderer 的材质、光照和附加设置可单独折叠。过期菜单拒绝操作。Transform 菜单可粘贴相机、三种 3D 灯、内置网格、音频监听器及部分音频源为新组件。顶栏操作 Hierarchy 当前选择，Inspector 菜单操作固定对象。两个入口添加 Mesh Filter 和 Mesh Renderer 都只需一次撤销。 | 不替换已有组件，新相机默认关闭，不复制外部网格或纹理。音频源粘贴限有宿主、无混音组的空片段或支持的内置片段。播放、锁定和重复添加分别提示。 |
 | Inspector 排序 | 18 类已登记组件可在连续区段内上移、下移和复位。鼠标、键盘、折叠状态及重开工程均已测试。窄窗以实际字宽计算标题空间，顶部保留播放、窗口按钮和快捷键。关闭弹窗后焦点回到所在面板。 | 按工程保存显示偏好，Transform、脚本、Canvas 和自定义面板不能跨越。不调整场景数据和执行顺序。 |
 | Prefab 音频 | MSCENE88 的新实例继承音频源与监听器，跟踪组件增删和字段覆盖，撤销、保存和刷新后保留各实例差异。写回音频源后焦点回到对应组件菜单。重绑已丢失的片段可撤销到原引用。 | 已回读 MSCENE87。旧档缺少继承标记时保留音频快照，不可直接粘贴新音频源。显式 Revert Instance 后开始继承。 |
 | 精灵和颜色选择 | 精灵支持项目和场景筛选、中文输入、四档网格、键盘导航。Image 和 Sprite Renderer 都在点击和 Enter 时复核 GUID 与切片。同路径换源、切片改变或重复 ID 时保留原值和历史。颜色支持 RGB 0–255、0–1、HSV、十六进制、透明度、吸管及自定义色板。颜色数值可按选区编辑，错误输入可明确放弃。用户色板支持增删、批量删除、重载与冲突保护。 | 候选过滤类型不符、重复或失效的 GUID 及切片。吸管限本窗口。色板检查外部修改和写锁，最多 96 个色样、128 KiB，内容损坏时保留原文件。 |
@@ -119,19 +119,20 @@
 | Android 工具链和打包 | Windows 下按 ABI 设置 QuickJS 所需的 NDK 目标、API 26 和头文件。预检与编译共用宿主 LLVM 和 NDK 的 DLL 搜索路径。缺库时在生成 Gradle 工程前返回 4。通过 editor-build 生成 ARM64 Debug APK，核对 2 个启用场景、15 项资产、v1 与 v2 签名、16 KiB 对齐。 | 隔离缓存，需 SDK 35、NDK r27c、Gradle 8.10.2、AGP 8.7.2 与宿主 libclang。实测 `LIBCLANG_PATH` 指向 NDK 29 的宿主 DLL，目标仍用 r27c。AGP 元数据有 v1 签名警告。x86_64 只复核参数，本次未装机或测发布签名。 |
 | Windows Hub | Windows 离线发布 21 项检查通过，涵盖四个模板、创建、导入、重启和中断恢复。后台核对默认场景，点击前再次校验。新项目定位到选中行，刷新保留滚动。目录短暂占用限时重试，替换后不误删。 | 仅测本机卷。未验证网络共享卷、远程更新和真实设备的文件占用。 |
 
-### 多选 Inspector 与 Canvas 交互（`hub_32826711`）
+### 组件 Inspector 与 Canvas 交互（`hub_32826711`）
 
-截至 2026-12-24，编辑器交互更新至 `06af644`。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
+截至 2026-12-24，编辑器交互更新至 `a9eca15b`。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
 
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
-| 实体组件 Inspector | 支持固定选区、搜索添加缺失组件、复制与粘贴组件、重置和移除。多选时显示公共属性，混合值用横线标识。可精确输入或拖动单轴，按对象保留比例和未改通道。覆盖 Transform、Rect Transform、渲染、材质、灯光、相机、物理、音频和动画。可批量指定材质与贴图、音频、Timeline 和 Animator 资产。 | Windows Debug。实测输入、批量撤销、取消、锁定和三档宽度离屏布局。各组件可编辑字段仍有差异。未逐组件与 Unity 做像素比对。[交互](../crates/me-editor/src/inspector_multi.rs) · [验证范围](testing-batches.md) |
-| 2D 与 Canvas 多选 | 支持 Sprite、Image 填充与透明度命中、Text 字体栈、Button 单击事件、Canvas Group 透明度与交互开关、Raw Image 纹理、着色和 UV 矩形。可在一次撤销中恢复每个对象的原值。 | Windows Debug。验证了混合值、无效 UV、资源失效和拖动中切换选区。固定 Inspector 与顶部 Component 菜单分别使用固定对象和层级选区。 |
+| 组件布局与状态 | 组件标题高 28 px，分组高 24 px，长标题可换为两行，高 40 px。窄栏按可用宽度将标签、轴值、引用和按钮分行。粉色表示焦点、选中与滑条进度，蓝色标记 Prefab 覆盖。单击滑杆圆柄保留原值，水平拖动或点击轨道可调值。勾选框区分开启、关闭、混合与只读。 | Windows Debug。核心 44 组、扩展 20 组和 Canvas 多选与预制体 10 组各检查 200、320、440 px 三档布局，另查添加组件菜单、150% 缩放下的网格面板和聚光灯面板的中文预编辑。未与 Unity 或 Cocos PinK 逐像素比对。[共享控件](../crates/me-editor/src/insp_widgets.rs) · [样式](../crates/me-editor/src/inspector_style.rs) |
+| 实体组件 Inspector | 支持固定选区、搜索添加缺失组件、复制与粘贴组件、重置和移除。多选时显示公共属性，混合值用横线标识。可精确输入或拖动单轴，按对象保留比例和未改通道。Transform 锁定比例时，缩放保留各轴的相对正负号。部分轴为零时不能从零轴联动，三轴全为零时可同时恢复。覆盖 Transform、Rect Transform、渲染、材质、灯光、相机、物理、音频和动画。可批量指定材质与贴图、音频、Timeline 和 Animator 资产。删除活动对象后，层级和固定选区各自保留仍存在的对象。 | Windows Debug。实测输入、批量撤销、取消、锁定和三档宽度离屏布局。各组件可编辑字段仍有差异。[交互](../crates/me-editor/src/inspector_multi.rs) · [验证范围](testing-batches.md) |
+| 2D 与 Canvas 多选 | 支持 Sprite、Image 填充与透明度命中、Text 字体栈、Button 单击事件、Canvas Group 透明度与交互开关、Raw Image 纹理、着色和 UV 矩形。混合颜色可单独调整 HSV 通道。一次撤销可恢复每个对象的原值。 | Windows Debug。验证了混合值、无效 UV、资源失效和拖动中切换选区。固定 Inspector 与顶部 Component 菜单分别使用固定对象和层级选区。 |
 | Canvas 与 Canvas Scaler | 可批量增删组件、复制粘贴设置、切换渲染模式、拖入相机、调整排序、像素吸附和导航。支持按屏幕尺寸缩放与固定像素尺寸。自动分配首选控件时，各画布按层级选取自己的可聚焦子控件。任一画布没有可用目标时，整组保持原值。 | Windows Debug。粘贴保留各目标的相机与首选控件绑定。切换模式保留隐藏值。世界空间不使用缩放器与像素吸附。验证了锁定选区、批量撤销、保存重开以及 200、320、440 像素下的单选和多选布局。 |
 | Canvas 像素吸附与 Raw Image | 编辑器与 Player 使用相同的绘制边界、裁剪和点击判定。旧纹理的 `.meta` 省略 `max_size` 时读取默认值 4096，保留原 GUID、颜色空间和 mip 设置。像素吸附示例的 Windows 包包含主场景、默认开启、显式关闭及无画布四个场景。 | Windows Debug。640×360 和 480×270 下，两端共有的 34 帧和 82 次点击记录逐项一致。编辑器另验 8 项撤销与重做。相机空间、世界空间和 Scene 预览与历史版 `c7eefdd` 的 20 帧逐像素一致，点击与投影记录相同。 |
 | Canvas 标准控件 | 可批量添加、复制、粘贴、重置和移除 Slider、Scrollbar、Toggle、Toggle Group、Dropdown。可编辑滑杆量程和方向、滚动条轴向、互斥开关、下拉值和占位文字。多选可增删、排序下拉选项，修改图标和本地化键。Slider、Toggle 和 Dropdown 支持按类型编辑值变化事件及各五种状态色，Toggle 支持开关两组共十个图片槽。 | Windows Debug。粘贴保留各自的子节点引用，关联修改可一次撤销。绑定 Scroll Rect 的滚动条进度与大小只读。下拉列表只编辑共有行，保留较长列表的尾部。回调类型不同时需先统一类型。互斥冲突显示原因，涉及锁定对象时整体取消。 |
 | 遮罩与图形效果 | Mask 支持多选切换启用、显示遮罩图形和调整透明度阈值。Rect Mask 2D 可批量修改四边补距和双轴柔化。Shadow 与 Outline 可批量修改颜色通道、阴影偏移和描边宽度。支持组件复制、粘贴和整组撤销。 | Windows Debug。验证了混合值、依赖补齐、无效输入和取消预览。单选播放中可临时调整补距，柔化只读。 |
-| 滚动与输入 | Scroll Rect 可按每个视口的溢出范围定位内容。Input Field 支持批量修改文本、字符上限、输入类型、状态色、值变化及提交事件。粘贴保留各对象的绑定，修改样式时保留自定义子文本。 | Windows Debug。播放中单选可临时调整滚动位置。停止播放后恢复原值和历史。输入法验证使用合成事件，未验证系统候选窗。 |
+| 滚动与输入 | Scroll Rect 可按每个视口的溢出范围定位内容。Input Field 支持批量修改文本、字符上限、输入类型、状态色、值变化、提交及结束编辑事件。粘贴保留各对象的绑定，修改样式时保留自定义子文本。 | Windows Debug。播放中单选可临时调整滚动位置。停止播放后恢复原值和历史。输入法验证使用合成事件，未验证系统候选窗。 |
 | Canvas 预制体 | 可从覆盖列表定位折叠字段，查看标记、右键还原或写回源文件。根画布内嵌的缩放设置与独立 Canvas Scaler 可分别定位、还原和写回。支持 Canvas Group 四个属性、Image 填充方式、起点、填充量和顺时针方向，以及遮罩、图形效果、布局和标准控件的相应字段。 | Windows Debug。双实例验证了撤销、锁定保护、写回后重开及保留另一实例的覆盖与源文件 GUID。嵌套父资源与变体还原缩放设置后保留排序覆盖，子资源与基资源内容未变。Image 填充在 200、259、260、320、440 像素宽度下通过输入及还原检查。原生 Shift 拖动和 Alt+Tab 切换待验收。 |
 | Canvas 自动布局 | Layout Element、水平、垂直和网格布局组、Content Size Fitter 与 Aspect Ratio Fitter 可批量编辑公共属性。切换布局时保留每个对象的设置。支持混合值、约束数量、宽高比校验、依赖补齐和整组撤销。 | Windows Debug。烘焙与对象诊断保留在单选。验证了固定目标、取消预览和停止播放后的恢复。自动布局、内容适配、宽高比创作及控件回放通过。 |
 
@@ -167,7 +168,7 @@
 | 索引与能力 | 基线范围与可达入口 | 宿主、验收与证据 |
 | --- | --- | --- |
 | 06 Canvas 基础 | 创建 Canvas／Image／Text，通过 Rect Transform、Canvas Scaler 和渲染模式面板配置锚点、缩放、Overlay、相机空间和世界空间。Game 与 Player 走共享呈现、布局和命中。 | Editor／Player **部分**。基础、布局和焦点有批次实测；各模式的全部原生输入组合缺总签收。见台账批次 6～9，`task_071f710d`。[创建入口](../crates/me-editor/src/canvas_menus.rs) · [共享桥](../crates/me-ui-bridge/src/lib.rs) · [台账](testing-batches.md) |
-| 06 Canvas Inspector | 手动布局的 Rect Transform 并排编辑位置／尺寸或边距，可展开锚点。Image 显示源图预览，Text 分组编辑字体、对齐和溢出，InputField 显示文本对象名。Image 和 Sprite Renderer 可搜索项目或场景引用的精灵与切片。常用 UI 颜色支持 HSV、RGBA、十六进制、预设色与系统 IME 输入。全量核心与 33 个扩展组件统一 Unity 深色标题栏（`#414141`）与正文底色（`#383838`）。 | Windows Editor **部分**。在 200／320／440 像素与 1.5x 高 DPI（`2400×1350`）离屏回放核心及 33 个扩展组件（扩展矩阵 60/60 宽度检查通过，核心单选与 24 项多选、Animator、Timeline 曲线通过），验证切片绑定、清空与撤销、颜色拖动合并、IME 预编辑下划线与非法输入。屏幕取色、跨屏动态 DPI 切换与完整 TMP 排版仍待验。[交互用例](../crates/me-editor/src/inspector_shared_controls_tests.rs) · [扩展矩阵](../crates/me-editor/src/headless_canvas/component_inspectors_extended.rs) |
+| 06 Canvas Inspector | 手动布局的 Rect Transform 并排编辑位置／尺寸或边距，可展开锚点。Image 显示源图预览，Text 分组编辑字体、对齐和溢出，InputField 显示文本对象名。Image 和 Sprite Renderer 可搜索项目或场景引用的精灵与切片。常用 UI 颜色支持 HSV、RGBA、十六进制、预设色与系统 IME 输入。共享组件标题、正文和数值输入底色分别为 `#353537`、`#252526` 和 `#1A1A1B`。 | Windows Editor **部分**。核心、扩展与 Canvas 离屏回放通过，验证切片绑定、清空与撤销、颜色拖动合并、IME 预编辑下划线与非法输入。屏幕取色、跨屏动态 DPI 切换与完整 TMP 排版仍待验。[交互用例](../crates/me-editor/src/inspector_shared_controls_tests.rs) · [扩展矩阵](../crates/me-editor/src/headless_canvas/component_inspectors_extended.rs) |
 | 06 自动布局与滚动 | 水平／垂直／网格布局、Layout Element、Content Size Fitter、Aspect Ratio Fitter、ScrollRect、Scrollbar、CanvasGroup。组件 Inspector 配置，Game 可验证滚动和输入门控。 | Editor／Player **部分**。自动布局、内容自适应和 CanvasGroup 有双端记录；Aspect Ratio Fitter 固定 Release 见 `task_52e180ed`；Scrollbar 归档和 Prefab 绑定见 `task_889f21fb`、`task_ae36781a`，独立整单签收缺回执。[组件菜单](../crates/me-editor/src/canvas_menus.rs) · [台账](testing-batches.md) |
 | 06 标准控件与焦点 | Button、Toggle、Slider、Dropdown、InputField，指针捕获、焦点导览、键盘／手柄确认与 CanvasGroup 门控。Canvas Inspector 采用统一深色组件栏、属性列和事件参数区。Rect Transform 支持分轴编辑、折叠锚点和 4×4 锚点预设。通过 Inspector 与 Game，离屏入口 `--verify-canvas-standard-controls`、`--verify-canvas-focus`。 | Editor／Player **部分**。台账批次 9、11、13 记录双端矩阵，原生 IME、DPI 与失焦按对应任务记录。[入口](../crates/me-editor/src/headless_canvas.rs) · [台账](testing-batches.md) |
 | 06 图像填充、遮罩与特效 | Image 条形／径向 Fill、Alpha 命中、RectMask2D 含软边、图像 Stencil 遮罩、Shadow／Outline。Image、Mask 与效果组件 Inspector，Game 中采样和命中；离屏入口含 `--verify-canvas-image-fill`、`--verify-canvas-image-alpha-hit`。 | Editor／Player **部分**。Image Alpha 在 `57029e4` 的 AH-01～07 双端通过，Cook 最终对账一致；图像遮罩 `task_3f81d152` 与 CGE 联验，软边及各效果验收按专项。见 `task_6cb0982d`、`task_0400124b`。[入口](../crates/me-editor/src/headless_canvas.rs) · [台账](testing-batches.md) |
