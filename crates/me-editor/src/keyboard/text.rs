@@ -46,7 +46,7 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::InspectorNumber => {
             if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
             for ch in s.chars() {
-                if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+') {
+                if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+' | 'e' | 'E') {
                     state.numeric_draft.push(ch);
                 }
             }

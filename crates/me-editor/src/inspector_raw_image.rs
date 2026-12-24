@@ -8,7 +8,7 @@ use crate::theme_ext::pk;
 use crate::inspector_actions::{fields, header, multi_components, transforms::MIXED};
 use crate::state::CompKind::UiRawImage as RAW;
 mod texture;
-pub(crate) use texture::{Textures, drop_asset, picker, texture_tip};
+pub(crate) use texture::{Textures, drop_asset, drop_project, picker, texture_tip};
 
 pub(crate) mod texture_picker;
 
@@ -46,11 +46,10 @@ pub(crate) struct Tint {
     pub changed: [bool; 4],
 }
 
-pub(crate) fn stage_tint(state: &mut EditorState, color: [f32; 4], channel: Option<usize>) -> bool {
+pub(crate) fn stage_tint(state: &mut EditorState, color: [f32; 4], channels: [bool; 4]) -> bool {
     let Some(draft) = &mut state.raw_image_tint_draft else { return false; };
     if UiRawImage::valid_tint(color) {
-        draft.color = color;
-        if let Some(i) = channel { draft.changed[i] = true; } else { draft.changed.fill(true); }
+        for i in 0..4 { if channels[i] { draft.color[i] = color[i]; draft.changed[i] = true; } }
     }
     true
 }
@@ -88,7 +87,7 @@ pub(crate) fn tint_command(name: &str, state: &mut EditorState, app: &mut App) -
         TINT => {
             let was_open = state.raw_image_tint_draft.is_some() && state.open_menu == OpenMenu::ColorPicker;
             state.close_menus();
-            if !was_open && can_edit(state, app) && let Some(entity) = state.inspected_entity()
+            if !was_open && can_edit(state, app) && let Some(entity) = state.active_inspected_entity()
                 && let Some(raw) = app.world.get::<UiRawImage>(entity) {
                 state.raw_image_tint_draft = Some(Tint { owners: state.inspected_entities().to_vec(), color: raw.preview_tint(), changed: [false; 4] });
                 state.color_target = Some(crate::state::ColorTarget::Canvas(crate::canvas_color::CanvasColor::RawImage));
@@ -111,10 +110,10 @@ pub(crate) fn finish_tint(state: &mut EditorState, app: &mut App, commit: bool) 
 }
 
 pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
-    name.starts_with(texture_picker::PREFIX) || name == texture_picker::NONE
+    texture_picker::is_choice(name)
         || (state.open_menu == OpenMenu::ColorPicker && state.raw_image_tint_draft.is_some()
         && (matches!(name, TINT | APPLY_TINT | CANCEL_TINT) || name.starts_with("ColorSwatch_")))
-        || texture::keep_menu(state, name)
+        || texture_picker::active(state) && matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious")
 }
 
 pub(crate) fn tint_footer(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
@@ -227,7 +226,7 @@ pub(crate) fn cancel(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if state.raw_image_picker.is_some() && texture_picker::choose(name, state, app) { return true; }
+    if texture_picker::choose(name, state, app) { return true; }
     if texture::command(name, state, app) { return true; }
     if let Some(index) = name.strip_prefix("CanvasEdit_").and_then(|field| UV.iter().position(|&id| id == field)) {
         if !can_edit(state, app) { return true; }
@@ -254,25 +253,4 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         edit_selection(state, app, |raw| raw.raycast_target = next);
     }
     true
-}
-
-fn bind_reference(state: &mut EditorState, app: &mut App, entity: Entity, guid: Option<me_base::AssetGuid>, path: &str) {
-    if !editable(state, entity) { return; }
-    let result = me_asset::color_texture::ColorTextureIndex::scan(&state.project_root).and_then(|index| {
-        let source = index.resolve(guid, path)?;
-        source.validate_decode()?;
-        Ok(RawImageTexture { guid: Some(source.meta.guid), path: source.relative.clone() })
-    });
-    match result {
-        Ok(texture) => edit(state, app, entity, "Bind Raw Image Texture", |raw| raw.texture = texture),
-        Err(error) => state.log("WARN", error),
-    }
-}
-
-pub(crate) fn edit(state: &mut EditorState, app: &mut App, entity: Entity, label: &str, update: impl FnOnce(&mut UiRawImage)) {
-    if !editable(state, entity) { return; }
-    if let Some(mut raw) = app.world.get::<UiRawImage>(entity).cloned() {
-        update(&mut raw);
-        crate::canvas_ops::edit_components(state, app, entity, label, [me_scene::transaction::CanvasComponentEdit::RawImage(Some(raw))]);
-    }
 }

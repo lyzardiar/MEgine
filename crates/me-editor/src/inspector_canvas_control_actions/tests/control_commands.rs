@@ -115,9 +115,10 @@ fn wave2_canvas_control_menus_move_one_visible_section_and_disable_at_edges() {
             let header_y = expected.map(|kind| find_rect(&tree, kind.menu_id()).unwrap().y);
             assert!(header_y[0] < header_y[1] && header_y[1] < header_y[2]);
             editor.click(moving.menu_id());
+            assert_eq!(editor.state.open_menu, OpenMenu::CompContext);
             let row = menu::action_id(&editor.state, moving, action);
             assert!(
-                menu::entries(&editor.state, &editor.app, moving)
+                crate::context_menus::build_component_context_menu(&editor.state, &editor.app)
                     .iter()
                     .any(|entry| {
                         matches!(entry, MenuEntry::Item { id, enabled: false, .. } if id == &row)

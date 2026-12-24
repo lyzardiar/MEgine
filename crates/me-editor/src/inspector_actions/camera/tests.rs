@@ -117,6 +117,7 @@ fn camera_inspector_pixel_settings_survive_toggle_and_virtual_rig_stays_orthogra
     state.redo(&mut app).unwrap();
     assert_eq!(read(&app, owner), camera);
     app.world.entity_mut(owner).insert((CameraStack2D::default(), VirtualCameraRig2D::default()));
+    command(&mut state, &mut app, "CamProjPickBtn");
     command(&mut state, &mut app, "CanvasPick_CamProjPickBtn_0");
     assert_eq!(read(&app, owner), camera);
     assert_eq!(history(&app), count + 2);

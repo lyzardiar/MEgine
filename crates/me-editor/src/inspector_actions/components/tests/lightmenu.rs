@@ -98,6 +98,71 @@ fn lightmenu_spot_commands_respect_pinned_owner_clipboard_and_stale_clicks() {
 }
 
 #[test]
+fn lightmenu_spot_slider_releases_over_game_stats_and_cancels_on_escape_or_blur() {
+    use crate::controls::{ActiveDrag, EditorInputController};
+    use crate::controls_ctx::{find_named_rect, hover_name};
+    use me_ui::{FlexDir, UiStyle, WidgetKind};
+    use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
+
+    for end in ["release", "escape", "blur", "modal"] {
+        let mut app = crate::build_editor_app(true);
+        let mut state = EditorState::default();
+        let original = SpotLight::default();
+        let entity = app.world.spawn((LocalTransform::IDENTITY, original)).id();
+        state.select_entity(Some(entity), &app);
+        state.game_show_stats = true;
+        let mut tree = UiTree::new();
+        let root = tree.spawn("Workspace", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, ..Default::default() });
+        let inspector = crate::inspector_panel::build_inspector(&mut tree, &app, &state, 420.0, 1800.0);
+        let game = crate::viewport_tabs::build_game_pane(&mut tree, &mut app, &state, 500.0, 430.0);
+        tree.add_child(root, inspector);
+        tree.add_child(root, game);
+        tree.set_root(root);
+        tree.compute_layout(920.0, 1800.0);
+
+        let slider = find_named_rect(&tree, "Slider_SpotIntensity").unwrap();
+        let stats = find_named_rect(&tree, "GameStatsOverlay").unwrap();
+        let game = find_named_rect(&tree, "game_view").unwrap();
+        let hud = [(stats.x + 10.0).max(game.x + 1.0), (stats.y + 10.0).max(game.y + 1.0)];
+        let y = slider.y + slider.height * 0.5;
+        let mut input = EditorInputController::default();
+        let count = history(&app);
+        input.handle_cursor_moved(slider.x + slider.width * 0.25, y, Some(&tree), &mut state, &mut app);
+        assert_eq!(hover_name(&tree, input.cursor_px[0], y), "Slider_SpotIntensity");
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        input.handle_cursor_moved(slider.x + slider.width * 0.75, y, Some(&tree), &mut state, &mut app);
+        assert_ne!(app.world.get::<SpotLight>(entity).unwrap().intensity, original.intensity);
+        assert_eq!(history(&app), count);
+
+        if end == "release" {
+            for button in [MouseButton::Right, MouseButton::Middle] {
+                input.handle_mouse_button(button, ElementState::Released, &tree, &mut state, &mut app, None);
+                assert!(matches!(input.active_drag, Some(ActiveDrag::Slider { .. })));
+                assert!(state.prefab_drag.is_some());
+                assert_eq!(history(&app), count);
+            }
+            input.handle_cursor_moved(hud[0], hud[1], Some(&tree), &mut state, &mut app);
+            assert_eq!(hover_name(&tree, hud[0], hud[1]), "GameStatsOverlay");
+        } else if end == "escape" {
+            input.route_key(crate::keyboard::EditorKeyInput { code: Some(KeyCode::Escape), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
+        } else if end == "blur" {
+            input.handle_window_focus_lost(&mut state, &mut app);
+        } else {
+            state.active_modal = crate::state::ActiveModal::SceneSaveAs;
+        }
+        let preview = *app.world.get::<SpotLight>(entity).unwrap();
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert!(input.active_drag.is_none() && state.prefab_drag.is_none(), "{end}");
+        assert_eq!(history(&app), count + usize::from(end == "release"), "{end}");
+        if end == "release" {
+            assert_eq!(app.world.get::<SpotLight>(entity), Some(&preview));
+            state.undo(&mut app).unwrap();
+        }
+        assert_eq!(app.world.get::<SpotLight>(entity), Some(&original), "{end}");
+    }
+}
+
+#[test]
 fn lightmenu_spot_cancels_preview_and_rejects_locked_or_playing_edits() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

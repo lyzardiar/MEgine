@@ -30,6 +30,7 @@ fn search(p: &mut Probe, normal: bool) {
     assert!(crate::inspector_2d::sprite_browser::active(&p.state));
     let query = p.state.custom_textures[0].0.trim_start_matches("assets/").to_uppercase();
     assert!(query.contains("纹理") && query.ends_with("/SHARED.PNG"));
+    let query = if normal { format!(" SHARED.PNG  {} ", query.split_once('/').unwrap().0) } else { query };
     p.key(KeyCode::KeyT, ModifiersState::empty(), Some(&query));
 }
 
@@ -61,6 +62,7 @@ fn texture_browser_base_normal_same_filename_scene_clear_and_undo() {
     assert_eq!(p.history().0, history.0 + 1);
     search(&mut p, true);
     p.tap(KeyCode::Enter);
+    assert!(!crate::inspector_2d::sprite_browser::active(&p.state));
     assert_eq!(mesh(&p).normal_tex, 9);
     assert_eq!(mesh(&p).albedo_tex, 17);
     assert_eq!(p.app.world.get::<me_scene::MeshTextureRefs>(p.entity).unwrap().normal.as_ref(), Some(&reference));

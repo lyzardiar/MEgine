@@ -441,9 +441,7 @@ mod tests {
             },
             ActiveDrag::AudioAsset {
                 source: None,
-                path: "x.wav".into(),
-                start: [50., 30.],
-                double: false,
+                pointer: crate::state::audio::input::AssetPointer::new(&state, "x.wav".into(), [50., 30.], false),
             },
             ActiveDrag::Slider {
                 id: "Slider_SpotIntensity".into(),

@@ -157,7 +157,7 @@ impl Fold {
                 crate::inspector_camera_follow_2d::FOLD,
                 collapsed,
             ),
-            Self::VirtualCamera => state.virtual_camera.folded_for = collapsed.then_some(owner),
+            Self::VirtualCamera => crate::inspector_virtual_camera_2d::set_folded(state, owner, collapsed),
             Self::RigidBody => state.fold_rigidbody = collapsed,
             Self::Collider => state.fold_collider = collapsed,
             Self::AudioSource => state.fold_audio = collapsed,
@@ -192,26 +192,26 @@ fn set_member<T: std::hash::Hash + Eq>(
 
 #[derive(Default)]
 struct Published {
-    owner: Option<Entity>,
+    targets: Vec<Entity>,
     sections: Vec<Fold>,
 }
 
 #[derive(Default)]
 pub(crate) struct State {
     layout: RefCell<Published>,
-    pub(crate) menu_owner: Option<Entity>,
+    pub(crate) menu_targets: Option<Box<[Entity]>>,
 }
 
 impl State {
     pub(crate) fn clear_layout(&self) {
         let mut layout = self.layout.borrow_mut();
-        layout.owner = None;
+        layout.targets.clear();
         layout.sections.clear();
     }
 
-    pub(crate) fn publish(&self, tree: &UiTree, content: UiNodeId, owner: Entity) {
+    pub(crate) fn publish(&self, tree: &UiTree, content: UiNodeId, targets: &[Entity]) {
         let mut layout = self.layout.borrow_mut();
-        layout.owner = Some(owner);
+        layout.targets.extend_from_slice(targets);
         collect(tree, content, &mut layout.sections);
     }
 }
@@ -234,7 +234,6 @@ fn collect(tree: &UiTree, parent: UiNodeId, sections: &mut Vec<Fold>) {
                 | "SkinSwapRootCard"
                 | "Skin2dComponent"
                 | "SpriteIk2D"
-                | "SpriteIk2D::header"
                 | "P2BuoyancyHeader"
                 | "Fold_UiShadow::Section"
                 | "Fold_UiShadow::Header"
@@ -247,23 +246,28 @@ fn collect(tree: &UiTree, parent: UiNodeId, sections: &mut Vec<Fold>) {
 }
 
 pub(crate) fn begin_menu(state: &mut EditorState) {
-    state.inspector_folds.menu_owner = state.inspected_entity();
+    state.inspector_folds.menu_targets = Some(state.inspected_entities().into());
 }
 
 fn valid_owner(state: &EditorState, app: &App) -> Option<Entity> {
-    let owner = state.inspected_entity()?;
+    let owner = state.active_inspected_entity()?;
     if state.audio.deferred.is_some()
         || crate::inspector_panel::asset_lock::selected_preview(state).is_some()
-        || app.world.get_entity(owner).is_err()
+        || state.inspected_entities().iter().any(|&e| app.world.get_entity(e).is_err())
     {
         return None;
     }
     let layout = state.inspector_folds.layout.borrow();
-    (layout.owner == Some(owner) && !layout.sections.is_empty()).then_some(owner)
+    (layout.targets == state.inspected_entities() && !layout.sections.is_empty()).then_some(owner)
+}
+
+fn menu_owner(state: &EditorState, app: &App) -> Option<Entity> {
+    if state.inspector_folds.menu_targets.as_deref() != Some(state.inspected_entities()) { return None; }
+    valid_owner(state, app)
 }
 
 pub(crate) fn right_click(state: &mut EditorState, app: &App, header: &str) -> bool {
-    let (Some(owner), Some(fold)) = (valid_owner(state, app), Fold::from_header(header)) else {
+    let (Some(_), Some(fold)) = (valid_owner(state, app), Fold::from_header(header)) else {
         return false;
     };
     if !state
@@ -278,14 +282,13 @@ pub(crate) fn right_click(state: &mut EditorState, app: &App, header: &str) -> b
     state.focus_panel = FocusPanel::Inspector;
     state.context_anchor_id.clear();
     state.menu_navigation.reset();
-    state.inspector_folds.menu_owner = Some(owner);
+    begin_menu(state);
     state.open_menu = OpenMenu::InspectorFolds;
     true
 }
 
 pub(crate) fn entries(state: &EditorState, app: &App) -> [MenuEntry; 2] {
-    let enabled = valid_owner(state, app)
-        .is_some_and(|owner| state.inspector_folds.menu_owner == Some(owner));
+    let enabled = menu_owner(state, app).is_some();
     [
         item_ex(
             EXPAND,
@@ -322,8 +325,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) -> bool {
     if !open {
         return true;
     }
-    let owner =
-        valid_owner(state, app).filter(|owner| state.inspector_folds.menu_owner == Some(*owner));
+    let owner = menu_owner(state, app);
     state.close_menus();
     if let Some(owner) = owner {
         let sections = state.inspector_folds.layout.get_mut().sections.clone();

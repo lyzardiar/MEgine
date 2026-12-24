@@ -295,6 +295,7 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
         return Some(fold.into());
     }
     if matches!(key, "camera_target_texture" | "camera_target_texture.target") { return Some("Fold_Camera".into()); }
+    if matches!(key, "ui_canvas.scale_mode" | "ui_canvas.reference_resolution" | "ui_canvas.match_width_or_height" | "ui_canvas.scale_factor") { return Some("Fold_CanvasScaler".into()); }
     key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)
 }
 
@@ -381,8 +382,10 @@ fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNod
     row
 }
 
+const COMPONENT_HEADER_REVERTS: &[&str] = &["sprite.enabled", "spot_light.enabled", "tilemap.enabled", "tilemap_collider_2d.enabled"];
+
 fn header_field(key: &str) -> bool {
-    matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key)
+    matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key) || COMPONENT_HEADER_REVERTS.contains(&key)
 }
 
 pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
@@ -477,7 +480,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
     let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { super::FIELD_REVERT_WIDTH }) };
-    let target = if key == "sprite.order_in_layer" { tree.get(control).unwrap().parent.unwrap_or(row) } else { title.unwrap_or(row) };
+    let target = if COMPONENT_HEADER_REVERTS.contains(&key) { row } else { title.unwrap_or(row) };
     let target_style = tree.get(target).unwrap().style;
     if width < 230.0 && target_style.direction == FlexDir::Row && !header {
         tree.set_style(target, UiStyle { gap: 4.0, ..target_style });

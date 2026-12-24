@@ -33,6 +33,7 @@ struct Choice {
 #[derive(Default)]
 pub(crate) struct Browser {
     owner: Option<Entity>,
+    targets: Vec<Entity>,
     texture: Option<textures::Target>,
     project: PathBuf,
     mount: PathBuf,
@@ -63,7 +64,7 @@ pub(crate) fn active(state: &EditorState) -> bool {
 fn browser(state: &EditorState, owner: Entity) -> Browser {
     use std::sync::atomic::{AtomicU64, Ordering};
     static OPENINGS: AtomicU64 = AtomicU64::new(0);
-    Browser { owner: Some(owner), project: state.project_root.clone(), mount: state.assets_root.clone(),
+    Browser { owner: Some(owner), targets: state.inspected_entities().to_vec(), project: state.project_root.clone(), mount: state.assets_root.clone(),
         header: format!("SpriteBrowser::header::{}", OPENINGS.fetch_add(1, Ordering::Relaxed)), zoom: 1, ..Default::default() }
 }
 
@@ -111,8 +112,10 @@ impl Browser {
     fn filter(&mut self) {
         self.visible.get_mut().clear();
         let query = self.query.to_lowercase();
+        // Material slots share the path search used by the multi-object texture picker.
+        let words = query.split_whitespace();
         self.filtered = self.choices.iter().enumerate().filter(|(_, c)| (!self.scene || c.scene)
-            && (query.is_empty() || c.search.contains(&query)))
+            && if self.texture.is_some() { words.clone().all(|word| c.search.contains(word)) } else { c.search.contains(&query) })
             .map(|(i, _)| i).collect();
         self.cursor.set(0);
     }
@@ -139,7 +142,7 @@ fn choose(state: &mut EditorState, app: &mut App, index: usize, renderer: Option
         Some("UiImgSpritePickBtn") => "UiImgSpritePickBtn",
         _ => return,
     };
-    if state.inspected_entity() != Some(owner) || state.project_root != b.project || state.assets_root != b.mount
+    if state.active_inspected_entity() != Some(owner) || state.inspected_entities() != b.targets || state.project_root != b.project || state.assets_root != b.mount
         || actions::object_locked(state, &app.world, owner) {
         state.close_menus();
         return;
@@ -322,7 +325,7 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
     tree.add_child(title, close);
     tree.add_child(pop, title);
     let search = kit::row(tree, "SpriteBrowserSearch", 25.0, 4.0, [5.0, 1.0]);
-    tree.set_style(search, UiStyle { corner_radius: 3.0, border_color: if b.grid_focus { pk::INPUT_BORDER } else { pk::IC_CANVAS }, border_width: 1.0, fill_color: pk::TITLE, ..tree.get(search).unwrap().style });
+    tree.set_style(search, UiStyle { corner_radius: 3.0, border_color: if b.grid_focus { pk::INPUT_BORDER } else { pk::PINK }, border_width: 1.0, fill_color: pk::TITLE, ..tree.get(search).unwrap().style });
     let icon = kit::icon(tree, "SpriteBrowserSearch::icon", ic::SEARCH, 13.0, pk::MUTED);
     let input = search_input(tree, state, w - if b.query.is_empty() { 50.0 } else { 74.0 });
     tree.add_child(search, icon);
@@ -362,9 +365,10 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, state: &EditorState, win
         let hovered = state.hovered == c.id;
         if hovered { detail = Some(c); }
         let selected = page * cap + i == b.cursor.get();
-        let fill = if selected && b.grid_focus { crate::theme_ext::hex(0x416f9e) } else if selected { crate::theme_ext::hex(0x345779) } else if hovered { pk::PRESSED } else { pk::SIDE };
+        let fill = if selected { pk::SEL } else if hovered { pk::PRESSED } else { pk::SIDE };
         let tile = tree.spawn(&c.id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
             absolute_pos: Some([(i % cols) as f32 * cell, (i / cols) as f32 * row_h]), width: Some(cell - 1.0), height: Some(row_h - 1.0),
+            border_color: pk::PINK, border_width: if selected && b.grid_focus { 1.0 } else { 0.0 },
             align_items: Some(Align::Center), justify: Some(Align::Center), gap: 2.0, fill_color: fill, corner_radius: 3.0, ..Default::default()
         });
         tree.get_mut(tile).unwrap().accessible_label = Some(if texture && idx != 0 { c.path.clone() } else { c.label.clone() });

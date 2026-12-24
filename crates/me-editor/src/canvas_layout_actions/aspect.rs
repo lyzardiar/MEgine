@@ -50,7 +50,7 @@ pub(crate) fn close_picker(state: &mut EditorState) {
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
-    if state.inspected_entity().is_none() || state.inspected_entity() != state.layout_inspector.aspect_picker_owner { return Vec::new(); }
+    if state.layout_inspector.aspect_picker_owner.as_deref() != Some(state.inspected_entities()) { return Vec::new(); }
     let selected = common(state, app, |f| f.mode);
     let enabled = available(state, app) && state.inspected_entities().iter().all(|&e| !crate::inspector_2d_actions::object_locked(state, &app.world, e));
     MODES.iter().enumerate().map(|(i, (mode, label))| item_ex(format!("{OPTION}{i}"), None, *label, "", enabled, Some(*mode) == selected)).collect()
@@ -71,7 +71,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
         return true;
     }
     if name == ADD {
-        if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
+        if state.inspected_entities().len() != 1 || crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
         if editable(state, entity) && app.world.get::<AspectRatioFitter>(entity).is_none() && app.world.get::<me_ecs::LocalTransform>(entity).is_some() {
             put(state, app, entity, "Add Aspect Ratio Fitter", Some(AspectRatioFitter::default()));
             state.canvas_fields_folded.remove(FOLD);
@@ -100,7 +100,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
             else {
                 state.canvas_picker = Some(PICK.into());
                 state.open_menu = OpenMenu::CanvasPicker;
-                state.layout_inspector.aspect_picker_owner = Some(entity);
+                state.layout_inspector.aspect_picker_owner = Some(state.inspected_entities().into());
                 let mode = common(state, app, |f| f.mode);
                 state.hovered = MODES.iter().position(|(m, _)| Some(*m) == mode).map_or_else(String::new, |i| format!("{OPTION}{i}"));
             }
@@ -109,11 +109,11 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity:
             if state.numeric_field.as_deref() != Some(RATIO) || state.focused_input != FocusedInput::InspectorCanvas {
                 let ratio = common(state, app, |f| f.aspect_ratio).map_or_else(|| "—".into(), |v| v.to_string());
                 focus_number(state, RATIO, ratio);
-                state.layout_inspector.aspect_ratio_owner = Some(entity);
+                state.layout_inspector.aspect_ratio_owner = Some(state.inspected_entities().into());
             }
             state.canvas_controls.focus = Some(FIELD.into());
         }
-        _ if picked(state) && state.layout_inspector.aspect_picker_owner == Some(entity) => {
+        _ if picked(state) && state.layout_inspector.aspect_picker_owner.as_deref() == Some(state.inspected_entities()) => {
             state.close_menus();
             state.canvas_controls.focus = Some(PICK.into());
             if let Some(&(mode, _)) = option_index(name).and_then(|i| MODES.get(i)) && common(state, app, |f| f.mode) != Some(mode) {
@@ -137,7 +137,7 @@ pub(crate) fn key(key: KeyCode, state: &mut EditorState, app: &mut App) -> bool 
             KeyCode::Home => 0,
             KeyCode::End => MODES.len() - 1,
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
-                if let Some(i) = current && let Some(entity) = state.inspected_entity() { handle(&format!("{OPTION}{i}"), state, app, entity); }
+                if let Some(i) = current && let Some(entity) = state.active_inspected_entity() { handle(&format!("{OPTION}{i}"), state, app, entity); }
                 return true;
             }
             _ => return false,
@@ -149,7 +149,7 @@ pub(crate) fn key(key: KeyCode, state: &mut EditorState, app: &mut App) -> bool 
     if key == KeyCode::NumpadEnter && finish_ratio(state, app) { return true; }
     state.open_menu == OpenMenu::None && state.focus_panel == FocusPanel::Inspector && state.focused_input == FocusedInput::None
         && state.canvas_controls.focus.as_deref() == Some(PICK) && matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space)
-        && state.inspected_entity().is_some_and(|entity| handle(PICK, state, app, entity))
+        && state.active_inspected_entity().is_some_and(|entity| handle(PICK, state, app, entity))
 }
 
 pub(crate) fn valid_ratio(draft: &str) -> Option<f32> { draft.trim().parse::<f32>().ok().filter(|v| v.is_finite() && *v > 0.0) }
@@ -167,7 +167,7 @@ pub(crate) fn cancel_ratio(state: &mut EditorState) -> bool {
 
 pub(crate) fn finish_ratio(state: &mut EditorState, app: &mut App) -> bool {
     if state.focused_input != FocusedInput::InspectorCanvas || state.numeric_field.as_deref() != Some(RATIO) { return false; }
-    if state.inspected_entity().is_none() || state.inspected_entity() != state.layout_inspector.aspect_ratio_owner
+    if state.layout_inspector.aspect_ratio_owner.as_deref() != Some(state.inspected_entities())
         || !available(state, app)
         || state.inspected_entities().iter().any(|&e| crate::inspector_2d_actions::object_locked(state, &app.world, e))
         || state.canvas_replace_draft && state.numeric_draft == "—" { return cancel_ratio(state); }

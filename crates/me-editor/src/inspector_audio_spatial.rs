@@ -88,7 +88,6 @@ pub(super) fn build_listener(tree: &mut UiTree, app: &App, state: &EditorState, 
     let w = width - 16.0;
     let editable = !state.is_playing && !state.is_paused;
     let unlocked = |e: Entity| !state.locked_entities.contains(&e.to_bits());
-    ui::toggle(tree, state, body, "AudioLstEnabledToggle", "Enabled", w, component.enabled, editable && unlocked(entity));
     let listener = me_scene::resolve_scene_audio_listener(&app.world);
     let inactive = inactive_ancestor(app, entity);
     let camera = app.world.get::<Camera3D>(entity);

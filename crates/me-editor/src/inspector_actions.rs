@@ -80,7 +80,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         let mut c = current_color(app, state);
         let channel = match id { "Slider_ColorR" => 0, "Slider_ColorG" => 1, "Slider_ColorB" => 2, _ => 3 };
         c[channel] = t;
-        if !crate::color_picker::apply_selection(app, state, c, Some(channel)) { apply_color(app, state, c); }
+        if !crate::color_picker::apply_selection(app, state, c, crate::color_picker::only_channel(channel)) { apply_color(app, state, c); }
         return true;
     }
 
@@ -95,7 +95,7 @@ pub fn apply_inspector_slider(id: &str, t: f32, state: &mut EditorState, app: &m
         if let Some(field) = id.strip_prefix("Slider_Spot") {
             if !t.is_finite() { return true; }
             let t = t.clamp(0.0, 1.0);
-            let Some(mut light) = app.world.get::<me_render::SpotLight>(e).copied() else { return false };
+            let Some(mut light) = light3d::spot_slider_origin(state, app, e) else { return false };
             match field {
                 "Red" => light.color[0] = t,
                 "Green" => light.color[1] = t,
@@ -159,7 +159,7 @@ pub fn handle_inspector_command(
     } {
         crate::color_picker::cancel_canvas_picker(app, state);
         if matches!(target, ColorTarget::BaseColor | ColorTarget::Emissive) && !material_inspector::active(state) {
-            let Some(owner) = state.inspected_entity().filter(|&e| material::editable(state, app, e)) else { return true };
+            let Some(owner) = crate::color_picker::material_selection_owner(app, state) else { return true };
             state.skin_ui.mesh_menu_owner = Some((OpenMenu::ColorPicker, owner));
         }
         if matches!(target, ColorTarget::Canvas(crate::canvas_color::CanvasColor::DropZone(_)))
@@ -251,8 +251,8 @@ pub fn handle_inspector_command(
             return true;
         }
         "Fold_Material" => { state.fold_material = !state.fold_material; return true; }
-        "Fold_Light" | "Fold_SpotLight" => { state.fold_light = !state.fold_light; return true; }
-        "Fold_DirLight" => { state.fold_directional_light = !state.fold_directional_light; return true; }
+        "Fold_SpotLight" => { state.fold_light = !state.fold_light; return true; }
+        "Fold_Light" | "Fold_DirLight" => { state.fold_directional_light = !state.fold_directional_light; return true; }
         "Fold_PointLight" => { state.fold_point_light = !state.fold_point_light; return true; }
         "DirLightType" | "PointLightType" | "SpotLightType" => {
             state.context_comp = Some(match name { "DirLightType" => CompKind::DirectionalLight, "PointLightType" => CompKind::PointLight, _ => CompKind::SpotLight });
@@ -459,10 +459,6 @@ pub fn handle_inspector_command(
                 fields::edit_selection(state, app, CompKind::Material, |v| if let Value::Mesh(m, _) = v { m.shading_model = id; });
             } else if let Some(mode) = other.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).filter(|mode| *mode <= 3) {
                 fields::edit_selection(state, app, CompKind::MeshRenderer, |v| if let Value::Mesh(m, _) = v { m.cast_shadows = ShadowCastingMode::from_u8(mode); });
-            } else if let Some(mid) = other.strip_prefix("MatMesh_").and_then(|s| s.parse::<u32>().ok()) {
-                if state.inspected_entities().iter().all(|&e| app.world.get::<me_render::SkinnedMesh3D>(e).is_none()) {
-                    fields::edit_selection(state, app, CompKind::MeshFilter, |v| if let Value::Mesh(m, _) = v { m.mesh_id = mid; });
-                }
             } else if let Some(i) = other.strip_prefix("SetTag_").and_then(|s| s.parse::<usize>().ok())
                 && let Some(&tag) = UNITY_TAGS.get(i)
             {
@@ -573,7 +569,10 @@ pub(crate) fn begin_transform_edit(state: &mut EditorState, app: &App, field: &s
 }
 
 pub(crate) fn begin_number_edit(state: &mut EditorState, app: &App, field: &str) {
-    if !material_inspector::active(state) && state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) { return; }
+    let targets = state.inspected_entities();
+    let blocked = if targets.len() > 1 { targets.iter().any(|e| state.locked_entities.contains(&e.to_bits())) }
+        else { state.inspected_entity().is_none_or(|e| state.locked_entities.contains(&e.to_bits())) };
+    if blocked && !material_inspector::active(state) { return; }
     let draft = if let Some(axis) = transforms::Axis::parse(field) {
         state.transform_number_owner = state.inspected_entity();
         axis.draft(state, app)

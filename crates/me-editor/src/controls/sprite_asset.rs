@@ -138,7 +138,8 @@ pub(super) fn press_project_item(
         } else { None };
         let source = crate::asset_db::relocation::MoveSource::capture(state, &asset.path).ok().map(std::sync::Arc::new);
         if !asset.is_dir && crate::state::audio::is_audio(&asset.path) {
-            *active_drag = Some(super::ActiveDrag::AudioAsset { source, path: asset.path, start: cursor_px, double: dbl });
+            let pointer = crate::state::audio::input::AssetPointer::new(state, asset.path, cursor_px, dbl);
+            *active_drag = Some(super::ActiveDrag::AudioAsset { source, pointer });
             return true;
         }
         let material_slot = crate::physics_2d::material::has_slot(tree);
@@ -191,7 +192,7 @@ pub(super) fn finish_drag(
         if crate::physics_2d::material::finish_drop(state, app, &hit, &path, material_owner) { return; }
         if crate::asset_db::typed_material::drop_asset(state, app, &hit, &path) { return; }
         if crate::inspector_components::physics_3d::material::drop_asset(state, app, &hit, &path) { return; }
-        if crate::inspector_2d::inspector_sprite_shape_2d::sprites::drop_asset(state, app, tree, cursor_px, &path, key) || crate::inspector_raw_image::drop_asset(state, app, &hit, &path) || crate::render_texture_actions::drop_asset(state, app, tree, cursor_px, &path) || !folder && crate::localization_settings_ui::drop_table(tree, state, app, cursor_px, &path) { return; }
+        if crate::inspector_2d::inspector_sprite_shape_2d::sprites::drop_asset(state, app, tree, cursor_px, &path, key) || crate::inspector_raw_image::drop_project(state, app, &hit, &path, inspector.as_ref(), source.as_deref(), key) || crate::render_texture_actions::drop_asset(state, app, tree, cursor_px, &path) || !folder && crate::localization_settings_ui::drop_table(tree, state, app, cursor_px, &path) { return; }
         if !folder && (crate::inspector_virtual_list_actions::drop_prefab(state, app, &hit, &path) || drop_prefab(tree, state, app, cursor_px, &hit, &path, renderer.as_deref())) { return; }
         if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
             && crate::inspector_panel::tile_inspector_actions::input::drop_asset(state, tree, cursor_px, &path, key) { return; }

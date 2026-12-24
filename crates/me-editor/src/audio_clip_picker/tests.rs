@@ -168,7 +168,7 @@ fn audio_clip_picker_rejects_rendered_rows_after_refresh_and_target_change() {
     ));
     assert!(selected(&id, &state, &app).is_none());
     state.select_entity(Some(other), &app);
-    assert!(!can_choose_builtin(&state));
+    assert!(!target_current(&state));
     assert!(selected(&id, &state, &app).is_none());
 }
 

@@ -10,6 +10,49 @@ impl Probe {
         self.state.select_entity(Some(self.entity), &self.app);
         assert_eq!(self.history(), before);
     }
+
+    fn assert_paste_as_new_disabled(&mut self, reason: &str) {
+        self.click("CompMenu_Transform");
+        let entries = crate::context_menus::build_component_context_menu(&self.state, &self.app);
+        assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, shortcut, enabled: false, .. }
+            if id == "CompCtx_PasteAsNew_Disabled" && shortcut == reason)));
+        self.state.close_menus();
+    }
+}
+
+#[test]
+fn ordinary_component_copy_invalidates_a_versioned_paste_as_new() {
+    use crate::menu_engine::MenuEntry;
+    let mut p = Probe::empty(320.0);
+    let source = p.object("Copy Source");
+    let empty = p.object("Empty Target");
+    let body = RigidBody3D { gravity_scale: 0.5, ..Default::default() };
+    p.app.world.entity_mut(source).insert((Camera3D::default(), body));
+    p.app.world.entity_mut(p.entity).insert(RigidBody3D::default());
+    let entries = |p: &Probe| crate::context_menus::build_component_context_menu(&p.state, &p.app);
+
+    p.copy_from(source, "CompMenu_Camera");
+    p.click("CompMenu_RigidBody");
+    let old = entries(&p).into_iter().find_map(|entry| match entry {
+        MenuEntry::Item { id, enabled: true, .. } if id.starts_with("CompCtx_PasteAsNew_") => Some(id),
+        _ => None,
+    }).unwrap();
+    p.copy_from(source, "CompMenu_RigidBody");
+    p.click("CompMenu_RigidBody");
+    let history = p.history();
+    p.command(&old);
+    assert_eq!(p.state.status_message, "Inspector target or clipboard changed");
+    assert!(p.app.world.get::<Camera3D>(p.entity).is_none());
+    assert_eq!(p.history(), history);
+    assert!(entries(&p).iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: false, .. } if id == "CompCtx_PasteAsNew_Disabled")));
+    p.click("CompCtx_Paste");
+    assert_eq!(p.app.world.get::<RigidBody3D>(p.entity), Some(&body));
+
+    p.state.select_entity(Some(empty), &p.app);
+    p.menu("CompMenu_Transform", "CompCtx_PasteNew");
+    assert_eq!(p.app.world.get::<RigidBody3D>(empty), Some(&body));
+    assert!(p.app.world.get::<Camera3D>(empty).is_none());
+    assert_eq!(p.history(), (history.0 + 2, 0));
 }
 
 #[test]
@@ -135,13 +178,22 @@ fn audio_source_clipboard_roundtrips_asset_and_mixer_without_playback_state() {
     p.app.world.entity_mut(source).insert(AudioSource { play_requested: true, clip_id: "temporary-key".into(), ..AudioSource::from(&authored) });
     let history = p.history();
     p.copy_from(source, "CompMenu_AudioSrc");
-    p.menu("CompMenu_Transform", "CompCtx_PasteNew");
+    p.assert_paste_as_new_disabled("Copied source has a Mixer group binding");
+    assert_eq!(p.history(), history);
+    assert!(p.app.world.get::<AudioSource>(p.entity).is_none());
+    assert_eq!(p.search("Audio Source").as_deref(), Some("AddComp_AudioSrc"));
+    p.tap(KeyCode::Enter);
+    let initial = p.app.world.get::<AudioSource>(p.entity).unwrap().clone();
     p.menu("CompMenu_AudioSrc", "CompCtx_Paste");
     assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&AudioSource::from(&authored)));
-    assert_eq!(p.history(), (history.0 + 1, 0));
-    p.state.undo(&mut p.app).unwrap();
+    assert_eq!(p.history(), (history.0 + 2, 0));
+    p.undo();
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&initial));
+    p.undo();
     assert!(p.app.world.get::<AudioSource>(p.entity).is_none());
-    p.state.redo(&mut p.app).unwrap();
+    p.redo();
+    p.redo();
+    assert_eq!(p.app.world.get::<AudioSource>(p.entity), Some(&AudioSource::from(&authored)));
     p.state.audio.preview_owner = Some(Owner::Source(p.entity));
     p.menu("CompMenu_AudioSrc", "CompCtx_Reset");
     assert!(p.state.audio.preview_owner.is_none());
@@ -164,21 +216,37 @@ fn audio_clipboard_preserves_disabled_listener_and_replaces_old_copy() {
     p.menu("CompMenu_Transform", "CompCtx_PasteNew");
     p.state.fold_audio = true;
     p.copy_from(source, "CompMenu_AudioLst");
+    let history = p.history();
     p.menu("CompMenu_AudioSrc", "CompCtx_PasteNew");
     let enabled = |p: &Probe| p.app.world.get::<AudioListener>(p.entity).unwrap().enabled;
     assert!(!enabled(&p));
+    assert_eq!(p.history(), (history.0 + 1, 0));
+    p.undo();
+    assert!(p.app.world.get::<AudioListener>(p.entity).is_none());
+    p.redo();
+    assert!(!enabled(&p));
     p.menu("CompMenu_AudioLst", "CompCtx_Reset");
     assert!(enabled(&p));
+    p.click("CompMenu_AudioLst");
     p.state.locked_entities.insert(p.entity.to_bits());
+    let history = p.history();
     p.command("CompCtx_Paste");
     assert!(enabled(&p));
+    assert_eq!(p.history(), history);
     p.state.locked_entities.clear();
+    p.state.close_menus();
     p.menu("CompMenu_AudioLst", "CompCtx_Paste");
     assert!(!enabled(&p));
+    assert_eq!(p.history(), (history.0 + 1, 0));
+    p.undo();
+    assert!(enabled(&p));
+    p.redo();
+    assert!(!enabled(&p));
     let history = p.history();
-    p.state.context_comp = Some(CompKind::AudioSource);
+    p.click("CompMenu_AudioSrc");
     p.command("CompCtx_Paste");
     assert_eq!(p.history(), history);
+    p.state.close_menus();
     p.save_reload("Edit Target");
     assert!(!enabled(&p));
     assert_eq!(p.app.world.get::<AudioSource>(p.entity).unwrap().clip, AudioClipRef::BuiltIn("chime".into()));
@@ -188,9 +256,16 @@ fn audio_clipboard_preserves_disabled_listener_and_replaces_old_copy() {
 fn audio_paste_undo_recovers_legacy_builtin_and_skips_temporary_registration() {
     let mut p = Probe::empty(320.0);
     let source = p.object("Transient");
+    let empty = p.object("Empty");
     p.app.world.entity_mut(source).insert(AudioSource { clip_id: "runtime-only".into(), play_requested: true, volume: 0.75, ..Default::default() });
     p.app.world.entity_mut(p.entity).insert(AudioSource { clip_id: "beep".into(), ..Default::default() });
     p.copy_from(source, "CompMenu_AudioSrc");
+    let history = p.history();
+    p.state.select_entity(Some(empty), &p.app);
+    p.assert_paste_as_new_disabled("Copied source uses a runtime-only clip registration");
+    assert_eq!(p.history(), history);
+    assert!(p.app.world.get::<AudioSource>(empty).is_none());
+    p.state.select_entity(Some(p.entity), &p.app);
     p.menu("CompMenu_AudioSrc", "CompCtx_Paste");
     let copied = p.app.world.get::<AudioSource>(p.entity).unwrap();
     assert_eq!(copied.clip, AudioClipRef::None);

@@ -155,8 +155,8 @@ pub(super) fn slider(state: &mut EditorState, app: &mut App, owner: Entity, id: 
 fn uv(field: &str, value: f32) -> Option<Field> {
     if !value.is_finite() { return None; }
     Some(match field {
-        "UvTile_X" => Field::TilingX(value.clamp(0.05, 64.0)),
-        "UvTile_Y" => Field::TilingY(value.clamp(0.05, 64.0)),
+        "UvTile_X" => Field::TilingX(value),
+        "UvTile_Y" => Field::TilingY(value),
         "UvOff_X" => Field::OffsetX(value),
         "UvOff_Y" => Field::OffsetY(value),
         _ => return None,
@@ -184,8 +184,11 @@ pub(crate) fn begin_uv(state: &mut EditorState, app: &mut App, owner: Entity, ki
 pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, kind: &str, delta: f32) {
     let Some(drag) = active(state) else { return };
     let Some(initial) = number(drag.before) else { return };
+    let next = initial + delta * 0.01;
+    if !next.is_finite() { return; }
     let value = if delta.abs() < 3.0 { drag.before }
-        else if let Some(value) = uv(kind, initial + delta * 0.01) { value } else { return };
+        else if let Some(value) = uv(kind, if kind.starts_with("UvTile_") { next.clamp(0.05, 64.0) } else { next }) { value }
+        else { return };
     edit(state, app, drag.owner, value);
 }
 

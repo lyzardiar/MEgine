@@ -4,7 +4,7 @@ use crate::insp_widgets::{self as widgets, color_swatch_btn, component_header_ch
 use crate::inspector_canvas_controls::{AMBER, Form, wrap_caption};
 use crate::inspector_standard_control_actions::{self as actions, Kind, StandardColor};
 use crate::kit;
-use crate::state::{EditorState, OpenMenu};
+use crate::state::{CompKind, EditorState, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::{Entity, World};
@@ -20,6 +20,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     let mut show_navigation = app.world.get::<me_scene::UiButton>(e).is_none() && app.world.get::<me_scene::UiInputField>(e).is_none();
     for kind in Kind::ALL {
         let Some(enabled) = kind.enabled(&app.world, e) else { continue; };
+        crate::inspector_actions::components::mark_header(tree, parent, CompKind::Standard(kind), &[e]);
         let (fold, check, title, menu) = kind.header();
         let open = !state.canvas_fields_folded.contains(fold);
         let editable = kind != Kind::Scrollbar || scrollbar::editable(state, e);

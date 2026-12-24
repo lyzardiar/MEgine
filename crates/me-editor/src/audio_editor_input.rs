@@ -27,11 +27,11 @@ pub(crate) struct AudioEditorState {
     pub mixer_open: bool,
     pub profiler_open: bool,
     pub copied_source: Option<me_scene::SerializedAudioSource>,
-    pub copied_listener: bool,
     pub distance_adjusted: Option<(Entity, f32, f32)>,
     pub drop_feedback: Option<(String, bool)>,
     drop_probe: Option<drop::Probe>,
     pub(super) clip_picker: super::picker::Picker,
+    pub(crate) output_picker_targets: Vec<Entity>,
     pub search: String,
     pub search_focused: bool,
     pub page: usize,
@@ -57,6 +57,7 @@ enum Drag {
 
 pub(crate) fn leave_entity(state: &mut EditorState) {
     state.mixer_group_picker = None;
+    state.audio.output_picker_targets.clear();
     state.mixer_group_search_focus = false;
     state.audio.keyboard = None;
     if state.audio.number.as_ref().is_some_and(|draft| draft.entity.is_some()) { state.audio.number = None; }
@@ -360,7 +361,8 @@ pub(crate) fn cancel_drag(state: &mut EditorState, app: &mut App) -> bool {
 pub(crate) fn target(tree: &UiTree, point: [f32; 2], state: &EditorState) -> Option<(String, Option<Entity>)> {
     let hit = hover_name(tree, point[0], point[1]);
     if hit == "AudioClipPickBtn" {
-        state.inspected_entity().map(|e| (hit, Some(e)))
+        if state.inspected_entities().len() > 1 { Some((hit, None)) }
+        else { state.inspected_entity().map(|e| (hit, Some(e))) }
     } else if hit == "scene_view" {
         Some((hit, None))
     } else if region_at(tree, point[0], point[1], &["HierarchyBody", "HierarchySection"]).is_some() {
@@ -431,20 +433,6 @@ pub(crate) fn mouse_press(tree: &UiTree, point: [f32; 2], state: &mut EditorStat
     false
 }
 
-pub(crate) fn finish_asset_pointer(tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, source: Option<&crate::asset_db::relocation::MoveSource>, path: PathBuf, start: [f32; 2], double: bool, renderer: Option<&mut me_render::SceneRenderer>) {
-    state.audio.drop_feedback = None;
-    state.audio.drop_probe = None;
-    if (point[0] - start[0]).hypot(point[1] - start[1]) >= 5.0 {
-        let name = crate::controls_ctx::hover_name(tree, point[0], point[1]);
-        if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &name, &path, false, source) {
-            drop_asset(tree, point, state, app, &path);
-        }
-    } else {
-        state.focus_panel = FocusPanel::Project;
-        crate::control_actions::click_asset(state, path, false, double, app, renderer);
-    }
-}
-
 #[derive(Clone, Debug)]
 pub(crate) struct AssetPointer {
     path: PathBuf,
@@ -474,14 +462,16 @@ impl AssetPointer {
         if let Some((id, true)) = &state.audio.drop_feedback && !self.valid(state, app, id) { state.audio.drop_feedback = Some((id.clone(), false)); }
     }
 
-    pub(crate) fn finish(self, tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
+    pub(crate) fn finish(self, tree: &UiTree, point: [f32; 2], state: &mut EditorState, app: &mut App, source: Option<&crate::asset_db::relocation::MoveSource>, renderer: Option<&mut me_render::SceneRenderer>) {
         state.audio.drop_feedback = None;
         state.audio.drop_probe = None;
         let hit = hover_name(tree, point[0], point[1]);
         if !self.valid(state, app, &hit) || !self.path.is_file() {
             state.status_message = "Audio drop cancelled because the selection or Project contents changed".into();
         } else if self.dragged(point) {
-            drop_asset(tree, point, state, app, &self.path);
+            if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &hit, &self.path, false, source) {
+                drop_asset(tree, point, state, app, &self.path);
+            }
         } else if crate::canvas_ops::project_drag_asset(state, &hit).is_some_and(|asset| asset.path == self.path) {
             state.focus_panel = FocusPanel::Project;
             crate::control_actions::click_asset(state, self.path, false, self.double, app, renderer);

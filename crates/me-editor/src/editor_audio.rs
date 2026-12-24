@@ -123,6 +123,7 @@ impl Default for BusView {
 
 pub(crate) enum Mutation {
     Source(Entity, Option<Source>),
+    ResetSource(Entity),
     Listener(Entity, bool),
     Create { name: String, parent: Option<Entity>, source: Option<Source>, position: [f32; 3] },
 }

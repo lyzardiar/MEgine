@@ -17,7 +17,7 @@ pub(crate) mod paste_as_new;
 mod tests;
 
 mod owner;
-pub(crate) use owner::{MenuOwner, bind_named_menu, command_is_item, current_owner, mark_popup, pointer_menu_current, reject_command, selection_changed, stale_component_menu};
+pub(crate) use owner::{MenuOwner, bind_named_menu, command_is_item, current_owner, mark_header, mark_popup, menu_blocked, pointer_header_current, pointer_menu_current, reject_command, selection_changed, stale_component_menu};
 
 #[derive(Clone, Debug)]
 pub(crate) enum Clipboard {
@@ -72,7 +72,8 @@ pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
     state.menu_navigation.reset();
     super::folds::begin_menu(state);
     state.inspector_order.begin_menu();
-    state.component_menu_owner = state.inspected_entity().map(|entity| MenuOwner::component(entity, kind));
+    state.component_menu_owner = if state.inspected_entities().len() > 1 { MenuOwner::shared_component(state, kind) }
+        else { state.inspected_entity().map(|entity| MenuOwner::component(entity, kind)) };
 }
 
 pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {

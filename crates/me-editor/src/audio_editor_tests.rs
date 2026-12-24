@@ -10,6 +10,7 @@ struct Fixture {
     voice: RefCell<Option<(Owner, Voice)>>,
     lifecycle: RefCell<Vec<Lifecycle>>,
     bus: RefCell<[BusView; 4]>,
+    blocked_add: Option<Entity>,
 }
 
 struct TestHost;
@@ -37,21 +38,14 @@ impl AudioHost for TestHost {
         Ok(asset)
     }
     fn source(&self, app: &App, entity: Entity) -> Option<Source> {
-        app.world.get::<me_audio::AudioSource>(entity)?;
-        // Use an existing transactional field to exercise Editor commit/undo on the pre-audio-scene baseline.
-        let volume = app.world.get::<LocalTransform>(entity)?.translation[0];
-        Some(Source { clip: Clip::BuiltIn("chime"), volume, ..Source::default() })
+        app.world.get::<me_audio::AudioSource>(entity).map(production::project_source)
     }
     fn plan(&self, app: &App, label: &str, edit: Mutation) -> Option<TransactionBatch> {
-        let Mutation::Source(entity, Some(source)) = edit else { return None };
-        let mut transform = *app.world.get::<LocalTransform>(entity)?;
-        transform.translation[0] = source.volume;
-        Some(TransactionBatch {
-            label: label.into(),
-            ops: vec![me_scene::SceneOp::SetTransform { entity_bits: entity.to_bits(), translation: transform.translation, rotation: transform.rotation, scale: transform.scale }],
-        })
+        if let Mutation::Source(entity, Some(_)) = &edit && fixture(app).blocked_add == Some(*entity)
+            && app.world.get::<me_audio::AudioSource>(*entity).is_none() { return None; }
+        production::plan(app, label, edit)
     }
-    fn live_source(&self, app: &mut App, entity: Entity, source: Source) { app.world.get_mut::<LocalTransform>(entity).unwrap().translation[0] = source.volume; }
+    fn live_source(&self, app: &mut App, entity: Entity, source: Source) { app.world.get_mut::<me_audio::AudioSource>(entity).unwrap().volume = source.volume; }
     fn voice(&self, app: &App, owner: &Owner) -> Voice {
         fixture(app).voice.borrow().as_ref().filter(|(key, _)| key == owner).map_or_else(Voice::default, |(_, voice)| voice.clone())
     }
@@ -88,8 +82,8 @@ fn setup() -> (EditorState, App, Entity) {
     let mut state = EditorState::default();
     state.select_by_name(&mut app, "HeroSphere");
     let entity = state.selected.unwrap();
-    app.world.entity_mut(entity).insert((me_audio::AudioSource::default(), me_audio::AudioListener::default()));
-    app.world.get_mut::<LocalTransform>(entity).unwrap().translation[0] = 1.0;
+    let source = me_audio::AudioSource { clip: me_audio::AudioClipRef::BuiltIn("chime".into()), volume: 1.0, ..Default::default() };
+    app.world.entity_mut(entity).insert((source, me_audio::AudioListener::default()));
     app.world.insert_resource(me_scene::TransactionLog::default());
     state.focus_panel = FocusPanel::Inspector;
     (state, app, entity)
@@ -182,6 +176,8 @@ fn audio_add_rejects_stale_target_play_and_lock_without_dirtying_unhosted_scene(
     crate::component_search::reset(&mut state);
     state.selected = Some(second);
     apply("AddComp_AudioSrc", &mut state, &mut app);
+    assert_eq!(state.open_menu, OpenMenu::None);
+    assert!(app.world.get::<me_audio::AudioSource>(second).is_none());
     state.locked_entities.insert(second.to_bits());
     state.open_menu = OpenMenu::Component;
     apply("AddComp_AudioLst", &mut state, &mut app);
@@ -195,6 +191,42 @@ fn audio_add_rejects_stale_target_play_and_lock_without_dirtying_unhosted_scene(
     }
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), depth);
     assert!(!state.scene_dirty);
+}
+
+#[test]
+fn audio_add_multi_selection_commits_only_after_every_host_plan_succeeds() {
+    use crate::state::OpenMenu;
+    use me_audio::AudioSource;
+    let (mut state, mut app, existing) = setup();
+    let first = app.world.spawn((me_scene::SceneName("First audio target".into()), LocalTransform::IDENTITY)).id();
+    let second = app.world.spawn((me_scene::SceneName("Second audio target".into()), LocalTransform::IDENTITY)).id();
+    state.select_entities(crate::selection::Selection::group(vec![first, existing, second]), &app);
+    app.world.get_mut::<AudioSource>(existing).unwrap().volume = 0.375;
+    app.world.get_non_send_mut::<Fixture>().unwrap().blocked_add = Some(second);
+    state.fold_audio = true;
+    state.scene_dirty = false;
+    state.open_menu = OpenMenu::Component;
+    apply("AddComp_AudioSrc", &mut state, &mut app);
+    assert!(app.world.get::<AudioSource>(first).is_none());
+    assert!(app.world.get::<AudioSource>(second).is_none());
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+    assert!(!state.scene_dirty);
+    assert!(state.fold_audio);
+
+    app.world.get_non_send_mut::<Fixture>().unwrap().blocked_add = None;
+    state.open_menu = OpenMenu::Component;
+    apply("AddComp_AudioSrc", &mut state, &mut app);
+    assert!(app.world.get::<AudioSource>(first).is_some());
+    assert!(app.world.get::<AudioSource>(second).is_some());
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 1);
+    assert!(!state.fold_audio);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Add Audio Source"));
+    assert!(app.world.get::<AudioSource>(first).is_none());
+    assert!(app.world.get::<AudioSource>(second).is_none());
+    assert_eq!(app.world.get::<AudioSource>(existing).unwrap().volume, 0.375);
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Add Audio Source"));
+    assert!(app.world.get::<AudioSource>(first).is_some());
+    assert!(app.world.get::<AudioSource>(second).is_some());
 }
 
 fn center(tree: &UiTree, id: &str) -> [f32; 2] {
@@ -259,9 +291,22 @@ fn audio_editor_200px_uistree_and_narrow_game_toolbar() {
     assert!(mute.x + mute.width <= 220.5);
 }
 
+fn drop_project(state: &mut EditorState) -> me_project::StagingDir {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&base).unwrap();
+    let project = me_project::StagingDir::new(&base).unwrap();
+    state.project_root = project.path().canonicalize().unwrap();
+    state.assets_root = state.project_root.join("assets");
+    std::fs::create_dir(&state.assets_root).unwrap();
+    // Hover reads the container header. The test host supplies the import metadata.
+    std::fs::write(state.assets_root.join("stream.ogg"), b"OggS\0\0\0\0\0\0\0\0").unwrap();
+    project
+}
+
 #[test]
 fn audio_drop_feedback_rejects_locked_or_paused_sources() {
     let (mut state, mut app, entity) = setup();
+    let _project = drop_project(&mut state);
     let tree = build_inspector(&app, &state, 660.0);
     state.insp_scroll = (center(&tree, "AudioClipPickBtn")[1] - 150.0).max(0.0);
     let tree = build_inspector(&app, &state, 660.0);
@@ -274,12 +319,16 @@ fn audio_drop_feedback_rejects_locked_or_paused_sources() {
         input::hover_drop(&tree, point, &mut state, &app, &path);
         assert_eq!(state.audio.drop_feedback, Some(("AudioClipPickBtn".into(), allowed)));
         assert_eq!(input::drop_asset(&tree, point, &mut state, &mut app, &path), allowed);
+        assert_eq!(matches!(actions::source(&app, entity).unwrap().clip, Clip::Asset { .. }), allowed);
     }
+    state.undo(&mut app).unwrap();
+    assert_eq!(actions::source(&app, entity).unwrap().clip, Clip::BuiltIn("chime"));
 }
 
 #[test]
 fn audio_drop_failure_keeps_the_current_preview_and_selection() {
     let (mut state, mut app, entity) = setup();
+    let _project = drop_project(&mut state);
     state.audio.preview_owner = Some(Owner::Source(entity));
     app.world.remove_resource::<me_scene::TransactionLog>();
     let path = state.project_root.join("assets/stream.ogg");

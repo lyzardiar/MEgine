@@ -78,7 +78,7 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
 
     state.select_entity(Some(a), &app);
     super::super::command("CanvasEdit_RawUvW", &mut state, &mut app);
-    state.numeric_draft = "-1".into();
+    crate::keyboard::push_text(&mut state, "-1");
     super::super::finish(&mut state, &mut app);
     super::super::command(PICK, &mut state, &mut app);
     let id = entries(&state).into_iter().find_map(|entry| match entry {

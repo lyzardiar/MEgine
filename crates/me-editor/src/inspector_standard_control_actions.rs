@@ -157,7 +157,8 @@ fn open(state: &mut EditorState, id: &str) {
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: Entity) -> bool {
-    if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
+    let multi = state.inspected_entities().len() > 1;
+    if multi && selection::command(name, state, app) { return true; }
     if (scrollbar::is_control(name) || scrollbar::is_field(name)) && !scrollbar::allows_command(state, &app.world, owner, name) { return true; }
     if scrollbar::is_control(name) { scrollbar::focus(state, name); }
     if scrollbar::picker_is_open(state, name) {
@@ -171,10 +172,11 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
             return true;
         }
         if name == check || (kind == Kind::ToggleGroup && name == "Chk_ToggleGroupAllowOff") {
+            if multi { return true; }
             header_change(state, app, owner, kind, name);
             return true;
         }
-        if name == menu { open(state, name); return true; }
+        if name == menu && !multi { open(state, name); return true; }
     }
     if let Some((id, key)) = name.strip_prefix("StandardCanvasPick_").or_else(|| name.strip_prefix("CanvasPick_")
         .filter(|id| id.starts_with("Pick_DropdownOptSprite_"))).and_then(|name| name.rsplit_once('_')) {
@@ -192,7 +194,10 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
     }
     if enum_labels(name).is_some() || SLOTS.iter().any(|(_, id, _, _)| *id == name)
         || options::picker_available(&app.world, owner, name) {
-        if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, id, _, _)| *id == name) { scrollbar::clear_feedback(state, slot); }
+        if let Some(&(slot, _, _, _)) = SLOTS.iter().find(|(_, id, _, _)| *id == name) {
+            if multi { return true; }
+            scrollbar::clear_feedback(state, slot);
+        }
         open(state, name);
         return true;
     }
@@ -201,7 +206,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
         fields::toggle_parameter(state, app, name);
         return true;
     }
-    if state.inspected_entities().len() > 1 { return false; }
+    if multi { return false; }
     if bindings::handle(name, state, app, owner) { return true; }
     match name {
         "Chk_SliderWholeNumbers" => {

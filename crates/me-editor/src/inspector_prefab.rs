@@ -498,8 +498,6 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
     if state.open_menu == OpenMenu::CanvasPicker {
         return Some(match state.canvas_picker.as_deref()? {
             crate::inspector_lod_group::MENU if state.lod_inspector.menu_matches(state.inspected_entity(), state.scene_is_2d) => "lod_group",
-            "P2BodyMenu" => "rigid_body_2d",
-            "P2ColliderMenu" => "collider_2d",
             crate::inspector_image_fill::gradient::MENU => "ui_image",
             crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",
             "CompMenu_LayoutGroup" => "layout_group",
@@ -524,8 +522,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
             }).map(Into::into),
         }.into());
     }
-    if state.open_menu == OpenMenu::CompContext && (crate::inspector_actions::components::stale_component_menu(state)
-        || crate::canvas_layout_actions::owns_component_menu(&state.context_anchor_id)) { return None; }
+    if state.open_menu == OpenMenu::CompContext && crate::inspector_actions::components::stale_component_menu(state) { return None; }
     Some(match state.context_comp? {
         CompKind::Sprite => "sprite", CompKind::UiImage => "ui_image", CompKind::UiText => "ui_text", CompKind::UiButton => "ui_button",
         CompKind::UiRawImage => "ui_raw_image", CompKind::UiMask => "ui_mask", CompKind::CanvasGroup => "ui_canvas_group",

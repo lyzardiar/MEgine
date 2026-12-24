@@ -148,7 +148,12 @@ fn alpha_hit_keeps_existing_threshold_and_requires_enter_and_every_raycast_targe
     assert_eq!(read(&p, pair), original);
     p.app.world.get_mut::<UiImage>(pair[0]).unwrap().raycast_target = false;
     assert!(!visible(&p.tree(), alpha::PICK));
+    assert_eq!(text(&p.tree(), crate::inspector_image_fill::alpha::LOCK_REASON), "Enable Raycast Target for all.");
     p.command("CanvasPick_UiImgHitShapePickBtn_1");
+    p.app.world.get_mut::<UiImage>(pair[0]).unwrap().raycast_target = true;
+    p.app.world.get_mut::<UiImage>(pair[1]).unwrap().draw_mode = SpriteDrawMode::Filled;
+    assert_eq!(text(&p.tree(), crate::inspector_image_fill::alpha::LOCK_REASON), "Some images use Filled mode.");
+    assert!(!visible(&p.tree(), alpha::PICK));
     assert_eq!(p.history(), (0, 3));
 }
 

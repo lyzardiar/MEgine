@@ -25,8 +25,6 @@ const PICKERS: &[Picker] = &[
         ("P2ShapePolygon", "Polygon"), ("P2ShapeEdge", "Edge"),
     ] },
     Picker { anchor: "P2Direction", present: has::<Collider2D>, items: &[("P2DirectionX", "X"), ("P2DirectionY", "Y")] },
-    Picker { anchor: "P2BodyMenu", present: has::<RigidBody2D>, items: &[("P2RemoveBody", "Remove Component")] },
-    Picker { anchor: "P2ColliderMenu", present: has::<Collider2D>, items: &[("P2RemoveCollider", "Remove Component")] },
     Picker { anchor: super::composite::MENU, present: has::<CompositeCollider2D>, items: &[(super::composite::REMOVE, "Remove Component")] },
     Picker { anchor: super::relative::MENU, present: has::<RelativeJoint2D>, items: &[(super::relative::REMOVE, "Remove Component")] },
     Picker { anchor: "P2OneWayMenu", present: has::<OneWayPlatform2D>, items: &[
@@ -74,7 +72,7 @@ fn rows(picker: &Picker, reason: &str) -> Vec<MenuEntry> {
 
 pub(crate) fn entries(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<MenuEntry>> {
     let picker = definition(anchor)?;
-    let reason = components::current_owner(state, app).map_or("Reopen the component menu", |e| components::blocked(state, app, e));
+    let reason = components::menu_blocked(state, app);
     Some(rows(picker, reason))
 }
 

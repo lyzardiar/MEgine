@@ -177,14 +177,29 @@ fn order_copy_locked_legacy_commands_and_pinned_component_menu() {
     let e = p.entity;
     p.command(Control::Scroll.add_id());
     p.command(Control::Mask.add_id());
-    p.menu(Control::Scroll.menu_id(), "CanvasControl_MoveUp_ScrollRect");
+    let action = |p: &mut Probe, prefix: &str| p.tree().iter().find_map(|(_, node)| node.name.starts_with(prefix).then(|| node.name.clone())).unwrap();
+    p.click(Control::Scroll.menu_id());
+    p.command("CanvasControl_MoveUp_ScrollRect");
+    assert_eq!(p.state.canvas_controls.order(e)[0], Control::Mask);
+    let up = action(&mut p, "CanvasControl_MoveUp_ScrollRect_");
+    p.click(&up);
     assert_eq!(p.state.canvas_controls.order(e)[0], Control::Scroll);
-    p.menu(Control::Scroll.menu_id(), "CanvasControl_MoveDown_ScrollRect");
+    p.click(Control::Scroll.menu_id());
+    let stale_down = action(&mut p, "CanvasControl_MoveDown_ScrollRect_");
+    p.state.close_menus();
+    p.click(Control::Scroll.menu_id());
+    p.command(&stale_down);
+    assert_eq!(p.state.canvas_controls.order(e)[0], Control::Scroll);
+    let down = action(&mut p, "CanvasControl_MoveDown_ScrollRect_");
+    p.click(&down);
     assert_eq!(p.state.canvas_controls.order(e)[0], Control::Mask);
     p.menu(Control::Mask.menu_id(), "CompCtx_Copy");
     let other = p.object("Missing");
     select(&mut p, &[e, other]);
     p.command("CompCtx_PasteNew");
+    assert!(!Control::Mask.present(&p.app.world, other));
+    // Only one member has a Rect Transform, so the group has no common Transform header.
+    p.menu("OpenAddCompBtn", "CompCtx_PasteNew");
     assert!(Control::Mask.present(&p.app.world, other));
     let start = p.history();
     p.state.locked_entities.insert(e.to_bits());
@@ -193,6 +208,8 @@ fn order_copy_locked_legacy_commands_and_pinned_component_menu() {
     assert_eq!(p.history(), start);
     p.state.locked_entities.clear();
     p.command("CanvasControl_Remove_RectMask2D");
+    assert_eq!(p.history(), start);
+    p.menu(Control::Mask.menu_id(), "CompCtx_Remove");
     assert!(!Control::Mask.present(&p.app.world, other) && !Control::Mask.present(&p.app.world, e));
     p.undo();
     assert!(Control::Mask.present(&p.app.world, other) && Control::Mask.present(&p.app.world, e));
@@ -205,6 +222,49 @@ fn order_copy_locked_legacy_commands_and_pinned_component_menu() {
     }
     assert!(pair.iter().all(|&e| Control::Scroll.present(&p.app.world, e)));
     assert!(!Control::Scroll.present(&p.app.world, other));
+}
+
+#[test]
+fn canvas_component_headers_reject_stale_left_and_right_clicks_with_same_primary() {
+    use crate::inspector_standard_control_actions::Kind;
+    for (menu, fold, kind) in [
+        (Control::Mask.menu_id(), Control::Mask.fold_id(), CompKind::CanvasControl(Control::Mask)),
+        (Kind::Slider.header().3, Kind::Slider.header().0, CompKind::Standard(Kind::Slider)),
+    ] {
+        let mut p = Probe::empty(320.0);
+        let [a, b, c] = [p.entity, p.object("B"), p.object("C")];
+        for e in [a, b, c] {
+            let mut object = p.app.world.entity_mut(e);
+            match kind {
+                CompKind::CanvasControl(_) => { object.insert(RectMask2D::default()); }
+                _ => { object.insert(me_scene::UiSlider::default()); }
+            }
+        }
+        p.state.canvas_fields_folded.insert(fold);
+        select(&mut p, &[a, b]);
+        let stale = p.tree();
+        select(&mut p, &[c, b]);
+        assert_eq!(p.state.active_inspected_entity(), Some(b));
+        let start = p.history();
+        for (name, button) in [(menu, MouseButton::Left), (fold, MouseButton::Right)] {
+            let click = |p: &mut Probe, tree: &UiTree| {
+                let [x, y] = center(rect(tree, name));
+                assert_eq!(hover_name(tree, x, y), name);
+                p.input.cursor_px = [x, y];
+                for edge in [ElementState::Pressed, ElementState::Released] {
+                    p.input.handle_mouse_button(button, edge, tree, &mut p.state, &mut p.app, None);
+                }
+            };
+            click(&mut p, &stale);
+            assert_eq!(p.state.open_menu, OpenMenu::None);
+            let current = p.tree();
+            click(&mut p, &current);
+            assert_eq!(p.state.open_menu, OpenMenu::CompContext);
+            assert_eq!(p.state.context_comp, Some(kind));
+            p.state.close_menus();
+        }
+        assert_eq!(p.history(), start);
+    }
 }
 
 fn scrolls(width: f32) -> (Probe, [Entity; 2], [Entity; 2]) {
@@ -466,16 +526,15 @@ fn input_field_multiline_and_numeric_modes_follow_local_rules() {
 #[test]
 fn mixed_input_event_kinds_guard_stale_parameters_and_keep_matching_bindings() {
     use me_scene::InputTextBinding as Binding;
-    for (id, key) in [("List_InputOnValueChanged", "Changed"), ("List_InputOnSubmit", "Submit")] {
+    for (id, key) in [("List_InputOnValueChanged", "Changed"), ("List_InputOnSubmit", "Submit"), ("List_InputOnEndEdit", "EndEdit")] {
         let (mut p, owners, _) = inputs(200.0);
-        let changed = key == "Changed";
         let read = |p: &Probe| owners.map(|e| {
-            let i = p.app.world.get::<UiInputField>(e).unwrap();
-            if changed { i.on_value_changed.clone() } else { i.on_submit.clone() }
+            let input = p.app.world.get::<UiInputField>(e).unwrap();
+            match key { "Changed" => &input.on_value_changed, "Submit" => &input.on_submit, _ => &input.on_end_edit }.clone()
         });
         let initial = Binding::SyncText { target_name: "原对象".into(), prefix: "原前缀".into() };
         let mut first = p.app.world.get_mut::<UiInputField>(owners[0]).unwrap();
-        if changed { first.on_value_changed = initial.clone(); } else { first.on_submit = initial.clone(); }
+        *match key { "Changed" => &mut first.on_value_changed, "Submit" => &mut first.on_submit, _ => &mut first.on_end_edit } = initial.clone();
         let target = format!("Input_InputEvent{key}_Target");
         let prefix = format!("Input_InputEvent{key}_Prefix");
         let func = format!("Input_InputEvent{key}_Function");
@@ -492,6 +551,14 @@ fn mixed_input_event_kinds_guard_stale_parameters_and_keep_matching_bindings() {
         input(&mut p, &prefix, "内容 ");
         let sync = Binding::SyncText { target_name: "标题".into(), prefix: "内容 ".into() };
         assert_eq!(read(&p), [sync.clone(), sync.clone()]);
+        p.click(&target);
+        p.input.handle_ime_commit("stale", &mut p.state);
+        p.state.locked_entities.insert(owners[1].to_bits());
+        p.tap(KeyCode::Enter);
+        p.command(&action(2));
+        assert_eq!(read(&p), [sync.clone(), sync.clone()]);
+        assert_eq!(p.history(), (start.0 + 3, 0));
+        p.state.locked_entities.remove(&owners[1].to_bits());
         p.menu(id, &action(2));
         p.command(&target);
         p.command(&format!("Input_InputEvent{key}_Invalid"));
@@ -499,8 +566,12 @@ fn mixed_input_event_kinds_guard_stale_parameters_and_keep_matching_bindings() {
         input(&mut p, &func, "changeText");
         let script = Binding::ScriptCallback { fn_name: "changeText".into() };
         p.command(&action(3));
+        assert_eq!(read(&p), [script.clone(), script.clone()]);
+        p.menu(id, &action(0));
+        assert_eq!(read(&p), [Binding::None, Binding::None]);
+        assert_eq!(p.history(), (start.0 + 6, 0));
+        p.undo();
         assert_eq!(read(&p), [script.clone(), script]);
-        assert_eq!(p.history(), (start.0 + 5, 0));
         p.undo();
         p.undo();
         assert_eq!(read(&p), [sync.clone(), sync]);

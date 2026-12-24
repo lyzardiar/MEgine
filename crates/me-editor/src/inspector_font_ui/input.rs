@@ -1,5 +1,5 @@
 use super::{command, picker};
-use crate::{font_importer, font_settings_ui, state::{ActiveModal, EditorState, FocusPanel}, workspace::find_rect};
+use crate::{font_importer, font_settings_ui, state::{ActiveModal, EditorState, FocusPanel, FocusedInput}, workspace::find_rect};
 use me_app::App;
 use me_ui::{UiTree, WidgetKind};
 use winit::keyboard::KeyCode;
@@ -45,6 +45,10 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: Option<KeyCode>,
         state.active_modal = ActiveModal::None;
         state.font_ui.focus = None;
         return true;
+    }
+    if !project && state.focused_input != FocusedInput::None {
+        state.font_ui.focus = None;
+        return false;
     }
     let importer = state.selected_asset.as_ref().is_some_and(|path| font_importer::recognizes(path)) &&
         matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::Inspector);

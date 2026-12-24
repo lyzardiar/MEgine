@@ -235,13 +235,11 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     }
     let owner = components::current_owner(state, app);
     let owner_current = owner.is_some();
+    let multiple = targets.len() > 1;
     let bound = kind == CompKind::MeshFilter && skin.is_some();
-    let blocked = if targets.len() > 1 {
-        multi_components::replace_reason(state, app, kind)
-    } else {
-        owner.map_or("Reopen the component menu", |owner| components::blocked(state, app, owner))
-    };
-    let editable = if targets.len() > 1 {
+    let mut blocked = components::menu_blocked(state, app);
+    if multiple && blocked.is_empty() { blocked = multi_components::replace_reason(state, app, kind); }
+    let editable = if multiple {
         blocked.is_empty() && !bound && multi_components::supports(kind) && targets.iter().all(|&e| multi_components::editable(state, e, kind))
     } else {
         owner.is_some_and(|owner| blocked.is_empty() && !bound && match kind {
@@ -256,42 +254,47 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
         else if !editable { "Component is read-only" }
         else if matches!(kind, CompKind::NavSurface3D | CompKind::NavAgent3D) { state.inspected_entity().map_or("Select an object", |owner| crate::nav_actions::surface_remove_reason(state, app, owner)) }
         else if kind == CompKind::NavLink3D && state.inspected_entity().is_some_and(|owner| crate::inspector_panel::prefab::prefab_ops::child_locked(app, owner)) { "Prefab component is locked" }
-        else if components::handles(kind) {
-            state.inspected_entity().map_or_else(|| multi_components::remove_reason(state, app, kind), |owner| components::remove_reason(state, app, owner, kind))
-        } else { "" };
+        else if multiple || !components::handles(kind) { multi_components::remove_reason(state, app, kind) }
+        else { owner.map_or("", |owner| components::remove_reason(state, app, owner, kind)) };
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || targets.iter().any(|&entity| app.world.get::<me_audio::AudioListener>(entity).is_some_and(|listener| !listener.enabled)));
-    let can_copy = owner_current && targets.len() == 1 && (components::handles(kind) || kind == CompKind::AudioSource);
-    let can_paste = editable && if kind == CompKind::AudioSource { state.audio.copied_source.is_some() }
-        else { components::can_paste(state, kind) || state.copied_multi_component.as_ref().is_some_and(|(source, _)| *source == kind) };
+    let can_copy = owner_current && targets.len() == 1 && multi_components::supports(kind);
+    let can_paste = editable && if multiple || !components::handles(kind) && kind != CompKind::AudioSource {
+        state.copied_multi_component.as_ref().is_some_and(|(source, _)| *source == kind)
+    } else if kind == CompKind::AudioSource { state.audio.copied_source.is_some() } else { components::can_paste(state, kind) };
+    let paste_new = if owner_current && let Some(source) = components::paste_as_new::batch_kind(state, app) {
+        item_ex("CompCtx_PasteNew", Some(ic::CLIPBOARD), format!("Paste {} As New", source.label()), "", true, false)
+    } else { components::paste_as_new::entry(state, app) };
     let remove = match kind {
         CompKind::RigidBody2D => "P2RemoveBody",
         CompKind::Collider2D => "P2RemoveCollider",
         CompKind::CanvasGroup if targets.len() == 1 => "Remove2D_CanvasGroup",
         _ => "CompCtx_Remove",
     };
+    use crate::inspector_canvas_control_actions::menu as canvas_menu;
+    let (reset, remove) = match (kind, targets) {
+        (CompKind::CanvasControl(control), [_]) => (
+            canvas_menu::action_id(state, control, canvas_menu::Action::Reset),
+            canvas_menu::action_id(state, control, canvas_menu::Action::Remove),
+        ),
+        _ => ("CompCtx_Reset".into(), remove.into()),
+    };
     let remove_label = if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer) { "Remove Mesh Filter + Mesh Renderer" } else { "Remove Component" };
     let mut entries = vec![
-        item_ex("CompCtx_Reset", Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
+        item_ex(reset, Some(ic::ROTATE_CCW), format!("Reset {}", kind.label()), if editable { "" } else { reason }, can_reset, false),
         MenuEntry::Separator,
         item_ex("CompCtx_Copy", Some(ic::COPY), "Copy Component", "", can_copy, false),
         item_ex("CompCtx_Paste", Some(ic::CLIPBOARD), "Paste Component Values", "", can_paste, false),
-        components::paste_as_new::entry(state, app),
+        paste_new,
         MenuEntry::Separator,
         item_ex(remove, Some(ic::TRASH_2), remove_label, reason, can_remove, false),
         MenuEntry::Separator,
     ];
     components::order::append(&mut entries, state, app);
     entries.extend(crate::inspector_actions::folds::entries(state, app));
-    if let CompKind::CanvasControl(control) = kind && let &[owner] = targets {
-        let order = state.canvas_controls.order(owner);
-        let present: Vec<_> = order.into_iter().filter(|c| c.present(&app.world, owner)).collect();
-        if let Some(i) = present.iter().position(|c| *c == control) {
-            entries.splice(1..1, [
-                item_ex(format!("CanvasControl_MoveUp_{}", control.key()), None, "Move Up", "", i > 0, false),
-                item_ex(format!("CanvasControl_MoveDown_{}", control.key()), None, "Move Down", "", i + 1 < present.len(), false),
-            ]);
-        }
+    if let CompKind::CanvasControl(control) = kind && let &[owner] = targets
+        && let Some(moves) = canvas_menu::context_move_entries(state, app, owner, control) {
+        entries.splice(1..1, moves);
     }
     if kind == CompKind::Transform {
         let locked = targets.iter().any(|&e| crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, e, "transform.translation"));

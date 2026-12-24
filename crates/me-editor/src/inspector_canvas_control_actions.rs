@@ -294,12 +294,12 @@ fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i Inpu
 }
 
 pub(crate) fn event_editable(state: &EditorState, e: Entity) -> bool {
-    state.inspected_entity() == Some(e) && !state.locked_entities.contains(&e.to_bits())
+    state.inspected_entities().contains(&e) && !state.inspected_entities().iter().any(|target| state.locked_entities.contains(&target.to_bits()))
         && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
 }
 
 pub(crate) fn caret_width_editable(state: &EditorState, world: &World, e: Entity) -> bool {
-    event_editable(state, e) && !crate::inspector_2d_actions::object_locked(state, world, e)
+    state.inspected_entity() == Some(e) && event_editable(state, e) && !crate::inspector_2d_actions::object_locked(state, world, e)
         && world.get::<UiInputField>(e).is_some()
 }
 mod input;
@@ -317,15 +317,14 @@ pub(crate) fn leave(state: &mut EditorState) {
     }
 }
 pub(crate) fn edit_field(state: &mut EditorState, app: &mut App, e: Entity, id: &str, text: &str) -> bool {
-    if drag_drop::edit_field(state, app, e, id, text) { return true; }
-    if standard::edit_field(state, app, e, id, text) { return true; }
     if !is_field(id) { return false; }
-    if id.starts_with("Input_InputEvent") && !event_editable(state, e) { return true; }
-    if id == "Input_FieldCaretWidth" && !caret_width_editable(state, &app.world, e) { return true; }
     if state.inspected_entities().len() > 1 {
         if let Some(batch) = selection::field_ops(state, app, id, |_, _| Some(text.into())) { commit(state, app, &batch.label, batch.ops); }
         return true;
     }
+    if drag_drop::edit_field(state, app, e, id, text) || standard::edit_field(state, app, e, id, text) { return true; }
+    if id.starts_with("Input_InputEvent") && !event_editable(state, e) { return true; }
+    if id == "Input_FieldCaretWidth" && !caret_width_editable(state, &app.world, e) { return true; }
     if (PADDING.contains(&id) || SOFTNESS.contains(&id)) && !axis_editable(state, &app.world, e, id) { return true; }
     if !valid_draft(id, text) {
         if !SOFTNESS.contains(&id) { state.canvas_controls.flash = Some((e, id.into(), std::time::Instant::now())); }
@@ -526,8 +525,7 @@ pub(crate) fn issue(error: CanvasBindingError) -> String {
 }
 
 pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &str) -> bool {
-    if drag_drop::is_field(id) { return drag_drop::editable(state, e); }
-    if id.starts_with("Input_InputEvent") { return event_editable(state, e); }
+    if drag_drop::is_field(id) { return state.inspected_entity() == Some(e) && drag_drop::editable(state, e); }
     if id == "Input_FieldCaretWidth" { return caret_width_editable(state, world, e); }
     if let Some(i) = NORM.iter().position(|&field| field == id) {
         return !state.is_paused && (!state.is_playing || state.inspected_entities() == [e])
@@ -535,8 +533,9 @@ pub(crate) fn axis_editable(state: &EditorState, world: &World, e: Entity, id: &
     }
     if state.inspected_entities().len() > 1 {
         return selection::field_kind(id).is_some_and(|kind| selection::editable(state, world, kind) && !state.canvas_fields_folded.contains(kind.fold_id()))
-            && (!id.starts_with("Input_InputEvent") || state.inspected_entities().iter().all(|&target| world.get::<UiInputField>(target).and_then(|input| event_field(input, id)).is_some()));
+            && (!id.starts_with("Input_InputEvent") || event_editable(state, e) && state.inspected_entities().iter().all(|&target| world.get::<UiInputField>(target).and_then(|input| event_field(input, id)).is_some()));
     }
+    if id.starts_with("Input_InputEvent") { return event_editable(state, e); }
     if PADDING.contains(&id) || SOFTNESS.contains(&id) {
         return (!state.is_playing || PADDING.contains(&id)) && can_adjust(state, e, Control::Mask) && world.get::<RectMask2D>(e).is_some();
     }
@@ -560,7 +559,8 @@ pub(crate) fn cancel_softness_draft(state: &mut EditorState) -> bool {
 pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &str) {
     if standard::selection::begin(state, app, id) { return; }
     if axis_editable(state, &app.world, e, id) && let Some(value) = value(&app.world, e, id) {
-        if id == crate::inspector_2d::text_edit::INITIAL {
+        let multi = state.inspected_entities().len() > 1;
+        if !multi && id == crate::inspector_2d::text_edit::INITIAL {
             if crate::inspector_2d_actions::object_locked(state, &app.world, e) { return; }
             let Some(input) = app.world.get::<UiInputField>(e) else { return };
             crate::inspector_2d::text_edit::begin(state, e, &value, Some(text_options(input)));
@@ -568,7 +568,6 @@ pub(crate) fn start_field(state: &mut EditorState, app: &App, e: Entity, id: &st
         state.focus_panel = FocusPanel::Inspector;
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(id.into());
-        let multi = state.inspected_entities().len() > 1;
         state.numeric_draft = if multi { selection::stored(state, app, id) } else { value };
         state.canvas_replace_draft = multi || step(id).is_some() || standard::copy_on_input(id) || drag_drop::is_field(id);
     }

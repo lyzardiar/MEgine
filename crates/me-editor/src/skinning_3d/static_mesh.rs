@@ -1,5 +1,5 @@
 //! Mesh Filter selects authored primitives or whole glTF assets, never preview upload slots.
-use super::{EditorState, SceneRenderer, TransactionBatch, model_paths, ui};
+use super::{EditorState, SceneRenderer, TransactionBatch, model_paths};
 use crate::{canvas_ops::edit_op, inspector_actions::components::blocked, menu_engine::{MenuEntry, item, item_ex}, state::OpenMenu};
 use me_app::App;
 use me_asset::{AssetMeta, ModelAssetIndex, ModelSource, gltf_skin::cached_cook_gltf_model};
@@ -33,11 +33,41 @@ pub(crate) fn static_source(project: &Path, source: &ModelSource) -> Result<Stat
 
 fn target(state: &EditorState, app: &App) -> Result<Entity, &'static str> {
     let entity = state.inspected_entity().ok_or("Select a GameObject")?;
+    if state.inspected_entities() != [entity] { return Err("Select one GameObject to assign a model"); }
+    validate(state, app, entity)?;
+    Ok(entity)
+}
+
+pub(crate) fn validate(state: &EditorState, app: &App, entity: Entity) -> Result<(), &'static str> {
     let reason = blocked(state, app, entity);
     if !reason.is_empty() { return Err(reason); }
+    if crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return Err("GameObject is locked"); }
     app.world.get::<MeshRenderer>(entity).ok_or("Missing Mesh Renderer")?;
     if app.world.get::<SkinnedMesh3D>(entity).is_some() { return Err("Use Rebind Model on Skinned Mesh 3D"); }
-    Ok(entity)
+    Ok(())
+}
+
+fn model_entry(state: &EditorState, entity: Entity, binding: Option<&StaticMesh3D>, index: usize, path: &Path) -> MenuEntry {
+    let label = state.rel_path(path);
+    let selected = binding.is_some_and(|binding| binding.model_path == label);
+    let command = format!("ProjectMesh_{}_{}_{index}", entity.to_bits(), state.asset_index_revision);
+    item_ex(command, Some(ic::HEXAGON), label, "glTF", true, selected)
+}
+
+pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
+    let targets = state.inspected_entities();
+    let Some(&first) = targets.first() else { return Vec::new(); };
+    let current = app.world.get::<MeshRenderer>(first).map(|m| m.mesh_id).filter(|id| targets.iter().all(|&e|
+        app.world.get::<StaticMesh3D>(e).is_none() && app.world.get::<MeshRenderer>(e).is_some_and(|m| m.mesh_id == *id)));
+    let mut rows: Vec<_> = PRIMITIVES.iter().enumerate().map(|(id, label)| {
+        let stats = state.mesh_registry_snapshot.iter().find(|m| m.mesh_id == id as u32 && m.is_builtin).map_or_else(String::new, |m| format!("{} tris", m.triangle_count));
+        item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), *label, stats, true, current == Some(id as u32))
+    }).collect();
+    if let [entity] = targets {
+        let binding = app.world.get::<StaticMesh3D>(*entity);
+        rows.extend(model_paths(state).enumerate().map(|(index, path)| model_entry(state, *entity, binding, index, path)));
+    }
+    rows
 }
 
 pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEntry> {
@@ -62,12 +92,7 @@ pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEn
     }
     let mut rows: Vec<_> = PRIMITIVES.iter().enumerate().skip(start).map(|(id, label)| {
         item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), *label, "", true, binding.is_none() && mesh.mesh_id == id as u32)
-    }).chain(models.map(|(index, path)| {
-        let label = state.rel_path(path);
-        let selected = binding.is_some_and(|binding| binding.model_path == label);
-        let command = format!("ProjectMesh_{}_{}_{index}", entity.to_bits(), state.asset_index_revision);
-        item_ex(command, Some(ic::HEXAGON), label, "glTF", true, selected)
-    })).take(visible + 1).collect();
+    }).chain(models.map(|(index, path)| model_entry(state, entity, binding, index, path))).take(visible + 1).collect();
     if rows.len() > visible {
         rows.truncate(visible);
         rows.push(item(format!("MeshPage_{}", start + visible), None, "Next page", ""));
@@ -76,19 +101,23 @@ pub(crate) fn entries(state: &EditorState, app: &App, height: f32) -> Vec<MenuEn
     rows
 }
 
-fn change(state: &mut EditorState, app: &mut App, entity: Entity, renderer: Option<&mut SceneRenderer>, id: u32, binding: Option<StaticMesh3D>) {
-    let mesh = app.world.get::<MeshRenderer>(entity).unwrap();
-    if app.world.get::<StaticMesh3D>(entity) != binding.as_ref() || (binding.is_none() && mesh.mesh_id != id) {
-        let ops = vec![edit_op(entity, Edit::MeshFilter { mesh_id: id, binding })];
-        if state.commit_tx(app, TransactionBatch { label: "Change Mesh Filter".into(), ops }).is_none() { return; }
+fn change(state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>, id: u32, binding: Option<StaticMesh3D>) {
+    let mut ops = Vec::new();
+    for &entity in state.inspected_entities() {
+        if let Err(reason) = validate(state, app, entity) { state.log("WARN", reason); return; }
+        let mesh = app.world.get::<MeshRenderer>(entity).unwrap();
+        if app.world.get::<StaticMesh3D>(entity) != binding.as_ref() || (binding.is_none() && mesh.mesh_id != id) {
+            ops.push(edit_op(entity, Edit::MeshFilter { mesh_id: id, binding: binding.clone() }));
+        }
     }
+    if !ops.is_empty() && state.commit_tx(app, TransactionBatch { label: "Change Mesh Filter".into(), ops }).is_none() { return; }
     // Reselecting a changed file can refresh presentation without an authored edit.
     if state.sync_skinning_3d(app, renderer) { app.tick_edit_only(); }
 }
 
 pub(crate) fn assign(state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>, path: &Path) {
     let result = (|| -> Result<_, String> {
-        let entity = target(state, app)?;
+        target(state, app)?;
         let source = ModelSource::from_file(&state.project_root, &state.absolute_scene_path(path))?;
         let binding = static_source(&state.project_root, &source)?;
         // A Project selection is an explicit disk action. A runtime model may predate a
@@ -103,10 +132,10 @@ pub(crate) fn assign(state: &mut EditorState, app: &mut App, mut renderer: Optio
             renderer.upload_checked_static_model(key, name, source.relative.clone(), &cooked.mesh).ok_or("MegaBuffer full")?;
         }
         skinning_3d::stage_gltf_import(&mut app.world, &state.project_root, &source, 0, std::sync::Arc::new(cooked));
-        Ok((entity, binding))
+        Ok(binding)
     })();
     match result {
-        Ok((entity, binding)) => change(state, app, entity, renderer, UNRESOLVED_MESH, Some(binding)),
+        Ok(binding) => change(state, app, renderer, UNRESOLVED_MESH, Some(binding)),
         Err(error) => state.log("WARN", error),
     }
 }
@@ -126,9 +155,11 @@ pub(super) fn command(state: &mut EditorState, app: &mut App, name: &str, render
         state.open_menu = OpenMenu::MeshPick;
     } else if let Some(id) = name.strip_prefix("MatMesh_") {
         if !crate::inspector_actions::mesh_renderer::accept_menu(state, OpenMenu::MeshPick) { return true; }
-        match (target(state, app), id.parse::<u32>()) {
-            (Ok(entity), Ok(id)) if id < PRIMITIVES.len() as u32 => change(state, app, entity, renderer, id, None),
-            (Err(reason), _) => state.log("WARN", reason),
+        if state.inspected_entities().len() > 1 {
+            if !crate::component_search::shared_mesh_current(state) { return true; }
+        } else if state.inspected_entity().is_none() { return true; }
+        match id.parse::<u32>() {
+            Ok(id) if id < PRIMITIVES.len() as u32 => change(state, app, renderer, id, None),
             _ => state.log("WARN", "Choose a model from Project instead of a renderer slot"),
         }
     } else if let Some(value) = name.strip_prefix("ProjectMesh_") {
@@ -136,9 +167,9 @@ pub(super) fn command(state: &mut EditorState, app: &mut App, name: &str, render
         let mut parts = value.split('_');
         let entity = parts.next().and_then(|s| s.parse().ok()).and_then(Entity::try_from_bits);
         let revision = parts.next().and_then(|s| s.parse().ok());
-        let path = parts.next().and_then(|s| s.parse().ok()).and_then(|i| model_paths(state).nth(i)).map(Path::to_owned);
-        if parts.next().is_none() && entity == state.inspected_entity() && revision == Some(state.asset_index_revision)
-            && let Some(path) = path && ui::is_model(&path) { assign(state, app, renderer, &path); }
+        let index = parts.next().and_then(|s| s.parse().ok());
+        if parts.next().is_none() && entity.is_some() && entity == state.inspected_entity() && revision == Some(state.asset_index_revision)
+            && let Some(path) = index.and_then(|i| model_paths(state).nth(i)).map(Path::to_owned) { assign(state, app, renderer, &path); }
         else { state.log("WARN", "Mesh selection changed. Reopen Mesh Filter."); }
     } else { return false; }
     true

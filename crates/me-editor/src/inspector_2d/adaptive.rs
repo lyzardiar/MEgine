@@ -47,7 +47,7 @@ fn mode(sprite: &SpriteRenderer) -> SpriteDrawMode {
 fn adaptive(sprite: &SpriteRenderer) -> bool { sprite.draw_mode == SpriteDrawMode::Tiled && sprite.tile_mode == SpriteTileMode::Adaptive }
 
 fn visible(state: &EditorState, app: &App, id: &str) -> bool {
-    let Some(sprite) = state.inspected_entity().and_then(|entity| app.world.get::<SpriteRenderer>(entity)) else { return false; };
+    let Some(sprite) = state.active_inspected_entity().and_then(|entity| app.world.get::<SpriteRenderer>(entity)) else { return false; };
     if id == FOLD { return true; }
     if state.canvas_fields_folded.contains(FOLD) { return false; }
     if state.inspected_entities().len() > 1 {
@@ -377,20 +377,19 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if name == VALUE { begin_text(state, app); return true; }
     if matches!(name, DRAW | TILE) {
         if !visible(state, app, name) { return true; }
-        let Some(sprite) = state.inspected_entity().and_then(|owner| app.world.get::<SpriteRenderer>(owner)) else { return true; };
+        let Some(sprite) = state.active_inspected_entity().and_then(|owner| app.world.get::<SpriteRenderer>(owner)) else { return true; };
         let selected = if name == TILE { usize::from(sprite.tile_mode == SpriteTileMode::Adaptive) }
             else { match mode(sprite) { SpriteDrawMode::Simple | SpriteDrawMode::Filled => 0, SpriteDrawMode::Sliced => 1, SpriteDrawMode::Tiled => 2 } };
         cancel(state);
         focus(state, name);
         state.sprite_adaptive.picker_index = Some(selected);
         state.canvas_picker_page = 0;
-        state.canvas_picker = Some(name.into());
-        state.open_menu = OpenMenu::CanvasPicker;
+        crate::inspector_actions::components::MenuOwner::bind_shared_picker(state, OpenMenu::CanvasPicker, if name == TILE { TILE } else { DRAW });
         return true;
     }
     let Some((id @ (DRAW | TILE), index)) = name.strip_prefix("CanvasPick_").and_then(|tail| tail.rsplit_once('_')) else { return false; };
-    if !visible(state, app, id) { return true; }
-    let Some(owner) = state.inspected_entity() else { return true; };
+    if picker(state) != Some(id) || !visible(state, app, id) { return true; }
+    let Some(owner) = crate::inspector_actions::components::current_owner(state, app) else { return true; };
     let Some(mut sprite) = app.world.get::<SpriteRenderer>(owner).cloned() else { return true; };
     cancel(state);
     focus(state, id);

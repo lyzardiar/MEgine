@@ -10,6 +10,13 @@ const RENDER: &str = "CanvasRenderModePickBtn";
 const SCALE: &str = "CanvasScaleModePickBtn";
 const CAMERA: &str = "CanvasCameraPickBtn";
 
+fn scale_row(p: &mut Probe, index: usize) -> String {
+    p.click(SCALE);
+    let entries = crate::inspector_2d_actions::picker_entries(&p.state, &p.app);
+    let Some(crate::menu_engine::MenuEntry::Item { id, .. }) = entries.get(index) else { panic!("missing scale option {index}") };
+    id.clone()
+}
+
 #[test]
 fn mixed_root_fields_apply_once_keep_hidden_values_and_reload() {
     for width in [200.0, 320.0, 440.0] {
@@ -36,7 +43,8 @@ fn mixed_root_fields_apply_once_keep_hidden_values_and_reload() {
         p.click("CanvasSendNavToggle");
         p.menu(RENDER, "CanvasPick_CanvasRenderModePickBtn_1");
         enter(&mut p, "CanvasEdit_CanvasSortOrder", "-27");
-        p.menu(SCALE, "CanvasPick_CanvasScaleModePickBtn_0");
+        let row = scale_row(&mut p, 0);
+        p.click(&row);
         assert_eq!(text(&p.tree(), "CanvasEdit_RefResX::value"), "—");
         enter(&mut p, "CanvasEdit_RefResX", "1280");
         enter(&mut p, "CanvasEdit_CanvasMatch", "0.75");
@@ -72,8 +80,21 @@ fn camera_picker_and_drop_validate_all_owners_and_preserve_hidden_bindings() {
     for e in [a, b] { assert_eq!(canvas(&p, e).camera_binding.target(), Some(cam)); }
     p.undo();
     assert_eq!([canvas(&p, a), canvas(&p, b)], [first, last]);
+    let parent = p.object("Locked Parent");
+    p.app.world.entity_mut(a).insert(me_ecs::ParentEntity(parent));
+    p.state.locked_entities.insert(parent.to_bits());
+    crate::canvas_binding_ui::bind_camera(&mut p.state, &mut p.app, b, Some(cam));
+    assert_eq!([canvas(&p, a), canvas(&p, b)], [first, last]);
+    assert_eq!(p.history(), (0, 1));
+    p.state.locked_entities.remove(&parent.to_bits());
+    p.app.world.entity_mut(a).remove::<me_ecs::ParentEntity>();
+    crate::canvas_binding_ui::bind_camera(&mut p.state, &mut p.app, a, Some(cam));
+    assert_eq!([canvas(&p, a), canvas(&p, b)], [first, last]);
+    assert_eq!(p.history(), (0, 1));
     crate::canvas_binding_ui::bind_camera(&mut p.state, &mut p.app, b, Some(cam));
     enter(&mut p, "CanvasEdit_PlaneDistance", "3.5");
+    let scaler_row = scale_row(&mut p, 1);
+    p.state.close_menus();
     p.menu(RENDER, "CanvasPick_CanvasRenderModePickBtn_2");
     let tree = p.tree();
     assert!(!visible(&tree, "CanvasPixelPerfectToggle") && !visible(&tree, SCALE) && !visible(&tree, "CanvasEdit_PlaneDistance"));
@@ -82,7 +103,7 @@ fn camera_picker_and_drop_validate_all_owners_and_preserve_hidden_bindings() {
     assert_eq!(p.state.numeric_field.as_deref(), Some("WorldPpu"));
     p.tap(KeyCode::Escape);
     enter(&mut p, "CanvasEdit_WorldPpu", "40");
-    p.command("CanvasPick_CanvasScaleModePickBtn_1");
+    p.command(&scaler_row);
     p.command("CanvasPixelPerfectToggle");
     p.command("CanvasPick_CanvasRenderModePickBtn_8");
     assert_eq!(p.history(), (4, 0));
@@ -105,11 +126,13 @@ fn root_changes_recheck_locks_presence_and_mode_before_commit() {
     let [a, b] = [p.entity, p.object("Second")];
     for e in [a, b] { p.app.world.entity_mut(e).insert(UiCanvas::default()); }
     select(&mut p, &[a, b]);
+    let scaler_row = scale_row(&mut p, 1);
+    p.state.close_menus();
     p.click("CanvasEdit_RefResY");
     p.replace_number("900");
     p.state.locked_entities.insert(a.to_bits());
     p.tap(KeyCode::Enter);
-    p.command("CanvasPick_CanvasScaleModePickBtn_1");
+    p.command(&scaler_row);
     p.command("CanvasPixelPerfectToggle");
     p.command("CanvasSendNavToggle");
     p.state.locked_entities.clear();
@@ -124,7 +147,8 @@ fn root_changes_recheck_locks_presence_and_mode_before_commit() {
     assert!(!visible(&p.tree(), "Fold_Canvas"));
     p.command("CanvasPick_CanvasRenderModePickBtn_1");
     assert_eq!(canvas(&p, b), UiCanvas::default());
-    p.menu(SCALE, "CanvasPick_CanvasScaleModePickBtn_1");
+    let row = scale_row(&mut p, 1);
+    p.click(&row);
     enter(&mut p, "CanvasEdit_CanvasFactor", "2.5");
     p.command("CanvasEdit_RefResX");
     assert!(p.state.numeric_field.is_none());

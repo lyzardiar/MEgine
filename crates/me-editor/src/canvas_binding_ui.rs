@@ -23,11 +23,6 @@ const MODES: [(Mode, &str); 3] = [
     (Mode::WorldSpace, "World Space"),
 ];
 
-pub(crate) const SCALES: [(CanvasScaleMode, &str); 2] = [
-    (CanvasScaleMode::ScaleWithScreenSize, "Scale With Screen Size"),
-    (CanvasScaleMode::ConstantPixelSize, "Constant Pixel Size"),
-];
-
 mod input;
 pub(crate) mod selection;
 #[cfg(test)]
@@ -204,7 +199,7 @@ pub(crate) fn build_canvas(tree: &mut UiTree, app: &App, state: &EditorState, bo
             let btn = kit::text_btn(tree, state, id, None, caption, false, 24.0, true, false, pk::HI);
             let style = tree.get(btn).unwrap().style;
             tree.set_style(btn, UiStyle {
-                fill_color: if state.hovered == id { crate::theme_ext::hex(0x5A5A5A) } else { crate::theme_ext::hex(0x505050) },
+                fill_color: if state.hovered == id { crate::inspector_style::HEADER_HOVER } else { crate::inspector_style::PICKER },
                 border_width: 1.0,
                 border_color: crate::inspector_style::EDGE,
                 corner_radius: 2.0,
@@ -291,10 +286,6 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
             let mode = selection::mode(state, app);
             Some(MODES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
         }
-        "CanvasScaleModePickBtn" if state.inspected_entities().len() > 1 => {
-            let mode = selection::scale(state, app);
-            Some(SCALES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
-        }
         CAMERA_PICKER => {
             let world = &app.world;
             let camera_mode = selection::mode(state, app) == Some(Mode::ScreenSpaceCamera);
@@ -327,9 +318,13 @@ pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity
         Some(_) => return,
         None => Binding::Unassigned,
     };
-    if state.inspected_entities().len() > 1 {
-        if state.inspected_entity() == Some(canvas) && matches!(selection::mode(state, app), Some(Mode::ScreenSpaceCamera | Mode::WorldSpace)) {
-            selection::edit(state, app, "CanvasCameraPickBtn", |v| v.camera_binding = binding);
+    let targets = state.inspected_entities();
+    if targets.len() > 1 {
+        if state.active_inspected_entity() == Some(canvas) && targets.contains(&canvas)
+            && matches!(selection::mode(state, app), Some(Mode::ScreenSpaceCamera | Mode::WorldSpace))
+            && targets.iter().all(|&e| !crate::inspector_2d_actions::object_locked(state, &app.world, e))
+        {
+            selection::edit(state, app, CAMERA_PICKER, |v| v.camera_binding = binding);
         }
         return;
     }

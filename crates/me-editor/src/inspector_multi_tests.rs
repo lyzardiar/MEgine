@@ -33,11 +33,19 @@ fn visible(tree: &UiTree, id: &str) -> bool { tree.iter().any(|(_, n)| n.name ==
 fn add_to_missing_toggle_fold_and_remove_share_history_at_three_widths() {
     for width in [200.0, 320.0, 440.0] {
         let mut p = Probe::empty(width);
-        let (a, b) = (p.entity, p.object("Last"));
+        let (a, b, other) = (p.entity, p.object("Last"), p.object("Other"));
         let old = RigidBody3D { gravity_scale: 3.5, enabled: false, ..Default::default() };
         p.app.world.entity_mut(b).insert(old);
         select(&mut p, &[a, b]);
         assert!(!visible(&p.tree(), "Fold_RigidBody"));
+        assert_eq!(p.search("rigidbody 3D").as_deref(), Some("AddComp_RigidBody"));
+        select(&mut p, &[other, b]);
+        assert_eq!(p.state.open_menu, OpenMenu::None);
+        p.tap(KeyCode::Enter);
+        assert!([a, other].iter().all(|&e| p.app.world.get::<RigidBody3D>(e).is_none()));
+        assert_eq!(p.app.world.get::<RigidBody3D>(b), Some(&old));
+        assert_eq!(p.history(), (0, 0));
+        select(&mut p, &[a, b]);
         assert_eq!(p.search("rigidbody 3D").as_deref(), Some("AddComp_RigidBody"));
         p.tap(KeyCode::Enter);
         assert_eq!(p.history(), (1, 0));
@@ -45,7 +53,11 @@ fn add_to_missing_toggle_fold_and_remove_share_history_at_three_widths() {
         assert_eq!(p.app.world.get::<RigidBody3D>(b), Some(&old));
         assert!(visible(&p.tree(), "MultiBodyEnabled::mixed"));
         p.click("Fold_RigidBody");
-        assert!(!visible(&p.tree(), "MultiBodyEnabled"));
+        let folded = p.tree();
+        assert!(visible(&folded, "MultiBodyEnabled::mixed"));
+        assert!(!visible(&folded, "MultiBodyCCD"));
+        let [x, y] = center(rect(&folded, "MultiBodyEnabled"));
+        assert_eq!(hover_name(&folded, x, y), "MultiBodyEnabled");
         p.click("Fold_RigidBody");
         p.click("MultiBodyEnabled");
         assert_eq!(p.history(), (2, 0));
@@ -101,8 +113,18 @@ fn paste_new_and_paste_renderer_keep_local_mesh_and_material() {
     p.app.world.entity_mut(b).insert(before);
     p.state.select_entity(Some(source), &p.app);
     p.menu("CompMenu_MeshRenderer", "CompCtx_Copy");
+    p.state.select_entity(Some(a), &p.app);
+    p.click("CompMenu_Transform");
+    let old_paste = crate::context_menus::build_component_context_menu(&p.state, &p.app).into_iter().find_map(|entry| match entry {
+        crate::menu_engine::MenuEntry::Item { id, enabled: true, .. } if id.starts_with("CompCtx_PasteAsNew_") => Some(id),
+        _ => None,
+    }).unwrap();
     select(&mut p, &[a, b]);
-    p.menu("CompMenu_Transform", "CompCtx_PasteNew");
+    p.click("CompMenu_Transform");
+    p.command(&old_paste);
+    assert!(p.app.world.get::<MeshRenderer>(a).is_none());
+    assert_eq!(p.history(), (0, 0));
+    p.click("CompCtx_PasteNew");
     let first = MeshRenderer { enabled: false, ..Default::default() };
     assert_eq!(p.app.world.get::<MeshRenderer>(a), Some(&first));
     assert_eq!(p.app.world.get::<MeshRenderer>(b), Some(&before));
@@ -145,6 +167,32 @@ fn locked_playing_and_conflicting_members_prevent_partial_writes() {
 }
 
 #[test]
+fn pinned_component_context_checks_the_bound_group() {
+    let mut p = Probe::empty(320.0);
+    let (a, b, other) = (p.entity, p.object("Primary"), p.object("Other"));
+    let authored = LocalTransform { scale: [2.0; 3], ..LocalTransform::IDENTITY };
+    for e in [a, b, other] { p.app.world.entity_mut(e).insert(authored); }
+    p.app.world.entity_mut(a).insert((me_scene::UiImage::default(), me_scene::UiButton::default()));
+    p.app.world.entity_mut(b).insert(me_scene::UiImage::default());
+    select(&mut p, &[a, b]);
+    p.click("InspLockBtn");
+    p.state.select_entity(Some(other), &p.app);
+    p.state.context_comp = Some(CompKind::Transform);
+    p.command("CompCtx_ResetScale");
+    assert_eq!([a, b, other].map(|e| p.transform(e)), [authored; 3]);
+    p.command("CompMenu_Transform");
+    p.command("CompCtx_ResetScale");
+    assert_eq!([a, b, other].map(|e| p.transform(e)), [LocalTransform::IDENTITY, LocalTransform::IDENTITY, authored]);
+    p.command("CompMenu_UiImage");
+    let entries = crate::context_menus::build_component_context_menu(&p.state, &p.app);
+    assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, shortcut, .. }
+        if id == "CompCtx_Remove" && shortcut == "Required by Button")));
+    p.command("CompCtx_Remove");
+    assert_eq!(p.history(), (1, 0));
+    assert!([a, b].iter().all(|&e| p.app.world.get::<me_scene::UiImage>(e).is_some()));
+}
+
+#[test]
 fn camera_reset_and_removal_check_every_dependency() {
     use me_render::{CameraFollow2D, CameraProjection};
     let mut p = Probe::empty(320.0);
@@ -159,6 +207,13 @@ fn camera_reset_and_removal_check_every_dependency() {
         assert_eq!(p.app.world.get::<Camera3D>(e), Some(&Camera3D { active: old.active, projection: old.projection, ..Default::default() }));
     }
     p.state.context_comp = Some(CompKind::Camera);
+    p.command("CompCtx_Remove");
+    assert_eq!(p.history(), (1, 0));
+    assert!(p.state.status_message.contains("Reopen"));
+    p.click("CompMenu_Camera");
+    let entries = crate::context_menus::build_component_context_menu(&p.state, &p.app);
+    assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, shortcut, .. }
+        if id == "CompCtx_Remove" && shortcut.contains("Camera Follow"))));
     p.command("CompCtx_Remove");
     assert_eq!(p.history(), (1, 0));
     assert!(p.state.status_message.contains("Camera Follow"));
@@ -203,6 +258,65 @@ fn shared_material_edit_and_picker_preserve_unrelated_values() {
         assert_eq!(p.app.world.get::<MeshRenderer>(a), Some(&first));
         assert_eq!(p.app.world.get::<MeshRenderer>(b), Some(&last));
     }
+}
+
+#[test]
+fn reopened_mesh_picker_rejects_previous_rows_even_when_targets_match() {
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("B"));
+    for e in [a, b] { p.app.world.entity_mut(e).insert(MeshRenderer::default()); }
+    for (before, after) in [(&[a][..], &[b][..]), (&[a, b][..], &[a, b][..])] {
+        select(&mut p, before);
+        p.click("InspMeshField");
+        let old = p.tree();
+        p.tap(KeyCode::Escape);
+        select(&mut p, after);
+        p.click("InspMeshField");
+        let menu = p.state.open_menu;
+        p.click_point(&old, center(rect(&old, "MatMesh_3")), "MatMesh_3");
+        assert_eq!(p.state.open_menu, menu);
+        assert_eq!(p.history(), (0, 0));
+        assert_eq!([a, b].map(|e| p.app.world.get::<MeshRenderer>(e).unwrap().mesh_id), [0, 0]);
+        p.tap(KeyCode::Escape);
+    }
+}
+
+#[test]
+fn shared_mesh_and_camera_pickers_reject_old_groups_with_the_same_primary() {
+    use me_scene::skinning_3d::{StaticMesh3D, UNRESOLVED_MESH};
+    let mut p = Probe::empty(320.0);
+    let (a, b, c) = (p.entity, p.object("B"), p.object("C"));
+    for e in [a, b, c] { p.app.world.entity_mut(e).insert((MeshRenderer::default(), Camera3D::default())); }
+    for (button, row) in [("InspMeshField", "MatMesh_3"), ("CamClearFlagsPickBtn", "CanvasPick_CamClearFlagsPickBtn_1")] {
+        select(&mut p, &[a, b]);
+        p.click(button);
+        let old = p.tree();
+        let at = center(rect(&old, row));
+        select(&mut p, &[c, b]);
+        assert_eq!(p.state.open_menu, OpenMenu::None);
+        p.click(button);
+        let menu = p.state.open_menu;
+        p.click_point(&old, at, row);
+        assert_eq!(p.state.open_menu, menu);
+        assert_eq!(p.history(), (0, 0));
+        p.tap(KeyCode::Escape);
+    }
+    let binding = StaticMesh3D { model_guid: None, model_path: "assets/Missing.glb".into() };
+    p.app.world.entity_mut(c).insert((binding.clone(), MeshRenderer { mesh_id: UNRESOLVED_MESH, ..Default::default() }));
+    p.click("InspMeshField");
+    p.state.locked_entities.insert(c.to_bits());
+    p.command("MatMesh_2");
+    p.state.locked_entities.clear();
+    p.command("MatMesh_99");
+    assert_eq!(p.history(), (0, 0));
+    p.tap(KeyCode::Escape);
+    p.menu("InspMeshField", "MatMesh_2");
+    assert_eq!(p.history(), (1, 0));
+    assert!(p.app.world.get::<StaticMesh3D>(c).is_none());
+    assert_eq!([a, b, c].map(|e| p.app.world.get::<MeshRenderer>(e).unwrap().mesh_id), [0, 2, 2]);
+    p.undo();
+    assert_eq!(p.app.world.get::<StaticMesh3D>(c), Some(&binding));
+    assert_eq!(p.app.world.get::<MeshRenderer>(b).unwrap().mesh_id, 0);
 }
 
 #[test]
@@ -252,7 +366,8 @@ fn mixed_color_drag_changes_only_one_channel_and_swatches_replace_all() {
     p.click("OpenColor_Base");
     let tree = p.tree();
     assert_eq!(text(&tree, "Slider_ColorR::v"), "—");
-    assert_ne!(text(&tree, "Slider_ColorG::v"), "—");
+    assert_eq!(text(&tree, "Slider_ColorG::v"), "69");
+    assert_eq!(text(&tree, "Slider_ColorA::v"), "—");
     assert_eq!(text(&tree, "ColorPicker::hex"), "Mixed");
     let start = p.press("Slider_ColorR");
     p.drag(start, 20.0);
@@ -301,6 +416,55 @@ fn camera_clamps_per_entity_and_stack_blocks_group_projection_changes() {
 }
 
 #[test]
+fn disabled_header_switch_does_not_toggle_or_fold_in_play_mode() {
+    let mut p = Probe::empty(200.0);
+    p.app.world.entity_mut(p.entity).insert(Collider3D::default());
+    p.state.is_playing = true;
+    let enabled = p.app.world.get::<Collider3D>(p.entity).unwrap().enabled;
+    for paused in [false, true] {
+        p.state.is_paused = paused;
+        p.click("Chk_Col3dEnabled");
+        assert!(!p.state.fold_collider);
+        assert_eq!(p.app.world.get::<Collider3D>(p.entity).unwrap().enabled, enabled);
+        p.click("Fold_Collider");
+        assert!(p.state.fold_collider);
+        p.click("Fold_Collider");
+    }
+    assert_eq!(p.history(), (0, 0));
+    assert!(!p.state.scene_dirty);
+}
+
+#[test]
+fn grouped_light_headers_fold_independently_and_only_apply_to_the_published_group() {
+    let mut p = Probe::empty(320.0);
+    let (a, b, c) = (p.entity, p.object("B"), p.object("C"));
+    for e in [a, b, c] {
+        p.app.world.entity_mut(e).insert((me_render::DirectionalLight::default(), PointLight::default(), SpotLight::default()));
+    }
+    select(&mut p, &[a, b]);
+    let bodies = |p: &mut Probe| {
+        let tree = p.tree();
+        ["Fold_DirLightBody", "Fold_PointLightBody", "Fold_SpotLightBody"].map(|id| visible(&tree, id))
+    };
+    assert_eq!(bodies(&mut p), [true; 3]);
+    for (id, expected) in [("Fold_DirLight", [false, true, true]), ("Fold_PointLight", [false, false, true]), ("Fold_SpotLight", [false; 3])] {
+        p.click(id);
+        assert_eq!(bodies(&mut p), expected);
+    }
+    p.menu("CompMenu_Transform", "CompCtx_ExpandAll");
+    assert_eq!(bodies(&mut p), [true; 3]);
+    p.click("CompMenu_Transform");
+    select(&mut p, &[c, b]);
+    p.command("CompCtx_CollapseAll");
+    assert_eq!(bodies(&mut p), [true; 3]);
+    p.menu("CompMenu_Transform", "CompCtx_CollapseAll");
+    assert_eq!(bodies(&mut p), [false; 3]);
+    assert!(!visible(&p.tree(), "InspTransformBody"));
+    assert_eq!(p.history(), (0, 0));
+    assert!(!p.state.scene_dirty);
+}
+
+#[test]
 fn grouped_light_conversion_and_right_click_reset_are_reversible() {
     let mut p = Probe::empty(320.0);
     let (a, b) = (p.entity, p.object("Other"));
@@ -345,6 +509,23 @@ fn physics_3d_per_axis_validation_shape_preservation_and_readonly_members() {
         p.command("MultiBodyCCD");
         p.command("MultiBodyLockX");
         assert_eq!(p.history(), (0, 0));
+        if width == 200.0 {
+            let other = p.object("Other");
+            p.app.world.entity_mut(other).insert(first);
+            p.click("RbKindPickBtn");
+            let old_popup = p.tree();
+            let target = center(rect(&old_popup, "RbKind_Dynamic"));
+            select(&mut p, &[other, b]);
+            assert_eq!(p.state.open_menu, OpenMenu::None);
+            p.click("RbKindPickBtn");
+            p.click_point(&old_popup, target, "RbKind_Dynamic");
+            assert_eq!(p.state.open_menu, OpenMenu::BodyKindPick);
+            assert_eq!(p.app.world.get::<RigidBody3D>(other), Some(&first));
+            assert_eq!(p.app.world.get::<RigidBody3D>(a), Some(&first));
+            assert_eq!(p.app.world.get::<RigidBody3D>(b), Some(&last));
+            assert_eq!(p.history(), (0, 0));
+            select(&mut p, &[a, b]);
+        }
         p.menu("RbKindPickBtn", "RbKind_Dynamic");
         assert_eq!(text(&p.tree(), &format!("{y}::v")), "—");
         enter(&mut p, y, "-1.25");
@@ -409,9 +590,19 @@ fn physics_2d_shared_capsules_keep_axes_and_reject_partial_writes() {
     p.replace_number("1.5");
     p.state.locked_entities.insert(a.to_bits());
     p.tap(KeyCode::Enter);
-    p.command("P2ShapeBox");
     p.command("MultiCollider2DSensor");
+    p.state.locked_entities.clear();
+    p.click("P2Shape");
+    let popup = p.tree();
+    p.state.locked_entities.insert(a.to_bits());
+    let entries = crate::physics_2d::component_picker::entries(&p.state, &p.app, "P2Shape").unwrap();
+    assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, shortcut, .. }
+        if id == "P2ShapeBox" && shortcut == "GameObject is locked")));
+    p.click_point(&popup, center(rect(&popup, "P2ShapeBox")), "P2ShapeBox");
     assert_eq!(p.history(), (6, 0));
+    for (e, height) in [(a, 3.0), (b, 5.0)] {
+        assert_eq!(p.app.world.get::<Collider2D>(e).unwrap().shape, ColliderShape2D::CapsuleY { half_height: height, radius: 1.125 });
+    }
     p.state.locked_entities.clear();
     for _ in 0..6 { p.undo(); }
     assert_eq!(p.app.world.get::<Collider2D>(a), Some(&first));

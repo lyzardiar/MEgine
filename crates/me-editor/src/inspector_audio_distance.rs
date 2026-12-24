@@ -1,7 +1,7 @@
 //! Distance editing shared by Inspector fields and Scene handles.
 
 use super::{App, EditorState, Entity, Owner, Source, importer};
-use me_audio::{AudioClipRef, AudioSource};
+use me_audio::AudioSource;
 use me_scene::{SceneOp, SerializedAudioSource, TransactionBatch};
 
 pub(in crate::state::audio) fn effective_range(source: &Source) -> (f32, f32) {
@@ -42,10 +42,7 @@ pub(crate) fn commit_distance(state: &mut EditorState, app: &mut App, entity: En
 }
 
 pub(crate) fn authored_source(app: &App, entity: Entity) -> Option<SerializedAudioSource> {
-    let current = app.world.get::<AudioSource>(entity)?;
-    let mut value = SerializedAudioSource::from(current);
-    if value.clip == AudioClipRef::None && !current.clip_id.is_empty() { value.clip = AudioClipRef::BuiltIn(current.clip_id.clone()); }
-    Some(value)
+    app.world.get::<AudioSource>(entity).map(SerializedAudioSource::from)
 }
 
 pub(super) fn paste_source(state: &mut EditorState, app: &mut App, entity: Entity) {
@@ -59,7 +56,8 @@ pub(super) fn paste_source(state: &mut EditorState, app: &mut App, entity: Entit
 pub(crate) fn sync_source_edit(state: &mut EditorState, app: &mut App, entity: Entity, old: &SerializedAudioSource) {
     if state.audio.preview_owner != Some(Owner::Source(entity)) { return; }
     let Some(value) = authored_source(app, entity) else { return; };
-    if old.clip != value.clip || old.output_group != value.output_group || old.bus != value.bus {
+    let rerouted = old.output_group != value.output_group || old.bus != value.bus;
+    if old.clip != value.clip || rerouted && importer::voice(state, app, &Owner::Source(entity)).id.is_none() {
         importer::invalidate_preview(state, app);
     } else {
         super::super::production::sync_source_preview(app, entity, state.audio.preview_spatial);

@@ -46,7 +46,7 @@ pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, pa
         let value = effects[0];
         let line = kit::hline(tree, format!("{}::top", kind.fold()));
         tree.add_child(parent, line);
-        let header = kit::row(tree, format!("{}::Header", kind.fold()), 23.0, 4.0, [3.0, 4.0]);
+        let header = kit::row(tree, format!("{}::Header", kind.fold()), crate::inspector_style::HEADER_H, 4.0, [4.0, 4.0]);
         tree.set_style(header, UiStyle { fill_color: crate::inspector_style::HEADER, ..tree.get(header).unwrap().style });
         tree.add_child(parent, header);
         let collapsed = state.graphic_effects.collapsed[kind as usize];

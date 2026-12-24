@@ -256,7 +256,7 @@ fn attach_local_popover(
         }
         OpenMenu::Component => (
             "Menu_Component",
-            build_component_menu_tree(state, app, has_sel),
+            build_component_menu_tree(state, app, has_sel || state.multi_selected()),
         ),
         OpenMenu::Window => (
             "Menu_Window",
@@ -463,9 +463,7 @@ fn attach_local_popover(
             ("InspLayerPick", items)
         }
         OpenMenu::BodyKindPick => {
-            let editable = crate::inspector_actions::components::current_owner(state, app)
-                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty())
-                || state.multi_selected();
+            let editable = crate::inspector_actions::components::menu_blocked(state, app).is_empty();
             let cur = header::common(state, app, |app, e| app.world.get::<RigidBody3D>(e).map(|r| r.kind)).flatten();
             (
                 "RbKindPickBtn",
@@ -477,9 +475,7 @@ fn attach_local_popover(
             )
         }
         OpenMenu::ColliderShapePick => {
-            let editable = crate::inspector_actions::components::current_owner(state, app)
-                .is_some_and(|owner| crate::inspector_actions::components::blocked(state, app, owner).is_empty())
-                || state.multi_selected();
+            let editable = crate::inspector_actions::components::menu_blocked(state, app).is_empty();
             let cur = header::common(state, app, |app, e| app.world.get::<Collider3D>(e).map(|c| crate::inspector_components::physics_3d::shape_kind(c.shape))).flatten();
             (
                 "ColShapePickBtn",
@@ -563,12 +559,15 @@ fn attach_local_popover(
     } else {
         find_rect(tree, anchor).unwrap_or(UiRect { x: 100.0, y: TITLE_H, width: 0.0, height: 0.0 })
     };
-    if state.multi_selected() { crate::scene_ops::multi_selection::disable_single_targets(&mut entries); }
+    let shared_component_menu = matches!(state.open_menu, OpenMenu::AddComponent | OpenMenu::Component)
+        && crate::inspector_actions::multi_components::targets(state).len() > 1;
+    if state.multi_selected() && !shared_component_menu { crate::scene_ops::multi_selection::disable_single_targets(&mut entries); }
     let (entries, search_focus) = if state.open_menu == OpenMenu::AddComponent && search_focus.is_none() {
-        let result = crate::component_search::presentation(state, entries, win_h);
-        crate::component_search::remember_focus(state, result.1.as_deref());
-        result
+        crate::component_search::presentation(state, entries, win_h)
     } else { (entries, search_focus) };
+    if matches!(state.open_menu, OpenMenu::AddComponent | OpenMenu::MeshPick) {
+        crate::component_search::remember_focus(state, search_focus.as_deref());
+    }
     menu_popover(tree, state, root, [r.x, r.y, r.width, r.height], [win_w, win_h], entries, search_focus.as_deref());
     crate::inspector_actions::components::mark_popup(tree, root, state);
     if let Some(marker) = hierarchy_marker(state)
@@ -718,26 +717,10 @@ pub(crate) fn build_component_menu_tree(state: &EditorState, app: &App, enabled:
         if !reason.is_empty() { crate::component_search::disable_items(&mut entries, reason); }
     }
     crate::inspector_actions::multi_components::filter_menu(&mut entries, state, app);
-    if from_inspector && crate::inspector_actions::multi_components::can_paste_new(state, app) && let Some((kind, _)) = &state.copied_multi_component {
+    if from_inspector && let Some(kind) = crate::inspector_actions::components::paste_as_new::batch_kind(state, app) {
         entries.push(item("CompCtx_PasteNew", Some(ic::CLIPBOARD), &format!("Paste {} As New", kind.label()), ""));
     }
     entries
-}
-
-pub(crate) fn mesh_entries(mesh: Option<&MeshRenderer>, state: &EditorState) -> Vec<MenuEntry> {
-    let cur = mesh.map(|m| m.mesh_id).unwrap_or(u32::MAX);
-    let mut list = Vec::new();
-    if state.mesh_registry_snapshot.is_empty() {
-        for (id, lbl) in [(0, "Cube"), (1, "Sphere"), (2, "Plane"), (3, "Capsule"), (4, "Cylinder"), (5, "Quad")] {
-            list.push(item_ex(format!("MatMesh_{id}"), Some(ic::HEXAGON), lbl, "", true, cur == id));
-        }
-    } else {
-        for m in &state.mesh_registry_snapshot {
-            let stats = format!("{} tris", m.triangle_count);
-            list.push(item_ex(format!("MatMesh_{}", m.mesh_id), Some(ic::HEXAGON), m.name.clone(), stats, true, cur == m.mesh_id));
-        }
-    }
-    list
 }
 
 pub(crate) fn asset_entries(state: &EditorState, mesh: Option<&MeshRenderer>, maps: Option<&me_scene::MaterialMaps>, skin: Option<&me_render::SkinnedMesh3D>, query: &str) -> Vec<MenuEntry> {

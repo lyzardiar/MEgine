@@ -93,7 +93,9 @@ fn shared_text_and_sprite_update_each_caption_or_none_and_undo_together() {
 #[test]
 fn shared_localization_and_picker_lifetime_follow_the_inspected_selection() {
     let (mut p, pair) = setup(320.0);
-    let owner = p.state.inspected_entity().unwrap();
+    assert_eq!(p.state.inspected_entities(), pair);
+    let owner = p.state.active_inspected_entity().unwrap();
+    assert_eq!(owner, pair[1]);
     p.app.world.get_mut::<UiDropdown>(pair[0]).unwrap().options[1].localization_key = "menu.a".into();
     let keys = |p: &Probe| pair.map(|e| p.app.world.get::<UiDropdown>(e).unwrap().options[1].localization_key.clone());
     let bind = |p: &mut Probe| crate::localization_actions::apply_dropdown(&mut p.state, &mut p.app, owner, 1, "menu.b".into());

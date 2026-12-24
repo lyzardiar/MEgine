@@ -50,6 +50,7 @@ fn add_exempt(state: &mut EditorState, app: &mut App, entity: Entity) {
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     if !matches!(name, PING | ADD_EXEMPT | QUICK_EXEMPT | RESTORE) && !is_check(name) { return false; }
+    if state.inspected_entities().len() > 1 && !binding::is_check(name) { return true; }
     if name == PING {
         if let Some(source) = super::inspector_canvas_group::feedback(&app.world, entity).ping() {
             crate::canvas_binding_ui::select_in_hierarchy(state, app, source);

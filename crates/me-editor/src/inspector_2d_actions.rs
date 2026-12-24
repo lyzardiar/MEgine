@@ -76,7 +76,6 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
     if let Some(entries) = crate::rule_tile_actions::picker_entries(state, picker) { return entries; }
     if picker == crate::physics_2d::interpolation::PICK { return crate::physics_2d::interpolation::entries(state, &app.world); }
     if let Some(entries) = crate::physics_2d::component_picker::entries(state, app, picker) { return entries; }
-    if matches!(picker, "P2BodyMenu" | "P2ColliderMenu") { return crate::context_menus::build_component_context_menu(state, app); }
     if let Some(entries) = crate::inspector_skin2d::picker_entries(state, picker) { return entries; }
     if let Some(entries) = crate::timeline_2d_actions::pick_entries(state, app, picker) { return entries; }
     if let Some(entries) = crate::inspector_2d::inspector_ui_mask_actions::picker_entries(state, app, picker) { return entries; }
@@ -210,25 +209,25 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         state.open_menu = OpenMenu::CanvasPicker;
         return true;
     }
-    let Some(entity) = state.inspected_entity() else { return false };
-    if crate::inspector_2d::button_scripts::reveal(name, state, app, entity) { return true; }
-    if rect_scale::command(name, state, app, entity) { return true; }
+    let Some(entity) = state.active_inspected_entity() else { return false };
+    let multiple = state.inspected_entities().len() > 1;
+    if !multiple && (crate::inspector_2d::button_scripts::reveal(name, state, app, entity) || rect_scale::command(name, state, app, entity)) { return true; }
     if crate::canvas_binding_ui::tab_control(name)
         && !matches!(name, "CanvasPingCameraBtn" | "CanvasPingFirstSelectedBtn") && object_locked(state, &app.world, entity) {
         return true;
     }
-    if state.inspected_entities().len() > 1 && crate::canvas_binding_ui::selection::command(name, state, app, entity) { return true; }
+    if multiple && crate::canvas_binding_ui::selection::command(name, state, app, entity) { return true; }
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
     if (matches!(name, text_overflow::WRAP | "UiAlignHPickBtn" | "CanvasEdit_UiText") || name.starts_with("CanvasPick_UiAlignHPickBtn_"))
         && matches!(text_overflow::input_role(&app.world, entity), Some(text_overflow::InputRole::Body(_))) { return true; }
-    if name == "UiTextAutoSizeToggle" {
+    if !multiple && name == "UiTextAutoSizeToggle" {
         if auto_size_editable(state, &app.world, entity) && let Some(mut text) = app.world.get::<UiText>(entity).cloned() {
             text.auto_size.enabled = !text.auto_size.enabled;
             edit_components(state, app, entity, "Toggle Text Auto Size", [Edit::Text(Some(text))]);
         }
         return true;
     }
-    if name == "UiTextRichToggle" {
+    if !multiple && name == "UiTextRichToggle" {
         if text_overflow::input_role(&app.world, entity).is_some() { return true; }
         if !state.is_playing && !object_locked(state, &app.world, entity)
             && let Some(mut text) = app.world.get::<UiText>(entity).cloned() {
@@ -241,21 +240,21 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
     if text_overflow::command(name, state, app, entity) { return true; }
     if groups::handle(name, state, app, entity) || fills::handle(name, state, app, entity) { return true; }
-    if crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
+    if (!multiple || name == button::INTERACTABLE) && crate::canvas_nav_actions::handle(name, state, app, entity) { return true; }
     if crate::inspector_canvas_control_actions::handle(name, state, app, entity) { return true; }
-    if crate::inspector_virtual_list_actions::handle(name, state, app, entity) { return true; }
+    if !multiple && crate::inspector_virtual_list_actions::handle(name, state, app, entity) { return true; }
     if crate::canvas_layout_actions::handle_command(name, state, app, entity) || crate::canvas_binding_ui::handle_command(name, state, app, entity) { return true; }
-    if let Some(kind) = name.strip_prefix("Add2D_") {
+    if !multiple && let Some(kind) = name.strip_prefix("Add2D_") {
         add_component(state, app, entity, kind);
         return true;
     }
-    if let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
+    if !multiple && let Some(field) = name.strip_prefix("CanvasEdit_") && crate::lighting_2d_actions::focus_field(state, app, field) { return true; }
     if let Some(field) = name.strip_prefix("CanvasEdit_") {
         if state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) { return true; }
+        if multiple { return selection::begin(state, app, field); }
         if matches!(field, "UiAutoSizeMin" | "UiAutoSizeMax") && !auto_size_editable(state, &app.world, entity) { return true; }
         let camera_field = field == "CamOrthoSize" || PIXEL_CAMERA_FIELDS.contains(&field);
         if camera_field && !camera::editable(state, app, entity) { return true; }
-        if state.inspected_entities().len() > 1 && selection::begin(state, app, field) { return true; }
         if field == "UiText" && app.world.get::<UiText>(entity).is_some_and(|text| inline_sprites::source_read_only(state, text)) { return true; }
         if !crate::canvas_layout_actions::allows_rect_field(app, entity, field) { return true; }
         if state.focused_input == FocusedInput::InspectorCanvas && state.numeric_field.as_deref() == Some(field)
@@ -279,7 +278,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
     if name == crate::canvas_binding_ui::CAMERA_PICKER {
         if app.world.get::<UiCanvas>(entity).is_some() && !object_locked(state, &app.world, entity) {
             state.canvas_picker_page = 0;
-            crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, crate::canvas_binding_ui::CAMERA_PICKER);
+            crate::inspector_actions::components::MenuOwner::bind_shared_picker(state, OpenMenu::CanvasPicker, crate::canvas_binding_ui::CAMERA_PICKER);
         }
         return true;
     }
@@ -287,10 +286,14 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         | "UiAlignHPickBtn" | "UiAlignVPickBtn" | "UiBtnActionPickBtn" | "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
         if object_locked(state, &app.world, entity) { return true; }
         if matches!(name, "CamProjPickBtn" | "CamClearFlagsPickBtn") {
-            if !camera::editable(state, app, entity) { return true; }
-            state.camera_picker_owner = Some(entity);
+            if !state.inspected_entities().iter().all(|&e| camera::editable(state, app, e)) { return true; }
+            let anchor = if name == "CamProjPickBtn" { "CamProjPickBtn" } else { "CamClearFlagsPickBtn" };
+            state.canvas_picker_page = 0;
+            crate::inspector_actions::components::MenuOwner::bind_shared_picker(state, OpenMenu::CanvasPicker, anchor);
+            return true;
         }
         if matches!(name, "SpriteAssetPickBtn" | "UiImgSpritePickBtn") {
+            if multiple && !selection::asset_editable(state, app, name) { return true; }
             crate::inspector_2d::sprite_browser::open(state, app, entity, name);
         }
         state.canvas_picker = Some(name.into());
@@ -299,13 +302,14 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     if let Some((picker, value)) = name.strip_prefix("CanvasPick_").and_then(|name| name.rsplit_once('_')) {
-        if object_locked(state, &app.world, entity) {
+        if state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) {
             if state.canvas_picker.as_deref() == Some(picker) { state.close_menus(); }
             return true;
         }
-        if !crate::canvas_binding_ui::apply_picker(state, app, entity, picker, value) { apply_picker(state, app, entity, picker, value); }
+        if multiple || !crate::canvas_binding_ui::apply_picker(state, app, entity, picker, value) { apply_picker(state, app, entity, picker, value); }
         return true;
     }
+    if multiple { return false; }
     if matches!(name, "SpritePingAssetBtn" | "UiImgPingAssetBtn") {
         let reference = if name == "SpritePingAssetBtn" {
             app.world.get::<SpriteRenderer>(entity).map(|sprite| (sprite.sprite_guid, sprite.sprite_path.as_str(), sprite.sprite_slice_id))
@@ -440,8 +444,9 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
             Edit::Sprite(Some(sprite))
         }
         "CamProjPickBtn" | "CamClearFlagsPickBtn" => {
+            if !matches!(index, Some(0 | 1)) || state.canvas_picker.as_deref() != Some(picker)
+                || crate::inspector_actions::components::current_owner(state, app) != Some(entity) { return; }
             if state.inspected_entities().len() > 1 {
-                if !matches!(index, Some(0 | 1)) { return; }
                 crate::inspector_actions::fields::edit_selection(state, app, Kind::Camera, |v| {
                     let Value::Camera(camera) = v else { return; };
                     if picker == "CamProjPickBtn" {
@@ -452,8 +457,6 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
                 });
                 return;
             }
-            if state.camera_picker_owner.take().is_some_and(|owner| owner != entity)
-                || !matches!(index, Some(0 | 1)) || !camera::editable(state, app, entity) { return; }
             let Some(mut camera) = world.get::<Camera3D>(entity).copied() else { return };
             if picker == "CamProjPickBtn" {
                 if index == Some(0) && world.get::<me_render::VirtualCameraRig2D>(entity).is_some() {
@@ -516,8 +519,8 @@ fn rebase_anchor_preset(app: &App, entity: Entity, original: RectTransform, mut 
 }
 
 pub(crate) fn bind_asset(state: &mut EditorState, app: &mut App, picker: &str, path: &Path, slice: u32) {
-    let Some(entity) = state.inspected_entity() else { return };
-    if object_locked(state, &app.world, entity) { return; }
+    let Some(entity) = state.active_inspected_entity() else { return };
+    if object_locked(state, &app.world, entity) || state.inspected_entities().len() > 1 && !selection::asset_editable(state, app, picker) { return; }
     if let Some(reference) = load_sprite_reference(state, path, slice) {
         edit_asset_reference(state, app, entity, picker, (reference.guid, reference.path, reference.slice_id));
     }
@@ -556,8 +559,7 @@ pub(crate) fn load_sprite_reference(state: &mut EditorState, path: &Path, slice:
 
 pub(crate) fn edit_asset_reference(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: (Option<me_base::AssetGuid>, String, u32)) {
     if state.inspected_entities().len() > 1 {
-        if state.inspected_entity() != Some(entity) || !selection::asset_editable(state, app, picker)
-            || state.inspected_entities().iter().any(|&e| object_locked(state, &app.world, e)) { return; }
+        if state.active_inspected_entity() != Some(entity) || !selection::asset_editable(state, app, picker) { return; }
         let kind = if picker == "SpriteAssetPickBtn" { Kind::Sprite } else { Kind::UiImage };
         return edit_selection(state, app, kind, |value| match value {
             Value::Sprite(s) => (s.sprite_guid, s.sprite_path, s.sprite_slice_id) = reference.clone(),
@@ -667,7 +669,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_2d::text_edit::finish(state, app) { return; }
     if rect_scale::finish(state, app) { return; }
     if crate::inspector_2d::shared_order_invalid(state)
-        && state.inspected_entity().is_some_and(|entity| !object_locked(state, &app.world, entity)) { return; }
+        && state.active_inspected_entity().is_some_and(|entity| !object_locked(state, &app.world, entity)) { return; }
     if adaptive::finish_text(state, app, true) { return; }
     if crate::inspector_raw_image::finish(state, app) { return; }
     use crate::inspector_canvas_control_actions as controls;
@@ -686,6 +688,10 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     if crate::inspector_standard_control_actions::selection::finish(state, app, &field, replace) { return; }
     if controls::selection::finish(state, app, &field, replace) { return; }
     if selection::finish(state, app, &field, replace) { return; }
+    if field.starts_with("Layout") && let Some(owner) = state.active_inspected_entity() {
+        crate::canvas_layout_actions::commit_field(state, app, owner, &field, replace);
+        return;
+    }
     if controls::SOFTNESS.contains(&field.as_str()) || controls::NORM.contains(&field.as_str()) {
         state.ime_preedit.clear();
         if replace && let Some(owner) = state.inspected_entity()
@@ -749,7 +755,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
     let draft = state.numeric_draft.clone();
     if groups::commit_field(state, app, entity, &field, &draft) || groups::edit_action_field(state, app, entity, &field, &draft) { return; }
     if controls::edit_field(state, app, entity, &field, &draft) { return; }
-    if crate::canvas_layout_actions::commit_field(state, app, entity, &field, replace) || !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
+    if !crate::canvas_layout_actions::allows_rect_field(app, entity, &field) { return; }
     if let Some((old, edit)) = field_edit(&app.world, entity, &field, Some(&state.numeric_draft)) {
         if matches!(field.as_str(), "RectPosX" | "RectPosY") && let Edit::Rect(Some(rect)) = &edit {
             use me_anim::anim2d::{TrackProperty2D, TrackValue2D};

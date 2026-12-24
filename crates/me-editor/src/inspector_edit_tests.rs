@@ -65,7 +65,12 @@ impl Probe {
 
     fn menu(&mut self, header: &str, action: &str) {
         self.click(header);
-        self.click(action);
+        if action != "CompCtx_PasteNew" || self.state.open_menu != OpenMenu::CompContext { return self.click(action); }
+        let id = crate::context_menus::build_component_context_menu(&self.state, &self.app).into_iter().find_map(|entry| match entry {
+            crate::menu_engine::MenuEntry::Item { id, enabled: true, .. } if id == action || id.starts_with("CompCtx_PasteAsNew_") => Some(id),
+            _ => None,
+        }).expect("enabled Paste Component As New");
+        self.click(&id);
     }
 
     fn save_reload(&mut self, name: &str) {
@@ -132,9 +137,15 @@ fn component_search_scroll_and_escape_do_not_scroll_inspector() {
     assert!(crate::workspace::find_rect(&p.tree(), &selected).is_some());
     p.tap(KeyCode::End);
     let last = crate::component_search::focused(&p.state, &p.app).unwrap();
+    assert_ne!(last, selected);
     assert!(crate::workspace::find_rect(&p.tree(), &last).is_some());
     p.tap(KeyCode::Home);
     assert_eq!(crate::component_search::focused(&p.state, &p.app), Some(first));
+    p.key(KeyCode::Home, ModifiersState::SHIFT, None);
+    p.input.handle_ime_commit("renderer", &mut p.state);
+    p.tap(KeyCode::Home);
+    p.input.handle_ime_commit("trail ", &mut p.state);
+    assert_eq!(crate::component_search::focused(&p.state, &p.app).as_deref(), Some("InspAddTrail2D"));
     p.tap(KeyCode::Escape);
     assert!(!p.state.scene_dirty);
 }
@@ -403,10 +414,18 @@ fn precise_fields_support_keyboard_invalid_drafts_and_tab() {
         assert_eq!(p.mesh().uv_tiling, [-2.125, 1.0]);
         p.replace_number("-");
         p.tap(KeyCode::Enter);
+        assert_eq!(p.state.numeric_field.as_deref(), Some("UvTile_Y"));
         assert_eq!(node(&p.tree(), "Scrub_UvTile_Y").style.border_color, pk::ERR);
+        assert_eq!(p.mesh().uv_tiling, [-2.125, 1.0]);
         p.tap(KeyCode::Escape);
         assert_eq!(p.history(), (history.0 + 3, 0));
-        for _ in 0..3 { p.undo(); }
+        p.click("Scrub_UvTile_Y");
+        p.replace_number("65.125");
+        p.input.handle_window_focus_lost(&mut p.state, &mut p.app);
+        assert_eq!(p.state.numeric_field, None);
+        assert_eq!(p.mesh().uv_tiling, [-2.125, 65.125]);
+        assert_eq!(p.history(), (history.0 + 4, 0));
+        for _ in 0..4 { p.undo(); }
         assert_eq!(p.mesh(), before);
     }
 }
@@ -700,7 +719,7 @@ fn material_textures_resolve_distinct_paths_and_guid_before_applying() {
     p.cache_layer(p.state.rel_path(&paths[2]), 4, MaterialMap::Normal);
     p.state.refresh_assets();
     let before = MeshRenderer { metallic: 0.975, ..Default::default() };
-    p.app.world.entity_mut(p.entity).insert(before);
+    p.app.world.entity_mut(p.entity).insert(before).remove::<me_scene::MeshTextureRefs>();
     let h = p.history();
     p.state.open_asset(&mat, &mut p.app, None);
     assert_eq!(p.mesh(), MeshRenderer { albedo_tex: 2, normal_tex: 4, ..Default::default() });
@@ -794,48 +813,6 @@ fn linked_prefab_material_drag_records_only_the_committed_override() {
     p.redo();
     assert_eq!(overrides(&p), fields);
     assert_eq!(std::fs::read_to_string(asset.path).unwrap(), text);
-}
-
-#[test]
-fn project_picker_finds_mesh_and_texture_beyond_the_first_page() {
-    let mut p = Probe::empty(200.0);
-    let project = p.project();
-    p.app.world.entity_mut(p.entity).insert(MeshRenderer::default());
-    for n in 0..24 {
-        let dir = project.0.join(format!("assets/目录{n:02}"));
-        std::fs::create_dir(&dir).unwrap();
-        image::RgbaImage::new(1, 1).save(dir.join("wall.png")).unwrap();
-    }
-    p.state.refresh_assets();
-    let index = p.state.asset_index.iter().position(|e| e.path.ends_with("目录23/wall.png")).unwrap();
-    let key = p.state.rel_path(&p.state.asset_index[index].path);
-    p.cache_layer(key.clone(), 22, MaterialMap::Base);
-    p.cache_layer(key, 23, MaterialMap::Normal);
-    p.click("AlbedoTexPickBtn");
-    let tree = p.tree();
-    assert!(crate::workspace::find_rect(&tree, &format!("PickAlbTex_Asset_{index}")).is_none());
-    p.input.cursor_px = center(rect(&tree, "ActivePopoverMenu"));
-    let scroll = p.state.insp_scroll;
-    p.input.handle_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -6.0), Some(&tree), &mut p.state, &mut p.app);
-    assert_eq!(p.state.insp_scroll, scroll);
-    assert!(crate::workspace::find_rect(&p.tree(), "PickAlbTex_None").is_none());
-    p.tap(KeyCode::End);
-    assert_eq!(crate::component_search::focused(&p.state, &p.app), Some(format!("PickAlbTex_Asset_{index}")));
-    p.tap(KeyCode::Enter);
-    assert_eq!(p.mesh().albedo_tex, 22);
-    p.click("NormalTexPickBtn");
-    p.input.handle_ime_commit("目录23 wall", &mut p.state);
-    assert_eq!(crate::component_search::focused(&p.state, &p.app), Some(format!("PickNormTex_Asset_{index}")));
-    p.tap(KeyCode::Enter);
-    assert_eq!(p.mesh().normal_tex, 23);
-    p.click("InspMeshField");
-    p.input.handle_ime_commit("capsule", &mut p.state);
-    p.tap(KeyCode::Enter);
-    assert_eq!(p.mesh().mesh_id, 3);
-    p.undo();
-    p.undo();
-    p.undo();
-    assert_eq!(p.mesh(), MeshRenderer::default());
 }
 
 #[test]

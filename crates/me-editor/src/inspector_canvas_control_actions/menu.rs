@@ -1,11 +1,11 @@
-use super::{App, Control, EditorState, Entity, MenuEntry, OpenMenu, apply, item_ex};
-use crate::inspector_actions::components;
-use me_ui::{UiNodeId, UiStyle, UiTree, WidgetKind};
+use super::{App, Control, ControlEdits, EditorState, Entity, MenuEntry, OpenMenu, commit, item_ex};
+use crate::inspector_actions::{components, multi_components};
+use crate::state::CompKind;
 
 const PREFIX: &str = "CanvasControl_";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum Action {
+pub(crate) enum Action {
     Reset,
     MoveUp,
     MoveDown,
@@ -23,7 +23,7 @@ impl Action {
     }
 }
 
-fn decode(name: &str) -> Option<(Control, Action, Option<u64>)> {
+fn decode(name: &str) -> Option<(Control, Action, Option<&str>)> {
     let mut parts = name.strip_prefix(PREFIX)?.splitn(3, '_');
     let action = match parts.next()? {
         "Reset" => Action::Reset,
@@ -34,23 +34,25 @@ fn decode(name: &str) -> Option<(Control, Action, Option<u64>)> {
     };
     let key = parts.next()?;
     let kind = Control::ALL.into_iter().find(|kind| kind.key() == key)?;
-    Some((
-        kind,
-        action,
-        parts.next().and_then(|part| part.parse().ok()),
-    ))
+    Some((kind, action, parts.next()))
 }
 
 pub(crate) fn anchor_for_action(name: &str) -> Option<&'static str> {
     decode(name).map(|(kind, _, _)| kind.menu_id())
 }
 
-pub(super) fn action_id(state: &EditorState, kind: Control, action: Action) -> String {
+fn revision(state: &EditorState) -> String {
+    if state.open_menu == OpenMenu::CompContext {
+        format!("ctx-{}", components::MenuOwner::context_revision(state))
+    } else { state.canvas_control_menu_revision.to_string() }
+}
+
+pub(crate) fn action_id(state: &EditorState, kind: Control, action: Action) -> String {
     format!(
         "{PREFIX}{}_{}_{}",
         action.key(),
         kind.key(),
-        state.canvas_control_menu_revision
+        revision(state)
     )
 }
 
@@ -63,78 +65,66 @@ pub(super) fn open(state: &mut EditorState, app: &App, kind: Control, owner: Ent
     components::bind_named_menu(state, OpenMenu::CanvasPicker, kind.menu_id());
 }
 
-fn header_marker(owner: Entity) -> String {
-    format!("CanvasControlHeaderOwner::{}", owner.to_bits())
-}
-
-pub(crate) fn mark_header(tree: &mut UiTree, parent: UiNodeId, owner: Entity) {
-    let marker = tree.spawn(
-        header_marker(owner),
-        WidgetKind::Panel,
-        UiStyle {
-            absolute_pos: Some([0.0; 2]),
-            width: Some(0.0),
-            height: Some(0.0),
-            hit_test_transparent: true,
-            ..Default::default()
-        },
-    );
-    tree.add_child(parent, marker);
-}
-
-pub(crate) fn header_current(tree: &UiTree, state: &EditorState) -> bool {
-    state.inspected_entity().is_some_and(|owner| {
-        let marker = header_marker(owner);
-        tree.iter().any(|(_, node)| node.name == marker)
-    })
-}
-
 fn current_owner(state: &EditorState, app: &App, kind: Control) -> Option<Entity> {
-    (state.canvas_picker.as_deref() == Some(kind.menu_id()))
+    (state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(kind.menu_id()))
         .then(|| components::current_owner(state, app))
         .flatten()
 }
 
-pub(super) fn entries(state: &EditorState, app: &App, kind: Control) -> Vec<MenuEntry> {
-    let Some(owner) = current_owner(state, app, kind) else {
-        return Vec::new();
-    };
+fn position(state: &EditorState, app: &App, owner: Entity, kind: Control) -> Option<(usize, usize)> {
     let present: Vec<_> = state
         .canvas_controls
         .order(owner)
         .into_iter()
         .filter(|kind| kind.present(&app.world, owner))
         .collect();
-    let Some(index) = present.iter().position(|item| *item == kind) else {
-        return Vec::new();
-    };
-    let reason = components::blocked(state, app, owner);
+    present.iter().position(|item| *item == kind).map(|index| (index, present.len()))
+}
+
+fn move_entries(state: &EditorState, kind: Control, index: usize, count: usize, reason: &str) -> [MenuEntry; 2] {
     [
-        (Action::Reset, "Reset", true),
         (Action::MoveUp, "Move Up", index > 0),
-        (Action::MoveDown, "Move Down", index + 1 < present.len()),
-        (Action::Remove, "Remove Component", true),
-    ]
-    .into_iter()
-    .map(|(action, label, available)| {
-        item_ex(
-            action_id(state, kind, action),
-            None,
-            label,
-            reason,
-            available && reason.is_empty(),
-            false,
-        )
-    })
-    .collect()
+        (Action::MoveDown, "Move Down", index + 1 < count),
+    ].map(|(action, label, available)| item_ex(action_id(state, kind, action), None, label, reason, available && reason.is_empty(), false))
+}
+
+pub(crate) fn context_move_entries(state: &EditorState, app: &App, owner: Entity, kind: Control) -> Option<[MenuEntry; 2]> {
+    let (index, count) = position(state, app, owner, kind)?;
+    Some(move_entries(state, kind, index, count, components::menu_blocked(state, app)))
+}
+
+pub(super) fn entries(state: &EditorState, app: &App, kind: Control) -> Vec<MenuEntry> {
+    let Some(owner) = current_owner(state, app, kind) else { return Vec::new(); };
+    let Some((index, count)) = position(state, app, owner, kind) else { return Vec::new(); };
+    let reason = components::blocked(state, app, owner);
+    let mut entries = Vec::from([item_ex(action_id(state, kind, Action::Reset), None, "Reset", reason, reason.is_empty(), false)]);
+    entries.extend(move_entries(state, kind, index, count, reason));
+    entries.push(item_ex(action_id(state, kind, Action::Remove), None, "Remove Component", reason, reason.is_empty(), false));
+    let kind = CompKind::CanvasControl(kind);
+    let can_paste = reason.is_empty() && state.copied_multi_component.as_ref().is_some_and(|(copied, _)| *copied == kind);
+    entries.extend([MenuEntry::Separator, item_ex("CompCtx_Copy", None, "Copy Component", "", true, false),
+        item_ex("CompCtx_Paste", None, "Paste Component Values", reason, can_paste, false)]);
+    entries
 }
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
-    let Some((kind, action, revision)) = decode(name) else {
+    if matches!(name, "CompCtx_Copy" | "CompCtx_Paste")
+        && let Some(kind) = state.canvas_picker.as_deref().and_then(Control::from_menu)
+        && let Some(owner) = current_owner(state, app, kind) {
+        state.context_comp = Some(CompKind::CanvasControl(kind));
+        let handled = multi_components::context(name, state, app, owner);
+        state.context_comp = None;
+        return handled;
+    }
+    let Some((kind, action, version)) = decode(name) else {
         return false;
     };
-    let Some(owner) = current_owner(state, app, kind)
-        .filter(|_| revision == Some(state.canvas_control_menu_revision))
+    let owner = if state.open_menu == OpenMenu::CompContext
+        && state.context_comp == Some(CompKind::CanvasControl(kind))
+        && let &[entity] = state.inspected_entities() {
+        components::current_owner(state, app).filter(|&owner| owner == entity)
+    } else { current_owner(state, app, kind) };
+    let Some(owner) = owner.filter(|_| version == Some(revision(state).as_str()))
     else {
         state.status_message = "Inspector menu changed. Reopen the component menu.".into();
         return true;
@@ -149,14 +139,10 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             let remove = action == Action::Remove;
             let edit = kind.edit(&app.world, owner, remove);
             let jump = (!remove && kind == Control::Scroll).then_some(super::ScrollMove::Jump);
-            apply(
-                state,
-                app,
-                owner,
-                &format!("{} {}", action.key(), kind.title()),
-                edit,
-                jump,
-            );
+            let mut edits = ControlEdits::default();
+            if edits.push(state, app, owner, edit, jump).is_some() {
+                commit(state, app, &format!("{} {}", action.key(), kind.title()), edits.ops);
+            }
         }
         Action::MoveUp | Action::MoveDown => {
             let world = &app.world;

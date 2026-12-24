@@ -30,9 +30,9 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::MeshFilter, "Fold_MeshFilter", "CompMenu_MeshFilter", state.fold_mesh_filter, ic::HEXAGON, pk::IC_MESH),
         (Kind::MeshRenderer, "Fold_Mesh", "CompMenu_MeshRenderer", state.fold_mesh, ic::LAYERS, pk::IC_MODEL),
         (Kind::Material, "Fold_Material", "CompMenu_Material", state.fold_material, ic::CIRCLE, pk::PINK),
-        (Kind::DirectionalLight, "Fold_Light", "CompMenu_DirLight", state.fold_light, ic::SUN, pk::IC_LIGHT),
-        (Kind::PointLight, "Fold_PointLight", "CompMenu_PointLight", folded("Fold_PointLight"), ic::LIGHTBULB, pk::IC_LIGHT),
-        (Kind::SpotLight, "Fold_SpotLight", "CompMenu_SpotLight", folded("Fold_SpotLight"), ic::LIGHTBULB, pk::IC_LIGHT),
+        (Kind::DirectionalLight, "Fold_DirLight", "CompMenu_DirLight", state.fold_directional_light, ic::SUN, pk::IC_LIGHT),
+        (Kind::PointLight, "Fold_PointLight", "CompMenu_PointLight", state.fold_point_light, ic::LIGHTBULB, pk::IC_LIGHT),
+        (Kind::SpotLight, "Fold_SpotLight", "CompMenu_SpotLight", state.fold_light, ic::LIGHTBULB, pk::IC_LIGHT),
         (Kind::Camera, "Fold_Camera", "CompMenu_Camera", state.fold_camera, ic::VIDEO, pk::IC_CAMERA),
         (Kind::RigidBody, "Fold_RigidBody", "CompMenu_RigidBody", state.fold_rigidbody, ic::BOX, pk::IC_PHYSICS),
         (Kind::Collider, "Fold_Collider", "CompMenu_Collider", state.fold_collider, ic::HEXAGON, pk::IC_PHYSICS),
@@ -50,12 +50,16 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::CanvasControl(control), fold, control.menu_id(), folded(fold), control.icon(), pk::IC_CANVAS)
     })) {
         if !targets.iter().all(|&e| components::exists(app, e, kind)) { continue; }
+        if matches!(kind, Kind::Standard(_) | Kind::CanvasControl(_)) {
+            crate::inspector_actions::components::mark_header(tree, content, kind, targets);
+        }
         let label = if width < 240.0 && kind == Kind::Animator { "Animator" } else { kind.label() };
         let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
-        if kind == Kind::UiMask {
-            let value = header::common(state, app, |app, e| app.world.get::<me_scene::UiMask>(e).unwrap().enabled);
-            let cb = crate::insp_widgets::component_header_checkable(tree, state, content, fold, "Chk_UiMaskEnabled", value, Some((icon, tint)), label, !closed, menu);
-            if !enabled { tree.get_mut(cb).unwrap().kind = WidgetKind::Panel; }
+        let mut flags = components::FLAGS.iter().filter(|flag| flag.kind == kind).peekable();
+        if let Some(flag) = flags.next_if(|flag| flag.id.ends_with("Enabled") || matches!(flag.id, "MrEnabledToggle" | "SpriteEnableToggle" | "SpotEnabledToggle")) {
+            let value = header::common(state, app, flag.read).flatten();
+            let cb = crate::insp_widgets::component_header_checkable(tree, state, content, fold, flag.id, value, Some((icon, tint)), label, !closed, menu);
+            if !enabled { crate::insp_widgets::disable_checkbox(tree, cb); }
         } else {
             component_header(tree, state, content, fold, Some((icon, tint)), label, !closed, Some((menu, ic::MORE_VERTICAL)));
         }
@@ -67,7 +71,6 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         if let Kind::CanvasControl(control) = kind { form.control(tree, control); continue; }
         if kind == Kind::CanvasGroup { form.slider(tree, "Slider_MultiGroupAlpha", "Alpha"); }
         let mut rotation = None;
-        let flags = components::FLAGS.iter().filter(|flag| flag.kind == kind && flag.id != "Chk_UiMaskEnabled");
         let column = flags.clone().filter(|f| !f.id.starts_with("MultiBodyLock")).map(|f| kit::measure(f.label, 12.0, FontKind::Sans).ceil() + 2.0).fold(0.0, f32::max);
         for flag in flags {
             let row = if flag.id.starts_with("MultiBodyLock") {
@@ -107,7 +110,8 @@ impl Form<'_> {
 
     fn picker(&self, tree: &mut UiTree, id: &str, label: &str, value: Option<&str>, menu: OpenMenu) {
         if !self.enabled { return summary(tree, self.sec, &format!("Readonly{id}"), label, value.map(str::to_owned)); }
-        let row = property_rows(tree, self.sec, &format!("{id}Row"), label, 108.0, 4.0).1;
+        let minimum = if id.starts_with("List_InputOn") { 132.0 } else { 108.0 };
+        let row = property_rows(tree, self.sec, &format!("{id}Row"), label, minimum, 4.0).1;
         let open = if id == "AudioOutputGroupPickBtn" { self.state.mixer_group_picker == self.state.active_inspected_entity() }
             else { self.state.open_menu == menu && (menu != OpenMenu::CanvasPicker || self.state.canvas_picker.as_deref() == Some(id)) };
         let control = picker_field(tree, self.state, id, None, value.unwrap_or("—"), open);

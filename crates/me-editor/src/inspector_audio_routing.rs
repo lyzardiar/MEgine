@@ -1,6 +1,6 @@
 //! Stable mixer-group binding through the scene transaction log.
 
-use crate::{audio_mixer_actions::{MixerEditor, builtin, group_id}, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, audio::importer_ui as ui}, theme_ext::pk};
+use crate::{audio_mixer_actions::{MixerEditor, builtin, group_id}, keyboard::EditorKeyInput, state::{EditorState, FocusPanel, audio::{actions, importer_ui as ui}}, theme_ext::pk};
 use me_app::App;
 use me_audio::{AudioBus, AudioEngine, AudioSource};
 use me_ecs::Entity;
@@ -76,6 +76,7 @@ fn matches_group<'a>(mix: &'a MixerEditor, id: MixerGroupId, query: &str) -> Opt
 }
 
 pub(crate) fn picker(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
+    if picker_owner(state, app).is_none() { return; }
     let search = &state.mixer_group_search;
     ui::button(tree, state, parent, "Inp_AudioGroupSearch", Some(ic::SEARCH), if search.is_empty() { "Search groups…" } else { search }, width, pk::TEXT, true, state.mixer_group_search_focus);
     let query = search.to_lowercase();
@@ -102,16 +103,36 @@ fn inspected_source(state: &EditorState, app: &App) -> Option<Entity> {
     state.inspected_entity().filter(|entity| app.world.get::<AudioSource>(*entity).is_some())
 }
 
+fn editable_picker_source(state: &EditorState, app: &App) -> Option<Entity> {
+    if state.inspected_entities().len() > 1 {
+        return state.active_inspected_entity().filter(|_| actions::shared_sources(state, app));
+    }
+    actions::editable_source(state).filter(|&entity| app.world.get::<AudioSource>(entity).is_some())
+}
+
 fn picker_owner(state: &EditorState, app: &App) -> Option<Entity> {
-    state.mixer_group_picker.filter(|owner| Some(*owner) == inspected_source(state, app))
+    let targets = state.inspected_entities();
+    let expected = if targets.len() > 1 { targets } else { &[] };
+    state.mixer_group_picker.filter(|&owner| state.audio.output_picker_targets.as_slice() == expected && Some(owner) == editable_picker_source(state, app))
+}
+
+fn close_picker(state: &mut EditorState) {
+    state.mixer_group_picker = None;
+    state.audio.output_picker_targets.clear();
+    state.mixer_group_search_focus = false;
+    state.audio.keyboard = Some("AudioOutputGroupPickBtn".into());
+    state.mixer.reveal_focus = true;
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     match name {
         "AudioOutputGroupPickBtn" | "Btn_AudioRelinkGroup" => {
-            let source = crate::state::audio::actions::editable_source(state).filter(|e| app.world.get::<AudioSource>(*e).is_some());
-            let closing = state.mixer_group_picker == source && name == "AudioOutputGroupPickBtn";
-            state.mixer_group_picker = if closing { None } else { source };
+            let closing = name == "AudioOutputGroupPickBtn" && picker_owner(state, app).is_some();
+            state.mixer_group_picker = if closing { None } else { editable_picker_source(state, app) };
+            state.audio.output_picker_targets.clear();
+            if state.mixer_group_picker.is_some() && state.inspected_entities().len() > 1 {
+                state.audio.output_picker_targets = state.inspected_entities().to_vec();
+            }
             state.mixer_group_search.clear();
             state.mixer_group_search_focus = false;
             state.audio.keyboard = Some("AudioOutputGroupPickBtn".into());
@@ -133,18 +154,14 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
 }
 
 pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, reset: bool) {
-    let Some(entity) = crate::state::audio::actions::editable_source(state) else { return; };
-    let Some(mut source) = app.world.get::<AudioSource>(entity).cloned() else { return; };
+    let Some(entity) = editable_picker_source(state, app) else { return; };
     let Some(group) = state.mixer.group(id) else { return; };
     let legacy_bus = if reset { AudioBus::Sfx } else if id == MixerGroupId::MASTER { AudioBus::Master } else {
         state.mixer.path(id).filter(|node| node.id != MixerGroupId::MASTER).filter_map(|node| bus(node.id)).last().unwrap_or(AudioBus::Sfx)
     };
     let canonical = id == MixerGroupId::MASTER || builtin(id) && group.output == Some(MixerGroupId::MASTER);
     let binding = (!(reset || canonical)).then(|| MixerGroupRef { id, name_hint: group.name.clone() });
-    state.mixer_group_picker = None;
-    state.mixer_group_search_focus = false;
-    state.audio.keyboard = Some("AudioOutputGroupPickBtn".into());
-    state.mixer.reveal_focus = true;
+    close_picker(state);
     if state.inspected_entities().len() > 1 {
         crate::inspector_actions::fields::edit_selection(state, app, crate::state::CompKind::AudioSource, |value| {
             if let crate::inspector_actions::multi_components::Value::AudioSource(v) = value {
@@ -154,6 +171,7 @@ pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, res
         });
         return;
     }
+    let Some(mut source) = app.world.get::<AudioSource>(entity).cloned() else { return; };
     if source.bus == legacy_bus && source.output_group == binding { return; }
     source.bus = legacy_bus;
     source.output_group = binding;
@@ -167,13 +185,9 @@ pub(crate) fn bind(state: &mut EditorState, app: &mut App, id: MixerGroupId, res
 }
 
 pub(crate) fn key(input: EditorKeyInput<'_>, ctrl: bool, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
-    if !input.pressed || state.focus_panel != FocusPanel::Inspector || picker_owner(state, app).is_none()
-        || state.mixer_group_picker != crate::state::audio::actions::editable_source(state) { return false; }
+    if !input.pressed || state.focus_panel != FocusPanel::Inspector || picker_owner(state, app).is_none() { return false; }
     if input.code == Some(KeyCode::Escape) {
-        state.mixer_group_picker = None;
-        state.mixer_group_search_focus = false;
-        state.audio.keyboard = Some("AudioOutputGroupPickBtn".into());
-        state.mixer.reveal_focus = true;
+        close_picker(state);
         return true;
     }
     if ctrl { return false; }

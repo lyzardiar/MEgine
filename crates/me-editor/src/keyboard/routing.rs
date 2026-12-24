@@ -496,7 +496,10 @@ impl EditorInputController {
         if code == Some(KeyCode::Tab) && pressed && !ctrl && !alt && state.open_menu == OpenMenu::None
             && (state.focus_panel == FocusPanel::Inspector || state.active_modal == ActiveModal::ProjectSettings)
             && (matches!(state.focused_input, FocusedInput::None | FocusedInput::InspectorCanvas)
-                || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(crate::insp_widgets::is_transform_axis))
+                || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref().is_some_and(|field| {
+                    crate::insp_widgets::is_transform_axis(field) || !modifiers.super_key && state.ime_preedit.is_empty()
+                        && state.canvas_tab_order.borrow().1.iter().any(|(id, _)| crate::insp_widgets::number_control(id) == Some(field))
+                }))
             && crate::inspector_2d_actions::tab_field(state, app, shift)
         { return; }
 

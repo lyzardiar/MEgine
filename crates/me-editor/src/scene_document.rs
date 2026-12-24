@@ -80,6 +80,7 @@ impl EditorState {
             crate::lighting_2d_input::clear_selection(self);
         }
         if changed && !self.inspector_locked {
+            if self.localization_authoring.picker.is_some() { self.close_menus(); }
             crate::state::audio::input::leave_entity(self);
             crate::inspector_components::animator::graph::leave(self);
             self.tools.tl_selected_key = None;
@@ -87,6 +88,11 @@ impl EditorState {
             self.tools.tl_scroll = 0.0;
             if matches!(self.open_menu, crate::state::OpenMenu::AnimationPick(_) | crate::state::OpenMenu::AnchorPreset | crate::state::OpenMenu::CompContext)
                 || self.open_menu == crate::state::OpenMenu::ColorPicker && matches!(self.color_target, Some(crate::state::ColorTarget::Canvas(_))) { self.close_menus(); }
+            if self.open_menu == crate::state::OpenMenu::ColorPicker && matches!(self.color_target, Some(crate::state::ColorTarget::BaseColor | crate::state::ColorTarget::Emissive)) {
+                self.skin_ui.mesh_menu_owner = None;
+                self.color_target = None;
+                self.close_menus();
+            }
             crate::inspector_2d::adaptive::cancel(self);
             if self.open_menu == crate::state::OpenMenu::CanvasPicker
                 && self.canvas_picker.as_deref().is_some_and(|id| crate::inspector_canvas_sprite_swap::tab_control(id) || crate::canvas_binding_ui::owns_picker(id)
@@ -138,8 +144,8 @@ impl EditorState {
             self.close_menus();
         }
         crate::inspector_actions::components::selection_changed(self);
-        if self.inspector_folds.menu_owner.is_some() && self.inspector_folds.menu_owner != self.inspected_entity() {
-            self.inspector_folds.menu_owner = None;
+        if self.inspector_folds.menu_targets.as_deref().is_some_and(|targets| targets != self.inspected_entities()) {
+            self.inspector_folds.menu_targets = None;
         }
         if let Some(e) = entity {
             if app.world.get::<me_scene::RectTransform>(e).is_some() {

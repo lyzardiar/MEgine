@@ -31,7 +31,7 @@ pub(super) fn begin_field(state: &mut EditorState, app: &App, entity: Entity, fi
         if field != slicing::FIELD || slicing::draft_is_current(state, app) { return; }
         clear_draft(state, slicing::FIELD);
     }
-    if state.inspected_entity() != Some(entity) { return; }
+    if state.active_inspected_entity() != Some(entity) { return; }
     let value = if field == slicing::FIELD {
         let Some(draft) = slicing::Draft::begin(state, app, entity) else { return; };
         let value = draft.before;
@@ -166,7 +166,7 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
             KeyCode::End => count - 1,
             KeyCode::Escape => { state.close_menus(); return true; }
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
-                if let Some(index) = current && let Some(entity) = state.inspected_entity() {
+                if let Some(index) = current && let Some(entity) = state.active_inspected_entity() {
                     state.close_menus();
                     handle(&format!("CanvasPick_{picker}_{index}"), state, app, entity);
                 }
@@ -180,7 +180,7 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
     }
     if state.open_menu != OpenMenu::None { return false; }
     let Some(id) = state.canvas_controls.focus.clone().filter(|id| is_control(id) || id == slicing::FIELD) else { return false; };
-    if state.inspected_entity().is_none() { return false; }
+    if state.active_inspected_entity().is_none() { return false; }
     if id == SLIDER {
         if drag_active(state) && matches!(code, KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End) { return true; }
         let step = if shift { 0.10 } else { 0.01 };

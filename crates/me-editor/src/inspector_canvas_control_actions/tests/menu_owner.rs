@@ -84,7 +84,7 @@ fn canvas_control_owner_stale_header_and_popup_cannot_reset_other_selection() {
 
     let before = history(&editor);
     press(&mut editor, &old_popup, &old_reset);
-    assert_eq!(editor.state.open_menu, OpenMenu::CanvasPicker);
+    assert_eq!(editor.state.open_menu, OpenMenu::CompContext);
     editor.command(&old_reset);
     editor.command("CanvasControl_Reset_RectMask2D");
     assert_eq!(padding(&editor, a), [7.0; 4]);
@@ -92,6 +92,7 @@ fn canvas_control_owner_stale_header_and_popup_cannot_reset_other_selection() {
     assert_eq!(history(&editor), before);
 
     let reset = menu::action_id(&editor.state, mask, menu::Action::Reset);
+    assert_ne!(reset, old_reset);
     editor.click(&reset);
     assert_eq!(padding(&editor, b), RectMask2D::default().padding);
     assert_eq!(padding(&editor, a), [7.0; 4]);
@@ -117,7 +118,7 @@ fn canvas_control_owner_reopening_same_popup_rejects_old_move_and_keyboard_moves
     press(&mut editor, &old_popup, &old_move);
     editor.command(&old_move);
     assert!(editor.state.canvas_controls.order(target) == Control::ALL);
-    assert_eq!(editor.state.open_menu, OpenMenu::CanvasPicker);
+    assert_eq!(editor.state.open_menu, OpenMenu::CompContext);
     let tree = editor.tree();
     assert!(find_rect(&tree, &new_move).is_some());
     editor.key(KeyCode::Home, ModifiersState::empty());

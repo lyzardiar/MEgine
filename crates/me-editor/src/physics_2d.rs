@@ -784,7 +784,11 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         _ => false,
     };
     if pickable {
-        component_picker::open(state, name);
+        if let Some(kind) = crate::inspector_actions::comp_from_trigger(name) {
+            crate::inspector_actions::components::set_context(state, kind);
+            state.context_anchor_id = name.into();
+            state.open_menu = OpenMenu::CompContext;
+        } else { component_picker::open(state, name); }
         return true;
     }
     if state.is_paused || state.locked_entities.contains(&e.to_bits()) { return true; }

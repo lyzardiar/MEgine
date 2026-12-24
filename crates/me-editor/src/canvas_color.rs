@@ -19,7 +19,7 @@ impl CanvasColor {
     pub(crate) fn is_input(self) -> bool { matches!(self, Self::InputNormal | Self::InputFocused | Self::InputDisabled | Self::InputCaret | Self::InputSelection) }
 
     pub(crate) fn inspector_owned(self) -> bool {
-        matches!(self, Self::Sprite | Self::Image | Self::Text | Self::Normal | Self::Hover | Self::Press | Self::Disabled | Self::Focus) || self.is_input()
+        matches!(self, Self::Sprite | Self::Image | Self::Text | Self::Normal | Self::Hover | Self::Press | Self::Disabled | Self::Focus | Self::Tilemap) || self.is_input()
     }
 
     pub(crate) fn has_inspector_host(self, world: &World, entity: Entity) -> bool {
@@ -28,6 +28,7 @@ impl CanvasColor {
             Self::Normal | Self::Hover | Self::Press | Self::Disabled | Self::Focus => world.get::<UiButton>(entity).is_some(),
             Self::Image => world.get::<UiImage>(entity).is_some(),
             Self::Text => world.get::<UiText>(entity).is_some(),
+            Self::Tilemap => world.get::<me_ecs::tilemap::Tilemap>(entity).is_some(),
             target if target.is_input() => world.get::<me_scene::UiInputField>(entity).is_some(),
             _ => false,
         }

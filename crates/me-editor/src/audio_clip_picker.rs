@@ -126,7 +126,7 @@ impl Catalog {
 
 #[derive(Default)]
 pub(crate) struct Picker {
-    target: Option<Entity>,
+    targets: Vec<Entity>,
     project: PathBuf,
     mount: PathBuf,
     fallback: Rc<Catalog>,
@@ -197,11 +197,16 @@ fn catalog(state: &EditorState, app: &App) -> Rc<Catalog> {
 }
 
 pub(super) fn open(state: &mut EditorState, app: &mut App) {
-    let Some(target) = state
-        .inspected_entity()
-        .filter(|&entity| super::actions::source(app, entity).is_some())
-    else {
-        return;
+    let targets = if state.inspected_entities().len() > 1 {
+        if state.active_inspected_entity().is_none() || !super::actions::shared_sources(state, app) {
+            return;
+        }
+        state.inspected_entities().to_vec()
+    } else {
+        let Some(target) = state.inspected_entity().filter(|&entity| super::actions::source(app, entity).is_some()) else {
+            return;
+        };
+        vec![target]
     };
     if state.open_menu == OpenMenu::AudioClipPick {
         super::input::close_popup(state);
@@ -220,7 +225,7 @@ pub(super) fn open(state: &mut EditorState, app: &mut App) {
         Rc::default()
     };
     state.audio.clip_picker = Picker {
-        target: Some(target),
+        targets,
         project: state.project_root.clone(),
         mount: state.assets_root.clone(),
         fallback,
@@ -240,7 +245,7 @@ pub(super) fn open(state: &mut EditorState, app: &mut App) {
 }
 
 pub(super) fn close(state: &mut EditorState) {
-    state.audio.clip_picker.target = None;
+    state.audio.clip_picker.targets.clear();
     state.audio.clip_picker.view.get_mut().take();
     state.audio.clip_picker.fallback = Rc::default();
     state.audio.keyboard = Some(ANCHOR.into());
@@ -248,13 +253,16 @@ pub(super) fn close(state: &mut EditorState) {
     state.ime_preedit.clear();
 }
 
-fn target_current(state: &EditorState) -> bool {
+pub(super) fn target_current(state: &EditorState) -> bool {
     let picker = &state.audio.clip_picker;
     state.open_menu == OpenMenu::AudioClipPick
         && picker.project == state.project_root
         && picker.mount == state.assets_root
-        && picker.target.is_some()
-        && picker.target == state.inspected_entity()
+        && match picker.targets.as_slice() {
+            [] => false,
+            [target] => state.inspected_entities().len() <= 1 && Some(*target) == state.inspected_entity(),
+            targets => state.active_inspected_entity().is_some() && targets == state.inspected_entities(),
+        }
 }
 
 fn query(state: &EditorState) -> String {
@@ -329,10 +337,6 @@ pub(super) fn selected(id: &str, state: &EditorState, app: &App) -> Option<Clip>
         guid: entry.guid,
         path: entry.label.clone(),
     })
-}
-
-pub(super) fn can_choose_builtin(state: &EditorState) -> bool {
-    target_current(state)
 }
 
 pub(crate) fn build(

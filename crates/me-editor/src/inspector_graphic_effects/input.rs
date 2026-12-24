@@ -190,7 +190,7 @@ pub(crate) fn insert_text(state: &mut EditorState, value: &str) -> bool {
 }
 
 pub(crate) fn color(state: &EditorState, app: &App, kind: Kind) -> [f32; 4] {
-    let rgba = state.inspected_entity().and_then(|entity| effective(state, &app.world, entity, kind)).unwrap_or_else(|| kind.default_value()).color();
+    let rgba = state.active_inspected_entity().and_then(|entity| effective(state, &app.world, entity, kind)).unwrap_or_else(|| kind.default_value()).color();
     rgba.map(|value| if channel_valid(value) { value } else { 0.0 })
 }
 
@@ -200,14 +200,14 @@ pub(crate) fn mixed_channels(state: &EditorState) -> [bool; 4] {
     std::array::from_fn(|i| draft.targets.iter().skip(1).any(|t| t.value.color()[i] != first[i]))
 }
 
-pub(crate) fn stage_color(state: &mut EditorState, app: &App, color: [f32; 4], channel: Option<usize>) {
+pub(crate) fn stage_color(state: &mut EditorState, app: &App, color: [f32; 4], channels: [bool; 4]) {
     if !color.into_iter().all(channel_valid) { return; }
     let current = state.graphic_effects.draft.as_ref().is_some_and(|draft| draft.current(state, &app.world));
     if current && let Some(draft) = &mut state.graphic_effects.draft && let Mode::Color { text, .. } = &mut draft.mode {
         *text = None;
         for t in &mut draft.targets {
             let mut next = t.value.color();
-            if let Some(i) = channel { next[i] = zero_normalized(color[i]); } else { next = color.map(zero_normalized); }
+            for i in 0..4 { if channels[i] { next[i] = zero_normalized(color[i]); } }
             t.value = t.value.with_color(next);
         }
     }

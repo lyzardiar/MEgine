@@ -121,7 +121,6 @@ pub struct EditorState {
     pub(crate) raw_image_picker: Option<crate::inspector_raw_image::texture_picker::Picker>,
     pub(crate) raw_image_draft: Option<crate::inspector_raw_image::Draft>,
     pub(crate) raw_image_tint_draft: Option<crate::inspector_raw_image::Tint>,
-    pub(crate) raw_image_texture_picker: Option<(Vec<me_ecs::Entity>, u64)>,
     pub(crate) raw_image_textures: RefCell<Option<crate::inspector_raw_image::Textures>>,
     pub(crate) canvas_tab_order: RefCell<(UiRect, Vec<(String, UiRect)>)>,
     pub context_dock_target: Option<(String, usize)>,
@@ -188,7 +187,6 @@ pub struct EditorState {
     pub(crate) menu_navigation: crate::menu_engine::navigation::Navigation,
     pub(crate) canvas_picker: Option<String>,
     pub(crate) camera_field_owner: Option<(Entity, me_render::Camera3D)>,
-    pub(crate) camera_picker_owner: Option<Entity>,
     pub(crate) scaler_picker: crate::inspector_2d_actions::screen_match::Picker,
     pub(crate) canvas_swap: crate::inspector_canvas_sprite_swap::Inspector,
     pub(crate) canvas_picker_page: usize,
@@ -507,7 +505,6 @@ impl EditorState {
             raw_image_picker: None,
             raw_image_draft: None,
             raw_image_tint_draft: None,
-            raw_image_texture_picker: None,
             raw_image_textures: RefCell::default(),
             canvas_tab_order: RefCell::default(),
             sprite_adaptive: Default::default(),
@@ -571,7 +568,6 @@ impl EditorState {
             menu_navigation: Default::default(),
             canvas_picker: None,
             camera_field_owner: None,
-            camera_picker_owner: None,
             scaler_picker: Default::default(),
             canvas_swap: Default::default(),
             canvas_picker_page: 0,
@@ -954,6 +950,7 @@ impl EditorState {
     }
 
     pub(crate) fn active_inspected_entity(&self) -> Option<Entity> {
+        if self.inspector_locked && self.locked_asset.is_some() { return None; }
         self.inspected_entity()
             .or_else(|| self.selected.filter(|e| self.inspected_entities().contains(e)))
             .or_else(|| self.inspected_entities().first().copied())

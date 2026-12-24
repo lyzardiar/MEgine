@@ -315,6 +315,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     if multiple {
         multi::build(tree, app, state, content, w);
         crate::inspector_style::sections(tree, content, start);
+        state.inspector_folds.publish(tree, content, targets);
         add_button(tree, state, content, w);
         tree.add_child(body, content);
         tree.add_child(outer, body);
@@ -429,7 +430,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     state.inspector_order.publish(tree, content, e, state);
     crate::inspector_style::sections(tree, content, start);
-    state.inspector_folds.publish(tree, content, e);
+    state.inspector_folds.publish(tree, content, targets);
     prefab::decorate(tree, app, state, content, e, w);
 
     add_button(tree, state, content, w);

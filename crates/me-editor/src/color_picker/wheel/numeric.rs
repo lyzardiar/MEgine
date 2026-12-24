@@ -2,6 +2,7 @@
 
 use me_ui::text_edit::{TextEdit, TextEditOptions};
 use std::cell::Cell;
+use super::{RGB, RGBA, only_channel};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) enum Mode {
@@ -54,9 +55,9 @@ pub(crate) fn rgb([h, s, v]: [f32; 3], alpha: f32) -> [f32; 4] {
     [ramp(0.0), ramp(4.0), ramp(2.0), alpha]
 }
 
-pub(super) struct Edit {
-    pub color: [f32; 4],
-    pub hsv: Option<[f32; 3]>,
+pub(super) enum Edit {
+    Rgba([f32; 4], [bool; 4]),
+    Hsv([f32; 3], [bool; 3]),
 }
 
 pub(super) struct Draft {
@@ -123,25 +124,20 @@ impl Draft {
                 let value = u8::from_str_radix(&digits[index * 2..index * 2 + 2], 16).map_err(|_| "Enter 6 or 8 hex digits.")?;
                 *channel = f32::from(value) / 255.0;
             }
-            return Ok(Some(Edit { color, hsv: None }));
+            return Ok(Some(Edit::Rgba(color, if digits.len() == 6 { RGB } else { RGBA })));
         }
         let channel = self.channel;
-        let mut edited_hsv = None;
-        match mode {
-            Mode::Byte => color[channel] = f32::from(input.parse::<u8>().map_err(|_| "Enter an integer from 0 to 255.")?) / 255.0,
-            Mode::Float => color[channel] = parse_range(input, 1.0, "Enter a number from 0 to 1.")?,
-            Mode::Hsv if channel == 0 => {
-                hsv[0] = parse_range(input, 360.0, "Enter hue from 0 to 360°.")?.rem_euclid(1.0);
-                edited_hsv = Some(hsv);
-            }
-            Mode::Hsv if channel == 3 => color[channel] = parse_range(input, 100.0, "Enter alpha from 0 to 100%.")?,
-            Mode::Hsv => {
-                hsv[channel] = parse_range(input, 100.0, "Enter a number from 0 to 100%.")?;
-                edited_hsv = Some(hsv);
-            }
+        if mode == Mode::Hsv && channel < 3 {
+            hsv[channel] = if channel == 0 { parse_range(input, 360.0, "Enter hue from 0 to 360°.")?.rem_euclid(1.0) }
+                else { parse_range(input, 100.0, "Enter a number from 0 to 100%.")? };
+            return Ok(Some(Edit::Hsv(hsv, only_channel(channel))));
         }
-        if let Some(hsv) = edited_hsv { color = rgb(hsv, color[3]); }
-        Ok(Some(Edit { color, hsv: edited_hsv }))
+        color[channel] = match mode {
+            Mode::Byte => f32::from(input.parse::<u8>().map_err(|_| "Enter an integer from 0 to 255.")?) / 255.0,
+            Mode::Float => parse_range(input, 1.0, "Enter a number from 0 to 1.")?,
+            Mode::Hsv => parse_range(input, 100.0, "Enter alpha from 0 to 100%.")?,
+        };
+        Ok(Some(Edit::Rgba(color, only_channel(channel))))
     }
 }
 
@@ -162,7 +158,8 @@ mod tests {
             for channel in 0..4 {
                 let mut draft = Draft::new(channel, String::new());
                 draft.insert(&mode.display(source, [0.0; 3], channel));
-                result = draft.parse(mode, result, [0.0; 3]).unwrap().unwrap().color;
+                let Some(Edit::Rgba(color, _)) = draft.parse(mode, result, [0.0; 3]).unwrap() else { panic!("Expected RGBA"); };
+                result = color;
             }
             for (actual, expected) in result.into_iter().zip(source) {
                 assert!((actual - expected).abs() < 0.000_01);
@@ -170,7 +167,8 @@ mod tests {
         }
         let mut draft = Draft::new(4, String::new());
         draft.insert(&hex(source));
-        assert_eq!(draft.parse(Mode::Hsv, [0.0; 4], [0.0; 3]).unwrap().unwrap().color, source);
+        let Some(Edit::Rgba(color, _)) = draft.parse(Mode::Hsv, [0.0; 4], [0.0; 3]).unwrap() else { panic!("Expected RGBA"); };
+        assert_eq!(color, source);
 
         let hsv = [315.0 / 360.0, 0.8, 0.65];
         let expected = rgb(hsv, 0.5);
@@ -179,9 +177,17 @@ mod tests {
         for channel in 0..4 {
             let mut draft = Draft::new(channel, String::new());
             draft.insert(&Mode::Hsv.display(expected, hsv, channel));
-            let edit = draft.parse(Mode::Hsv, result, current_hsv).unwrap().unwrap();
-            if let Some(hsv) = edit.hsv { current_hsv = hsv; }
-            result = edit.color;
+            match draft.parse(Mode::Hsv, result, current_hsv).unwrap().unwrap() {
+                Edit::Hsv(hsv, channels) => {
+                    assert_eq!(channels, only_channel(channel));
+                    current_hsv = hsv;
+                    result = rgb(hsv, result[3]);
+                }
+                Edit::Rgba(color, channels) => {
+                    assert_eq!(channels, only_channel(3));
+                    result = color;
+                }
+            }
         }
         assert_eq!(result, expected);
     }

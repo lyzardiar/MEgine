@@ -271,7 +271,7 @@ fn missing_key_card(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, wo
 
 fn option_key<'a>(world: &'a World, state: &EditorState, index: usize) -> Option<&'a str> {
     let read = |e| Some(world.get::<UiDropdown>(e)?.options.get(index)?.localization_key.as_str());
-    let key = read(state.inspected_entity()?)?;
+    let key = read(state.active_inspected_entity()?)?;
     state.inspected_entities().iter().all(|&e| read(e) == Some(key)).then_some(key)
 }
 
@@ -382,7 +382,9 @@ pub(crate) fn picker_pointer(id: &str, state: &mut EditorState, app: &mut App) -
 }
 
 pub(crate) fn picker_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    let Some(owner) = state.inspected_entity() else { return false; };
+    let dropdown = id.starts_with("Pick_DropdownOptLocKey_") || id.starts_with("Btn_DropdownOptLoc")
+        || (id == SEARCH || id.starts_with("LocPickerChoice_")) && state.localization_authoring.picker.as_ref().is_some_and(|p| p.option.is_some());
+    let Some(owner) = (if dropdown { state.active_inspected_entity() } else { state.inspected_entity().filter(|_| state.inspected_entities().len() == 1) }) else { return false; };
     if let Some(name) = id.strip_prefix("Drop_LocParamType_").filter(|_| !state.is_playing) {
         let Some(value) = app.world.get::<Binding>(owner).and_then(|binding| binding.params.get(name)) else { return true; };
         let index = match value { Param::Text(_) => 0, Param::Int(_) => 1, Param::Float { .. } => 2 };
@@ -415,6 +417,7 @@ pub(crate) fn picker_command(id: &str, state: &mut EditorState, app: &mut App) -
         return true;
     }
     let Some(picker) = &state.localization_authoring.picker else { return false; };
+    if picker.owner != owner || picker.option.is_some() && !dropdown { return false; }
     if let Some(kind) = id.strip_prefix("LocPickerParam_").and_then(|index| index.parse().ok()) && let Some(name) = picker.param.clone() {
         actions::param_type(state, app, picker.owner, &name, kind);
         state.close_menus();

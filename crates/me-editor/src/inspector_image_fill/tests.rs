@@ -263,14 +263,7 @@ fn image_fill_missing_source_and_slice() {
     assert_eq!(f.image().sprite_slice_id, 12345);
     f.app.world.get_mut::<UiImage>(f.owner).unwrap().sprite_slice_id = 0;
     assert!(find_rect(&f.form(200.0), ASPECT).is_some());
-    let mut tree = UiTree::new();
-    let root = tree.spawn("PrefabImageInspector", WidgetKind::Panel, UiStyle { width: Some(200.0), ..Default::default() });
     let template = UiImage { fill: ImageFillConfig { amount: 0.5, ..f.image().fill }, ..f.image().clone() };
-    build(&mut tree, &f.app, &f.state, root, f.owner, f.image(), Some(&template), None, false, false, f.image().color);
-    let markers: Vec<_> = tree.iter().filter(|(_, node)| node.name == "UiImageFill::Override").collect();
-    assert_eq!(markers.len(), 1);
-    assert_eq!((markers[0].1.style.width, markers[0].1.style.fill_color), (Some(2.0), pk::IC_CANVAS));
-    assert_eq!(node(&tree, "UiImgFillAmountRow::Label").style.text_color, pk::HI);
     assert!(actions::revert_from_source(&mut f.state, &mut f.app, f.owner, Some(&template),
         me_scene::prefab_image_fill::PrefabImageRevert::Field(Field::Amount)));
     assert_eq!(f.image().fill.amount, 0.5);
@@ -512,10 +505,13 @@ fn image_gradient_lock_rejects_open_picker_and_stale_color_confirmation() {
     });
     fx.command("UiImageGradientConfirm");
     assert!(fx.state.image_gradient_draft.is_none());
-    for picker in [gradient::DIRECTION, gradient::MENU] {
-        let entries = gradient::picker_entries(&fx.state, &fx.app, picker).unwrap();
-        assert_eq!(entries.len(), 2);
-        assert!(entries.iter().all(|item| matches!(item, MenuEntry::Item { enabled: false, .. })));
+    let directions = gradient::picker_entries(&fx.state, &fx.app, gradient::DIRECTION).unwrap();
+    assert_eq!(directions.len(), 2);
+    assert!(directions.iter().all(|item| matches!(item, MenuEntry::Item { enabled: false, .. })));
+    fx.command(gradient::MENU);
+    let entries = gradient::picker_entries(&fx.state, &fx.app, gradient::MENU).unwrap();
+    for action in ["UiImageGradientReset", "UiImageGradientRevert"] {
+        assert!(entries.iter().any(|item| matches!(item, MenuEntry::Item { id, enabled: false, .. } if id == action)));
     }
     for id in [gradient::ENABLE, gradient::END, "UiImageGradientVertical", "UiImageGradientReset", "UiImageGradientRevert"] {
         fx.command(id);

@@ -27,25 +27,6 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     build_shared(tree, app, state, parent, &[entity]);
 }
 
-fn group_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, title: &str, open: bool, enabled: bool) {
-    let width = inspector_available_width(tree, parent);
-    let inline = !enabled && width >= 310.0;
-    let caption = if inline { format!("{title} (Disabled)") } else { title.to_owned() };
-    component_header(tree, state, parent, actions::GROUP_FOLD, Some((ic::LAYOUT_GRID, pk::IC_CANVAS)), &caption, open, Some((actions::GROUP_MENU, ic::MORE_VERTICAL)));
-    let header = *tree.get(parent).unwrap().children.last().unwrap();
-    if width < 240.0 {
-        tree.set_style(header, UiStyle { gap: 4.0, ..tree.get(header).unwrap().style });
-        let text = tree.get(header).unwrap().children[2];
-        tree.get_mut(text).unwrap().kind = WidgetKind::Label { text: caption, font_size: 11.0 };
-    }
-    if inline {
-        let text = tree.get(header).unwrap().children[2];
-        tree.set_style(text, UiStyle { text_color: pk::MUTED, ..tree.get(text).unwrap().style });
-    } else if !enabled {
-        label(tree, parent, "Fold_LayoutGroup::disabled", "(Disabled)", pk::MUTED);
-    }
-}
-
 fn component_body(tree: &mut UiTree, parent: UiNodeId, fold: &str) -> UiNodeId {
     let body = section_body(tree, &format!("{fold}Body"));
     tree.add_child(parent, body);
@@ -168,19 +149,13 @@ fn build_group(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     let title = kind.map_or_else(|| "Layout Group".to_owned(), |k| format!("{k} Layout Group"));
     let active = groups.value(|g| g.enabled);
     let open = !state.canvas_fields_folded.contains(actions::GROUP_FOLD);
-    group_header(tree, state, parent, &title, open, active != Some(false));
+    let check = crate::insp_widgets::component_header_checkable(tree, state, parent, actions::GROUP_FOLD, "LayoutGroupEnableToggle", active,
+        Some((ic::LAYOUT_GRID, pk::IC_CANVAS)), &title, open, actions::GROUP_MENU);
+    if !groups.enabled { crate::insp_widgets::disable_checkbox(tree, check); }
     if !open { return; }
     let body = component_body(tree, parent, actions::GROUP_FOLD);
     let compact = compact(tree, body);
-    let line = if compact {
-        toggle(tree, body, "LayoutGroupEnableToggle", "Enabled", active, groups.enabled);
-        property(tree, body, "LayoutKindRow", "Layout Kind")
-    } else {
-        let line = row(tree, body, "LayoutKindRow");
-        toggle(tree, line, "LayoutGroupEnableToggle", "Enabled", active, groups.enabled);
-        label(tree, line, "LayoutKindRow::label", "Layout Kind", pk::TEXT);
-        line
-    };
+    let line = property(tree, body, "LayoutKindRow", "Layout Kind");
     pick(tree, state, line, "LayoutKindPickBtn", kind, groups.enabled);
     let upper = pair_property(tree, body, "LayoutPaddingFirstRow", "Padding");
     groups.pair(tree, upper, [("LayoutPadLeft", "L"), ("LayoutPadRight", "R")]);
@@ -221,6 +196,7 @@ fn clamp_hint(tree: &mut UiTree, state: &EditorState, body: UiNodeId, entity: En
 fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, value: Option<me_scene::LayoutAlignment>, enabled: bool, compact: bool) {
     let selected = actions::ALIGNMENTS.iter().position(|&(v, _)| Some(v) == value);
     let name = selected.map_or("—", |i| actions::ALIGNMENTS[i].1);
+    let accent = if enabled { pk::PINK } else { pk::MUTED };
     let size = if compact { 20.0 } else { 22.0 };
     let height = size * 3.0 + 6.0;
     let line = if compact {
@@ -241,11 +217,11 @@ fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, value: Opti
             let tile = tree.spawn(&id, kind, UiStyle {
                 width: Some(size), height: Some(size), border_width: 1.0, corner_radius: 3.0, flex_shrink: 0.0,
                 align_items: Some(Align::Center), justify: Some(Align::Center),
-                border_color: if active { pk::IC_CANVAS } else { pk::INPUT_BORDER },
+                border_color: if active { accent } else { pk::INPUT_BORDER },
                 fill_color: if enabled && state.hovered == id { pk::HOVER } else { pk::INPUT }, hit_test_transparent: !enabled, ..Default::default()
             });
             let dot = tree.spawn(format!("{id}::dot"), WidgetKind::Panel, UiStyle {
-                width: Some(5.0), height: Some(5.0), corner_radius: 3.0, fill_color: if active { pk::IC_CANVAS } else { pk::DIM }, ..Default::default()
+                width: Some(5.0), height: Some(5.0), corner_radius: 3.0, fill_color: if active { accent } else { pk::DIM }, ..Default::default()
             });
             tree.add_child(tile, dot);
             tree.add_child(tiles, tile);
@@ -254,7 +230,7 @@ fn alignment(tree: &mut UiTree, state: &EditorState, body: UiNodeId, value: Opti
     }
     tree.add_child(line, grid);
     if !compact {
-        let caption = kit::text(tree, "LayoutAlignment::selection", name, 11.0, pk::IC_CANVAS, FontKind::Sans, None);
+        let caption = kit::text(tree, "LayoutAlignment::selection", name, 11.0, accent, FontKind::Sans, None);
         tree.add_child(line, caption);
     }
 }

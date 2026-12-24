@@ -60,7 +60,7 @@ pub(crate) fn input_role(world: &World, entity: Entity) -> Option<InputRole> {
 }
 
 fn shared(state: &EditorState, world: &World) -> Option<usize> {
-    let index = selected(world, state.inspected_entity()?);
+    let index = selected(world, state.active_inspected_entity()?);
     state.inspected_entities().iter().all(|&e| selected(world, e) == index).then_some(index)
 }
 
@@ -145,7 +145,7 @@ pub(crate) fn in_view(state: &EditorState) -> bool {
 }
 
 pub(crate) fn entries(state: &EditorState, world: &World) -> Vec<MenuEntry> {
-    if state.inspected_entity() != state.text_overflow_picker_owner
+    if state.active_inspected_entity() != state.text_overflow_picker_owner
         || !state.inspected_entities().iter().all(|&e| editable(state, world, e) && world.get::<UiText>(e).is_some() && input_role(world, e).is_none()) {
         return Vec::new();
     }
@@ -197,7 +197,7 @@ pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut 
             KeyCode::Home => 0,
             KeyCode::End => count - 1,
             KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space => {
-                if let (Some(i), Some(entity)) = (current, state.inspected_entity()) { command(&option(i), state, app, entity); }
+                if let (Some(i), Some(entity)) = (current, state.active_inspected_entity()) { command(&option(i), state, app, entity); }
                 else { state.close_menus(); }
                 return true;
             }
@@ -209,7 +209,7 @@ pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut 
     if state.open_menu != OpenMenu::None || state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || shift
         || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) { return false; }
     match state.canvas_controls.focus.as_deref() {
-        Some(PICK) => state.inspected_entity().filter(|e| editable(state, &app.world, *e)).is_some_and(|entity| command(PICK, state, app, entity)),
+        Some(PICK) => state.active_inspected_entity().filter(|e| editable(state, &app.world, *e)).is_some_and(|entity| command(PICK, state, app, entity)),
         Some(WRAP) => crate::inspector_2d_actions::handle_command(WRAP, state, app),
         Some(RAYCAST) => crate::inspector_2d_actions::handle_command(RAYCAST, state, app),
         Some(id) if tab_control(id) => crate::inspector_2d_actions::handle_command(&id.to_owned(), state, app),

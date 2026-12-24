@@ -156,7 +156,16 @@ impl Form<'_> {
         let Self { state, app, sec, enabled } = *self;
         let read = |e| app.world.get::<UiImage>(e).unwrap();
         let shape = header::common(state, app, |_, e| read(e).alpha_hit_threshold.is_some());
-        let reason = state.inspected_entities().iter().find_map(|&e| alpha::lock_reason(state, read(e)));
+        let reason = header::common(state, app, |_, e| alpha::lock_reason(state, read(e))).unwrap_or_else(|| {
+            let targets = state.inspected_entities();
+            let off = targets.iter().any(|&e| !read(e).raycast_target);
+            let filled = targets.iter().any(|&e| read(e).draw_mode == SpriteDrawMode::Filled);
+            Some(match (off, filled) {
+                (true, true) => "All images need Raycast Target and a mode other than Filled.",
+                (true, false) => "Enable Raycast Target for all.",
+                _ => "Some images use Filled mode.",
+            })
+        });
         let enabled = enabled && reason.is_none();
         Self { enabled, ..*self }.picker(tree, alpha::PICK, "Hit Shape", shape.map(|v| alpha::SHAPES[usize::from(v)]), OpenMenu::CanvasPicker);
         if shape == Some(true) {

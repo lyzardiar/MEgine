@@ -135,6 +135,7 @@ pub(super) fn plan(app: &App, label: &str, edit: Mutation) -> Option<Transaction
             let value = value.map(|value| SerializedAudioSource::from(&audio_source(value, previous)));
             SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value }
         }
+        Mutation::ResetSource(entity) => SceneOp::SetAudioSource { entity_bits: entity.to_bits(), value: Some(SerializedAudioSource::default()) },
         Mutation::Listener(entity, present) => SceneOp::SetAudioListener { entity_bits: entity.to_bits(), present },
         Mutation::Create { name, parent, source, position } => {
             crate::scene_ops::create::plan(app, parent, &name, LocalTransform::from_translation(Vec3::from_array(position)), |entity| {

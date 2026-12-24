@@ -24,6 +24,7 @@ pub(crate) const ELEMENT_FOLD: &str = "Fold_LayoutElement";
 pub(crate) const GROUP_MENU: &str = "CompMenu_LayoutGroup";
 pub(crate) const ELEMENT_MENU: &str = "CompMenu_LayoutElement";
 
+pub(crate) const GROUP_PICKERS: [&str; 4] = ["LayoutKindPickBtn", "LayoutStartCornerPickBtn", "LayoutStartAxisPickBtn", "LayoutConstraintPickBtn"];
 pub(crate) const KINDS: [&str; 3] = ["Horizontal", "Vertical", "Grid"];
 pub(crate) const CORNERS: [&str; 4] = ["Upper Left", "Upper Right", "Lower Left", "Lower Right"];
 pub(crate) const AXES: [&str; 2] = ["Horizontal", "Vertical"];
@@ -49,8 +50,8 @@ struct KindDraft {
 pub(crate) struct LayoutInspector {
     drafts: HashMap<Entity, KindDraft>,
     clamp: Option<(Entity, bool, &'static str, Instant)>,
-    aspect_picker_owner: Option<Entity>,
-    aspect_ratio_owner: Option<Entity>,
+    aspect_picker_owner: Option<Box<[Entity]>>,
+    aspect_ratio_owner: Option<Box<[Entity]>>,
 }
 
 impl LayoutInspector {
@@ -345,7 +346,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, entity: Entit
     if replace && state.numeric_draft == "—" || selection_value(state, app, field).is_none() { return true; }
     let override_field = override_index(field, false);
     let kind = if override_field.is_some() { Kind::LayoutElement } else { Kind::LayoutGroup };
-    if state.inspected_entities().iter().any(|&e| !components::editable(state, e, kind)) { return true; }
+    if state.inspected_entities().iter().any(|&e| !components::editable(state, e, kind) || crate::inspector_2d_actions::object_locked(state, &app.world, e)) { return true; }
     if !valid_number(field, &state.numeric_draft) {
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(field.into());

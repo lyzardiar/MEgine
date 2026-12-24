@@ -1,7 +1,7 @@
 //! AudioSource, AudioListener and shared bus readouts in the Inspector.
 
 use super::{actions, host, importer, importer_ui as ui, Bus, Clip, Owner, Playback, Source};
-use crate::{insp_widgets::component_header, kit, state::{EditorState, OpenMenu}, theme_ext::pk};
+use crate::{insp_widgets::{component_header, component_header_checkable, disable_checkbox}, kit, state::{EditorState, OpenMenu}, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
 use me_ui::icons::lucide as ic;
@@ -12,18 +12,30 @@ mod spatial;
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
     let source = actions::source(app, entity);
-    let listener = app.world.get::<me_audio::AudioListener>(entity).is_some();
-    if source.is_none() && !listener { return; }
+    let listener = app.world.get::<me_audio::AudioListener>(entity);
+    if source.is_none() && listener.is_none() { return; }
     if let Some(source) = &source {
         state.audio.focus_order.borrow_mut().push("Fold_Audio".into());
         let open = !state.fold_audio;
         component_header(tree, state, parent, "Fold_Audio", Some((ic::MUSIC, pk::IC_AUDIO)), "Audio Source", open, Some(("CompMenu_AudioSrc", ic::MORE_VERTICAL)));
         if open { build_source(tree, app, state, parent, entity, source, width); }
     }
-    if listener {
+    if let Some(listener) = listener {
+        let id = "AudioLstEnabledToggle";
+        let open = !state.audio.fold_listener;
         state.audio.focus_order.borrow_mut().push("Fold_AudioLst".into());
-        component_header(tree, state, parent, "Fold_AudioLst", Some((ic::BELL, pk::IC_AUDIO)), "Audio Listener", !state.audio.fold_listener, Some(("CompMenu_AudioLst", ic::MORE_VERTICAL)));
-        if !state.audio.fold_listener { spatial::build_listener(tree, app, state, parent, entity, width); }
+        let check = component_header_checkable(tree, state, parent, "Fold_AudioLst", id, listener.enabled,
+            Some((ic::BELL, pk::IC_AUDIO)), "Audio Listener", open, "CompMenu_AudioLst");
+        if state.is_playing || state.is_paused || state.locked_entities.contains(&entity.to_bits()) { disable_checkbox(tree, check); }
+        else {
+            state.audio.focus_order.borrow_mut().push(id.into());
+            if state.audio.keyboard.as_deref() == Some(id) {
+                let style = &mut tree.get_mut(check).unwrap().style;
+                style.border_width = 1.0;
+                style.border_color = pk::PINK;
+            }
+        }
+        if open { spatial::build_listener(tree, app, state, parent, entity, width); }
     }
     component_header(tree, state, parent, "Fold_AudioMixer", Some((ic::ACTIVITY, pk::IC_AUDIO)), "Audio Mixer", state.audio.mixer_open, None);
     state.audio.focus_order.borrow_mut().push("Fold_AudioMixer".into());

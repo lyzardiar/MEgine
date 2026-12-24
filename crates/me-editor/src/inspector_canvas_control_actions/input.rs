@@ -9,6 +9,7 @@ pub(super) fn choice(input: &UiInputField, id: &str) -> Option<usize> {
         "Drop_FieldContentType" => return TYPES.iter().position(|&v| v == input.content_type),
         "List_InputOnValueChanged" => &input.on_value_changed,
         "List_InputOnSubmit" => &input.on_submit,
+        "List_InputOnEndEdit" => &input.on_end_edit,
         _ => return None,
     };
     Some(match binding { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 })
@@ -25,8 +26,8 @@ pub(super) fn pick(input: &mut UiInputField, id: &str, index: usize) {
                 input.text = normalized_text(&options, &input.text);
             }
         }
-        "List_InputOnValueChanged" | "List_InputOnSubmit" => {
-            let binding = if id == "List_InputOnSubmit" { &mut input.on_submit } else { &mut input.on_value_changed };
+        "List_InputOnValueChanged" | "List_InputOnSubmit" | "List_InputOnEndEdit" => {
+            let binding = match id { "List_InputOnSubmit" => &mut input.on_submit, "List_InputOnEndEdit" => &mut input.on_end_edit, _ => &mut input.on_value_changed };
             *binding = match index {
                 1 => InputTextBinding::SyncText { target_name: String::new(), prefix: String::new() },
                 2 => InputTextBinding::ScriptCallback { fn_name: String::new() },

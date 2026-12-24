@@ -71,7 +71,9 @@ pub(crate) fn scene_create_entries(playing: bool, is_2d: bool) -> Vec<MenuEntry>
 pub(crate) fn component_entries(app: &App, entity: Option<Entity>, enabled: bool, state: &EditorState) -> [MenuEntry; 3] {
     let group_target = if state.open_menu == OpenMenu::Component { state.selected } else { entity };
     let group_editable = enabled && !state.is_playing && group_target.is_some_and(|e| !state.locked_entities.contains(&e.to_bits()));
-    let shared = |id, icon, kind| crate::inspector_actions::multi_components::entry(state, app, id, icon, kind);
+    let targets = crate::inspector_actions::multi_components::targets(state);
+    let targets = if targets.len() > 1 { targets } else { group_target.as_slice() };
+    let shared = |id, icon, kind| crate::inspector_actions::multi_components::entry_for(state, app, targets, id, icon, kind);
     let has_rect = group_editable && !state.is_paused && group_target.is_some_and(|e| app.world.get::<RectTransform>(e).is_some());
     let navigation = entity.is_some_and(|e| app.world.get::<me_scene::UiNavigation>(e).is_some());
     let control = |kind: crate::inspector_canvas_control_actions::Control| shared(kind.add_id(), kind.icon(), crate::state::CompKind::CanvasControl(kind));

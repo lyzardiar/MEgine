@@ -110,6 +110,7 @@ pub(crate) fn stored(state: &EditorState, app: &App, id: &str) -> String {
 pub(super) fn field_ops(state: &EditorState, app: &mut App, id: &str, draft: impl Fn(&World, Entity) -> Option<String>) -> Option<TransactionBatch> {
     let kind = field_kind(id)?;
     if !editable(state, &app.world, kind) || state.canvas_fields_folded.contains(kind.fold_id()) { return None; }
+    if id.starts_with("Input_InputEvent") && state.script_debug.paused.is_some() { return None; }
     let mut edits = ControlEdits::default();
     for &e in state.inspected_entities() {
         if id.starts_with("Input_InputEvent") { event_field(app.world.get::<UiInputField>(e)?, id)?; }

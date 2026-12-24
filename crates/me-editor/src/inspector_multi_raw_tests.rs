@@ -291,16 +291,23 @@ fn texture_drops_and_menus_require_the_original_inspected_group_and_asset_revisi
     let id = choice(&p, &path);
     let read = |p: &Probe| [pair[0], pair[1], other].map(|e| raw(p, e).clone());
     let before = read(&p);
+    let original_meta = crate::canvas_preview::asset_meta(&path).unwrap();
+    let replacement = me_asset::AssetMeta::for_path("assets/Replacement.png", me_asset::ImporterKind::TextureColor);
     for picker in [true, false] {
-        for reason in 0..4 {
-            if picker { p.click(PICK); } else { project_maps::drag_to_field(&mut p, &path, PICK); }
+        for reason in 0..5 {
+            if picker {
+                p.click(PICK);
+                assert!(visible(&p.tree(), &id));
+            } else { project_maps::drag_to_field(&mut p, &path, PICK); }
             match reason {
                 0 => select(&mut p, &[other, pair[1]]),
                 1 => p.state.refresh_assets(),
                 2 => p.tap(KeyCode::Escape),
-                _ => { p.state.locked_entities.insert(pair[0].to_bits()); }
+                3 => { p.state.locked_entities.insert(pair[0].to_bits()); }
+                _ => replacement.write(&path).unwrap(),
             }
             if picker { p.command(&id); p.command("RawImageTextureNone"); } else { p.release(); }
+            if reason == 4 { original_meta.write(&path).unwrap(); }
             p.state.locked_entities.clear();
             select(&mut p, &pair);
             assert_eq!(p.history(), (0, 0), "{picker} {reason}");

@@ -90,6 +90,13 @@ impl Drag {
     }
 }
 
+pub(super) fn spot_slider_origin(state: &EditorState, app: &App, entity: Entity) -> Option<SpotLight> {
+    // Normalizing either cone angle can change the other. Recompute both from the press.
+    if let Some(Drag { entity: owner, before: Value::Spot(light), .. }) = state.prefab_drag.as_ref().and_then(|session| session.light.as_ref())
+        && *owner == entity { return Some(*light); }
+    app.world.get::<SpotLight>(entity).copied()
+}
+
 pub(super) fn set_spot(state: &mut EditorState, app: &mut App, entity: Entity, light: SpotLight) {
     edit(state, app, entity, Value::Spot(light.normalized()));
 }

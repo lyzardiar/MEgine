@@ -12,6 +12,66 @@ fn assign(p: &mut Probe, path: &Path, map: MaterialMap, layer: u32) {
 }
 
 #[test]
+fn shared_renderer_menu_disables_remove_when_a_non_primary_mesh_has_a_skin() {
+    use crate::menu_engine::MenuEntry;
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Static"));
+    p.app.world.entity_mut(a).insert((MeshRenderer::default(), me_render::SkinnedMesh3D::default()));
+    p.app.world.entity_mut(b).insert(MeshRenderer::default());
+    p.state.select_entities(crate::selection::Selection::group(vec![a, b]), &p.app);
+    p.click("CompMenu_MeshRenderer");
+    let entries = crate::context_menus::build_component_context_menu(&p.state, &p.app);
+    assert!(entries.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: false, shortcut, .. } if id == "CompCtx_Remove" && shortcut == "Skinned Mesh requires a renderer")));
+    assert!(entries.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: true, .. } if id == "CompCtx_Reset")));
+    p.command("CompCtx_Remove");
+    assert!([a, b].iter().all(|&e| p.app.world.get::<MeshRenderer>(e).is_some()));
+    assert_eq!(p.history(), (0, 0));
+}
+
+#[test]
+fn project_picker_finds_mesh_and_texture_beyond_the_first_page() {
+    let mut p = Probe::empty(200.0);
+    let project = p.project();
+    p.app.world.entity_mut(p.entity).insert(MeshRenderer::default());
+    for n in 0..24 {
+        let dir = project.0.join(format!("assets/目录{n:02}"));
+        fs::create_dir(&dir).unwrap();
+        image::RgbaImage::new(1, 1).save(dir.join("wall.png")).unwrap();
+    }
+    p.state.refresh_assets();
+    let index = p.state.asset_index.iter().rposition(|e| e.name == "wall.png").unwrap();
+    let key = p.state.rel_path(&p.state.asset_index[index].path);
+    p.state.custom_textures = vec![(key.clone(), 22, false), (key.clone(), 23, true)];
+    p.click("AlbedoTexPickBtn");
+    let tree = p.tree();
+    assert!(crate::workspace::find_rect(&tree, &format!("PickAlbTex_Asset_{index}")).is_none());
+    p.input.cursor_px = center(rect(&tree, "SpriteGrid"));
+    let scroll = p.state.insp_scroll;
+    p.input.handle_wheel(winit::event::MouseScrollDelta::LineDelta(0.0, -6.0), Some(&tree), &mut p.state, &mut p.app);
+    assert_eq!(p.state.insp_scroll, scroll);
+    let page = p.tree();
+    assert!(crate::workspace::find_rect(&page, "PickAlbTex_None::label").is_none());
+    assert_eq!(node(&page, "PickAlbTex_None").accessible_label.as_deref(), Some("Clear reference"));
+    assert_eq!(node(&page, &format!("PickAlbTex_Asset_{index}")).accessible_label.as_deref(), Some(key.as_str()));
+    p.tap(KeyCode::Tab);
+    p.tap(KeyCode::End);
+    assert!(matches!(&node(&p.tree(), "SpriteBrowser::path").kind, WidgetKind::Label { text, .. } if text.ends_with(&key)));
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.mesh().albedo_tex, 22);
+    p.click("NormalTexPickBtn");
+    p.input.handle_ime_commit(&format!("{} wall", key.split('/').nth(1).unwrap()), &mut p.state);
+    assert_eq!(node(&p.tree(), &format!("PickNormTex_Asset_{index}")).accessible_label.as_deref(), Some(key.as_str()));
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.mesh().normal_tex, 23);
+    p.click("InspMeshField");
+    p.input.handle_ime_commit("capsule", &mut p.state);
+    p.tap(KeyCode::Enter);
+    assert_eq!(p.mesh().mesh_id, 3);
+    for _ in 0..3 { p.undo(); }
+    assert_eq!(p.mesh(), MeshRenderer::default());
+}
+
+#[test]
 fn project_maps_follow_only_material_edits_and_restore_as_one_transaction() {
     let mut p = Probe::empty(320.0);
     let project = p.project();

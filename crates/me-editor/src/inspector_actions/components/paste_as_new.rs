@@ -28,6 +28,12 @@ pub(crate) struct State {
     unavailable: Option<&'static str>,
 }
 
+impl State {
+    pub(in super::super) fn record_shared_copy(&mut self) {
+        *self = Self { revision: self.revision.wrapping_add(1), ..Self::default() };
+    }
+}
+
 pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kind: CompKind) {
     let world = &app.world;
     let unavailable = if state.is_playing
@@ -45,17 +51,30 @@ pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kin
     } else {
         None
     };
+    state.copied_multi_component = unavailable.is_none().then(|| super::super::multi_components::Value::read(app, owner, kind)).flatten().map(|value| (kind, value));
+    let runtime_only_clip = kind == CompKind::AudioSource && world.get::<me_audio::AudioSource>(owner).is_some_and(|source| !source.clip_id.is_empty())
+        && state.audio.copied_source.as_ref().is_some_and(|value| value.clip == me_audio::AudioClipRef::None);
     let clipboard = &mut state.component_paste_new;
     clipboard.kind = Some(kind);
     clipboard.revision = clipboard.revision.wrapping_add(1);
-    clipboard.unavailable = unavailable;
+    clipboard.unavailable = unavailable.or(runtime_only_clip.then_some("Copied source uses a runtime-only clip registration"));
 }
 
 pub(super) fn is_command(name: &str) -> bool {
     name.starts_with(COMMAND)
 }
 
+pub(crate) fn batch_kind(state: &EditorState, app: &App) -> Option<CompKind> {
+    use super::super::multi_components::{can_paste_new, exists};
+    let (kind, _) = state.copied_multi_component.as_ref()?;
+    let native = state.component_paste_new.kind == Some(*kind);
+    let targets = state.inspected_entities();
+    if native && (targets.len() == 1 || targets.iter().any(|&e| !exists(app, e, *kind) && plan(state, app, e).is_err())) { return None; }
+    can_paste_new(state, app).then_some(*kind)
+}
+
 fn menu_owner(state: &EditorState, app: &App) -> Result<Entity, &'static str> {
+    if state.inspected_entities().len() != 1 { return Err("Select a single GameObject"); }
     current_owner(state, app).ok_or("Reopen a component menu on the target")
 }
 
@@ -142,9 +161,9 @@ fn plan(
     let kind = state
         .component_paste_new
         .kind
-        .ok_or("Copy a component first")?;
-    if kind == CompKind::AudioSource {
-        return audio_plan(state, app, owner).map(|op| (kind, op));
+        .ok_or(if state.copied_multi_component.is_some() { "Copied component cannot be added here" } else { "Copy a component first" })?;
+    if matches!(kind, CompKind::AudioSource | CompKind::AudioListener) {
+        return audio_plan(state, app, owner, kind).map(|op| (kind, op));
     }
     if kind == CompKind::Transform {
         return Err("Every GameObject already has a Transform");
@@ -276,10 +295,13 @@ fn validate_camera(camera: &Camera3D) -> Result<(), &'static str> {
     Ok(())
 }
 
-fn audio_plan(state: &EditorState, app: &App, owner: Entity) -> Result<SceneOp, &'static str> {
+fn audio_plan(state: &EditorState, app: &App, owner: Entity, kind: CompKind) -> Result<SceneOp, &'static str> {
+    use crate::inspector_actions::multi_components::Value;
     use crate::state::audio::{self, Clip};
-    use me_audio::{AudioClipRef, AudioSource};
-    if app.world.get::<AudioSource>(owner).is_some() {
+    use me_audio::{AudioClipRef, AudioListener, AudioSource};
+    let listener = kind == CompKind::AudioListener;
+    let exists = if listener { app.world.get::<AudioListener>(owner).is_some() } else { app.world.get::<AudioSource>(owner).is_some() };
+    if exists {
         return Err("Already added");
     }
     if app.world.get::<PrefabInstanceNode>(owner).is_some_and(|node| !node.audio_tracked) {
@@ -287,6 +309,12 @@ fn audio_plan(state: &EditorState, app: &App, owner: Entity) -> Result<SceneOp, 
     }
     if audio::host(app).is_none() {
         return Err("Audio authoring is unavailable");
+    }
+    if listener {
+        let Some((CompKind::AudioListener, Value::AudioListener(value))) = &state.copied_multi_component else {
+            return Err("Copy an Audio Listener first");
+        };
+        return Ok(SceneOp::SetAudioListenerState { entity_bits: owner.to_bits(), value: Some(*value) });
     }
     let value = state
         .audio

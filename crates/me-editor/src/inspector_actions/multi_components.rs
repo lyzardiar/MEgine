@@ -306,7 +306,12 @@ pub(crate) fn target(state: &EditorState) -> Option<Entity> {
 }
 
 pub(crate) fn entry(state: &EditorState, app: &App, id: &str, icon: char, kind: Kind) -> MenuEntry {
-    let reason = selection::reason(state, app, targets(state), kind);
+    entry_for(state, app, targets(state), id, icon, kind)
+}
+
+pub(crate) fn entry_for(state: &EditorState, app: &App, entities: &[Entity], id: &str, icon: char, kind: Kind) -> MenuEntry {
+    let mut reason = selection::reason(state, app, entities, kind);
+    if kind == Kind::LayoutElement && entities.len() == 1 && reason == "Already added" { reason = ""; }
     let label = if kind == Kind::MeshRenderer { "Mesh Filter + Mesh Renderer" } else { kind.label() };
     item_ex(id, Some(icon), label, reason, reason.is_empty(), false)
 }
@@ -423,7 +428,8 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
 
 pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if name == "CompCtx_PasteNew" {
-        if can_paste_new(state, app) && let Some((kind, copy)) = state.copied_multi_component.clone() {
+        if super::components::paste_as_new::batch_kind(state, app).is_some() && let Some((kind, mut copy)) = state.copied_multi_component.clone() {
+            if let Value::Camera(camera) = &mut copy { camera.active = false; }
             selection::insert(state, app, state.inspected_entities().to_vec(), kind, copy, "Paste New");
         }
         return true;
@@ -432,7 +438,7 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     if matches!(kind, Kind::GraphicEffect(_)) { crate::inspector_graphic_effects::cancel(state); }
     let targets = state.inspected_entities();
     if targets.is_empty() || !targets.iter().all(|&t| exists(app, t, kind)) { return true; }
-    if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && targets.iter().any(|&t| app.world.get::<me_render::SkinnedMesh3D>(t).is_some()) {
+    if kind == Kind::MeshFilter && targets.iter().any(|&t| app.world.get::<me_render::SkinnedMesh3D>(t).is_some()) {
         state.status_message = "Mesh is bound to Skinned Mesh 3D. Use Rebind Model.".into();
         return true;
     }
@@ -443,6 +449,7 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     if name == "CompCtx_Copy" {
         if targets.len() == 1 {
             state.copied_multi_component = Value::read(app, e, kind).map(|value| (kind, value));
+            state.component_paste_new.record_shared_copy();
             state.log("INFO", format!("Copied {}", kind.label()));
         }
         return true;

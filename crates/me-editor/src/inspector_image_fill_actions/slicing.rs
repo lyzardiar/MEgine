@@ -17,7 +17,7 @@ pub(crate) fn visible(image: &UiImage) -> bool {
 }
 
 pub(crate) fn editable<'a>(state: &EditorState, app: &'a App, entity: Entity) -> Option<&'a UiImage> {
-    if state.is_playing || state.inspected_entity() != Some(entity) {
+    if state.is_playing || state.inspected_entities() != [entity] || state.inspected_entity() != Some(entity) {
         return None;
     }
     super::editable(state, app, entity).filter(|image| visible(image))

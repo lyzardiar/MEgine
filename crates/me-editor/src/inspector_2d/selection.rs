@@ -46,14 +46,14 @@ pub(crate) fn asset_editable(state: &EditorState, app: &App, picker: &str) -> bo
     let sprite = picker == "SpriteAssetPickBtn";
     let properties = [if sprite { SpriteFrame } else { ImageFrame }];
     !state.is_playing && !state.is_paused && !animated(state, app, &properties) && state.inspected_entities().iter().all(|&e| {
-        if state.locked_entities.contains(&e.to_bits()) { return false; }
+        if crate::inspector_2d_actions::object_locked(state, &app.world, e) { return false; }
         if sprite { app.world.get::<SpriteRenderer>(e).is_some() && app.world.get::<me_render::SpriteSkin2D>(e).is_none() }
         else { app.world.get::<UiImage>(e).is_some_and(|v| !v.has_render_texture()) }
     })
 }
 
 fn writable(state: &EditorState, app: &App, e: Entity, id: &str) -> bool {
-    if state.locked_entities.contains(&e.to_bits()) { return false; }
+    if crate::inspector_2d_actions::object_locked(state, &app.world, e) { return false; }
     let editing = !state.is_playing && !state.is_paused;
     if let Some(visible) = crate::canvas_binding_ui::selection::visible(&app.world, e, id) { return editing && visible; }
     match id {

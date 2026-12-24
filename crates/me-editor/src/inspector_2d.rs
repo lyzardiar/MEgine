@@ -79,15 +79,18 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     crate::inspector_event_trigger::build(tree, app, state, parent, entity);
     crate::canvas_layout_ui::build(tree, app, state, parent, entity);
     if let Some(sprite) = world.get::<SpriteRenderer>(entity)
-        && let Some(body) = section(tree, state, parent, FOLDS[1], "Sprite Renderer", ic::IMAGE, pk::IC_IMAGE)
+        && let Some(body) = sprite_section(tree, state, parent, sprite.enabled)
     {
-        checkbox_row(tree, body, "SpriteEnableToggle", "Enabled", sprite.enabled);
         let row = sprite_picker(tree, state, body, "SpriteAssetPickBtn", "Sprite", (sprite.sprite_guid, &sprite.sprite_path, sprite.sprite_slice_id));
-        action(tree, state, row, "SpritePingAssetBtn", "Locate");
+        let width = crate::insp_widgets::inspector_available_width(tree, body);
+        if width < 350.0 {
+            let locate = kit::icon_btn(tree, state, "SpritePingAssetBtn", ic::CROSSHAIR, 24.0, 14.0, false, pk::TEXT);
+            tree.get_mut(locate).unwrap().accessible_label = Some("Locate sprite in Project".into());
+            tree.add_child(row, locate);
+        } else { action(tree, state, row, "SpritePingAssetBtn", "Locate"); }
         swatch(tree, state, body, "OpenColor_Sprite", "Color", sprite.color);
         checkbox_row(tree, body, "SpriteFlipXToggle", "Flip X", sprite.flip_x);
         checkbox_row(tree, body, "SpriteFlipYToggle", "Flip Y", sprite.flip_y);
-        let width = crate::insp_widgets::inspector_available_width(tree, body);
         let (layer, order) = crate::inspector_sorting_group::renderer_scope(tree, state, body, world, entity, (&sprite.sorting_layer, sprite.order_in_layer), width);
         picker(tree, state, body, "SortingLayerPickBtn", layer, &sprite.sorting_layer);
         let order_controls = 64.0 + kit::text_btn_width("−", false, false).max(20.0) + kit::text_btn_width("+", false, false).max(20.0) + 16.0;
@@ -150,7 +153,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let tint = image.linear_gradient.and_then(|_| world.get_resource::<me_ui_bridge::CanvasRuntime>())
             .and_then(|runtime| runtime.effective_image_tint(world, entity)).unwrap_or(image.color);
         let alpha_unavailable = crate::inspector_image_fill::alpha::unavailable(world, entity, image);
-        crate::inspector_image_fill::build(tree, app, state, body, entity, image, None, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
+        crate::inspector_image_fill::build(tree, app, state, body, entity, image, preview_amount, world.get::<me_scene::UiMask>(entity).is_some_and(|mask| mask.enabled), alpha_unavailable, tint);
         if image.clip_children { clip_hints(tree, body, world, entity); }
         if !image.has_render_texture() { crate::render_texture_ui::image(tree, app, state, body, entity, image); }
         canvas_form::layout_properties(tree, app, state, body, entity, None);
@@ -415,7 +418,7 @@ fn anchor_preview(tree: &mut UiTree, id: &str, min: [f32; 2], max: [f32; 2], piv
 }
 
 pub(crate) fn finalize_rect_clamp(tree: &mut UiTree, app: &App, state: &EditorState) -> bool {
-    if !state.inspected_entity().is_some_and(|e| app.world.get::<RectTransform>(e).is_some()) { return false; }
+    if !state.active_inspected_entity().is_some_and(|e| app.world.get::<RectTransform>(e).is_some()) { return false; }
     let [Some(horizontal), Some(vertical)] = [node_named(tree, "RectHorizontalFields"), node_named(tree, "RectVerticalFields")] else { return false };
 
     let frame = app.world.resource::<me_ui_bridge::CanvasRuntime>().frame();
@@ -538,10 +541,18 @@ pub(crate) fn camera_fields(tree: &mut UiTree, app: &App, state: &EditorState, b
     }
 }
 
+fn sprite_section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, enabled: bool) -> Option<UiNodeId> {
+    let open = !state.canvas_fields_folded.contains(FOLDS[1]);
+    crate::insp_widgets::component_header_checkable(tree, state, parent, FOLDS[1], "SpriteEnableToggle", enabled, Some((ic::IMAGE, pk::IC_IMAGE)), "Sprite Renderer", open, "CompMenu_Sprite");
+    if !open { return None; }
+    let body = section_body(tree, "Fold_SpriteBody");
+    tree.add_child(parent, body);
+    Some(body)
+}
+
 pub(crate) fn section(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &'static str, title: &str, icon: char, color: [f32; 4]) -> Option<UiNodeId> {
     let open = !state.canvas_fields_folded.contains(id);
     let menu = match id {
-        "Fold_Sprite" => Some("CompMenu_Sprite"),
         "Fold_Canvas" => Some("CompMenu_Canvas"),
         "Fold_CanvasScaler" => Some("CompMenu_CanvasScaler"),
         "Fold_UiImage" => Some(crate::inspector_image_fill::gradient::MENU),

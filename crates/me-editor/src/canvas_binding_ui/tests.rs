@@ -95,6 +95,12 @@ impl Editor {
 
 fn rect(tree: &UiTree, id: &str) -> UiRect { find_rect(tree, id).unwrap_or_else(|| panic!("missing {id}")) }
 
+fn scaler_menu_row(editor: &Editor, index: usize) -> String {
+    let entries = crate::inspector_2d_actions::picker_entries(&editor.state, &editor.app);
+    let Some(crate::menu_engine::MenuEntry::Item { id, .. }) = entries.get(index) else { panic!("missing scaler option {index}") };
+    id.clone()
+}
+
 fn label_fits(tree: &UiTree, id: &str) -> String {
     let (_, node) = tree.iter().find(|(_, node)| node.name == id).unwrap_or_else(|| panic!("missing {id}"));
     let WidgetKind::Label { text, font_size } = &node.kind else { panic!("{id} is not a label"); };
@@ -360,9 +366,7 @@ fn screen_match_authoring_switches_modes_with_history_and_retains_archived_setti
     let current = |e: &Editor| *e.app.world.get::<CanvasScaler>(e.state.inspected_entity().unwrap()).unwrap();
     let pick = |e: &mut Editor, anchor: &str, index: usize| {
         e.click(anchor);
-        let items = crate::inspector_2d_actions::picker_entries(&e.state, &e.app);
-        let crate::menu_engine::MenuEntry::Item { id, .. } = &items[index] else { panic!("missing scale option") };
-        e.click(id);
+        e.click(&scaler_menu_row(e, index));
         assert_eq!(e.state.open_menu, OpenMenu::None);
     };
     let before = current(&editor);
@@ -402,6 +406,111 @@ fn screen_match_authoring_switches_modes_with_history_and_retains_archived_setti
 }
 
 #[test]
+fn multi_canvas_screen_match_preserves_each_scaler_and_undoes_as_a_group() {
+    use crate::inspector_2d_actions::{handle_command, screen_match::{MATCH, SCALE}};
+    use me_scene::{CanvasScaler, CanvasScaleMode as Scale};
+    let mut editor = Editor::new();
+    let owners = [(); 2].map(|()| {
+        editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+        editor.state.selected.unwrap()
+    });
+    assert_ne!(owners[0], owners[1]);
+    let before = [
+        CanvasScaler { scale_mode: Scale::Expand, reference_resolution: [900.0, 650.0], match_width_or_height: 0.25, scale_factor: 2.0 },
+        CanvasScaler { scale_mode: Scale::Shrink, reference_resolution: [1024.0, 768.0], match_width_or_height: 0.75, scale_factor: 4.0 },
+    ];
+    for (owner, scaler) in owners.into_iter().zip(before) { editor.app.world.entity_mut(owner).insert(scaler); }
+    editor.state.select_entities(crate::selection::Selection::group(owners.to_vec()), &editor.app);
+    editor.width(NARROW);
+    let current = |e: &Editor| owners.map(|owner| *e.app.world.get::<CanvasScaler>(owner).unwrap());
+    let depth = editor.history().0;
+    let tree = editor.tree();
+    assert_eq!(caption(&tree, &format!("{SCALE}::lbl")), "Scale With Screen Size");
+    assert_eq!(caption(&tree, &format!("{MATCH}::lbl")), "—");
+    assert!(find_rect(&tree, "CanvasEdit_RefResY").is_some());
+    assert!(find_rect(&tree, "CanvasEdit_CanvasMatch").is_none());
+
+    editor.click("CanvasEdit_RefResX");
+    assert_eq!(editor.focus(), Some("RefResX"));
+    editor.controls.route_key(EditorKeyInput { code: Some(KeyCode::Digit1), pressed: true, repeat: false, text: Some("1280") }, &mut editor.state, &mut editor.app, None);
+    editor.key(KeyCode::Enter, NO_MODS);
+    let resized = before.map(|s| CanvasScaler { reference_resolution: [1280.0, s.reference_resolution[1]], ..s });
+    assert_eq!(current(&editor), resized);
+    editor.click(SCALE);
+    editor.key(KeyCode::Enter, NO_MODS);
+    assert_eq!(current(&editor), resized);
+    assert_eq!(editor.history(), (depth + 1, 0));
+
+    editor.click(MATCH);
+    editor.click(&scaler_menu_row(&editor, 1));
+    let expanded = resized.map(|s| CanvasScaler { scale_mode: Scale::Expand, ..s });
+    assert_eq!(current(&editor), expanded);
+    assert_eq!(caption(&editor.tree(), &format!("{MATCH}::lbl")), "Expand");
+    editor.click(MATCH);
+    editor.key(KeyCode::ArrowDown, NO_MODS);
+    editor.key(KeyCode::Enter, NO_MODS);
+    let shrunk = resized.map(|s| CanvasScaler { scale_mode: Scale::Shrink, ..s });
+    assert_eq!(current(&editor), shrunk);
+    assert_eq!(caption(&editor.tree(), &format!("{MATCH}::lbl")), "Shrink");
+    assert_eq!(editor.history(), (depth + 3, 0));
+
+    editor.click(MATCH);
+    let row = scaler_menu_row(&editor, 0);
+    editor.state.locked_entities.insert(owners[0].to_bits());
+    assert!(handle_command(&row, &mut editor.state, &mut editor.app));
+    assert_eq!(current(&editor), shrunk);
+    assert_eq!(editor.history(), (depth + 3, 0));
+    editor.state.close_menus();
+    editor.state.locked_entities.remove(&owners[0].to_bits());
+    for expected in [expanded, resized, before] {
+        editor.key(KeyCode::KeyZ, Mods::CONTROL);
+        assert_eq!(current(&editor), expected);
+    }
+    assert_eq!(editor.history(), (depth, 3));
+}
+
+#[test]
+fn multi_canvas_scaler_ignores_rows_from_expired_popups() {
+    use crate::inspector_2d_actions::{handle_command, screen_match::{MATCH, SCALE}};
+    use me_scene::{CanvasScaleMode as Scale, CanvasScaler};
+    let mut editor = Editor::new();
+    let [a, b, c] = [(); 3].map(|()| {
+        editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
+        editor.state.selected.unwrap()
+    });
+    assert!(a != b && a != c && b != c);
+    let read = |e: &Editor| [a, b, c].map(|owner| *e.app.world.get::<CanvasScaler>(owner).unwrap());
+    let original = read(&editor);
+    let depth = editor.history().0;
+
+    for (anchor, mode) in [(MATCH, Scale::Expand), (SCALE, Scale::ConstantPixelSize)] {
+        editor.state.select_entities(crate::selection::Selection::group(vec![a, b]), &editor.app);
+        editor.click(anchor);
+        let old = scaler_menu_row(&editor, 1);
+        editor.state.close_menus();
+        editor.click(anchor);
+        let reopened = scaler_menu_row(&editor, 1);
+        assert_ne!(old, reopened);
+        assert!(handle_command(&old, &mut editor.state, &mut editor.app));
+        assert_eq!(read(&editor), original);
+
+        editor.state.select_entities(crate::selection::Selection::group(vec![c, b]), &editor.app);
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
+        assert!(handle_command(&reopened, &mut editor.state, &mut editor.app));
+        assert_eq!(read(&editor), original);
+        assert_eq!(editor.history().0, depth);
+
+        editor.click(anchor);
+        editor.click(&scaler_menu_row(&editor, 1));
+        let [first, last, outside] = original;
+        assert_eq!(read(&editor), [first, CanvasScaler { scale_mode: mode, ..last }, CanvasScaler { scale_mode: mode, ..outside }]);
+        assert_eq!(editor.history(), (depth + 1, 0));
+        editor.key(KeyCode::KeyZ, Mods::CONTROL);
+        assert_eq!(read(&editor), original);
+    }
+}
+
+#[test]
 fn screen_match_expired_menu_does_not_write_to_a_different_canvas() {
     use crate::inspector_2d_actions::{self, screen_match::MATCH};
     use me_scene::CanvasScaler;
@@ -409,14 +518,13 @@ fn screen_match_expired_menu_does_not_write_to_a_different_canvas() {
     editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
     editor.select_canvas();
     editor.click(MATCH);
-    let items = inspector_2d_actions::picker_entries(&editor.state, &editor.app);
-    let crate::menu_engine::MenuEntry::Item { id, .. } = &items[1] else { panic!("missing expand") };
+    let id = scaler_menu_row(&editor, 1);
     editor.state.close_menus();
     let other = editor.app.world.spawn((UiCanvas::default(), CanvasScaler::default())).id();
     editor.state.select_entity(Some(other), &editor.app);
     editor.tree();
     let depth = editor.history();
-    assert!(inspector_2d_actions::handle_command(id, &mut editor.state, &mut editor.app));
+    assert!(inspector_2d_actions::handle_command(&id, &mut editor.state, &mut editor.app));
     assert_eq!(editor.app.world.get::<CanvasScaler>(other).copied(), Some(CanvasScaler::default()));
     assert_eq!(editor.history(), depth);
 }

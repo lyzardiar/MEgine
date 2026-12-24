@@ -16,7 +16,6 @@ impl EditorState {
         if crate::inspector_2d::sprite_browser::active(self) { self.ime_preedit.clear(); }
         self.sprite_browser = Default::default();
         self.raw_image_picker = None;
-        self.raw_image_texture_picker = None;
         self.color_wheel.reset_interaction();
         if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
@@ -42,7 +41,7 @@ impl EditorState {
             self.canvas_controls.focus = None;
         }
         self.component_search = Default::default();
-        self.inspector_folds.menu_owner = None;
+        self.inspector_folds.menu_targets = None;
         self.component_menu_owner = None;
         self.skin2d.joint_picker = None;
         self.open_menu = OpenMenu::None;

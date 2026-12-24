@@ -85,7 +85,7 @@ impl Form<'_> {
         for (color, label) in [(CanvasColor::InputNormal, "Normal Color"), (CanvasColor::InputFocused, "Focused Color"), (CanvasColor::InputDisabled, "Disabled Color")] {
             self.canvas_color(tree, color, label);
         }
-        for (index, label, key) in [(3, "On Value Changed", "Changed"), (4, "On Submit", "Submit")] {
+        for (index, label, key) in [(3, "On Value Changed", "Changed"), (4, "On Submit", "Submit"), (5, "On End Edit", "EndEdit")] {
             let (id, options) = ENUMS[index];
             let choice = selection::choice(state, app, id);
             let sec = crate::inspector_style::event(tree, self.sec, id, label);

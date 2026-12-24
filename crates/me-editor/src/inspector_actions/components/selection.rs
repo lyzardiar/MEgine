@@ -7,7 +7,7 @@ pub(crate) fn targets(state: &EditorState) -> &[Entity] {
 
 pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: Kind) -> &'static str {
     if entities.is_empty() { return "Select a GameObject"; }
-    if state.is_playing || state.is_paused { return "Read-only while playing"; }
+    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { return "Read-only while playing"; }
     if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { return "Cannot add separately"; }
     let mut missing = false;
     for &e in entities {
@@ -52,6 +52,10 @@ pub(crate) fn replace_reason(state: &EditorState, app: &App, kind: Kind) -> &'st
 pub(crate) fn remove_reason(state: &EditorState, app: &App, kind: Kind) -> &'static str {
     for &e in state.inspected_entities() {
         match kind {
+            Kind::MeshRenderer => {
+                let reason = super::super::components::remove_reason(state, app, e, kind);
+                if !reason.is_empty() { return reason; }
+            }
             Kind::UiImage if app.world.get::<UiButton>(e).is_some() => return "Required by Button",
             Kind::UiImage if app.world.get::<me_scene::UiMask>(e).is_some() => return "Required by Mask",
             Kind::CanvasScaler if exists(app, e, Kind::UiCanvas) => return "Required by Canvas",
@@ -84,9 +88,9 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::AspectRatioFitter => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::aspect::FOLD); }
         Kind::Standard(control) => { state.canvas_fields_folded.remove(control.header().0); }
         Kind::CanvasControl(control) => { state.canvas_fields_folded.remove(control.fold_id()); }
-        Kind::DirectionalLight => state.fold_light = false,
-        Kind::PointLight => { state.canvas_fields_folded.remove("Fold_PointLight"); }
-        Kind::SpotLight => { state.canvas_fields_folded.remove("Fold_SpotLight"); }
+        Kind::DirectionalLight => state.fold_directional_light = false,
+        Kind::PointLight => state.fold_point_light = false,
+        Kind::SpotLight => state.fold_light = false,
         Kind::Camera => state.fold_camera = false,
         Kind::RigidBody => state.fold_rigidbody = false,
         Kind::Collider => state.fold_collider = false,
@@ -114,7 +118,13 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>,
         return;
     }
     let reason = reason(state, app, &entities, kind);
+    if kind == Kind::LayoutElement && entities.len() == 1 && reason == "Already added" { expand(state, kind); return; }
     if !reason.is_empty() { state.status_message = reason.into(); return; }
+    if matches!(kind, Kind::AudioSource | Kind::AudioListener) {
+        let missing = entities.into_iter().filter(|&e| !exists(app, e, kind)).collect::<Vec<_>>();
+        audio::actions::add(state, app, missing, kind == Kind::AudioListener);
+        return;
+    }
     let Some(mut value) = Value::defaults(kind) else { return; };
     match &mut value {
         Value::LayoutGroup(group) => group.kind = crate::canvas_layout_actions::kind_named(&id[6..]).unwrap(),
@@ -244,15 +254,37 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         if let Some(e) = state.inspected_entity() { context(if id.starts_with("Remove") { "CompCtx_Remove" } else { "CompCtx_Reset" }, state, app, e); }
         return true;
     }
+    use crate::inspector_actions::{components, physics};
+    if id == "CompCtx_PasteNew" {
+        let owner = if state.open_menu == OpenMenu::AddComponent {
+            crate::component_search::add_component_current(state).then(|| state.inspected_entities().last().copied()).flatten()
+        } else { components::current_owner(state, app) };
+        if let Some(e) = owner { context(id, state, app, e); }
+        return true;
+    }
     if state.inspected_entities().len() <= 1 { return false; }
-    if crate::inspector_actions::physics::pick(state, app, id) { return true; }
+    let picker = match id {
+        "P2BodyKind" => Some((Kind::RigidBody2D, OpenMenu::CanvasPicker, "P2BodyKind")),
+        "P2Shape" => Some((Kind::Collider2D, OpenMenu::CanvasPicker, "P2Shape")),
+        "P2Direction" => Some((Kind::Collider2D, OpenMenu::CanvasPicker, "P2Direction")),
+        "RbKindPickBtn" => Some((Kind::RigidBody, OpenMenu::BodyKindPick, "RbKindPickBtn")),
+        "ColShapePickBtn" => Some((Kind::Collider, OpenMenu::ColliderShapePick, "ColShapePickBtn")),
+        _ => None,
+    };
+    if let Some((kind, menu, anchor)) = picker {
+        if state.inspected_entities().iter().all(|&e| editable(state, e, kind) && components::blocked(state, app, e).is_empty() && physics::enabled(app, e, kind, id)) {
+            components::MenuOwner::bind_shared_picker(state, menu, anchor);
+        }
+        return true;
+    }
+    if physics::pick(state, app, id) { return true; }
     if let Some(flag) = FLAGS.iter().find(|flag| flag.id == id) {
         toggle(flag, state, app);
         return true;
     }
     if (id.starts_with("CompMenu_") || id.starts_with("Menu_") || matches!(id, "P2BodyMenu" | "P2ColliderMenu"))
         && let Some(kind) = crate::inspector_actions::comp_from_trigger(id).filter(|&k| supports(k)) {
-        state.context_comp = Some(kind);
+        components::set_context(state, kind);
         state.context_anchor_id = id.into();
         state.open_menu = OpenMenu::CompContext;
         return true;
@@ -260,9 +292,10 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
     let command = match id {
         "P2RemoveBody" => { state.context_comp = Some(Kind::RigidBody2D); "CompCtx_Remove" }
         "P2RemoveCollider" => { state.context_comp = Some(Kind::Collider2D); "CompCtx_Remove" }
-        "CompCtx_Reset" | "CompCtx_Paste" | "CompCtx_Copy" | "CompCtx_Remove" | "CompCtx_PasteNew" => id,
+        "CompCtx_Reset" | "CompCtx_Paste" | "CompCtx_Copy" | "CompCtx_Remove" => id,
+        "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" => id,
         _ => return false,
     };
-    if let Some(e) = state.inspected_entity() { context(command, state, app, e); }
+    if let Some(e) = components::current_owner(state, app) { context(command, state, app, e); }
     true
 }

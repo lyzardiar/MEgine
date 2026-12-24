@@ -181,9 +181,9 @@ fn prefab_locate_expands_mesh_section_camera_and_light_and_reveals_the_real_cont
         ("mesh.uv_offset", "Fold_Material", "Scrub_UvOff_X"),
         ("dir_light.color", "Fold_DirLight", "OpenColor_DirLight"),
         ("point_light.color", "Fold_PointLight", "OpenColor_PointLight"),
-        ("spot_light.color", "Fold_SpotLight", "Slider_SpotRed"),
+        ("spot_light.color", "Fold_SpotLight", "OpenColor_Spot"),
         ("camera.clear_color", "Fold_Camera", "OpenColor_Camera"),
-        ("camera.fov_y_degrees", "Fold_Camera", "Slider_CamFov"),
+        ("camera.fov_y_degrees", "Fold_Camera", "Slider_CamFov_Val"),
     ] {
         e.state.fold_mesh_filter = true;
         e.state.fold_mesh = true;
@@ -203,15 +203,15 @@ fn prefab_locate_expands_mesh_section_camera_and_light_and_reveals_the_real_cont
             }
         }
         if key == "spot_light.color" {
-            for id in ["Slider_SpotGreen_Row::ovr_bar", "Slider_SpotBlue_Row::ovr_bar"] {
-                assert!(find_rect(&tree, id).is_some(), "{id}");
-            }
+            assert!(find_rect(&tree, "SpotColorRow::ovr_bar").is_some());
+            assert_eq!(tree.iter().filter(|(_, node)| node.name == "RevertField_spot_light.color").count(), 1);
         }
     }
     assert_eq!(e.history(), history);
     e.edit("camera.projection", &CameraProjection::Orthographic);
     let tree = e.jump("camera.fov_y_degrees", "Fold_Camera");
     assert!(find_rect(&tree, "Slider_CamFov").is_none());
+    assert!(find_rect(&tree, "Slider_CamFov_Val").is_none());
     assert_eq!(e.app.world.get::<Camera3D>(e.member).unwrap().projection, CameraProjection::Orthographic);
 }
 
@@ -248,7 +248,7 @@ fn prefab_locate_right_click_and_keyboard_revert_one_field_with_history_and_lock
     e.press(KeyCode::Enter, false);
     assert_eq!(e.history(), before + 2);
     e.tree(300.0);
-    assert_eq!(prefab_ops::keyboard_target(&e.state).as_deref(), Some("Slider_Metallic"));
+    assert_eq!(prefab_ops::keyboard_target(&e.state).as_deref(), Some("Slider_Metallic_Val"));
     assert_eq!(e.app.world.get::<MeshRenderer>(e.member).unwrap().metallic, 0.1);
 }
 
@@ -258,10 +258,11 @@ fn prefab_locate_stale_controls_and_repeated_delete_cannot_revert_another_record
     e.edit("camera.fov_y_degrees", &75.0_f32);
     e.edit("camera.near", &0.12_f32);
     assert!(crate::prefab_input::edit(&mut e.state, &mut e.app, e.peer, "camera.near", &0.4_f32));
-    e.jump("camera.near", "Slider_CamNear");
+    let old = e.jump("camera.near", "Slider_CamNear_Val");
     e.state.select_entity(Some(e.peer), &e.app);
     let before = e.history();
-    assert!(!prefab_ops::right_click("Slider_CamNear", &mut e.state, &mut e.app, [5.0, 25.0]));
+    e.click_control(&old, "Slider_CamNear_Val", MouseButton::Right);
+    assert_ne!(e.state.open_menu, OpenMenu::PrefabFieldContext);
     e.click("RevertField_camera.near");
     assert_eq!(e.history(), before);
 
@@ -311,8 +312,10 @@ fn prefab_locate_field_context_expires_when_undo_replaces_the_value() {
     let mut e = Editor::new();
     e.edit("camera.near", &0.28_f32);
     e.edit("camera.near", &0.41_f32);
-    e.jump("camera.near", "Slider_CamNear");
-    assert!(prefab_ops::right_click("Slider_CamNear", &mut e.state, &mut e.app, [10.0, 30.0]));
+    let tree = e.jump("camera.near", "Slider_CamNear_Val");
+    e.click_control(&tree, "Slider_CamNear_Val", MouseButton::Right);
+    assert_eq!(e.state.open_menu, OpenMenu::PrefabFieldContext);
+    assert_eq!(e.state.prefab_ui.target.as_deref(), Some("camera.near"));
     e.state.undo(&mut e.app).unwrap();
     let before = e.history();
     e.click("FieldCtx_RevertField");

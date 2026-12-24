@@ -180,7 +180,7 @@ impl EditorInputController {
             if marker.is_some() {
                 if btn_state.is_pressed() && state.ime_preedit.is_empty() {
                     let name = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
-                    if state.open_menu == OpenMenu::AddComponent && name == crate::component_search::INPUT {
+                    if crate::component_search::active(state.open_menu) && name == crate::component_search::INPUT {
                         crate::component_search::place_caret(tree, state, self.cursor_px[0]);
                     } else if !crate::controls_ctx::press_submenu(&name, state) {
                         state.context_pos = self.cursor_px;
@@ -329,10 +329,10 @@ impl EditorInputController {
                     crate::inspector_ik2d::hover_target(state, app, None, entity);
                     if crate::inspector_ik2d::drop_target(state, app, &hit, entity) || crate::inspector_camera_follow_2d::input::drop_target(state, app, &hit, entity) || crate::inspector_components::physics_3d::drop_joint_body(state, app, &hit, entity) || crate::physics_2d::drop_joint_body(state, app, &hit, entity, stable_id) || crate::canvas_nav_actions::drop_entity(state, app, &hit, entity) || crate::inspector_virtual_list_actions::drop_entity(state, app, &hit, entity) || crate::inspector_canvas_control_actions::drop_entity(state, app, &hit, entity) || crate::inspector_panel::script_assets::drop_entity(tree, self.cursor_px, state, app, &hit, entity, script_drop_owner) || crate::timeline_2d_actions::drop_entity(state, app, &hit, entity) {
                         state.hier_drop_target = None;
-                    } else if hit == "CanvasCameraPickBtn"
-                        && let Some(canvas) = camera_canvas
-                    {
-                        crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
+                    } else if hit == crate::canvas_binding_ui::CAMERA_PICKER {
+                        if camera_canvas.as_deref() == Some(state.inspected_entities()) && let Some(canvas) = state.active_inspected_entity() {
+                            crate::canvas_binding_ui::bind_camera(state, app, canvas, Some(entity));
+                        }
                         state.hier_drop_target = None;
                     } else { crate::hierarchy_reparent::finish(tree, state, app, entity, self.cursor_px, &hit); }
                     crate::hierarchy_reparent::clear(state);
@@ -358,7 +358,7 @@ impl EditorInputController {
                 Some(ActiveDrag::BoneRotate(drag)) => drag.finish(state, true),
                 Some(ActiveDrag::Timeline2d(drag)) => crate::timeline_2d_actions::finish_pointer(drag, state),
                 Some(ActiveDrag::SpriteSlice(drag)) => crate::sprite_slice_editor::finish_drag(state, *drag, self.cursor_px),
-                Some(ActiveDrag::AudioAsset { source, path, start, double }) => crate::state::audio::input::finish_asset_pointer(tree, self.cursor_px, state, app, source.as_deref(), path, start, double, renderer),
+                Some(ActiveDrag::AudioAsset { source, pointer }) => pointer.finish(tree, self.cursor_px, state, app, source.as_deref(), renderer),
                 Some(ActiveDrag::SpriteAsset { source, path, key, folder, deferred_click, inspector, start, moved }) => {
                     sprite_asset::finish_drag(source, path, key, folder, deferred_click, inspector, start, moved, self.cursor_px, tree, state, app, renderer);
                 }
@@ -491,6 +491,8 @@ impl EditorInputController {
             }
             return;
         }
+        if matches!(button, MouseButton::Left | MouseButton::Right)
+            && !crate::inspector_actions::components::pointer_header_current(tree, state, &name, button == MouseButton::Right) { return; }
         if button == MouseButton::Right {
             if state.open_menu == OpenMenu::SceneContext { state.close_menus(); }
             crate::canvas_layout_actions::aspect::cancel_ratio(state); crate::inspector_panel::script_input::blur(state, app);
@@ -501,11 +503,6 @@ impl EditorInputController {
             return;
         }
 
-        if crate::inspector_canvas_control_actions::Control::from_menu(&name).is_some()
-            && !crate::inspector_canvas_control_actions::menu::header_current(tree, state)
-        {
-            return;
-        }
         if crate::inspector_actions::components::command_is_item(&name) {
             // A queued pointer event can still refer to the previous popup's hit tree.
             if !crate::inspector_actions::components::pointer_menu_current(tree, state) { return; }
@@ -732,10 +729,9 @@ impl EditorInputController {
                 state.pick_entity(app, Some(entity), FocusPanel::Hierarchy, self.modifiers.control_key(), self.modifiers.shift_key());
                 return;
             }
-            let camera_canvas = state.inspected_entity().filter(|&canvas| {
-                app.world.get::<me_render::Camera3D>(entity).is_some() && app.world.get::<me_scene::UiCanvas>(canvas)
-                    .is_some_and(|canvas| canvas.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)
-            });
+            let camera_canvas = (app.world.get::<me_render::Camera3D>(entity).is_some() && state.active_inspected_entity().is_some()
+                && state.inspected_entities().iter().all(|&e| app.world.get::<me_scene::UiCanvas>(e).is_some_and(|c| c.render_mode != me_scene::CanvasRenderMode::ScreenSpaceOverlay)))
+                .then(|| state.inspected_entities().into());
             let script_drop_owner = crate::inspector_panel::script_assets::entity_drop_owner(tree, state);
             let deferred_script_click = (script_drop_owner.is_some() && !state.inspector_locked).then_some(dbl);
             let preserve_inspector = state.selected_entities().len() > 1 && state.selected_entities().contains(&entity)
@@ -756,8 +752,8 @@ impl EditorInputController {
                 if kind.ends_with("_Val") {
                     crate::inspector_actions::begin_number_edit(state, app, kind);
                 } else if kind.starts_with("Uv") {
-                    if matches!(owner, material_inspector::Target::Asset(_)) {
-                        let initial = crate::inspector_actions::fields::read(state, app, kind);
+                    if matches!(owner, material_inspector::Target::Asset(_)) || state.inspected_entities().len() > 1 {
+                        let initial = if matches!(owner, material_inspector::Target::Asset(_)) { crate::inspector_actions::fields::read(state, app, kind) } else { None };
                         crate::prefab_input::begin(state, app);
                         self.active_drag = Some(ActiveDrag::ScrubUv { owner: Some(owner), kind: kind.into(), start_x: self.cursor_px[0], initial });
                     } else if let Some(e) = state.inspected_entity() && material::begin_uv(state, app, e, kind) {
@@ -885,7 +881,7 @@ impl EditorInputController {
             "SceneGizmoTypesBtn" => Some(OpenMenu::SceneGizmoTypes),
             "GameDisplayLbl" => Some(OpenMenu::GameCamera),
             "GameAspectBtn" => Some(OpenMenu::GameAspect),
-            "RectAnchorPresetBtn" if state.inspected_entity().is_some_and(|e| crate::canvas_layout_actions::driven_parent(app, e).is_none()) => Some(OpenMenu::AnchorPreset),
+            "RectAnchorPresetBtn" if crate::inspector_2d::selection::enabled(state, app, "RectAnchorPresetBtn") => Some(OpenMenu::AnchorPreset),
             _ => None,
         };
         if let Some(m) = menu_for {
@@ -917,6 +913,8 @@ impl EditorInputController {
         }
         if crate::inspector_actions::folds::is_command(&name)
             || matches!(name.as_str(), crate::inspector_lod_group::RESET | crate::inspector_lod_group::REMOVE)
+            || state.open_menu == OpenMenu::ColorPicker && name.starts_with("ColorSwatch_")
+                && (state.canvas_color_owner.is_some() || state.skin_ui.mesh_menu_owner.is_some_and(|(menu, _)| menu == OpenMenu::ColorPicker))
             || crate::inspector_particle_2d::flipbook_actions::keep_menu(state, &name)
             || crate::inspector_ik2d::keep_picker_open(state, &name) || crate::inspector_panel::line_renderer_2d::keep_color_menu(state, &name) || crate::inspector_raw_image::keep_menu(state, &name) || crate::inspector_2d::inspector_sprite_shape_2d::actions::keep_menu(state, &name) {
             handle_unity_command(&name, state, app, renderer.as_deref_mut());

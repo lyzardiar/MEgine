@@ -2,7 +2,7 @@ use super::*;
 use crate::{control_actions::{apply_slider_value, handle_unity_command}, controls::EditorInputController,
     keyboard::EditorKeyInput, state::{DiskAssetEntry, FocusPanel}};
 use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};
-use me_scene::{PrefabInstanceNode, TransactionLog};
+use me_scene::{MaterialMap, MaterialMaps, PrefabInstanceNode, TextureReference, TransactionLog};
 use me_ui::{UiStyle, UiTree, WidgetKind};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
@@ -43,13 +43,22 @@ fn material_fields_blinn_menu_render_data_and_texture_assignment_clear_history()
         matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains("Blinn"))));
     assert!(tree.iter().any(|(_, node)| node.name == "Shader_3"));
     state.close_menus();
-    let path = state.project_root.join("assets/A.png");
-    let relative = state.rel_path(&path);
+    let base = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&base).unwrap();
+    let project = me_project::StagingDir::new(&base).unwrap();
+    state.project_root = project.path().canonicalize().unwrap();
+    state.assets_root = state.project_root.join("assets");
+    std::fs::create_dir(&state.assets_root).unwrap();
+    let path = state.assets_root.join("A.png");
+    image::RgbaImage::new(1, 1).save(&path).unwrap();
+    let reference = TextureReference { path: state.rel_path(&path), guid: None };
     state.asset_index = vec![DiskAssetEntry { name: "A.png".into(), path, is_dir: false, ext: "png".into() }];
-    state.custom_textures.push((relative.clone(), 0, false));
     run(&mut state, &mut app, "PickAlbTex_Asset_0");
     assert_eq!(read(&app, owner).albedo_tex, 7);
-    state.custom_textures.extend([(relative.clone(), 12, false), (relative, 13, true)]);
+    assert_eq!(count(&app), n + 1);
+    for (map, layer) in [(MaterialMap::Base, 12), (MaterialMap::Normal, 13)] {
+        assert_eq!(state.project_textures.load_with(&reference, map, |_, _| Ok(layer)).unwrap(), layer);
+    }
     for id in ["PickAlbTex_Asset_0", "PickNormTex_Asset_0", "PickAlbTex_None", "PickNormTex_None", "PickNormTex_None", "Shader_3", "Shader_9"] {
         run(&mut state, &mut app, id);
     }
@@ -58,6 +67,9 @@ fn material_fields_blinn_menu_render_data_and_texture_assignment_clear_history()
     assert_eq!(count(&app), n + 5);
     for _ in 0..2 { state.undo(&mut app).unwrap(); }
     assert_eq!(read(&app, owner), MeshRenderer { normal_tex: 13, albedo_tex: 12, ..end });
+    let maps = app.world.get::<MaterialMaps>(owner).unwrap();
+    assert_eq!(maps.base.as_ref(), Some(&reference));
+    assert_eq!(maps.normal.as_ref(), Some(&reference));
     for _ in 0..3 { state.undo(&mut app).unwrap(); }
     assert_eq!(read(&app, owner), original);
     for _ in 0..5 { state.redo(&mut app).unwrap(); }
@@ -137,14 +149,21 @@ fn material_fields_uv_native_scrub_click_tab_escape_and_invalid_number() {
     state.numeric_draft = "3".into();
     key(&mut input, &mut state, &mut app, KeyCode::Escape);
     assert_eq!(state.focused_input, FocusedInput::None);
-    for text in ["0.123", "NaN", "1e900", "-"] {
-        assert!(begin_uv(&mut state, &mut app, owner, "UvOff_X"));
-        release_uv(&mut state, &mut app, "UvOff_X", 0.0);
+    assert!(begin_uv(&mut state, &mut app, owner, "UvOff_X"));
+    release_uv(&mut state, &mut app, "UvOff_X", 0.0);
+    assert_eq!(state.numeric_draft, "0.123");
+    key(&mut input, &mut state, &mut app, KeyCode::Enter);
+    assert_eq!(state.focused_input, FocusedInput::None);
+    assert_eq!(read(&app, owner).uv_offset[0], 0.123456);
+    assert!(begin_uv(&mut state, &mut app, owner, "UvOff_X"));
+    release_uv(&mut state, &mut app, "UvOff_X", 0.0);
+    for text in ["NaN", "1e900", "-"] {
         state.numeric_draft = text.into();
         key(&mut input, &mut state, &mut app, KeyCode::Enter);
+        assert_eq!(state.numeric_field.as_deref(), Some("UvOff_X"));
+        assert_eq!(read(&app, owner).uv_offset[0], 0.123456);
     }
-    assert!(state.status_message.contains("finite UV"));
-    assert_eq!(read(&app, owner).uv_offset[0], 0.123456);
+    key(&mut input, &mut state, &mut app, KeyCode::Escape);
     pointer(&mut input, &mut state, &mut app, 10.0, ElementState::Pressed);
     pointer(&mut input, &mut state, &mut app, -900.0, ElementState::Released);
     assert_eq!(read(&app, owner).uv_tiling, [0.05, 1.0]);

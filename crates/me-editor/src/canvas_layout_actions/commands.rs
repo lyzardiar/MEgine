@@ -106,7 +106,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
     if (name.starts_with("Layout") || name.starts_with("CanvasEdit_Layout")
         || name.starts_with("CanvasPick_Layout") || name.starts_with("Add2D_Layout")
         || matches!(name, "RectEditPrefSizeBtn" | "RectConvertPointAnchorBtn"))
-        && crate::inspector_2d_actions::object_locked(state, &app.world, entity) { return true; }
+        && state.inspected_entities().iter().any(|&e| crate::inspector_2d_actions::object_locked(state, &app.world, e)) { return true; }
     if aspect::handle(name, state, app, entity) || content_fit::handle(name, state, app, entity) { return true; }
     match name {
         GROUP_FOLD | ELEMENT_FOLD => {
@@ -119,6 +119,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
             state.context_comp = crate::inspector_actions::comp_from_trigger(name);
         }
         "LayoutMenu_BakeToRects" => {
+            if state.inspected_entities().len() != 1 { return true; }
             if bake(state, app, entity).is_none() { state.status_message = "Layout preview is unavailable for Bake".into(); }
         }
         "LayoutElemMenu_Reset" | "LayoutElemMenu_Remove" | "LayoutMenu_Reset" | "LayoutMenu_Remove" => {
@@ -144,11 +145,10 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App,
             if state.inspected_entities().len() == 1 && components::editable(state, entity, Kind::LayoutGroup) { move_slot(state, app, entity, name == "LayoutMoveNextBtn"); }
         }
         _ => {
-            if picker_entries(name).is_some() {
-                if !state.inspected_entities().iter().all(|&e| components::editable(state, e, Kind::LayoutGroup) && app.world.get::<UiLayoutGroup>(e).is_some_and(|g| name == "LayoutKindPickBtn" || matches!(g.kind, LayoutGroupKind::Grid(_)))) { return true; }
-                state.canvas_picker = Some(name.into());
+            if let Some(anchor) = GROUP_PICKERS.into_iter().find(|&id| id == name) {
+                if !state.inspected_entities().iter().all(|&e| components::editable(state, e, Kind::LayoutGroup) && app.world.get::<UiLayoutGroup>(e).is_some_and(|g| anchor == "LayoutKindPickBtn" || matches!(g.kind, LayoutGroupKind::Grid(_)))) { return true; }
                 state.canvas_picker_page = 0;
-                state.open_menu = OpenMenu::CanvasPicker;
+                crate::inspector_actions::components::MenuOwner::bind_shared_picker(state, OpenMenu::CanvasPicker, anchor);
             } else if let Some((picker, index)) = name.strip_prefix("CanvasPick_").and_then(|key| key.rsplit_once('_'))
                 && let Some(entries) = picker_entries(picker) {
                 if let Ok(index) = index.parse::<usize>() && index < entries.len() { apply_picker(state, app, picker, index); }

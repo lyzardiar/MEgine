@@ -309,6 +309,8 @@ fn component_owner_named_layout_remove_rejects_stale_and_missing_component() {
         MouseButton::Left,
     );
     let old = inspector(&state, &mut app);
+    assert!(reject_command("LayoutMenu_Remove", &mut state, &app));
+    assert!(!reject_command("LayoutElemMenu_Reset", &mut state, &app));
     app.world.entity_mut(b).remove::<UiLayoutElement>();
     click(
         &old,
@@ -320,4 +322,41 @@ fn component_owner_named_layout_remove_rejects_stale_and_missing_component() {
     );
     assert!(app.world.get::<UiLayoutElement>(b).is_none());
     assert_eq!(history(&app), 0);
+}
+
+#[test]
+fn component_owner_layout_picker_rejects_stale_tree_after_reopening_for_new_targets() {
+    use crate::selection::Selection;
+    use me_scene::{LayoutGroupKind, UiLayoutGroup};
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let mut input = EditorInputController::default();
+    let group = UiLayoutGroup { kind: LayoutGroupKind::Horizontal(Default::default()), ..Default::default() };
+    let [a, b, c] = std::array::from_fn(|_| app.world.spawn((LocalTransform::IDENTITY, RectTransform::default(), group)).id());
+    let read = |app: &App| [a, b, c].map(|e| *app.world.get::<UiLayoutGroup>(e).unwrap());
+    let picker = "LayoutKindPickBtn";
+    let grid = "CanvasPick_LayoutKindPickBtn_2";
+
+    state.select_entities(Selection::group(vec![a, b]), &app);
+    let tree = inspector(&state, &mut app);
+    click(&tree, &mut input, &mut app, &mut state, picker, MouseButton::Left);
+    let old = inspector(&state, &mut app);
+
+    state.select_entities(Selection::group(vec![c, b]), &app);
+    assert_eq!(state.open_menu, OpenMenu::None);
+    click(&old, &mut input, &mut app, &mut state, grid, MouseButton::Left);
+    let tree = inspector(&state, &mut app);
+    click(&tree, &mut input, &mut app, &mut state, picker, MouseButton::Left);
+    let current = inspector(&state, &mut app);
+    click(&old, &mut input, &mut app, &mut state, grid, MouseButton::Left);
+    assert_eq!(read(&app), [group; 3]);
+    assert_eq!(history(&app), 0);
+
+    click(&current, &mut input, &mut app, &mut state, grid, MouseButton::Left);
+    let [unchanged, first, second] = read(&app);
+    assert_eq!(unchanged, group);
+    assert_eq!(first, second);
+    assert!(matches!(first.kind, LayoutGroupKind::Grid(_)));
+    assert_eq!(history(&app), 1);
 }

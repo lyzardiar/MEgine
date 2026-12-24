@@ -312,13 +312,16 @@ fn filled_image_overrides_keep_their_label_slider_and_revert_targets() {
     use me_base::{ImageFillConfig, ImageFillMethod, SpriteDrawMode};
     let template = UiImage { sprite_path: "assets/Panel.png".into(), draw_mode: SpriteDrawMode::Filled, fill: ImageFillConfig { amount: 0.5, ..ImageFillConfig::DEFAULT }, ..Default::default() };
     let keys = [("ui_image.fill.amount", NUMBER, "UiImgFillAmountRow::Label"), ("ui_image.fill.method", METHOD, "UiImgFillMethodPickBtnRow::lbl"),
-        ("ui_image.fill.origin", ORIGIN, "UiImgFillOriginPickBtnRow::lbl"), ("ui_image.fill.clockwise", CLOCKWISE, "UiImgFillClockwiseToggleRow::Label")];
+        ("ui_image.fill.origin", ORIGIN, "UiImgFillOriginPickBtnRow::lbl"), ("ui_image.fill.clockwise", CLOCKWISE, "UiImgFillClockwiseToggleRow::lbl")];
     for width in [200.0, 259.0, 260.0, 320.0, 440.0] {
         let (mut editor, left, right) = pair(template.clone());
         let value = |editor: &Inspector, e| editor.app.world.get::<UiImage>(e).unwrap().clone();
         assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, keys[0].0, &0.375_f32));
         let tree = editor.tree(width);
         assert_eq!(tree.iter().filter(|(_, n)| n.name.starts_with("UiImgFill") && n.name.ends_with("::ovr_bar")).count(), 1);
+        let stripe = tree.iter().find(|(_, n)| n.name == "UiImgFillAmountRow::ovr_bar").unwrap().1;
+        assert_eq!((stripe.style.width, stripe.style.fill_color), (Some(2.0), pk::IC_CANVAS));
+        assert_eq!(tree.iter().find(|(_, n)| n.name == keys[0].2).unwrap().1.style.text_color, pk::HI);
         assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, keys[1].0, &ImageFillMethod::Radial180));
         assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, keys[2].0, &2_u8));
         click(&mut editor, width, CLOCKWISE, MouseButton::Left);

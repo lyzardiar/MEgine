@@ -15,6 +15,8 @@ fn mixed_axes_use_delta_and_preserve_pinned_selection_undo_and_document() {
         let last = Rect { anchor_min: [0.0, 0.5], anchor_max: [1.0, 0.5], pivot: [0.25, 0.5], size_delta: [-20.0, 100.0], rotation_degrees: -10.0, ..Default::default() };
         for (e, rect) in [(a, first), (b, last), (c, Rect::default())] { p.app.world.entity_mut(e).insert(rect); }
         select(&mut p, &[a, b]);
+        assert!(!visible(&p.tree(), "CanvasEdit_AnchorMinX"));
+        p.click("Fold_RectAnchors");
         let tree = p.tree();
         for id in ["RectPosX", "RectDeltaX", "AnchorMinX", "PivotX", "RectRotZ"] { assert_eq!(text(&tree, &format!("CanvasEdit_{id}::value")), "—"); }
         assert!(visible(&tree, "RectAnchorPresetBtn::mixed"));
@@ -95,6 +97,7 @@ fn driven_and_locked_members_never_partially_mutate_on_direct_or_deferred_input(
     p.state.locked_entities.clear();
     p.app.world.entity_mut(parent).insert(me_scene::UiLayoutGroup::default());
     p.app.world.entity_mut(a).insert(me_ecs::ParentEntity(parent));
+    p.click("Fold_RectAnchors");
     let tree = p.tree();
     for id in ["RectAnchorPresetBtn", "CanvasEdit_RectPosX", "CanvasEdit_AnchorMinY"] { assert!(matches!(node(&tree, id).kind, WidgetKind::Panel)); }
     p.command("CanvasEdit_RectPosX");
@@ -468,9 +471,13 @@ fn focused_button_color_isolated_preview_cancels_and_commits_per_channel() {
     let colors = |p: &Probe| [a, b].map(|e| p.app.world.get::<UiButton>(e).unwrap().focused_color);
     p.click("OpenColor_BtnFocus");
     let tree = p.tree();
-    assert_eq!(text(&tree, "Slider_ColorR::v"), "—");
-    assert_ne!(text(&tree, "Slider_ColorG::v"), "—");
-    assert_eq!(text(&tree, "ColorPicker::hex"), "Mixed");
+    let value = |id| {
+        let WidgetKind::TextInput { value, .. } = &node(&tree, id).kind else { panic!("{id}"); };
+        value.as_str()
+    };
+    assert_eq!(value("ColorValueR"), "—");
+    assert_ne!(value("ColorValueG"), "—");
+    assert_eq!(value("ColorHex"), "Mixed");
     let start = p.press("Slider_ColorR");
     p.drag(start, 20.0);
     p.tap(KeyCode::Escape);

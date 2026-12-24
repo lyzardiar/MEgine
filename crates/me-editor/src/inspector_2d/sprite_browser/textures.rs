@@ -97,12 +97,12 @@ pub(crate) fn open_texture(state: &mut EditorState, app: &App, normal: bool) {
             label: entry.name.clone(), index, slice: 0, scene,
             identity: Some(Identity::new(state.asset_refresh.sprite_guid(index), None)) });
     }
-    b.filter();
-    b.cursor.set(cursor);
     state.submenu_id = None;
     state.menu_navigation.reset();
     state.open_menu = target.menu();
     state.skin_ui.mesh_menu_owner = Some((target.menu(), owner));
     b.texture = Some(target);
+    b.filter();
+    b.cursor.set(cursor);
     state.sprite_browser = b;
 }

@@ -71,7 +71,7 @@ pub(crate) fn tab_control(id: &str) -> bool { field(id).is_some() }
 pub(crate) struct Inspector {
     owner: Option<Entity>,
     previews: [Option<(bool, usize)>; 2],
-    picker_owner: Option<Entity>,
+    picker_targets: Option<Box<[Entity]>>,
     pub(crate) authored: [Option<(SpriteReference, Option<me_render::sprite_assets::LoadedSprite>)>; 2],
 }
 
@@ -83,7 +83,7 @@ impl Inspector {
 }
 
 pub(crate) fn sync_preview(state: &mut EditorState, app: &App) {
-    let owner = state.inspected_entity();
+    let owner = state.active_inspected_entity();
     state.canvas_swap.inspect(owner);
     if let Some(toggle) = owner.and_then(|owner| app.world.get::<UiToggle>(owner)).filter(|toggle| toggle.transition == Mode::SpriteSwap) {
         state.canvas_swap.previews[Control::Toggle as usize].get_or_insert((toggle.is_on, 0));
@@ -117,7 +117,7 @@ pub(crate) fn close_picker(state: &mut EditorState) {
         state.canvas_controls.focus = Some(id);
         state.canvas_picker = None;
     }
-    state.canvas_swap.picker_owner = None;
+    state.canvas_swap.picker_targets = None;
 }
 
 fn choice(name: &str) -> Option<(&str, &str)> {
@@ -126,7 +126,7 @@ fn choice(name: &str) -> Option<(&str, &str)> {
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     let (kind, field) = field(picker)?;
-    let Some(e) = state.inspected_entity().filter(|e| Some(*e) == state.canvas_swap.picker_owner) else { return Some(Vec::new()); };
+    let Some(e) = state.active_inspected_entity().filter(|_| state.canvas_swap.picker_targets.as_deref() == Some(state.inspected_entities())) else { return Some(Vec::new()); };
     let Some((mode, _, _)) = kind.read(&app.world, e) else { return Some(Vec::new()); };
     let entries = |index: usize, label: &str, selected| item_ex(format!("CanvasPick_{picker}_{index}"), None, label, "", true, selected);
     Some(match field {
@@ -147,12 +147,12 @@ pub(crate) fn is_slot(id: &str) -> bool { matches!(field(id), Some((_, Field::Sl
 
 fn writable(state: &EditorState, app: &App, kind: Control, field: Field) -> bool {
     !state.is_playing && !state.is_paused && !state.inspected_entities().is_empty()
-        && state.inspected_entities().iter().all(|&owner| !state.locked_entities.contains(&owner.to_bits()) && kind.read(&app.world, owner).is_some_and(|v| field == Field::Mode || v.0 == Mode::SpriteSwap))
+        && state.inspected_entities().iter().all(|&owner| !crate::inspector_2d_actions::object_locked(state, &app.world, owner) && kind.read(&app.world, owner).is_some_and(|v| field == Field::Mode || v.0 == Mode::SpriteSwap))
 }
 
 pub(crate) fn drop_sprite(state: &mut EditorState, app: &mut App, id: &str, path: &std::path::Path, slice: u32) {
     let Some((kind, Field::Slot(i))) = field(id) else { return };
-    let Some(e) = state.inspected_entity() else { return };
+    let Some(e) = state.active_inspected_entity() else { return };
     if writable(state, app, kind, Field::Slot(i)) && let Some(reference) = crate::inspector_2d_actions::load_sprite_reference(state, path, slice) {
         edit(state, app, e, kind, Change::Slot(i, Some(reference)));
     }
@@ -163,7 +163,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     let Some((kind, field)) = field(picker) else { return false; };
     let Some((mode, _, _)) = kind.read(&app.world, e) else { return true; };
     if field != Field::Mode && mode != Mode::SpriteSwap { return true; }
-    if value.is_some() && (active_picker(state) != Some(picker) || state.canvas_swap.picker_owner != Some(e)) { return true; }
+    if value.is_some() && (active_picker(state) != Some(picker) || state.canvas_swap.picker_targets.as_deref() != Some(state.inspected_entities())) { return true; }
     let edits = matches!(field, Field::Mode | Field::Slot(_) | Field::Clear(_));
     if edits && !writable(state, app, kind, field) { return true; }
     let focus = if let Field::Clear(i) = field { id(kind, Field::Slot(i)) } else { picker.into() };
@@ -172,7 +172,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     match (field, value) {
         (Field::Mode | Field::State | Field::Slot(_), None) if active_picker(state) == Some(picker) => state.close_menus(),
         (Field::Mode | Field::State | Field::Slot(_), None) => {
-            state.canvas_swap.picker_owner = Some(e);
+            state.canvas_swap.picker_targets = Some(state.inspected_entities().into());
             state.canvas_picker = Some(picker.into());
             state.canvas_picker_page = 0;
             state.open_menu = OpenMenu::CanvasPicker;
@@ -251,7 +251,7 @@ fn edit(state: &mut EditorState, app: &mut App, e: Entity, kind: Control, change
 
 pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
     if let Some(picker) = active_picker(state).map(str::to_owned) {
-        if state.inspected_entity() != state.canvas_swap.picker_owner || matches!(key, KeyCode::Escape | KeyCode::Tab) {
+        if state.canvas_swap.picker_targets.as_deref() != Some(state.inspected_entities()) || matches!(key, KeyCode::Escape | KeyCode::Tab) {
             state.close_menus();
             return key == KeyCode::Escape;
         }
@@ -268,7 +268,7 @@ pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut 
                 if matches!(name.as_str(), "CanvasPickerNext" | "CanvasPickerPrevious") {
                     crate::inspector_2d_actions::handle_command(&name, state, app);
                     state.hovered = format!("CanvasPick_{picker}_none");
-                } else if let Some(e) = state.inspected_entity() { command(&name, state, app, e); }
+                } else if let Some(e) = state.active_inspected_entity() { command(&name, state, app, e); }
                 return true;
             }
             _ => return false,
@@ -279,5 +279,5 @@ pub(crate) fn key(key: KeyCode, shift: bool, state: &mut EditorState, app: &mut 
     if state.open_menu != OpenMenu::None || state.focus_panel != FocusPanel::Inspector || state.focused_input != FocusedInput::None || shift
         || !matches!(key, KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) { return false; }
     let Some(name) = state.canvas_controls.focus.clone() else { return false; };
-    state.inspected_entity().is_some_and(|e| command(&name, state, app, e))
+    state.active_inspected_entity().is_some_and(|e| command(&name, state, app, e))
 }

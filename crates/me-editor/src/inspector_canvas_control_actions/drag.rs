@@ -134,7 +134,7 @@ impl std::fmt::Debug for ScalarDrag {
 
 impl ScalarDrag {
     fn begin(name: &str, rect: UiRect, start: f32, state: &EditorState, app: &App) -> Option<Self> {
-        let owner = state.inspected_entity()?;
+        let owner = state.active_inspected_entity()?;
         let preview = Rc::new(RefCell::new(ScalarPreview::default()));
         if state.inspected_entities().len() == 1 && let Some((id, initial, step)) = standard::drag_initial(&app.world, owner, name) {
             return Some(Self { owner, selection: vec![owner], id, initial, start, slider: step.is_none().then_some(rect), step: step.unwrap_or_default(), preview });

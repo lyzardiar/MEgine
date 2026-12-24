@@ -166,7 +166,12 @@ fn physics_rigidbody_type_and_removal_preserve_authored_settings() {
         assert_eq!(ed.app.world.get::<RigidBody2D>(owner), Some(&old));
         ed.pick("P2BodyKind", id);
     }
-    ed.pick("P2BodyMenu", "P2RemoveBody");
+    ed.press("P2BodyMenu");
+    assert_eq!(ed.state.open_menu, OpenMenu::CompContext);
+    let entries = crate::context_menus::build_component_context_menu(&ed.state, &ed.app);
+    for id in ["CompCtx_Copy", "CompCtx_Reset", "P2RemoveBody"] { assert!(item_enabled(&entries, id), "{id}"); }
+    ed.press("P2RemoveBody");
+    ed.state.close_menus();
     assert!(ed.app.world.get::<RigidBody2D>(owner).is_none());
     assert!(ed.app.world.get::<Collider2D>(owner).is_some());
     ed.undo();

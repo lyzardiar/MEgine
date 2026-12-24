@@ -2,12 +2,12 @@
 use super::*;
 use crate::insp_widgets::property_message;
 use crate::inspector_2d::{compact_pair, section, selection::{apply, disable_last, enabled}};
+use crate::inspector_2d_actions::screen_match::{self, MATCH, SCALE};
 use crate::inspector_actions::transforms::MIXED;
 use me_scene::RuntimeCanvasEntityBinding as NavBinding;
 use me_ui::icons::lucide as ic;
 
 const CAMERA: &str = "CanvasCameraPickBtn";
-const SCALE: &str = "CanvasScaleModePickBtn";
 const AUTO: &str = "CanvasBindFirstFocusableBtn";
 const CLEAR: &str = "CanvasClearFirstSelectedBtn";
 
@@ -17,8 +17,10 @@ fn shared<T: PartialEq>(state: &EditorState, app: &App, read: impl Fn(&UiCanvas)
 
 pub(super) fn mode(state: &EditorState, app: &App) -> Option<Mode> { shared(state, app, |c| c.render_mode) }
 pub(super) fn camera(state: &EditorState, app: &App) -> Option<Binding> { shared(state, app, |c| c.camera_binding) }
-pub(super) fn scale(state: &EditorState, app: &App) -> Option<CanvasScaleMode> {
-    common(state, app, |app, e| app.world.get::<CanvasScaler>(e).map(|s| s.scale_mode)).flatten()
+fn scale_mode(state: &EditorState, app: &App, id: &str) -> Option<CanvasScaleMode> {
+    common(state, app, |app, e| app.world.get::<CanvasScaler>(e).map(|s| {
+        if id == SCALE && s.scale_mode != CanvasScaleMode::ConstantPixelSize { CanvasScaleMode::ScaleWithScreenSize } else { s.scale_mode }
+    })).flatten()
 }
 
 pub(crate) fn visible(world: &World, e: Entity, id: &str) -> Option<bool> {
@@ -29,8 +31,13 @@ pub(crate) fn visible(world: &World, e: Entity, id: &str) -> Option<bool> {
         "PlaneDistance" => mode() == Some(Mode::ScreenSpaceCamera),
         "WorldPpu" => mode() == Some(Mode::WorldSpace),
         PIXEL_TOGGLE => matches!(mode(), Some(Mode::ScreenSpaceOverlay | Mode::ScreenSpaceCamera)),
-        SCALE | "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor" => mode() != Some(Mode::WorldSpace)
-            && world.get::<CanvasScaler>(e).is_some_and(|s| id == SCALE || (id == "CanvasFactor") == (s.scale_mode == CanvasScaleMode::ConstantPixelSize)),
+        SCALE | MATCH | "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor" => mode() != Some(Mode::WorldSpace)
+            && world.get::<CanvasScaler>(e).is_some_and(|s| match id {
+                SCALE => true,
+                "CanvasFactor" => s.scale_mode == CanvasScaleMode::ConstantPixelSize,
+                "CanvasMatch" => s.scale_mode == CanvasScaleMode::ScaleWithScreenSize,
+                _ => s.scale_mode != CanvasScaleMode::ConstantPixelSize,
+            }),
         _ => return None,
     })
 }
@@ -93,8 +100,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         property_message(tree, body, "CanvasScalerIgnored::label", "World Space ignores Canvas Scaler. Select screen canvases to edit scaling.", pk::MUTED);
         return;
     }
-    let mode = scale(state, app);
-    let caption = SCALES.iter().find(|(m, _)| Some(*m) == mode).map_or(MIXED, |m| m.1);
+    let mode = scale_mode(state, app, SCALE);
+    let caption = mode.map_or(MIXED, |m| screen_match::label(SCALE, m));
     picker(tree, app, state, body, SCALE, "UI Scale Mode", caption);
     match mode {
         Some(CanvasScaleMode::ScaleWithScreenSize) => {
@@ -106,10 +113,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
                 let values = [0, 1].map(|i| common(state, app, |app, e| app.world.get::<CanvasScaler>(e).unwrap().reference_resolution[i]));
                 compact_pair(tree, state, body, ids, "Ref Resolution", values, ids.map(|id| enabled(state, app, id)));
             }
-            numeric(tree, app, state, body, "CanvasMatch", "Match W ↔ H");
+            let fit = scale_mode(state, app, MATCH);
+            picker(tree, app, state, body, MATCH, "Screen Match Mode", fit.map_or(MIXED, |m| screen_match::label(MATCH, m)));
+            if fit == Some(CanvasScaleMode::ScaleWithScreenSize) {
+                numeric(tree, app, state, body, "CanvasMatch", "Match W ↔ H");
+            }
         }
         Some(CanvasScaleMode::ConstantPixelSize) => numeric(tree, app, state, body, "CanvasFactor", "Scale Factor"),
-        Some(CanvasScaleMode::Expand | CanvasScaleMode::Shrink) | None => {}
+        _ => {}
     }
 }
 
@@ -124,7 +135,19 @@ pub(super) fn edit(state: &mut EditorState, app: &mut App, id: &str, change: imp
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
     let (id, choice) = name.strip_prefix("CanvasPick_").and_then(|s| s.rsplit_once('_')).map_or((name, None), |(id, value)| (id, Some(value)));
     match id {
-        MODE_PICKER | CAMERA | SCALE => {
+        SCALE | MATCH => {
+            if let Some(value) = choice {
+                if let Some(mode) = screen_match::choose_mode(state, app, entity, id, value) {
+                    apply(state, app, id, |app, e| {
+                        let scaler = *app.world.get::<CanvasScaler>(e)?;
+                        Some(Edit::Scaler(Some(screen_match::with_mode(scaler, id, mode))))
+                    });
+                }
+            } else if enabled(state, app, id) {
+                screen_match::open(state, app, entity, id);
+            }
+        }
+        MODE_PICKER | CAMERA => {
             if !enabled(state, app, id) || id == CAMERA && mode(state, app).is_none() { return true; }
             let Some(value) = choice else {
                 if name == MODE_PICKER && mode(state, app).is_none() {
@@ -138,8 +161,6 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, entity
             if id == CAMERA { super::apply_picker(state, app, entity, id, value); }
             else if id == MODE_PICKER {
                 if let Some(&(mode, _)) = index.and_then(|i| MODES.get(i)) { edit(state, app, id, |c| c.render_mode = mode); }
-            } else if let Some(&(scale_mode, _)) = index.and_then(|i| SCALES.get(i)) {
-                apply(state, app, id, |app, e| Some(Edit::Scaler(Some(CanvasScaler { scale_mode, ..*app.world.get::<CanvasScaler>(e)? }))));
             }
         }
         PIXEL_TOGGLE => {

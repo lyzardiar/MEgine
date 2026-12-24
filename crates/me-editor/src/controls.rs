@@ -292,7 +292,10 @@ impl EditorInputController {
             ActiveDrag::OneWay(drag) => drag.update(x, state, app),
             ActiveDrag::CanvasField(drag) => drag.update_from_pointer(x, self.modifiers.shift_key(), state, app),
             ActiveDrag::Rect(drag) => self.move_rect_drag(drag, [x, y], tree, state, app),
-            ActiveDrag::AudioAsset { .. } => {}
+            ActiveDrag::AudioAsset { source, mut pointer } => {
+                pointer.motion(tree, self.cursor_px, state, app);
+                self.active_drag = Some(ActiveDrag::AudioAsset { source, pointer });
+            }
             ActiveDrag::SpriteAsset { start, moved, path, key, folder, .. } => {
                 let crossed = moved || (x - start[0]).hypot(y - start[1]) >= 5.0;
                 crate::physics_2d::material::drag_hover(state, app, tree, self.cursor_px, crossed.then_some(path.as_path()));

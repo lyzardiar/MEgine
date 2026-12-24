@@ -5,6 +5,7 @@ use std::{cell::Cell, collections::HashMap};
 
 pub(super) const PREFIX: &str = "RawImageTextureChoice_";
 pub(super) const NONE: &str = "RawImageTexturePickNone";
+const GROUP_NONE: &str = "RawImageTextureNone";
 
 struct Choice {
     project_index: usize,
@@ -13,7 +14,9 @@ struct Choice {
 }
 
 pub(crate) struct Picker {
-    owner: Entity,
+    owners: Vec<Entity>,
+    project: std::path::PathBuf,
+    revision: u64,
     session: u64,
     choices: Vec<Choice>,
     // Requested page and its displayed range. Resizing keeps the first visible texture in view.
@@ -21,7 +24,7 @@ pub(crate) struct Picker {
     window: Cell<[f32; 2]>,
 }
 
-pub(super) fn open(state: &mut EditorState, owner: Entity) {
+pub(super) fn open(state: &mut EditorState) {
     let project_rows: HashMap<_, _> = state.asset_index.iter().enumerate()
         .map(|(i, entry)| (entry.path.as_path(), i)).collect();
     let choices = ColorTextureIndex::scan(&state.project_root).map(|catalog| catalog.iter().filter_map(|src| {
@@ -29,7 +32,7 @@ pub(super) fn open(state: &mut EditorState, owner: Entity) {
     }).collect()).unwrap_or_default();
     static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let session = NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    state.raw_image_picker = Some(Picker { owner, session, choices, page: Cell::new((0, 0, 0)), window: Cell::new([640.0, 640.0]) });
+    state.raw_image_picker = Some(Picker { owners: state.inspected_entities().to_vec(), project: state.project_root.clone(), revision: state.asset_index_revision, session, choices, page: Cell::new((0, 0, 0)), window: Cell::new([640.0, 640.0]) });
     state.canvas_picker = Some(PICK.into());
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
@@ -41,8 +44,8 @@ pub(crate) fn active(state: &EditorState) -> bool {
 
 fn current(state: &EditorState) -> Option<&Picker> {
     let picker = state.raw_image_picker.as_ref()?;
-    (active(state) && state.inspected_entity() == Some(picker.owner)
-        && editable(state, picker.owner)).then_some(picker)
+    (active(state) && picker.owners == state.inspected_entities() && picker.project == state.project_root
+        && picker.revision == state.asset_index_revision && picker.owners.iter().all(|&owner| editable(state, owner))).then_some(picker)
 }
 
 const MARKER: &str = "RawImageTextureSession::";
@@ -75,7 +78,7 @@ pub(super) fn entries(state: &EditorState) -> Vec<MenuEntry> {
     let end = (start + rows).min(picker.choices.len());
     picker.page.set((requested, start, end));
 
-    let mut result = vec![item(NONE, None, "None", "")];
+    let mut result = vec![item(none_id(picker), None, "None", "")];
     for choice in &picker.choices[start..end] {
         let (folder, name) = choice.path.rsplit_once('/').unwrap_or(("", &choice.path));
         let room = (width - 95.0 - kit::measure(name, 12.0, FontKind::Sans)).max(width * 0.25).max(12.0);
@@ -97,16 +100,22 @@ pub(crate) fn choice_tip<'a>(state: &EditorState, id: &'a str) -> Option<(&'a st
     Some((id, displayed(current(state)?, id)?.path.clone()))
 }
 
+fn none_id(picker: &Picker) -> &'static str {
+    if picker.owners.len() == 1 { NONE } else { GROUP_NONE }
+}
+
+pub(super) fn is_choice(id: &str) -> bool {
+    matches!(id, NONE | GROUP_NONE) || id.starts_with(PREFIX)
+}
+
 pub(super) fn choose(id: &str, state: &mut EditorState, app: &mut App) -> bool {
-    if id != NONE && !id.starts_with(PREFIX) { return false; }
-    let Some(picker) = current(state) else { return true; };
-    let owner = picker.owner;
-    if id == NONE {
-        edit(state, app, owner, "Clear Raw Image Texture", |raw| raw.texture = RawImageTexture::default());
+    if !is_choice(id) { return false; }
+    let Some(picker) = current(state).filter(|_| can_edit(state, app)) else { return true; };
+    if id == none_id(picker) {
+        texture::clear(state, app);
     } else if let Some(choice) = displayed(picker, id) {
-        let guid = choice.guid;
-        let path = choice.path.clone();
-        bind_reference(state, app, owner, Some(guid), &path);
+        let (guid, path) = (choice.guid, choice.path.clone());
+        texture::bind(state, app, &path, Some(guid));
     } else { return true; }
     state.close_menus();
     true

@@ -2,14 +2,14 @@ use super::*;
 use crate::inspector_actions::multi_components as components;
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
-    if drag_drop::handle(name, state, app, e) { return true; }
+    let multi = state.inspected_entities().len() > 1;
+    if !multi && drag_drop::handle(name, state, app, e) { return true; }
     if standard::handle(name, state, app, e) { return true; }
     if let Some(kind) = Control::from_menu(name) {
         menu::open(state, app, kind, e);
         return true;
     }
     if menu::command(name, state, app) { return true; }
-    let _world = &app.world;
     for kind in Control::ALL {
         if name == kind.add_id() {
             components::add(state, app, components::targets(state).to_vec(), name);
@@ -21,7 +21,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
         }
     }
     if enum_command(name, state, app) || input::repair(state, app, name) { return true; }
-    if state.inspected_entities().len() > 1 && selection::command(name, state, app) { return true; }
+    if multi { return selection::command(name, state, app); }
     if is_field(name) {
         if state.numeric_field.as_deref() != Some(name) { start_field(state, app, e, name); }
         return true;
@@ -67,7 +67,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, e: Enti
 
 pub(crate) fn inspector_key(key: winit::keyboard::KeyCode, shift: bool, state: &mut EditorState, app: &mut App) -> bool {
     use winit::keyboard::KeyCode;
-    let Some(owner) = state.inspected_entity() else { return false; };
+    let Some(owner) = state.active_inspected_entity() else { return false; };
     if key == KeyCode::NumpadEnter && softness_draft(state).is_some() {
         crate::inspector_2d_actions::commit_field(state, app);
         return true;
@@ -219,22 +219,15 @@ fn enum_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     let id = selected.map_or(name, |(id, _)| id);
     let Some(&(_, choices)) = ENUMS.iter().find(|&&(key, _)| key == id) else { return false; };
     let control = if id == "Drop_ScrollMovementType" { Control::Scroll } else { Control::Input };
-    if id.starts_with("List_InputOn") && !state.inspected_entities().iter().all(|&e| event_editable(state, e)) { return true; }
+    if id.starts_with("List_InputOn") && !state.active_inspected_entity().is_some_and(|e| event_editable(state, e)) { return true; }
     if !selection::editable(state, &app.world, control) || state.canvas_fields_folded.contains(control.fold_id()) { return true; }
     let Some((_, value)) = selected else { open_picker(state, id); return true; };
     let Some(index) = value.parse::<usize>().ok().filter(|&i| i < choices.len()) else { return true; };
     if id == "Drop_FieldContentType" { state.canvas_controls.show_password = None; }
-    if id == "List_InputOnEndEdit" {
-        if let Some(e) = state.inspected_entity() && let Some(mut input) = app.world.get::<UiInputField>(e).cloned() {
-            let current = match input.on_end_edit { InputTextBinding::None => 0, InputTextBinding::SyncText { .. } => 1, InputTextBinding::ScriptCallback { .. } => 2 };
-            if current != index {
-                input.on_end_edit = match index {
-                    1 => InputTextBinding::SyncText { target_name: String::new(), prefix: String::new() },
-                    2 => InputTextBinding::ScriptCallback { fn_name: String::new() },
-                    _ => InputTextBinding::None,
-                };
-                commit(state, app, "Edit Input Field Event", vec![edit_op(e, Edit::InputField(Some(input)))]);
-            }
+    if id == "List_InputOnEndEdit" && state.inspected_entities().len() == 1 {
+        if let Some(e) = state.inspected_entity() && let Some(mut input) = app.world.get::<UiInputField>(e).cloned() && input::choice(&input, id) != Some(index) {
+            input::pick(&mut input, id, index);
+            commit(state, app, "Edit Input Field Event", vec![edit_op(e, Edit::InputField(Some(input)))]);
         }
         return true;
     }

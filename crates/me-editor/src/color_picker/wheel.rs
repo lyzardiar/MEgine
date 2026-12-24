@@ -10,7 +10,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 mod numeric;
 mod palette;
-use numeric::{Draft, Mode};
+use numeric::{Draft, Edit, Mode};
 pub(crate) use numeric::rgb;
 use palette::{PAGE_SIZE, Palette};
 
@@ -105,12 +105,52 @@ impl Wheel {
     }
 }
 
-fn apply(state: &mut EditorState, app: &mut App, color: [f32; 4]) {
-    if current_color(app, state) == color { return; }
+fn apply(state: &mut EditorState, app: &mut App, color: [f32; 4], channels: [bool; 4]) {
+    let current = current_color(app, state);
+    if (0..4).all(|i| !channels[i] || current[i] == color[i]) {
+        let mixed = mixed_channels(app, state, current);
+        if !(0..4).any(|i| channels[i] && mixed[i]) { return; }
+    }
     let [h,s,_] = state.color_wheel.hsv(color);
     state.color_wheel.hue = h;
     state.color_wheel.saturation = s;
-    apply_color(app, state, color);
+    if !apply_selection(app, state, color, channels) { apply_color(app, state, color); }
+}
+
+fn same_hsv_value(channel: usize, a: f32, b: f32) -> bool {
+    let delta = (a - b).abs();
+    // Round-off below the precision of the displayed degrees or percentages is a no-op.
+    if channel == 0 { delta.min(1.0 - delta) <= 0.0005 / 360.0 + f32::EPSILON }
+    else { delta <= 0.0005 / 100.0 + f32::EPSILON }
+}
+
+fn apply_hsv(state: &mut EditorState, app: &mut App, hsv: [f32; 3], channels: [bool; 3]) {
+    let fallback = [state.color_wheel.hue, state.color_wheel.saturation, 0.0];
+    let current = current_color(app, state);
+    state.color_wheel.hue = hsv[0];
+    state.color_wheel.saturation = hsv[1];
+    if apply_component_selection(app, state, |color| {
+        let before = Wheel::rgb_to_hsv([color[0], color[1], color[2], 1.0], fallback);
+        let after = std::array::from_fn(|i| if channels[i] && !same_hsv_value(i, hsv[i], before[i]) { hsv[i] } else { before[i] });
+        if after != before { color[..3].copy_from_slice(&rgb(after, 1.0)[..3]); }
+    }) { return; }
+    let before = Wheel::rgb_to_hsv(current, fallback);
+    if (0..3).any(|i| channels[i] && !same_hsv_value(i, hsv[i], before[i])) {
+        apply(state, app, rgb(hsv, current[3]), RGB);
+    }
+}
+
+fn mixed_numeric_channels(app: &App, state: &EditorState, rgba: [f32; 4], mut mixed: [bool; 4]) -> [bool; 4] {
+    if !state.color_wheel.hsv_tracks() { return mixed; }
+    mixed[..3].fill(false);
+    let Some(target) = &state.color_target else { return mixed; };
+    let hsv = state.color_wheel.hsv(rgba);
+    for &entity in state.inspected_entities() {
+        let Some(color) = component_color(app, entity, target) else { break; };
+        let other = state.color_wheel.hsv(color);
+        for i in 0..3 { mixed[i] |= !same_hsv_value(i, hsv[i], other[i]); }
+    }
+    mixed
 }
 
 fn commit(state: &mut EditorState, app: &mut App) -> bool {
@@ -121,12 +161,10 @@ fn commit(state: &mut EditorState, app: &mut App) -> bool {
     state.color_wheel.draft = None;
     state.color_wheel.selection_drag = None;
     state.color_wheel.clear_ime();
-    if let Some(edit) = edit {
-        if let Some([h, s, _]) = edit.hsv {
-            state.color_wheel.hue = h;
-            state.color_wheel.saturation = s;
-        }
-        apply(state, app, edit.color);
+    match edit {
+        Some(Edit::Rgba(color, channels)) => apply(state, app, color, channels),
+        Some(Edit::Hsv(hsv, channels)) => apply_hsv(state, app, hsv, channels),
+        None => {}
     }
     true
 }
@@ -143,28 +181,28 @@ pub(crate) fn motion(state: &mut EditorState, app: &mut App, [x,y]: [f32; 2]) ->
     let u = (x - rect.x) / rect.width.max(1.0);
     let v = (y - rect.y) / rect.height.max(1.0);
     let mut hsv = state.color_wheel.hsv(color);
-    match drag {
+    let channels = match drag {
         Drag::Channel(i) if state.color_wheel.hsv_tracks() && i < 3 => {
             hsv[i] = u.clamp(0.0, 1.0);
             if i == 0 { hsv[0] = hsv[0].rem_euclid(1.0); }
-            state.color_wheel.hue = hsv[0];
-            state.color_wheel.saturation = hsv[1];
-            color = rgb(hsv, color[3]);
+            only_channel(i)
         }
-        Drag::Channel(i) => color[i] = u.clamp(0.0, 1.0),
+        Drag::Channel(i) => {
+            color[i] = u.clamp(0.0, 1.0);
+            apply(state, app, color, only_channel(i));
+            return true;
+        }
         Drag::Hue => {
             hsv[0] = ((0.5 - v).atan2(u - 0.5) / std::f32::consts::TAU).rem_euclid(1.0);
-            state.color_wheel.hue = hsv[0];
-            color = rgb(hsv, color[3]);
+            only_channel(0)
         }
         Drag::Square => {
             hsv[1] = ((u - 0.24) / 0.52).clamp(0.0, 1.0);
             hsv[2] = ((0.76 - v) / 0.52).clamp(0.0, 1.0);
-            state.color_wheel.saturation = hsv[1];
-            color = rgb(hsv, color[3]);
+            [false, true, true]
         }
-    }
-    apply(state, app, color);
+    };
+    apply_hsv(state, app, hsv, channels);
     true
 }
 
@@ -199,7 +237,10 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, input: EditorKeyInput<
         if state.color_wheel.draft.take().is_none() && !std::mem::take(&mut state.color_wheel.sampling) { blur(state, app); }
         return true;
     }
-    if state.color_wheel.drag.is_some() { return true; }
+    if state.color_wheel.drag.is_some() {
+        if ctrl && matches!(input.code, Some(KeyZ | KeyY)) { blur(state, app); }
+        return true;
+    }
     let composing = !state.color_wheel.ime_preedit.is_empty();
     let Some(draft) = &mut state.color_wheel.draft else {
         match input.code {
@@ -264,9 +305,12 @@ fn edit_key(
 
 fn focus(state: &mut EditorState, app: &App, channel: usize) {
     let color = current_color(app, state);
+    let mixed = mixed_channels(app, state, color);
+    let mixed = if channel == 4 { mixed.contains(&true) } else { mixed_numeric_channels(app, state, color, mixed)[channel] };
     let wheel = &mut state.color_wheel;
     wheel.clear_ime();
-    wheel.draft = Some(Draft::new(channel, wheel.mode.display(color, wheel.hsv(color), channel)));
+    let value = if mixed { String::new() } else { wheel.mode.display(color, wheel.hsv(color), channel) };
+    wheel.draft = Some(Draft::new(channel, value));
 }
 
 fn remove_selected(state: &mut EditorState) {
@@ -328,7 +372,7 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     if std::mem::take(&mut state.color_wheel.sampling) {
         if let Some([r,g,b]) = sample() {
             let a = current_color(app, state)[3];
-            apply(state, app, [r,g,b,a]);
+            apply(state, app, [r,g,b,a], RGB);
         } else {
             state.color_wheel.notice = Some("Could not read this pixel.");
         }
@@ -370,11 +414,11 @@ pub(crate) fn pointer(tree: &UiTree, point: [f32; 2], button: MouseButton, event
     }
     if let Some(index) = id.strip_prefix("ColorUserSwatch_").and_then(|s| s.parse::<usize>().ok())
         && let Some(color) = state.color_wheel.palette.select(index, ctrl) {
-        apply(state, app, color);
+        apply(state, app, color, RGBA);
     }
     if let Some(i) = id.strip_prefix("ColorSwatch_").and_then(|s| s.parse::<usize>().ok()) && let Some(&sw) = SWATCHES.get(i) {
         state.color_wheel.palette.clear_selection();
-        apply(state, app, sw);
+        apply(state, app, sw, RGBA);
     }
     let Some(rect) = find_named_rect(tree, &id) else { return true };
     let drag = if id == "ColorWheel" {
@@ -486,12 +530,13 @@ fn draw_draft(tree: &mut UiTree, input: UiNodeId, id: &str, draft: &Draft, field
     tree.add_child(viewport, cursor);
 }
 
-fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], channel: usize) {
+fn field(tree: &mut UiTree, state: &EditorState, row: UiNodeId, rgba: [f32; 4], channel: usize, mixed: bool) {
     let id = FIELDS[channel];
     let wheel = &state.color_wheel;
     let draft = wheel.draft.as_ref().filter(|d| d.channel == channel);
     let hsv = wheel.hsv(rgba);
-    let value = draft.map_or_else(|| wheel.mode.display(rgba, hsv, channel), |d| d.value.clone());
+    let mixed_value = if channel == 4 { "Mixed" } else { "—" };
+    let value = draft.map_or_else(|| if mixed { mixed_value.into() } else { wheel.mode.display(rgba, hsv, channel) }, |d| d.value.clone());
     let preedit = if draft.is_some() { wheel.ime_preedit.as_str() } else { "" };
     let preedit_cursor = if draft.is_some() { wheel.ime_preedit_cursor } else { None };
     let border = if draft.is_some_and(|d| d.parse(wheel.mode, rgba, hsv).is_err()) { pk::ERR }
@@ -511,6 +556,8 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
     let rgba = current_color(app, state);
     let wheel_state = &state.color_wheel;
     let mode = wheel_state.mode;
+    let mixed = mixed_channels(app, state, rgba);
+    let mixed_fields = mixed_numeric_channels(app, state, rgba, mixed);
     let field_error = wheel_state.field_error(rgba);
     let w = (win[0] - 12.0).clamp(160.0, 256.0);
     let row_h = (win[1] / 14.0).clamp(16.0, 20.0);
@@ -581,13 +628,13 @@ pub(crate) fn attach(tree: &mut UiTree, root: UiNodeId, app: &App, state: &Edito
             UiStyle { width: Some(0.0), flex_grow: 1.0, height: Some(row_h - 2.0), ..Default::default() });
         tree.add_child(line, tag);
         tree.add_child(line, track);
-        field(tree, state, line, rgba, i);
+        field(tree, state, line, rgba, i, mixed_fields[i]);
         tree.add_child(pop, line);
     }
     let line = kit::row(tree, "ColorPicker::hexRow", row_h, 5.0, [0.0; 2]);
     let tag = kit::text_grow(tree, "ColorPicker::hex", "Hex RGBA", 11.0, pk::TEXT, FontKind::Sans);
     tree.add_child(line, tag);
-    field(tree, state, line, rgba, 4);
+    field(tree, state, line, rgba, 4, mixed.contains(&true));
     tree.add_child(pop, line);
     let error = field_error.or(wheel_state.notice).or(wheel_state.palette.read_error());
     let hint = if wheel_state.sampling { "Click a pixel inside the Editor." }
@@ -685,6 +732,8 @@ mod tests {
         edit_key(&mut draft, key(KeyCode::KeyV), true, false, no_copy, || Some("1\n23".into()));
         assert!(matches!(draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]), Err("Enter one line.")));
         edit_key(&mut draft, key(KeyCode::KeyV), true, false, no_copy, || Some(" 200\r\n ".into()));
-        assert_eq!(draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]).unwrap().unwrap().color[0], 200.0 / 255.0);
+        let Some(Edit::Rgba(color, channels)) = draft.parse(Mode::Byte, [0.0; 4], [0.0; 3]).unwrap() else { panic!("expected an RGB channel edit") };
+        assert_eq!(channels, only_channel(0));
+        assert_eq!(color[0], 200.0 / 255.0);
     }
 }

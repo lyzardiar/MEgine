@@ -57,7 +57,7 @@ pub(crate) fn available(state: &EditorState, app: &App, id: &str) -> bool {
         } else if let Some(entity) = state.inspected_entity() {
             if selection::recording(state, app, entity) {
                 let Some(preview) = state.anim2d.preview else { return false; };
-                if state.anim2d.read_only || preview.playing || !state.anim2d.documents.contains_key(&preview.guid)
+                if state.anim2d.read_only || !state.anim2d.documents.contains_key(&preview.guid)
                     || app.world.get::<me_scene::animation_2d::AnimationPlayer2D>(preview.owner).is_none_or(|p| !p.enabled)
                     || !EditorState::is_entity_active(app, preview.owner) || !EditorState::is_entity_active(app, entity)
                     || crate::canvas_ops::canvas_ancestor(&app.world, entity).is_none() { return false; }
@@ -97,7 +97,9 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
 }
 
 pub(crate) fn handle(id: &str, state: &mut EditorState, app: &mut App, entity: Entity) -> bool {
-    if crate::inspector_image_fill::native_size::command(id, state, app, entity) { return true; }
+    if id == crate::inspector_image_fill::native_size::BUTTON {
+        return state.inspected_entities().len() > 1 || crate::inspector_image_fill::native_size::command(id, state, app, entity);
+    }
     if slicing::command(id, state, app, entity) { return true; }
     if id == NUMBER { begin_draft(state, app, entity); return true; }
     if matches!(id, alpha::FIELD | alpha::NUMBER) { input::begin_field(state, app, entity, alpha::FIELD); return true; }
@@ -159,8 +161,8 @@ fn edit_images(state: &mut EditorState, app: &mut App, label: &str, change: impl
 
 fn change_amount(state: &mut EditorState, app: &mut App, change: impl Fn(f32) -> f32) {
     if !available(state, app, AMOUNT) { return; }
-    let Some(entity) = state.inspected_entity() else { return; };
-    if selection::recording(state, app, entity) {
+    if let [entity] = state.inspected_entities() && selection::recording(state, app, *entity) {
+        let entity = *entity;
         let old = timeline::image_fill_amount(state, app, entity).unwrap_or_else(|| app.world.get::<UiImage>(entity).unwrap().fill.amount);
         let amount = normalize_fill_amount(change(old));
         if old != amount { timeline::auto_record(state, &app.world, entity, [(TrackProperty2D::ImageFillAmount, TrackValue2D::ImageFillAmount(amount))]); }

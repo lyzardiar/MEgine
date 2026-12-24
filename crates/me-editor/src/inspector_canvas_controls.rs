@@ -4,7 +4,7 @@ use crate::canvas_ops::rgba;
 use crate::insp_widgets::{self as widgets, checkbox_box, color_swatch_btn, component_header_checkable, field_box, inspector_available_width, picker_field, section_body};
 use crate::inspector_canvas_control_actions::{self as actions, CHECKS, Control, ENUMS, Geometry, NORM, PADDING, SLOTS, SOFTNESS};
 use crate::kit;
-use crate::state::{EditorState, FocusedInput, OpenMenu};
+use crate::state::{CompKind, EditorState, FocusedInput, OpenMenu};
 use crate::theme_ext::pk;
 use me_app::App;
 use me_ecs::{Entity, World};
@@ -24,9 +24,6 @@ mod hover_tests;
 pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
-    if Control::ALL.into_iter().any(|kind| kind.present(&app.world, e)) {
-        actions::menu::mark_header(tree, parent, e);
-    }
     for kind in state.canvas_controls.order(e) {
         let (enabled, check) = match kind {
             Control::Mask => (app.world.get::<RectMask2D>(e).map(|v| v.enabled), CHECKS[0]),
@@ -34,6 +31,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             Control::Input => (app.world.get::<UiInputField>(e).map(|v| v.interactable), "Chk_InputHeaderInteractable"),
         };
         let Some(enabled) = enabled else { continue; };
+        crate::inspector_actions::components::mark_header(tree, parent, CompKind::CanvasControl(kind), &[e]);
         let fold = kind.fold_id();
         let open = !state.canvas_fields_folded.contains(fold);
         let title = if kind == Control::Input && app.world.get::<UiInputField>(e).is_some_and(|input| input.read_only) { "Input Field · RO" } else { kind.title() };
@@ -76,10 +74,12 @@ impl Form<'_> {
     }
 
     pub(crate) fn row(&mut self, id: &str, title: &str, height: f32, stacked: bool) -> UiNodeId {
-        let label_width = crate::inspector_style::label_width(self.width);
-        let simple = id.starts_with("Chk_") || id.starts_with("OpenColor_") || id.starts_with("Input_") && !id.starts_with("Input_DropdownOpt");
-        let fits = title.is_empty() || kit::measure(title, 11.0, FontKind::Sans) + 2.0 <= label_width;
-        let stacked = !fits || stacked && (!simple || self.inner_width() - label_width < 78.0);
+        let check = id.starts_with("Chk_");
+        let simple = id.starts_with("OpenColor_") || id.starts_with("Input_") && !id.starts_with("Input_DropdownOpt");
+        let measured = kit::measure(title, 11.0, FontKind::Sans).ceil() + 2.0;
+        let column = crate::inspector_style::label_width(self.width);
+        let label_width = if check { column.max(measured).min(self.inner_width() - 24.0) } else { column };
+        let stacked = measured > label_width || !check && stacked && (!simple || self.inner_width() - label_width < 78.0);
         let group = if stacked && !title.is_empty() {
             let group = self.tree.spawn(format!("{id}::group"), WidgetKind::Panel, UiStyle { gap: 2.0, flex_shrink: 0.0, ..Default::default() });
             let label = kit::text(self.tree, format!("{id}::caption"), title, 11.0, pk::MUTED, FontKind::Sans, None);
@@ -247,7 +247,7 @@ impl Form<'_> {
         for (i, group) in PADDING.chunks(if narrow { 2 } else { 4 }).enumerate() {
             let row = self.row(group[0], "", 24.0, false);
             for (j, &id) in group.iter().enumerate() { self.field_box(row, id, ["L", "B", "R", "T"][i * 2 + j], None, None, 24.0); }
-            if !narrow { self.button(row, "Btn_MaskPadReset", "0", false); }
+            if !narrow { self.button(row, "Btn_MaskPadReset", "Reset", false); }
         }
         if narrow { self.buttons(&[("Btn_MaskPadReset", "Reset Padding (0)")]); }
         self.caption("Lbl_MaskSoftness", "Softness", pk::TEXT);

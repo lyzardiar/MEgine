@@ -167,9 +167,16 @@ pub fn handle_unity_command(
         crate::modal_windows::confirm_command(name, state, app, renderer);
         return true;
     }
-    if state.open_menu == OpenMenu::Component
-        && let Some(enabled) = crate::component_search::top_entry(name, state, app)
-    {
+    if state.open_menu == OpenMenu::AddComponent && crate::component_search::stale_targets(state) {
+        state.close_menus();
+        state.status_message = "Inspector target changed. Reopen Add Component.".into();
+        return true;
+    }
+    if state.open_menu == OpenMenu::Component && let Some(enabled) = crate::component_search::top_entry(name, state, app) {
+        if state.selected_entities().len() > 1 {
+            if enabled { crate::inspector_actions::multi_components::multi_command(name, state, app); }
+            return true;
+        }
         let Some(owner) = state.component_menu_target().filter(|_| enabled) else { return true; };
         let saved = state.component_command_target.replace(owner);
         if name == "ScriptAddMenu" {
@@ -212,7 +219,9 @@ fn run_command(
     if crate::inspector_actions::folds::command(name, state, app)
         || crate::inspector_actions::components::reject_command(name, state, app)
         || crate::inspector_actions::components::order::command(name, state, app) { return true; }
-    if crate::scene_ops::multi_selection::single_target(name) && state.block_single_entity_action() { return true; }
+    let shared_add = name.starts_with("AddComp_") && crate::inspector_actions::multi_components::targets(state).len() > 1
+        && crate::inspector_actions::multi_components::kind_for_add(name).is_some();
+    if crate::scene_ops::multi_selection::single_target(name) && !shared_add && state.block_single_entity_action() { return true; }
     if state.multi_selected() && matches!(name, "HierKeepPrimary" | "HierClearSelection") {
         let next = if name == "HierKeepPrimary" { state.selected } else { None };
         audio::actions::select(state, app, next, FocusPanel::Hierarchy);
