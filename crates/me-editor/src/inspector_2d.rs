@@ -545,7 +545,7 @@ pub(crate) fn number(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i
     field(tree, state, parent, id, title, &fmt_num(v), 24.0);
 }
 
-fn compact_pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids: [&str; 2], title: &str, values: [Option<f32>; 2], enabled: [bool; 2]) {
+pub(crate) fn compact_pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids: [&str; 2], title: &str, values: [Option<f32>; 2], enabled: [bool; 2]) {
     let row = prop_row(tree, parent, &format!("{}Row", ids[0]), title);
     if crate::insp_widgets::inspector_available_width(tree, parent) < 260.0 {
         let label = tree.get(row).unwrap().children[0];

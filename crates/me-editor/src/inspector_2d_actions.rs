@@ -14,7 +14,7 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_ecs::{Entity, World};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection, SpriteRenderer};
 use me_scene::transaction::CanvasComponentEdit as Edit;
-use me_scene::{ButtonClickBinding as Binding, CanvasScaleMode, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
+use me_scene::{ButtonClickBinding as Binding, CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText, UiTextAlignH, UiTextAlignV};
 use std::path::Path;
 
 pub(crate) const ANCHORS: [(&str, [f32; 2], [f32; 2]); 16] = [
@@ -77,7 +77,6 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
         "CamClearFlagsPickBtn" => &["Skybox", "Solid Color"],
         "SpriteDrawModePickBtn" => &["Simple", "Sliced", "Tiled"],
         "SpriteTileModePickBtn" => &["Continuous", "Adaptive"],
-        "CanvasScaleModePickBtn" => &["Scale With Screen Size", "Constant Pixel Size"],
         "UiAlignHPickBtn" => &["Left", "Center", "Right"],
         "UiAlignVPickBtn" => &["Top", "Middle", "Bottom"],
         button::PICK => &button::NAMES,
@@ -152,6 +151,7 @@ pub(crate) fn handle_command(name: &str, state: &mut EditorState, app: &mut App)
         return true;
     }
     let Some(entity) = state.inspected_entity() else { return false };
+    if state.inspected_entities().len() > 1 && crate::canvas_binding_ui::selection::command(name, state, app, entity) { return true; }
     if crate::canvas_binding_ui::command(name, state, app.world.get::<UiCanvas>(entity)) { return true; }
     if crate::inspector_raw_image::command(name, state, app) { return true; }
     if crate::inspector_canvas_sprite_swap::command(name, state, app, entity) { return true; }
@@ -305,7 +305,8 @@ fn apply_picker(state: &mut EditorState, app: &mut App, entity: Entity, picker: 
         }
         "CanvasScaleModePickBtn" => {
             let Some(mut scaler) = world.get::<CanvasScaler>(entity).copied() else { return };
-            scaler.scale_mode = if index == Some(1) { CanvasScaleMode::ConstantPixelSize } else { CanvasScaleMode::ScaleWithScreenSize };
+            let Some(&(mode, _)) = index.and_then(|i| crate::canvas_binding_ui::SCALES.get(i)) else { return };
+            scaler.scale_mode = mode;
             Edit::Scaler(Some(scaler))
         }
         "UiAlignHPickBtn" | "UiAlignVPickBtn" => {

@@ -156,6 +156,21 @@ fn candidates(app: &App, owner: Entity, picker: &str) -> Vec<Entity> {
     entities
 }
 
+pub(crate) fn first_focusable(app: &App, owners: &[Entity]) -> std::collections::HashMap<Entity, Entity> {
+    let world = &app.world;
+    let mut first = std::collections::HashMap::new();
+    let roots: std::collections::HashSet<_> = owners.iter().copied().collect();
+    for target in world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()) {
+        if kind(world, target).is_none() { continue; }
+        let Some(root) = canvas_ancestor(world, target) else { continue };
+        if !roots.contains(&root) || root == target || activity(app, target).is_some() || unavailable(app, target).is_some() { continue; }
+        let key = hierarchy_key(world, target);
+        let best = first.entry(root).or_insert_with(|| (key.clone(), target));
+        if key < best.0 { *best = (key, target); }
+    }
+    first.into_iter().map(|(root, (_, target))| (root, target)).collect()
+}
+
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     if picker == "CompMenu_UiNavigation" {
         return Some(vec![item("UiNavResetBtn", None, "Reset", ""), item("UiNavRemoveBtn", None, "Remove Component", "")]);
@@ -208,6 +223,7 @@ fn bind(state: &mut EditorState, app: &mut App, owner: Entity, picker: &str, tar
 
 pub(crate) fn drop_entity(state: &mut EditorState, app: &mut App, picker: &str, target: Entity) -> bool {
     if !is_slot(picker) { return false; }
+    if state.inspected_entities().len() > 1 { return true; }
     if let Some(owner) = state.inspected_entity() { bind(state, app, owner, picker, Some(target)); }
     true
 }
@@ -268,7 +284,7 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App, owner: 
             "CanvasPingFirstSelectedBtn" => ping(state, app, canvas.first_selected),
             "CanvasClearFirstSelectedBtn" => bind(state, app, owner, FIRST, None),
             "CanvasBindFirstFocusableBtn" => {
-                if let Some(entity) = candidates(app, owner, FIRST).into_iter().find(|&entity| activity(app, entity).is_none() && unavailable(app, entity).is_none()) {
+                if let Some(&entity) = first_focusable(app, &[owner]).get(&owner) {
                     bind(state, app, owner, FIRST, Some(entity));
                 }
             }

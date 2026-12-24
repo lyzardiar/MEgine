@@ -14,6 +14,8 @@ use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode as Mode, RectTransform, RuntimeCanvasCameraBinding as Binding, SceneName, UiCanvas};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui_bridge::{CanvasIssue, CanvasRuntime};
+use me_scene::{CanvasScaleMode, CanvasScaler};
+use crate::inspector_actions::header::common;
 
 const MODES: [(Mode, &str); 3] = [
     (Mode::ScreenSpaceOverlay, "Screen Space - Overlay"),
@@ -21,7 +23,13 @@ const MODES: [(Mode, &str); 3] = [
     (Mode::WorldSpace, "World Space"),
 ];
 
+pub(crate) const SCALES: [(CanvasScaleMode, &str); 2] = [
+    (CanvasScaleMode::ScaleWithScreenSize, "Scale With Screen Size"),
+    (CanvasScaleMode::ConstantPixelSize, "Constant Pixel Size"),
+];
+
 mod input;
+pub(crate) mod selection;
 #[cfg(test)]
 mod tests;
 pub(crate) use input::{command, key, owns_picker, reconcile_focus, tab_control};
@@ -250,13 +258,18 @@ fn hierarchy_key(world: &World, entity: Entity) -> Vec<(u32, usize, u32)> {
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     match picker {
         MODE_PICKER => {
-            let mode = state.inspected_entity().and_then(|entity| app.world.get::<UiCanvas>(entity)).map(|canvas| canvas.render_mode);
+            let mode = selection::mode(state, app);
             Some(MODES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
+        }
+        "CanvasScaleModePickBtn" => {
+            let mode = selection::scale(state, app);
+            Some(SCALES.iter().enumerate().map(|(i, (value, name))| item_ex(format!("CanvasPick_{picker}_{i}"), None, *name, "", true, Some(*value) == mode)).collect())
         }
         "CanvasCameraPickBtn" => {
             let world = &app.world;
-            let camera_mode = state.inspected_entity().and_then(|e| world.get::<UiCanvas>(e)).is_some_and(|c| c.render_mode == Mode::ScreenSpaceCamera);
-            let mut entries = vec![item(format!("CanvasPick_{picker}_none"), None, if camera_mode { "None (Camera Required)" } else { "None (Auto)" }, "")];
+            let camera_mode = selection::mode(state, app) == Some(Mode::ScreenSpaceCamera);
+            let binding = selection::camera(state, app);
+            let mut entries = vec![item_ex(format!("CanvasPick_{picker}_none"), None, if camera_mode { "None (Camera Required)" } else { "None (Auto)" }, "", true, binding == Some(Binding::Unassigned))];
             let mut cameras: Vec<_> = world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()).filter(|e| world.get::<Camera3D>(*e).is_some()).collect();
             cameras.sort_by_cached_key(|&e| hierarchy_key(world, e));
             let page = state.canvas_picker_page.min(cameras.len().saturating_sub(1) / 16);
@@ -266,7 +279,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
                 let camera = world.get::<Camera3D>(entity).unwrap();
                 let status = if active == Some(entity) { "Presenting" } else if camera.active && EditorState::is_entity_active(app, entity) { "Active" } else { "Inactive" };
                 let caption = format!("{} · {:?} · {status}", camera_label(world, entity, camera_id(world, entity)), camera.projection);
-                entries.push(item(format!("CanvasPick_{picker}_{}", entity.to_bits()), None, &caption, ""));
+                entries.push(item_ex(format!("CanvasPick_{picker}_{}", entity.to_bits()), None, &caption, "", true, binding.and_then(|b| b.target()) == Some(entity)));
             }
             if (page + 1) * 16 < total { entries.push(item("CanvasPickerNext", None, "Next", "")); }
             if page > 0 { entries.push(item("CanvasPickerPrevious", None, "Previous", "")); }
@@ -283,6 +296,12 @@ pub(crate) fn bind_camera(state: &mut EditorState, app: &mut App, canvas: Entity
         Some(_) => return,
         None => Binding::Unassigned,
     };
+    if state.inspected_entities().len() > 1 {
+        if state.inspected_entity() == Some(canvas) && matches!(selection::mode(state, app), Some(Mode::ScreenSpaceCamera | Mode::WorldSpace)) {
+            selection::edit(state, app, "CanvasCameraPickBtn", |v| v.camera_binding = binding);
+        }
+        return;
+    }
     if authored.camera_binding == binding { return; }
     authored.camera_binding = binding;
     edit_components(state, app, canvas, "Bind Canvas Camera", [Edit::Canvas(Some(authored))]);

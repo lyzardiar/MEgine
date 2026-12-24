@@ -14,6 +14,7 @@ mod control_form;
 
 pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, width: f32) {
     crate::inspector_2d::selection::build_rect(tree, app, state, content);
+    crate::canvas_binding_ui::selection::build(tree, app, state, content);
     crate::canvas_layout_ui::build_shared(tree, app, state, content, state.inspected_entities());
     crate::inspector_graphic_effects::build_shared(tree, app, state, content, state.inspected_entities());
     let folded = |id| state.canvas_fields_folded.contains(id);

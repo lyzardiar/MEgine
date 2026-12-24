@@ -14,7 +14,8 @@ pub(crate) fn shared_anchors(state: &EditorState, app: &App) -> Option<[[f32; 2]
 }
 
 pub(super) fn is_field(field: &str) -> bool {
-    button::field(field) || matches!(field, "UiText" | "UiImageRadius" | "UiFontSize" | "UiLineHeight" | "OrderInLayer" | "SpriteSizeX" | "SpriteSizeY"
+    button::field(field) || matches!(field, "PlaneDistance" | "WorldPpu" | "CanvasSortOrder" | "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor"
+        | "UiText" | "UiImageRadius" | "UiFontSize" | "UiLineHeight" | "OrderInLayer" | "SpriteSizeX" | "SpriteSizeY"
         | "RectPosX" | "RectPosY" | "RectWidth" | "RectHeight" | "RectDeltaX" | "RectDeltaY" | "RectLeft" | "RectRight" | "RectTop" | "RectBottom"
         | "AnchorMinX" | "AnchorMinY" | "AnchorMaxX" | "AnchorMaxY" | "PivotX" | "PivotY" | "RectRotZ")
 }
@@ -22,7 +23,8 @@ pub(super) fn is_field(field: &str) -> bool {
 pub(crate) fn valid(field: &str, draft: &str) -> bool {
     match field {
         "UiText" => true,
-        "OrderInLayer" | "ActionOrder" => draft.trim().parse::<i32>().is_ok(),
+        "OrderInLayer" | "ActionOrder" | "CanvasSortOrder" => draft.trim().parse::<i32>().is_ok(),
+        "WorldPpu" => draft.trim().parse::<f32>().is_ok_and(|v| v.is_finite() && v > 0.0),
         crate::inspector_canvas_group_actions::ACTION_ALPHA => crate::inspector_canvas_group_actions::alpha_draft(draft).is_some(),
         id if button::field(id) => true,
         "SpriteSizeX" | "SpriteSizeY" => draft.trim().is_empty() || draft.trim().parse::<f32>().is_ok_and(|v| v.is_finite() && v >= 0.0),
@@ -53,6 +55,7 @@ pub(crate) fn asset_editable(state: &EditorState, app: &App, picker: &str) -> bo
 fn writable(state: &EditorState, app: &App, e: Entity, id: &str) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     let editing = !state.is_playing && !state.is_paused;
+    if let Some(visible) = crate::canvas_binding_ui::selection::visible(&app.world, e, id) { return editing && visible; }
     match id {
         id if button::field(id) => return editing && field_edit(&app.world, e, id, None).is_some(),
         "UiText" => return editing && app.world.get::<UiText>(e).is_some_and(|text| !inline_sprites::source_read_only(state, text))
@@ -91,20 +94,22 @@ pub(crate) fn enabled(state: &EditorState, app: &App, field: &str) -> bool {
     !state.inspected_entities().is_empty() && state.inspected_entities().iter().all(|&e| writable(state, app, e, field))
 }
 
-pub(super) fn disable_last(tree: &mut UiTree, parent: UiNodeId) {
+pub(crate) fn disable_last(tree: &mut UiTree, parent: UiNodeId) {
     let child = *tree.get(parent).unwrap().children.last().unwrap();
     crate::inspector_components::physics_3d::make_readonly(tree, child);
     tree.get_mut(child).unwrap().style.hit_test_transparent = true;
     for id in tree.get(child).unwrap().children.clone() { tree.get_mut(id).unwrap().style.text_color = pk::MUTED; }
 }
 
-fn apply(state: &mut EditorState, app: &mut App, field: &str, change: impl Fn(&App, Entity) -> Option<Edit>) -> bool {
+pub(crate) fn apply(state: &mut EditorState, app: &mut App, field: &str, change: impl Fn(&App, Entity) -> Option<Edit>) -> bool {
     let mut ops = Vec::new();
     for &e in state.inspected_entities() {
         if !writable(state, app, e, field) { return false; }
         let Some(edit) = change(app, e) else { return false };
         let different = match &edit {
             Edit::Rect(Some(rect)) => app.world.get::<RectTransform>(e) != Some(rect),
+            Edit::Canvas(Some(canvas)) => app.world.get::<UiCanvas>(e) != Some(canvas),
+            Edit::Scaler(Some(scaler)) => app.world.get::<CanvasScaler>(e) != Some(scaler),
             Edit::Text(Some(text)) => app.world.get::<UiText>(e) != Some(text),
             Edit::Image(Some(image)) => app.world.get::<UiImage>(e) != Some(image),
             Edit::Sprite(Some(sprite)) => app.world.get::<SpriteRenderer>(e) != Some(sprite),
