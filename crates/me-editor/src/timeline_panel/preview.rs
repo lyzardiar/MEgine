@@ -18,8 +18,15 @@ pub(crate) fn current(state: &EditorState) -> Option<Preview> {
     state.tools.tl_preview.filter(|p| !state.is_playing && state.inspected_entity() == Some(p.owner) && state.dock.is_tab_active("timeline"))
 }
 
-pub(crate) fn toggle(state: &mut EditorState, app: &mut App) {
+fn session(state: &EditorState, owner: Entity, tl: &TimelinePlayer) -> Preview {
     static SESSION: AtomicU64 = AtomicU64::new(1);
+    current(state).unwrap_or_else(|| Preview {
+        owner, time: crate::legacy_animation::preview_clock(state, owner, tl).0.clamp(0.0, tl.duration),
+        running: false, session: SESSION.fetch_add(1, Ordering::Relaxed),
+    })
+}
+
+pub(crate) fn toggle(state: &mut EditorState, app: &mut App) {
     if state.is_playing {
         crate::inspector_actions::fields::timeline(state, app, |tl| tl.playing = !tl.playing);
         return;
@@ -27,7 +34,8 @@ pub(crate) fn toggle(state: &mut EditorState, app: &mut App) {
     let Some(owner) = state.inspected_entity() else { return; };
     let Some(tl) = app.world.get::<TimelinePlayer>(owner) else { return; };
     if !tl.duration.is_finite() || tl.duration <= 0.0 || !tl.time.is_finite() || crate::timeline_2d_actions::uses_panel(state, app) { return; }
-    let mut p = current(state).unwrap_or_else(|| Preview { owner, time: tl.time.max(0.0), running: false, session: SESSION.fetch_add(1, Ordering::Relaxed) });
+    let mut p = session(state, owner, tl);
+    crate::legacy_animation::clear_preview(state);
     p.running = !p.running;
     if p.running && p.time >= tl.duration { p.time = 0.0; }
     state.tools.tl_preview = Some(p);
@@ -53,14 +61,20 @@ pub(crate) fn pose(state: &EditorState, app: &App) -> Option<(Preview, LocalTran
 }
 
 pub(crate) fn seek(state: &mut EditorState, app: &mut App, to: impl FnOnce(f32, f32) -> f32) {
-    if let Some(mut p) = current(state) {
-        let Some(tl) = app.world.get::<TimelinePlayer>(p.owner) else { return; };
-        p.time = to(p.time, tl.duration).clamp(0.0, tl.duration.max(0.0));
-        p.running = false;
-        state.tools.tl_preview = Some(p);
-    } else {
+    if state.is_playing {
         crate::inspector_actions::fields::timeline(state, app, |tl| tl.time = to(tl.time, tl.duration).clamp(0.0, tl.duration.max(0.0)));
+        return;
     }
+    if !state.dock.is_tab_active("timeline") || crate::timeline_2d_actions::uses_panel(state, app) { return; }
+    let Some(owner) = state.inspected_entity() else { return };
+    let Some(tl) = app.world.get::<TimelinePlayer>(owner).filter(|tl| tl.duration.is_finite() && tl.duration > 0.0 && tl.time.is_finite()) else { return };
+    let mut p = session(state, owner, tl);
+    let time = to(p.time, tl.duration);
+    if !time.is_finite() { return; }
+    p.time = time.clamp(0.0, tl.duration);
+    p.running = false;
+    crate::legacy_animation::clear_preview(state);
+    state.tools.tl_preview = Some(p);
 }
 
 pub(crate) fn key(code: KeyCode, repeat: bool, state: &mut EditorState, app: &mut App) -> bool {

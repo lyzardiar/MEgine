@@ -57,12 +57,13 @@ fn parameter_types_precision_and_keyboard_at_all_widths() {
         assert_eq!(p.ctrl().current_state, "Jump");
         assert_eq!(p.ctrl().parameters[2].value, Param::Trigger(false));
         assert_eq!(p.history(), (h + 6, 0));
-        let edited = p.ctrl().clone();
+        let mut edited = p.ctrl().clone();
         for _ in 0..6 { p.undo(); }
         assert_eq!(p.ctrl(), &before);
         for _ in 0..6 { p.redo(); }
         assert_eq!(p.ctrl(), &edited);
         p.save_reload("Edit Target");
+        crate::inspector_components::animator::reset_playhead(&mut edited);
         assert_eq!(p.ctrl(), &edited);
     }
 }
@@ -80,7 +81,9 @@ fn graph_and_inspector_scrubs_preview_from_original_and_restore_on_cancel() {
         let start = p.press(slider);
         p.drag(start, 20.0);
         p.drag(start, 30.0);
-        assert_eq!(p.ctrl().current_state, "Walk");
+        let draft = crate::inspector_anim2d::controller(&p.state, &p.app).unwrap();
+        assert_eq!(draft.current_state, "Walk");
+        if slider == "Slider_AnimParam_0" { assert_eq!(p.ctrl(), &before); }
         assert_eq!(p.history().0, h);
         p.tap(KeyCode::Escape);
         p.release();
@@ -97,7 +100,9 @@ fn graph_and_inspector_scrubs_preview_from_original_and_restore_on_cancel() {
     let start = p.press("AnimState_0");
     p.drag(start, 12.0);
     p.drag(start, 42.0);
-    assert_eq!(p.ctrl().states[0].position[0], before.states[0].position[0] + 42.0);
+    let draft = crate::inspector_anim2d::controller(&p.state, &p.app).unwrap();
+    assert_eq!(draft.states[0].position[0], before.states[0].position[0] + 42.0);
+    assert_eq!(p.ctrl(), &before);
     p.input.handle_window_focus_lost(&mut p.state, &mut p.app);
     p.release();
     assert_eq!(p.ctrl(), &before);
@@ -141,9 +146,15 @@ fn graph_commands_repair_active_state_and_reindex_blends() {
     assert_eq!(p.ctrl(), &before);
     p.command("AnimTrans_0");
     let start = p.press("Slider_AnimTransDur");
+    p.drag(start, 16.0);
+    p.tap(KeyCode::Delete);
+    assert_eq!(p.state.tools.anim_selected, AnimatorSelection::Transition(0));
     p.drag(start, 32.0);
+    assert_eq!(p.ctrl(), &before);
+    let duration = crate::inspector_anim2d::controller(&p.state, &p.app).unwrap().transitions[0].duration;
+    assert_ne!(duration, before.transitions[0].duration);
     p.release();
-    assert_ne!(p.ctrl().transitions[0].duration, before.transitions[0].duration);
+    assert_eq!(p.ctrl().transitions[0].duration, duration);
     p.undo();
     assert_eq!(p.ctrl(), &before);
     p.command("AnimTrans_0");
@@ -400,13 +411,14 @@ fn state_and_parameter_names_follow_references_in_one_undo_step() {
     assert_eq!(p.ctrl().parameters[0].value, Param::Float(0.21875));
     p.graph_text("Input_AnimGraphValue_3", "-2147483648");
     assert_eq!(p.ctrl().parameters[3].value, Param::Int(i32::MIN));
-    let edited = p.ctrl().clone();
+    let mut edited = p.ctrl().clone();
     edited.validate_asset().unwrap();
     for _ in 0..4 { p.undo(); }
     assert_eq!(p.ctrl(), &before);
     for _ in 0..4 { p.redo(); }
     assert_eq!(p.ctrl(), &edited);
     p.save_reload("Edit Target");
+    crate::inspector_components::animator::reset_playhead(&mut edited);
     assert_eq!(p.ctrl(), &edited);
 }
 
@@ -441,6 +453,7 @@ fn graph_fields_validate_cancel_and_keep_the_locked_target() {
     assert_eq!(p.ctrl().parameters.len(), 3);
     p.undo();
     assert_eq!(p.ctrl(), &before);
+    p.command("AnimState_0");
     for (id, value) in [("Speed", "-1.25"), ("Duration", "0.125"), ("Bob", "0.055"), ("Spin", "-30")] {
         p.graph_text(&format!("Input_AnimGraph{id}"), value);
     }
@@ -485,6 +498,7 @@ fn any_state_link_and_play_mode_never_leave_untracked_graph_mutations() {
     assert_eq!(p.ctrl(), &before);
     assert!(p.state.tools.anim_pending_src.is_none());
     p.redo();
+    p.command("AnimState_0");
     p.graph_click("AnimBeginTransBtn");
     p.graph_click("AnimState_3");
     assert_eq!(p.ctrl().transitions.last().unwrap().from_state, "准备");

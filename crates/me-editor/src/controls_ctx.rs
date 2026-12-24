@@ -323,21 +323,11 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
 }
 
 pub(crate) fn apply_timeline_key_drag(key: crate::tool_state::SelectedKeyframe, dx: f32, lane_w: f32, state: &mut EditorState, app: &mut App) {
-    if state.inspected_entity() != Some(key.owner) || state.prefab_drag.is_none() || !dx.is_finite() { return; }
-    let pos = crate::inspector_actions::fields::timeline(state, app, |tl| {
-        if !key.matches(Some(key.owner), tl) || dx.abs() < 2.0 { return Some(key); }
-        let dur = tl.duration.max(0.5);
-        let time = ((key.time + dx * dur / lane_w.max(1.0)) * 60.0).round() / 60.0;
-        let time = time.clamp(0.0, dur);
-        if (time - key.time).abs() < 1e-5 { return Some(key); }
-        let index = tl.move_key(key.track, key.index, time)?;
-        tl.time = time;
-        Some(crate::tool_state::SelectedKeyframe { index, time, ..key })
-    });
-    if let Some(moved) = pos {
-        state.tools.tl_selected_key = Some(moved.unwrap_or(key));
-        if moved.is_none() { state.status_message = "A key already exists at that frame".into(); }
-    }
+    if !dx.is_finite() { return; }
+    let Some(timeline) = app.world.get::<me_anim::TimelinePlayer>(key.owner) else { return };
+    let duration = timeline.duration.max(0.5);
+    let time = if dx.abs() < 2.0 { key.time } else { ((key.time + dx * duration / lane_w.max(1.0)) * 60.0).round() / 60.0 };
+    crate::legacy_animation::move_key(state, app, key, time);
 }
 
 pub(crate) fn apply_anim_node_drag(

@@ -110,6 +110,10 @@ impl EditorInputController {
         if crate::animator_override_layers::key(KeyCode::Escape, state, app) || crate::animator_override_preview::cancel_draft(state) { return true; }
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
         if crate::legacy_animation::cancel_drag(state) { self.active_drag = None; return true; }
+        if state.focus_panel == FocusPanel::Timeline && state.tools.tl_preview.take().is_some() {
+            self.cancel_timeline_preview_scrub();
+            return true;
+        }
         if state.focus_panel == FocusPanel::Timeline && crate::legacy_animation::clear_preview(state) { return true; }
         if crate::inspector_anim2d::blend::escape(state) { return true; }
         if state.open_menu == OpenMenu::None

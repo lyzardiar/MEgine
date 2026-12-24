@@ -53,8 +53,11 @@ fn retime_preserves_all_keys_and_batches_crossings_in_both_views() {
         let start = p.timeline_press("TlKey_0_1");
         p.drag(start, lane * 0.5);
         p.tap(KeyCode::Delete);
-        assert_eq!(p.tl().translation_keys[2], (3.0, Vec3::splat(4.0)));
+        let draft = crate::legacy_animation::timeline(&p.state, &p.app, p.entity).unwrap();
+        assert_eq!(draft.translation_keys[2], (3.0, Vec3::splat(4.0)));
+        assert_eq!(p.tl(), &initial);
         p.drag(start, lane * 0.25);
+        assert_eq!(crate::legacy_animation::timeline(&p.state, &p.app, p.entity), Some(&initial));
         assert_eq!(p.tl(), &initial);
         assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
         p.release();
@@ -66,12 +69,19 @@ fn retime_preserves_all_keys_and_batches_crossings_in_both_views() {
         let moved = p.tl().clone();
         assert_eq!(moved.translation_keys, [initial.translation_keys[0], initial.translation_keys[2], (3.0, Vec3::splat(4.0)), initial.translation_keys[3]]);
         assert_eq!(p.state.tools.tl_selected_key.unwrap().index, 2);
-        assert_eq!(p.transform(p.entity).translation, [4.0; 3]);
-        assert_eq!(p.transform(p.entity).scale, [2.5; 3]);
+        crate::legacy_animation::with_preview_pose(&p.state, &mut p.app, |app| {
+            let pose = app.world.get::<LocalTransform>(p.entity).unwrap();
+            assert_eq!(pose.translation, [4.0; 3]);
+            assert_eq!(pose.scale, [2.5; 3]);
+        });
+        assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
         assert_eq!(p.history(), (h.0 + 1, 0));
         p.tap(KeyCode::Delete);
         assert_eq!(p.tl().translation_keys.len(), 3);
-        assert_eq!(p.transform(p.entity).translation, [7.0; 3]);
+        crate::legacy_animation::with_preview_pose(&p.state, &mut p.app, |app| {
+            assert_eq!(app.world.get::<LocalTransform>(p.entity).unwrap().translation, [7.0; 3]);
+        });
+        assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
         p.undo();
         assert_eq!(p.tl(), &moved);
         p.undo();
@@ -79,6 +89,34 @@ fn retime_preserves_all_keys_and_batches_crossings_in_both_views() {
         assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
         p.redo();
         assert_eq!(p.tl(), &moved);
+    }
+}
+
+#[test]
+fn retime_click_and_return_to_origin_preserve_the_playhead_and_history() {
+    let mut p = timeline();
+    let initial = p.tl().clone();
+    let history = p.history();
+    let lane = rect(&p.tree(), "TlLane_0").width;
+    for dx in [1.0, lane * 0.25] {
+        let start = p.timeline_press("TlKey_0_2");
+        p.drag(start, dx);
+        if dx > 1.0 {
+            assert_eq!(crate::legacy_animation::preview_clock(&p.state, p.entity, p.tl()), (3.0, false));
+            let tree = p.tree();
+            for button in [MouseButton::Right, MouseButton::Middle] {
+                for action in [ElementState::Pressed, ElementState::Released] {
+                    p.input.handle_mouse_button(button, action, &tree, &mut p.state, &mut p.app, None);
+                }
+            }
+            assert!(crate::legacy_animation::is_dragging(&p.state));
+            p.drag(start, 0.0);
+        }
+        assert_eq!(crate::legacy_animation::timeline(&p.state, &p.app, p.entity), Some(&initial));
+        p.release();
+        assert_eq!(p.tl(), &initial);
+        assert_eq!(crate::legacy_animation::preview_clock(&p.state, p.entity, p.tl()), (1.0, false));
+        assert_eq!(p.history(), history);
     }
 }
 
@@ -122,29 +160,34 @@ fn timeline_transport_interpolation_and_clear_are_reversible() {
     let h = p.history().0;
     let initial = p.tl().clone();
     p.timeline_click("TlStepFwdBtn");
-    assert_eq!(p.tl().time, 61.0 / 60.0);
-    assert!(p.transform(p.entity).translation[0] > 4.0);
+    let (cursor, pose) = preview::pose(&p.state, &p.app).unwrap();
+    assert_eq!(cursor.time, 61.0 / 60.0);
+    assert!(pose.translation[0] > 4.0);
+    assert_eq!(p.tl(), &initial);
+    assert_eq!(p.history(), (h, 0));
     p.timeline_click("TlInterp_Stepped");
-    assert_eq!(p.transform(p.entity).translation, [4.0; 3]);
+    assert_eq!(preview::pose(&p.state, &p.app).unwrap().1.translation, [4.0; 3]);
+    assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
     p.timeline_click("TlAddKeyBtn");
     assert_eq!(p.tl().translation_keys.len(), 5);
+    assert_eq!(p.tl().translation_keys[2], (61.0 / 60.0, Vec3::splat(4.0)));
     p.timeline_click("TlClearKeysBtn");
     assert!(p.tl().translation_keys.is_empty() && p.tl().rotation_keys.is_empty() && p.tl().scale_keys.is_empty());
-    assert_eq!(p.history().0, h + 4);
-    for _ in 0..4 { p.undo(); }
+    assert_eq!(p.history().0, h + 3);
+    for _ in 0..3 { p.undo(); }
     assert_eq!(p.tl(), &initial);
     let start = p.timeline_press("Slider_TlScrub");
     p.drag(start, 130.0);
     p.drag(start, 80.0);
     p.release();
-    assert!(p.tl().time > 2.0);
-    assert_eq!(p.history(), (h + 1, 0));
+    assert!(preview::current(&p.state).unwrap().time > 2.0);
+    assert_eq!(p.tl(), &initial);
+    assert_eq!(p.history(), (h, 3));
     p.timeline_click("Slider_TlClipDur_Val");
     p.replace_number("1.75");
     p.tap(KeyCode::Enter);
-    assert_eq!((p.tl().duration, p.tl().time), (1.75, 1.75));
-    assert_eq!(p.history(), (h + 2, 0));
-    p.undo();
+    assert_eq!((p.tl().duration, p.tl().time), (1.75, initial.time));
+    assert_eq!(p.history(), (h + 1, 0));
     p.undo();
     assert_eq!(p.tl(), &initial);
     assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
@@ -190,14 +233,55 @@ fn isolated_transport_pauses_seeks_and_restores_without_scene_edits() {
     p.timeline_click("TlTransportPlay");
     p.tap(KeyCode::Escape);
     assert!(p.state.tools.tl_preview.is_none());
+    let start = p.timeline_press("Slider_TlScrub");
+    p.drag(start, 40.0);
+    assert!(preview::current(&p.state).is_some());
+    p.tap(KeyCode::Escape);
+    assert!(p.input.active_drag.is_none());
+    p.drag(start, -40.0);
+    p.release();
+    assert!(preview::current(&p.state).is_none());
     p.timeline_click("TlTransportPlay");
     p.input.handle_window_focus_lost(&mut p.state, &mut p.app);
     assert!(!preview::current(&p.state).unwrap().running);
+    let start = p.timeline_press("Slider_TlPreview");
+    p.drag(start, 40.0);
+    let paused = preview::current(&p.state).unwrap().time;
+    p.input.handle_window_focus_lost(&mut p.state, &mut p.app);
+    assert!(p.input.active_drag.is_none());
+    p.drag(start, -40.0);
+    p.release();
+    assert_eq!(preview::current(&p.state).unwrap().time, paused);
     let other = p.object("Other");
     p.state.select_entity(Some(other), &p.app);
     assert!(p.state.tools.tl_preview.is_none());
     assert_eq!(p.tl(), &original);
     assert_eq!((p.history(), p.state.scene_dirty), (h, dirty));
+}
+
+#[test]
+fn auto_key_uses_the_visible_frame_and_preserves_the_runtime_clock() {
+    for inspector in [false, true] {
+        let mut p = timeline();
+        let initial = p.tl().clone();
+        let history = p.history().0;
+        p.state.tools.tl_auto_key = true;
+        preview::seek(&mut p.state, &mut p.app, |_, _| 1.5);
+        assert_eq!(crate::legacy_animation::preview_clock(&p.state, p.entity, p.tl()), (1.5, false));
+        let pose = LocalTransform { translation: [7.0; 3], ..LocalTransform::IDENTITY };
+        if inspector {
+            assert!(p.state.commit_transforms(&mut p.app, [(p.entity, pose)], "Inspector move"));
+        } else {
+            p.state.edit_transform(&mut p.app, p.entity, |tr| *tr = pose, "Move");
+        }
+        assert_eq!(p.tl().translation_keys[1], initial.translation_keys[1]);
+        assert_eq!(p.tl().translation_keys[2], (1.5, Vec3::splat(7.0)));
+        assert_eq!(p.tl().time, initial.time);
+        assert_eq!(p.history().0, history + 1);
+        p.undo();
+        assert_eq!(p.tl(), &initial);
+        assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
+    }
 }
 
 #[test]
@@ -225,8 +309,8 @@ fn preview_renders_sampled_pose_in_sandbox_and_records_visible_frame_only() {
         assert_eq!(preview::current(&p.state).unwrap().time, 1.5);
         p.timeline_click("TlAddKeyBtn");
         assert!(p.state.tools.tl_preview.is_none());
-        assert_eq!((p.tl().time, p.tl().translation_keys[2]), (1.5, (1.5, Vec3::splat(5.0))));
-        assert_eq!(p.transform(p.entity).translation, [5.0; 3]);
+        assert_eq!((p.tl().time, p.tl().translation_keys[2]), (original.time, (1.5, Vec3::splat(5.0))));
+        assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
         assert_eq!(p.history().0, h + 1);
         assert!(!crate::timeline_2d_actions::render_app(&p.state, &mut p.app, &mut sandbox));
         p.undo();
@@ -238,7 +322,8 @@ fn preview_renders_sampled_pose_in_sandbox_and_records_visible_frame_only() {
         p.state.exit_play_mode(&mut p.app);
         p.state.select_by_name(&mut p.app, "Edit Target");
         p.entity = p.state.selected.unwrap();
-        assert_eq!(p.tl(), &original);
+        // Scene reload restores authored keys and starts the runtime clock stopped.
+        assert_eq!(p.tl(), &TimelinePlayer { time: 0.0, playing: false, ..original });
         assert_eq!(p.transform(p.entity), LocalTransform::IDENTITY);
     }).unwrap().join().unwrap();
 }

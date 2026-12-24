@@ -190,6 +190,9 @@ pub(crate) fn edit_controller<R>(state: &mut EditorState, app: &mut App, edit: i
         state.animator2d.docs.insert(guid, doc);
         return Some(out);
     }
+    if !state.is_playing && crate::legacy_animation::controller_dragging(state) {
+        return crate::legacy_animation::edit_controller_drag(state, app, edit);
+    }
     crate::inspector_actions::fields::animator(state, app, edit)
 }
 
@@ -212,7 +215,7 @@ pub(crate) fn begin_controller_drag(state: &mut EditorState, app: &App) {
     if state.animator2d.active.is_some() {
         state.animator2d.drag_before = controller_mut(state).map(|ctrl| ctrl.clone());
     } else {
-        crate::legacy_animation::begin_controller_drag(state, app, "Edit Animator graph");
+        crate::legacy_animation::begin_controller_drag(state, app);
     }
 }
 

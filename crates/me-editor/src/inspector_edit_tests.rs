@@ -880,18 +880,23 @@ fn animation_assets_and_timeline_toggles_use_inspected_owner_and_history() {
     std::fs::write(&tl_path, ron::to_string(&timeline).unwrap()).unwrap();
     p.state.open_asset(&tl_path, &mut p.app, None);
     assert_eq!(p.app.world.get::<TimelinePlayer>(target), Some(&timeline));
+    let current_history = p.history();
     p.click("TlPlayToggle");
+    assert!(crate::legacy_animation::preview_clock(&p.state, target, &timeline).1);
+    assert!(!crate::legacy_animation::preview_clock(&p.state, other, &timeline).1);
+    assert_eq!(p.app.world.get::<TimelinePlayer>(target), Some(&timeline));
+    assert_eq!(p.history(), current_history);
     p.click("TlLoopToggle");
     let live = p.app.world.get::<TimelinePlayer>(target).unwrap();
-    assert!(live.playing && live.looping);
+    assert!(!live.playing && live.looping);
     let animator = AnimatorController::default_locomotion();
     let graph = project.0.join("assets/Walk.controller.ron");
     std::fs::write(&graph, ron::to_string(&animator).unwrap()).unwrap();
     p.state.open_asset(&graph, &mut p.app, None);
     assert_eq!(p.app.world.get::<AnimatorController>(target), Some(&animator));
     assert!(p.app.world.get::<AnimatorController>(other).is_none() && p.app.world.get::<TimelinePlayer>(other).is_none());
-    assert_eq!(p.history(), (h + 4, 0));
-    for _ in 0..3 { p.undo(); }
+    assert_eq!(p.history(), (h + 3, 0));
+    for _ in 0..2 { p.undo(); }
     assert_eq!(p.app.world.get::<TimelinePlayer>(target), Some(&timeline));
     assert!(p.app.world.get::<AnimatorController>(target).is_none());
     p.undo();

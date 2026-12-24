@@ -136,6 +136,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "TlTransportStop" => {
             if state.is_playing { fields::timeline(state, app, |tl| { tl.playing = false; tl.time = 0.0; }); }
             state.tools.tl_preview = None;
+            legacy::clear_preview(state);
         }
         "TlRecordToggle" => {
             if state.is_playing { return true; }
@@ -153,36 +154,33 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "TlCurveTrack_1" => state.tools.tl_curve_track = 1,
         "TlCurveTrack_2" => state.tools.tl_curve_track = 2,
         "TlInterp_Smooth" | "TlInterp_Linear" | "TlInterp_Stepped" => {
-            legacy::edit_timeline(state, app, "Set Timeline interpolation", |tl| {
+            let preview = crate::timeline_panel::preview::current(state);
+            if legacy::edit_timeline(state, app, "Set Timeline interpolation", |tl| {
                 tl.curve_mode = match name {
                     "TlInterp_Linear" => CurveInterpMode::Linear,
                     "TlInterp_Stepped" => CurveInterpMode::Stepped,
                     _ => CurveInterpMode::Smooth,
                 };
-            });
+            }).is_some() { state.tools.tl_preview = preview; }
         }
         "TlStepBackBtn" | "TlStepFwdBtn" => {
             state.focus_panel = FocusPanel::Timeline;
-            let delta = if name == "TlStepBackBtn" { -0.1 } else { 0.1 };
-            if let Some(owner) = state.inspected_entity() && let Some(value) = legacy::timeline(state, app, owner) {
-                let time = crate::timeline_panel::preview::current(state)
-                    .filter(|preview| preview.owner == owner)
-                    .map_or_else(|| legacy::preview_clock(state, owner, value).0, |preview| preview.time);
-                legacy::scrub(state, app, time + delta);
-            }
+            let frame = if name == "TlStepBackBtn" { -1.0 } else { 1.0 };
+            crate::timeline_panel::preview::seek(state, app, |time, _| ((time * 60.0).round() + frame) / 60.0);
         }
         "TlAddKeyBtn" => {
             if let Some(owner) = state.inspected_entity()
                 && let Some(tr) = app.world.get::<LocalTransform>(owner).copied()
                 && let Some(value) = legacy::timeline(state, app, owner)
             {
-                let time = crate::timeline_panel::preview::current(state)
-                    .filter(|preview| preview.owner == owner)
-                    .map_or_else(|| legacy::preview_clock(state, owner, value).0, |preview| preview.time);
-                legacy::edit_timeline(state, app, "Record Timeline keys", |tl| {
-                    tl.time = time;
-                    tl.record_transform(&tr);
-                });
+                let (time, pose) = crate::timeline_panel::preview::pose(state, app)
+                    .map_or_else(|| {
+                        let time = legacy::preview_clock(state, owner, value).0;
+                        let mut pose = tr;
+                        if legacy::has_sampled_pose(state, app) { value.apply_at(time, &mut pose); }
+                        (time, pose)
+                    }, |(preview, pose)| (preview.time, pose));
+                legacy::edit_timeline(state, app, "Record Timeline keys", |tl| legacy::record_at(tl, time, &pose));
             }
         }
         "TlSaveAssetBtn" => state.save_animation(app, crate::state::CompKind::Timeline),
@@ -437,7 +435,7 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
                         AnimatorSelection::Transition(ti) if ti < ctrl.transitions.len() => match name {
                             "AnimTransExitToggle" => ctrl.transitions[ti].has_exit_time = !ctrl.transitions[ti].has_exit_time,
                             "AnimDelStateBtn" if state.animator2d.active.is_none() => {
-                                ctrl.transitions.remove(ti);
+                                animator::retain_transitions(ctrl, |index, _| index != ti);
                                 state.tools.anim_selected = AnimatorSelection::None;
                             }
                             _ => {}

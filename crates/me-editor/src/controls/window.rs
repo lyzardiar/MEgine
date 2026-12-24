@@ -136,6 +136,13 @@ impl EditorInputController {
         restored
     }
 
+    pub(crate) fn cancel_timeline_preview_scrub(&mut self) {
+        if matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if matches!(id.as_str(), "Slider_TlPreview" | "Slider_TlScrub")) {
+            self.active_drag = None;
+            self.ignored_button_releases.insert(MouseButton::Left);
+        }
+    }
+
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         self.cancel_dock_tab(state);
         crate::inspector_2d::text_edit::finish(state, app);
@@ -168,7 +175,7 @@ impl EditorInputController {
             self.active_drag = None;
         }
         if let Some(p) = state.tools.tl_preview.as_mut() { p.running = false; }
-        if matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id == "Slider_TlPreview") { self.active_drag = None; }
+        self.cancel_timeline_preview_scrub();
         if crate::color_picker::finish_input_color_drag(app, state, false) || matches!(self.active_drag, Some(ActiveDrag::ScrubUv { .. })) { self.active_drag = None; }
         self.cancel_one_way_drag(state, app);
         if crate::physics_2d::has_one_way_draft(state) { crate::keyboard::finish_text_focus(state, app); }

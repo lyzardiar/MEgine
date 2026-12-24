@@ -137,6 +137,11 @@ pub fn apply_slider_value(id: &str, t: f32, state: &mut EditorState, app: &mut A
         if crate::timeline_panel::preview::current(state).is_some() && t.is_finite() { crate::timeline_panel::preview::seek(state, app, |_, dur| t * dur); }
         return;
     }
+    if id == "Slider_TlScrub" && state.dock.is_tab_active("timeline") {
+        if t.is_finite() { crate::timeline_panel::preview::seek(state, app, |_, dur| t * dur); }
+        return;
+    }
+    if id == "Slider_TlClipDur" { apply_tool_slider(id, t, state, app); return; }
     if crate::audio_mixer_input::set_slider(id, t, state, app) { return; }
     use crate::sprite_importer::normal_map as normal;
     if id == normal::HEIGHT { state.sprite_normal_preview.height = normal::MIN_HEIGHT + t * (normal::MAX_HEIGHT - normal::MIN_HEIGHT); return; }

@@ -1,6 +1,5 @@
 use crate::inspector_panel::prefab::prefab_ops::nested_placement_locked;
 use crate::state::{EditorState, euler_deg_to_quat, quat_to_euler_deg};
-use me_anim::TimelinePlayer;
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_scene::{CanvasComponentEdit, SceneOp, TransactionBatch};
@@ -115,10 +114,8 @@ impl EditorState {
                 return false;
             }
             ops.push(SceneOp::SetTransform { entity_bits: e.to_bits(), translation: tr.translation, rotation: tr.rotation, scale: tr.scale });
-            if self.tools.tl_auto_key {
-                let mut tl = app.world.get::<TimelinePlayer>(e).cloned().unwrap_or_else(super::multi_components::timeline);
-                if let Some(p) = crate::timeline_panel::preview::current(self).filter(|p| p.owner == e) { tl.time = p.time; }
-                tl.record_transform(&tr);
+            if !self.is_playing && self.tools.tl_auto_key {
+                let tl = crate::legacy_animation::auto_key(self, app, e, &tr);
                 ops.push(crate::canvas_ops::edit_op(e, CanvasComponentEdit::Timeline(Some(Box::new(tl)))));
             }
         }

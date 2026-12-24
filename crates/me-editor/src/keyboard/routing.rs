@@ -606,6 +606,8 @@ impl EditorInputController {
                 return;
             }
         }
+        if pressed && self.modifiers.is_empty() && self.active_drag.is_none() && state.open_menu == OpenMenu::None
+            && crate::timeline_panel::preview::key(code, repeat, state, app) { return; }
         if pressed && crate::animator_sub_state_machine::key(code, ctrl, alt, state, app) { return; }
         if pressed && !alt && (crate::timeline_2d_actions::key(code, ctrl, state, app) || crate::inspector_anim2d::key(code, ctrl, state, app)) { return; }
         if pressed && ctrl && matches!(code, KeyCode::KeyZ | KeyCode::KeyY) {
@@ -710,7 +712,7 @@ impl EditorInputController {
                         }
                     }
                 } else if state.focus_panel == FocusPanel::Animator {
-                    let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app);
+                    if self.active_drag.is_none() { let _ = crate::tool_actions::handle_tool_command("AnimDelStateBtn", state, app); }
                 } else if in_project {
                     if !repeat && self.active_drag.is_none() { state.delete_selected_asset(app); }
                 } else {

@@ -723,9 +723,7 @@ impl EditorState {
         let auto_key = !self.is_playing && self.tools.tl_auto_key
             && (self.selected == Some(e) || app.world.get::<me_scene::PrefabInstanceNode>(e).is_none());
         if auto_key {
-            let mut timeline = app.world.get::<TimelinePlayer>(e).cloned().unwrap_or_else(crate::legacy_animation::default_timeline);
-            timeline.time = crate::legacy_animation::preview_clock(self, e, &timeline).0;
-            timeline.record_transform(&tr);
+            let timeline = crate::legacy_animation::auto_key(self, app, e, &tr);
             ops.push(crate::legacy_animation::timeline_op(e, Some(&timeline)));
         }
     }

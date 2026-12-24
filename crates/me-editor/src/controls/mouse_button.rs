@@ -30,6 +30,14 @@ impl EditorInputController {
         // Pair suppressed presses and cancelled drags with their releases.
         let ignored = self.ignored_button_releases.remove(&button);
         if ignored && !btn_state.is_pressed() { return; }
+        let prefab_slider = state.prefab_drag.is_some() && matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. })
+            if !id.starts_with("Slider_Color") && !material::owns_slider(state, id) && !material::dragging(state));
+        let animation_drag = crate::legacy_animation::is_dragging(state) || matches!(self.active_drag, Some(ActiveDrag::TimelineKey { .. }))
+            || matches!(&self.active_drag, Some(ActiveDrag::Slider { id, .. }) if matches!(id.as_str(), "Slider_TlPreview" | "Slider_TlScrub"));
+        if (prefab_slider || animation_drag) && button != MouseButton::Left {
+            if btn_state.is_pressed() { self.ignored_button_releases.insert(button); }
+            return;
+        }
         if self.dock_tab_captured() {
             if button == MouseButton::Left && !btn_state.is_pressed() {
                 self.release_dock_tab(state);
@@ -60,6 +68,10 @@ impl EditorInputController {
             self.cancel_sprite_asset_drag(state);
         }
         if crate::modal_windows::blocks_workspace(state) {
+            if prefab_slider {
+                crate::prefab_input::finish(app, state, false);
+                self.active_drag = None;
+            }
             state.asset_preview.release();
             crate::project_panel::marquee::cancel(state);
             if material::dragging(state) {
@@ -242,7 +254,7 @@ impl EditorInputController {
         let sprite_drag = matches!(self.active_drag, Some(ActiveDrag::SpriteAsset { .. } | ActiveDrag::AudioAsset { .. }));
         if sprite_drag && button != MouseButton::Left { return; }
         if !preview_3d && self.active_drag.is_none() && crate::particle_preview::input::pointer(state, app, tree, self.cursor_px, button, btn_state) { return; }
-        let editor_release = (sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
+        let editor_release = (prefab_slider || animation_drag || sprite_drag || matches!(self.active_drag, Some(ActiveDrag::SpriteSlice(_))) || state.skin_ui.draft.is_some()) && btn_state == ElementState::Released;
         if !self.editor_touch && !editor_release && !self.canvas_range_drag(state) && !game_transport && let Some(button) = crate::game_input::mouse_button(button) {
             let pressed = btn_state.is_pressed();
             let action = if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) };
@@ -808,16 +820,19 @@ impl EditorInputController {
         }
         if (button == MouseButton::Left && self.begin_mixer_fader(&name, rect, state, app)) || self.begin_canvas_field(&name, rect, state, app) { return; }
         if name.starts_with("Slider_") && name != "Slider_SliderValue" {
+            let graph = name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER;
+            let timeline = name == "Slider_TlClipDur";
+            let scrub = matches!(name.as_str(), "Slider_TlScrub" | "Slider_TlPreview");
             if crate::preview_lighting::is_slider(&name) {
                 crate::preview_lighting::begin(state, app, crate::preview_lighting::Gesture::Slider);
-            } else {
+            } else if !graph && !timeline && !scrub {
                 crate::prefab_input::begin(state, app);
             }
             let t = ((self.cursor_px[0] - rect.x) / rect.width.max(1.0)).clamp(0.0, 1.0);
-            if name.starts_with("Slider_Anim") && name != crate::animator_override_layers::SLIDER { crate::inspector_anim2d::begin_controller_drag(state, app); }
-            if matches!(name.as_str(), "Slider_TlScrub" | "Slider_TlClipDur") { state.focus_panel = FocusPanel::Timeline; }
+            if graph { crate::inspector_anim2d::begin_controller_drag(state, app); }
+            if timeline || scrub { state.focus_panel = FocusPanel::Timeline; }
             if matches!(name.as_str(), "Slider_TlTime" | "Slider_TlDur") { state.focus_panel = FocusPanel::Inspector; }
-            if matches!(name.as_str(), "Slider_TlClipDur" | "Slider_TlDur") {
+            if timeline {
                 crate::legacy_animation::begin_timeline_drag(state, app, "Set Timeline duration");
             }
             if name.starts_with("Slider_Color") {
@@ -827,7 +842,8 @@ impl EditorInputController {
                 crate::lighting_2d_input::begin_color(state, app);
             }
             apply_slider_value(&name, t, state, app);
-            self.active_drag = Some(ActiveDrag::Slider { id: name.clone(), rect });
+            let id = if scrub && crate::timeline_panel::preview::current(state).is_some() { "Slider_TlPreview".into() } else { name.clone() };
+            self.active_drag = Some(ActiveDrag::Slider { id, rect });
             if !name.starts_with("Slider_Color") {
                 state.close_menus();
             }

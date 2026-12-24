@@ -54,13 +54,15 @@ fn timeline_scrub_stays_out_of_scene_snapshots_and_drag_commits_once() {
     assert!(!state.scene_dirty);
     assert_eq!(history(&app), count);
     let snapshot = capture_scene_document(&mut app.world, "Timeline preview test");
-    let director = snapshot.entities.iter().find(|record| record.name.starts_with("TimelineDirector_")).unwrap();
+    let name = &app.world.get::<SceneName>(owner).unwrap().0;
+    let director = snapshot.entities.iter().find(|record| &record.name == name).unwrap();
     assert_eq!(director.translation, authored.translation);
     assert_eq!(director.timeline_player.as_ref().unwrap().translation_keys.len(), 2);
 
     begin_timeline_drag(&mut state, &app, "Move Timeline key");
-    assert_eq!(move_key(&mut state, &app, 0, 1, 0.2), 1);
-    assert_eq!(move_key(&mut state, &app, 0, 1, 0.4), 1);
+    let key = SelectedKeyframe::read(&state, &app, 0, 1).unwrap();
+    assert_eq!(move_key(&mut state, &app, key, 1.0), 1);
+    assert_eq!(move_key(&mut state, &app, key, 2.0), 1);
     assert_eq!(app.world.get::<TimelinePlayer>(owner).unwrap().translation_keys[1].0, 5.0);
     finish_drag(&mut state, &mut app);
     assert_eq!(history(&app), count + 1);
@@ -133,9 +135,9 @@ fn timeline_import_is_undoable_and_export_preserves_the_original_asset() {
     state.open_asset(&source, &mut app, None);
     assert!(state.scene_dirty);
     assert_eq!(app.world.get::<TimelinePlayer>(owner).unwrap().duration, 7.0);
-    assert_eq!(state.undo(&mut app).as_deref(), Some("Import Timeline clip"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Timeline Player"));
     assert_eq!(app.world.get::<TimelinePlayer>(owner).unwrap().duration, 5.0);
-    assert_eq!(state.redo(&mut app).as_deref(), Some("Import Timeline clip"));
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Apply Timeline Player"));
     export_timeline(&mut state, &app);
     assert_eq!(std::fs::read_to_string(&source).unwrap(), source_text);
     assert!(copy.is_file() && me_asset::AssetMeta::sidecar_path(&copy).is_file());

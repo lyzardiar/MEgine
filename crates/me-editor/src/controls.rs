@@ -364,7 +364,7 @@ impl EditorInputController {
                     self.active_drag = None;
                     return;
                 }
-                let timeline = matches!(id.as_str(), "Slider_TlDur" | "Slider_TlClipDur");
+                let timeline = id == "Slider_TlClipDur";
                 let animator = id.starts_with("Slider_Anim") && id != crate::animator_override_layers::SLIDER;
                 let draft = crate::legacy_animation::is_dragging(state) || animator && state.animator2d.drag_before.is_some();
                 if !state.is_playing && (timeline || animator) && !draft {
