@@ -8,11 +8,13 @@ pub(crate) fn windows_above(tree: &UiTree, mut id: UiNodeId, out: &mut Vec<UiRec
         if node.style.overlay && node.name.starts_with("FloatWin_") {
             let Some(host) = tree.get(parent) else { return };
             let Some(index) = host.children.iter().position(|&child| child == id) else { return };
+            let s = tree.scale_factor;
             for &sibling in &host.children[index + 1..] {
                 if let Some(card) = tree.get(sibling)
                     && card.style.overlay && card.name.starts_with("FloatWin_")
                 {
-                    out.push(card.computed_rect);
+                    let r = card.computed_rect;
+                    out.push(UiRect { x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s });
                 }
             }
             return;

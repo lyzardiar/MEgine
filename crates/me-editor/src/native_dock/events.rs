@@ -313,8 +313,9 @@ impl NativeEditorRunner {
         // Wheel/button messages don't include a cursor, and the last move may be on another HWND.
         if let Some(p) = pointer {
             let mapped = self.map_cursor(p);
+            let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0) as f64;
             self.cursor_phys = (mapped.x, mapped.y);
-            self.controls.cursor_px = [mapped.x as f32, mapped.y as f32];
+            self.controls.cursor_px = [(mapped.x / scale) as f32, (mapped.y / scale) as f32];
         }
         crate::script_debug_ui::route_window_event(self, event_loop, event);
         if let Some(previous) = previous {

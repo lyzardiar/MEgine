@@ -359,7 +359,8 @@ impl NativeEditorRunner {
         let size = w.inner_size();
         let (x, y) = self.cursor_phys;
         let (wf, hf) = (size.width as f64, size.height as f64);
-        let (l, r, t, b) = (x < RESIZE_BAND, x > wf - RESIZE_BAND, y < RESIZE_BAND, y > hf - RESIZE_BAND);
+        let band = RESIZE_BAND * w.scale_factor().clamp(0.5, 4.0);
+        let (l, r, t, b) = (x < band, x > wf - band, y < band, y > hf - band);
         Some(match (l, r, t, b) {
             (true, _, true, _) => ResizeDirection::NorthWest,
             (_, true, true, _) => ResizeDirection::NorthEast,
@@ -415,8 +416,10 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         let side = native_dock::surface_limit(&gpu);
         window.set_max_inner_size(Some(winit::dpi::PhysicalSize::new(side, side)));
         let size = native_dock::surface_size(&gpu, size);
+        let ui_scale = (window.scale_factor() as f32).clamp(0.5, 4.0);
+        self.editor_state.ui_scale_factor = ui_scale;
         self.app.world.insert_resource(game_input::GameViewportMetrics {
-            texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
+            texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: ui_scale,
         });
         self.editor_state.sync_game_layout(&mut self.app);
         let caps = surface.get_capabilities(&gpu.adapter);
@@ -535,11 +538,13 @@ impl NativeEditorRunner {
                 }
                 self.sync_game_layout([new_size.width, new_size.height]);
             }
-            WindowEvent::ScaleFactorChanged { .. } => {
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.editor_state.ui_scale_factor = (scale_factor as f32).clamp(0.5, 4.0);
                 self.sync_game_host_dpi();
                 if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
                     self.sync_game_layout([size.width, size.height]);
                 }
+                if let Some(window) = &self.window { window.request_redraw(); }
             }
             WindowEvent::ModifiersChanged(mods) => {
                 self.editor_state.sorting_group.modifiers = [mods.state().shift_key(), mods.state().alt_key()];
@@ -549,13 +554,15 @@ impl NativeEditorRunner {
             WindowEvent::Touch(touch) => self.handle_touch(event_loop, touch),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
+                let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0);
+                let (lx, ly) = (position.x as f32 / scale, position.y as f32 / scale);
                 let icon = match self.resize_direction() {
                     Some(ResizeDirection::East | ResizeDirection::West) => CursorIcon::EwResize,
                     Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
                     Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => CursorIcon::NwseResize,
                     Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
                     None => {
-                        let over = self.last_tree.as_ref().map(|t| hover_name(t, position.x as f32, position.y as f32)).unwrap_or_default();
+                        let over = self.last_tree.as_ref().map(|t| hover_name(t, lx, ly)).unwrap_or_default();
                         if over == project_panel::split::ID || self.editor_state.project_split.dragging() { CursorIcon::ColResize }
                         else if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
                         else if let Some(sp) = over.strip_prefix("DockSplit_") {
@@ -579,8 +586,8 @@ impl NativeEditorRunner {
                     }
                 };
                 self.controls.handle_cursor_moved(
-                    position.x as f32,
-                    position.y as f32,
+                    lx,
+                    ly,
                     self.last_tree.as_ref(),
                     &mut self.editor_state,
                     &mut self.app,
@@ -588,7 +595,7 @@ impl NativeEditorRunner {
                 self.editor_state.flush_game_pointer(&mut self.app);
                 if let Some(w) = self.source_window() { w.set_cursor(if self.editor_state.hier_drop_invalid { CursorIcon::NotAllowed } else { self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon) }); }
                 if let Some(tree) = &self.last_tree {
-                    self.editor_state.hovered = hover_name(tree, position.x as f32, position.y as f32);
+                    self.editor_state.hovered = hover_name(tree, lx, ly);
                 }
             }
             WindowEvent::CursorLeft { .. } => {
@@ -742,8 +749,13 @@ impl NativeEditorRunner {
                     let views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
                         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
                     let lod = comp.plan_lod_views(&views, &mut self.editor_state);
+                    let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0);
                     if let Some(updated) = comp.refresh_lod_inspector(&mut self.editor_state, &lod,
-                        |state| workspace::build_live_editor_ui_tree(&mut self.app, state, cfg.width as f32, cfg.height as f32)) {
+                        |state| {
+                            let mut tree = workspace::build_live_editor_ui_tree(&mut self.app, state, cfg.width as f32 / scale, cfg.height as f32 / scale);
+                            tree.set_scale_factor(scale);
+                            tree
+                        }) {
                         (tree, paint) = updated;
                     }
                     comp.prepare_font_specimen(&mut self.editor_state, &tree);

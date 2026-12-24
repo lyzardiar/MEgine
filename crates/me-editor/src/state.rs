@@ -333,6 +333,7 @@ pub struct EditorState {
     pub last_click: Option<(String, Instant)>,
     pub scroll_max: Cell<[f32; 4]>,
     pub window_action: Option<WindowAction>,
+    pub ui_scale_factor: f32,
     pub gpu_label: String,
 
     pub cam_target: Vec3,
@@ -718,6 +719,7 @@ impl EditorState {
             last_click: None,
             scroll_max: Cell::new([0.0; 4]),
             window_action: None,
+            ui_scale_factor: 1.0,
             gpu_label: String::new(),
             cam_target: crate::scene_camera::DEFAULT_TARGET,
             cam_yaw: crate::scene_camera::DEFAULT_ANGLES.0,

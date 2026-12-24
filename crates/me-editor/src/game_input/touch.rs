@@ -19,7 +19,8 @@ impl NativeEditorRunner {
             TouchPhase::Ended => CanvasTouchPhase::Up,
             TouchPhase::Cancelled => CanvasTouchPhase::Cancel,
         };
-        let point = [touch.location.x as f32, touch.location.y as f32];
+        let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0);
+        let point = [touch.location.x as f32 / scale, touch.location.y as f32 / scale];
         let finite = point.into_iter().all(f32::is_finite);
         let continuing = self.editor_touch.is_some_and(|(active, _)| active == key);
         if continuing && (phase == CanvasTouchPhase::Down || phase == CanvasTouchPhase::Move && !finite) { return; }

@@ -78,6 +78,7 @@ impl UiPainter {
             cur_layer
         };
         let r = node.computed_rect;
+        let s = tree.scale_factor;
 
         // Cull subtrees entirely outside the active clip. (An empty intersection would otherwise
         // produce a zero-sized clip rect, which the shaders treat as "unclipped".)
@@ -89,25 +90,27 @@ impl UiPainter {
         }
 
         if let WidgetKind::ViewportSlot { view_id, .. } = &node.kind {
-            out.viewports.push(ViewportSlotRect { view_id: *view_id, rect: r });
+            out.viewports.push(ViewportSlotRect { view_id: *view_id, rect: scale_rect(r, s) });
             if clip[2] > 0.0 && clip[3] > 0.0 {
                 let bounds = [r.x, r.y, r.width, r.height];
                 let [x, y, width, height] = intersect_clip(clip, bounds);
-                if [x, y, width, height] != bounds { out.viewport_clips.push((*view_id, UiRect { x, y, width, height })); }
+                if [x, y, width, height] != bounds {
+                    out.viewport_clips.push((*view_id, scale_rect(UiRect { x, y, width, height }, s)));
+                }
             }
             if layer == 1 { out.floating_viewports.push(*view_id); }
         }
         if node.style.fill_color[3] > 0.001 || node.style.border_width > 0.0 {
             let inst = SdfRectInstance {
-                bounds: [r.x, r.y, r.width, r.height],
-                corner_radii: [node.style.corner_radius; 4],
+                bounds: [r.x * s, r.y * s, r.width * s, r.height * s],
+                corner_radii: [node.style.corner_radius * s; 4],
                 fill_color: node.style.fill_color,
                 border_color: node.style.border_color,
-                clip_rect: clip,
-                border_width: node.style.border_width,
-                shadow_blur: node.style.shadow_blur,
+                clip_rect: scale_clip(clip, s),
+                border_width: node.style.border_width * s,
+                shadow_blur: node.style.shadow_blur * s,
                 shadow_offset_x: 0.0,
-                shadow_offset_y: if node.style.shadow_blur > 0.5 { 4.0 } else { 0.0 },
+                shadow_offset_y: if node.style.shadow_blur > 0.5 { 4.0 * s } else { 0.0 },
             };
             match layer {
                 2 => out.popup_sdf_rects.push(inst),
@@ -144,17 +147,18 @@ impl UiPainter {
                 width: (r.width - pl - pr).max(0.0),
                 height: r.height,
             };
+            let phys_clip = scale_clip(effective_clip, s);
             let mut run = |text: &str, font: FontKind, size: f32, align: TextAlign, rect: UiRect, color: [f32; 4], tq: &mut Vec<TextQuadInstance>| {
                 ctx.text_engine.emit_text(
                     ctx.gpu,
                     ctx.atlas,
                     TextRun {
                         text,
-                        font_size: size,
+                        font_size: size * s,
                         font,
                         color,
-                        rect,
-                        clip: effective_clip,
+                        rect: scale_rect(rect, s),
+                        clip: phys_clip,
                         align,
                         ellipsis: st.ellipsis,
                     },
@@ -267,11 +271,12 @@ impl UiPainter {
             };
             let mut ak = Node::new(role);
             ak.set_label(node.accessible_label.as_ref().unwrap_or(&node.name).clone());
+            let scale = tree.scale_factor as f64;
             ak.set_bounds(AkRect::new(
-                node.computed_rect.x as f64,
-                node.computed_rect.y as f64,
-                (node.computed_rect.x + node.computed_rect.width) as f64,
-                (node.computed_rect.y + node.computed_rect.height) as f64,
+                node.computed_rect.x as f64 * scale,
+                node.computed_rect.y as f64 * scale,
+                (node.computed_rect.x + node.computed_rect.width) as f64 * scale,
+                (node.computed_rect.y + node.computed_rect.height) as f64 * scale,
             ));
             for &child in &node.children {
                 if tree.get(child).is_some() && reachable.insert(child) {
@@ -298,6 +303,19 @@ struct TextEmitCtx<'a> {
     text_engine: &'a mut TextEngine,
 }
 
+fn scale_rect(r: UiRect, s: f32) -> UiRect {
+    UiRect {
+        x: r.x * s,
+        y: r.y * s,
+        width: r.width * s,
+        height: r.height * s,
+    }
+}
+
+fn scale_clip(clip: [f32; 4], s: f32) -> [f32; 4] {
+    [clip[0] * s, clip[1] * s, clip[2] * s, clip[3] * s]
+}
+
 fn intersect_clip(parent: [f32; 4], child: [f32; 4]) -> [f32; 4] {
     if parent[2] <= 0.0 || parent[3] <= 0.0 {
         return child;
@@ -307,4 +325,39 @@ fn intersect_clip(parent: [f32; 4], child: [f32; 4]) -> [f32; 4] {
     let x1 = (parent[0] + parent[2]).min(child[0] + child[2]);
     let y1 = (parent[1] + parent[3]).min(child[1] + child[3]);
     [x0, y0, (x1 - x0).max(0.0), (y1 - y0).max(0.0)]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tree::UiStyle;
+
+    #[test]
+    fn scale_factor_scales_sdf_viewports_clips_and_accesskit() {
+        let mut tree = UiTree::new();
+        tree.set_scale_factor(1.5);
+        let root = tree.spawn("Root", WidgetKind::Panel, UiStyle {
+            width: Some(200.0), height: Some(100.0), clip_children: true,
+            fill_color: [0.2, 0.2, 0.2, 1.0], border_width: 1.0, corner_radius: 4.0,
+            ..Default::default()
+        });
+        let slot = tree.spawn("Scene", WidgetKind::ViewportSlot { view_id: 0, title: "scene".into() }, UiStyle {
+            width: Some(120.0), height: Some(80.0), ..Default::default()
+        });
+        tree.add_child(root, slot);
+        tree.set_root(root);
+        tree.compute_layout(200.0, 100.0);
+
+        let paint = UiPainter::collect(&tree);
+        assert_eq!(paint.sdf_rects.len(), 1);
+        assert_eq!(paint.sdf_rects[0].bounds, [0.0, 0.0, 300.0, 150.0]);
+        assert_eq!(paint.sdf_rects[0].border_width, 1.5);
+        assert_eq!(paint.sdf_rects[0].corner_radii, [6.0; 4]);
+        assert_eq!(paint.viewports.len(), 1);
+        assert_eq!(paint.viewports[0].rect, UiRect { x: 0.0, y: 0.0, width: 180.0, height: 120.0 });
+
+        let ak = UiPainter::build_accesskit_update(&tree, Some(slot));
+        let root_node = ak.nodes.iter().find(|(id, _)| *id == AkNodeId(root.to_raw_u64())).unwrap();
+        assert_eq!(root_node.1.bounds(), Some(AkRect::new(0.0, 0.0, 300.0, 150.0)));
+    }
 }

@@ -92,6 +92,12 @@ pub(crate) fn physical_game_slot(slot: UiRect) -> Option<UiRect> {
     })
 }
 
+fn scaled_game_slot(tree: &UiTree) -> Option<UiRect> {
+    let r = find_named_rect(tree, "game_view")?;
+    let s = tree.scale_factor;
+    physical_game_slot(UiRect { x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s })
+}
+
 fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_limit: u32) -> GamePixelStatus {
     if scene.active_camera.is_none() { return GamePixelStatus::NoCamera; }
     if scene.camera.pixel_perfect_2d.is_none() { return GamePixelStatus::Disabled; }
@@ -357,11 +363,16 @@ impl EditorState {
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
         resolution::sync(&mut app.world, self.game_aspect);
         use crate::profiler_cpu::{Scope, measure};
-        let [width, height] = size.map(|axis| axis as f32);
+        let scale = self.ui_scale_factor.clamp(0.5, 4.0);
+        let [width, height] = size.map(|axis| axis as f32 / scale);
         crate::localization_preview::sync(self, &mut app.world);
         measure(Scope::CanvasReference, || self.refresh_canvas_reference(app));
         self.log_canvas_diagnostics(app);
-        let mut tree = crate::workspace::layout_inspector_focus(app, self, |app, state| crate::workspace::build_live_editor_ui_tree(app, state, width, height));
+        let mut tree = crate::workspace::layout_inspector_focus(app, self, |app, state| {
+            let mut tree = crate::workspace::build_live_editor_ui_tree(app, state, width, height);
+            tree.set_scale_factor(scale);
+            tree
+        });
         let mut paint = collect(&tree);
         let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
         let prior = app.world.resource::<CanvasRuntime>().frame().view().map(|view| view.viewport);
@@ -371,6 +382,7 @@ impl EditorState {
         if reference_changed || slot.and_then(physical_game_slot) != current || (self.game_input.captured && next.is_none()) {
             measure(Scope::GameSlot, || self.sync_game_slot(app, slot.unwrap_or_default()));
             tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
+            tree.set_scale_factor(scale);
             paint = collect(&tree);
         }
         (tree, paint)
@@ -551,7 +563,9 @@ impl EditorState {
         if stats && matches!(phase, CanvasTouchPhase::Down | CanvasTouchPhase::Move) { return true; }
         if !self.game_live() || !self.game_input.window_accepts_input() || !self.dock.is_tab_active("game_view") { return false; }
         if phase == CanvasTouchPhase::Down && self.game_input.touches.contains(&key) { return true; }
-        let Some(slot) = find_named_rect(tree, "game_view").and_then(physical_game_slot) else {
+        let s = tree.scale_factor;
+        let phys_pos = [position[0] * s, position[1] * s];
+        let Some(slot) = scaled_game_slot(tree) else {
             if !self.game_input.touches.contains(&key) { return false; }
             self.sync_game_slot(app, UiRect::default());
             return true;
@@ -564,7 +578,7 @@ impl EditorState {
             self.publish_game_input(app, 0.0, self.game_captured(), None, |_, _, _, _| {});
         }
         let time = self.game_input.next_sequence();
-        let Some(contact) = self.game_input.touches.ingest(key, phase, (!stats).then_some(position), time, down_view) else { return false; };
+        let Some(contact) = self.game_input.touches.ingest(key, phase, (!stats).then_some(phys_pos), time, down_view) else { return false; };
         if phase == CanvasTouchPhase::Down {
             self.game_input.touch_window = Some(key.window);
             if !self.game_capture_owned() {
@@ -589,7 +603,8 @@ impl EditorState {
     }
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
-        let slot = find_named_rect(tree, "game_view").and_then(physical_game_slot);
+        let s = tree.scale_factor;
+        let slot = scaled_game_slot(tree);
         if game_stats_hit(tree, cursor) {
             let finishing = if let PointerAction::Release(button) = action { self.game_input.routed_mouse_buttons.remove(&button) }
                 else { false };
@@ -603,7 +618,7 @@ impl EditorState {
             return true;
         }
         let inside = game_view_hit(tree, cursor);
-        self.queue_game_pointer(slot, inside, cursor, action)
+        self.queue_game_pointer(slot, inside, [cursor[0] * s, cursor[1] * s], action)
     }
 
     pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
@@ -651,17 +666,19 @@ impl EditorState {
 
     pub(crate) fn game_wheel(&mut self, tree: &UiTree, position: [f32; 2], delta: MouseScrollDelta, shift: bool, app: &mut App) -> bool {
         if game_stats_hit(tree, position) { return true; }
+        let s = tree.scale_factor;
+        let phys_pos = [position[0] * s, position[1] * s];
         let hit = game_view_hit(tree, position);
-        let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { find_named_rect(tree, "game_view").and_then(physical_game_slot) } else { None };
+        let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { scaled_game_slot(tree) } else { None };
         let available = self.game_live() && self.game_input.window_accepts_input() && self.dock.is_tab_active("game_view");
-        let canvas = slot.filter(|_| hit && available).map(|slot| self.route_game_wheel(app, slot, position, delta, shift));
+        let canvas = slot.filter(|_| hit && available).map(|slot| self.route_game_wheel(app, slot, phys_pos, delta, shift));
         let handled = canvas.is_some() || hit && self.is_playing;
         if let Some(mut trace) = app.world.get_resource_mut::<GameWheelTrace>() {
             let rect = |slot: UiRect| [slot.x, slot.y, slot.width, slot.height];
             trace.0.push(serde_json::json!({
-                "position_px": position, "hover": hover_name(tree, position[0], position[1]), "slot_px": slot.map(rect),
-                "stage_px": find_named_rect(tree, "GameViewportStage").map(rect),
-                "inside_slot": slot.is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, position)),
+                "position_px": phys_pos, "hover": hover_name(tree, position[0], position[1]), "slot_px": slot.map(rect),
+                "stage_px": find_named_rect(tree, "GameViewportStage").map(|r| [r.x * s, r.y * s, r.width * s, r.height * s]),
+                "inside_slot": slot.is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, phys_pos)),
                 "game_hit": hit, "game_available": available, "game_handled": handled,
                 "canvas_consumed": canvas.map(|result| result.consumed),
                 "layout_changed": canvas.map(|result| result.layout_changed),

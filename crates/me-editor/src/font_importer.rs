@@ -290,12 +290,13 @@ pub(crate) fn sample_request<'a>(state: &'a EditorState, tree: &UiTree) -> Optio
     let draft = state.font_import.draft.as_ref().filter(|draft| draft.view.summary.is_ok())?;
     let outer = find_rect(tree, "FontSpecimenBox")?;
     let inspector = find_rect(tree, "InspectorBody")?;
-    let rect = UiRect { x: outer.x + 8.0, y: outer.y + 8.0, width: outer.width - 16.0, height: outer.height - 16.0 };
-    let clip = [rect.x.max(inspector.x), rect.y.max(inspector.y),
-        (rect.x + rect.width).min(inspector.x + inspector.width), (rect.y + rect.height).min(inspector.y + inspector.height)];
+    let s = tree.scale_factor;
+    let rect = UiRect { x: (outer.x + 8.0) * s, y: (outer.y + 8.0) * s, width: (outer.width - 16.0) * s, height: (outer.height - 16.0) * s };
+    let clip = [rect.x.max(inspector.x * s), rect.y.max(inspector.y * s),
+        (rect.x + rect.width).min((inspector.x + inspector.width) * s), (rect.y + rect.height).min((inspector.y + inspector.height) * s)];
     (clip[2] > clip[0] && clip[3] > clip[1]).then_some(painter::Request {
         path: &draft.path, face: draft.face, epoch: state.font_watcher.epoch(), text: &state.font_import.specimen,
-        size: state.font_import.size, wrap: state.font_import.wrap, rect, clip,
+        size: state.font_import.size * s, wrap: state.font_import.wrap, rect, clip,
     })
 }
 
