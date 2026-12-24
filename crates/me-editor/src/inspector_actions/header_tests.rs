@@ -176,6 +176,8 @@ fn inspector_header_scale_text_and_scrub_preserve_signed_ratios() {
     assert_eq!(editor.scale(entity), [4.0, -6.0, 0.0]);
 
     editor.number("Scrub_Scale_Z", "5");
+    assert_eq!(editor.scale(entity), [4.0, -6.0, 0.0]);
+    assert_eq!(editor.count(), start + 1);
     editor.number("Scrub_Scale_X", "0");
     assert_eq!(editor.scale(entity), [4.0, -6.0, 0.0]);
     assert_eq!(editor.count(), start + 1);
@@ -191,6 +193,30 @@ fn inspector_header_scale_text_and_scrub_preserve_signed_ratios() {
     editor.click("InspUniformScaleBtn");
     editor.number("Scrub_Scale_Z", "-1");
     assert_eq!(editor.scale(entity), [6.0, -9.0, -1.0]);
+}
+
+#[test]
+fn inspector_linked_scale_rejects_partial_edits_and_restores_all_zero_axes() {
+    let mut editor = Inspector::new();
+    let a = editor.spawn("A", [1.0; 3]);
+    let b = editor.spawn("B", [0.0, -2.0, 3.0]);
+    editor.state.select_entities(crate::selection::Selection::group(vec![a, b]), &editor.app);
+    editor.click("InspUniformScaleBtn");
+    let start = editor.count();
+    editor.number("Scrub_Scale_X", "2");
+    assert_eq!(editor.scale(a), [1.0; 3]);
+    assert_eq!(editor.scale(b), [0.0, -2.0, 3.0]);
+    editor.drag("Scrub_Scale_X", 50.0);
+    assert_eq!(editor.scale(a), [1.0; 3]);
+    assert_eq!(editor.scale(b), [0.0, -2.0, 3.0]);
+    assert_eq!(editor.count(), start);
+    let c = editor.spawn("C", [0.0; 3]);
+    editor.select(c);
+    editor.number("Scrub_Scale_X", "-2");
+    assert_eq!(editor.scale(c), [-2.0; 3]);
+    assert_eq!(editor.count(), start + 1);
+    editor.history(false);
+    assert_eq!(editor.scale(c), [0.0; 3]);
 }
 
 #[test]

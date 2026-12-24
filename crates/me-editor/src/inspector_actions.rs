@@ -600,17 +600,9 @@ pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     else { finite_number(input).is_some() }
 }
 
-pub(crate) fn scaled_axes(mut scale: [f32; 3], axis: usize, value: f32, linked: bool) -> [f32; 3] {
-    if linked && scale[axis] != 0.0 {
-        let factor = f64::from(value) / f64::from(scale[axis]);
-        let next = scale.map(|v| (f64::from(v) * factor) as f32);
-        if !next.iter().all(|v| v.is_finite()) { return scale; }
-        scale = next;
-    } else if linked && scale == [0.0; 3] {
-        return [value; 3];
-    }
-    scale[axis] = value;
-    scale
+pub(crate) fn scaled_axes(scale: [f32; 3], axis: usize, value: f32, linked: bool) -> [f32; 3] {
+    if linked && scale == [0.0; 3] && value.is_finite() { return [value; 3]; }
+    crate::controls_ctx::edit_scale_axis(scale, axis, value, linked && scale[axis] != 0.0).unwrap_or(scale)
 }
 
 pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {

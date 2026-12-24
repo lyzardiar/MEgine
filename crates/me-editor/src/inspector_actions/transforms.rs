@@ -74,6 +74,8 @@ impl Axis {
                 tr.rotation = euler_deg_to_quat(angles);
             }
             _ => {
+                // A collapsed axis has no ratio to apply to the other, nonzero axes.
+                if linked && old == 0.0 && tr.scale != [0.0; 3] { return None; }
                 tr.scale = super::scaled_axes(tr.scale, i, v, linked);
                 if tr.scale[i] != v { return None; }
             }
