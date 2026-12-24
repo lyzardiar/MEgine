@@ -24,7 +24,7 @@ use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
 use cosmic_text::{Attrs, AttrsList, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
-use self::layout_cache::LayoutCache;
+use self::layout_cache::{LayoutCache, MeasureCache, MeasureKey};
 use std::sync::Arc;
 
 const MAX_LAYOUT_CACHE_ENTRIES: usize = 4096;
@@ -151,6 +151,7 @@ pub struct TextEngine {
     canvas_raster: RasterCache,
     scene_rasters: Option<Box<SceneRasters>>,
     layout_cache: LayoutCache,
+    measure_cache: MeasureCache,
     canvas_cache_hits: u64,
     canvas_shapes: u64,
     auto_size_cache: autosize::SizeCache,
@@ -177,22 +178,30 @@ impl TextEngine {
     pub fn new() -> Self {
         let mut font_system = crate::font_loader::font_system();
         {
+            const SANS_PREFS: [&str; 4] = ["Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"];
+            const MONO_PREFS: [&str; 4] = ["Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono"];
             let db = font_system.db_mut();
             db.load_font_data(LUCIDE_TTF.to_vec());
-            let has = |db: &cosmic_text::fontdb::Database, fam: &str| {
-                db.faces().any(|f| f.families.iter().any(|(n, _)| n == fam))
-            };
-            for fam in ["Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"] {
-                if has(db, fam) {
-                    db.set_sans_serif_family(fam);
+            let mut best_sans: Option<usize> = None;
+            let mut best_mono: Option<usize> = None;
+            for face in db.faces() {
+                for (name, _) in &face.families {
+                    if best_sans != Some(0) && let Some(idx) = SANS_PREFS.iter().position(|&p| p == name) {
+                        best_sans = Some(best_sans.map_or(idx, |cur| cur.min(idx)));
+                    }
+                    if best_mono != Some(0) && let Some(idx) = MONO_PREFS.iter().position(|&p| p == name) {
+                        best_mono = Some(best_mono.map_or(idx, |cur| cur.min(idx)));
+                    }
+                }
+                if best_sans == Some(0) && best_mono == Some(0) {
                     break;
                 }
             }
-            for fam in ["Cascadia Mono", "Consolas", "JetBrains Mono", "DejaVu Sans Mono"] {
-                if has(db, fam) {
-                    db.set_monospace_family(fam);
-                    break;
-                }
+            if let Some(idx) = best_sans {
+                db.set_sans_serif_family(SANS_PREFS[idx]);
+            }
+            if let Some(idx) = best_mono {
+                db.set_monospace_family(MONO_PREFS[idx]);
             }
         }
         let legacy_canvas_font_system = FontSystem::new_with_locale_and_db(font_system.locale().into(), font_system.db().clone());
@@ -207,6 +216,7 @@ impl TextEngine {
             canvas_raster: RasterCache::new(),
             scene_rasters: None,
             layout_cache: LayoutCache::default(),
+            measure_cache: MeasureCache::default(),
             canvas_cache_hits: 0,
             canvas_shapes: 0,
             auto_size_cache: Default::default(),
@@ -219,9 +229,19 @@ impl TextEngine {
     }
 
     pub fn measure_with(&mut self, text: &str, font_size: f32, font: FontKind, max_width: f32) -> ShapedTextMetrics {
+        let clamped_width = max_width.max(16.0);
+        let key = MeasureKey {
+            text: std::borrow::Cow::Borrowed(text),
+            font_size_bits: font_size.to_bits(),
+            max_width_bits: clamped_width.to_bits(),
+            font,
+        };
+        if let Some(cached) = self.measure_cache.get(&key) {
+            return cached;
+        }
         let line_height = (font_size * 1.35).max(font_size + 2.0);
         let mut buffer = Buffer::new(&mut self.editor_font_system, Metrics::new(font_size, line_height));
-        buffer.set_size(Some(max_width.max(16.0)), None);
+        buffer.set_size(Some(clamped_width), None);
         buffer.set_text(text, &attrs_for(font), Shaping::Advanced, None);
         buffer.shape_until_scroll(&mut self.editor_font_system, false);
 
@@ -233,13 +253,15 @@ impl TextEngine {
             lines += 1;
             glyph_count += run.glyphs.len();
         }
-        ShapedTextMetrics {
+        let metrics = ShapedTextMetrics {
             width: max_w,
             height: (lines.max(1) as f32) * line_height,
             glyph_count,
             line_count: lines,
             line_height,
-        }
+        };
+        self.measure_cache.insert(key, metrics);
+        metrics
     }
 
     /// Measure plain Canvas text in logical units. A width only constrains text when wrapping is enabled.

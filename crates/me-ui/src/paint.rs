@@ -30,15 +30,35 @@ pub struct PaintOutput {
     pub popup_text_quads: Vec<TextQuadInstance>,
 }
 
+impl PaintOutput {
+    /// Clear all batches while retaining their allocated heap capacities for frame reuse.
+    pub fn clear(&mut self) {
+        self.sdf_rects.clear();
+        self.text_quads.clear();
+        self.viewports.clear();
+        self.floating_viewports.clear();
+        self.viewport_clips.clear();
+        self.overlay_sdf_rects.clear();
+        self.overlay_text_quads.clear();
+        self.popup_sdf_rects.clear();
+        self.popup_text_quads.clear();
+    }
+}
+
 pub struct UiPainter;
 
 impl UiPainter {
     pub fn collect(tree: &UiTree) -> PaintOutput {
         let mut out = PaintOutput::default();
-        if let Some(root) = tree.root() {
-            Self::walk(tree, root, [0.0; 4], 0, None, &mut out);
-        }
+        Self::collect_into(tree, &mut out);
         out
+    }
+
+    pub fn collect_into(tree: &UiTree, out: &mut PaintOutput) {
+        out.clear();
+        if let Some(root) = tree.root() {
+            Self::walk(tree, root, [0.0; 4], 0, None, out);
+        }
     }
 
     pub fn collect_with_text(
@@ -48,15 +68,64 @@ impl UiPainter {
         text_engine: &mut TextEngine,
     ) -> PaintOutput {
         let mut out = PaintOutput::default();
+        Self::collect_with_text_into(tree, gpu, atlas, text_engine, &mut out);
+        out
+    }
+
+    pub fn collect_with_text_into(
+        tree: &UiTree,
+        gpu: &GpuDevice,
+        atlas: &mut GlyphAtlas,
+        text_engine: &mut TextEngine,
+        out: &mut PaintOutput,
+    ) {
+        out.clear();
         if let Some(root) = tree.root() {
             let mut ctx = TextEmitCtx {
                 gpu,
                 atlas,
                 text_engine,
             };
-            Self::walk(tree, root, [0.0; 4], 0, Some(&mut ctx), &mut out);
+            Self::walk(tree, root, [0.0; 4], 0, Some(&mut ctx), out);
         }
-        out
+    }
+
+    /// Find the scaled, clip-culled rectangle of a `ViewportSlot` without shaping any text.
+    pub fn find_viewport_rect(tree: &UiTree, target_view_id: u32) -> Option<UiRect> {
+        let root = tree.root()?;
+        Self::find_viewport_walk(tree, root, [0.0; 4], target_view_id)
+    }
+
+    fn find_viewport_walk(
+        tree: &UiTree,
+        id: UiNodeId,
+        clip: [f32; 4],
+        target_view_id: u32,
+    ) -> Option<UiRect> {
+        let node = tree.get(id)?;
+        let r = node.computed_rect;
+        if clip[2] > 0.0
+            && clip[3] > 0.0
+            && (r.x >= clip[0] + clip[2] || r.y >= clip[1] + clip[3] || r.x + r.width <= clip[0] || r.y + r.height <= clip[1])
+        {
+            return None;
+        }
+        if let WidgetKind::ViewportSlot { view_id, .. } = &node.kind
+            && *view_id == target_view_id
+        {
+            return Some(scale_rect(r, tree.scale_factor));
+        }
+        let child_clip = if node.style.clip_children && r.width > 0.0 && r.height > 0.0 {
+            intersect_clip(clip, [r.x, r.y, r.width, r.height])
+        } else {
+            clip
+        };
+        for &child in &node.children {
+            if let Some(found) = Self::find_viewport_walk(tree, child, child_clip, target_view_id) {
+                return Some(found);
+            }
+        }
+        None
     }
 
     fn walk(

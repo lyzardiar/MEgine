@@ -12,10 +12,29 @@ mod tests;
 const MAX_SOLVERS: usize = 3;
 const MAX_NODES: usize = 4096;
 
-#[derive(Default)]
+const EDGE_HASH_SEED: u64 = 0xcbf29ce484222325;
+const EDGE_HASH_MUL: u64 = 0x517cc1b727220a95;
+
+#[inline]
+fn mix_edge(hash: u64, parent: usize, child: usize) -> u64 {
+    let h = (hash.rotate_left(5) ^ (parent as u64)).wrapping_mul(EDGE_HASH_MUL);
+    (h.rotate_left(5) ^ (child as u64)).wrapping_mul(EDGE_HASH_MUL)
+}
+
+fn hash_edges(edges: &[(usize, usize)]) -> u64 {
+    edges.iter().fold(EDGE_HASH_SEED, |h, &(p, c)| mix_edge(h, p, c))
+}
+
 pub(super) struct Inputs {
     styles: Vec<LayoutStyle>,
     edges: Vec<(usize, usize)>,
+    edges_hash: std::cell::Cell<Option<u64>>,
+}
+
+impl Default for Inputs {
+    fn default() -> Self {
+        Self { styles: Vec::new(), edges: Vec::new(), edges_hash: std::cell::Cell::new(Some(EDGE_HASH_SEED)) }
+    }
 }
 
 impl Inputs {
@@ -27,6 +46,18 @@ impl Inputs {
 
     pub(super) fn add_child(&mut self, parent: usize, child: usize) {
         self.edges.push((parent, child));
+        if let Some(hash) = self.edges_hash.get_mut() {
+            *hash = mix_edge(*hash, parent, child);
+        }
+    }
+
+    fn edges_hash(&self) -> u64 {
+        if let Some(hash) = self.edges_hash.get() {
+            return hash;
+        }
+        let hash = hash_edges(&self.edges);
+        self.edges_hash.set(Some(hash));
+        hash
     }
 
     // The caller provides a permutation of existing children. Replace only those
@@ -43,6 +74,7 @@ impl Inputs {
         for (edge, child) in edges.zip(children) {
             edge.1 = child;
         }
+        self.edges_hash.set(None);
         true
     }
 
@@ -54,6 +86,7 @@ impl Inputs {
             self.edges.remove(index);
             end = index;
         }
+        self.edges_hash.set(None);
     }
 
     pub(super) fn set_style(&mut self, slot: usize, style: LayoutStyle) {
@@ -112,11 +145,13 @@ impl Solvers {
             write(&solver);
             return;
         }
-        // Exact comparison, including child order. A change in topology cannot
-        // accidentally address an older node with the same name or ordinal.
+        // Check the precomputed structural hash before comparing the edge slice.
+        // Exact comparison (including child order) still guarantees zero aliasing.
+        let edges_hash = inputs.edges_hash();
         let matching = self.recent.iter().position(|solver| {
             solver.root == root
                 && solver.ids.len() == inputs.styles.len()
+                && solver.edges_hash == edges_hash
                 && solver.edges == inputs.edges
         });
         let mut solver = if let Some(index) = matching {
@@ -147,6 +182,7 @@ struct Solver {
     tree: TaffyTree<()>,
     ids: Vec<NodeId>,
     root: usize,
+    edges_hash: u64,
     edges: Vec<(usize, usize)>,
     styles: Vec<LayoutStyle>,
     viewport: Option<[u32; 2]>,
@@ -167,6 +203,7 @@ impl Solver {
             tree,
             ids,
             root,
+            edges_hash: inputs.edges_hash(),
             edges: inputs.edges.clone(),
             styles: inputs.styles.clone(),
             viewport: None,

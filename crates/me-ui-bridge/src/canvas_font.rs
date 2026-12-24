@@ -58,10 +58,11 @@ impl CanvasFontAssets {
         let faces = index.sources().map(|source| CanvasFontFace { key: face_key(source.key), bytes: source.bytes.clone() }).collect();
         let has_project_stack = !project_stack.is_empty();
         let catalog = CanvasFontCatalog { faces, project_stack, allow_system_fallback: project.allow_system_fallback };
-        let engine = FrameTextEngine::default();
-        engine.with(|engine| {
-            if !engine.set_canvas_font_catalog(catalog, gpu, atlas) && epoch > 1 { atlas.reset(gpu); }
-        });
+        let is_default_catalog = catalog.faces.is_empty() && catalog.project_stack.is_empty() && catalog.allow_system_fallback;
+        if !is_default_catalog || epoch > 1 {
+            atlas.reset(gpu);
+        }
+        let engine = FrameTextEngine::with_catalog((!is_default_catalog).then_some(catalog));
         let prepared_atlases = Mutex::new(HashSet::from([atlas.cache_stamp().0]));
         Self(Arc::new(FontPublication { epoch, index, project, has_project_stack, project_issues, engine, reported: Mutex::default(), prepared_atlases, glyph_issues: Mutex::default() }))
     }
@@ -87,14 +88,26 @@ impl CanvasFontAssets {
 #[derive(Default)]
 struct FrameTextEngine {
     engine: Mutex<Option<Box<TextEngine>>>,
+    pending_catalog: Mutex<Option<CanvasFontCatalog>>,
     identity: AtomicPtr<TextEngine>,
 }
 
 impl FrameTextEngine {
+    fn with_catalog(catalog: Option<CanvasFontCatalog>) -> Self {
+        Self {
+            engine: Mutex::default(),
+            pending_catalog: Mutex::new(catalog),
+            identity: AtomicPtr::default(),
+        }
+    }
+
     fn with<R>(&self, f: impl FnOnce(&mut TextEngine) -> R) -> R {
         let mut slot = self.engine.lock();
         let engine = slot.get_or_insert_with(|| {
             let mut engine = Box::new(TextEngine::new());
+            if let Some(catalog) = self.pending_catalog.lock().take() {
+                engine.init_canvas_font_catalog(catalog);
+            }
             self.identity.store(&mut *engine, Ordering::Relaxed);
             engine
         });

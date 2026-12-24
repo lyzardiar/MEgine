@@ -1,8 +1,55 @@
 //! Keep one least-recently-used order per layout domain.
 
-use super::{CachedLayout, LayoutKey, MAX_LAYOUT_CACHE_ENTRIES};
+use super::{CachedLayout, FontKind, LayoutKey, MAX_LAYOUT_CACHE_ENTRIES, ShapedTextMetrics};
 use super::raster::CachedGlyph;
-use std::{borrow::{Borrow, Cow}, collections::HashMap, sync::Arc};
+use std::{borrow::{Borrow, Cow}, collections::HashMap, hash::{BuildHasherDefault, Hasher}, sync::Arc};
+
+const MAX_MEASURE_CACHE_ENTRIES: usize = 2048;
+
+/// Fast non-cryptographic hasher for internal bounded text caches (no extra crate dep).
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl FxHasher {
+    const K: u64 = 0x517cc1b727220a95;
+    #[inline]
+    fn add_word(&mut self, word: u64) {
+        self.0 = (self.0.rotate_left(5) ^ word).wrapping_mul(Self::K);
+    }
+}
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 { self.0 }
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        while bytes.len() >= 8 {
+            self.add_word(u64::from_ne_bytes(bytes[..8].try_into().unwrap()));
+            bytes = &bytes[8..];
+        }
+        if bytes.len() >= 4 {
+            self.add_word(u32::from_ne_bytes(bytes[..4].try_into().unwrap()) as u64);
+            bytes = &bytes[4..];
+        }
+        if bytes.len() >= 2 {
+            self.add_word(u16::from_ne_bytes(bytes[..2].try_into().unwrap()) as u64);
+            bytes = &bytes[2..];
+        }
+        if let Some(&b) = bytes.first() {
+            self.add_word(b as u64);
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) { self.add_word(i as u64); }
+    #[inline]
+    fn write_u32(&mut self, i: u32) { self.add_word(i as u64); }
+    #[inline]
+    fn write_u64(&mut self, i: u64) { self.add_word(i); }
+    #[inline]
+    fn write_usize(&mut self, i: usize) { self.add_word(i as u64); }
+}
+
+type FxHashMap<K, V> = HashMap<K, V, BuildHasherDefault<FxHasher>>;
 
 /// Lookup borrows the caller's text, including the icon's stack buffer. Only
 /// a new entry owns the string. Hash/Eq are identical for either Cow variant.
@@ -96,7 +143,7 @@ struct Entry {
 /// The hash map and entry array share the key without copying its text or rich spans.
 #[derive(Default)]
 struct Domain {
-    index: HashMap<StoredKey, usize>,
+    index: FxHashMap<StoredKey, usize>,
     entries: Vec<Entry>,
     oldest: Option<usize>,
     newest: Option<usize>,
@@ -159,6 +206,93 @@ impl Domain {
         self.entries.clear();
         self.oldest = None;
         self.newest = None;
+    }
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+pub(super) struct MeasureKey<'a> {
+    pub(super) text: Cow<'a, str>,
+    pub(super) font_size_bits: u32,
+    pub(super) max_width_bits: u32,
+    pub(super) font: FontKind,
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct StoredMeasureKey(Arc<MeasureKey<'static>>);
+
+impl<'a> Borrow<MeasureKey<'a>> for StoredMeasureKey {
+    fn borrow(&self) -> &MeasureKey<'a> { &self.0 }
+}
+
+struct MeasureEntry {
+    key: StoredMeasureKey,
+    value: ShapedTextMetrics,
+    links: Links,
+}
+
+/// Bounded LRU cache for `TextEngine::measure_with` with zero-allocation borrowed lookups.
+#[derive(Default)]
+pub(super) struct MeasureCache {
+    index: FxHashMap<StoredMeasureKey, usize>,
+    entries: Vec<MeasureEntry>,
+    oldest: Option<usize>,
+    newest: Option<usize>,
+}
+
+impl MeasureCache {
+    pub(super) fn get(&mut self, key: &MeasureKey<'_>) -> Option<ShapedTextMetrics> {
+        let &index = self.index.get(key)?;
+        self.touch(index);
+        Some(self.entries[index].value)
+    }
+
+    pub(super) fn insert(&mut self, key: MeasureKey<'_>, value: ShapedTextMetrics) {
+        if let Some(&index) = self.index.get(&key) {
+            self.entries[index].value = value;
+            self.touch(index);
+            return;
+        }
+        let owned = StoredMeasureKey(Arc::new(MeasureKey {
+            text: Cow::Owned(key.text.into_owned()),
+            font_size_bits: key.font_size_bits,
+            max_width_bits: key.max_width_bits,
+            font: key.font,
+        }));
+        let entry = MeasureEntry { key: owned.clone(), value, links: Links::default() };
+        let index = if self.entries.len() == MAX_MEASURE_CACHE_ENTRIES {
+            let index = self.oldest.expect("full measure cache has an oldest entry");
+            self.detach(index);
+            self.index.remove(&self.entries[index].key);
+            self.entries[index] = entry;
+            index
+        } else {
+            let index = self.entries.len();
+            self.entries.push(entry);
+            index
+        };
+        self.index.insert(owned, index);
+        self.push_newest(index);
+    }
+
+    fn touch(&mut self, index: usize) {
+        if self.newest == Some(index) { return; }
+        self.detach(index);
+        self.push_newest(index);
+    }
+
+    fn detach(&mut self, index: usize) {
+        let Links { older, newer } = self.entries[index].links;
+        if let Some(older) = older { self.entries[older].links.newer = newer; }
+        else { self.oldest = newer; }
+        if let Some(newer) = newer { self.entries[newer].links.older = older; }
+        else { self.newest = older; }
+    }
+
+    fn push_newest(&mut self, index: usize) {
+        let older = self.newest.replace(index);
+        self.entries[index].links = Links { older, newer: None };
+        if let Some(older) = older { self.entries[older].links.newer = Some(index); }
+        else { self.oldest = Some(index); }
     }
 }
 

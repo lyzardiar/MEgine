@@ -67,9 +67,9 @@ impl CachedLayout {
 }
 
 impl TextEngine {
-    /// Publish one resolved snapshot between frames. The atlas must be the live
-    /// Canvas atlas. Separate shell and Canvas atlases preserve uploaded shell glyphs.
-    pub fn set_canvas_font_catalog(&mut self, mut catalog: CanvasFontCatalog, gpu: &GpuDevice, atlas: &mut GlyphAtlas) -> bool {
+    /// Publish a resolved catalog onto a newly constructed engine without needing a GPU atlas reset.
+    #[doc(hidden)]
+    pub fn init_canvas_font_catalog(&mut self, mut catalog: CanvasFontCatalog) -> bool {
         catalog.faces.sort_by_key(|face| face.key);
         catalog.faces.dedup_by_key(|face| face.key);
         if self.canvas_registry.snapshot == catalog { return false; }
@@ -82,6 +82,13 @@ impl TextEngine {
         self.legacy_canvas_raster = RasterCache::new();
         self.canvas_raster = RasterCache::new();
         self.scene_rasters = None;
+        true
+    }
+
+    /// Publish one resolved snapshot between frames. The atlas must be the live
+    /// Canvas atlas. Separate shell and Canvas atlases preserve uploaded shell glyphs.
+    pub fn set_canvas_font_catalog(&mut self, catalog: CanvasFontCatalog, gpu: &GpuDevice, atlas: &mut GlyphAtlas) -> bool {
+        if !self.init_canvas_font_catalog(catalog) { return false; }
         atlas.reset(gpu);
         true
     }

@@ -78,15 +78,59 @@ pub fn load_catalog(project: &Path) -> Result<Catalog, String> {
     Ok(Catalog { settings: ProjectLocalizationSettings::load(project)?, tables: StringTableIndex::scan(project).map_err(|err| err.to_string())? })
 }
 
+fn has_component<T: me_ecs::bevy_ecs::prelude::Component>(world: &World) -> bool {
+    let Some(id) = world.components().component_id::<T>() else { return false };
+    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+}
+
+pub fn has_localization_demand(world: &mut World, project: &Path) -> bool {
+    has_component::<LocalizedTextBinding>(world)
+        || has_component::<me_script::ScriptComponents>(world)
+        || (has_component::<UiDropdown>(world)
+            && world.query::<&UiDropdown>().iter(world).any(|dropdown| {
+                dropdown.options.iter().any(|option| !option.localization_key.is_empty())
+            }))
+        || project.join(PROJECT_LOCALIZATION_REL_PATH).exists()
+        || project.join(me_project::PROJECT_FILE).exists()
+}
+
+fn relative_path(project: &Path, relative: &str) -> PathBuf {
+    let mut path = project.to_path_buf();
+    for part in relative.split('/').filter(|part| !part.is_empty()) {
+        path.push(part);
+    }
+    path
+}
+
 pub fn install(world: &mut World, project: &Path, writable: Option<&Path>, watch: bool) {
-    let catalog = load_catalog(project).unwrap_or_else(|error| {
-        tracing::warn!(%error, "Invalid project localization settings");
-        Catalog::default()
-    });
+    let (catalog, files) = match load_catalog(project) {
+        Ok(catalog) => {
+            let files = if watch {
+                catalog.tables.sources().iter().map(|source| relative_path(project, &source.path)).collect()
+            } else {
+                Vec::new()
+            };
+            (catalog, files)
+        }
+        Err(error) => {
+            tracing::warn!(%error, "Invalid project localization settings");
+            (Catalog::default(), Vec::new())
+        }
+    };
     world.insert_resource(LocalizationRuntime::new(catalog, writable));
     world.remove_resource::<ResolvedCanvasTexts>();
     if watch {
-        world.insert_resource(TableWatch::new(project));
+        world.insert_resource(TableWatch::from_files(project, files));
+    } else {
+        world.remove_resource::<TableWatch>();
+    }
+}
+
+pub fn install_empty(world: &mut World, project: &Path, writable: Option<&Path>, watch: bool) {
+    world.insert_resource(LocalizationRuntime::new(Catalog::default(), writable));
+    world.remove_resource::<ResolvedCanvasTexts>();
+    if watch {
+        world.insert_resource(TableWatch::from_files(project, Vec::new()));
     } else {
         world.remove_resource::<TableWatch>();
     }
@@ -108,8 +152,8 @@ type TableChange = (TableStamps, Result<Catalog, String>);
 const TABLE_SCAN_INTERVAL: Duration = Duration::from_millis(500);
 
 impl TableWatch {
-    fn new(project: &Path) -> Self {
-        Self { project: project.to_owned(), stamps: Arc::new(stamps(project)),
+    fn from_files(project: &Path, files: Vec<PathBuf>) -> Self {
+        Self { project: project.to_owned(), stamps: Arc::new(stamps_from_files(project, files)),
             #[cfg(not(target_arch = "wasm32"))]
             next_scan: Instant::now() + TABLE_SCAN_INTERVAL,
             #[cfg(not(target_arch = "wasm32"))]
@@ -142,15 +186,19 @@ impl TableWatch {
     fn poll(&mut self) -> Option<TableChange> { scan_if_changed(&self.project, &self.stamps) }
 }
 
-fn stamps(project: &Path) -> TableStamps {
-    let files = StringTableIndex::paths(project).unwrap_or_default();
-    let mut paths = files.into_iter().flat_map(|(_, path)| [AssetMeta::sidecar_path(&path), path]).collect::<Vec<_>>();
+fn stamps_from_files(project: &Path, files: Vec<PathBuf>) -> TableStamps {
+    let mut paths = files.into_iter().flat_map(|path| [AssetMeta::sidecar_path(&path), path]).collect::<Vec<_>>();
     paths.push(project.join(PROJECT_LOCALIZATION_REL_PATH));
     paths.sort();
     paths.into_iter().map(|path| {
         let stamp = fs::metadata(&path).ok().and_then(|meta| Some((meta.modified().ok()?, meta.len())));
         (path, stamp)
     }).collect()
+}
+
+fn stamps(project: &Path) -> TableStamps {
+    let files = StringTableIndex::paths(project).unwrap_or_default().into_iter().map(|(_, path)| path).collect();
+    stamps_from_files(project, files)
 }
 
 fn scan_if_changed(project: &Path, previous: &TableStamps) -> Option<TableChange> {
