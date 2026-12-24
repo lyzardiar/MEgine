@@ -199,13 +199,13 @@ fn guarded<T>(vm: &mut QuickJsVm, snapshot: Rc<Snapshot>, path: &str, entity: Op
     let token = host.begin_snapshot(snapshot, entity);
     host.current.borrow_mut().as_mut().expect("active reload scope").reload = Some(access.clone());
     let scope = InvocationScope(host.current.clone());
-    let pending_before = matches!(access, ReloadAccess::Retirement) && vm.runtime.is_job_pending();
-    let promises = PromiseScope::new(&vm.runtime);
+    let pending_before = matches!(access, ReloadAccess::Retirement) && vm.is_job_pending();
+    let promises = PromiseScope::new(vm.runtime());
     let result = run(vm, token);
     let invocation = scope.0.borrow_mut().take().expect("reload scope must own its invocation");
     // Synchronous module evaluation creates and fulfills internal promises.
     // Initialization and retirement callbacks have no such internal promises.
-    let async_work = promises.observed(matches!(access, ReloadAccess::Module)) || (!pending_before && vm.runtime.is_job_pending());
+    let async_work = promises.observed(matches!(access, ReloadAccess::Module)) || (!pending_before && vm.is_job_pending());
     let value = result?;
     let fault_kind = if matches!(access, ReloadAccess::Module) { ScriptFaultKind::ModuleEval } else { ScriptFaultKind::RuntimeException };
     if let Some(reason) = invocation.invalid() { return Err(ScriptFault::new(fault_kind, path, reason)); }

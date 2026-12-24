@@ -113,42 +113,99 @@ impl Snapshot {
             animation: state.animation.filter(|_| state.active),
         })
     }
+}
+
+type CaptureQuery<'w, 's> = me_ecs::Query<'w, 's, (
+    me_ecs::bevy_ecs::world::EntityRef<'w>,
+    Option<&'w HierarchyOrder>,
+    Option<&'w ParentEntity>,
+    Option<&'w SceneActive>,
+    Option<&'w LocalTransform>,
+    Option<&'w SiblingIndex>,
+    Option<&'w SiblingOrdinal>,
+    Option<&'w crate::ScriptCanvasState>,
+)>;
+
+#[derive(Default)]
+struct SnapshotScratch {
+    query: Option<(me_ecs::bevy_ecs::world::WorldId, SystemState<CaptureQuery<'static, 'static>>)>,
+    keys: HashMap<Entity, hierarchy::Order>,
+    access: Vec<super::ScriptSnapshotAccess>,
+    child_vecs: Vec<Vec<Entity>>,
+    pending: Vec<(Entity, bool, bool, bool)>,
+}
+
+impl Snapshot {
+    fn clear_for_reuse(&mut self, child_vecs: &mut Vec<Vec<Entity>>) {
+        self.canvas_coordinates = None;
+        self.nav_mesh = Default::default();
+        self.render_texture_sizes = Default::default();
+        self.language = Default::default();
+        self.localization_available = false;
+        self.names.clear();
+        for (_, mut list) in self.children.drain() {
+            list.clear();
+            if child_vecs.len() < 4096 { child_vecs.push(list); }
+        }
+        self.input = Default::default();
+        self.entities.clear();
+        self.siblings.clear();
+        self.sibling_revision = 0;
+        self.scene = None;
+        self.additive_scene = None;
+        self.scene_tearing_down = false;
+        self.session_values = None;
+        self.scene_error = None;
+    }
 
     pub(super) fn capture(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
-        let mut state: SystemState<me_ecs::Query<(me_ecs::bevy_ecs::world::EntityRef, Option<&HierarchyOrder>, Option<&ParentEntity>, Option<&SceneActive>, Option<&LocalTransform>, Option<&SiblingIndex>, Option<&SiblingOrdinal>, Option<&crate::ScriptCanvasState>)>> = SystemState::new(world);
+        let mut snapshot = Self::default();
+        let mut scratch = SnapshotScratch::default();
+        snapshot.capture_into(world, adapter, &mut scratch);
+        snapshot
+    }
+
+    fn capture_into(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, scratch: &mut SnapshotScratch) {
+        let world_id = world.id();
+        if let Some((cached_id, _)) = &scratch.query && *cached_id != world_id {
+            scratch.query = None;
+        }
+        let (_, state) = scratch.query.get_or_insert_with(|| (world_id, SystemState::new(world)));
         let query = state.get(world).expect("optional scene queries are available");
-        let mut snapshot = Self { input: world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone()), ..Self::default() };
-        snapshot.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
-        snapshot.nav_mesh.0 = adapter.navigation_mesh(world);
-        snapshot.nav_mesh.1 = adapter.navigation_links(world);
-        snapshot.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
+        self.input = world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone());
+        self.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
+        self.nav_mesh.0 = adapter.navigation_mesh(world);
+        self.nav_mesh.1 = adapter.navigation_links(world);
+        self.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
-            snapshot.language = runtime.snapshot();
-            snapshot.localization_available = true;
+            self.language = runtime.snapshot();
+            self.localization_available = true;
         }
         if let Some(queue) = world.get_resource::<crate::SceneSwitchQueue>() {
-            snapshot.scene = Some(queue.current.clone());
-            snapshot.additive_scene = queue.additive.clone();
-            snapshot.scene_tearing_down = queue.is_tearing_down();
-            snapshot.session_values = Some(queue.session_values.clone());
-            snapshot.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
+            self.scene = Some(queue.current.clone());
+            self.additive_scene = queue.additive.clone();
+            self.scene_tearing_down = queue.is_tearing_down();
+            self.session_values = Some(queue.session_values.clone());
+            self.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let mut ordered_names = HashMap::new();
         let count = query.iter().len();
-        let mut keys = HashMap::with_capacity(count);
-        snapshot.entities.reserve(count);
+        scratch.keys.clear();
+        scratch.keys.reserve(count);
+        self.entities.reserve(count);
         // Archetype ids are dense indices in this world. Derive hints anew
         // each capture so component additions, removals and scene swaps take
         // effect immediately. Host reads may still come from outside the ECS.
-        let access: Vec<_> = world.archetypes().iter().map(|arch| {
+        scratch.access.clear();
+        scratch.access.extend(world.archetypes().iter().map(|arch| {
             if arch.is_empty() { super::ScriptSnapshotAccess::ALL }
             else { adapter.snapshot_access(world, arch) }
-        }).collect();
+        }));
         for (row, order, parent, active, transform, index, ordinal, canvas) in &query {
             let entity = row.id();
-            let fields = access[row.archetype().id().index()];
+            let fields = scratch.access[row.archetype().id().index()];
             let is_canvas = fields.canvas && adapter.is_canvas(world, entity);
-            keys.insert(entity, hierarchy::Order {
+            scratch.keys.insert(entity, hierarchy::Order {
                 key: sibling_sort_key(entity, index, ordinal),
                 canvas: is_canvas,
             });
@@ -159,7 +216,10 @@ impl Snapshot {
                 Rc::clone(shared)
             });
             let parent = parent.map(|parent| parent.0);
-            if let Some(parent) = parent { snapshot.children.entry(parent).or_default().push(entity); }
+            if let Some(parent) = parent {
+                let pool = &mut scratch.child_vecs;
+                self.children.entry(parent).or_insert_with(|| pool.pop().unwrap_or_default()).push(entity);
+            }
             let image_fill = if fields.image { adapter.get_image_fill(world, entity) } else { None };
             let text = if fields.text { adapter.get_text(world, entity) } else { None };
             let fixed_rect = if fields.rect { adapter.get_fixed_rect(world, entity) } else { None };
@@ -167,7 +227,7 @@ impl Snapshot {
             // for passive roots as well, without giving them a navigation policy.
             // A fixed design rect provides initial dimensions before the first layout.
             let canvas_size = if is_canvas {
-                snapshot.canvas_coordinates.as_ref()
+                self.canvas_coordinates.as_ref()
                     .and_then(|layout| layout.rect(entity))
                     .map(|rect| [rect.local[2], rect.local[3]])
                     .or_else(|| canvas.and_then(|state| state.logical_size))
@@ -176,7 +236,7 @@ impl Snapshot {
                         (w > 0.0 && h > 0.0).then_some([w, h])
                     }))
             } else { None };
-            snapshot.entities.insert(entity, EntitySnapshot {
+            self.entities.insert(entity, EntitySnapshot {
                 name, parent, active_self: active.is_none_or(|flag| flag.0),
                 anchored_position: if fields.rect { adapter.get_anchored_position(world, entity) } else { None },
                 fixed_rect,
@@ -211,10 +271,9 @@ impl Snapshot {
                 canvas_size,
             });
         }
-        snapshot.names = ordered_names.into_values().map(|((_, entity), name)| (name, entity)).collect();
-        snapshot.resolve_hierarchy(keys);
-        snapshot.sibling_revision = canvas_sibling_order_revision(world);
-        snapshot
+        self.names.extend(ordered_names.into_values().map(|((_, entity), name)| (name, entity)));
+        self.resolve_hierarchy(&scratch.keys, &mut scratch.pending);
+        self.sibling_revision = canvas_sibling_order_revision(world);
     }
 }
 
@@ -640,6 +699,8 @@ pub(crate) struct HostBridge {
     pub(super) read_only: Rc<Cell<bool>>,
     pub(super) raycast_scope: Rc<RaycastScope>,
     pub(super) snapshot: Option<Rc<Snapshot>>,
+    recycled_snapshot: Option<Snapshot>,
+    scratch: SnapshotScratch,
     next_token: u32,
     canvas_dispatch: Option<CanvasDispatch>,
     canvas_events: Vec<CanvasValueEvent>,
@@ -660,7 +721,14 @@ impl HostBridge {
 }
 
 impl HostBridge {
-    pub fn invalidate_snapshot(&mut self) { self.snapshot = None; }
+    pub fn invalidate_snapshot(&mut self) {
+        if let Some(snapshot) = self.snapshot.take()
+            && let Ok(mut recycled) = Rc::try_unwrap(snapshot)
+        {
+            recycled.clear_for_reuse(&mut self.scratch.child_vecs);
+            self.recycled_snapshot = Some(recycled);
+        }
+    }
 
     pub fn replace_canvas_dispatch(&mut self, dispatch: Option<CanvasDispatch>) -> Option<CanvasDispatch> {
         std::mem::replace(&mut self.canvas_dispatch, dispatch)
@@ -669,7 +737,7 @@ impl HostBridge {
     pub fn drain_canvas_events(&mut self) -> Vec<CanvasValueEvent> { std::mem::take(&mut self.canvas_events) }
 
     pub fn begin(&mut self, world: &mut World, adapter: &dyn ScriptHostAdapter, entity: Option<Entity>) -> u32 {
-        let canvas = world.get_resource::<crate::ScriptCanvasCoordinates>();
+        let canvas_rev = world.get_resource::<crate::ScriptCanvasCoordinates>().map(ScriptCanvasCoordinates::revision);
         let queue = world.get_resource::<crate::SceneSwitchQueue>();
         if self.snapshot.as_ref().is_some_and(|snapshot| match (queue, &snapshot.session_values) {
             (Some(q), Some(values)) => q.is_tearing_down() != snapshot.scene_tearing_down || !q.session_values.same_snapshot(values),
@@ -678,10 +746,19 @@ impl HostBridge {
         }) {
             self.invalidate_snapshot();
         }
-        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.canvas_coordinates.as_ref() != canvas || snapshot.sibling_revision != canvas_sibling_order_revision(world)) {
+        if self.snapshot.as_ref().is_some_and(|snapshot| snapshot.canvas_coordinates.as_ref().map(ScriptCanvasCoordinates::revision) != canvas_rev || snapshot.sibling_revision != canvas_sibling_order_revision(world)) {
             self.invalidate_snapshot();
         }
-        let snapshot = self.snapshot.get_or_insert_with(|| Rc::new(Snapshot::capture(world, adapter))).clone();
+        let snapshot = match self.snapshot.as_ref() {
+            Some(existing) => existing.clone(),
+            None => {
+                let mut next = self.recycled_snapshot.take().unwrap_or_default();
+                next.capture_into(world, adapter, &mut self.scratch);
+                let rc = Rc::new(next);
+                self.snapshot = Some(rc.clone());
+                rc
+            }
+        };
         let token = self.begin_snapshot(snapshot, entity);
         #[cfg(not(target_arch = "wasm32"))]
         self.capture_actions(world);

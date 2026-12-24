@@ -176,9 +176,9 @@ fn scene_switch_teardown_discards_jobs_that_retain_the_previous_context() {
     let mut app = app();
     add_actor(&mut app.world, "assets/jobs.js");
     begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
-    assert!(app.world.non_send::<ScriptHost>().vm.runtime.is_job_pending());
+    assert!(app.world.non_send::<ScriptHost>().vm.is_job_pending());
     end_play_session(&mut app.world);
-    assert!(!app.world.non_send::<ScriptHost>().vm.runtime.is_job_pending());
+    assert!(!app.world.non_send::<ScriptHost>().vm.is_job_pending());
     assert!(app.world.get_resource::<SceneSwitchQueue>().is_none());
 }
 

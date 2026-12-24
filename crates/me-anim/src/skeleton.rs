@@ -43,6 +43,12 @@ impl JointPose {
         Mat4::from_scale_rotation_translation(self.scale, normalize_joint_rotation(self.rotation), self.translation)
     }
 
+    /// Fast path when `self.rotation` is already unit length.
+    #[inline]
+    pub fn to_mat4_normalized(self) -> Mat4 {
+        Mat4::from_scale_rotation_translation(self.scale, self.rotation, self.translation)
+    }
+
     #[inline]
     pub fn lerp(self, other: Self, t: f32) -> Self {
         let t = t.clamp(0.0, 1.0);
@@ -54,11 +60,16 @@ impl JointPose {
     }
 }
 
+#[inline]
 pub(crate) fn normalize_joint_rotation(rotation: Quat) -> Quat {
     let length_squared = rotation.length_squared();
-    if length_squared.is_finite() && length_squared > 0.0 { rotation * length_squared.sqrt().recip() } else { Quat::IDENTITY }
+    // Skip sqrt when already unit length within 1e-6 (|len - 1| <= 5e-7).
+    if (length_squared - 1.0).abs() <= 1e-6 { rotation }
+    else if length_squared.is_finite() && length_squared > 0.0 { rotation * length_squared.sqrt().recip() }
+    else { Quat::IDENTITY }
 }
 
+#[inline]
 pub(crate) fn slerp_joint_rotation(from: Quat, to: Quat, weight: f32) -> Quat {
     // glam's slerp chooses the shortest arc for unit quaternions.
     normalize_joint_rotation(normalize_joint_rotation(from).slerp(normalize_joint_rotation(to), weight))

@@ -377,10 +377,17 @@ impl AnimatorController {
         self.take_matching_transition_where(exit_pending, |_, tr, cur| tr.from_state == cur || (tr.from_state == "Any State" && tr.to_state != cur))
     }
 
+    pub(crate) fn state_index_cached(&self, cached: Option<usize>) -> Option<usize> {
+        if let Some(idx) = cached && self.states.get(idx).is_some_and(|s| s.name == self.current_state) {
+            return Some(idx);
+        }
+        self.states.iter().position(|s| s.name == self.current_state)
+    }
+
     pub(crate) fn take_matching_transition_where(&mut self, exit_pending: impl Fn(f32) -> bool, source_matches: impl Fn(usize, &AnimatorTransition, &str) -> bool) -> Option<usize> {
         let cur = &self.current_state;
         let mut fired_idx: Option<usize> = None;
-        let mut consume_trigger: Option<String> = None;
+        let mut consume_trigger_idx: Option<usize> = None;
 
         for (i, tr) in self.transitions.iter().enumerate() {
             if !source_matches(i, tr, cur) {
@@ -389,25 +396,29 @@ impl AnimatorController {
             if tr.has_exit_time && exit_pending(tr.exit_time) {
                 continue;
             }
-            let cond_ok = match &tr.condition {
-                None => tr.has_exit_time,
-                Some(c) => self.check_condition(c),
-            };
-            if cond_ok {
-                if let Some(c) = &tr.condition
-                    && self.parameters.iter().any(|p| p.name == c.param && matches!(p.value, AnimatorParamValue::Trigger(true)))
-                {
-                    consume_trigger = Some(c.param.clone());
+            match &tr.condition {
+                None => {
+                    if tr.has_exit_time {
+                        fired_idx = Some(i);
+                        break;
+                    }
                 }
-                fired_idx = Some(i);
-                break;
+                Some(c) => {
+                    if let Some((param_idx, param)) = self.parameters.iter().enumerate().find(|(_, p)| p.name == c.param)
+                        && Self::eval_condition(&param.value, c)
+                    {
+                        if matches!(param.value, AnimatorParamValue::Trigger(true)) {
+                            consume_trigger_idx = Some(param_idx);
+                        }
+                        fired_idx = Some(i);
+                        break;
+                    }
+                }
             }
         }
 
-        if let Some(trig) = consume_trigger
-            && let Some(p) = self.parameters.iter_mut().find(|p| p.name == trig)
-        {
-            p.value = AnimatorParamValue::Trigger(false);
+        if let Some(idx) = consume_trigger_idx {
+            self.parameters[idx].value = AnimatorParamValue::Trigger(false);
         }
 
         fired_idx
@@ -462,11 +473,8 @@ impl AnimatorController {
         switched
     }
 
-    fn check_condition(&self, cond: &ParamCondition) -> bool {
-        let Some(p) = self.parameters.iter().find(|p| p.name == cond.param) else {
-            return false;
-        };
-        match (&p.value, cond.op) {
+    fn eval_condition(value: &AnimatorParamValue, cond: &ParamCondition) -> bool {
+        match (value, cond.op) {
             (AnimatorParamValue::Float(v), ConditionOp::Greater) => *v > cond.threshold,
             (AnimatorParamValue::Float(v), ConditionOp::Less) => *v < cond.threshold,
             (AnimatorParamValue::Float(v), ConditionOp::Equals) => (*v - cond.threshold).abs() < 1e-3,

@@ -13,14 +13,19 @@ use std::time::Instant;
 
 pub use crate::vm_contract::{ScriptError, ScriptTickMetrics, ScriptVm, TRANSFORM_CMD_STRIDE_BYTES};
 
+pub(crate) struct QuickJsCore {
+    pub(crate) context: Context,
+    pub(crate) watchdog: Watchdog,
+    pub(crate) runtime: Runtime,
+    cmd_capacity: usize,
+}
+
 /// QuickJS-NG scripting runtime using safe POD ArrayBuffer copies and a reusable command ring.
 pub struct QuickJsVm {
     pub(crate) script: VmRuntime,
-    pub(crate) context: Context,
-    pub(crate) runtime: Runtime,
-    pub(crate) watchdog: Watchdog,
+    core: Option<QuickJsCore>,
+    memory_limit: usize,
     packed_transforms: Vec<PackedEntityTransform>,
-    cmd_capacity: usize,
     reload_generation: u64,
 }
 
@@ -29,11 +34,19 @@ impl QuickJsVm {
         Self::configured(128 * 1024 * 1024)
     }
 
+    pub(crate) fn lazy() -> Self {
+        Self {
+            script: VmRuntime::default(),
+            core: None,
+            memory_limit: 128 * 1024 * 1024,
+            packed_transforms: Vec::new(),
+            reload_generation: 0,
+        }
+    }
+
     pub(crate) fn configured(bytes: usize) -> Result<Self, ScriptError> {
         let mut vm = Self::with_memory_limit(bytes)?;
-        vm.install_sdk_constants()?;
-        vm.install_host()?;
-        vm.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
+        vm.initialize_core_assets()?;
         Ok(vm)
     }
 
@@ -45,13 +58,69 @@ impl QuickJsVm {
 
         Ok(Self {
             script: VmRuntime::default(),
-            context,
-            runtime,
-            watchdog,
+            core: Some(QuickJsCore { runtime, context, watchdog, cmd_capacity: 0 }),
+            memory_limit: bytes,
             packed_transforms: Vec::with_capacity(1024),
-            cmd_capacity: 0,
             reload_generation: 0,
         })
+    }
+
+    fn initialize_core_assets(&mut self) -> Result<(), ScriptError> {
+        self.install_sdk_constants()?;
+        self.install_host()?;
+        self.ensure_command_buffer(1024 * TRANSFORM_CMD_STRIDE_BYTES)?;
+        if let Some(loader) = self.script.take_pending_loader() {
+            self.install_loader(loader);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn ensure_initialized(&mut self) -> Result<&mut QuickJsCore, ScriptError> {
+        if self.core.is_none() {
+            let runtime = Runtime::new().map_err(|e| ScriptError::Js(e.to_string()))?;
+            runtime.set_memory_limit(self.memory_limit);
+            let watchdog = Watchdog::install(&runtime);
+            let context = Context::full(&runtime).map_err(|e| ScriptError::Js(e.to_string()))?;
+            self.core = Some(QuickJsCore { runtime, context, watchdog, cmd_capacity: 0 });
+            if let Err(error) = self.initialize_core_assets() {
+                self.script = VmRuntime::default();
+                self.core = None;
+                return Err(error);
+            }
+            if self.packed_transforms.capacity() < 1024 {
+                self.packed_transforms.reserve(1024 - self.packed_transforms.len());
+            }
+        }
+        Ok(self.core.as_mut().expect("QuickJS core initialized"))
+    }
+
+    pub(crate) fn is_initialized(&self) -> bool { self.core.is_some() }
+
+    pub(crate) fn context(&self) -> &Context {
+        &self.core.as_ref().expect("QuickJS VM must be initialized").context
+    }
+
+    pub(crate) fn runtime(&self) -> &Runtime {
+        &self.core.as_ref().expect("QuickJS VM must be initialized").runtime
+    }
+
+    pub(crate) fn watchdog(&self) -> &Watchdog {
+        &self.core.as_ref().expect("QuickJS VM must be initialized").watchdog
+    }
+
+    pub(crate) fn is_job_pending(&self) -> bool {
+        self.core.as_ref().is_some_and(|core| core.runtime.is_job_pending())
+    }
+
+    pub(crate) fn run_gc(&self) {
+        if let Some(core) = &self.core { core.runtime.run_gc(); }
+    }
+
+    pub(crate) fn reset_idle(&mut self) {
+        self.script = VmRuntime::default();
+        self.core = None;
+        self.packed_transforms.clear();
+        self.reload_generation = 0;
     }
 
     pub fn reload_generation(&self) -> u64 {
@@ -64,8 +133,11 @@ impl QuickJsVm {
     }
 
     pub(crate) fn invoke_global_click(&self, fn_name: &str, entity: me_ecs::Entity, click_count: u32, path: &str) -> Result<(), ScriptFault> {
+        if !self.is_initialized() {
+            return Err(ScriptFault::new(ScriptFaultKind::RuntimeException, path, format!("{fn_name} is not defined")));
+        }
         let bits = entity.to_bits();
-        self.budget(path, || self.context.with(|ctx| {
+        self.budget(path, || self.context().with(|ctx| {
             let result = || {
                 let globals = ctx.globals();
                 let callback: Function = globals.get(fn_name)?;
@@ -82,16 +154,17 @@ impl QuickJsVm {
     }
 
     pub(crate) fn with_budget<T>(&self, path: &str, limit: impl Into<crate::debug_watchdog::Budget>, call: impl FnOnce() -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
+        let core = self.core.as_ref().expect("QuickJS VM must be initialized");
         if let Some(debug) = &self.script.debug { debug.poll(); }
-        let result = self.watchdog.run(&self.runtime, path, limit.into(), call);
+        let result = core.watchdog.run(&core.runtime, path, limit.into(), call);
         if let Some(debug) = &self.script.debug { debug.finish_call(); }
-        if result.is_ok() && self.script.is_reload_candidate() && self.runtime.is_job_pending() {
+        if result.is_ok() && self.script.is_reload_candidate() && core.runtime.is_job_pending() {
             return Err(ScriptFault::new(ScriptFaultKind::ModuleEval, path, "hot reload requires synchronous execution and an empty job queue"));
         }
         result
     }
 
-    pub fn debugger_stopped(&self) -> bool { self.watchdog.stopped() }
+    pub fn debugger_stopped(&self) -> bool { self.core.as_ref().is_some_and(|core| core.watchdog.stopped()) }
 
     pub fn execution_mode(&self) -> crate::VmExecutionMode {
         if self.script.debug.is_some() { crate::VmExecutionMode::DebugInstrumented } else { crate::VmExecutionMode::Uninstrumented }
@@ -103,8 +176,11 @@ impl QuickJsVm {
     }
 
     pub(crate) fn invoke_global_input(&self, fn_name: &str, entity: me_ecs::Entity, text: &str, count: u32, path: &str) -> Result<(), ScriptFault> {
+        if !self.is_initialized() {
+            return Err(ScriptFault::new(ScriptFaultKind::RuntimeException, path, format!("{fn_name} is not defined")));
+        }
         let bits = entity.to_bits();
-        self.budget(path, || self.context.with(|ctx| {
+        self.budget(path, || self.context().with(|ctx| {
             let result = || {
                 let globals = ctx.globals();
                 let callback: Function = globals.get(fn_name)?;
@@ -117,7 +193,7 @@ impl QuickJsVm {
     }
 
     fn install_sdk_constants(&self) -> Result<(), ScriptError> {
-        self.context.with(|ctx| {
+        self.context().with(|ctx| {
             let globals = ctx.globals();
             globals
                 .set("ME_OP_SET_LOCAL_TRANSFORM", OP_SET_LOCAL_TRANSFORM as u32)
@@ -151,11 +227,12 @@ impl QuickJsVm {
     }
 
     fn ensure_command_buffer(&mut self, required_bytes: usize) -> Result<(), ScriptError> {
-        if required_bytes <= self.cmd_capacity {
+        let core = self.core.as_mut().expect("QuickJS VM must be initialized");
+        if required_bytes <= core.cmd_capacity {
             return Ok(());
         }
         let next_cap = required_bytes.max(64 * 1024).next_power_of_two();
-        self.context.with(|ctx| {
+        core.context.with(|ctx| {
             let ab = ArrayBuffer::new(ctx.clone(), vec![0u8; next_cap])
                 .map_err(|e| ScriptError::Js(e.to_string()))?;
             ctx.globals()
@@ -163,13 +240,16 @@ impl QuickJsVm {
                 .map_err(|e| ScriptError::Js(e.to_string()))?;
             Ok::<_, ScriptError>(())
         })?;
-        self.cmd_capacity = next_cap;
+        core.cmd_capacity = next_cap;
         Ok(())
     }
 
     pub(crate) fn tick_batch(&mut self, world: &mut World, dt: f32, adapter: &dyn ScriptHostAdapter, path: &str, collect_logs: impl FnOnce(&mut Invocation)) -> Result<(ScriptTickMetrics, CommitOutcome), ScriptError> {
+        if !self.is_initialized() {
+            return Ok((ScriptTickMetrics::default(), CommitOutcome::default()));
+        }
         let t_total = Instant::now();
-        let func = self.budget(path, || self.context.with(|ctx| {
+        let func = self.budget(path, || self.context().with(|ctx| {
             let callback: Value = ctx.globals().get("onBatchUpdate")
                 .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))?;
             Ok(callback.into_function().map(|function| rquickjs::Persistent::save(&ctx, function)))
@@ -183,12 +263,12 @@ impl QuickJsVm {
             return Ok((ScriptTickMetrics { pack_us, total_us: t_total.elapsed().as_secs_f64() * 1e6, ..Default::default() }, CommitOutcome::default()));
         }
         self.ensure_command_buffer(count * TRANSFORM_CMD_STRIDE_BYTES)?;
-        let cmd_capacity = self.cmd_capacity;
+        let cmd_capacity = self.core.as_ref().expect("QuickJS VM must be initialized").cmd_capacity;
         let input_bytes: &[u8] = bytemuck::cast_slice(&self.packed_transforms);
         self.script.host.begin(world, adapter, None);
 
         let t_js = Instant::now();
-        let call = self.script.host.with_raycast(world, adapter, || self.budget(path, || self.context.with(|ctx| {
+        let call = self.script.host.with_raycast(world, adapter, || self.budget(path, || self.context().with(|ctx| {
             let result = || {
                 let globals = ctx.globals();
                 let func = func.restore(&ctx)?;
@@ -225,7 +305,7 @@ impl QuickJsVm {
     pub(crate) fn eval_named(&self, source: &str, path: &str) -> Result<(), ScriptFault> {
         let mut options = EvalOptions::default();
         options.filename = Some(path.to_owned());
-        self.budget(path, || self.context.with(|ctx| {
+        self.budget(path, || self.context().with(|ctx| {
             ctx.eval_with_options::<Value, _>(source, options).map(|_| ())
                 .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::SyntaxError))
         }))
@@ -238,10 +318,12 @@ impl ScriptVm for QuickJsVm {
     }
 
     fn load_module(&mut self, source: &str) -> Result<(), ScriptError> {
+        self.ensure_initialized()?;
         self.eval_named(source, "mengine:legacy").map_err(Into::into)
     }
 
     fn reload_module(&mut self, source: &str) -> Result<(), ScriptError> {
+        self.ensure_initialized()?;
         self.eval_named(source, "mengine:legacy")?;
         self.reload_generation += 1;
         tracing::info!(
@@ -256,6 +338,9 @@ impl ScriptVm for QuickJsVm {
         world: &mut World,
         dt: f32,
     ) -> Result<ScriptTickMetrics, ScriptError> {
+        if !self.is_initialized() {
+            return Ok(ScriptTickMetrics::default());
+        }
         self.script.host.invalidate_snapshot();
         self.tick_batch(world, dt, &NoScriptHostAdapter, "mengine:legacy", |invocation| {
             for (level, message) in invocation.logs.drain(..) {
@@ -284,9 +369,10 @@ impl ScriptVm for QuickJsVm {
             return Ok(ScriptTickMetrics::default());
         }
 
+        self.ensure_initialized()?;
         let t_js = Instant::now();
         let mut updates: Vec<(me_ecs::Entity, LocalTransform)> = Vec::with_capacity(count);
-        self.budget("mengine:legacy", || self.context.with(|ctx| {
+        self.budget("mengine:legacy", || self.context().with(|ctx| {
             let globals = ctx.globals();
             let func: Function = globals
                 .get("onEntityUpdate")

@@ -47,16 +47,20 @@ pub struct JointChannel<T> {
 }
 
 impl<T: Copy> JointChannel<T> {
-    fn sample(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {
+    fn sample_with_interpolated(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<(T, bool)> {
         let first = self.keys.first()?;
         let last = self.keys.last()?;
-        if !time.is_finite() || time <= first.0 { return Some(first.1); }
-        if time >= last.0 { return Some(last.1); }
+        if !time.is_finite() || time <= first.0 { return Some((first.1, false)); }
+        if time >= last.0 { return Some((last.1, false)); }
         let index = key_at_or_before(&self.keys, |(t, _)| *t <= time);
         let (t0, v0) = self.keys[index];
-        if self.mode == CurveInterpMode::Stepped || time == t0 { return Some(v0); }
+        if self.mode == CurveInterpMode::Stepped || time == t0 { return Some((v0, false)); }
         let (t1, v1) = self.keys[index + 1];
-        Some(interpolate(v0, v1, self.mode.remap_alpha((time - t0) / (t1 - t0))))
+        Some((interpolate(v0, v1, self.mode.remap_alpha((time - t0) / (t1 - t0))), true))
+    }
+
+    fn sample(&self, time: f32, interpolate: impl FnOnce(T, T, f32) -> T) -> Option<T> {
+        self.sample_with_interpolated(time, interpolate).map(|(value, _)| value)
     }
 }
 
@@ -91,16 +95,27 @@ impl JointTrack {
 
     pub fn sample_with_rest(&self, time: f32, rest: JointPose) -> JointPose {
         use crate::skeleton::{normalize_joint_rotation, slerp_joint_rotation};
-        let mut pose = match &self.keys {
-            JointTrackKeys::Poses(channel) => channel.sample(time, JointPose::lerp).unwrap_or(rest),
-            JointTrackKeys::Trs { translation, rotation, scale } => JointPose {
-                translation: translation.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.translation),
-                rotation: rotation.as_ref().and_then(|c| c.sample(time, slerp_joint_rotation)).unwrap_or(rest.rotation),
-                scale: scale.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.scale),
+        match &self.keys {
+            JointTrackKeys::Poses(channel) => match channel.sample_with_interpolated(time, JointPose::lerp) {
+                Some((pose, true)) => pose,
+                Some((mut pose, false)) => {
+                    pose.rotation = normalize_joint_rotation(pose.rotation);
+                    pose
+                }
+                None => JointPose { rotation: normalize_joint_rotation(rest.rotation), ..rest },
             },
-        };
-        pose.rotation = normalize_joint_rotation(pose.rotation);
-        pose
+            JointTrackKeys::Trs { translation, rotation, scale } => {
+                let (rot, normalized) = match rotation.as_ref().and_then(|c| c.sample_with_interpolated(time, slerp_joint_rotation)) {
+                    Some(pair) => pair,
+                    None => (rest.rotation, false),
+                };
+                JointPose {
+                    translation: translation.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.translation),
+                    rotation: if normalized { rot } else { normalize_joint_rotation(rot) },
+                    scale: scale.as_ref().and_then(|c| c.sample(time, Vec3::lerp)).unwrap_or(rest.scale),
+                }
+            }
+        }
     }
 }
 

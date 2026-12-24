@@ -60,10 +60,10 @@ fn reload_candidate_migrates_own_scalars_before_awake_and_uses_snapshot_fields()
     assert_eq!(slot.fields.len(), 2);
     assert!(candidate.call_reload_hook(&slot, callback(Hook::Awake)).unwrap());
     assert_eq!(author, snapshot);
-    live.context.with(|ctx| assert_eq!(old.clone().restore(&ctx).unwrap().get::<_, i32>("counter").unwrap(), 12));
+    live.context().with(|ctx| assert_eq!(old.clone().restore(&ctx).unwrap().get::<_, i32>("counter").unwrap(), 12));
     assert!(candidate.can_publish_reload(&live));
     candidate.publish_reload(&live, &[]);
-    candidate.context.with(|ctx| assert_eq!(slot.instance.clone().restore(&ctx).unwrap().get::<_, i32>("counter").unwrap(), 13));
+    candidate.context().with(|ctx| assert_eq!(slot.instance.clone().restore(&ctx).unwrap().get::<_, i32>("counter").unwrap(), 13));
 }
 
 #[test]
@@ -89,7 +89,7 @@ fn reload_candidate_faults_leave_the_old_vm_alive() {
         }
         assert!(!candidate.can_publish_reload(&live), "{fault}");
         live.call_behavior(&old, &behavior, callback(Hook::FixedUpdate)).unwrap();
-        live.context.with(|ctx| assert_eq!(old.clone().restore(&ctx).unwrap().get::<_, i32>("counter").unwrap(), 2 + index as i32));
+        live.context().with(|ctx| assert_eq!(old.clone().restore(&ctx).unwrap().get::<_, i32>("counter").unwrap(), 2 + index as i32));
     }
 
     let mut candidate = QuickJsVm::new_reload_candidate(source("export default { async onAwake() {} };", None), &live).unwrap();

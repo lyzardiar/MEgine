@@ -8,7 +8,7 @@ pub(super) struct Order {
 }
 
 impl Snapshot {
-    pub(super) fn resolve_hierarchy(&mut self, order: HashMap<Entity, Order>) {
+    pub(super) fn resolve_hierarchy(&mut self, order: &HashMap<Entity, Order>, pending: &mut Vec<(Entity, bool, bool, bool)>) {
         for siblings in self.children.values_mut() {
             // A comparison must never issue new component queries. Large
             // sibling lists also avoid re-hashing each key per comparison.
@@ -19,7 +19,7 @@ impl Snapshot {
             }
         }
 
-        let mut pending = Vec::new();
+        pending.clear();
         self.siblings.reserve(self.entities.len());
         for (&entity, item) in &self.entities {
             // SceneHierarchy treats a dangling parent like a missing ancestor

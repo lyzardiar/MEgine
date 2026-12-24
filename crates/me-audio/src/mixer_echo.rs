@@ -33,7 +33,15 @@ impl GroupEcho {
             rate, duration: transition_frames(rate), target, serial, boundary: InsertBoundary::default(), reset_rate: false,
             feedback: InsertRamp::steady(target.feedback), wet: InsertRamp::steady(target.wet), enabled: InsertRamp::steady(participation(target)),
             delay_from: delay, delay_to: delay, delay_target: delay, delay_remaining: 0,
-            history: vec![Frame::ZERO; delay_frames(2000.0, rate)].into_boxed_slice(), next: 0, filled: 0,
+            history: Box::new([]), next: 0, filled: 0,
+        }
+    }
+
+    fn ensure_history(&mut self) {
+        if self.history.is_empty() {
+            self.history = vec![Frame::ZERO; delay_frames(2000.0, self.rate)].into_boxed_slice();
+            self.next = 0;
+            self.filled = 0;
         }
     }
 
@@ -104,6 +112,16 @@ impl GroupEcho {
             self.boundary = boundary;
             self.reset_rate = false;
         }
+        if self.enabled.is_finished() && self.enabled.target == 0.0 {
+            if self.filled != 0 {
+                self.clear();
+                self.snap_delay();
+            }
+            self.feedback.advance_by(advancing);
+            self.wet.advance_by(advancing);
+            return;
+        }
+        self.ensure_history();
         for frame in &mut frames[..advancing] {
             let enabled = self.enabled.value(self.duration);
             if enabled > 0.0 { *frame = self.process_frame(*frame, enabled); }

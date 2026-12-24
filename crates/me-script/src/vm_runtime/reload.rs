@@ -56,8 +56,9 @@ impl QuickJsVm {
         candidate.script.reload_source = Some(frozen.clone());
         if let Some(debug) = &live.script.debug {
             let mapper = Rc::new(LoadedStackMapper(candidate.script.sources.clone(), Some(frozen.clone())));
-            candidate.script.debug = Some(candidate.context.with(|ctx| {
-                DebugRuntime::stage(&ctx, debug, mapper, candidate.watchdog.clone(), candidate.script.host.read_only_flag())
+            let watchdog = candidate.watchdog().clone();
+            candidate.script.debug = Some(candidate.context().with(|ctx| {
+                DebugRuntime::stage(&ctx, debug, mapper, watchdog, candidate.script.host.read_only_flag())
                     .map_err(|error| js_fault(&ctx, error, "mengine:reload", ScriptFaultKind::ModuleEval))
             })?);
         }
@@ -118,7 +119,7 @@ impl QuickJsVm {
     }
 
     pub(crate) fn can_publish_reload(&self, live: &Self) -> bool {
-        self.script.is_reload_candidate() && !self.script.reload_rejected.get() && !self.runtime.is_job_pending() && !live.debugger_stopped()
+        self.script.is_reload_candidate() && !self.script.reload_rejected.get() && !self.is_job_pending() && !live.debugger_stopped()
             && match (&self.script.debug, &live.script.debug) {
                 (Some(staged), Some(running)) => staged.can_publish(running),
                 (None, None) => true,
@@ -212,7 +213,7 @@ impl QuickJsVm {
     }
 
     fn reload_budget<T>(&self, path: &str, call: impl for<'js> FnOnce(&Ctx<'js>, Object<'js>) -> rquickjs::Result<T>) -> Result<T, ScriptFault> {
-        self.budget(path, || self.context.with(|ctx| {
+        self.budget(path, || self.context().with(|ctx| {
             let result = self.script.reload_intrinsics.as_ref().expect("configured VM").clone().restore(&ctx).and_then(|intrinsics| call(&ctx, intrinsics));
             result.map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
         })).map_err(|fault| self.map_reload_fault(fault))

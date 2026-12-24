@@ -75,7 +75,7 @@ impl StackFrameMapper for Arc<dyn ScriptSourceLoader> {
 
 pub struct RawJsSourceLoader {
     root: PathBuf,
-    indexed: ScriptAssetIndex,
+    indexed: std::sync::OnceLock<Result<ScriptAssetIndex, String>>,
     event_methods: std::sync::Mutex<event_methods::Cache>,
     creator_maps: std::sync::RwLock<HashMap<String, Arc<creator_map::CreatorMap>>>,
 }
@@ -98,14 +98,19 @@ impl RawJsSourceLoader {
         if !root.is_dir() {
             return Err(missing(&project_root.to_string_lossy(), "project root is not a directory").into());
         }
-        let indexed = ScriptAssetIndex::scan(&root)
-            .map_err(|error| missing(&project_root.to_string_lossy(), format!("cannot index project scripts: {error}")))?;
-        Ok(Self { root, indexed, event_methods: Default::default(), creator_maps: Default::default() })
+        Ok(Self { root, indexed: std::sync::OnceLock::new(), event_methods: Default::default(), creator_maps: Default::default() })
+    }
+
+    fn script_index(&self, hint: &str) -> Result<&ScriptAssetIndex, ScriptError> {
+        let entry = self.indexed.get_or_init(|| {
+            ScriptAssetIndex::scan(&self.root).map_err(|error| format!("cannot index project scripts: {error}"))
+        });
+        entry.as_ref().map_err(|message| missing(hint, message.clone()).into())
     }
 
     fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<(PathBuf, String), ScriptError> {
         let relative = match guid {
-            Some(guid) => self.indexed.path_of(guid)
+            Some(guid) => self.script_index(hint)?.path_of(guid)
                 .ok_or_else(|| missing(hint, format!("script GUID {guid} is missing, invalid or shared by multiple assets")))?,
             None => hint,
         };

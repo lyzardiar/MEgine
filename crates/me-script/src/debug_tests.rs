@@ -337,7 +337,7 @@ fn debug_stop_discards_staged_writes_and_skips_catch_finally_and_hooks() {
     driver.join().unwrap();
     let host = app.world.non_send::<ScriptHost>();
     assert!(host.debugger_stopped());
-    assert!(host.vm.context.with(|ctx| ctx.globals().get::<_, rquickjs::Value>("afterStop").unwrap().is_undefined()));
+    assert!(host.vm.context().with(|ctx| ctx.globals().get::<_, rquickjs::Value>("afterStop").unwrap().is_undefined()));
     assert_eq!(x(&app, entity), 0.0);
     assert_eq!(x(&app, later), 0.0);
     assert!(app.world.non_send_mut::<ScriptHost>().drain_logs().is_empty());

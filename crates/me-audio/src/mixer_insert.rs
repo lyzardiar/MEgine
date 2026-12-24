@@ -34,4 +34,9 @@ impl InsertRamp {
     }
 
     pub fn advance(&mut self) { self.remaining = self.remaining.saturating_sub(1); }
+
+    pub fn advance_by(&mut self, count: usize) {
+        let step = count.min(u32::MAX as usize) as u32;
+        self.remaining = self.remaining.saturating_sub(step);
+    }
 }

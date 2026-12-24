@@ -71,12 +71,13 @@ pub(super) struct SkinPlayback {
     looping: Option<bool>,
     standalone: Option<(String, f32)>,
     controller_state: Option<String>,
+    controller_state_idx: Option<usize>,
     state_speed: f32,
 }
 
 impl Default for SkinPlayback {
     fn default() -> Self {
-        Self { clock: ClipClock::default(), playing: true, looping: None, standalone: None, controller_state: None, state_speed: 1.0 }
+        Self { clock: ClipClock::default(), playing: true, looping: None, standalone: None, controller_state: None, controller_state_idx: None, state_speed: 1.0 }
     }
 }
 
@@ -85,6 +86,7 @@ impl AnimatorStateMachine {
     pub fn configure_playback(&mut self, clip_name: impl Into<String>, playing: bool, looping: bool, speed: f32, initial_time: f32) {
         self.current_state = clip_name.into();
         self.skin.controller_state = None;
+        self.skin.controller_state_idx = None;
         self.skin.state_speed = 1.0;
         self.skin.standalone = Some((self.current_state.clone(), initial_time));
         self.set_playback_controls(playing, looping, speed);
@@ -109,10 +111,11 @@ impl AnimatorStateMachine {
     /// is interpreted against the Motion clip, including when the standalone clip is absent.
     pub fn bind_controller(&mut self, controller: &mut AnimatorController, initial_time: f32) {
         if controller.incompatible_3d_extension().is_some() { return; }
-        if !controller.states.iter().any(|state| state.name == controller.current_state) {
+        if controller.state_index_cached(self.skin.controller_state_idx).is_none() {
             controller.current_state.clone_from(&controller.default_state);
+            self.skin.controller_state_idx = None;
         }
-        let (motion, speed, fallback_duration, looping) = state_motion(controller);
+        let (motion, speed, fallback_duration, looping) = state_motion(controller, &mut self.skin.controller_state_idx);
         let (duration, _) = self.motion_timing(motion, fallback_duration, looping);
         self.current_state.clear();
         self.current_state.push_str(motion);
@@ -165,7 +168,7 @@ impl AnimatorStateMachine {
         let transition = &controller.transitions[index];
         let duration = transition.duration;
         controller.current_state.clone_from(&transition.to_state);
-        let (motion, speed, fallback_duration, looping) = state_motion(controller);
+        let (motion, speed, fallback_duration, looping) = state_motion(controller, &mut self.skin.controller_state_idx);
         let from_state = std::mem::replace(&mut self.current_state, motion.to_owned());
         self.fade = (duration.is_finite() && duration > 1e-4).then_some(ActiveCrossFade {
             from_state, from_clock: self.skin.clock, from_speed: self.skin.state_speed, elapsed: 0.0, duration,
@@ -183,6 +186,7 @@ impl AnimatorStateMachine {
         let Some(controller) = controller.filter(|controller| controller.incompatible_3d_extension().is_none()) else {
             let unbound = self.skin.controller_state.take().is_some();
             if unbound {
+                self.skin.controller_state_idx = None;
                 self.skin.state_speed = 1.0;
                 let initial_time = self.skin.standalone.as_ref().map_or(0.0, |(clip, time)| {
                     self.current_state.clone_from(clip);
@@ -197,12 +201,17 @@ impl AnimatorStateMachine {
             return advancing || unbound;
         };
 
-        let (motion, _, _, _) = state_motion(controller);
+        let (motion, speed, fallback_duration, fallback_looping) = state_motion(controller, &mut self.skin.controller_state_idx);
         let rebound = self.skin.controller_state.as_deref() != Some(&controller.current_state) || self.current_state != motion;
-        if rebound { self.bind_controller(controller, self.current_time); }
-        if !advancing { return rebound; }
-
-        let (_, speed, fallback_duration, fallback_looping) = state_motion(controller);
+        let (speed, fallback_duration, fallback_looping) = if rebound {
+            self.bind_controller(controller, self.current_time);
+            if !advancing { return true; }
+            let (_, speed, fallback_duration, fallback_looping) = state_motion(controller, &mut self.skin.controller_state_idx);
+            (speed, fallback_duration, fallback_looping)
+        } else {
+            if !advancing { return false; }
+            (speed, fallback_duration, fallback_looping)
+        };
         self.skin.state_speed = speed;
         let (duration, looping) = self.motion_timing(&self.current_state, fallback_duration, fallback_looping);
         let crossed_loop = self.advance_skin_clocks(dt, duration, looping);
@@ -227,8 +236,10 @@ fn finite(value: f32) -> f64 { if value.is_finite() { f64::from(value) } else { 
 
 fn clip_duration(clip: &AnimationClip) -> f64 { finite(clip.duration).max(0.0) }
 
-fn state_motion(controller: &AnimatorController) -> (&str, f32, f64, bool) {
-    controller.states.iter().find(|state| state.name == controller.current_state)
+fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<usize>) -> (&'a str, f32, f64, bool) {
+    let idx = controller.state_index_cached(*cached_idx);
+    *cached_idx = idx;
+    idx.and_then(|i| controller.states.get(i))
         .map_or(("", 1.0, 0.0, false), |state| (&state.motion, state.speed, finite(state.duration).max(0.0), state.looping))
 }
 

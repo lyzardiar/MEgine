@@ -231,7 +231,7 @@ pub fn stop_all_scene_voices(world: &mut World) {
 
 fn update_listener(audio: &mut AudioEngine, listener: ListenerTelemetry) {
     if listener.active.is_some() { audio.warned_no_listener = false; }
-    if !listener.conflict_record_ids.is_empty() {
+    if !listener.conflict_record_ids.is_empty() && audio.listener.conflict_record_ids != listener.conflict_record_ids {
         let mut key = listener.conflict_record_ids.clone();
         key.sort_unstable();
         if audio.warned_listeners.insert(key) {
@@ -254,10 +254,17 @@ pub fn sync_audio_sources_system(
     let Some(mut audio) = engine else { return; };
     audio.poll_audio_device();
     audio.reap_finished();
-    let inactive: Vec<_> = audio.entities.keys().copied().filter(|entity| !hierarchy.is_active(*entity) || q_sources.get(*entity).is_err()).collect();
-    for entity in inactive { audio.stop_entity_voice(entity); }
-    audio.awake.retain(|&entity| hierarchy.is_active(entity) && q_sources.get(entity).is_ok());
-    audio.record_ids.retain(|&entity, _| q_listener.get(entity).is_ok() || q_sources.get(entity).is_ok());
+    let mut inactive = std::mem::take(&mut audio.inactive_scratch);
+    inactive.clear();
+    inactive.extend(audio.entities.keys().copied().filter(|entity| !hierarchy.is_active(*entity) || q_sources.get(*entity).is_err()));
+    for entity in inactive.drain(..) { audio.stop_entity_voice(entity); }
+    audio.inactive_scratch = inactive;
+    if !audio.awake.is_empty() {
+        audio.awake.retain(|&entity| hierarchy.is_active(entity) && q_sources.get(entity).is_ok());
+    }
+    if !audio.record_ids.is_empty() {
+        audio.record_ids.retain(|&entity, _| q_listener.get(entity).is_ok() || q_sources.get(entity).is_ok());
+    }
     let listener = frame.map_or_else(|| resolve_active_listener(q_listener.iter().filter_map(|(entity, listener, transform, order, record)| {
         if !listener.enabled || !hierarchy.is_active(entity) { return None; }
         Some(ListenerCandidate { entity, transform: transform?, camera_active: None, hierarchy_order: order.map(|order| order.0), record_id: record.map(|record| record.0).or_else(|| audio.record_ids.get(&entity).copied()) })
@@ -268,7 +275,7 @@ pub fn sync_audio_sources_system(
     let mut playing_spatial = false;
     let mut commands: HashMap<_, _> = std::mem::take(&mut audio.commands);
     for (entity, world, mut source) in &mut q_sources {
-        let mut command = commands.remove(&entity).unwrap_or_default();
+        let mut command = if commands.is_empty() { VoiceCommands::default() } else { commands.remove(&entity).unwrap_or_default() };
         let requested = source.play_requested;
         if requested { source.play_requested = false; }
         if !hierarchy.is_active(entity) { continue; }

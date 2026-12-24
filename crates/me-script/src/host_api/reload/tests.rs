@@ -81,7 +81,7 @@ fn origin(entity: Entity, slot: u32) -> ScriptLogOrigin {
 }
 
 fn eval(vm: &QuickJsVm, script: &str) -> Result<(), ScriptFault> {
-    vm.context.with(|ctx| ctx.eval(script).map_err(|error| js_fault(&ctx, error, PATH, ScriptFaultKind::RuntimeException)))
+    vm.context().with(|ctx| ctx.eval(script).map_err(|error| js_fault(&ctx, error, PATH, ScriptFaultKind::RuntimeException)))
 }
 
 fn stage(batch: &mut ReloadHostBatch, vm: &mut QuickJsVm, entity: Entity, slot: u32, body: &str) -> Result<(), ScriptFault> {
@@ -173,7 +173,7 @@ fn reload_host_caught_invalid_writes_and_effects_poison_the_group() {
         stage(&mut batch, &mut vm, entity, 1, "ME.setText(target, 'prior'); ME.log.info('prior');").unwrap();
         let body = format!("try {{ {rejected}; }} catch (_) {{}}");
         assert!(stage(&mut batch, &mut vm, entity, 2, &body).is_err(), "{rejected}");
-        assert!(!vm.runtime.is_job_pending(), "{rejected}");
+        assert!(!vm.is_job_pending(), "{rejected}");
         assert!(batch.prepare(&mut world, &Adapter, PATH).is_err());
         assert_no_writes(&world, entity, &mut vm, &mut ScriptDiagnostics::default());
     }

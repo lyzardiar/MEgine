@@ -153,8 +153,12 @@ pub struct ScriptHost {
 
 impl ScriptHost {
     pub fn new() -> Result<Self, ScriptError> {
+        #[cfg(not(target_arch = "wasm32"))]
+        let vm = PlatformScriptVm::lazy();
+        #[cfg(target_arch = "wasm32")]
+        let vm = PlatformScriptVm::new()?;
         Ok(Self {
-            session: None, vm: PlatformScriptVm::new()?, last_metrics: ScriptTickMetrics::default(),
+            session: None, vm, last_metrics: ScriptTickMetrics::default(),
             #[cfg(not(target_arch = "wasm32"))]
             hot_reload: None,
             enabled: false, diagnostics: ScriptDiagnostics::default(), mode: ScriptSessionMode::Editor,
@@ -240,6 +244,8 @@ pub fn script_update_system(world: &mut World) {
         if let Some(session) = &mut host.session {
             host.last_metrics = session.update(world, &mut host.vm, &mut host.diagnostics);
         } else {
+            #[cfg(not(target_arch = "wasm32"))]
+            if !host.vm.is_initialized() { return; }
             let dt = world.resource::<Time>().delta_seconds;
             match host.vm.tick_batch_transforms(world, dt) {
                 Ok(metrics) => host.last_metrics = metrics,

@@ -569,8 +569,8 @@ impl PlaySession {
         #[cfg(not(target_arch = "wasm32"))]
         {
             self.release_unused_domains();
-            vm.runtime.run_gc();
-            for domain in self.domains.values() { domain.vm.runtime.run_gc(); }
+            vm.run_gc();
+            for domain in self.domains.values() { domain.vm.run_gc(); }
         }
     }
 

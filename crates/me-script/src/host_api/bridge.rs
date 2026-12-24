@@ -19,125 +19,18 @@ impl HostBridge {
                 }
                 return flush()?.into_js(&ctx);
             }
-            let virtual_list = op.strip_prefix("virtualList.");
-            let write = if crate::navigation_api::handles(&op) { crate::navigation_api::is_write(&op) }
-                else { virtual_list.map_or_else(|| op == "ignoreCollision2D" || actions::is_write(&op) || is_write(&op, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
+            let op_str = op.as_str();
+            let virtual_list = if op_str.starts_with("virtualList.") { Some(&op_str[12..]) } else { None };
+            let nav = virtual_list.is_none() && crate::navigation_api::handles(op_str);
+            let write = if nav { crate::navigation_api::is_write(op_str) }
+                else { virtual_list.map_or_else(|| op_str == "ignoreCollision2D" || actions::is_write(op_str) || is_write(op_str, b.0.is_some()), crate::virtual_list_api::quickjs::is_write) };
             if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| token == 0 || invocation.token == token)
-                && let Some(access) = &invocation.reload && let Err(reason) = access.check(&op, write) {
-                invocation.invalid.get_or_insert_with(|| format!("{op}: {reason}"));
+                && let Some(access) = &invocation.reload && let Err(reason) = access.check(op_str, write) {
+                invocation.invalid.get_or_insert_with(|| format!("{op_str}: {reason}"));
                 return Err(Exception::throw_type(&ctx, reason));
             }
-            if read_only.get() && (write || matches!(op.as_str(), "info" | "warn" | "error")) {
+            if read_only.get() && (write || matches!(op_str, "info" | "warn" | "error")) {
                 return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation"));
-            }
-            if matches!(op.as_str(), GET_SCROLL | SET_SCROLL) {
-                let target = a.0.and_then(|value| {
-                    let world = crate::physics_3d::SCRIPT_ENTITY_WORLD.get()?;
-                    let origin = value.as_object()?.get::<_, Value>("__meWorld").ok().or_else(|| { ctx.catch(); None })?;
-                    if origin.as_string()?.to_string().ok()?.parse::<usize>().ok()? != world { return None; }
-                    super::canvas_target(&ctx, value, None, false, false, "ScrollRect").unwrap_or_else(|_| { ctx.catch(); None })
-                });
-                let mut active = current.borrow_mut();
-                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
-                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
-                if op == SET_SCROLL {
-                    let value = b.0.and_then(|x| Some([x.as_number()?, notify.0?.as_number()?]));
-                    return invocation.stage_scroll_rect(&raycast_scope, target, value).into_js(&ctx);
-                }
-                return match invocation.scroll_rect(&raycast_scope, target) {
-                    Some((_, value)) => {
-                        let pair = rquickjs::Array::new(ctx.clone())?;
-                        pair.set(0, value[0])?;
-                        pair.set(1, value[1])?;
-                        Ok(pair.into_value())
-                    }
-                    None => Ok(Value::new_null(ctx.clone())),
-                };
-            }
-            if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D") {
-                use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
-                let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
-                let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
-                let half = |key| -> rquickjs::Result<Option<f64>> {
-                    let value: Value = target.get(key)?;
-                    Ok(value.as_number())
-                };
-                let entity = entity_reference(half("lo")?, half("hi")?).ok_or_else(bad_target)?;
-                if op == "getParticleState2D" {
-                    let Some(state) = read_state(&raycast_scope, entity) else { return Ok(Value::new_null(ctx)); };
-                    let result = Object::new(ctx)?;
-                    result.set("particleCount", state.particle_count as f64)?;
-                    result.set("isPlaying", state.is_playing)?;
-                    result.set("isPaused", state.is_paused)?;
-                    return Ok(result.into_value());
-                }
-                let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
-                let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;
-                let mut active = current.borrow_mut();
-                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
-                return stage_emit(&raycast_scope, invocation, entity, count).into_js(&ctx);
-            }
-            if let Some(op) = op.strip_prefix("input.") {
-                let mut active = current.borrow_mut();
-                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
-                    .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
-                let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
-                return actions::dispatch(&ctx, invocation, op, args);
-            }
-            if matches!(op.as_str(), "colliderDistanceRef2D" | "colliderDistance2D") {
-                use crate::physics_2d::distance;
-                let active = valid_invocation(current.borrow().as_ref(), token).is_some();
-                return if op == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
-                    else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) };
-            }
-            if op == "getContacts2D" {
-                if valid_invocation(current.borrow().as_ref(), token).is_none() {
-                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
-                }
-                return crate::contacts_2d::quickjs(&raycast_scope, &ctx, a.0, b.0, notify.0);
-            }
-            if op == "overlapCapsule2D" {
-                let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
-                    else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
-                let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-                return crate::physics_2d::dispatch_capsule_overlap(&raycast_scope, &ctx, request, entity);
-            }
-            if matches!(op.as_str(), "getColliderRef2D" | "ignoreCollision2D") {
-                if valid_invocation(current.borrow().as_ref(), token).is_none() {
-                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
-                }
-                if op == "getColliderRef2D" {
-                    let part = |arg: Opt<Value<'js>>| arg.0.and_then(|value| value.as_number()).map(|part| part as u32)
-                        .ok_or_else(|| Exception::throw_type(&ctx, "expected an EntityId"));
-                    let (lo, hi) = (part(a)?, part(b)?);
-                    let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32))
-                        .ok_or_else(|| Exception::throw_type(&ctx, "expected an EntityId"))?;
-                    return match raycast_scope.read(|world, adapter| adapter.get_collider_ref_2d(world, entity)).flatten() {
-                        Some(id) => id.into_js(&ctx),
-                        None => Ok(Value::new_null(ctx.clone())),
-                    };
-                }
-                let reference = |arg: Opt<Value<'js>>| {
-                    arg.0.and_then(Value::into_string).ok_or_else(|| Exception::throw_type(&ctx, "expected a ScriptColliderRef2D"))?.to_string()
-                };
-                let a = reference(a)?;
-                let b = reference(b)?;
-                let ignore = notify.0.and_then(|value| value.as_bool()).ok_or_else(|| Exception::throw_type(&ctx, "ignore must be a boolean"))?;
-                return raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into_js(&ctx);
-            }
-            if matches!(op.as_str(), "raycast3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D") {
-                let capsule = op == "capsuleCast2D";
-                let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
-                    if capsule { return Ok(Value::new_null(ctx.clone())); }
-                    return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
-                };
-                let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
-                return if op == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
-                    else if op == "overlapPoint2D" { crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, entity) }
-                    else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) };
-            }
-            if let Some(op) = op.strip_prefix("audio.") {
-                return super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, op, [a.0, b.0, notify.0]);
             }
             if let Some(op) = virtual_list {
                 use crate::virtual_list_api::{VirtualListCommand, quickjs};
@@ -167,11 +60,122 @@ impl HostBridge {
                 }
                 return Ok(Value::new_undefined(ctx.clone()));
             }
-            if crate::navigation_api::handles(&op) {
+            if nav {
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
-                return crate::navigation_api::native::dispatch(&ctx, &current, token, &op, args);
+                return crate::navigation_api::native::dispatch(&ctx, &current, token, op_str, args);
             }
-            dispatch(&ctx, &current, &raycast_scope, token, &op, [a.0, b.0, notify.0])
+            match op_str {
+                GET_SCROLL | SET_SCROLL => {
+                    let target = a.0.and_then(|value| {
+                        let world = crate::physics_3d::SCRIPT_ENTITY_WORLD.get()?;
+                        let origin = value.as_object()?.get::<_, Value>("__meWorld").ok().or_else(|| { ctx.catch(); None })?;
+                        if origin.as_string()?.to_string().ok()?.parse::<usize>().ok()? != world { return None; }
+                        super::canvas_target(&ctx, value, None, false, false, "ScrollRect").unwrap_or_else(|_| { ctx.catch(); None })
+                    });
+                    let mut active = current.borrow_mut();
+                    let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
+                        .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
+                    if op_str == SET_SCROLL {
+                        let value = b.0.and_then(|x| Some([x.as_number()?, notify.0?.as_number()?]));
+                        return invocation.stage_scroll_rect(&raycast_scope, target, value).into_js(&ctx);
+                    }
+                    match invocation.scroll_rect(&raycast_scope, target) {
+                        Some((_, value)) => {
+                            let pair = rquickjs::Array::new(ctx.clone())?;
+                            pair.set(0, value[0])?;
+                            pair.set(1, value[1])?;
+                            Ok(pair.into_value())
+                        }
+                        None => Ok(Value::new_null(ctx.clone())),
+                    }
+                }
+                "getParticleState2D" | "emitParticles2D" => {
+                    use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
+                    let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
+                    let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
+                    let half = |key| -> rquickjs::Result<Option<f64>> {
+                        let value: Value = target.get(key)?;
+                        Ok(value.as_number())
+                    };
+                    let entity = entity_reference(half("lo")?, half("hi")?).ok_or_else(bad_target)?;
+                    if op_str == "getParticleState2D" {
+                        let Some(state) = read_state(&raycast_scope, entity) else { return Ok(Value::new_null(ctx)); };
+                        let result = Object::new(ctx)?;
+                        result.set("particleCount", state.particle_count as f64)?;
+                        result.set("isPlaying", state.is_playing)?;
+                        result.set("isPaused", state.is_paused)?;
+                        return Ok(result.into_value());
+                    }
+                    let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
+                    let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;
+                    let mut active = current.borrow_mut();
+                    let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                    stage_emit(&raycast_scope, invocation, entity, count).into_js(&ctx)
+                }
+                "colliderDistanceRef2D" | "colliderDistance2D" => {
+                    use crate::physics_2d::distance;
+                    let active = valid_invocation(current.borrow().as_ref(), token).is_some();
+                    if op_str == "colliderDistanceRef2D" { distance::reference(&raycast_scope, &ctx, a.0.filter(|_| active)) }
+                    else { distance::query(&raycast_scope, &ctx, a.0.filter(|_| active), b.0) }
+                }
+                "getContacts2D" => {
+                    if valid_invocation(current.borrow().as_ref(), token).is_none() {
+                        return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                    }
+                    crate::contacts_2d::quickjs(&raycast_scope, &ctx, a.0, b.0, notify.0)
+                }
+                "overlapCapsule2D" => {
+                    let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity)
+                        else { return Ok(rquickjs::Array::new(ctx.clone())?.into_value()); };
+                    let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                    crate::physics_2d::dispatch_capsule_overlap(&raycast_scope, &ctx, request, entity)
+                }
+                "getColliderRef2D" | "ignoreCollision2D" => {
+                    if valid_invocation(current.borrow().as_ref(), token).is_none() {
+                        return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                    }
+                    if op_str == "getColliderRef2D" {
+                        let part = |arg: Opt<Value<'js>>| arg.0.and_then(|value| value.as_number()).map(|part| part as u32)
+                            .ok_or_else(|| Exception::throw_type(&ctx, "expected an EntityId"));
+                        let (lo, hi) = (part(a)?, part(b)?);
+                        let entity = Entity::try_from_bits(u64::from(lo) | (u64::from(hi) << 32))
+                            .ok_or_else(|| Exception::throw_type(&ctx, "expected an EntityId"))?;
+                        return match raycast_scope.read(|world, adapter| adapter.get_collider_ref_2d(world, entity)).flatten() {
+                            Some(id) => id.into_js(&ctx),
+                            None => Ok(Value::new_null(ctx.clone())),
+                        };
+                    }
+                    let reference = |arg: Opt<Value<'js>>| {
+                        arg.0.and_then(Value::into_string).ok_or_else(|| Exception::throw_type(&ctx, "expected a ScriptColliderRef2D"))?.to_string()
+                    };
+                    let a = reference(a)?;
+                    let b = reference(b)?;
+                    let ignore = notify.0.and_then(|value| value.as_bool()).ok_or_else(|| Exception::throw_type(&ctx, "ignore must be a boolean"))?;
+                    raycast_scope.read(|world, adapter| adapter.ignore_collision_2d(world, &a, &b, ignore)).unwrap_or(false).into_js(&ctx)
+                }
+                "raycast3D" | "boxCast2D" | "capsuleCast2D" | "overlapPoint2D" => {
+                    let capsule = op_str == "capsuleCast2D";
+                    let Some(entity) = valid_invocation(current.borrow().as_ref(), token).map(|invocation| invocation.entity) else {
+                        if capsule { return Ok(Value::new_null(ctx.clone())); }
+                        return Err(Exception::throw_type(&ctx, "script host API requires an active callback"));
+                    };
+                    let request = a.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                    if op_str == "raycast3D" { raycast_scope.dispatch(&ctx, request, entity) }
+                    else if op_str == "overlapPoint2D" { crate::physics_2d::dispatch_overlap(&raycast_scope, &ctx, request, entity) }
+                    else { crate::physics_2d::dispatch(&raycast_scope, &ctx, request, entity, capsule) }
+                }
+                s if s.starts_with("input.") => {
+                    let mut active = current.borrow_mut();
+                    let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
+                        .ok_or_else(|| Exception::throw_type(&ctx, "script host API requires an active callback"))?;
+                    let args = a.0.and_then(Value::into_array).ok_or_else(|| Exception::throw_type(&ctx, "expected input action arguments"))?;
+                    actions::dispatch(&ctx, invocation, &s[6..], args)
+                }
+                s if s.starts_with("audio.") => {
+                    super::audio_mixer::dispatch(&ctx, &current, &raycast_scope, token, &s[6..], [a.0, b.0, notify.0])
+                }
+                _ => dispatch(&ctx, &current, &raycast_scope, token, op_str, [a.0, b.0, notify.0]),
+            }
         })?;
         let check_async = Function::new(ctx.clone(), move |ctx: Ctx<'js>, api: String| {
             if let Some(invocation) = async_current.borrow_mut().as_mut() && invocation.reload.is_some() {
@@ -191,12 +195,11 @@ impl HostBridge {
     }
 }
 
-pub(crate) fn context_object<'js>(ctx: &Ctx<'js>, bridge: Object<'js>, token: u32, entity: Entity, slot_id: u32, time: ScriptTime) -> rquickjs::Result<Object<'js>> {
+pub(crate) fn context_object<'js>(ctx: &Ctx<'js>, make: &Function<'js>, token: u32, entity: Entity, slot_id: u32, time: ScriptTime) -> rquickjs::Result<Object<'js>> {
     let script_time = Object::new(ctx.clone())?;
     script_time.set("dt", time.dt)?;
     script_time.set("fixedDt", time.fixed_dt)?;
     script_time.set("elapsed", time.elapsed)?;
     script_time.set("frame", time.frame as f64)?;
-    let make: Function = bridge.get("context")?;
     make.call((token, entity_object(ctx, entity)?, slot_id, script_time))
 }

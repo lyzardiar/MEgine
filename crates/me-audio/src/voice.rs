@@ -81,6 +81,7 @@ pub struct AudioEngine {
     pub(crate) record_ids: HashMap<Entity, u64>,
     pub(crate) device_loss: bool,
     pub(crate) commands: HashMap<Entity, crate::scene::VoiceCommands>,
+    pub(crate) inactive_scratch: Vec<Entity>,
     pub(crate) last_app_frame: u64,
     pub(crate) mock_capture_limit: usize,
 }

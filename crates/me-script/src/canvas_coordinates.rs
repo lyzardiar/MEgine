@@ -1,5 +1,11 @@
 use me_ecs::{Entity, Resource, World};
-use std::{any::Any, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+use std::{any::Any, sync::{Arc, atomic::{AtomicBool, AtomicU64, Ordering}}};
+
+static NEXT_COORDINATE_REVISION: AtomicU64 = AtomicU64::new(1);
+
+fn next_coordinate_revision() -> u64 {
+    NEXT_COORDINATE_REVISION.fetch_add(1, Ordering::Relaxed)
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CanvasLayoutRects {
@@ -35,6 +41,7 @@ struct CanvasGeometry {
 /// Immutable geometry from a completed layout of the main Game view.
 #[derive(Clone, Resource)]
 pub struct ScriptCanvasCoordinates {
+    revision: u64,
     geometry: Arc<CanvasGeometry>,
     raycast: Option<Arc<RaycastQuery>>,
     layout_key: Option<Arc<dyn Any + Send + Sync>>,
@@ -50,10 +57,13 @@ impl ScriptCanvasCoordinates {
         point: impl Fn(Entity, [f32; 2]) -> Option<([f32; 2], bool)> + Send + Sync + 'static,
         rect: impl Fn(Entity) -> Option<CanvasLayoutRects> + Send + Sync + 'static,
     ) -> Self {
-        Self { geometry: Arc::new(CanvasGeometry { point: Box::new(point), rect: Box::new(rect) }), raycast: None, layout_key: None, scrolls: Default::default() }
+        Self { revision: next_coordinate_revision(), geometry: Arc::new(CanvasGeometry { point: Box::new(point), rect: Box::new(rect) }), raycast: None, layout_key: None, scrolls: Default::default() }
     }
 
+    pub(crate) fn revision(&self) -> u64 { self.revision }
+
     pub fn with_raycast(mut self, query: impl Fn([f32; 2]) -> Vec<CanvasRaycastHit> + Send + Sync + 'static) -> Self {
+        self.revision = next_coordinate_revision();
         self.raycast = Some(Arc::new(query));
         self
     }
@@ -63,6 +73,7 @@ impl ScriptCanvasCoordinates {
     }
 
     pub fn with_scrolls(mut self, scrolls: impl IntoIterator<Item = (ScriptScrollRectBinding, [f64; 2])>) -> Self {
+        self.revision = next_coordinate_revision();
         self.scrolls = Arc::new(scrolls.into_iter().map(|(binding, value)| (binding.owner, (binding, value))).collect());
         self
     }
@@ -70,6 +81,7 @@ impl ScriptCanvasCoordinates {
     pub(crate) fn scroll(&self, entity: Entity) -> Option<(ScriptScrollRectBinding, [f64; 2])> { self.scrolls.get(&entity).copied() }
 
     pub fn with_layout_key(mut self, key: impl Any + Send + Sync) -> Self {
+        self.revision = next_coordinate_revision();
         self.layout_key = Some(Arc::new(key));
         self
     }
@@ -82,16 +94,7 @@ impl ScriptCanvasCoordinates {
 
 impl PartialEq for ScriptCanvasCoordinates {
     fn eq(&self, other: &Self) -> bool {
-        let same_raycast = match (&self.raycast, &other.raycast) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        };
-        same_raycast && Arc::ptr_eq(&self.geometry, &other.geometry) && match (&self.layout_key, &other.layout_key) {
-            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
-            (None, None) => true,
-            _ => false,
-        }
+        self.revision == other.revision
     }
 }
 

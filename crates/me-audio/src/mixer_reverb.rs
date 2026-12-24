@@ -84,6 +84,15 @@ impl GroupReverb {
             self.boundary = boundary;
         }
         frames[advancing..].fill(Frame::ZERO);
+        if advancing == 0 { return; }
+        if self.enabled.is_finished() && self.enabled.target == 0.0 {
+            if self.lines[0].filled != 0 { self.clear(); }
+            if !self.wet.is_finished() { self.wet.advance_by(advancing); }
+            for line in &mut self.lines {
+                if !line.feedback.is_finished() { line.feedback.advance_by(advancing); }
+            }
+            return;
+        }
         for frame in &mut frames[..advancing] {
             let enabled = self.enabled.value(self.duration);
             if enabled != 0.0 || self.enabled.target != 0.0 {

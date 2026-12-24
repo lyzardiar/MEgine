@@ -210,6 +210,15 @@ pub fn end_play_session(world: &mut World) {
         return;
     }
     shutdown(world, &mut host);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        host.vm.reset_idle();
+        host.enabled = false;
+        host.last_metrics = Default::default();
+        host.diagnostics.mapper = None;
+        world.insert_non_send(host);
+    }
+    #[cfg(target_arch = "wasm32")]
     match PlatformScriptVm::new() {
         Ok(vm) => {
             host.vm = vm;
@@ -398,6 +407,12 @@ fn invoke_canvas_global(
 ) -> Result<(), ScriptError> {
     let adapter: &dyn ScriptHostAdapter = host.session.as_ref().map_or(&NoScriptHostAdapter as &dyn ScriptHostAdapter, |session| session.adapter.as_ref());
     let path = host.session.as_ref().map_or(LEGACY_PATH, |session| session.global_path.as_str());
+    #[cfg(not(target_arch = "wasm32"))]
+    if !host.vm.is_initialized() {
+        let origin = origin(world, adapter, path, Some(entity), None, fn_name);
+        let fault = ScriptFault::new(ScriptFaultKind::RuntimeException, path, format!("{fn_name} is not defined"));
+        return Err(host.diagnostics.fault(origin, fault, true, false).into());
+    }
     let origin = origin(world, adapter, path, Some(entity), None, fn_name);
     host.vm.script.host.begin(world, adapter, Some(entity));
     let result = host.vm.script.host.with_raycast(world, adapter, || call(&host.vm, path));

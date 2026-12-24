@@ -144,7 +144,7 @@ fn virtual_list_debugger_can_read_and_cannot_stage_writes() {
     let mut vm = crate::QuickJsVm::new().unwrap();
     vm.script.host.begin(&mut world, &adapter, Some(list));
     vm.script.host.read_only_flag().set(true);
-    vm.script.host.with_raycast(&world, &adapter, || vm.context.with(|ctx| {
+    vm.script.host.with_raycast(&world, &adapter, || vm.context().with(|ctx| {
         assert!(ctx.eval::<bool, _>("ME.getVirtualListCount() === 0 && ME.getVirtualRowIdentity().key === 'a'").unwrap());
         assert!(ctx.eval::<bool, _>("try { ME.clearVirtualListItems(); false } catch (e) { e instanceof TypeError }").unwrap());
     }));

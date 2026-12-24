@@ -211,13 +211,27 @@ impl HostBridge {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+fn format_usize_stack(mut value: usize, buf: &mut [u8; 20]) -> &str {
+    let mut i = buf.len();
+    loop {
+        i -= 1;
+        buf[i] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 { break; }
+    }
+    // SAFETY: every written byte is an ASCII decimal digit.
+    unsafe { std::str::from_utf8_unchecked(&buf[i..]) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn entity_object<'js>(ctx: &Ctx<'js>, entity: Entity) -> rquickjs::Result<Object<'js>> {
     let bits = entity.to_bits();
     let object = Object::new(ctx.clone())?;
     object.prop("lo", Property::from(f64::from(bits as u32)).enumerable())?;
     object.prop("hi", Property::from(f64::from((bits >> 32) as u32)).enumerable())?;
     if let Some(world) = crate::physics_3d::SCRIPT_ENTITY_WORLD.get() {
-        object.prop("__meWorld", Property::from(world.to_string()))?;
+        let mut buf = [0u8; 20];
+        object.prop("__meWorld", Property::from(format_usize_stack(world, &mut buf)))?;
     }
     Ok(object)
 }

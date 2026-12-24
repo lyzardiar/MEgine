@@ -35,55 +35,91 @@ pub(crate) struct VmRuntime {
     pub host: HostBridge,
     pub debug: Option<Rc<DebugRuntime>>,
     bridge: Option<Persistent<Object<'static>>>,
+    context_fn: Option<Persistent<Function<'static>>>,
+    has_own_fn: Option<Persistent<Function<'static>>>,
+    freeze_fn: Option<Persistent<Function<'static>>>,
     clone_behavior: Option<Persistent<Function<'static>>>,
     reload_intrinsics: Option<Persistent<Object<'static>>>,
     reload_source: Option<Arc<dyn ScriptSourceLoader>>,
     reload_rejected: Cell<bool>,
+    pending_loader: RefCell<Option<Arc<dyn ScriptSourceLoader>>>,
     sources: ModuleSources,
     modules: HashMap<String, Result<Behavior, ScriptFault>>,
     imported: Rc<Cell<bool>>,
     dependencies: Rc<RefCell<crate::source_revision::ScriptDependencyGraph>>,
 }
 
+impl VmRuntime {
+    pub(crate) fn take_pending_loader(&self) -> Option<Arc<dyn ScriptSourceLoader>> {
+        self.pending_loader.borrow_mut().take()
+    }
+}
+
 impl QuickJsVm {
     pub(crate) fn install_host(&mut self) -> Result<(), ScriptError> {
-        let (bridge, clone_behavior, reload_intrinsics) = self.context.with(|ctx| {
+        let (bridge, context_fn, has_own_fn, freeze_fn, clone_behavior, reload_intrinsics) = self.context().with(|ctx| {
             let result = || {
                 let bridge = self.script.host.install(&ctx)?;
+                let bridge_obj = bridge.clone().restore(&ctx)?;
+                let context_fn: Function = bridge_obj.get("context")?;
+                let has_own_fn: Function = bridge_obj.get("hasOwn")?;
+                let freeze_fn: Function = bridge_obj.get("freeze")?;
                 let clone_behavior: Function = ctx.eval(include_str!("clone_behavior.js"))?;
                 let reload_intrinsics: Object = ctx.eval(include_str!("vm_runtime/reload_state.js"))?;
-                Ok((bridge, Persistent::save(&ctx, clone_behavior), Persistent::save(&ctx, reload_intrinsics)))
+                Ok((
+                    bridge,
+                    Persistent::save(&ctx, context_fn),
+                    Persistent::save(&ctx, has_own_fn),
+                    Persistent::save(&ctx, freeze_fn),
+                    Persistent::save(&ctx, clone_behavior),
+                    Persistent::save(&ctx, reload_intrinsics),
+                ))
             };
             result().map_err(|error| js_fault(&ctx, error, "mengine:host", ScriptFaultKind::RuntimeException))
         })?;
         self.script.bridge = Some(bridge);
+        self.script.context_fn = Some(context_fn);
+        self.script.has_own_fn = Some(has_own_fn);
+        self.script.freeze_fn = Some(freeze_fn);
         self.script.clone_behavior = Some(clone_behavior);
         self.script.reload_intrinsics = Some(reload_intrinsics);
         Ok(())
     }
 
     pub(crate) fn enable_debugger(&mut self, hook: Rc<RefCell<dyn crate::ScriptDebugHook>>, mapper: Option<Rc<dyn crate::StackFrameMapper>>) -> Result<(), ScriptError> {
-        self.script.debug = Some(self.context.with(|ctx| {
-            DebugRuntime::install(&ctx, hook, mapper, self.watchdog.clone(), self.script.host.read_only_flag(), None)
+        self.ensure_initialized()?;
+        let watchdog = self.watchdog().clone();
+        self.script.debug = Some(self.context().with(|ctx| {
+            DebugRuntime::install(&ctx, hook, mapper, watchdog, self.script.host.read_only_flag(), None)
                 .map_err(|error| js_fault(&ctx, error, "mengine:debugger", ScriptFaultKind::ModuleEval))
         })?);
         Ok(())
     }
 
     pub(crate) fn configure_loader(&self, loader: Arc<dyn ScriptSourceLoader>) {
+        if !self.is_initialized() {
+            *self.script.pending_loader.borrow_mut() = Some(loader);
+            return;
+        }
+        *self.script.pending_loader.borrow_mut() = None;
+        self.install_loader(loader);
+    }
+
+    pub(crate) fn install_loader(&self, loader: Arc<dyn ScriptSourceLoader>) {
         let sources = self.script.sources.clone();
         let imported = self.script.imported.clone();
         let resolver = ProjectResolver { loader, sources: sources.clone(), imported, graph: self.script.dependencies.clone() };
         if let Some(debug) = &self.script.debug {
-            self.runtime.set_loader(resolver, crate::debug_hook::DebugModuleLoader { sources, debug: Rc::downgrade(debug) });
+            self.runtime().set_loader(resolver, crate::debug_hook::DebugModuleLoader { sources, debug: Rc::downgrade(debug) });
         } else {
-            self.runtime.set_loader(resolver, ProjectModuleLoader(sources));
+            self.runtime().set_loader(resolver, ProjectModuleLoader(sources));
         }
     }
 
     pub fn dependency_graph(&self) -> crate::source_revision::ScriptDependencyGraph { self.script.dependencies.borrow().clone() }
 
-    pub(crate) fn eval_loaded_entry(&self, source: &LoadedScriptModule) -> Result<(), ScriptFault> {
+    pub(crate) fn eval_loaded_entry(&mut self, source: &LoadedScriptModule) -> Result<(), ScriptFault> {
+        self.ensure_initialized().map_err(|error| crate::session::to_fault(error, &source.module_specifier))?;
         if let Some(debug) = &self.script.debug {
             debug.poll();
             let executable = debug.rewrite(source)?;
@@ -96,6 +132,11 @@ impl QuickJsVm {
     pub(crate) fn load_behavior(&mut self, source: LoadedScriptModule) -> (Result<Behavior, ScriptFault>, bool) {
         let path = source.module_specifier.clone();
         if let Some(cached) = self.script.modules.get(&path) { return (cached.clone(), false); }
+        if let Err(error) = self.ensure_initialized() {
+            let fault = crate::session::to_fault(error, &path);
+            self.script.modules.insert(path, Err(fault.clone()));
+            return (Err(fault), true);
+        }
         let result = self.evaluate_behavior(&source);
         self.script.modules.insert(path, result.clone());
         (result, true)
@@ -106,7 +147,7 @@ impl QuickJsVm {
         validate_project_path(path)?;
         let source = self.script.sources.borrow_mut().entry(path.clone()).or_insert_with(|| Rc::new(source.clone())).clone();
         let awake_budget = crate::debug_watchdog::startup_budget(&source);
-        self.with_budget(path, awake_budget, || self.context.with(|ctx| {
+        self.with_budget(path, awake_budget, || self.context().with(|ctx| {
             let exported = export_default(&ctx, path)?;
             let result = || {
                 let schema = schema::extract(&ctx, &exported, &source)?;
@@ -130,7 +171,7 @@ impl QuickJsVm {
         let path = &source.module_specifier;
         validate_project_path(path)?;
         sandbox.script.sources.borrow_mut().insert(path.clone(), Rc::new(source.clone()));
-        let result = sandbox.with_budget(path, crate::debug_watchdog::startup_budget(&source), || sandbox.context.with(|ctx| {
+        let result = sandbox.with_budget(path, crate::debug_watchdog::startup_budget(&source), || sandbox.context().with(|ctx| {
             let exported = export_default(&ctx, path)?;
             schema::extract(&ctx, &exported, &source).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
         }));
@@ -139,7 +180,7 @@ impl QuickJsVm {
 
     pub(crate) fn instantiate(&self, behavior: &Behavior) -> Result<Instance, ScriptFault> {
         let path = &behavior.schema.module_specifier;
-        self.budget(path, || self.context.with(|ctx| {
+        self.budget(path, || self.context().with(|ctx| {
             let result = || {
                 let template = behavior.template.clone().restore(&ctx)?;
                 let clone_behavior = self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?;
@@ -151,11 +192,10 @@ impl QuickJsVm {
     }
 
     pub(crate) fn inject_fields(&self, instance: &Instance, path: &str, fields: &[ResolvedField]) -> Result<(), ScriptFault> {
-        self.budget(path, || self.context.with(|ctx| {
+        self.budget(path, || self.context().with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
-                let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
-                let freeze: Function = bridge.get("freeze")?;
+                let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                 for field in fields {
                     let value = js_field(&ctx, &freeze, &field.field.value, field.entity)?;
                     instance.prop(field.field.name.as_str(), Property::from(value).writable().configurable().enumerable())?;
@@ -176,12 +216,11 @@ impl QuickJsVm {
             Some(Hook::Update) if behavior.awake_budget > CALL_BUDGET => Budget::LargeBundleUpdate,
             _ => Budget::Elapsed(CALL_BUDGET),
         };
-        let result = self.with_budget(path, limit, || self.context.with(|ctx| {
+        let result = self.with_budget(path, limit, || self.context().with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
-                let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
                 let function = if let Some(function) = callback.args.named_function() {
-                    let has_own: Function = bridge.get("hasOwn")?;
+                    let has_own = self.script.has_own_fn.as_ref().unwrap().clone().restore(&ctx)?;
                     if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
                     let handler: Value = instance.get(function)?;
                     if handler.is_undefined() || handler.is_null() { return Ok(false); }
@@ -192,7 +231,8 @@ impl QuickJsVm {
                     let Some(handler) = &behavior.hooks[hook as usize] else { return Ok(false); };
                     handler.clone().restore(&ctx)?
                 };
-                let arg = context_object(&ctx, bridge.clone(), callback.token, callback.entity, callback.slot_id, callback.time)?;
+                let make = self.script.context_fn.as_ref().unwrap().clone().restore(&ctx)?;
+                let arg = context_object(&ctx, &make, callback.token, callback.entity, callback.slot_id, callback.time)?;
                 me_base::canvas_layout_probe::script_callback();
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
@@ -201,21 +241,24 @@ impl QuickJsVm {
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
                     SlotArgs::LinkClick { link_id, span_index, count, .. } => function.call((This(instance), arg, link_id, f64::from(span_index), f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,
-                    SlotArgs::VirtualRow(identity, event) => crate::virtual_list_api::quickjs::call(&ctx, &bridge, &function, instance, arg, identity, event)?,
+                    SlotArgs::VirtualRow(identity, event) => {
+                        let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                        crate::virtual_list_api::quickjs::call(&ctx, &bridge, &function, instance, arg, identity, event)?
+                    }
                     SlotArgs::TriggerEnter2D(sensor, other) => function.call((This(instance), arg, entity_object(&ctx, sensor)?, entity_object(&ctx, other)?))?,
                     SlotArgs::Physics3D(event, sequence) => {
-                        let freeze = bridge.get::<_, Function>("freeze")?;
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                         function.call((This(instance), arg, event.to_js(&ctx, &freeze, sequence)?))?
                     }
                     SlotArgs::CanvasAction(action, source, count) => function.call((This(instance), arg, action, entity_object(&ctx, source)?, f64::from(count)))?,
                     SlotArgs::CanvasTrigger { event, entered, .. } => {
-                        let freeze: Function = bridge.get("freeze")?;
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                         let event = event.to_js(&ctx, &freeze)?;
                         entered.set(true);
                         function.call((This(instance), arg, event))?
                     }
                     SlotArgs::DragDrop(event, route) => {
-                        let freeze = bridge.get::<_, Function>("freeze")?;
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                         let event = crate::drag_drop::js::event(&ctx, &freeze, event)?;
                         match route {
                             Some(name) => function.call((This(instance), arg, name, event))?,
@@ -227,7 +270,7 @@ impl QuickJsVm {
                         function.call((This(instance), arg, input.to_js(&ctx)?, mode, optional_entity(&ctx, focused)?))?
                     }
                     SlotArgs::Animation { param, context, .. } => {
-                        let freeze: Function = bridge.get("freeze")?;
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                         function.call((This(instance), param.to_js(&ctx)?, context.to_js(&ctx, &freeze)?, arg))?
                     }
                 };
@@ -244,12 +287,14 @@ impl QuickJsVm {
     }
 
     pub(crate) fn invoke_global_value(&self, fn_name: &str, entity: Entity, value: &CanvasControlValue, path: &str) -> Result<(), ScriptFault> {
-        self.budget(path, || self.context.with(|ctx| {
+        if !self.is_initialized() {
+            return Err(ScriptFault::new(ScriptFaultKind::RuntimeException, path, format!("{fn_name} is not defined")));
+        }
+        self.budget(path, || self.context().with(|ctx| {
             let result = || {
                 let globals = ctx.globals();
                 let function: Function = globals.get(fn_name)?;
-                let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
-                let freeze: Function = bridge.get("freeze")?;
+                let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
                 let entity = freeze.call((entity_object(&ctx, entity)?,))?;
                 me_base::canvas_layout_probe::script_callback();
                 ensure_synchronous(&ctx, call_canvas_value(&function, globals, entity, value)?)
