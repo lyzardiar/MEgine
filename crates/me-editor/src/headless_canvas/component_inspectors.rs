@@ -34,6 +34,15 @@ fn verify_component_inspectors() {
     let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
     let [group_a, group_b] = [false, true].map(|v| world.spawn((pose, me_scene::CanvasGroup { alpha: if v { 0.25 } else { 1.0 }, interactable: v, blocks_raycasts: v, ignore_parent_groups: !v })).id());
     let [stencil_a, stencil_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiMask { enabled: v, show_mask_graphic: v, alpha_cutoff: if v { 0.25 } else { 0.75 } })).id());
+    let effect_canvas = world.spawn((pose, crate::canvas_ops::stretch_rect(), me_scene::UiCanvas::default())).id();
+    let [fx_a, fx_b] = [false, true].map(|enabled| {
+        let color = if enabled { [0.4, 0.2, 0.8, 0.6] } else { [0.1, 0.2, 0.4, 1.0] };
+        world.spawn((pose, me_ecs::ParentEntity(effect_canvas), me_scene::RectTransform::default(),
+            me_scene::UiShadow { enabled, color, offset: [if enabled { 8.0 } else { -2.0 }, 3.25] },
+            me_scene::UiOutline { enabled, color, width: if enabled { 1.0 } else { 4.0 } })).id()
+    });
+    world.entity_mut(fx_a).insert(me_scene::UiImage::default());
+    world.entity_mut(fx_b).insert(me_scene::UiText::default());
     let [element_a, element_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiLayoutElement {
         min_width: v.then_some(40.0), preferred_width: Some(if v { 120.0 } else { 160.0 }), flexible_height: Some(1.0), ..Default::default()
     })).id());
@@ -186,6 +195,7 @@ fn verify_component_inspectors() {
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
             ("UiMask", stencil_a, stencil_b, &["Chk_UiMaskEnabled::mixed", "Chk_UiMaskShowGraphic::mixed", "Slider_MultiMaskCutoff", "Slider_MultiMaskCutoff_Val"]),
+            ("Effects", fx_a, fx_b, &["UiShadowEnabled::mixed", "OpenColor_UiShadow", "CgeOffsetX", "CgeOffsetY", "UiOutlineEnabled::mixed", "OpenColor_UiOutline", "CgeWidth"]),
             ("LayoutElement", element_a, element_b, &["LayoutElemIgnoreToggle", "LayoutElemMinWToggle::mixed", "CanvasEdit_LayoutMinW", "CanvasEdit_LayoutPrefW", "CanvasEdit_LayoutFlexH"]),
             ("Linear", linear_a, linear_b, &["LayoutGroupEnableToggle::mixed", "LayoutKindPickBtn", "CanvasEdit_LayoutPadRight", "CanvasEdit_LayoutSpacing", "LayoutAlign_8", "LayoutCtrlWidthToggle::mixed", "LayoutExpandHeightToggle"]),
             ("Grid", grid_a, grid_b, &["LayoutKindPickBtn", "CanvasEdit_LayoutCellX", "CanvasEdit_LayoutCellY", "LayoutStartCornerPickBtn", "LayoutStartAxisPickBtn", "LayoutConstraintPickBtn", "CanvasEdit_LayoutConstraintCount"]),
@@ -215,6 +225,10 @@ fn verify_component_inspectors() {
             for id in fields {
                 let r = node(&tree, id).computed_rect;
                 assert!(r.width > 0.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{name} {id} {r:?}");
+            }
+            if name == "Effects" {
+                let [x, y, w] = ["CgeOffsetX", "CgeOffsetY", "CgeWidth"].map(|id| node(&tree, id).computed_rect);
+                assert!(x.width >= 64.0 && x.x == y.x && y.x == w.x && x.y + x.height <= y.y && y.y + y.height <= w.y);
             }
             if name == "Grid" {
                 let label = node(&tree, "LayoutConstraintCountRow::lbl");

@@ -6,10 +6,8 @@ use me_ui::UiTree;
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 pub(super) struct Draft {
-    pub(super) entity: Entity,
-    selection: Option<Entity>,
-    pub(super) before: Effect,
-    pub(super) value: Effect,
+    pub(super) kind: Kind,
+    pub(super) targets: Vec<Target>,
     pub(super) mode: Mode,
 }
 
@@ -77,16 +75,23 @@ impl Text {
     }
 }
 
+fn shared_text(targets: &[Target], read: impl Fn(Effect) -> f32) -> Text {
+    let first = read(targets[0].value);
+    if targets.iter().skip(1).any(|t| read(t.value) != first) { Text::new(MIXED) } else { Text::new(first) }
+}
+
 impl Draft {
     pub(super) fn current(&self, state: &EditorState, world: &World) -> bool {
-        state.selected == self.selection && state.inspected_entity() == Some(self.entity) && editable(state, self.entity)
-            && self.before.kind().read(world, self.entity).is_some_and(|live| live.same(self.before))
+        self.targets.iter().map(|t| t.entity).eq(state.inspected_entities().iter().copied())
+            && self.targets.iter().all(|t| editable(state, t.entity) && self.kind.read(world, t.entity) == Some(t.before))
     }
+
+    pub(super) fn valid_color(&self) -> bool { self.targets.iter().all(|t| t.value.color().into_iter().all(channel_valid)) }
 
     pub(super) fn invalid(&self) -> bool {
         match &self.mode {
-            Mode::Number { field, text, .. } => !text.number().is_some_and(|value| field.valid(value)),
-            Mode::Color { text: Some(text), .. } => !text.number().is_some_and(channel_valid),
+            Mode::Number { field, text, .. } => text.value != MIXED && !text.number().is_some_and(|value| field.valid(value)),
+            Mode::Color { text: Some(text), .. } => text.value != MIXED && !text.number().is_some_and(channel_valid),
             Mode::Color { text: None, .. } => false,
         }
     }
@@ -98,13 +103,19 @@ impl Draft {
     fn preview_text(&mut self) {
         match &self.mode {
             Mode::Number { field, text, .. } => {
-                if let Some(value) = text.number().filter(|&value| field.valid(value)) { self.value = field.put(self.value, value); }
+                if text.value == MIXED {
+                    for t in &mut self.targets { t.value = t.before; }
+                } else if let Some(value) = text.number().filter(|&value| field.valid(value)) {
+                    for t in &mut self.targets { t.value = field.put(t.before, value); }
+                }
             }
             Mode::Color { channel, text: Some(text) } => {
-                if let Some(value) = text.number().filter(|&value| channel_valid(value)) {
-                    let mut color = self.value.color();
-                    color[*channel] = zero_normalized(value);
-                    self.value = self.value.with_color(color);
+                let value = text.number().filter(|&value| channel_valid(value)).map(zero_normalized);
+                if value.is_none() && text.value != MIXED { return; }
+                for t in &mut self.targets {
+                    let mut color = t.value.color();
+                    color[*channel] = value.unwrap_or_else(|| t.before.color()[*channel]);
+                    t.value = t.value.with_color(color);
                 }
             }
             Mode::Color { .. } => {}
@@ -112,16 +123,15 @@ impl Draft {
     }
 }
 
-fn begin(state: &mut EditorState, app: &App, kind: Kind, make_mode: impl FnOnce(Effect) -> Mode) {
-    let Some(entity) = state.inspected_entity().filter(|&entity| editable(state, entity)) else { return; };
-    let Some(before) = kind.read(&app.world, entity) else { return; };
-    state.graphic_effects.draft = Some(Draft { entity, selection: state.selected, before, value: before, mode: make_mode(before) });
+fn begin(state: &mut EditorState, app: &App, kind: Kind, make_mode: impl FnOnce(&[Target]) -> Mode) {
+    let Some(targets) = capture(state, app, kind) else { return; };
+    state.graphic_effects.draft = Some(Draft { kind, mode: make_mode(&targets), targets });
     state.focus_panel = FocusPanel::Inspector;
 }
 
 pub(super) fn begin_number(state: &mut EditorState, app: &App, field: Field, x: Option<f32>) {
     if state.graphic_effects.draft.is_some() { cancel(state); }
-    begin(state, app, field.kind(), |before| Mode::Number { field, text: Text::new(field.get(before)), pointer: x.map(|x| Pointer { x, moved: false }) });
+    begin(state, app, field.kind(), |targets| Mode::Number { field, text: shared_text(targets, |v| field.get(v)), pointer: x.map(|x| Pointer { x, moved: false }) });
     if state.graphic_effects.draft.is_some() {
         state.focused_input = FocusedInput::InspectorCanvas;
         state.numeric_field = Some(field.id().into());
@@ -140,8 +150,10 @@ pub(super) fn open_color(state: &mut EditorState, app: &mut App, kind: Kind) {
     }
 }
 
-pub(crate) fn cancel(state: &mut EditorState) -> bool {
-    let Some(draft) = state.graphic_effects.draft.take() else { return false; };
+pub(crate) fn cancel(state: &mut EditorState) -> bool { take(state).is_some() }
+
+fn take(state: &mut EditorState) -> Option<Draft> {
+    let draft = state.graphic_effects.draft.take()?;
     match draft.mode {
         Mode::Number { field, .. } => {
             state.numeric_field = None;
@@ -150,19 +162,17 @@ pub(crate) fn cancel(state: &mut EditorState) -> bool {
         Mode::Color { .. } => {
             state.color_target = None;
             if state.open_menu == OpenMenu::ColorPicker { state.open_menu = OpenMenu::None; }
-            state.canvas_controls.focus = Some(draft.before.kind().color().into());
+            state.canvas_controls.focus = Some(draft.kind.color().into());
         }
     }
     state.focused_input = FocusedInput::None;
     state.ime_preedit.clear();
-    true
+    Some(draft)
 }
 
 fn finish(state: &mut EditorState, app: &mut App) {
-    let value = state.graphic_effects.draft.as_ref().filter(|draft| draft.current(state, &app.world) && !draft.invalid())
-        .map(|draft| (draft.entity, draft.value));
-    cancel(state);
-    if let Some((entity, effect)) = value { commit(state, app, entity, effect.kind(), Some(effect), "Edit Canvas Graphic Effect"); }
+    let Some(draft) = take(state) else { return; };
+    if draft.current(state, &app.world) && !draft.invalid() { commit(state, app, draft.kind, &draft.targets); }
 }
 
 pub(crate) fn finish_text(state: &mut EditorState, app: &mut App) -> bool {
@@ -184,12 +194,22 @@ pub(crate) fn color(state: &EditorState, app: &App, kind: Kind) -> [f32; 4] {
     rgba.map(|value| if channel_valid(value) { value } else { 0.0 })
 }
 
-pub(crate) fn stage_color(state: &mut EditorState, app: &App, color: [f32; 4]) {
+pub(crate) fn mixed_channels(state: &EditorState) -> [bool; 4] {
+    let Some(draft) = &state.graphic_effects.draft else { return [false; 4] };
+    let first = draft.targets[0].value.color();
+    std::array::from_fn(|i| draft.targets.iter().skip(1).any(|t| t.value.color()[i] != first[i]))
+}
+
+pub(crate) fn stage_color(state: &mut EditorState, app: &App, color: [f32; 4], channel: Option<usize>) {
     if !color.into_iter().all(channel_valid) { return; }
     let current = state.graphic_effects.draft.as_ref().is_some_and(|draft| draft.current(state, &app.world));
     if current && let Some(draft) = &mut state.graphic_effects.draft && let Mode::Color { text, .. } = &mut draft.mode {
         *text = None;
-        draft.value = draft.value.with_color(color.map(zero_normalized));
+        for t in &mut draft.targets {
+            let mut next = t.value.color();
+            if let Some(i) = channel { next[i] = zero_normalized(color[i]); } else { next = color.map(zero_normalized); }
+            t.value = t.value.with_color(next);
+        }
     }
 }
 
@@ -197,13 +217,13 @@ pub(crate) fn color_command(id: &str, state: &mut EditorState, app: &mut App) ->
     if !matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { return false; }
     match id {
         "CgeColorApply" => {
-            if state.graphic_effects.draft.as_ref().is_some_and(|draft| !draft.invalid() && draft.value.color().into_iter().all(channel_valid)) { finish(state, app); }
+            if state.graphic_effects.draft.as_ref().is_some_and(|draft| !draft.invalid() && draft.valid_color()) { finish(state, app); }
         }
         "CgeColorCancel" => { cancel(state); }
         _ => {
             let Some(channel) = id.strip_prefix("CgeColorChannel").and_then(|n| n.parse::<usize>().ok()).filter(|&n| n < 4) else { return false; };
             if let Some(draft) = &mut state.graphic_effects.draft {
-                draft.mode = Mode::Color { channel, text: Some(Text::new(draft.value.color()[channel])) };
+                draft.mode = Mode::Color { channel, text: Some(shared_text(&draft.targets, |v| v.color()[channel])) };
                 state.focused_input = FocusedInput::InspectorCanvas;
             }
         }
@@ -253,12 +273,13 @@ pub(crate) fn pointer_move(state: &mut EditorState, app: &App, x: f32) -> bool {
     let dx = x - pointer.x;
     if !dx.is_finite() || (!pointer.moved && dx.abs() < 4.0) { return true; }
     pointer.moved = true;
-    let start = field.get(draft.before);
     let (lo, hi) = field.range();
-    let value = (if start.is_finite() { start } else { 0.0 }) + dx * 0.1;
-    let value = value.clamp(lo, hi);
-    *text = Text::new(value);
-    draft.value = field.put(draft.value, value);
+    for t in &mut draft.targets {
+        let start = field.get(t.before);
+        let value = (if start.is_finite() { start } else { 0.0 }) + dx * 0.1;
+        t.value = field.put(t.before, value.clamp(lo, hi));
+    }
+    *text = shared_text(&draft.targets, |v| field.get(v));
     true
 }
 
@@ -302,7 +323,7 @@ pub(crate) fn key(code: KeyCode, ctrl: bool, shift: bool, alt: bool, state: &mut
                 Mode::Color { channel, text } => {
                     if text.is_some() { *text = None; state.focused_input = FocusedInput::None; }
                     else {
-                        *text = Some(Text::new(draft.value.color()[*channel]));
+                        *text = Some(shared_text(&draft.targets, |v| v.color()[*channel]));
                         state.focused_input = FocusedInput::InspectorCanvas;
                     }
                 }

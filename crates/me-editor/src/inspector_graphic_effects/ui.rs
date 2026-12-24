@@ -1,7 +1,7 @@
 //! Inspector and shared RGBA popover fields.
 
 use super::*;
-use crate::{insp_widgets::{checkbox_box, field_box, inspector_available_width}, kit, theme_ext::pk};
+use crate::{insp_widgets::{checkbox_value, field_box, inspector_available_width}, kit, theme_ext::pk};
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) fn is_control(name: &str) -> bool {
@@ -11,7 +11,7 @@ pub(crate) fn is_control(name: &str) -> bool {
 
 pub(crate) fn tab_control(state: &EditorState, name: &str) -> bool {
     Kind::ALL.into_iter().any(|kind| name == kind.fold())
-        || state.inspected_entity().is_some_and(|owner| editable(state, owner)) && is_control(name)
+        || is_control(name) && !state.inspected_entities().is_empty() && state.inspected_entities().iter().all(|&e| editable(state, e))
 }
 
 fn focus(tree: &mut UiTree, node: UiNodeId, active: bool, invalid: bool, disabled: bool) {
@@ -31,12 +31,18 @@ fn button(tree: &mut UiTree, state: &EditorState, id: &str, label: &str, width: 
 }
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity) {
+    build_shared(tree, app, state, parent, &[entity]);
+}
+
+pub(crate) fn build_shared(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entities: &[Entity]) {
+    if entities.is_empty() { return; }
     let width = inspector_available_width(tree, parent);
     let width = if width.is_finite() { width } else { 200.0 };
     for kind in Kind::ALL {
-        let Some(authored) = kind.read(&app.world, entity) else { continue; };
-        let active = editable(state, entity);
-        let value = effective(state, &app.world, entity, kind).unwrap_or(authored);
+        let draft = state.graphic_effects.draft.as_ref().filter(|d| d.kind == kind && entities == state.inspected_entities() && d.current(state, &app.world));
+        let Some(effects) = entities.iter().enumerate().map(|(i, &e)| draft.map(|d| d.targets[i].value).or_else(|| kind.read(&app.world, e))).collect::<Option<Vec<_>>>() else { continue };
+        let active = entities.iter().all(|&e| editable(state, e));
+        let value = effects[0];
         let section = tree.spawn(format!("{}::Section", kind.fold()), WidgetKind::Panel, UiStyle {
             direction: FlexDir::Column, gap: 4.0, pad: Some([8.0, 4.0, 8.0, 8.0]), flex_shrink: 0.0, corner_radius: 0.0, ..Default::default()
         });
@@ -46,7 +52,8 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let collapsed = state.graphic_effects.collapsed[kind as usize];
         let fold = button(tree, state, kind.fold(), if collapsed { "▸" } else { "▾" }, 24.0, false);
         tree.add_child(header, fold);
-        let toggle = checkbox_box(tree, kind.enabled(), value.enabled());
+        let enabled = effects.iter().all(|v| v.enabled() == value.enabled()).then_some(value.enabled());
+        let toggle = checkbox_value(tree, kind.enabled(), enabled, active);
         let style = tree.get(toggle).unwrap().style;
         tree.set_style(toggle, UiStyle { width: Some(24.0), height: Some(24.0), fill_color: if active { style.fill_color } else { pk::INPUT }, ..style });
         focus(tree, toggle, state.canvas_controls.focus.as_deref() == Some(kind.enabled()), false, !active);
@@ -58,12 +65,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         if collapsed { continue; }
 
         let wrap = (width - 16.0).max(84.0);
-        if host_reason(&app.world, Some(entity)).is_some() {
+        if entities.iter().any(|&e| host_reason(&app.world, Some(e)).is_some()) {
             crate::canvas_binding_ui::wrapped_label(tree, section, &format!("{}::Inactive", kind.fold()), "Inactive · Requires one Canvas graphic", pk::WARN, wrap);
         }
 
         let color = value.color();
-        let color_invalid = !color.into_iter().all(channel_valid);
+        let mixed = effects.iter().any(|v| v.color() != color);
+        let invalid_channels: [bool; 4] = std::array::from_fn(|i| effects.iter().any(|v| !channel_valid(v.color()[i])));
+        let color_invalid = invalid_channels.contains(&true);
         let row = if width < 260.0 {
             crate::canvas_binding_ui::wrapped_label(tree, section, &format!("{}::Label", kind.color()), "Color", pk::TEXT, wrap);
             let row = kit::row(tree, format!("{}::Row", kind.color()), 24.0, 0.0, [0.0, 0.0]);
@@ -84,28 +93,27 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             tree.add_child(tile, cell);
         }
         tree.add_child(control, tile);
-        let hex = hex(rgba);
+        let hex = if mixed { MIXED.to_owned() } else { hex(rgba) };
         let label = kit::text_grow(tree, format!("{}::Hex", kind.color()), &hex, 11.0, if active { pk::TEXT } else { pk::MUTED }, FontKind::Mono);
         tree.add_child(control, label);
         tree.add_child(row, control);
         if color_invalid {
-            let channels = ["R", "G", "B", "A"].into_iter().zip(color).filter_map(|(name, value)| (!channel_valid(value)).then_some(name)).collect::<Vec<_>>().join(", ");
+            let channels = ["R", "G", "B", "A"].into_iter().zip(invalid_channels).filter_map(|(name, invalid)| invalid.then_some(name)).collect::<Vec<_>>().join(", ");
             crate::canvas_binding_ui::wrapped_label(tree, section, &format!("{}::Error", kind.color()), &format!("Enter finite Color {channels} from 0 to 1."), pk::ERR, wrap);
         }
 
         let values = tree.spawn(format!("{}::Geometry", kind.fold()), WidgetKind::Panel, UiStyle {
-            direction: if kind == Kind::Shadow && width >= 420.0 { FlexDir::Row } else { FlexDir::Column },
+            direction: FlexDir::Column,
             gap: 4.0, flex_shrink: 0.0, ..Default::default()
         });
         tree.add_child(section, values);
         for &field in Field::fields(kind) {
             let number = field.get(value);
-            let draft = state.graphic_effects.draft.as_ref().filter(|draft| draft.current(state, &app.world));
             let text = draft.and_then(|draft| match &draft.mode {
                 input::Mode::Number { field: current, text, .. } if *current == field => Some(text),
                 _ => None,
             });
-            let invalid = text.map_or_else(|| !field.valid(number), |text| !text.number().is_some_and(|value| field.valid(value)));
+            let invalid = text.map_or_else(|| effects.iter().any(|&v| !field.valid(field.get(v))), |text| text.value != MIXED && !text.number().is_some_and(|value| field.valid(value)));
             let group = tree.spawn(format!("{}RowGroup", field.id()), WidgetKind::Panel, UiStyle {
                 direction: FlexDir::Column, gap: 2.0, flex_grow: 1.0, flex_shrink: 0.0, ..Default::default()
             });
@@ -113,11 +121,11 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let row = crate::insp_widgets::prop_row(tree, group, &format!("{}::Row", field.id()), field.title());
             let input = field_box(tree, field.id(), active && state.hovered == field.id());
             focus(tree, input, state.canvas_controls.focus.as_deref() == Some(field.id()), invalid, !active);
-            let saved = number.to_string();
+            let saved = if effects.iter().any(|&v| field.get(v) != number) { MIXED.to_owned() } else { number.to_string() };
             let label = kit::text_grow(tree, format!("{}::Value", field.id()), text.map_or(saved.as_str(), |text| text.value.as_str()), 12.0, if active { pk::TEXT } else { pk::MUTED }, FontKind::Mono);
             tree.add_child(input, label);
             tree.add_child(row, input);
-            if invalid { crate::canvas_binding_ui::wrapped_label(tree, group, &format!("{}::Error", field.id()), field.error(), pk::ERR, if width >= 420.0 { (wrap - 4.0) * 0.5 } else { wrap }); }
+            if invalid { crate::canvas_binding_ui::wrapped_label(tree, group, &format!("{}::Error", field.id()), field.error(), pk::ERR, wrap); }
         }
     }
 }
@@ -127,16 +135,16 @@ pub(crate) fn hex(rgba: [f32; 4]) -> String {
     format!("#{r:02X}{g:02X}{b:02X}{a:02X}")
 }
 
-pub(crate) fn picker_channel(tree: &mut UiTree, row: UiNodeId, state: &EditorState, channel: usize, value: f32) {
+pub(crate) fn picker_channel(tree: &mut UiTree, row: UiNodeId, state: &EditorState, channel: usize, value: f32, mixed: bool) {
     let id = format!("CgeColorChannel{channel}");
     let (selected, edited) = state.graphic_effects.draft.as_ref().map_or((false, None), |draft| match &draft.mode {
         input::Mode::Color { channel: current, text } if *current == channel => (true, text.as_ref()),
         _ => (false, None),
     });
-    let invalid = edited.is_some_and(|text| !text.number().is_some_and(channel_valid));
+    let invalid = edited.is_some_and(|text| text.value != MIXED && !text.number().is_some_and(channel_valid));
     let input = field_box(tree, &id, state.hovered == id);
     focus(tree, input, selected, invalid, false);
-    let saved = format!("{value:.3}");
+    let saved = if mixed { MIXED.to_owned() } else { format!("{value:.3}") };
     let label = kit::text_grow(tree, format!("{id}::Value"), edited.map_or(saved.as_str(), |text| text.value.as_str()), 11.0, pk::TEXT, FontKind::Mono);
     tree.add_child(input, label);
     tree.add_child(row, input);
@@ -144,7 +152,7 @@ pub(crate) fn picker_channel(tree: &mut UiTree, row: UiNodeId, state: &EditorSta
 
 pub(crate) fn picker_footer(tree: &mut UiTree, pop: UiNodeId, state: &EditorState, width: f32) {
     let draft = state.graphic_effects.draft.as_ref();
-    let invalid = draft.is_some_and(|draft| draft.invalid() || !draft.value.color().into_iter().all(channel_valid));
+    let invalid = draft.is_some_and(|draft| draft.invalid() || !draft.valid_color());
     if invalid {
         let channel = draft.and_then(|draft| match draft.mode {
             input::Mode::Color { channel, .. } if draft.invalid() => Some(["R", "G", "B", "A"][channel]),

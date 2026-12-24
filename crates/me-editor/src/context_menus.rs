@@ -191,7 +191,7 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let blocked = crate::inspector_actions::components::replace_reason(state, app, kind);
     let editable = if crate::inspector_actions::components::supports(kind) { blocked.is_empty() && !bound && !targets.is_empty() && targets.iter().all(|&e| crate::inspector_actions::components::editable(state, e, kind)) }
         else if kind == CompKind::NavLink3D { state.inspected_entity().is_some_and(|owner| crate::nav_actions::link::editable(state, app, owner)) }
-        else { !state.is_playing || !matches!(kind, CompKind::GraphicEffect(_) | CompKind::NavAgent3D) };
+        else { !state.is_playing || kind != CompKind::NavAgent3D };
     let reason = if !blocked.is_empty() { blocked }
         else if bound { "Required by Skinned Mesh 3D" }
         else if !editable { if state.is_playing || state.is_paused { "Read-only while playing" } else { "Object is locked" } }

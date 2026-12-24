@@ -257,7 +257,6 @@ pub fn handle_inspector_command(
                 if name == "TlPlayToggle" { tl.playing = !tl.playing; } else { tl.looping = !tl.looping; }
             });
         }
-        "CompCtx_Reset" | "CompCtx_Remove" if crate::inspector_graphic_effects::context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" if crate::lighting_2d_actions::component_context(name, state, app, e) => return true,
         "CompCtx_Reset" | "CompCtx_Remove" => {
             let reset = name == "CompCtx_Reset";

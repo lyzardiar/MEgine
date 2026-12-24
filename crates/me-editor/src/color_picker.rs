@@ -58,6 +58,7 @@ pub(crate) fn component_color(app: &App, e: me_ecs::Entity, target: &ColorTarget
 }
 
 fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
+    if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { return crate::inspector_graphic_effects::mixed_channels(state); }
     let mut mixed = [false; 4];
     if state.inspected_entities().len() < 2 || crate::asset_db::material_inspector::active(state) { return mixed; }
     if let Some(target) = &state.color_target {
@@ -73,6 +74,7 @@ fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
 }
 
 pub(crate) fn apply_selection(app: &mut App, state: &mut EditorState, rgba: [f32; 4], channel: Option<usize>) -> bool {
+    if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::stage_color(state, app, rgba, channel); return true; }
     if crate::inspector_raw_image::stage_tint(state, rgba, channel) { return true; }
     if state.inspected_entities().len() < 2 || crate::asset_db::material_inspector::active(state) { return false; }
     edit_component_color(app, state, rgba, channel)
@@ -195,7 +197,6 @@ pub fn apply_color(app: &mut App, state: &mut EditorState, rgba: [f32; 4]) {
     if state.color_target == Some(ColorTarget::LineRenderer2D) { crate::inspector_panel::line_renderer_2d::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::Trail(_))) { crate::inspector_panel::trail::stage_color(state, rgba); return; }
     if matches!(state.color_target, Some(ColorTarget::ImageGradient(_))) { crate::inspector_image_fill::gradient::stage(state, rgba); return; }
-    if matches!(state.color_target, Some(ColorTarget::GraphicEffect(_))) { crate::inspector_graphic_effects::stage_color(state, app, rgba); return; }
     if crate::inspector_particle_2d::color_target(state) { crate::inspector_particle_2d::stage_color(state, rgba); return; }
     if state.color_target == Some(ColorTarget::TileTint) { crate::inspector_panel::tile_inspector_actions::input::tint(state, rgba); return; }
     if state.color_target == Some(ColorTarget::RuleTileTint) { crate::rule_tile_actions::stage_tint(state, rgba); return; }
@@ -477,7 +478,7 @@ pub fn attach_color_picker(
             continue;
         }
         if graphic_effect {
-            crate::inspector_graphic_effects::picker_channel(tree, row, state, channel, val);
+            crate::inspector_graphic_effects::picker_channel(tree, row, state, channel, val, mixed[channel]);
             tree.add_child(pop, row);
             continue;
         }

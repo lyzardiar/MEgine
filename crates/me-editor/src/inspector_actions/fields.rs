@@ -44,6 +44,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Button(v) => set!(me_scene::UiButton, *v),
         Value::CanvasGroup(v) => set!(me_scene::CanvasGroup, v),
         Value::UiMask(v) => set!(me_scene::UiMask, v),
+        Value::GraphicEffect(v) => v.put(&mut app.world, e),
         Value::Mask(v) => set!(me_scene::RectMask2D, v),
         Value::Scroll(v) => set!(me_scene::ScrollRect, v),
         Value::Input(v) => set!(me_scene::UiInputField, *v),

@@ -16,6 +16,7 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
+        if matches!(kind, Kind::GraphicEffect(_)) && let Some(reason) = crate::inspector_graphic_effects::host_reason(&app.world, Some(e)) { return reason; }
         if kind == Kind::ContentSizeFitter {
             let reason = crate::canvas_layout_actions::content_fit::add_reason(&app.world, Some(e));
             if !reason.is_empty() { return reason; }
@@ -71,6 +72,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
         Kind::UiMask => { state.canvas_fields_folded.remove("Fold_UiMask"); }
+        Kind::GraphicEffect(effect) => state.graphic_effects.collapsed[effect as usize] = false,
         Kind::LayoutElement => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::ELEMENT_FOLD); }
         Kind::LayoutGroup => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::GROUP_FOLD); }
         Kind::ContentSizeFitter => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::content_fit::FOLD); }

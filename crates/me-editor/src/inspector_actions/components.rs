@@ -24,6 +24,7 @@ pub(crate) enum Value {
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
     UiMask(me_scene::UiMask),
+    GraphicEffect(crate::inspector_graphic_effects::Effect),
     LayoutElement(me_scene::UiLayoutElement),
     LayoutGroup(me_scene::UiLayoutGroup),
     ContentSizeFitter(me_scene::ContentSizeFitter),
@@ -65,6 +66,7 @@ impl Value {
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
             Kind::UiMask => Self::UiMask(*world.get(e)?),
+            Kind::GraphicEffect(kind) => Self::GraphicEffect(kind.read(world, e)?),
             Kind::LayoutElement => Self::LayoutElement(*world.get(e)?),
             Kind::LayoutGroup => Self::LayoutGroup(*world.get(e)?),
             Kind::ContentSizeFitter => Self::ContentSizeFitter(*world.get(e)?),
@@ -104,6 +106,7 @@ impl Value {
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
             Kind::UiMask => Self::UiMask(Default::default()),
+            Kind::GraphicEffect(kind) => Self::GraphicEffect(kind.default_value()),
             Kind::LayoutElement => Self::LayoutElement(Default::default()),
             Kind::LayoutGroup => Self::LayoutGroup(Default::default()),
             Kind::ContentSizeFitter => Self::ContentSizeFitter(Default::default()),
@@ -161,6 +164,7 @@ impl Value {
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
             Self::UiMask(v) => Edit::UiMask(Some(v)),
+            Self::GraphicEffect(v) => v.kind().edit(Some(v)),
             Self::LayoutElement(v) => Edit::LayoutElement(Some(v)),
             Self::LayoutGroup(v) => Edit::LayoutGroup(Some(v)),
             Self::ContentSizeFitter(v) => Edit::ContentSizeFitter(Some(v)),
@@ -192,7 +196,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::UiMask | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::UiMask | Kind::GraphicEffect(_) | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -209,6 +213,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
         Kind::UiMask => app.world.get::<me_scene::UiMask>(e).is_some(),
+        Kind::GraphicEffect(kind) => kind.read(&app.world, e).is_some(),
         Kind::LayoutElement => app.world.get::<me_scene::UiLayoutElement>(e).is_some(),
         Kind::LayoutGroup => app.world.get::<me_scene::UiLayoutGroup>(e).is_some(),
         Kind::ContentSizeFitter => app.world.get::<me_scene::ContentSizeFitter>(e).is_some(),
@@ -259,6 +264,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => Kind::LayoutGroup,
         crate::canvas_layout_actions::content_fit::ADD => Kind::ContentSizeFitter,
         crate::canvas_layout_actions::aspect::ADD => Kind::AspectRatioFitter,
+        _ if id.starts_with("Add2D_") => return crate::inspector_graphic_effects::Kind::ALL.into_iter().find(|kind| kind.add() == id).map(Kind::GraphicEffect),
         "AddComp_Mesh" | "mesh" => Kind::MeshRenderer,
         "AddComp_Camera" | "camera" => Kind::Camera,
         "AddComp_DirLight" | "dir_light" => Kind::DirectionalLight,
@@ -360,6 +366,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
         Kind::UiMask => Edit::UiMask(None),
+        Kind::GraphicEffect(kind) => kind.edit(None),
         Kind::LayoutElement => Edit::LayoutElement(None),
         Kind::LayoutGroup => Edit::LayoutGroup(None),
         Kind::ContentSizeFitter => Edit::ContentSizeFitter(None),
@@ -398,6 +405,7 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         return true;
     }
     let Some(kind) = state.context_comp.filter(|kind| supports(*kind)) else { return false; };
+    if matches!(kind, Kind::GraphicEffect(_)) { crate::inspector_graphic_effects::cancel(state); }
     let targets = state.inspected_entities();
     if targets.is_empty() || !targets.iter().all(|&t| exists(app, t, kind)) { return true; }
     if (kind == Kind::MeshFilter || kind == Kind::MeshRenderer && name == "CompCtx_Remove") && targets.iter().any(|&t| app.world.get::<me_render::SkinnedMesh3D>(t).is_some()) {
