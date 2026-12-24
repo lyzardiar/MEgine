@@ -1,1 +1,10 @@
-(schema_version: 1, name: "Canvas Pixel Snap", engine_version: "2.0.0-alpha.0", startup_scene: "assets/scenes/Main.mscene.ron")
+(
+    schema_version: 1, name: "Canvas Pixel Snap", engine_version: "2.0.0-alpha.0",
+    startup_scene: "assets/scenes/Main.mscene.ron",
+    scenes: Some([
+        (guid: ((141, 56, 30, 207, 250, 179, 92, 241, 180, 107, 176, 186, 238, 23, 75, 172)), path: "assets/scenes/Main.mscene.ron"),
+        (guid: ((194, 68, 224, 74, 151, 75, 94, 98, 182, 162, 22, 121, 134, 100, 72, 253)), path: "assets/scenes/LegacyDefault.mscene.ron"),
+        (guid: ((83, 5, 167, 85, 62, 27, 85, 150, 146, 24, 92, 21, 237, 149, 73, 82)), path: "assets/scenes/LegacyOff.mscene.ron"),
+        (guid: ((195, 104, 249, 220, 220, 235, 83, 23, 168, 9, 225, 32, 121, 222, 186, 246)), path: "assets/scenes/LegacyEmpty.mscene.ron"),
+    ]),
+)

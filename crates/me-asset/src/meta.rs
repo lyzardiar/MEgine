@@ -76,8 +76,11 @@ pub struct TextureImportSettings {
     pub srgb: bool,
     pub normal_map: bool,
     pub generate_mips: bool,
+    #[serde(default = "default_texture_max_size")]
     pub max_size: u32,
 }
+
+fn default_texture_max_size() -> u32 { 4096 }
 
 impl Default for TextureImportSettings {
     fn default() -> Self {
@@ -85,7 +88,7 @@ impl Default for TextureImportSettings {
             srgb: true,
             normal_map: false,
             generate_mips: true,
-            max_size: 4096,
+            max_size: default_texture_max_size(),
         }
     }
 }
@@ -436,6 +439,21 @@ mod tests {
             assert!(!loaded.guid.is_zero());
             assert_eq!(loaded.importer, importer);
         }
+    }
+
+    #[test]
+    fn legacy_color_texture_keeps_guid_and_settings_without_max_size() {
+        let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-pixel-snap");
+        let index = crate::color_texture::ColorTextureIndex::scan(&project).unwrap();
+        let path = "assets/textures/Green.png";
+        let source = index.resolve(None, path).unwrap();
+        let guid = "cc6794fc-b6a0-5dc2-b840-f138006489c6".parse().unwrap();
+        assert_eq!(index.resolve(Some(guid), path).unwrap().relative, path);
+        assert_eq!(source.meta.guid, guid);
+        assert_eq!(source.meta.texture, TextureImportSettings { generate_mips: false, ..Default::default() });
+        let explicit: TextureImportSettings = ron::from_str("(srgb:false,normal_map:true,generate_mips:false,max_size:512)").unwrap();
+        assert_eq!(explicit.max_size, 512);
+        assert!(ron::from_str::<TextureImportSettings>("(srgb:true,generate_mips:false)").is_err());
     }
 
     #[test]

@@ -417,11 +417,15 @@ mod tests {
             ptr.press(frame, &self.world, self.receiver, sample(PointerAction::Press(Left), position))
         }
 
+        fn route(&self, ptr: &mut SliderPointer, frame: &CanvasFrame, action: PointerAction, position: [f32; 2]) -> SliderPointerResult {
+            ptr.route(frame, &self.world, sample(action, position), 1.0)
+        }
+
         fn nav(&self, frame: &CanvasFrame, input: SliderNavInput) -> SliderNavResult { slider_nav(frame, &self.world, self.receiver, input) }
     }
 
     fn sample(action: PointerAction, position: [f32; 2]) -> CanvasPointerSample {
-        CanvasPointerSample { pointer_id: 0, action, position: Some(position), time: 0 }
+        CanvasPointerSample { pointer_id: crate::MOUSE_POINTER_ID, action, position: Some(position), time: 0 }
     }
 
     fn plus([x, y]: [f32; 2], dx: f32, dy: f32) -> [f32; 2] { [x + dx, y + dy] }
@@ -475,19 +479,19 @@ mod tests {
         let edge = point(&frame, f.handle, [8.0, 0.0]);
         let press = f.press(&mut pointer, &frame, edge);
         assert!(press.consumed && press.change.is_none());
-        assert!(pointer.route(&frame, &f.world, sample(PointerAction::Move, edge)).change.is_none());
+        assert!(f.route(&mut pointer, &frame, PointerAction::Move, edge).change.is_none());
 
         let pixels_per_step = point(&frame, f.handle, [28.0, 0.0])[0] - edge[0];
-        let first = pointer.route(&frame, &f.world, sample(PointerAction::Move, plus(edge, pixels_per_step, 0.0))).change.unwrap();
+        let first = f.route(&mut pointer, &frame, PointerAction::Move, plus(edge, pixels_per_step, 0.0)).change.unwrap();
         assert_eq!(first.receiver, f.receiver);
         near(first.previous, 0.25);
         near(first.value, 0.35);
         f.edit().value = first.value;
-        let last = pointer.route(&frame, &f.world, sample(PointerAction::Move, plus(edge, 2.0 * pixels_per_step, 0.0))).change.unwrap();
+        let last = f.route(&mut pointer, &frame, PointerAction::Move, plus(edge, 2.0 * pixels_per_step, 0.0)).change.unwrap();
         assert_eq!(last.previous, first.value);
         near(last.value, 0.45);
         f.edit().value = last.value;
-        let up = pointer.route(&frame, &f.world, sample(PointerAction::Release(Left), plus(edge, 2.0 * pixels_per_step, 0.0)));
+        let up = f.route(&mut pointer, &frame, PointerAction::Release(Left), plus(edge, 2.0 * pixels_per_step, 0.0));
         assert!(up.consumed && up.change.is_none() && pointer.captured_receiver().is_none());
         let mut slider = f.edit();
         slider.step_size = 2e-7;
@@ -509,9 +513,9 @@ mod tests {
             assert_eq!(pointer.pressed_receiver(), Some(f.receiver));
             assert_eq!(pointer.captured_receiver(), None);
             let across = |distance: f32| if axis(direction) == 0 { plus(origin, 0.0, -distance) } else { plus(origin, -distance, 0.0) };
-            let waiting = pointer.route(&frame, &f.world, sample(PointerAction::Move, across(5.875)));
+            let waiting = f.route(&mut pointer, &frame, PointerAction::Move, across(5.875));
             assert!(waiting.change.is_none() && waiting.handoff.is_none());
-            let handoff = pointer.route(&frame, &f.world, sample(PointerAction::Move, across(6.0)));
+            let handoff = f.route(&mut pointer, &frame, PointerAction::Move, across(6.0));
             assert!(handoff.consumed && handoff.change.is_none() && pointer.pressed_receiver().is_none());
             assert_eq!(handoff.cancelled, Some(f.receiver));
             let transfer = handoff.handoff.unwrap();
@@ -519,13 +523,13 @@ mod tests {
             assert!(matches!(transfer.gesture, ScrollGesture::Drag { target, axis } if Some(target.receiver.entity) == f.scroll && axis == scroll_axis(direction)));
 
             assert!(f.press(&mut pointer, &frame, origin).change.is_none());
-            let tied = pointer.route(&frame, &f.world, sample(PointerAction::Move, plus(origin, 5.0, -5.0)));
+            let tied = f.route(&mut pointer, &frame, PointerAction::Move, plus(origin, 5.0, -5.0));
             assert!(tied.change.is_some() && tied.handoff.is_none());
             assert_eq!(pointer.captured_receiver(), Some(f.receiver));
-            pointer.route(&frame, &f.world, sample(PointerAction::Release(Left), origin));
+            f.route(&mut pointer, &frame, PointerAction::Release(Left), origin);
 
             assert!(f.press(&mut pointer, &frame, origin).change.is_none());
-            let tap = pointer.route(&frame, &f.world, sample(PointerAction::Release(Left), origin));
+            let tap = f.route(&mut pointer, &frame, PointerAction::Release(Left), origin);
             near(tap.change.unwrap().value, 0.5);
             assert!(pointer.pressed_receiver().is_none());
 
@@ -533,6 +537,22 @@ mod tests {
             assert!(f.press(&mut pointer, &frame, handle).change.is_none());
             assert_eq!(pointer.captured_receiver(), Some(f.receiver));
         }
+    }
+
+    #[test]
+    fn slider_touch_handoff_scales_with_dpi() {
+        let mut f = Fixture::new(LeftToRight, true);
+        let frame = f.frame();
+        let origin = point(&frame, f.track, [0.0; 2]);
+        let mut pointer = SliderPointer::default();
+        let touch = |action, dy: f32| CanvasPointerSample { pointer_id: 1, ..sample(action, plus(origin, 0.0, -dy)) };
+        assert!(pointer.press(&frame, &f.world, f.receiver, touch(PointerAction::Press(Left), 0.0)).consumed);
+        let dpi = f.view.viewport.dpi_scale;
+        let waiting = pointer.route(&frame, &f.world, touch(PointerAction::Move, 11.875), dpi);
+        assert!(waiting.handoff.is_none() && waiting.change.is_none());
+        let handoff = pointer.route(&frame, &f.world, touch(PointerAction::Move, 12.0), dpi);
+        assert_eq!(handoff.cancelled, Some(f.receiver));
+        assert!(matches!(handoff.handoff.unwrap().gesture, ScrollGesture::Drag { target, .. } if Some(target.receiver.entity) == f.scroll));
     }
 
     #[test]
@@ -553,7 +573,7 @@ mod tests {
             }
             assert_eq!(pointer.revalidate(&frame, &f.world), Some(f.receiver));
             assert!(pointer.pressed_receiver().is_none() && pointer.captured_receiver().is_none());
-            let up = pointer.route(&frame, &f.world, sample(PointerAction::Release(Left), origin));
+            let up = f.route(&mut pointer, &frame, PointerAction::Release(Left), origin);
             assert!(up.consumed && up.change.is_none() && up.handoff.is_none());
             if reason == 0 {
                 assert!(!f.press(&mut pointer, &frame, origin).consumed);
@@ -565,7 +585,7 @@ mod tests {
         let origin = point(&frame, f.track, [0.0; 2]);
         let mut pointer = SliderPointer::default();
         assert!(f.press(&mut pointer, &frame, origin).change.is_none());
-        let cancel = pointer.route(&frame, &f.world, sample(PointerAction::Cancel, origin));
+        let cancel = f.route(&mut pointer, &frame, PointerAction::Cancel, origin);
         assert_eq!(cancel.cancelled, Some(f.receiver));
         assert!(cancel.consumed && cancel.change.is_none());
     }
@@ -580,7 +600,7 @@ mod tests {
         let mut pointer = SliderPointer::default();
         let press = f.press(&mut pointer, &frame, origin);
         assert!(press.consumed && press.change.is_none());
-        assert!(pointer.route(&frame, &f.world, sample(PointerAction::Move, plus(origin, 40.0, 0.0))).change.is_none());
+        assert!(f.route(&mut pointer, &frame, PointerAction::Move, plus(origin, 40.0, 0.0)).change.is_none());
         let key = f.nav(&frame, SliderNavInput::End);
         assert!(key.consumed && key.change.is_none());
 
