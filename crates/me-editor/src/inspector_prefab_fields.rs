@@ -349,7 +349,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, state: &EditorState, node: &Pref
     if matches!(key, "is_static" | "tag" | "layer" | crate::inspector_image_fill::gradient::KEY) || row_toggle(key) || key == "name" && state.focused_input == FocusedInput::InspectorName { return; }
     let revert = format!("RevertField_{key}");
     let (text, icon, button_width) = if key == "tilemap.cells" { ("Revert Cells", None, 82.0) } else { ("", Some(ic::ROTATE_CCW), if key.starts_with("sprite_shape_2d.") { 20.0 } else { 18.0 }) };
-    let target = title.unwrap_or(row);
+    let target = if key == "sprite.order_in_layer" { tree.get(control).unwrap().parent.unwrap_or(row) } else { title.unwrap_or(row) };
     let target_style = tree.get(target).unwrap().style;
     if width < 230.0 && target_style.direction == FlexDir::Row && !header {
         tree.set_style(target, UiStyle { gap: 4.0, ..target_style });
