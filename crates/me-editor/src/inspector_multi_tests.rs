@@ -9,6 +9,8 @@ mod canvas_image;
 mod canvas_font;
 #[path = "inspector_multi_group_tests.rs"]
 mod group;
+#[path = "inspector_multi_mask_tests.rs"]
+mod stencil;
 #[path = "inspector_multi_raw_tests.rs"]
 mod raw;
 #[path = "inspector_multi_standard_tests.rs"]

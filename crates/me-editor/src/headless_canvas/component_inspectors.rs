@@ -33,6 +33,7 @@ fn verify_component_inspectors() {
     let sprite = world.spawn((pose, me_render::SpriteRenderer::default())).id();
     let alternate = world.spawn((pose, me_render::SpriteRenderer { flip_x: true, order_in_layer: 7, ..Default::default() })).id();
     let [group_a, group_b] = [false, true].map(|v| world.spawn((pose, me_scene::CanvasGroup { alpha: if v { 0.25 } else { 1.0 }, interactable: v, blocks_raycasts: v, ignore_parent_groups: !v })).id());
+    let [stencil_a, stencil_b] = [false, true].map(|v| world.spawn((pose, me_scene::UiMask { enabled: v, show_mask_graphic: v, alpha_cutoff: if v { 0.25 } else { 0.75 } })).id());
     let [element_a, element_b] = [false, true].map(|v| world.spawn((pose, me_scene::RectTransform::default(), me_scene::UiLayoutElement {
         min_width: v.then_some(40.0), preferred_width: Some(if v { 120.0 } else { 160.0 }), flexible_height: Some(1.0), ..Default::default()
     })).id());
@@ -184,6 +185,7 @@ fn verify_component_inspectors() {
             ("Timeline", other, timeline, &["TimelinePickBtn", "Slider_TlTime", "Slider_TlTime_Val", "Slider_TlDur_Val"]),
             ("Sprite", alternate, sprite, &["SpriteAssetPickBtn", "SpriteFlipXToggle::mixed", "SortingLayerPickBtn", "CanvasEdit_OrderInLayer"]),
             ("Group", group_a, group_b, &["Slider_MultiGroupAlpha", "Slider_MultiGroupAlpha_Val", "CanvasGroupInteractableToggle::mixed", "CanvasGroupBlocksRaycastsToggle::mixed", "CanvasGroupIgnoreParentToggle::mixed"]),
+            ("UiMask", stencil_a, stencil_b, &["Chk_UiMaskEnabled::mixed", "Chk_UiMaskShowGraphic::mixed", "Slider_MultiMaskCutoff", "Slider_MultiMaskCutoff_Val"]),
             ("LayoutElement", element_a, element_b, &["LayoutElemIgnoreToggle", "LayoutElemMinWToggle::mixed", "CanvasEdit_LayoutMinW", "CanvasEdit_LayoutPrefW", "CanvasEdit_LayoutFlexH"]),
             ("Linear", linear_a, linear_b, &["LayoutGroupEnableToggle::mixed", "LayoutKindPickBtn", "CanvasEdit_LayoutPadRight", "CanvasEdit_LayoutSpacing", "LayoutAlign_8", "LayoutCtrlWidthToggle::mixed", "LayoutExpandHeightToggle"]),
             ("Grid", grid_a, grid_b, &["LayoutKindPickBtn", "CanvasEdit_LayoutCellX", "CanvasEdit_LayoutCellY", "LayoutStartCornerPickBtn", "LayoutStartAxisPickBtn", "LayoutConstraintPickBtn", "CanvasEdit_LayoutConstraintCount"]),

@@ -43,6 +43,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Text(v, _) => set!(me_scene::UiText, *v),
         Value::Button(v) => set!(me_scene::UiButton, *v),
         Value::CanvasGroup(v) => set!(me_scene::CanvasGroup, v),
+        Value::UiMask(v) => set!(me_scene::UiMask, v),
         Value::Mask(v) => set!(me_scene::RectMask2D, v),
         Value::Scroll(v) => set!(me_scene::ScrollRect, v),
         Value::Input(v) => set!(me_scene::UiInputField, *v),
@@ -108,7 +109,7 @@ impl Preview {
     }
 
     fn refresh(&self, state: &EditorState, app: &mut App) {
-        if matches!(self.kind, Kind::CanvasGroup | Kind::Standard(_) | Kind::CanvasControl(_)) {
+        if matches!(self.kind, Kind::CanvasGroup | Kind::UiMask | Kind::Standard(_) | Kind::CanvasControl(_)) {
             app.tick_edit_only();
             return state.refresh_canvas_reference(app);
         }
@@ -222,6 +223,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     macro_rules! component {
         (Mesh) => { MeshRenderer };
         (CanvasGroup) => { me_scene::CanvasGroup };
+        (UiMask) => { me_scene::UiMask };
         (Slider) => { me_scene::UiSlider };
         (Scrollbar) => { me_scene::UiScrollbar };
         (Directional) => { me_render::DirectionalLight };
@@ -247,6 +249,7 @@ fn number(id: &str, duration: f32) -> Option<Number> {
     }
     Some(match id {
         "Slider_MultiGroupAlpha" => bind!(CanvasGroup, CanvasGroup.alpha, 0.0, 1.0),
+        "Slider_MultiMaskCutoff" => bind!(UiMask, UiMask.alpha_cutoff, 0.0, 1.0),
         "Multi_SliderMin" => bind!(Standard(Control::Slider), Slider.min_value, -f32::MAX, f32::MAX),
         "Multi_SliderMax" => bind!(Standard(Control::Slider), Slider.max_value, -f32::MAX, f32::MAX),
         "Multi_SliderStep" => bind!(Standard(Control::Slider), Slider.step_size, 0.0, f32::MAX),

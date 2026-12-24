@@ -70,6 +70,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::UiText => { state.canvas_fields_folded.remove("Fold_UiText"); }
         Kind::UiButton => { state.canvas_fields_folded.remove("Fold_UiButton"); }
         Kind::CanvasGroup => { state.canvas_fields_folded.remove("Fold_CanvasGroup"); }
+        Kind::UiMask => { state.canvas_fields_folded.remove("Fold_UiMask"); }
         Kind::LayoutElement => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::ELEMENT_FOLD); }
         Kind::LayoutGroup => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::GROUP_FOLD); }
         Kind::ContentSizeFitter => { state.canvas_fields_folded.remove(crate::canvas_layout_actions::content_fit::FOLD); }
@@ -176,6 +177,8 @@ pub(crate) const FLAGS: &[Flag] = &[
     flag!(CanvasGroup, "CanvasGroupInteractableToggle", "Interactable", me_scene::CanvasGroup, CanvasGroup.interactable),
     flag!(CanvasGroup, "CanvasGroupBlocksRaycastsToggle", "Blocks Raycasts", me_scene::CanvasGroup, CanvasGroup.blocks_raycasts),
     flag!(CanvasGroup, "CanvasGroupIgnoreParentToggle", "Ignore Parent Groups", me_scene::CanvasGroup, CanvasGroup.ignore_parent_groups),
+    flag!(UiMask, "Chk_UiMaskEnabled", "Enabled", me_scene::UiMask, UiMask.enabled),
+    flag!(UiMask, "Chk_UiMaskShowGraphic", "Show Mask Graphic", me_scene::UiMask, UiMask.show_mask_graphic),
     flag!(MeshRenderer, "MrEnabledToggle", "Enabled", MeshRenderer, Mesh.enabled),
     flag!(MeshRenderer, "MrRecvShadowsToggle", "Receive Shadows", MeshRenderer, Mesh.receive_shadows),
     flag!(MeshRenderer, "MrDynOccToggle", "Dynamic Occlusion", MeshRenderer, Mesh.dynamic_occlusion),
@@ -228,9 +231,10 @@ pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) ->
         add(state, app, entities, id);
         return true;
     }
-    if matches!(id, "Remove2D_CanvasGroup" | "Reset2D_CanvasGroup") {
-        state.context_comp = Some(Kind::CanvasGroup);
-        if let Some(e) = state.inspected_entity() { context(if id == "Remove2D_CanvasGroup" { "CompCtx_Remove" } else { "CompCtx_Reset" }, state, app, e); }
+    if matches!(id, "Remove2D_CanvasGroup" | "Reset2D_CanvasGroup" | "Remove2D_UiMask" | "Reset2D_UiMask") {
+        state.close_menus();
+        state.context_comp = Some(if id.ends_with("UiMask") { Kind::UiMask } else { Kind::CanvasGroup });
+        if let Some(e) = state.inspected_entity() { context(if id.starts_with("Remove") { "CompCtx_Remove" } else { "CompCtx_Reset" }, state, app, e); }
         return true;
     }
     if state.inspected_entities().len() <= 1 { return false; }

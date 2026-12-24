@@ -20,7 +20,7 @@ pub(crate) const NUMBER: &str = "CanvasEdit_UiMaskAlphaCutoff";
 const PICK: &str = "UiMaskSpritePicker";
 const RELINK: &str = "Btn_UiMaskRelinkSlice";
 
-pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool { !state.is_playing && !state.locked_entities.contains(&entity.to_bits()) }
+pub(crate) fn editable(state: &EditorState, entity: Entity) -> bool { !state.is_playing && !state.is_paused && state.inspected_entities() == [entity] && !state.locked_entities.contains(&entity.to_bits()) }
 
 pub(crate) fn add_entry(world: &World, owner: Option<Entity>, enabled: bool) -> MenuEntry {
     let added = owner.is_some_and(|entity| world.get::<UiMask>(entity).is_some());
@@ -108,16 +108,11 @@ fn open(state: &mut EditorState, picker: &str, anchor: &str) {
 }
 
 pub(crate) fn picker_anchor<'a>(state: &'a EditorState, picker: &str) -> Option<&'a str> {
-    matches!(picker, PICK | RELINK | MENU).then(|| state.canvas_controls.mask_picker_anchor.as_deref()).flatten()
+    matches!(picker, PICK | RELINK).then(|| state.canvas_controls.mask_picker_anchor.as_deref()).flatten()
 }
 
 pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Option<Vec<MenuEntry>> {
     match picker {
-        MENU => {
-            let can_edit = state.inspected_entity().is_some_and(|entity| editable(state, entity));
-            Some(vec![item_ex("Reset2D_UiMask", None, "Reset", "", can_edit, false),
-                item_ex("Remove2D_UiMask", None, "Remove Component", "", can_edit, false)])
-        }
         PICK | RELINK => {
             let source = (picker == RELINK).then(|| {
                 let image = app.world.get::<UiImage>(state.inspected_entity()?)?;
@@ -214,14 +209,9 @@ fn lift(state: &mut EditorState, app: &mut App, entity: Entity, eighth: Entity) 
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     let mask_pick = name.strip_prefix("CanvasPick_").and_then(|part| part.rsplit_once('_')).filter(|(id, _)| matches!(*id, PICK | RELINK));
-    if !matches!(name, ADD | MENU | NUMBER | "Reset2D_UiMask" | "Remove2D_UiMask" | "Chk_UiMaskEnabled" | "Chk_UiMaskShowGraphic")
+    if !matches!(name, NUMBER | "Chk_UiMaskEnabled" | "Chk_UiMaskShowGraphic")
         && !name.starts_with("Btn_UiMask") && mask_pick.is_none() { return false; }
-    let owner = if name == ADD && state.open_menu == OpenMenu::Component { state.selected } else { state.inspected_entity() };
-    let Some(entity) = owner else { return true };
-    if name == ADD {
-        if app.world.get::<UiMask>(entity).is_none() { commit(state, app, entity, Some(UiMask::default()), "Add Mask"); }
-        return true;
-    }
+    let &[entity] = state.inspected_entities() else { return true };
     let Some(mut mask) = app.world.get::<UiMask>(entity).copied() else { return true };
     let image = app.world.get::<UiImage>(entity).cloned();
     if name == "Btn_UiMaskRevealUiImage" {
@@ -259,7 +249,6 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
         return true;
     }
     match name {
-        MENU => open(state, MENU, MENU),
         NUMBER => {
             if state.numeric_field.as_deref() != Some(FIELD) {
                 state.canvas_controls.mask_number_owner.set(Some(entity));
@@ -270,8 +259,6 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 state.canvas_replace_draft = true;
             }
         }
-        "Reset2D_UiMask" => { state.close_menus(); commit(state, app, entity, Some(UiMask::default()), "Reset Mask"); }
-        "Remove2D_UiMask" => { state.close_menus(); commit(state, app, entity, None, "Remove Mask"); }
         "Chk_UiMaskEnabled" => { mask.enabled = !mask.enabled; commit(state, app, entity, Some(mask), "Toggle Mask"); }
         "Chk_UiMaskShowGraphic" => { mask.show_mask_graphic = !mask.show_mask_graphic; commit(state, app, entity, Some(mask), "Show Mask Graphic"); }
         "Btn_UiMaskNormalizeCutoff" => { mask.alpha_cutoff = UiMask::default().alpha_cutoff; commit(state, app, entity, Some(mask), "Normalize Mask Cutoff"); }

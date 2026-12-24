@@ -1,5 +1,6 @@
 //! Components common to all inspected GameObjects. Each field has a selection-aware action.
 use super::*;
+use crate::inspector_2d::inspector_ui_mask_actions as mask;
 use crate::{insp_widgets::property_rows, inspector_actions::{components, fields}, state::{ColorTarget, CompKind as Kind}};
 
 #[path = "inspector_multi_physics.rs"]
@@ -23,6 +24,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         (Kind::UiText, "Fold_UiText", "CompMenu_UiText", folded("Fold_UiText"), ic::FILE_TEXT, pk::IC_UI_WIDGET),
         (Kind::UiButton, "Fold_UiButton", "CompMenu_UiButton", folded("Fold_UiButton"), ic::MOUSE_POINTER_2, pk::PINK),
         (Kind::CanvasGroup, "Fold_CanvasGroup", "CompMenu_CanvasGroup", folded("Fold_CanvasGroup"), ic::LAYERS, pk::IC_UI_WIDGET),
+        (Kind::UiMask, mask::FOLD, mask::MENU, folded(mask::FOLD), mask::SCAN, pk::INFO),
         (Kind::MeshFilter, "Fold_MeshFilter", "CompMenu_MeshFilter", state.fold_mesh_filter, ic::HEXAGON, pk::IC_MESH),
         (Kind::MeshRenderer, "Fold_Mesh", "CompMenu_MeshRenderer", state.fold_mesh, ic::LAYERS, pk::IC_MODEL),
         (Kind::Material, "Fold_Material", "CompMenu_Material", state.fold_material, ic::CIRCLE, pk::PINK),
@@ -47,17 +49,23 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
     })) {
         if !targets.iter().all(|&e| components::exists(app, e, kind)) { continue; }
         let label = if width < 240.0 && kind == Kind::Animator { "Animator" } else { kind.label() };
-        component_header(tree, state, content, fold, Some((icon, tint)), label, !closed, Some((menu, ic::MORE_VERTICAL)));
+        let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
+        if kind == Kind::UiMask {
+            let value = header::common(state, app, |app, e| app.world.get::<me_scene::UiMask>(e).unwrap().enabled);
+            let cb = crate::insp_widgets::component_header_checkable(tree, state, content, fold, "Chk_UiMaskEnabled", value, Some((icon, tint)), label, !closed, menu);
+            if !enabled { tree.get_mut(cb).unwrap().kind = WidgetKind::Panel; }
+        } else {
+            component_header(tree, state, content, fold, Some((icon, tint)), label, !closed, Some((menu, ic::MORE_VERTICAL)));
+        }
         if closed { continue; }
         let sec = section_body(tree, &format!("{fold}Body"));
         tree.add_child(content, sec);
-        let enabled = targets.iter().all(|&e| components::editable(state, e, kind));
         let form = Form { app, state, sec, enabled };
         if let Kind::Standard(control) = kind { form.standard(tree, control); continue; }
         if let Kind::CanvasControl(control) = kind { form.control(tree, control); continue; }
         if kind == Kind::CanvasGroup { form.slider(tree, "Slider_MultiGroupAlpha", "Alpha"); }
         let mut rotation = None;
-        let flags = components::FLAGS.iter().filter(|flag| flag.kind == kind);
+        let flags = components::FLAGS.iter().filter(|flag| flag.kind == kind && flag.id != "Chk_UiMaskEnabled");
         let column = flags.clone().filter(|f| !f.id.starts_with("MultiBodyLock")).map(|f| kit::measure(f.label, 12.0, FontKind::Sans).ceil() + 2.0).fold(0.0, f32::max);
         for flag in flags {
             let row = if flag.id.starts_with("MultiBodyLock") {
@@ -71,6 +79,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
             let control = checkbox_value(tree, flag.id, value, available);
             tree.add_child(row, control);
         }
+        if kind == Kind::UiMask { form.slider(tree, "Slider_MultiMaskCutoff", "Alpha Cutoff"); }
         form.properties(tree, kind);
     }
 }

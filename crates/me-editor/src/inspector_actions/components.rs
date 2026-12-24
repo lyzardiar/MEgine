@@ -23,6 +23,7 @@ pub(crate) enum Value {
     Text(Box<UiText>, Option<UiTextOverflow>),
     Button(Box<UiButton>),
     CanvasGroup(me_scene::CanvasGroup),
+    UiMask(me_scene::UiMask),
     LayoutElement(me_scene::UiLayoutElement),
     LayoutGroup(me_scene::UiLayoutGroup),
     ContentSizeFitter(me_scene::ContentSizeFitter),
@@ -63,6 +64,7 @@ impl Value {
             Kind::UiText => Self::Text(Box::new(world.get::<UiText>(e)?.clone()), world.get::<UiTextOverflow>(e).copied()),
             Kind::UiButton => Self::Button(Box::new(world.get::<UiButton>(e)?.clone())),
             Kind::CanvasGroup => Self::CanvasGroup(*world.get(e)?),
+            Kind::UiMask => Self::UiMask(*world.get(e)?),
             Kind::LayoutElement => Self::LayoutElement(*world.get(e)?),
             Kind::LayoutGroup => Self::LayoutGroup(*world.get(e)?),
             Kind::ContentSizeFitter => Self::ContentSizeFitter(*world.get(e)?),
@@ -101,6 +103,7 @@ impl Value {
             Kind::UiText => Self::Text(Box::default(), None),
             Kind::UiButton => Self::Button(Box::default()),
             Kind::CanvasGroup => Self::CanvasGroup(Default::default()),
+            Kind::UiMask => Self::UiMask(Default::default()),
             Kind::LayoutElement => Self::LayoutElement(Default::default()),
             Kind::LayoutGroup => Self::LayoutGroup(Default::default()),
             Kind::ContentSizeFitter => Self::ContentSizeFitter(Default::default()),
@@ -157,6 +160,7 @@ impl Value {
             Self::Text(v, _) => Edit::Text(Some(*v)),
             Self::Button(v) => Edit::Button(Some(*v)),
             Self::CanvasGroup(v) => Edit::CanvasGroup(Some(v)),
+            Self::UiMask(v) => Edit::UiMask(Some(v)),
             Self::LayoutElement(v) => Edit::LayoutElement(Some(v)),
             Self::LayoutGroup(v) => Edit::LayoutGroup(Some(v)),
             Self::ContentSizeFitter(v) => Edit::ContentSizeFitter(Some(v)),
@@ -188,7 +192,7 @@ impl Value {
 }
 
 fn requires_rect(kind: Kind) -> bool {
-    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
+    matches!(kind, Kind::UiImage | Kind::UiRawImage | Kind::UiText | Kind::UiButton | Kind::CanvasGroup | Kind::UiMask | Kind::LayoutElement | Kind::LayoutGroup | Kind::ContentSizeFitter | Kind::AspectRatioFitter | Kind::CanvasControl(_) | Kind::Standard(Control::Slider | Control::Scrollbar | Control::Toggle | Control::Dropdown))
 }
 
 pub(crate) fn supports(kind: Kind) -> bool {
@@ -204,6 +208,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::UiText => app.world.get::<UiText>(e).is_some(),
         Kind::UiButton => app.world.get::<UiButton>(e).is_some(),
         Kind::CanvasGroup => app.world.get::<me_scene::CanvasGroup>(e).is_some(),
+        Kind::UiMask => app.world.get::<me_scene::UiMask>(e).is_some(),
         Kind::LayoutElement => app.world.get::<me_scene::UiLayoutElement>(e).is_some(),
         Kind::LayoutGroup => app.world.get::<me_scene::UiLayoutGroup>(e).is_some(),
         Kind::ContentSizeFitter => app.world.get::<me_scene::ContentSizeFitter>(e).is_some(),
@@ -249,6 +254,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "Add2D_Text" => Kind::UiText,
         "Add2D_Button" => Kind::UiButton,
         "Add2D_CanvasGroup" => Kind::CanvasGroup,
+        crate::inspector_2d::inspector_ui_mask_actions::ADD => Kind::UiMask,
         "Add2D_LayoutElement" => Kind::LayoutElement,
         "Add2D_LayoutHorizontal" | "Add2D_LayoutVertical" | "Add2D_LayoutGrid" => Kind::LayoutGroup,
         crate::canvas_layout_actions::content_fit::ADD => Kind::ContentSizeFitter,
@@ -353,6 +359,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::UiText => Edit::Text(None),
         Kind::UiButton => Edit::Button(None),
         Kind::CanvasGroup => Edit::CanvasGroup(None),
+        Kind::UiMask => Edit::UiMask(None),
         Kind::LayoutElement => Edit::LayoutElement(None),
         Kind::LayoutGroup => Edit::LayoutGroup(None),
         Kind::ContentSizeFitter => Edit::ContentSizeFitter(None),

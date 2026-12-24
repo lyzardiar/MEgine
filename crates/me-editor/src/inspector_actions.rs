@@ -32,6 +32,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_UiText" | "Fold_UiText" => Some(CompKind::UiText),
         "CompMenu_UiButton" | "Fold_UiButton" => Some(CompKind::UiButton),
         "CompMenu_CanvasGroup" | "Fold_CanvasGroup" => Some(CompKind::CanvasGroup),
+        "CompMenu_UiMask" | "Fold_UiMask" => Some(CompKind::UiMask),
         crate::canvas_layout_actions::ELEMENT_MENU | crate::canvas_layout_actions::ELEMENT_FOLD => Some(CompKind::LayoutElement),
         crate::canvas_layout_actions::GROUP_MENU | crate::canvas_layout_actions::GROUP_FOLD => Some(CompKind::LayoutGroup),
         crate::canvas_layout_actions::content_fit::MENU | crate::canvas_layout_actions::content_fit::FOLD => Some(CompKind::ContentSizeFitter),
@@ -353,6 +354,7 @@ pub(crate) fn finite_number(input: &str) -> Option<f32> {
 pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
     if input == transforms::MIXED && state.canvas_replace_draft { return true; }
+    if field == "Slider_MultiMaskCutoff_Val" { return crate::inspector_2d::inspector_ui_mask_actions::parse_cutoff(input).is_some(); }
     if let Some(number) = physics::Number::parse(field) { return number.validate(input).is_ok(); }
     if fields::whole_number(field) { return crate::state::audio::actions::parse_number("AudioEdit_Priority", input).is_some() && finite_number(input).is_some(); }
     if matches!(animator::number(field), Some(animator::Number::Int(_))) { input.trim().parse::<i32>().is_ok() }
