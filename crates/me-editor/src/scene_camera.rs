@@ -229,10 +229,16 @@ impl EditorState {
             .filter(|mesh| mesh.enabled && mesh.mesh_id != u32::MAX)
             .and_then(|mesh| crate::mesh_inspector::resolve_mesh_meta(self, mesh.mesh_id));
         let framed = if let Some(bounds) = bounds {
-            let corners = std::array::from_fn::<_, 8, _>(|corner| world.transform_point3(Vec3::from_array(
-                std::array::from_fn(|axis| if corner & (1 << axis) == 0 { bounds.aabb_min[axis] } else { bounds.aabb_max[axis] })
-            )));
-            self.frame_world_points(&corners, 1.15, 1.6)
+            if let Some((posed, size)) = crate::inspector_skinned_3d::posed_bounds(app, self, entity, &bounds, world) {
+                self.cam_target = posed;
+                self.cam_distance = (size.length() * 0.5 * 2.35).clamp(1.6, 85.0);
+                true
+            } else {
+                let corners = std::array::from_fn::<_, 8, _>(|corner| world.transform_point3(Vec3::from_array(
+                    std::array::from_fn(|axis| if corner & (1 << axis) == 0 { bounds.aabb_min[axis] } else { bounds.aabb_max[axis] })
+                )));
+                self.frame_world_points(&corners, 1.15, 1.6)
+            }
         } else {
             self.frame_world_points(&[world.w_axis.truncate()], 1.0, 3.76)
         };

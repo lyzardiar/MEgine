@@ -510,16 +510,23 @@ pub(crate) fn attach_dual_preview_drawer(
 
     let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
     tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
-    let sphere = !layout.asset_model && state.preview_mode == PreviewMode::Material;
+    let gltf_mat = layout.asset_model
+        && crate::inspector_skinned_3d::preview_mode(state) == PreviewMode::Material
+        && crate::inspector_skinned_3d::selected_model(state).is_some();
+    let sphere = (!layout.asset_model && state.preview_mode == PreviewMode::Material) || gltf_mat;
     let displayed = if sphere { builtin_mesh_metadata(1) } else {
         meta.filter(|meta| meta.mesh_id != me_scene::skinning_3d::UNRESOLVED_MESH)
     };
-    let summary = displayed.map_or_else(
-        || "Mesh preview unavailable".to_owned(),
-        |meta| format!("{} │ {}v · {}t · {:.1} KiB",
-            if sphere { "Material sphere" } else { &meta.name },
-            meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0),
-    );
+    let summary = if gltf_mat {
+        "Sphere · glTF factors only".to_owned()
+    } else {
+        displayed.map_or_else(
+            || "Mesh preview unavailable".to_owned(),
+            |meta| format!("{} │ {}v · {}t · {:.1} KiB",
+                if sphere { "Material sphere" } else { &meta.name },
+                meta.vertex_count, meta.triangle_count, meta.vram_bytes as f32 / 1024.0),
+        )
+    };
     let status = layout.mesh_status.filter(|_| !sphere && displayed.is_some());
     let (summary, color) = if let Some(status) = status {
         (format!("{status} │ {summary}"), pk::WARN)
