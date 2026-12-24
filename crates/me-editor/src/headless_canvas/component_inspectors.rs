@@ -364,10 +364,17 @@ fn verify_component_inspectors() {
 #[ignore = "linked Canvas Inspector screenshots require a GPU"]
 fn prefab_canvas_inspectors_offscreen() {
     std::thread::Builder::new().name("prefab-inspectors".into()).stack_size(8 * 1024 * 1024)
-        .spawn(verify_prefab_inspectors).unwrap().join().unwrap();
+        .spawn(|| verify_prefab_inspectors(false)).unwrap().join().unwrap();
 }
 
-fn verify_prefab_inspectors() {
+#[test]
+#[ignore = "offscreen Canvas root Inspectors require a GPU"]
+fn canvas_root_inspectors_offscreen() {
+    std::thread::Builder::new().name("canvas-root-inspectors".into()).stack_size(8 * 1024 * 1024)
+        .spawn(|| verify_prefab_inspectors(true)).unwrap().join().unwrap();
+}
+
+fn verify_prefab_inspectors(roots: bool) {
     use me_ecs::{LocalTransform, ParentEntity};
     use me_scene::{CanvasGroup, PrefabAsset, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, UiMask, UiOutline, UiShadow, UiSlider};
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
@@ -386,11 +393,13 @@ fn verify_prefab_inspectors() {
     });
     let prefab = PrefabAsset { schema_version: me_scene::SCENE_SCHEMA_VERSION, name: "Sound".into(), entities: entities.to_vec() };
     let source = PrefabSourceRef { guid: Some(me_base::AssetGuid::from_hash(b"sound-ui")), path: "assets/Sound.prefab.ron".into() };
-    let entity = me_scene::instantiate_linked_prefab(world, &prefab, source, me_base::Vec3::ZERO).unwrap()[1];
+    let linked = me_scene::instantiate_linked_prefab(world, &prefab, source, me_base::Vec3::ZERO).unwrap();
+    let entity = linked[1];
     editor.state.select_entity(Some(entity), &editor.app);
     editor.state.show_activity_bar = false;
     editor.state.dock.maximized = None;
     editor.state.focus_panel = crate::state::FocusPanel::Inspector;
+    if roots { return verify_canvas_roots(&mut editor, &output, canvas, linked[0]); }
     for (key, value) in [("ui_canvas_group.alpha", 0.62_f32), ("ui_mask.alpha_cutoff", 0.35), ("ui_outline.width", 3.5), ("ui_slider.value", 0.5), ("ui_image.corner_radius", 6.0)] {
         assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, entity, key, &value));
     }
@@ -442,6 +451,68 @@ fn verify_prefab_inspectors() {
             let image = editor.capture_tree(&tree, None, &output.join(format!("Prefab{name}-{width}.png"))).unwrap();
             image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
                 .save(output.join(format!("Prefab{name}-{width}-panel.png"))).unwrap();
+        }
+    }
+}
+
+fn verify_canvas_roots(editor: &mut Verification, output: &std::path::Path, other: me_ecs::Entity, root: me_ecs::Entity) {
+    use crate::prefab_input::edit;
+    use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, UiCanvas};
+    editor.state.select_entity(Some(root), &editor.app);
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.reference_resolution", &[1280.0_f32, 720.0]));
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.match_width_or_height", &0.7_f32));
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.sorting_order", &-24_i32));
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.send_navigation_events", &false));
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.pixel_perfect", &false));
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.render_mode", &CanvasRenderMode::ScreenSpaceCamera));
+    assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.plane_distance", &12.0_f32));
+    editor.app.world.get_mut::<UiCanvas>(other).unwrap().render_mode = CanvasRenderMode::ScreenSpaceCamera;
+    for (part, scale) in [("Canvas", "CanvasMatch"), ("Scaler", "CanvasFactor")] {
+        let constant = scale == "CanvasFactor";
+        if constant {
+            editor.state.select_entity(Some(root), &editor.app);
+            assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.scale_mode", &CanvasScaleMode::ConstantPixelSize));
+            assert!(edit(&mut editor.state, &mut editor.app, root, "ui_canvas.scale_factor", &2.5_f32));
+            editor.app.world.get_mut::<CanvasScaler>(other).unwrap().scale_mode = CanvasScaleMode::ConstantPixelSize;
+        }
+        for shared in [false, true] {
+            if shared { editor.state.select_entities(crate::selection::Selection::group(vec![root, other]), &editor.app); }
+            let prefix = if shared { "Shared" } else { "Prefab" };
+            for width in [200.0, 320.0, 440.0] {
+                inspector_width(editor, width);
+                editor.state.insp_scroll = 0.0;
+                let field = format!("CanvasEdit_{scale}");
+                let tree = reveal(editor, &field);
+                let panel = node(&tree, "InspectorBody").computed_rect;
+                let fields = ["CanvasRenderModePickBtn", "CanvasCameraPickBtn", "CanvasEdit_PlaneDistance", "CanvasPixelPerfectToggle",
+                    "CanvasEdit_CanvasSortOrder", "CanvasSendNavToggle", "CanvasScaleModePickBtn", &field];
+                let resolution = ["CanvasEdit_RefResX", "CanvasEdit_RefResY"];
+                for id in fields.into_iter().chain(resolution.into_iter().filter(|_| !constant)) {
+                    let r = node(&tree, id).computed_rect;
+                    assert!(r.width >= 18.0 && r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{prefix} {width}px {id} {r:?}");
+                }
+                for id in ["CanvasPixelPerfectToggle_Row::lbl", "CanvasSendNavToggleRow::lbl", "CanvasCameraPickBtn::lbl", "CanvasScaleModePickBtn::lbl", &format!("{scale}Row::lbl")] {
+                    let label = node(&tree, id);
+                    let me_ui::WidgetKind::Label { text, font_size } = &label.kind else { panic!("missing label {id}") };
+                    let needed = crate::kit::measure(text, *font_size, label.style.font);
+                    assert!(label.computed_rect.width + 0.1 >= needed, "{prefix} {width}px {id} needs {needed}px, got {:?}", label.computed_rect);
+                }
+                if shared {
+                    for id in ["CanvasPixelPerfectToggle::mixed", "CanvasSendNavToggle::mixed", "CanvasFirstSelected::value", "CanvasBindFirstFocusableBtn", "CanvasClearFirstSelectedBtn"] {
+                        let r = node(&tree, id).computed_rect;
+                        assert!(r.x >= panel.x && r.x + r.width <= panel.x + panel.width + 0.5, "{width}px {id} {r:?}");
+                    }
+                } else {
+                    let scaled = if constant { ["scale_mode", "scale_factor"] } else { ["reference_resolution", "match_width_or_height"] };
+                    for key in ["render_mode", "plane_distance", "sorting_order", "pixel_perfect", "send_navigation_events"].into_iter().chain(scaled) {
+                        let r = node(&tree, &format!("RevertField_ui_canvas.{key}")).computed_rect;
+                        assert!(r.width >= 18.0 && r.x + r.width <= panel.x + panel.width + 0.5, "{width}px {key} {r:?}");
+                    }
+                }
+                let image = editor.capture_tree(&tree, None, &output.join(format!("{prefix}{part}-{width}.png"))).unwrap();
+                image::imageops::crop_imm(&image, panel.x.round() as u32, 0, panel.width.round() as u32, image.height()).to_image()
+                    .save(output.join(format!("{prefix}{part}-{width}-panel.png"))).unwrap();
+            }
         }
     }
 }

@@ -65,11 +65,11 @@ fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> 
         line(&format!("{} overrides to {action}", preview.items().len()), pk::HI);
         let mut group = None;
         for item in preview.items() {
-            let component = item.field.component_key();
+            let component = item.field.inspector_component();
             if group != Some((item.source_entity_id, component)) {
+                group = Some((item.source_entity_id, component));
                 let component = component.map(title).unwrap_or_else(|| "Object".into());
                 line(&format!("{} · {} · #{}", item.member_name, component, item.source_entity_id), pk::PREFAB_BLUE);
-                group = Some((item.source_entity_id, item.field.component_key()));
             }
             let field = title(item.field.as_str());
             let change = match item.kind {

@@ -1,5 +1,5 @@
 //! Inspector fields and diagnostics for authored Canvas focus navigation.
-use crate::canvas_binding_ui::{property_row, wrapped_label};
+use crate::canvas_binding_ui::{property_row, root_toggle, wrapped_label, SEND};
 use crate::canvas_nav_actions::{self as nav, DIRECTIONS, Direction, FIRST, FOLD, MODE};
 use crate::insp_widgets::{checkbox_box, compact_inspector_section, component_header, inspector_available_width, picker_field, section_body};
 use crate::inspector_2d::{action, label};
@@ -12,13 +12,12 @@ use me_scene::{CanvasEntityBinding, NavigationMode as Mode, RuntimeCanvasEntityB
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
-const SEND: &str = "CanvasSendNavToggle";
 const FIRST_PING: &str = "CanvasPingFirstSelectedBtn";
 const FIRST_CLEAR: &str = "CanvasClearFirstSelectedBtn";
 const FIRST_ACTIONS: &str = "CanvasFirstSelectedActions";
 
 pub(crate) fn canvas(tree: &mut UiTree, state: &EditorState, app: &App, body: UiNodeId, owner: Entity, canvas: UiCanvas) {
-    toggle(tree, body, SEND, "Send Navigation Events", canvas.send_navigation_events);
+    root_toggle(tree, body, SEND, Some(canvas.send_navigation_events), true);
     let issue = nav::first_issue(app, owner, canvas.first_selected);
     binding_row(tree, state, app, body, owner, canvas.first_selected, None, issue.is_none());
     let width = wrap_width(tree, body);
@@ -190,7 +189,10 @@ fn fit_name(name: &str, suffix: &str, width: f32) -> String {
     suffix.into()
 }
 
-fn wrap_width(tree: &UiTree, body: UiNodeId) -> f32 { (inspector_available_width(tree, body) - 20.0).max(120.0) }
+fn wrap_width(tree: &UiTree, body: UiNodeId) -> f32 {
+    let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+    (inspector_available_width(tree, body) - left - right - 2.0).max(120.0)
+}
 
 fn banner(tree: &mut UiTree, body: UiNodeId, id: &str, color: [f32; 4]) -> UiNodeId {
     let panel = tree.spawn(id, WidgetKind::Panel, UiStyle {

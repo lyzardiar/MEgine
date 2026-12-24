@@ -39,7 +39,11 @@ pub(super) const FIELDS: &[(&str, &[&str])] = &[
     ("ui_canvas.render_mode", &["CanvasRenderModePickBtn"]), ("ui_canvas.sorting_order", &["CanvasEdit_CanvasSortOrder"]),
     ("ui_canvas.pixel_perfect", &["CanvasPixelPerfectToggle"]), ("ui_canvas.camera_binding", &["CanvasCameraPickBtn"]),
     ("ui_canvas.first_selected", &["CanvasFirstSelectedPickBtn"]), ("ui_canvas.world_pixels_per_unit", &["CanvasEdit_WorldPpu"]),
-    ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX"]),
+    ("ui_canvas.plane_distance", &["CanvasEdit_PlaneDistance"]), ("ui_canvas.send_navigation_events", &["CanvasSendNavToggle"]),
+    ("ui_canvas.scale_mode", &["CanvasScaleModePickBtn"]), ("ui_canvas.reference_resolution", &["CanvasEdit_RefResX", "CanvasEdit_RefResY"]),
+    ("ui_canvas.match_width_or_height", &["CanvasEdit_CanvasMatch"]), ("ui_canvas.scale_factor", &["CanvasEdit_CanvasFactor"]),
+    ("canvas_scaler.scale_mode", &["CanvasScaleModePickBtn"]), ("canvas_scaler.reference_resolution", &["CanvasEdit_RefResX", "CanvasEdit_RefResY"]),
+    ("canvas_scaler.match_width_or_height", &["CanvasEdit_CanvasMatch"]), ("canvas_scaler.scale_factor", &["CanvasEdit_CanvasFactor"]),
     ("ui_text.text", &["CanvasEdit_UiText"]), ("ui_text.font_size", &["CanvasEdit_UiFontSize"]), ("ui_text.line_height_scale", &["CanvasEdit_UiLineHeight"]),
     ("ui_text.color", &["OpenColor_UiText"]), ("ui_text.h_align", &["UiAlignHPickBtn"]), ("ui_text.v_align", &["UiAlignVPickBtn"]),
     ("ui_text.wrap", &["UiTextWrapToggle"]), ("ui_text.raycast_target", &["UiTextRaycastToggle"]),
@@ -385,7 +389,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         let added = node.overridden_fields.contains(&key) && source_record(app, node).is_some_and(|source| {
             key.parse::<PrefabFieldId>().is_ok_and(|field| read_prefab_field(source, &field).is_ok_and(|value| value.is_none()))
         });
-        let covered = node.overridden_fields.iter().any(|field| field == &key || field.strip_prefix(&key).is_some_and(|tail| tail.starts_with('.')));
+        let covered = node.overridden_fields.iter().any(|field| me_scene::prefab_diff::in_component_scope(field, &key));
         if covered {
             let height = tree.get(header).unwrap().style.height.unwrap_or(28.0);
             strip(tree, header, &header_id, 0.0, height);
@@ -432,8 +436,9 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
     let keys = FIELDS.iter().map(|(key, _)| *key).chain(script_keys.iter().map(String::as_str));
 
     let mut occupied = std::collections::HashSet::new();
+    let has_canvas = app.world.get::<me_scene::UiCanvas>(entity).is_some();
     for key in keys {
-
+        if key.starts_with("canvas_scaler.") && has_canvas || key.starts_with("ui_canvas.") && !has_canvas { continue; }
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
         let Some(control) = field_controls(key).iter().find_map(|name| controls.get(name).copied()) else { continue; };
         if !occupied.insert(control) { continue; }
@@ -547,6 +552,11 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
 
 pub(super) fn title(key: &str) -> String {
     if key == "sprite.order_in_layer" { return "Sprite · Order in Layer".into(); }
+    if key == "ui_canvas" { return "Canvas".into(); }
+    if let Some(field) = key.strip_prefix("ui_canvas.") {
+        let component = if me_scene::prefab_diff::in_component_scope(key, "canvas_scaler") { "Canvas Scaler" } else { "Canvas" };
+        return format!("{component} · {}", title(field));
+    }
     key.split('.').map(|part| part.split('_').filter(|word| !word.is_empty()).map(|word| {
         let mut chars = word.trim_start_matches('@').chars();
         chars.next().map_or(String::new(), |first| first.to_uppercase().to_string() + chars.as_str())
@@ -555,6 +565,6 @@ pub(super) fn title(key: &str) -> String {
 
 pub(super) fn marked_component(app: &App, node: &PrefabInstanceNode, key: &str) -> Option<bool> {
     let whole = node.overridden_fields.contains(key);
-    let covered = whole || node.overridden_fields.iter().any(|field| field.strip_prefix(key).is_some_and(|tail| tail.starts_with('.')));
+    let covered = node.overridden_fields.iter().any(|field| me_scene::prefab_diff::in_component_scope(field, key));
     covered.then(|| whole && source_record(app, node).is_some_and(|source| key.parse::<PrefabFieldId>().is_ok_and(|field| read_prefab_field(source, &field).is_ok_and(|value| value.is_none()))))
 }

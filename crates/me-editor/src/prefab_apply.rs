@@ -280,7 +280,7 @@ fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_row
         PrefabApplyScope::Instance => Vec::new(),
     };
     let component = match &session.scope {
-        PrefabApplyScope::Field(field) => field.component_key(),
+        PrefabApplyScope::Field(field) => field.inspector_component(),
         PrefabApplyScope::Component(key) => Some(key.as_str()),
         PrefabApplyScope::Instance => None,
     };

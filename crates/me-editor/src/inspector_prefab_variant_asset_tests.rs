@@ -84,6 +84,40 @@ fn prefab_variant_asset_create_select_instantiate_and_reject_variant_parent() {
 }
 
 #[test]
+fn prefab_variant_asset_reverts_the_inline_scaler_without_removing_canvas_patches() {
+    let (_stage, mut state) = fixture();
+    let mut app = crate::build_editor_app(true);
+    let base = state.selected_asset.clone().unwrap();
+    let mut template: me_scene::PrefabAsset = ron::from_str(PAYLOAD).unwrap();
+    template.entities[0].ui_canvas = Some(Default::default());
+    template.entities[0].rect_transform = Some(Default::default());
+    let bytes = ron::to_string(&template).unwrap();
+    fs::write(&base, &bytes).unwrap();
+    state.create_prefab_variant().unwrap();
+    let path = state.selected_asset.clone().unwrap();
+    let read = || PrefabVariantDocument::from_ron(&fs::read_to_string(&path).unwrap()).unwrap();
+    let mut doc = read();
+    for (field, value) in [("ui_canvas.scale_factor", PrefabFieldValue::new(&2.5_f32)), ("ui_canvas.sorting_order", PrefabFieldValue::new(&7_i32))] {
+        doc.set_patch(1, &field.parse().unwrap(), Some(PrefabVariantOp::set(&value.unwrap()).unwrap())).unwrap();
+    }
+    fs::write(&path, doc.to_ron().unwrap()).unwrap();
+    state.refresh_assets();
+    let tree = layout(&app, &state);
+    let scaler = format!("{COMPONENT}1/canvas_scaler");
+    assert!(find_rect(&tree, &scaler).is_some() && find_rect(&tree, &format!("{COMPONENT}1/ui_canvas")).is_some());
+    assert_eq!(fields::title("ui_canvas.scale_factor"), "Canvas Scaler · Scale Factor");
+    assert!(click(&scaler, &mut state, &mut app));
+    assert!(apply::command(apply::CONFIRM, &mut state, &mut app));
+    assert!(apply::writing(&state));
+    apply::finish_write(&mut state, &mut app);
+    let next = read();
+    assert_eq!(next.patches.len(), 1);
+    assert_eq!(next.patches[0].fields.len(), 1);
+    assert_eq!(next.patches[0].fields[0].key, "ui_canvas.sorting_order");
+    assert_eq!(fs::read(&base).unwrap(), bytes.as_bytes());
+}
+
+#[test]
 fn prefab_variant_asset_narrow_panel_wraps_and_reveals_each_scope() {
     let (_stage, mut state) = fixture();
     let mut app = crate::build_editor_app(true);

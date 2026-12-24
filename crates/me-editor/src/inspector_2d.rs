@@ -592,7 +592,7 @@ pub(crate) fn pair(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, ids
 }
 
 pub(crate) fn field(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, value: &str, height: f32) -> UiNodeId {
-    let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY" | "CanvasSortOrder" | "ActionTarget" | "UiImageRadius") {
+    let row = if matches!(id, "RectRotZ" | "PlaneDistance" | "WorldPpu" | "RectWidth" | "RectHeight" | "RefResX" | "RefResY" | "CanvasMatch" | "CanvasFactor" | "CanvasSortOrder" | "ActionTarget" | "UiImageRadius") {
         crate::canvas_binding_ui::property_row(tree, parent, &format!("{id}Row"), title)
     } else if id.starts_with("Slice") || id.starts_with("Import") || id.starts_with("CamPixel") || matches!(id, "AtlasPadding" | "CamOrthoSize") {
         crate::sprite_authoring_ui::property_row(tree, parent, &format!("{id}Row"), title)

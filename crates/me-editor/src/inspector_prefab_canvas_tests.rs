@@ -1,7 +1,7 @@
 use super::*;
 use super::super::{apply, fields, focus};
 use me_ecs::ParentEntity;
-use me_scene::{CanvasGroup, PrefabAsset, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, UiMask, UiSlider};
+use me_scene::{CanvasGroup, CanvasScaleMode, CanvasScaler, PrefabAsset, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, UiMask, UiSlider};
 
 fn pair(components: impl me_ecs::Bundle) -> (Inspector, Entity, Entity) {
     let mut project = Project::stage_fixture(ASSETS, &[]);
@@ -34,6 +34,78 @@ fn changed(editor: &Inspector, entity: Entity) -> Vec<&str> {
     editor.app.world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields.iter().map(String::as_str).collect()
 }
 
+fn roots() -> (Inspector, Entity, Entity) {
+    let (mut editor, a, b) = pair(UiImage::default());
+    let [left, right] = [a, b].map(|e| editor.app.world.get::<PrefabInstanceNode>(e).unwrap().instance_root);
+    editor.state.select_entity(Some(left), &editor.app);
+    (editor, left, right)
+}
+
+#[test]
+fn canvas_root_and_standalone_scale_fields_follow_their_own_keys() {
+    for width in [200.0, 320.0, 440.0] {
+        for (root, prefix) in [(true, "ui_canvas"), (false, "canvas_scaler")] {
+            let (mut editor, left, right) = if root { roots() } else { pair(CanvasScaler::default()) };
+            let resolution = format!("{prefix}.reference_resolution");
+            let balance = format!("{prefix}.match_width_or_height");
+            let mode = format!("{prefix}.scale_mode");
+            let factor = format!("{prefix}.scale_factor");
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, &resolution, &[1280.0_f32, 720.0]));
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, &balance, &0.25_f32));
+            click(&mut editor, width, "Fold_CanvasScaler", MouseButton::Left);
+            let tree = editor.tree(width);
+            assert!(find_rect(&tree, "Fold_CanvasScaler::ovr_bar").is_some());
+            assert!(find_rect(&tree, "Fold_Canvas::ovr_bar").is_none());
+            assert!(find_rect(&tree, "CanvasEdit_RefResX").is_none());
+            click(&mut editor, width, "PrefabOverridesBtn", MouseButton::Left);
+            let row = super::super::inspector_prefab_popup::item_id(&editor.app, left, &resolution);
+            click(&mut editor, width, &row, MouseButton::Left);
+            let tree = editor.tree(width);
+            assert_eq!(prefab_ops::keyboard_target(&editor.state).as_deref(), Some("CanvasEdit_RefResX"));
+            let revert = format!("RevertField_{resolution}");
+            if width >= 260.0 { hit_row(&tree, &["CanvasEdit_RefResX", "CanvasEdit_RefResY", &revert]); }
+            else { hit_row(&tree, &["CanvasEdit_RefResX", &revert]); }
+            click(&mut editor, width, "CanvasEdit_RefResY", MouseButton::Right);
+            assert_eq!(editor.state.prefab_ui.target.as_deref(), Some(resolution.as_str()));
+            click(&mut editor, width, "FieldCtx_RevertField", MouseButton::Left);
+            assert_eq!(changed(&editor, left), [balance.as_str()]);
+            let scaler = |editor: &Inspector| *editor.app.world.get::<CanvasScaler>(left).unwrap();
+            assert_eq!(scaler(&editor), CanvasScaler { match_width_or_height: 0.25, ..Default::default() });
+            click(&mut editor, width, &format!("RevertField_{balance}"), MouseButton::Left);
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, &mode, &CanvasScaleMode::ConstantPixelSize));
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, &factor, &1.75_f32));
+            click(&mut editor, width, &format!("RevertField_{factor}"), MouseButton::Left);
+            click(&mut editor, width, &format!("RevertField_{mode}"), MouseButton::Left);
+            assert_eq!(scaler(&editor), CanvasScaler::default());
+            assert!(changed(&editor, left).is_empty() && changed(&editor, right).is_empty());
+        }
+    }
+}
+
+#[test]
+fn canvas_root_component_commands_keep_scaling_and_navigation_separate() {
+    for width in [200.0, 320.0, 440.0] {
+        let (mut editor, left, right) = roots();
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, "ui_canvas.render_mode", &me_scene::CanvasRenderMode::ScreenSpaceCamera));
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, "ui_canvas.plane_distance", &3.5_f32));
+        assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, left, "ui_canvas.match_width_or_height", &0.8_f32));
+        click(&mut editor, width, "CanvasSendNavToggle", MouseButton::Left);
+        click(&mut editor, width, "CanvasEdit_PlaneDistance", MouseButton::Right);
+        assert_eq!(editor.state.prefab_ui.target.as_deref(), Some("ui_canvas.plane_distance"));
+        click(&mut editor, width, "FieldCtx_RevertField", MouseButton::Left);
+        click(&mut editor, width, "CompMenu_CanvasScaler", MouseButton::Left);
+        click(&mut editor, width, "CompCtx_RevertComp", MouseButton::Left);
+        assert_eq!(changed(&editor, left), ["ui_canvas.render_mode", "ui_canvas.send_navigation_events"]);
+        editor.state.undo(&mut editor.app).unwrap();
+        click(&mut editor, width, "CompMenu_Canvas", MouseButton::Left);
+        click(&mut editor, width, "CompCtx_RevertComp", MouseButton::Left);
+        assert_eq!(changed(&editor, left), ["ui_canvas.match_width_or_height"]);
+        assert_eq!(editor.app.world.get::<UiCanvas>(left), Some(&UiCanvas::default()));
+        assert_eq!(editor.app.world.get::<CanvasScaler>(left).unwrap().match_width_or_height, 0.8);
+        assert!(changed(&editor, right).is_empty());
+    }
+}
+
 fn command(editor: &mut Inspector, id: &str) {
     assert!(crate::control_actions::handle_unity_command(id, &mut editor.state, &mut editor.app, None), "{id}");
 }
@@ -45,6 +117,41 @@ fn click(editor: &mut Inspector, width: f32, id: &str, button: MouseButton) {
     let left = if editor.state.open_menu == OpenMenu::None { 880.0 - width } else { 0.0 };
     assert!(r.x >= left - 0.01 && r.x + r.width <= 880.01 && r.width >= 12.0 && r.y >= 0.0 && r.y + r.height <= 640.01, "{id} {r:?} at {width}");
     editor.click(&tree, id, button);
+}
+
+#[test]
+fn canvas_root_apply_writes_only_the_selected_component_and_keeps_instance_overrides() {
+    for (menu, scaling) in [("CompMenu_CanvasScaler", true), ("CompMenu_Canvas", false)] {
+        let (mut editor, left, right) = roots();
+        let source = editor.project.asset("Canvas.prefab.ron");
+        let path = me_asset::AssetMeta::sidecar_path(&source);
+        let meta = fs::read(&path).unwrap();
+        let ids = [left, right].map(|e| me_scene::scene_record_id(&editor.app.world, e).unwrap());
+        for (e, value) in [(left, 0.25_f32), (right, 0.8)] {
+            assert!(crate::prefab_input::edit(&mut editor.state, &mut editor.app, e, "ui_canvas.match_width_or_height", &value));
+        }
+        click(&mut editor, 200.0, "CanvasSendNavToggle", MouseButton::Left);
+        click(&mut editor, 200.0, menu, MouseButton::Left);
+        click(&mut editor, 200.0, apply::COMPONENT, MouseButton::Left);
+        click(&mut editor, 200.0, apply::CONFIRM, MouseButton::Left);
+        assert!(apply::writing(&editor.state));
+        apply::finish_write(&mut editor.state, &mut editor.app);
+        let prefab: PrefabAsset = ron::from_str(&fs::read_to_string(&source).unwrap()).unwrap();
+        let stored = prefab.entities[0].ui_canvas.unwrap();
+        assert_eq!(stored.match_width_or_height, if scaling { 0.25 } else { 0.5 });
+        assert_eq!(stored.send_navigation_events, scaling);
+        assert!(prefab.entities[0].canvas_scaler.is_none());
+        assert_eq!(fs::read(&path).unwrap(), meta);
+        let scene = editor.project.asset("Scale.mscene.ron");
+        editor.project.files.extend([scene.clone(), me_asset::AssetMeta::sidecar_path(&scene)]);
+        me_scene::save_scene_ron(&scene, &me_scene::capture_scene_document(&mut editor.app.world, "Scale")).unwrap();
+        editor.state.open_scene_document(&scene, &mut editor.app).unwrap();
+        let [left, right] = ids.map(|id| editor.entity(id));
+        assert_eq!(changed(&editor, left), [if scaling { "ui_canvas.send_navigation_events" } else { "ui_canvas.match_width_or_height" }]);
+        assert_eq!(changed(&editor, right), ["ui_canvas.match_width_or_height"]);
+        assert_eq!(editor.app.world.get::<CanvasScaler>(right).unwrap().match_width_or_height, 0.8);
+        assert_eq!(editor.app.world.get::<UiCanvas>(right).unwrap().send_navigation_events, scaling);
+    }
 }
 
 #[test]
@@ -354,7 +461,7 @@ fn canvas_menu_and_field_ids_resolve_to_registered_scene_keys() {
     let mut seen = std::collections::HashSet::new();
     for &(key, controls) in fields::FIELDS {
         let Some((component, _)) = key.split_once('.') else { continue; };
-        if !component.starts_with("ui_") && !component.starts_with("layout_") && !component.ends_with("_fitter") { continue; }
+        if component != "canvas_scaler" && !component.starts_with("ui_") && !component.starts_with("layout_") && !component.ends_with("_fitter") { continue; }
         assert!(key.parse::<me_scene::prefab_diff::PrefabFieldId>().is_ok(), "{key}");
         assert!(seen.insert(key), "duplicate {key}");
         assert!(!controls.is_empty());

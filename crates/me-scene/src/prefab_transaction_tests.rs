@@ -46,6 +46,39 @@ fn edit(entity: Entity, value: CanvasComponentEdit) -> SceneOp {
 fn name(entity: Entity, value: &str) -> SceneOp { SceneOp::SetName { entity_bits: entity.to_bits(), name: value.into() } }
 
 #[test]
+fn prefab_canvas_component_reverts_split_inline_scaler_and_keep_local_references() {
+    use crate::{CanvasScaleMode, CanvasScaler};
+    let (mut world, a, b) = fixture();
+    let root = a[0];
+    let mut log = TransactionLog::default();
+    let scaler = CanvasScaler { scale_mode: CanvasScaleMode::ConstantPixelSize, reference_resolution: [800.0, 600.0], match_width_or_height: 0.25, scale_factor: 3.0 };
+    let canvas = UiCanvas { first_selected: RuntimeCanvasEntityBinding::bind_in_world(&world, b[1]), sorting_order: 7, ..Default::default() };
+    log.apply(&mut world, batch(vec![edit(root, CanvasComponentEdit::Scaler(Some(scaler))), edit(root, CanvasComponentEdit::Canvas(Some(canvas)))])).unwrap();
+    let all = keys(&world, root).clone();
+    assert_eq!(all.len(), 6);
+    for key in crate::prefab_diff::EMBEDDED_SCALER_FIELDS {
+        assert!(all.contains(*key));
+        assert_eq!(key.parse::<PrefabFieldId>().unwrap().inspector_component(), Some("canvas_scaler"));
+    }
+    one(&mut log, &mut world, component(root, "canvas_scaler"));
+    assert_eq!(world.get::<CanvasScaler>(root), Some(&CanvasScaler::default()));
+    assert_eq!(canvas_target(&world, root), Some(b[1]));
+    assert_eq!(keys(&world, root), &BTreeSet::from(["ui_canvas.first_selected".into(), "ui_canvas.sorting_order".into()]));
+    log.undo(&mut world).unwrap();
+    assert_eq!(keys(&world, root), &all);
+    one(&mut log, &mut world, component(root, "ui_canvas"));
+    assert_eq!(world.get::<CanvasScaler>(root), Some(&scaler));
+    assert_eq!(canvas_target(&world, root), Some(a[1]));
+    assert_eq!(keys(&world, root).len(), 4);
+    log.undo(&mut world).unwrap();
+    assert_eq!(canvas_target(&world, root), Some(b[1]));
+    log.redo(&mut world).unwrap();
+    assert_eq!(canvas_target(&world, root), Some(a[1]));
+    assert_eq!(world.get::<CanvasScaler>(root), Some(&scaler));
+    assert!(keys(&world, b[0]).is_empty());
+}
+
+#[test]
 fn prefab_ordinary_edits_track_for_online_offline_noop_and_rollback() {
     let (mut world, a, b) = fixture();
     let root = a[0];

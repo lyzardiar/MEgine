@@ -198,7 +198,7 @@ fn unpack(world: &mut World, bits: u64) -> Result<InverseOp, TxError> {
 
 pub(super) fn clear_keys(record: &mut EntityRecord, key: &str, component: bool) {
     if let Some(link) = &mut record.prefab_link {
-        link.overridden_fields.retain(|field| field != key && !(component && field.strip_prefix(key).is_some_and(|suffix| suffix.starts_with('.'))));
+        link.overridden_fields.retain(|field| field != key && !(component && crate::prefab_diff::in_component_scope(field, key)));
     }
 }
 
@@ -211,7 +211,19 @@ fn revert_node(world: &mut World, bits: u64, key: &str, component: bool) -> Resu
     let map = source_ids(world, node.instance_root);
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     let mut after = before.clone();
-    copy_prefab_field(&mut after, &upstream, &map, &key)?;
+    if component && matches!(key.as_str(), "ui_canvas" | "canvas_scaler") && let (Some(local), Some(source)) = (before.ui_canvas, upstream.ui_canvas) {
+        let scaler = if key.as_str() == "ui_canvas" {
+            copy_prefab_field(&mut after, &upstream, &map, &key)?;
+            local
+        } else { source };
+        let canvas = after.ui_canvas.as_mut().ok_or(crate::prefab_diff::PrefabDiffError::ComponentMissing)?;
+        canvas.scale_mode = scaler.scale_mode;
+        canvas.reference_resolution = scaler.reference_resolution;
+        canvas.match_width_or_height = scaler.match_width_or_height;
+        canvas.scale_factor = scaler.scale_factor;
+    } else {
+        copy_prefab_field(&mut after, &upstream, &map, &key)?;
+    }
     clear_keys(&mut after, key.as_str(), component);
     change_record(world, entity, before, after)
 }

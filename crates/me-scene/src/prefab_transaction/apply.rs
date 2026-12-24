@@ -544,7 +544,7 @@ fn revert_variant_fields(variant: &RegisteredPrefabVariant, original: &PrefabAss
 fn in_scope(scope: &PrefabApplyScope, key: &str) -> bool {
     match scope {
         PrefabApplyScope::Field(field) => field.as_str() == key,
-        PrefabApplyScope::Component(component) => within(key, component.as_str()),
+        PrefabApplyScope::Component(component) => crate::prefab_diff::in_component_scope(key, component.as_str()),
         PrefabApplyScope::Instance => true,
     }
 }

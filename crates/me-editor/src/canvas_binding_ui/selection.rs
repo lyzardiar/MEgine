@@ -1,6 +1,6 @@
 //! Canvas root and scaler fields shared by every inspected entity.
 use super::*;
-use crate::insp_widgets::{checkbox_value, property_message, property_rows};
+use crate::insp_widgets::property_message;
 use crate::inspector_2d::{compact_pair, section, selection::{apply, disable_last, enabled}};
 use crate::inspector_actions::transforms::MIXED;
 use me_scene::RuntimeCanvasEntityBinding as NavBinding;
@@ -8,7 +8,6 @@ use me_ui::icons::lucide as ic;
 
 const CAMERA: &str = "CanvasCameraPickBtn";
 const SCALE: &str = "CanvasScaleModePickBtn";
-const SEND: &str = "CanvasSendNavToggle";
 const AUTO: &str = "CanvasBindFirstFocusableBtn";
 const CLEAR: &str = "CanvasClearFirstSelectedBtn";
 
@@ -62,7 +61,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let render = mode == Mode::ScreenSpaceCamera;
             let caption = match camera(state, app) {
                 None => MIXED.into(),
-                Some(Binding::Unassigned) => if render { "None (Camera Required)" } else { "None (Auto)" }.into(),
+                Some(Binding::Unassigned) => if render { "None (Required)" } else { "None (Auto)" }.into(),
                 Some(Binding::Entity { entity, stable_id }) if world.get_entity(entity).is_ok() => camera_label(world, entity, stable_id),
                 Some(Binding::Entity { stable_id, .. } | Binding::Missing(stable_id)) => format!("Missing Camera (ID #{stable_id})"),
             };
@@ -70,15 +69,19 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
             let (id, label) = if render { ("PlaneDistance", "Plane Distance") } else { ("WorldPpu", "World PPU") };
             numeric(tree, app, state, body, id, label);
         }
-        let toggle = |tree: &mut UiTree, id: &str, title: &str, value| {
-            let row = property_rows(tree, body, &format!("{id}_Row"), title, 22.0, 4.0).1;
-            let control = checkbox_value(tree, id, value, enabled(state, app, id));
-            tree.add_child(row, control);
-        };
-        if !has_world { toggle(tree, PIXEL_TOGGLE, "Pixel Perfect", shared(state, app, |c| c.pixel_perfect)); }
+        if !has_world { root_toggle(tree, body, PIXEL_TOGGLE, shared(state, app, |c| c.pixel_perfect), enabled(state, app, PIXEL_TOGGLE)); }
         numeric(tree, app, state, body, "CanvasSortOrder", "Sort Order");
-        toggle(tree, SEND, "Send Navigation Events", shared(state, app, |c| c.send_navigation_events));
-        let row = property_rows(tree, body, "CanvasFirstSelectedActions", "First Selected", 138.0, 4.0).1;
+        root_toggle(tree, body, SEND, shared(state, app, |c| c.send_navigation_events), enabled(state, app, SEND));
+        let caption = match shared(state, app, |c| c.first_selected) {
+            None => MIXED.into(),
+            Some(NavBinding::Unassigned) => "None (Lazy Wake)".into(),
+            Some(binding) => binding.resolve(world).map_or_else(|| "Missing".into(), |e| crate::canvas_nav_actions::target_label(world, e)),
+        };
+        let row = property_row(tree, body, "CanvasFirstSelectedRow", "First Selected");
+        let status = kit::text_grow(tree, "CanvasFirstSelected::value", &caption, 12.0, pk::HI, FontKind::Sans);
+        tree.add_child(row, status);
+        let row = kit::row(tree, "CanvasFirstSelectedActions", 24.0, 4.0, [0.0; 2]);
+        tree.add_child(body, row);
         for (id, title) in [(AUTO, "Auto Assign"), (CLEAR, "Clear")] {
             action(tree, state, row, id, title);
             if !enabled(state, app, id) { disable_last(tree, row); }

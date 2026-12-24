@@ -224,7 +224,7 @@ pub(crate) fn rescan_sources(state: &mut EditorState, app: &mut App) {
 
 fn fallback(state: &mut EditorState, key: &str, component: bool) {
     let target = if component { component_fold(key) }
-        else { field_controls(key).into_iter().next().or_else(|| key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)) };
+        else { field_controls(key).into_iter().next().or_else(|| key.parse::<PrefabFieldId>().ok()?.inspector_component().and_then(component_fold)) };
     if let Some(target) = target { focus(state, target); }
 }
 
@@ -242,7 +242,7 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
     }
     state.hierarchy_search.clear();
     state.select_entity(Some(entity), app);
-    let fold = key.parse::<PrefabFieldId>().ok().and_then(|key| key.component_key().and_then(component_fold));
+    let fold = key.parse::<PrefabFieldId>().ok().and_then(|key| key.inspector_component().and_then(component_fold));
     if let Some(fold) = fold {
         if fold == "Fold_Transform" { state.fold_transform = false; }
         else if let Some(crate::state::CompKind::GraphicEffect(kind)) = crate::inspector_actions::comp_from_trigger(&fold) {

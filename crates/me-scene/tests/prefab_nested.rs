@@ -63,6 +63,35 @@ fn refresh(world: &mut World, project: &Path) {
 }
 
 #[test]
+fn nested_canvas_and_scaler_revert_separately_and_survive_reopen() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let mut root = record(1, None);
+    root.rect_transform = Some(RectTransform::default());
+    root.ui_canvas = Some(SerializedUiCanvas::default());
+    let child = source(project, "Canvas", &prefab("Canvas", vec![root]));
+    let bytes = fs::read(project.join(&child.path)).unwrap();
+    let parent = source(project, "Host", &prefab("Host", vec![record(1, None)]));
+    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
+    let member = workspace.insert_position(&child, 1, 0, [0.0; 3]).unwrap();
+    let values = |workspace: &NestedPrefabWorkspace| {
+        let canvas = workspace.authored().entities.iter().find(|r| r.stable_id == member).unwrap().ui_canvas.unwrap();
+        (canvas.sorting_order, canvas.scale_factor)
+    };
+    workspace.set_field(member, &"ui_canvas.sorting_order".parse().unwrap(), Some(&PrefabFieldValue::new(&7_i32).unwrap())).unwrap();
+    workspace.set_field(member, &"ui_canvas.scale_factor".parse().unwrap(), Some(&PrefabFieldValue::new(&2.5_f32).unwrap())).unwrap();
+    workspace.revert(NestedRevertScope::Component { member, component: "ui_canvas".parse().unwrap() }).unwrap();
+    assert_eq!(values(&workspace), (0, 2.5));
+    assert!(workspace.undo());
+    assert_eq!(values(&workspace), (7, 2.5));
+    workspace.revert(NestedRevertScope::Component { member, component: "canvas_scaler".parse().unwrap() }).unwrap();
+    assert_eq!(values(&workspace), (7, 1.0));
+    workspace.save().unwrap();
+    assert_eq!(values(&NestedPrefabWorkspace::open(project, &parent).unwrap()), (7, 1.0));
+    assert_eq!(fs::read(project.join(&child.path)).unwrap(), bytes);
+}
+
+#[test]
 fn nested_prefab_capture_projection_revert_apply_and_recovery() {
     let scratch = Scratch::new();
     let project = &scratch.0;

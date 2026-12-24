@@ -152,6 +152,7 @@ fn first_selected_uses_local_children_or_cancels_the_entire_change() {
     assert_eq!(crate::canvas_nav_actions::first_focusable(&p.app, &[a, b]).get(&a), Some(&left));
     p.click("CanvasBindFirstFocusableBtn");
     assert_eq!(p.history(), (0, 0));
+    assert_eq!(text(&p.tree(), "CanvasFirstSelected::value"), "None (Lazy Wake)");
     p.app.world.entity_mut(right).insert(button(b));
     layout(&mut p);
     for child in [left, right] {
@@ -165,8 +166,10 @@ fn first_selected_uses_local_children_or_cancels_the_entire_change() {
     p.click("CanvasBindFirstFocusableBtn");
     assert_eq!(p.history(), (1, 0));
     assert_eq!([a, b].map(|e| canvas(&p, e).first_selected.target()), [Some(left), Some(right)]);
+    assert_eq!(text(&p.tree(), "CanvasFirstSelected::value"), "—");
     p.click("CanvasClearFirstSelectedBtn");
     assert_eq!([a, b].map(|e| canvas(&p, e).first_selected), [Binding::Unassigned; 2]);
+    assert_eq!(text(&p.tree(), "CanvasFirstSelected::value"), "None (Lazy Wake)");
     p.undo();
     assert_eq!([a, b].map(|e| canvas(&p, e).first_selected.target()), [Some(left), Some(right)]);
 }
