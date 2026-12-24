@@ -16,6 +16,7 @@ pub(super) struct ClipClock {
     time: f64,
     roundoff: f64,
     cycles: f64,
+    at_reverse_end: bool,
 }
 
 impl ClipClock {
@@ -25,10 +26,15 @@ impl ClipClock {
 
     fn advance(&mut self, step: f64, duration: f64, looping: bool) -> bool {
         if step == 0.0 { return false; }
+        let was_reverse_end = std::mem::take(&mut self.at_reverse_end);
+        if looping && duration > 0.0 && was_reverse_end {
+            self.cycles += 1.0;
+        }
+        let start = if looping && duration > 0.0 && step < 0.0 && self.time == 0.0 { duration } else { self.time };
         // Compensate repeated substep additions so exact key and loop boundaries stay exact.
         let adjusted = step - self.roundoff;
-        let mut next = self.time + adjusted;
-        self.roundoff = (next - self.time) - adjusted;
+        let mut next = start + adjusted;
+        self.roundoff = (next - start) - adjusted;
         // A rational host interval such as 1/60 still has representation error in f64.
         let tolerance = 2.0 * f64::EPSILON * duration;
         if step < -tolerance && next.abs() <= tolerance {
@@ -40,8 +46,14 @@ impl ClipClock {
         }
         self.time = next;
         if looping && duration > 0.0 {
-            if next < 0.0 || (step > 0.0 && next >= duration) {
+            if step < 0.0 && next <= 0.0 {
                 self.cycles += next.div_euclid(duration).abs();
+                self.time = next.rem_euclid(duration);
+                self.at_reverse_end = self.time == 0.0;
+                return true;
+            }
+            if step > 0.0 && next >= duration {
+                self.cycles += next.div_euclid(duration);
                 self.time = next.rem_euclid(duration);
                 return true;
             }
@@ -196,7 +208,7 @@ impl AnimatorStateMachine {
         let crossed_loop = self.advance_skin_clocks(dt, duration, looping);
         self.publish_controller_time(controller, duration);
         let mut exit_time = f64::from(controller.normalized_time);
-        if finite(self.speed) * finite(speed) < 0.0 { exit_time = 1.0 - exit_time; }
+        if duration > 0.0 && finite(self.speed) * finite(speed) < 0.0 { exit_time = 1.0 - exit_time; }
         let elapsed = self.skin.clock.cycles + exit_time;
         if crossed_loop { exit_time = 1.0; }
         if let Some(index) = controller.take_matching_transition(exit_time, elapsed) {

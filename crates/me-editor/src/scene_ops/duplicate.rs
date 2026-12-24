@@ -71,6 +71,12 @@ impl EditorState {
             self.log("WARN", "Cannot paste under a locked GameObject");
             return;
         }
+        if let Some(e) = parent.filter(|&e| prefab_ops::child_locked(app, e))
+            .or_else(|| parent.is_none().then(|| tree.root_parents().find(|&e| prefab_ops::child_locked(app, e))).flatten())
+        {
+            prefab_ops::topology_feedback(self, e);
+            return;
+        }
         let mut names: HashMap<Option<Entity>, HashSet<String>> = HashMap::new();
         let mut existing = app.world.query_filtered::<(&SceneName, Option<&ParentEntity>), With<LocalTransform>>();
         for (name, p) in existing.iter(&app.world) {

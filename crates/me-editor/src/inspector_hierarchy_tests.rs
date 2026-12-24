@@ -514,3 +514,75 @@ fn clipboard_and_history_follow_reallocated_parents_and_joint_targets_through_pl
     assert!(matches!(p.app.world.get::<FixedJoint3D>(next).unwrap().connected_body,
         RuntimeBodyBinding::Entity { entity, .. } if entity == target));
 }
+
+fn linked_prefab_pair(p: &mut Probe) -> (Entity, Entity) {
+    let tpl_root = p.object("PrefabRoot");
+    let tpl_child = p.object("PrefabChild");
+    p.app.world.entity_mut(tpl_child).insert(ParentEntity(tpl_root));
+    let scene = me_scene::capture_scene_document(&mut p.app.world, "Template");
+    let entities = [tpl_root, tpl_child].map(|e| {
+        let id = me_scene::scene_record_id(&p.app.world, e).unwrap();
+        scene.entities.iter().find(|record| record.stable_id == id).unwrap().clone()
+    });
+    p.app.world.despawn(tpl_child);
+    p.app.world.despawn(tpl_root);
+    let prefab = me_scene::PrefabAsset { schema_version: me_scene::SCENE_SCHEMA_VERSION, name: "Template".into(), entities: entities.to_vec() };
+    let source = me_scene::PrefabSourceRef { guid: None, path: "assets/Test.prefab.ron".into() };
+    let nodes = me_scene::instantiate_linked_prefab(&mut p.app.world, &prefab, source, me_base::Vec3::ZERO).unwrap();
+    (nodes[0], nodes[1])
+}
+
+#[test]
+fn delete_key_allows_deleting_prefab_with_child_active_and_blocks_child_alone() {
+    let mut p = Probe::empty(320.0);
+    let (root, child) = linked_prefab_pair(&mut p);
+    p.state.focus_panel = FocusPanel::Hierarchy;
+    p.state.select_entities(crate::selection::Selection::group(vec![root, child]), &p.app);
+    assert_eq!(p.state.selected, Some(child));
+    p.tap(KeyCode::Delete);
+    assert!(p.app.world.get_entity(root).is_err());
+    assert!(p.app.world.get_entity(child).is_err());
+    assert_eq!(p.history(), (1, 0));
+    p.undo();
+    let root = p.named("PrefabRoot");
+    let child = p.named("PrefabChild");
+    p.state.prefab_ui.lock_notice = None;
+    p.state.select_entity(Some(child), &p.app);
+    p.tap(KeyCode::Delete);
+    assert!(p.app.world.get_entity(root).is_ok());
+    assert!(p.app.world.get_entity(child).is_ok());
+    assert_eq!(p.state.prefab_ui.lock_notice.map(|(e, _)| e), Some(child));
+    assert_eq!(p.history(), (0, 1));
+}
+
+#[test]
+fn paste_and_duplicate_respect_prefab_child_topology_lock() {
+    let mut p = Probe::empty(320.0);
+    let (root, child) = linked_prefab_pair(&mut p);
+    let source = p.object("Source");
+    let attached = p.object("Attached");
+    p.app.world.entity_mut(attached).insert(ParentEntity(child));
+    p.state.focus_panel = FocusPanel::Hierarchy;
+    p.state.select_entity(Some(source), &p.app);
+    p.shortcut(KeyCode::KeyC);
+    p.state.prefab_ui.lock_notice = None;
+    p.state.select_entity(Some(child), &p.app);
+    p.key(KeyCode::KeyV, ModifiersState::CONTROL | ModifiersState::SHIFT, None);
+    assert_eq!(p.state.prefab_ui.lock_notice.map(|(e, _)| e), Some(child));
+    assert_eq!(p.history(), (0, 0));
+    assert_eq!(p.children_of(child), [attached]);
+    p.state.prefab_ui.lock_notice = None;
+    p.state.select_entity(Some(attached), &p.app);
+    p.shortcut(KeyCode::KeyD);
+    assert_eq!(p.state.prefab_ui.lock_notice.map(|(e, _)| e), Some(child));
+    assert_eq!(p.history(), (0, 0));
+    assert_eq!(p.children_of(child), [attached]);
+    p.state.prefab_ui.lock_notice = None;
+    p.state.select_entity(Some(root), &p.app);
+    p.key(KeyCode::KeyV, ModifiersState::CONTROL | ModifiersState::SHIFT, None);
+    let pasted = p.state.selected.unwrap();
+    assert_eq!(p.parent(pasted), Some(root));
+    assert_eq!(p.object_name(pasted), "Source");
+    assert_eq!(p.history(), (1, 0));
+    assert!(p.state.prefab_ui.lock_notice.is_none());
+}

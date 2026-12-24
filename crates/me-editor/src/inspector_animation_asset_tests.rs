@@ -314,3 +314,34 @@ fn shared_animation_drop_keeps_pinned_targets_and_rejects_stale_or_locked_groups
     p.undo();
     for e in pair { assert_eq!(p.app.world.get::<AnimatorController>(e), Some(&AnimatorController::default())); }
 }
+
+#[cfg(windows)]
+#[test]
+fn save_authored_accepts_existing_lowercase_directories_on_windows() {
+    let mut p = timeline();
+    let project = p.project();
+    let animations = project.0.join("assets/animations");
+    let materials = project.0.join("assets/materials");
+    fs::create_dir(&animations).unwrap();
+    fs::create_dir(&materials).unwrap();
+    p.app.world.entity_mut(p.entity).insert((
+        me_scene::SceneName("Lowercase".into()),
+        AnimatorController { controller_name: "LowerCtrl".into(), ..Default::default() },
+        me_render::MeshRenderer::default(),
+    ));
+    p.command("TlSaveAssetBtn");
+    let tl = p.state.selected_asset.clone().unwrap();
+    assert_eq!(tl, animations.join("Lowercase.timeline.ron"));
+    assert_eq!(meta(&tl).importer, ImporterKind::Raw);
+    p.command("AnimSaveAssetBtn");
+    let ctrl = p.state.selected_asset.clone().unwrap();
+    assert_eq!(ctrl, animations.join("LowerCtrl.controller.ron"));
+    assert_eq!(meta(&ctrl).importer, ImporterKind::AnimatorController);
+    p.state.save_material_from_entity(&p.app);
+    let mat = p.state.selected_asset.clone().unwrap();
+    assert_eq!(mat, materials.join("Lowercase.mat.ron"));
+    assert_eq!(meta(&mat).importer, ImporterKind::Material);
+    assert!(!p.state.console_logs.iter().any(|entry| {
+        entry.message.contains("Invalid Animations directory") || entry.message.contains("Invalid Materials directory")
+    }));
+}

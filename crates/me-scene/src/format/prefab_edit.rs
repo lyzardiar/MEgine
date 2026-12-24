@@ -93,6 +93,7 @@ pub(crate) fn apply_record_patch(
         let mut mesh = after.mesh.as_ref().map(materialize_mesh);
         if after.skinned_mesh_3d.is_some() && let (Some(live), Some(mesh)) = (owner.get::<MeshRenderer>(), &mut mesh) { mesh.mesh_id = live.mesh_id; }
         put(&mut owner, mesh);
+        put(&mut owner, after.mesh.as_ref().map(|m| &m.maps).filter(|maps| !maps.is_empty()).cloned());
     }
     component!(camera);
     component!(navmesh_surface_3d);
@@ -202,4 +203,7 @@ pub(crate) fn apply_record_patch(
     if before.animation_player_2d != after.animation_player_2d { put(&mut owner, player); }
     if scripts_changed { put::<ScriptComponents>(&mut owner, scripts); }
     if link_changed { put(&mut owner, link); }
+    if before.animator != after.animator {
+        crate::skinning_3d::invalidate_skinning_instance(world, entity);
+    }
 }

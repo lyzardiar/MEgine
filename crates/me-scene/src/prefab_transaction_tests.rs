@@ -371,3 +371,73 @@ fn prefab_grid_layout_and_invalid_size_repair_track_and_undo() {
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<Grid2D>(grid).unwrap().cell_size, [1.0, 0.5]);
 }
+
+#[test]
+fn prefab_mesh_material_maps_sync_on_override_revert_undo_redo_and_reconcile() {
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Mesh.prefab.ron".into() };
+    let state = PrefabSourceState::Resolved {
+        resolved_guid: None,
+        resolved_path: source.path.clone(),
+        source_schema_version: SCENE_SCHEMA_VERSION,
+    };
+    let mesh = me_render::MeshRenderer { albedo_tex: 5, normal_tex: 6, orm_tex: 7, ..Default::default() };
+    let mut root_record = record(1, "Mesh", "");
+    root_record.mesh = Some(crate::format::SerializedMeshRenderer::from(&mesh));
+    let mut prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "MeshPrefab".into(), entities: vec![root_record] };
+    let mut world = World::new();
+    let entity = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::ZERO).unwrap()[0];
+    let mut log = TransactionLog::default();
+
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().normal_tex, 6);
+
+    let normal_ref = crate::TextureReference { path: "assets/normal.png".into(), guid: Some(me_base::AssetGuid([2; 16])) };
+    one(&mut log, &mut world, SceneOp::SetPrefabField {
+        entity_bits: entity.to_bits(),
+        field_key: "mesh.normal_tex".into(),
+        value: Some(PrefabFieldValue::new(&normal_ref).unwrap()),
+    });
+    assert_eq!(world.get::<crate::MaterialMaps>(entity).and_then(|maps| maps.normal.as_deref()), Some(&normal_ref));
+    let live = world.get::<me_render::MeshRenderer>(entity).unwrap();
+    assert_eq!((live.albedo_tex, live.normal_tex, live.orm_tex), (5, 0, 7));
+    assert!(keys(&world, entity).contains("mesh.normal_tex"));
+
+    one(&mut log, &mut world, field(entity, "mesh.normal_tex"));
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    let live = world.get::<me_render::MeshRenderer>(entity).unwrap();
+    assert_eq!((live.albedo_tex, live.normal_tex, live.orm_tex), (5, 6, 7));
+    assert!(keys(&world, entity).is_empty());
+
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<crate::MaterialMaps>(entity).and_then(|maps| maps.normal.as_deref()), Some(&normal_ref));
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().normal_tex, 0);
+
+    log.redo(&mut world).unwrap();
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().normal_tex, 6);
+
+    let base_ref = crate::TextureReference { path: "assets/base.png".into(), guid: Some(me_base::AssetGuid([3; 16])) };
+    prefab.entities[0].mesh.as_mut().unwrap().maps.base = Some(Box::new(base_ref.clone()));
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert_eq!(world.get::<crate::MaterialMaps>(entity).and_then(|maps| maps.base.as_deref()), Some(&base_ref));
+    let live = world.get::<me_render::MeshRenderer>(entity).unwrap();
+    assert_eq!((live.albedo_tex, live.normal_tex, live.orm_tex), (0, 6, 7));
+
+    prefab.entities[0].mesh.as_mut().unwrap().maps.base = None;
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+    assert_eq!(world.get::<me_render::MeshRenderer>(entity).unwrap().albedo_tex, 5);
+
+    prefab.entities[0].mesh.as_mut().unwrap().maps.base = Some(Box::new(base_ref));
+    world.resource_mut::<PrefabSourceRegistry>().remember(source.clone(), state.clone(), prefab.clone());
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert!(world.get::<crate::MaterialMaps>(entity).is_some());
+
+    prefab.entities[0].mesh = None;
+    world.resource_mut::<PrefabSourceRegistry>().remember(source, state, prefab);
+    reconcile_live_prefabs(&mut world).unwrap();
+    assert!(world.get::<me_render::MeshRenderer>(entity).is_none());
+    assert!(world.get::<crate::MaterialMaps>(entity).is_none());
+}

@@ -198,3 +198,57 @@ fn skinning_3d_copy_rebind_undo_and_redo_resample() {
     sync_skinning_3d(&mut world, &fixture.0, None);
     assert_eq!(world.query::<&SkinnedMesh3D>().iter(&world).filter(|binding| binding.model_guid == another.guid).count(), 1);
 }
+
+#[test]
+fn skinning_3d_prefab_animator_override_revert_undo_redo_resamples() {
+    let fixture = Fixture::new();
+    let model = fixture.model("Arm", 1.0);
+    let mut controller = AnimatorController::default_locomotion();
+    controller.states[0].motion = "Move".into();
+
+    let mut author = World::new();
+    author.spawn((LocalTransform::IDENTITY, binding(&model, 0.25), controller.clone()));
+    let scene = capture_scene_document(&mut author, "SkinnedPrefab");
+    let prefab = crate::PrefabAsset {
+        schema_version: crate::format::SCENE_SCHEMA_VERSION,
+        name: "SkinnedPrefab".into(),
+        entities: scene.entities,
+    };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Skinned.prefab.ron".into() };
+    let mut world = World::new();
+    let entity = crate::instantiate_linked_prefab(&mut world, &prefab, source, me_base::Vec3::ZERO).unwrap()[0];
+    let mut log = TransactionLog::default();
+
+    let has_clip_missing = |world: &World| {
+        skinning_issues(world, entity).iter().any(|issue| issue.code == "ClipMissing")
+    };
+
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(!has_clip_missing(&world));
+    assert_eq!(pose(&world, entity), 0.25);
+
+    controller.states[0].motion = "MissingClip".into();
+    let override_op = SceneOp::SetPrefabField {
+        entity_bits: entity.to_bits(),
+        field_key: "animator.states".into(),
+        value: Some(crate::prefab_diff::PrefabFieldValue::new(&controller.states).unwrap()),
+    };
+    log.apply(&mut world, TransactionBatch { label: "Override Animator".into(), ops: vec![override_op] }).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(has_clip_missing(&world));
+
+    let revert_op = SceneOp::RevertPrefabComponent { entity_bits: entity.to_bits(), component_key: "animator".into() };
+    log.apply(&mut world, TransactionBatch { label: "Revert Animator".into(), ops: vec![revert_op] }).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(!has_clip_missing(&world));
+    assert_eq!(pose(&world, entity), 0.25);
+
+    log.undo(&mut world).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(has_clip_missing(&world));
+
+    log.redo(&mut world).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(!has_clip_missing(&world));
+    assert_eq!(pose(&world, entity), 0.25);
+}

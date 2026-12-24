@@ -25,7 +25,11 @@ impl EditorState {
         let dir = self.assets_root.join(folder);
         std::fs::create_dir_all(&dir).map_err(|err| err.to_string())?;
         let root = self.assets_root.canonicalize().map_err(|err| err.to_string())?;
-        if dir.canonicalize().map_err(|err| err.to_string())? != root.join(folder) { return Err(format!("Invalid {folder} directory")); }
+        let canon = dir.canonicalize().map_err(|err| err.to_string())?;
+        let actual = canon.file_name().and_then(|n| n.to_str()).filter(|n| {
+            canon.parent() == Some(root.as_path()) && if cfg!(windows) { n.eq_ignore_ascii_case(folder) } else { *n == folder }
+        }).ok_or_else(|| format!("Invalid {folder} directory"))?;
+        let dir = self.assets_root.join(actual);
         let name = if name.to_ascii_lowercase().ends_with(suffix) { &name[..name.len() - suffix.len()] } else { name };
         let stem = stem(name, fallback);
         for index in 1.. {
