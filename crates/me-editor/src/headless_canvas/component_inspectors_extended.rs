@@ -1,18 +1,8 @@
 //! Offscreen verification for extended Inspector components and 1.5x HiDPI rendering.
-use super::{Verification, find_named_rect};
+use super::{Verification, auto_layout::node, find_named_rect};
 use crate::state::{FocusPanel, FocusedInput};
 use me_ui::{DockNode, DockTab, SplitAxis, UiRect};
 use std::path::Path;
-
-const KEY_CASES: &[&str] = &[
-    "DirLight",
-    "Skinned3D",
-    "LODGroup",
-    "SpriteSkinIK2D",
-    "Nav3D",
-    "Effectors2D_A",
-    "UiEventDrag",
-];
 
 #[test]
 #[ignore = "offscreen extended component Inspector & HiDPI screenshots require a GPU"]
@@ -26,7 +16,7 @@ fn component_inspectors_extended_offscreen() {
         .unwrap();
 }
 
-fn inspector_width(editor: &mut Verification, width: f32) {
+pub(super) fn inspector_width(editor: &mut Verification, width: f32) {
     let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
     let span = editor.dimensions[0] as f32 / editor.state.ui_scale_factor.max(0.5)
         - crate::dock_host::DOCK_SPLIT_PX;
@@ -222,7 +212,6 @@ fn verify_extended_and_hidpi() {
     let mut panel_captures = 0usize;
     for width in [200.0_f32, 320.0, 440.0] {
         inspector_width(&mut editor, width);
-        let capture_width = (width - 320.0).abs() < 0.1;
         for (name, entity, required) in cases {
             editor.state.selected = Some(entity);
             editor.state.insp_scroll = 0.0;
@@ -246,14 +235,61 @@ fn verify_extended_and_hidpi() {
                     "{name}@{width} {id}: out of horizontal bounds {r:?} vs {outer:?}"
                 );
             }
-            width_checks += 1;
-
-            if capture_width || KEY_CASES.contains(&name) {
-                let panel_path = output.join(format!("{name}-{width}.png"));
-                let frame = editor.capture_tree(&tree, None, &panel_path).unwrap();
-                crop_panel(&frame, outer, tree.scale_factor, &panel_path);
-                panel_captures += 1;
+            let header_switches: &[(&str, &str)] = match name {
+                "Anim2D" => &[("Fold_AnimPlayer2D", "Chk_Anim2dEnabled")],
+                "SpriteSkinIK2D" => &[("Fold_SpriteSkin2D", "Chk_Skin2dEnabled"), ("Fold_SpriteIk2D", "Chk_Ik2dEnabled")],
+                "VirtualCam2D" => &[("Virtual2D_Fold", "Virtual2D_CameraEnabled")],
+                "Effectors2D_B" => &[("P2FoldComposite", "P2CompositeEnabled")],
+                _ => &[],
+            };
+            for &(header, switch) in header_switches {
+                let [h, s] = [header, switch].map(|id| node(&tree, id).computed_rect);
+                assert!(s.height >= 14.0 && s.y >= h.y && s.y + s.height <= h.y + h.height && (h.x..=h.x + 32.0).contains(&s.x), "{name}@{width} {switch}: {h:?} {s:?}");
             }
+            if name == "UiVirtualNav" {
+                for i in [0, 1, 6, 7, 8] {
+                    let id = crate::inspector_virtual_list_actions::FIELDS[i].0;
+                    let field = node(&tree, id).computed_rect;
+                    let value = node(&tree, &format!("{id}::value")).computed_rect;
+                    assert!(field.width >= 76.0 && value.width >= 64.0 && field.x + field.width <= body.x + body.width + 0.5, "{id}@{width}: {field:?} {value:?}");
+                }
+            }
+            if name == "SpriteShape2D" {
+                let edit = node(&tree, "Btn_SpriteShapeEditSpline").computed_rect;
+                let (left, right) = if width == 200.0 { (8.0, 8.0) } else { (18.0, 12.0) };
+                assert!((edit.x - body.x - left).abs() <= 1.0 && (body.width - edit.width - left - right).abs() <= 1.0, "{name}@{width}: {edit:?} {body:?}");
+                for id in ["Input_ShapePtPosY", "Input_ShapeDetailTol", "Btn_ShapeDeletePoint", "Btn_ShapeOrderUp"] {
+                    let field = node(&tree, id).computed_rect;
+                    assert!(field.width >= 18.0 && field.x >= edit.x - 0.5 && field.x + field.width <= edit.x + edit.width + 0.5, "{id}@{width}: {field:?}");
+                }
+            }
+            if name == "Light2D" {
+                for prefix in ["Light2d", "Shadow2d"] {
+                    if width == 200.0 {
+                        assert!(node(&tree, &format!("Drop_{prefix}Layers")).computed_rect.width >= 120.0);
+                        continue;
+                    }
+                    for (i, (layer, rank)) in me_render::SORTING_LAYERS_2D.iter().enumerate() {
+                        let id = format!("Chk_{prefix}Layer_Inline_{i}");
+                        let label = node(&tree, &format!("{id}::lbl"));
+                        let number = node(&tree, &format!("{id}::rank"));
+                        let lead = node(&tree, &format!("{id}::lead"));
+                        if matches!(lead.kind, me_ui::WidgetKind::Icon { glyph: me_ui::icons::lucide::CHECK, .. }) {
+                            assert_eq!(lead.style.text_color, crate::theme_ext::pk::PINK);
+                            assert_eq!(label.style.text_color, crate::theme_ext::pk::HI);
+                            assert_eq!(number.style.text_color, crate::theme_ext::pk::TEXT);
+                        }
+                        let (text, order) = (label.computed_rect, number.computed_rect);
+                        assert!(text.width >= crate::kit::measure(layer, 12.0, me_ui::FontKind::Sans) && text.x + text.width <= order.x, "{id}@{width}: {text:?} {order:?}");
+                        assert!(order.width >= crate::kit::measure(&format!("{rank:+}"), 10.5, me_ui::FontKind::Mono) && order.x + order.width <= body.x + body.width + 0.5, "{id}@{width}: {order:?}");
+                    }
+                }
+            }
+            width_checks += 1;
+            let panel_path = output.join(format!("{name}-{width}.png"));
+            let frame = editor.capture_tree(&tree, None, &panel_path).unwrap();
+            crop_panel(&frame, outer, tree.scale_factor, &panel_path);
+            panel_captures += 1;
         }
     }
 

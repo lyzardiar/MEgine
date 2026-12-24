@@ -648,7 +648,7 @@ def inspector_replay(editor, root, report):
     add("redo", preview=None, issue="Missing reference", undo=8)
     add("undo", preview=MID, preview_step=2, undo=7)
     add("click:Duration")
-    add("text:100", focus=focused("Duration"), duration_label="Blend Ticks  100", same_scene=True)
+    add("text:100", focus=focused("Duration"), duration_label="100", same_scene=True)
     entry = len(checks) - 1
     add("play", steps=1, focus=focused("Fold"), readonly="Read only · Play", playing=True, paused=False, blend_ticks=4, undo=7, runtime_undo=0, preview_closed=True)
     add("observe", steps=1, events=(action("priority", id=A, value=12),), readonly="Read only · Play", status="Virtual10 (#10) · 0/4 ticks")
@@ -746,6 +746,11 @@ def inspector_replay(editor, root, report):
             elif key in ("readonly", "issue", "duration_label"):
                 control = controls[{"readonly": "ReadOnly", "issue": "Issue1", "duration_label": "Duration"}[key]]
                 exact(control["text"], value, f"{here} {key}")
+                if key == "duration_label":
+                    caption = controls["Duration::Row::lbl"]
+                    exact(caption["text"], "Blend Ticks", f"{here} duration caption")
+                    x, _, width, _ = caption["rect"]
+                    need(visible(caption["rect"], ui["body"]) and caption["text_width"] <= width and x + width <= control["rect"][0], f"{here} clipped or overlapping duration caption")
                 if key == "readonly" or "readonly" in expected:
                     need(visible(control["rect"], ui["body"]), f"{here} clipped {key}")
             elif key == "focus":

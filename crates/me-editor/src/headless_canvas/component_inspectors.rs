@@ -1,5 +1,5 @@
 //! Exercise real editor layout and GPU paint at three dock widths.
-use super::{Verification, auto_layout::{click, key, node, reveal}, find_named_rect};
+use super::{Verification, auto_layout::{click, key, node, reveal}, component_inspectors_extended::inspector_width, find_named_rect};
 use winit::keyboard::{KeyCode, ModifiersState};
 use me_ui::{DockNode, DockTab, SplitAxis};
 
@@ -8,12 +8,6 @@ use me_ui::{DockNode, DockTab, SplitAxis};
 fn component_inspectors_offscreen() {
     std::thread::Builder::new().name("component-inspectors".into()).stack_size(8 * 1024 * 1024)
         .spawn(verify_component_inspectors).unwrap().join().unwrap();
-}
-
-fn inspector_width(editor: &mut Verification, width: f32) {
-    let tabs = |id| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
-    let span = editor.dimensions[0] as f32 - crate::dock_host::DOCK_SPLIT_PX;
-    editor.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: (span - width) / span, first: tabs("scene_view"), second: tabs("inspector") };
 }
 
 fn verify_component_inspectors() {
@@ -229,6 +223,16 @@ fn verify_component_inspectors() {
             if name == "Effects" {
                 let [x, y, w] = ["CgeOffsetX", "CgeOffsetY", "CgeWidth"].map(|id| node(&tree, id).computed_rect);
                 assert!(x.width >= 64.0 && x.x == y.x && y.x == w.x && x.y + x.height <= y.y && y.y + y.height <= w.y);
+            }
+            if name == "Linear" {
+                let [header, check, menu] = ["Fold_LayoutGroup", "LayoutGroupEnableToggle", "CompMenu_LayoutGroup"].map(|id| node(&tree, id).computed_rect);
+                assert!(check.y >= header.y && check.y + check.height <= header.y + header.height && check.x + check.width < menu.x, "{width} {header:?} {check:?} {menu:?}");
+            }
+            if name == "Linear" && width == 200.0 {
+                let title = node(&tree, "Fold_LayoutGroup::title");
+                assert!(matches!(title.kind, me_ui::WidgetKind::Panel));
+                let [first, second] = ["Fold_LayoutGroup::lbl", "Fold_LayoutGroup::lbl::line_1"].map(|id| node(&tree, id).computed_rect);
+                assert!(first.height > 0.0 && first.y + first.height <= second.y && second.height > 0.0, "{first:?} {second:?}");
             }
             if name == "Grid" {
                 let label = node(&tree, "LayoutConstraintCountRow::lbl");
@@ -602,9 +606,17 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
         editor.controls.handle_ime_commit("stone surface", &mut editor.state);
         if map == MaterialMap::Base { editor.capture(&output.join("TexturePicker.png")).unwrap(); }
         key(&mut editor, KeyCode::Enter, ModifiersState::empty());
+        assert!(!crate::inspector_2d::sprite_browser::active(&editor.state), "{} picker still open after Enter", map.button());
+        assert!(map.layer(editor.app.world.get::<MeshRenderer>(entity).unwrap()) > 0, "{} did not apply the texture", map.button());
     }
     let assigned = *editor.app.world.get::<MeshRenderer>(entity).unwrap();
-    assert!(MaterialMap::ALL.into_iter().all(|map| map.layer(&assigned) > 0));
+    let assigned_maps = editor.app.world.get::<me_scene::MaterialMaps>(entity).unwrap().clone();
+    let guid = AssetMeta::read(&source, "", ImporterKind::TextureColor).unwrap().guid;
+    for map in MaterialMap::ALL {
+        let texture = assigned_maps.get_map(map).unwrap();
+        assert_eq!(texture.path, "assets/Stone/Surface.png");
+        assert_eq!(texture.guid, Some(guid));
+    }
     let scenes = ["Material.mscene.ron", "Material.mscene.bin"];
     for name in scenes { save_texture_scene(&mut editor, &project, name); }
     click(&mut editor, "SaveMatAssetBtn");
@@ -618,17 +630,28 @@ fn texture_roundtrip(mut editor: Verification, output: &std::path::Path) {
         key(&mut editor, KeyCode::Enter, ModifiersState::empty());
     }
     let meshes = |editor: &Verification| twins.map(|e| *editor.app.world.get::<MeshRenderer>(e).unwrap());
+    let maps = |editor: &Verification| twins.map(|e| editor.app.world.get::<me_scene::MaterialMaps>(e).cloned().unwrap_or_default());
     let before = meshes(&editor);
+    let cleared = maps(&editor);
+    assert!(cleared.iter().all(|m| *m == me_scene::MaterialMaps::default()));
     click(&mut editor, "MaterialPickBtn");
     editor.controls.handle_ime_commit("materials herosphere", &mut editor.state);
     key(&mut editor, KeyCode::Enter, ModifiersState::empty());
-    for (mesh, original) in meshes(&editor).into_iter().zip(before) {
+    // The picker and material importer can allocate different GPU layers for the same asset.
+    let applied = meshes(&editor);
+    let layers = |mesh: &MeshRenderer| MaterialMap::ALL.map(|map| map.layer(mesh));
+    assert_eq!(layers(&applied[0]), layers(&applied[1]));
+    for ((mesh, original), refs) in applied.into_iter().zip(before).zip(maps(&editor)) {
         assert_eq!(mesh.mesh_id, original.mesh_id);
-        assert_eq!(MaterialMap::ALL.map(|map| map.layer(&mesh)), MaterialMap::ALL.map(|map| map.layer(&assigned)));
+        assert!(layers(&mesh).into_iter().all(|layer| layer > 0));
+        assert_eq!(refs, assigned_maps);
     }
     editor.state.undo(&mut editor.app).unwrap();
     assert_eq!(meshes(&editor), before);
+    assert_eq!(maps(&editor), cleared);
     editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(meshes(&editor), applied);
+    assert_eq!(maps(&editor), [assigned_maps.clone(), assigned_maps]);
     let shared = ["Shared.mscene.ron", "Shared.mscene.bin"];
     for name in shared { save_texture_scene(&mut editor, &project, name); }
     let gpu = editor.gpu.clone();
