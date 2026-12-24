@@ -42,11 +42,23 @@ pub struct Presentation {
     project: PathBuf,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
     render_texture_index: me_asset::RenderTextureAssetIndex,
+    render_texture_index_scanned: bool,
 }
 
 type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>;
 
 fn scene_revision(app: &App) -> u64 { app.world.get_resource::<me_script::SceneSwitchQueue>().map_or(0, |queue| queue.revision) }
+
+fn has_component<T: me_ecs::bevy_ecs::prelude::Component>(world: &me_ecs::World) -> bool {
+    let Some(id) = world.components().component_id::<T>() else { return false };
+    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+}
+
+fn needs_render_textures(world: &mut me_ecs::World) -> bool {
+    has_component::<me_render::CameraTargetTexture>(world)
+        || (has_component::<UiImage>(world)
+            && world.query::<&UiImage>().iter(world).any(UiImage::has_render_texture))
+}
 
 use me_scene::mesh_textures::runtime::refresh_extracted_mesh_textures;
 
@@ -63,6 +75,13 @@ struct StagedPresentation {
 }
 
 pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &Path) -> Result<(), String> {
+    if !has_component::<me_render::sprite_skin::SharedSpriteSkeleton2D>(world)
+        && !has_component::<me_render::SpriteSkin2D>(world)
+        && !world.get_resource::<SpritePartRuntime2D>().is_some_and(|runtime| !runtime.is_empty())
+    {
+        world.insert_resource(SpritePartRuntime2D::default());
+        return Ok(());
+    }
     SpritePartRuntime2D::prepare(world, project);
     let faults = world.resource::<SpritePartRuntime2D>().binding_faults();
     if faults.is_empty() { return Ok(()); }
@@ -81,8 +100,16 @@ impl Presentation {
             crate::legacy_scene::load(app, &mut renderer, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
         }
-        let render_texture_index = me_asset::RenderTextureAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index)?;
+        let scan_rt = needs_render_textures(&mut app.world)
+            || app.world.contains_resource::<me_script::SceneSwitchQueue>();
+        let render_texture_index = if scan_rt {
+            me_asset::RenderTextureAssetIndex::scan(project).map_err(|error| error.to_string())?
+        } else {
+            me_asset::RenderTextureAssetIndex::default()
+        };
+        if scan_rt {
+            me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index)?;
+        }
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
         let mut mesh_textures = MeshTextureBindings::default();
@@ -92,16 +119,27 @@ impl Presentation {
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, project: project.to_path_buf(),
-            render_textures: Default::default(), render_texture_index })
+            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt })
     }
 
     pub(crate) fn prepare_canvas_fonts(app: &mut App, gpu: &GpuDevice, project: &Path) -> GlyphAtlas {
         let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
         if let Some(issue) = issue { tracing::warn!(%issue, "Player Canvas font settings use legacy fallback"); }
-        let fonts = me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {
-            tracing::warn!(%error, "Player Canvas font index is unavailable");
+        let needs_fonts = settings.default_font.is_some()
+            || !settings.fallback_fonts.is_empty()
+            || has_component::<me_scene::UiText>(&app.world)
+            || has_component::<me_scene::UiInputField>(&app.world)
+            || has_component::<me_scene::UiDropdown>(&app.world)
+            || has_component::<me_script::ScriptComponents>(&app.world)
+            || app.world.contains_resource::<me_script::SceneSwitchQueue>();
+        let fonts = if needs_fonts {
+            me_asset::FontAssetIndex::scan(project).unwrap_or_else(|error| {
+                tracing::warn!(%error, "Player Canvas font index is unavailable");
+                me_asset::FontAssetIndex::default()
+            })
+        } else {
             me_asset::FontAssetIndex::default()
-        });
+        };
         let mut text = GlyphAtlas::new(gpu, 2048);
         app.world.insert_resource(CanvasFontAssets::new(Arc::new(fonts), settings, gpu, &mut text));
         text
@@ -109,10 +147,14 @@ impl Presentation {
 
     fn load_scene_assets(app: &mut App, renderer: &mut SceneRenderer, assets: &mut Option<Result<SpriteAssets, String>>, project: &Path, headless: bool) -> Result<SceneSprites, String> {
         me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, Some(renderer)).map_err(|error| error.to_string())?;
-        SpriteRigAssets2D::prepare_player(&mut app.world, project, me_scene::scene_record_id).map_err(|faults| {
-            let details = serde_json::json!({ "code": "SpriteSkinPreflightFailed", "diagnostics": faults });
-            format!("SpriteSkin2D preflight failed: {details}")
-        })?;
+        if has_component::<me_render::SpriteSkin2D>(&app.world) {
+            SpriteRigAssets2D::prepare_player(&mut app.world, project, me_scene::scene_record_id).map_err(|faults| {
+                let details = serde_json::json!({ "code": "SpriteSkinPreflightFailed", "diagnostics": faults });
+                format!("SpriteSkin2D preflight failed: {details}")
+            })?;
+        } else {
+            app.world.insert_resource(SpriteRigAssets2D::default());
+        }
         Self::load_scene_2d_assets(&mut app.world, renderer, assets, project, headless)
     }
 
@@ -235,7 +277,14 @@ impl Presentation {
     }
 
     fn stage_scene(&mut self, scratch: &mut me_ecs::World, project: &Path) -> Result<StagedPresentation, String> {
-        me_ui_bridge::render_texture::validate_player(scratch, &self.render_texture_index)?;
+        let needs_rt = needs_render_textures(scratch);
+        if needs_rt && !self.render_texture_index_scanned {
+            self.render_texture_index = me_asset::RenderTextureAssetIndex::scan(project).map_err(|error| error.to_string())?;
+            self.render_texture_index_scanned = true;
+        }
+        if needs_rt {
+            me_ui_bridge::render_texture::validate_player(scratch, &self.render_texture_index)?;
+        }
         let mut mesh_textures = self.mesh_textures.clone();
         mesh_textures.stage(scratch, &mut self.renderer, project)?;
         let mut sprites = None;
@@ -384,15 +433,22 @@ impl Presentation {
         self.sprite_masks.sync(&self.project, &mut self.renderer, &mut self.assets, references, SceneRenderer::bind_sprite_mask_sample,
             |warning| tracing::debug!("{warning}"));
         let clock = tile_animation_clock(&app.world);
-        let mut scene = app.world.resource_mut::<ExtractedScene>();
-        scene.particle_draws_2d = particles;
-        scene.particle_draws_3d = particles_3d;
-        scene.tilemaps.set_animation_clock(Some(clock));
-        let scene = scene.clone();
-        let has_rt = me_ui_bridge::render_texture::has_bindings(&mut app.world);
+        {
+            let mut scene = app.world.resource_mut::<ExtractedScene>();
+            scene.particle_draws_2d = particles;
+            scene.particle_draws_3d = particles_3d;
+            scene.tilemaps.set_animation_clock(Some(clock));
+        }
+        let has_rt = needs_render_textures(&mut app.world);
         if has_rt || app.world.contains_resource::<me_render::RenderTextureFrameState>() {
+            let scanned_now = has_rt && !self.render_texture_index_scanned;
+            if scanned_now {
+                self.render_texture_index = me_asset::RenderTextureAssetIndex::scan(&self.project).map_err(|error| error.to_string())?;
+                self.render_texture_index_scanned = true;
+            }
+            let scene = app.world.resource::<ExtractedScene>().clone();
             let frame = app.world.resource::<me_app::Time>().frame_count;
-            if scene_changed {
+            if scene_changed || scanned_now {
                 me_ui_bridge::render_texture::validate_player(&mut app.world, &self.render_texture_index)?;
                 self.render_textures.invalidate();
             }

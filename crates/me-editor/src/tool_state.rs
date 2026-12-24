@@ -209,16 +209,15 @@ pub struct PlayModeRuntimeBackup {
 }
 
 impl PlayModeRuntimeBackup {
-    pub fn capture(app: &App, selected: Option<Entity>) -> Self {
+    pub fn capture(app: &mut App, selected: Option<Entity>) -> Self {
         let mut out = Self {
             selected_stable_id: selected.map(|e| e.to_bits()),
             ..Default::default()
         };
-        for arch in app.world.archetypes().iter() {
-            for ent in arch.entities() {
-                let e = ent.id();
-                let bits = e.to_bits();
-                if let Some(config) = app.world.get::<me_vfx::ParticleSystem2D>(e) { out.particles.push((bits, config.clone())); }
+        if app.world.components().component_id::<me_vfx::ParticleSystem2D>().is_some() {
+            let mut query = app.world.query::<(Entity, &me_vfx::ParticleSystem2D)>();
+            for (e, config) in query.iter(&app.world) {
+                out.particles.push((e.to_bits(), config.clone()));
             }
         }
         out

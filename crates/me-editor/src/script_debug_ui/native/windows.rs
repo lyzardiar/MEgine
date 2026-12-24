@@ -189,8 +189,8 @@ impl FrozenShell {
     fn new(state: &EditorState) -> Self {
         use me_ecs::{With, Without, bevy_ecs::system::RunSystemOnce};
         let mut app = crate::build_editor_shell_app(true);
-        let entities = state.edit_snapshot.as_ref().map_or_else(HashMap::new, |(document, ids)| {
-            let restored = me_scene::restore_scene_snapshot(&mut app.world, document);
+        let entities = state.edit_snapshot.as_ref().map_or_else(HashMap::new, |(snapshot, ids)| {
+            let restored = snapshot.restore(&mut app.world);
             ids.iter().filter_map(|(runtime, stable)| Some((*runtime, *restored.get(stable)?))).collect()
         });
         let _ = app.world.run_system_once(me_ecs::propagate_transforms_system);

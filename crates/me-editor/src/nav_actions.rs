@@ -170,7 +170,7 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
         if !can_repair_in_play(state, app, entity) { return Err("Read-only while playing".into()); }
         let (snapshot, ids) = state.edit_snapshot.as_ref().ok_or("Missing authored scene snapshot")?;
         let id = *ids.get(&entity.to_bits()).ok_or("Missing authored navigation surface")?;
-        return me_scene::navigation::repair_scene_navmesh_3d(&mut app.world, &state.project_root, snapshot, id, &binding,
+        return me_scene::navigation::repair_scene_navmesh_3d(&mut app.world, &state.project_root, &snapshot.to_scene_asset(), id, &binding,
             |mesh| renderer.and_then(|renderer| renderer.cpu_mesh(mesh)));
     }
     if !surface_editable(state, app, entity) { return Err("Navigation surface is read-only".into()); }

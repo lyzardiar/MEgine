@@ -24,7 +24,7 @@ use me_agent::{
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata};
-use me_scene::{SceneAsset, SceneSubtree};
+use me_scene::{PlayWorldSnapshot, SceneSubtree};
 use me_ui::{DockDropZone, DockTab, DockWorkspace, SplitAxis, UiRect};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -163,7 +163,7 @@ pub struct EditorState {
     pub(crate) scene_savepoint: Option<crate::scene_document::savepoint::Savepoint>,
     pub(crate) inspector_discard_confirmed: bool,
     pub(crate) pending_scene_leave: Option<crate::scene_leave::Pending>,
-    pub(crate) edit_snapshot: Option<(SceneAsset, HashMap<u64, u64>)>,
+    pub(crate) edit_snapshot: Option<(PlayWorldSnapshot, HashMap<u64, u64>)>,
     pub(crate) edit_transactions: Option<me_scene::TransactionLog>,
     pub(crate) pre_play_dirty: bool,
     pub(crate) pending_prefab_reload: bool,

@@ -80,6 +80,25 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
 }
 
+fn save_fast_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
+    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
+    use image::{ExtendedColorType, ImageEncoder};
+    use std::io::Write;
+    let expected = (width as usize)
+        .checked_mul(height as usize)
+        .and_then(|px| px.checked_mul(4))
+        .ok_or_else(|| "PNG dimensions overflow".to_owned())?;
+    if rgba.len() != expected {
+        return Err(format!("invalid rgba size: got {}, expected {expected}", rgba.len()));
+    }
+    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut writer = std::io::BufWriter::new(file);
+    PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::NoFilter)
+        .write_image(rgba, width, height, ExtendedColorType::Rgba8)
+        .map_err(|e| e.to_string())?;
+    writer.flush().map_err(|e| e.to_string())
+}
+
 pub(crate) fn run_capture_or_verify_m3(args: &[String]) -> bool {
     if args.iter().any(|a| a == "--verify-m3") {
         run_m3_verification();
@@ -497,8 +516,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         if let Some(parent) = out_path.parent() {
             let _ = std::fs::create_dir_all(parent);
         }
-        let img = image::RgbaImage::from_raw(width, height, rgba).expect("valid rgba");
-        img.save(out_path).expect("save viewport png");
+        save_fast_png(out_path, width, height, &rgba).expect("save viewport png");
         println!(
             "Captured viewport -> {} ({}x{}, draws={}, luma={:.3}, clipped={:.3}, dark={:.3})",
             out_path.display(),
@@ -590,8 +608,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     if let Some(parent) = out_path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let img = image::RgbaImage::from_raw(width, height, rgba).expect("valid rgba");
-    img.save(out_path).expect("save editor png");
+    save_fast_png(out_path, width, height, &rgba).expect("save editor png");
     println!(
         "Captured editor -> {} ({}x{}, views={}, nodes={}, base_rects={}, overlay_rects={}, popup_rects={}, text_quads={})",
         out_path.display(),

@@ -14,6 +14,7 @@ use std::{collections::HashMap, fs, path::{Path, PathBuf}, rc::Rc, time::SystemT
 #[derive(Default)]
 pub(super) struct Index {
     root: Option<PathBuf>,
+    revision: Option<u64>,
     catalog: Rc<Catalog>,
     empty_catalog: Rc<Catalog>,
     sources: Option<AudioAssetIndex>,
@@ -26,16 +27,46 @@ pub(crate) fn install_index(app: &mut App, root: &Path, entries: Vec<(PathBuf, A
     runtime.assets.catalog = Rc::new(Catalog::new(root, entries));
     runtime.assets.sources = sources;
     runtime.assets.root = Some(root.to_owned());
+    runtime.assets.revision = None;
     true
 }
 
-pub(super) fn refresh(app: &mut App, root: &Path) { refresh_index(&mut app.world, root); }
+pub(super) fn refresh(app: &mut App, root: &Path) {
+    if let Some(hint) = app.world.get_resource::<crate::scene_ops::PlayAudioRefreshHint>().copied() {
+        if !hint.has_audio_or_scripts {
+            return;
+        }
+        let cached = app.world.get_non_send::<Runtime>().is_some_and(|runtime| {
+            runtime.assets.root.as_deref() == Some(root) && runtime.assets.revision == Some(hint.revision)
+        });
+        if cached {
+            return;
+        }
+        refresh_index_inner(&mut app.world, root, true);
+        if let Some(mut runtime) = app.world.get_non_send_mut::<Runtime>() {
+            runtime.assets.revision = Some(hint.revision);
+        }
+        return;
+    }
+    refresh_index(&mut app.world, root);
+}
 
 fn refresh_index(world: &mut World, root: &Path) {
+    refresh_index_inner(world, root, false);
+}
+
+fn refresh_index_inner(world: &mut World, root: &Path, skip_empty_sources: bool) {
     if let Some(mut runtime) = world.get_non_send_mut::<Runtime>() {
-        runtime.assets.catalog = Rc::new(Catalog::new(root, scan(root)));
-        runtime.assets.sources = AudioAssetIndex::scan(root).ok();
+        let entries = scan(root);
+        let sources = if skip_empty_sources && entries.is_empty() {
+            None
+        } else {
+            AudioAssetIndex::scan(root).ok()
+        };
+        runtime.assets.catalog = Rc::new(Catalog::new(root, entries));
+        runtime.assets.sources = sources;
         runtime.assets.root = Some(root.to_owned());
+        runtime.assets.revision = None;
     }
 }
 

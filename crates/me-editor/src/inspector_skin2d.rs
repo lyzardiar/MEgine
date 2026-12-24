@@ -132,10 +132,16 @@ impl State {
 
 pub(crate) fn refresh_rigs(state: &mut EditorState, app: &mut App) {
     swap::refresh(state, app);
-    let mut query = app.world.query::<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>();
-    let mut bindings: Vec<_> = query.iter(&app.world).map(|(e, skin, sprite)| {
-        (e, skin.enabled, skin.rig_guid, skin.rig_path.clone(), sprite.is_some(), sprite.is_some_and(|s| s.draw_mode != SpriteDrawMode::Simple))
-    }).collect();
+    let mut bindings: Vec<_> = if let Some(id) = app.world.components().component_id::<SpriteSkin2D>()
+        && app.world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+    {
+        let mut query = app.world.query::<(Entity, &SpriteSkin2D, Option<&SpriteRenderer>)>();
+        query.iter(&app.world).map(|(e, skin, sprite)| {
+            (e, skin.enabled, skin.rig_guid, skin.rig_path.clone(), sprite.is_some(), sprite.is_some_and(|s| s.draw_mode != SpriteDrawMode::Simple))
+        }).collect()
+    } else {
+        Vec::new()
+    };
     bindings.sort_unstable_by_key(|(e, ..)| *e);
     let stamp = (state.asset_index_revision, bindings);
     let unchanged = state.skin2d.rig_stamp.as_ref() == Some(&stamp);
@@ -155,6 +161,18 @@ pub(crate) fn refresh_rigs(state: &mut EditorState, app: &mut App) {
         }));
     }
     if !unchanged || disk != state.skin2d.disk_stamp {
+        let had_rigs_or_diagnostics = state.skin2d.rig_stamp.as_ref().is_some_and(|(_, prev)| !prev.is_empty())
+            || !state.skin2d.faults.is_empty()
+            || app.world.get_resource::<SpriteRigAssets2D>().is_some_and(|assets| !assets.diagnostics().is_empty());
+        let has_bindings = !stamp.1.is_empty();
+        if !has_bindings && !had_rigs_or_diagnostics {
+            app.world.init_resource::<SpriteRigAssets2D>();
+            state.skin2d.disk_stamp = disk;
+            state.skin2d.rig_stamp = Some(stamp);
+            state.skin2d.revision = state.skin2d.revision.wrapping_add(1);
+            state.skin2d.faults.clear();
+            return;
+        }
         SpriteRigAssets2D::sync_with_ids(&mut app.world, &state.project_root, me_scene::scene_record_id);
         state.skin2d.disk_stamp = disk;
         state.skin2d.rig_stamp = Some(stamp);
@@ -167,7 +185,7 @@ pub(crate) fn refresh_rigs(state: &mut EditorState, app: &mut App) {
             }
         }
         state.skin2d.faults = faults;
-        if !state.is_playing { app.tick_edit_only(); }
+        if !state.is_playing && (has_bindings || had_rigs_or_diagnostics) { app.tick_edit_only(); }
     }
 }
 

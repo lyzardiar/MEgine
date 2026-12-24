@@ -107,6 +107,23 @@ pub(super) fn refresh(state: &mut EditorState, app: &App) {
         observe(state, app);
         return;
     }
+    let has_component = |id: Option<me_ecs::bevy_ecs::component::ComponentId>| {
+        id.is_some_and(|id| app.world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id)))
+    };
+    let has_swap_demand = asset_selected(state)
+        || is_open(state)
+        || state.skin2d.swap.draft.is_some()
+        || state.skin2d.swap.add_root.is_some()
+        || has_component(app.world.components().component_id::<SharedSpriteSkeleton2D>())
+        || has_component(app.world.components().component_id::<SpriteSkin2D>());
+    if !has_swap_demand {
+        if !state.skin2d.swap.assets.libraries.is_empty() || !state.skin2d.swap.assets.skeletons.is_empty() {
+            state.skin2d.swap.assets = assets::Catalog::default();
+            state.skin2d.swap.disk.clear();
+            state.skin2d.swap.catalog_revision = None;
+        }
+        return;
+    }
     let swap = &mut state.skin2d.swap;
     let changed = swap.catalog_revision != Some(state.asset_index_revision);
     if !changed && swap.checked.is_some_and(|checked| checked.elapsed() < Duration::from_millis(750)) { return; }

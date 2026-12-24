@@ -342,9 +342,29 @@ struct NativeEditorRunner {
     window_capture: Option<me_gpu::NativeWindowCapture>,
     compositor: Option<EditorCompositor>,
     startup_reporter: me_project::StartupReporter,
+    idle_settle_frames: u8,
 }
 
 impl NativeEditorRunner {
+    fn needs_continuous_redraw(&self) -> bool {
+        let s = &self.editor_state;
+        (s.is_playing && !s.is_paused)
+            || !self.controls.fly_keys.is_empty()
+            || self.controls.active_drag.is_some()
+            || s.dock_drag.is_some() || s.prefab_drag.is_some() || s.material_drag.is_some()
+            || s.hier_drag_entity.is_some() || s.ik2d_drag.is_some()
+            || s.lighting_slider.is_some() || s.lighting_number.is_some()
+            || s.project_split.dragging() || s.sprite_normal_preview.drag.is_some()
+            || project_panel::marquee::active(s)
+            || matches!(s.particle_preview.playback(), particle_preview::Playback::Playing | particle_preview::Playback::Seeking(_))
+            || s.anim2d.preview.as_ref().is_some_and(|p| p.playing)
+            || timeline_panel::preview::current(s).is_some_and(|p| p.running)
+            || (!s.is_playing && s.scene_is_2d && s.dock.is_tab_active("scene_view") && !s.tools.frame_dbg.frozen(0)
+                && tile_anim_scene_preview::view_clock(s, &self.app, state::ViewportTab::Scene).is_some())
+            || s.agent_busy() || s.asset_refresh.running() || s.player_build.running()
+            || s.script_debug.reload_pending() || s.script_debug.paused.is_some()
+            || s.tools.frame_dbg.status == tool_state::frame_debugger_actions::Status::Armed
+    }
     fn fail_startup(&mut self, event_loop: &ActiveEventLoop, error: me_project::ProjectError) {
         if let Err(report_error) = self.startup_reporter.failed(&error) { eprintln!("{report_error}"); }
         self.startup_error = Some(error);
@@ -424,7 +444,14 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.editor_state.sync_game_layout(&mut self.app);
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps.formats.iter().copied().find(|f| f.is_srgb()).unwrap_or(caps.formats[0]);
-        let present_mode = if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+        let uncap_fps = std::env::var_os("MEGINE_UNCAP_FPS").is_some_and(|v| v == "1");
+        let present_mode = if uncap_fps && caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
+            wgpu::PresentMode::Immediate
+        } else if uncap_fps && caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
+            wgpu::PresentMode::Mailbox
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Fifo) {
+            wgpu::PresentMode::Fifo
+        } else if caps.present_modes.contains(&wgpu::PresentMode::Mailbox) {
             wgpu::PresentMode::Mailbox
         } else if caps.present_modes.contains(&wgpu::PresentMode::Immediate) {
             wgpu::PresentMode::Immediate
@@ -462,7 +489,48 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
     }
     fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
+    fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
+        if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
+            let rev = self.editor_state.asset_index_revision;
+            let build = self.editor_state.player_build.running();
+            let refresh = self.editor_state.asset_refresh.running();
+            player_build::poll(&mut self.editor_state, self.window.as_deref());
+            menus::creator_import::poll(&mut self.editor_state);
+            self.editor_state.poll_asset_refresh(&mut self.app);
+            script_hot_reload::poll(&mut self.editor_state, &mut self.app);
+            if let Some(gpu) = &self.gpu
+                && let Some(generation) = self.editor_state.tools.gpu_profiler.device_generation
+                && self.editor_state.tools.live_gpu_profiler.in_flight_count() > 0
+            {
+                let _ = gpu.device.poll(wgpu::PollType::Poll);
+                let frame_no = self.editor_state.tools.prof_frame_counter;
+                self.editor_state.tools.live_gpu_profiler.tick(gpu, frame_no, generation);
+                gpu_profiler_host::sync(&mut self.editor_state.tools, gpu);
+            }
+            if rev != self.editor_state.asset_index_revision
+                || build != self.editor_state.player_build.running()
+                || refresh != self.editor_state.asset_refresh.running()
+                || self.needs_continuous_redraw()
+            {
+                self.idle_settle_frames = 4;
+                if let Some(w) = &self.window { w.request_redraw(); }
+            }
+        }
+    }
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.needs_continuous_redraw() || self.idle_settle_frames > 0 {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::Wait);
+        } else {
+            event_loop.set_control_flow(winit::event_loop::ControlFlow::WaitUntil(
+                Instant::now() + std::time::Duration::from_millis(100),
+            ));
+        }
+    }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        if !matches!(&event, WindowEvent::RedrawRequested | WindowEvent::Destroyed | WindowEvent::Occluded(true)) {
+            self.idle_settle_frames = 4;
+            if let Some(window) = &self.window { window.request_redraw(); }
+        }
         if let (Some(capture), Some(window)) = (&mut self.window_capture, &self.window)
             && id == window.id() && capture.request_from_event(&event)
         {
@@ -494,6 +562,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             Event::Lifecycle(_) => reader.lifecycle(),
             Event::Request(_, activation, request) => reader.queue(activation, request),
         }
+        self.idle_settle_frames = 4;
         window.request_redraw();
     }
 }
@@ -740,6 +809,7 @@ impl NativeEditorRunner {
                     let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
                     if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) || ik_cancelled {
+                        comp.recycle_paint(paint);
                         (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
                     }
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
@@ -756,6 +826,7 @@ impl NativeEditorRunner {
                             tree.set_scale_factor(scale);
                             tree
                         }) {
+                        comp.recycle_paint(paint);
                         (tree, paint) = updated;
                     }
                     comp.prepare_font_specimen(&mut self.editor_state, &tree);
@@ -809,11 +880,14 @@ impl NativeEditorRunner {
                             self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, profile.finish(), counters));
                         }
                     }
+                    comp.recycle_paint(paint);
                     self.last_tree = Some(tree);
                 }
                 crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
-                if let Some(w) = &self.window {
-                    w.request_redraw();
+                let continuous = self.needs_continuous_redraw();
+                if continuous || self.idle_settle_frames > 0 {
+                    if !continuous { self.idle_settle_frames = self.idle_settle_frames.saturating_sub(1); }
+                    if let Some(w) = &self.window { w.request_redraw(); }
                 }
             }
             _ => {}
@@ -899,6 +973,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         config: None,
         window_capture: None,
         compositor: None,
+        idle_settle_frames: 4,
     };
     event_loop.run_app(&mut runner).map_err(|err| me_project::ProjectError::new("GraphicsInitFailed", err.to_string()))?;
     runner.startup_error.map_or(Ok(()), Err)

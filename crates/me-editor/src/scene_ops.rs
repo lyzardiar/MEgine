@@ -4,7 +4,7 @@
 
 use crate::asset_import;
 use crate::state::{EditorState, FocusedInput, ViewportTab};
-use me_ecs::bevy_ecs::system::RunSystemOnce;
+use me_ecs::bevy_ecs::{self, system::RunSystemOnce};
 use me_anim::TimelinePlayer;
 use me_app::{App, Time};
 use crate::state::audio::{self, Lifecycle};
@@ -12,8 +12,21 @@ use me_base::Vec3;
 use me_ecs::{Entity, LocalTransform, ParentEntity};
 use me_physics::{PhysicsSettings2D, PhysicsSettings3D, reset_physics_2d, reset_physics_3d, sync_bodies_and_colliders_2d, sync_bodies_and_colliders_3d};
 use me_scene::{
-    capture_scene_document, restore_scene_snapshot, save_prefab_subtree, scene_record_id, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
+    PlayWorldSnapshot, save_prefab_subtree, SceneActive, SceneName, SceneOp, TransactionBatch, TransactionLog,
 };
+#[cfg(test)]
+use me_scene::{capture_scene_document, restore_scene_snapshot, scene_record_id};
+
+#[derive(me_ecs::Resource, Clone, Copy)]
+pub(crate) struct PlayAudioRefreshHint {
+    pub(crate) revision: u64,
+    pub(crate) has_audio_or_scripts: bool,
+}
+
+fn has_any_entity<T: me_ecs::bevy_ecs::prelude::Component>(world: &me_ecs::World) -> bool {
+    let Some(id) = world.components().component_id::<T>() else { return false };
+    world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
+}
 use me_ui::DockTab;
 
 pub(crate) enum PlayStartup {
@@ -154,9 +167,7 @@ impl EditorState {
             self.log("WARN", warning);
         }
         crate::physics_material_2d::refresh(self, app);
-        let snapshot = capture_scene_document(&mut app.world, "EditWorldBackup");
-        let authored_ids = app.world.query_filtered::<Entity, me_ecs::With<LocalTransform>>().iter(&app.world)
-            .filter_map(|entity| scene_record_id(&app.world, entity).map(|id| (entity.to_bits(), id))).collect();
+        let (snapshot, authored_ids) = PlayWorldSnapshot::capture_with_runtime_ids(&mut app.world, "EditWorldBackup");
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
         reset_physics_3d(&mut app.world, snapshot.physics_3d);
         me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
@@ -226,6 +237,7 @@ impl EditorState {
         crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         self.prepare_startup_game_layout(app);
         me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+        let has_script_entry = scripts.script_entry.as_deref().is_some_and(|path| !path.is_empty());
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
             Err(error) => { me_vfx::reset_particle_simulation_2d(&mut app.world); self.log("ERR", error.to_string()); false }
@@ -238,15 +250,37 @@ impl EditorState {
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
         if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
-        app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
-        sync_bodies_and_colliders_2d(&mut app.world);
-        sync_bodies_and_colliders_3d(&mut app.world);
+        let has_scripts = has_script_entry || has_any_entity::<me_script::ScriptComponents>(&app.world);
+        let has_startup_mutators = (script_ready && has_scripts)
+            || has_any_entity::<TimelinePlayer>(&app.world)
+            || has_any_entity::<me_anim::AnimatorController>(&app.world)
+            || has_any_entity::<me_scene::AnimationPlayer2D>(&app.world)
+            || has_any_entity::<me_scene::UiCanvas>(&app.world)
+            || has_any_entity::<me_scene::UiVirtualList>(&app.world);
+        let has_particles_2d = has_any_entity::<me_vfx::ParticleSystem2D>(&app.world);
+        if has_startup_mutators || has_particles_2d || has_any_entity::<me_vfx::ParticleSystem3D>(&app.world) {
+            app.world.run_system_once(me_ecs::propagate_transforms_system).expect("propagate the initial Play hierarchy");
+        }
+        if has_particles_2d {
+            sync_bodies_and_colliders_2d(&mut app.world);
+        }
+        if has_startup_mutators {
+            sync_bodies_and_colliders_3d(&mut app.world);
+        }
+        let has_audio_or_scripts = has_scripts
+            || has_any_entity::<me_audio::AudioSource>(&app.world)
+            || has_any_entity::<me_audio::AudioListener>(&app.world);
+        app.world.insert_resource(PlayAudioRefreshHint {
+            revision: self.asset_index_revision,
+            has_audio_or_scripts,
+        });
         audio::production::enter_play(self, app);
+        app.world.remove_resource::<PlayAudioRefreshHint>();
         let particle_replay = app.world.contains_resource::<me_vfx::ParticleReplaySeedSource2D>();
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         crate::particle_gpu_preview::begin_play(self, app, particle_replay);
         if let Err(error) = me_vfx::initialize_particle_simulation_3d(&mut app.world) { self.log("ERR", error.to_string()); }
-        me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+        me_scene::camera_follow_2d::begin_play_camera_follow_2d_with_propagate(&mut app.world, false);
         app.tick_edit_only();
         self.play_step_count = 0;
         self.play_clock = None;
@@ -333,7 +367,7 @@ impl EditorState {
             .edit_snapshot
             .take()
             .map(|(snapshot, authored_ids)| {
-                let restored = restore_scene_snapshot(&mut app.world, &snapshot);
+                let restored = snapshot.restore(&mut app.world);
                 authored_ids.into_iter().filter_map(|(bits, id)| restored.get(&id).map(|&entity| (bits, entity))).collect()
             })
             .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });

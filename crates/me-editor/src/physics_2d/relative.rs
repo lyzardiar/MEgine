@@ -112,7 +112,7 @@ pub(super) fn authored_joint(state: &EditorState, world: &World, owner: Entity) 
     if !state.is_playing { return world.get::<Joint>(owner).copied(); }
     let (snapshot, ids) = state.edit_snapshot.as_ref()?;
     let id = *ids.get(&owner.to_bits())?;
-    let saved = snapshot.entities.iter().find(|record| record.stable_id == id)?.relative_joint_2d?;
+    let saved = snapshot.entity_record(id)?.relative_joint_2d?;
     let connected_body = match saved.connected_body {
         Saved::World => Binding::World,
         Saved::Entity(id) | Saved::Missing(id) => resolve(world, Binding::Missing(id)).ok().flatten()

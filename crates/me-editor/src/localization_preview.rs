@@ -33,23 +33,81 @@ impl LocalePreview {
 }
 
 #[derive(Resource)]
-struct EditorLocalizationProject(PathBuf);
+struct EditorLocalizationProject {
+    root: PathBuf,
+    asset_revision: u64,
+    loaded: bool,
+}
 
-pub(crate) fn install(state: &mut EditorState, world: &mut World) {
-    if world.get_resource::<EditorLocalizationProject>().is_some_and(|project| project.0 != state.project_root) {
-        state.tools.localization.preview_locale = None;
-    }
+fn has_demand(state: &EditorState, world: &mut World) -> bool {
+    state.tools.localization.preview_locale.is_some()
+        || canvas_localization::has_localization_demand(world, &state.project_root)
+}
+
+fn install_loaded(state: &EditorState, world: &mut World) {
     canvas_localization::install(world, &state.project_root, None, true);
     if state.is_playing {
         let catalog = (*world.resource::<LocalizationRuntime>().catalog).clone();
         world.insert_resource(LocalizationRuntime::for_preview_play(catalog, &state.project_root));
     }
-    world.insert_resource(EditorLocalizationProject(state.project_root.clone()));
+    world.insert_resource(EditorLocalizationProject {
+        root: state.project_root.clone(),
+        asset_revision: state.asset_index_revision,
+        loaded: true,
+    });
+}
+
+fn ensure_loaded(state: &EditorState, world: &mut World) {
+    let loaded = world.get_resource::<EditorLocalizationProject>()
+        .is_some_and(|project| project.root == state.project_root && project.loaded)
+        && world.contains_resource::<LocalizationRuntime>();
+    if !loaded {
+        install_loaded(state, world);
+    }
+}
+
+pub(crate) fn install(state: &mut EditorState, world: &mut World) {
+    let same_project = world.get_resource::<EditorLocalizationProject>().is_some_and(|project| {
+        if project.root != state.project_root {
+            state.tools.localization.preview_locale = None;
+            return false;
+        }
+        project.asset_revision == state.asset_index_revision
+    });
+    if same_project && world.get_resource::<EditorLocalizationProject>().is_some_and(|project| project.loaded)
+        && let Some(catalog) = world.get_resource::<LocalizationRuntime>().map(|runtime| runtime.catalog.clone())
+    {
+        let runtime = if state.is_playing {
+            LocalizationRuntime::for_preview_play((*catalog).clone(), &state.project_root)
+        } else {
+            LocalizationRuntime::new((*catalog).clone(), None)
+        };
+        world.insert_resource(runtime);
+        world.remove_resource::<canvas_localization::ResolvedCanvasTexts>();
+        sync(state, world);
+        return;
+    }
+    if has_demand(state, world) {
+        install_loaded(state, world);
+    } else {
+        canvas_localization::install_empty(world, &state.project_root, None, false);
+        world.insert_resource(EditorLocalizationProject {
+            root: state.project_root.clone(),
+            asset_revision: state.asset_index_revision,
+            loaded: false,
+        });
+    }
     sync(state, world);
 }
 
 pub(crate) fn sync(state: &mut EditorState, world: &mut World) {
-    if !world.get_resource::<EditorLocalizationProject>().is_some_and(|project| project.0 == state.project_root) {
+    let needs_install = match world.get_resource::<EditorLocalizationProject>() {
+        None => true,
+        Some(project) if project.root != state.project_root => true,
+        Some(project) if !project.loaded => has_demand(state, world),
+        Some(_) => !world.contains_resource::<LocalizationRuntime>(),
+    };
+    if needs_install {
         install(state, world);
         return;
     }
@@ -145,6 +203,7 @@ pub(crate) fn click(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if matches!(id, GAME | SCENE) {
         if state.open_menu == OpenMenu::LocalePreview && state.context_anchor_id == id { state.close_menus(); }
         else {
+            ensure_loaded(state, &mut app.world);
             sync(state, &mut app.world);
             state.close_menus();
             state.open_menu = OpenMenu::LocalePreview;
@@ -156,6 +215,10 @@ pub(crate) fn click(id: &str, state: &mut EditorState, app: &mut App) -> bool {
         state.close_menus();
         crate::localization_settings_ui::open(state);
         return true;
+    }
+    if matches!(id, "GameLocalePrevBtn" | "GameLocaleNextBtn") {
+        ensure_loaded(state, &mut app.world);
+        sync(state, &mut app.world);
     }
     let preview = &state.tools.localization;
     let tags = &preview.settings.supported_locales;

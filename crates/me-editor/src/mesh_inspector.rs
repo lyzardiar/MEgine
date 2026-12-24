@@ -592,7 +592,20 @@ pub fn build_glb_model_inspector(
 
 pub(crate) fn sync_mesh_inspector(state: &mut EditorState, renderer: &mut me_render::SceneRenderer) {
     crate::inspector_skinned_3d::sync_preview(state, renderer);
-    renderer.all_meshes().clone_into(&mut state.mesh_registry_snapshot);
+    let meshes = renderer.all_meshes();
+    let unchanged = meshes.len() == state.mesh_registry_snapshot.len()
+        && meshes.iter().zip(&state.mesh_registry_snapshot).all(|(a, b)| {
+            a.mesh_id == b.mesh_id
+                && a.vertex_count == b.vertex_count
+                && a.triangle_count == b.triangle_count
+                && a.submesh_count == b.submesh_count
+                && a.vram_bytes == b.vram_bytes
+                && a.name == b.name
+                && a.source_path == b.source_path
+        });
+    if !unchanged {
+        meshes.clone_into(&mut state.mesh_registry_snapshot);
+    }
 }
 
 fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (Vec3, Vec3) {

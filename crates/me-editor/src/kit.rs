@@ -9,15 +9,111 @@
 use crate::state::EditorState;
 use crate::theme_ext::pk;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, TextEngine, UiNodeId, UiStyle, UiTree, WidgetKind};
+use std::borrow::{Borrow, Cow};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::Arc;
 
 pub const ROW_H: f32 = 22.0;
+const MEASURE_CAP: usize = 8192;
 
-type MeasureCache = (Option<TextEngine>, HashMap<(String, u32, u8), f32>);
+#[derive(Default)]
+struct FxHasher(u64);
+
+impl Hasher for FxHasher {
+    #[inline]
+    fn finish(&self) -> u64 { self.0 }
+    #[inline]
+    fn write(&mut self, mut bytes: &[u8]) {
+        const K: u64 = 0x517cc1b727220a95;
+        while bytes.len() >= 8 {
+            self.0 = (self.0.rotate_left(5) ^ u64::from_ne_bytes(bytes[..8].try_into().unwrap())).wrapping_mul(K);
+            bytes = &bytes[8..];
+        }
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(5) ^ b as u64).wrapping_mul(K);
+        }
+    }
+    #[inline]
+    fn write_u8(&mut self, i: u8) { self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95); }
+    #[inline]
+    fn write_u32(&mut self, i: u32) { self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95); }
+    #[inline]
+    fn write_usize(&mut self, i: usize) { self.0 = (self.0.rotate_left(5) ^ i as u64).wrapping_mul(0x517cc1b727220a95); }
+}
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct MeasureKey<'a>(Cow<'a, str>, u32, u8);
+
+#[derive(Clone, Eq, PartialEq, Hash)]
+struct StoredMeasureKey(Arc<MeasureKey<'static>>);
+
+impl<'a> Borrow<MeasureKey<'a>> for StoredMeasureKey {
+    fn borrow(&self) -> &MeasureKey<'a> { &self.0 }
+}
+
+#[derive(Default)]
+struct WidthCache {
+    index: HashMap<StoredMeasureKey, usize, BuildHasherDefault<FxHasher>>,
+    entries: Vec<(StoredMeasureKey, f32, Option<usize>, Option<usize>)>,
+    oldest: Option<usize>,
+    newest: Option<usize>,
+}
+
+impl WidthCache {
+    fn get(&mut self, key: &MeasureKey<'_>) -> Option<f32> {
+        let &i = self.index.get(key)?;
+        self.touch(i);
+        Some(self.entries[i].1)
+    }
+
+    fn insert(&mut self, key: MeasureKey<'_>, width: f32) {
+        if let Some(&i) = self.index.get(&key) {
+            self.entries[i].1 = width;
+            self.touch(i);
+            return;
+        }
+        let owned = StoredMeasureKey(Arc::new(MeasureKey(Cow::Owned(key.0.into_owned()), key.1, key.2)));
+        let i = if self.entries.len() == MEASURE_CAP {
+            let i = self.oldest.expect("full width cache");
+            self.detach(i);
+            self.index.remove(&self.entries[i].0);
+            self.entries[i] = (owned.clone(), width, None, None);
+            i
+        } else {
+            let i = self.entries.len();
+            self.entries.push((owned.clone(), width, None, None));
+            i
+        };
+        self.index.insert(owned, i);
+        self.push_newest(i);
+    }
+
+    fn touch(&mut self, i: usize) {
+        if self.newest == Some(i) { return; }
+        self.detach(i);
+        self.push_newest(i);
+    }
+
+    fn detach(&mut self, i: usize) {
+        let (_, _, older, newer) = self.entries[i];
+        if let Some(o) = older { self.entries[o].3 = newer; } else { self.oldest = newer; }
+        if let Some(n) = newer { self.entries[n].2 = older; } else { self.newest = older; }
+    }
+
+    fn push_newest(&mut self, i: usize) {
+        let older = self.newest.replace(i);
+        self.entries[i].2 = older;
+        self.entries[i].3 = None;
+        if let Some(o) = older { self.entries[o].3 = Some(i); } else { self.oldest = Some(i); }
+    }
+}
+
+type MeasureCache = (Option<TextEngine>, WidthCache);
 
 thread_local! {
-    static MEASURE: RefCell<MeasureCache> = RefCell::new((None, HashMap::new()));
+    static MEASURE: RefCell<MeasureCache> = RefCell::new((None, WidthCache::default()));
 }
 
 /// Real shaped width of a single-line string (cached; first call lazily boots a font system).
@@ -25,19 +121,13 @@ pub fn measure(text: &str, size: f32, font: FontKind) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let key = (text.to_owned(), (size * 10.0) as u32, font as u8);
+    let key = MeasureKey(Cow::Borrowed(text), (size * 10.0) as u32, font as u8);
     MEASURE.with(|m| {
         let mut m = m.borrow_mut();
-        if let Some(&w) = m.1.get(&key) {
+        if let Some(w) = m.1.get(&key) {
             return w;
         }
-        if m.0.is_none() {
-            m.0 = Some(TextEngine::new());
-        }
-        let w = m.0.as_mut().unwrap().measure_with(text, size, font, 4096.0).width.ceil();
-        if m.1.len() > 8192 {
-            m.1.clear();
-        }
+        let w = m.0.get_or_insert_with(TextEngine::new).measure_with(text, size, font, 4096.0).width.ceil();
         m.1.insert(key, w);
         w
     })

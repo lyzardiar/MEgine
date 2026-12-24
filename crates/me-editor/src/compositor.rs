@@ -72,7 +72,6 @@ pub struct EditorCompositor {
     pub overlay_text_renderer: UiTextRenderer,
     pub popup_text_renderer: UiTextRenderer,
     blitters: Vec<(u32, ViewportBlitRenderer)>,
-    repeated_thumbnail_blitters: Vec<ViewportBlitRenderer>,
     project_thumbnails: thumbnails::Renderer,
     project_maps: project_maps::ProjectMaps,
     preview_maps: project_maps::ProjectMaps,
@@ -84,6 +83,7 @@ pub struct EditorCompositor {
     pub(crate) canvas_atlas: GlyphAtlas,
     font_specimen: Option<crate::font_importer::painter::SpecimenPainter>,
     pub text_engine: TextEngine,
+    paint_buf: PaintOutput,
     viewports: Vec<ViewportRenderTarget>,
     inspector_preview: Option<inspector_preview::Key>,
     pub(crate) lod_draws: Option<Vec<LodFrameDrawEvidence>>,
@@ -107,16 +107,15 @@ impl EditorCompositor {
         scene_renderer.enable_viewport_attachment_reuse();
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 8192);
-        let overlay_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 2048);
-        let popup_ui_renderer = SdfUiRenderer::new(&gpu, output_format, 2048);
+        let overlay_ui_renderer = ui_renderer.clone_shared(&gpu);
+        let popup_ui_renderer = ui_renderer.clone_shared(&gpu);
         let text_renderer = UiTextRenderer::new(&gpu, output_format, 16_384);
-        let overlay_text_renderer = UiTextRenderer::new(&gpu, output_format, 4096);
-        let popup_text_renderer = UiTextRenderer::new(&gpu, output_format, 8192);
-        let blitters = vec![
-            (0, ViewportBlitRenderer::new(&gpu, output_format)),
-            (1, ViewportBlitRenderer::new(&gpu, output_format)),
-            (2, ViewportBlitRenderer::new(&gpu, output_format)),
-        ];
+        let overlay_text_renderer = text_renderer.clone_shared(&gpu);
+        let popup_text_renderer = text_renderer.clone_shared(&gpu);
+        let primary_blitter = ViewportBlitRenderer::new(&gpu, output_format);
+        let blit_1 = primary_blitter.clone_shared(&gpu);
+        let blit_2 = primary_blitter.clone_shared(&gpu);
+        let blitters = vec![(0, primary_blitter), (1, blit_1), (2, blit_2)];
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
         let canvas_atlas = GlyphAtlas::new(&gpu, 2048);
         let text_engine = TextEngine::new();
@@ -135,7 +134,6 @@ impl EditorCompositor {
             overlay_text_renderer,
             popup_text_renderer,
             blitters,
-            repeated_thumbnail_blitters: Vec::new(),
             project_thumbnails: Default::default(),
             project_maps: Default::default(),
             preview_maps: Default::default(),
@@ -145,6 +143,7 @@ impl EditorCompositor {
             pixel_game_blitter: None,
             glyph_atlas, canvas_atlas, font_specimen: None,
             text_engine,
+            paint_buf: PaintOutput::default(),
             viewports: Vec::new(),
             inspector_preview: None,
             lod_draws: None,
@@ -178,12 +177,22 @@ impl EditorCompositor {
         state.font_import.rendered_metrics = metrics;
     }
 
-    pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
+    pub(crate) fn recycle_paint(&mut self, mut paint: PaintOutput) {
+        paint.clear();
+        self.paint_buf = paint;
+    }
+
+    pub(crate) fn collect_ui_paint_into(&mut self, tree: &UiTree, out: &mut PaintOutput) {
         use crate::profiler_cpu::{Scope, measure, scope};
         let _profile = scope(Scope::Paint);
-        let paint = measure(Scope::WidgetPaint, || UiPainter::collect_with_text(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine));
-        measure(Scope::ThumbnailCollect, || self.project_thumbnails.collect(tree, &paint));
-        measure(Scope::SurfaceCollect, || self.surface_preview.collect(tree, &paint));
+        measure(Scope::WidgetPaint, || UiPainter::collect_with_text_into(tree, &self.gpu, &mut self.glyph_atlas, &mut self.text_engine, out));
+        measure(Scope::ThumbnailCollect, || self.project_thumbnails.collect(tree, out));
+        measure(Scope::SurfaceCollect, || self.surface_preview.collect(tree, out));
+    }
+
+    pub fn collect_ui_paint(&mut self, tree: &UiTree) -> PaintOutput {
+        let mut paint = std::mem::take(&mut self.paint_buf);
+        self.collect_ui_paint_into(tree, &mut paint);
         paint
     }
 
@@ -353,7 +362,11 @@ impl EditorCompositor {
 
     fn ensure_blitter(&mut self, view_id: u32) {
         if !self.blitters.iter().any(|(id, _)| *id == view_id) {
-            self.blitters.push((view_id, ViewportBlitRenderer::new(&self.gpu, self.output_format)));
+            let blitter = match self.blitters.first() {
+                Some((_, shared)) => shared.clone_shared(&self.gpu),
+                None => ViewportBlitRenderer::new(&self.gpu, self.output_format),
+            };
+            self.blitters.push((view_id, blitter));
         }
     }
 
@@ -661,102 +674,38 @@ impl EditorCompositor {
         swapchain_view: &wgpu::TextureView, swapchain_size: [u32; 2], debug: Option<&DebugBlit<'_>>, lod_plans: &LodViewportPlans,
         lod_hud: Option<LodHudContext>, game_available: bool, pixel_game: bool, output_index: usize, host: Option<me_ui::UiRect>) {
         use crate::inspector_canvas_sprite_swap::{BUTTON_VIEW_ID, TOGGLE_VIEW_ID};
+        #[derive(Clone, Copy)]
+        enum UiLayer { Base, Overlay, Popup }
+        #[derive(Clone, Copy)]
+        enum BlitterRef { Pool(usize), PixelGame }
+        #[derive(Clone, Copy)]
+        enum ExternalStep { DebugSlot(usize), Thumbnails(thumbnails::Layer), SurfacePreview(bool), FontSpecimen, ColorWheel }
+        enum CompositeStep {
+            Sdf(UiLayer, u32),
+            Text(UiLayer, wgpu::BindGroup, u32),
+            Blit { blitter: BlitterRef, bg: wgpu::BindGroup, scissor: Option<[u32; 4]> },
+            External(ExternalStep),
+        }
+        fn begin_composite_pass<'a>(enc: &'a mut wgpu::CommandEncoder, view: &'a wgpu::TextureView, cleared: &mut bool) -> wgpu::RenderPass<'a> {
+            let load = if *cleared {
+                wgpu::LoadOp::Load
+            } else {
+                *cleared = true;
+                wgpu::LoadOp::Clear(wgpu::Color { r: 0.0025, g: 0.003, b: 0.0045, a: 1.0 })
+            };
+            enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("me-editor-ui-composite-pass"),
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view, depth_slice: None, resolve_target: None,
+                    ops: wgpu::Operations { load, store: wgpu::StoreOp::Store },
+                })],
+                depth_stencil_attachment: None, timestamp_writes: None, occlusion_query_set: None, multiview_mask: None,
+            })
+        }
+
         #[cfg(test)]
         let ui_probe = project_probe::render_scope(project_probe::RenderStep::UiEncode);
-        let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: Some("me-editor-ui-composite"),
-        });
-        self.ui_renderer.render(
-            &self.gpu,
-            &mut enc,
-            swapchain_view,
-            swapchain_size,
-            &paint.sdf_rects,
-            Some(wgpu::Color { r: 0.0025, g: 0.003, b: 0.0045, a: 1.0 }),
-        );
-        self.text_renderer.render(
-            &self.gpu,
-            &mut enc,
-            swapchain_view,
-            swapchain_size,
-            &self.glyph_atlas,
-            &paint.text_quads,
-        );
-        let mut drawn_thumbnails = std::collections::HashSet::new();
-        let mut repeats = 0;
-        for slot in paint.viewports.iter().filter(|slot| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
-            if thumbnails::slot(slot.view_id) || crate::surface_preview::slot(slot.view_id) { continue; }
-            if slot.view_id == crate::external_project_ui::VIEW_ID {
-                if let Some((_, view)) = &self.external_frame
-                    && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id)
-                    && let Some(scissor) = frame_debugger_view::scissor(paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id).map_or(slot.rect, |(_, clip)| *clip), swapchain_size)
-                {
-                    let dst = slot.rect;
-                    let params = BlitParams { dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0 };
-                    blitter.blit_preview(&self.gpu, &mut enc, view, swapchain_view, params, me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None });
-                }
-                continue;
-            }
-            if slot.view_id == me_ui_bridge::render_texture::RT_PREVIEW_VIEW_ID {
-                if let Some(view) = self.canvas.render_texture_preview.and_then(|guid| self.scene_renderer.render_texture_view(guid))
-                    && let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) {
-                    let dst = slot.rect;
-                    blitter.blit(&self.gpu, &mut enc, &view, swapchain_view, BlitParams {
-                        dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0,
-                    });
-                }
-                continue;
-            }
-            if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
-                && let Some(blitters) = &self.frame_debug_blitters {
-                if !paint.floating_viewports.contains(&slot.view_id) { debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size); }
-                continue;
-            }
-            if slot.view_id == PREVIEW_VIEW_ID || (slot.view_id == 2 && !game_available)
-                || (slot.view_id == 1 && !scenes.iter().any(|s| s.0 == 1))
-                || scenes.iter().any(|&(id, _, w, h)| id == slot.view_id && (w == 0 || h == 0)) { continue; }
-            let dst = if slot.view_id == 2 {
-                let Some(rect) = crate::game_input::physical_game_slot(slot.rect) else { continue; };
-                rect
-            } else { slot.rect };
-            let blitter = if slot.view_id == 2 && pixel_game {
-                self.pixel_game_blitter.as_ref()
-            } else {
-                self.blitters.iter().find(|(id, _)| *id == slot.view_id).map(|(_, blitter)| blitter)
-            };
-            if let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id)
-                && let Some(blitter) = blitter
-            {
-                // A shared thumbnail texture can be drawn in several locations before the queue is submitted.
-                let blitter = if slot.view_id >= crate::timeline_2d_panel::FIRST_THUMBNAIL && !drawn_thumbnails.insert(slot.view_id) {
-                    let pool = &mut self.repeated_thumbnail_blitters;
-                    let index = repeats;
-                    repeats += 1;
-                    if index == pool.len() { pool.push(blitter.with_separate_uniform(&self.gpu)); }
-                    &pool[index]
-                } else { blitter };
-                let params = BlitParams {
-                    dst_size: swapchain_size,
-                    rect_px: [
-                        dst.x.round(),
-                        dst.y.round(),
-                        if slot.view_id == 2 { dst.width } else { dst.width.round().max(2.0) },
-                        if slot.view_id == 2 { dst.height } else { dst.height.round().max(2.0) },
-                    ],
-                    corner_radius: 0.0,
-                };
-                let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID | crate::inspector_2d::sprite_browser::IMAGE_VIEW)
-                    .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();
-                if let Some((_, clip)) = clip {
-                    let Some(scissor) = frame_debugger_view::scissor(*clip, swapchain_size) else { continue; };
-                    blitter.blit_preview(&self.gpu, &mut enc, &rt.view, swapchain_view, params, me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None });
-                } else {
-                    blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, params);
-                }
-            }
-        }
-        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, thumbnails::Layer::Base);
-        self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, false);
+        // Compute LOD HUD overlay before preparing any text layer so glyph atlas uploads finish first.
         let mut lod_paint = None;
         for slot in &paint.viewports {
             let Some(index) = lod_viewport::view_index(slot.view_id) else { continue; };
@@ -781,52 +730,238 @@ impl EditorCompositor {
                     rows: rows.into_iter().take(count).collect() });
             }
         }
-        if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
-            for slot in paint.viewports.iter().filter(|slot| slot.view_id == debug.target && debug.lod_hud.is_some() && paint.floating_viewports.contains(&slot.view_id)) {
-                debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size);
+
+        // Phase 1: prepare all owned UI, text, and blit draws into isolated buffers before opening any pass.
+        for (_, blitter) in &mut self.blitters { blitter.reset_prepared(); }
+        if let Some(blitter) = &mut self.pixel_game_blitter { blitter.reset_prepared(); }
+        let mut steps = Vec::new();
+        let base_sdf = self.ui_renderer.prepare(&self.gpu, &paint.sdf_rects, swapchain_size);
+        if base_sdf > 0 { steps.push(CompositeStep::Sdf(UiLayer::Base, base_sdf)); }
+        if let Some((bg, count)) = self.text_renderer.prepare(&self.gpu, &paint.text_quads, &self.glyph_atlas, swapchain_size) {
+            steps.push(CompositeStep::Text(UiLayer::Base, bg, count));
+        }
+        for (slot_idx, slot) in paint.viewports.iter().enumerate().filter(|(_, slot)| slot.view_id < crate::timeline_2d_panel::PICKER_THUMBNAIL) {
+            if thumbnails::slot(slot.view_id) || crate::surface_preview::slot(slot.view_id) { continue; }
+            if slot.view_id == crate::external_project_ui::VIEW_ID {
+                if let Some((_, view)) = &self.external_frame
+                    && let Some(pos) = self.blitters.iter().position(|(id, _)| *id == slot.view_id)
+                    && let Some(scissor) = frame_debugger_view::scissor(paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id).map_or(slot.rect, |(_, clip)| *clip), swapchain_size)
+                {
+                    let dst = slot.rect;
+                    let params = BlitParams { dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0 };
+                    let preview = Some(me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None });
+                    if let Some((bg, scissor)) = self.blitters[pos].1.prepare_blit(&self.gpu, view, params, preview) {
+                        steps.push(CompositeStep::Blit { blitter: BlitterRef::Pool(pos), bg, scissor });
+                    }
+                }
+                continue;
+            }
+            if slot.view_id == me_ui_bridge::render_texture::RT_PREVIEW_VIEW_ID {
+                if let Some(view) = self.canvas.render_texture_preview.and_then(|guid| self.scene_renderer.render_texture_view(guid))
+                    && let Some(pos) = self.blitters.iter().position(|(id, _)| *id == slot.view_id)
+                {
+                    let dst = slot.rect;
+                    let params = BlitParams { dst_size: swapchain_size, rect_px: [dst.x, dst.y, dst.width, dst.height], corner_radius: 0.0 };
+                    if let Some((bg, scissor)) = self.blitters[pos].1.prepare_blit(&self.gpu, &view, params, None) {
+                        steps.push(CompositeStep::Blit { blitter: BlitterRef::Pool(pos), bg, scissor });
+                    }
+                }
+                continue;
+            }
+            if let Some(debug) = &debug && (slot.view_id == PREVIEW_VIEW_ID || debug.target == slot.view_id)
+                && self.frame_debug_blitters.is_some()
+            {
+                if !paint.floating_viewports.contains(&slot.view_id) {
+                    steps.push(CompositeStep::External(ExternalStep::DebugSlot(slot_idx)));
+                }
+                continue;
+            }
+            if slot.view_id == PREVIEW_VIEW_ID || (slot.view_id == 2 && !game_available)
+                || (slot.view_id == 1 && !scenes.iter().any(|s| s.0 == 1))
+                || scenes.iter().any(|&(id, _, w, h)| id == slot.view_id && (w == 0 || h == 0)) { continue; }
+            let dst = if slot.view_id == 2 {
+                let Some(rect) = crate::game_input::physical_game_slot(slot.rect) else { continue; };
+                rect
+            } else { slot.rect };
+            let Some(rt) = self.viewports.iter().find(|v| v.view_id == slot.view_id) else { continue; };
+            let params = BlitParams {
+                dst_size: swapchain_size,
+                rect_px: [
+                    dst.x.round(), dst.y.round(),
+                    if slot.view_id == 2 { dst.width } else { dst.width.round().max(2.0) },
+                    if slot.view_id == 2 { dst.height } else { dst.height.round().max(2.0) },
+                ],
+                corner_radius: 0.0,
+            };
+            let clip = matches!(slot.view_id, crate::sprite_importer::VIEW_ID | crate::sprite_atlas_ui::ATLAS_VIEW_ID | BUTTON_VIEW_ID | TOGGLE_VIEW_ID | crate::inspector_2d::sprite_browser::IMAGE_VIEW)
+                .then(|| paint.viewport_clips.iter().find(|(id, _)| *id == slot.view_id)).flatten();
+            let preview = if let Some((_, clip)) = clip {
+                let Some(scissor) = frame_debugger_view::scissor(*clip, swapchain_size) else { continue; };
+                Some(me_gpu::viewport_blit::BlitPreviewOptions { scissor, checker: None })
+            } else { None };
+            let (blitter, prepared) = if slot.view_id == 2 && pixel_game {
+                let Some(blitter) = self.pixel_game_blitter.as_mut() else { continue; };
+                (BlitterRef::PixelGame, blitter.prepare_blit(&self.gpu, &rt.view, params, preview))
+            } else {
+                let Some(pos) = self.blitters.iter().position(|(id, _)| *id == slot.view_id) else { continue; };
+                (BlitterRef::Pool(pos), self.blitters[pos].1.prepare_blit(&self.gpu, &rt.view, params, preview))
+            };
+            if let Some((bg, scissor)) = prepared { steps.push(CompositeStep::Blit { blitter, bg, scissor }); }
+        }
+        let has_thumb = |layer: thumbnails::Layer| paint.viewports.iter().any(|v| thumbnails::slot(v.view_id) && match layer {
+            thumbnails::Layer::Base => v.view_id >= thumbnails::INSPECTOR_PREVIEW && !paint.floating_viewports.contains(&v.view_id),
+            thumbnails::Layer::Floating => v.view_id >= thumbnails::INSPECTOR_PREVIEW && paint.floating_viewports.contains(&v.view_id),
+            thumbnails::Layer::Popup => v.view_id < thumbnails::INSPECTOR_PREVIEW,
+        });
+        let has_surface = |floating: bool| paint.viewports.iter().any(|v| {
+            crate::surface_preview::slot(v.view_id) && paint.floating_viewports.contains(&v.view_id) == floating
+        });
+        if has_thumb(thumbnails::Layer::Base) { steps.push(CompositeStep::External(ExternalStep::Thumbnails(thumbnails::Layer::Base))); }
+        if has_surface(false) { steps.push(CompositeStep::External(ExternalStep::SurfacePreview(false))); }
+        if let Some(debug) = &debug && self.frame_debug_blitters.is_some() {
+            for (slot_idx, slot) in paint.viewports.iter().enumerate() {
+                if slot.view_id == debug.target && debug.lod_hud.is_some() && paint.floating_viewports.contains(&slot.view_id) {
+                    steps.push(CompositeStep::External(ExternalStep::DebugSlot(slot_idx)));
+                }
             }
         }
-        let (rects, text) = lod_paint.as_ref().map_or((paint.overlay_sdf_rects.as_slice(), paint.overlay_text_quads.as_slice()),
-            |(rects, text)| (rects.as_slice(), text.as_slice()));
-        if !rects.is_empty() { self.overlay_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, rects, None); }
-        if !text.is_empty() { self.overlay_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, text); }
-        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, thumbnails::Layer::Floating);
-        self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, true);
-        if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
-            for slot in paint.viewports.iter().filter(|slot| (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target && debug.lod_hud.is_none())
-                && paint.floating_viewports.contains(&slot.view_id)) {
-                debug.blit(blitters, &self.gpu, &mut enc, slot, swapchain_view, swapchain_size);
+        let (overlay_rects, overlay_text) = lod_paint.as_ref().map_or(
+            (paint.overlay_sdf_rects.as_slice(), paint.overlay_text_quads.as_slice()),
+            |(rects, text)| (rects.as_slice(), text.as_slice()),
+        );
+        let overlay_sdf = self.overlay_ui_renderer.prepare(&self.gpu, overlay_rects, swapchain_size);
+        if overlay_sdf > 0 { steps.push(CompositeStep::Sdf(UiLayer::Overlay, overlay_sdf)); }
+        if let Some((bg, count)) = self.overlay_text_renderer.prepare(&self.gpu, overlay_text, &self.glyph_atlas, swapchain_size) {
+            steps.push(CompositeStep::Text(UiLayer::Overlay, bg, count));
+        }
+        if has_thumb(thumbnails::Layer::Floating) { steps.push(CompositeStep::External(ExternalStep::Thumbnails(thumbnails::Layer::Floating))); }
+        if has_surface(true) { steps.push(CompositeStep::External(ExternalStep::SurfacePreview(true))); }
+        if let Some(debug) = &debug && self.frame_debug_blitters.is_some() {
+            for (slot_idx, slot) in paint.viewports.iter().enumerate() {
+                if (slot.view_id == PREVIEW_VIEW_ID || slot.view_id == debug.target && debug.lod_hud.is_none())
+                    && paint.floating_viewports.contains(&slot.view_id)
+                {
+                    steps.push(CompositeStep::External(ExternalStep::DebugSlot(slot_idx)));
+                }
             }
         }
         for slot in paint.viewports.iter().filter(|slot| slot.view_id >= crate::timeline_2d_panel::PICKER_THUMBNAIL && !crate::inspector_2d::sprite_browser::slot(slot.view_id)) {
-            let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
-            let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };
-            blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
-                rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 });
-        }
-        if let Some(preview) = &mut self.font_specimen {
-            if let Some(host) = host {
-                let local = dock_outputs::local_text(&preview.quads, host);
-                let original = std::mem::replace(&mut preview.quads, local);
-                preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size);
-                preview.quads = original;
-            } else {
-                preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size);
+            let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue; };
+            let Some(pos) = self.blitters.iter().position(|(id, _)| *id == slot.view_id) else { continue; };
+            let params = BlitParams { dst_size: swapchain_size, rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 };
+            if let Some((bg, scissor)) = self.blitters[pos].1.prepare_blit(&self.gpu, &rt.view, params, None) {
+                steps.push(CompositeStep::Blit { blitter: BlitterRef::Pool(pos), bg, scissor });
             }
         }
-        if !paint.popup_sdf_rects.is_empty() {
-            self.popup_ui_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &paint.popup_sdf_rects, None);
+        if self.font_specimen.as_ref().is_some_and(|preview| !preview.quads.is_empty()) {
+            steps.push(CompositeStep::External(ExternalStep::FontSpecimen));
         }
-        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, thumbnails::Layer::Popup);
+        let popup_sdf = self.popup_ui_renderer.prepare(&self.gpu, &paint.popup_sdf_rects, swapchain_size);
+        if popup_sdf > 0 { steps.push(CompositeStep::Sdf(UiLayer::Popup, popup_sdf)); }
+        if has_thumb(thumbnails::Layer::Popup) { steps.push(CompositeStep::External(ExternalStep::Thumbnails(thumbnails::Layer::Popup))); }
         for slot in paint.viewports.iter().filter(|slot| crate::inspector_2d::sprite_browser::slot(slot.view_id)) {
-            let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue };
-            let Some((_, blitter)) = self.blitters.iter().find(|(id, _)| *id == slot.view_id) else { continue };
-            blitter.blit(&self.gpu, &mut enc, &rt.view, swapchain_view, BlitParams { dst_size: swapchain_size,
-                rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 });
+            let Some(rt) = self.viewports.iter().find(|target| target.view_id == slot.view_id) else { continue; };
+            let Some(pos) = self.blitters.iter().position(|(id, _)| *id == slot.view_id) else { continue; };
+            let params = BlitParams { dst_size: swapchain_size, rect_px: [slot.rect.x.round(), slot.rect.y.round(), rt.width as f32, rt.height as f32], corner_radius: 0.0 };
+            if let Some((bg, scissor)) = self.blitters[pos].1.prepare_blit(&self.gpu, &rt.view, params, None) {
+                steps.push(CompositeStep::Blit { blitter: BlitterRef::Pool(pos), bg, scissor });
+            }
         }
-        if let Some(wheel) = &self.color_wheel { wheel.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size, paint); }
-        if !paint.popup_text_quads.is_empty() {
-            self.popup_text_renderer.render(&self.gpu, &mut enc, swapchain_view, swapchain_size, &self.glyph_atlas, &paint.popup_text_quads);
+        if self.color_wheel.is_some() && paint.viewports.iter().any(|v| crate::color_picker::gpu::slot(v.view_id)) {
+            steps.push(CompositeStep::External(ExternalStep::ColorWheel));
+        }
+        if let Some((bg, count)) = self.popup_text_renderer.prepare(&self.gpu, &paint.popup_text_quads, &self.glyph_atlas, swapchain_size) {
+            steps.push(CompositeStep::Text(UiLayer::Popup, bg, count));
+        }
+
+        // Phase 2: encode all contiguous owned draws into a single RenderPass, splitting only around active external drawers.
+        let mut enc = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+            label: Some("me-editor-ui-composite"),
+        });
+        let mut cleared = false;
+        if matches!(steps.first(), None | Some(CompositeStep::External(_))) {
+            let _ = begin_composite_pass(&mut enc, swapchain_view, &mut cleared);
+        }
+        let mut idx = 0;
+        while idx < steps.len() {
+            if let CompositeStep::External(ext) = steps[idx] {
+                match ext {
+                    ExternalStep::DebugSlot(slot_idx) => {
+                        if let Some(debug) = &debug && let Some(blitters) = &self.frame_debug_blitters {
+                            debug.blit(blitters, &self.gpu, &mut enc, &paint.viewports[slot_idx], swapchain_view, swapchain_size);
+                        }
+                    }
+                    ExternalStep::Thumbnails(layer) => {
+                        self.project_thumbnails.draw_host(&mut enc, swapchain_view, output_index, layer);
+                    }
+                    ExternalStep::SurfacePreview(floating) => {
+                        self.surface_preview.draw(&self.gpu, &mut enc, paint, swapchain_view, swapchain_size, floating);
+                    }
+                    ExternalStep::FontSpecimen => {
+                        if let Some(preview) = &mut self.font_specimen {
+                            if let Some(host) = host {
+                                let local = dock_outputs::local_text(&preview.quads, host);
+                                let original = std::mem::replace(&mut preview.quads, local);
+                                preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size);
+                                preview.quads = original;
+                            } else {
+                                preview.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size);
+                            }
+                        }
+                    }
+                    ExternalStep::ColorWheel => {
+                        if let Some(wheel) = &self.color_wheel {
+                            wheel.draw(&self.gpu, &mut enc, swapchain_view, swapchain_size, paint);
+                        }
+                    }
+                }
+                idx += 1;
+                continue;
+            }
+            let mut pass = begin_composite_pass(&mut enc, swapchain_view, &mut cleared);
+            let mut scissor_dirty = false;
+            while idx < steps.len() && !matches!(steps[idx], CompositeStep::External(_)) {
+                match &steps[idx] {
+                    CompositeStep::Sdf(layer, count) => {
+                        if scissor_dirty {
+                            pass.set_scissor_rect(0, 0, swapchain_size[0], swapchain_size[1]);
+                            scissor_dirty = false;
+                        }
+                        match layer {
+                            UiLayer::Base => self.ui_renderer.draw_into_pass(&mut pass, *count),
+                            UiLayer::Overlay => self.overlay_ui_renderer.draw_into_pass(&mut pass, *count),
+                            UiLayer::Popup => self.popup_ui_renderer.draw_into_pass(&mut pass, *count),
+                        }
+                    }
+                    CompositeStep::Text(layer, bg, count) => {
+                        if scissor_dirty {
+                            pass.set_scissor_rect(0, 0, swapchain_size[0], swapchain_size[1]);
+                            scissor_dirty = false;
+                        }
+                        match layer {
+                            UiLayer::Base => self.text_renderer.draw_into_pass(&mut pass, bg, *count),
+                            UiLayer::Overlay => self.overlay_text_renderer.draw_into_pass(&mut pass, bg, *count),
+                            UiLayer::Popup => self.popup_text_renderer.draw_into_pass(&mut pass, bg, *count),
+                        }
+                    }
+                    CompositeStep::Blit { blitter, bg, scissor } => {
+                        if scissor.is_none() && scissor_dirty {
+                            pass.set_scissor_rect(0, 0, swapchain_size[0], swapchain_size[1]);
+                            scissor_dirty = false;
+                        } else if scissor.is_some() {
+                            scissor_dirty = true;
+                        }
+                        match blitter {
+                            BlitterRef::Pool(pos) => self.blitters[*pos].1.draw_into_pass(&mut pass, bg, *scissor),
+                            BlitterRef::PixelGame => if let Some(b) = &self.pixel_game_blitter {
+                                b.draw_into_pass(&mut pass, bg, *scissor);
+                            },
+                        }
+                    }
+                    CompositeStep::External(_) => unreachable!(),
+                }
+                idx += 1;
+            }
         }
         let commands = enc.finish();
         #[cfg(test)]

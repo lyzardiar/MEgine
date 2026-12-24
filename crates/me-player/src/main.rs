@@ -157,7 +157,14 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
 }
 
 fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>, writable: &Path) -> Result<(), String> {
-    me_ui_bridge::canvas_localization::install(&mut app.world, project, Some(writable), false);
+    let needs_localization = script_entry.as_deref().is_some_and(|entry| !entry.is_empty())
+        || app.world.contains_resource::<me_script::SceneSwitchQueue>()
+        || me_ui_bridge::canvas_localization::has_localization_demand(&mut app.world, project);
+    if needs_localization {
+        me_ui_bridge::canvas_localization::install(&mut app.world, project, Some(writable), false);
+    } else {
+        me_ui_bridge::canvas_localization::install_empty(&mut app.world, project, Some(writable), false);
+    }
     action_input::begin(&mut app.world, project)?;
     me_render::TrailRuntime2D::begin_session(&mut app.world);
     me_render::tilemap::reset_tile_animation_clock(&mut app.world);
@@ -562,8 +569,12 @@ fn create_output_parent(path: &Path) -> Result<(), String> {
 }
 
 fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), String> {
+    use image::{ExtendedColorType, ImageEncoder, codecs::png::{CompressionType, FilterType, PngEncoder}};
     create_output_parent(path)?;
-    image::save_buffer_with_format(path, rgba, width, height, image::ColorType::Rgba8, image::ImageFormat::Png)
+    let file = std::fs::File::create(path).map_err(|err| format!("save {}: {err}", path.display()))?;
+    let writer = std::io::BufWriter::new(file);
+    PngEncoder::new_with_quality(writer, CompressionType::Fast, FilterType::NoFilter)
+        .write_image(rgba, width, height, ExtendedColorType::Rgba8)
         .map_err(|err| format!("save {}: {err}", path.display()))
 }
 

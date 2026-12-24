@@ -376,8 +376,7 @@ impl EditorState {
             tree.set_scale_factor(scale);
             tree
         });
-        let mut paint = collect(&tree);
-        let slot = paint.viewports.iter().find(|slot| slot.view_id == 2).map(|slot| slot.rect);
+        let slot = me_ui::UiPainter::find_viewport_rect(&tree, 2);
         let prior = app.world.resource::<CanvasRuntime>().frame().view().map(|view| view.viewport);
         let next = slot.and_then(|slot| game_slot_viewport(&app.world, slot));
         let reference_changed = next.is_some_and(|viewport| valid_game_slot(viewport) != self.last_valid_game_slot || Some(viewport) != prior);
@@ -386,8 +385,8 @@ impl EditorState {
             measure(Scope::GameSlot, || self.sync_game_slot(app, slot.unwrap_or_default()));
             tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
             tree.set_scale_factor(scale);
-            paint = collect(&tree);
         }
+        let paint = collect(&tree);
         (tree, paint)
     }
 
