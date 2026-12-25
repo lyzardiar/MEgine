@@ -1,5 +1,5 @@
 use super::*;
-use me_physics::{BodyKind, Collider3D, PhysicsWorld3D, RigidBody3D};
+use me_physics::{BodyKind, Collider3D, HingeJoint3D, PhysicsWorld3D, RigidBody3D};
 
 fn create(editor: &mut Editor, control: &str) -> Entity {
     let before = editor.history();
@@ -53,6 +53,58 @@ fn text_in(tree: &UiTree, id: &str) -> String {
         WidgetKind::Label { text, .. } if node.name.starts_with(&prefix) => Some(text.as_str()),
         _ => None,
     }).collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn rigidbody_3d_and_hinge_inspector_edits_reach_fixed_step() {
+    let mut editor = Editor::new();
+    let arm = create(&mut editor, "CreatePhys3dHingePendulumBtn");
+    let pivot = editor.named("Hinge_Pivot_3D").unwrap();
+    fields(&mut editor, &[("Input_Rb3dGravityScale", "0")]);
+    fields(&mut editor, &[("Input_Rb3dAngDamp", "0.5")]);
+    inspector_click(&mut editor, "Chk_Hj3dUseLimits");
+    inspector_click(&mut editor, "Chk_Hj3dUseMotor");
+    fields(&mut editor, &[("Input_Hj3dLimitMax", "24")]);
+    fields(&mut editor, &[("Input_Hj3dMotorSpeed", "120")]);
+    fields(&mut editor, &[("Input_Hj3dMotorTorque", "10")]);
+    let binding = editor.app.world.get::<HingeJoint3D>(arm).unwrap().connected_body;
+    let host = editor.app.world.entity_mut(arm).take::<RigidBody3D>().unwrap();
+    assert!(text_in(&editor.tree(), "Lbl_Hj3dHostMissing").contains("host requires Rigidbody 3D"));
+    editor.app.world.entity_mut(arm).insert(host);
+    editor.app.world.get_mut::<RigidBody3D>(arm).unwrap().enabled = false;
+    assert!(text_in(&editor.tree(), "Lbl_Hj3dBodyInactive").contains("host Rigidbody 3D disabled"));
+    editor.app.world.get_mut::<RigidBody3D>(arm).unwrap().enabled = true;
+    editor.app.world.get_mut::<RigidBody3D>(pivot).unwrap().enabled = false;
+    assert!(text_in(&editor.tree(), "Lbl_Hj3dBodyInactive").contains("connected Rigidbody 3D disabled"));
+    editor.app.world.get_mut::<RigidBody3D>(pivot).unwrap().enabled = true;
+    editor.app.world.get_mut::<LocalTransform>(pivot).unwrap().scale[0] = 0.0;
+    assert!(text_in(&editor.tree(), "Lbl_Hj3dDegenerate").contains("effective scale"));
+    editor.app.world.get_mut::<LocalTransform>(pivot).unwrap().scale[0] = 1.0;
+
+    playback(&mut editor, "PlayButton");
+    playback(&mut editor, "PauseButton");
+    let physics = editor.app.world.resource::<PhysicsWorld3D>();
+    let arm_body = &physics.rigid_body_set[physics.body_handle(arm).unwrap()];
+    assert_eq!((arm_body.gravity_scale(), arm_body.angular_damping()), (0.0, 0.5));
+    let initial_angle = physics.hinge_angle_deg(arm).unwrap();
+    editor.app.tick_edit_only();
+    assert_eq!(editor.app.world.resource::<PhysicsWorld3D>().hinge_angle_deg(arm), Some(initial_angle));
+    assert!(text_in(&editor.tree(), "Phys3dPaused").contains("Step advances"));
+    assert!(text_in(&editor.tree(), "Lbl_J3dTelemetry").starts_with("Active"));
+    for _ in 0..60 { playback(&mut editor, "StepButton"); }
+    let angle = editor.app.world.resource::<PhysicsWorld3D>().hinge_angle_deg(arm).unwrap();
+    assert!((angle - 24.0).abs() < 1.0, "hinge stopped at {angle}°");
+    assert!(text_in(&editor.tree(), "Lbl_J3dTelemetry").contains("[AT MAX LIMIT]"));
+
+    editor.app.world.entity_mut(pivot).insert(SceneActive(false));
+    playback(&mut editor, "StepButton");
+    assert_eq!(editor.app.world.get::<HingeJoint3D>(arm).unwrap().connected_body, binding);
+    assert_eq!(text_in(&editor.tree(), "Lbl_J3dTelemetry"), "Paused");
+    assert!(text_in(&editor.tree(), "Lbl_Hj3dBodyInactive").contains("connected body is inactive"));
+    editor.app.world.get_mut::<SceneActive>(pivot).unwrap().0 = true;
+    playback(&mut editor, "StepButton");
+    assert!(text_in(&editor.tree(), "Lbl_J3dTelemetry").starts_with("Active"));
+    assert!(!has(&editor.tree(), "Lbl_Hj3dBodyInactive"));
 }
 
 #[test]

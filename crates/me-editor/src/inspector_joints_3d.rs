@@ -121,7 +121,8 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
         form.button(tree, body, &format!("Btn_{id}BodyLocate"), "Locate", connected.is_some_and(|e| world.get_entity(e).is_ok()));
         form.button(tree, body, &format!("Btn_{id}BodyClear"), "Clear Binding", joint.binding() != RuntimeBodyBinding::Unassigned);
         if connected.is_some_and(|e| e != entity && world.get_entity(e).is_ok() && world.get::<RigidBody3D>(e).is_none()) { form.button(tree, body, &format!("Btn_{id}AddTargetRb"), "Add Rigidbody 3D to Target", true); }
-        if world.get::<RigidBody3D>(entity).is_none() { form.button(tree, body, &format!("Btn_{id}AddHostRb"), "Add Rigidbody 3D", true); }
+        let host_body = world.get::<RigidBody3D>(entity);
+        if host_body.is_none() { form.button(tree, body, &format!("Btn_{id}AddHostRb"), "Add Rigidbody 3D", true); }
         form.toggle(tree, body, &format!("Chk_{id}Collide"), "Collide Connected", joint_field!(joint, collide_connected), true);
         form.toggle(tree, body, &format!("Chk_{id}AutoConfig"), "Auto Configure Connected", joint.auto(), true);
         let geometry = evaluate(world, entity, kind, form.state.is_playing);
@@ -135,7 +136,17 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
                 (format!("World Anchor B {} m · Δ {:.3} m", coords(b), gap), if gap > 0.001 { pk::WARN } else { super::SOLID })
             });
             form.message(tree, body, &format!("Lbl_{id}WorldAnchorB"), &label, color);
-        } else { form.message(tree, body, &format!("Lbl_{id}Degenerate"), "Joint paused · invalid pose or effective scale < 0.0001", pk::WARN); }
+        }
+        if joint.enabled() && reason.is_none() && let Some(connected) = connected {
+            let paused = if host_body.is_none() { Some(("HostMissing", "host requires Rigidbody 3D")) }
+                else if !EditorState::is_entity_active(form.app, entity) { Some(("BodyInactive", "host is inactive")) }
+                else if !EditorState::is_entity_active(form.app, connected) { Some(("BodyInactive", "connected body is inactive")) }
+                else if host_body.is_some_and(|body| !body.enabled) { Some(("BodyInactive", "host Rigidbody 3D disabled")) }
+                else if world.get::<RigidBody3D>(connected).is_some_and(|body| !body.enabled) { Some(("BodyInactive", "connected Rigidbody 3D disabled")) }
+                else if geometry.is_none_or(|g| g.world_anchor_b.is_none()) { Some(("Degenerate", "invalid pose or effective scale < 0.0001")) }
+                else { None };
+            if let Some((key, message)) = paused { form.message(tree, body, &format!("Lbl_{id}{key}"), &format!("Joint paused · {message}"), pk::WARN); }
+        }
         form.button(tree, body, &format!("Btn_{id}SnapNow"), "Snap B→A", !joint.auto() && geometry.is_some_and(|g| g.world_anchor_b.is_some()));
         match joint {
             Joint::Fixed(j) => {
