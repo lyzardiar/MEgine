@@ -7,20 +7,16 @@
 //! 4. Bottom `PREVIEW` drawer: `[Mesh | Material]` mode toggle + `[Lit | Shaded wire | Wireframe | Normals | Albedo] + orbit reset` + LMB 360° orbit
 //!    + Unity footer status strip (`Vertices · Triangles · Submesh · VRAM · Bounds`).
 
-use crate::insp_widgets::{
-    checkbox_row, color_swatch_btn, component_header, component_header_checkable,
-    picker_field, prop_row, section_body, inspector_slider,
-};
-use crate::kit;
+use crate::insp_widgets::{checkbox_row, color_swatch_btn, component_header, component_header_checkable, inspector_slider, picker_field, prop_row, section_body};
+use crate::{asset_db::{MaterialMap, MaterialMapUi}, inspector_style as style, kit};
 use crate::state::{EditorState, OpenMenu, PreviewMode};
-use crate::theme_ext::pk;
+use crate::theme_ext::{hex, pk};
 use me_app::App;
 use me_base::Vec3;
 use me_ecs::{Entity, WorldTransform};
-use crate::asset_db::{MaterialMap, MaterialMapUi};
 use me_render::{builtin_mesh_metadata, DebugViewMode, MeshMetadata, MeshRenderer};
 use me_ui::icons::lucide as ic;
-use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::path::Path;
 
 #[cfg(test)]
@@ -85,30 +81,18 @@ pub fn build_unity_mesh_sections(
 
     // 1. MESH FILTER COMPONENT
     let open_mf = !state.fold_mesh_filter;
-    component_header(
-        tree,
-        state,
-        content,
-        "Fold_MeshFilter",
-        Some((ic::HEXAGON, pk::IC_MESH)),
-        &format!("{} (Mesh Filter)", meta.as_ref().map_or("Mesh", |meta| meta.name.as_str())),
-        open_mf,
-        Some(("CompMenu_MeshFilter", ic::MORE_VERTICAL)),
-    );
+    component_header(tree, state, content, "Fold_MeshFilter", Some((ic::HEXAGON, pk::IC_MESH)),
+        &format!("{} (Mesh Filter)", meta.as_ref().map_or("Mesh", |meta| meta.name.as_str())), open_mf,
+        Some(("CompMenu_MeshFilter", ic::MORE_VERTICAL)));
     if open_mf {
         let sec = section_body(tree, "InspMeshFilterBody");
         tree.add_child(content, sec);
         let r = prop_row(tree, sec, "MeshRow", "Mesh");
         let compact = crate::insp_widgets::inspector_available_width(tree, content) < 300.0;
         let short = meta.as_ref().filter(|m| compact && source_path.is_none() && m.is_builtin && m.vertex_count > 0);
-        let f = picker_field(
-            tree,
-            state,
-            "InspMeshField",
-            Some((ic::HEXAGON, pk::IC_MESH)),
+        let f = picker_field(tree, state, "InspMeshField", Some((ic::HEXAGON, pk::IC_MESH)),
             short.map_or(&mesh_badge, |m| m.name.as_str()),
-            state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor.is_none(),
-        );
+            state.open_menu == OpenMenu::MeshPick && state.component_search.model_anchor.is_none());
         if short.is_some() { tree.get_mut(f).unwrap().accessible_label = Some(mesh_badge); }
         tree.add_child(r, f);
 
@@ -117,18 +101,8 @@ pub fn build_unity_mesh_sections(
 
     // 2. MESH RENDERER COMPONENT
     let open_mr = !state.fold_mesh;
-    component_header_checkable(
-        tree,
-        state,
-        content,
-        "Fold_Mesh",
-        "MrEnabledToggle",
-        mr.enabled,
-        Some((ic::LAYERS, pk::IC_MODEL)),
-        "Mesh Renderer",
-        open_mr,
-        "CompMenu_MeshRenderer",
-    );
+    component_header_checkable(tree, state, content, "Fold_Mesh", "MrEnabledToggle", mr.enabled,
+        Some((ic::LAYERS, pk::IC_MODEL)), "Mesh Renderer", open_mr, "CompMenu_MeshRenderer");
     if open_mr {
         let sec = section_body(tree, "InspMeshRendererBody");
         tree.add_child(content, sec);
@@ -136,9 +110,9 @@ pub fn build_unity_mesh_sections(
         if crate::insp_widgets::section_fold(tree, state, sec, MATERIALS_GROUP, "Materials",
             !state.canvas_fields_folded.contains(MATERIALS_GROUP)) {
             let mr_row = crate::insp_widgets::property_rows(tree, sec, "MrMatElem0", "Element 0", 168.0, 4.0).1;
-            let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::PINK)), "Copy from...", state.open_menu == OpenMenu::MaterialPick);
-            let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", None, "Save As", false, 20.0, true, false,
-                if state.is_playing { pk::MUTED } else { pk::HI });
+            let picker = picker_field(tree, state, "MaterialPickBtn", Some((ic::CIRCLE, pk::IC_MESH)), "Copy from...", state.open_menu == OpenMenu::MaterialPick);
+            let save_btn = kit::text_btn(tree, state, "SaveMatAssetBtn", None, "Save As", false, 22.0, true, false,
+                if state.is_playing { pk::MUTED } else { pk::TEXT });
             if state.is_playing { tree.get_mut(save_btn).unwrap().kind = WidgetKind::Panel; }
             crate::controls::material_drop::highlight(state, tree, picker);
             tree.add_child(mr_row, picker);
@@ -152,14 +126,8 @@ pub fn build_unity_mesh_sections(
         if crate::insp_widgets::section_fold(tree, state, sec, LIGHTING_GROUP, "Lighting & Shadows",
             !state.canvas_fields_folded.contains(LIGHTING_GROUP)) {
             let cs_row = crate::insp_widgets::property_rows(tree, sec, "CastShadowsRow", "Cast Shadows", 88.0, 4.0).1;
-            let cs_pick = picker_field(
-                tree,
-                state,
-                "ShadowModePickBtn",
-                None,
-                mr.cast_shadows.label(),
-                state.open_menu == OpenMenu::ShadowModePick,
-            );
+            let cs_pick = picker_field(tree, state, "ShadowModePickBtn", None, mr.cast_shadows.label(),
+                state.open_menu == OpenMenu::ShadowModePick);
             tree.add_child(cs_row, cs_pick);
             checkbox_row(tree, sec, "MrRecvShadowsToggle", "Receive Shadows", mr.receive_shadows);
         }
@@ -176,10 +144,7 @@ pub fn build_unity_mesh_sections(
                 let posed = crate::inspector_skinned_3d::posed_bounds(app, state, e, meta, wt.to_mat4());
                 let (wc, ws) = posed.unwrap_or_else(|| compute_world_bounds(wt, meta.aabb_min, meta.aabb_max));
                 let label = if posed.is_some() { "Skinned World AABB" } else { "World AABB" };
-                let wb_txt = format!(
-                    "{label}: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
-                    wc.x, wc.y, wc.z, ws.x, ws.y, ws.z
-                );
+                let wb_txt = format!("{label}: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})", wc.x, wc.y, wc.z, ws.x, ws.y, ws.z);
                 crate::insp_widgets::property_message(tree, sec, "MrWorldBounds", &wb_txt, pk::MUTED);
             }
         }
@@ -191,16 +156,8 @@ pub fn build_unity_mesh_sections(
     // 3. MATERIAL (SHADER) FOLDOUT
     let shader_lbl = shader_name(mr.shading_model);
     let open_mat = !state.fold_material;
-    component_header(
-        tree,
-        state,
-        content,
-        "Fold_Material",
-        Some((ic::CIRCLE, pk::PINK)),
-        &format!("Material — {shader_lbl}"),
-        open_mat,
-        Some(("CompMenu_Material", ic::MORE_VERTICAL)),
-    );
+    component_header(tree, state, content, "Fold_Material", Some((ic::CIRCLE, pk::IC_MESH)),
+        &format!("Material — {shader_lbl}"), open_mat, Some(("CompMenu_Material", ic::MORE_VERTICAL)));
     if open_mat {
         let maps = app.world.get::<me_scene::MaterialMaps>(e);
         let sec = section_body(tree, "InspMaterialBody");
@@ -279,59 +236,27 @@ fn mesh_statistics(tree: &mut UiTree, parent: UiNodeId, meta: Option<&MeshMetada
 }
 
 pub fn build_mesh_telemetry_card(tree: &mut UiTree, id: &str, meta: Option<&MeshMetadata>) -> UiNodeId {
-    let card = tree.spawn(
-        id,
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            gap: 3.0,
-            pad: Some([10.0, 7.0, 10.0, 7.0]),
-            corner_radius: 5.0,
-            border_width: 1.0,
-            border_color: pk::LINE,
-            fill_color: pk::TITLE,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
+    let card = tree.spawn(id, WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, gap: 3.0, pad: Some([10.0, 7.0, 10.0, 7.0]), corner_radius: 5.0,
+        border_width: 1.0, border_color: pk::LINE, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default()
+    });
     let Some(meta) = meta else {
         let status = kit::text(tree, format!("{id}::unavailable"), "Mesh statistics unavailable", 10.5, pk::MUTED, FontKind::Sans, None);
         tree.add_child(card, status);
         return card;
     };
-    let c = meta.local_center();
-    let s = meta.local_size();
-    let kb = meta.vram_bytes as f32 / 1024.0;
+    let (c, s, kb) = (meta.local_center(), meta.local_size(), meta.vram_bytes as f32 / 1024.0);
     let lines = [
-        (
-            format!(
-                "Verts: {}  ·  Tris: {}",
-                meta.vertex_count, meta.triangle_count
-            ),
-            pk::INFO,
-        ),
-        (
-            format!("Packed vertex stride: {} B", meta.vertex_stride),
-            pk::TEXT,
-        ),
-        (
-            format!(
-                "Local AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})",
-                c[0], c[1], c[2], s[0], s[1], s[2]
-            ),
-            pk::TEXT,
-        ),
-        (
-            format!("Mesh payload: {kb:.1} KiB"),
-            pk::OK,
-        ),
+        (format!("Verts: {}  ·  Tris: {}", meta.vertex_count, meta.triangle_count), pk::INFO),
+        (format!("Packed vertex stride: {} B", meta.vertex_stride), pk::TEXT),
+        (format!("Local AABB: C({:.2},{:.2},{:.2}) Sz({:.2},{:.2},{:.2})", c[0], c[1], c[2], s[0], s[1], s[2]), pk::TEXT),
+        (format!("Mesh payload: {kb:.1} KiB"), pk::OK),
     ];
     for (idx, (txt, col)) in lines.iter().enumerate() {
-        let l = tree.spawn(
-            format!("{id}::l{idx}"),
-            WidgetKind::Label { text: txt.clone(), font_size: 10.0 },
-            UiStyle { height: Some(15.0), text_color: *col, font: FontKind::Mono, text_align: TextAlign::Left, ellipsis: true, flex_shrink: 0.0, ..Default::default() },
-        );
+        let l = tree.spawn(format!("{id}::l{idx}"), WidgetKind::Label { text: txt.clone(), font_size: 10.0 }, UiStyle {
+            height: Some(15.0), text_color: *col, font: FontKind::Mono, text_align: TextAlign::Left,
+            ellipsis: true, flex_shrink: 0.0, ..Default::default()
+        });
         tree.add_child(card, l);
     }
     card
@@ -379,7 +304,7 @@ impl PreviewDrawerLayout {
         let expanded = state.show_material_preview;
         let show_modes = !asset_model || crate::inspector_skinned_3d::show_material_mode_buttons(state);
         let inner = (width - 2.0 * PREVIEW_PAD).max(1.0);
-        let title_width = (kit::measure("Preview", 11.0, FontKind::SansSemibold) + 2.0).ceil();
+        let title_width = (kit::measure("Preview", 12.0, FontKind::SansSemibold) + 2.0).ceil();
         let geometry_width: f32 = if !show_modes { 0.0 } else {
             GEOMETRY_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label) + PREVIEW_BUTTON_GAP).sum()
         };
@@ -427,48 +352,64 @@ impl PreviewDrawerLayout {
     }
 }
 
-fn preview_row(tree: &mut UiTree, name: impl Into<String>) -> UiNodeId {
+fn add_hairline(tree: &mut UiTree, parent: UiNodeId, name: String, y: f32, width: f32) {
+    let line = tree.spawn(name, WidgetKind::Panel, UiStyle {
+        width: Some(width), height: Some(1.0), corner_radius: 0.0, fill_color: style::EDGE,
+        hit_test_transparent: true, absolute_pos: Some([0.0, y]), ..Default::default()
+    });
+    tree.add_child(parent, line);
+}
+
+fn preview_row(tree: &mut UiTree, name: impl Into<String>, width: f32, fill: [f32; 4]) -> UiNodeId {
+    let name = name.into();
+    let bot = format!("{name}::bot");
     let row = kit::row(tree, name, PREVIEW_HDR_H, PREVIEW_BUTTON_GAP, [PREVIEW_PAD; 2]);
-    tree.set_style(row, UiStyle { fill_color: pk::TITLE, ..tree.get(row).unwrap().style });
+    tree.set_style(row, UiStyle { fill_color: fill, ..tree.get(row).unwrap().style });
+    add_hairline(tree, row, bot, PREVIEW_HDR_H - 1.0, width);
     row
 }
 
+#[allow(clippy::too_many_arguments)]
 fn preview_button(
     tree: &mut UiTree, state: &EditorState, row: UiNodeId, id: &str, label: &str,
-    width: f32, active: bool, group_color: [f32; 4],
+    accessible: &str, width: f32, active: bool, active_fg: [f32; 4],
 ) -> UiNodeId {
-    let color = if active { group_color } else { pk::MUTED };
-    let button = crate::inspector_skinned_3d::button(tree, state, row, id, label, width, active, color);
-    tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+    let (fill, border_width, border_color) = if active {
+        (pk::BTN, 1.0, pk::BTN_BORDER)
+    } else if state.hovered == id {
+        (pk::HOVER, 0.0, pk::CLEAR)
+    } else {
+        (pk::CLEAR, 0.0, pk::CLEAR)
+    };
+    let fg = if active { active_fg } else { pk::MUTED };
+    let button = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(width), height: Some(22.0), pad: Some([4.0, 0.0, 4.0, 0.0]),
+        corner_radius: 2.0, border_width, border_color, fill_color: fill,
+        align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+    });
+    tree.get_mut(button).unwrap().accessible_label = Some(accessible.into());
+    let text = kit::text_grow(tree, format!("{id}::lbl"), label, 12.0, fg, FontKind::Sans);
+    tree.get_mut(text).unwrap().style.text_align = TextAlign::Center;
+    tree.add_child(button, text);
+    tree.add_child(row, button);
     button
 }
 
 /// Interactive Mesh and Material preview at the bottom of the Inspector.
 pub(crate) fn attach_dual_preview_drawer(
-    tree: &mut UiTree,
-    outer: UiNodeId,
-    state: &EditorState,
-    meta: Option<&MeshMetadata>,
-    layout: PreviewDrawerLayout,
+    tree: &mut UiTree, outer: UiNodeId, state: &EditorState, meta: Option<&MeshMetadata>, layout: PreviewDrawerLayout,
 ) {
     let line = kit::hline(tree, "MatPreview::line");
+    tree.get_mut(line).unwrap().style.fill_color = style::EDGE;
     tree.add_child(outer, line);
 
-    let bar = preview_row(tree, "PreviewHeaderBar");
-    let fold = kit::icon_btn(
-        tree,
-        state,
-        "ToggleMatPreviewBtn",
-        if layout.expanded { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT },
-        PREVIEW_ICON,
-        12.0,
-        false,
-        pk::TEXT,
-    );
+    let bar = preview_row(tree, "PreviewHeaderBar", layout.width, style::HEADER);
+    let fold = kit::icon_btn(tree, state, "ToggleMatPreviewBtn",
+        if layout.expanded { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, PREVIEW_ICON, 12.0, false, pk::TEXT);
     tree.get_mut(fold).unwrap().accessible_label = Some(if layout.expanded { "Collapse preview" } else { "Expand preview" }.into());
     tree.add_child(bar, fold);
     if layout.title_visible {
-        let title = kit::text(tree, "PreviewHeaderBar::lbl", "Preview", 11.0, pk::HI, FontKind::SansSemibold, None);
+        let title = kit::text(tree, "PreviewHeaderBar::lbl", "Preview", 12.0, pk::TEXT, FontKind::SansSemibold, None);
         tree.add_child(bar, title);
     }
     tree.add_child(outer, bar);
@@ -480,30 +421,27 @@ pub(crate) fn attach_dual_preview_drawer(
         let compact_material = GEOMETRY_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label)).sum::<f32>() > available;
         for (id, label, mode) in GEOMETRY_BUTTONS {
             let caption = if compact_material && mode == PreviewMode::Material { "Mat" } else { label };
-            let width = preview_text_width(caption);
-            let button = preview_button(tree, state, bar, id, caption, width, active_mode == mode, pk::PINK);
-            tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+            preview_button(tree, state, bar, id, caption, label, preview_text_width(caption), active_mode == mode, pk::HI);
         }
     }
     if layout.stacked {
-        let spacer = kit::spacer(tree, "PreviewHeaderBar::sp");
-        tree.add_child(bar, spacer);
+        let sp = kit::spacer(tree, "PreviewHeaderBar::sp");
+        tree.add_child(bar, sp);
     }
 
     let reset = kit::icon_btn(tree, state, "PrevResetOrbitBtn", ic::ROTATE_CCW, PREVIEW_ICON, 13.0, false, pk::TEXT);
     tree.get_mut(reset).unwrap().accessible_label = Some("Reset preview orbit and zoom".into());
     if layout.stacked { tree.add_child(bar, reset); }
 
-    let mut row = bar;
-    let mut row_index = 0;
+    let (mut row, mut row_index) = (bar, 0);
     for (&(id, label, mode), index) in SHADING_BUTTONS.iter().zip(layout.shade_rows) {
         if index != row_index {
             row_index = index;
-            row = preview_row(tree, format!("PreviewShadingBar_{index}"));
+            row = preview_row(tree, format!("PreviewShadingBar_{index}"), layout.width, style::GROUP);
             tree.add_child(outer, row);
         }
         let width = preview_text_width(label).min((layout.width - 2.0 * PREVIEW_PAD).max(1.0));
-        preview_button(tree, state, row, id, label, width, state.preview_debug == mode, pk::INFO);
+        preview_button(tree, state, row, id, label, label, width, state.preview_debug == mode, pk::INFO);
     }
 
     if !layout.stacked { tree.add_child(bar, reset); }
@@ -512,15 +450,15 @@ pub(crate) fn attach_dual_preview_drawer(
     if layout.controls_height > 0.0 {
         crate::inspector_skinned_3d::preview_controls(tree, state, outer, layout.controls_height);
     }
-    let pvp = tree.spawn(
-        "MaterialPreviewViewport",
-        WidgetKind::ViewportSlot { view_id: 1, title: "Preview3D".into() },
-        UiStyle { width: Some(layout.width), height: Some(layout.viewport_height), corner_radius: 0.0, fill_color: pk::TITLE, flex_shrink: 0.0, ..Default::default() },
-    );
+    let pvp = tree.spawn("MaterialPreviewViewport", WidgetKind::ViewportSlot { view_id: 1, title: "Preview3D".into() }, UiStyle {
+        width: Some(layout.width), height: Some(layout.viewport_height), corner_radius: 0.0,
+        fill_color: hex(0x252525), flex_shrink: 0.0, ..Default::default()
+    });
     tree.add_child(outer, pvp);
 
     let foot = kit::row(tree, "PreviewFooter", PREVIEW_FOOT_H, 6.0, [10.0, 10.0]);
-    tree.set_style(foot, UiStyle { fill_color: pk::TITLE, ..tree.get(foot).unwrap().style });
+    tree.set_style(foot, UiStyle { fill_color: pk::CANVAS, ..tree.get(foot).unwrap().style });
+    add_hairline(tree, foot, "PreviewFooter::top_line".into(), 0.0, layout.width);
     let gltf_mat = layout.asset_model
         && crate::inspector_skinned_3d::preview_mode(state) == PreviewMode::Material
         && crate::inspector_skinned_3d::selected_model(state).is_some();
@@ -539,49 +477,29 @@ pub(crate) fn attach_dual_preview_drawer(
         )
     };
     let status = layout.mesh_status.filter(|_| !sphere && displayed.is_some());
-    let (summary, color) = if let Some(status) = status {
-        (format!("{status} │ {summary}"), pk::WARN)
-    } else { (summary, pk::INFO) };
-    let fits = |s: &str| kit::measure(s, 10.0, FontKind::Mono) <= layout.width - 20.0;
+    let (summary, color) = match status { Some(s) => (format!("{s} │ {summary}"), pk::WARN), None => (summary, pk::INFO) };
+    let fits = |s: &str| kit::measure(s, 10.5, FontKind::Mono) <= layout.width - 20.0;
     let caption = if fits(&summary) { summary.as_str() }
         else if let Some(status) = status { status }
         else if gltf_mat { "glTF factors only" }
         else if let Some((_, stats)) = summary.rsplit_once(" │ ") {
             if fits(stats) { stats } else { stats.rsplit_once(" · ").map_or(stats, |(counts, _)| counts) }
         } else { "No preview" };
-    let label = kit::text_grow(tree, "PreviewFooter::lbl", caption, 10.0, color, FontKind::Mono);
+    let label = kit::text_grow(tree, "PreviewFooter::lbl", caption, 10.5, color, FontKind::Mono);
     tree.get_mut(label).unwrap().accessible_label = Some(summary);
     tree.add_child(foot, label);
     tree.add_child(outer, foot);
 }
 
 /// Unity `Model Importer` Asset Inspector when a `.glb` / `.gltf` file is selected in `Project`.
-pub fn build_glb_model_inspector(
-    tree: &mut UiTree,
-    state: &EditorState,
-    path: &Path,
-    w: f32,
-    h: f32,
-) -> UiNodeId {
+pub fn build_glb_model_inspector(tree: &mut UiTree, state: &EditorState, path: &Path, w: f32, h: f32) -> UiNodeId {
     let meta = crate::inspector_skinned_3d::metadata(state, path);
     let preview = PreviewDrawerLayout::new(state, w, h - 80.0, true);
     let scroll_h = (h - preview.height()).max(1.0);
 
-    let outer = tree.spawn(
-        "InspectorOuter",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, flex_shrink: 0.0, ..Default::default() },
-    );
-    let body = tree.spawn(
-        "InspectorBody",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(scroll_h), gap: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
-    );
-    let content = tree.spawn(
-        "InspectorContent",
-        WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, gap: 6.0, pad: Some([10.0; 4]), width: Some(w), absolute_pos: Some([0.0, -state.insp_scroll.max(0.0)]), ..Default::default() },
-    );
+    let outer = tree.spawn("InspectorOuter", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, flex_shrink: 0.0, ..Default::default() });
+    let body = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(scroll_h), gap: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() });
+    let content = tree.spawn("InspectorContent", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, gap: 6.0, pad: Some([10.0; 4]), width: Some(w), absolute_pos: Some([0.0, -state.insp_scroll.max(0.0)]), ..Default::default() });
 
     let hdr = kit::row(tree, "GlbInspHdr", 32.0, 8.0, [2.0, 2.0]);
     let icn = kit::icon(tree, "GlbInspHdr::ic", ic::BOX, 18.0, pk::IC_MODEL);
@@ -613,31 +531,18 @@ pub(crate) fn sync_mesh_inspector(state: &mut EditorState, renderer: &mut me_ren
     let meshes = renderer.all_meshes();
     let unchanged = meshes.len() == state.mesh_registry_snapshot.len()
         && meshes.iter().zip(&state.mesh_registry_snapshot).all(|(a, b)| {
-            a.mesh_id == b.mesh_id
-                && a.vertex_count == b.vertex_count
-                && a.triangle_count == b.triangle_count
-                && a.submesh_count == b.submesh_count
-                && a.vram_bytes == b.vram_bytes
-                && a.name == b.name
-                && a.source_path == b.source_path
+            (a.mesh_id, a.vertex_count, a.triangle_count, a.submesh_count, a.vram_bytes, &a.name, &a.source_path)
+                == (b.mesh_id, b.vertex_count, b.triangle_count, b.submesh_count, b.vram_bytes, &b.name, &b.source_path)
         });
-    if !unchanged {
-        meshes.clone_into(&mut state.mesh_registry_snapshot);
-    }
+    if !unchanged { meshes.clone_into(&mut state.mesh_registry_snapshot); }
 }
 
 fn compute_world_bounds(wt: &WorldTransform, min: [f32; 3], max: [f32; 3]) -> (Vec3, Vec3) {
     let m = wt.to_mat4();
-    let corners = [
-        Vec3::new(min[0], min[1], min[2]), Vec3::new(max[0], min[1], min[2]),
-        Vec3::new(min[0], max[1], min[2]), Vec3::new(max[0], max[1], min[2]),
-        Vec3::new(min[0], min[1], max[2]), Vec3::new(max[0], min[1], max[2]),
-        Vec3::new(min[0], max[1], max[2]), Vec3::new(max[0], max[1], max[2]),
-    ];
-    let mut wmin = Vec3::splat(f32::INFINITY);
-    let mut wmax = Vec3::splat(f32::NEG_INFINITY);
-    for c in corners {
-        let wc = m.transform_point3(c);
+    let (mut wmin, mut wmax) = (Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY));
+    for i in 0..8 {
+        let p = Vec3::new(if i & 1 == 0 { min[0] } else { max[0] }, if i & 2 == 0 { min[1] } else { max[1] }, if i & 4 == 0 { min[2] } else { max[2] });
+        let wc = m.transform_point3(p);
         wmin = wmin.min(wc);
         wmax = wmax.max(wc);
     }
