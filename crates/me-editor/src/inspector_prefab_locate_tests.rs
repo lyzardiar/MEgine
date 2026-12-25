@@ -8,6 +8,8 @@ use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
 #[path = "inspector_prefab_locate_tests/authoring_2d.rs"]
 mod authoring_2d;
+#[path = "inspector_prefab_locate_tests/sprite_bindings.rs"]
+mod sprite_bindings;
 
 struct Editor {
     state: EditorState,

@@ -14,6 +14,8 @@ use crate::inspector_image_fill::gradient::text as text_gradient;
 pub(super) mod authoring_2d;
 #[path = "inspector_prefab_fields/canvas_assets.rs"]
 mod canvas_assets;
+#[path = "inspector_prefab_fields/sprite_bindings.rs"]
+mod sprite_bindings;
 
 pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
@@ -26,6 +28,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("timeline", "Timeline"), ("animator", "Animator"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
     ("grid_2d", "Grid2D"), ("sprite_shape_2d", "SpriteShape2D"),
+    ("sprite_ik_2d", "SpriteIk2D"), ("sprite_skin_2d", "SpriteSkin2D"), ("shared_sprite_skeleton_2d", "SkinSwapRoot"),
     ("tilemap_collider_2d", "TilemapCollider2D"), ("layout_group", "LayoutGroup"), ("layout_element", "LayoutElement"),
     ("content_size_fitter", "ContentSizeFitter"), ("ui_toggle_group", "UiToggleGroup"), ("animation_player_2d", "Animation2D"), ("particle_system_2d", "Particle2D"),
     ("ui_navigation", "UiNavigation"), ("ui_canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"), ("ui_scrollbar", "UiScrollbar"),
@@ -363,9 +366,9 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
     key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)
 }
 
-// The standard horizontal slider uses a panel as its input surface.
-pub(super) fn slider_target(name: &str) -> bool {
-    name.starts_with("Slider_") && FIELDS.iter().chain(AUDIO_FIELDS).chain(authoring_2d::FIELDS).any(|(_, controls)| controls.contains(&name))
+// A disabled Add Chain button still anchors the list override when the rig is missing or full.
+pub(super) fn panel_target(name: &str) -> bool {
+    name == "Btn_IkAddChain" || name.starts_with("Slider_") && FIELDS.iter().chain(AUDIO_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).any(|(_, controls)| controls.contains(&name))
 }
 
 pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
@@ -383,7 +386,7 @@ pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
         }
         return result;
     }
-    if let Some((_, controls)) = FIELDS.iter().chain(AUDIO_FIELDS).chain(authoring_2d::FIELDS).find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
+    if let Some((_, controls)) = FIELDS.iter().chain(AUDIO_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
     let Some((slot, field)) = key.strip_prefix("scripts.").and_then(|key| key.split_once('.')) else { return Vec::new(); };
     match field {
         "@enabled" => vec![format!("ScriptEnable_{slot}")],
@@ -426,12 +429,12 @@ pub(super) fn is_whole(key: &str) -> bool {
     key.parse::<PrefabFieldId>().is_ok_and(|field| field.component_key() == Some(key))
 }
 
-pub(super) fn is_physics_or_agent_field(key: &str) -> bool {
-    PHYSICS_FIELDS.iter().any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
+fn marks_control_directly(key: &str) -> bool {
+    PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
 }
 
 pub(super) fn supports_list_apply(key: &str) -> bool {
-    is_physics_or_agent_field(key) || authoring_2d::FIELDS.iter().any(|(field, _)| *field == key)
+    marks_control_directly(key) || authoring_2d::FIELDS.iter().any(|(field, _)| *field == key)
         || canvas_assets::is_field(key)
 }
 
@@ -482,7 +485,7 @@ fn header_field(key: &str) -> bool {
 
 pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
     if canvas_assets::decorate(tree, app, state, node, entity, key) { return; }
-    if is_physics_or_agent_field(key) {
+    if marks_control_directly(key) {
         if node.overridden_fields.contains(key) {
             let mut hits = state.prefab_ui.field_hits.borrow_mut();
             for name in field_controls(key, entity) {
@@ -490,6 +493,9 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
                 let height = tree.get(control).unwrap().style.height.unwrap_or(20.0);
                 strip(tree, control, &name, -2.0, height);
                 hits.push((name, key.into()));
+            }
+            if key == sprite_bindings::SOLVERS {
+                hits.extend(tree.iter().filter(|(_, item)| sprite_bindings::solver_control(&item.name)).map(|(_, item)| (item.name.clone(), key.into())));
             }
         }
         return;
@@ -690,7 +696,7 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
             .into_iter().chain(slot.fields.iter().map(move |field| format!("scripts.{id}.{}", field.name)))
     }).collect::<Vec<_>>();
     let controls = tree.iter().map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
-    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).map(|(key, _)| *key)
+    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).map(|(key, _)| *key)
         .chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str));
     let mut occupied = std::collections::HashSet::new();
     let has_canvas = app.world.get::<me_scene::UiCanvas>(entity).is_some();

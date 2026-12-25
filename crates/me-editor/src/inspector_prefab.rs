@@ -510,6 +510,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
             "P2HingeMenu" => "hinge_joint_2d",
             "Menu_Fj3d" => "fixed_joint_3d",
             "Menu_Hj3d" => "hinge_joint_3d",
+            "CompMenu_SpriteIk2D" => "sprite_ik_2d",
             picker => if let Some((key, _, _)) = fields::authoring_2d::COMPONENTS.iter().find(|(_, _, menu)| *menu == picker) { *key }
                 else { return component_kind_key(crate::inspector_actions::comp_from_trigger(picker)?); },
         }.into());
@@ -566,7 +567,7 @@ pub(crate) fn place_focus(tree: &mut UiTree, app: &App, state: &EditorState) -> 
         while let Some(id) = nodes.pop() {
             let node = tree.get(id).unwrap();
             let name = node.name.as_str();
-            if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_") || fields::slider_target(name))
+            if !name.contains("::") && (matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::TextInput { .. } | WidgetKind::Slider { .. }) || name.starts_with("Fold_Script_") || fields::panel_target(name))
                 && (!crate::inspector_image_fill::gradient::tab_control(name) || !state.is_playing && !node.style.hit_test_transparent)
                 && (!crate::inspector_graphic_effects::is_control(name) || crate::inspector_graphic_effects::tab_control(state, name))
                 && (!name.starts_with("Prefab") && !name.starts_with("Revert") || fields::enabled(name, app, state, entity)) { order.push(name.into()); }
