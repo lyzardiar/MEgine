@@ -106,6 +106,13 @@ fn environment_clear_follows_selected_game_camera_and_rejects_stale_picker() {
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 1);
 
     assert!(handle_unity_command(&pick, &mut state, &mut app, None));
+    assert!(handle_unity_command("OpenColor_Sky", &mut state, &mut app, None));
+    app.world.get_mut::<VirtualCamera2D>(picked).unwrap().enabled = true;
+    crate::color_picker::apply_color(&mut app, &mut state, [1.0; 4]);
+    assert_eq!(app.world.get::<Camera3D>(picked).unwrap().clear_color, replacement);
+    assert_game_clear(&mut app, &state, automatic, automatic_color);
+    app.world.get_mut::<VirtualCamera2D>(picked).unwrap().enabled = false;
+    assert!(handle_unity_command(&pick, &mut state, &mut app, None));
     let inactive_parent = app.world.spawn(SceneActive(false)).id();
     app.world.entity_mut(picked).insert(ParentEntity(inactive_parent));
     assert_eq!(find_main_camera(&app), Some(automatic));

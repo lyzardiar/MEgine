@@ -49,7 +49,7 @@ fn camera_for_entity(world: &World, state: &EditorState, entity: Entity) -> Opti
         return world.get_resource::<RenderTextureFrameState>()?.camera_frame(entity);
     }
     if let Some(frame) = screen_frame(world, Some(entity)) { return Some(frame); }
-    if world.get::<me_render::VirtualCamera2D>(entity).is_some() { return None; }
+    if world.get::<me_render::VirtualCamera2D>(entity).is_some_and(|camera| camera.enabled) { return None; }
 
     // Preview the selected camera through the Game output dimensions when it is not presented.
     let camera = world.get::<Camera3D>(entity)?;

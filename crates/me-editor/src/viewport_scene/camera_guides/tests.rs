@@ -134,12 +134,16 @@ fn render_texture_guide_uses_published_producer_frame_and_never_the_game_slot() 
 
 #[test]
 fn no_live_game_slot_uses_the_configured_aspect_for_the_preview() {
-    let (app, mut state, camera) = scene();
+    let (mut app, mut state, camera) = scene();
     state.scene_is_2d = false;
     state.game_aspect = GameAspect::Ratio9x16;
     let [near, _] = build(&app, &state, Some(camera)).frustum.unwrap();
     let [width, height] = dimensions(near);
     close(width / height, 9.0 / 16.0);
+    app.world.entity_mut(camera).insert(me_render::VirtualCamera2D::default());
+    assert!(build(&app, &state, Some(camera)).frustum.is_none());
+    app.world.get_mut::<me_render::VirtualCamera2D>(camera).unwrap().enabled = false;
+    assert_eq!(build(&app, &state, Some(camera)).frustum.unwrap()[0], near);
 }
 
 
