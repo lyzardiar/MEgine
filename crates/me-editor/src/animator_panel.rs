@@ -402,7 +402,7 @@ fn build_graph_canvas(
         UiStyle {
             width: Some(w),
             height: Some(h),
-            fill_color: [0.065, 0.072, 0.092, 1.0],
+            fill_color: crate::theme_ext::hex(0x272727),
             clip_children: true,
             flex_shrink: 0.0,
             ..Default::default()
@@ -425,7 +425,7 @@ fn build_graph_canvas(
         let gl = tree.spawn(
             format!("AnimGrid_v{gi}"),
             WidgetKind::Panel,
-            UiStyle { width: Some(1.0), height: Some(h), fill_color: [0.11, 0.12, 0.16, 0.65], absolute_pos: Some([gx, 0.0]), ..Default::default() },
+            UiStyle { width: Some(1.0), height: Some(h), fill_color: with_alpha(pk::TITLE, 0.72), absolute_pos: Some([gx, 0.0]), ..Default::default() },
         );
         tree.add_child(canvas, gl);
         gx += step;
@@ -437,7 +437,7 @@ fn build_graph_canvas(
         let gl = tree.spawn(
             format!("AnimGrid_h{hj}"),
             WidgetKind::Panel,
-            UiStyle { width: Some(w), height: Some(1.0), fill_color: [0.11, 0.12, 0.16, 0.65], absolute_pos: Some([0.0, gy]), ..Default::default() },
+            UiStyle { width: Some(w), height: Some(1.0), fill_color: with_alpha(pk::TITLE, 0.72), absolute_pos: Some([0.0, gy]), ..Default::default() },
         );
         tree.add_child(canvas, gl);
         gy += step;
@@ -614,7 +614,7 @@ fn build_graph_canvas(
                 border_width: if is_sel || is_cur { 2.0 } else { 1.0 },
                 border_color: if is_sel { pk::WHITE } else if is_cur { pk::OK } else { pk::INPUT_BORDER },
                 shadow_blur: 10.0,
-                fill_color: [0.12, 0.14, 0.18, 0.96],
+                fill_color: with_alpha(pk::SUB_BAR, 0.96),
                 clip_children: true,
                 absolute_pos: Some([nx, ny]),
                 ..Default::default()
@@ -775,7 +775,7 @@ fn draw_badge(tree: &mut UiTree, canvas: UiNodeId, id: &str, [mx, my]: [f32; 2],
             corner_radius: 8.5,
             border_width: 1.0,
             border_color: if highlight { pk::WHITE } else { col },
-            fill_color: if state.hovered == id { pk::HOVER } else { [0.09, 0.11, 0.15, 0.95] },
+            fill_color: if state.hovered == id { pk::HOVER } else { with_alpha(pk::POPOVER, 0.95) },
             text_color: if highlight { pk::WARN } else { pk::HI },
             font: FontKind::Mono,
             font_size: 9.0,

@@ -145,7 +145,7 @@ pub fn menu_popover(
     } else if below + h <= win[1] - 6.0 {
         below
     } else if anchor[3] > 0.0 && anchor[1] >= h + 6.0 {
-        anchor[1] - h - 2.0
+        (anchor[1] - h - 2.0).clamp(4.0, (win[1] - h - 28.0).max(4.0))
     } else {
         (win[1] - h - 28.0).max(4.0)
     };
