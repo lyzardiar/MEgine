@@ -262,6 +262,7 @@ fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabField
 fn change_record(world: &mut World, entity: Entity, before: EntityRecord, mut after: EntityRecord) -> Result<InverseOp, TxError> {
     // Keep the original representation when an explicit revert only removes metadata.
     let effective = track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change
+        || crate::prefab_diff::canvas_assets::paths_changed(&before, &after)
         || crate::PhysicsMaterial2DPaths::from_record(&before) != crate::PhysicsMaterial2DPaths::from_record(&after);
     if !effective {
         if before.prefab_link == after.prefab_link { return Ok(InverseOp::Noop); }
@@ -595,7 +596,8 @@ impl PrefabEdit {
         let template = source(world, node).and_then(|source| source.entities.iter().find(|record| record.stable_id == node.source_entity_id));
         let ids = if template.is_some() { source_ids(world, node.instance_root) } else { HashMap::new() };
         let edit = track_prefab_edits(&self.before, &after, template, &ids)?;
-        Ok(edit.has_effective_change.then_some((self.entity, edit.overridden_fields)))
+        let changed = edit.has_effective_change || crate::prefab_diff::canvas_assets::paths_changed(&self.before, &after);
+        Ok(changed.then_some((self.entity, edit.overridden_fields)))
     }
 }
 

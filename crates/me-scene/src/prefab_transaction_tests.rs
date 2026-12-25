@@ -11,6 +11,8 @@ mod physics;
 mod authoring_2d;
 #[path = "prefab_transaction_tests/line_particles.rs"]
 mod line_particles;
+#[path = "prefab_transaction_tests/canvas_assets.rs"]
+mod canvas_assets;
 
 fn record(id: u64, name: &str, fields: &str) -> EntityRecord {
     ron::from_str(&format!(r#"(

@@ -48,7 +48,7 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
             "nav_agent_3d" | "line_renderer_2d" => 62,
             "one_way_platform_2d" => 80,
             "collider_material_3d" => 81,
-            "rigid_body_2d" | "particle_system_2d" | "light_2d" => {
+            "rigid_body_2d" | "particle_system_2d" | "light_2d" | "ui_text" | "ui_button" | "ui_toggle" => {
                 // Presence was already tracked. A default in an older layout is not an authored leaf.
                 if !keys.contains(key) && (component.present)(instance) && (component.present)(source) {
                     for field in component.fields {
@@ -80,6 +80,13 @@ fn stored_leaf(local: &EntityRecord, key: &str, schema: u32) -> bool {
         "rigid_body_2d.interpolation" => schema >= 45 || local.rigid_body_2d.is_some_and(|body| body.interpolation != Default::default()),
         "light_2d.height" => schema >= 26 || local.light_2d.as_ref().is_some_and(|light| light.height != 1.0),
         "particle_system_2d.collision" => schema >= 33 || local.particle_system_2d.as_ref().is_some_and(|particle| !particle.collision.is_default()),
+        "ui_text.font" => schema >= 30 || local.ui_text.as_ref().is_some_and(|text| text.font.is_some()),
+        "ui_text.fallback_fonts" => schema >= 30 || local.ui_text.as_ref().is_some_and(|text| !text.fallback_fonts.is_empty()),
+        "ui_button.transition" => schema >= 54 || local.ui_button.as_ref().is_some_and(|button| button.transition != Default::default()),
+        "ui_button.sprites" => schema >= 54 || local.ui_button.as_ref().is_some_and(|button| button.sprites != Default::default()),
+        "ui_toggle.transition" => schema >= 54 || local.ui_toggle.as_ref().is_some_and(|toggle| toggle.transition != Default::default()),
+        "ui_toggle.sprites" => schema >= 54 || local.ui_toggle.as_ref().is_some_and(|toggle| toggle.sprites != Default::default()),
+        "ui_toggle.on_sprites" => schema >= 54 || local.ui_toggle.as_ref().is_some_and(|toggle| toggle.on_sprites != Default::default()),
         _ => false,
     }
 }

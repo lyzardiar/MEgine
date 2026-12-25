@@ -9,13 +9,13 @@ fn normalize_reference(reference: &mut FontAssetRef) {
     if reference.path.contains('\\') { reference.path = reference.path.replace('\\', "/"); }
 }
 
-fn normalize_primary(mut font: Option<FontAssetRef>) -> Option<FontAssetRef> {
+pub(crate) fn normalize_primary(mut font: Option<FontAssetRef>) -> Option<FontAssetRef> {
     let reference = font.as_mut()?;
     normalize_reference(reference);
     font.filter(|reference| reference.guid.is_some() || !reference.path.is_empty())
 }
 
-fn normalize_fallbacks(mut fallbacks: Vec<FontAssetRef>) -> Vec<FontAssetRef> {
+pub(crate) fn normalize_fallbacks(mut fallbacks: Vec<FontAssetRef>) -> Vec<FontAssetRef> {
     if fallbacks.len() > MAX_FALLBACK_FONTS {
         tracing::warn!(count = fallbacks.len(), limit = MAX_FALLBACK_FONTS, "FallbackFontLimitExceeded");
         fallbacks.truncate(MAX_FALLBACK_FONTS);

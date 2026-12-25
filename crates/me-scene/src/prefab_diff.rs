@@ -8,6 +8,7 @@ mod canonical;
 mod fields;
 mod aspect_ratio;
 pub(crate) mod authoring_2d;
+pub(crate) mod canvas_assets;
 mod graphic_effects;
 pub(crate) mod nav_agent;
 mod nav_link;
@@ -308,6 +309,9 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
         Some("mesh") => mesh_textures::normalize(record),
         Some("rect_transform") => record.rect_transform = record.rect_transform.map(crate::RectTransform::normalized),
         Some("ui_image") => record.ui_image = record.ui_image.take().map(crate::UiImage::normalized),
+        Some("ui_text") if record.ui_text.as_ref().is_some_and(crate::format::font::needs_normalization) => {
+            record.ui_text = record.ui_text.take().map(crate::format::font::normalize_ui_text_fonts);
+        }
         Some("ui_shadow") => record.ui_shadow = record.ui_shadow.map(crate::UiShadow::normalized),
         Some("ui_outline") => record.ui_outline = record.ui_outline.map(crate::UiOutline::normalized),
         Some("ui_virtual_list") => { if let Some(list) = &mut record.ui_virtual_list { list.normalize_values(); } }
@@ -328,7 +332,7 @@ fn normalize_component(record: &mut EntityRecord, component: Option<&str>) {
 }
 
 pub(crate) fn normalize(record: &mut EntityRecord) {
-    for component in ["mesh", "rect_transform", "ui_image", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "buoyancy_effector_2d"] {
+    for component in ["mesh", "rect_transform", "ui_image", "ui_text", "ui_shadow", "ui_outline", "ui_virtual_list", "ui_scrollbar", "ui_slider", "ui_dropdown", "ui_drag_source", "ui_drop_zone", "light_2d", "shadow_caster_2d", "animation_player_2d", "area_directional_force_2d", "constant_force_2d", "relative_joint_2d", "buoyancy_effector_2d"] {
         normalize_component(record, Some(component));
     }
 }
