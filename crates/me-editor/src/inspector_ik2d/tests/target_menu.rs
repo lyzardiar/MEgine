@@ -55,7 +55,7 @@ fn ik_target_menu_search_and_pages_preserve_binding_until_a_visible_choice() {
     check_joint_pages(&mut app, &mut state, host);
 }
 
-fn check_joint_pages(app: &mut App, state: &mut EditorState, host: Entity) {
+fn test_rig(app: &mut App, state: &mut EditorState, parent: fn(u32) -> u32) -> impl Drop + use<> {
     use me_asset::{AssetMeta, sprite_rig::SpriteRig2DAsset};
     use me_render::sprite_skin::SpriteRigAssets2D;
     struct Project(std::path::PathBuf);
@@ -71,7 +71,7 @@ fn check_joint_pages(app: &mut App, state: &mut EditorState, host: Entity) {
     let child = rig.skeleton.joints[1].clone();
     for id in 3..=13 {
         rig.skeleton.joints.push(me_asset::sprite_rig::Joint2DDef {
-            id, parent_id: Some(id - 1), name: format!("Joint {id}"), ..child.clone()
+            id, parent_id: Some(parent(id)), name: format!("Joint {id}"), ..child.clone()
         });
     }
     rig.skeleton.next_joint_id = 14;
@@ -81,6 +81,11 @@ fn check_joint_pages(app: &mut App, state: &mut EditorState, host: Entity) {
     state.project_root = project.0.clone();
     state.assets_root = project.0.join("assets");
     SpriteRigAssets2D::sync(&mut app.world, &project.0);
+    project
+}
+
+fn check_joint_pages(app: &mut App, state: &mut EditorState, host: Entity) {
+    let _project = test_rig(app, state, |id| id - 1);
     let slot = "Pick_IkRootJoint_1";
     let first_choice = format!("IkChoice_{slot}_1");
     let last_choice = format!("IkChoice_{slot}_12");
@@ -120,6 +125,46 @@ fn check_joint_pages(app: &mut App, state: &mut EditorState, host: Entity) {
     let chain = &app.world.get::<SpriteIk2D>(host).unwrap().solvers[1];
     assert_eq!((chain.root_joint_id, chain.mid_joint_id, chain.effector), (10, 11, IkEffector2D::Joint { tip_joint_id: 12 }));
     assert!(chain.target.resolve_target(&app.world).is_some());
+}
+
+#[test]
+fn ik_branch_picker_cancels_without_edits_and_round_trips_an_animated_tip() {
+    let (mut app, mut state, host) = target_fixture();
+    let _project = test_rig(&mut app, &mut state, |_| 2);
+    invoke(&mut app, &mut state, "Pick_IkMidJoint_1");
+    invoke(&mut app, &mut state, "IkChoice_Pick_IkMidJoint_1_2");
+    let mut pose = me_render::sprite_skin::SpriteSkinPose2D::default();
+    let offset = [1.25, -0.75];
+    pose.overrides.insert(13, me_base::JointPose2D { translation: offset, rotation_deg: 35.0, scale: [1.0; 2] });
+    app.world.entity_mut(host).insert(pose);
+    let chain = |app: &App| app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].clone();
+    let depth = app.world.resource::<TransactionLog>().undo_len();
+    let joint = "Btn_IkEffModeJoint_1";
+    let last = "IkChoice_Btn_IkEffModeJoint_1_13";
+    invoke(&mut app, &mut state, joint);
+    assert_eq!(state.canvas_picker.as_deref(), Some(joint));
+    state.close_menus();
+    invoke(&mut app, &mut state, last);
+    assert_eq!(chain(&app).effector, IkEffector2D::default());
+    invoke(&mut app, &mut state, joint);
+    invoke(&mut app, &mut state, last);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), depth);
+    invoke(&mut app, &mut state, "CanvasPickerNext");
+    invoke(&mut app, &mut state, last);
+    let selected = IkEffector2D::Joint { tip_joint_id: 13 };
+    assert_eq!(chain(&app).effector, selected);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), depth + 1);
+    invoke(&mut app, &mut state, "Chk_IkConstrainRot_1");
+    invoke(&mut app, &mut state, "Btn_IkEffModeOffset_1");
+    assert_eq!(chain(&app).effector, IkEffector2D::LocalOffset { offset });
+    assert!(!chain(&app).constrain_effector_rotation);
+    state.undo(&mut app).unwrap();
+    assert_eq!(chain(&app).effector, selected);
+    assert!(chain(&app).constrain_effector_rotation);
+    state.redo(&mut app).unwrap();
+    invoke(&mut app, &mut state, joint);
+    assert_eq!(chain(&app).effector, selected);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), depth + 4);
 }
 
 #[test]

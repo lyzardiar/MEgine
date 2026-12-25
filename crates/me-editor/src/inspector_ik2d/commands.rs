@@ -10,6 +10,7 @@ const TARGET: &str = "Slot_IkTarget";
 const ROOT: &str = "Pick_IkRootJoint";
 const MID: &str = "Pick_IkMidJoint";
 const TIP: &str = "Pick_IkTipJoint";
+const JOINT: &str = "Btn_IkEffModeJoint";
 const MIRROR: &str = "Pick_IkMirrorMode";
 const CHOICE: &str = "IkChoice_";
 pub(super) const FROM_TIP: &str = "Btn_IkFromTip";
@@ -42,7 +43,8 @@ fn choices<'a>(rig: &'a ResolvedSpriteRig2D, chain: &'a TwoBoneIkChain2D, picker
     match picker {
         ROOT => joints.iter().filter(|joint| children(rig, joint.id).next().is_some()).collect(),
         MID => joints.iter().filter(|joint| joint.parent_id.is_some() && (chain.root_joint_id == 0 || joint.parent_id == Some(chain.root_joint_id))).collect(),
-        TIP => children(rig, chain.mid_joint_id).collect(),
+        TIP if matches!(chain.effector, IkEffector2D::Joint { .. }) => children(rig, chain.mid_joint_id).collect(),
+        JOINT if matches!(chain.effector, IkEffector2D::LocalOffset { .. }) => children(rig, chain.mid_joint_id).collect(),
         _ => Vec::new(),
     }
 }
@@ -84,7 +86,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
         return Some(vec![item_ex("Reset_SpriteIk2D", None, "Reset", "", can_edit, false),
             item_ex("Remove_SpriteIk2D", None, "Remove Component", "", can_edit, false)]);
     }
-    if picker != FROM_TIP && !matches!(control_id(picker), Some((TARGET | ROOT | MID | TIP | MIRROR, _))) { return None; }
+    if picker != FROM_TIP && !matches!(control_id(picker), Some((TARGET | ROOT | MID | TIP | JOINT | MIRROR, _))) { return None; }
     let entries = (|| {
         let host = state.inspected_entity().filter(|_| can_edit)?;
         let (owner, original) = app.world.get_resource::<UiState>()?.picker_owner.as_ref()?;
@@ -137,7 +139,7 @@ fn choose(name: &str, state: &mut EditorState, app: &mut App, host: Entity) {
         match prefix {
             ROOT => set_root(rig, chain, value),
             MID => set_mid(rig, chain, value),
-            TIP => chain.effector = IkEffector2D::Joint { tip_joint_id: value },
+            TIP | JOINT => chain.effector = IkEffector2D::Joint { tip_joint_id: value },
             _ => return,
         }
     }
@@ -153,7 +155,7 @@ pub(crate) fn target_picker_open(state: &EditorState) -> bool {
 pub(crate) fn keep_picker_open(state: &EditorState, id: &str) -> bool {
     let Some(picker) = state.canvas_picker.as_deref().filter(|_| state.open_menu == OpenMenu::CanvasPicker) else { return false };
     let kind = control_id(picker).map_or(picker, |(prefix, _)| prefix);
-    id.starts_with(CHOICE) || (kind == TARGET && id == SEARCH) || (matches!(kind, TARGET | ROOT | MID | TIP | FROM_TIP) && matches!(id, "CanvasPickerNext" | "CanvasPickerPrevious"))
+    id.starts_with(CHOICE) || (kind == TARGET && id == SEARCH) || (matches!(kind, TARGET | ROOT | MID | TIP | JOINT | FROM_TIP) && matches!(id, "CanvasPickerNext" | "CanvasPickerPrevious"))
 }
 
 pub(crate) fn drop_target(state: &mut EditorState, app: &mut App, slot: &str, dragged: Entity) -> bool {
@@ -178,7 +180,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         "Btn_IkAddRenderer" | "Btn_IkEnableRenderer" | "Btn_IkUseSimpleMode" | "Btn_IkSelectInactive" | SEARCH)
         || id.starts_with(CHOICE) || input::field(id).is_some()
         || keyed.is_some_and(|(prefix, _)| matches!(prefix, TARGET | ROOT | MID | TIP | MIRROR | "Fold_IkChain" | "Chk_IkChainEnabled" |
-            "Btn_IkChainUp" | "Btn_IkChainDown" | "Btn_IkChainDelete" | "Btn_IkEffModeJoint" | "Btn_IkEffModeOffset" | "Btn_IkResetOffsetUnitX" |
+            "Btn_IkChainUp" | "Btn_IkChainDown" | "Btn_IkChainDelete" | JOINT | "Btn_IkEffModeOffset" | "Btn_IkResetOffsetUnitX" |
             "Btn_IkPingTarget" | "Btn_IkClearTarget" | "Btn_IkCreateTarget" | "Seg_IkBendCcw" | "Seg_IkBendCw" | "Btn_IkFlipBend" |
             "Chk_IkConstrainRot" | "Btn_IkInspectZeroBoneRig") || diagnostics::repair_id(prefix));
     if !known { return false; }
@@ -305,17 +307,27 @@ fn edit_chain(state: &mut EditorState, app: &mut App, host: Entity, ik: &mut Spr
             chain.constrain_effector_rotation = !chain.constrain_effector_rotation;
             "Toggle IK Tip Rotation"
         }
-        "Btn_IkEffModeJoint" => {
-            let Some(tip) = resolved.and_then(|rig| children(rig, chain.mid_joint_id).next()) else { return };
-            if matches!(chain.effector, IkEffector2D::Joint { .. }) { return; }
-            chain.effector = IkEffector2D::Joint { tip_joint_id: tip.id };
-            "Use IK Tip Joint"
-        }
-        "Btn_IkEffModeOffset" => {
-            let (Some(rig), IkEffector2D::Joint { tip_joint_id }) = (resolved, chain.effector) else { return };
-            let offset = joint(rig, tip_joint_id).map(|tip| tip.bind_pose.translation).filter(|[x,y]| x.hypot(*y) >= 1e-5).unwrap_or([1.0, 0.0]);
-            set_offset(chain, offset);
-            "Use IK Local Offset"
+        JOINT | "Btn_IkEffModeOffset" => {
+            let Some(rig) = resolved else { return };
+            let preview = crate::timeline_2d_actions::pose(state, app);
+            let pose = crate::scene_ik2d_overlay::animated_pose(&app.world, host, preview.as_ref());
+            match (action, chain.effector) {
+                (JOINT, IkEffector2D::LocalOffset { offset }) => {
+                    if children(rig, chain.mid_joint_id).next().is_none() { return; }
+                    let Some(tip_joint_id) = matching_tip(rig, &pose, chain.mid_joint_id, offset) else {
+                        open(state, app, host, id);
+                        return;
+                    };
+                    chain.effector = IkEffector2D::Joint { tip_joint_id };
+                    "Use IK Tip Joint"
+                }
+                ("Btn_IkEffModeOffset", IkEffector2D::Joint { tip_joint_id }) => {
+                    let offset = tip_offset(rig, &pose, chain.mid_joint_id, tip_joint_id);
+                    set_offset(chain, offset);
+                    "Use IK Local Offset"
+                }
+                _ => return,
+            }
         }
         action if diagnostics::repair_id(action) => {
             let Some(rig) = resolved else { return };

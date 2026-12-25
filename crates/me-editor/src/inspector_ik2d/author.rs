@@ -53,6 +53,27 @@ pub(super) fn children(rig: &ResolvedSpriteRig2D, id: u32) -> impl Iterator<Item
     rig.asset().skeleton.joints.iter().filter(move |joint| joint.parent_id == Some(id))
 }
 
+fn joint_local(joint: &Joint2DDef, pose: Option<&SpriteSkinPose2D>) -> me_base::JointPose2D {
+    pose.and_then(|pose| pose.overrides.get(&joint.id)).copied().filter(|local| local.is_finite()).unwrap_or(joint.bind_pose)
+}
+
+pub(super) fn tip_offset(rig: &ResolvedSpriteRig2D, pose: &SpriteSkinPose2D, mid: u32, tip: u32) -> [f32; 2] {
+    joint(rig, tip).filter(|tip| tip.parent_id == Some(mid)).map(|tip| joint_local(tip, Some(pose)).translation)
+        .filter(|[x, y]| x.hypot(*y) >= me_anim::ik2d::IK_BONE_EPS).unwrap_or([1.0, 0.0])
+}
+
+pub(super) fn matching_tip(rig: &ResolvedSpriteRig2D, pose: &SpriteSkinPose2D, mid: u32, offset: [f32; 2]) -> Option<u32> {
+    let mut tips = children(rig, mid);
+    let first = tips.next()?;
+    if tips.next().is_none() { return Some(first.id); }
+    let mut matches = children(rig, mid).filter(|tip| {
+        let [x, y] = joint_local(tip, Some(pose)).translation;
+        (x - offset[0]).hypot(y - offset[1]) < me_anim::ik2d::IK_BONE_EPS
+    });
+    let matched = matches.next()?;
+    matches.next().is_none().then_some(matched.id)
+}
+
 pub(super) fn set_mid(rig: &ResolvedSpriteRig2D, chain: &mut TwoBoneIkChain2D, mid: u32) {
     let Some(root) = joint(rig, mid).and_then(|joint| joint.parent_id) else { return };
     let changed_mid = chain.mid_joint_id != mid;
@@ -60,7 +81,8 @@ pub(super) fn set_mid(rig: &ResolvedSpriteRig2D, chain: &mut TwoBoneIkChain2D, m
     chain.mid_joint_id = mid;
     if let IkEffector2D::Joint { tip_joint_id } = chain.effector
         && !children(rig, mid).any(|joint| joint.id == tip_joint_id) {
-        if let Some(tip) = children(rig, mid).next() { chain.effector = IkEffector2D::Joint { tip_joint_id: tip.id }; }
+        let mut tips = children(rig, mid);
+        if let Some(tip) = tips.next().filter(|_| tips.next().is_none()) { chain.effector = IkEffector2D::Joint { tip_joint_id: tip.id }; }
         else { set_offset(chain, [1.0, 0.0]); }
     }
     if children(rig, mid).next().is_none() {
@@ -108,7 +130,7 @@ fn joint_model(rig: &ResolvedSpriteRig2D, pose: Option<&SpriteSkinPose2D>, id: u
     let mut current = joint(rig, id)?;
     let mut model = Mat4::IDENTITY;
     loop {
-        let local = pose.and_then(|pose| pose.overrides.get(&current.id)).copied().filter(|local| local.is_finite()).unwrap_or(current.bind_pose);
+        let local = joint_local(current, pose);
         model = local.to_mat4() * model;
         match current.parent_id {
             Some(parent) => current = joint(rig, parent)?,

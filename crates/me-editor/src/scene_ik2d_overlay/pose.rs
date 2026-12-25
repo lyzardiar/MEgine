@@ -72,6 +72,18 @@ fn points(chain: &TwoBoneIkChain2D, geometry: &SpriteSkinEvaluation2D) -> Option
     Some([joint(chain.root_joint_id)?.w_axis.truncate(), mid.w_axis.truncate(), tip])
 }
 
+pub(crate) fn animated_pose(world: &World, entity: Entity, preview: Option<&AnimationPose2D>) -> SpriteSkinPose2D {
+    let mut animated = world.get::<SpriteSkinPose2D>(entity).cloned().unwrap_or_default();
+    if let Some(preview) = preview {
+        for write in preview.writes().iter().filter(|write| write.channel.target == entity) {
+            if let (TrackProperty2D::BonePose2D(joint), AnimationValue2D::BonePose2D(pose)) = (&write.channel.property, &write.value) {
+                animated.overrides.insert(*joint, *pose);
+            }
+        }
+    }
+    animated
+}
+
 pub(super) fn collect<'a>(app: &'a App, state: &EditorState, preview: Option<&AnimationPose2D>) -> Vec<Host<'a>> {
     let Some(selected) = state.selected else { return Vec::new() };
     let world = &app.world;
@@ -93,14 +105,7 @@ pub(super) fn collect<'a>(app: &'a App, state: &EditorState, preview: Option<&An
         let rig = world.get_resource::<SpriteRigAssets2D>()?.resolve(skin).ok()?;
         let sprite = world.get::<SpriteRenderer>(entity).filter(|sprite| sprite.enabled && sprite.draw_mode == SpriteDrawMode::Simple)?;
         let model = model(app, state, preview, entity).filter(Mat4::is_finite)?;
-        let mut animated = world.get::<SpriteSkinPose2D>(entity).cloned().unwrap_or_default();
-        if let Some(preview) = preview {
-            for write in preview.writes().iter().filter(|write| write.channel.target == entity) {
-                if let (TrackProperty2D::BonePose2D(joint), AnimationValue2D::BonePose2D(pose)) = (&write.channel.property, &write.value) {
-                    animated.overrides.insert(*joint, *pose);
-                }
-            }
-        }
+        let animated = animated_pose(world, entity, preview);
         let sampled;
         let readout = if preview.is_some() {
             sampled = evaluate_sprite_ik_2d(rig, ik, sprite, model, Some(&animated), |binding| {

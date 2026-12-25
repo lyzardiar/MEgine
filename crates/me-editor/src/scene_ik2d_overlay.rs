@@ -10,7 +10,7 @@ mod pose;
 #[cfg(test)]
 mod tests;
 pub(crate) use input::{IkSceneDragSession, cancel_if_hidden, finish, preview_translation};
-pub(crate) use pose::host_for_deleted_target;
+pub(crate) use pose::{animated_pose, host_for_deleted_target};
 
 pub(crate) const STROKE: &str = "scene_view::ik2d_stroke";
 const TARGET: &str = "scene_view::ik_target_";
