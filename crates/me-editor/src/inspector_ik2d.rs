@@ -9,6 +9,7 @@ pub(crate) mod input;
 
 #[cfg(test)]
 use author::target_request;
+pub(crate) use author::target_lock;
 pub(crate) use commands::{add_menu_item, command, drop_target, hover_target, keep_picker_open, picker_entries};
 pub(crate) use diagnostics::{refresh_console, reset_console};
 pub(crate) use input::{cancel, picker_key, preview_field};

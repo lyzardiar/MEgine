@@ -104,6 +104,18 @@ pub(super) fn set_offset(chain: &mut TwoBoneIkChain2D, offset: [f32; 2]) {
     chain.constrain_effector_rotation = false;
 }
 
+pub(crate) fn target_lock(state: &EditorState, app: &App, host: Entity, target: Entity, translate: bool) -> Option<&'static str> {
+    if !editable(state, host) || !editable(state, target) { return Some("Host or target is read-only"); }
+    if state.hidden_entities.contains(&host.to_bits()) || state.hidden_entities.contains(&target.to_bits()) { return Some("Host or target is hidden"); }
+    if rig(&app.world, host).is_none() || diagnostics::pause(app, host).is_some() { return Some("IK is suspended"); }
+    if crate::inspector_canvas_control_actions::is_descendant(&app.world, host, target) { return Some("Target would move the rig"); }
+    if state.anim2d.preview.is_some_and(|preview| preview.playing) { return Some("Pause the Timeline first"); }
+    if translate && crate::timeline_2d_actions::driven(state, &app.world, target, &[me_anim::TrackProperty2D::LocalTranslation]) {
+        return Some("Timeline drives this target");
+    }
+    None
+}
+
 pub(super) fn target_ok(world: &World, host: Entity, target: Entity) -> bool {
     target != host && world.get::<SceneName>(target).is_some() && world.get::<LocalTransform>(target).is_some()
         && world.get::<me_scene::TransientSceneEntity>(target).is_none()

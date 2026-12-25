@@ -3,7 +3,7 @@ use crate::controls::EditorInputController;
 use me_anim::ik2d::{Plane2D, wrap_180};
 use me_base::{Mat4, Quat};
 use me_ecs::{LocalTransform, ParentEntity};
-use me_render::sprite_ik::IkEffector2D;
+use me_render::sprite_ik::{IkEffector2D, SpriteIk2D, TwoBoneIkChain2D};
 use me_scene::{SceneName, SceneOp, TransactionBatch};
 use std::collections::HashSet;
 use winit::{event::{ElementState, MouseButton}, keyboard::ModifiersState};
@@ -141,7 +141,10 @@ pub(crate) struct IkSceneDragSession {
     target: Entity,
     before: LocalTransform,
     draft: LocalTransform,
-    before_dirty: bool,
+    selection: Option<Entity>,
+    sources: Vec<(Entity, TwoBoneIkChain2D)>,
+    preview: Option<crate::timeline_2d_actions::PreviewSession2D>,
+    parent: Option<(Entity, Option<Mat4>)>,
     rotate: bool,
     start: Vec2,
     center: Vec2,
@@ -154,7 +157,22 @@ pub(crate) struct IkSceneDragSession {
     snapping: bool,
 }
 
+fn parent_transform(app: &App, target: Entity) -> Option<(Entity, Option<Mat4>)> {
+    let parent = app.world.get::<ParentEntity>(target)?.0;
+    Some((parent, crate::lighting_2d_actions::transform(&app.world, parent)))
+}
+
 impl IkSceneDragSession {
+    fn valid(&self, state: &EditorState, app: &App) -> bool {
+        enabled(state) && state.selected == self.selection && state.anim2d.preview == self.preview
+            && app.world.get::<LocalTransform>(self.target) == Some(&self.draft) && parent_transform(app, self.target) == self.parent
+            && self.sources.iter().all(|(host, source)| {
+                crate::inspector_ik2d::target_lock(state, app, *host, self.target, !self.rotate).is_none()
+                    && source.target.resolve_target(&app.world) == Some(self.target)
+                    && app.world.get::<SpriteIk2D>(*host).is_some_and(|ik| ik.enabled && ik.solvers.contains(source))
+            })
+    }
+
     fn begin(app: &App, state: &EditorState, handle: &Handle, viewport: UiRect, point: Vec2, rotate: bool) -> Option<Self> {
         let target = handle.target;
         let before = *app.world.get::<LocalTransform>(target)?;
@@ -171,8 +189,15 @@ impl IkSceneDragSession {
         let center = crate::scene_skin2d_overlay::project(state, [viewport.width, viewport.height], start_world) + Vec2::new(viewport.x, viewport.y);
         let start_heading = (-handle.center_heading.y).atan2(handle.center_heading.x).to_degrees();
         let pixel_scale = crate::scene_skin2d_overlay::project_scale(state, viewport.height);
-        Some(Self { target, before, draft: before, before_dirty: state.scene_dirty, rotate, start: point, center, start_world,
-            start_heading, parent_inverse, parent_plane, pixel_scale, axis: None, snapping: false })
+        if !pixel_scale.is_finite() || pixel_scale <= 0.0 || rotate && !handle.ring { return None; }
+        let sources = handle.chains.iter().map(|&(host, cid)| {
+            let chain = app.world.get::<SpriteIk2D>(host)?.solvers.iter().find(|chain| chain.id == cid && chain.enabled)?;
+            Some((host, chain.clone()))
+        }).collect::<Option<Vec<_>>>()?;
+        let drag = Self { target, before, draft: before, rotate, start: point, center, start_world, selection: state.selected,
+            sources, preview: state.anim2d.preview, parent: parent_transform(app, target),
+            start_heading, parent_inverse, parent_plane, pixel_scale, axis: None, snapping: false };
+        drag.valid(state, app).then_some(drag)
     }
 
     fn update(&mut self, app: &mut App, cursor: Vec2, modifiers: ModifiersState, snap: Option<f32>) {
@@ -209,7 +234,7 @@ impl IkSceneDragSession {
                 draft.translation = self.parent_inverse.transform_point3(world).to_array();
             }
         }
-        if self.draft != draft && let Some(mut transform) = app.world.get_mut::<LocalTransform>(self.target) {
+        if self.draft != draft && draft.to_affine().is_finite() && let Some(mut transform) = app.world.get_mut::<LocalTransform>(self.target) {
             *transform = draft;
             self.draft = draft;
             app.tick_edit_only();
@@ -219,24 +244,26 @@ impl IkSceneDragSession {
 
 pub(crate) fn finish(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
     let Some(drag) = state.ik2d_drag.take() else { return false };
-    let changed = drag.before != drag.draft;
-    if !commit || changed { state.last_click = None; }
-    state.scene_dirty = drag.before_dirty;
-    if let Some(mut transform) = app.world.get_mut::<LocalTransform>(drag.target) {
-        if changed { *transform = drag.before; }
-        if commit && changed {
-            let label = if drag.rotate { "Rotate IK Target 2D" } else { "Move IK Target 2D" };
-            let LocalTransform { translation, rotation, scale, .. } = drag.draft;
-            state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetTransform { entity_bits: drag.target.to_bits(),
-                translation, rotation, scale }] });
-        }
-        if changed { app.tick_edit_only(); }
+    let commit = commit && drag.valid(state, app);
+    if !commit || drag.before != drag.draft { state.last_click = None; }
+    if drag.before == drag.draft { return true; }
+    // A separate edit may already own another channel or the whole transform.
+    if let Some(mut local) = app.world.get_mut::<LocalTransform>(drag.target) {
+        if drag.rotate && local.rotation == drag.draft.rotation { local.rotation = drag.before.rotation; }
+        if !drag.rotate && local.translation == drag.draft.translation { local.translation = drag.before.translation; }
     }
+    if commit {
+        let label = if drag.rotate { "Rotate IK Target 2D" } else { "Move IK Target 2D" };
+        let LocalTransform { translation, rotation, scale, .. } = drag.draft;
+        state.commit_tx(app, TransactionBatch { label: label.into(), ops: vec![SceneOp::SetTransform { entity_bits: drag.target.to_bits(),
+            translation, rotation, scale }] });
+    }
+    app.tick_edit_only();
     true
 }
 
 pub(crate) fn cancel_if_hidden(state: &mut EditorState, app: &mut App, tree: &UiTree) -> bool {
-    if state.ik2d_drag.as_ref().is_some_and(|drag| !enabled(state) || state.is_playing || !pose::visible(app, state, drag.target)
+    if state.ik2d_drag.as_ref().is_some_and(|drag| !drag.valid(state, app)
         || !tree.iter().any(|(_, node)| matches!(node.kind, WidgetKind::ViewportSlot { view_id: 0, .. }))) {
         return finish(state, app, false);
     }
@@ -281,7 +308,9 @@ impl EditorInputController {
     pub(crate) fn ik2d_motion(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
         let point = Vec2::from_array(self.cursor_px);
         state.ik2d_hover = tree.filter(|_| state.selected.is_some() && enabled(state) && !state.is_playing).and_then(|tree| hit(tree, point)).map(|(name, _)| name);
-        if tree.is_some_and(|tree| cancel_if_hidden(state, app, tree)) { return true; }
+        if let Some(tree) = tree {
+            if cancel_if_hidden(state, app, tree) { return true; }
+        } else if state.ik2d_drag.as_ref().is_some_and(|drag| !drag.valid(state, app)) { return finish(state, app, false); }
         let Some(drag) = &mut state.ik2d_drag else { return false };
         let snap = (state.snap_enabled || self.modifiers.control_key()).then_some(state.snap_increment);
         drag.update(app, point, self.modifiers, snap);

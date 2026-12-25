@@ -31,8 +31,7 @@ fn center(tree: &UiTree, id: &str) -> Vec2 {
     Vec2::new(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5)
 }
 
-#[test]
-fn ik2d_scene_handle_priority_transaction_and_interruption() {
+fn fixture() -> (App, EditorState, Entity, Entity) {
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
@@ -47,6 +46,85 @@ fn ik2d_scene_handle_priority_transaction_and_interruption() {
     let target = entity(&app, "IkTarget");
     let host = entity(&app, "ThreeJointLimb");
     state.select_entity(Some(host), &app);
+    (app, state, host, target)
+}
+
+#[test]
+fn ik2d_scene_read_only_handles_never_start_a_transform() {
+    let (mut app, mut state, host, target) = fixture();
+    let tree = build(&state, &app, 0);
+    let point = center(&tree, "scene_view::ik_target_1");
+    let original = *app.world.get::<LocalTransform>(target).unwrap();
+    for locked in [host, target] {
+        state.locked_entities.insert(locked.to_bits());
+        for at in [point, point + Vec2::X * 22.0] {
+            let mut input = EditorInputController::default();
+            state.last_click = None;
+            input.handle_cursor_moved(at.x, at.y, Some(&tree), &mut state, &mut app);
+            input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+            assert!(state.ik2d_drag.is_none());
+            input.handle_cursor_moved(at.x + 35.0, at.y + 15.0, Some(&tree), &mut state, &mut app);
+            input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+            assert_eq!(*app.world.get::<LocalTransform>(target).unwrap(), original);
+            assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);
+        }
+        state.locked_entities.remove(&locked.to_bits());
+    }
+}
+
+#[test]
+fn ik2d_scene_invalidated_drag_preserves_external_edits_and_history() {
+    use me_render::{RuntimeIkTargetBinding, SpriteIk2D};
+    use me_scene::{SceneOp, TransactionBatch};
+    for cause in ["lock", "hidden", "rebind", "parent", "position", "scale", "transaction"] {
+        let (mut app, mut state, host, target) = fixture();
+        let tree = build(&state, &app, 0);
+        let point = center(&tree, "scene_view::ik_target_1");
+        let mut expected = *app.world.get::<LocalTransform>(target).unwrap();
+        let mut input = EditorInputController::default();
+        state.scene_dirty = false;
+        input.handle_cursor_moved(point.x, point.y, Some(&tree), &mut state, &mut app);
+        input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        input.handle_cursor_moved(point.x + 30.0, point.y, Some(&tree), &mut state, &mut app);
+        assert_ne!(app.world.get::<LocalTransform>(target).unwrap().translation, expected.translation, "{cause}");
+        assert!(!state.scene_dirty);
+        match cause {
+            "lock" => { state.locked_entities.insert(target.to_bits()); }
+            "hidden" => { state.hidden_entities.insert(host.to_bits()); }
+            "rebind" => app.world.get_mut::<SpriteIk2D>(host).unwrap().solvers[0].target = RuntimeIkTargetBinding::Unassigned,
+            "parent" => { app.world.entity_mut(target).insert(me_ecs::ParentEntity(host)); }
+            "position" => {
+                expected.translation = [3.0, 5.0, 0.0];
+                app.world.get_mut::<LocalTransform>(target).unwrap().translation = expected.translation;
+            }
+            "scale" => {
+                expected.scale[1] = 2.0;
+                app.world.get_mut::<LocalTransform>(target).unwrap().scale = expected.scale;
+            }
+            "transaction" => {
+                state.commit_tx(&mut app, TransactionBatch { label: "External move".into(), ops: vec![SceneOp::SetTransform {
+                    entity_bits: target.to_bits(), translation: [4.0, 2.0, 0.0], rotation: expected.rotation, scale: expected.scale,
+                }] }).unwrap();
+                assert!(state.ik2d_drag.is_none());
+                assert_eq!(state.undo(&mut app).as_deref(), Some("External move"));
+            }
+            _ => unreachable!(),
+        }
+        state.scene_dirty = true;
+        if matches!(cause, "lock" | "position" | "rebind") {
+            input.handle_cursor_moved(point.x + 55.0, point.y, Some(&tree), &mut state, &mut app);
+            assert!(state.ik2d_drag.is_none(), "{cause}");
+        }
+        input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
+        assert!(state.ik2d_drag.is_none() && state.scene_dirty, "{cause}");
+        assert_eq!(*app.world.get::<LocalTransform>(target).unwrap(), expected, "{cause}");
+        assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0, "{cause}");
+    }
+}
+
+#[test]
+fn ik2d_scene_handle_priority_transaction_and_interruption() {
+    let (mut app, mut state, host, target) = fixture();
     let tree = build(&state, &app, 0);
     let point = center(&tree, "scene_view::ik_target_1");
     let scale = crate::scene_skin2d_overlay::project_scale(&state, SIZE[1]);

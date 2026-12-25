@@ -24,7 +24,7 @@ pub(crate) fn cancel_authoring(state: &mut EditorState, app: &mut App, preserve_
 }
 
 pub(crate) fn cancel_transaction_previews(state: &mut EditorState, app: &mut App) -> bool {
-    crate::physics_2d::joints_gizmo::finish(state, app, false) | cancel_sprite_shape(state, app)
+    crate::physics_2d::joints_gizmo::finish(state, app, false) | crate::scene_ik2d_overlay::finish(state, app, false) | cancel_sprite_shape(state, app)
 }
 
 pub(crate) fn draw_scene_guides(tree: &mut UiTree, vp: UiNodeId, app: &mut App, state: &EditorState, size: [f32; 2], floating_tools: bool) {
