@@ -124,6 +124,9 @@ pub struct ParticleSimulation3D {
     sync_generation: u64,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum SyncMode { Snapshot, BeforeStep }
+
 impl ParticleSimulation3D {
     pub fn new(fixed_dt: f64) -> Result<Self, InvalidParticleFixedStep3D> { Self::with_capacity(fixed_dt, MAX_PARTICLES_PER_SESSION_3D) }
 
@@ -139,13 +142,17 @@ impl ParticleSimulation3D {
     pub fn fixed_step(&self) -> u64 { self.fixed_step }
     pub fn capacity(&self) -> usize { self.capacity }
 
-    /// Synchronize the complete emitter set at F0 or immediately before a fixed step.
+    /// Publish the current pose even when the fixed clock is paused.
     pub fn sync_inputs<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput3D<'a>>) {
+        self.sync(inputs, SyncMode::Snapshot);
+    }
+
+    pub(crate) fn sync<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput3D<'a>>, mode: SyncMode) {
         self.sync_generation = self.sync_generation.wrapping_add(1);
         self.order.clear();
         for input in inputs {
             let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, self.fixed_dt));
-            emitter.sync(input, self.fixed_dt, self.sync_generation);
+            emitter.sync(input, self.fixed_dt, self.sync_generation, mode);
             self.order.push(input.key);
         }
         self.emitters.retain(|_, emitter| emitter.sync_generation == self.sync_generation);
@@ -291,7 +298,7 @@ impl Emitter {
         Ok(EmissionSchedule::new(config.duration, &config.bursts, config.rate_per_second, fixed_dt))
     }
 
-    fn sync(&mut self, input: EmitterInput3D<'_>, fixed_dt: f64, sync_generation: u64) {
+    fn sync(&mut self, input: EmitterInput3D<'_>, fixed_dt: f64, sync_generation: u64, mode: SyncMode) {
         let was_eligible = self.pose.is_some();
         let moved = self.pose.is_some_and(|pose| pose.world != input.world_transform);
         let config_changed = &self.config != input.config;
@@ -311,8 +318,8 @@ impl Emitter {
             let start = self.session.is_some() || self.config.play_on_awake;
             self.session = start.then(Session::default);
             self.diagnostic = None;
-        } else if moved && self.config.simulation_space == ParticleSimulationSpace::Local && let Some(session) = &mut self.session {
-            // Paused previews can change transform without advancing the fixed clock.
+        } else if moved && matches!(mode, SyncMode::Snapshot) && self.config.simulation_space == ParticleSimulationSpace::Local && let Some(session) = &mut self.session {
+            // A fixed step projects only surviving particles, after integration.
             session.particles.retain_mut(|particle| {
                 particle.center = input.world_transform.transform_point3(particle.position);
                 particle.center.is_finite()

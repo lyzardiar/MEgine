@@ -108,6 +108,29 @@ fn particle_3d_gravity_and_motion_use_the_selected_simulation_space() {
 }
 
 #[test]
+fn particle_3d_fixed_step_only_projects_surviving_integrated_positions() {
+    let config = ParticleSystem3D {
+        simulation_space: ParticleSimulationSpace::Local, direction: [1.0, 0.0, 0.0], start_speed: [4.0; 2],
+        gravity: [-16.0, 0.0, 0.0], rate_per_second: 0.0, bursts: vec![burst(0.0, 1)], looping: false, ..Default::default()
+    };
+    let short = ParticleSystem3D { lifetime: [0.5; 2], ..config.clone() };
+    let inputs = |matrix| [input(1, 0, &config, matrix), input(2, 1, &short, matrix)];
+    let mut sim = ParticleSimulation3D::new(0.25).unwrap();
+    sim.sync_inputs(inputs(Mat4::IDENTITY));
+    sim.step();
+    sim.step();
+    assert!(sim.quads().all(|q| q.center.x == 0.5));
+    // The previous center would overflow at the new transform. One particle returns to zero, the other expires.
+    let moved = Mat4::from_scale_rotation_translation(Vec3::new(2e38, 1.0, 1.0), Quat::IDENTITY, Vec3::X * 3e38);
+    sim.sync(inputs(moved), SyncMode::BeforeStep);
+    sim.step();
+    assert_eq!(counts(sim.emitter(1).unwrap().stats), (1, 1, 0, 0, 1));
+    assert_eq!(counts(sim.emitter(2).unwrap().stats), (1, 1, 1, 0, 0));
+    assert_eq!(sim.quads().next().unwrap().center.x, 3e38);
+    assert!(sim.emitters().all(|emitter| emitter.diagnostic.is_none()));
+}
+
+#[test]
 fn particle_3d_nonfinite_centers_release_capacity_at_birth_and_on_a_paused_move() {
     let huge = Mat4::from_scale(Vec3::splat(f32::MAX));
     let config = ParticleSystem3D {

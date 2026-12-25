@@ -6,6 +6,7 @@ use me_ecs::bevy_ecs::system::RunSystemOnce;
 use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
 
 use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleSimulation3D, ParticleSystem3D};
+use crate::simulation_3d::SyncMode;
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem3D, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
 
@@ -28,14 +29,14 @@ pub struct ParticleRuntime3D {
 impl ParticleRuntime3D {
     pub fn simulation(&self) -> &ParticleSimulation3D { &self.simulation }
 
-    fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>) {
-        self.simulation.sync_inputs(emitters.iter().map(|(entity, config, order, transform)| EmitterInput3D {
+    fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, mode: SyncMode) {
+        self.simulation.sync(emitters.iter().map(|(entity, config, order, transform)| EmitterInput3D {
             key: entity.to_bits(),
             hierarchy_order: order.map_or(u32::MAX, |order| order.0),
             hierarchy_active: hierarchy.is_active(entity),
             config,
             world_transform: transform.map_or(Mat4::ZERO, WorldTransform::to_mat4),
-        }));
+        }), mode);
     }
 }
 
@@ -77,7 +78,7 @@ pub fn initialize_particle_simulation_3d(world: &mut World) -> Result<(), Invali
 pub fn sync_particle_simulation_3d(world: &mut World) {
     if !world.contains_resource::<ParticleRuntime3D>() { return; }
     world.run_system_once(|mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy| {
-        runtime.sync(&emitters, &hierarchy);
+        runtime.sync(&emitters, &hierarchy, SyncMode::Snapshot);
     }).expect("particle initialization has a ParticleRuntime3D resource");
 }
 
@@ -88,7 +89,7 @@ pub fn reset_particle_simulation_3d(world: &mut World) {
 
 /// Register after fixed scripts, physics writeback and scene transform propagation.
 pub fn particle_fixed_update_3d(mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy) {
-    runtime.sync(&emitters, &hierarchy);
+    runtime.sync(&emitters, &hierarchy, SyncMode::BeforeStep);
     let ParticleRuntime3D { simulation, playback } = &mut *runtime;
     for (entity, command) in playback.drain() { simulation.apply_playback(entity.to_bits(), command); }
     simulation.step();
