@@ -16,6 +16,80 @@ fn maps(prefix: &str) -> MeshTextureRefs {
 }
 
 #[test]
+fn batch_mesh_reset_and_remove_roundtrip_static_sources_and_maps() {
+    use me_scene::skinning_3d::{StaticMesh3D, UNRESOLVED_MESH};
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let binding = StaticMesh3D { model_guid: None, model_path: "assets/Shared.glb".into() };
+    let meshes = [UNRESOLVED_MESH, 3].map(|mesh_id| MeshRenderer { mesh_id, metallic: 0.36, enabled: false, ..Default::default() });
+    let ids = [14104, 14105];
+    let group = [0, 1].map(|i| app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(ids[i]), meshes[i], maps(&ids[i].to_string()))).id());
+    app.world.entity_mut(group[0]).insert(binding.clone());
+    state.select_entities(crate::selection::Selection::group(group.to_vec()), &app);
+    let before = history(&app);
+    let restored = |app: &App| {
+        assert_eq!(app.world.get::<StaticMesh3D>(group[0]), Some(&binding));
+        assert!(app.world.get::<StaticMesh3D>(group[1]).is_none());
+        for (i, e) in group.into_iter().enumerate() {
+            assert_eq!(app.world.get::<MeshRenderer>(e), Some(&meshes[i]));
+            assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&maps(&ids[i].to_string())));
+        }
+    };
+    for _ in 0..2 { command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Reset"); }
+    assert_eq!(history(&app), before + 1);
+    for (i, e) in group.into_iter().enumerate() {
+        assert!(app.world.get::<StaticMesh3D>(e).is_none());
+        assert_eq!(app.world.get::<MeshRenderer>(e), Some(&MeshRenderer { mesh_id: MeshRenderer::default().mesh_id, ..meshes[i] }));
+        assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&maps(&ids[i].to_string())));
+    }
+    state.undo(&mut app).unwrap();
+    restored(&app);
+    remove_blocked(&mut state, &mut app, CompKind::MeshFilter, "Use Remove Mesh Filter + Mesh Renderer on the renderer");
+    command(&mut state, &mut app, CompKind::MeshRenderer, "CompCtx_Remove");
+    let removed = |world: &me_ecs::World, e| {
+        assert!(world.get::<MeshRenderer>(e).is_none());
+        assert!(world.get::<StaticMesh3D>(e).is_none());
+        assert!(world.get::<MeshTextureRefs>(e).is_none());
+    };
+    assert_eq!(history(&app), before + 1);
+    for e in group { removed(&app.world, e); }
+    state.undo(&mut app).unwrap();
+    restored(&app);
+    state.redo(&mut app).unwrap();
+    for e in group { removed(&app.world, e); }
+    let document = me_scene::capture_scene_document(&mut app.world, "Removed Mesh");
+    let bytes = me_scene::format::encode_scene_bin(&document).unwrap();
+    let scene = me_scene::format::decode_scene_bin(&bytes).unwrap();
+    let mut world = me_ecs::World::new();
+    let loaded = me_scene::restore_scene_snapshot(&mut world, &scene);
+    for id in ids { removed(&world, loaded[&id]); }
+}
+
+#[test]
+fn batch_mesh_preserves_model_albedo_and_rejects_partial_skin_removal() {
+    use me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO;
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let meshes = [(2, 0), (me_scene::skinning_3d::UNRESOLVED_MESH, MODEL_SOURCE_ALBEDO)]
+        .map(|(mesh_id, albedo_tex)| MeshRenderer { mesh_id, albedo_tex, metallic: 0.74, enabled: false, ..Default::default() });
+    let group = meshes.map(|mesh| app.world.spawn((LocalTransform::IDENTITY, mesh)).id());
+    app.world.entity_mut(group[1]).insert(me_render::SkinnedMesh3D::default());
+    state.select_entities(crate::selection::Selection::group(group.to_vec()), &app);
+    let before = history(&app);
+    remove_blocked(&mut state, &mut app, CompKind::MeshRenderer, "Skinned Mesh requires a renderer");
+    command(&mut state, &mut app, CompKind::MeshFilter, "CompCtx_Reset");
+    assert_eq!(history(&app), before);
+    for (e, mesh) in group.into_iter().zip(meshes) { assert_eq!(app.world.get::<MeshRenderer>(e), Some(&mesh)); }
+    command(&mut state, &mut app, CompKind::Material, "CompCtx_Reset");
+    assert_eq!(history(&app), before + 1);
+    for (e, mesh) in group.into_iter().zip(meshes) {
+        assert_eq!(app.world.get::<MeshRenderer>(e), Some(&MeshRenderer { mesh_id: mesh.mesh_id, enabled: false, albedo_tex: mesh.albedo_tex, ..Default::default() }));
+    }
+    state.undo(&mut app).unwrap();
+    for (e, mesh) in group.into_iter().zip(meshes) { assert_eq!(app.world.get::<MeshRenderer>(e), Some(&mesh)); }
+}
+
+#[test]
 fn clipboard_batch_filter_preserves_static_binding_and_each_material() {
     use crate::selection::Selection;
     use me_scene::skinning_3d::{StaticMesh3D, UNRESOLVED_MESH};

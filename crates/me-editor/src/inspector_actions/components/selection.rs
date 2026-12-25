@@ -52,7 +52,7 @@ pub(crate) fn replace_reason(state: &EditorState, app: &App, kind: Kind) -> &'st
 pub(crate) fn remove_reason(state: &EditorState, app: &App, kind: Kind) -> &'static str {
     for &e in state.inspected_entities() {
         match kind {
-            Kind::MeshRenderer => {
+            Kind::MeshFilter | Kind::MeshRenderer => {
                 let reason = super::super::components::remove_reason(state, app, e, kind);
                 if !reason.is_empty() { return reason; }
             }

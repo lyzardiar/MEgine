@@ -416,7 +416,6 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::Standard(Control::Toggle) => Edit::Toggle(None),
         Kind::Standard(Control::ToggleGroup) => Edit::ToggleGroup(None),
         Kind::Standard(Control::Dropdown) => Edit::Dropdown(None),
-        Kind::MeshFilter | Kind::MeshRenderer => Edit::Mesh(None, None),
         Kind::DirectionalLight => Edit::DirectionalLight(None),
         Kind::PointLight => Edit::PointLight(None),
         Kind::SpotLight => Edit::SpotLight(None),
@@ -473,7 +472,8 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         return true;
     }
     if !targets.iter().all(|&t| editable(state, t, kind)) { return true; }
-    if name == "CompCtx_Paste" && kind != Kind::Transform && super::components::handles(kind) {
+    let mesh_action = matches!(kind, Kind::MeshFilter | Kind::MeshRenderer | Kind::Material) && matches!(name, "CompCtx_Reset" | "CompCtx_Remove");
+    if mesh_action || name == "CompCtx_Paste" && kind != Kind::Transform && super::components::handles(kind) {
         return super::components::context(state, app, e, name);
     }
     match name {
