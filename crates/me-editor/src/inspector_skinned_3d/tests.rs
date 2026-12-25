@@ -273,8 +273,9 @@ fn animator_attachment_preserves_each_mesh_clip_and_explicit_bind_pose() {
     state.redo(&mut app).unwrap();
     verify(&app);
     for e in entities { app.world.get_mut::<AnimatorController>(e).unwrap().states[0].motion = "Other".into(); }
-    state.context_comp = Some(crate::state::CompKind::Animator);
-    control_actions::handle_unity_command("CompCtx_Reset", &mut state, &mut app, None);
+    for command in ["CompMenu_Animator", "CompCtx_Reset"] {
+        assert!(control_actions::handle_unity_command(command, &mut state, &mut app, None), "{command}");
+    }
     verify(&app);
     state.undo(&mut app).unwrap();
     for e in entities { assert_eq!(app.world.get::<AnimatorController>(e).unwrap().states[0].motion, "Other"); }
