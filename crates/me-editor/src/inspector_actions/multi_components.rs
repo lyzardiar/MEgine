@@ -138,7 +138,7 @@ impl Value {
             Kind::AudioSource => Self::AudioSource(Box::default()),
             Kind::AudioListener => Self::AudioListener(Default::default()),
             Kind::Timeline => Self::Timeline(Box::new(timeline())),
-            Kind::Animator => Self::Animator(Box::default()),
+            Kind::Animator => Self::Animator(Box::new(AnimatorController::idle())),
             _ => return None,
         })
     }
@@ -294,7 +294,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "AddComp_AudioSrc" | "audio_source" => Kind::AudioSource,
         "AddComp_AudioLst" | "audio_listener" => Kind::AudioListener,
         "AddComp_Timeline" | "timeline" => Kind::Timeline,
-        "AddComp_Animator" | "animator" => Kind::Animator,
+        "AddComp_Animator" | "AddComp_AnimatorExample" | "animator" => Kind::Animator,
         _ if id.starts_with("AddComp_") => return Canvas::ALL.into_iter().find(|k| k.add_id() == id).map(Kind::CanvasControl)
             .or_else(|| Control::ALL.into_iter().find(|k| k.add_id() == id).map(Kind::Standard)),
         _ => return None,

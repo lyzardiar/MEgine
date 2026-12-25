@@ -188,7 +188,7 @@ impl AnimatorClock2D {
         controller.state_time = 0.0;
         controller.normalized_time = 0.0;
         controller.active_transition = None;
-        controller.base_y = None;
+        controller.reset_motion();
         for param in &mut controller.parameters {
             if let AnimatorParamValue::Trigger(fired) = &mut param.value {
                 *fired = false;

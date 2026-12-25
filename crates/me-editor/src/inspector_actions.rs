@@ -502,7 +502,7 @@ fn reset_component(state: &mut EditorState, app: &mut App, e: me_ecs::Entity) {
             crate::legacy_animation::set_timeline(state, app, e, Some(&value), "Reset Timeline Player");
         }
         CompKind::Animator => {
-            crate::legacy_animation::set_controller(state, app, e, Some(&AnimatorController::default_locomotion()), "Reset Animator Controller");
+            crate::legacy_animation::set_controller(state, app, e, Some(&AnimatorController::idle()), "Reset Animator Controller");
         }
         CompKind::NavAgent3D => { crate::inspector_nav::edit_agent(state, app, e, Some(Default::default()), "Reset NavMesh Agent 3D"); }
         CompKind::NavLink3D => { crate::nav_actions::link::edit(state, app, e, Some(Default::default()), "Reset NavMesh Link 3D"); }

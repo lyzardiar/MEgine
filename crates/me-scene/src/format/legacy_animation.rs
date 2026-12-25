@@ -123,6 +123,7 @@ impl SerializedAnimatorController {
             normalized_time: 0.0,
             active_transition: None,
             base_y: None,
+            last_bob_y: 0.0,
         }
     }
 }

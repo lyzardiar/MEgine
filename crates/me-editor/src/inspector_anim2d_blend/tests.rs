@@ -20,6 +20,28 @@ struct Fixture {
     _project: me_project::StagingDir,
 }
 
+#[test]
+fn animator_2d_int_parameter_add_and_edit_fit_the_compact_sidebar() {
+    let mut fx = Fixture::new();
+    fx.state.tools.anim_sidebar = crate::tool_state::AnimatorSidebarTab::Parameters;
+    let tree = fx.layout();
+    let sidebar = find_rect(&tree, "AnimatorSidebar").unwrap();
+    for id in ["AnimAddParam_Float", "AnimAddParam_Bool", "AnimAddParam_Int", "AnimAddParam_Trig"] {
+        let button = find_rect(&tree, id).unwrap();
+        assert!(button.width > 0.0 && button.x >= sidebar.x && button.x + button.width <= sidebar.x + sidebar.width, "{id}");
+    }
+    let count = controller(&fx.state, &fx.app).unwrap().parameters.len();
+    fx.click("AnimAddParam_Int");
+    let value = |fx: &Fixture| controller(&fx.state, &fx.app).unwrap().parameters.get(count).map(|param| param.value.clone());
+    assert_eq!(value(&fx), Some(AnimatorParamValue::Int(0)));
+    fx.field(&format!("Input_AnimBtDefault_{count}"), "-2147483648");
+    assert_eq!(value(&fx), Some(AnimatorParamValue::Int(i32::MIN)));
+    fx.history(false);
+    assert_eq!(value(&fx), Some(AnimatorParamValue::Int(0)));
+    fx.history(false);
+    assert_eq!(value(&fx), None);
+}
+
 impl Fixture {
     fn new() -> Self {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

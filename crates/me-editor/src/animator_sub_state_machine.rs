@@ -368,8 +368,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             }
             "AnimAddStateBtn" => {
                 let n = (1..).find(|n| candidate.states.iter().all(|node| node.name != format!("State_{n}"))).ok_or("No state name")?;
-                let node = AnimatorStateNode { name: format!("State_{n}"), motion: String::new(), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
-                    speed: 1.0, duration: 1.0, looping: true, position: [162.0 + (n as f32 * 24.0) % 180.0, 65.0 + (n as f32 * 56.0) % 240.0], bob_amp: 0.0, spin_deg: 0.0 };
+                let node = AnimatorStateNode::empty(format!("State_{n}"), [162.0 + (n as f32 * 24.0) % 180.0, 65.0 + (n as f32 * 56.0) % 240.0]);
                 let id = candidate.add_graph_leaf_2d(node, local)?;
                 state.animator2d.graph.selection = Some(Selection::Node(GraphEntry2D::Leaf(id)));
             }

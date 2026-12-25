@@ -396,12 +396,10 @@ fn handle_animator_dynamic_command(name: &str, state: &mut EditorState, app: &mu
             crate::inspector_anim2d::edit_graph(state, app, |state, ctrl| {
                 match name {
                     "AnimAddStateBtn" => {
-                        let override_layer = state.animator2d.layer.override_selected;
                         let idx = (ctrl.states.len() + 1..).find(|idx| { let name = format!("State_{idx}"); ctrl.states.iter().all(|node| node.name != name) }).unwrap();
                         let name = format!("State_{idx}");
                         if ctrl.states.is_empty() { ctrl.default_state.clone_from(&name); animator::reset_playhead(ctrl); }
-                        ctrl.states.push(AnimatorStateNode { name, motion: String::new(), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
-                            speed: 1.0, duration: 1.0, looping: true, position: crate::animator_panel::next_state_position(ctrl), bob_amp: if override_layer { 0.0 } else { 0.08 }, spin_deg: if override_layer { 0.0 } else { 20.0 } });
+                        ctrl.states.push(AnimatorStateNode::empty(name, crate::animator_panel::next_state_position(ctrl)));
                         state.tools.anim_selected = AnimatorSelection::State(ctrl.states.len() - 1);
                     }
                     "AnimAddParam_Float" | "AnimAddParam_Bool" | "AnimAddParam_Int" | "AnimAddParam_Trig" => {

@@ -97,6 +97,13 @@ pub struct AnimatorStateNode {
     pub spin_deg: f32,
 }
 
+impl AnimatorStateNode {
+    pub fn empty(name: String, position: [f32; 2]) -> Self {
+        Self { name, motion: String::new(), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
+            speed: 1.0, duration: 1.0, looping: true, position, bob_amp: 0.0, spin_deg: 0.0 }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AnimatorTransition {
     pub from_state: String,
@@ -132,6 +139,10 @@ pub struct AnimatorController {
     #[serde(skip)]
     #[rkyv(with = rkyv::with::Skip)]
     pub base_y: Option<f32>,
+    /// Last height written by this graph, so external position edits release its previous baseline.
+    #[serde(skip)]
+    #[rkyv(with = rkyv::with::Skip)]
+    pub last_bob_y: f32,
     /// Extra precision between 3D ticks. Authored and archived time remains the public f32 playhead.
     #[serde(skip)]
     #[rkyv(with = rkyv::with::Skip)]
@@ -145,7 +156,23 @@ impl Default for AnimatorController {
 }
 
 impl AnimatorController {
-    /// Authentic 4-state Unity Locomotion Controller (`Idle`, `Walk`, `Run`, `Jump` + `Entry` / `Any State` / `Exit`).
+    /// An editable graph with no motion, parameters or automatic transitions.
+    pub fn idle() -> Self {
+        Self {
+            controller_name: "Animator".into(), entry_pos: [12.0, 96.0], any_state_pos: [12.0, 224.0], exit_pos: [568.0, 224.0],
+            default_state: "Idle".into(), states: vec![AnimatorStateNode::empty("Idle".into(), [158.0, 92.0])],
+            transitions: Vec::new(), parameters: Vec::new(), sub_state_machine_2d: None, override_layer_2d: None,
+            current_state: "Idle".into(), state_time: 0.0, normalized_time: 0.0, active_transition: None,
+            base_y: None, last_bob_y: 0.0, precise_state_time: 0.0,
+        }
+    }
+
+    pub fn reset_motion(&mut self) {
+        self.base_y = None;
+        self.last_bob_y = 0.0;
+    }
+
+    /// Four-state locomotion sample. Kept as the library default for existing callers.
     pub fn default_locomotion() -> Self {
         Self {
             controller_name: "HeroLocomotion".into(),
@@ -276,6 +303,7 @@ impl AnimatorController {
             normalized_time: 0.0,
             active_transition: None,
             base_y: None,
+            last_bob_y: 0.0,
             precise_state_time: 0.0,
         }
     }
@@ -467,15 +495,16 @@ impl AnimatorController {
         let switched = self.evaluate_at(f64::from(phase), f64::from(elapsed));
 
         if let Some(t) = tr {
-            let base = *self.base_y.get_or_insert(t.translation[1]);
-            let phase = self.normalized_time * std::f32::consts::TAU;
-            let dy = if !looping {
-                (self.normalized_time * std::f32::consts::PI).sin() * bob
-            } else {
-                phase.sin().abs() * bob
-            };
-            t.translation[1] = base + dy;
-            if spin.abs() > 0.1 {
+            // Only undo our own last sample. A script, physics or a timeline may have moved the object.
+            if let Some(base) = self.base_y && t.translation[1] == self.last_bob_y { t.translation[1] = base; }
+            self.reset_motion();
+            if bob != 0.0 && switched.is_none() && self.normalized_time > 0.0 && self.normalized_time < 1.0 {
+                let phase = self.normalized_time * if looping { std::f32::consts::TAU } else { std::f32::consts::PI };
+                self.base_y = Some(t.translation[1]);
+                t.translation[1] += phase.sin().abs() * bob;
+                self.last_bob_y = t.translation[1];
+            }
+            if spin != 0.0 && dt > 0.0 {
                 let cur_q = Quat::from_array(t.rotation);
                 let dq = Quat::from_rotation_y((spin * dt).to_radians());
                 t.rotation = (dq * cur_q).normalize().to_array();

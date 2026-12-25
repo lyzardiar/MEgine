@@ -252,21 +252,21 @@ fn build_animator_sidebar(
         tree.add_child(card, t2);
         tree.add_child(side, card);
     } else if state.tools.anim_sidebar == AnimatorSidebarTab::Parameters && (!is_2d || !state.is_playing) {
-        let add_row = kit::row(tree, "AnimParamAddRow", 22.0, 4.0, [0.0, 0.0]);
-        let ph = kit::text_grow(tree, "AnimParam::hdr", "PARAMS", 10.0, pk::MUTED, FontKind::SansSemibold);
-        if is_2d && w >= 215.0 { tree.add_child(add_row, ph); }
-        for (id, lbl) in [
-            ("AnimAddParam_Float", "+Float"),
-            ("AnimAddParam_Bool", "+Bool"),
-            ("AnimAddParam_Int", "+Int"),
-            ("AnimAddParam_Trig", "+Trig"),
-        ] {
-            if is_2d && id == "AnimAddParam_Int" { continue; }
-            let lbl = if !is_2d && w < 215.0 { lbl.trim_start_matches('+') } else { lbl };
-            let b = kit::text_btn(tree, state, id, None, lbl, false, 19.0, true, false, pk::TEXT);
-            tree.add_child(add_row, b);
+        if !state.is_playing {
+            let buttons = [("AnimAddParam_Float", "+Float"), ("AnimAddParam_Bool", "+Bool"), ("AnimAddParam_Int", "+Int"), ("AnimAddParam_Trig", "+Trig")];
+            let width = |labels: [(&str, &str); 4]| labels.iter().map(|(_, label)| kit::text_btn_width(label, false, false)).sum::<f32>() + 12.0;
+            let available = w - 20.0;
+            let buttons = if width(buttons) <= available { buttons } else { buttons.map(|(id, label)| (id, label.trim_start_matches('+'))) };
+            let columns = if width(buttons) <= available { 4 } else { 2 };
+            for (row, buttons) in buttons.chunks(columns).enumerate() {
+                let add_row = kit::row(tree, if row == 0 { "AnimParamAddRow" } else { "AnimParamAddRow2" }, 22.0, 4.0, [0.0, 0.0]);
+                for &(id, label) in buttons {
+                    let button = kit::text_btn(tree, state, id, None, label, false, 19.0, true, false, pk::TEXT);
+                    tree.add_child(add_row, button);
+                }
+                tree.add_child(side, add_row);
+            }
         }
-        if !state.is_playing { tree.add_child(side, add_row); }
 
         for (pi, p) in ctrl.parameters.iter().enumerate() {
             let box_n = tree.spawn(
@@ -792,8 +792,10 @@ fn build_empty_animator(tree: &mut UiTree, parent: UiNodeId, state: &EditorState
     tree.add_child(b, t1);
     tree.add_child(b, t2);
     if show_add {
-        let btn = kit::text_btn(tree, state, "AddComp_Animator", Some(ic::PLUS), "Create Locomotion Animator", false, 26.0, true, true, pk::PINK);
-        tree.add_child(b, btn);
+        let create = kit::text_btn(tree, state, "AddComp_Animator", Some(ic::PLUS), "Create Animator Controller", false, 26.0, true, true, pk::PINK);
+        let example = kit::text_btn(tree, state, "AddComp_AnimatorExample", None, "Add Locomotion Example", false, 26.0, true, false, pk::TEXT);
+        tree.add_child(b, create);
+        tree.add_child(b, example);
     }
     tree.add_child(parent, b);
 }

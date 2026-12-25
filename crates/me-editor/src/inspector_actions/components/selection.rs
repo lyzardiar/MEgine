@@ -127,6 +127,7 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>,
     }
     let Some(mut value) = Value::defaults(kind) else { return; };
     match &mut value {
+        Value::Animator(controller) if id == "AddComp_AnimatorExample" => **controller = AnimatorController::default_locomotion(),
         Value::LayoutGroup(group) => group.kind = crate::canvas_layout_actions::kind_named(&id[6..]).unwrap(),
         Value::Body3D(body) if id == "rigidbody_static" => body.kind = me_physics::BodyKind::Fixed,
         Value::Collider3D(col) => {

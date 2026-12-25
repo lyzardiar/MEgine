@@ -220,6 +220,9 @@ fn legacy_animation_add_menus_share_guards_and_route_pinned_targets() {
             assert!(available(&state, &app));
             press(&mut state, &mut app, id);
             assert!(has(&app, owner) && !has(&app, other));
+            if id == "AddComp_Animator" {
+                assert_eq!(app.world.get::<me_anim::AnimatorController>(owner), Some(&me_anim::AnimatorController::idle()));
+            }
             state.open_menu = menu;
             assert!(!available(&state, &app));
             let before = history(&app);

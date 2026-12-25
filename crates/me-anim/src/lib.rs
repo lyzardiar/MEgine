@@ -23,7 +23,7 @@ pub use controller::{
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 
 use me_app::{App, Plugin, Stage, Time};
-use me_ecs::{Entity, LocalTransform, Query, Res, SceneHierarchy, Without};
+use me_ecs::{DetectChangesMut, Entity, LocalTransform, Query, Res, SceneHierarchy, Without};
 
 pub fn update_animators_system(
     time: Res<Time>,
@@ -52,13 +52,15 @@ pub fn update_animator_controllers_system(
     ), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
-    for (entity, mut ctrl, mut tr_opt, mut sm_opt) in &mut q {
+    for (entity, mut ctrl, tr_opt, mut sm_opt) in &mut q {
         if !hierarchy.is_active(entity) { continue; }
-        if let Some((next_state, fade_dur)) = ctrl.advance(dt, tr_opt.as_deref_mut())
+        let mut pose = tr_opt.as_deref().copied();
+        if let Some((next_state, fade_dur)) = ctrl.advance(dt, pose.as_mut())
             && let Some(sm) = sm_opt.as_deref_mut()
         {
             sm.transition_to(next_state, fade_dur);
         }
+        if let (Some(mut tr), Some(pose)) = (tr_opt, pose) { tr.set_if_neq(pose); }
     }
 }
 
@@ -71,7 +73,9 @@ pub fn update_timelines_system(
     for (entity, mut timeline, mut tr) in &mut q {
         if !hierarchy.is_active(entity) { continue; }
         timeline.advance(dt);
-        timeline.apply_to_transform(&mut tr);
+        let mut pose = *tr;
+        timeline.apply_to_transform(&mut pose);
+        tr.set_if_neq(pose);
     }
 }
 
@@ -103,6 +107,68 @@ mod tests {
     use super::*;
     use me_base::{Mat4, Quat, Vec3};
     use me_ecs::WorldTransform;
+
+    #[test]
+    fn idle_graph_and_empty_timeline_leave_external_pose_and_change_tick_alone() {
+        use me_ecs::DetectChanges;
+        let mut app = App::new();
+        app.add_plugin(AnimPlugin);
+        let graph = AnimatorController::idle();
+        graph.validate_asset().unwrap();
+        assert!(graph.parameters.is_empty() && graph.transitions.is_empty());
+        assert!(graph.states[0].motion.is_empty());
+        let owner = app.world.spawn((graph, TimelinePlayer { duration: 1.0, playing: true, looping: true, ..Default::default() }, LocalTransform::IDENTITY)).id();
+        app.tick(0.125);
+        let moved = LocalTransform::from_trs(Vec3::new(2.0, 42.0, 1.0), Quat::from_rotation_z(0.75), Vec3::splat(0.25));
+        app.world.entity_mut(owner).insert(moved);
+        let changed = app.world.entity(owner).get_ref::<LocalTransform>().unwrap().last_changed();
+        for _ in 0..12 { app.tick(0.125); }
+        let entity = app.world.entity(owner);
+        let pose = entity.get_ref::<LocalTransform>().unwrap();
+        assert_eq!(*pose, moved);
+        assert_eq!(pose.last_changed(), changed);
+    }
+
+    #[test]
+    fn animator_bob_releases_only_its_own_last_offset() {
+        let mut ctrl = AnimatorController::idle();
+        let mut pose = LocalTransform::from_translation(Vec3::Y * 5.0);
+        ctrl.states[0].bob_amp = 2.0;
+        ctrl.advance(0.25, Some(&mut pose));
+        assert_eq!(pose.translation[1], 7.0);
+        ctrl.states[0].bob_amp = 0.0;
+        ctrl.advance(0.125, Some(&mut pose));
+        assert_eq!(pose.translation[1], 5.0);
+        pose.translation[1] = 10.0;
+        ctrl.advance(0.125, Some(&mut pose));
+        assert_eq!(pose.translation[1], 10.0);
+        ctrl.states[0].bob_amp = 2.0;
+        ctrl.advance(0.25, Some(&mut pose));
+        assert_eq!(pose.translation[1], 12.0);
+        pose.translation[1] = 32.0;
+        ctrl.states[0].bob_amp = 0.0;
+        ctrl.advance(0.125, Some(&mut pose));
+        assert_eq!(pose.translation[1], 32.0);
+        assert_eq!(ctrl.base_y, None);
+    }
+
+    #[test]
+    fn animator_transition_releases_bob_after_external_repositioning() {
+        let mut ctrl = AnimatorController::default_locomotion();
+        ctrl.states[0].bob_amp = 1.0;
+        ctrl.states[1].bob_amp = 0.0;
+        let mut pose = LocalTransform::from_translation(Vec3::Y * 2.0);
+        ctrl.advance(0.25, Some(&mut pose));
+        assert!(pose.translation[1] > 2.0);
+        pose.translation[1] = 9.0;
+        ctrl.advance(0.25, Some(&mut pose));
+        assert_eq!(pose.translation[1], 10.0);
+        ctrl.set_float("Speed", 0.5);
+        assert!(ctrl.advance(0.1, Some(&mut pose)).is_some());
+        assert_eq!(ctrl.current_state, "Walk");
+        assert_eq!(pose.translation[1], 9.0);
+        assert_eq!(ctrl.base_y, None);
+    }
 
     #[test]
     fn inactive_hierarchy_freezes_timelines_and_pending_animator_transitions() {

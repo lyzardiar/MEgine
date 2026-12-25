@@ -170,5 +170,5 @@ pub(crate) fn reset_playhead(ctrl: &mut AnimatorController) {
     ctrl.precise_state_time = 0.0;
     ctrl.normalized_time = 0.0;
     ctrl.active_transition = None;
-    ctrl.base_y = None;
+    ctrl.reset_motion();
 }

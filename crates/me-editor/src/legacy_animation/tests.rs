@@ -81,7 +81,7 @@ fn timeline_scrub_stays_out_of_scene_snapshots_and_drag_commits_once() {
 #[test]
 fn animator_slider_undo_and_play_mutation_guard() {
     let (mut state, mut app, owner) = scene();
-    state.add_component_selected(&mut app, "animator");
+    state.add_component_selected(&mut app, "AddComp_AnimatorExample");
     let before = app.world.get::<AnimatorController>(owner).unwrap().transitions[0].duration;
     let count = history(&app);
     state.scene_dirty = false;

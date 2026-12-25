@@ -19,6 +19,77 @@ impl Probe {
 }
 
 #[test]
+fn animator_multi_reset_uses_neutral_idle_and_restores_each_graph() {
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Actor"));
+    let first = AnimatorController::default_locomotion();
+    let mut second = first.clone();
+    second.controller_name = "Second Graph".into();
+    p.app.world.entity_mut(a).insert(first.clone());
+    p.app.world.entity_mut(b).insert(second.clone());
+    p.state.select_entities(crate::selection::Selection::group(vec![a, b]), &p.app);
+    let before = p.history().0;
+    p.menu("CompMenu_Animator", "CompCtx_Reset");
+    for entity in [a, b] { assert_eq!(p.app.world.get::<AnimatorController>(entity), Some(&AnimatorController::idle())); }
+    assert_eq!(p.history(), (before + 1, 0));
+    p.undo();
+    assert_eq!(p.app.world.get::<AnimatorController>(a), Some(&first));
+    assert_eq!(p.app.world.get::<AnimatorController>(b), Some(&second));
+}
+
+#[test]
+fn animator_controller_creation_and_reset_use_neutral_idle() {
+    let mut p = Probe::empty(320.0);
+    let create = |p: &mut Probe, id: &str| {
+        let mut tree = UiTree::new();
+        let root = crate::animator_panel::build_animator_body(&mut tree, &p.app, &p.state, 520.0, 300.0);
+        tree.set_root(root);
+        tree.compute_layout(520.0, 300.0);
+        p.click_point(&tree, center(rect(&tree, id)), id);
+    };
+    let history = p.history();
+    for (playing, locked) in [(true, false), (false, true)] {
+        p.state.is_playing = playing;
+        if locked { p.state.locked_entities.insert(p.entity.to_bits()); }
+        for id in ["AddComp_Animator", "AddComp_AnimatorExample"] { p.command(id); }
+        assert_eq!(p.history(), history);
+        assert!(p.app.world.get::<AnimatorController>(p.entity).is_none());
+        p.state.locked_entities.remove(&p.entity.to_bits());
+    }
+
+    create(&mut p, "AddComp_AnimatorExample");
+    let sample = AnimatorController::default_locomotion();
+    assert_eq!(p.ctrl(), &sample);
+    p.menu("CompMenu_Animator", "CompCtx_Reset");
+    assert_eq!(p.ctrl(), &AnimatorController::idle());
+    p.undo();
+    assert_eq!(p.ctrl(), &sample);
+    p.undo();
+    assert!(p.app.world.get::<AnimatorController>(p.entity).is_none());
+
+    create(&mut p, "AddComp_Animator");
+    assert_eq!(p.ctrl(), &AnimatorController::idle());
+    assert_eq!(p.ctrl().states.len(), 1);
+    assert_eq!(p.ctrl().default_state, "Idle");
+    assert!(p.ctrl().parameters.is_empty() && p.ctrl().transitions.is_empty());
+    p.click("CtrlOpenGraph");
+    p.graph_click("AnimAddStateBtn");
+    let added = p.ctrl().states.last().unwrap();
+    assert!(added.motion.is_empty() && added.motion_2d.is_none());
+    assert_eq!((added.bob_amp, added.spin_deg), (0.0, 0.0));
+    let mut controller = p.ctrl().clone();
+    controller.current_state.clone_from(&added.name);
+    let pose = *p.app.world.get::<LocalTransform>(p.entity).unwrap();
+    let mut advanced = pose;
+    controller.advance(0.25, Some(&mut advanced));
+    assert_eq!(advanced, pose);
+    p.undo();
+    assert_eq!(p.ctrl(), &AnimatorController::idle());
+    p.undo();
+    assert!(p.app.world.get::<AnimatorController>(p.entity).is_none());
+}
+
+#[test]
 fn parameter_types_precision_and_keyboard_at_all_widths() {
     for w in [200.0, 320.0, 440.0] {
         let mut p = actor(w);
