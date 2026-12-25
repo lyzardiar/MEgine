@@ -242,6 +242,45 @@ fn skin3d_ui_implicit_material_previews_and_saves_only_the_default_slot() {
 }
 
 #[test]
+fn animator_attachment_preserves_each_mesh_clip_and_explicit_bind_pose() {
+    let stage = stage();
+    let source = ModelSource::from_file(stage.path(), &model(stage.path(), "Actor", 1.0)).unwrap();
+    let mut state = EditorState::default();
+    state.project_root = stage.path().into();
+    let mut app = crate::build_editor_app(true);
+    let entities = ["Move", ""].map(|clip| {
+        let binding = SerializedSkinnedMesh3D { model_path: source.relative.clone(), clip_name: clip.into(), initial_time: 0.5, ..Default::default() };
+        app.world.spawn((SkinnedMesh3D::from(&binding), MeshRenderer::default(), SceneName(format!("Actor {clip}")), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id()
+    });
+    state.select_entities(crate::selection::Selection::group(entities.to_vec()), &app);
+    state.sync_after_scene_edit(&mut app);
+    let sample = |app: &App| entities.map(|e| app.world.get::<SkinMatrices>(e).unwrap().palette[0].cols[3][0]);
+    assert_eq!(sample(&app), [0.5, 0.0]);
+    control_actions::handle_unity_command("AddComp_Animator", &mut state, &mut app, None);
+    let verify = |app: &App| {
+        for (entity, clip) in entities.into_iter().zip(["Move", ""]) {
+            let ctrl = app.world.get::<AnimatorController>(entity).unwrap();
+            assert_eq!(ctrl.states.len(), 1);
+            assert_eq!(ctrl.states[0].motion, clip);
+            assert!(ctrl.parameters.is_empty() && ctrl.transitions.is_empty());
+        }
+        assert_eq!(sample(app), [0.5, 0.0]);
+    };
+    verify(&app);
+    state.undo(&mut app).unwrap();
+    assert!(entities.iter().all(|&e| app.world.get::<AnimatorController>(e).is_none()));
+    assert_eq!(sample(&app), [0.5, 0.0]);
+    state.redo(&mut app).unwrap();
+    verify(&app);
+    for e in entities { app.world.get_mut::<AnimatorController>(e).unwrap().states[0].motion = "Other".into(); }
+    state.context_comp = Some(crate::state::CompKind::Animator);
+    control_actions::handle_unity_command("CompCtx_Reset", &mut state, &mut app, None);
+    verify(&app);
+    state.undo(&mut app).unwrap();
+    for e in entities { assert_eq!(app.world.get::<AnimatorController>(e).unwrap().states[0].motion, "Other"); }
+}
+
+#[test]
 fn skin3d_ui_entity_scrub_enable_clip_and_animator_motion_are_undoable() {
     let stage = stage();
     let path = model(stage.path(), "Bar", 1.0);

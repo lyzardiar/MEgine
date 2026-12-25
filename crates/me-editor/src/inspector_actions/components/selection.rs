@@ -125,9 +125,16 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, entities: Vec<Entity>,
         audio::actions::add(state, app, missing, kind == Kind::AudioListener);
         return;
     }
+    if kind == Kind::Animator {
+        let edits = entities.into_iter().filter(|&e| !exists(app, e, kind)).map(|e| {
+            let controller = if id == "AddComp_AnimatorExample" { AnimatorController::default_locomotion() } else { default_animator(app, e) };
+            (e, Value::Animator(Box::new(controller)))
+        }).collect();
+        commit_components(state, app, kind, edits, "Add");
+        return;
+    }
     let Some(mut value) = Value::defaults(kind) else { return; };
     match &mut value {
-        Value::Animator(controller) if id == "AddComp_AnimatorExample" => **controller = AnimatorController::default_locomotion(),
         Value::LayoutGroup(group) => group.kind = crate::canvas_layout_actions::kind_named(&id[6..]).unwrap(),
         Value::Body3D(body) if id == "rigidbody_static" => body.kind = me_physics::BodyKind::Fixed,
         Value::Collider3D(col) => {

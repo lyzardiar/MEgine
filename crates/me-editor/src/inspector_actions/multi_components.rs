@@ -57,6 +57,15 @@ pub(crate) enum Value {
 
 pub(crate) fn timeline() -> TimelinePlayer { TimelinePlayer { duration: 4.0, looping: true, ..Default::default() } }
 
+pub(super) fn default_animator(app: &App, entity: Entity) -> AnimatorController {
+    let mut controller = AnimatorController::idle();
+    // An explicitly empty Motion means Bind Pose. Keep the mesh's chosen clip on first attachment.
+    if let Some(skin) = app.world.get::<me_render::SkinnedMesh3D>(entity) {
+        controller.states[0].motion.clone_from(&skin.clip_name);
+    }
+    controller
+}
+
 impl Value {
     pub(super) fn read(app: &App, e: Entity, kind: Kind) -> Option<Self> {
         let world = &app.world;
@@ -138,7 +147,6 @@ impl Value {
             Kind::AudioSource => Self::AudioSource(Box::default()),
             Kind::AudioListener => Self::AudioListener(Default::default()),
             Kind::Timeline => Self::Timeline(Box::new(timeline())),
-            Kind::Animator => Self::Animator(Box::new(AnimatorController::idle())),
             _ => return None,
         })
     }
@@ -465,6 +473,10 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
                 }
                 Some(tr)
             });
+        }
+        "CompCtx_Reset" if kind == Kind::Animator => {
+            let edits = targets.iter().map(|&e| (e, Value::Animator(Box::new(default_animator(app, e))))).collect();
+            commit_values(state, app, kind, edits, "Reset");
         }
         "CompCtx_Reset" | "CompCtx_Paste" => {
             let reset = name == "CompCtx_Reset";
