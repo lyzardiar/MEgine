@@ -6,7 +6,6 @@ use crate::{
 use me_app::{App, Plugin, Stage, Time};
 use me_base::Vec3;
 use me_ecs::{Entity, HierarchyOrder, IntoScheduleConfigs, NonSendMut, Query, Res, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform, bevy_ecs};
-use std::collections::HashMap;
 
 /// Keeps scene voice synchronization active while a headless host renders exact frame ranges.
 #[derive(Resource)]
@@ -30,15 +29,6 @@ impl Default for ListenerTelemetry {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AudioVoiceCommand { Stop, Play, Pause, Resume, Seek(u64) }
-
-#[derive(Default)]
-pub(crate) struct VoiceCommands {
-    stop: bool,
-    play: bool,
-    pause: bool,
-    resume: bool,
-    seek: Option<u64>,
-}
 
 impl AudioEngine {
     pub fn device_status(&self) -> AudioDeviceStatus { self.mixer.status }
@@ -198,15 +188,9 @@ impl AudioEngine {
         frames
     }
 
+    /// Submit a command for the next scene sync, in submission order for this entity.
     pub fn queue_entity_voice(&mut self, entity: Entity, command: AudioVoiceCommand) {
-        let flags = self.commands.entry(entity).or_default();
-        match command {
-            AudioVoiceCommand::Stop => flags.stop = true,
-            AudioVoiceCommand::Play => flags.play = true,
-            AudioVoiceCommand::Pause => flags.pause = true,
-            AudioVoiceCommand::Resume => flags.resume = true,
-            AudioVoiceCommand::Seek(frame) => flags.seek = Some(frame),
-        }
+        self.commands.entry(entity).or_default().push(command);
     }
 }
 
@@ -273,36 +257,42 @@ pub fn sync_audio_sources_system(
 
     let diagnose_fallback = audio.session == AudioSessionMode::Play && audio.listener.active.is_none() && !audio.warned_no_listener;
     let mut playing_spatial = false;
-    let mut commands: HashMap<_, _> = std::mem::take(&mut audio.commands);
+    let mut commands = std::mem::take(&mut audio.commands);
     for (entity, world, mut source) in &mut q_sources {
-        let mut command = if commands.is_empty() { VoiceCommands::default() } else { commands.remove(&entity).unwrap_or_default() };
         let requested = source.play_requested;
         if requested { source.play_requested = false; }
         if !hierarchy.is_active(entity) { continue; }
         let has_reference = source.clip != crate::AudioClipRef::None || !source.clip_id.is_empty();
-        if audio.session == AudioSessionMode::Play {
-            command.play |= audio.awake.insert(entity) && source.play_on_awake && has_reference;
-            command.play |= requested;
-        } else if requested && !source.clip_id.is_empty() {
-            command.play = true;
-        }
+        let implicit_play = if audio.session == AudioSessionMode::Play {
+            let awake = audio.awake.insert(entity) && source.play_on_awake && has_reference;
+            awake || requested
+        } else { requested && !source.clip_id.is_empty() };
+        let entity_commands = if commands.is_empty() { None } else { commands.remove(&entity) };
+        let implicit_play = implicit_play && !matches!(entity_commands.as_deref().and_then(|queue| queue.first()), Some(AudioVoiceCommand::Play | AudioVoiceCommand::Stop));
         let (gain, pan) = source.effective_gain_pan(audio.listener_telemetry(), world.map_or(Vec3::ZERO, WorldTransform::translation));
-        if command.stop { audio.stop_entity_voice(entity); }
-        if command.play {
-            if let Err(error) = audio.play_entity_voice(entity, &source, gain, pan) { tracing::warn!(?entity, %error, "failed to play AudioSource"); }
+        for command in implicit_play.then_some(AudioVoiceCommand::Play).into_iter().chain(entity_commands.into_iter().flatten()) {
+            match (command, audio.entity_voice(entity)) {
+                (AudioVoiceCommand::Play, _) => {
+                    if let Err(error) = audio.play_entity_voice(entity, &source, gain, pan) { tracing::warn!(?entity, %error, "failed to play AudioSource"); }
+                }
+                (AudioVoiceCommand::Stop, Some(id)) => audio.stop_voice(id),
+                (AudioVoiceCommand::Pause, Some(id)) => audio.pause_voice(id),
+                (AudioVoiceCommand::Resume, Some(id)) => audio.resume_voice(id),
+                (AudioVoiceCommand::Seek(frame), Some(id)) => {
+                    if let Err(error) = audio.seek_voice(id, frame) { tracing::warn!(?entity, %error, "failed to seek AudioSource"); }
+                }
+                _ => {}
+            }
         }
         if let Some(id) = audio.entity_voice(entity) {
-            if command.pause { audio.pause_voice(id); }
-            if command.resume { audio.resume_voice(id); }
-            if let Some(frame) = command.seek {
-                if let Err(error) = audio.seek_voice(id, frame) { tracing::warn!(?entity, %error, "failed to seek AudioSource"); }
-            }
             if let Err(error) = audio.update_bound_voice(id, VoiceParams::from_source(&source, gain, pan), source.output_group.as_ref()) {
                 tracing::warn!(?entity, %error, "failed to update AudioSource");
             }
             playing_spatial |= diagnose_fallback && source.spatial && audio.voices.get(&id).is_some_and(|voice| voice.state() == PlaybackState::Playing);
         }
     }
+    commands.clear();
+    audio.commands = commands;
     if playing_spatial {
         audio.warned_no_listener = true;
         audio.totals.no_active_listener_warnings += 1;

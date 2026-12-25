@@ -368,6 +368,66 @@ fn scene_awake_legacy_listener_arbitration_and_session_step() {
 }
 
 #[test]
+fn scene_voice_commands_follow_submission_order() {
+    use AudioVoiceCommand::{Pause, Play, Resume, Seek, Stop};
+
+    let mut app = App::new();
+    app.add_plugin(AudioPlugin { headless: true });
+    app.world.insert_resource(ExternalHeadlessAudioClock);
+    let entity = app.world.spawn(AudioSource {
+        clip: AudioClipRef::BuiltIn("chime".into()), looping: true, loop_region: Some([200, 1_000]), spatial: false, ..Default::default()
+    }).id();
+    begin_play_session(&mut app.world);
+    let sync = |app: &mut App, commands: &[AudioVoiceCommand]| {
+        for &command in commands { app.world.non_send_mut::<AudioEngine>().queue_entity_voice(entity, command); }
+        app.tick(1.0 / 60.0);
+        let audio = app.world.non_send::<AudioEngine>();
+        audio.entity_voice(entity).map(|id| { let voice = voice(audio, id); (id, voice.state, voice.cursor) })
+    };
+
+    assert_eq!(sync(&mut app, &[Play, Stop]), None);
+    let (id, state, cursor) = sync(&mut app, &[Stop, Play, Pause]).unwrap();
+    assert_eq!((state, cursor), (PlaybackState::Paused, 0));
+    assert_eq!(sync(&mut app, &[Resume, Pause]), Some((id, PlaybackState::Paused, 0)));
+    assert_eq!(sync(&mut app, &[Seek(1_300), Resume]), Some((id, PlaybackState::Playing, 500)));
+    let (restarted, state, cursor) = sync(&mut app, &[Seek(900), Play]).unwrap();
+    assert_ne!(restarted, id);
+    assert_eq!((state, cursor), (PlaybackState::Playing, 0));
+    assert_eq!(sync(&mut app, &[Seek(700), Seek(800)]), Some((restarted, PlaybackState::Playing, 800)));
+    assert_eq!(sync(&mut app, &[]), Some((restarted, PlaybackState::Playing, 800)));
+}
+
+#[test]
+fn scene_voice_commands_respect_awake_and_inactive_sources() {
+    use AudioVoiceCommand::{Pause, Play, Stop};
+
+    let mut app = App::new();
+    app.add_plugin(AudioPlugin { headless: true });
+    let source = AudioSource { clip: AudioClipRef::BuiltIn("chime".into()), play_on_awake: true, spatial: false, ..Default::default() };
+    let stopped = app.world.spawn(source.clone()).id();
+    let playing = app.world.spawn(source.clone()).id();
+    let paused = app.world.spawn(source.clone()).id();
+    let inactive = app.world.spawn((SceneActive(false), AudioSource { play_on_awake: false, ..source.clone() })).id();
+    let no_source = app.world.spawn_empty().id();
+    begin_play_session(&mut app.world);
+    {
+        let mut audio = app.world.non_send_mut::<AudioEngine>();
+        for (entity, command) in [(stopped, Stop), (playing, Play), (paused, Pause), (inactive, Play), (no_source, Play)] {
+            audio.queue_entity_voice(entity, command);
+        }
+    }
+    app.tick(1.0 / 60.0);
+    app.world.entity_mut(inactive).insert(SceneActive(true));
+    app.world.entity_mut(no_source).insert(AudioSource { play_on_awake: false, ..source });
+    app.tick(1.0 / 60.0);
+    let audio = app.world.non_send::<AudioEngine>();
+    assert_eq!(audio.stats().played_count, 2);
+    assert_eq!(voice(audio, audio.entity_voice(playing).unwrap()).state, PlaybackState::Playing);
+    assert_eq!(voice(audio, audio.entity_voice(paused).unwrap()).state, PlaybackState::Paused);
+    for entity in [stopped, inactive, no_source] { assert!(audio.entity_voice(entity).is_none()); }
+}
+
+#[test]
 fn spatial_sync_keeps_voice_through_deadzone_ramp_silence_and_recovery() {
     use me_ecs::{Entity, LocalTransform};
 
