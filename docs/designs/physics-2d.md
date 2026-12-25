@@ -147,7 +147,7 @@ Rapier 默认不发送碰撞事件且默认忽略 `Kinematic` 与 `Fixed` 之间
 
 1. `ActiveEvents::COLLISION_EVENTS`；
 2. `ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_FIXED | ActiveCollisionTypes::KINEMATIC_KINEMATIC`（确保 `KinematicPosition` 角色或平台进入 `Fixed` 传感器或与另一运动学碰撞体交叠时正常触发 `TriggerEnter2D / TriggerExit2D`）。
-3. 传感器额外启用 `FIXED_FIXED`，使独立碰撞器和固定刚体也能触发进入与退出。运行时切换 `Is Trigger` 会同步更新该标志。双方的层掩码仍须互相允许。
+3. 传感器额外启用 `FIXED_FIXED`，使独立碰撞器和固定刚体也能触发进入与退出。运行时切换 `Is Trigger` 会重新检查已有重叠，保留碰撞器句柄。双方的层掩码仍须互相允许。显式禁用刚体的碰撞器仍可查询，但不参与新增的静态对静态触发。移除刚体组件后按独立碰撞器处理。
 
 ### 4.2 事件分类、规范化与数据结构
 
