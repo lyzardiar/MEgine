@@ -190,13 +190,20 @@ pub(super) fn narrow(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
         !id.contains("::") && (id.contains("_Ik") || id.ends_with("_SpriteIk2D"))
             && !n.style.hit_test_transparent
             && matches!(n.kind, WidgetKind::Button { .. } | WidgetKind::Toggle { .. } | WidgetKind::Slider { .. } | WidgetKind::TextInput { .. })
-    }).map(|(_, n)| (n.name.clone(), n.computed_rect)).collect();
-    ensure(controls.len() == 26, format!("expected 26 interactive IK Inspector controls, found {}", controls.len()))?;
-    let min_width = controls.iter().map(|(_, r)| r.width).fold(f32::INFINITY, f32::min);
+    }).map(|(_, n)| (n.name.clone(), n.computed_rect, n.parent.and_then(|p| tree.get(p)).map(|p| p.name.as_str()))).collect();
+    ensure(controls.len() == 27, format!("expected 27 interactive IK Inspector controls, found {}", controls.len()))?;
+    ensure(controls.iter().any(|(id, ..)| id == "Btn_IkFromTip"), "missing interactive From Tip action")?;
+    let min_width = controls.iter().map(|(_, r, _)| r.width).fold(f32::INFINITY, f32::min);
     ensure(near(min_width, 20.0), format!("expected a 20 px minimum control width, found {min_width}"))?;
-    for (i, (id, r)) in controls.iter().enumerate() {
+    for (i, (id, r, parent)) in controls.iter().enumerate() {
         ensure(r.width >= 20.0 && r.x >= bounds.x - 0.01 && r.x + r.width <= bounds.x + bounds.width + 0.01, format!("{id} clipped or narrower than 20 px: {r:?}"))?;
-        for (other, s) in &controls[..i] {
+        for (other, s, _) in &controls[..i] {
+            // The shared fold button owns its enable toggle and menu. Both must fit inside it.
+            if other == "Fold_SpriteIk2D" && matches!(id.as_str(), "Chk_Ik2dEnabled" | "CompMenu_SpriteIk2D") {
+                ensure(*parent == Some(other.as_str()) && r.x >= s.x && r.y >= s.y && r.x + r.width <= s.x + s.width
+                    && r.y + r.height <= s.y + s.height, format!("{id} escapes its header"))?;
+                continue;
+            }
             let overlap = (r.x + r.width).min(s.x + s.width) - r.x.max(s.x) > 0.01 && (r.y + r.height).min(s.y + s.height) - r.y.max(s.y) > 0.01;
             ensure(!overlap, format!("{id} overlaps {other}"))?;
         }

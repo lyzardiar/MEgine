@@ -51,9 +51,14 @@ pub(super) fn delete(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
         ensure(missing_count(ed, host) == 0, "Undo left a TargetMissing readout on the event frame")?;
         angles(ed, host, &[90.0, 0.0])?;
         pixels(ed, &[([156, 76], [255, 0, 0]), ([160, 58], [0, 255, 255])])?;
+        evidence.state(ed, host, &format!("undo-selection-{attempt}"))?;
+        ensure(ed.state.selected == Some(restored), "Undo did not restore selection to the recreated target")?;
         let tree = ed.tree();
-        ensure(find_named_rect(&tree, "Banner_IkTargetMissing_1").is_none() && !label_under(&tree, "scene_view", &format!("Target #{id} Missing"))
-            && find_named_rect(&tree, TARGET).is_some() && label_under(&tree, SLOT, &format!("IkTarget (#{id})")), "Undo left missing diagnostics or did not reconnect the UI")?;
+        ensure(!label_under(&tree, "scene_view", &format!("Target #{id} Missing")) && find_named_rect(&tree, TARGET).is_some(), "Undo did not restore the target gizmo")?;
+        select(ed, host)?;
+        expand_ik(ed)?;
+        let tree = ed.tree();
+        ensure(find_named_rect(&tree, "Banner_IkTargetMissing_1").is_none() && label_under(&tree, SLOT, &format!("IkTarget (#{id})")), "Undo did not reconnect the host Inspector")?;
         removed = restored;
         evidence.state(ed, host, &format!("restored-{attempt}"))?;
         if attempt == 0 { evidence.frame(ed, "restored-scene", "scene_view")?; }
