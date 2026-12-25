@@ -233,7 +233,7 @@ pub fn populate_default_scene(app: &mut App) {
     app.world.spawn((
         SceneName("Sun".into()),
         DirectionalLight::default(),
-        LocalTransform::IDENTITY,
+        LocalTransform::from_trs(Vec3::ZERO, Quat::from_rotation_arc(-Vec3::Z, DirectionalLight::default_direction()), Vec3::ONE),
         WorldTransform::IDENTITY,
     ));
     app.world.spawn((

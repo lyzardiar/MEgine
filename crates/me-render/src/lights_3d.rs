@@ -6,6 +6,11 @@ use me_ecs::{Component, Entity, HierarchyOrder, Local, LocalTransform, Query, Sc
 use me_ecs::bevy_ecs::system::SystemParam;
 use std::collections::HashSet;
 
+impl DirectionalLight {
+    /// Direction used for the default scene's sun and invalid world axes.
+    pub fn default_direction() -> Vec3 { Vec3::new(-0.45, -0.82, -0.35).normalize() }
+}
+
 /// Authored full cone angles in degrees. Also used as the scene serialization contract.
 #[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[require(LocalTransform, WorldTransform)]
@@ -61,6 +66,10 @@ impl SpotLight {
 
 /// The entity's world-space local -Z axis, including the sign of its Z scale.
 pub fn spot_light_world_direction(transform: &WorldTransform) -> Option<Vec3> {
+    light_world_direction(transform)
+}
+
+fn light_world_direction(transform: &WorldTransform) -> Option<Vec3> {
     let axis = -transform.to_mat4().z_axis.truncate();
     if !axis.is_finite() { return None; }
     let largest = axis.abs().max_element();
@@ -111,7 +120,7 @@ enum SpotLightIssue {
     SpotShadowAngleLimitExceeded,
 }
 
-type DirectionalLights<'w, 's> = Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform)>;
+type DirectionalLights<'w, 's> = Query<'w, 's, (Entity, &'static DirectionalLight, &'static WorldTransform, Option<&'static HierarchyOrder>)>;
 type PointLights<'w, 's> = Query<'w, 's, (Entity, &'static PointLight, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static PointLightShadows>)>;
 type SpotLights<'w, 's> = Query<'w, 's, (Entity, &'static SpotLight, &'static WorldTransform, Option<&'static HierarchyOrder>)>;
 
@@ -125,22 +134,16 @@ pub struct LightingQueries3D<'w, 's> {
 
 impl LightingQueries3D<'_, '_> {
     pub(crate) fn extract(&mut self, out: &mut ExtractedScene, hierarchy: &SceneHierarchy, display: Option<&me_ecs::transform::RuntimeDisplayTransforms>) {
-        out.dir_light = self.directional.iter().find(|(entity, ..)| hierarchy.is_active(*entity)).map(|(entity, light, world)| {
-            let world = crate::display_transform(display, entity, world);
-            let axis = -world.to_mat4().z_axis.truncate();
-            let direction = if axis.length_squared() < 1e-4 || (axis.x.abs() < 1e-3 && axis.y.abs() < 1e-3) {
-                Vec3::new(-0.45, -0.82, -0.35).normalize()
-            } else {
-                axis.normalize()
-            };
-            ExtractedDirLight {
+        out.dir_light = self.directional.iter().filter(|(entity, ..)| hierarchy.is_active(*entity))
+            .min_by_key(|(entity, _, _, order)| (order.map_or(entity.index_u32(), |order| order.0), entity.to_bits()))
+            .map(|(entity, light, world, _)| ExtractedDirLight {
                 source: Some(entity),
-                direction,
+                direction: light_world_direction(crate::display_transform(display, entity, world))
+                    .unwrap_or_else(DirectionalLight::default_direction),
                 color: Vec3::from_array(light.color),
                 intensity: light.intensity,
                 cast_shadows: light.cast_shadows,
-            }
-        });
+            });
 
         out.point_lights.clear();
         out.point_light_sources.clear();
@@ -171,5 +174,61 @@ impl LightingQueries3D<'_, '_> {
             extracted.hierarchy_order = order.map_or(u32::MAX, |order| order.0);
             out.spot_lights.push(extracted);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_base::{Mat4, Quat};
+    use me_ecs::{ParentEntity, SceneActive, Schedule, World};
+
+    #[test]
+    fn directional_light_uses_world_axis_with_finite_fallback() {
+        let mut world = World::new();
+        world.insert_resource(ExtractedScene::default());
+        let source = world.spawn((DirectionalLight::default(), WorldTransform::IDENTITY)).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(crate::extract_scene_system);
+        let fallback = Vec3::new(-0.45, -0.82, -0.35).normalize();
+        let near_z = Quat::from_rotation_y(0.0005);
+        let default_sun = Quat::from_rotation_arc(-Vec3::Z, DirectionalLight::default_direction());
+        for (matrix, expected) in [
+            (Mat4::IDENTITY, -Vec3::Z),
+            (Mat4::from_rotation_y(std::f32::consts::PI), Vec3::Z),
+            (Mat4::from_quat(near_z), near_z * -Vec3::Z),
+            (Mat4::from_quat(default_sun), fallback),
+            (Mat4::from_scale(Vec3::new(1.0, 1.0, -1e30)), Vec3::Z),
+            (Mat4::from_scale(Vec3::new(1.0, 1.0, 0.0)), fallback),
+            (Mat4::from_scale(Vec3::new(1.0, 1.0, f32::NAN)), fallback),
+        ] {
+            world.entity_mut(source).insert(WorldTransform { matrix: matrix.to_cols_array() });
+            schedule.run(&mut world);
+            let light = world.resource::<ExtractedScene>().dir_light.unwrap();
+            assert_eq!(light.source, Some(source));
+            assert!(light.direction.abs_diff_eq(expected, 1e-6), "{:?} != {expected:?}", light.direction);
+        }
+    }
+
+    #[test]
+    fn directional_light_selects_first_active_in_hierarchy_order() {
+        let mut world = World::new();
+        world.insert_resource(ExtractedScene::default());
+        let parent = world.spawn(SceneActive(false)).id();
+        let light = (DirectionalLight::default(), WorldTransform::IDENTITY);
+        let later = world.spawn((light, HierarchyOrder(9))).id();
+        let earlier = world.spawn((light, HierarchyOrder(4))).id();
+        let child = world.spawn((light, HierarchyOrder(2), ParentEntity(parent))).id();
+        let mut schedule = Schedule::default();
+        schedule.add_systems(crate::extract_scene_system);
+        let source = |world: &World| world.resource::<ExtractedScene>().dir_light.unwrap().source;
+        schedule.run(&mut world);
+        assert_eq!(source(&world), Some(earlier));
+        world.entity_mut(earlier).insert(HierarchyOrder(10));
+        schedule.run(&mut world);
+        assert_eq!(source(&world), Some(later));
+        world.entity_mut(parent).insert(SceneActive(true));
+        schedule.run(&mut world);
+        assert_eq!(source(&world), Some(child));
     }
 }
