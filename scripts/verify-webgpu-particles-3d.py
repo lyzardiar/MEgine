@@ -24,7 +24,10 @@ FIXTURE = ROOT / "assets/particles-3d"
 RENDER_TEXTURE = "assets/CameraSample.rendertexture.ron"
 SIZE = [384, 256]
 SCENES = {"billboard": "assets/scenes/BillboardOrthographic.mscene.ron", "depth": "assets/scenes/DepthBlend.mscene.ron"}
-COLORS = {"black": (0, 0, 0), "red": (1, 0, 0), "green": (0, 1, 0), "blue": (0, 0, 1), "yellow": (1, 1, 0)}
+# Display RGB from crates/me-render/src/shaders/tonemap_agx.wgsl (AgX Punchy).
+# The occluder is unlit linear blue at 0.5. The texture quadrants are full intensity.
+COLORS = {"black": (0, 0, 0), "red": (239, 34, 34), "green": (40, 211, 40),
+          "blue": (58, 58, 229), "yellow": (198, 198, 53), "occluder_blue": (34, 34, 194)}
 QUADRANTS = ((-16, -16, "red"), (16, -16, "green"), (-16, 16, "blue"), (16, 16, "yellow"))
 
 
@@ -99,13 +102,27 @@ def expect_pixel(data, x, y, color, samples):
     rgba = pixel(data, x, y)
     samples[f"{x},{y}"] = {"rgba": rgba, "expected": color}
     rgb = COLORS[color]
-    matches = rgba[3] >= 240 and all(channel >= 96 if bright else channel <= 32 for channel, bright in zip(rgba[:3], rgb))
+    tolerance = 0 if color == "black" else 2
+    matches = rgba[3] == 255 and all(abs(actual - expected) <= tolerance for actual, expected in zip(rgba[:3], rgb))
     WEB.require(matches, f"Pixel ({x},{y}) expected {color}, got {rgba}")
+
+
+def compare_region(before, after, x, y, width, height, dx=0):
+    for row in range(y, y + height):
+        start = (row * SIZE[0] + x) * 4
+        offset = start + dx * 4
+        left = before[start:start + width * 4]
+        right = after[offset:offset + width * 4]
+        if left == right:
+            continue
+        for i, (a, b) in enumerate(zip(left, right, strict=True)):
+            WEB.require(abs(a - b) <= (0 if i % 4 == 3 else 2),
+                        f"Unexpected change at ({x + dx + i // 4},{row}) channel {i % 4}: {a} -> {b}")
 
 
 def check_billboard(images, samples):
     zero, one, three = (images[step] for step in (0, 1, 3))
-    WEB.require(all(max(zero[channel::4]) <= 32 for channel in range(3)) and min(zero[3::4]) >= 240,
+    WEB.require(zero == bytes((0, 0, 0, 255)) * (SIZE[0] * SIZE[1]),
                 "F0 expected opaque black before the first fixed step")
     for dx, dy, color in QUADRANTS:
         expect_pixel(one, 224 + dx, 112 + dy, color, samples[1])
@@ -115,18 +132,16 @@ def check_billboard(images, samples):
     for y in (96, 128):
         expect_pixel(one, 272, y, "black", samples[1])
         expect_pixel(three, 208, y, "black", samples[3])
+    compare_region(one, three, 192, 80, 64, 64, dx=32)
+    compare_region(one, three, 112, 112, 32, 32)
 
 
 def check_depth(images, samples):
     for step in (0, 1, 3):
-        expect_pixel(images[step], 208, 96, "blue", samples[step])
+        expect_pixel(images[step], 208, 96, "occluder_blue", samples[step])
         expect_pixel(images[step], 240, 96, "black" if step == 0 else "green", samples[step])
-        if step:
-            initial, actual = pixel(images[0], 208, 96), pixel(images[step], 208, 96)
-            WEB.require(max(abs(a - b) for a, b in zip(initial, actual)) <= 8,
-                        f"F{step} occluder changed: {initial} -> {actual}")
-            WEB.require(pixel(images[step], 240, 96)[1] - pixel(images[0], 240, 96)[1] >= 80,
-                        f"F{step} exposed particle did not brighten the green channel")
+    compare_region(images[0], images[1], 196, 82, 24, 60)
+    compare_region(images[1], images[3], 0, 0, *SIZE)
 
 
 def check_browser(cdp, state, evidence, row, check_pixels):
