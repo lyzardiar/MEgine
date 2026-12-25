@@ -91,6 +91,15 @@ fn stage(state: &mut EditorState, app: &mut App, owner: Entity, field: Field, be
     prefab_input::refresh_preview(state, app);
 }
 
+// Keep the opposite plane fixed, even when 0.01 is smaller than one float step.
+pub(super) fn clip_value(camera: &Camera3D, id: &str, requested: f32) -> f32 {
+    match id {
+        "Slider_CamNear" => requested.min((camera.far - 0.01).min(camera.far.next_down())).max(0.01),
+        "Slider_CamFar" => requested.max((camera.near + 0.01).max(camera.near.next_up())).max(0.01),
+        _ => requested,
+    }
+}
+
 pub(super) fn slider(state: &mut EditorState, app: &mut App, owner: Entity, id: &str, t: f32) -> bool {
     if !matches!(id, "Slider_CamFov" | "Slider_CamNear" | "Slider_CamFar") { return false; }
     if !t.is_finite() || !editable(state, app, owner) { return true; }
@@ -103,11 +112,9 @@ pub(super) fn slider(state: &mut EditorState, app: &mut App, owner: Entity, id: 
         "Slider_CamFar" => (Field::Far, "camera.far", &mut next.far),
         _ => return true,
     };
-    *value = match field {
-        Field::Fov => 20.0 + t * 100.0,
-        Field::Near => 0.02 + t * 4.98,
-        _ => 20.0 + t * 1980.0,
-    };
+    let (min, max) = super::fields::range(id).unwrap();
+    *value = clip_value(&before, id, min + t * (max - min));
+    if !value.is_finite() { return true; }
     if !prefab_input::edit(state, app, owner, key, value) {
         stage(state, app, owner, field, before, next);
     }

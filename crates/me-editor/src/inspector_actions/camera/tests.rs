@@ -103,6 +103,32 @@ fn camera_inspector_drag_previews_coalesce_restore_and_cancel() {
 }
 
 #[test]
+fn camera_clip_sliders_keep_the_other_plane_fixed_through_preview_cancel_and_undo() {
+    for (id, t, near, far, expected) in [
+        ("Slider_CamFar", 0.0, 30.0, 100.0, (30.0, 30.01)),
+        ("Slider_CamNear", 1.0, 0.1, 1.0, (0.99, 1.0)),
+        ("Slider_CamFar", 0.0, 1e7, 2e7, (1e7, 1e7_f32.next_up())),
+    ] {
+        let original = Camera3D { near, far, ..Default::default() };
+        let (mut state, mut app, owner) = fixture(original);
+        let count = history(&app);
+        for apply in [false, true] {
+            prefab_input::begin(&mut state, &mut app);
+            assert!(apply_inspector_slider(id, t, &mut state, &mut app));
+            let camera = read(&app, owner);
+            assert_eq!((camera.near, camera.far), expected);
+            assert!(prefab_input::finish(&mut app, &mut state, apply));
+            assert_eq!(history(&app), count + usize::from(apply));
+            if apply {
+                assert_eq!(read(&app, owner), camera);
+                state.undo(&mut app).unwrap();
+            }
+            assert_eq!(read(&app, owner), original);
+        }
+    }
+}
+
+#[test]
 fn camera_inspector_pixel_settings_survive_toggle_and_virtual_rig_stays_orthographic() {
     let settings = PixelPerfectCamera2D { reference_resolution: [832, 468], assets_pixels_per_unit: 64 };
     let camera = Camera3D { projection: CameraProjection::Orthographic, pixel_perfect_2d: Some(settings), ..Default::default() };
@@ -151,6 +177,16 @@ fn camera_inspector_prefab_drag_creates_one_independent_override() {
     assert_eq!(read(&app, linked), Camera3D::default());
     state.redo(&mut app).unwrap();
     assert_eq!(read(&app, linked).fov_y_degrees, 95.0);
+    super::super::fields::set(&mut state, &mut app, "Slider_CamNear_Val", 30.0, false);
+    prefab_input::begin(&mut state, &mut app);
+    apply_inspector_slider("Slider_CamFar", 0.0, &mut state, &mut app);
+    assert!(prefab_input::finish(&mut app, &mut state, true));
+    assert_eq!(read(&app, linked).far, 30.01);
+    assert_eq!(read(&app, linked).near, 30.0);
+    assert!(fields(&app).contains("camera.far"));
+    state.undo(&mut app).unwrap();
+    assert_eq!(read(&app, linked).far, Camera3D::default().far);
+    assert!(!fields(&app).contains("camera.far"));
 }
 
 #[test]

@@ -369,7 +369,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             match id {
                 "Slider_CamFov" => input.clamp(15.0, 140.0),
                 "Slider_CamOrtho" => input.clamp(0.01, 10000.0),
-                "Slider_CamNear" | "Slider_CamFar" => input.max(0.01),
+                "Slider_CamNear" | "Slider_CamFar" => input,
                 "Slider_DirLightIntensity" | "Slider_LightIntensity" => input.max(0.0),
                 "Slider_LightRange" => input.max(0.05),
                 "Slider_TlDur" => input.max(0.5),
@@ -378,14 +378,14 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
                 _ => input.clamp(n.min, n.max),
             }
         };
+        let next = if let Value::Camera(cam) = value { super::camera::clip_value(cam, id, next) } else { next };
+        if !next.is_finite() { return; }
         (n.write)(value, if whole_number(id) { next.round() } else { next });
         match value {
             Value::Spot(light) => {
                 if id == "Slider_SpotInnerAngle" { light.outer_angle_deg = light.outer_angle_deg.max(light.inner_angle_deg); }
                 *light = light.normalized();
             }
-            Value::Camera(cam) if id == "Slider_CamNear" => cam.near = cam.near.min((cam.far - 0.01).max(0.01)),
-            Value::Camera(cam) if id == "Slider_CamFar" => cam.far = cam.far.max(cam.near + 0.01),
             Value::AudioSource(source) if distance(id) => {
                 (source.min_distance, source.max_distance) = crate::state::audio::actions::normalized_distance(source.min_distance, source.max_distance);
             }
