@@ -8,6 +8,8 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 pub struct PrefabReconcileReport {
     pub has_effective_change: bool,
     pub has_link_change: bool,
+    /// Consumed migration markers are internal. They must reach live nodes without dirtying a clean instance.
+    pub migrated_links: usize,
     pub resolved_instances: usize,
     pub unresolved_instances: usize,
     pub added_entities: usize,
@@ -161,7 +163,13 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
                 super::validate_physics(&before, &updated)?;
                 updated.prefab_link.as_mut().expect("merged linked record").source_entity_id = src.stable_id;
                 let changed = !compare_fields(&before, &updated, is_root(original))?.is_empty();
-                if original.prefab_link != updated.prefab_link { report.has_link_change = true; }
+                if original.prefab_link != updated.prefab_link {
+                    let keys = &mut before.prefab_link.as_mut().expect("linked member").overridden_fields;
+                    let count = keys.len();
+                    keys.retain(|key| super::legacy::version(key).is_none());
+                    report.migrated_links += usize::from(keys.len() != count);
+                    report.has_link_change |= before.prefab_link != updated.prefab_link;
+                }
                 if changed {
                     if (original.parent_id, original.sibling_index) != (updated.parent_id, updated.sibling_index) {
                         reordered.extend(original.parent_id);
@@ -224,7 +232,7 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
     }
     report.has_effective_change |= report.added_entities != 0 || report.removed_entities != 0;
     report.has_link_change |= report.added_entities != 0 || report.removed_entities != 0;
-    if report.has_effective_change || report.has_link_change { scene.entities = staged; }
+    if report.has_effective_change || report.has_link_change || report.migrated_links != 0 { scene.entities = staged; }
     Ok(report)
 }
 

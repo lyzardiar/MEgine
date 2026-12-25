@@ -72,7 +72,7 @@ fn polygon_collider_legacy_fields_and_prefab_overrides_keep_values() {
     }
     let link = scene.entities[0].prefab_link.as_ref().unwrap();
     assert_eq!((link.instance_root_id, link.source_entity_id), (1, 91));
-    assert_eq!(link.overridden_fields, std::collections::BTreeSet::from(["collider_2d.offset".to_owned(), "collider_2d.shape".to_owned()]));
+    assert_eq!(link.overridden_fields, std::collections::BTreeSet::from(["@components-before-95.33".to_owned(), "collider_2d.offset".to_owned(), "collider_2d.shape".to_owned()]));
     assert_eq!(binary::decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap(), scene);
 
     let prefab: PrefabAsset = ron::from_str(r#"(

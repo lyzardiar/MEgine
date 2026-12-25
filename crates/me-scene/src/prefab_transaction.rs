@@ -424,7 +424,7 @@ fn reconcile_live_prefabs_with(world: &mut World, prepare: impl FnOnce(&mut Scen
         report.has_link_change |= link_changed;
         Ok::<_, crate::prefab_diff::PrefabDiffError>(report)
     })?;
-    if report.has_effective_change || report.has_link_change {
+    if report.has_effective_change || report.has_link_change || report.migrated_links != 0 {
         apply_instance(world, &PrefabInstancePlan::between(before, after), &mut Vec::new())?;
     }
     if report.has_effective_change { crate::hierarchy::update_hierarchy_order(world); }

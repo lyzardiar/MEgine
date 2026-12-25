@@ -82,7 +82,8 @@ fn assert_instance_group(
             assert_eq!((&link.source, link.instance_root_id, link.source_entity_id), (&source_ref, root, node.stable_id));
             let renamed = id == root && node.name != name;
             let placed = id == root && x != 0.0;
-            let overrides: Vec<_> = link.overridden_fields.iter().map(String::as_str).collect();
+            assert!(link.overridden_fields.contains("@components-before-95.23"));
+            let overrides: Vec<_> = link.overridden_fields.iter().map(String::as_str).filter(|key| !me_scene::prefab_diff::is_override_metadata(key)).collect();
             assert_eq!(overrides, if renamed { &["name"][..] } else { &[] }, "stable ID {id}");
 
             let diff = diff_prefab_instance(member, Some(node), &ids).unwrap();
@@ -177,6 +178,9 @@ fn frozen_v4_migrates_without_diffs_or_writes() {
     let report = reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
     assert_eq!(report.resolved_instances, 1);
     assert!(!report.has_effective_change && !report.has_link_change, "{report:?}");
+    assert_eq!(report.migrated_links, 4);
+    assert!(scene.entities.iter().filter_map(|row| row.prefab_link.as_ref()).all(|link| link.overridden_fields.is_empty()));
+    assert_eq!(reconcile_scene_prefabs(&mut scene, &mut registry).unwrap().migrated_links, 0);
     assert_eq!(read(LEGACY), raw_source);
     assert_eq!(read(&format!("{LEGACY}.meta")), raw_meta);
 }

@@ -178,7 +178,14 @@ fn joints_3d_scene_adapter_reads_live_f0_in_quickjs() {
 fn joints_3d_and_prefab_v27_migrate_to_joint_prefab_v28() {
     let prefab = load_scene_bin(&fixture("prefab_apply_v27.bin")).unwrap();
     let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/prefab-instance-overrides/scenes/DualInstances.mscene.ron");
-    assert_eq!(prefab, load_scene_ron(&source).unwrap());
+    let mut reference = load_scene_ron(&source).unwrap();
+    // The historical RON fixture predates the split v27 archives. Check the provenance
+    // of each link before comparing every other field in the two documents.
+    for link in reference.entities.iter_mut().filter_map(|row| row.prefab_link.as_mut()) {
+        assert!(link.overridden_fields.remove("@components-before-95.23"));
+        assert!(link.overridden_fields.insert("@components-before-95.27".into()));
+    }
+    assert_eq!(prefab, reference);
     assert_eq!(prefab.entities.iter().filter(|row| row.prefab_link.is_some()).count(), 10);
     assert!(prefab.entities.iter().all(|row| !joints_3d::has_joint(row)));
 

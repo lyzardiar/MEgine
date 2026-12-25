@@ -42,7 +42,9 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
     for component in fields::components() {
         let key = component.whole.key;
         let first = match key {
-            "fixed_joint_2d" | "hinge_joint_2d" | "rigid_body_3d" | "collider_3d" | "fixed_joint_3d" | "hinge_joint_3d" => 27,
+            "fixed_joint_2d" | "hinge_joint_2d" | "rigid_body_3d" | "collider_3d" => 27,
+            // The two v27 binary layouts could store links or 3D joints, never both.
+            "fixed_joint_3d" | "hinge_joint_3d" => 28,
             "nav_agent_3d" => 62,
             "collider_material_3d" => 81,
             _ => continue,

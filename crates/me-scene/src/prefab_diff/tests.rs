@@ -22,6 +22,23 @@ fn linked(record: &mut EntityRecord, source: &PrefabSourceRef, root: u64, entity
 fn keys(record: &EntityRecord) -> &BTreeSet<String> { &record.prefab_link.as_ref().unwrap().overridden_fields }
 
 #[test]
+fn prefab_v27_link_cannot_have_removed_a_3d_joint() {
+    let mut source = record(1, "Root", "");
+    source.fixed_joint_3d = Some(me_physics::FixedJoint3D::default().into());
+    source.hinge_joint_3d = Some(me_physics::HingeJoint3D::default().into());
+    for schema in [27, 28] {
+        let mut local = record(1, "Root", "");
+        linked(&mut local, &PrefabSourceRef::default(), 1, 1);
+        legacy::mark(local.prefab_link.as_mut().unwrap(), schema);
+        merge::inherit(&mut local, &source).unwrap();
+        assert_eq!(local.fixed_joint_3d.is_some(), schema == 27);
+        assert_eq!(local.hinge_joint_3d.is_some(), schema == 27);
+        let expected = if schema == 27 { BTreeSet::new() } else { ["fixed_joint_3d".into(), "hinge_joint_3d".into()].into() };
+        assert_eq!(keys(&local), &expected);
+    }
+}
+
+#[test]
 fn prefab_diff_registry_and_canonical_edit() {
     assert_eq!(fields::components().find(|component| component.whole.key == "mesh").unwrap().fields.len(), 20);
     for valid in ["audio_source", "audio_listener", "audio_source.volume", "audio_listener.enabled",
