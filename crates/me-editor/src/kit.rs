@@ -202,7 +202,7 @@ pub fn vsep(tree: &mut UiTree, name: impl Into<String>, h: f32) -> UiNodeId {
     tree.spawn(
         name,
         WidgetKind::Panel,
-        UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::INPUT_BORDER, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { width: Some(1.0), height: Some(h), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
     )
 }
 
@@ -271,7 +271,7 @@ pub fn icon_btn(tree: &mut UiTree, state: &EditorState, id: &str, glyph: char, b
         UiStyle {
             width: Some(box_sz),
             height: Some(box_sz),
-            corner_radius: 5.0,
+            corner_radius: 3.0,
             fill_color: hover_fill(state, id, active),
             align_items: Some(Align::Center),
             justify: Some(Align::Center),
@@ -303,6 +303,11 @@ pub fn text_btn(
     color: [f32; 4],
 ) -> UiNodeId {
     let w = text_btn_width(label, lead.is_some(), chevron);
+    let fill = if bordered {
+        if active { pk::SEL } else if state.hovered == id { pk::BTN_HOVER } else { pk::BTN }
+    } else {
+        hover_fill(state, id, active)
+    };
     let b = tree.spawn(
         id,
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -312,23 +317,24 @@ pub fn text_btn(
             height: Some(h),
             gap: 4.0,
             pad: Some([8.0, 0.0, 6.0, 0.0]),
-            corner_radius: 5.0,
+            corner_radius: 3.0,
             border_width: if bordered { 1.0 } else { 0.0 },
-            border_color: pk::INPUT_BORDER,
-            fill_color: hover_fill(state, id, active),
+            border_color: pk::BTN_BORDER,
+            fill_color: fill,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
         },
     );
+    let fg = if bordered && active { pk::WHITE } else { color };
     if let Some(g) = lead {
-        let ic = icon(tree, format!("{id}::lead"), g, 13.0, color);
+        let ic = icon(tree, format!("{id}::lead"), g, 13.0, fg);
         tree.add_child(b, ic);
     }
-    let t = text_grow(tree, format!("{id}::lbl"), label, 12.0, color, FontKind::Sans);
+    let t = text_grow(tree, format!("{id}::lbl"), label, 12.0, fg, FontKind::Sans);
     tree.add_child(b, t);
     if chevron {
-        let ic = icon(tree, format!("{id}::chev"), me_ui::icons::lucide::CHEVRON_DOWN, 12.0, pk::MUTED);
+        let ic = icon(tree, format!("{id}::chev"), me_ui::icons::lucide::CHEVRON_DOWN, 12.0, if bordered && active { pk::WHITE } else { pk::MUTED });
         tree.add_child(b, ic);
     }
     b
@@ -394,7 +400,7 @@ pub(crate) fn editable_line(
     field
 }
 
-/// PinK search input (`Search Name or UUID`), grows to fill the row.
+/// Unity pill search input, grows to fill the row.
 pub fn search_box(tree: &mut UiTree, id: &str, value: &str, placeholder: &str, focused: bool, ime: &str) -> UiNodeId {
     tree.spawn(
         id,
@@ -407,26 +413,26 @@ pub fn search_box(tree: &mut UiTree, id: &str, value: &str, placeholder: &str, f
         UiStyle {
             flex_grow: 1.0,
             width: Some(0.0),
-            height: Some(24.0),
-            corner_radius: 4.0,
+            height: Some(21.0),
+            corner_radius: 10.0,
             border_width: 1.0,
             fill_color: pk::INPUT,
-            border_color: if focused { pk::PINK } else { pk::INPUT_BORDER },
+            border_color: if focused { pk::ACCENT } else { pk::INPUT_BORDER },
             text_color: pk::HI,
             text_align: TextAlign::Left,
-            font_size: 12.5,
+            font_size: 12.0,
             ellipsis: true,
-            pad: Some([8.0, 0.0, 8.0, 0.0]),
+            pad: Some([10.0, 0.0, 10.0, 0.0]),
             ..Default::default()
         },
     )
 }
 
-/// Row background for tree/list items: selected (focused pink / unfocused grey) or hovered.
+/// Row background for tree/list items: Unity Blue selected / neutral unfocused / hovered.
 pub fn row_fill(state: &EditorState, id: &str, selected: bool, focused_panel: bool) -> ([f32; 4], f32, [f32; 4]) {
     if selected {
         if focused_panel {
-            (pk::SEL, 1.0, pk::SEL_BORDER)
+            (pk::SEL, 0.0, pk::CLEAR)
         } else {
             (pk::SEL_UNFOCUSED, 0.0, pk::CLEAR)
         }
@@ -503,12 +509,12 @@ pub fn tree_row(tree: &mut UiTree, state: &EditorState, spec: TreeRowSpec<'_>) -
     tree.add_child(r, ic);
     let label_color = if spec.selected && spec.focused_panel { pk::WHITE } else { spec.label_color };
     if let Some(sfx) = spec.suffix {
-        let t = text(tree, format!("{}::lbl", spec.id), spec.label, 13.0, label_color, FontKind::Sans, None);
+        let t = text(tree, format!("{}::lbl", spec.id), spec.label, 12.0, label_color, FontKind::Sans, None);
         tree.add_child(r, t);
-        let s = text_grow(tree, format!("{}::sfx", spec.id), sfx, 13.0, pk::MUTED, FontKind::Sans);
+        let s = text_grow(tree, format!("{}::sfx", spec.id), sfx, 12.0, pk::MUTED, FontKind::Sans);
         tree.add_child(r, s);
     } else {
-        let t = text_grow(tree, format!("{}::lbl", spec.id), spec.label, 13.0, label_color, FontKind::Sans);
+        let t = text_grow(tree, format!("{}::lbl", spec.id), spec.label, 12.0, label_color, FontKind::Sans);
         tree.add_child(r, t);
     }
     if let Some((b, c)) = spec.badge {

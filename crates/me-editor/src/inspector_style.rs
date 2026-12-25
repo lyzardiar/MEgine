@@ -1,18 +1,18 @@
-//! PinK × Unity Inspector. Builders own geometry and interaction states.
+//! Unity Editor Dark Theme Inspector styling. Builders own geometry and interaction states.
 use crate::theme_ext::{hex, pk};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) const HEADER_H: f32 = 28.0;
 pub(crate) const GROUP_H: f32 = 24.0;
-pub(crate) const SURFACE: [f32; 4] = hex(0x252526);
-pub(crate) const HEADER: [f32; 4] = hex(0x353537);
-pub(crate) const HEADER_HOVER: [f32; 4] = hex(0x414145);
-pub(crate) const GROUP: [f32; 4] = hex(0x2E2E30);
-pub(crate) const INPUT: [f32; 4] = hex(0x1A1A1B);
-pub(crate) const PICKER: [f32; 4] = hex(0x323234);
-pub(crate) const OUTLINE: [f32; 4] = hex(0x48484B);
-pub(crate) const TRACK: [f32; 4] = hex(0x555559);
-pub(crate) const EDGE: [f32; 4] = hex(0x181819);
+pub(crate) const SURFACE: [f32; 4] = hex(0x383838);
+pub(crate) const HEADER: [f32; 4] = hex(0x3E3E3E);
+pub(crate) const HEADER_HOVER: [f32; 4] = hex(0x484848);
+pub(crate) const GROUP: [f32; 4] = hex(0x333333);
+pub(crate) const INPUT: [f32; 4] = hex(0x2A2A2A);
+pub(crate) const PICKER: [f32; 4] = hex(0x515151);
+pub(crate) const OUTLINE: [f32; 4] = hex(0x212121);
+pub(crate) const TRACK: [f32; 4] = hex(0x585858);
+pub(crate) const EDGE: [f32; 4] = hex(0x232323);
 
 pub(crate) fn label_width(width: f32) -> f32 {
     if width < 226.0 { 62.0 } else { (width * 0.38 - 10.0).clamp(76.0, 166.0) }

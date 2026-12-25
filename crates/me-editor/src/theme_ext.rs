@@ -18,66 +18,75 @@ pub const fn with_alpha(c: [f32; 4], a: f32) -> [f32; 4] {
     [c[0], c[1], c[2], a]
 }
 
-/// PinK design tokens (neutral dark greys + crisp Pink accent + Unity semantic accents).
+/// Unity Editor Dark Theme design tokens (neutral dark-slate greys + Unity Blue accent + semantic colors).
 pub mod pk {
-    pub const PREFAB_BLUE: [f32; 4] = hex(0x4CA6FF);
+    pub const PREFAB_BLUE: [f32; 4] = hex(0x529CEB);
     pub const PREFAB_BG: [f32; 4] = with_alpha(PREFAB_BLUE, 0.14);
-    pub const IC_FONT: [f32; 4] = hex(0xA78BFA);
-    pub const IC_CANVAS: [f32; 4] = hex(0x38BDF8);
+    pub const IC_FONT: [f32; 4] = hex(0xA79BE0);
+    pub const IC_CANVAS: [f32; 4] = hex(0x58B4E8);
     pub const IC_UI_WIDGET: [f32; 4] = [0.38, 0.65, 0.98, 1.0];
     pub const RECT_OUTLINE: [f32; 4] = [1.0, 0.56, 0.15, 1.0];
     use super::{hex, with_alpha};
 
-    pub const TITLE: [f32; 4] = hex(0x181818);
-    pub const TITLE_PLAY: [f32; 4] = hex(0x281720);
-    pub const SIDE: [f32; 4] = hex(0x1F1F1F);
-    pub const EDITOR: [f32; 4] = hex(0x1F1F1F);
-    pub const CANVAS: [f32; 4] = hex(0x262626);
-    pub const LINE: [f32; 4] = hex(0x2B2B2B);
+    pub const TITLE: [f32; 4] = hex(0x191919);
+    pub const MENU_BAR: [f32; 4] = hex(0x1F1F1F);
+    pub const TAB_BAR: [f32; 4] = hex(0x282828);
+    pub const TITLE_PLAY: [f32; 4] = hex(0x23303E);
+    pub const SIDE: [f32; 4] = hex(0x383838);
+    pub const EDITOR: [f32; 4] = hex(0x383838);
+    pub const CANVAS: [f32; 4] = hex(0x2E2E2E);
+    pub const LINE: [f32; 4] = hex(0x232323);
     pub const INPUT: [f32; 4] = hex(0x2A2A2A);
-    pub const INPUT_BORDER: [f32; 4] = hex(0x3A3A3A);
-    pub const HOVER: [f32; 4] = hex(0x2A2D2E);
-    pub const PRESSED: [f32; 4] = hex(0x37373D);
-    pub const POPOVER: [f32; 4] = hex(0x252526);
-    pub const TITLE_BOX: [f32; 4] = hex(0x222222);
+    pub const INPUT_BORDER: [f32; 4] = hex(0x212121);
+    pub const BTN: [f32; 4] = hex(0x505050);
+    pub const BTN_HOVER: [f32; 4] = hex(0x5F5F5F);
+    pub const BTN_BORDER: [f32; 4] = hex(0x232323);
+    pub const TOOLBAR_BTN: [f32; 4] = hex(0x4C4C4C);
+    pub const TOOLBAR_BTN_HOVER: [f32; 4] = hex(0x5A5A5A);
+    pub const HOVER: [f32; 4] = hex(0x444444);
+    pub const PRESSED: [f32; 4] = hex(0x4E4E4E);
+    pub const POPOVER: [f32; 4] = hex(0x323232);
+    pub const TITLE_BOX: [f32; 4] = hex(0x2A2A2A);
     pub const CLOSE_HOVER: [f32; 4] = hex(0xC42B1C);
-    pub const FLOAT_BG: [f32; 4] = hex(0x1E1E1E);
-    pub const FLOAT_BORDER: [f32; 4] = hex(0x38383E);
-    pub const COMPOSER: [f32; 4] = hex(0x252525);
-    pub const ZEBRA: [f32; 4] = hex(0x1B1B1B);
-    pub const TEXT: [f32; 4] = hex(0xCCCCCC);
-    pub const HI: [f32; 4] = hex(0xE7E7E7);
-    pub const MUTED: [f32; 4] = hex(0x8B8B8B);
-    pub const DIM: [f32; 4] = hex(0x5E5E5E);
-    pub const ACTIVITY_ICON: [f32; 4] = hex(0x858585);
+    pub const FLOAT_BG: [f32; 4] = with_alpha(hex(0x2B2B2B), 0.92);
+    pub const FLOAT_BORDER: [f32; 4] = hex(0x191919);
+    pub const COMPOSER: [f32; 4] = hex(0x303030);
+    pub const ZEBRA: [f32; 4] = hex(0x333333);
+    pub const TEXT: [f32; 4] = hex(0xD2D2D2);
+    pub const HI: [f32; 4] = hex(0xE6E6E6);
+    pub const MUTED: [f32; 4] = hex(0xA0A0A0);
+    pub const DIM: [f32; 4] = hex(0x767676);
+    pub const ACTIVITY_ICON: [f32; 4] = hex(0x9E9E9E);
 
-    pub const PINK: [f32; 4] = hex(0xF0507A);
-    pub const SEL: [f32; 4] = with_alpha(PINK, 0.22);
-    pub const SEL_BORDER: [f32; 4] = with_alpha(PINK, 0.62);
-    pub const SEL_UNFOCUSED: [f32; 4] = hex(0x2C2C2C);
-    pub const DOCK_PREVIEW: [f32; 4] = with_alpha(PINK, 0.24);
+    pub const ACCENT: [f32; 4] = hex(0x5CA2F2);
+    pub const ACCENT_FILL: [f32; 4] = hex(0x3A79BB);
+    pub const PINK: [f32; 4] = ACCENT;
+    pub const SEL: [f32; 4] = hex(0x2C5D87);
+    pub const SEL_BORDER: [f32; 4] = hex(0x3E75A8);
+    pub const SEL_UNFOCUSED: [f32; 4] = hex(0x4D4D4D);
+    pub const DOCK_PREVIEW: [f32; 4] = with_alpha(ACCENT_FILL, 0.28);
 
     pub const AXIS_X: [f32; 4] = hex(0xE5484D);
     pub const AXIS_Y: [f32; 4] = hex(0x3DAA5C);
     pub const AXIS_Z: [f32; 4] = hex(0x3E7BFA);
 
-    pub const IC_CAMERA: [f32; 4] = hex(0xE8A33D);
-    pub const IC_LIGHT: [f32; 4] = hex(0xE8C547);
-    pub const IC_MESH: [f32; 4] = hex(0xC792EA);
-    pub const IC_NODE: [f32; 4] = hex(0xB0B0B0);
-    pub const IC_PHYSICS: [f32; 4] = hex(0x4FC1A6);
-    pub const IC_AUDIO: [f32; 4] = hex(0xF5A524);
-    pub const IC_ANIM: [f32; 4] = hex(0x56B8F5);
-    pub const IC_FOLDER: [f32; 4] = hex(0x3E9BFA);
-    pub const IC_FOLDER_TEX: [f32; 4] = hex(0x5BBF5B);
-    pub const IC_DB: [f32; 4] = hex(0xE8B53D);
-    pub const IC_MODEL: [f32; 4] = hex(0x56B8F5);
-    pub const IC_IMAGE: [f32; 4] = hex(0x4FC1A6);
+    pub const IC_CAMERA: [f32; 4] = hex(0xC8C8C8);
+    pub const IC_LIGHT: [f32; 4] = hex(0xE6C65C);
+    pub const IC_MESH: [f32; 4] = hex(0xB8C4D4);
+    pub const IC_NODE: [f32; 4] = hex(0xC4C4C4);
+    pub const IC_PHYSICS: [f32; 4] = hex(0x63C29B);
+    pub const IC_AUDIO: [f32; 4] = hex(0xE0A854);
+    pub const IC_ANIM: [f32; 4] = hex(0x66B4E8);
+    pub const IC_FOLDER: [f32; 4] = hex(0xB4B4B4);
+    pub const IC_FOLDER_TEX: [f32; 4] = hex(0x9FB2C4);
+    pub const IC_DB: [f32; 4] = hex(0xC8B068);
+    pub const IC_MODEL: [f32; 4] = hex(0x7AB4E0);
+    pub const IC_IMAGE: [f32; 4] = hex(0x68BFA8);
 
-    pub const INFO: [f32; 4] = hex(0x5AA9FF);
-    pub const WARN: [f32; 4] = hex(0xF5A524);
-    pub const ERR: [f32; 4] = hex(0xF04D58);
-    pub const OK: [f32; 4] = hex(0x2FBF71);
+    pub const INFO: [f32; 4] = hex(0xC8C8C8);
+    pub const WARN: [f32; 4] = hex(0xE6B830);
+    pub const ERR: [f32; 4] = hex(0xE35252);
+    pub const OK: [f32; 4] = hex(0x4CC07A);
     pub const WHITE: [f32; 4] = [1.0, 1.0, 1.0, 1.0];
     pub const CLEAR: [f32; 4] = [0.0; 4];
 }
@@ -491,10 +500,10 @@ pub fn build_ide_theme() -> Theme {
         bg_panel: pk::SIDE,
         bg_surface: pk::INPUT,
         border: pk::LINE,
-        accent: pk::PINK,
+        accent: pk::ACCENT,
         text_primary: pk::HI,
         text_muted: pk::MUTED,
-        corner_radius: 4.0,
+        corner_radius: 3.0,
     }
 }
 
