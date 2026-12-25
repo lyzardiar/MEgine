@@ -104,15 +104,15 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 
     match name {
         // Modals
-        "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::TagsLayers => crate::state::tag_layers::open(state),
-        "OpenProjectSettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
-        "OpenProjectSettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
+        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::TagsLayers => crate::state::tag_layers::open(state),
+        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
+        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
         crate::inspector_panel::point_shadow::SETTINGS => {
             state.settings_category = SettingsCategory::QualityUrp;
             state.active_modal = ActiveModal::ProjectSettings;
         }
         "OpenBuildSettingsBtn" => crate::build_scenes::open(state, ActiveModal::BuildSettings),
-        "OpenUndoHistoryBtn" => {
+        "OpenUndoHistoryBtn" | "Toolbar_UndoHistoryBtn" => {
             state.undo_history_page = history_rows(app).map_or(0, |(undo, redo)| {
                 let position = if undo.is_empty() { redo.len().saturating_sub(1) } else { redo.len() };
                 position / crate::modal_windows::UNDO_HISTORY_PAGE_SIZE

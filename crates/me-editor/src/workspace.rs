@@ -6,6 +6,8 @@
 //! - `24px` status bar (errors / warnings / status / Play badge / FPS / GPU backend).
 
 pub(crate) mod final_controls;
+#[cfg(test)]
+mod toolbar_tests;
 
 use crate::dock_host::{attach_dock_drag_overlay, attach_floating_windows, build_dock_area};
 use crate::kit;
@@ -17,8 +19,10 @@ use me_app::App;
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, Theme, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 
-pub const TITLE_H: f32 = 40.0;
-pub const STATUS_H: f32 = 24.0;
+const MENU_BAR_H: f32 = 26.0;
+const TOOLBAR_H: f32 = 32.0;
+pub const TITLE_H: f32 = MENU_BAR_H + TOOLBAR_H;
+pub const STATUS_H: f32 = 22.0;
 pub const ACT_W: f32 = 42.0;
 pub const SPLIT: f32 = 3.0;
 
@@ -310,19 +314,81 @@ pub(crate) fn runtime_scene_name<'a>(app: &'a App, state: &EditorState) -> Optio
         .map(|queue| queue.current.name.as_str()).filter(|name| !name.is_empty())
 }
 
+fn toolbar_btn(
+    tree: &mut UiTree,
+    state: &EditorState,
+    id: &str,
+    glyph: char,
+    w: f32,
+    h: f32,
+    active: bool,
+    enabled: bool,
+    radius: f32,
+    bordered: bool,
+    active_fill: [f32; 4],
+    icon_color: [f32; 4],
+) -> UiNodeId {
+    let hov = enabled && state.hovered == id;
+    let fill = if active {
+        active_fill
+    } else if hov {
+        pk::TOOLBAR_BTN_HOVER
+    } else {
+        pk::TOOLBAR_BTN
+    };
+    let b = tree.spawn(
+        id,
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
+        UiStyle {
+            width: Some(w),
+            height: Some(h),
+            corner_radius: radius,
+            border_width: if bordered { 1.0 } else { 0.0 },
+            border_color: pk::BTN_BORDER,
+            fill_color: fill,
+            align_items: Some(Align::Center),
+            justify: Some(Align::Center),
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+    let fg = if !enabled { pk::DIM } else if active { pk::WHITE } else { icon_color };
+    let ic = kit::icon(tree, format!("{id}::ic"), glyph, 13.0, fg);
+    tree.add_child(b, ic);
+    b
+}
+
 fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> UiNodeId {
-    let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
-    let bar = tree.spawn(
+    let root_bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
+    let menu_bg = if state.is_playing { pk::TITLE_PLAY } else { pk::MENU_BAR };
+    let toolbar_bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TAB_BAR };
+    let root = tree.spawn(
         "TitleBar",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Column,
+            width: Some(w),
+            height: Some(TITLE_H),
+            gap: 0.0,
+            corner_radius: 0.0,
+            fill_color: root_bg,
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+
+    // Row 1: Unity native-style Menu & Title Bar (26px)
+    let menu_bar = tree.spawn(
+        "MenuBar",
         WidgetKind::Panel,
         UiStyle {
             direction: FlexDir::Row,
             width: Some(w),
-            height: Some(TITLE_H),
+            height: Some(MENU_BAR_H),
             gap: 1.0,
-            pad: Some([10.0, 0.0, 0.0, 0.0]),
+            pad: Some([8.0, 0.0, 0.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: bg,
+            fill_color: menu_bg,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
@@ -330,21 +396,25 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
     );
     let logo = tree.spawn(
         "BrandLogo",
-        WidgetKind::Button { label: "M".into(), hovered: false, pressed: false },
+        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
-            width: Some(20.0),
-            height: Some(20.0),
-            corner_radius: 5.0,
-            fill_color: pk::PINK,
-            text_color: pk::WHITE,
-            font: FontKind::SansSemibold,
+            width: Some(18.0),
+            height: Some(18.0),
+            corner_radius: 3.0,
+            fill_color: pk::SIDE,
+            border_width: 1.0,
+            border_color: pk::LINE,
+            align_items: Some(Align::Center),
+            justify: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    tree.add_child(bar, logo);
-    let gap = kit::fixed(tree, "BrandGap", 6.0, 1.0);
-    tree.add_child(bar, gap);
+    let logo_ic = kit::icon(tree, "BrandLogo::ic", ic::BOX, 12.0, pk::HI);
+    tree.add_child(logo, logo_ic);
+    tree.add_child(menu_bar, logo);
+    let brand_gap = kit::fixed(tree, "BrandGap", 5.0, 1.0);
+    tree.add_child(menu_bar, brand_gap);
 
     let menus = [
         ("Menu_File", "File", OpenMenu::File),
@@ -355,124 +425,38 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
         ("Menu_Window", "Window", OpenMenu::Window),
         ("Menu_Help", "Help", OpenMenu::Help),
     ];
-    let menu_width = menus.iter().map(|(_, label, _)| kit::text_btn_width(label, false, false)).sum::<f32>();
-    // Leave one bar gap after the last menu before the transport group.
-    let left = 10.0 + 20.0 + 6.0 + menu_width + (menus.len() + 2) as f32;
     for (id, label, menu) in menus {
-        let b = kit::text_btn(tree, state, id, None, label, false, 26.0, false, state.open_menu == menu, pk::TEXT);
-        tree.add_child(bar, b);
+        let b = kit::text_btn(tree, state, id, None, label, false, 22.0, false, state.open_menu == menu, pk::TEXT);
+        tree.add_child(menu_bar, b);
     }
 
-    let drag = tree.spawn("TitleDragArea", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(TITLE_H), ..Default::default() });
-    tree.add_child(bar, drag);
-
-    let window_button_width = if w < 720.0 { 34.0 } else { 46.0 };
-    let chrome_width = 3.0 * window_button_width + 3.0;
-    let transport_w = 90.0;
-    let full_layout_width = kit::text_btn_width(state.layout.label(), true, true);
-    let compact_layout_width = 24.0;
-    let layout_spacing = 10.0;
-    let available = w - left - chrome_width;
-    let transport_visible = available >= transport_w;
-    let layout_space = if transport_visible { available - transport_w } else { available };
-    let layout_width = if layout_space >= full_layout_width + layout_spacing {
-        full_layout_width
-    } else if layout_space >= compact_layout_width + layout_spacing {
-        compact_layout_width
+    let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
+    let dirty = if state.scene_dirty { "*" } else { "" };
+    let title_text = if w < 820.0 {
+        String::new()
     } else {
-        0.0
+        runtime_scene_name(app, state).map_or_else(
+            || format!("{scene}{dirty} - MEngine"),
+            |runtime| format!("{runtime} (Play) - MEngine"),
+        )
     };
-    let right = w - chrome_width - if layout_width > 0.0 { layout_width + layout_spacing } else { 0.0 };
-    if transport_visible {
-        let requested_title = if w < 920.0 { 0.0 } else { (136.0 + (w - 920.0) * 0.52).clamp(136.0, 240.0) };
-        let title_w = requested_title.min((right - left - transport_w - 10.0).max(0.0));
-        let group_w = title_w + if title_w > 0.0 { 10.0 } else { 0.0 } + transport_w;
-        let group_x = ((w - group_w) * 0.5).max(left).min((right - group_w).max(left));
-        let scene = state.active_scene_name.trim_end_matches(".ron").trim_end_matches(".mscene");
-        let dirty = if state.scene_dirty { "*" } else { "" };
-        let group = tree.spawn(
-            "TitleCenterGroup",
-            WidgetKind::Panel,
-            UiStyle {
-                direction: FlexDir::Row,
-                width: Some(group_w),
-                height: Some(26.0),
-                gap: 10.0,
-                absolute_pos: Some([group_x, 7.0]),
-                align_items: Some(Align::Center),
-                ..Default::default()
-            },
-        );
-        if title_w > 0.0 {
-            let text = runtime_scene_name(app, state).map_or_else(
-                || format!("{scene}{dirty} — MEngine"),
-                |runtime| format!("{runtime} · Play — MEngine"),
-            );
-            let title = tree.spawn(
-            "TitleDragArea",
-            WidgetKind::Label { text, font_size: 12.0 },
-            UiStyle {
-                width: Some(title_w),
-                height: Some(26.0),
-                corner_radius: 6.0,
-                border_width: 1.0,
-                fill_color: pk::TITLE_BOX,
-                border_color: if state.is_playing { pk::SEL_BORDER } else { pk::INPUT_BORDER },
-                text_color: pk::TEXT,
-                text_align: TextAlign::Center,
-                ellipsis: true,
-                ..Default::default()
-            },
-        );
-            tree.add_child(group, title);
-        }
+    let drag = tree.spawn(
+        "TitleDragArea",
+        WidgetKind::Label { text: title_text, font_size: 11.5 },
+        UiStyle {
+            flex_grow: 1.0,
+            width: Some(0.0),
+            height: Some(MENU_BAR_H),
+            pad: Some([12.0, 0.0, 12.0, 0.0]),
+            text_color: pk::MUTED,
+            text_align: TextAlign::Center,
+            ellipsis: true,
+            ..Default::default()
+        },
+    );
+    tree.add_child(menu_bar, drag);
 
-        let pill = tree.spawn(
-            "PlayTransportPill",
-            WidgetKind::Panel,
-            UiStyle {
-                direction: FlexDir::Row,
-                width: Some(transport_w),
-                height: Some(26.0),
-                gap: 2.0,
-                pad: Some([3.0, 0.0, 3.0, 0.0]),
-                corner_radius: 6.0,
-                border_width: 1.0,
-                fill_color: pk::TITLE_BOX,
-                border_color: if state.is_playing { pk::PINK } else { pk::INPUT_BORDER },
-                align_items: Some(Align::Center),
-                justify: Some(Align::Center),
-                ..Default::default()
-            },
-        );
-        let play = kit::icon_btn(tree, state, "PlayButton", if state.is_playing { ic::SQUARE } else { ic::PLAY }, 26.0, 13.0, state.is_playing, if state.is_playing { pk::PINK } else { pk::TEXT });
-        let transport_focus = state.canvas_controls.focus.as_deref() == Some("PlayButton");
-        tree.set_style(play, UiStyle { height: Some(22.0), border_width: if transport_focus { 1.0 } else { 0.0 }, border_color: pk::HI, ..tree.get(play).unwrap().style });
-        tree.add_child(pill, play);
-        let pause = kit::icon_btn(tree, state, "PauseButton", ic::PAUSE, 26.0, 13.0, state.is_paused || state.script_debug.paused.is_some(), if state.script_debug.paused.is_some() { pk::WARN } else if state.is_paused { pk::PINK } else { pk::TEXT });
-        tree.set_style(pause, UiStyle { height: Some(22.0), ..tree.get(pause).unwrap().style });
-        tree.add_child(pill, pause);
-        let step = kit::icon_btn(tree, state, "StepButton", ic::ARROW_RIGHT, 26.0, 13.0, false, if state.is_playing { pk::HI } else { pk::TEXT });
-        tree.set_style(step, UiStyle { height: Some(22.0), ..tree.get(step).unwrap().style });
-        tree.add_child(pill, step);
-        tree.add_child(group, pill);
-        tree.add_child(bar, group);
-    }
-
-    if layout_width > 0.0 {
-        let active = state.open_menu == OpenMenu::Layout;
-        let layout_btn = if layout_width == compact_layout_width {
-            let button = kit::icon_btn(tree, state, "LayoutMenuBtn", ic::COLUMNS_2, compact_layout_width, 13.0, active, pk::TEXT);
-            tree.get_mut(button).unwrap().accessible_label = Some(format!("Layout: {}", state.layout.label()));
-            button
-        } else {
-            kit::text_btn(tree, state, "LayoutMenuBtn", Some(ic::COLUMNS_2), state.layout.label(), true, 24.0, true, active, pk::TEXT)
-        };
-        tree.add_child(bar, layout_btn);
-        let gap = kit::fixed(tree, "TitleRightGap", 8.0, 1.0);
-        tree.add_child(bar, gap);
-    }
-
+    let window_button_width = if w < 720.0 { 34.0 } else { 44.0 };
     for (id, glyph) in [("WinMinBtn", ic::MINUS), ("WinMaxBtn", ic::SQUARE), ("WinCloseBtn", ic::X)] {
         let hov = state.hovered == id;
         let b = tree.spawn(
@@ -480,7 +464,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
             WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
             UiStyle {
                 width: Some(window_button_width),
-                height: Some(TITLE_H),
+                height: Some(MENU_BAR_H),
                 corner_radius: 0.0,
                 fill_color: if hov { if id == "WinCloseBtn" { pk::CLOSE_HOVER } else { pk::HOVER } } else { pk::CLEAR },
                 align_items: Some(Align::Center),
@@ -489,24 +473,237 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
                 ..Default::default()
             },
         );
-        let i = kit::icon(tree, format!("{id}::ic"), glyph, if glyph == ic::SQUARE { 12.0 } else { 15.0 }, pk::TEXT);
+        let i = kit::icon(tree, format!("{id}::ic"), glyph, if glyph == ic::SQUARE { 10.5 } else { 13.5 }, pk::TEXT);
         tree.add_child(b, i);
-        tree.add_child(bar, b);
+        tree.add_child(menu_bar, b);
     }
+    let menu_line = tree.spawn(
+        "MenuBar::line",
+        WidgetKind::Panel,
+        UiStyle {
+            width: Some(w),
+            height: Some(1.0),
+            fill_color: pk::TITLE,
+            corner_radius: 0.0,
+            absolute_pos: Some([0.0, MENU_BAR_H - 1.0]),
+            ..Default::default()
+        },
+    );
+    tree.add_child(menu_bar, menu_line);
+    tree.add_child(root, menu_bar);
+
+    // Row 2: Dedicated Unity Main Toolbar (32px) — Left Quick Actions | Center Play/Pause/Step | Right History/Settings/Layout
+    let toolbar = tree.spawn(
+        "MainToolbar",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Row,
+            width: Some(w),
+            height: Some(TOOLBAR_H),
+            gap: 6.0,
+            pad: Some([8.0, 0.0, 8.0, 0.0]),
+            corner_radius: 0.0,
+            fill_color: toolbar_bg,
+            align_items: Some(Align::Center),
+            flex_shrink: 0.0,
+            ..Default::default()
+        },
+    );
+
+    if w >= 520.0 {
+        let save = toolbar_btn(
+            tree,
+            state,
+            "Toolbar_SaveBtn",
+            ic::SAVE,
+            26.0,
+            22.0,
+            false,
+            true,
+            3.0,
+            true,
+            pk::ACCENT_FILL,
+            if state.scene_dirty { pk::ACCENT } else { pk::TEXT },
+        );
+        tree.get_mut(save).unwrap().accessible_label = Some("Save Scene".into());
+        tree.add_child(toolbar, save);
+
+        let tx_log = app.world.get_resource::<me_scene::TransactionLog>();
+        let can_undo = !state.is_playing && tx_log.is_some_and(|l| l.undo_len() > 0);
+        let can_redo = !state.is_playing && tx_log.is_some_and(|l| l.redo_len() > 0);
+        let undo_group = tree.spawn(
+            "ToolbarUndoGroup",
+            WidgetKind::Panel,
+            UiStyle {
+                direction: FlexDir::Row,
+                width: Some(55.0),
+                height: Some(22.0),
+                gap: 0.0,
+                corner_radius: 3.0,
+                border_width: 1.0,
+                border_color: pk::BTN_BORDER,
+                fill_color: pk::TOOLBAR_BTN,
+                clip_children: true,
+                align_items: Some(Align::Center),
+                flex_shrink: 0.0,
+                ..Default::default()
+            },
+        );
+        let undo_b = toolbar_btn(tree, state, "Toolbar_UndoBtn", ic::UNDO_2, 26.0, 20.0, false, can_undo, 0.0, false, pk::ACCENT_FILL, pk::TEXT);
+        tree.get_mut(undo_b).unwrap().accessible_label = Some("Undo".into());
+        let sep = kit::vsep(tree, "ToolbarUndoGroup::sep", 20.0);
+        let redo_b = toolbar_btn(tree, state, "Toolbar_RedoBtn", ic::REDO_2, 26.0, 20.0, false, can_redo, 0.0, false, pk::ACCENT_FILL, pk::TEXT);
+        tree.get_mut(redo_b).unwrap().accessible_label = Some("Redo".into());
+        tree.add_child(undo_group, undo_b);
+        tree.add_child(undo_group, sep);
+        tree.add_child(undo_group, redo_b);
+        tree.add_child(toolbar, undo_group);
+    }
+
+    let toolbar_sp = kit::spacer(tree, "MainToolbar::sp");
+    tree.add_child(toolbar, toolbar_sp);
+
+    // Centered Unity Play | Pause | Step segmented control
+    let transport_w = 100.0;
+    let transport_x = ((w - transport_w) * 0.5).max(8.0);
+    let pill = tree.spawn(
+        "PlayTransportPill",
+        WidgetKind::Panel,
+        UiStyle {
+            direction: FlexDir::Row,
+            width: Some(transport_w),
+            height: Some(24.0),
+            gap: 0.0,
+            corner_radius: 3.0,
+            border_width: 1.0,
+            fill_color: pk::TOOLBAR_BTN,
+            border_color: pk::BTN_BORDER,
+            clip_children: true,
+            absolute_pos: Some([transport_x, 4.0]),
+            align_items: Some(Align::Center),
+            ..Default::default()
+        },
+    );
+    let play = toolbar_btn(
+        tree,
+        state,
+        "PlayButton",
+        if state.is_playing { ic::SQUARE } else { ic::PLAY },
+        32.0,
+        22.0,
+        state.is_playing,
+        true,
+        0.0,
+        false,
+        pk::ACCENT_FILL,
+        pk::TEXT,
+    );
+    if state.canvas_controls.focus.as_deref() == Some("PlayButton") {
+        tree.set_style(play, UiStyle { border_width: 1.0, border_color: pk::HI, ..tree.get(play).unwrap().style });
+    }
+    let sep1 = kit::vsep(tree, "PlayTransportPill::s1", 22.0);
+    let pause_active = state.is_paused || state.script_debug.paused.is_some();
+    let pause = toolbar_btn(
+        tree,
+        state,
+        "PauseButton",
+        ic::PAUSE,
+        32.0,
+        22.0,
+        pause_active,
+        true,
+        0.0,
+        false,
+        if state.script_debug.paused.is_some() { pk::WARN } else { pk::ACCENT_FILL },
+        pk::TEXT,
+    );
+    let sep2 = kit::vsep(tree, "PlayTransportPill::s2", 22.0);
+    let step = toolbar_btn(
+        tree,
+        state,
+        "StepButton",
+        ic::ARROW_RIGHT,
+        32.0,
+        22.0,
+        false,
+        true,
+        0.0,
+        false,
+        pk::ACCENT_FILL,
+        if state.is_playing { pk::HI } else { pk::TEXT },
+    );
+    for ch in [play, sep1, pause, sep2, step] {
+        tree.add_child(pill, ch);
+    }
+    tree.add_child(toolbar, pill);
+
+    // Right Unity toolbar actions: Undo History, Settings, Layout dropdown
+    if w >= 720.0 {
+        let hist = toolbar_btn(
+            tree,
+            state,
+            "Toolbar_UndoHistoryBtn",
+            ic::HISTORY,
+            26.0,
+            22.0,
+            state.active_modal == ActiveModal::UndoHistory,
+            true,
+            3.0,
+            true,
+            pk::ACCENT_FILL,
+            pk::TEXT,
+        );
+        tree.get_mut(hist).unwrap().accessible_label = Some("Undo History".into());
+        tree.add_child(toolbar, hist);
+
+        let settings = toolbar_btn(
+            tree,
+            state,
+            "Toolbar_SettingsBtn",
+            ic::SETTINGS,
+            26.0,
+            22.0,
+            state.active_modal == ActiveModal::ProjectSettings,
+            true,
+            3.0,
+            true,
+            pk::ACCENT_FILL,
+            pk::TEXT,
+        );
+        tree.get_mut(settings).unwrap().accessible_label = Some("Project Settings".into());
+        tree.add_child(toolbar, settings);
+    }
+
+    let layout_active = state.open_menu == OpenMenu::Layout;
+    let layout_btn = if w < 560.0 {
+        let b = toolbar_btn(tree, state, "LayoutMenuBtn", ic::COLUMNS_2, 26.0, 22.0, layout_active, true, 3.0, true, pk::SEL, pk::TEXT);
+        tree.get_mut(b).unwrap().accessible_label = Some(format!("Layout: {}", state.layout.label()));
+        b
+    } else {
+        let b = kit::text_btn(tree, state, "LayoutMenuBtn", Some(ic::COLUMNS_2), state.layout.label(), true, 22.0, true, layout_active, pk::TEXT);
+        if !layout_active {
+            let fill = if state.hovered == "LayoutMenuBtn" { pk::TOOLBAR_BTN_HOVER } else { pk::TOOLBAR_BTN };
+            tree.set_style(b, UiStyle { fill_color: fill, ..tree.get(b).unwrap().style });
+        }
+        b
+    };
+    tree.add_child(toolbar, layout_btn);
+
     let line = tree.spawn(
         "TitleBar::line",
         WidgetKind::Panel,
         UiStyle {
             width: Some(w),
             height: Some(1.0),
-            fill_color: if state.is_playing { pk::PINK } else { pk::LINE },
+            fill_color: if state.is_playing { pk::ACCENT } else { pk::TITLE },
             corner_radius: 0.0,
-            absolute_pos: Some([0.0, TITLE_H - 1.0]),
+            absolute_pos: Some([0.0, TOOLBAR_H - 1.0]),
             ..Default::default()
         },
     );
-    tree.add_child(bar, line);
-    bar
+    tree.add_child(toolbar, line);
+    tree.add_child(root, toolbar);
+    root
 }
 
 fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeId {
@@ -550,7 +747,7 @@ fn build_activity_bar(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNodeI
 }
 
 fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> UiNodeId {
-    let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
+    let bg = if state.is_playing { pk::TITLE_PLAY } else { pk::CANVAS };
     let bar = tree.spawn(
         "StatusBar",
         WidgetKind::Panel,
@@ -570,7 +767,7 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let top_l = tree.spawn(
         "StatusBar::line",
         WidgetKind::Panel,
-        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::LINE, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
+        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::TITLE, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
     );
     tree.add_child(bar, top_l);
 

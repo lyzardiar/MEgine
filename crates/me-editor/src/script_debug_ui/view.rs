@@ -49,9 +49,9 @@ pub(crate) fn status_hover(state: &EditorState, width: f32) -> Option<String> {
 
 pub(crate) fn build_status_pill(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
     let p = pill(state, width);
-    let w = (kit::measure(&p.label, 11.0, FontKind::SansSemibold) + 28.0).max(40.0);
-    let id = button(tree, state, "StatusDebugPill", Some(p.glyph), &p.label, w, 20.0, p.color, p.fill, true);
-    tree.set_style(id, UiStyle { border_width: p.border, border_color: p.color, corner_radius: 10.0, ..tree.get(id).unwrap().style });
+    let w = (kit::measure(&p.label, 11.0, FontKind::SansSemibold) + 36.0).max(48.0);
+    let id = button(tree, state, "StatusDebugPill", Some(p.glyph), &p.label, w, 18.0, p.color, p.fill, true);
+    tree.set_style(id, UiStyle { border_width: p.border, border_color: p.color, corner_radius: 9.0, ..tree.get(id).unwrap().style });
     id
 }
 

@@ -299,8 +299,8 @@ fn run_command(
     }
     match name {
         "WinCloseBtn" => state.window_action = Some(crate::state::WindowAction::Close),
-        "UndoButton" => { if !state.is_playing { let _ = state.undo(app); } }
-        "RedoButton" => { if !state.is_playing { let _ = state.redo(app); } }
+        "UndoButton" | "Toolbar_UndoBtn" => { if !state.is_playing { let _ = state.undo(app); } }
+        "RedoButton" | "Toolbar_RedoBtn" => { if !state.is_playing { let _ = state.redo(app); } }
 
         // Play / Pause / Step
         "PlayButton" => {
@@ -437,7 +437,7 @@ fn run_command(
             scene_leave::request(SceneAction::ClosePrefab, state, app, renderer),
         "OpenSceneBtn" | "OpenRecentBtn" => crate::scene_document::open_recent::show(state, app, name == "OpenRecentBtn"),
         "SaveSceneAsBtn" => crate::scene_document::save_as::open(state, app),
-        "SaveSceneBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
+        "SaveSceneBtn" | "Toolbar_SaveBtn" => { scene_leave::finish_scene_text(state, app); state.save_current_scene(app); }
         "ReloadSceneBtn" => {
             if let Some(path) = state.active_scene_path.clone() {
                 scene_leave::request(SceneAction::Open(path), state, app, renderer);
