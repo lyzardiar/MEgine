@@ -11,6 +11,7 @@ mod graphic_effects;
 mod nav_link;
 pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
+pub(crate) mod legacy;
 mod text_style;
 pub(crate) mod merge;
 mod mesh_textures;
@@ -81,6 +82,11 @@ pub struct PrefabFieldId(String);
 /// Distinguishes serialized slot identity metadata from user-facing override keys.
 pub fn is_script_slot_identity_marker(key: &str) -> bool {
     key.strip_suffix(".@inherited").is_some_and(|key| matches!(slots::script_path(key), Some((_, slots::ScriptField::Slot))))
+}
+
+/// Internal link state is saved with a missing source, but cannot be edited or applied.
+pub fn is_override_metadata(key: &str) -> bool {
+    is_script_slot_identity_marker(key) || legacy::version(key).is_some()
 }
 
 impl PrefabFieldId {

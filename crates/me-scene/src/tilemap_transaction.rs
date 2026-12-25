@@ -357,11 +357,19 @@ pub(super) struct PatchEffects {
     replay: bool,
     original: HashMap<Entity, Tilemap>,
     changes: HashMap<Entity, TilemapChanges>,
+    removed_agents: HashMap<Entity, crate::NavAgentRuntime3D>,
     particle_invalidations: HashSet<Entity>,
     particle_detachments: HashSet<Entity>,
 }
 
 impl PatchEffects {
+    // A failed edit must not cancel an in-flight path. Successful edits never put paths in history.
+    pub(super) fn preserve_agent(&mut self, world: &World, entity: Entity) {
+        if let Some(runtime) = world.get::<crate::NavAgentRuntime3D>(entity) {
+            self.removed_agents.entry(entity).or_insert_with(|| runtime.clone());
+        }
+    }
+
     pub(super) fn track_prefab_particle_changes(&mut self, world: &mut World, (entity, particle, hierarchy): (Entity, bool, bool)) {
         if particle { self.track_particle_edit(world, entity); }
         if hierarchy { self.track_particle_hierarchy(world, entity); }
@@ -425,6 +433,10 @@ impl PatchEffects {
     }
 
     pub(super) fn rollback(self, world: &mut World, remapped: &HashMap<u64, Entity>) {
+        for (old, runtime) in self.removed_agents {
+            let entity = remapped.get(&old.to_bits()).copied().unwrap_or(old);
+            if world.get::<crate::NavAgent3D>(entity).is_some() { world.entity_mut(entity).insert(runtime); }
+        }
         for (old, map) in self.original {
             let entity = remapped.get(&old.to_bits()).copied().unwrap_or(old);
             if let Some(mut live) = world.get_mut::<Tilemap>(entity) {

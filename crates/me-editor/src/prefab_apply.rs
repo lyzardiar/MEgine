@@ -196,7 +196,7 @@ pub(crate) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope
     match scope {
         PrefabApplyScope::Component(_) | PrefabApplyScope::MeshSection(_) if nested_member(entity) => Some("Use Apply Field for nested overrides"),
         PrefabApplyScope::Instance if super::members(app, node.instance_root).into_iter().any(|member| {
-            linked(app, member).is_some_and(|node| !node.overridden_fields.is_empty()) && nested_member(member)
+            linked(app, member).is_some_and(|node| node.overridden_fields.iter().any(|key| !me_scene::prefab_diff::is_override_metadata(key))) && nested_member(member)
         }) => Some("Use Apply Field for nested overrides"),
         PrefabApplyScope::Field(field) if prefab_ops::nested_placement_locked(app, entity, field.as_str()) => Some("Nested placement is locked in the scene"),
         _ => reason,

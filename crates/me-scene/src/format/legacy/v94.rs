@@ -141,6 +141,39 @@ crate::format::binary::preview::preview_reader!(preview_v94, ArchivedSceneV94, 9
     crate::format::binary::preview::read_option(&row.mesh_textures)?);
 
 #[test]
+fn prefab_v94_preserves_untracked_agent_until_the_source_is_available() {
+    use crate::{NavAgent3D, PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SerializedPrefabLink, prefab_diff};
+    let source = PrefabSourceRef { guid: None, path: "assets/Agent.prefab.ron".into() };
+    let link = SerializedPrefabLink { source: source.clone(), instance_root_id: 8, source_entity_id: 1, overridden_fields: Default::default() };
+    let local = NavAgent3D { speed: 7.0, acceleration: 2.0, ..Default::default() };
+    let old = SceneV94 { schema_version: 94, entities: vec![EntityV94 {
+        stable_id: 8, active: true, nav_agent_3d: Some(local), prefab_link: Some(link), ..Default::default()
+    }], ..Default::default() };
+    let mut bytes = b"MSCENE94".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = decode_scene_bin(&bytes).unwrap();
+    let mut registry = PrefabSourceRegistry::default();
+    assert_eq!(prefab_diff::reconcile_scene_prefabs(&mut scene, &mut registry).unwrap().unresolved_instances, 1);
+    let keys = &scene.entities[0].prefab_link.as_ref().unwrap().overridden_fields;
+    assert_eq!(keys.len(), 1);
+    assert!(keys.iter().all(|key| prefab_diff::is_override_metadata(key)));
+    scene = decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap();
+    let mut root = scene.entities[0].clone();
+    root.prefab_link = None;
+    root.stable_id = 1;
+    let state = PrefabSourceState::Resolved { resolved_guid: None, resolved_path: source.path.clone(), source_schema_version: 94 };
+    for acceleration in [2.0, 5.0] {
+        root.nav_agent_3d = Some(NavAgent3D { speed: 4.0, acceleration, ..local });
+        registry.remember(source.clone(), state.clone(), PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Agent".into(), entities: vec![root.clone()] });
+        let report = prefab_diff::reconcile_scene_prefabs(&mut scene, &mut registry).unwrap();
+        assert_eq!(report.resolved_instances, 1);
+        let member = &scene.entities[0];
+        assert_eq!(member.nav_agent_3d, Some(NavAgent3D { acceleration, ..local }));
+        assert_eq!(member.prefab_link.as_ref().unwrap().overridden_fields, ["nav_agent_3d.speed".into()].into());
+    }
+}
+
+#[test]
 fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
     use crate::MeshTextureRef;
 

@@ -553,6 +553,7 @@ fn revert_variant_fields(variant: &RegisteredPrefabVariant, original: &PrefabAss
 
 
 fn in_scope(scope: &PrefabApplyScope, key: &str) -> bool {
+    if crate::prefab_diff::is_override_metadata(key) { return false; }
     match scope {
         PrefabApplyScope::Field(field) => field.as_str() == key,
         PrefabApplyScope::Component(component) => crate::prefab_diff::in_component_scope(key, component.as_str()),

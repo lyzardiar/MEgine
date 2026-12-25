@@ -12,6 +12,7 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
     if root {
         for key in super::ROOT_PLACEMENT_KEYS { keys.remove(*key); }
     }
+    super::legacy::recover(instance, source, &mut keys)?;
     let authored = retain_keys.then(|| keys.clone());
     for field in fields::HEADER {
         merge_field(instance, source, field.key, root, &mut keys)?;

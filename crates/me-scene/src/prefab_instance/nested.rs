@@ -296,6 +296,9 @@ pub(crate) fn materialize(index: &PrefabAssetIndex, parent: &PrefabSourceRef, au
                 return Err(issue(Topology(format!("child hierarchy changed at member {id}"))));
             }
             inherit_with_keys(&mut effective.entities[ids[&id]], &upstream, true).map_err(|error| issue(Corrupt(error.to_string())))?;
+            if member.prefab_link.as_ref() != effective.entities[ids[&id]].prefab_link.as_ref() {
+                info.authored.entities[ids[&id]].prefab_link.clone_from(&effective.entities[ids[&id]].prefab_link);
+            }
             info.inherited.insert(id, upstream);
         }
         info.positions.insert(position, NestedPrefabPosition { root_id: position, name: effective.entities[ids[&root.stable_id]].name.clone(), child: location.into(), members: map.into_iter().collect() });
@@ -373,7 +376,7 @@ pub fn revert_scene_position(world: &mut bevy_ecs::world::World, member: bevy_ec
     for (entity, node) in world.query::<(bevy_ecs::entity::Entity, &PrefabInstanceNode)>().iter(world) {
         if node.instance_root != outer || !ids.contains(&node.source_entity_id) { continue; }
         for key in &node.overridden_fields {
-            if key.ends_with(".@inherited") { continue; }
+            if crate::prefab_diff::is_override_metadata(key) { continue; }
             let field = key.parse::<PrefabFieldId>().map_err(|error| error.to_string())?;
             if let Some(component) = field.component_key() {
                 if component == key {

@@ -148,7 +148,8 @@ impl NestedPrefabWorkspace {
         let grouped = groups(&self.draft.entities);
         let members = grouped.get(&root).ok_or("Select a nested position")?;
         let ids: HashSet<_> = members.iter().map(|record| record.stable_id).collect();
-        let overrides = members.iter().flat_map(|record| link(record).overridden_fields.iter().map(|key| (record.stable_id, key.clone()))).collect();
+        let overrides = members.iter().flat_map(|record| link(record).overridden_fields.iter()
+            .filter(|key| !crate::prefab_diff::is_override_metadata(key)).map(|key| (record.stable_id, key.clone()))).collect();
         let mut inbound_references = Vec::new();
         for record in self.draft.entities.iter().filter(|record| !ids.contains(&record.stable_id)) {
             if let Some(parent) = record.parent_id.filter(|parent| ids.contains(parent)) {

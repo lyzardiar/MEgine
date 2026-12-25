@@ -171,7 +171,8 @@ impl Panel<'_> {
         self.action(REDO, "Redo Workspace Edit", editable && idle);
         if idle && let Some((message, failed)) = &session.message { self.lines("Status", message, if *failed { pk::WARN } else { pk::HI }); }
         if let Err(issue) = &session.effective {
-            let count: usize = session.records().iter().filter_map(|record| record.prefab_link.as_ref()).map(|link| link.overridden_fields.len()).sum();
+            let count = session.records().iter().filter_map(|record| record.prefab_link.as_ref()).flat_map(|link| &link.overridden_fields)
+                .filter(|key| !me_scene::prefab_diff::is_override_metadata(key)).count();
             self.lines("Stored", &format!("Stored ({count})"), pk::WARN);
             self.lines("Issue", issue, pk::WARN);
             self.lines("Blocked", "Save and Revert require healthy sources. Re-scan or remove the affected position.", pk::WARN);
@@ -219,6 +220,7 @@ impl Panel<'_> {
             self.action(&format!("{EDIT}{id}"), "Edit Member Field…", can_edit);
             let mut components = BTreeSet::new();
             for key in &member.prefab_link.as_ref().unwrap().overridden_fields {
+                if me_scene::prefab_diff::is_override_metadata(key) { continue; }
                 let Ok(field) = parse_field(key) else { continue };
                 if let Some(component) = field.inspector_component() { components.insert(component.to_owned()); }
                 if field.is_root_placement(id == root) { continue; }

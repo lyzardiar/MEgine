@@ -108,6 +108,7 @@ pub(super) fn next_legacy_index(siblings: &mut HashMap<Option<u64>, u32>, parent
 }
 
 pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics: &mut super::SceneLoadDiagnostics) -> Result<SceneAsset, SceneFormatError> {
+    let schema = scene.schema_version;
     let legacy_text = scene.schema_version < TEXT_LINKS_SCHEMA_VERSION;
     let shared_inline_fixture_version = scene.schema_version == TEXT_LINKS_SCHEMA_VERSION - 1;
     let legacy_focus = scene.schema_version < 13;
@@ -146,6 +147,7 @@ pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics:
     }
     super::validate_line_renderers(&scene.entities)?;
     for record in &mut scene.entities {
+        if let Some(link) = &mut record.prefab_link { crate::prefab_diff::legacy::mark(link, schema); }
         if let (Some(mesh), Some(refs)) = (&mut record.mesh, &record.mesh_textures) { refs.clear_serialized_layers(mesh); }
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
         if let Some(camera) = &mut record.camera_target_texture { camera.set_target(camera.target()); }

@@ -4,7 +4,7 @@ use bevy_ecs::prelude::*;
 use me_asset::{AssetMeta, create_prefab_asset};
 use me_base::Vec3;
 use me_scene::*;
-use me_scene::prefab_diff::PrefabFieldValue;
+use me_scene::prefab_diff::{PrefabFieldValue, is_override_metadata};
 use me_scene::prefab_instance::nested::{NestedPrefabFailure, NestedPrefabWorkspace, NestedRevertScope, revert_scene_position, scene_position};
 use me_scene::transaction::{PrefabApplyError, PrefabApplyScope, commit_prefab_apply, preview_prefab_apply};
 use std::{fs, path::{Path, PathBuf}, sync::atomic::{AtomicU64, Ordering}};
@@ -121,6 +121,50 @@ fn nested_canvas_and_scaler_revert_separately_and_survive_reopen() {
     workspace.save().unwrap();
     assert_eq!(values(&NestedPrefabWorkspace::open(project, &parent).unwrap()), (7, 1.0));
     assert_eq!(fs::read(project.join(&child.path)).unwrap(), bytes);
+}
+
+#[test]
+fn legacy_nested_nav_agent_migrates_after_child_recovers() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let mut child_root = record(1, None);
+    child_root.nav_agent_3d = Some(NavAgent3D { speed: 4.0, acceleration: 8.0, ..Default::default() });
+    let mut child_template = prefab("Child", vec![child_root.clone()]);
+    let child = source(project, "Child", &child_template);
+    let child_path = project.join(&child.path);
+    let mut position = child_root;
+    position.stable_id = 2;
+    position.parent_id = Some(1);
+    position.nav_agent_3d.as_mut().unwrap().speed = 7.0;
+    position.prefab_link = Some(SerializedPrefabLink { source: child, instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
+    let parent = source(project, "Parent", &PrefabAsset { schema_version: 94, ..prefab("Parent", vec![record(1, None), position]) });
+    let parked = project.join("Parked.prefab.ron.bak");
+    fs::rename(&child_path, &parked).unwrap();
+
+    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
+    let pending = workspace.authored().clone();
+    let member = pending.entities.iter().find(|record| record.stable_id == 2).unwrap();
+    let keys = &member.prefab_link.as_ref().unwrap().overridden_fields;
+    assert_eq!(keys.len(), 1);
+    assert!(keys.iter().all(|key| is_override_metadata(key)));
+    assert_eq!(member.nav_agent_3d.unwrap().speed, 7.0);
+    assert!(workspace.resolve().is_err());
+    assert_eq!(workspace.authored(), &pending);
+
+    let assert_agent = |asset: &PrefabAsset, acceleration| {
+        let member = asset.entities.iter().find(|record| record.stable_id == 2).unwrap();
+        let agent = member.nav_agent_3d.unwrap();
+        assert_eq!((agent.speed, agent.acceleration), (7.0, acceleration));
+        assert_eq!(member.prefab_link.as_ref().unwrap().overridden_fields, ["nav_agent_3d.speed".into()].into());
+    };
+    fs::rename(&parked, &child_path).unwrap();
+    assert_agent(&workspace.resolve().unwrap().1, 8.0);
+    workspace.save().unwrap();
+    assert_agent(workspace.authored(), 8.0);
+    let agent = child_template.entities[0].nav_agent_3d.as_mut().unwrap();
+    (agent.speed, agent.acceleration) = (11.0, 13.0);
+    fs::write(&child_path, ron::to_string(&child_template).unwrap()).unwrap();
+    assert_agent(&NestedPrefabWorkspace::open(project, &parent).unwrap().resolve().unwrap().1, 13.0);
 }
 
 #[test]

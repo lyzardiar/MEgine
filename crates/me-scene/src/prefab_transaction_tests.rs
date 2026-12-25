@@ -3,6 +3,9 @@ use crate::transaction::{NOOP_TRANSACTION_ID, TransactionBatch, TransactionLog};
 use crate::{RectTransform, RuntimeCanvasEntityBinding, SceneName, UiButton, UiCanvas, UiImage, UiText};
 use me_base::{ImageFillConfig, ImageFillMethod, Vec3};
 
+#[path = "prefab_transaction_tests/nav_agent.rs"]
+mod nav_agent;
+
 fn record(id: u64, name: &str, fields: &str) -> EntityRecord {
     ron::from_str(&format!(r#"(
         stable_id: {id}, name: "{name}", tag: "",
@@ -19,9 +22,13 @@ fn fixture() -> (World, Vec<Entity>, Vec<Entity>) {
         record(11, "Peer", "parent_id: Some(10), sibling_index: 1, rect_transform: Some(())"),
         record(12, "Optional peer", "parent_id: Some(10), sibling_index: 2"),
     ] };
+    instantiate_pair(&prefab, source)
+}
+
+fn instantiate_pair(prefab: &PrefabAsset, source: crate::PrefabSourceRef) -> (World, Vec<Entity>, Vec<Entity>) {
     let mut world = World::new();
-    let a = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), Vec3::NEG_X).unwrap();
-    let b = crate::instantiate_linked_prefab(&mut world, &prefab, source, Vec3::X).unwrap();
+    let a = crate::instantiate_linked_prefab(&mut world, prefab, source.clone(), Vec3::NEG_X).unwrap();
+    let b = crate::instantiate_linked_prefab(&mut world, prefab, source, Vec3::X).unwrap();
     (world, a, b)
 }
 

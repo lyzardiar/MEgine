@@ -1,10 +1,10 @@
 use bevy_ecs::prelude::World;
 use me_asset::{AssetMeta, PrefabAssetLocation, create_prefab_asset};
 use me_base::Vec3;
-use me_scene::{CanvasEntityBinding, EntityRecord, PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, SceneAsset, capture_scene_document,
+use me_scene::{CanvasEntityBinding, EntityRecord, NavAgent3D, PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, SceneAsset, SerializedPrefabLink, capture_scene_document,
     instantiate_linked_prefab, materialize_scene_variants, scene_record_id};
-use me_scene::format::{SCENE_SCHEMA_VERSION, load_scene_bin, load_scene_ron, save_scene_bin};
-use me_scene::prefab_diff::{PrefabFieldValue, reconcile_scene_prefabs, track_prefab_edits};
+use me_scene::format::{SCENE_SCHEMA_VERSION, decode_scene_ron, load_scene_bin, load_scene_ron, save_scene_bin};
+use me_scene::prefab_diff::{PrefabFieldValue, is_override_metadata, reconcile_scene_prefabs, track_prefab_edits};
 use me_scene::prefab_instance::{PrefabVariantSourceFailure as Failure, PrefabSourceState};
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantError, PrefabVariantOp};
 use std::{fs, path::{Path, PathBuf}};
@@ -234,6 +234,52 @@ fn prefab_variant_instances_recover_in_place_and_cook_only_variants() {
     let bin = project.0.join("Variants.mscene.bin");
     save_scene_bin(&bin, &scene).unwrap();
     assert_eq!(load_scene_bin(&bin).unwrap(), scene);
+}
+
+#[test]
+fn legacy_variant_instance_nav_agent_migrates_after_base_recovers() {
+    let project = Project::new("legacy-nav-agent");
+    let mut base_root = record(10, "None", "");
+    base_root.nav_agent_3d = Some(NavAgent3D { speed: 7.0, acceleration: 8.0, ..Default::default() });
+    let mut template = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Base".into(), entities: vec![base_root.clone()] };
+    let base = project.create_base(&template);
+    let base_ref = PrefabSourceRef::from(&base);
+    let variant = project.create_variant(VARIANT, &base_ref, r#"(source_entity_id: 10, fields: [(key: "nav_agent_3d.speed", op: Set(4.0))])"#);
+    let mut instance = base_root;
+    instance.stable_id = 100;
+    instance.prefab_link = Some(SerializedPrefabLink { source: PrefabSourceRef::from(&variant), instance_root_id: 100, source_entity_id: 10, overridden_fields: Default::default() });
+    let legacy = SceneAsset { schema_version: 94, name: "Legacy".into(), physics_2d: Default::default(), physics_3d: Default::default(),
+        audio_startup_snapshot: None, entities: vec![instance] };
+    let parked = project.0.join("Parked.prefab.ron.bak");
+    fs::rename(&base.path, &parked).unwrap();
+
+    let mut scene = decode_scene_ron(&ron::to_string(&legacy).unwrap()).unwrap();
+    let pending = scene.clone();
+    let keys = &field(&pending, 100).prefab_link.as_ref().unwrap().overridden_fields;
+    assert_eq!(keys.len(), 1);
+    assert!(keys.iter().all(|key| is_override_metadata(key)));
+    let mut registry = project.scan();
+    assert_eq!(reconcile_scene_prefabs(&mut scene, &mut registry).unwrap().unresolved_instances, 1);
+    assert_eq!(scene, pending);
+    assert!(materialize_scene_variants(&mut scene, &mut registry).is_err());
+    assert_eq!(scene, pending);
+
+    let assert_agent = |scene: &SceneAsset, acceleration| {
+        let member = field(scene, 100);
+        let agent = member.nav_agent_3d.unwrap();
+        assert_eq!((agent.speed, agent.acceleration), (7.0, acceleration));
+        assert_eq!(member.prefab_link.as_ref().unwrap().overridden_fields, ["nav_agent_3d.speed".into()].into());
+    };
+    fs::rename(&parked, &base.path).unwrap();
+    registry.reload(&project.0).unwrap();
+    assert_eq!(materialize_scene_variants(&mut scene, &mut registry).unwrap().resolved_instances, 1);
+    assert_agent(&scene, 8.0);
+    template.entities[0].nav_agent_3d.as_mut().unwrap().acceleration = 13.0;
+    fs::write(&base.path, ron::to_string(&template).unwrap()).unwrap();
+    fs::write(&variant.path, variant_text(&base_ref, r#"(source_entity_id: 10, fields: [(key: "nav_agent_3d.speed", op: Set(11.0))])"#)).unwrap();
+    registry.reload(&project.0).unwrap();
+    assert_eq!(materialize_scene_variants(&mut scene, &mut registry).unwrap().resolved_instances, 1);
+    assert_agent(&scene, 13.0);
 }
 
 #[test]

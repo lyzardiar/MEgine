@@ -506,7 +506,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
-        | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
+        | SceneOp::SetNavAgent3D { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. }
         | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. }
         | SceneOp::SetAudioListenerState { entity_bits, .. }
@@ -539,7 +539,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         // A path-only repair is undoable without creating or clearing an override key.
         return Ok(None);
     }
-    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetPhysicsMaterial2D { .. }) { assign_document_ids(world); }
+    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. } | SceneOp::SetPhysicsMaterial2D { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     if matches!(op, SceneOp::SetGridCellSize { .. })
@@ -625,9 +625,25 @@ fn set_overrides(world: &mut World, entity: Entity, fields: BTreeSet<String>) ->
     Ok(InverseOp::RestorePrefabOverrides(entity, std::mem::replace(&mut node.overridden_fields, fields)))
 }
 
+fn preserve_agent_runtime(world: &World, op: &SceneOp, effects: &mut super::PatchEffects) {
+    let (bits, subtree) = match op {
+        SceneOp::SetNavAgent3D { entity_bits, agent: None } => (*entity_bits, false),
+        SceneOp::SetPrefabField { entity_bits, field_key, value: None } | SceneOp::RevertPrefabField { entity_bits, field_key }
+        | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if field_key == "nav_agent_3d" => (*entity_bits, false),
+        SceneOp::RevertPrefabInstance { instance_root_bits } | SceneOp::RevertPrefabInstanceWithOrigin { instance_root_bits }
+        | SceneOp::Despawn { entity_bits: instance_root_bits } => (*instance_root_bits, true),
+        _ => return,
+    };
+    let Some(entity) = Entity::try_from_bits(bits) else { return; };
+    if subtree && world.get::<PrefabInstanceNode>(entity).is_some_and(|node| node.instance_root == entity) {
+        for (member, _) in members(world, entity) { effects.preserve_agent(world, member); }
+    } else { effects.preserve_agent(world, entity); }
+}
+
 pub(super) fn apply_tracked(
     world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
 ) -> Result<Option<PrefabReplay>, TxError> {
+    preserve_agent_runtime(world, op, effects);
     if let SceneOp::SetCompositeMembers2D { members, .. } = op {
         let mut seen = HashSet::new();
         let mut edits = Vec::new();
@@ -685,6 +701,7 @@ pub(super) fn replay(
     world: &mut World, op: &SceneOp, replay: Option<&PrefabReplay>, spawned: &mut Vec<Entity>,
     effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>, spawned_record_ids: &[Option<me_ecs::SceneRecordId>],
 ) -> Result<(), TxError> {
+    preserve_agent_runtime(world, op, effects);
     match replay {
         Some(PrefabReplay::Skip) => {}
         Some(PrefabReplay::Node(node)) => {

@@ -283,7 +283,9 @@ fn prefab_audio_mscene87_untracked_legacy_survives_version_88_round_trip() {
     assert!(!scene.entities[0].prefab_audio_tracked);
     assert_eq!(scene.entities[0].audio_source.as_ref(), Some(&source));
     assert_eq!(scene.entities[0].audio_listener, Some(listener));
-    assert!(scene.entities[0].prefab_link.as_ref().unwrap().overridden_fields.is_empty());
+    let keys = &scene.entities[0].prefab_link.as_ref().unwrap().overridden_fields;
+    assert_eq!(keys.len(), 1);
+    assert!(keys.iter().all(|key| crate::prefab_diff::is_override_metadata(key)));
     let mut legacy = scene.clone();
     legacy.schema_version = 87;
     let ron = ron::to_string(&legacy).unwrap();
