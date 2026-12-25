@@ -376,10 +376,57 @@ def check_contract(root):
     print(f"archive fields present: scene v{schema[1]}, sprite_ik_2d, {TARGET_TRACK}")
 
 
+def check_editor_samples(directory, truth):
+    """Compare --verify-sprite-ik-2d output with the analytical fixture, including deletion and undo."""
+    from PIL import Image
+
+    samples = json.loads((directory / "geometry.json").read_text(encoding="utf-8"))["samples"]
+    tolerance = truth["tolerance"]
+    frames = truth["checkpoints"] + truth["editor_lifecycle"]
+    probes = 0
+    for frame in frames:
+        scene = Path(frame["scene"]).name.removesuffix(".mscene.ron")
+        suffix = "-undo" if frame.get("action") == "undo_despawn" else ""
+        label = f'{scene}-f{frame["tick"]}{suffix}'
+        sample = samples.pop(label)
+        host, = sample["hosts"]
+        diagnostics = [frame["diagnostic"]] if frame["diagnostic"] else []
+        if sample["steps"] != frame["tick"] or host["target_ids"] != [frame["target_stable_id"]] or host["diagnostics"] != diagnostics:
+            raise ValueError(f'{label}: unexpected tick, IK target or diagnostics')
+        geometry = host["geometry"]
+        joints = geometry["joints"]
+        effector, = geometry["effectors"]
+        if effector["chain_id"] != 1 or [j["id"] for j in joints] != list(range(1, len(frame["final_local_deg"]) + 1)):
+            raise ValueError(f"{label}: unexpected chain or joint order")
+        for joint, angle in zip(joints, frame["final_local_deg"], strict=True):
+            error = abs((joint["rotation_deg"] - angle + 180) % 360 - 180)
+            if not error <= tolerance["angle_deg"]:
+                raise ValueError(f'{label}: joint {joint["id"]} differs by {error} degrees')
+        bones = [joint["position"] for joint in joints[:2]] + [effector["position"]]
+        for key, actual in [("bone_world", bones), ("vertex_world", geometry["vertices"])]:
+            for i, (position, expected) in enumerate(zip(actual, frame[key], strict=True)):
+                if not math.dist(position, [*expected, 0.0]) <= tolerance["world_units"]:
+                    raise ValueError(f"{label}: {key}[{i}] = {position}, expected {expected}")
+        with Image.open(directory / f"{label}.png") as image:
+            if list(image.size) != truth["capture"]["size_px"] or image.mode != "RGBA":
+                raise ValueError(f"{label}: unexpected image size or format")
+            for probe in frame["probes"]:
+                if probe["rgb"] is None:
+                    continue
+                color = image.getpixel(tuple(probe["xy"]))
+                if any(abs(a - b) > tolerance["rgb_channel"] for a, b in zip(color[:3], probe["rgb"], strict=True)):
+                    raise ValueError(f'{label}: {probe["xy"]} = {color}, expected {probe["rgb"]}')
+                probes += 1
+    if samples:
+        raise ValueError(f"Unrecognized editor samples: {sorted(samples)}")
+    print(f"verified {len(frames)} editor frames, including geometry, angles, bindings, diagnostics and {probes} RGB probes")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--write", action="store_true", help="Regenerate the committed fixture files.")
     parser.add_argument("--contract-root", type=Path, help="Also check archive field names in the integrated source tree.")
+    parser.add_argument("--editor-samples", type=Path, help="Check a --verify-sprite-ik-2d output directory (requires Pillow).")
     args = parser.parse_args()
     files = build()
     for name, content in files.items():
@@ -398,6 +445,8 @@ def main():
     print(f"legacy_sha256={fingerprint(old)} ({len(old)} files)")
     if args.contract_root:
         check_contract(args.contract_root)
+    if args.editor_samples:
+        check_editor_samples(args.editor_samples, json.loads(files["truth.json"]))
 
 
 if __name__ == "__main__":
