@@ -6,8 +6,8 @@ use crate::{
 };
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
-use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, RuntimeEntityBinding, SpotLight};
-use me_scene::{CameraTargetTexture, CanvasComponentEdit as Edit, MeshTextureRefs, SceneOp, TransactionBatch};
+use me_render::{Camera3D, CameraFollow2D, CameraProjection, CameraStack2D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
+use me_scene::{CanvasComponentEdit as Edit, MeshTextureRefs, SceneOp, TransactionBatch};
 use std::path::PathBuf;
 
 pub(crate) mod order;
@@ -150,37 +150,14 @@ pub(crate) fn remove_reason(state: &EditorState, app: &App, entity: Entity, kind
     }
 }
 
-fn stack_links(app: &mut App, camera: Entity) -> Vec<(Entity, CameraStack2D)> {
-    let id = me_scene::scene_record_id(&app.world, camera).unwrap_or_else(|| camera.to_bits());
-    let mut edits: Vec<_> = app.world.query::<(Entity, &CameraStack2D)>().iter(&app.world).filter_map(|(base, stack)| {
-        if base == camera { return None; }
-        let matches = |row: &me_render::CameraStackOverlay2D| matches!(row.camera,
-            RuntimeEntityBinding::Entity { entity, stable_id } if entity == camera && stable_id == id);
-        if !stack.overlays.iter().any(matches) { return None; }
-        let mut next = stack.clone();
-        next.overlays.retain(|row| !matches(row));
-        Some((base, next))
-    }).collect();
-    edits.sort_by_key(|(base, _)| base.to_bits());
-    edits
-}
-
-fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) -> Result<Vec<SceneOp>, &'static str> {
+fn camera_ops(state: &EditorState, app: &App, entity: Entity, action: &str) -> Result<Vec<SceneOp>, &'static str> {
     let current = *app.world.get::<Camera3D>(entity).ok_or("Missing Camera")?;
     let entity_bits = entity.to_bits();
     let base = app.world.get::<CameraStack2D>(entity).is_some();
     if action == "CompCtx_Remove" {
+        // remove_reason requires explicit unlinking. Only an empty stack can remain here.
         let mut ops = Vec::new();
-        for (owner, stack) in stack_links(app, entity) {
-            if !blocked(state, app, owner).is_empty() {
-                return Err("A camera stack using this camera is locked. Unlock it first.");
-            }
-            ops.push(SceneOp::SetCameraStack2D { entity_bits: owner.to_bits(), stack: Some(stack) });
-        }
         if base { ops.push(SceneOp::SetCameraStack2D { entity_bits, stack: None }); }
-        if app.world.get::<CameraTargetTexture>(entity).is_some() {
-            ops.push(edit_op(entity, Edit::CameraTargetTexture(None)));
-        }
         ops.push(SceneOp::RemoveCamera3D { entity_bits });
         return Ok(ops);
     }
@@ -242,7 +219,7 @@ fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
     }
 }
 
-fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, action: &str) -> Result<Vec<SceneOp>, &'static str> {
+fn edits(state: &EditorState, app: &App, entity: Entity, kind: CompKind, action: &str) -> Result<Vec<SceneOp>, &'static str> {
     let remove = action == "CompCtx_Remove";
     let paste = action == "CompCtx_Paste";
     if remove {

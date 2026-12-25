@@ -1,8 +1,8 @@
 use super::*;
 use crate::{control_actions::handle_unity_command, state::OpenMenu};
 use me_ecs::SceneRecordId;
-use me_render::CameraStackOverlay2D;
-use me_scene::TransactionLog;
+use me_render::{CameraStackOverlay2D, RuntimeEntityBinding};
+use me_scene::{CameraTargetTexture, TransactionLog};
 
 mod clipboard;
 mod lightmenu;
@@ -78,8 +78,21 @@ fn camera_reset_with_2d_dependencies_and_pixel_perfect_is_one_reversible_edit() 
     assert_eq!(app.world.get::<Camera3D>(standalone), Some(&original));
 }
 
+fn remove_blocked(state: &mut EditorState, app: &mut App, kind: CompKind, reason: &str) {
+    set_context(state, kind);
+    state.open_menu = OpenMenu::CompContext;
+    assert!(crate::context_menus::build_component_context_menu(state, app).iter().any(|entry|
+        matches!(entry, MenuEntry::Item { id, enabled: false, shortcut, .. } if id == "CompCtx_Remove" && shortcut == reason)
+    ), "{reason}");
+    let before = history(app);
+    state.scene_dirty = false;
+    press(state, app, "CompCtx_Remove");
+    assert_eq!(history(app), before);
+    assert!(!state.scene_dirty);
+}
+
 #[test]
-fn camera_remove_clears_only_bound_rows_and_roundtrips_in_one_step() {
+fn camera_removal_requires_explicit_unlink_and_preserves_undo_steps() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
     let camera = Camera3D { projection: CameraProjection::Orthographic, far: 345.0, ..Default::default() };
@@ -92,34 +105,50 @@ fn camera_remove_clears_only_bound_rows_and_roundtrips_in_one_step() {
     state.select_entity(Some(overlay), &app);
     state.locked_entities.insert(base.to_bits());
     let before = history(&app);
-    state.scene_dirty = false;
-    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
-    assert_eq!(history(&app), before);
-    assert!(!state.scene_dirty && app.world.get::<Camera3D>(overlay).is_some());
+    remove_blocked(&mut state, &mut app, CompKind::Camera, "Camera Stack uses this camera");
     state.locked_entities.remove(&base.to_bits());
-    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
-    assert_eq!(history(&app), before + 1);
-    assert!(app.world.get::<Camera3D>(overlay).is_none());
-    assert_eq!(app.world.get::<CameraStack2D>(base).unwrap().overlays, [extra]);
-    state.undo(&mut app).unwrap();
+    remove_blocked(&mut state, &mut app, CompKind::Camera, "Camera Stack uses this camera");
     assert_eq!(app.world.get::<Camera3D>(overlay), Some(&camera));
     assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+    let unlinked = CameraStack2D { overlays: vec![extra], ..stack.clone() };
+    state.commit_tx(&mut app, TransactionBatch::set_camera_stack_2d(base, Some(unlinked.clone()))).unwrap();
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    assert_eq!(history(&app), before + 2);
+    assert!(app.world.get::<Camera3D>(overlay).is_none());
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&unlinked));
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<Camera3D>(overlay), Some(&camera));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&unlinked));
     state.redo(&mut app).unwrap();
     assert!(app.world.get::<Camera3D>(overlay).is_none());
     state.undo(&mut app).unwrap();
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
 
     state.select_entity(Some(base), &app);
     app.world.entity_mut(base).insert(target.clone());
-    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    remove_blocked(&mut state, &mut app, CompKind::Camera, "Switch to Main Display first");
+    assert_eq!(app.world.get::<CameraTargetTexture>(base), Some(&target));
+    command(&mut state, &mut app, CompKind::Camera, crate::render_texture_actions::CAMERA_MENU_MAIN_DISPLAY);
     assert!(app.world.get::<CameraTargetTexture>(base).is_none());
-    assert!(app.world.get::<CameraStack2D>(base).is_none());
+    remove_blocked(&mut state, &mut app, CompKind::Camera, "Camera Stack uses this camera");
+    let empty = CameraStack2D { overlays: Vec::new(), ..stack.clone() };
+    state.commit_tx(&mut app, TransactionBatch::set_camera_stack_2d(base, Some(empty.clone()))).unwrap();
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Remove");
+    assert_eq!(history(&app), before + 3);
+    assert!(app.world.get::<Camera3D>(base).is_none() && app.world.get::<CameraStack2D>(base).is_none());
     let document = me_scene::capture_scene_document(&mut app.world, "Removed");
     let record = document.entities.iter().find(|r| r.stable_id == 14101).unwrap();
     assert!(record.camera.is_none() && record.camera_stack_2d.is_none() && record.camera_target_texture.is_none());
     state.undo(&mut app).unwrap();
     assert_eq!(app.world.get::<Camera3D>(base), Some(&camera));
-    assert_eq!(app.world.get::<CameraTargetTexture>(base), Some(&target));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&empty));
+    assert!(app.world.get::<CameraTargetTexture>(base).is_none());
+    state.undo(&mut app).unwrap();
     assert_eq!(app.world.get::<CameraStack2D>(base), Some(&stack));
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<CameraTargetTexture>(base), Some(&target));
+    assert_eq!(history(&app), before);
 }
 
 #[test]
