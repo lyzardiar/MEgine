@@ -163,6 +163,7 @@ fn batch_move_rejects_invalid_selection_and_rolls_back_when_member_is_lost() {
     assert_eq!(position(&app, a), Vec3::ZERO);
     assert_eq!(position(&app, b), Vec3::X * 1e20);
 
+    state.set_scene_2d(true, &mut app);
     for mode in [GizmoMode::Rotate, GizmoMode::Scale] {
         state.gizmo_mode = mode;
         assert!(!super::super::handles_visible(&state, &app, b));

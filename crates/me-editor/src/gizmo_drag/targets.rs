@@ -2,13 +2,14 @@ use crate::{inspector_panel::prefab::prefab_ops::nested_placement_locked, state:
 use me_app::App;
 use me_base::{Mat3, Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, WorldTransform};
-use std::collections::HashSet;
+use std::{cell::Cell, collections::HashSet};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Target {
     entity: Entity,
     parent: Option<Entity>,
     pub initial: LocalTransform,
+    preview: Cell<LocalTransform>,
     pub position: Vec3,
     world_to_parent: Mat3,
     parent_rotation: Quat,
@@ -24,7 +25,7 @@ impl Target {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct Targets {
     selection: Vec<Entity>,
     roots: Vec<Target>,
@@ -46,7 +47,7 @@ pub(crate) fn world_rotation(app: &App, entity: Entity) -> Option<Quat> {
 }
 
 fn available(state: &EditorState, app: &App, e: Entity) -> bool {
-    !state.locked_entities.contains(&e.to_bits()) && app.world.get::<LocalTransform>(e).is_some()
+    state.scene_pickable(e) && EditorState::is_entity_active(app, e) && app.world.get::<LocalTransform>(e).is_some()
         && !crate::timeline_panel::preview::current(state).is_some_and(|p| p.owner == e)
         && !crate::polygon_vertices::is_editing(state, app, e)
 }
@@ -71,7 +72,7 @@ impl Targets {
             if moves && nested_placement_locked(app, entity, "transform.translation") { return None; }
             let initial = *app.world.get::<LocalTransform>(entity)?;
             let position = app.world.get::<WorldTransform>(entity)?.translation();
-            if !position.is_finite() || !initial.rotation_quat().is_normalized() { return None; }
+            if !position.is_finite() || !initial.rotation_quat().is_normalized() || !initial.scale_vec().is_finite() { return None; }
             let mut world_to_parent = Mat3::IDENTITY;
             let mut parent_rotation = Quat::IDENTITY;
             if let Some(p) = parent {
@@ -84,31 +85,35 @@ impl Targets {
                     if !world_to_parent.is_finite() { return None; }
                 }
             }
-            roots.push(Target { entity, parent, initial, position, world_to_parent, parent_rotation });
+            roots.push(Target { entity, parent, initial, preview: Cell::new(initial), position, world_to_parent, parent_rotation });
         }
         (!roots.is_empty()).then(|| Self { selection: selection.to_vec(), roots, playing: state.is_playing })
     }
 
     pub fn valid(&self, state: &EditorState, app: &App) -> bool {
-        self.selection == state.selected_entities() && state.is_playing == self.playing
+        self.selection == state.selected_entities() && state.is_playing == self.playing && !state.is_paused
             && self.selection.iter().all(|&e| available(state, app, e))
-            && self.roots.iter().all(|target| app.world.get::<ParentEntity>(target.entity).map(|p| p.0) == target.parent)
+            && self.roots.iter().all(|target| app.world.get::<ParentEntity>(target.entity).map(|p| p.0) == target.parent
+                && app.world.get::<LocalTransform>(target.entity) == Some(&target.preview.get()))
     }
 
     pub fn restore(&self, app: &mut App) {
         for target in &self.roots {
-            if let Some(mut tr) = app.world.get_mut::<LocalTransform>(target.entity) { *tr = target.initial; }
+            if let Some(mut tr) = app.world.get_mut::<LocalTransform>(target.entity) && *tr == target.preview.get() {
+                *tr = target.initial;
+                target.preview.set(target.initial);
+            }
         }
     }
 
-    pub fn preview(&self, app: &mut App, change: impl Fn(&Target) -> LocalTransform) -> bool {
+    pub fn preview(&self, app: &mut App, change: impl Fn(&Target) -> LocalTransform) {
         for target in &self.roots {
             let next = change(target);
-            if !next.translation.iter().chain(&next.rotation).chain(&next.scale).all(|v| v.is_finite()) { return false; }
-            let Some(mut tr) = app.world.get_mut::<LocalTransform>(target.entity) else { return false; };
+            if !next.translation.iter().chain(&next.rotation).chain(&next.scale).all(|v| v.is_finite()) { self.restore(app); return; }
+            let Some(mut tr) = app.world.get_mut::<LocalTransform>(target.entity) else { self.restore(app); return; };
             *tr = next;
+            target.preview.set(next);
         }
-        true
     }
 
     pub fn finish(&self, state: &mut EditorState, app: &mut App) {

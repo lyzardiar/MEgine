@@ -104,24 +104,42 @@ fn gizmo_moves_overlapping_roots_once_and_restores_on_interrupt() {
 }
 
 #[test]
+fn group_scale_keeps_an_external_edit_and_restores_only_owned_previews() {
+    let (mut p, [a, b, ..]) = fixture();
+    let original = p.transform(a);
+    p.state.gizmo_mode = GizmoMode::Scale;
+    press(&mut p, GizmoAxis::All, Vec3::ZERO);
+    p.drag(p.input.cursor_px, 62.5);
+    assert_ne!(p.transform(a), original);
+    let external = LocalTransform::from_translation(Vec3::Y * 7.0);
+    *p.app.world.get_mut::<LocalTransform>(b).unwrap() = external;
+    p.release();
+    assert_eq!(p.transform(a), original);
+    assert_eq!(p.transform(b), external);
+    assert_eq!(p.history(), (0, 0));
+}
+
+#[test]
 fn rotate_y_and_scale_preserve_signed_axes_and_respect_the_pivot() {
     for pivot in [HandlePivot::Center, HandlePivot::Pivot] {
         let (mut p, [a, b, ..]) = fixture();
         p.state.handle_pivot = pivot;
-        p.state.gizmo_mode = GizmoMode::Rotate;
+        p.tap(KeyCode::KeyE);
+        assert_eq!(p.state.gizmo_mode, GizmoMode::Rotate);
         let poses = [a, b].map(|e| (position(&p, e), world_rotation(&p.app, e).unwrap(), p.transform(e).scale_vec()));
         let (vp, origin, start) = press(&mut p, GizmoAxis::Y, (Vec3::X + Vec3::Z).normalize() * 0.92);
         p.input.modifiers = ModifiersState::CONTROL;
         move_to(&mut p, vp, origin + Quat::from_rotation_y(28f32.to_radians()) * (start - origin));
-        p.input.modifiers = ModifiersState::empty();
         p.release();
+        p.input.modifiers = ModifiersState::empty();
         let delta = Quat::from_rotation_y(30f32.to_radians());
         for (e, (pos, rot, _)) in [a, b].into_iter().zip(poses) {
             close(position(&p, e), if pivot == HandlePivot::Center { delta * pos } else { pos });
             close(world_rotation(&p.app, e).unwrap() * Vec3::Z, delta * rot * Vec3::Z);
         }
         p.state.undo(&mut p.app).unwrap();
-        p.state.gizmo_mode = GizmoMode::Scale;
+        p.tap(KeyCode::KeyR);
+        assert_eq!(p.state.gizmo_mode, GizmoMode::Scale);
         press(&mut p, GizmoAxis::All, Vec3::ZERO);
         p.drag(p.input.cursor_px, 62.5);
         p.release();
@@ -131,6 +149,26 @@ fn rotate_y_and_scale_preserve_signed_axes_and_respect_the_pivot() {
         }
         assert_eq!(p.history(), (1, 0));
     }
+}
+
+#[test]
+fn local_pivots_use_the_same_world_axis_on_the_outer_view_ring() {
+    let (mut p, [a, b, ..]) = fixture();
+    p.state.handle_space = HandleSpace::Local;
+    p.state.handle_pivot = HandlePivot::Pivot;
+    p.state.gizmo_mode = GizmoMode::Rotate;
+    let before = [a, b].map(|e| (position(&p, e), world_rotation(&p.app, e).unwrap()));
+    let axis = (p.state.scene_camera_pose().0 - before[0].0).normalize();
+    let radial = axis.cross(Vec3::Y).normalize() * me_render::gizmo::VIEW_RING_RADIUS;
+    let (vp, origin, start) = press(&mut p, GizmoAxis::All, radial);
+    let turn = Quat::from_axis_angle(axis, 0.38);
+    move_to(&mut p, vp, origin + turn * (start - origin));
+    p.release();
+    for (e, (pos, rot)) in [a, b].into_iter().zip(before) {
+        close(position(&p, e), pos);
+        close(world_rotation(&p.app, e).unwrap() * Vec3::X, turn * rot * Vec3::X);
+    }
+    assert_eq!(p.history(), (1, 0));
 }
 
 #[test]

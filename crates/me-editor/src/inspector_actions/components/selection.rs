@@ -107,7 +107,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
 pub(super) fn insert(state: &mut EditorState, app: &mut App, entities: Vec<Entity>, kind: Kind, value: Value, verb: &str) {
     let edits = entities.into_iter().filter(|&e| !exists(app, e, kind)).map(|e| (e, value.clone().section(kind, app, e))).collect();
     if !commit_components(state, app, kind, edits, verb) { return; }
-    if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.scene_is_2d = true; }
+    if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) { state.set_scene_2d(true, app); }
     if requires_rect(kind) { state.set_rect_tool(true); }
 }
 

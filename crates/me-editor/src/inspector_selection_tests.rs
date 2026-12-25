@@ -87,6 +87,65 @@ fn scene_selection_frames_rotated_overlay_controls_and_sprites_together() {
     assert!(group.abs_diff_eq((centers[0] + centers[1]) * 0.5, 1e-4));
 }
 
+#[test]
+fn scene_selection_view_commands_apply_to_the_group_and_respect_locked_members() {
+    use crate::{context_menus::build_scene_context_menu, control_actions::handle_unity_command, menu_engine::MenuEntry, selection::Selection};
+    use me_base::Vec3;
+    let mut p = Probe::empty(320.0);
+    let (a, b) = (p.entity, p.object("Other"));
+    let initial = [LocalTransform::IDENTITY, LocalTransform::from_translation(Vec3::X * 2.0)];
+    for (entity, transform) in [a, b].into_iter().zip(initial) { p.app.world.entity_mut(entity).insert(transform); }
+    p.app.tick_edit_only();
+    p.state.set_scene_2d(false, &mut p.app);
+    p.state.select_entities(Selection::group(vec![a, b]), &p.app);
+    let target = Vec3::new(5.0, 7.0, 9.0);
+    p.state.cam_target = target;
+    p.state.scene_ctx_ground = Some(target);
+    let enabled = |p: &Probe, name: &str| build_scene_context_menu(&p.app, &p.state).iter()
+        .any(|item| matches!(item, MenuEntry::Item { id, enabled: true, .. } if id == name));
+    assert!(enabled(&p, "MoveToViewBtn"));
+    assert!(enabled(&p, "AlignWithViewBtn"));
+    assert!(!enabled(&p, "SceneCtx_MoveHere"));
+    assert!(handle_unity_command("MoveToViewBtn", &mut p.state, &mut p.app, None));
+    assert_eq!(p.transform(a).translation, (target - Vec3::X * 2.0).to_array());
+    assert_eq!(p.transform(b).translation, target.to_array());
+    assert_eq!(p.history(), (1, 0));
+    p.state.undo(&mut p.app).unwrap();
+    assert_eq!([p.transform(a), p.transform(b)], initial);
+    p.state.locked_entities.insert(a.to_bits());
+    assert!(!enabled(&p, "MoveToViewBtn"));
+    assert!(!enabled(&p, "AlignWithViewBtn"));
+    assert!(handle_unity_command("AlignWithViewBtn", &mut p.state, &mut p.app, None));
+    assert_eq!([p.transform(a), p.transform(b)], initial);
+    assert_eq!(p.history(), (0, 1));
+}
+
+#[test]
+fn scene_selection_preserves_group_gizmos_in_3d_and_returns_to_translate_in_2d() {
+    use me_render::GizmoMode;
+    let mut p = Probe::empty(320.0);
+    let other = p.object("Other");
+    for mode in [GizmoMode::Rotate, GizmoMode::Scale] {
+        p.state.set_scene_2d(false, &mut p.app);
+        p.state.select_entity(Some(p.entity), &p.app);
+        p.state.select_scene_gizmo(mode, &mut p.app);
+        p.state.toggle_entity_selection(other, &p.app);
+        assert_eq!(p.state.gizmo_mode, mode);
+        p.state.set_scene_2d(true, &mut p.app);
+        assert_eq!(p.state.gizmo_mode, GizmoMode::Translate);
+        p.state.select_entity(Some(p.entity), &p.app);
+        p.state.select_scene_gizmo(mode, &mut p.app);
+        p.state.toggle_entity_selection(other, &p.app);
+        assert_eq!(p.state.gizmo_mode, GizmoMode::Translate);
+    }
+    p.state.set_scene_2d(false, &mut p.app);
+    p.state.select_scene_gizmo(GizmoMode::Scale, &mut p.app);
+    p.command("P2AddCircle");
+    assert!(p.state.scene_is_2d);
+    assert_eq!(p.state.gizmo_mode, GizmoMode::Translate);
+    assert!([p.entity, other].iter().all(|&entity| p.app.world.get::<me_physics::Collider2D>(entity).is_some()));
+}
+
 fn text<'a>(tree: &'a UiTree, id: &str) -> &'a str {
     let WidgetKind::Label { text, .. } = &node(tree, id).kind else { panic!("{id}") };
     text

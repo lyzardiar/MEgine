@@ -21,7 +21,7 @@ pub(crate) fn single_target(id: &str) -> bool {
         "HierCopyPathBtn" | "HierRenameBtn" | "HierSelectChildrenBtn"
         | "HierToggleVisibility" | "HierTogglePicking"
         | "CreateChildBtn" | "SavePrefabBtn"
-        | "ToggleActiveBtn" | "AlignWithViewBtn" | "MoveToViewBtn" | "SceneCtx_MoveHere"
+        | "ToggleActiveBtn" | "SceneCtx_MoveHere"
         | "SceneCtx_DuplicateHit" | "SceneCtx_DeleteHit")
 }
 
@@ -114,8 +114,14 @@ impl EditorState {
     fn apply_multi_selection_view_defaults(&mut self) {
         if self.multi_selected() {
             self.set_rect_tool(false);
-            if self.gizmo_mode != GizmoMode::View { self.gizmo_mode = GizmoMode::Translate; }
+            self.apply_2d_multi_selection_gizmo();
             self.status_message = format!("{} GameObjects selected", self.selected_entities().len());
+        }
+    }
+
+    pub(crate) fn apply_2d_multi_selection_gizmo(&mut self) {
+        if self.scene_is_2d && self.multi_selected() && matches!(self.gizmo_mode, GizmoMode::Rotate | GizmoMode::Scale) {
+            self.gizmo_mode = GizmoMode::Translate;
         }
     }
 

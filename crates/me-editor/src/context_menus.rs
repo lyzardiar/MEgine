@@ -328,7 +328,7 @@ pub fn build_scene_context_menu(app: &App, state: &EditorState) -> Vec<MenuEntry
         item_ex("SceneCtx_SelectHit", Some(ic::MOUSE_POINTER_2), hit_label, "", hit.is_some(), false),
         MenuEntry::Separator,
         item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
-        item_ex("SceneCtx_MoveHere", Some(ic::LOCATE_FIXED), "Move Selected Here", "", can_move && has_point, false),
+        item_ex("SceneCtx_MoveHere", Some(ic::LOCATE_FIXED), "Move Selected Here", "", can_move && !state.multi_selected() && has_point, false),
         item_ex("MoveToViewBtn", None, "Move Selected To View", "Ctrl+Alt+F", can_move, false),
         item_ex("AlignWithViewBtn", Some(ic::COMPASS), "Align Selected With View", "Ctrl+Shift+F", can_move, false),
         MenuEntry::Separator,

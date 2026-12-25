@@ -619,10 +619,7 @@ impl EditorInputController {
         }
         let in_project = matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets);
         let scene_shortcuts = !in_project && state.focus_panel != FocusPanel::Game && state.open_menu == OpenMenu::None;
-        if pressed && scene_shortcuts && state.multi_selected()
-            && (matches!(code, KeyCode::Backspace | KeyCode::F2)
-                || ctrl && code == KeyCode::KeyF && (alt || shift))
-        {
+        if pressed && scene_shortcuts && state.multi_selected() && matches!(code, KeyCode::Backspace | KeyCode::F2) {
             state.block_single_entity_action();
             return;
         }

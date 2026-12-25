@@ -4,7 +4,6 @@
 mod targets;
 pub(crate) use targets::{move_to_view, world_rotation};
 use crate::state::{EditorState, HandlePivot, HandleSpace};
-use std::sync::Arc;
 use me_app::App;
 use me_base::{Mat3, Quat, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, World, WorldTransform};
@@ -43,7 +42,7 @@ pub struct GizmoDragState {
     batch: Option<batch_move::BatchMove>,
     batch_plane_per_pixel: Option<Vec2>,
     start_cursor_y: f32,
-    targets: Option<Arc<targets::Targets>>,
+    targets: Option<Box<targets::Targets>>,
     handle_length: f32,
     center: bool,
     local: bool,
@@ -127,7 +126,7 @@ fn scale_component(parent: Mat3, inverse: Mat3, rotation: Quat, axis: Vec3) -> O
 }
 
 pub(crate) fn block_multi_transform_tool(state: &mut EditorState) -> bool {
-    if !state.multi_selected() { return false; }
+    if !state.scene_is_2d || !state.multi_selected() { return false; }
     state.status_message = batch_move::ONLY_MOVE.into();
     true
 }
@@ -141,7 +140,7 @@ pub(crate) fn visible_owner(state: &EditorState, app: &App, entity: Entity) -> b
 
 pub(crate) fn handles_visible(state: &EditorState, app: &App, entity: Entity) -> bool {
     visible_owner(state, app, entity) && state.gizmo_mode != GizmoMode::View && !state.rect_tool && state.tile_brush.mode().is_none()
-        && (!state.multi_selected() || state.gizmo_mode == GizmoMode::Translate && !state.is_playing && !state.is_paused)
+        && (!state.multi_selected() || !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && (!state.scene_is_2d || state.gizmo_mode == GizmoMode::Translate))
         && !state.tools.frame_dbg.frozen(0)
         && !crate::inspector_components::physics_3d::joint_tool::tool_active(state)
         && !crate::polygon_vertices::is_editing(state, app, entity)
@@ -252,7 +251,7 @@ pub(crate) fn begin_gizmo_press(
     } else { None };
     let targets = if !state.scene_is_2d && state.multi_selected() {
         match targets::Targets::capture(state, app, center || state.gizmo_mode == GizmoMode::Translate) {
-            Some(targets) => Some(Arc::new(targets)),
+            Some(targets) => Some(Box::new(targets)),
             None => return Some(Err("Selection contains locked or invalid transforms.")),
         }
     } else { None };
@@ -398,12 +397,14 @@ pub fn apply_gizmo_drag(
             }
             GizmoMode::Rotate => {
                 let Some(current) = compute_ring_angle(ray, drag.origin, drag.basis_rot, drag.axis, drag.ring_radius) else { return };
-                let angle = state.snap_angle_rad(current - drag.start_angle, force_snap);
-                let rotation = Quat::from_axis_angle(axis_dir, angle);
+                let delta = current - drag.start_angle;
+                let angle = state.snap_angle_rad(delta.sin().atan2(delta.cos()), force_snap);
+                let view_ring = drag.axis == GizmoAxis::All;
+                let rotation = Quat::from_axis_angle(if view_ring { drag.basis_rot * Vec3::Z } else { axis_dir }, angle);
                 targets.preview(app, |t| {
                     let mut next = t.initial;
                     if angle == 0.0 { return next; }
-                    next.rotation = if drag.local && !drag.center {
+                    next.rotation = if drag.local && !drag.center && !view_ring {
                         (t.initial.rotation_quat() * Quat::from_axis_angle(drag.axis.unit(), angle)).normalize().to_array()
                     } else { t.rotate_world(rotation) };
                     if drag.center {
@@ -418,7 +419,7 @@ pub fn apply_gizmo_drag(
                     let (current, _) = ray_line_closest(ray, drag.origin, axis_dir);
                     (current - drag.start_param) / drag.handle_length
                 };
-                let delta = state.snap_val(delta, force_snap) * drag.axis.unit();
+                let delta = state.snap_val(delta, force_snap).clamp(-0.95, 19.0) * drag.axis.unit();
                 targets.preview(app, |t| {
                     let mut next = t.initial;
                     next.scale = (t.initial.scale_vec() * (Vec3::ONE + delta)).to_array();
@@ -826,7 +827,7 @@ mod tests {
             if key == Some(KeyCode::KeyD) {
                 let copy = state.selected.unwrap();
                 assert_ne!(copy, owner);
-                assert_eq!(app.world.get::<LocalTransform>(copy).unwrap().translation, [1.2, 0.0, 0.0]);
+                assert_eq!(app.world.get::<LocalTransform>(copy), Some(&LocalTransform::IDENTITY));
             }
         }
     }

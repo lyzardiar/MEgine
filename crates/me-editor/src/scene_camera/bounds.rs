@@ -38,14 +38,18 @@ pub(crate) fn selection(state: &EditorState, app: &App, entities: &[Entity]) -> 
     (center.is_finite() && half.is_finite()).then_some((center, half))
 }
 
-pub(super) fn focus(state: &mut EditorState, app: &mut App) {
+pub(super) fn focus(state: &mut EditorState, app: &mut App) -> bool {
     let selected = state.selected_entities();
-    if selected.is_empty() { return; }
+    if selected.is_empty() { return false; }
     // A freshly grouped empty parent should frame its contents as well as its pivot.
     let descendants = selected.iter().any(|&e| app.world.get::<MeshRenderer>(e).is_none())
         .then(|| me_scene::selected_subtrees(&mut app.world, selected));
-    let rows = descendants.as_deref().filter(|list| list.len() > selected.len()).unwrap_or(selected);
-    let Some((center, half)) = selection(state, app, rows) else { return; };
+    let rows = match descendants.as_deref() {
+        Some(rows) if rows.len() > selected.len() => rows,
+        _ if selected.len() > 1 => selected,
+        _ => return false,
+    };
+    let Some((center, half)) = selection(state, app, rows) else { return false; };
     let [w, h] = state.sorting_scene.viewport.get().unwrap_or([16.0, 9.0]);
     let aspect = (w / h.max(1.0)).max(0.25);
     let radius = half.length();
@@ -55,9 +59,10 @@ pub(super) fn focus(state: &mut EditorState, app: &mut App) {
             let tan = (state.scene_cam_fov.clamp(1.0, 179.0).to_radians() * 0.5).tan() * aspect.min(1.0);
             radius * (1.08 / tan.atan().sin()).max(2.35)
         };
-    if !distance.is_finite() { return; }
+    if !distance.is_finite() { return false; }
     state.cam_target = center;
     state.cam_distance = distance.clamp(1.6, 300.0);
     state.apply_camera_to_world(app);
     state.log("INFO", "Framed selection");
+    true
 }

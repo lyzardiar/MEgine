@@ -202,6 +202,7 @@ impl EditorState {
             self.set_rect_tool(false);
         }
         self.scene_is_2d = enabled;
+        self.apply_2d_multi_selection_gizmo();
     }
 
     pub(crate) fn set_camera_preset(&mut self, axis: Option<SceneAxisView>, app: &mut App) {
@@ -219,10 +220,7 @@ impl EditorState {
     pub fn focus_selected(&mut self, app: &mut App) {
         crate::panels::hierarchy_order::reveal_selection(app, self);
         if crate::rect_tool::focus(self, app) { return; }
-        if self.multi_selected() {
-            bounds::focus(self, app);
-            return;
-        }
+        if bounds::focus(self, app) || self.multi_selected() { return; }
         let Some(entity) = self.selected else { return };
         let Some(world) = focus_matrix(&app.world, entity) else { return };
         let bounds = app.world.get::<me_render::MeshRenderer>(entity)
@@ -273,14 +271,19 @@ impl EditorState {
     }
 
     pub fn align_selected_with_view(&mut self, app: &mut App) {
-        if self.multi_selected() { crate::gizmo_drag::move_to_view(self, app, true); return; }
+        if self.multi_selected() { self.move_group_in_view(app, true); return; }
         let (position, rotation) = self.scene_camera_pose();
         self.move_selected_world(app, position, Some(rotation), "Align With View");
     }
 
     pub fn move_selected_to_view(&mut self, app: &mut App) {
-        if self.multi_selected() { crate::gizmo_drag::move_to_view(self, app, false); return; }
+        if self.multi_selected() { self.move_group_in_view(app, false); return; }
         self.move_selected_world(app, self.cam_target, None, "Move To View");
+    }
+
+    fn move_group_in_view(&mut self, app: &mut App, align: bool) {
+        if let Err(reason) = self.selected_roots(app) { self.status_message = reason.into(); return; }
+        crate::gizmo_drag::move_to_view(self, app, align);
     }
 
     pub(crate) fn scene_context_position(&self) -> Option<Vec3> {
@@ -300,13 +303,14 @@ impl EditorState {
     }
 
     pub(crate) fn can_move_selected_in_view(&self, app: &App) -> bool {
-        !self.multi_selected() && !self.is_playing && self.selected.is_some_and(|entity| {
+        if self.multi_selected() { return self.selected_roots(app).is_ok(); }
+        !self.is_playing && self.selected.is_some_and(|entity| {
             self.scene_pickable(entity) && app.world.get::<LocalTransform>(entity).is_some()
         })
     }
 
     fn move_selected_world(&mut self, app: &mut App, position: Vec3, rotation: Option<Quat>, label: &str) {
-        if !self.can_move_selected_in_view(app) { return; }
+        if self.multi_selected() || !self.can_move_selected_in_view(app) { return; }
         let Some(entity) = self.selected else { return };
         let original = *app.world.get::<LocalTransform>(entity).unwrap();
         let parent = match app.world.get::<ParentEntity>(entity) {
