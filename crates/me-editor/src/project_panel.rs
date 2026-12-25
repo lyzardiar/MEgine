@@ -9,7 +9,7 @@ use crate::panels::{asset_icon, set_scroll_max, split_ext};
 use crate::state::{
     AssetFavorite, AssetTypeFilter, DiskAssetEntry, EditorState, FocusPanel, FocusedInput, OpenMenu,
 };
-use crate::theme_ext::pk;
+use crate::theme_ext::{hex, pk, with_alpha};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
@@ -37,8 +37,8 @@ mod tests;
 #[path = "project_panel/menu_entry_replay_tests.rs"]
 mod menu_entry_replay_tests;
 
-const BAR_H: f32 = 32.0;
-const FOOT_H: f32 = 26.0;
+const BAR_H: f32 = 28.0;
+const FOOT_H: f32 = 22.0;
 pub const ZOOM_MIN: f32 = 32.0;
 pub const ZOOM_MAX: f32 = 112.0;
 pub const LIST_MODE_ZOOM: f32 = 40.0;
@@ -89,7 +89,7 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
     let pane = tree.spawn(
         "ProjectFolders",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(h), gap: 0.0, pad: Some([0.0, 2.0, 0.0, 0.0]), corner_radius: 0.0, clip_children: true, flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Column, width: Some(width), height: Some(h), gap: 0.0, pad: Some([0.0, 2.0, 0.0, 0.0]), corner_radius: 0.0, fill_color: pk::ZEBRA, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
     let focused_panel = state.focus_panel == FocusPanel::Project;
     let favorites = FOLDER_FAVORITES;
@@ -109,9 +109,9 @@ fn build_folder_pane(tree: &mut UiTree, state: &EditorState, width: f32, h: f32)
     let end = start + (height / ROW_H).ceil() as usize;
     if start == 0 {
         let fav_hdr = kit::row(tree, "ProjFavHeader", ROW_H, 4.0, [8.0, 6.0]);
-        let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 12.5, pk::IC_DB);
+        let i = kit::icon(tree, "ProjFavHeader::ic", ic::STAR, 12.0, pk::MUTED);
         tree.add_child(fav_hdr, i);
-        let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 12.0, pk::HI, FontKind::SansSemibold);
+        let t = kit::text_grow(tree, "ProjFavHeader::lbl", "Favorites", 11.5, pk::TEXT, FontKind::SansSemibold);
         tree.add_child(fav_hdr, t);
         tree.add_child(pane, fav_hdr);
     }
@@ -222,8 +222,8 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let navigation_width = 3.0 * pathnav::BUTTON_WIDTH + 3.0 * 5.0;
     let crumb_width = if compact { w - 16.0 - navigation_width }
         else { w - 16.0 - navigation_width - 3.0 * 24.0 - 5.0 * 5.0 - kit::text_btn_width(filt_lbl, true, true) - search_width };
-    let bar = kit::row(tree, "ProjectBar", BAR_H, 5.0, [8.0, 8.0]);
-    let tools = if compact { kit::row(tree, "ProjectFilterBar", BAR_H, 5.0, [8.0, 8.0]) } else { bar };
+    let bar = toolbar_row(tree, "ProjectBar");
+    let tools = if compact { toolbar_row(tree, "ProjectFilterBar") } else { bar };
     pathnav::attach_buttons(tree, state, bar);
     let add = kit::icon_btn(tree, state, "ProjCreateBtn", ic::PLUS, 24.0, 15.0, state.open_menu == OpenMenu::ProjectCreate, pk::TEXT);
     tree.add_child(tools, add);
@@ -345,7 +345,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     tree.add_child(main, bar);
     if compact { tree.add_child(main, tools); }
     if narrow_search {
-        let search_bar = kit::row(tree, "ProjectSearchBar", BAR_H, 5.0, [8.0, 8.0]);
+        let search_bar = toolbar_row(tree, "ProjectSearchBar");
         tree.add_child(search_bar, sbox);
         tree.add_child(main, search_bar);
     }
@@ -392,6 +392,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     let l2 = kit::hline(tree, "ProjectFoot::line");
     tree.add_child(main, l2);
     let foot = kit::row(tree, "ProjectFoot", FOOT_H, 6.0, [12.0, 10.0]);
+    tree.set_style(foot, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(foot).unwrap().style });
     if let Some(folders) = resizing {
         let mut message = format!("Folders {folders:.0} px   ·   Assets {w:.0} px");
         if w >= 350.0 { message.push_str("      Esc to cancel"); }
@@ -404,7 +405,7 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     if selected_count > 0 {
         let label = kit::text_grow(tree, "ProjectFoot::path", &format!("{selected_count} selected"), 12.0, pk::HI, FontKind::SansSemibold);
         tree.add_child(foot, label);
-        let copy = kit::icon_btn(tree, state, "ProjCopyPathsBtn", ic::COPY, 22.0, 13.0, false, pk::TEXT);
+        let copy = kit::icon_btn(tree, state, "ProjCopyPathsBtn", ic::COPY, 20.0, 13.0, false, pk::TEXT);
         tree.get_mut(copy).unwrap().accessible_label = Some(format!("Copy paths for {selected_count} selected items"));
         tree.add_child(foot, copy);
     } else if selection::has_foreign_target(state) {
@@ -427,14 +428,20 @@ fn build_project_main(tree: &mut UiTree, state: &EditorState, w: f32, h: f32, re
     main
 }
 
+fn toolbar_row(tree: &mut UiTree, name: &str) -> UiNodeId {
+    let row = kit::row(tree, name, BAR_H, 5.0, [8.0, 8.0]);
+    tree.set_style(row, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(row).unwrap().style });
+    row
+}
+
 fn build_zoom_controls(tree: &mut UiTree, state: &EditorState, foot: UiNodeId) {
     let lb = kit::icon_btn(tree, state, "ProjZoomList", ic::LIST, 20.0, 13.0, state.project_zoom < LIST_MODE_ZOOM, pk::MUTED);
     tree.add_child(foot, lb);
     let t = ((state.project_zoom - ZOOM_MIN) / (ZOOM_MAX - ZOOM_MIN)).clamp(0.0, 1.0);
     let slider = tree.spawn("Slider_ProjZoom", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(16.0), corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
     tree.get_mut(slider).unwrap().accessible_label = Some("Resize thumbnails (Ctrl + wheel)".to_owned());
-    let track = tree.spawn("Slider_ProjZoom::track", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(2.0), corner_radius: 1.0, fill_color: pk::INPUT_BORDER, absolute_pos: Some([0.0, 7.0]), ..Default::default() });
-    let thumb = tree.spawn("Slider_ProjZoom::thumb", WidgetKind::Panel, UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, absolute_pos: Some([t * 84.0, 2.0]), ..Default::default() });
+    let track = tree.spawn("Slider_ProjZoom::track", WidgetKind::Panel, UiStyle { width: Some(96.0), height: Some(4.0), corner_radius: 2.0, fill_color: pk::INPUT, border_width: 1.0, border_color: pk::LINE, absolute_pos: Some([0.0, 6.0]), ..Default::default() });
+    let thumb = tree.spawn("Slider_ProjZoom::thumb", WidgetKind::Panel, UiStyle { width: Some(10.0), height: Some(10.0), corner_radius: 5.0, fill_color: pk::TEXT, absolute_pos: Some([t * 86.0, 3.0]), ..Default::default() });
     tree.add_child(slider, track);
     tree.add_child(slider, thumb);
     tree.add_child(foot, slider);
@@ -529,17 +536,39 @@ fn project_asset_keyboard_focus(state: &EditorState, path: &std::path::Path) -> 
     matches!(&state.project_keyboard_cursor, Some(rows::Cursor::Asset(cursor)) if cursor == path)
 }
 
+fn attach_unity_folder(tree: &mut UiTree, thumb: UiNodeId, id: &str, z: f32, icon_col: [f32; 4], selected: bool, focused_panel: bool) {
+    let fw = (z * 0.78).round().max(20.0);
+    let fh = (z * 0.60).round().max(15.0);
+    let ox = ((z - fw) * 0.5).floor();
+    let oy = ((z - fh) * 0.5 + 2.0).floor();
+    let tab_w = (fw * 0.42).round();
+    let tab_h = (fh * 0.22).round().max(5.0);
+    let tex = icon_col == pk::IC_FOLDER_TEX;
+    let back_col = if tex { hex(0x647688) } else { hex(0x727272) };
+    let front_col = if selected {
+        if focused_panel { hex(0xA6B8CC) } else { hex(0xA6A6A6) }
+    } else if tex { hex(0x8398AD) } else { hex(0x949494) };
+    let outline = hex(0x282828);
+    let part = |tree: &mut UiTree, name: &str, pos: [f32; 2], w: f32, h: f32, r: f32, fill: [f32; 4], bw: f32, bc: [f32; 4]| {
+        let node = tree.spawn(format!("{id}::folder_{name}"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some(pos), width: Some(w), height: Some(h), corner_radius: r,
+            fill_color: fill, border_width: bw, border_color: bc, hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(thumb, node);
+    };
+    part(tree, "tab", [ox, oy], tab_w, tab_h + 4.0, 2.5, back_col, 1.0, outline);
+    part(tree, "back", [ox, oy + tab_h - 1.0], fw, fh - tab_h + 1.0, 2.5, back_col, 1.0, outline);
+    part(tree, "front", [ox, oy + tab_h + 2.0], fw, (fh - tab_h - 2.0).max(6.0), 2.5, front_col, 1.0, outline);
+    part(tree, "bevel", [ox + 2.0, oy + tab_h + 3.0], (fw - 4.0).max(2.0), 1.0, 0.0, with_alpha(pk::WHITE, 0.18), 0.0, pk::CLEAR);
+}
+
 fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEntry, z: f32, focused_panel: bool) -> UiNodeId {
     let id = format!("ProjItem_{i}");
     let selected = project_asset_highlight(state, &e.path);
+    let hov = state.hovered == id;
+    let kb_focus = project_asset_keyboard_focus(state, &e.path);
     let renaming = state.focused_input == FocusedInput::ProjectRename && state.rename_asset_path.as_ref() == Some(&e.path);
-    let fill = if selected {
-        if focused_panel { pk::SEL } else { pk::SEL_UNFOCUSED }
-    } else if state.hovered == id {
-        pk::HOVER
-    } else {
-        pk::CLEAR
-    };
+    let fill = if hov && !selected { with_alpha(pk::WHITE, 0.06) } else { pk::CLEAR };
     let tile = tree.spawn(
         id.clone(),
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
@@ -550,8 +579,8 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             gap: 4.0,
             pad: Some([2.0, 4.0, 2.0, 4.0]),
             corner_radius: 5.0,
-            border_width: if selected && focused_panel { if project_asset_keyboard_focus(state, &e.path) { 2.0 } else { 1.0 } } else { 0.0 },
-            border_color: if project_asset_keyboard_focus(state, &e.path) { pk::HI } else { pk::SEL_BORDER },
+            border_width: if kb_focus { 2.0 } else { 0.0 },
+            border_color: if kb_focus { pk::HI } else { pk::CLEAR },
             fill_color: fill,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
@@ -569,10 +598,23 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
     let preview = thumbnails::attach(tree, thumb, i, e, z, inset).or_else(|| {
         crate::surface_preview::attach_grid_tile(tree, thumb, state, i, &e.path, z)
     });
-    let scale = if e.is_dir { 0.74 } else { 0.58 };
-    // The preview is opaque, so this placeholder only shows while loading or on failure.
-    let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, ((z - inset) * scale).round(), color);
-    tree.add_child(preview.unwrap_or(thumb), ic_node);
+    if preview.is_none() && e.is_dir {
+        attach_unity_folder(tree, thumb, &id, z, color, selected, focused_panel);
+    } else {
+        if preview.is_none() {
+            tree.set_style(thumb, UiStyle {
+                fill_color: pk::CANVAS,
+                border_width: 1.0,
+                border_color: pk::LINE,
+                corner_radius: 3.0,
+                ..tree.get(thumb).unwrap().style
+            });
+        }
+        let scale = if e.is_dir { 0.74 } else { 0.58 };
+        // The preview is opaque, so this placeholder only shows while loading or on failure.
+        let ic_node = kit::icon(tree, format!("{id}::ic"), glyph, ((z - inset) * scale).round(), color);
+        tree.add_child(preview.unwrap_or(thumb), ic_node);
+    }
     if preview.is_none() && !e.is_dir && !e.ext.is_empty() && z >= 56.0 {
         let tag = if me_asset::physics_material_2d::is_material_path(&e.path) {
             "2D".into()
@@ -594,6 +636,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
                 font: FontKind::SansSemibold,
                 text_align: TextAlign::Center,
                 absolute_pos: Some([z - tw, z - 16.0]),
+                hit_test_transparent: true,
                 ..Default::default()
             },
         );
@@ -604,7 +647,7 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             format!("{id}::material_warning"),
             WidgetKind::Panel,
             UiStyle { width: Some(8.0), height: Some(8.0), corner_radius: 4.0, fill_color: pk::ERR,
-                absolute_pos: Some([z - 10.0, 2.0]), ..Default::default() },
+                absolute_pos: Some([z - 10.0, 2.0]), hit_test_transparent: true, ..Default::default() },
         );
         tree.add_child(thumb, dot);
     }
@@ -630,9 +673,21 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
             UiStyle {
                 width: Some(width),
                 height: Some(16.0),
-                text_color: if selected && focused_panel { pk::WHITE } else { pk::TEXT },
+                corner_radius: if selected { 7.0 } else { 0.0 },
+                fill_color: if selected {
+                    if focused_panel { pk::SEL } else { pk::SEL_UNFOCUSED }
+                } else {
+                    pk::CLEAR
+                },
+                pad: selected.then_some([5.0, 0.0, 5.0, 0.0]),
+                text_color: if selected {
+                    if focused_panel { pk::WHITE } else { pk::HI }
+                } else {
+                    pk::TEXT
+                },
                 text_align: TextAlign::Center,
                 ellipsis: true,
+                hit_test_transparent: true,
                 ..Default::default()
             },
         );

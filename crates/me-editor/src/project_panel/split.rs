@@ -130,17 +130,17 @@ pub(super) fn divider(tree: &mut UiTree, state: &EditorState, height: f32) -> Ui
     let hot = state.hovered == ID || state.project_split.dragging();
     let grip = tree.spawn(ID, WidgetKind::Panel, UiStyle {
         width: Some(GRIP), height: Some(height), flex_shrink: 0.0, align_items: Some(Align::Center),
-        justify: Some(Align::Center), fill_color: if hot { pk::PRESSED } else { pk::SIDE }, ..Default::default()
+        justify: Some(Align::Center), fill_color: if hot { pk::HOVER } else { pk::ZEBRA }, ..Default::default()
     });
     tree.get_mut(grip).unwrap().accessible_label = Some("Resize Project folders. Double-click to reset.".into());
     let rule = tree.spawn("ProjectColumnDivider::line", WidgetKind::Panel, UiStyle {
-        absolute_pos: Some([if hot { 2.0 } else { 3.0 }, 0.0]),
-        width: Some(if hot { 3.0 } else { 1.0 }), height: Some(height),
-        fill_color: if hot { pk::IC_CANVAS } else { pk::INPUT_BORDER }, hit_test_transparent: true, ..Default::default()
+        absolute_pos: Some([3.0, 0.0]),
+        width: Some(1.0), height: Some(height),
+        fill_color: if hot { pk::ACCENT } else { pk::LINE }, hit_test_transparent: true, ..Default::default()
     });
     let handle = tree.spawn("ProjectColumnDivider::grip", WidgetKind::Panel, UiStyle {
-        width: Some(if hot { 5.0 } else { 3.0 }), height: Some(30.0_f32.min(height)), corner_radius: 1.5,
-        fill_color: if hot { pk::WHITE } else { pk::MUTED }, hit_test_transparent: true, ..Default::default()
+        width: Some(if hot { 3.0 } else { 1.0 }), height: Some(28.0_f32.min(height)), corner_radius: 1.0,
+        fill_color: if hot { pk::HI } else { crate::theme_ext::with_alpha(pk::MUTED, 0.5) }, hit_test_transparent: true, ..Default::default()
     });
     tree.add_child(grip, rule);
     tree.add_child(grip, handle);

@@ -367,7 +367,14 @@ pub(super) fn build(
         }
         let row = match layout.row(row_index).0 {
             Row::Assets(item) if list => {
-                asset_list_row(tree, state, item, &items[item], focused_panel)
+                let row = asset_list_row(tree, state, item, &items[item], focused_panel);
+                if row_index % 2 == 1 {
+                    let style = tree.get(row).unwrap().style;
+                    if style.fill_color == pk::CLEAR {
+                        tree.set_style(row, UiStyle { fill_color: pk::ZEBRA, ..style });
+                    }
+                }
+                row
             }
             Row::Assets(first) => {
                 let row = kit::row(
@@ -414,6 +421,12 @@ pub(super) fn build(
                 if let Some(icon) = row_icon(tree, row) {
                     let _ =
                         thumbnails::attach_slice(tree, icon, row_index, source.index, entry, slice);
+                }
+                if list && row_index % 2 == 1 {
+                    let style = tree.get(row).unwrap().style;
+                    if style.fill_color == pk::CLEAR {
+                        tree.set_style(row, UiStyle { fill_color: pk::ZEBRA, ..style });
+                    }
                 }
                 row
             }
