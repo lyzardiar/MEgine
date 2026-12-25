@@ -237,19 +237,33 @@ impl EditorState {
         crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         self.prepare_startup_game_layout(app);
         me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+        me_vfx::begin_particle_playback_3d(&mut app.world);
         let has_script_entry = scripts.script_entry.as_deref().is_some_and(|path| !path.is_empty());
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
-            Err(error) => { me_vfx::reset_particle_simulation_2d(&mut app.world); self.log("ERR", error.to_string()); false }
+            Err(error) => {
+                me_vfx::reset_particle_simulation_2d(&mut app.world);
+                me_vfx::reset_particle_simulation_3d(&mut app.world);
+                self.log("ERR", error.to_string());
+                false
+            }
         };
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) {
+            me_vfx::reset_particle_simulation_2d(&mut app.world);
+            me_vfx::reset_particle_simulation_3d(&mut app.world);
+            return 0.0;
+        }
         crate::script_hot_reload::poll(self, app);
         app.world.resource_scope(|world, mut canvas: me_ecs::Mut<me_ui_bridge::CanvasRuntime>| canvas.begin_play(world));
         me_scene::format::start_scene_timelines(&mut app.world);
         crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) { me_vfx::reset_particle_simulation_2d(&mut app.world); return 0.0; }
+        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) {
+            me_vfx::reset_particle_simulation_2d(&mut app.world);
+            me_vfx::reset_particle_simulation_3d(&mut app.world);
+            return 0.0;
+        }
         let has_scripts = has_script_entry || has_any_entity::<me_script::ScriptComponents>(&app.world);
         let has_startup_mutators = (script_ready && has_scripts)
             || has_any_entity::<TimelinePlayer>(&app.world)

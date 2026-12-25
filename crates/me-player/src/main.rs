@@ -173,8 +173,12 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
     audio_session::begin(app, project, audio_copy)?;
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+    me_vfx::begin_particle_playback_3d(&mut app.world);
     let result = initialize_player_session(app, scripts);
-    if result.is_err() { me_vfx::reset_particle_simulation_2d(&mut app.world); }
+    if result.is_err() {
+        me_vfx::reset_particle_simulation_2d(&mut app.world);
+        me_vfx::reset_particle_simulation_3d(&mut app.world);
+    }
     result
 }
 

@@ -350,6 +350,7 @@ export type CanvasLayoutRect = readonly [minX: number, minY: number, width: numb
 export type CanvasLayoutRects = Readonly<{ local: CanvasLayoutRect; parent: CanvasLayoutRect }>;
 export type CanvasLayoutFlushResult = "fresh" | "unchanged" | "unavailable" | "reentrant" | "failed";
 export type ParticleEmitResult2D = "NoOp" | "Unavailable" | "TargetMissing" | "UnsupportedBackend" | "Inactive" | "QueueFull" | "Queued";
+export type ParticlePlaybackResult3D = "Queued" | "Unavailable" | "TargetMissing" | "Inactive";
 
 export interface ParticleState2D {
   particleCount: number;
@@ -617,9 +618,17 @@ export interface ScriptGlobalHostApi extends ScriptHostApi {
   emitParticles2D(target: EntityId, count: number): ParticleEmitResult2D;
   /** Read a copy of the latest CPU particle state in the current Play session. */
   getParticleState2D(target: EntityId): ParticleState2D | null;
+  /** Start or restart the target's 3D emitter on the next fixed step. */
+  playParticles3D(target: EntityId): ParticlePlaybackResult3D;
+  /** Stop emission and clear live 3D particles on the next fixed step. */
+  stopParticles3D(target: EntityId): ParticlePlaybackResult3D;
 }
 
 export interface ScriptContext extends ScriptHostApi {
+  /** Start or restart the callback entity's 3D emitter, or supply a target. */
+  playParticles3D(target?: EntityId): ParticlePlaybackResult3D;
+  /** Stop emission and clear live 3D particles on the next fixed step. */
+  stopParticles3D(target?: EntityId): ParticlePlaybackResult3D;
   /** Read the committed zero-based position in the Canvas target's direct sibling group. */
   getSiblingIndex(target: EntityId | null): number | null;
   /** Queue a move for a Canvas descendant. The index must be a safe integer and is clamped on commit. */

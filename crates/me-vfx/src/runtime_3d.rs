@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use me_app::Time;
 use me_base::Mat4;
 use me_ecs::bevy_ecs::system::RunSystemOnce;
@@ -7,10 +9,20 @@ use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleSimulation3D, Pa
 
 type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem3D, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
 
+#[derive(Clone, Copy)]
+pub enum ParticlePlayback3D { Restart, Stop }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ParticlePlaybackResult3D { Queued, Unavailable, TargetMissing, Inactive }
+
+#[derive(Default, Resource)]
+struct StartupPlayback3D(HashMap<Entity, ParticlePlayback3D>);
+
 /// The Game or Player session. Render extraction reads its last completed step.
 #[derive(Resource)]
 pub struct ParticleRuntime3D {
     simulation: ParticleSimulation3D,
+    playback: HashMap<Entity, ParticlePlayback3D>,
 }
 
 impl ParticleRuntime3D {
@@ -27,11 +39,36 @@ impl ParticleRuntime3D {
     }
 }
 
+/// Accept startup script commands before the initial transforms are synchronized.
+pub fn begin_particle_playback_3d(world: &mut World) {
+    reset_particle_simulation_3d(world);
+    world.insert_resource(StartupPlayback3D::default());
+}
+
+pub fn check_particle_playback_3d(world: &World, entity: Entity) -> ParticlePlaybackResult3D {
+    use ParticlePlaybackResult3D::*;
+    if !world.contains_resource::<ParticleRuntime3D>() && !world.contains_resource::<StartupPlayback3D>() { return Unavailable; }
+    let Some(config) = world.get::<ParticleSystem3D>(entity) else { return TargetMissing; };
+    if !config.enabled || !crate::script_emit::hierarchy_active(world, entity) { return Inactive; }
+    Queued
+}
+
+/// Commands for the same target take effect in commit order. Only the last command before a step is needed.
+pub fn queue_particle_playback_3d(world: &mut World, entity: Entity, command: ParticlePlayback3D) {
+    if check_particle_playback_3d(world, entity) != ParticlePlaybackResult3D::Queued { return; }
+    if let Some(mut runtime) = world.get_resource_mut::<ParticleRuntime3D>() {
+        runtime.playback.insert(entity, command);
+    } else if let Some(mut startup) = world.get_resource_mut::<StartupPlayback3D>() {
+        startup.0.insert(entity, command);
+    }
+}
+
 /// Publish the empty F0 snapshot after initial scene transforms have propagated.
 pub fn initialize_particle_simulation_3d(world: &mut World) -> Result<(), InvalidParticleFixedStep3D> {
+    let playback = world.remove_resource::<StartupPlayback3D>().unwrap_or_default().0;
     reset_particle_simulation_3d(world);
     let simulation = ParticleSimulation3D::new(world.resource::<Time>().fixed_step_seconds())?;
-    world.insert_resource(ParticleRuntime3D { simulation });
+    world.insert_resource(ParticleRuntime3D { simulation, playback });
     sync_particle_simulation_3d(world);
     Ok(())
 }
@@ -44,10 +81,15 @@ pub fn sync_particle_simulation_3d(world: &mut World) {
     }).expect("particle initialization has a ParticleRuntime3D resource");
 }
 
-pub fn reset_particle_simulation_3d(world: &mut World) { world.remove_resource::<ParticleRuntime3D>(); }
+pub fn reset_particle_simulation_3d(world: &mut World) {
+    world.remove_resource::<StartupPlayback3D>();
+    world.remove_resource::<ParticleRuntime3D>();
+}
 
 /// Register after fixed scripts, physics writeback and scene transform propagation.
 pub fn particle_fixed_update_3d(mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy) {
     runtime.sync(&emitters, &hierarchy);
-    runtime.simulation.step();
+    let ParticleRuntime3D { simulation, playback } = &mut *runtime;
+    for (entity, command) in playback.drain() { simulation.apply_playback(entity.to_bits(), command); }
+    simulation.step();
 }

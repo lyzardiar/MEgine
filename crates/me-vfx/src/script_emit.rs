@@ -143,7 +143,7 @@ pub fn detach_particle_runtime_target_2d(world: &mut World, entity: Entity) {
     if let Some(mut runtime) = world.get_resource_mut::<ParticleRuntime2D>() { runtime.simulation_mut().detach_emitter(key); }
 }
 
-fn hierarchy_active(world: &World, mut entity: Entity) -> bool {
+pub(crate) fn hierarchy_active(world: &World, mut entity: Entity) -> bool {
     // Match SceneHierarchy: a missing parent ends the chain and a cycle is inactive.
     for _ in 0..world.entities().len() {
         if world.get::<SceneActive>(entity).is_some_and(|active| !active.0) { return false; }

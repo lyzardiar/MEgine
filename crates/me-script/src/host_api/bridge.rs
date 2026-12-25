@@ -89,8 +89,8 @@ impl HostBridge {
                         None => Ok(Value::new_null(ctx.clone())),
                     }
                 }
-                "getParticleState2D" | "emitParticles2D" => {
-                    use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
+                "getParticleState2D" | "emitParticles2D" | "playParticles3D" | "stopParticles3D" => {
+                    use super::particle_emit::{entity_reference, playback_command, read_state, stage_emit, stage_playback, unsigned_integer};
                     let bad_target = || Exception::throw_type(&ctx, "expected an entity reference");
                     let target = a.0.as_ref().and_then(Value::as_object).ok_or_else(bad_target)?;
                     let half = |key| -> rquickjs::Result<Option<f64>> {
@@ -105,6 +105,11 @@ impl HostBridge {
                         result.set("isPlaying", state.is_playing)?;
                         result.set("isPaused", state.is_paused)?;
                         return Ok(result.into_value());
+                    }
+                    if let Some(command) = playback_command(op_str) {
+                        let mut active = current.borrow_mut();
+                        let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                        return stage_playback(&raycast_scope, invocation, entity, command).into_js(&ctx);
                     }
                     let count = b.0.as_ref().and_then(Value::as_number).ok_or_else(|| Exception::throw_type(&ctx, "particle count must be a number"))?;
                     let count = unsigned_integer(count).ok_or_else(|| Exception::throw_range(&ctx, "particle count must be an integer from 0 to 4294967295"))?;

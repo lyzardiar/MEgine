@@ -279,6 +279,7 @@ impl Snapshot {
 
 pub(crate) enum StagedOp {
     EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
+    ParticlePlayback3D(Entity, me_vfx::ParticlePlayback3D),
     ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
     Locale(String),
     LocalizationDiagnostic(Box<crate::localization_api::Resolution>),
@@ -318,7 +319,7 @@ impl StagedOp {
             Self::AnchoredPosition(entity, _) | Self::FixedRect(entity, _) | Self::RectRotation(entity, _) => Some(*entity),
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
-            | Self::EmitParticles2D(entity, ..) => Some(*entity),
+            | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
             Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
@@ -328,6 +329,7 @@ impl StagedOp {
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
             Self::EmitParticles2D(entity, target, count) => adapter.commit_particle_emit_2d(world, entity, target, count),
+            Self::ParticlePlayback3D(entity, command) => me_vfx::queue_particle_playback_3d(world, entity, command),
             Self::MoveSibling(_) => unreachable!("sibling moves update the host snapshot and Canvas layout together"),
             Self::LocalizationDiagnostic(result) => {
                 if let Some(mut runtime) = world.get_resource_mut::<crate::localization_api::LocalizationRuntime>() { runtime.warn(&result); }

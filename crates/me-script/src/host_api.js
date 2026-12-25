@@ -419,6 +419,8 @@
             setAnimationPaused: write("setAnimationPaused"),
             replayAnimation: (target = entity) => call(token, "replayAnimation", target, true),
             replayAnimationTracked: (target = entity) => call(token, "replayAnimationTracked", target, true),
+            playParticles3D: (target = entity) => call(token, "playParticles3D", target),
+            stopParticles3D: (target = entity) => call(token, "stopParticles3D", target),
             setLightIntensity2D: write("setLightIntensity2D"),
             setLightOuterRadius2D: write("setLightOuterRadius2D"),
             setLightShadows2D: write("setLightShadows2D"),

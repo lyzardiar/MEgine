@@ -4,7 +4,7 @@ use me_base::{AssetGuid, Mat4, Vec3};
 
 use crate::emission::{EmissionSchedule, quantize_ticks};
 use crate::sampling::sample_range;
-use crate::{ParticleBlendMode, ParticleSystem3D, ParticleValidationError, sample_color_gradient, sample_size_curve};
+use crate::{ParticleBlendMode, ParticlePlayback3D, ParticleSystem3D, ParticleValidationError, sample_color_gradient, sample_size_curve};
 
 pub const MAX_PARTICLES_PER_SESSION_3D: usize = 16_384;
 pub const MAX_PARTICLES_PER_PREVIEW_3D: usize = 4_096;
@@ -160,6 +160,15 @@ impl ParticleSimulation3D {
         if emitter.pose.is_none() { return false; }
         emitter.session.get_or_insert_with(Session::default);
         true
+    }
+
+    pub(crate) fn apply_playback(&mut self, key: u64, command: ParticlePlayback3D) {
+        if let Some(emitter) = self.emitters.get_mut(&key) {
+            emitter.session = match command {
+                ParticlePlayback3D::Restart => emitter.pose.map(|_| Session::default()),
+                ParticlePlayback3D::Stop => None,
+            };
+        }
     }
 
     pub fn step(&mut self) {

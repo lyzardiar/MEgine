@@ -59,6 +59,9 @@ mod physics_2d_tests;
 #[path = "particle_emit_tests.rs"]
 mod particle_emit_tests;
 
+#[path = "particle_playback_3d_tests.rs"]
+mod particle_playback_3d_tests;
+
 #[path = "particle_state_tests.rs"]
 mod particle_state_tests;
 

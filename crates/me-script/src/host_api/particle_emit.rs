@@ -17,6 +17,28 @@ pub(super) fn read_state(scope: &RaycastScope, entity: Entity) -> Option<me_vfx:
     scope.read(|world, _| me_vfx::get_particle_state_2d(world, entity)).flatten()
 }
 
+pub(super) fn playback_command(op: &str) -> Option<me_vfx::ParticlePlayback3D> {
+    match op {
+        "playParticles3D" => Some(me_vfx::ParticlePlayback3D::Restart),
+        "stopParticles3D" => Some(me_vfx::ParticlePlayback3D::Stop),
+        _ => None,
+    }
+}
+
+pub(super) fn stage_playback(scope: &RaycastScope, invocation: Option<&mut Invocation>, entity: Entity, command: me_vfx::ParticlePlayback3D) -> &'static str {
+    use me_vfx::ParticlePlaybackResult3D::*;
+    let Some(invocation) = invocation else { return "Unavailable"; };
+    match scope.read(|world, _| me_vfx::check_particle_playback_3d(world, entity)).unwrap_or(Unavailable) {
+        Queued => {
+            invocation.ops.push(StagedOp::ParticlePlayback3D(entity, command));
+            "Queued"
+        }
+        Unavailable => "Unavailable",
+        TargetMissing => "TargetMissing",
+        Inactive => "Inactive",
+    }
+}
+
 pub(super) fn stage_emit(scope: &RaycastScope, invocation: Option<&mut Invocation>, entity: Entity, count: u32) -> &'static str {
     use ResultCode::*;
     let result = if count == 0 { NoOp } else if let Some(invocation) = invocation {

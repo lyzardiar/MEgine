@@ -41,14 +41,19 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             }
             return flush();
         }
-        if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D") {
-            use super::particle_emit::{entity_reference, read_state, stage_emit, unsigned_integer};
+        if matches!(op.as_str(), "getParticleState2D" | "emitParticles2D" | "playParticles3D" | "stopParticles3D") {
+            use super::particle_emit::{entity_reference, playback_command, read_state, stage_emit, stage_playback, unsigned_integer};
             let bad_target = || type_error("expected an entity reference");
             if !target.is_object() { return Err(bad_target()); }
             let entity = entity_reference(get(&target, "lo")?.as_f64(), get(&target, "hi")?.as_f64()).ok_or_else(bad_target)?;
             if op == "getParticleState2D" {
                 let Some(state) = read_state(&raycast_scope, entity) else { return Ok(JsValue::NULL); };
                 return object([("particleCount", (state.particle_count as f64).into()), ("isPlaying", state.is_playing.into()), ("isPaused", state.is_paused.into())]);
+            }
+            if let Some(command) = playback_command(&op) {
+                let mut active = current.borrow_mut();
+                let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                return Ok(JsValue::from_str(stage_playback(&raycast_scope, invocation, entity, command)));
             }
             let count = value.as_f64().ok_or_else(|| type_error("particle count must be a number"))?;
             let count = unsigned_integer(count).ok_or_else(|| range_error("particle count must be an integer from 0 to 4294967295"))?;
