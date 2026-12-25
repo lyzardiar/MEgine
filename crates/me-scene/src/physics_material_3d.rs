@@ -26,6 +26,23 @@ pub fn load(project: &Path, path: &str) -> Result<PhysicsMaterial3D, String> {
     Ok(value)
 }
 
+fn load_or_warn(project: &Path, path: &str) -> Result<PhysicsMaterial3D, String> {
+    load(project, path).map_err(|error| {
+        let warning = format!("{path}: {error}. Using inline Collider 3D values.");
+        tracing::warn!("{warning}");
+        warning
+    })
+}
+
+pub(crate) fn resolve_binding(world: &World, binding: &ColliderMaterial3D) -> ColliderMaterial3D {
+    let resolved = match world.get_resource::<crate::PrefabSourceRegistry>().and_then(|registry| registry.project_root()) {
+        Some(project) => load_or_warn(project, &binding.path).ok(),
+        None if is_material_path(&binding.path) => binding.resolved,
+        None => None,
+    };
+    ColliderMaterial3D { path: binding.path.clone(), resolved }
+}
+
 #[derive(Default)]
 struct Cache {
     entries: HashMap<String, Option<PhysicsMaterial3D>>,
@@ -35,11 +52,9 @@ struct Cache {
 impl Cache {
     fn resolve(&mut self, root: &Path, binding: &mut ColliderMaterial3D) {
         binding.resolved = *self.entries.entry(binding.path.clone()).or_insert_with(|| {
-            match load(root, &binding.path) {
+            match load_or_warn(root, &binding.path) {
                 Ok(value) => Some(value),
-                Err(error) => {
-                    let warning = format!("{}: {error}. Using inline Collider 3D values.", binding.path);
-                    tracing::warn!("{warning}");
+                Err(warning) => {
                     self.warnings.push(warning);
                     None
                 }

@@ -5,6 +5,7 @@ use crate::{CanvasScaler, MeshTextureRefs, PhysicsMaterial2DPaths, PrefabInstanc
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, tilemap::{CellCoord, Grid2D, TileCellEdit, Tilemap}};
+use me_physics::{RigidBody2D, RigidBody3D, RuntimeBodyBinding, SerializedBodyBinding};
 use me_render::{DirectionalLight, LightMode2D, MeshRenderer, PointLight};
 use me_script::model::{ScriptComponents, ScriptEntityRef};
 use std::collections::{HashMap, HashSet};
@@ -74,6 +75,8 @@ pub(crate) fn apply_record_patch(
         let state = registered.map(|source| source.state.clone()).or_else(|| current.map(|node| node.source_state.clone())).unwrap_or(PrefabSourceState::MissingAsset);
         PrefabInstanceNode::from_link(link, resolve(link.instance_root_id).unwrap_or(Entity::PLACEHOLDER), state, after.prefab_audio_tracked)
     })).flatten();
+    let material = (before.collider_material_3d != after.collider_material_3d).then(|| after.collider_material_3d.as_ref()
+        .map(|binding| crate::physics_material_3d::resolve_binding(world, binding)));
     let mut owner = world.entity_mut(entity);
     macro_rules! component {
         ($field:ident) => { if before.$field != after.$field { put(&mut owner, after.$field.clone()); } };
@@ -182,6 +185,27 @@ pub(crate) fn apply_record_patch(
     component!(ui_outline);
     component!(ui_button);
     component!(rigid_body_2d);
+    component!(rigid_body_3d);
+    component!(collider_3d);
+    if let Some(material) = material { put(&mut owner, material); }
+    let resolve_body = |binding| match binding {
+        SerializedBodyBinding::Unassigned => RuntimeBodyBinding::Unassigned,
+        SerializedBodyBinding::Missing(id) => RuntimeBodyBinding::Missing(id),
+        SerializedBodyBinding::Entity(id) => resolve(id).map_or(RuntimeBodyBinding::Missing(id), |entity| RuntimeBodyBinding::Entity { entity, stable_id: id }),
+    };
+    if before.fixed_joint_2d != after.fixed_joint_2d || before.hinge_joint_2d != after.hinge_joint_2d {
+        let joints = super::JointComponents::resolve(after, resolve_body);
+        if before.fixed_joint_2d != after.fixed_joint_2d { put(&mut owner, joints.fixed); }
+        if before.hinge_joint_2d != after.hinge_joint_2d { put(&mut owner, joints.hinge); }
+        // Inserting a joint must not repair an unrelated missing host body.
+        if after.rigid_body_2d.is_none() { owner.remove::<RigidBody2D>(); }
+    }
+    if before.fixed_joint_3d != after.fixed_joint_3d || before.hinge_joint_3d != after.hinge_joint_3d {
+        let joints = super::JointComponents3D::resolve(after, resolve_body);
+        if before.fixed_joint_3d != after.fixed_joint_3d { put(&mut owner, joints.fixed); }
+        if before.hinge_joint_3d != after.hinge_joint_3d { put(&mut owner, joints.hinge); }
+        if after.rigid_body_3d.is_none() { owner.remove::<RigidBody3D>(); }
+    }
     component!(sprite_shape_2d);
     if before.relative_joint_2d != after.relative_joint_2d {
         put(&mut owner, after.relative_joint_2d.map(|joint| joint.resolve(|id| {

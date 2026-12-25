@@ -74,6 +74,9 @@ pub(super) fn affected_records(scene: &SceneAsset, roots: &HashSet<u64>) -> Vec<
         }
     }
     let mut records: Vec<_> = scene.entities.iter().filter(|record| members.contains(&record.stable_id)).cloned().collect();
+    for record in &mut records {
+        if let Some(binding) = &mut record.collider_material_3d { binding.resolved = None; }
+    }
     records.sort_unstable_by_key(|record| record.stable_id);
     records
 }
@@ -137,6 +140,7 @@ impl PrefabSourceEdit {
         if let Err(error) = refresh() { return Ok(Err(error)); }
 
         let mut registry = world.get_resource::<PrefabSourceRegistry>().cloned().unwrap_or_default();
+        if registry.project_root() != index.project_root() { registry.reload_from_index(index, |_, _| true); }
         if let Err(error) = refresh_registered_sources(&self.project, &mut registry, &to.entries) {
             if !replay { return Ok(Err(error)); }
             // The file is already committed. Keep scene replay exact even if the asset index

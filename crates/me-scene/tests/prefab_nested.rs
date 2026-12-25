@@ -123,21 +123,26 @@ fn nested_canvas_and_scaler_revert_separately_and_survive_reopen() {
     assert_eq!(fs::read(project.join(&child.path)).unwrap(), bytes);
 }
 
-#[test]
-fn legacy_nested_nav_agent_migrates_after_child_recovers() {
-    let scratch = Scratch::new();
-    let project = &scratch.0;
+fn legacy_nested_nav_agent_prefabs(project: &Path) -> (PrefabAsset, PrefabSourceRef, PrefabSourceRef) {
     let mut child_root = record(1, None);
     child_root.nav_agent_3d = Some(NavAgent3D { speed: 4.0, acceleration: 8.0, ..Default::default() });
-    let mut child_template = prefab("Child", vec![child_root.clone()]);
+    let child_template = prefab("Child", vec![child_root.clone()]);
     let child = source(project, "Child", &child_template);
-    let child_path = project.join(&child.path);
     let mut position = child_root;
     position.stable_id = 2;
     position.parent_id = Some(1);
     position.nav_agent_3d.as_mut().unwrap().speed = 7.0;
-    position.prefab_link = Some(SerializedPrefabLink { source: child, instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
+    position.prefab_link = Some(SerializedPrefabLink { source: child.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
     let parent = source(project, "Parent", &PrefabAsset { schema_version: 94, ..prefab("Parent", vec![record(1, None), position]) });
+    (child_template, child, parent)
+}
+
+#[test]
+fn legacy_nested_nav_agent_migrates_after_child_recovers() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let (mut child_template, child, parent) = legacy_nested_nav_agent_prefabs(project);
+    let child_path = project.join(&child.path);
     let parked = project.join("Parked.prefab.ron.bak");
     fs::rename(&child_path, &parked).unwrap();
 
@@ -165,6 +170,104 @@ fn legacy_nested_nav_agent_migrates_after_child_recovers() {
     (agent.speed, agent.acceleration) = (11.0, 13.0);
     fs::write(&child_path, ron::to_string(&child_template).unwrap()).unwrap();
     assert_agent(&NestedPrefabWorkspace::open(project, &parent).unwrap().resolve().unwrap().1, 13.0);
+}
+
+#[test]
+fn legacy_nested_apply_publishes_migrated_keys_and_rejects_stale_preview() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let (_, child, parent) = legacy_nested_nav_agent_prefabs(project);
+    let child_path = project.join(&child.path);
+    let child_bytes = fs::read(&child_path).unwrap();
+    let parent_path = project.join(&parent.path);
+    let parent_bytes = fs::read(&parent_path).unwrap();
+    let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+    let template = registry.register(&parent).template.clone().unwrap();
+    let mut world = World::new();
+    world.insert_resource(registry);
+    let instance = instantiate_linked_prefab(&mut world, &template, parent.clone(), Vec3::ZERO).unwrap();
+    let member = instance[template.entities.iter().position(|record| record.stable_id == 2).unwrap()];
+    let key = "nav_agent_3d.speed";
+    edit(&mut TransactionLog::default(), &mut world, SceneOp::SetPrefabField {
+        entity_bits: member.to_bits(), field_key: key.into(), value: Some(PrefabFieldValue::new(&9.0_f32).unwrap()),
+    });
+    let scope = PrefabApplyScope::Field(key.parse().unwrap());
+    let preview = preview_prefab_apply(&mut world, project, member, scope.clone()).unwrap();
+    assert_eq!(preview.source(), &parent);
+    assert_eq!(preview.base_source(), &child);
+    assert_eq!(preview.nested_position(), Some(2));
+    let mut external: PrefabAsset = ron::de::from_bytes(&parent_bytes).unwrap();
+    external.name = "External edit".into();
+    let external_bytes = ron::to_string(&external).unwrap().into_bytes();
+    fs::write(&parent_path, &external_bytes).unwrap();
+    assert!(matches!(commit_prefab_apply(&mut world, project, &preview), Err(PrefabApplyError::Changed)));
+    assert_eq!(fs::read(&parent_path).unwrap(), external_bytes);
+    assert!(world.get::<PrefabInstanceNode>(member).unwrap().overridden_fields.contains(key));
+
+    let preview = preview_prefab_apply(&mut world, project, member, scope).unwrap();
+    assert_eq!(commit_prefab_apply(&mut world, project, &preview).unwrap(), 1);
+    let saved: PrefabAsset = ron::de::from_bytes(&fs::read(&parent_path).unwrap()).unwrap();
+    assert_eq!(saved.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(saved.name, external.name);
+    let nested = saved.entities.iter().find(|record| record.stable_id == 2).unwrap();
+    assert_eq!(nested.nav_agent_3d.unwrap().speed, 9.0);
+    assert_eq!(nested.prefab_link.as_ref().unwrap().overridden_fields, [key.into()].into());
+    assert!(world.get::<PrefabInstanceNode>(member).unwrap().overridden_fields.is_empty());
+    assert_eq!(fs::read(&child_path).unwrap(), child_bytes);
+}
+
+#[test]
+fn nested_component_apply_preserves_both_nav_agent_overrides_through_history() {
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let (_, child, parent) = legacy_nested_nav_agent_prefabs(project);
+    let child_path = project.join(&child.path);
+    let child_bytes = fs::read(&child_path).unwrap();
+    let parent_path = project.join(&parent.path);
+    let parent_bytes = fs::read(&parent_path).unwrap();
+    let mut registry = PrefabSourceRegistry::scan(project).unwrap();
+    let template = registry.register(&parent).template.clone().unwrap();
+    let member_index = template.entities.iter().position(|record| record.stable_id == 2).unwrap();
+    let mut world = World::new();
+    world.insert_resource(registry);
+    world.insert_resource(TransactionLog::default());
+    let edited = instantiate_linked_prefab(&mut world, &template, parent.clone(), Vec3::ZERO).unwrap()[member_index];
+    let sibling = instantiate_linked_prefab(&mut world, &template, parent.clone(), Vec3::Y).unwrap()[member_index];
+    let keys = ["nav_agent_3d.speed", "nav_agent_3d.acceleration"];
+    let ops = keys.into_iter().zip([9.0_f32, 12.0]).map(|(key, value)| SceneOp::SetPrefabField {
+        entity_bits: edited.to_bits(), field_key: key.into(), value: Some(PrefabFieldValue::new(&value).unwrap()),
+    }).collect();
+    world.resource_scope(|world, mut log: Mut<TransactionLog>| log.apply(world, TransactionBatch { label: "Edit nested NavAgent".into(), ops })).unwrap();
+    let before = capture_scene_document(&mut world, "Nested");
+    let scope = PrefabApplyScope::Component("nav_agent_3d".parse().unwrap());
+    let preview = preview_prefab_apply(&mut world, project, edited, scope).unwrap();
+    assert_eq!(preview.source(), &parent);
+    assert_eq!(preview.base_source(), &child);
+    assert_eq!(preview.nested_position(), Some(2));
+    assert_eq!(preview.items().len(), 2);
+    assert!(keys.into_iter().all(|key| preview.items().iter().any(|item| item.source_entity_id == 2 && item.field.as_str() == key)));
+    assert_eq!(commit_prefab_apply(&mut world, project, &preview).unwrap(), 2);
+    let written = fs::read(&parent_path).unwrap();
+    let saved: PrefabAsset = ron::de::from_bytes(&written).unwrap();
+    let nested = saved.entities.iter().find(|record| record.stable_id == 2).unwrap();
+    let agent = nested.nav_agent_3d.unwrap();
+    assert_eq!((agent.speed, agent.acceleration), (9.0, 12.0));
+    assert_eq!(nested.prefab_link.as_ref().unwrap().overridden_fields, keys.map(str::to_owned).into());
+    assert_eq!(fs::read(&child_path).unwrap(), child_bytes);
+    for entity in [edited, sibling] {
+        let agent = world.get::<NavAgent3D>(entity).unwrap();
+        assert_eq!((agent.speed, agent.acceleration), (9.0, 12.0));
+        assert!(world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields.is_empty());
+    }
+    let applied = capture_scene_document(&mut world, "Nested");
+    world.resource_scope(|world, mut log: Mut<TransactionLog>| log.undo(world)).unwrap();
+    assert_eq!(fs::read(&parent_path).unwrap(), parent_bytes);
+    assert_eq!(fs::read(&child_path).unwrap(), child_bytes);
+    assert_eq!(capture_scene_document(&mut world, "Nested"), before);
+    world.resource_scope(|world, mut log: Mut<TransactionLog>| log.redo(world)).unwrap();
+    assert_eq!(fs::read(&parent_path).unwrap(), written);
+    assert_eq!(fs::read(&child_path).unwrap(), child_bytes);
+    assert_eq!(capture_scene_document(&mut world, "Nested"), applied);
 }
 
 #[test]

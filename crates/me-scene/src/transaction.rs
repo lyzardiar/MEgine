@@ -29,6 +29,7 @@ mod sprite_shape_transaction;
 pub use trail_2d_transaction::TrailEdit;
 #[path = "physics_3d_transaction.rs"]
 mod physics_3d_transaction;
+pub(crate) use physics_3d_transaction::validate_prefab_physics;
 pub use physics_3d_transaction::{Physics3DPreset, reciprocate_collision_mask_3d};
 use physics_3d_transaction::Physics3DBefore;
 #[path = "composite_2d_transaction.rs"]

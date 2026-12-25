@@ -5,6 +5,8 @@ use me_base::{ImageFillConfig, ImageFillMethod, Vec3};
 
 #[path = "prefab_transaction_tests/nav_agent.rs"]
 mod nav_agent;
+#[path = "prefab_transaction_tests/physics.rs"]
+mod physics;
 
 fn record(id: u64, name: &str, fields: &str) -> EntityRecord {
     ron::from_str(&format!(r#"(

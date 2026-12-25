@@ -32,6 +32,7 @@ pub(crate) const EMBEDDED_SCALER_FIELDS: &[&str] = &["ui_canvas.scale_mode", "ui
 
 pub fn in_component_scope(key: &str, component: &str) -> bool {
     if EMBEDDED_SCALER_FIELDS.contains(&key) { return component == "canvas_scaler"; }
+    if component == "collider_3d" && matches!(key, "collider_material_3d" | "collider_material_3d.path") { return true; }
     key == component || key.strip_prefix(component).is_some_and(|tail| tail.starts_with('.'))
 }
 
@@ -226,10 +227,17 @@ pub fn read_prefab_field(record: &EntityRecord, key: &PrefabFieldId) -> Result<O
 }
 
 pub fn write_prefab_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), PrefabDiffError> {
-    write_field(record, key, value, true)
+    let edited = staged_field(record, key, value, true)?;
+    validate_physics(record, &edited)?;
+    *record = edited;
+    Ok(())
 }
 
-fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<(), PrefabDiffError> {
+pub(crate) fn validate_physics(before: &EntityRecord, after: &EntityRecord) -> Result<(), PrefabDiffError> {
+    crate::transaction::validate_prefab_physics(before, after).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))
+}
+
+pub(crate) fn staged_field(record: &EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<EntityRecord, PrefabDiffError> {
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
     if authored {
@@ -244,8 +252,7 @@ fn write_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&Pr
     if key.component_key() == Some("tilemap") && let Some(tilemap) = &edited.tilemap {
         tilemap.validate().map_err(PrefabDiffError::InvalidValue)?;
     }
-    *record = edited;
-    Ok(())
+    Ok(edited)
 }
 
 fn read_raw(record: &EntityRecord, key: &str) -> Result<Option<PrefabFieldValue>, PrefabDiffError> {
@@ -256,6 +263,7 @@ fn read_raw(record: &EntityRecord, key: &str) -> Result<Option<PrefabFieldValue>
 }
 
 pub(crate) fn write_raw(record: &mut EntityRecord, key: &str, value: Option<&PrefabFieldValue>) -> Result<(), PrefabDiffError> {
+    if key == "collider_3d" && value.is_none() { record.collider_material_3d = None; }
     if let Some(field) = fields::field(key) { return (field.write)(record, value); }
     if let Some(slot) = animation_slot(key) { return slots::write_binding(record, slot, value); }
     let (id, field) = slots::script_path(key).ok_or_else(|| PrefabDiffError::UnknownField(key.into()))?;
@@ -444,7 +452,8 @@ pub fn track_prefab_edits(before: &EntityRecord, after: &EntityRecord, source: O
         let mut claimed = BTreeSet::new();
         for difference in &changed {
             let key = difference.field.as_str();
-            if let Some(component @ ("audio_source" | "audio_listener" | "timeline_player" | "animator_controller")) = key.split('.').next() {
+            if let Some(component) = difference.field.component_key()
+                && fields::components().any(|entry| entry.optional && entry.whole.key == component) {
                 if claimed.contains(component) { continue; }
                 let legacy_audio = !before.prefab_audio_tracked && matches!(component, "audio_source" | "audio_listener");
                 if legacy_audio || key == component || keys.contains(component) {
@@ -452,7 +461,7 @@ pub fn track_prefab_edits(before: &EntityRecord, after: &EntityRecord, source: O
                     keys.remove(component);
                     clear_component_fields(&mut keys, component);
                     if source.is_some() {
-                        keys.extend(remaining.iter().filter(|key| key.component_key() == Some(component)).map(|key| key.as_str().to_owned()));
+                        keys.extend(remaining.iter().filter(|key| key.component_key() == Some(component) && !key.is_root_placement(root)).map(|key| key.as_str().to_owned()));
                     } else {
                         // Without a template we cannot identify the inherited fields.
                         keys.insert(component.to_owned());
@@ -523,7 +532,7 @@ pub fn copy_prefab_field(instance: &mut EntityRecord, source: &EntityRecord, sou
     let root = is_root(instance);
     let translation = instance.translation;
     let anchor = instance.rect_transform.map(|rect| rect.anchored_position);
-    write_field(instance, field, value.as_ref(), false)?;
+    *instance = staged_field(instance, field, value.as_ref(), false)?;
     if field.as_str() == "ui_text" { instance.ui_text_overflow = crate::UiTextOverflow::canonical(source.ui_text_overflow); }
     if root && field.as_str() == "transform" { instance.translation = translation; }
     if root && field.as_str() == "rect_transform" && let Some(rect) = &mut instance.rect_transform {

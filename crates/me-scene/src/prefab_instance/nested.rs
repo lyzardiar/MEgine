@@ -282,7 +282,8 @@ pub(crate) fn materialize(index: &PrefabAssetIndex, parent: &PrefabSourceRef, au
         {
             return Err(issue(Topology("child root or membership changed".into())));
         }
-        for mut upstream in source.entities.iter().cloned() {
+        for raw in &source.entities {
+            let mut upstream = raw.clone();
             let id = map[&upstream.stable_id];
             let member = &authored.entities[ids[&id]];
             remap_prefab_record_references(&mut upstream, &map);
@@ -295,16 +296,20 @@ pub(crate) fn materialize(index: &PrefabAssetIndex, parent: &PrefabSourceRef, au
             } else if (upstream.parent_id, upstream.sibling_index) != (member.parent_id, member.sibling_index) {
                 return Err(issue(Topology(format!("child hierarchy changed at member {id}"))));
             }
-            inherit_with_keys(&mut effective.entities[ids[&id]], &upstream, true).map_err(|error| issue(Corrupt(error.to_string())))?;
-            if member.prefab_link.as_ref() != effective.entities[ids[&id]].prefab_link.as_ref() {
-                info.authored.entities[ids[&id]].prefab_link.clone_from(&effective.entities[ids[&id]].prefab_link);
-            }
+            let stored = &mut info.authored.entities[ids[&id]];
+            let merged = &mut effective.entities[ids[&id]];
+            crate::prefab_diff::legacy::remap_joints(stored, raw, &upstream);
+            merged.fixed_joint_3d = stored.fixed_joint_3d;
+            merged.hinge_joint_3d = stored.hinge_joint_3d;
+            inherit_with_keys(merged, &upstream, true).map_err(|error| issue(Corrupt(error.to_string())))?;
+            crate::prefab_diff::validate_physics(member, merged).map_err(|error| issue(Corrupt(error.to_string())))?;
+            if stored.prefab_link != merged.prefab_link { stored.prefab_link.clone_from(&merged.prefab_link); }
             info.inherited.insert(id, upstream);
         }
         info.positions.insert(position, NestedPrefabPosition { root_id: position, name: effective.entities[ids[&root.stable_id]].name.clone(), child: location.into(), members: map.into_iter().collect() });
     }
     if let Some(position) = info.positions.values().next() {
-        for prefab in [&authored, &effective] {
+        for prefab in [&info.authored, &effective] {
             references_closed(&prefab.entities).map_err(|failure| NestedPrefabIssue {
                 parent: parent.clone(), position: position.root_id, child: position.child.clone(), failure,
             })?;

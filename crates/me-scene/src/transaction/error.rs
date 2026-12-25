@@ -56,8 +56,10 @@ pub enum TxError {
     InvalidConstantForce2D,
     #[error("invalid 3D physics field: {0}")]
     InvalidPhysics3DField(&'static str),
-    #[error("a 3D joint cannot connect to its own entity")]
+    #[error("a joint cannot connect to its own entity")]
     InvalidJointSelfConnection,
+    #[error("invalid 2D hinge limits or motor")]
+    InvalidHingeJoint2D,
     #[error("invalid Composite Collider 2D edit for entity {entity}: {reason}")]
     InvalidCompositeCollider2D { entity: u64, reason: &'static str },
     #[error("scene layer {0} is outside 0..=31")]

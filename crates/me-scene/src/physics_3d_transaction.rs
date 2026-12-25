@@ -263,6 +263,56 @@ fn validate_layer(layer: u8) -> Result<(), TxError> {
     if layer < 32 { Ok(()) } else { Err(TxError::InvalidSceneLayer(layer)) }
 }
 
+/// Validate only changed values. Opening an old asset must not require fixing unrelated fields.
+pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crate::EntityRecord) -> Result<(), TxError> {
+    use me_physics::SerializedBodyBinding;
+    if before.layer != after.layer { validate_layer(after.layer)?; }
+    if before.rigid_body_3d != after.rigid_body_3d { validate_body(after.rigid_body_3d, before.rigid_body_3d)?; }
+    if before.collider_3d != after.collider_3d { validate_collider(after.collider_3d, before.collider_3d)?; }
+    if let Some(material) = &after.collider_material_3d {
+        if after.collider_3d.is_none() && (before.collider_3d.is_some() || before.collider_material_3d.is_none()) {
+            return Err(TxError::MissingCollider3D(after.stable_id));
+        }
+        if before.collider_material_3d.as_ref().is_none_or(|old| old.path != material.path) && !crate::physics_material_3d::is_material_path(&material.path) {
+            return Err(TxError::InvalidPhysics3DField("material"));
+        }
+    }
+    for (old, path) in [(&before.collider_2d_material_path, &after.collider_2d_material_path), (&before.tilemap_collider_2d_material_path, &after.tilemap_collider_2d_material_path)] {
+        if old != path { super::physics_material_2d::validate_path(path)?; }
+    }
+    let bindings = |r: &crate::EntityRecord| [r.fixed_joint_2d.as_ref().map(|joint| joint.connected_body), r.hinge_joint_2d.as_ref().map(|joint| joint.connected_body),
+        r.fixed_joint_3d.map(|joint| joint.connected_body), r.hinge_joint_3d.map(|joint| joint.connected_body)];
+    if bindings(before).into_iter().zip(bindings(after)).any(|(old, new)| old != new && new == Some(SerializedBodyBinding::Entity(after.stable_id))) {
+        return Err(TxError::InvalidJointSelfConnection);
+    }
+    if let Some(joint) = &after.hinge_joint_2d {
+        let old = before.hinge_joint_2d.as_ref();
+        if old.is_none_or(|j| j.limits != joint.limits) && joint.limits.min_angle_deg > joint.limits.max_angle_deg
+            || old.is_none_or(|j| j.motor != joint.motor) && joint.motor.max_torque < 0.0 {
+            return Err(TxError::InvalidHingeJoint2D);
+        }
+    }
+    // Accumulate in f64 so a finite, very large authored direction stays valid.
+    let direction = |v: &[f32]| v.iter().map(|&x| f64::from(x).powi(2)).sum::<f64>() >= 1.0e-12;
+    if let Some(joint) = after.fixed_joint_3d && before.fixed_joint_3d.is_none_or(|j| j.reference_rotation != joint.reference_rotation) && !direction(&joint.reference_rotation) {
+        return Err(TxError::InvalidPhysics3DField("reference rotation"));
+    }
+    if let Some(joint) = after.hinge_joint_3d {
+        let old = before.hinge_joint_3d;
+        if old.is_none_or(|j| j.local_axis_a != joint.local_axis_a) && !direction(&joint.local_axis_a)
+            || old.is_none_or(|j| j.local_axis_b != joint.local_axis_b) && !direction(&joint.local_axis_b) {
+            return Err(TxError::InvalidPhysics3DField("hinge axis"));
+        }
+        if old.is_none_or(|j| j.limits != joint.limits) && joint.limits.min_angle_deg > joint.limits.max_angle_deg {
+            return Err(TxError::InvalidPhysics3DField("hinge limits"));
+        }
+        if old.is_none_or(|j| j.motor != joint.motor) && joint.motor.max_torque < 0.0 {
+            return Err(TxError::InvalidPhysics3DField("motor torque"));
+        }
+    }
+    Ok(())
+}
+
 fn validate_masks(updates: &[(u64, u32)], mut visit: impl FnMut(u64, u32) -> Result<(), TxError>) -> Result<(), TxError> {
     let mut seen = HashSet::with_capacity(updates.len());
     for &(bits, mask) in updates {

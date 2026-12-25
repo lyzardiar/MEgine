@@ -94,8 +94,10 @@ impl PrefabAssetIndex {
     }
 
     pub(crate) fn empty(project: &Path, flat: bool) -> Self {
-        Self { flat, project: project.to_owned(), ..Self::default() }
+        Self { flat, project: std::path::absolute(project).unwrap_or_else(|_| project.to_owned()), ..Self::default() }
     }
+
+    pub fn project_root(&self) -> Option<&Path> { self.project.is_absolute().then_some(self.project.as_path()) }
 
     pub(crate) fn add_file(&mut self, relative: String, path: PathBuf) {
         let result = read_guid(&path, &relative).and_then(|(guid, importer)| {

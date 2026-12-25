@@ -136,6 +136,7 @@ impl PrefabVariantDocument {
                 keys.entry(id).or_default().insert(key);
             }
             if let Some(position) = position {
+                prefab_diff::validate_physics(&template.entities[position], &record).map_err(|error| field_error(id, "physics", error))?;
                 prefab_diff::normalize(&mut record);
                 if id == root && let Some(rect) = &mut record.rect_transform {
                     rect.anchored_position = template.entities[position].rect_transform.map_or([0.0; 2], |rect| rect.anchored_position);
@@ -242,7 +243,8 @@ fn validate_dormant_reference(key: &PrefabFieldId, value: &PrefabFieldValue, ids
         key if crate::particle_references::is_slot(key) => value.decode::<Option<me_vfx::ParticleSubEmitterSlot2D>>()?.map(|slot| {
             (slot.target.record_id(), matches!(slot.target, me_vfx::ParticleSubEmitterTarget2D::Missing(_)))
         }),
-        crate::format::composite_2d::GROUP_FIELD => match value.decode()? {
+        crate::format::composite_2d::GROUP_FIELD | "fixed_joint_2d.connected_body" | "hinge_joint_2d.connected_body"
+        | "fixed_joint_3d.connected_body" | "hinge_joint_3d.connected_body" => match value.decode()? {
             me_physics::SerializedBodyBinding::Entity(id) => Some((id, false)), _ => None,
         },
         crate::format::lod_group::LEVELS => {

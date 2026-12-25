@@ -227,8 +227,16 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
     } else {
         let text = std::str::from_utf8(&revision.bytes.0).map_err(|error| file_error(&target, io::Error::new(io::ErrorKind::InvalidData, error)))?;
         let prefab: PrefabAsset = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(SceneFormatError::from)?;
-        let authored = loaded.nested.as_ref().map_or(original, |nested| &nested.authored);
-        if upgrade_prefab(prefab)? != *authored { return Err(PrefabApplyError::Changed); }
+        let prefab = upgrade_prefab(prefab)?;
+        if let Some(parent) = &loaded.nested {
+            // Legacy links gain override keys when their children first resolve.
+            if prefab != parent.authored && !nested::materialize(&index, &parent.parent, prefab, None)
+                .is_ok_and(|(disk, _)| disk.authored == parent.authored && disk.dependencies == parent.dependencies) {
+                return Err(PrefabApplyError::Changed);
+            }
+        } else if prefab != *original {
+            return Err(PrefabApplyError::Changed);
+        }
         None
     };
     let source_version = match &loaded.state {
@@ -244,14 +252,13 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
 
     let mut nested_position = None;
     let (mut items, kept, replacement, next) = if entity.is_some() {
-        if let Some(nested) = &loaded.nested {
+        if scope == PrefabApplyScope::Instance && let Some(nested) = &loaded.nested {
             let blocked = before.entities.iter().any(|record| record.prefab_link.as_ref().is_some_and(|link| {
-                link.instance_root_id == root_id && (scope == PrefabApplyScope::Instance || record.stable_id == selected_id)
-                    && nested.position_of(link.source_entity_id).is_some()
+                link.instance_root_id == root_id && nested.position_of(link.source_entity_id).is_some()
                     && link.overridden_fields.iter().any(|key| in_scope(&scope, key))
             }));
-            if !matches!(scope, PrefabApplyScope::Field(_)) && blocked {
-                return Err(PrefabApplyError::Unsupported("Apply nested Prefab overrides one field at a time".into()));
+            if blocked {
+                return Err(PrefabApplyError::Unsupported("Apply nested Prefab overrides on a single member by component or field".into()));
             }
         }
         let (items, kept, template) = project_instance_apply(&before, root_id, selected_id, &scope, original)?;
@@ -263,6 +270,7 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
             (replacement, next)
         } else if let Some(parent) = &loaded.nested {
             let mut template = template;
+            let mut initialized = HashSet::new();
             let ids = original.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
             for item in &items {
                 if let Some(position) = parent.position_of(item.source_entity_id) {
@@ -272,7 +280,7 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
                     if item.field.is_root_placement(position.root_id == item.source_entity_id) {
                         return Err(PrefabApplyError::Unsupported("Nested position is locked in the scene".into()));
                     }
-                    *member = original_member.clone();
+                    if initialized.insert(item.source_entity_id) { member.clone_from(original_member); }
                     nested::edit_member(member, inherited, &ids, &item.field, item.after.as_ref())?;
                     nested_position = Some((position.root_id, position.child.clone()));
                 }
@@ -280,6 +288,7 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
             let (info, template) = nested::materialize(&index, &parent.parent, template, None)
                 .map_err(|issue| PrefabApplyError::Unsupported(issue.to_string()))?;
             if info.dependencies != parent.dependencies { return Err(PrefabApplyError::Changed); }
+            validate_scope(original, &template, &items)?;
             let bytes = ron::ser::to_string_pretty(&template, ron::ser::PrettyConfig::default()).map_err(SceneFormatError::from)?.into_bytes();
             let mut info = info;
             info.authored = template.clone();
@@ -581,6 +590,7 @@ fn remap_selected_references(record: &mut EntityRecord, ids: &HashMap<u64, u64>,
 fn validate_scope(before: &PrefabAsset, after: &PrefabAsset, items: &[PrefabApplyItem]) -> Result<(), PrefabApplyError> {
     let identity = before.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
     for (old, new) in before.entities.iter().zip(&after.entities) {
+        crate::prefab_diff::validate_physics(old, new)?;
         let actual = diff_prefab_instance(new, Some(old), &identity)?;
         let expected: Vec<_> = items.iter().filter(|item| item.source_entity_id == old.stable_id).collect();
         if actual.len() != expected.len() || actual.iter().zip(expected).any(|(diff, item)| diff.field != item.field || diff.kind != item.kind) {

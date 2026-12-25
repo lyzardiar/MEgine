@@ -186,6 +186,8 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
     };
     if let Some(value) = &mut record.fixed_joint_2d { body("fixed_joint_2d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.hinge_joint_2d { body("hinge_joint_2d.connected_body", &mut value.connected_body); }
+    if let Some(value) = &mut record.fixed_joint_3d { body("fixed_joint_3d.connected_body", &mut value.connected_body); }
+    if let Some(value) = &mut record.hinge_joint_3d { body("hinge_joint_3d.connected_body", &mut value.connected_body); }
     if let Some(value) = &mut record.relative_joint_2d {
         use crate::format::SerializedRelativeBodyBinding2D::*;
         let (id, missing) = match value.connected_body {

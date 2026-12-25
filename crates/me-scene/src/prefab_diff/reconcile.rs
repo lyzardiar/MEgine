@@ -156,7 +156,9 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
                 let mut before = original.clone();
                 normalize(&mut before);
                 let mut updated = before.clone();
+                super::legacy::remap_joints(&mut updated, src, &source);
                 merge::inherit(&mut updated, &source)?;
+                super::validate_physics(&before, &updated)?;
                 updated.prefab_link.as_mut().expect("merged linked record").source_entity_id = src.stable_id;
                 let changed = !compare_fields(&before, &updated, is_root(original))?.is_empty();
                 if original.prefab_link != updated.prefab_link { report.has_link_change = true; }

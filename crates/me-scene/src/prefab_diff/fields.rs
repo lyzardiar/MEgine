@@ -248,6 +248,24 @@ const CORE: &[Component] = &[
         field!(sprite_mask_2d, "sprite_mask_2d.lower.sorting_layer" => lower.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.lower.order_in_layer" => lower.order_in_layer),
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
     component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
+    component!(fixed_joint_2d: enabled, connected_body, collide_connected, auto_configure_connected_anchor, local_anchor_a, local_anchor_b, reference_angle_deg;),
+    component!(hinge_joint_2d: enabled, connected_body, collide_connected, auto_configure_connected_anchor, local_anchor_a, local_anchor_b,
+        reference_angle_deg, use_limits, limits, use_motor, motor;),
+    component!(rigid_body_3d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
+    component!(collider_3d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(collider_material_3d: ; Field {
+        key: "collider_material_3d.path",
+        read: |record| record.collider_material_3d.as_ref().map(|material| Value::new(&material.path)).transpose(),
+        write: |record, value| {
+            let path: String = required(value)?.decode()?;
+            let binding = record.collider_material_3d.as_mut().ok_or(Error::ComponentMissing)?;
+            if binding.path != path { binding.path = path; binding.resolved = None; }
+            Ok(())
+        },
+    }),
+    component!(fixed_joint_3d: enabled, connected_body, collide_connected, auto_configure_connected_anchor, local_anchor_a, local_anchor_b, reference_rotation;),
+    component!(hinge_joint_3d: enabled, connected_body, collide_connected, auto_configure_connected_anchor, local_anchor_a, local_anchor_b,
+        local_axis_a, local_axis_b, reference_angle_deg, use_limits, limits, use_motor, motor;),
     physics_collider_component!(collider_2d, collider_2d_material_path: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask),
     component!(surface_effector_2d: enabled, speed, affect_layers;),
     component!(constant_force_2d: enabled, world_force, local_force, torque;),

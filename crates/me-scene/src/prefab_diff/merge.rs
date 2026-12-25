@@ -22,14 +22,17 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
         let (local, inherited) = ((component.present)(instance), (component.present)(source));
         let audio = matches!(key, "audio_source" | "audio_listener");
         let preserve_local = audio || matches!(key, "timeline_player" | "animator_controller");
-        if preserve_local && local && inherited && !retain_keys && keys.remove(key) {
+        if component.optional && keys.contains(key) {
+            if retain_keys || local != inherited { continue; }
+            keys.remove(key);
             // An offline addition/replacement can meet a source that now has the
             // same component. Describe the local differences as actionable fields.
-            for field in component.fields {
-                if (field.read)(instance)? != (field.read)(source)? { keys.insert(field.key.into()); }
+            if local {
+                keys.extend(super::compare_fields(source, instance, root)?.into_iter()
+                    .filter(|diff| !diff.is_root_placement && diff.field.component_key() == Some(key)).map(|diff| diff.field.as_str().to_owned()));
             }
         }
-        if preserve_local && !keys.contains(key) {
+        if preserve_local {
             // Existing files have no way to distinguish inherited audio from
             // untracked edits (including a removal). Keep the materialized value
             // until the user edits or explicitly reverts this component.
@@ -41,12 +44,6 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
                 keys.insert(key.into());
                 continue;
             }
-        }
-        if component.optional && keys.contains(key) {
-            if retain_keys || local != inherited { continue; }
-            let matches = !local || component_matches(instance, source, key, root)?;
-            if matches { keys.remove(key); }
-            else { continue; }
         }
         if component.optional && local != inherited {
             let root_anchor = root.then(|| instance.rect_transform.map(|rect| rect.anchored_position)).flatten();
@@ -75,6 +72,12 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
         }
     }
     merge_scripts(instance, source, &mut keys)?;
+    if instance.collider_3d.is_none() {
+        instance.collider_material_3d = None;
+        clear_component_fields(&mut keys, "collider_material_3d");
+        if source.collider_material_3d.is_some() { keys.insert("collider_material_3d".into()); }
+        else { keys.remove("collider_material_3d"); }
+    }
     normalize(instance);
     let coupled_keys: Vec<_> = keys.iter().filter(|key| key.starts_with("ui_slider.") || key.starts_with("ui_dropdown."))
         .filter(|key| fields::field(key).is_some()).cloned().collect();
@@ -83,12 +86,6 @@ pub(crate) fn inherit_with_keys(instance: &mut EntityRecord, source: &EntityReco
     }
     if let Some(link) = &mut instance.prefab_link { link.overridden_fields = authored.unwrap_or(keys); }
     Ok(())
-}
-
-fn component_matches(instance: &EntityRecord, source: &EntityRecord, component: &str, root: bool) -> Result<bool, Error> {
-    Ok(super::compare_fields(source, instance, root)?.iter().all(|change| {
-        change.is_root_placement || change.field.component_key() != Some(component)
-    }))
 }
 
 fn merge_field(instance: &mut EntityRecord, source: &EntityRecord, key: &str, root: bool, overrides: &mut BTreeSet<String>) -> Result<(), Error> {

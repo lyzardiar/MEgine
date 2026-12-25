@@ -2,7 +2,7 @@
 
 use super::{CanvasComponentEdit, InverseOp, RemovedEntity, SceneOp, TxError, entity_from_bits};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, apply_record_patch, capture_document_record, prepare_map_patch, spawn_records};
-use crate::prefab_diff::{PrefabFieldId, PrefabFieldValue, PrefabReconcileReport, canon_eq, copy_prefab_field, read_prefab_field, reconcile_scene_prefabs, reconcile_selected_prefabs, revert_prefab_records, track_prefab_edits, validate_prefab_fields, write_prefab_field};
+use crate::prefab_diff::{PrefabFieldId, PrefabFieldValue, PrefabReconcileReport, canon_eq, copy_prefab_field, read_prefab_field, reconcile_scene_prefabs, reconcile_selected_prefabs, revert_prefab_records, track_prefab_edits, validate_prefab_fields};
 use crate::record_keys::{assign_document_ids, record_id};
 use crate::{PrefabAsset, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, SceneAsset, capture_scene_document};
 use bevy_ecs::prelude::*;
@@ -242,6 +242,7 @@ fn revert_node(world: &mut World, bits: u64, key: &str, component: bool) -> Resu
     } else {
         copy_prefab_field(&mut after, &upstream, &map, &key)?;
     }
+    if component && key.as_str() == "collider_3d" { after.collider_material_3d.clone_from(&upstream.collider_material_3d); }
     clear_keys(&mut after, key.as_str(), component);
     change_record(world, entity, before, after)
 }
@@ -251,8 +252,7 @@ fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabField
     let key = key.parse::<PrefabFieldId>()?;
     if node.instance_root != entity && matches!(key.as_str(), "parent_id" | "sibling_index") { return Err(TxError::PrefabTopologyLocked(bits)); }
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
-    let mut after = before.clone();
-    write_prefab_field(&mut after, &key, value)?;
+    let after = crate::prefab_diff::staged_field(&before, &key, value, true)?;
     if let Some(settings) = &after.particle_system_2d {
         crate::particle_references::validate_edit(world, entity, before.particle_system_2d.as_ref(), settings, |target| world.get::<me_vfx::ParticleSystem2D>(target))?;
     }
@@ -279,6 +279,7 @@ fn change_record(world: &mut World, entity: Entity, before: EntityRecord, mut af
 
 fn validate_after(world: &World, entity: Entity, before: &EntityRecord, after: &EntityRecord, ids: &HashMap<u64, Entity>) -> Result<(), TxError> {
     validate_prefab_fields(after)?;
+    super::validate_prefab_physics(before, after)?;
     if before.particle_system_2d != after.particle_system_2d && let Some(particle) = &after.particle_system_2d {
         particle.validate().map_err(|source| TxError::InvalidParticleSettings { entity: entity.to_bits(), source })?;
     }
@@ -519,10 +520,11 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveCameraFollow2D { entity_bits, .. } | SceneOp::SwitchCameraFollow2DToOrthographic { entity_bits, .. }
         | SceneOp::SetLight3D { entity_bits, .. }
         | SceneOp::SetPhysicsMaterial2D { entity_bits, .. }
+        | SceneOp::EditJoint3D { entity_bits, .. } | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. }
+        | SceneOp::SetColliderMaterial3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::RemoveLodGroup { entity_bits } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetCanvasComponent { entity_bits, component } => {
-            if matches!(component.as_ref(), CanvasComponentEdit::FixedJoint2D(_) | CanvasComponentEdit::HingeJoint2D(_)) { return Ok(None); }
             if matches!(component.as_ref(), CanvasComponentEdit::LightMode2D(_))
                 && Entity::try_from_bits(*entity_bits).is_none_or(|entity| world.get::<Tilemap>(entity).is_none()) { return Ok(None); }
             *entity_bits
@@ -532,6 +534,12 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     };
     let entity = entity_from_bits(bits)?;
     if world.get::<PrefabInstanceNode>(entity).is_none() { return Ok(None); }
+    if let SceneOp::SetColliderMaterial3D { material: Some((path, _)), .. } = op
+        && world.get::<me_physics::ColliderMaterial3D>(entity).is_some_and(|binding| binding.path == *path)
+    {
+        // Refresh cached coefficients without marking the same asset as an override.
+        return Ok(None);
+    }
     if let SceneOp::SetPhysicsMaterial2D { tilemap, material, .. } = op
         && super::physics_material_2d::read(world, entity, *tilemap)
             .is_some_and(|before| me_base::normalize_material_guid(before.material) == me_base::normalize_material_guid(*material))
@@ -539,7 +547,8 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         // A path-only repair is undoable without creating or clearing an override key.
         return Ok(None);
     }
-    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. } | SceneOp::SetPhysicsMaterial2D { .. }) { assign_document_ids(world); }
+    if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. }
+        | SceneOp::SetPhysicsMaterial2D { .. } | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. } | SceneOp::SetSceneLayer { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     if matches!(op, SceneOp::SetGridCellSize { .. })
@@ -581,6 +590,7 @@ fn validate_edit_input(op: &SceneOp) -> Result<(), TxError> {
 impl PrefabEdit {
     pub(super) fn finish(self, world: &mut World) -> Result<Option<(Entity, BTreeSet<String>)>, TxError> {
         let after = capture_document_record(world, self.entity).ok_or(TxError::UnknownEntity(self.entity.to_bits()))?;
+        super::validate_prefab_physics(&self.before, &after)?;
         let node = world.get::<PrefabInstanceNode>(self.entity).ok_or(TxError::InvalidPrefabRoot(self.entity.to_bits()))?;
         let template = source(world, node).and_then(|source| source.entities.iter().find(|record| record.stable_id == node.source_entity_id));
         let ids = if template.is_some() { source_ids(world, node.instance_root) } else { HashMap::new() };
@@ -640,32 +650,40 @@ fn preserve_agent_runtime(world: &World, op: &SceneOp, effects: &mut super::Patc
     } else { effects.preserve_agent(world, entity); }
 }
 
+fn apply_multi_edit(
+    world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>, targets: impl Iterator<Item = u64>,
+) -> Result<Option<PrefabReplay>, TxError> {
+    let mut seen = HashSet::new();
+    let mut edits = Vec::new();
+    for entity in targets.filter_map(Entity::try_from_bits) {
+        if seen.insert(entity) && world.get::<PrefabInstanceNode>(entity).is_some()
+            && let Some(before) = capture_document_record(world, entity)
+        {
+            edits.push(PrefabEdit { entity, before });
+        }
+    }
+    let applied = apply_native(world, op, spawned, effects)?;
+    let noop = matches!(applied, InverseOp::Noop);
+    inverse.push(applied);
+    if noop { return Ok(Some(PrefabReplay::Skip)); }
+    let mut updates = Vec::new();
+    for edit in edits {
+        if let Some((entity, fields)) = edit.finish(world)? {
+            inverse.push(set_overrides(world, entity, fields.clone())?);
+            updates.push((entity, fields));
+        }
+    }
+    Ok((!updates.is_empty()).then_some(PrefabReplay::Overrides(updates)))
+}
+
 pub(super) fn apply_tracked(
     world: &mut World, op: &SceneOp, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>,
 ) -> Result<Option<PrefabReplay>, TxError> {
     preserve_agent_runtime(world, op, effects);
-    if let SceneOp::SetCompositeMembers2D { members, .. } = op {
-        let mut seen = HashSet::new();
-        let mut edits = Vec::new();
-        for entity in members.iter().filter_map(|&bits| Entity::try_from_bits(bits)) {
-            if seen.insert(entity) && world.get::<PrefabInstanceNode>(entity).is_some()
-                && let Some(before) = capture_document_record(world, entity)
-            {
-                edits.push(PrefabEdit { entity, before });
-            }
-        }
-        let applied = apply_native(world, op, spawned, effects)?;
-        let noop = matches!(applied, InverseOp::Noop);
-        inverse.push(applied);
-        if noop { return Ok(Some(PrefabReplay::Skip)); }
-        let mut updates = Vec::new();
-        for edit in edits {
-            if let Some((entity, fields)) = edit.finish(world)? {
-                inverse.push(set_overrides(world, entity, fields.clone())?);
-                updates.push((entity, fields));
-            }
-        }
-        return Ok((!updates.is_empty()).then_some(PrefabReplay::Overrides(updates)));
+    match op {
+        SceneOp::SetCompositeMembers2D { members, .. } => return apply_multi_edit(world, op, spawned, effects, inverse, members.iter().copied()),
+        SceneOp::SetCollisionMasks3D { updates } => return apply_multi_edit(world, op, spawned, effects, inverse, updates.iter().map(|&(bits, _)| bits)),
+        _ => {}
     }
     let edit = capture_edit(world, op, spawned)?;
     let mut applied = apply_native(world, op, spawned, effects)?;

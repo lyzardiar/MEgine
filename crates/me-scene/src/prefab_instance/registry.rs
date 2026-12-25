@@ -42,6 +42,8 @@ impl PrefabSourceRegistry {
         Ok(Self { index: PrefabAssetIndex::scan(project)?, ..Self::default() })
     }
 
+    pub(crate) fn project_root(&self) -> Option<&Path> { self.index.project_root() }
+
     /// Replace the index and reload the known source references after an asset rescan.
     pub fn reload(&mut self, project: &Path) -> Result<(), PrefabIndexError> {
         self.reload_preserving(project, |_, _| false)
