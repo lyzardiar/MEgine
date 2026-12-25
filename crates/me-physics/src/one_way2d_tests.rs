@@ -176,8 +176,10 @@ fn one_way_zero_pulse_wakes_sleeping_actor_on_first_step_and_allows_reentry() {
     let actor = actor(&mut app, Vec2::new(0.0, 2.95), Vec2::ZERO);
     assert_eq!(run(&mut app, 180), [PhysicsEventKind::Enter]);
     assert_eq!(physics(&app).body_is_sleeping(actor), Some(true));
+    assert!(physics(&app).body_grounded(actor));
     assert!(request(&mut app, actor, Some(platform), 0.0));
     assert_eq!(run(&mut app, 1), [PhysicsEventKind::Exit]);
+    assert!(!physics(&app).body_grounded(actor));
     assert_eq!(physics(&app).body_is_sleeping(actor), Some(false));
     assert!((velocity(&app, actor).y + 9.81 * DT).abs() < 1e-5);
     assert!(physics(&app).is_one_way_pass_through_active(platform, actor));
@@ -188,6 +190,7 @@ fn one_way_zero_pulse_wakes_sleeping_actor_on_first_step_and_allows_reentry() {
     app.world.resource_mut::<PhysicsWorld2D>().set_body_velocity(actor, Vec2::ZERO);
     assert_eq!(run(&mut app, 65), [PhysicsEventKind::Enter]);
     assert!((position(&app, actor).y - 2.6).abs() < 0.005);
+    assert!(physics(&app).body_grounded(actor));
 }
 
 #[test]

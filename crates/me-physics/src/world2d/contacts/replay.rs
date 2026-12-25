@@ -3,7 +3,7 @@ use crate::{BodyDisplayPose2D, BodyKind, Collider2D, ColliderShape2D, ComputedTi
     PhysicsPlugin, PhysicsSettings2D, RigidBody2D, SceneLayer, TileChunkCollisionShape2D, TileColliderChunk2D, TilemapCollider2D,
     reset_physics_2d, sync_bodies_and_colliders_2d};
 use me_app::{App, PhysicsFixedUpdate, Stage, Time};
-use me_base::Vec3;
+use me_base::{Quat, Vec3};
 use me_ecs::{HierarchyOrder, IntoScheduleConfigs, LocalTransform, Resource, SceneRecordId, bevy_ecs};
 
 const SETTINGS: PhysicsSettings2D = PhysicsSettings2D { gravity: [0.0; 2] };
@@ -99,6 +99,7 @@ fn ct2_02_box_points_keep_order_when_insertion_reverses() {
         let collider_index = |entity| physics(&app).entity_to_colliders[&entity][&ColliderSlot::Single].handle.into_raw_parts().0;
         assert_eq!(collider_index(f) < collider_index(a), reverse);
         app.tick_fixed_once();
+        assert!(physics(&app).body_grounded(a));
         let [a_left, a_right] = read(&app, a).try_into().expect("two A points");
         let [f_left, f_right] = read(&app, f).try_into().expect("two floor points");
         for (left, right, x) in [(a_left, f_left, -1.0), (a_right, f_right, 1.0)] {
@@ -106,6 +107,60 @@ fn ct2_02_box_points_keep_order_when_insertion_reverses() {
             check(right, [f, a], [ColliderSlot::Single; 2], [x, 0.4375], [0.0, 1.0], -0.125);
         }
     }
+}
+
+#[test]
+fn grounded2d_follows_support_normals() {
+    for (degrees, grounded) in [(0.0_f32, true), (45.0, true), (75.0, false), (90.0, false), (180.0, false)] {
+        let mut app = app();
+        let angle = degrees.to_radians();
+        let center = Vec2::new(-angle.sin(), angle.cos()) * 1.125;
+        let actor = spawn(&mut app, BALL, center.to_array(), 0, 0, true);
+        let floor = spawn(&mut app, ColliderShape2D::Cuboid { half_extents: [2.0, 0.25] }, [0.0, 0.0], 1, 0, false);
+        *app.world.get_mut::<LocalTransform>(floor).unwrap() = LocalTransform::from_trs(Vec3::ZERO, Quat::from_rotation_z(angle), Vec3::ONE);
+        app.world.entity_mut(floor).insert(RigidBody2D { kind: BodyKind::KinematicPosition, ..Default::default() });
+        freeze(&mut app, actor);
+        assert!(!physics(&app).body_grounded(actor));
+        app.tick_fixed_once();
+        assert!(!read(&app, actor).is_empty(), "angle {degrees}");
+        assert_eq!(physics(&app).body_grounded(actor), grounded, "angle {degrees}");
+        assert!(!physics(&app).body_grounded(floor), "angle {degrees}");
+    }
+}
+
+#[test]
+fn grounded2d_rejects_filtered_and_expired_support() {
+    let mut app = app();
+    let actor = spawn(&mut app, BALL, [0.0, 1.2421875], 0, 0, true);
+    let floor = spawn(&mut app, ColliderShape2D::Cuboid { half_extents: [2.0, 0.25] }, [0.0, 0.0], 1, 1, false);
+    app.world.get_mut::<Collider2D>(floor).unwrap().collision_mask &= !1;
+    freeze(&mut app, actor);
+    app.tick_fixed_once();
+    assert!(!physics(&app).body_grounded(actor));
+    app.world.get_mut::<Collider2D>(floor).unwrap().collision_mask |= 1;
+    app.tick_fixed_once();
+    assert!(physics(&app).body_grounded(actor));
+
+    for ignore in [true, false] {
+        let state = physics(&app);
+        let own = state.get_collider_ref_2d(&app.world, actor).unwrap();
+        let other = state.get_collider_ref_2d(&app.world, floor).unwrap();
+        assert!(state.ignore_collision_2d(&app.world, own, other, ignore));
+        assert_eq!(state.body_grounded(actor), ignore);
+        app.tick_fixed_once();
+        assert_eq!(physics(&app).body_grounded(actor), !ignore);
+    }
+
+    for sensor in [true, false] {
+        app.world.get_mut::<Collider2D>(floor).unwrap().is_sensor = sensor;
+        sync(&mut app);
+        assert!(!physics(&app).body_grounded(actor));
+    }
+    app.tick_fixed_once();
+    assert!(physics(&app).body_grounded(actor));
+    app.world.entity_mut(floor).remove::<Collider2D>();
+    sync(&mut app);
+    assert!(!physics(&app).body_grounded(actor));
 }
 
 #[test]

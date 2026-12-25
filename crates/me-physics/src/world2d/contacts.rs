@@ -97,17 +97,29 @@ impl PhysicsWorld2D {
     /// Fixed step that last published contact points. Geometry synchronization does not advance it.
     pub fn contact_fixed_step(&self) -> u64 { self.contacts.fixed_step }
 
+    /// Whether a dynamic body has a supporting contact from the last completed fixed step.
+    pub fn body_grounded(&self, entity: Entity) -> bool {
+        if self.body_velocity(entity).is_none() { return false; }
+        self.contacts.by_entity.get(&entity).is_some_and(|indices| indices.iter().any(|&(index, side)| {
+            let contact = &self.contacts.points[index];
+            let normal_y = if side == 0 { contact.normal.y } else { -contact.normal.y };
+            normal_y < -0.5 && contact.ends.iter().all(|&end| self.contact_endpoint_current(end))
+        }))
+    }
+
+    fn contact_endpoint_current(&self, end: Endpoint) -> bool {
+        self.collider_to_entity.get(&end.handle).is_some_and(|owner| !owner.is_sensor && owner.sensor_generation == end.sensor_generation)
+    }
+
     /// Read fixed-step contact points and discard endpoints that have since expired.
     pub fn get_contacts(&self, world: &World, entity: Entity, query: ContactQuery2D) -> Vec<ContactPoint2D> {
         if query.layer_mask == 0 || world.get_entity(entity).is_err() { return Vec::new(); }
         let Some(indices) = self.contacts.by_entity.get(&entity) else { return Vec::new(); };
-        let current = |end: Endpoint| self.collider_to_entity.get(&end.handle)
-            .is_some_and(|owner| !owner.is_sensor && owner.sensor_generation == end.sensor_generation);
         let mut points: Vec<_> = indices.iter().filter_map(|&(index, side)| {
             let contact = &self.contacts.points[index];
             let (own, other) = (contact.ends[side], contact.ends[1 - side]);
             if query.self_slot.is_some_and(|slot| slot != own.slot) || query.other_entity.is_some_and(|entity| entity != other.entity)
-                || other.group & query.layer_mask == 0 || !current(own) || !current(other) || world.get_entity(other.entity).is_err() {
+                || other.group & query.layer_mask == 0 || !self.contact_endpoint_current(own) || !self.contact_endpoint_current(other) || world.get_entity(other.entity).is_err() {
                 return None;
             }
             let normal = if side == 0 { contact.normal } else { clean_vector(-contact.normal) };

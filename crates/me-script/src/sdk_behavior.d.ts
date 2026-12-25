@@ -485,6 +485,7 @@ export interface ScriptHostApi {
   /** Logical dimensions of a Canvas root in the Game view, including roots with input disabled.
    * Before layout, a fixed Canvas may report its positive design size. Returns null for ordinary nodes. */
   getCanvasSize(target?: EntityId | null): ScriptVec2 | null;
+  /** Whether the dynamic body had a valid supporting contact in the last completed fixed step. */
   isGrounded2D(target?: EntityId | null): boolean;
   setBodyVelocity2D(target: EntityId | null, velocity: ScriptVec2): void;
   setBodyVelocity2D(velocity: ScriptVec2): void;
