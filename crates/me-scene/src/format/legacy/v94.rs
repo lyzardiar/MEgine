@@ -8,8 +8,8 @@ use crate::format::*;
 use me_base::AssetGuid;
 use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleShape3D, ParticleSimulationSpace, ParticleSizeKey};
 
-#[derive(Archive, RkyvDeserialize)]
-#[cfg_attr(test, derive(rkyv::Serialize))]
+// The production MSCENE70 replay writer also embeds this frozen type.
+#[derive(Archive, RkyvSerialize, RkyvDeserialize)]
 pub(in crate::format) struct ParticleSystem3DV94 {
     enabled: bool,
     play_on_awake: bool,
