@@ -74,19 +74,21 @@ pub fn submenu(
     }
 }
 
+const MENU_ROW_H: f32 = 22.0;
+
 fn measure_menu_box(entries: &[MenuEntry]) -> (f32, f32) {
-    let mut w = 188.0f32;
+    let mut w = 184.0f32;
     let mut h = 8.0f32;
     for e in entries {
         match e {
             MenuEntry::Item { label, shortcut, .. } => {
                 let sw = if shortcut.is_empty() { 0.0 } else { 24.0 + measure(shortcut, 11.0, FontKind::Sans) };
-                w = w.max(46.0 + measure(label, 12.0, FontKind::Sans) + sw + 14.0);
-                h += 25.0;
+                w = w.max(44.0 + measure(label, 12.0, FontKind::Sans) + sw + 14.0);
+                h += MENU_ROW_H;
             }
             MenuEntry::Submenu { label, .. } => {
-                w = w.max(46.0 + measure(label, 12.0, FontKind::Sans) + 30.0);
-                h += 25.0;
+                w = w.max(44.0 + measure(label, 12.0, FontKind::Sans) + 28.0);
+                h += MENU_ROW_H;
             }
             MenuEntry::Separator => h += 9.0,
         }
@@ -207,11 +209,11 @@ fn spawn_menu_card<'a>(
             height: Some(h),
             padding: 4.0,
             gap: 0.0,
-            corner_radius: 6.0,
+            corner_radius: 3.0,
             border_width: 1.0,
-            shadow_blur: 18.0,
+            shadow_blur: 12.0,
             fill_color: pk::POPOVER,
-            border_color: if depth > 0 { pk::SEL_BORDER } else { pk::INPUT_BORDER },
+            border_color: pk::TITLE,
             popup: true,
             clip_children: ring_scroll.is_some(),
             absolute_pos: Some([x, y]),
@@ -240,7 +242,7 @@ fn spawn_menu_card<'a>(
             MenuEntry::Item { id, icon: ic_opt, label, shortcut, enabled, checked } => {
                 let hov = *enabled && state.hovered == *id;
                 let key_focus = *enabled && (state.menu_navigation.focus.as_deref() == Some(id.as_str()) || search.flatten() == Some(id.as_str()) || crate::inspector_2d::adaptive::popup_focused(state, id) || crate::tile_palette::picker_focused(state, id) || crate::inspector_anim2d::blend::picker_focused(state, id) || crate::inspector_panel::trail::popup_focused(state, id) || crate::inspector_image_fill::gradient::popup_focused(state, id) || crate::inspector_particle_2d::ring_menu_focused(state, id));
-                let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
+                let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::TEXT };
                 let node_id = if *enabled || id == "AddComp_SpriteIk2D" { id.clone() } else { format!("{card_id}_Disabled_{i}") };
                 let r = tree.spawn(
                     node_id,
@@ -249,13 +251,13 @@ fn spawn_menu_card<'a>(
                         direction: FlexDir::Row,
                         absolute_pos: ring_scroll.filter(|scroll| *scroll != 0.0).map(|scroll| [4.0, cur_y - y - scroll]),
                         width: ring_scroll.filter(|scroll| *scroll != 0.0).map(|_| (w - 8.0).max(1.0)),
-                        height: Some(25.0),
+                        height: Some(MENU_ROW_H),
                         gap: 7.0,
                         pad: Some([8.0, 0.0, 10.0, 0.0]),
-                        corner_radius: 4.0,
-                        fill_color: if hov { pk::PINK } else { pk::CLEAR },
+                        corner_radius: 2.0,
+                        fill_color: if hov { pk::SEL } else { pk::CLEAR },
                         border_width: if key_focus { 1.0 } else { 0.0 },
-                        border_color: pk::PINK,
+                        border_color: pk::ACCENT,
                         align_items: Some(Align::Center),
                         flex_shrink: 0.0,
                         ..Default::default()
@@ -267,13 +269,13 @@ fn spawn_menu_card<'a>(
                         tree,
                         format!("{card_id}_{i}::ic"),
                         g,
-                        12.5,
-                        if !enabled { pk::DIM } else if hov { pk::WHITE } else if *checked { pk::PINK }
+                        12.0,
+                        if !enabled { pk::DIM } else if hov { pk::WHITE } else if *checked { pk::ACCENT }
                         else if id == crate::inspector_canvas_group_actions::ADD { pk::IC_CANVAS }
                         else if id == "AddComp_SpriteIk2D" { pk::IC_ANIM }
                         else if id == crate::inspector_camera_follow_2d::actions::CREATE { pk::IC_CAMERA } else { pk::MUTED },
                     ),
-                    None => fixed(tree, format!("{card_id}_{i}::ic"), 16.5, 16.5),
+                    None => fixed(tree, format!("{card_id}_{i}::ic"), 16.0, 16.0),
                 };
                 tree.add_child(r, icn);
                 let mut title = label.as_str();
@@ -307,32 +309,32 @@ fn spawn_menu_card<'a>(
                     tree.add_child(r, k);
                 }
                 tree.add_child(menu, r);
-                cur_y += 25.0;
+                cur_y += MENU_ROW_H;
             }
             MenuEntry::Submenu { id, icon: ic_opt, label, enabled, children } => {
                 let sub_id = navigation::row_id(depth, id);
                 let is_open = navigation::branch(state, depth) == Some(id.as_str());
                 let focused = state.menu_navigation.focus.as_deref() == Some(sub_id.as_str());
                 let hov = *enabled && (state.hovered == sub_id || is_open || focused);
-                let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::HI };
+                let fg = if !enabled { pk::DIM } else if hov { pk::WHITE } else { pk::TEXT };
                 let r = tree.spawn(
                     if *enabled { sub_id.clone() } else { format!("{card_id}_SubDis_{i}") },
                     WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
                     UiStyle {
                         direction: FlexDir::Row,
-                        height: Some(25.0),
+                        height: Some(MENU_ROW_H),
                         gap: 7.0,
                         pad: Some([8.0, 0.0, 8.0, 0.0]),
-                        corner_radius: 4.0,
-                        fill_color: if hov { if state.hovered == sub_id || focused { pk::PINK } else { pk::SEL } } else { pk::CLEAR },
+                        corner_radius: 2.0,
+                        fill_color: if hov { if state.hovered == sub_id || focused { pk::SEL } else { pk::HOVER } } else { pk::CLEAR },
                         align_items: Some(Align::Center),
                         flex_shrink: 0.0,
                         ..Default::default()
                     },
                 );
                 let icn = match ic_opt {
-                    Some(g) => icon(tree, format!("{sub_id}::ic"), *g, 12.5, if hov { pk::WHITE } else { pk::MUTED }),
-                    None => fixed(tree, format!("{sub_id}::ic"), 16.5, 16.5),
+                    Some(g) => icon(tree, format!("{sub_id}::ic"), *g, 12.0, if hov { pk::WHITE } else { pk::MUTED }),
+                    None => fixed(tree, format!("{sub_id}::ic"), 16.0, 16.0),
                 };
                 tree.add_child(r, icn);
                 let t = text_grow(tree, format!("{sub_id}::lbl"), label, 12.0, fg, FontKind::Sans);
@@ -344,7 +346,7 @@ fn spawn_menu_card<'a>(
                 if is_open && *enabled {
                     open_sub = Some((cur_y - 4.0, children.as_slice()));
                 }
-                cur_y += 25.0;
+                cur_y += MENU_ROW_H;
             }
         }
     }

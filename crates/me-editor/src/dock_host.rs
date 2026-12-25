@@ -24,28 +24,28 @@ use me_ui::{
     UiNodeId, UiRect, UiStyle, UiTree, WidgetKind,
 };
 
-pub const DOCK_TAB_H: f32 = 28.0;
-pub const DOCK_SPLIT_PX: f32 = 4.0;
-const FLOAT_TITLE_H: f32 = 26.0;
+pub const DOCK_TAB_H: f32 = 24.0;
+pub const DOCK_SPLIT_PX: f32 = 3.0;
+const FLOAT_TITLE_H: f32 = 24.0;
 
 pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
     match id {
-        "scene_view" => (ic::GLOBE, pk::PINK),
-        "game_view" => (ic::GAMEPAD_2, pk::OK),
-        crate::state::input_actions_editor::ID => (ic::GAMEPAD_2, pk::OK),
-        "hierarchy" => (ic::LIST, pk::HI),
-        "project" => (ic::FOLDER, pk::IC_FOLDER),
-        "console" => (ic::TERMINAL, pk::INFO),
-        "inspector" => (ic::SETTINGS, pk::IC_MESH),
+        "scene_view" => (ic::GLOBE, pk::TEXT),
+        "game_view" => (ic::GAMEPAD_2, pk::TEXT),
+        crate::state::input_actions_editor::ID => (ic::GAMEPAD_2, pk::TEXT),
+        "hierarchy" => (ic::LIST, pk::TEXT),
+        "project" => (ic::FOLDER, pk::TEXT),
+        "console" => (ic::TERMINAL, pk::TEXT),
+        "inspector" => (ic::SETTINGS, pk::TEXT),
         "lighting" => (ic::SUN, pk::IC_LIGHT),
-        "ai_navigation" => (ic::LAYERS, pk::IC_LIGHT),
-        "profiler" => (ic::ACTIVITY, pk::WARN),
-        "audio_mixer" => (ic::MUSIC, pk::IC_AUDIO),
-        "frame_debugger" => (ic::LAYERS, pk::IC_CANVAS),
-        crate::tile_palette::ID => (ic::LAYOUT_GRID, pk::IC_CANVAS),
-        "timeline" => (ic::HISTORY, pk::IC_ANIM),
-        "animator" => (ic::GIT_BRANCH, pk::IC_ANIM),
-        "copilot" => (ic::SPARKLES, pk::PINK),
+        "ai_navigation" => (ic::LAYERS, pk::TEXT),
+        "profiler" => (ic::ACTIVITY, pk::TEXT),
+        "audio_mixer" => (ic::MUSIC, pk::TEXT),
+        "frame_debugger" => (ic::LAYERS, pk::TEXT),
+        crate::tile_palette::ID => (ic::LAYOUT_GRID, pk::TEXT),
+        "timeline" => (ic::HISTORY, pk::TEXT),
+        "animator" => (ic::GIT_BRANCH, pk::TEXT),
+        "copilot" => (ic::SPARKLES, pk::ACCENT),
         _ => (ic::BOX, pk::TEXT),
     }
 }
@@ -165,7 +165,7 @@ fn build_dock_node(
 }
 
 fn spawn_splitter(tree: &mut UiTree, id: &str, axis: SplitAxis, span: f32, hot: bool) -> UiNodeId {
-    let line_col = if hot { pk::PINK } else { pk::LINE };
+    let line_col = if hot { pk::ACCENT } else { pk::TITLE };
     match axis {
         SplitAxis::Horizontal => {
             let s = tree.spawn(
@@ -250,7 +250,7 @@ fn build_tabs_group(
         },
     );
 
-    // Unity Dock Tab Header Bar
+    // Unity Dock Tab Header Bar (24px dark well, active tab merges seamlessly into #383838 panel body)
     let bar = tree.spawn(
         format!("DockTabBar_{path}"),
         WidgetKind::Panel,
@@ -261,13 +261,27 @@ fn build_tabs_group(
             gap: 0.0,
             pad: Some([0.0, 0.0, 4.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: pk::TITLE,
+            fill_color: pk::TAB_BAR,
             align_items: Some(Align::Center),
             clip_children: true,
             flex_shrink: 0.0,
             ..Default::default()
         },
     );
+    let well_line = tree.spawn(
+        format!("DockTabBar_{path}::well_line"),
+        WidgetKind::Panel,
+        UiStyle {
+            width: Some(rect.width),
+            height: Some(1.0),
+            fill_color: pk::TITLE,
+            corner_radius: 0.0,
+            hit_test_transparent: true,
+            absolute_pos: Some([0.0, DOCK_TAB_H - 1.0]),
+            ..Default::default()
+        },
+    );
+    tree.add_child(bar, well_line);
 
     let headers: Vec<_> = tabs.iter().enumerate().map(|(i, tab)| {
         let can_close = !is_maximized && state.dock.can_close_tab(path, i);
@@ -277,10 +291,10 @@ fn build_tabs_group(
             "animator" if crate::inspector_anim2d::controller_dirty(state) => "Animator · Clip *",
             _ => tab.title.as_str(),
         };
-        let width = (48.0 + kit::measure(title, 11.5, font) + if can_close { 20.0 } else { 6.0 }).clamp(78.0, 188.0);
+        let width = (40.0 + kit::measure(title, 11.5, font) + if can_close { 18.0 } else { 4.0 }).clamp(72.0, 172.0);
         (title, width, can_close)
     }).collect();
-    let toolbar_width = match active_id { "copilot" => 88.0, "inspector" | "project" => 66.0, _ => 44.0 };
+    let toolbar_width = match active_id { "copilot" => 84.0, "inspector" | "project" => 62.0, _ => 42.0 };
     let tabs_width = (rect.width - 4.0 - toolbar_width - tabs.len() as f32).max(1.0);
     let compact_width = tabs_width / (tabs.len().max(1) as f32);
     let shrink = headers.iter().map(|(_, width, _)| width).sum::<f32>() > tabs_width;
@@ -302,16 +316,16 @@ fn build_tabs_group(
                 width: Some(tw),
                 height: Some(DOCK_TAB_H),
                 gap: if tight { 2.0 } else { 5.0 },
-                pad: Some(if tight { [4.0, 0.0, 4.0, 0.0] } else { [9.0, 0.0, 6.0, 0.0] }),
+                pad: Some(if tight { [4.0, 0.0, 4.0, 0.0] } else { [8.0, 0.0, 4.0, 0.0] }),
                 clip_children: true,
                 corner_radius: 0.0,
-                fill_color: if is_act { bg } else if hov { pk::HOVER } else { pk::TITLE },
+                fill_color: if is_act { bg } else if hov { pk::CANVAS } else { pk::CLEAR },
                 align_items: Some(Align::Center),
                 flex_shrink: 0.0,
                 ..Default::default()
             },
         );
-        let ic_n = kit::icon(tree, format!("{tab_node_id}::ic"), glyph, 12.5, if is_act { ic_col } else { pk::MUTED });
+        let ic_n = kit::icon(tree, format!("{tab_node_id}::ic"), glyph, 12.0, if is_act { ic_col } else { pk::MUTED });
         let lbl = kit::text_grow(
             tree,
             format!("{tab_node_id}::lbl"),
@@ -326,14 +340,14 @@ fn build_tabs_group(
         else { tree.add_child(b, lbl); }
 
         if can_close {
-            let show_x = is_act || hov;
+            let show_x = hov;
             let x_btn = tree.spawn(
                 close_id.clone(),
                 WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
                 UiStyle {
                     width: Some(15.0),
                     height: Some(15.0),
-                    corner_radius: 3.0,
+                    corner_radius: 2.0,
                     fill_color: if state.hovered == close_id { pk::PRESSED } else { pk::CLEAR },
                     align_items: Some(Align::Center),
                     justify: Some(Align::Center),
@@ -342,7 +356,7 @@ fn build_tabs_group(
                 },
             );
             if show_x {
-                let xi = kit::icon(tree, format!("{close_id}::ic"), ic::X, 10.5, if state.hovered == close_id { pk::WHITE } else { pk::MUTED });
+                let xi = kit::icon(tree, format!("{close_id}::ic"), ic::X, 10.0, if state.hovered == close_id { pk::WHITE } else { pk::MUTED });
                 tree.add_child(x_btn, xi);
             }
             tree.add_child(b, x_btn);
@@ -352,7 +366,7 @@ fn build_tabs_group(
             let top_stripe = tree.spawn(
                 format!("{tab_node_id}::top"),
                 WidgetKind::Panel,
-                UiStyle { width: Some(tw), height: Some(2.0), fill_color: pk::PINK, corner_radius: 0.0, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
+                UiStyle { width: Some(tw), height: Some(2.0), fill_color: pk::ACCENT_FILL, corner_radius: 0.0, hit_test_transparent: true, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
             );
             tree.add_child(b, top_stripe);
         }
@@ -360,7 +374,7 @@ fn build_tabs_group(
         let sep = tree.spawn(
             format!("{tab_node_id}::sep"),
             WidgetKind::Panel,
-            UiStyle { width: Some(1.0), height: Some(DOCK_TAB_H), fill_color: pk::LINE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+            UiStyle { width: Some(1.0), height: Some(DOCK_TAB_H), fill_color: pk::TITLE, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
         );
         tree.add_child(bar, sep);
     }
@@ -377,10 +391,10 @@ fn build_tabs_group(
                 state,
                 "InspLockBtn",
                 if state.inspector_locked { ic::LOCK } else { ic::LOCK_OPEN },
-                22.0,
-                12.5,
+                20.0,
+                12.0,
                 state.inspector_locked,
-                if state.inspector_locked { pk::PINK } else if disabled { pk::DIM } else { pk::MUTED },
+                if state.inspector_locked { pk::ACCENT } else if disabled { pk::DIM } else { pk::MUTED },
             );
             tree.add_child(bar, lock);
         }
@@ -390,16 +404,16 @@ fn build_tabs_group(
                 state,
                 "ProjColumnsToggle",
                 ic::COLUMNS_2,
-                22.0,
-                12.5,
-                state.project_two_column,
-                if state.project_two_column { pk::PINK } else { pk::MUTED },
+                20.0,
+                12.0,
+                false,
+                if state.project_two_column { pk::TEXT } else { pk::MUTED },
             );
             tree.add_child(bar, col);
         }
         "copilot" => {
-            let n = kit::icon_btn(tree, state, "AgentNewChatBtn", ic::PLUS, 22.0, 13.0, false, pk::TEXT);
-            let hst = kit::icon_btn(tree, state, "AgentHistoryBtn", ic::HISTORY, 22.0, 12.5, state.show_sessions_drawer, pk::TEXT);
+            let n = kit::icon_btn(tree, state, "AgentNewChatBtn", ic::PLUS, 20.0, 12.5, false, pk::TEXT);
+            let hst = kit::icon_btn(tree, state, "AgentHistoryBtn", ic::HISTORY, 20.0, 12.0, state.show_sessions_drawer, pk::TEXT);
             tree.add_child(bar, n);
             tree.add_child(bar, hst);
         }
@@ -412,20 +426,25 @@ fn build_tabs_group(
         state,
         &max_id,
         ic::MAXIMIZE_2,
-        22.0,
-        11.5,
+        20.0,
+        11.0,
         is_maximized,
-        if is_maximized { pk::PINK } else { pk::MUTED },
+        if is_maximized { pk::ACCENT } else { pk::MUTED },
     );
     tree.add_child(bar, max_btn);
 
     let menu_id = format!("DockMenu_{path}_{active}");
     let menu_open = state.open_menu == OpenMenu::DockTabContext && state.context_anchor_id == menu_id;
-    let menu_btn = kit::icon_btn(tree, state, &menu_id, ic::MORE_VERTICAL, 22.0, 13.0, menu_open, pk::TEXT);
+    let menu_btn = kit::icon_btn(tree, state, &menu_id, ic::MORE_VERTICAL, 20.0, 12.5, menu_open, pk::MUTED);
     tree.add_child(bar, menu_btn);
 
     tree.add_child(pane, bar);
-    let bline = kit::hline(tree, format!("DockPane_{path}::line"));
+    // Keep 1px structural bridge so active tab visually fuses into the #383838 panel body.
+    let bline = tree.spawn(
+        format!("DockPane_{path}::line"),
+        WidgetKind::Panel,
+        UiStyle { height: Some(1.0), fill_color: bg, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() },
+    );
     tree.add_child(pane, bline);
 
     let body_h = (rect.height - DOCK_TAB_H - 1.0).max(48.0);
@@ -543,11 +562,11 @@ fn build_one_floating(
             width: Some(fw),
             height: Some(fh),
             gap: 0.0,
-            corner_radius: 7.0,
-            border_width: 1.5,
-            shadow_blur: 22.0,
+            corner_radius: 4.0,
+            border_width: 1.0,
+            shadow_blur: 18.0,
             fill_color: pk::SIDE,
-            border_color: pk::SEL_BORDER,
+            border_color: pk::TITLE,
             overlay: true,
             clip_children: true,
             absolute_pos: Some([fx, fy]),
@@ -565,13 +584,13 @@ fn build_one_floating(
             gap: 6.0,
             pad: Some([10.0, 0.0, 6.0, 0.0]),
             corner_radius: 0.0,
-            fill_color: pk::TITLE_PLAY,
+            fill_color: pk::TAB_BAR,
             align_items: Some(Align::Center),
             flex_shrink: 0.0,
             ..Default::default()
         },
     );
-    let badge = kit::icon(tree, format!("FloatBar_{wid}::ic"), ic::APP_WINDOW, 12.5, pk::PINK);
+    let badge = kit::icon(tree, format!("FloatBar_{wid}::ic"), ic::APP_WINDOW, 12.0, pk::TEXT);
     let lbl = kit::text_grow(tree, format!("FloatBar_{wid}::lbl"), &format!("{} (Floating)", fl.title), 11.5, pk::WHITE, FontKind::SansSemibold);
     let redock = kit::text_btn(tree, state, &format!("FloatRedock_{wid}"), None, "Dock", false, 20.0, true, false, pk::HI);
     for ch in [badge, lbl, redock] {
