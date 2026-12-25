@@ -142,8 +142,14 @@ fn blend_tree_fixed_steps_sample_three_thresholds_and_deliver_dominant_tail_then
         fixture.events(events);
     }
     assert!(matches!(fixture.frame().trees[0].parameter_input, Some(AnimatorParamValue::Float(value)) if value.is_nan()));
-    fixture.set(|graph| graph.set_bool("MoveX", true));
+    fixture.set(|graph| {
+        graph.set_bool("MoveX", true);
+        assert!(matches!(graph.parameters[0].value, AnimatorParamValue::Float(value) if value.is_nan()));
+        // Simulate a malformed graph directly. A typed API write cannot change the declared type.
+        graph.parameters[0].value = AnimatorParamValue::Bool(true);
+    });
     fixture.tick();
+    assert_eq!(fixture.frame().trees[0].parameter_input, Some(AnimatorParamValue::Bool(true)));
     fixture.set(|graph| graph.parameters.retain(|param| param.name != "MoveX"));
     fixture.tick();
     assert_eq!(fixture.runtime().blend_tree_diagnostics().len(), 1);

@@ -301,8 +301,8 @@ impl AnimatorController {
     }
 
     /// Change the value of an existing parameter while preserving its declared type.
+    /// Raw float samples reach blend-tree diagnostics. Script hosts validate numbers at the API boundary.
     pub fn set_parameter(&mut self, name: &str, value: AnimatorParamValue) {
-        if matches!(value, AnimatorParamValue::Float(v) if !v.is_finite()) { return; }
         if let Some(param) = self.parameters.iter_mut().find(|param| param.name == name)
             && std::mem::discriminant(&param.value) == std::mem::discriminant(&value) {
             param.value = value;
