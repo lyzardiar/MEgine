@@ -65,12 +65,24 @@ pub(super) fn is_command(name: &str) -> bool {
 }
 
 pub(crate) fn batch_kind(state: &EditorState, app: &App) -> Option<CompKind> {
+    batch_plan(state, app, |_, _| {})
+}
+
+// Recheck every missing component on activation. A failed plan must discard all pending edits.
+pub(in super::super) fn batch_plan(state: &EditorState, app: &App, mut add: impl FnMut(Entity, SceneOp)) -> Option<CompKind> {
     use super::super::multi_components::{can_paste_new, exists};
     let (kind, _) = state.copied_multi_component.as_ref()?;
-    let native = state.component_paste_new.kind == Some(*kind);
-    let targets = state.inspected_entities();
-    if native && (targets.len() == 1 || targets.iter().any(|&e| !exists(app, e, *kind) && plan(state, app, e).is_err())) { return None; }
-    can_paste_new(state, app).then_some(*kind)
+    if !can_paste_new(state, app) { return None; }
+    if state.component_paste_new.kind == Some(*kind) {
+        let targets = state.inspected_entities();
+        if targets.len() < 2 { return None; }
+        for &owner in targets {
+            if exists(app, owner, *kind) { continue; }
+            let (_, op) = plan(state, app, owner).ok()?;
+            add(owner, op);
+        }
+    }
+    Some(*kind)
 }
 
 fn menu_owner(state: &EditorState, app: &App) -> Result<Entity, &'static str> {

@@ -436,9 +436,19 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
 
 pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Entity) -> bool {
     if name == "CompCtx_PasteNew" {
-        if super::components::paste_as_new::batch_kind(state, app).is_some() && let Some((kind, mut copy)) = state.copied_multi_component.clone() {
-            if let Value::Camera(camera) = &mut copy { camera.active = false; }
-            selection::insert(state, app, state.inspected_entities().to_vec(), kind, copy, "Paste New");
+        let mut ops = Vec::new();
+        let mut added = Vec::new();
+        let Some(kind) = super::components::paste_as_new::batch_plan(state, app, |owner, op| {
+            added.push(owner);
+            ops.push(op);
+        }) else { return true; };
+        if ops.is_empty() {
+            if let Some((_, copy)) = state.copied_multi_component.clone() {
+                selection::insert(state, app, state.inspected_entities().to_vec(), kind, copy, "Paste New");
+            }
+        } else if state.commit_tx(app, TransactionBatch { label: format!("Paste {} As New", kind.label()), ops }).is_some() {
+            if kind == Kind::Camera { for owner in added { super::camera::clear_pixel_cache(app, owner); } }
+            selection::expand(state, kind);
         }
         return true;
     }

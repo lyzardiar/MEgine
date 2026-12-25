@@ -106,12 +106,14 @@ fn pinned_selection_separates_inspector_and_component_menu_and_restores_shapes()
 }
 
 #[test]
-fn paste_new_and_paste_renderer_keep_local_mesh_and_material() {
+fn clipboard_batch_adds_complete_renderers_but_values_keep_local_mesh_and_material() {
+    use me_scene::{MeshTextureRef, MeshTextureRefs};
     let mut p = Probe::empty(320.0);
-    let (a, b, source) = (p.entity, p.object("Existing"), p.object("Source"));
+    let (a, b, c, source) = (p.entity, p.object("Existing"), p.object("Empty"), p.object("Source"));
+    let maps = MeshTextureRefs { base: Some(MeshTextureRef { guid: None, path: "assets/brick.png".into() }), ..Default::default() };
     let renderer = MeshRenderer { enabled: false, mesh_id: 2, roughness: 0.32, ..Default::default() };
     let before = MeshRenderer { enabled: true, mesh_id: 1, metallic: 0.77, ..Default::default() };
-    p.app.world.entity_mut(source).insert(renderer);
+    p.app.world.entity_mut(source).insert((renderer, maps.clone()));
     p.app.world.entity_mut(b).insert(before);
     p.state.select_entity(Some(source), &p.app);
     p.menu("CompMenu_MeshRenderer", "CompCtx_Copy");
@@ -121,24 +123,35 @@ fn paste_new_and_paste_renderer_keep_local_mesh_and_material() {
         crate::menu_engine::MenuEntry::Item { id, enabled: true, .. } if id.starts_with("CompCtx_PasteAsNew_") => Some(id),
         _ => None,
     }).unwrap();
-    select(&mut p, &[a, b]);
+    select(&mut p, &[a, b, c]);
     p.click("CompMenu_Transform");
     p.command(&old_paste);
     assert!(p.app.world.get::<MeshRenderer>(a).is_none());
     assert_eq!(p.history(), (0, 0));
     p.click("CompCtx_PasteNew");
-    let first = MeshRenderer { enabled: false, ..Default::default() };
-    assert_eq!(p.app.world.get::<MeshRenderer>(a), Some(&first));
+    for e in [a, c] {
+        assert_eq!(p.app.world.get::<MeshRenderer>(e), Some(&renderer));
+        assert_eq!(p.app.world.get::<MeshTextureRefs>(e), Some(&maps));
+    }
+    assert!(p.app.world.get::<MeshTextureRefs>(b).is_none());
     assert_eq!(p.app.world.get::<MeshRenderer>(b), Some(&before));
     p.menu("CompMenu_MeshRenderer", "CompCtx_Paste");
     assert_eq!(p.app.world.get::<MeshRenderer>(b), Some(&MeshRenderer { enabled: false, ..before }));
     p.menu("CompMenu_MeshRenderer", "CompCtx_Paste");
     assert_eq!(p.history(), (2, 0));
     p.undo();
-    assert_eq!(p.app.world.get::<MeshRenderer>(a), Some(&first));
+    assert_eq!(p.app.world.get::<MeshRenderer>(a), Some(&renderer));
     assert_eq!(p.app.world.get::<MeshRenderer>(b), Some(&before));
     p.undo();
-    assert!(p.app.world.get::<MeshRenderer>(a).is_none());
+    for e in [a, c] {
+        assert!(p.app.world.get::<MeshRenderer>(e).is_none());
+        assert!(p.app.world.get::<MeshTextureRefs>(e).is_none());
+    }
+    p.state.redo(&mut p.app).unwrap();
+    for e in [a, c] {
+        assert_eq!(p.app.world.get::<MeshRenderer>(e), Some(&renderer));
+        assert_eq!(p.app.world.get::<MeshTextureRefs>(e), Some(&maps));
+    }
 }
 
 #[test]

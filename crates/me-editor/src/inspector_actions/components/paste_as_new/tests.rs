@@ -42,6 +42,35 @@ fn history(app: &App) -> usize {
 }
 
 #[test]
+fn paste_as_new_batch_rechecks_late_conflicts_and_skips_existing_cameras() {
+    use crate::selection::Selection;
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let value = Camera3D { active: true, orthographic_size: 13.25, projection: CameraProjection::Orthographic, ..Default::default() };
+    let source = app.world.spawn((LocalTransform::IDENTITY, value)).id();
+    let existing = app.world.spawn((LocalTransform::IDENTITY, Camera3D::default())).id();
+    let [a, b] = [0, 1].map(|_| app.world.spawn(LocalTransform::IDENTITY).id());
+    copy(&mut state, &mut app, source, "CompMenu_Camera");
+    state.select_entities(Selection::group(vec![a, existing, b]), &app);
+    let before = history(&app);
+    press(&mut state, &mut app, "CompMenu_Transform");
+    assert_eq!(batch_kind(&state, &app), Some(CompKind::Camera));
+    app.world.entity_mut(b).insert(TransientSceneEntity);
+    press(&mut state, &mut app, "CompCtx_PasteNew");
+    assert_eq!(history(&app), before);
+    for e in [a, b] { assert!(app.world.get::<Camera3D>(e).is_none()); }
+    app.world.entity_mut(b).remove::<TransientSceneEntity>();
+    press(&mut state, &mut app, "CompMenu_Transform");
+    press(&mut state, &mut app, "CompCtx_PasteNew");
+    assert_eq!(history(&app), before + 1);
+    assert_eq!(app.world.get::<Camera3D>(existing), Some(&Camera3D::default()));
+    for e in [a, b] { assert_eq!(app.world.get::<Camera3D>(e), Some(&Camera3D { active: false, ..value })); }
+    state.undo(&mut app).unwrap();
+    for e in [a, b] { assert!(app.world.get::<Camera3D>(e).is_none()); }
+    assert_eq!(app.world.get::<Camera3D>(existing), Some(&Camera3D::default()));
+}
+
+#[test]
 fn paste_as_new_transform_context_click_adds_inactive_camera_and_saves_undo_redo() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
