@@ -35,21 +35,10 @@ const TOOLBAR_H: f32 = 30.0;
 pub const SCENE_ROOT_KEY: u64 = u64::MAX;
 
 pub fn build_hierarchy_pane(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32) -> UiNodeId {
-    let side = tree.spawn(
-        "GameSidebar",
-        WidgetKind::Panel,
-        UiStyle {
-            direction: FlexDir::Column,
-            width: Some(w),
-            height: Some(h),
-            gap: 0.0,
-            corner_radius: 0.0,
-            fill_color: pk::SIDE,
-            clip_children: true,
-            flex_shrink: 0.0,
-            ..Default::default()
-        },
-    );
+    let side = tree.spawn("GameSidebar", WidgetKind::Panel, UiStyle {
+        direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0,
+        fill_color: pk::SIDE, clip_children: true, flex_shrink: 0.0, ..Default::default()
+    });
     if !state.show_sidebar_assets {
         let hier = build_hierarchy_section(tree, app, state, w, h, false);
         tree.add_child(side, hier);
@@ -113,6 +102,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
 
     let compact = w < 220.0;
     let bar = kit::row(tree, "HierarchyToolbar", TOOLBAR_H, if compact { 2.0 } else { 6.0 }, if compact { [4.0; 2] } else { [8.0, 10.0] });
+    tree.set_style(bar, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(bar).unwrap().style });
     let add = kit::icon_btn(tree, state, "Hier_Create", ic::PLUS, 24.0, 16.0, state.open_menu == crate::state::OpenMenu::Create, pk::TEXT);
     tree.add_child(bar, add);
     let focused = state.focused_input == FocusedInput::HierarchySearch;
@@ -126,6 +116,8 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let action = kit::icon_btn(tree, state, id, glyph, 24.0, 14.0, false, pk::TEXT);
     tree.get_mut(action).unwrap().accessible_label = Some(label.into());
     tree.add_child(bar, action);
+    let bar_line = hairline_abs(tree, "HierarchyToolbar::line", 0.0, TOOLBAR_H - 1.0, w);
+    tree.add_child(bar, bar_line);
     tree.add_child(sec, bar);
     let refs_h = crate::asset_db::scene_refs::toolbar(tree, sec, app, state, w);
 
@@ -153,48 +145,26 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         let sprite = app.world.get::<me_render::SpriteRenderer>(e);
         let tilemap = app.world.get::<me_ecs::tilemap::Tilemap>(e).is_some();
         let particle = app.world.get::<me_vfx::ParticleSystem2D>(e).is_some();
-        let (icon, color) = if cam.is_some() {
-            (ic::VIDEO, pk::IC_CAMERA)
-        } else if let Some(light) = app.world.get::<me_render::Light2D>(e) {
+        let (icon, color) = if cam.is_some() { (ic::VIDEO, pk::IC_CAMERA) }
+        else if let Some(light) = app.world.get::<me_render::Light2D>(e) {
             let (glyph, mut color) = crate::lighting_2d_actions::light_icon(light.kind);
             if !light.enabled { color[3] = 0.48; }
             (glyph, color)
-        } else if let Some(icon) = canvas_icon(app, e) {
-            icon
-        } else if sprite.is_some() {
-            (ic::IMAGE, pk::IC_IMAGE)
-        } else if tilemap {
-            (ic::LAYOUT_GRID, pk::IC_IMAGE)
-        } else if particle {
-            (ic::SPARKLES, pk::IC_IMAGE)
-        } else if let Some(group) = group {
-            (ic::LAYERS, if group.enabled { pk::IC_IMAGE } else { pk::MUTED })
-        } else if sun {
-            (ic::SUN, pk::IC_LIGHT)
-        } else if pt {
-            (ic::LIGHTBULB, pk::IC_LIGHT)
-        } else if phys {
-            (ic::PACKAGE, pk::IC_PHYSICS)
-        } else if audio {
-            (ic::MUSIC, pk::IC_AUDIO)
-        } else if anim {
-            (ic::ACTIVITY, pk::IC_ANIM)
-        } else if let Some(m) = mesh {
-            let g = match m.mesh_id {
-                0 => ic::BOX,
-                1 => ic::CIRCLE,
-                2 => ic::SQUARE,
-                3 => ic::SHAPES,
-                4 => ic::DATABASE,
-                5 => ic::MAXIMIZE_2,
-                _ => ic::HEXAGON,
-            };
+        } else if let Some(icon) = canvas_icon(app, e) { icon }
+        else if sprite.is_some() { (ic::IMAGE, pk::IC_IMAGE) }
+        else if tilemap { (ic::LAYOUT_GRID, pk::IC_IMAGE) }
+        else if particle { (ic::SPARKLES, pk::IC_IMAGE) }
+        else if let Some(group) = group { (ic::LAYERS, if group.enabled { pk::IC_IMAGE } else { pk::MUTED }) }
+        else if sun { (ic::SUN, pk::IC_LIGHT) }
+        else if pt { (ic::LIGHTBULB, pk::IC_LIGHT) }
+        else if phys { (ic::PACKAGE, pk::IC_PHYSICS) }
+        else if audio { (ic::MUSIC, pk::IC_AUDIO) }
+        else if anim { (ic::ACTIVITY, pk::IC_ANIM) }
+        else if let Some(m) = mesh {
+            let g = match m.mesh_id { 0 => ic::BOX, 1 => ic::CIRCLE, 2 => ic::SQUARE, 3 => ic::SHAPES, 4 => ic::DATABASE, 5 => ic::MAXIMIZE_2, _ => ic::HEXAGON };
             (g, pk::IC_MESH)
-        } else if app.world.get::<me_render::ShadowCaster2D>(e).is_some() {
-            (ic::SQUARE, pk::IC_CANVAS)
-        } else {
-            (ic::BOX, pk::IC_NODE)
-        };
+        } else if app.world.get::<me_render::ShadowCaster2D>(e).is_some() { (ic::SQUARE, pk::IC_CANVAS) }
+        else { (ic::BOX, pk::IC_NODE) };
         let badge = crate::inspector_skinned_3d::badge(app, state, e).or_else(|| crate::canvas_binding_ui::badge(&app.world, e))
             .or_else(|| crate::canvas_nav_ui::badge(app, e).map(|(name, color)| (name.into(), color)));
         let badge = badge.or_else(|| if let Some(sprite) = sprite {
@@ -231,28 +201,11 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
 
     for (index, entry) in flat.iter().enumerate().skip(viewport.start).take(viewport.visible) {
         let row = match entry.entity {
-            None => kit::tree_row(
-                tree,
-                state,
-                TreeRowSpec {
-                    id: "HierSceneRoot".into(),
-                    depth: 0,
-                    expanded: Some(!state.collapsed_nodes.contains(&SCENE_ROOT_KEY)),
-                    fold_id: "Fold_SceneRoot".into(),
-                    icon: ic::FLAME,
-                    icon_color: pk::PINK,
-                    label: &scene_label,
-                    label_color: pk::HI,
-                    suffix: None,
-                    badge: Some((&count_badge, pk::MUTED)),
-                    selected: state.hier_drop_target == Some(SCENE_ROOT_KEY),
-                    focused_panel: true,
-                },
-            ),
+            None => build_scene_root_row(tree, state, &scene_label, &count_badge, viewport.row_width),
             Some(e) => {
                 let Some(n) = nodes.get(&e) else { continue };
                 let next = flat.get(index + 1).and_then(|row| row.entity).and_then(|e| groups.row(e));
-                build_entity_row(tree, state, e, n, entry, focused_panel, app, layout, groups.row(e), next)
+                build_entity_row(tree, state, e, n, entry, index, focused_panel, app, layout, groups.row(e), next)
             }
         };
         tree.add_child(body, row);
@@ -265,7 +218,55 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         tree.add_child(body, empty);
     }
     viewport.attach(tree, state, sec, body);
+    polish_scrollbar(tree, state, sec);
     sec
+}
+
+fn hairline_abs(tree: &mut UiTree, name: impl Into<String>, x: f32, y: f32, width: f32) -> UiNodeId {
+    tree.spawn(name, WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([x, y]), width: Some(width), height: Some(1.0),
+        fill_color: pk::LINE, corner_radius: 0.0, hit_test_transparent: true, ..Default::default()
+    })
+}
+
+fn build_scene_root_row(tree: &mut UiTree, state: &EditorState, label: &str, badge: &str, row_w: f32) -> UiNodeId {
+    let drop_target = state.hier_drop_target == Some(SCENE_ROOT_KEY);
+    let fill = if drop_target { pk::SEL } else if state.hovered == "HierSceneRoot" { pk::HOVER } else { pk::SCENE_HDR };
+    let r = tree.spawn("HierSceneRoot", WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, height: Some(ROW_H), gap: 5.0, pad: Some([8.0, 0.0, 10.0, 0.0]),
+        corner_radius: 0.0, fill_color: fill, align_items: Some(Align::Center), flex_shrink: 0.0, clip_children: true, ..Default::default()
+    });
+    let top_border = hairline_abs(tree, "HierSceneRoot::top_border", 0.0, 0.0, row_w);
+    let bot_border = hairline_abs(tree, "HierSceneRoot::bot_border", 0.0, ROW_H - 1.0, row_w);
+    tree.add_child(r, top_border);
+    tree.add_child(r, bot_border);
+    let chev = tree.spawn("Fold_SceneRoot", WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        width: Some(16.0), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+    });
+    let g = if state.collapsed_nodes.contains(&SCENE_ROOT_KEY) { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN };
+    let ci = kit::icon(tree, "Fold_SceneRoot::ic", g, 12.0, pk::TEXT);
+    tree.add_child(chev, ci);
+    tree.add_child(r, chev);
+    let fg = if drop_target { pk::WHITE } else { pk::HI };
+    let icn = kit::icon(tree, "HierSceneRoot::ic", ic::BOX, 13.5, fg);
+    let lbl = kit::text_grow(tree, "HierSceneRoot::lbl", label, 12.0, fg, FontKind::SansSemibold);
+    let bdg = kit::text(tree, "HierSceneRoot::badge", badge, 10.5, if drop_target { pk::WHITE } else { pk::MUTED }, FontKind::Sans, None);
+    tree.add_child(r, icn);
+    tree.add_child(r, lbl);
+    tree.add_child(r, bdg);
+    r
+}
+
+fn polish_scrollbar(tree: &mut UiTree, state: &EditorState, sec: UiNodeId) {
+    let Some(vp) = tree.get(sec).and_then(|n| n.children.last().copied()).filter(|&id| tree.get(id).is_some_and(|n| n.name == "HierarchyViewport")) else { return };
+    let Some(track) = tree.get(vp).and_then(|n| n.children.last().copied()).filter(|&id| tree.get(id).is_some_and(|n| n.name == hierarchy_scroll::TRACK)) else { return };
+    let track_style = tree.get(track).unwrap().style;
+    tree.set_style(track, UiStyle { fill_color: pk::ZEBRA, ..track_style });
+    if let Some(thumb) = tree.get(track).and_then(|n| n.children.last().copied()).filter(|&id| tree.get(id).is_some_and(|n| n.name == hierarchy_scroll::THUMB)) {
+        let thumb_fill = if state.hovered == hierarchy_scroll::THUMB { pk::BTN_HOVER } else { pk::BTN };
+        let thumb_style = tree.get(thumb).unwrap().style;
+        tree.set_style(thumb, UiStyle { fill_color: thumb_fill, corner_radius: 3.0, ..thumb_style });
+    }
 }
 
 fn build_empty_hierarchy(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
@@ -286,12 +287,14 @@ fn build_empty_hierarchy(tree: &mut UiTree, state: &EditorState, width: f32) -> 
     empty
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_entity_row(
     tree: &mut UiTree,
     state: &EditorState,
     e: Entity,
     n: &HierNode,
     row: &hierarchy_order::Row,
+    row_idx: usize,
     focused_panel: bool,
     app: &App,
     layout: RowLayout,
@@ -311,54 +314,35 @@ fn build_entity_row(
     let has_drag_badge = !renaming && n.controls.iter().any(|(name, _)| matches!(*name, "DRAG" | "DROP"));
     let gap = if narrow && has_drag_badge { layout.gap.min(2.0) } else { layout.gap };
 
-    let (fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
+    let (mut fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
         (pk::SEL, 1.0, color)
+    } else if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) {
+        (pk::SEL, 1.5, pk::PINK)
+    } else if state.multi_selected() && state.selected == Some(e) {
+        (pk::SEL, 1.0, pk::PINK)
     } else {
-        if state.script_ui.hierarchy_flash.is_some_and(|(entity, time)| entity == e && time.elapsed().as_secs_f32() < 1.2) { (pk::SEL, 1.5, pk::PINK) }
-        else if state.multi_selected() && state.selected == Some(e) { (pk::SEL, 1.0, pk::PINK) }
-        else { kit::row_fill(state, &id, selected, focused_panel) }
+        kit::row_fill(state, &id, selected, focused_panel)
     };
-    let r = tree.spawn(
-        id.clone(),
-        WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-        UiStyle {
-            direction: FlexDir::Row,
-            height: Some(ROW_H),
-            gap,
-            pad: Some([4.0, 0.0, 2.0 * gap, 0.0]),
-            corner_radius: 0.0,
-            border_width: bw,
-            border_color: bc,
-            fill_color: fill,
-            align_items: Some(Align::Center),
-            flex_shrink: 0.0,
-            clip_children: true,
-            ..Default::default()
-        },
-    );
+    if fill == pk::CLEAR && row_idx % 2 == 1 { fill = pk::ZEBRA; }
+    let r = tree.spawn(id.clone(), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, height: Some(ROW_H), gap, pad: Some([4.0, 0.0, 2.0 * gap, 0.0]), corner_radius: 0.0,
+        border_width: bw, border_color: bc, fill_color: fill, align_items: Some(Align::Center), flex_shrink: 0.0, clip_children: true, ..Default::default()
+    });
 
     // Unity left-gutter: Scene Visibility (Eye) + Picking Lock
+    let gutter_style = UiStyle { width: Some(layout.gutter), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() };
     if layout.width >= 200.0 || !locked {
         let vis_col = if hidden { pk::PINK } else if hovered_row { pk::MUTED } else { [0.0; 4] };
-        let vis = tree.spawn(
-            format!("HierVis_{bits}"),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle { width: Some(layout.gutter), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
-        );
+        let vis = tree.spawn(format!("HierVis_{bits}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, gutter_style);
         if vis_col[3] > 0.01 {
             let i = kit::icon(tree, format!("HierVis_{bits}::ic"), ic::EYE, 11.0, vis_col);
             tree.add_child(vis, i);
         }
         tree.add_child(r, vis);
     }
-
     if layout.width >= 200.0 || locked {
         let lock_col = if locked { pk::WARN } else if hovered_row { pk::MUTED } else { [0.0; 4] };
-        let lck = tree.spawn(
-            format!("HierLock_{bits}"),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle { width: Some(layout.gutter), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
-        );
+        let lck = tree.spawn(format!("HierLock_{bits}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, gutter_style);
         if lock_col[3] > 0.01 {
             let i = kit::icon(tree, format!("HierLock_{bits}::ic"), if locked { ic::LOCK } else { ic::LOCK_OPEN }, 11.0, lock_col);
             tree.add_child(lck, i);
@@ -376,13 +360,10 @@ fn build_entity_row(
         Some(ind)
     } else { None };
     if row.has_children {
-        let open = !state.collapsed_nodes.contains(&bits);
-        let chev = tree.spawn(
-            format!("Fold_Ent_{bits}"),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle { width: Some(layout.chevron), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
-        );
-        let g = if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT };
+        let chev = tree.spawn(format!("Fold_Ent_{bits}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            width: Some(layout.chevron), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+        });
+        let g = if state.collapsed_nodes.contains(&bits) { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN };
         let ci = kit::icon(tree, format!("Fold_Ent_{bits}::ic"), g, 12.0, pk::TEXT);
         tree.add_child(chev, ci);
         tree.add_child(r, chev);
@@ -391,47 +372,32 @@ fn build_entity_row(
         tree.add_child(r, pad);
     }
 
-    let ic_col = if !n.active || hidden { pk::DIM } else { n.color };
-    let (glyph, color, _, size) = n.prefab.unwrap_or((n.icon, ic_col, pk::TEXT, 13.5));
+    let hi_sel = selected && focused_panel;
+    let dim = !n.active || hidden;
+    let lighten_blue = |c: [f32; 4]| [c[0] + (1.0 - c[0]) * 0.38, c[1] + (1.0 - c[1]) * 0.38, c[2] + (1.0 - c[2]) * 0.38, c[3]];
+    let (glyph, color, prefab_lbl, size) = match n.prefab {
+        Some((g, ic_c, lbl_c, sz)) => {
+            let ic_c = if dim { [ic_c[0], ic_c[1], ic_c[2], ic_c[3] * 0.5] } else if hi_sel && ic_c == pk::PREFAB_BLUE { lighten_blue(ic_c) } else { ic_c };
+            let lbl_c = if dim { pk::MUTED } else if hi_sel { lighten_blue(lbl_c) } else { lbl_c };
+            (g, ic_c, Some(lbl_c), sz)
+        }
+        None => (n.icon, if dim { pk::DIM } else if hi_sel { pk::WHITE } else { n.color }, None, 13.5),
+    };
     let icn = kit::icon(tree, format!("{id}::ic"), glyph, size, color);
     tree.add_child(r, icn);
 
     if renaming {
-        let inp = tree.spawn(
-            "HierRenameInput",
-            WidgetKind::TextInput {
-                value: state.rename_draft.clone(),
-                placeholder: "Name".into(),
-                focused: true,
-                ime_preedit: state.ime_preedit.clone(),
-            },
-            UiStyle {
-                flex_grow: 1.0,
-                width: Some(0.0),
-                height: Some(19.0),
-                corner_radius: 3.0,
-                border_width: 1.0,
-                border_color: pk::PINK,
-                fill_color: pk::INPUT,
-                text_color: pk::WHITE,
-                text_align: TextAlign::Left,
-                font_size: 12.5,
-                pad: Some([4.0, 0.0, 4.0, 0.0]),
-                ..Default::default()
-            },
-        );
+        let inp = tree.spawn("HierRenameInput", WidgetKind::TextInput {
+            value: state.rename_draft.clone(), placeholder: "Name".into(), focused: true, ime_preedit: state.ime_preedit.clone()
+        }, UiStyle {
+            flex_grow: 1.0, width: Some(0.0), height: Some(19.0), corner_radius: 3.0, border_width: 1.0,
+            border_color: pk::PINK, fill_color: pk::INPUT, text_color: pk::WHITE, text_align: TextAlign::Left,
+            font_size: 12.0, pad: Some([4.0, 0.0, 4.0, 0.0]), ..Default::default()
+        });
         tree.add_child(r, inp);
     } else {
-        let lbl_col = if let Some((_, _, color, _)) = n.prefab {
-            color
-        } else if !n.active || hidden {
-            pk::MUTED
-        } else if selected && focused_panel {
-            pk::WHITE
-        } else {
-            pk::TEXT
-        };
-        let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.5, lbl_col, FontKind::Sans);
+        let lbl_col = prefab_lbl.unwrap_or(if dim { pk::MUTED } else if hi_sel { pk::WHITE } else { pk::TEXT });
+        let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.0, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
         if let Some(field) = crate::asset_db::scene_refs::fields(state, e) {
             let field_width = (width * 0.32).min(130.0);
@@ -463,7 +429,7 @@ fn build_entity_row(
 fn canvas_icon(app: &App, entity: Entity) -> Option<(char, [f32; 4])> {
     let world = &app.world;
     Some(if world.get::<me_scene::UiCanvas>(entity).is_some() { (ic::LAYOUT_GRID, pk::IC_CANVAS) }
-    else if world.get::<me_scene::UiButton>(entity).is_some() { (ic::MOUSE_POINTER_2, pk::PINK) }
+    else if world.get::<me_scene::UiButton>(entity).is_some() { (ic::MOUSE_POINTER_2, pk::IC_UI_WIDGET) }
     else if world.get::<me_scene::UiText>(entity).is_some() { (ic::FILE_TEXT, pk::IC_UI_WIDGET) }
     else if world.get::<me_scene::UiImage>(entity).is_some() { (ic::IMAGE, pk::IC_UI_WIDGET) }
     else if world.get::<me_scene::RectTransform>(entity).is_some() { (ic::SQUARE, pk::IC_UI_WIDGET) }
@@ -549,24 +515,14 @@ fn build_assets_section(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNod
     let focused_panel = state.focus_panel == FocusPanel::Assets;
     for &(idx, depth) in flat.iter().skip(start).take(visible) {
         let row = match idx {
-            None => kit::tree_row(
-                tree,
-                state,
-                TreeRowSpec {
-                    id: "AssetDir_Root".into(),
-                    depth: 0,
-                    expanded: Some(state.expanded_dirs.contains(&state.assets_root)),
-                    fold_id: "AssetFold_Root".into(),
-                    icon: ic::DATABASE,
-                    icon_color: pk::IC_DB,
-                    label: "assets",
-                    label_color: pk::TEXT,
-                    suffix: None,
-                    badge: None,
-                    selected: state.selected_asset.is_none() && state.current_dir == state.assets_root && state.project_favorite.is_none(),
-                    focused_panel,
-                },
-            ),
+            None => kit::tree_row(tree, state, TreeRowSpec {
+                id: "AssetDir_Root".into(), depth: 0,
+                expanded: Some(state.expanded_dirs.contains(&state.assets_root)),
+                fold_id: "AssetFold_Root".into(), icon: ic::DATABASE, icon_color: pk::IC_DB,
+                label: "assets", label_color: pk::TEXT, suffix: None, badge: None,
+                selected: state.selected_asset.is_none() && state.current_dir == state.assets_root && state.project_favorite.is_none(),
+                focused_panel,
+            }),
             Some(i) => {
                 let e = &state.asset_index[i];
                 let expanded = e.is_dir && state.expanded_dirs.contains(&e.path);
@@ -577,24 +533,12 @@ fn build_assets_section(tree: &mut UiTree, state: &EditorState, h: f32) -> UiNod
                     Some(p) => *p == e.path,
                     None => e.is_dir && state.current_dir == e.path && state.project_favorite.is_none(),
                 };
-                kit::tree_row(
-                    tree,
-                    state,
-                    TreeRowSpec {
-                        id: format!("AssetRow_{i}"),
-                        depth,
-                        expanded: has_kids.then_some(expanded),
-                        fold_id: format!("AssetFold_{i}"),
-                        icon: glyph,
-                        icon_color: color,
-                        label: stem,
-                        label_color: pk::TEXT,
-                        suffix: (!ext.is_empty()).then_some(ext),
-                        badge: None,
-                        selected,
-                        focused_panel,
-                    },
-                )
+                kit::tree_row(tree, state, TreeRowSpec {
+                    id: format!("AssetRow_{i}"), depth, expanded: has_kids.then_some(expanded),
+                    fold_id: format!("AssetFold_{i}"), icon: glyph, icon_color: color,
+                    label: stem, label_color: pk::TEXT, suffix: (!ext.is_empty()).then_some(ext),
+                    badge: None, selected, focused_panel,
+                })
             }
         };
         tree.add_child(body, row);
