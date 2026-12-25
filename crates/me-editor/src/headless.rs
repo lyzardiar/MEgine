@@ -115,11 +115,25 @@ pub(crate) fn run_capture_or_verify_m3(args: &[String]) -> bool {
 pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
+    let ui_scale = args.iter().any(|a| a == "--ui-scale").then(|| {
+        arg_value(args, "--ui-scale")
+            .and_then(|value| value.parse::<f32>().ok())
+            .filter(|value| value.is_finite() && (0.5..=4.0).contains(value))
+            .expect("Expected --ui-scale between 0.5 and 4")
+    });
+    let dpi_scale = arg_value(args, "--dpi-scale")
+        .and_then(|value| value.parse::<f32>().ok())
+        .filter(|value| value.is_finite() && *value > 0.0)
+        .or(ui_scale)
+        .unwrap_or(1.0);
     app.world.insert_resource(crate::game_input::GameViewportMetrics {
         texture_limit: gpu.device.limits().max_texture_dimension_2d,
-        dpi_scale: arg_value(args, "--dpi-scale").and_then(|value| value.parse::<f32>().ok()).filter(|value| value.is_finite() && *value > 0.0).unwrap_or(1.0),
+        dpi_scale,
     });
     let mut editor_state = EditorState::default();
+    if let Some(scale) = ui_scale {
+        editor_state.ui_scale_factor = scale;
+    }
     // Always start captures from deterministic Default layout unless overridden by `--layout`
     editor_state.apply_layout(state::EditorLayout::Default);
     editor_state.gpu_label = gpu_label(&gpu);
@@ -556,8 +570,12 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         let render_views: Vec<_> = [s0.as_ref(), s1.as_ref(), s2.as_ref()].into_iter().enumerate()
             .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
         let lod = compositor.plan_lod_views(&render_views, &mut editor_state);
-        if let Some(updated) = compositor.refresh_lod_inspector(&mut editor_state, &lod,
-            |state| crate::workspace::build_live_editor_ui_tree(&mut app, state, width as f32, height as f32)) {
+        let scale = editor_state.ui_scale_factor.clamp(0.5, 4.0);
+        if let Some(updated) = compositor.refresh_lod_inspector(&mut editor_state, &lod, |state| {
+            let mut tree = crate::workspace::build_live_editor_ui_tree(&mut app, state, width as f32 / scale, height as f32 / scale);
+            tree.set_scale_factor(scale);
+            tree
+        }) {
             (tree, paint) = updated;
         }
         compositor.prepare_font_specimen(&mut editor_state, &tree);
