@@ -85,6 +85,21 @@ fn prefab_authoring_2d_previews_and_rejects_invalid_native_edits_on_plain_entiti
 }
 
 #[test]
+fn prefab_authoring_2d_identical_light_edits_do_not_create_history() {
+    let light = Light2D { height: f32::from_bits(0x7fc0_0042), ..Default::default() };
+    let mut world = World::new();
+    let owner = world.spawn(light.clone()).id();
+    let mut log = TransactionLog::default();
+    let edits = batch(vec![set_light(owner, light.clone()), edit(owner, CanvasComponentEdit::Light2D(Some(light)))]);
+    let preview = log.dry_run(&world, &edits);
+    assert!(preview.valid);
+    assert_eq!(preview.mutations, 0);
+    log.apply(&mut world, edits).unwrap();
+    assert!(log.last_undo_id().is_none());
+    assert_eq!(world.get::<Light2D>(owner).unwrap().height.to_bits(), 0x7fc0_0042);
+}
+
+#[test]
 fn prefab_authoring_2d_repairs_and_restores_legacy_values_without_losing_nan_payloads() {
     let raw = f32::from_bits(0x7fc0_0042);
     let platform = OneWayPlatform2D { local_up: [raw, -0.0], surface_arc_deg: -20.0, ..Default::default() };

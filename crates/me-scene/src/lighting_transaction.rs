@@ -82,11 +82,10 @@ impl<'a> LightingOp<'a> {
         let entity = self.entity()?;
         let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(self.entity_bits))?;
         self.validate_presence(self.edit.kind().exists(live))?;
-        if let LightingEdit::Light(value) = &self.edit { authoring_2d::validate_light(live.get::<Light2D>(), *value)?; }
         let mut live = world.entity_mut(entity);
         match self.edit {
-            LightingEdit::Light(value) => Ok(exchange_component(live, &CanvasComponentEdit::Light2D(value.cloned()))),
-            LightingEdit::Caster(value) => Ok(exchange_component(live, &CanvasComponentEdit::ShadowCaster2D(value.cloned()))),
+            LightingEdit::Light(value) => exchange_component(live, &CanvasComponentEdit::Light2D(value.cloned())),
+            LightingEdit::Caster(value) => exchange_component(live, &CanvasComponentEdit::ShadowCaster2D(value.cloned())),
             LightingEdit::Sprite(light_mode) => {
                 let mut sprite = live.get_mut::<SpriteRenderer>().expect("validated SpriteRenderer");
                 let previous = std::mem::replace(&mut sprite.light_mode, light_mode);
@@ -129,20 +128,19 @@ impl LightingDryRun {
         self.presence.insert((entity, kind), exists);
     }
 
-    pub(super) fn check(&mut self, world: &World, op: LightingOp<'_>) -> Result<(), TxError> {
+    pub(super) fn check(&mut self, world: &World, op: LightingOp<'_>) -> Result<bool, TxError> {
         let entity = op.entity()?;
         if self.removed.contains(&entity) { return Err(TxError::UnknownEntity(op.entity_bits)); }
         let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(op.entity_bits))?;
         if let LightingEdit::Light(value) = &op.edit {
             op.validate_presence(self.light(world, entity).is_some())?;
-            self.stage_light(world, entity, *value)?;
-            return Ok(());
+            return self.stage_light(world, entity, *value);
         }
         let kind = op.edit.kind();
         let exists = self.presence.get(&(entity, kind)).copied().unwrap_or_else(|| kind.exists(live));
         op.validate_presence(exists)?;
         self.presence.insert((entity, kind), op.edit.keeps_component());
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -153,12 +151,17 @@ pub(super) struct LightingComponentBefore {
     remove_world: bool,
 }
 
-pub(super) fn exchange_component(live: EntityWorldMut<'_>, component: &CanvasComponentEdit) -> InverseOp {
+pub(super) fn exchange_component(live: EntityWorldMut<'_>, component: &CanvasComponentEdit) -> Result<InverseOp, TxError> {
+    if let CanvasComponentEdit::Light2D(value) = component {
+        let previous = live.get::<Light2D>();
+        authoring_2d::validate_light(previous, value.as_ref())?;
+        if authoring_2d::same_light_value(previous, value.as_ref()) { return Ok(InverseOp::Noop); }
+    }
     let entity = live.id();
     let remove_local = !live.contains::<LocalTransform>();
     let remove_world = !live.contains::<WorldTransform>();
     let component = component.exchange(live);
-    InverseOp::RestoreLightingComponent(entity, Box::new(LightingComponentBefore { component, remove_local, remove_world }))
+    Ok(InverseOp::RestoreLightingComponent(entity, Box::new(LightingComponentBefore { component, remove_local, remove_world })))
 }
 
 impl LightingComponentBefore {

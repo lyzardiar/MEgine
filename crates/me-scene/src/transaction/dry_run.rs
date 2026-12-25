@@ -390,8 +390,10 @@ impl TransactionLog {
                 SceneOp::AddLight2D { .. } | SceneOp::UpdateLight2D { .. } | SceneOp::RemoveLight2D { .. }
                 | SceneOp::AddShadowCaster2D { .. } | SceneOp::UpdateShadowCaster2D { .. } | SceneOp::RemoveShadowCaster2D { .. }
                 | SceneOp::SetSpriteLightMode { .. } => {
-                    mutations += 1;
-                    if let Err(err) = lighting.check(world, LightingOp::from_scene_op(op)) { errors.push(err.to_string()); }
+                    match lighting.check(world, LightingOp::from_scene_op(op)) {
+                        Ok(changed) => mutations += usize::from(changed),
+                        Err(err) => errors.push(err.to_string()),
+                    }
                 }
                 SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. } | SceneOp::SetAudioListenerState { entity_bits, .. } => {
                     mutations += 1;

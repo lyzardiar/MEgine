@@ -638,7 +638,7 @@ fn apply_single_op(
         SceneOp::SetCanvasComponent { entity_bits, component } => {
             if matches!(component.as_ref(), CanvasComponentEdit::Light2D(_) | CanvasComponentEdit::ShadowCaster2D(_) | CanvasComponentEdit::Sprite(_)) {
                 let live = world.get_entity_mut(entity_from_bits(*entity_bits)?).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
-                return Ok(lighting_transaction::exchange_component(live, component));
+                return lighting_transaction::exchange_component(live, component);
             }
             let inverse = apply_canvas_edit(world, *entity_bits, component)?;
             if matches!(component.as_ref(), CanvasComponentEdit::Active(Some(crate::SceneActive(false))))

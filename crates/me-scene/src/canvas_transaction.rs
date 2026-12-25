@@ -511,11 +511,6 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             authoring_2d::validate_platform(previous, *value)?;
             authoring_2d::same_platform_value(previous, *value)
         }
-        CanvasComponentEdit::Light2D(value) => {
-            let previous = live.get::<Light2D>();
-            authoring_2d::validate_light(previous, value.as_ref())?;
-            authoring_2d::same_light_value(previous, value.as_ref())
-        }
         CanvasComponentEdit::Camera(value) => live.get::<Camera3D>() == value.as_ref(),
         CanvasComponentEdit::MeshMaterial(field) => {
             let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
