@@ -72,6 +72,7 @@ impl PhysicsWorld2D {
         if self.ignored_collisions.endpoints.contains(&handle) {
             hooks |= ActiveHooks::FILTER_CONTACT_PAIRS | ActiveHooks::FILTER_INTERSECTION_PAIR;
         }
+        if !self.collider_to_entity[&handle].body_enabled { hooks |= ActiveHooks::FILTER_INTERSECTION_PAIR; }
         if self.one_way.colliders.contains_key(&handle) {
             hooks |= ActiveHooks::MODIFY_SOLVER_CONTACTS | ActiveHooks::FILTER_CONTACT_PAIRS;
         }

@@ -100,7 +100,7 @@ impl PhysicsWorld2D {
         outline: Option<(crate::colliders2d::Geometry, Vec2)>, events: &mut PhysicsEvents2D,
     ) {
         let group = 1u32 << world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0.min(31));
-        let particle_enabled = step::particle_body_enabled(world, entity);
+        let body_enabled = step::body_enabled(world, entity);
         let computed = world.get::<ComputedTileColliderChunks2D>(entity);
         let collider = world.get::<Collider2D>(entity).filter(|_| !self.composites.consumes(entity));
         // Resolve once per component during normal publication. Compare the actual
@@ -127,14 +127,16 @@ impl PhysicsWorld2D {
                 let pose_dirty = pose_changed(binding.spec.pose, spec.pose);
                 let surface_dirty = binding.spec.surface != spec.surface;
                 let owner = self.collider_to_entity.get_mut(&handle).unwrap();
-                owner.particle_enabled = particle_enabled;
-                if pose_dirty || surface_dirty {
+                let body_enabled_changed = owner.body_enabled != body_enabled;
+                let sensor_changed = owner.is_sensor != spec.surface.sensor;
+                owner.body_enabled = body_enabled;
+                if pose_dirty || surface_dirty || body_enabled_changed {
                     let mut material_dirty = false;
                     let collider = &mut self.collider_set[handle];
                     if surface_dirty {
                         material_dirty = spec.surface.apply(collider);
                         owner.group = group;
-                        if owner.is_sensor != spec.surface.sensor {
+                        if sensor_changed {
                             collider.set_sensor(spec.surface.sensor);
                             collider.set_active_collision_types(spec.surface.collision_types());
                             owner.is_sensor = spec.surface.sensor;
@@ -143,6 +145,9 @@ impl PhysicsWorld2D {
                         }
                         binding.spec.surface = spec.surface;
                         mass_dirty = true;
+                    }
+                    if body_enabled_changed || sensor_changed && parent.is_none_or(|parent| self.rigid_body_set[parent].is_fixed()) {
+                        crate::colliders2d::refresh_pair_filters(collider);
                     }
                     if pose_dirty {
                         if parent.is_some() {
@@ -156,6 +161,7 @@ impl PhysicsWorld2D {
                     if material_dirty {
                         self.collect_material_wakeups(handle, &mut wake);
                     }
+                    if body_enabled_changed { self.sync_contact_hooks(handle); }
                 }
                 if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry {
                     self.edge_colliders.insert(handle, Arc::clone(edge));
@@ -184,14 +190,14 @@ impl PhysicsWorld2D {
                 } else {
                     self.collider_set.insert(collider)
                 };
-                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, particle_enabled, sensor_generation: 0 });
+                self.collider_to_entity.insert(handle, ColliderOwner { entity, group, is_sensor: spec.surface.sensor, slot, body_enabled, sensor_generation: 0 });
                 if let crate::colliders2d::Geometry::Polygon(polygon) = &spec.geometry {
                     self.polygon_colliders.insert(handle, Arc::clone(polygon));
                 }
                 if let crate::colliders2d::Geometry::Edge(edge) = &spec.geometry {
                     self.edge_colliders.insert(handle, Arc::clone(edge));
                 }
-                if self.relative_joints.contact_owners.contains(&entity) { self.sync_contact_hooks(handle); }
+                if !body_enabled || self.relative_joints.contact_owners.contains(&entity) { self.sync_contact_hooks(handle); }
                 current.insert(slot, ColliderBinding { handle, spec });
                 mass_dirty = true;
             }

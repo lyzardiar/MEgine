@@ -7,7 +7,7 @@ use rapier2d::prelude::{ColliderHandle, ContactModificationContext, PairFilterCo
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-pub(super) fn particle_body_enabled(world: &World, entity: Entity) -> bool {
+pub(super) fn body_enabled(world: &World, entity: Entity) -> bool {
     world.get::<RigidBody2D>(entity).is_none_or(|body| body.enabled)
 }
 
@@ -95,7 +95,7 @@ impl ParticleQuerySnapshot2D {
             let row = world.entity(entity);
             let collider = row.get::<Collider2D>();
             let tilemap = row.get::<TilemapCollider2D>().copied();
-            let body_enabled = particle_body_enabled(world, entity);
+            let body_enabled = body_enabled(world, entity);
             disabled += usize::from(collider.is_some_and(|c| !c.enabled || !body_enabled));
             disabled += usize::from(tilemap.is_some_and(|c| !c.enabled || !body_enabled));
             if !frame.valid_pose() || !frame.valid_scale() || !body_enabled { continue; }
@@ -273,7 +273,7 @@ struct SolverHooks<'a> {
 impl PhysicsHooks for SolverHooks<'_> {
     fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
         // CCD also calls this hook for sensor sweeps.
-        if !self.filter_intersection_pair(context) { return None; }
+        if !self.ignored.is_empty() && self.ignored.contains(&pair_key(context.collider1, context.collider2)) { return None; }
         let [a, b] = [context.collider1, context.collider2].map(|handle| self.one_way.owners.get(&handle));
         if let (Some(a), Some(b)) = (a, b)
             && !a.is_sensor && !b.is_sensor && self.relative_blocked.contains(&solid_entity_pair(a.entity, b.entity))
@@ -284,7 +284,9 @@ impl PhysicsHooks for SolverHooks<'_> {
     }
 
     fn filter_intersection_pair(&self, context: &PairFilterContext) -> bool {
-        self.ignored.is_empty() || !self.ignored.contains(&pair_key(context.collider1, context.collider2))
+        if !self.ignored.is_empty() && self.ignored.contains(&pair_key(context.collider1, context.collider2)) { return false; }
+        let fixed_pair = [context.rigid_body1, context.rigid_body2].into_iter().all(|body| body.is_none_or(|handle| context.bodies[handle].is_fixed()));
+        !fixed_pair || [context.collider1, context.collider2].into_iter().all(|handle| self.one_way.owners.get(&handle).is_none_or(|owner| owner.body_enabled))
     }
 
     fn modify_solver_contacts(&self, context: &mut ContactModificationContext) {

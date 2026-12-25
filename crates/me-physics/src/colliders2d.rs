@@ -93,14 +93,18 @@ impl Surface {
             collider.set_collision_groups(self.groups());
         } else if material_dirty {
             // Rapier 0.36 can recycle an old manifold after a material-only edit.
-            // Mark GROUPS dirty, restoring the exact filter before the next step.
-            let original = collider.solver_groups();
-            let temporary = if original == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() };
-            collider.set_solver_groups(temporary);
-            collider.set_solver_groups(original);
+            refresh_pair_filters(collider);
         }
         material_dirty
     }
+}
+
+pub(crate) fn refresh_pair_filters(collider: &mut Collider) {
+    // Mark GROUPS dirty so Rapier can rediscover filtered pairs without changing the configured groups.
+    let original = collider.solver_groups();
+    let temporary = if original == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() };
+    collider.set_solver_groups(temporary);
+    collider.set_solver_groups(original);
 }
 
 #[derive(Clone)]

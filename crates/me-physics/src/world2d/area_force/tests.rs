@@ -73,7 +73,7 @@ fn area_force_deduplicates_only_after_one_fragment_passes_all_filters() {
 
 fn insert_fragment(physics: &mut PhysicsWorld2D, parent: RigidBodyHandle, entity: Entity, group: u32, collider: Collider) {
     let handle = physics.collider_set.insert_with_parent(collider, parent, &mut physics.rigid_body_set);
-    physics.collider_to_entity.insert(handle, super::super::ColliderOwner { entity, group, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true, sensor_generation: 0 });
+    physics.collider_to_entity.insert(handle, super::super::ColliderOwner { entity, group, is_sensor: false, slot: ColliderSlot::Single, body_enabled: true, sensor_generation: 0 });
 }
 
 #[test]

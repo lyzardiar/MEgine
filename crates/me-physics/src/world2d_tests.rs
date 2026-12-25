@@ -213,6 +213,27 @@ fn fixed_collider_hot_toggle_updates_sensor_pairs_without_replacing_handles() {
 }
 
 #[test]
+fn fixed_trigger_keeps_disabled_body_collider_queryable() {
+    let mut app = app([0.0; 2]);
+    let sensor = app.world.spawn(Collider2D { is_sensor: true, ..Default::default() }).id();
+    let other = app.world.spawn((Collider2D::default(), RigidBody2D { enabled: false, ..Default::default() })).id();
+    tick(&mut app);
+    let sensor_handle = physics(&app).collider_handles(sensor).next().unwrap();
+    let other_handle = physics(&app).collider_handles(other).next().unwrap();
+    assert!(events(&app).triggers.is_empty());
+    for (enabled, kind) in [(true, PhysicsEventKind::Enter), (false, PhysicsEventKind::Exit)] {
+        if enabled { app.world.entity_mut(other).remove::<RigidBody2D>(); }
+        else { app.world.entity_mut(other).insert(RigidBody2D { enabled: false, ..Default::default() }); }
+        tick(&mut app);
+        assert_eq!(physics(&app).collider_handles(other).next(), Some(other_handle));
+        assert_eq!(physics(&app).intersect_point(Vec2::ZERO, QueryFilter2D::default()), [other]);
+        assert_eq!(physics(&app).narrow_phase.intersection_pair(sensor_handle, other_handle) == Some(true), enabled);
+        assert_eq!(events(&app).triggers, [TriggerEvent2D { kind, sensor, other }]);
+        assert!(events(&app).collisions.is_empty());
+    }
+}
+
+#[test]
 fn overlap_exit_is_emitted_on_ancestor_disable_component_disable_and_despawn() {
     let mut app = app([0.0, 0.0]);
     let sensor = app.world.spawn(Collider2D { is_sensor: true, ..Default::default() }).id();

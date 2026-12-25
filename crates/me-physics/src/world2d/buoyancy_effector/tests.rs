@@ -124,7 +124,7 @@ fn dual_fixture(offsets: [[f32; 2]; 2], reverse: bool, locked: bool) -> App {
         for index in if reverse { [1, 0] } else { [0, 1] } {
             let collider = ColliderBuilder::cuboid(1.0, 1.0).translation(Vec2::from_array(offsets[index])).build();
             let handle = physics.collider_set.insert_with_parent(collider, parent, &mut physics.rigid_body_set);
-            physics.collider_to_entity.insert(handle, super::super::ColliderOwner { entity: owners[index], group: 1, is_sensor: false, slot: ColliderSlot::Single, particle_enabled: true, sensor_generation: 0 });
+            physics.collider_to_entity.insert(handle, super::super::ColliderOwner { entity: owners[index], group: 1, is_sensor: false, slot: ColliderSlot::Single, body_enabled: true, sensor_generation: 0 });
         }
     });
     app

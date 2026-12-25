@@ -291,8 +291,10 @@ impl PhysicsWorld2D {
                 if handle == other_handle || !other.is_enabled()
                     || (collider.parent().is_some() && collider.parent() == other.parent())
                     || !collider.collision_groups().test(other.collision_groups()) { continue; }
-                if self.collider_entity(handle) == self.collider_entity(other_handle) { continue; }
+                let Some(other_owner) = self.collider_to_entity.get(&other_handle) else { continue; };
+                if owner.entity == other_owner.entity { continue; }
                 let other_type = body_type(other);
+                if collider_type == RigidBodyType::Fixed && other_type == RigidBodyType::Fixed && !(owner.body_enabled && other_owner.body_enabled) { continue; }
                 if !collider.active_collision_types().test(collider_type, other_type) && !other.active_collision_types().test(collider_type, other_type) { continue; }
                 let pair = pair_key(handle, other_handle);
                 if self.ignored_collisions.handles.contains(&pair) { continue; }

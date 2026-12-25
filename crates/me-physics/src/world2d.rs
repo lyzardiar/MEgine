@@ -106,7 +106,7 @@ pub(crate) struct ColliderOwner {
     pub group: u32,
     pub is_sensor: bool,
     pub slot: ColliderSlot,
-    pub particle_enabled: bool,
+    pub body_enabled: bool,
     pub sensor_generation: u64,
 }
 

@@ -50,13 +50,13 @@ impl ParticleCollisionLayers2D {
 impl PhysicsWorld2D {
     /// Check for any registered solid independently of the emission mask.
     pub fn has_solid_particle_colliders_2d(&self) -> bool {
-        self.collider_to_entity.values().any(|owner| owner.particle_enabled && !owner.is_sensor)
+        self.collider_to_entity.values().any(|owner| owner.body_enabled && !owner.is_sensor)
     }
 
     pub fn particle_collision_layers_2d(&self) -> ParticleCollisionLayers2D {
         let mut layers = ParticleCollisionLayers2D::default();
         let mut seen_tilemaps = HashSet::new();
-        for owner in self.collider_to_entity.values().filter(|owner| owner.particle_enabled) {
+        for owner in self.collider_to_entity.values().filter(|owner| owner.body_enabled) {
             let tilemap = matches!(owner.slot, ParticleColliderSlot2D::Chunk(_));
             if tilemap && !seen_tilemaps.insert(owner.entity) { continue; }
             let layer = owner.group.trailing_zeros() as usize;
@@ -74,7 +74,7 @@ impl PhysicsWorld2D {
     pub fn sweep_particle_2d(&self, origin: Vec2, displacement: Vec2, radius: f32, filter: QueryFilter2D) -> Option<ParticleSweepHit2D> {
         if filter.layer_mask == 0 { return None; }
         let sweep = Sweep::new(origin, displacement, radius)?;
-        let predicate = |handle, _: &Collider| self.accepts_query(handle, filter) && self.collider_to_entity[&handle].particle_enabled;
+        let predicate = |handle, _: &Collider| self.accepts_query(handle, filter) && self.collider_to_entity[&handle].body_enabled;
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
         let mut candidates = Vec::new();
