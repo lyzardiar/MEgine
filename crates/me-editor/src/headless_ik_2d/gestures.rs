@@ -87,9 +87,15 @@ pub(super) fn translate(ed: &mut Verification, evidence: &Evidence) -> VerifyRes
     ensure(scene_config(ed)? == config, "F0 and F15 Scene captures use different configurations")?;
     evidence.state(ed, host, "overreach-f15-state")?;
     evidence.frame(ed, "overreach-f15", "scene_view")?;
-    click(ed, "Btn_Tl2dTogglePreview")?;
     let entity = target(ed, host);
     let original = transform(ed, entity);
+    let before = history(ed);
+    let p = center_target(ed)?;
+    let end = begin(ed, p, [27.0, -9.0], PLAIN);
+    ensure(ed.state.ik2d_drag.is_none() && same_transform(transform(ed, entity), original), "drag preview overwrote a Timeline-driven target")?;
+    release(ed, end);
+    ensure(history(ed) == before && same_transform(transform(ed, entity), original), "drag committed a Timeline-driven target")?;
+    click(ed, "Btn_Tl2dTogglePreview")?;
     let p = center_target(ed)?;
     let end = begin(ed, p, [27.0, -9.0], SHIFT);
     let moved = transform(ed, entity).translation;

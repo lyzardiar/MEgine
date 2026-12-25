@@ -1,9 +1,9 @@
-//! Sprite IK Inspector authoring operations and the sibling-target request.
+//! Sprite IK Inspector authoring operations and rig geometry.
 use super::*;
 use me_asset::sprite_rig::Joint2DDef;
 use me_base::{Mat4, Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, World, WorldTransform};
-use me_render::{SpriteRenderer, sprite_ik::{SpriteIkReadout2D, validate_ik_chain}, sprite_skin::{ResolvedSpriteRig2D, SpriteRigAssets2D, SpriteSkinPose2D}};
+use me_render::{SpriteRenderer, sprite_ik::validate_ik_chain, sprite_skin::{ResolvedSpriteRig2D, SpriteRigAssets2D, SpriteSkinPose2D}};
 use me_scene::{SceneName, SceneOp, SerializedSpriteIk2D, TransactionBatch};
 
 pub(super) enum Upstream<'a> { MissingSkin, Shared, Disabled, Unassigned, Suspended, Ready(&'a std::sync::Arc<ResolvedSpriteRig2D>) }
@@ -131,9 +131,11 @@ pub(super) fn bind(state: &mut EditorState, app: &mut App, host: Entity, cid: u3
 }
 
 pub(super) fn host_plane(world: &World, host: Entity) -> Option<Mat4> {
-    let sprite = world.get::<SpriteRenderer>(host)?;
-    let world = world.get::<WorldTransform>(host)?.to_mat4();
-    Some(world * Mat4::from_scale(Vec3::new(if sprite.flip_x { -1.0 } else { 1.0 }, if sprite.flip_y { -1.0 } else { 1.0 }, 1.0)))
+    Some(sprite_plane(world.get::<SpriteRenderer>(host)?, world.get::<WorldTransform>(host)?.to_mat4()))
+}
+
+pub(super) fn sprite_plane(sprite: &SpriteRenderer, model: Mat4) -> Mat4 {
+    model * Mat4::from_scale(Vec3::new(if sprite.flip_x { -1.0 } else { 1.0 }, if sprite.flip_y { -1.0 } else { 1.0 }, 1.0))
 }
 
 pub(super) fn determinant(plane: Mat4) -> f32 { plane.x_axis.x * plane.y_axis.y - plane.x_axis.y * plane.y_axis.x }
@@ -151,10 +153,8 @@ fn joint_model(rig: &ResolvedSpriteRig2D, pose: Option<&SpriteSkinPose2D>, id: u
     }
 }
 
-pub(super) fn matrices(world: &World, host: Entity, rig: &ResolvedSpriteRig2D, chain: &TwoBoneIkChain2D, final_pose: bool) -> Option<[Mat4; 3]> {
+pub(super) fn matrices(rig: &ResolvedSpriteRig2D, chain: &TwoBoneIkChain2D, pose: Option<&SpriteSkinPose2D>) -> Option<[Mat4; 3]> {
     validate_ik_chain(rig, chain).ok()?;
-    let pose = final_pose.then(|| world.get::<SpriteIkReadout2D>(host).and_then(SpriteIkReadout2D::pose)).flatten()
-        .or_else(|| world.get::<SpriteSkinPose2D>(host));
     let root = joint_model(rig, pose, chain.root_joint_id)?;
     let mid = joint_model(rig, pose, chain.mid_joint_id)?;
     let tip = match chain.effector {
@@ -162,46 +162,6 @@ pub(super) fn matrices(world: &World, host: Entity, rig: &ResolvedSpriteRig2D, c
         IkEffector2D::LocalOffset { offset: [x, y] } => mid * Mat4::from_translation(Vec3::new(x, y, 0.0)),
     };
     Some([root, mid, tip])
-}
-
-#[derive(Debug)]
-pub(crate) struct TargetRequest {
-    pub host: Entity,
-    pub cid: u32,
-    #[cfg(test)]
-    pub parent: Option<Entity>,
-    pub name: String,
-    pub local: LocalTransform,
-}
-
-/// Sample the current post-IK effector and pull its world +X direction through
-/// the parent inverse before computing local Z rotation (including reflections).
-pub(crate) fn target_request(world: &World, host: Entity, cid: u32) -> Option<TargetRequest> {
-    let chain = world.get::<SpriteIk2D>(host)?.solvers.iter().find(|chain| chain.id == cid)?;
-    let [_, _, tip] = matrices(world, host, rig(world, host)?, chain, true)?;
-    target_at(world, host, chain, tip)
-}
-
-impl TargetRequest {
-    pub(super) fn create(self) -> SceneOp {
-        SceneOp::CreateSpriteIkTarget2D { host_bits: self.host.to_bits(), solver_id: self.cid, name: self.name, local: self.local }
-    }
-}
-
-pub(super) fn target_at(world: &World, host: Entity, chain: &TwoBoneIkChain2D, tip: Mat4) -> Option<TargetRequest> {
-    let plane = host_plane(world, host)?;
-    if !plane.is_finite() || determinant(plane).abs() < 1e-8 { return None; }
-    let tip = plane * tip;
-    let parent = world.get::<ParentEntity>(host).map(|parent| parent.0);
-    let inverse = match parent {
-        Some(parent) => world.get::<WorldTransform>(parent)?.to_mat4().inverse(),
-        None => Mat4::IDENTITY,
-    };
-    let position = inverse.transform_point3(tip.w_axis.truncate());
-    let axis = inverse.transform_vector3(tip.x_axis.truncate()).truncate();
-    if !position.is_finite() || !axis.is_finite() || axis.length_squared() < 1e-12 { return None; }
-    Some(TargetRequest { host, cid: chain.id, #[cfg(test)] parent, name: format!("{}_{}_Target", name(world, host), chain.name),
-        local: LocalTransform::from_trs(position, Quat::from_rotation_z(axis.y.atan2(axis.x)), Vec3::ONE) })
 }
 
 pub(super) fn degenerate_source(world: &World, host: Entity) -> Entity {

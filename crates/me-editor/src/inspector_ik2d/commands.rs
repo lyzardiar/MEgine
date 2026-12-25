@@ -94,7 +94,7 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
         if *owner != host || !std::ptr::eq(original.as_ptr(), rig) { return None; }
         let ik = app.world.get::<SpriteIk2D>(host)?;
         if picker == FROM_TIP {
-            let tips = from_tip::candidates(&app.world, host, rig, ik);
+            let tips = from_tip::candidates(app, state, host, rig, ik);
             if tips.is_empty() {
                 let hint = if host_plane(&app.world, host).is_none() { "Requires a Sprite Renderer" } else { "No free, nonzero two-bone chain" };
                 return Some(vec![item_ex("IkNoFreeTip", None, hint, "", false, false)]);
@@ -181,7 +181,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
         || id.starts_with(CHOICE) || input::field(id).is_some()
         || keyed.is_some_and(|(prefix, _)| matches!(prefix, TARGET | ROOT | MID | TIP | MIRROR | "Fold_IkChain" | "Chk_IkChainEnabled" |
             "Btn_IkChainUp" | "Btn_IkChainDown" | "Btn_IkChainDelete" | JOINT | "Btn_IkEffModeOffset" | "Btn_IkResetOffsetUnitX" |
-            "Btn_IkPingTarget" | "Btn_IkClearTarget" | "Btn_IkCreateTarget" | "Seg_IkBendCcw" | "Seg_IkBendCw" | "Btn_IkFlipBend" |
+            "Btn_IkPingTarget" | "Btn_IkClearTarget" | "Btn_IkCreateTarget" | goals::ALIGN | "Seg_IkBendCcw" | "Seg_IkBendCw" | "Btn_IkFlipBend" |
             "Chk_IkConstrainRot" | "Btn_IkInspectZeroBoneRig") || diagnostics::repair_id(prefix));
     if !known { return false; }
     let Some(host) = state.inspected_entity() else { return true };
@@ -282,9 +282,10 @@ fn edit_chain(state: &mut EditorState, app: &mut App, host: Entity, ik: &mut Spr
             return;
         }
         "Btn_IkClearTarget" => { bind(state, app, host, cid, None); return; }
+        goals::ALIGN => { goals::align(state, app, host, chain); return; }
         "Btn_IkCreateTarget" => {
-            if let Some(request) = target_request(&app.world, host, cid) {
-                state.commit_tx(app, TransactionBatch { label: "Create Sprite IK Target".into(), ops: vec![request.create()] });
+            if let Some(request) = goals::target_request(app, state, host, chain) {
+                state.commit_tx(app, TransactionBatch { label: "Create Sprite IK Target".into(), ops: vec![request] });
             }
             return;
         }

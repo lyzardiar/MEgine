@@ -9,6 +9,7 @@ use me_scene::{SceneName, TransactionLog};
 #[cfg(test)]
 #[path = "tests/target_menu.rs"]
 mod target_menu;
+mod alignment;
 mod from_tip;
 mod prerequisites;
 
@@ -63,10 +64,10 @@ fn sprite_ik_inspector_authoring_and_compact_geometry() {
     let chain = &app.world.get::<SpriteIk2D>(host).unwrap().solvers[0];
     assert_eq!((chain.root_joint_id, chain.mid_joint_id, chain.effector), (1, 2, IkEffector2D::default()));
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), count + 1);
-    let request = target_request(&app.world, host, 1).unwrap();
-    assert_eq!((request.host, request.cid, request.parent), (host, 1, None));
-    assert_eq!(request.name, "Arm_IK Chain 1_Target");
-    assert!(request.local.translation_vec().abs_diff_eq(Vec3::new(2.0, 0.0, 0.0), 1e-5));
+    let me_scene::SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } = goals::target_request(&app, &state, host, chain).unwrap() else { panic!("wrong target operation") };
+    assert_eq!((host_bits, solver_id), (host.to_bits(), 1));
+    assert_eq!(name, "Arm_IK Chain 1_Target");
+    assert!(local.translation_vec().abs_diff_eq(Vec3::new(2.0, 0.0, 0.0), 1e-5));
     let count = app.world.resource::<TransactionLog>().undo_len();
     assert!(super::input::press_slider(&mut state, &mut app, "Slider_IkChainWeight_1", Some(0.25)));
     assert_eq!(app.world.get::<SpriteIk2D>(host).unwrap().solvers[0].weight, 0.25);

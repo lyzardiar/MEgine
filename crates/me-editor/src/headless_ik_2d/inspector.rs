@@ -164,6 +164,43 @@ pub(super) fn from_tip(ed: &mut Verification, evidence: &Evidence) -> VerifyResu
     ensure(target(ed, host) == goal, "undo lost the new goal")
 }
 
+pub(super) fn match_pose(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
+    let host = open(ed, "K5_TargetLifecycle")?;
+    preview(ed, 30)?;
+    expand_ik(ed)?;
+    let goal = target(ed, host);
+    let original = transform(ed, goal);
+    let binding = ik(ed, host).solvers[0].target;
+    let undo = history(ed).0;
+    evidence.click(ed, CREATE)?;
+    let created = target(ed, host);
+    let solved = transform(ed, created);
+    ensure(created != goal && history(ed).0 == undo + 1 && near(solved.translation[0], 0.0) && near(solved.translation[1], 2.0)
+        && same_transform(transform(ed, goal), original), format!("At Tip did not create a separate goal at the solved tip: {solved:?}"))?;
+    evidence.state(ed, host, "created_at_solved_tip")?;
+    select(ed, host)?;
+    evidence.undo(ed)?;
+    ensure(history(ed).0 == undo && ik(ed, host).solvers[0].target == binding && ed.app.world.get_entity(created).is_err(),
+        "undo failed to restore the original target")?;
+    ensure(ed.state.anim2d.preview.is_some_and(|session| session.tick == 30), "undo lost the animation preview")?;
+    let align = "Btn_IkMatchPose_1";
+    evidence.click(ed, align)?;
+    let matched = transform(ed, goal);
+    let heading = matched.rotation_quat() * me_base::Vec3::X;
+    ensure(ik(ed, host).solvers[0].target == binding && history(ed).0 == undo + 1 && near(matched.translation[0], 1.0)
+        && near(matched.translation[1], 1.0) && near(heading.x, 0.0) && near(heading.y, 1.0),
+        format!("match did not copy the tick 30 FK position and heading: {matched:?}"))?;
+    angles(ed, host, &[0.0, 90.0])?;
+    evidence.state(ed, host, "matched_fk")?;
+    evidence.click(ed, align)?;
+    ensure(history(ed).0 == undo + 1 && same_transform(transform(ed, goal), matched), "repeated match added an edit")?;
+    evidence.undo(ed)?;
+    ensure(history(ed).0 == undo && same_transform(transform(ed, goal), original), "undo failed to restore target transform")?;
+    key(ed, KeyCode::KeyY, CTRL);
+    ensure(ik(ed, host).solvers[0].target == binding && same_transform(transform(ed, goal), matched), "redo changed target identity or pose")?;
+    evidence.state(ed, host, "matched_redone")
+}
+
 pub(super) fn narrow(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K5_TargetMissing")?;
     skinning_2d::layout(ed, 200.0, false, "timeline");

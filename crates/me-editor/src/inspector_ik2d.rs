@@ -3,12 +3,11 @@ mod author;
 mod commands;
 mod diagnostics;
 mod from_tip;
+mod goals;
 #[cfg(test)]
 mod tests;
 pub(crate) mod input;
 
-#[cfg(test)]
-use author::target_request;
 pub(crate) use author::target_lock;
 pub(crate) use commands::{add_menu_item, command, drop_target, hover_target, keep_picker_open, picker_entries};
 pub(crate) use diagnostics::{refresh_console, reset_console};
@@ -218,7 +217,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     }
     for (index, chain) in ik.solvers.iter().enumerate() {
         let collapsed = view.is_some_and(|view| view.folded.contains(&(host, chain.id)));
-        draw_chain(&mut ui, body, world, host, ik, rig, index, width, collapsed);
+        draw_chain(&mut ui, body, app, host, ik, rig, index, width, collapsed);
     }
 }
 
@@ -238,7 +237,8 @@ fn draw_upstream<'a>(ui: &mut Panel<'_>, parent: UiNodeId, upstream: author::Ups
     None
 }
 
-fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity, ik: &SpriteIk2D, rig: Option<&ResolvedSpriteRig2D>, index: usize, outer: f32, collapsed: bool) {
+fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, app: &App, host: Entity, ik: &SpriteIk2D, rig: Option<&ResolvedSpriteRig2D>, index: usize, outer: f32, collapsed: bool) {
+    let world = &app.world;
     let chain = &ik.solvers[index];
     let cid = chain.id;
     let id = |name| format!("{name}_{cid}");
@@ -277,7 +277,7 @@ fn draw_chain(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity,
     ui.button(controls, &id("Btn_IkChainDelete"), "×", 22.0, author::editable(ui.state, host));
     if collapsed { return; }
     draw_joints(ui, card, world, host, rig, chain, width, edit);
-    draw_target(ui, card, world, host, rig, chain, width, edit);
+    draw_target(ui, card, app, host, rig, chain, width, edit);
     draw_settings(ui, card, world, host, chain, width, edit);
     ui.weight(card, Some(cid), chain.weight, width, edit);
     ui.label(card, &format!("Lbl_IkEffWeight_{cid}::lbl"), &format!("Effective: w_eff = {effective:.2}{}", if effective == 0.0 { " (0 ULP)" } else { "" }), pk::MUTED, width);
@@ -346,7 +346,8 @@ fn target_text(world: &World, target: RuntimeIkTargetBinding, width: f32) -> (St
     (format!("{name}{suffix}"), pk::HI)
 }
 
-fn draw_target(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity, rig: Option<&ResolvedSpriteRig2D>, chain: &TwoBoneIkChain2D, width: f32, edit: bool) {
+fn draw_target(ui: &mut Panel<'_>, parent: UiNodeId, app: &App, host: Entity, rig: Option<&ResolvedSpriteRig2D>, chain: &TwoBoneIkChain2D, width: f32, edit: bool) {
+    let world = &app.world;
     let id = |name| format!("{name}_{}", chain.id);
     let wide = ui.outer >= 320.0;
     ui.label(parent, &id("Lbl_IkTarget"), "Target", pk::MUTED, width);
@@ -360,9 +361,10 @@ fn draw_target(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity
         .map(|(_, _, valid)| if valid { pk::OK } else { pk::ERR }).or(missing.then_some(pk::ERR));
     ui.tinted(row, &slot_id, &text, slot_width, edit, color, border);
     let actions = if wide { row } else { ui.row(parent, &id("Row_IkTargetActions"), width) };
-    let active = chain.target.resolve_target(world).is_some();
+    let active = chain.target.resolve_target(world);
     let bound = matches!(chain.target, RuntimeIkTargetBinding::Entity { .. }) && !missing;
-    let create = edit && rig.is_some_and(|rig| author::matrices(world, host, rig, chain, true).is_some()) && author::target_request(world, host, chain.id).is_some();
+    let ready = edit && rig.is_some_and(|rig| goals::can_place(world, host, rig, chain));
+    let create = ready && goals::parent_ready(world, host);
     if wide {
         ui.button(actions, &id("Btn_IkPingTarget"), "Select", 45.0, bound);
         ui.button(actions, &id("Btn_IkClearTarget"), "×", 22.0, author::editable(ui.state, host) && chain.target != RuntimeIkTargetBinding::Unassigned);
@@ -372,7 +374,10 @@ fn draw_target(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity
         ui.button(actions, &id("Btn_IkPingTarget"), "Sel", 52.0, bound);
         ui.button(actions, &id("Btn_IkClearTarget"), "×", 40.0, author::editable(ui.state, host) && chain.target != RuntimeIkTargetBinding::Unassigned);
     }
-    if bound && !active { ui.label(parent, &format!("{slot_id}::inactive"), "(Inactive · Skipped)", pk::MUTED, width); }
+    if let Some(target) = active {
+        let lock = goals::alignment_lock(ui.state, app, host, target);
+        ui.button(parent, &id(goals::ALIGN), lock.unwrap_or("Match Target to FK Pose"), width, ready && lock.is_none());
+    } else if bound { ui.label(parent, &format!("{slot_id}::inactive"), "(Inactive · Skipped)", pk::MUTED, width); }
 }
 
 fn draw_settings(ui: &mut Panel<'_>, parent: UiNodeId, world: &World, host: Entity, chain: &TwoBoneIkChain2D, width: f32, edit: bool) {

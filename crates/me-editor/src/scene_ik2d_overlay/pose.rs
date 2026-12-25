@@ -24,7 +24,7 @@ pub(super) struct Chain<'a> {
     pub weight: f32,
 }
 
-pub(super) fn model(app: &App, state: &EditorState, preview: Option<&AnimationPose2D>, entity: Entity) -> Option<Mat4> {
+pub(crate) fn model(app: &App, state: &EditorState, preview: Option<&AnimationPose2D>, entity: Entity) -> Option<Mat4> {
     let Some(preview) = preview else { return crate::lighting_2d_actions::transform(&app.world, entity) };
     let world = &app.world;
     let mut model = Mat4::IDENTITY;
@@ -72,6 +72,17 @@ fn points(chain: &TwoBoneIkChain2D, geometry: &SpriteSkinEvaluation2D) -> Option
     Some([joint(chain.root_joint_id)?.w_axis.truncate(), mid.w_axis.truncate(), tip])
 }
 
+pub(crate) fn preview_target(app: &App, state: &EditorState, preview: Option<&AnimationPose2D>, binding: RuntimeIkTargetBinding) -> Result<Option<Mat4>, IkFault2D> {
+    let target = match binding {
+        RuntimeIkTargetBinding::Entity { entity, .. } => entity,
+        RuntimeIkTargetBinding::Unassigned => return Ok(None),
+        RuntimeIkTargetBinding::Missing(_) => return Err(IkFault2D::TargetMissing),
+    };
+    if app.world.get::<me_ecs::WorldTransform>(target).is_none() { return Err(IkFault2D::TargetMissing); }
+    if !EditorState::is_entity_active(app, target) { return Ok(None); }
+    model(app, state, preview, target).map(Some).ok_or(IkFault2D::TargetMissing)
+}
+
 pub(crate) fn animated_pose(world: &World, entity: Entity, preview: Option<&AnimationPose2D>) -> SpriteSkinPose2D {
     let mut animated = world.get::<SpriteSkinPose2D>(entity).cloned().unwrap_or_default();
     if let Some(preview) = preview {
@@ -108,16 +119,7 @@ pub(super) fn collect<'a>(app: &'a App, state: &EditorState, preview: Option<&An
         let animated = animated_pose(world, entity, preview);
         let sampled;
         let readout = if preview.is_some() {
-            sampled = evaluate_sprite_ik_2d(rig, ik, sprite, model, Some(&animated), |binding| {
-                let target = match binding {
-                    RuntimeIkTargetBinding::Entity { entity, .. } => entity,
-                    RuntimeIkTargetBinding::Unassigned => return Ok(None),
-                    RuntimeIkTargetBinding::Missing(_) => return Err(IkFault2D::TargetMissing),
-                };
-                if world.get::<me_ecs::WorldTransform>(target).is_none() { return Err(IkFault2D::TargetMissing); }
-                if !EditorState::is_entity_active(app, target) { return Ok(None); }
-                self::model(app, state, preview, target).map(Some).ok_or(IkFault2D::TargetMissing)
-            });
+            sampled = evaluate_sprite_ik_2d(rig, ik, sprite, model, Some(&animated), |binding| preview_target(app, state, preview, binding));
             &sampled
         } else {
             world.get::<SpriteIkReadout2D>(entity)?

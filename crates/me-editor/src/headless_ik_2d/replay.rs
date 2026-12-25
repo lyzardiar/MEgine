@@ -47,6 +47,7 @@ const CHECKS: &[(&str, &str, [u32; 2], Check)] = &[
     ("IK-UE-12", "200 px geometry at 1024x720", [1024, 720], inspector::narrow),
     ("IK-UE-12", "200 px geometry and focused shortcut isolation", [880, 640], inspector::narrow),
     ("IK-UE-13", "pick a tip and create a chain and goal in one edit", [1024, 720], inspector::from_tip),
+    ("IK-UE-14", "make a solved goal or match the original to the animated FK pose", [1024, 720], inspector::match_pose),
 ];
 
 pub(super) fn run(output: &Path, project: &Path) -> VerifyResult {

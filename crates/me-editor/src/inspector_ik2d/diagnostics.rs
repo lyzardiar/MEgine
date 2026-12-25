@@ -78,7 +78,7 @@ fn repair_bind(world: &World, host: Entity, rig: &ResolvedSpriteRig2D, ik: &Spri
 }
 
 pub(super) fn lengths(world: &World, host: Entity, rig: &ResolvedSpriteRig2D, chain: &TwoBoneIkChain2D) -> Option<[f32; 2]> {
-    let [root, mid, tip] = matrices(world, host, rig, chain, false)?;
+    let [root, mid, tip] = matrices(rig, chain, world.get::<me_render::sprite_skin::SpriteSkinPose2D>(host))?;
     Some([(mid.w_axis - root.w_axis).truncate().length(), (tip.w_axis - mid.w_axis).truncate().length()])
 }
 
