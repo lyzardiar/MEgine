@@ -79,7 +79,7 @@ struct Drop {
     target: Option<Entity>,
     rect: UiRect,
     edge: i8,
-    error: Option<&'static str>,
+    error: Option<placement::PlacementError>,
 }
 
 fn drop_at(tree: &UiTree, state: &EditorState, app: &App, [x, y]: [f32; 2], hit: &str) -> Option<Drop> {
@@ -107,8 +107,11 @@ pub(crate) fn track(tree: &UiTree, state: &mut EditorState, app: &App, cursor: [
 }
 
 pub(crate) fn finish(tree: &UiTree, state: &mut EditorState, app: &mut App, entity: Entity, cursor: [f32; 2], hit: &str) {
-    if let Some(drop) = drop_at(tree, state, app, cursor, hit).filter(|d| d.error.is_none()) {
-        placement::drop_rows(state, app, entity, drop.target, drop.edge);
+    let Some(drop) = drop_at(tree, state, app, cursor, hit) else { return };
+    match drop.error {
+        None => placement::drop_rows(state, app, entity, drop.target, drop.edge),
+        Some(placement::PlacementError::Prefab(locked)) => crate::inspector_panel::prefab::prefab_ops::topology_feedback(state, locked),
+        Some(_) => {}
     }
 }
 

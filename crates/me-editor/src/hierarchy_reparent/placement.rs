@@ -9,21 +9,34 @@ use std::collections::HashSet;
 pub(crate) struct DragSet {
     selection: Vec<Entity>,
     pub(super) roots: Vec<Entity>,
-    error: Option<&'static str>,
+    error: Option<PlacementError>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum PlacementError {
+    Prefab(Entity),
+    Other(&'static str),
+}
+
+impl PlacementError {
+    pub(super) fn message(self) -> &'static str {
+        match self { Self::Prefab(_) => "Unpack the prefab before changing its children", Self::Other(message) => message }
+    }
 }
 
 const LOCKED: &str = "Unlock the GameObject before moving it";
-const PREFAB: &str = "Unpack the prefab before changing its children";
 const UNAVAILABLE: &str = "The selection changed. Drag again";
 const CYCLE: &str = "Invalid Parent: choose a row outside the selection";
+const PLAYING: &str = "Stop playback before moving GameObjects";
 
-fn collect(state: &EditorState, app: &mut App, selection: &[Entity]) -> Result<Vec<Entity>, (&'static str, Option<Entity>)> {
-    if state.is_playing { return Err(("Stop playback before moving GameObjects", None)); }
+fn collect(state: &EditorState, app: &mut App, selection: &[Entity]) -> Result<Vec<Entity>, PlacementError> {
+    use PlacementError::{Other, Prefab};
+    if state.is_playing { return Err(Other(PLAYING)); }
     let world = &mut app.world;
     if selection.is_empty() || selection.iter().any(|&e| world.get::<TransientSceneEntity>(e).is_some()
-        || world.get::<LocalTransform>(e).is_none() && world.get::<Tilemap>(e).is_none()) { return Err((UNAVAILABLE, None)); }
+        || world.get::<LocalTransform>(e).is_none() && world.get::<Tilemap>(e).is_none()) { return Err(Other(UNAVAILABLE)); }
     if let &[e] = selection && state.locked_entities.is_empty() {
-        return if prefab_ops::child_locked(app, e) { Err((PREFAB, Some(e))) } else { Ok(vec![e]) };
+        return if prefab_ops::child_locked(app, e) { Err(Prefab(e)) } else { Ok(vec![e]) };
     }
     // Include Tilemap rows without a LocalTransform and check locked descendants even under collapsed parents.
     let mut included: HashSet<_> = selection.iter().copied().collect();
@@ -33,17 +46,17 @@ fn collect(state: &EditorState, app: &mut App, selection: &[Entity]) -> Result<V
         let parent = parent_of(world, e);
         let nested = parent.is_some_and(|p| included.contains(&p));
         if !nested && !included.contains(&e) { continue; }
-        if state.locked_entities.contains(&e.to_bits()) || parent.is_some_and(|p| state.locked_entities.contains(&p.to_bits())) { return Err((LOCKED, None)); }
+        if state.locked_entities.contains(&e.to_bits()) || parent.is_some_and(|p| state.locked_entities.contains(&p.to_bits())) { return Err(Other(LOCKED)); }
         if nested { included.insert(e); } else { roots.push(e); }
     }
-    if roots.is_empty() { return Err((UNAVAILABLE, None)); }
-    if let Some(&e) = roots.iter().find(|&&e| prefab_ops::child_locked(app, e)) { return Err((PREFAB, Some(e))); }
+    if roots.is_empty() { return Err(Other(UNAVAILABLE)); }
+    if let Some(&e) = roots.iter().find(|&&e| prefab_ops::child_locked(app, e)) { return Err(Prefab(e)); }
     Ok(roots)
 }
 
 pub(super) fn movable_roots(state: &mut EditorState, app: &mut App, selection: &[Entity]) -> Option<Vec<Entity>> {
-    collect(state, app, selection).map_err(|(reason, prefab)| {
-        if let Some(e) = prefab { prefab_ops::topology_feedback(state, e); } else { state.log("WARN", reason); }
+    collect(state, app, selection).map_err(|error| {
+        if let PlacementError::Prefab(e) = error { prefab_ops::topology_feedback(state, e); } else { state.log("WARN", error.message()); }
     }).ok()
 }
 
@@ -54,7 +67,7 @@ pub(crate) fn begin(state: &mut EditorState, app: &mut App, entity: Entity) {
     state.hier_drag_entity = Some(entity);
     state.hier_drag_set = match result {
         Ok(roots) => DragSet { selection, roots, error: None },
-        Err((reason, _)) => DragSet { selection, roots: Vec::new(), error: Some(reason) },
+        Err(error) => DragSet { selection, roots: Vec::new(), error: Some(error) },
     };
 }
 
@@ -62,14 +75,21 @@ fn destination(app: &App, target: Option<Entity>, edge: i8) -> Option<Entity> {
     if edge == 0 { target } else { target.and_then(|e| parent_of(&app.world, e)) }
 }
 
-pub(super) fn problem(state: &EditorState, app: &App, target: Option<Entity>, edge: i8) -> Option<&'static str> {
+pub(super) fn problem(state: &EditorState, app: &App, target: Option<Entity>, edge: i8) -> Option<PlacementError> {
+    use PlacementError::{Other, Prefab};
+    if state.is_playing { return Some(Other(PLAYING)); }
     let set = &state.hier_drag_set;
-    if set.error.is_some() { return set.error; }
-    if set.selection != state.selected_entities() || set.roots.is_empty() { return Some(UNAVAILABLE); }
-    if set.roots.iter().any(|&e| validate_reparent(&app.world, e, target).is_err()) { return Some(CYCLE); }
+    if set.selection != state.selected_entities() { return Some(Other(UNAVAILABLE)); }
+    match set.error {
+        Some(Prefab(e)) if !prefab_ops::child_locked(app, e) => return Some(Other(UNAVAILABLE)),
+        Some(error) => return Some(error),
+        None if set.roots.is_empty() => return Some(Other(UNAVAILABLE)),
+        None => {}
+    }
+    if set.roots.iter().any(|&e| validate_reparent(&app.world, e, target).is_err()) { return Some(Other(CYCLE)); }
     if let Some(p) = destination(app, target, edge) {
-        if state.locked_entities.contains(&p.to_bits()) { return Some(LOCKED); }
-        if prefab_ops::child_locked(app, p) { return Some(PREFAB); }
+        if state.locked_entities.contains(&p.to_bits()) { return Some(Other(LOCKED)); }
+        if prefab_ops::child_locked(app, p) { return Some(Prefab(p)); }
     }
     None
 }

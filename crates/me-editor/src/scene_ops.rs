@@ -666,6 +666,7 @@ impl EditorState {
     }
 
     pub fn toggle_active_selected(&mut self, app: &mut App) {
+        if self.is_playing { return; }
         use crate::inspector_actions::header;
         header::apply(self, app, header::Change::ToggleActive, true);
     }

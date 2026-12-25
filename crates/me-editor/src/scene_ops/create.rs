@@ -79,7 +79,7 @@ impl EditorState {
     }
 
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
-        if kind == "child" && parent.is_none() || !self.can_create_under(app, parent) { return; }
+        if kind == "child" && (self.is_playing || parent.is_none()) || !self.can_create_under(app, parent) { return; }
         let (name, mesh) = match kind {
             "empty" | "child" => ("GameObject", None),
             "sphere" => ("Sphere", Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25))),

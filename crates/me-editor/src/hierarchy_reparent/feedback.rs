@@ -242,7 +242,7 @@ pub(super) fn bubble(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, 
 }
 
 pub(super) fn drop_message(world: &World, source: Entity, drop: Drop, count: usize) -> String {
-    if let Some(error) = drop.error { return error.into(); }
+    if let Some(error) = drop.error { return error.message().into(); }
     if count > 1 {
         let action = match drop.edge { -1 => "above", 1 => "below", _ => "into" };
         let target = drop.target.map_or_else(|| "Scene Root".into(), |e| name(world, e));

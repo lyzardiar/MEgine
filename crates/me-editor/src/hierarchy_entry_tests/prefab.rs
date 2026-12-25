@@ -179,11 +179,15 @@ fn hierarchy_drag_rejects_play_mode_in_the_preview_and_on_release() {
     let history = editor.history();
     let tree = drag_row_to(&mut editor, moving, &format!("EntityRow_{}", destination.to_bits()));
     assert!(editor.state.hier_drop_invalid && editor.state.hier_drop_target.is_none());
-    assert!(has_text(&tree, "Cannot move hierarchy items during Play Mode"));
+    assert!(has_text(&tree, "Stop playback before moving GameObjects"));
     release_row(&mut editor, &tree);
     assert_eq!(editor.parent(moving), None);
     assert_eq!(editor.history(), history);
     assert!(editor.state.is_playing);
+    editor.select(Some(moving));
+    editor.key(KeyCode::KeyA, Mods::ALT | Mods::SHIFT);
+    assert!(EditorState::is_entity_active(&editor.app, moving));
+    assert_eq!(editor.history(), history);
 }
 
 #[test]
@@ -196,7 +200,8 @@ fn hierarchy_drag_locked_prefab_member_rejects_detach_but_can_bind_canvas_camera
     let history = editor.history();
     let tree = drag_row_to(&mut editor, camera, "HierSceneRoot");
     assert!(editor.state.hier_drop_invalid && editor.state.hier_drop_target.is_none());
-    assert!(has_text(&tree, "Cannot move a linked Prefab child. Unpack the Prefab first."));
+    assert!(has_text(&tree, "Unpack the prefab before changing its children"));
+    assert!(editor.state.prefab_ui.lock_notice.is_none());
     release_row(&mut editor, &tree);
     assert_eq!(editor.parent(camera), Some(root));
     assert_eq!(editor.history(), history);
@@ -205,6 +210,7 @@ fn hierarchy_drag_locked_prefab_member_rejects_detach_but_can_bind_canvas_camera
     editor.state.create_canvas_object(&mut editor.app, "Canvas", None, None, None);
     let canvas = editor.selected();
     editor.app.world.get_mut::<UiCanvas>(canvas).unwrap().render_mode = CanvasRenderMode::ScreenSpaceCamera;
+    editor.state.prefab_ui.lock_notice = None;
     let history = editor.history();
     let tree = drag_row_to(&mut editor, camera, "CanvasCameraPickBtn");
     assert!(!editor.state.hier_drop_invalid);
@@ -212,6 +218,7 @@ fn hierarchy_drag_locked_prefab_member_rejects_detach_but_can_bind_canvas_camera
     release_row(&mut editor, &tree);
     assert_eq!(editor.app.world.get::<UiCanvas>(canvas).unwrap().camera_binding.target(), Some(camera));
     assert_eq!(editor.parent(camera), Some(root));
+    assert!(editor.state.prefab_ui.lock_notice.is_none());
     assert_eq!(editor.history(), history + 1);
     editor.undo();
     assert!(editor.app.world.get::<UiCanvas>(canvas).unwrap().camera_binding.target().is_none());
