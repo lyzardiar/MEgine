@@ -342,9 +342,14 @@ fn sprite_part_mixed_paste_redo_retains_orphan_ids_and_rejects_collisions() {
     let saved = crate::capture_scene_document(&mut world, "Copies");
     let expected = crate::format::document_fingerprint(&saved).unwrap();
     log.undo(&mut world).unwrap();
+    assert!(pasted.iter().all(|&entity| world.get_entity(entity).is_err()));
+    assert!(crate::capture_scene_document(&mut world, "Copies").entities.is_empty());
     let blocker = world.spawn((me_ecs::LocalTransform::IDENTITY, SceneRecordId(orphan))).id();
+    let count = world.entities().count_spawned();
     assert!(log.redo(&mut world).is_err());
-    assert_eq!(world.entities().count_spawned(), 1);
+    assert_eq!(world.entities().count_spawned(), count);
+    assert_eq!(scene_record_id(&world, blocker), Some(orphan));
+    assert_eq!(log.redo_len(), 1);
     world.despawn(blocker);
     log.redo(&mut world).unwrap();
     assert_eq!(crate::format::document_fingerprint(&crate::capture_scene_document(&mut world, "Copies")).unwrap(), expected);
