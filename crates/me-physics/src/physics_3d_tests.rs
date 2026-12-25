@@ -86,6 +86,37 @@ fn physics_3d_reclassification_publishes_old_exit_before_new_enter() {
 }
 
 #[test]
+fn physics_3d_fixed_trigger_hot_toggle_refreshes_existing_pairs() {
+    for with_fixed_bodies in [false, true] {
+        let mut app = app();
+        let sensor = app.world.spawn(Collider3D::default()).id();
+        let other = app.world.spawn((LocalTransform::from_translation(Vec3::X * 0.5), Collider3D::default())).id();
+        if with_fixed_bodies {
+            for entity in [sensor, other] {
+                app.world.entity_mut(entity).insert(RigidBody3D { kind: BodyKind::Fixed, ..Default::default() });
+            }
+        }
+        for _ in 0..2 {
+            app.tick_fixed_once();
+            assert!(events(&app).ordered.is_empty());
+        }
+        let sensor_handle = physics(&app).collider_handle(sensor).unwrap();
+        let other_handle = physics(&app).collider_handle(other).unwrap();
+        for (enabled, kind) in [(true, PhysicsEventKind::Enter), (false, PhysicsEventKind::Exit), (true, PhysicsEventKind::Enter), (false, PhysicsEventKind::Exit)] {
+            app.world.get_mut::<Collider3D>(sensor).unwrap().is_sensor = enabled;
+            app.tick_fixed_once();
+            let sim = physics(&app);
+            assert_eq!(sim.collider_handle(sensor), Some(sensor_handle));
+            assert_eq!(sim.collider_handle(other), Some(other_handle));
+            assert_eq!(sim.narrow_phase.intersection_pair(sensor_handle, other_handle) == Some(true), enabled);
+            assert_eq!(events(&app).ordered, [PhysicsEvent3D::Trigger(TriggerEvent3D { kind, sensor, other })]);
+            app.tick_fixed_once();
+            assert!(events(&app).ordered.is_empty());
+        }
+    }
+}
+
+#[test]
 fn physics_3d_shape_and_body_swap_preserve_overlap_and_collider_handle() {
     let mut app = app();
     let sensor = app.world.spawn(Collider3D { is_sensor: true, ..Default::default() }).id();

@@ -321,6 +321,12 @@ impl PhysicsWorld3D {
             if spec.is_sensor != previous.is_sensor {
                 collider.set_sensor(spec.is_sensor);
                 collider.set_active_collision_types(collision_types(spec.is_sensor));
+                if parent.is_none_or(|parent| self.rigid_body_set[parent].is_fixed()) {
+                    // Rapier needs GROUPS dirty to rediscover already overlapping fixed pairs.
+                    let groups = collider.solver_groups();
+                    collider.set_solver_groups(if groups == InteractionGroups::none() { InteractionGroups::all() } else { InteractionGroups::none() });
+                    collider.set_solver_groups(groups);
+                }
             }
             if spec.friction != previous.friction { collider.set_friction(spec.friction); }
             if spec.restitution != previous.restitution { collider.set_restitution(spec.restitution); }
