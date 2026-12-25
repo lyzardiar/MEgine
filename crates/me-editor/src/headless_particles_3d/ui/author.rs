@@ -8,8 +8,10 @@ use winit::{event::ElementState, keyboard::{KeyCode, ModifiersState}};
 pub(super) const PREVIEW: &str = "Particle3DPreviewKind";
 pub(super) const PREVIEW_2D: &str = "CanvasPick_Particle3DPreviewKind_0";
 pub(super) const PREVIEW_3D: &str = "CanvasPick_Particle3DPreviewKind_1";
-pub(super) const LAYOUT_FIELDS: [&str; 5] = [
-    "Particle3DField_duration", "Particle3DField_seed", "Particle3DField_direction[0]", "Particle3DField_direction[1]", "Particle3DField_direction[2]",
+pub(super) const LAYOUT_FIELDS: [&str; 11] = [
+    "Particle3DField_duration", "Particle3DField_seed", "Particle3DShape", "Particle3DSpace",
+    "Particle3DField_direction[0]", "Particle3DField_direction[1]", "Particle3DField_direction[2]", "Particle3DField_spread_degrees",
+    "Particle3DField_gravity[0]", "Particle3DField_gravity[1]", "Particle3DField_gravity[2]",
 ];
 const ENTITY: &str = "GameCamera";
 const SCENE: &str = "EditorAuthoring";
