@@ -50,6 +50,70 @@ fn environment_clear_edits_the_screen_camera_and_never_retargets_an_open_picker(
 }
 
 #[test]
+fn environment_clear_follows_selected_game_camera_and_rejects_stale_picker() {
+    use crate::game_input::{camera, sync_game_view};
+    use me_render::{CameraClearFlags, CameraProjection};
+    use me_ui::UiRect;
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.new_2d_scene(&mut app);
+    state.scene_is_2d = false;
+    let first = state.selected.unwrap();
+    let initial = Camera3D { projection: CameraProjection::Perspective, clear_flags: CameraClearFlags::SolidColor, ..Default::default() };
+    app.world.entity_mut(first).insert(initial);
+    let second = app.world.spawn((SceneName("Other camera".into()), LocalTransform::default(), WorldTransform::IDENTITY,
+        Camera3D { clear_color: [0.6, 0.2, 0.1, 1.0], ..initial })).id();
+    app.tick_edit_only();
+    let automatic = app.world.resource::<ExtractedScene>().active_camera.unwrap();
+    let picked = if automatic == first { second } else { first };
+    app.world.entity_mut(picked).insert(VirtualCamera2D { enabled: false, ..Default::default() });
+    let automatic_color = app.world.get::<Camera3D>(automatic).unwrap().clear_color;
+    let picked_color = app.world.get::<Camera3D>(picked).unwrap().clear_color;
+    let replacement = [0.25, 0.5, 0.75, 1.0];
+    let slot = UiRect { width: 320.0, height: 180.0, ..Default::default() };
+    let assert_game_clear = |app: &mut App, state: &EditorState, entity, color| {
+        let (packet, _) = sync_game_view(app, state, slot);
+        let scene = packet.unwrap().0;
+        assert_eq!((scene.active_camera, scene.camera.clear_color), (Some(entity), color));
+        let mut tree = UiTree::new();
+        build_lighting_panel(&mut tree, app, state, 280.0, 400.0);
+        let swatch = tree.iter().find(|(_, node)| node.name == "OpenColor_Sky::fill").unwrap().1;
+        assert_eq!(swatch.style.fill_color, color);
+    };
+
+    let pick = format!("GameCameraPick_{}", picked.to_bits());
+    assert!(handle_unity_command(&pick, &mut state, &mut app, None));
+    assert_game_clear(&mut app, &state, picked, picked_color);
+    assert!(handle_unity_command("OpenColor_Sky", &mut state, &mut app, None));
+    assert_eq!(state.color_target, Some(ColorTarget::SkyColor(picked)));
+    crate::color_picker::apply_color(&mut app, &mut state, replacement);
+    assert_game_clear(&mut app, &state, picked, replacement);
+    assert_eq!(app.world.get::<Camera3D>(automatic).unwrap().clear_color, automatic_color);
+
+    state.undo(&mut app).unwrap();
+    assert_game_clear(&mut app, &state, picked, picked_color);
+    state.redo(&mut app).unwrap();
+    assert_game_clear(&mut app, &state, picked, replacement);
+
+    assert!(handle_unity_command("OpenColor_Sky", &mut state, &mut app, None));
+    assert!(handle_unity_command("GameCameraAutomatic", &mut state, &mut app, None));
+    assert_game_clear(&mut app, &state, automatic, automatic_color);
+    assert_eq!(state.color_target, Some(ColorTarget::SkyColor(picked)));
+    crate::color_picker::apply_color(&mut app, &mut state, [1.0; 4]);
+    assert_eq!(app.world.get::<Camera3D>(automatic).unwrap().clear_color, automatic_color);
+    assert_eq!(app.world.get::<Camera3D>(picked).unwrap().clear_color, replacement);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 1);
+
+    assert!(handle_unity_command(&pick, &mut state, &mut app, None));
+    let inactive_parent = app.world.spawn(SceneActive(false)).id();
+    app.world.entity_mut(picked).insert(ParentEntity(inactive_parent));
+    assert_eq!(find_main_camera(&app), Some(automatic));
+    assert_game_clear(&mut app, &state, automatic, automatic_color);
+    assert_eq!(camera::selected(&app.world), None);
+}
+
+#[test]
 fn lighting_window_and_inspector_toggle_the_extracted_sun_without_changing_its_intensity() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

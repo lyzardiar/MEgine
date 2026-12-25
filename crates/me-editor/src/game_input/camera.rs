@@ -49,6 +49,12 @@ fn camera(app: &App, entity: Entity, aspect: f32) -> Option<ExtractedCamera> {
     (camera.view.is_finite() && camera.proj.is_finite()).then_some(camera)
 }
 
+pub(crate) fn eligible_selection(app: &App) -> Option<Entity> {
+    let entity = selected(&app.world)?;
+    let aspect = app.world.get_resource::<ExtractedScene>().map_or(1.0, |scene| scene.aspect);
+    camera(app, entity, aspect).map(|_| entity)
+}
+
 pub(crate) fn reconcile(app: &mut App, aspect: f32) -> Option<(Entity, ExtractedCamera)> {
     let entity = selected(&app.world)?;
     if !CanvasScreenPresentation::is_configured(&mut app.world)
