@@ -1,7 +1,6 @@
 //! Preserve invalid archived link values while keeping all author fields editable.
 use super::{PrefabDiffError as Error, PrefabFieldValue as Value, fields::{Component, Field, required}};
 use crate::NavMeshLink3D;
-use serde::{Serialize, de::DeserializeOwned};
 
 type LinkBits = (bool, [u32; 3], [u32; 3], bool, u32);
 
@@ -13,30 +12,13 @@ fn from_bits((enabled, start, end, bidirectional, cost_multiplier): LinkBits) ->
     NavMeshLink3D { enabled, start: start.map(f32::from_bits), end: end.map(f32::from_bits), bidirectional, cost_multiplier: f32::from_bits(cost_multiplier) }
 }
 
-fn read<T: Serialize, B: Serialize>(value: &T, bits: B) -> Result<Value, Error> {
-    match Value::new(value) {
-        Err(Error::NonFinite) => {
-            let mut field = Value::project(value, &bits)?;
-            field.historical_bits = Some(ron::to_string(&bits).map_err(|error| Error::InvalidValue(error.to_string()))?);
-            Ok(field)
-        }
-        result => result,
-    }
-}
-
-fn decode<T: DeserializeOwned, B: DeserializeOwned>(value: &Value, from_bits: impl FnOnce(B) -> T) -> Result<T, Error> {
-    let invalid = |error: ron::error::SpannedError| Error::InvalidValue(error.to_string());
-    if let Some(bits) = &value.historical_bits { return ron::from_str(bits).map(from_bits).map_err(invalid); }
-    ron::from_str(value.as_ron()).map_err(invalid)
-}
-
 macro_rules! author_field {
     ($member:ident, $bits:expr, $from_bits:expr) => {
         Field {
             key: concat!("navmesh_link_3d.", stringify!($member)),
-            read: |row| row.navmesh_link_3d.map(|link| read(&link.$member, ($bits)(link.$member))).transpose(),
+            read: |row| row.navmesh_link_3d.map(|link| Value::archived(&link.$member, ($bits)(link.$member))).transpose(),
             write: |row, value| {
-                let value = decode(required(value)?, $from_bits)?;
+                let value = required(value)?.decode_archived($from_bits)?;
                 row.navmesh_link_3d.as_mut().ok_or(Error::ComponentMissing)?.$member = value;
                 Ok(())
             },
@@ -47,9 +29,9 @@ macro_rules! author_field {
 pub(super) const COMPONENT: Component = Component {
     whole: Field {
         key: "navmesh_link_3d",
-        read: |row| row.navmesh_link_3d.map(|link| read(&link, bits(link))).transpose(),
+        read: |row| row.navmesh_link_3d.map(|link| Value::archived(&link, bits(link))).transpose(),
         write: |row, value| {
-            row.navmesh_link_3d = value.map(|value| decode(value, from_bits)).transpose()?;
+            row.navmesh_link_3d = value.map(|value| value.decode_archived(from_bits)).transpose()?;
             Ok(())
         },
     },

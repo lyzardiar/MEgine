@@ -8,6 +8,7 @@ mod canonical;
 mod fields;
 mod aspect_ratio;
 mod graphic_effects;
+pub(crate) mod nav_agent;
 mod nav_link;
 pub(crate) use nav_link::bits as nav_link_bits;
 mod image_alpha;
@@ -157,6 +158,24 @@ impl PrefabFieldValue {
 
     fn read(value: &impl Serialize) -> Result<Option<Self>, PrefabDiffError> { Self::new(value).map(Some) }
 
+    /// Keep non-finite source values losslessly for comparison and undo, including NaN payloads.
+    fn archived<T: Serialize, B: Serialize>(value: &T, bits: B) -> Result<Self, PrefabDiffError> {
+        match Self::new(value) {
+            Err(PrefabDiffError::NonFinite) => {
+                let mut field = Self::project(value, &bits)?;
+                field.historical_bits = Some(ron::to_string(&bits).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?);
+                Ok(field)
+            }
+            result => result,
+        }
+    }
+
+    fn decode_archived<T: DeserializeOwned, B: DeserializeOwned>(&self, from_bits: impl FnOnce(B) -> T) -> Result<T, PrefabDiffError> {
+        let invalid = |error: ron::error::SpannedError| PrefabDiffError::InvalidValue(error.to_string());
+        if let Some(bits) = &self.historical_bits { return ron::from_str(bits).map(from_bits).map_err(invalid); }
+        ron::from_str(self.as_ron()).map_err(invalid)
+    }
+
     pub fn as_ron(&self) -> &str { &self.ron }
 
     pub(crate) fn from_variant_ron(value: &ron::value::RawValue) -> Self {
@@ -241,6 +260,7 @@ pub(crate) fn staged_field(record: &EntityRecord, key: &PrefabFieldId, value: Op
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
     if authored {
+        nav_agent::validate(record.nav_agent_3d, edited.nav_agent_3d)?;
         if matches!(key.as_str(), aspect_ratio::COMPONENT_KEY | aspect_ratio::RATIO_KEY)
             && edited.aspect_ratio_fitter.is_some_and(|fitter| fitter.validated_ratio().is_none()) {
             return Err(PrefabDiffError::InvalidValue(key.as_str().into()));

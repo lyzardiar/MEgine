@@ -38,11 +38,16 @@ pub(super) fn restore_link(world: &mut World, entity: Entity, link: Option<NavMe
     }
 }
 
+pub(super) fn agent_changed(previous: Option<NavAgent3D>, agent: Option<NavAgent3D>) -> Result<bool, TxError> {
+    if let Some(key) = agent.and_then(|value| value.invalid_edit(previous)) { return Err(TxError::InvalidNavAgentField(key)); }
+    Ok(previous != agent && previous.map(crate::prefab_diff::nav_agent::bits) != agent.map(crate::prefab_diff::nav_agent::bits))
+}
+
 pub(super) fn apply_agent(world: &mut World, bits: u64, agent: Option<NavAgent3D>) -> Result<InverseOp, TxError> {
     let entity = entity_from_bits(bits)?;
     let owner = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(bits))?;
     let previous = owner.get::<NavAgent3D>().copied();
-    if previous == agent { return Ok(InverseOp::Noop); }
+    if !agent_changed(previous, agent)? { return Ok(InverseOp::Noop); }
     restore_agent(world, entity, agent);
     Ok(InverseOp::RestoreNavAgent3D(entity, previous))
 }

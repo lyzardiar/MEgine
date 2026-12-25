@@ -1,5 +1,6 @@
 use super::*;
 use crate::{AgentState, NavAgent3D, NavAgentRuntime3D, NavPathStatus3D};
+use crate::prefab_diff::{PrefabFieldValue, write_prefab_field};
 
 fn set_agent(entity: Entity, agent: Option<NavAgent3D>) -> SceneOp {
     SceneOp::SetNavAgent3D { entity_bits: entity.to_bits(), agent }
@@ -130,4 +131,150 @@ fn prefab_nav_agent_removal_rolls_back_active_path_when_batch_fails() {
         assert_eq!(fill(&world, peer).amount, 0.25);
         assert_eq!(log.last_undo_id(), undo_id);
     }
+}
+
+#[test]
+fn prefab_nav_agent_rejects_invalid_input_in_preview_and_apply() {
+    let (mut world, a, _) = fixture();
+    let linked = a[0];
+    let original = NavAgent3D::default();
+    let ordinary = world.spawn((SceneName("Ordinary agent".into()), original)).id();
+    let mut log = TransactionLog::default();
+    one(&mut log, &mut world, set_agent(linked, Some(original)));
+    let mut path = active_path(Vec3::X * 5.0);
+    path.velocity = Vec3::Z * 3.0;
+    path.current_speed = 3.0;
+    for owner in [ordinary, linked] { world.entity_mut(owner).insert(path.clone()); }
+    let history = (log.last_undo_id(), log.undo_len(), log.redo_len());
+    let linked_keys = keys(&world, linked).clone();
+    let record = crate::format::capture_document_record(&mut world, linked).unwrap();
+
+    type AgentField = fn(&mut NavAgent3D) -> &mut f32;
+    let cases: [(&str, AgentField, f32); 8] = [
+        ("nav_agent_3d.speed", |agent| &mut agent.speed, -1.0),
+        ("nav_agent_3d.speed", |agent| &mut agent.speed, f32::NAN),
+        ("nav_agent_3d.acceleration", |agent| &mut agent.acceleration, 0.0),
+        ("nav_agent_3d.acceleration", |agent| &mut agent.acceleration, f32::INFINITY),
+        ("nav_agent_3d.angular_speed_deg", |agent| &mut agent.angular_speed_deg, -1.0),
+        ("nav_agent_3d.stopping_distance", |agent| &mut agent.stopping_distance, -1.0),
+        ("nav_agent_3d.base_offset", |agent| &mut agent.base_offset, -101.0),
+        ("nav_agent_3d.base_offset", |agent| &mut agent.base_offset, 101.0),
+    ];
+    for (key, select, value) in cases {
+        let mut invalid = original;
+        *select(&mut invalid) = value;
+        let mut ops = vec![set_agent(ordinary, Some(invalid)), set_agent(linked, Some(invalid))];
+        if value.is_finite() {
+            let value = PrefabFieldValue::new(&value).unwrap();
+            let mut edited = record.clone();
+            assert!(write_prefab_field(&mut edited, &key.parse().unwrap(), Some(&value)).is_err(), "{key}");
+            assert_eq!(edited.nav_agent_3d, Some(original));
+            ops.push(SceneOp::SetPrefabField { entity_bits: linked.to_bits(), field_key: key.into(), value: Some(value) });
+        } else { assert!(PrefabFieldValue::new(&value).is_err(), "{key}"); }
+        for op in ops {
+            let tx = batch(vec![op]);
+            assert!(!log.dry_run(&world, &tx).valid, "{key} accepted by dry run");
+            assert!(log.apply(&mut world, tx).is_err(), "{key} accepted by apply");
+            assert_eq!((log.last_undo_id(), log.undo_len(), log.redo_len()), history);
+            assert_eq!(keys(&world, linked), &linked_keys);
+            for owner in [ordinary, linked] {
+                assert_eq!(world.get::<NavAgent3D>(owner), Some(&original));
+                let runtime = world.get::<NavAgentRuntime3D>(owner).unwrap();
+                assert_eq!((runtime.state, runtime.destination, runtime.last_path_status), (path.state, path.destination, path.last_path_status));
+                assert_eq!((runtime.current_segment, &runtime.waypoints), (path.current_segment, &path.waypoints));
+                assert_eq!((runtime.velocity, runtime.current_speed), (path.velocity, path.current_speed));
+            }
+        }
+    }
+
+    for base_offset in [-100.0, 100.0] {
+        let boundary = NavAgent3D { speed: 0.0, acceleration: 0.01, base_offset, ..original };
+        let tx = batch([ordinary, linked].map(|owner| set_agent(owner, Some(boundary))).into());
+        assert!(log.dry_run(&world, &tx).valid);
+        log.apply(&mut world, tx).unwrap();
+        for owner in [ordinary, linked] { assert_eq!(world.get::<NavAgent3D>(owner), Some(&boundary)); }
+    }
+}
+
+#[test]
+fn prefab_nav_agent_historical_negative_value_survives_unrelated_edits_and_undo() {
+    let root = record(10, "Legacy agent", "nav_agent_3d: Some((speed: -2.0))");
+    let legacy = root.nav_agent_3d.unwrap();
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Legacy agent".into(), entities: vec![root] };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/LegacyAgent.prefab.ron".into() };
+    let (mut world, linked, _) = instantiate_pair(&prefab, source);
+    let ordinary = world.spawn((SceneName("Ordinary agent".into()), legacy)).id();
+    let document = crate::capture_scene_document(&mut world, "Legacy navigation agents");
+    let ids = [ordinary, linked[0]].map(|owner| crate::scene_record_id(&world, owner).unwrap());
+    let document = ron::from_str(&ron::to_string(&document).unwrap()).unwrap();
+    let restored = crate::format::try_restore_scene_snapshot(&mut world, &document).unwrap();
+    let owners = ids.map(|id| restored[&id]);
+    for owner in owners { assert_eq!(world.get::<NavAgent3D>(owner), Some(&legacy)); }
+
+    let mut log = TransactionLog::default();
+    let edited = NavAgent3D { acceleration: 2.0, ..legacy };
+    let set_field = SceneOp::SetPrefabField {
+        entity_bits: owners[1].to_bits(), field_key: "nav_agent_3d.acceleration".into(), value: Some(PrefabFieldValue::new(&edited.acceleration).unwrap()),
+    };
+    for linked_edit in [set_agent(owners[1], Some(edited)), set_field] {
+        let tx = batch(vec![set_agent(owners[0], Some(edited)), linked_edit]);
+        assert!(log.dry_run(&world, &tx).valid);
+        log.apply(&mut world, tx).unwrap();
+        for owner in owners { assert_eq!(world.get::<NavAgent3D>(owner), Some(&edited)); }
+        assert_eq!(keys(&world, owners[1]), &BTreeSet::from(["nav_agent_3d.acceleration".into()]));
+        log.undo(&mut world).unwrap();
+        for owner in owners { assert_eq!(world.get::<NavAgent3D>(owner), Some(&legacy)); }
+        assert!(keys(&world, owners[1]).is_empty());
+    }
+}
+
+#[test]
+fn prefab_nav_agent_preview_tracks_presence_and_prior_edits_in_the_same_batch() {
+    let (mut world, linked, _) = fixture();
+    let owner = linked[0];
+    let mut log = TransactionLog::default();
+    let agent = NavAgent3D::default();
+    let speed = |value: f32| SceneOp::SetPrefabField {
+        entity_bits: owner.to_bits(), field_key: "nav_agent_3d.speed".into(), value: Some(PrefabFieldValue::new(&value).unwrap()),
+    };
+    let tx = batch(vec![set_agent(owner, Some(agent)), speed(agent.speed), speed(7.0), set_agent(owner, Some(NavAgent3D { speed: 7.0, ..agent }))]);
+    let preview = log.dry_run(&world, &tx);
+    assert!(preview.valid);
+    assert_eq!(preview.mutations, 2);
+    log.apply(&mut world, tx).unwrap();
+    let history = log.last_undo_id();
+    for tx in [batch(vec![set_agent(owner, None), speed(1.0)]), batch(vec![speed(2.0), speed(-1.0)])] {
+        assert!(!log.dry_run(&world, &tx).valid);
+        assert!(log.apply(&mut world, tx).is_err());
+        assert_eq!(world.get::<NavAgent3D>(owner).unwrap().speed, 7.0);
+        assert_eq!(log.last_undo_id(), history);
+    }
+    log.undo(&mut world).unwrap();
+    assert!(world.get::<NavAgent3D>(owner).is_none());
+    assert!(keys(&world, owner).is_empty());
+}
+
+#[test]
+fn prefab_nav_agent_nan_payload_survives_repair_revert_and_history() {
+    let mut root = record(10, "Legacy agent", "");
+    let invalid = f32::from_bits(0x7fc0_0042);
+    root.nav_agent_3d = Some(NavAgent3D { speed: invalid, ..Default::default() });
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Legacy".into(), entities: vec![root] };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Legacy.prefab.ron".into() };
+    let (mut world, linked, _) = instantiate_pair(&prefab, source);
+    let owner = linked[0];
+    let read = |world: &World| world.get::<NavAgent3D>(owner).unwrap().speed.to_bits();
+    let mut log = TransactionLog::default();
+    let legacy = *world.get::<NavAgent3D>(owner).unwrap();
+    assert_eq!(one(&mut log, &mut world, set_agent(owner, Some(legacy))), NOOP_TRANSACTION_ID);
+    one(&mut log, &mut world, set_agent(owner, Some(NavAgent3D { speed: 2.0, ..legacy })));
+    assert_eq!(read(&world), 2.0f32.to_bits());
+    assert!(log.apply(&mut world, batch(vec![set_agent(owner, Some(legacy))])).is_err());
+    one(&mut log, &mut world, field(owner, "nav_agent_3d.speed"));
+    assert_eq!(read(&world), invalid.to_bits());
+    assert!(keys(&world, owner).is_empty());
+    log.undo(&mut world).unwrap();
+    assert_eq!(read(&world), 2.0f32.to_bits());
+    log.redo(&mut world).unwrap();
+    assert_eq!(read(&world), invalid.to_bits());
 }

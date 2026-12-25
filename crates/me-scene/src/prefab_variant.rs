@@ -185,13 +185,20 @@ fn parse_key(field: &PrefabVariantField) -> Result<PrefabFieldId, PrefabVariantE
 }
 
 fn apply_field(record: &mut EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, ids: Option<&HashSet<u64>>) -> Result<bool, PrefabDiffError> {
+    let previous_agent = record.nav_agent_3d;
     match prefab_diff::write_raw(record, key.as_str(), value) {
         Err(PrefabDiffError::ComponentMissing) => {
+            if key.component_key() == Some("nav_agent_3d") {
+                let mut probe = Some(crate::NavAgent3D::default());
+                prefab_diff::nav_agent::edit(&mut probe, key.as_str(), value)?;
+                prefab_diff::nav_agent::validate(None, probe)?;
+            }
             if let (Some(value), Some(ids)) = (value, ids) { validate_dormant_reference(key, value, ids)?; }
             return Ok(false);
         }
         result => result?,
     }
+    prefab_diff::nav_agent::validate(previous_agent, record.nav_agent_3d)?;
     prefab_diff::validate_authored_field(record, key)?;
     if let Some(ids) = ids {
         let mut outside = None;

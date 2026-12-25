@@ -30,6 +30,7 @@ impl TransactionLog {
         let mut staged_images = HashMap::<Entity, Option<&crate::UiImage>>::new();
         let mut staged_text = HashMap::<Entity, Option<&crate::UiText>>::new();
         let mut staged_lines = HashMap::<Entity, Option<&me_render::LineRenderer2D>>::new();
+        let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
         let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
@@ -241,7 +242,17 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
-                SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavAgent3D { entity_bits, .. } => {
+                SceneOp::SetNavAgent3D { entity_bits, agent } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let previous = staged_agents.entry(entity).or_insert_with(|| world.get::<crate::NavAgent3D>(entity).copied());
+                        mutations += usize::from(nav_3d::agent_changed(*previous, *agent)?);
+                        *previous = *agent;
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetNavMeshSurface3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } => {
                     if Entity::try_from_bits(*entity_bits).is_some_and(|entity| !despawned.contains(&entity) && world.get_entity(entity).is_ok()) {
                         mutations += 1;
                     } else { errors.push(TxError::UnknownEntity(*entity_bits).to_string()); }
@@ -295,6 +306,19 @@ impl TransactionLog {
                 SceneOp::SetPrefabLinks(links) => {
                     mutations += links.len();
                     if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPrefabField { entity_bits, field_key, value } if crate::prefab_diff::in_component_scope(field_key, "nav_agent_3d") => {
+                    let result = prefab_transaction::validate_command(world, op).and_then(|()| {
+                        let entity = entity_from_bits(*entity_bits)?;
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let previous = staged_agents.entry(entity).or_insert_with(|| world.get::<crate::NavAgent3D>(entity).copied());
+                        let mut next = *previous;
+                        crate::prefab_diff::nav_agent::edit(&mut next, field_key, value.as_ref())?;
+                        mutations += usize::from(nav_3d::agent_changed(*previous, next)?);
+                        *previous = next;
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
                 | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } => {

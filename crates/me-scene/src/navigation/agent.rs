@@ -37,6 +37,18 @@ impl NavAgent3D {
         NavAgentMotionSettings3D { speed: self.speed, acceleration: self.acceleration, angular_speed_deg: self.angular_speed_deg,
             stopping_distance: self.stopping_distance, auto_braking: self.auto_braking, base_offset: self.base_offset }.sanitize()
     }
+
+    // A legacy value can be repaired independently of the other settings on the same agent.
+    pub(crate) fn invalid_edit(self, previous: Option<Self>) -> Option<&'static str> {
+        let valid = self.motion_settings();
+        macro_rules! check {
+            ($($field:ident),*) => { $(if self.$field != valid.$field && !previous.is_some_and(|old| old.$field.to_bits() == self.$field.to_bits()) {
+                return Some(concat!("nav_agent_3d.", stringify!($field)));
+            })* }
+        }
+        check!(speed, acceleration, angular_speed_deg, stopping_distance, base_offset);
+        None
+    }
 }
 
 impl ReflectedType for NavAgent3D {

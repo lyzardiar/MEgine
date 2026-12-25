@@ -56,6 +56,8 @@ pub enum TxError {
     InvalidConstantForce2D,
     #[error("invalid 3D physics field: {0}")]
     InvalidPhysics3DField(&'static str),
+    #[error("invalid navigation agent field: {0}")]
+    InvalidNavAgentField(&'static str),
     #[error("a joint cannot connect to its own entity")]
     InvalidJointSelfConnection,
     #[error("invalid 2D hinge limits or motor")]

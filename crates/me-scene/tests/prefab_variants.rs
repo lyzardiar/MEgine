@@ -109,6 +109,8 @@ fn prefab_variant_presence_runs_first_and_rejects_invalid_patches() {
         assert!(parse(fields).is_err(), "{fields}");
     }
     for fields in [r#"(key: "ui_navigation.select_on_up", op: Set(Entity(999)))"#, r#"(key: "ui_navigation.select_on_up", op: Set("wrong type"))"#,
+        r#"(key: "nav_agent_3d", op: Set((base_offset: 101.0)))"#, r#"(key: "nav_agent_3d.speed", op: Set(-1.0))"#,
+        r#"(key: "nav_agent_3d", op: Set(())), (key: "nav_agent_3d.acceleration", op: Set(0.0))"#,
         r#"(key: "ui_slider.value", op: Set(NaN))"#, r#"(key: "ui_navigation", op: Set((select_on_up: Entity(999))))"#] {
         assert!(parse(fields).unwrap().materialize(&base).is_err(), "{fields}");
     }
