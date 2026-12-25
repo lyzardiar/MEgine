@@ -417,7 +417,10 @@ fn prefab_joint_component_menus_isolate_kinds_and_reject_an_old_tree_owner() {
         assert_eq!(component_context_key(&e.state).as_deref(), key.split_once('.').map(|(component, _)| component));
         let tree = e.tree(360.0);
         assert!(find_rect(&tree, remove).is_some());
-        assert!(find_rect(&tree, "CompCtx_ApplyPrefab").is_some());
+        let entries = inspector_prefab_popup::component_entries(&e.app, &e.state, e.member, key.split_once('.').unwrap().0);
+        assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, shortcut, .. }
+            if id == apply::COMPONENT && shortcut == "Prefab source unresolved")));
+        assert!(find_rect(&tree, apply::COMPONENT).is_none());
         let before = e.history();
         e.click_control(&tree, "CompCtx_RevertComp", MouseButton::Left);
         assert_eq!(e.history(), before + 1);

@@ -139,8 +139,8 @@ fn prefab_nested_scene_revert_and_rescan_at_200px() {
     editor.state.undo(&mut editor.app).unwrap();
 
     let entries = crate::inspector_panel::prefab::inspector_prefab_popup::component_entries(&editor.app, &editor.state, scene_ids[2], "ui_image");
-    assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: false, shortcut, .. }
-        if id == apply::COMPONENT && shortcut.contains("Use Apply Field"))));
+    assert!(entries.iter().any(|entry| matches!(entry, crate::menu_engine::MenuEntry::Item { id, enabled: true, shortcut, .. }
+        if id == apply::COMPONENT && shortcut.is_empty())));
     let history = editor.undo_len();
     nested_click(&mut editor, "CompMenu_UiImage");
     click(&mut editor, "CompCtx_RevertComp");
@@ -152,7 +152,7 @@ fn prefab_nested_scene_revert_and_rescan_at_200px() {
     assert_eq!(nested_colors(&editor), reverted);
     editor.state.undo(&mut editor.app).unwrap();
     nested_click(&mut editor, "PrefabOverridesBtn");
-    assert!(text(&editor.tree(WIDTH), "PrefabOverridesPopup::apply_reason").contains("Use Apply Field"));
+    assert!(text(&editor.tree(WIDTH), "PrefabOverridesPopup::apply_reason").contains("Apply a field or component on the nested member"));
     editor.press(KeyCode::Escape);
 
     editor.field(231, NESTED_COLOR, &YELLOW);
@@ -187,6 +187,34 @@ fn prefab_nested_scene_revert_and_rescan_at_200px() {
     for (image, control) in scene_ids.into_iter().zip([122, 132, 222, 232]) {
         assert_eq!(editor.app.world.get::<me_scene::UiSlider>(editor.entity(control)).unwrap().target_graphic.target(), Some(image));
     }
+}
+
+#[test]
+fn prefab_nested_component_writes_two_fields_only_to_the_selected_parent_position() {
+    let mut editor = nested_inspector();
+    let parent = editor.project.asset(NESTED_PARENT);
+    let child = editor.project.asset(NESTED_CHILD);
+    let scene = editor.project.asset(NESTED_SCENE);
+    let before = [&parent, &child, &scene].map(|path| fs::read(path).unwrap());
+    let raycast = |editor: &Inspector| [121, 131, 221, 231].map(|id| editor.app.world.get::<me_scene::UiImage>(editor.entity(id)).unwrap().raycast_target);
+    let [initial, second, local, peer] = raycast(&editor);
+    assert_eq!(initial, local);
+    editor.field(221, "ui_image.raycast_target", &!initial);
+    nested_click(&mut editor, "CompMenu_UiImage");
+    click(&mut editor, apply::COMPONENT);
+    assert_eq!(text(&editor.tree(WIDTH), "PrefabApplyConfirm::title"), "Apply Component");
+    let preview = editor.state.prefab_ui.apply.session.as_ref().unwrap().preview.as_ref().unwrap();
+    assert_eq!(preview.items().len(), 2);
+    assert_eq!(preview.nested_position(), Some(20));
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+    assert_eq!(fs::read(&parent).unwrap(), before[0]);
+    confirm(&mut editor);
+    assert_ne!(fs::read(&parent).unwrap(), before[0]);
+    assert_eq!(fs::read(&child).unwrap(), before[1]);
+    assert_eq!(fs::read(&scene).unwrap(), before[2]);
+    assert_eq!(nested_colors(&editor), [YELLOW, BLUE, YELLOW, BLUE]);
+    assert_eq!(raycast(&editor), [!initial, second, !initial, peer]);
+    assert!(editor.node(221).overridden_fields.is_empty());
 }
 
 #[test]
