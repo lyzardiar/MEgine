@@ -1,6 +1,6 @@
 //! Shared Canvas focus admission, movement, recovery and observation.
 
-use crate::{CanvasFrame, CanvasReceiver, CanvasRuntime, CanvasView};
+use crate::{CanvasFrame, CanvasNode, CanvasReceiver, CanvasRuntime, CanvasView};
 use crate::canvas_scroll;
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SiblingIndex, SiblingOrdinal, sibling_sort_key};
@@ -228,8 +228,8 @@ impl CanvasRuntime {
                 return None;
             }
             NavigationMode::Automatic => DirectionalNavigation::Automatic,
-            NavigationMode::Horizontal => DirectionalNavigation::Horizontal { wrap_around: nav.wrap_around },
-            NavigationMode::Vertical => DirectionalNavigation::Vertical { wrap_around: nav.wrap_around },
+            NavigationMode::Horizontal => DirectionalNavigation::Horizontal { wrap_around: row.is_none() && nav.wrap_around },
+            NavigationMode::Vertical => DirectionalNavigation::Vertical { wrap_around: row.is_none() && nav.wrap_around },
         };
         let source = candidate(self.frame(), world, entity, true)?;
         focus_nav::directional_neighbor(&source, &candidates(self.frame(), world).filter(|candidate| eligible(candidate.id)).collect::<Vec<_>>(), direction, mode)
@@ -247,19 +247,25 @@ impl CanvasRuntime {
 
 pub(crate) fn focusable(frame: &CanvasFrame, world: &World, entity: Entity) -> bool { candidate(frame, world, entity, true).is_some() }
 
+pub(crate) fn focusable_after_scroll(frame: &CanvasFrame, world: &World, entity: Entity) -> bool { control_candidate_node(frame, world, entity, true).is_some() }
+
 pub(crate) fn has_focus_candidates(frame: &CanvasFrame, world: &World) -> bool { candidates(frame, world).next().is_some() }
 
 fn candidate(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
+    candidate_geometry(frame, world, entity, control_candidate_node(frame, world, entity, navigation)?)
+}
+
+fn control_candidate_node<'a>(frame: &'a CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<&'a CanvasNode> {
     if !frame.control_interactable(world, entity) || frame.is_scrollbar_part(world, entity) { return None; }
-    candidate_geometry(frame, world, entity, navigation)
+    candidate_node(frame, world, entity, navigation)
 }
 
 pub(crate) fn ordinary_candidate(frame: &CanvasFrame, world: &World, entity: Entity) -> Option<Candidate> {
     if !crate::canvas_input::ordinary_trigger_focus_eligible(frame, world, entity) { return None; }
-    candidate_geometry(frame, world, entity, false)
+    candidate_geometry(frame, world, entity, candidate_node(frame, world, entity, false)?)
 }
 
-fn candidate_geometry(frame: &CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<Candidate> {
+fn candidate_node<'a>(frame: &'a CanvasFrame, world: &World, entity: Entity, navigation: bool) -> Option<&'a CanvasNode> {
     let node = frame.node(entity)?;
     let interactable = node.effective_group.effective_interactable;
     if !interactable || !frame.active_in_world(world, entity, node.canvas) { return None; }
@@ -267,6 +273,10 @@ fn candidate_geometry(frame: &CanvasFrame, world: &World, entity: Entity, naviga
         && !within_panel(world, entity, panel) { return None; }
     if navigation && (!world.get::<UiCanvas>(node.canvas)?.send_navigation_events
         || world.get::<UiNavigation>(entity).is_some_and(|nav| nav.mode == NavigationMode::None)) { return None; }
+    Some(node)
+}
+
+fn candidate_geometry(frame: &CanvasFrame, world: &World, entity: Entity, node: &CanvasNode) -> Option<Candidate> {
     let rect = frame.clipped_screen_rect(entity)?;
     Some(Candidate { id: entity, rect, canvas_priority: node.root_index, hierarchy_order: frame.node_indices[&entity], stable_id: me_scene::scene_record_id(world, entity).unwrap_or_else(|| entity.to_bits()) })
 }

@@ -1,7 +1,9 @@
 use super::*;
+use crate::canvas_focus;
+use crate::canvas_virtual_list::{virtual_list_count, virtual_list_index};
 use crate::{CanvasVirtualListAlign, CanvasVirtualListScroll, CanvasVirtualRowIdentity};
 use me_platform::NavDirection;
-use me_scene::{InputContentType, UiInputField, UiVirtualList, VirtualListRuntimeData, VirtualListRowInstance, VirtualRowKey};
+use me_scene::{InputContentType, NavigationMode, UiInputField, UiNavigation, UiVirtualList, VirtualListRuntimeData, VirtualListRowInstance, VirtualRowKey};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PressedRowIdentity {
@@ -128,36 +130,44 @@ impl CanvasRuntime {
             self.select_focus(world, target, editing && world.get::<UiInputField>(target).is_some());
             return true;
         }
-        let navigation = world.get::<me_scene::UiNavigation>(control);
-        if navigation.is_some_and(|nav| matches!(nav.mode,
-            me_scene::NavigationMode::None | me_scene::NavigationMode::Horizontal | me_scene::NavigationMode::Explicit))
-        { return false; }
+        let navigation = world.get::<UiNavigation>(control).copied().unwrap_or_default();
+        if !matches!(navigation.mode, NavigationMode::Automatic | NavigationMode::Vertical) { return false; }
         let Some(slot) = self.virtual_slot(&row, control) else { return false; };
-        let count = world.get::<VirtualListRuntimeData>(row.list_entity).map_or_else(
-            || world.get::<UiVirtualList>(row.list_entity).map_or(0, |list| list.item_count as usize),
-            |data| data.items.len(),
-        );
-        let eligible = |index: &usize| world.get::<VirtualListRuntimeData>(row.list_entity).is_none_or(|data| data.items[*index].interactable);
-        let before = row.index.min(count);
-        let after = row.index.saturating_add(1).min(count);
-        let index = match direction {
-            NavDirection::Down => (after..count).find(eligible),
-            NavDirection::Up => (0..before).rev().find(eligible),
-            _ => None,
+        let owner = row.list_entity;
+        let Some(offset) = self.virtual_list_state(owner).map(|state| state.scroll_offset_y) else { return false; };
+        let count = virtual_list_count(world, owner);
+        let data = world.get::<VirtualListRuntimeData>(owner);
+        let wrap = navigation.mode == NavigationMode::Vertical && navigation.wrap_around;
+        let eligible = |&index: &usize| {
+            data.is_none_or(|data| data.items[index].interactable)
+                && self.virtual_control_at(world, owner, index, slot).is_none_or(|target| canvas_focus::focusable_after_scroll(&self.frame, world, target))
         };
-        let index = index.or_else(|| {
-            if !navigation.is_some_and(|nav| nav.wrap_around) { return None; }
-            match direction {
-                NavDirection::Down => (0..before).find(eligible),
-                NavDirection::Up => (after..count).rev().find(eligible),
-                _ => None,
-            }
-        });
-        let Some(index) = index else { return false; };
-        self.request_virtual_list_scroll(row.list_entity, CanvasVirtualListScroll::Index(index, CanvasVirtualListAlign::Nearest));
+        let mut before = 0..row.index.min(count);
+        let mut after = row.index.saturating_add(1).min(count)..count;
+        let index = if direction == NavDirection::Down {
+            after.find(eligible).or_else(|| if wrap { before.find(eligible) } else { None })
+        } else {
+            before.rfind(eligible).or_else(|| if wrap { after.rfind(eligible) } else { None })
+        };
+        let Some(index) = index else { return wrap; };
+        let key = data.map_or_else(|| VirtualRowKey::for_index(index), |data| data.items[index].key.clone());
+        self.request_virtual_list_scroll(owner, CanvasVirtualListScroll::Key(key.clone(), CanvasVirtualListAlign::Nearest));
         self.relayout(world, view);
-        if let Some(target) = self.virtual_control_at(world, row.list_entity, index, slot) { self.select_focus(world, target, editing); }
+        if !self.select_virtual_row_focus(world, owner, &key, slot, editing) {
+            self.request_virtual_list_scroll(owner, CanvasVirtualListScroll::Offset(offset));
+            self.relayout(world, view);
+            self.select_virtual_row_focus(world, owner, &row.key, slot, editing);
+        }
         true
+    }
+
+    fn select_virtual_row_focus(&mut self, world: &mut World, owner: Entity, key: &VirtualRowKey, slot: usize, editing: bool) -> bool {
+        let Some(target) = virtual_list_index(world, owner, key).and_then(|index| self.virtual_control_at(world, owner, index, slot)) else { return false; };
+        if self.frame.virtual_row_identity(world, target).is_none_or(|row| row.list_entity != owner || row.key != *key)
+            || !canvas_focus::focusable(&self.frame, world, target)
+        { return false; }
+        self.select_focus(world, target, editing);
+        self.focused_entity() == Some(target)
     }
 
     pub(crate) fn virtual_focus_replacement(&self, world: &World, owner: Entity, count: usize, slots: &HashMap<Entity, Vec<Entity>>) -> Option<(usize, usize)> {

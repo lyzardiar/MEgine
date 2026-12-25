@@ -1,7 +1,7 @@
 use bevy_ecs::prelude::*;
 use me_ecs::{ParentEntity, SceneActive, SceneRecordId};
 use me_platform::{GamepadButton, GamepadId, GamepadState, KeyCode, MouseButton::Left};
-use me_scene::{DropdownOption, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName, ScrollRect, TransientSceneEntity, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiVirtualList, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord};
+use me_scene::{DropdownOption, NavigationMode, RectMask2D, RectTransform, RuntimeCanvasEntityBinding as Binding, SceneName, ScrollRect, TransientSceneEntity, UiButton, UiCanvas, UiDropdown, UiImage, UiInputField, UiNavigation, UiVirtualList, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord};
 use me_ui_bridge::{CanvasCancelReason, CanvasImeEvent, CanvasNavInput, CanvasPointerEvent, CanvasPointerSample, CanvasRuntime, CanvasView, CanvasViewport, CanvasVirtualListScroll, MOUSE_POINTER_ID, PointerAction};
 
 struct Fixture {
@@ -59,6 +59,29 @@ impl Fixture {
     fn pointer(&mut self, action: PointerAction, position: [f32; 2]) -> CanvasPointerEvent {
         self.runtime.route_pointer(&mut self.world, CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position: Some(position), time: 1 })
     }
+
+    fn focus_button(&mut self, entity: Entity) {
+        let position = self.center(entity);
+        self.pointer(PointerAction::Press(Left), position);
+        self.pointer(PointerAction::Release(Left), position);
+        assert_eq!(self.runtime.focused_entity(), Some(entity));
+    }
+
+    fn arrow(&mut self, key: KeyCode) -> Option<Entity> {
+        self.runtime.route_nav_input(&mut self.world, &CanvasNavInput {
+            keys_just_pressed: vec![key], keys_just_released: vec![key], ..Default::default()
+        }).focused_entity
+    }
+
+    fn button(&self, key: &str, name: &str) -> Entity {
+        let row = self.row(key).row_entity;
+        self.runtime.frame().nodes.iter().map(|node| node.entity).find(|&entity| {
+            self.world.get::<ParentEntity>(entity).is_some_and(|parent| parent.0 == row)
+                && self.world.get::<SceneName>(entity).is_some_and(|candidate| candidate.0 == name)
+        }).unwrap()
+    }
+
+    fn scroll_offset(&self) -> f32 { self.runtime.virtual_list_state(self.list).unwrap().scroll_offset_y }
 
     fn input_child(&self, row: Entity, source: Entity) -> Entity {
         let field = self.world.get::<UiNavigation>(row).unwrap().select_on_right.resolve(&self.world).expect("row navigation resolves to its mapped input");
@@ -239,6 +262,99 @@ fn keyboard_and_gamepad_cross_rows_and_cancel_stale_submit() {
     let cancels = test.runtime.take_pointer_cancels();
     assert_eq!(cancels.len(), 1);
     assert_eq!(cancels[0].cancel_reason, Some(CanvasCancelReason::RowIdentityStale));
+}
+
+#[test]
+fn virtual_list_navigation_moves_within_row_before_wrapping_at_logical_ends() {
+    let (mut test, ()) = Fixture::with_template(0, |world, template| {
+        world.entity_mut(template).remove::<UiButton>();
+        for (name, y) in [("Upper", 6.0), ("Lower", -6.0)] {
+            world.spawn((ParentEntity(template), SceneName(name.into()), RectTransform { size_delta: [80.0, 8.0], anchored_position: [0.0, y], ..Default::default() },
+                UiImage::default(), UiButton { interactable: true, ..Default::default() }, UiNavigation { mode: NavigationMode::Vertical, wrap_around: true, ..Default::default() }));
+        }
+    });
+    test.set_keys(&["a", "b", "c", "d", "e", "f"]);
+    test.focus_button(test.button("d", "Upper"));
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(test.button("d", "Lower")));
+    assert_eq!(test.scroll_offset(), 0.0);
+
+    let pad = GamepadId(1);
+    let mut dpad = GamepadState::default();
+    dpad.update([GamepadButton::DPadDown].into_iter().collect(), Default::default());
+    dpad.update(Default::default(), Default::default());
+    let output = test.runtime.route_nav_input(&mut test.world, &CanvasNavInput { gamepads: vec![(pad, dpad)], ..Default::default() });
+    assert!(output.consumption.consumes_gamepad_button(pad, GamepadButton::DPadDown));
+    assert_eq!(output.focused_entity, Some(test.button("e", "Lower")));
+    assert_eq!(test.scroll_offset(), 25.0);
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(test.button("f", "Lower")));
+    assert_eq!(test.scroll_offset(), 50.0);
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(test.button("a", "Lower")));
+    assert_eq!(test.scroll_offset(), 0.0);
+    assert_eq!(test.arrow(KeyCode::ArrowUp), Some(test.button("a", "Upper")));
+    assert_eq!(test.arrow(KeyCode::ArrowUp), Some(test.button("f", "Upper")));
+    assert_eq!(test.scroll_offset(), 50.0);
+}
+
+#[test]
+fn virtual_list_navigation_automatic_ignores_retained_wrap_setting() {
+    let (mut test, ()) = Fixture::with_template(0, |world, template| {
+        world.entity_mut(template).insert(UiNavigation { mode: NavigationMode::Automatic, wrap_around: true, ..Default::default() });
+    });
+    test.set_keys(&["a", "b", "c", "d", "e"]);
+    test.runtime.request_virtual_list_scroll(test.list, CanvasVirtualListScroll::Offset(25.0));
+    test.layout();
+    let e = test.row("e").row_entity;
+    test.focus_button(e);
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(e));
+    assert_eq!(test.scroll_offset(), 25.0);
+}
+
+#[test]
+fn virtual_list_navigation_wraps_from_the_capped_last_row() {
+    let limit = me_ui::virtual_list_math::MAX_VIRTUAL_LIST_ITEMS;
+    let (mut test, ()) = Fixture::with_template((limit + 1) as u32, |world, template| {
+        world.entity_mut(template).insert(UiNavigation { mode: NavigationMode::Vertical, wrap_around: true, ..Default::default() });
+    });
+    test.runtime.request_virtual_list_scroll(test.list, CanvasVirtualListScroll::Offset(1_000_000_000.0));
+    test.layout();
+    assert_eq!(test.runtime.virtual_list_state(test.list).unwrap().core_visible.end, limit);
+    test.focus_button(test.row(&VirtualRowKey::for_index(limit - 1).0).row_entity);
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(test.row(&VirtualRowKey::for_index(0).0).row_entity));
+    assert_eq!(test.scroll_offset(), 0.0);
+}
+
+#[test]
+fn virtual_list_navigation_wrap_skips_ineligible_instantiated_controls() {
+    let (mut test, ()) = Fixture::with_template(0, |world, template| {
+        world.entity_mut(template).insert(UiNavigation { mode: NavigationMode::Vertical, wrap_around: true, ..Default::default() });
+    });
+    test.set_keys(&["a", "b", "c", "d", "e"]);
+    test.runtime.request_virtual_list_scroll(test.list, CanvasVirtualListScroll::Offset(25.0));
+    test.layout();
+    let (a, b, c, d, e) = (test.row("a").row_entity, test.row("b").row_entity, test.row("c").row_entity, test.row("d").row_entity, test.row("e").row_entity);
+    assert!(test.runtime.frame().clipped_screen_rect(a).is_none());
+    test.world.get_mut::<UiButton>(a).unwrap().interactable = false;
+    test.focus_button(e);
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(b));
+    assert_eq!(test.scroll_offset(), 25.0);
+    for target in [b, c, d] { test.world.get_mut::<UiButton>(target).unwrap().interactable = false; }
+    test.focus_button(e);
+    assert_eq!(test.arrow(KeyCode::ArrowDown), Some(e));
+    assert_eq!(test.scroll_offset(), 25.0);
+}
+
+#[test]
+fn virtual_list_navigation_restores_scroll_and_logical_focus_when_reveal_fails() {
+    let (mut test, ()) = Fixture::with_template(0, |world, template| {
+        world.entity_mut(template).remove::<UiButton>();
+        world.spawn((ParentEntity(template), SceneName("Below".into()), RectTransform { size_delta: [80.0, 8.0], anchored_position: [0.0, -20.0], ..Default::default() },
+            UiImage::default(), UiButton { interactable: true, ..Default::default() }, UiNavigation { mode: NavigationMode::Vertical, wrap_around: true, ..Default::default() }));
+    });
+    test.set_keys(&["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]);
+    assert!(!test.runtime.virtual_list_state(test.list).unwrap().instantiated.contains(&9));
+    test.focus_button(test.button("a", "Below"));
+    assert_eq!(test.arrow(KeyCode::ArrowUp), Some(test.button("a", "Below")));
+    assert_eq!(test.scroll_offset(), 0.0);
 }
 
 #[test]

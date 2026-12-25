@@ -104,9 +104,15 @@ pub(crate) fn ancestors(world: &World, entity: Entity) -> impl Iterator<Item = E
         .take_while(move |&entity| visited.insert(entity))
 }
 
-fn count(world: &World, binding: &VirtualListBinding) -> usize {
-    world.get::<VirtualListRuntimeData>(binding.owner).map_or(binding.config.item_count as usize, |data| data.items.len())
+pub(crate) fn virtual_list_count(world: &World, owner: Entity) -> usize {
+    world.get::<VirtualListRuntimeData>(owner).map_or_else(|| world.get::<UiVirtualList>(owner).map_or(0, |config| config.item_count as usize), |data| data.items.len())
         .min(me_ui::virtual_list_math::MAX_VIRTUAL_LIST_ITEMS)
+}
+
+pub(crate) fn virtual_list_index(world: &World, owner: Entity, key: &VirtualRowKey) -> Option<usize> {
+    let index = if let Some(data) = world.get::<VirtualListRuntimeData>(owner) { *data.key_to_index.get(key)? }
+        else { key.0.strip_prefix("row_")?.parse::<usize>().ok().filter(|&index| VirtualRowKey::for_index(index) == *key)? };
+    (index < virtual_list_count(world, owner)).then_some(index)
 }
 
 fn record(world: &World, owner: Entity, index: usize) -> VirtualRowRecord {
@@ -208,7 +214,7 @@ impl CanvasRuntime {
             let mut pool = self.virtual_lists.pools.remove(&binding.owner).unwrap_or_else(|| ListPool {
                 template: Some(binding.template), content: Some(binding.content), scroll: Some(binding.scroll), ..Default::default()
             });
-            let focus = self.virtual_focus_replacement(world, binding.owner, count(world, binding), &pool.slots);
+            let focus = self.virtual_focus_replacement(world, binding.owner, virtual_list_count(world, binding.owner), &pool.slots);
             let requests = self.virtual_lists.requests.remove(&binding.owner).unwrap_or_else(|| {
                 focus.map(|(index, _)| CanvasVirtualListScroll::Index(index, CanvasVirtualListAlign::Nearest)).into_iter().collect()
             });
@@ -341,7 +347,7 @@ fn validate(world: &World, hierarchy: &crate::canvas::CanvasHierarchy, owner: En
     let scroll_config = world.get::<ScrollRect>(scroll)?;
     if !scroll_config.enabled || !scroll_config.vertical || [scroll, viewport, content].into_iter().any(|entity| !hierarchy.is_active(entity)) { return None; }
     config.normalize_values();
-    let items = world.get::<VirtualListRuntimeData>(owner).map_or(config.item_count as usize, |data| data.items.len());
+    let items = virtual_list_count(world, owner);
     let LayoutPadding { left, right, top, bottom } = config.padding;
     let metrics = VirtualListMetrics::new(items, config.row_height, config.row_spacing, VirtualListPadding { left, right, top, bottom }, config.overscan_rows, config.max_pool_extra);
     Some(VirtualListBinding { owner, scroll, viewport, content, template, config, metrics })
@@ -356,12 +362,8 @@ fn movement(world: &World, scroll: Entity) -> me_ui::scroll_math::ScrollMovement
 fn requested_offset(world: &World, binding: &VirtualListBinding, request: CanvasVirtualListScroll, height: f32, offset: f32) -> Option<f32> {
     let (index, align) = match request {
         CanvasVirtualListScroll::Offset(offset) => return offset.is_finite().then(|| binding.metrics.clamp_scroll_offset(height, Some(offset), 1.0, movement(world, binding.scroll))),
-        CanvasVirtualListScroll::Index(index, align) => (index.min(count(world, binding).saturating_sub(1)), align),
-        CanvasVirtualListScroll::Key(key, align) => {
-            let index = if let Some(data) = world.get::<VirtualListRuntimeData>(binding.owner) { *data.key_to_index.get(&key)? }
-                else { key.0.strip_prefix("row_")?.parse::<usize>().ok().filter(|&index| VirtualRowKey::for_index(index) == key)? };
-            (index, align)
-        }
+        CanvasVirtualListScroll::Index(index, align) => (index.min(virtual_list_count(world, binding.owner).saturating_sub(1)), align),
+        CanvasVirtualListScroll::Key(key, align) => (virtual_list_index(world, binding.owner, &key)?, align),
     };
     let start = binding.metrics.row_top_offset(index)?;
     let target = match align {
