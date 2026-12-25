@@ -1,7 +1,7 @@
 use super::{ActiveCrossFade, AnimationClip, AnimatorStateMachine};
 use crate::{AnimatorController, Skeleton, SkinMatrices};
 use me_app::Time;
-use me_ecs::{bevy_ecs, Component, Query, Res, With, Without};
+use me_ecs::{bevy_ecs, Component, Entity, Query, Res, SceneHierarchy, With, Without};
 
 /// Marks an instance whose skeletal animation runs in `Stage::FixedUpdate`.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -243,9 +243,10 @@ fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<
         .map_or(("", 1.0, 0.0, false), |state| (&state.motion, state.speed, finite(state.duration).max(0.0), state.looping))
 }
 
-pub(crate) fn update_skin_playback_system(time: Res<Time>, mut query: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
+pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHierarchy, mut query: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
     let dt = time.fixed_step_seconds().max(1e-4);
-    for (skeleton, mut animator, mut skin, mut controller) in &mut query {
+    for (entity, skeleton, mut animator, mut skin, mut controller) in &mut query {
+        if !hierarchy.is_active(entity) { continue; }
         if animator.update_skin_playback(dt, controller.as_deref_mut()) || skin.palette.len() != skeleton.joints.len() {
             animator.sample_skin(skeleton, &mut skin);
         }

@@ -23,15 +23,17 @@ pub use controller::{
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 
 use me_app::{App, Plugin, Stage, Time};
-use me_ecs::{LocalTransform, Query, Res, Without};
+use me_ecs::{Entity, LocalTransform, Query, Res, SceneHierarchy, Without};
 
 pub fn update_animators_system(
     time: Res<Time>,
-    mut q: Query<(&Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices), Without<SkinPlayback3D>>,
+    hierarchy: SceneHierarchy,
+    mut q: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
     let mut rest = Vec::new();
-    for (skeleton, mut animator, mut skin) in &mut q {
+    for (entity, skeleton, mut animator, mut skin) in &mut q {
+        if !hierarchy.is_active(entity) { continue; }
         rest.clear();
         rest.extend(skeleton.joints.iter().map(|j| j.rest_pose));
         animator.advance(dt, skeleton.joints.len(), &rest);
@@ -41,14 +43,17 @@ pub fn update_animators_system(
 
 pub fn update_animator_controllers_system(
     time: Res<Time>,
+    hierarchy: SceneHierarchy,
     mut q: Query<(
+        Entity,
         &mut AnimatorController,
         Option<&mut LocalTransform>,
         Option<&mut AnimatorStateMachine>,
     ), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
-    for (mut ctrl, mut tr_opt, mut sm_opt) in &mut q {
+    for (entity, mut ctrl, mut tr_opt, mut sm_opt) in &mut q {
+        if !hierarchy.is_active(entity) { continue; }
         if let Some((next_state, fade_dur)) = ctrl.advance(dt, tr_opt.as_deref_mut())
             && let Some(sm) = sm_opt.as_deref_mut()
         {
@@ -59,10 +64,12 @@ pub fn update_animator_controllers_system(
 
 pub fn update_timelines_system(
     time: Res<Time>,
-    mut q: Query<(&mut TimelinePlayer, &mut LocalTransform)>,
+    hierarchy: SceneHierarchy,
+    mut q: Query<(Entity, &mut TimelinePlayer, &mut LocalTransform)>,
 ) {
     let dt = time.delta_seconds;
-    for (mut timeline, mut tr) in &mut q {
+    for (entity, mut timeline, mut tr) in &mut q {
+        if !hierarchy.is_active(entity) { continue; }
         timeline.advance(dt);
         timeline.apply_to_transform(&mut tr);
     }
@@ -96,6 +103,40 @@ mod tests {
     use super::*;
     use me_base::{Mat4, Quat, Vec3};
     use me_ecs::WorldTransform;
+
+    #[test]
+    fn inactive_hierarchy_freezes_timelines_and_pending_animator_transitions() {
+        use me_ecs::{ParentEntity, SceneActive};
+        let mut app = App::new();
+        app.add_plugin(AnimPlugin);
+        let parent = app.world.spawn(SceneActive(false)).id();
+        let group = app.world.spawn(ParentEntity(parent)).id();
+        let initial = LocalTransform::from_translation(Vec3::Z * 3.0);
+        let timeline = app.world.spawn((ParentEntity(group), initial, TimelinePlayer {
+            playing: true, duration: 1.0, translation_keys: vec![(0.0, Vec3::ZERO), (1.0, Vec3::X)], ..Default::default()
+        })).id();
+        let mut graph = AnimatorController::default_locomotion();
+        graph.fire_trigger("Jump");
+        let actor = app.world.spawn((ParentEntity(group), initial, graph.clone())).id();
+        app.tick(0.1);
+        assert_eq!(app.world.get::<TimelinePlayer>(timeline).unwrap().time, 0.0);
+        assert_eq!(app.world.get::<AnimatorController>(actor), Some(&graph));
+        for e in [timeline, actor] { assert_eq!(app.world.get::<LocalTransform>(e), Some(&initial)); }
+
+        app.world.entity_mut(parent).insert(SceneActive(true));
+        app.tick(0.1);
+        assert_eq!(app.world.get::<AnimatorController>(actor).unwrap().current_state, "Jump");
+        let time = app.world.get::<TimelinePlayer>(timeline).unwrap().time;
+        assert!((time - 0.1).abs() < 1e-6);
+        app.world.entity_mut(timeline).insert((SceneActive(false), initial));
+        app.tick(0.1);
+        assert_eq!(app.world.get::<TimelinePlayer>(timeline).unwrap().time, time);
+        assert_eq!(app.world.get::<LocalTransform>(timeline), Some(&initial));
+        assert!(app.world.get::<AnimatorController>(actor).unwrap().state_time > 0.0);
+        app.world.entity_mut(timeline).insert(SceneActive(true));
+        app.tick(0.1);
+        assert!((app.world.get::<TimelinePlayer>(timeline).unwrap().time - time * 2.0).abs() < 1e-6);
+    }
 
     #[test]
     fn skeleton_crossfade_and_timeline_evaluate_correctly() {

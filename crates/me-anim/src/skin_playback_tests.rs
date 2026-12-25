@@ -1,6 +1,6 @@
 use super::*;
 use me_base::{Mat4, Quat, Vec3};
-use me_ecs::Entity;
+use me_ecs::{ParentEntity, SceneActive};
 use std::f32::consts::FRAC_PI_2;
 
 fn skin_point(app: &App, entity: Entity) -> Vec3 {
@@ -34,6 +34,31 @@ fn independent_joint_channels_preserve_step_linear_and_rest_values() {
     let stepped = JointTrack::from_pose_channel(0, JointChannel { mode: CurveInterpMode::Stepped, keys: vec![(0.0, rest), (1.0, JointPose::default())] });
     assert_eq!(stepped.sample(0.9).scale, rest.scale);
     assert_eq!(stepped.sample(1.0).scale, Vec3::ONE);
+}
+
+#[test]
+fn inactive_hierarchy_preserves_fixed_and_frame_animated_skeleton_poses() {
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    let parent = app.world.spawn(SceneActive(true)).id();
+    let mut player = AnimatorStateMachine::new("Walk");
+    player.add_clip(AnimationClip { name: "Walk".into(), duration: 1.0, looping: true,
+        tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::Y, ..Default::default() }])] });
+    player.configure_playback("Walk", true, true, 1.0, 0.0);
+    let frame = app.world.spawn((ParentEntity(parent), skeleton(), player.clone(), SkinMatrices::default())).id();
+    let fixed = app.world.spawn((ParentEntity(parent), skeleton(), player, SkinMatrices::default(), SkinPlayback3D)).id();
+    let sample = |app: &App| [frame, fixed].map(|e| (app.world.get::<AnimatorStateMachine>(e).unwrap().current_time, skin_point(app, e)));
+    app.tick_fixed_once();
+    let first = sample(&app);
+    assert!(first.iter().all(|(time, point)| *time > 0.0 && point.y > 0.0));
+    app.world.entity_mut(parent).insert(SceneActive(false));
+    for _ in 0..4 { app.tick_fixed_once(); }
+    assert_eq!(sample(&app), first);
+    app.world.entity_mut(parent).insert(SceneActive(true));
+    app.tick_fixed_once();
+    for ((time, point), (before, pose)) in sample(&app).into_iter().zip(first) {
+        assert!((time - before * 2.0).abs() < 1e-6 && point.y > pose.y);
+    }
 }
 
 #[test]

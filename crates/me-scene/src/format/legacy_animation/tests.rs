@@ -19,6 +19,23 @@ fn timeline() -> TimelinePlayer {
 }
 
 #[test]
+fn scene_start_keeps_an_inactive_timeline_at_its_initial_pose_until_enabled() {
+    use me_ecs::{ParentEntity, SceneActive};
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    let parent = app.world.spawn((LocalTransform::IDENTITY, SceneActive(false))).id();
+    let pose = LocalTransform::from_translation(Vec3::Y * 4.0);
+    let child = app.world.spawn((ParentEntity(parent), pose, SerializedTimelinePlayer::from(&timeline()).resolve())).id();
+    start_scene_timelines(&mut app.world);
+    app.tick(0.1);
+    assert_eq!(app.world.get::<LocalTransform>(child), Some(&pose));
+    assert_eq!(app.world.get::<TimelinePlayer>(child).unwrap().time, 0.0);
+    app.world.entity_mut(parent).insert(SceneActive(true));
+    app.tick(0.1);
+    assert!((app.world.get::<LocalTransform>(child).unwrap().translation[0] - 0.2).abs() < 1e-6);
+}
+
+#[test]
 fn entity_timeline_roundtrips_without_a_live_cursor_and_starts_in_player() {
     let mut world = World::new();
     let mut player = AnimationPlayer2D::default();
