@@ -206,15 +206,16 @@ fn paste_as_new_does_not_redirect_stale_commands_or_replace_conflicting_componen
 }
 
 #[test]
-fn paste_as_new_renderer_across_projects_rebinds_both_slots_in_one_edit() {
+fn paste_as_new_renderer_across_projects_rebinds_all_slots_in_one_edit() {
     use me_scene::{MeshTextureRef, MeshTextureRefs};
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
-    let mesh = MeshRenderer { mesh_id: 4, albedo_tex: 11, normal_tex: 16, ..Default::default() };
+    let mesh = MeshRenderer { mesh_id: 4, albedo_tex: 11, normal_tex: 16, orm_tex: 27, emissive_tex: 35, ..Default::default() };
     let refs = MeshTextureRefs {
         base: Some(MeshTextureRef { guid: None, path: "assets/base.png".into() }),
         normal: Some(MeshTextureRef { guid: None, path: "assets/normal.png".into() }),
-        ..Default::default()
+        orm: Some(MeshTextureRef { guid: None, path: "assets/orm.png".into() }),
+        emission: Some(MeshTextureRef { guid: None, path: "assets/emission.png".into() }),
     };
     let source = app.world.spawn((LocalTransform::IDENTITY, mesh, refs.clone())).id();
     let owner = app.world.spawn(LocalTransform::IDENTITY).id();
@@ -226,7 +227,7 @@ fn paste_as_new_renderer_across_projects_rebinds_both_slots_in_one_edit() {
     let count = history(&app);
     press(&mut state, &mut app, &id);
     assert_eq!(history(&app), count + 1);
-    let expected = MeshRenderer { albedo_tex: 0, normal_tex: 0, ..mesh };
+    let expected = MeshRenderer { albedo_tex: 0, normal_tex: 0, orm_tex: 0, emissive_tex: 0, ..mesh };
     assert_eq!(app.world.get::<MeshRenderer>(owner), Some(&expected));
     assert_eq!(app.world.get::<MeshTextureRefs>(owner), Some(&refs));
     state.undo(&mut app).unwrap();

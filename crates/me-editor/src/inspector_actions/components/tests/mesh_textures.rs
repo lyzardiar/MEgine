@@ -48,8 +48,9 @@ fn clipboard_batch_material_resolves_project_maps_without_copying_gpu_layers() {
     use crate::selection::Selection;
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
-    let material = MeshRenderer { metallic: 0.74, albedo_tex: 31, normal_tex: 7, ..Default::default() };
-    let source = app.world.spawn((LocalTransform::IDENTITY, material, maps("source"))).id();
+    let material = MeshRenderer { metallic: 0.74, albedo_tex: 31, normal_tex: 7, orm_tex: 9, emissive_tex: 14, ..Default::default() };
+    let refs = MeshTextureRefs { orm: maps("orm").base, emission: maps("glow").base, ..maps("source") };
+    let source = app.world.spawn((LocalTransform::IDENTITY, material, refs.clone())).id();
     let group = [1, 3].map(|mesh_id| app.world.spawn((LocalTransform::IDENTITY, MeshRenderer { mesh_id, ..Default::default() }, maps("old"))).id());
     state.select_entity(Some(source), &app);
     command(&mut state, &mut app, CompKind::Material, "CompCtx_Copy");
@@ -59,19 +60,24 @@ fn clipboard_batch_material_resolves_project_maps_without_copying_gpu_layers() {
     command(&mut state, &mut app, CompKind::Material, "CompCtx_Paste");
     assert_eq!(history(&app), before + 1);
     for (e, mesh_id) in group.into_iter().zip([1, 3]) {
-        assert_eq!(app.world.get::<MeshRenderer>(e), Some(&MeshRenderer { mesh_id, albedo_tex: 0, normal_tex: 0, ..material }));
-        assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&maps("source")));
+        assert_eq!(app.world.get::<MeshRenderer>(e), Some(&MeshRenderer { mesh_id, albedo_tex: 0, normal_tex: 0, orm_tex: 0, emissive_tex: 0, ..material }));
+        assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&refs));
     }
     state.undo(&mut app).unwrap();
     for e in group { assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&maps("old"))); }
-    app.world.get_mut::<MeshTextureRefs>(source).unwrap().normal = None;
-    state.select_entity(Some(source), &app);
-    command(&mut state, &mut app, CompKind::Material, "CompCtx_Copy");
-    state.assets_root.push("other-assets");
-    state.select_entities(Selection::group(group.to_vec()), &app);
-    command(&mut state, &mut app, CompKind::Material, "CompCtx_Paste");
-    assert_eq!(history(&app), before);
-    for e in group { assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&maps("old"))); }
+    for map in me_scene::MaterialMap::ALL {
+        let mut missing = refs.clone();
+        missing.set_map(map, None);
+        app.world.entity_mut(source).insert(missing);
+        state.select_entity(Some(source), &app);
+        command(&mut state, &mut app, CompKind::Material, "CompCtx_Copy");
+        state.assets_root.push("other-assets");
+        state.select_entities(Selection::group(group.to_vec()), &app);
+        assert!(!can_paste(&state, CompKind::Material));
+        command(&mut state, &mut app, CompKind::Material, "CompCtx_Paste");
+        assert_eq!(history(&app), before);
+        for e in group { assert_eq!(app.world.get::<MeshTextureRefs>(e), Some(&maps("old"))); }
+    }
 }
 
 #[test]

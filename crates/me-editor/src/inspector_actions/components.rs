@@ -44,11 +44,9 @@ impl MeshClipboard {
     }
 
     fn portable(&self) -> bool {
-        let mesh = &self.mesh;
-        mesh.albedo_tex != me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO
-            && mesh.orm_tex == 0 && mesh.emissive_tex == 0
-            && [(false, mesh.albedo_tex), (true, mesh.normal_tex)].into_iter().all(|(normal, layer)| {
-                layer == 0 || self.textures.as_ref().and_then(|refs| refs.get(normal)).is_some()
+        self.mesh.albedo_tex != me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO
+            && me_scene::MaterialMap::ALL.into_iter().all(|map| {
+                map.layer(&self.mesh) == 0 || self.textures.as_ref().and_then(|refs| refs.get_map(map)).is_some()
             })
     }
 
@@ -56,7 +54,9 @@ impl MeshClipboard {
     fn material(&self, state: &EditorState) -> Result<MeshRenderer, &'static str> {
         if self.same_project(state) { return Ok(self.mesh); }
         if !self.portable() { return Err("Copied texture slots have no portable asset reference"); }
-        Ok(MeshRenderer { albedo_tex: 0, normal_tex: 0, ..self.mesh })
+        let mut mesh = self.mesh;
+        for map in me_scene::MaterialMap::ALL { map.set(&mut mesh, 0); }
+        Ok(mesh)
     }
 }
 
@@ -249,17 +249,17 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
         let reason = remove_reason(state, app, entity, kind);
         if !reason.is_empty() { return Err(reason); }
     }
-    let copied = state.copied_component.as_ref().filter(|_| paste).cloned();
+    let copied = state.copied_component.as_ref().filter(|_| paste);
     let edit = match kind {
         CompKind::Camera => return camera_ops(state, app, entity, action),
         CompKind::DirectionalLight => {
             app.world.get::<DirectionalLight>(entity).ok_or("Missing Directional Light")?;
-            let value = if let Some(Clipboard::Directional(light)) = copied { light } else { Default::default() };
+            let value = if let Some(Clipboard::Directional(light)) = copied { *light } else { Default::default() };
             Edit::DirectionalLight((!remove).then_some(value))
         }
         CompKind::PointLight => {
             app.world.get::<PointLight>(entity).ok_or("Missing Point Light")?;
-            let value = if let Some(Clipboard::Point(light)) = copied { light } else { Default::default() };
+            let value = if let Some(Clipboard::Point(light)) = copied { *light } else { Default::default() };
             Edit::PointLight((!remove).then_some(value))
         }
         CompKind::SpotLight => {
@@ -272,7 +272,7 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
             if kind == CompKind::Material {
                 if remove { return Err("Material is part of Mesh Renderer"); }
                 let (material, textures) = if let Some(Clipboard::Mesh(source)) = copied {
-                    (source.material(state)?, source.textures)
+                    (source.material(state)?, source.textures.clone())
                 } else {
                     let mut reset = MeshRenderer::default();
                     if current.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO {
@@ -282,14 +282,15 @@ fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, act
                 };
                 return Ok(vec![SceneOp::SetMeshMaterial { entity_bits: entity.to_bits(), material: Box::new(material), textures }]);
             }
-            let (source, binding) = if let Some(Clipboard::Mesh(value)) = copied { (value.mesh, value.binding) } else { Default::default() };
+            let source = if let Some(Clipboard::Mesh(value)) = copied { Some(value) } else { None };
             if kind == CompKind::MeshFilter {
                 if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() { return Err("Change the skinned mesh source instead"); }
-                Edit::MeshFilter { mesh_id: source.mesh_id, binding }
+                let (mesh_id, binding) = source.map_or((MeshRenderer::default().mesh_id, None), |s| (s.mesh.mesh_id, s.binding.clone()));
+                Edit::MeshFilter { mesh_id, binding }
             } else if remove {
                 Edit::MeshRenderer(None, None, None)
             } else {
-                Edit::mesh_renderer_flags(&source)
+                Edit::mesh_renderer_flags(&source.map(|s| s.mesh).unwrap_or_default())
             }
         }
         _ => return Err("Unsupported component"),
