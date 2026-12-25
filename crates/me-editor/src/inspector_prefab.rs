@@ -510,29 +510,15 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
             "P2HingeMenu" => "hinge_joint_2d",
             "Menu_Fj3d" => "fixed_joint_3d",
             "Menu_Hj3d" => "hinge_joint_3d",
-            picker => return crate::inspector_actions::comp_from_trigger(picker).and_then(|kind| match kind {
-                CompKind::Sprite => Some("sprite"), CompKind::UiImage => Some("ui_image"), CompKind::UiText => Some("ui_text"),
-                CompKind::UiButton => Some("ui_button"), CompKind::UiRawImage => Some("ui_raw_image"), CompKind::UiMask => Some("ui_mask"),
-                CompKind::CanvasGroup => Some("ui_canvas_group"), CompKind::UiCanvas => Some("ui_canvas"), CompKind::CanvasScaler => Some("canvas_scaler"),
-                CompKind::LayoutGroup => Some("layout_group"), CompKind::LayoutElement => Some("layout_element"),
-                CompKind::ContentSizeFitter => Some("content_size_fitter"), CompKind::AspectRatioFitter => Some("aspect_ratio_fitter"),
-                CompKind::Standard(k) => fields::fold_component(k.header().0),
-                CompKind::CanvasControl(c) => fields::fold_component(c.fold_id()),
-                CompKind::Transform => Some("transform"), CompKind::MeshFilter | CompKind::MeshRenderer | CompKind::Material => Some("mesh"),
-                CompKind::DirectionalLight => Some("dir_light"), CompKind::PointLight => Some("point_light"), CompKind::SpotLight => Some("spot_light"),
-                CompKind::Camera => Some("camera"), CompKind::AudioSource => Some("audio_source"), CompKind::AudioListener => Some("audio_listener"),
-                CompKind::Timeline => Some("timeline"), CompKind::Animator => Some("animator"),
-                CompKind::Light2D => Some("light_2d"), CompKind::ShadowCaster2D => Some("shadow_caster_2d"),
-                CompKind::RigidBody2D => Some("rigid_body_2d"), CompKind::Collider2D => Some("collider_2d"),
-                CompKind::RigidBody => Some("rigid_body_3d"), CompKind::Collider => Some("collider_3d"), CompKind::NavAgent3D => Some("nav_agent_3d"),
-                CompKind::NavSurface3D => Some("navmesh_surface_3d"), CompKind::NavLink3D => Some("navmesh_link_3d"),
-                CompKind::GraphicEffect(k) => Some(k.component()),
-                _ => None,
-            }).map(Into::into),
+            picker => return component_kind_key(crate::inspector_actions::comp_from_trigger(picker)?),
         }.into());
     }
     if state.open_menu == OpenMenu::CompContext && crate::inspector_actions::components::stale_component_menu(state) { return None; }
-    Some(match state.context_comp? {
+    component_kind_key(state.context_comp?)
+}
+
+fn component_kind_key(kind: CompKind) -> Option<String> {
+    Some(match kind {
         CompKind::Sprite => "sprite", CompKind::UiImage => "ui_image", CompKind::UiText => "ui_text", CompKind::UiButton => "ui_button",
         CompKind::UiRawImage => "ui_raw_image", CompKind::UiMask => "ui_mask", CompKind::CanvasGroup => "ui_canvas_group",
         CompKind::UiCanvas => "ui_canvas", CompKind::CanvasScaler => "canvas_scaler",
@@ -551,7 +537,6 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::NavLink3D => "navmesh_link_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
         CompKind::GraphicEffect(kind) => kind.component(),
-        _ => return None,
     }.into())
 }
 
