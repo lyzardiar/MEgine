@@ -346,7 +346,8 @@ fn virtual_list_navigation_wrap_skips_ineligible_instantiated_controls() {
 #[test]
 fn virtual_list_navigation_restores_scroll_and_logical_focus_when_reveal_fails() {
     let (mut test, ()) = Fixture::with_template(0, |world, template| {
-        world.entity_mut(template).remove::<UiButton>();
+        // The button extends into the next row. Keep its background from intercepting the initial click.
+        world.entity_mut(template).remove::<(UiButton, UiImage)>();
         world.spawn((ParentEntity(template), SceneName("Below".into()), RectTransform { size_delta: [80.0, 8.0], anchored_position: [0.0, -20.0], ..Default::default() },
             UiImage::default(), UiButton { interactable: true, ..Default::default() }, UiNavigation { mode: NavigationMode::Vertical, wrap_around: true, ..Default::default() }));
     });
