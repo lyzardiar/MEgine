@@ -510,7 +510,8 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
             "P2HingeMenu" => "hinge_joint_2d",
             "Menu_Fj3d" => "fixed_joint_3d",
             "Menu_Hj3d" => "hinge_joint_3d",
-            picker => return component_kind_key(crate::inspector_actions::comp_from_trigger(picker)?),
+            picker => if let Some((key, _, _)) = fields::authoring_2d::COMPONENTS.iter().find(|(_, _, menu)| *menu == picker) { *key }
+                else { return component_kind_key(crate::inspector_actions::comp_from_trigger(picker)?); },
         }.into());
     }
     if state.open_menu == OpenMenu::CompContext && crate::inspector_actions::components::stale_component_menu(state) { return None; }

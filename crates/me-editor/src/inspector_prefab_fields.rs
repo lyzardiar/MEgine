@@ -10,6 +10,11 @@ use me_ui::icons::lucide as ic;
 
 use crate::inspector_image_fill::gradient::text as text_gradient;
 
+#[path = "inspector_prefab_fields/authoring_2d.rs"]
+pub(super) mod authoring_2d;
+#[path = "inspector_prefab_fields/canvas_assets.rs"]
+mod canvas_assets;
+
 pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("transform", "Transform"), ("rect_transform", "Rect"), ("sprite", "Sprite"), ("ui_canvas", "Canvas"),
     ("ui_shadow", "UiShadow"), ("ui_outline", "UiOutline"), ("ui_raw_image", "UiRawImage"), ("ui_mask", "UiMask"),
@@ -313,6 +318,7 @@ pub(super) const FIELDS: &[(&str, &[&str])] = &[
 ];
 
 pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
+    if let Some((_, _, menu)) = authoring_2d::COMPONENTS.iter().find(|(component, _, _)| *component == key) { return (*menu).into(); }
     if let Some(slot) = suffix.strip_prefix("Script_") { format!("ScriptMenu_{slot}") }
     else if key == "audio_source" { "CompMenu_AudioSrc".to_owned() }
     else if key == "fixed_joint_2d" { "P2FixedMenu".into() }
@@ -324,11 +330,13 @@ pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
 
 pub(super) fn fold_component(fold: &str) -> Option<&'static str> {
     if fold == "Fold_Light" { return Some("dir_light"); }
+    if let Some((key, _, _)) = authoring_2d::COMPONENTS.iter().find(|(_, id, _)| *id == fold) { return Some(key); }
     let suffix = fold.strip_prefix("Fold_")?;
     COMPONENTS.iter().find(|(_, id)| *id == suffix).map(|(key, _)| *key)
 }
 
 pub(super) fn component_fold(key: &str) -> Option<String> {
+    if let Some((_, fold, _)) = authoring_2d::COMPONENTS.iter().find(|(component, _, _)| *component == key) { return Some((*fold).into()); }
     if key == "lod_group" { return Some(crate::inspector_lod_group::HEADER.into()); }
     if key == "rigid_body_2d" { return Some("P2FoldBody".into()); }
     if key == "collider_2d" { return Some("P2FoldCollider".into()); }
@@ -357,10 +365,11 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
 
 // The standard horizontal slider uses a panel as its input surface.
 pub(super) fn slider_target(name: &str) -> bool {
-    name.starts_with("Slider_") && FIELDS.iter().chain(AUDIO_FIELDS).any(|(_, controls)| controls.contains(&name))
+    name.starts_with("Slider_") && FIELDS.iter().chain(AUDIO_FIELDS).chain(authoring_2d::FIELDS).any(|(_, controls)| controls.contains(&name))
 }
 
 pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
+    if canvas_assets::is_field(key) { return canvas_assets::controls(key); }
     if let Some((_, control)) = AGENT_FIELDS.iter().find(|(field, _)| *field == key) { return vec![format!("{control}@{}", entity.to_bits())]; }
     if key == "collider_material_3d" { return vec!["Btn_Col3dMaterialPick".into()]; }
     if let Some((_, controls)) = PHYSICS_FIELDS.iter().find(|(field, _)| *field == key) {
@@ -374,7 +383,7 @@ pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
         }
         return result;
     }
-    if let Some((_, controls)) = FIELDS.iter().chain(AUDIO_FIELDS).find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
+    if let Some((_, controls)) = FIELDS.iter().chain(AUDIO_FIELDS).chain(authoring_2d::FIELDS).find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
     let Some((slot, field)) = key.strip_prefix("scripts.").and_then(|key| key.split_once('.')) else { return Vec::new(); };
     match field {
         "@enabled" => vec![format!("ScriptEnable_{slot}")],
@@ -421,6 +430,11 @@ pub(super) fn is_physics_or_agent_field(key: &str) -> bool {
     PHYSICS_FIELDS.iter().any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
 }
 
+pub(super) fn supports_list_apply(key: &str) -> bool {
+    is_physics_or_agent_field(key) || authoring_2d::FIELDS.iter().any(|(field, _)| *field == key)
+        || canvas_assets::is_field(key)
+}
+
 pub(super) fn collider_surface_field(key: &str) -> bool {
     matches!(key, "collider_material_3d" | "collider_material_3d.path" | "collider_3d.friction" | "collider_3d.restitution" | "collider_3d.density")
 }
@@ -459,13 +473,15 @@ fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNod
     row
 }
 
-const COMPONENT_HEADER_REVERTS: &[&str] = &["sprite.enabled", "spot_light.enabled", "tilemap.enabled", "tilemap_collider_2d.enabled"];
+const COMPONENT_HEADER_REVERTS: &[&str] = &["sprite.enabled", "spot_light.enabled", "tilemap.enabled", "tilemap_collider_2d.enabled",
+    "one_way_platform_2d.enabled", "line_renderer_2d.enabled", "particle_system_2d.collision"];
 
 fn header_field(key: &str) -> bool {
     matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key) || COMPONENT_HEADER_REVERTS.contains(&key)
 }
 
 pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
+    if canvas_assets::decorate(tree, app, state, node, entity, key) { return; }
     if is_physics_or_agent_field(key) {
         if node.overridden_fields.contains(key) {
             let mut hits = state.prefab_ui.field_hits.borrow_mut();
@@ -537,7 +553,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
             children.extend(node.children.iter().copied());
         }
         if !header && !node.name.contains("::") && id != row && !controls.contains(&node.name) && !matches!(node.name.as_str(), "ShapeFillLocateBtn" | "ShapeFillClearBtn" | "ShapeEdgeLocateBtn" | "ShapeEdgeClearBtn")
-            && !FIELDS.iter().any(|(_, ids)| ids.contains(&node.name.as_str())) { hits.push((node.name.clone(), key.into())); }
+            && !FIELDS.iter().chain(authoring_2d::FIELDS).any(|(_, ids)| ids.contains(&node.name.as_str())) { hits.push((node.name.clone(), key.into())); }
     }
     drop(hits);
     if placement {
@@ -611,6 +627,7 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
             "P2FoldCollider" => ("", Some("collider_2d")),
             "P2FoldFixedJoint" => ("", Some("fixed_joint_2d")),
             "P2FoldHingeJoint" => ("", Some("hinge_joint_2d")),
+            name if !name.starts_with("Fold_") => ("", Some(fold_component(name)?)),
             name => (name.strip_prefix("Fold_")?, None),
         };
         let key = if let Some(key) = physics_key { key.to_owned() }
@@ -673,7 +690,8 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
             .into_iter().chain(slot.fields.iter().map(move |field| format!("scripts.{id}.{}", field.name)))
     }).collect::<Vec<_>>();
     let controls = tree.iter().map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
-    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).map(|(key, _)| *key).chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str));
+    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).map(|(key, _)| *key)
+        .chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str));
     let mut occupied = std::collections::HashSet::new();
     let has_canvas = app.world.get::<me_scene::UiCanvas>(entity).is_some();
     for key in keys {
@@ -708,7 +726,7 @@ fn attach_origin(tree: &mut UiTree, state: &EditorState, row: UiNodeId, key: &st
 fn append_variant_keys(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, node: &PrefabInstanceNode, variant: &RegisteredPrefabVariant) {
     let member = &node.source_entity_id;
     for key in variant.effective_keys.get(member).into_iter().flatten() {
-        if locate(tree, &format!("PrefabOrigin_{key}")).is_some() || !field_controls(key.as_str(), entity).is_empty() { continue; }
+        if locate(tree, &format!("PrefabOrigin_{key}")).is_some() || !supports_list_apply(key.as_str()) && !field_controls(key.as_str(), entity).is_empty() { continue; }
         let origin = origin_label(app, entity, key.as_str());
         let caption = if is_whole(key.as_str()) && origin == "Variant" && field_value(source_record(app, node), key) == "Absent" {
             format!("Variant Removed · {}", title(key.as_str()))

@@ -297,6 +297,7 @@ fn fallback(state: &mut EditorState, entity: Entity, key: &str, component: bool)
         "hinge_joint_3d.limits" => Some("Chk_Hj3dUseLimits"), "hinge_joint_3d.motor" => Some("Chk_Hj3dUseMotor"),
         _ => None,
     } { targets.push(toggle.into()); }
+    targets.extend(super::fields::authoring_2d::fallback(key));
     targets.extend(super::fields::destination_fold(key));
     if component || super::fields::is_whole(key) { targets.push(apply::ghost_menu(key)); }
     // Projection, enabled maps and component presence can hide the primary control.
@@ -353,6 +354,12 @@ fn jump(state: &mut EditorState, app: &mut App, entity: Entity, key: &str) {
             state.script_ui.folded_slots.remove(&(entity, slot));
         } else { state.canvas_fields_folded.remove(fold.as_str()); }
     }
+    if matches!(key, "ui_text.font" | "ui_text.fallback_fonts") {
+        state.canvas_fields_folded.remove("Fold_UiTextConfigured");
+        state.canvas_fields_folded.remove("Fold_UiTextExtra");
+        if key == "ui_text.fallback_fonts" { state.font_ui.local_folded = false; }
+    }
+    super::fields::authoring_2d::reveal(state, entity, key);
     state.focus_panel = FocusPanel::Inspector;
     if key.is_empty() { focus(state, "PrefabSelectAssetBtn".into()); } else { fallback(state, entity, key, false); }
 }
@@ -532,7 +539,7 @@ pub(crate) fn click(name: &str, state: &mut EditorState, app: &mut App) -> bool 
                     && !nested_placement_locked(app, target, key)
                 {
                     if selecting { dismiss(state); jump(state, app, target, key); }
-                    else if applying && super::fields::is_physics_or_agent_field(key) && (!state.inspector_locked || entity == target)
+                    else if applying && super::fields::supports_list_apply(key) && (!state.inspector_locked || entity == target)
                         && let Ok(field) = key.parse::<PrefabFieldId>() {
                         let scope = PrefabApplyScope::Field(field);
                         if let Some(reason) = apply::scope_reason(app, state, target, &scope) {

@@ -3,6 +3,9 @@ use super::super::{apply, fields, focus};
 use me_ecs::ParentEntity;
 use me_scene::{CanvasGroup, CanvasScaleMode, CanvasScaler, PrefabAsset, PrefabSourceRef, RectTransform, SceneName, UiCanvas, UiImage, UiMask, UiSlider};
 
+#[path = "inspector_prefab_canvas_tests/canvas_assets.rs"]
+mod canvas_assets;
+
 fn pair(components: impl me_ecs::Bundle) -> (Inspector, Entity, Entity) {
     let mut project = Project::stage_fixture(ASSETS, &[]);
     let mut app = crate::build_editor_shell_app(true);

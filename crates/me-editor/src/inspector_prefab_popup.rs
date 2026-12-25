@@ -1,7 +1,7 @@
 //! Prefab difference list and local restore menus.
 
 use super::{button, hierarchy_label, label, linked, members, overrides, source_record, stable_id};
-use super::fields::{is_physics_or_agent_field, is_whole, marked_component, title};
+use super::fields::{is_whole, marked_component, supports_list_apply, title};
 use super::{apply, confirm};
 use me_scene::transaction::PrefabApplyScope;
 use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
@@ -113,7 +113,7 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
         let enabled = linked(app, entity).is_some_and(|node| super::prefab_ops::can_revert_member(state, entity, node));
         rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key),
             enabled: enabled && (key != "collider_material_3d" || app.world.get::<me_physics::Collider3D>(entity).is_some()),
-            can_apply: is_physics_or_agent_field(key) && (!state.inspector_locked || state.inspected_entity() == Some(entity))
+            can_apply: supports_list_apply(key) && (!state.inspector_locked || state.inspected_entity() == Some(entity))
                 && key.parse().is_ok_and(|field| apply::popup_field_can_apply(app, state, entity, field)) }));
     }
     *state.prefab_ui.popup_rows.borrow_mut() = rows.iter().map(|row| (row.id.clone(), row.enabled)).collect();
@@ -270,7 +270,7 @@ fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &Edit
     if wide { label(tree, heading, &format!("{}::value", diff.id), &value, pk::MUTED); }
     button(tree, state, heading, &super::prefab_ops::revert_id(&diff.id).unwrap(), if wide { "Revert" } else { "" },
         (!wide).then_some(ic::ROTATE_CCW), [if wide { 47.0 } else { 18.0 }, 18.0], diff.enabled, false);
-    if is_physics_or_agent_field(&diff.key) {
+    if supports_list_apply(&diff.key) {
         let id = super::prefab_ops::row_apply_id(&diff.id).unwrap();
         button(tree, state, heading, &id, "Apply", None, [39.0, 18.0], diff.can_apply, false);
     }

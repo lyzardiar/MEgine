@@ -92,11 +92,6 @@ fn primary_row(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &EditorSta
     } else {
         crate::insp_widgets::property_rows(tree, parent, "UiTextFontRow", "Font Asset", 150.0, 4.0).1
     };
-    if !project && !shared.primary_mixed && stack.primary.is_some() {
-        let stripe = tree.spawn("UiTextFontRow::override_bar", WidgetKind::Panel,
-            UiStyle { width: Some(3.0), height: Some(24.0), absolute_pos: Some([-5.0, 0.0]), corner_radius: 0.0, fill_color: pk::IC_CANVAS, hit_test_transparent: true, ..Default::default() });
-        tree.add_child(line, stripe);
-    }
     button(tree, state, line, primary[0], &title, None, editable, issue.is_some());
     button(tree, state, line, primary[1], "⌖", Some(22.0), !shared.primary_mixed && stack.primary.is_some() && bridge.is_some(), false);
     button(tree, state, line, primary[2], if project { "×" } else { "↺" }, Some(22.0), editable && (shared.primary_mixed || stack.primary.is_some()), false);

@@ -25,6 +25,10 @@ pub(crate) enum Control { Button, Toggle }
 impl Control {
     pub(crate) const fn key(self) -> &'static str { match self { Self::Button => "Button", Self::Toggle => "Toggle" } }
     pub(crate) const fn view_id(self) -> u32 { match self { Self::Button => BUTTON_VIEW_ID, Self::Toggle => TOGGLE_VIEW_ID } }
+    pub(crate) const fn bank_key(self, bank: usize) -> &'static str {
+        match self { Self::Button => "ui_button.sprites", Self::Toggle if bank == 0 => "ui_toggle.sprites", Self::Toggle => "ui_toggle.on_sprites" }
+    }
+    pub(crate) fn bank_header(self, bank: usize) -> String { format!("{PREFIX}{}Slots{bank}", self.key()) }
 
     pub(crate) fn read(self, world: &World, e: Entity) -> Option<(Mode, &CanvasSpriteSlots, Option<&CanvasSpriteSlots>)> {
         match self {
@@ -35,9 +39,9 @@ impl Control {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Field { Mode, Slot(usize), Clear(usize), State, Off, On }
+pub(crate) enum Field { Mode, Slot(usize), Clear(usize), State, Off, On }
 
-fn id(kind: Control, field: Field) -> String {
+pub(crate) fn id(kind: Control, field: Field) -> String {
     let suffix = match field {
         Field::Mode => "Mode".into(), Field::State => "State".into(), Field::Off => "Off".into(), Field::On => "On".into(),
         Field::Slot(i) => format!("Slot{i}"), Field::Clear(i) => format!("Clear{i}"),

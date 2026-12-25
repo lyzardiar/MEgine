@@ -8,9 +8,6 @@ use me_ui::icons::lucide as ic;
 use me_ui::{FontKind, UiNodeId, UiStyle, WidgetKind};
 use me_ui_bridge::canvas_sprite_swap::{CanvasSpriteSwap, CanvasSpriteSwapAssets, SpriteSwapSource as Source};
 
-const OFF: &str = "Off Slots (Shared)";
-const ON: &str = "On Slots";
-
 pub(super) fn swap(world: &World, owner: Entity, kind: Control, on: bool) -> Option<CanvasSpriteSwap<'_>> {
     match kind {
         Control::Button => CanvasSpriteSwap::for_button(world, owner, world.get::<UiButton>(owner)?),
@@ -37,7 +34,14 @@ pub(crate) fn build(form: &mut Form<'_>, kind: Control) -> bool {
     let field = id(kind, Field::Mode);
     let row = form.row(&field, "Transition", 24.0, form.narrow());
     pick(form, row, &field, MODES[mode as usize], None, editable);
-    if mode == Mode::ColorTint { return false; }
+    if mode == Mode::ColorTint {
+        if form.state.inspected_entities() == [form.e] {
+            for (bank, _) in std::iter::once(shared).chain(on_slots).enumerate() {
+                if crate::inspector_panel::prefab::field_overridden(world, form.e, kind.bank_key(bank)) { bank_header(form, kind, bank); }
+            }
+        }
+        return false;
+    }
 
     let (on, index) = preview(form.state, world, form.e, kind);
     let swap = swap(world, form.e, kind, on);
@@ -53,9 +57,8 @@ pub(crate) fn build(form: &mut Form<'_>, kind: Control) -> bool {
     form.caption(&target_id, &format!("Target · {}", issue.or(target.as_deref()).unwrap_or("No Target")), if target.is_some() { pk::MUTED } else { AMBER });
 
     let assets = world.get_resource::<CanvasSpriteSwapAssets>();
-    for (bank, (heading, entries)) in [(if on_slots.is_some() { OFF } else { "Sprite Slots" }, shared)].into_iter()
-        .chain(on_slots.map(|slots| (ON, slots))).enumerate() {
-        form.caption(&format!("{PREFIX}{}Slots{bank}", kind.key()), heading, pk::MUTED);
+    for (bank, entries) in std::iter::once(shared).chain(on_slots).enumerate() {
+        bank_header(form, kind, bank);
         for (i, (slot, (_, title))) in slots(entries).into_iter().zip(STATES).enumerate() {
             let i = bank * STATES.len() + i;
             let field = id(kind, Field::Slot(i));
@@ -86,6 +89,15 @@ pub(crate) fn build(form: &mut Form<'_>, kind: Control) -> bool {
     pick(form, row, &field, STATES[index].1, None, true);
     actual(form, kind, on, index, swap, assets);
     true
+}
+
+fn bank_header(form: &mut Form<'_>, kind: Control, bank: usize) {
+    let id = kind.bank_header(bank);
+    let title = match kind { Control::Button => "Sprite Slots", Control::Toggle if bank == 0 => "Off Slots (Shared)", Control::Toggle => "On Slots" };
+    let row = kit::row(form.tree, &id, 22.0, 4.0, [0.0; 2]);
+    let label = kit::text_grow(form.tree, format!("{id}::lbl"), title, 11.0, pk::MUTED, FontKind::Sans);
+    form.tree.add_child(row, label);
+    form.tree.add_child(form.body, row);
 }
 
 fn pick(form: &mut Form<'_>, row: UiNodeId, id: &str, value: &str, lead: Option<(char, [f32; 4])>, enabled: bool) {

@@ -6,6 +6,9 @@ use me_render::{Camera3D, CameraProjection, DirectionalLight, MeshRenderer, Poin
 use me_scene::{RectTransform, TransactionLog, UiImage};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
+#[path = "inspector_prefab_locate_tests/authoring_2d.rs"]
+mod authoring_2d;
+
 struct Editor {
     state: EditorState,
     app: App,
