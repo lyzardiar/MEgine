@@ -209,7 +209,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     let mut values = old;
     for axis in 0..draft.field.ids().len() {
         if !enabled[axis] || (!draft.changed[axis] && draft.field != Field::Gravity) { continue; }
-        match draft.text[axis].trim().parse::<f32>().map_err(|_| "Enter a finite number").and_then(|value| draft.field.validate(value)) {
+        match crate::inspector_actions::resolve_number(&draft.text[axis], old[axis]).ok_or("Enter a finite number").and_then(|value| draft.field.validate(value)) {
             Ok(value) => values[axis] = value,
             Err(error) => {
                 state.status_message = error.into();

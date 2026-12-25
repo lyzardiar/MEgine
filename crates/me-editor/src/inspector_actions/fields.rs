@@ -174,22 +174,25 @@ pub(crate) fn animator<R>(state: &mut EditorState, app: &mut App, change: impl F
 }
 
 fn edit_with<R>(state: &mut EditorState, app: &mut App, e: Entity, kind: Kind, change: impl FnOnce(&mut EditorState, &mut Value) -> R) -> Option<R> {
-    edit_targets(state, app, &[e], kind, |state, values| change(state, &mut values[0]))
+    edit_targets(state, app, &[e], kind, |state, values| Some(change(state, &mut values[0])))
 }
 
 pub(crate) fn edit_selection(state: &mut EditorState, app: &mut App, kind: Kind, change: impl Fn(&mut Value)) {
     let targets = state.inspected_entities().to_vec();
-    edit_targets(state, app, &targets, kind, |_, values| values.iter_mut().for_each(change));
+    edit_targets(state, app, &targets, kind, |_, values| {
+        values.iter_mut().for_each(change);
+        Some(())
+    });
 }
 
-fn edit_targets<R>(state: &mut EditorState, app: &mut App, targets: &[Entity], kind: Kind, change: impl FnOnce(&mut EditorState, &mut [Value]) -> R) -> Option<R> {
+fn edit_targets<R>(state: &mut EditorState, app: &mut App, targets: &[Entity], kind: Kind, change: impl FnOnce(&mut EditorState, &mut [Value]) -> Option<R>) -> Option<R> {
     if targets.is_empty() || targets.iter().any(|&e| !super::multi_components::editable(state, e, kind)) { return None; }
     let drag = state.prefab_drag.as_ref().and_then(|drag| drag.component.as_deref());
     let initial = if drag.is_none() { Some(Preview::capture(state, app, targets, kind)?) } else { None };
     let preview = drag.or(initial.as_ref())?;
     if preview.kind != kind || !preview.targets.iter().map(|t| t.entity).eq(targets.iter().copied()) || !preview.valid(state, app) { return None; }
     let mut values: Vec<_> = preview.targets.iter().map(|t| t.before.clone()).collect();
-    let result = change(state, &mut values);
+    let result = change(state, &mut values)?;
     if let Some(initial) = initial {
         if state.prefab_drag.is_some() || state.is_playing {
             initial.apply(state, app, values);
@@ -209,6 +212,7 @@ pub(crate) fn materials(state: &mut EditorState, app: &mut App, targets: &[Entit
             let Value::Mesh(mesh, maps) = value else { unreachable!() };
             change(mesh, maps);
         }
+        Some(())
     }).ok_or_else(|| "Cannot edit all target materials".into())
 }
 
@@ -350,17 +354,27 @@ pub(crate) fn scrub_uv(state: &mut EditorState, app: &mut App, field: &str, init
 }
 
 pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f32, fraction: bool) -> bool {
+    apply_number(state, app, field, super::NumberEdit::Set(input), fraction)
+}
+
+pub(super) fn apply_number(state: &mut EditorState, app: &mut App, field: &str, edit: super::NumberEdit, fraction: bool) -> bool {
     let id = control(field);
     let duration = if id == "Slider_TlTime" { duration(state, app) } else { 0.0 };
     let Some(n) = number(id, duration) else { return false; };
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return true; }
-    if !input.is_finite() || distance(id) && !distances_enabled(state, app) { return true; }
+    if distance(id) && !distances_enabled(state, app) { return true; }
     let change = |value: &mut Value| {
-        if !fraction && (n.get)(value) == input { return; }
+        let current = match value {
+            Value::Slider(slider) if id == "Slider_MultiSliderValue" => slider.effective_values().effective_value,
+            _ => (n.get)(value),
+        };
+        let input = edit.resolve(current)?;
+        if !fraction && current == input { return Some(()); }
+        if !fraction && (whole_number(id) && input.fract() != 0.0 || id == "Slider_MultiMaskCutoff" && !(0.0..=1.0).contains(&input)) { return None; }
         if id == "Slider_MultiSliderValue" && let Value::Slider(slider) = value {
             slider.value = if fraction { standard::value_at(slider, input) } else { input };
             slider.normalize_values();
-            return;
+            return Some(());
         }
         // A useful drag span need not cap authored values accepted by the renderer.
         let next = if fraction {
@@ -379,7 +393,7 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             }
         };
         let next = if let Value::Camera(cam) = value { super::camera::clip_value(cam, id, next) } else { next };
-        if !next.is_finite() { return; }
+        if !next.is_finite() { return None; }
         (n.write)(value, if whole_number(id) { next.round() } else { next });
         match value {
             Value::Spot(light) => {
@@ -394,14 +408,24 @@ pub(crate) fn set(state: &mut EditorState, app: &mut App, field: &str, input: f3
             Value::Slider(slider) => slider.normalize_values(),
             _ => {}
         }
+        Some(())
     };
+    let mut invalid = false;
     if n.kind == Kind::Material && material_inspector::active(state) {
         material_inspector::edit_mesh(state, |mesh| {
             let mut value = Value::Mesh(*mesh, MaterialMaps::default());
-            change(&mut value);
-            if let Value::Mesh(next, _) = value { *mesh = next; }
+            invalid = change(&mut value).is_none();
+            if !invalid && let Value::Mesh(next, _) = value { *mesh = next; }
         });
-    } else if !state.inspected_entities().is_empty() { edit_selection(state, app, n.kind, change); }
-    else { return false; }
+    } else {
+        let targets = state.inspected_entities().to_vec();
+        if targets.is_empty() { return false; }
+        edit_targets(state, app, &targets, n.kind, |_, values| {
+            let result = values.iter_mut().try_for_each(change);
+            invalid = result.is_none();
+            result
+        });
+    }
+    if invalid { state.status_message = "Number is outside the supported range".into(); }
     true
 }

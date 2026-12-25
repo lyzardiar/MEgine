@@ -234,7 +234,7 @@ fn numeric(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, v
     if distance { style.font = FontKind::Mono; style.font_size = 11.0; style.pad = Some([5.0, 0.0, 5.0, 0.0]); }
     style.flex_grow = 0.0;
     style.flex_shrink = 0.0;
-    style.border_color = if focused && !actions::valid_number(id, draft) { pk::ERR } else if warning { pk::WARN } else { style.border_color };
+    style.border_color = if edit.is_some_and(|draft| !draft.valid()) { pk::ERR } else if warning { pk::WARN } else { style.border_color };
     let enabled = id.starts_with("AudioEdit_BusGain_") || actions::editable_source(state).is_some() && !(distance && state.is_playing);
     if !enabled { style.text_color = pk::MUTED; style.hit_test_transparent = true; }
     tree.set_style(node, style);

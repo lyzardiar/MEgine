@@ -23,6 +23,8 @@ mod standard;
 mod controls;
 #[path = "inspector_multi_layout_tests.rs"]
 mod layout;
+#[path = "inspector_relative_number_tests.rs"]
+mod relative_numeric;
 use me_physics::{Collider2D, Collider3D, ColliderShape2D, ColliderShape3D, RigidBody3D};
 
 fn select(p: &mut Probe, targets: &[Entity]) { p.state.select_entities(Selection::group(targets.to_vec()), &p.app); }

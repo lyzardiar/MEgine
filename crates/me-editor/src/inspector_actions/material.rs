@@ -231,11 +231,11 @@ pub(crate) fn tab_uv(state: &mut EditorState, app: &mut App, reverse: bool) -> b
     true
 }
 
-pub(super) fn commit_uv(state: &mut EditorState, app: &mut App, kind: &str, value: Option<f32>) {
+pub(super) fn commit_uv(state: &mut EditorState, app: &mut App, kind: &str, value: Option<super::NumberEdit>) {
     let Some((owner, before)) = state.skin_ui.uv_number.take() else { return };
     if !editable(state, app, owner) { return; }
     if number(before).is_some_and(|v| crate::insp_widgets::fmt_num(v) == state.numeric_draft.trim()) { return; }
-    let Some(field) = value.and_then(|v| uv(kind, v)) else {
+    let Some(field) = value.and_then(|v| uv(kind, v.resolve(number(before)?)?)) else {
         state.status_message = "Enter a finite UV value. Original value kept.".into();
         return;
     };

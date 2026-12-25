@@ -43,10 +43,19 @@ pub(crate) struct AudioEditorState {
     drag: Option<Drag>,
 }
 
-pub(crate) struct NumberDraft { pub id: String, pub text: String, pub(crate) rejected: bool, initial: String, replacing: bool, entity: Option<Entity> }
+pub(crate) struct NumberDraft { pub id: String, pub text: String, pub(crate) rejected: bool, initial: String, base: Option<f32>, replacing: bool, entity: Option<Entity> }
 
 impl NumberDraft {
     pub(crate) fn belongs_to(&self, state: &EditorState) -> bool { self.entity.is_none() || self.entity == state.inspected_entity() }
+
+    fn relative(&self) -> Option<f32> {
+        let value = crate::inspector_actions::resolve_number(&self.text, self.base?)?;
+        (self.id != "AudioEdit_Priority" || value.fract() == 0.0).then_some(value)
+    }
+
+    pub(crate) fn valid(&self) -> bool {
+        if self.text.contains('=') { self.relative().is_some() } else { actions::valid_number(&self.id, &self.text) }
+    }
 }
 
 enum Drag {
@@ -87,24 +96,25 @@ pub(crate) fn closed_clip_picker(state: &mut EditorState) {
 pub(crate) fn focus_number(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if state.audio.number.as_ref().is_some_and(|draft| draft.id == id && draft.belongs_to(state)) { return true; }
     finish_number(state, app, false);
-    let value = if let Some((host, bus)) = host(app).zip(id.strip_prefix("AudioEdit_BusGain_").and_then(actions::find_bus)) {
-        format!("{:.2}", host.bus(app, bus).gain)
+    let scalar = |v: f32| (format!("{v:.2}"), Some(v));
+    let (value, base) = if let Some((host, bus)) = host(app).zip(id.strip_prefix("AudioEdit_BusGain_").and_then(actions::find_bus)) {
+        scalar(host.bus(app, bus).gain)
     } else {
         let Some(source) = actions::editable_source(state).and_then(|e| actions::source(app, e)) else { return false };
         if actions::distance_field(id) && (state.is_playing || !source.spatial) { return false; }
         match id {
-            "AudioEdit_Priority" => source.priority.to_string(),
-            "AudioEdit_Volume" => format!("{:.2}", source.volume),
-            "AudioEdit_Pitch" => format!("{:.2}", source.pitch),
-            "AudioEdit_MinDist" => format!("{:.2}", source.min),
-            "AudioEdit_MaxDist" => format!("{:.2}", source.max),
-            "AudioEdit_LoopStart" | "AudioEdit_LoopEnd" => source.region.unwrap_or_default()[usize::from(id.ends_with("End"))].to_string(),
+            "AudioEdit_Priority" => (source.priority.to_string(), Some(source.priority as f32)),
+            "AudioEdit_Volume" => scalar(source.volume),
+            "AudioEdit_Pitch" => scalar(source.pitch),
+            "AudioEdit_MinDist" => scalar(source.min),
+            "AudioEdit_MaxDist" => scalar(source.max),
+            "AudioEdit_LoopStart" | "AudioEdit_LoopEnd" => (source.region.unwrap_or_default()[usize::from(id.ends_with("End"))].to_string(), None),
             _ => return false,
         }
     };
     if !id.starts_with("AudioEdit_BusGain_") { state.focus_panel = FocusPanel::Inspector; }
     let entity = (!id.starts_with("AudioEdit_BusGain_")).then(|| state.inspected_entity()).flatten();
-    state.audio.number = Some(NumberDraft { id: id.into(), text: value.clone(), rejected: false, initial: value, replacing: true, entity });
+    state.audio.number = Some(NumberDraft { id: id.into(), text: value.clone(), rejected: false, initial: value, base, replacing: true, entity });
     state.audio.keyboard = Some(id.into());
     true
 }
@@ -113,8 +123,10 @@ pub(crate) fn finish_number(state: &mut EditorState, app: &mut App, keep_focus: 
     let Some(mut draft) = state.audio.number.take() else { return };
     state.ime_preedit.clear();
     if !draft.belongs_to(state) { return; }
-    let valid = actions::valid_number(&draft.id, &draft.text);
-    if draft.text != draft.initial && valid && actions::write_number(state, app, &draft.id, &draft.text) {
+    let resolved = if draft.text.contains('=') { draft.relative().map(|v| v.to_string()) } else { None };
+    let text = resolved.as_deref().unwrap_or(&draft.text);
+    let valid = resolved.is_some() || actions::valid_number(&draft.id, text);
+    if draft.text != draft.initial && valid && actions::write_number(state, app, &draft.id, text) {
         if keep_focus {
             focus_number(&draft.id, state, app);
             return;

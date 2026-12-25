@@ -165,7 +165,7 @@ impl SharedNumber {
         Some((values[self.1], enabled))
     }
 
-    pub(crate) fn validate(self, input: &str) -> Result<f32, &'static str> { self.0.validate(input) }
+    pub(crate) fn validate(self, value: f32) -> Result<f32, &'static str> { self.0.validate_value(value) }
 
     pub(crate) fn write(self, world: &World, e: Entity, value: f32) -> Option<Edit> {
         let (mut values, _) = self.0.read(world, Some(e))?;
@@ -230,8 +230,14 @@ impl Field {
             return text.trim().parse::<f32>().ok().filter(|value| value.is_finite()).map(|value| if value == 0.0 { 0.0 } else { value }).ok_or("Enter a finite number.");
         }
         let value = text.trim().parse::<f32>().ok().filter(|v| v.is_finite()).ok_or(if matches!(self, Self::Relative(_)) { "Enter a finite number." } else { "Enter a finite number" })?;
+        if matches!(self, Self::Buoyancy(_)) && value == 0.0 && text.split(['e', 'E']).next().is_some_and(|mantissa| mantissa.bytes().any(|digit| (b'1'..=b'9').contains(&digit))) { return Err("Enter a finite number"); }
+        self.validate_value(value)
+    }
+
+    fn validate_value(self, value: f32) -> Result<f32, &'static str> {
         match self {
-            Self::Buoyancy(_) if value == 0.0 && text.split(['e', 'E']).next().is_some_and(|mantissa| mantissa.bytes().any(|digit| (b'1'..=b'9').contains(&digit))) => Err("Enter a finite number"),
+            Self::SurfaceSpeed => Ok(surface_effector::speed(value)),
+            _ if self.is_constant_force() && value == 0.0 => Ok(0.0),
             Self::Radius | Self::Extents | Self::Density if value < MIN_COLLIDER_SIZE_2D => Err("Must be at least 0.0001"),
             Self::LinearDamping | Self::AngularDamping | Self::HalfLength | Self::TileFriction | Self::Friction | Self::CompositeFriction | Self::Joint(_, joints::Number::MotorTorque) if value < 0.0 => Err("Must be at least 0"),
             Self::Friction | Self::TileFriction if value > 100.0 => Err("Friction must be between 0 and 100"),
@@ -524,7 +530,11 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
     let mut next = old;
     for (axis, value) in next.iter_mut().enumerate().take(draft.field.count()) {
         if (matches!(draft.field, Field::Joint(..)) || draft.field.is_tile_collider() || draft.field.is_constant_force()) && !draft.changed[axis] { continue; }
-        match draft.field.validate(&draft.text[axis]) {
+        let text = &draft.text[axis];
+        let parsed = if text.contains('=') {
+            crate::inspector_actions::resolve_number(text, old[axis]).ok_or("Enter a finite number").and_then(|v| draft.field.validate_value(v))
+        } else { draft.field.validate(text) };
+        match parsed {
             Ok(parsed) => *value = parsed,
             Err(error) => {
                 if keep_invalid {

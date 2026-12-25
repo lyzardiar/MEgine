@@ -60,11 +60,10 @@ impl Axis {
         true
     }
 
-    fn update(self, mut tr: LocalTransform, value: f32, relative: bool, linked: bool) -> Option<LocalTransform> {
+    fn update(self, mut tr: LocalTransform, value: super::NumberEdit, linked: bool) -> Option<LocalTransform> {
         let i = self.index;
         let old = match self.row { 0 => tr.translation[i], 1 => quat_to_euler_deg(tr.rotation)[i], _ => tr.scale[i] };
-        let v = if relative { old + value } else { value };
-        if !v.is_finite() { return None; }
+        let v = value.resolve(old)?;
         if v == old { return Some(tr); }
         match self.row {
             0 => tr.translation[i] = v,
@@ -83,10 +82,10 @@ impl Axis {
         Some(tr)
     }
 
-    pub(super) fn apply(self, state: &mut EditorState, app: &mut App, value: f32) {
+    pub(super) fn apply(self, state: &mut EditorState, app: &mut App, value: super::NumberEdit) {
         if !self.editable(state, app) { return; }
         let linked = state.uniform_scale_lock;
-        edit(state, app, "edit_transform_num", |tr| self.update(tr, value, false, linked));
+        edit(state, app, "edit_transform_num", |tr| self.update(tr, value, linked));
     }
 }
 
@@ -155,7 +154,7 @@ impl Scrub {
         if delta.abs() < 3.0 { return Some(tr); }
         let z = tr.scale[2];
         if self.planar { tr.scale[2] = 0.0; }
-        let mut next = self.axis.update(tr, delta * if self.axis.row == 1 { 0.5 } else { 0.02 }, true, self.linked)?;
+        let mut next = self.axis.update(tr, super::NumberEdit::Add(delta * if self.axis.row == 1 { 0.5 } else { 0.02 }), self.linked)?;
         if self.planar { next.scale[2] = z; }
         Some(next)
     }

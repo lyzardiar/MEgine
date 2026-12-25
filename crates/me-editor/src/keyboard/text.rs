@@ -45,11 +45,8 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         }
         FocusedInput::InspectorNumber => {
             if std::mem::take(&mut state.canvas_replace_draft) { state.numeric_draft.clear(); }
-            for ch in s.chars() {
-                if ch.is_ascii_digit() || matches!(ch, '.' | '-' | '+' | 'e' | 'E') {
-                    state.numeric_draft.push(ch);
-                }
-            }
+            // Preserve invalid operands so pasting "*=2x3" cannot silently multiply by 23.
+            state.numeric_draft.extend(s.chars().filter(|ch| !ch.is_control()));
         }
         FocusedInput::AssetSearch => state.asset_search.push_str(s),
         FocusedInput::ProjectSearch => { state.project_search.push_str(s); state.reset_project_scroll(); }

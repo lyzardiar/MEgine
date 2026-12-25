@@ -113,6 +113,24 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
 }
 
 #[test]
+fn relative_numeric_audio_uses_unrounded_volume_and_rejects_fractional_priority() {
+    let (_project, mut state, mut app, entity) = setup();
+    app.world.get_mut::<AudioSource>(entity).unwrap().volume = 0.12345;
+    assert!(input::focus_number("AudioEdit_Volume", &mut state, &mut app));
+    assert!(input::text_input(&mut state, "*=2"));
+    input::finish_number(&mut state, &mut app, true);
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().volume, 0.2469);
+    assert!(input::focus_number("AudioEdit_Priority", &mut state, &mut app));
+    assert!(input::text_input(&mut state, "+=0.5"));
+    input::finish_number(&mut state, &mut app, true);
+    assert!(state.audio.number.as_ref().unwrap().rejected);
+    assert_eq!(history(&app), 1);
+    input::finish_number(&mut state, &mut app, false);
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<AudioSource>(entity).unwrap().volume, 0.12345);
+}
+
+#[test]
 fn audio_source_spatial_audition_at_max_distance_is_silent_from_first_frame() {
     let (_project, mut state, mut app, entity) = setup();
     app.world.entity_mut(entity).remove::<AudioListener>().insert(LocalTransform::from_translation(me_base::Vec3::X * 40.0));

@@ -590,9 +590,44 @@ pub(crate) fn finite_number(input: &str) -> Option<f32> {
     input.trim().parse::<f32>().ok().filter(|value| value.is_finite())
 }
 
+#[derive(Clone, Copy)]
+enum NumberEdit { Set(f32), Add(f32), Multiply(f32), Divide(f32) }
+
+impl NumberEdit {
+    fn parse(input: &str) -> Option<Self> {
+        let Some((operator, operand)) = input.trim().split_once('=') else { return finite_number(input).map(Self::Set); };
+        let value = finite_number(operand)?;
+        match operator {
+            "+" => Some(Self::Add(value)),
+            "-" => Some(Self::Add(-value)),
+            "*" => Some(Self::Multiply(value)),
+            "/" if value != 0.0 => Some(Self::Divide(value)),
+            _ => None,
+        }
+    }
+
+    fn resolve(self, current: f32) -> Option<f32> {
+        let next = match self {
+            Self::Set(v) => v,
+            Self::Add(v) => current + v,
+            Self::Multiply(v) => current * v,
+            Self::Divide(v) => current / v,
+        };
+        next.is_finite().then_some(next)
+    }
+}
+
+pub(crate) fn resolve_number(input: &str, current: f32) -> Option<f32> {
+    NumberEdit::parse(input)?.resolve(current)
+}
+
 pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
     if input == transforms::MIXED && state.canvas_replace_draft { return true; }
+    if input.contains('=') {
+        return (transforms::Axis::parse(field).is_some() || physics::Number::parse(field).is_some() || fields::supports(field))
+            && NumberEdit::parse(input).is_some();
+    }
     if field == "Slider_MultiMaskCutoff_Val" { return crate::inspector_2d::inspector_ui_mask_actions::parse_cutoff(input).is_some(); }
     if let Some(number) = physics::Number::parse(field) { return number.validate(input).is_ok(); }
     if fields::whole_number(field) { return crate::state::audio::actions::parse_number("AudioEdit_Priority", input).is_some() && finite_number(input).is_some(); }
@@ -610,14 +645,14 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
-    let value = finite_number(&state.numeric_draft);
+    let value = NumberEdit::parse(&state.numeric_draft);
     if material::uv_field(&field) && state.skin_ui.uv_number.is_some() {
         material::commit_uv(state, app, &field, value);
         return;
     }
     if let Some(param) = animator::number(&field) { param.commit(state, app); return; }
-    if let Some(number) = physics::Number::parse(&field) { number.commit(state, app); return; }
     let Some(val) = value else { return };
+    if let Some(number) = physics::Number::parse(&field) { number.commit(state, app, val); return; }
     if let Some(axis) = transforms::Axis::parse(&field) {
         if state.inspected_entities().len() == 1
             && let Some(owner) = state.transform_number_owner.take()
@@ -628,6 +663,6 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
         state.transform_number_owner = None;
         axis.apply(state, app, val);
     } else {
-        fields::set(state, app, &field, val, false);
+        fields::apply_number(state, app, &field, val, false);
     }
 }

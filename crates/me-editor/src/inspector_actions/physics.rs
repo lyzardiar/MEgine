@@ -46,9 +46,13 @@ impl Number {
     }
 
     pub(crate) fn validate(self, text: &str) -> Result<f32, &'static str> {
+        self.validate_value(super::finite_number(text).ok_or("Enter a finite number")?)
+    }
+
+    fn validate_value(self, value: f32) -> Result<f32, &'static str> {
         match self {
-            Self::Flat(field) => field.validate(text),
-            Self::Spatial(field, _) => field.validate(super::finite_number(text).ok_or("Enter a finite number")?),
+            Self::Flat(field) => field.validate(value),
+            Self::Spatial(field, _) => field.validate(value),
         }
     }
 
@@ -63,12 +67,16 @@ impl Number {
         }
     }
 
-    pub(super) fn commit(self, state: &mut EditorState, app: &mut App) {
-        let Ok(input) = self.validate(&state.numeric_draft) else { return; };
+    pub(super) fn commit(self, state: &mut EditorState, app: &mut App, edit: super::NumberEdit) {
         if !matches!(self.shared(state, app), Some((_, true))) { return; }
         let mut ops = Vec::new();
         for &e in state.inspected_entities() {
-            if self.read(app, e) == Some((input, true)) { continue; }
+            let Some((current, true)) = self.read(app, e) else { return; };
+            let input = match edit.resolve(current).ok_or("Number is outside the supported range").and_then(|v| self.validate_value(v)) {
+                Ok(value) => value,
+                Err(message) => { state.status_message = message.into(); return; }
+            };
+            if current == input { continue; }
             let Some(op) = self.op(app, e, input) else { return; };
             ops.push(op);
         }

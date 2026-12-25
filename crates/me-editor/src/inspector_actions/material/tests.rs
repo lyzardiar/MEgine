@@ -117,6 +117,20 @@ fn material_fields_drag_previews_coalesce_and_preserve_independent_edits() {
 }
 
 #[test]
+fn relative_numeric_uv_uses_unrounded_value_and_preserves_texture_layers() {
+    let (mut state, mut app, owner) = fixture();
+    let original = read(&app, owner);
+    assert!(begin_uv(&mut state, &mut app, owner, "UvOff_X"));
+    release_uv(&mut state, &mut app, "UvOff_X", 0.0);
+    assert_eq!(state.numeric_draft, "0.123");
+    state.numeric_draft = "*=2".into();
+    crate::inspector_actions::commit_inspector_number(&mut state, &mut app);
+    assert_eq!(read(&app, owner), MeshRenderer { uv_offset: [0.246912, 0.0], ..original });
+    state.undo(&mut app).unwrap();
+    assert_eq!(read(&app, owner), original);
+}
+
+#[test]
 fn material_fields_uv_native_scrub_click_tab_escape_and_invalid_number() {
     let (mut state, mut app, owner) = fixture();
     let n = count(&app);
