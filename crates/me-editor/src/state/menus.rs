@@ -44,6 +44,7 @@ impl EditorState {
         self.inspector_folds.menu_targets = None;
         self.component_menu_owner = None;
         self.skin2d.joint_picker = None;
+        self.skin2d.rig_picker = None;
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
         self.event_trigger_picker = None;

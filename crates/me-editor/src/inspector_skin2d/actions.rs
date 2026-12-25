@@ -136,15 +136,35 @@ fn current_joint_picker(state: &EditorState) -> Option<(&str, u64)> {
         .then_some((anchor.as_str(), *revision))
 }
 
-pub(crate) fn joint_picker_marker(state: &EditorState) -> Option<String> {
+fn open_rig(state: &mut EditorState, app: &App) {
+    let Some(owner) = state.inspected_entity() else { return };
+    let Some(skin) = app.world.get::<SpriteSkin2D>(owner) else { return };
+    if skin.shared_member.is_some() || !crate::inspector_actions::components::blocked(state, app, owner).is_empty() { return; }
+    state.skin2d.rig_picker = Some((owner, state.asset_index_revision, skin.clone()));
+    state.submenu_id = None;
+    state.menu_navigation.reset();
+    open(state, "Slot_Skin2dRig");
+}
+
+fn current_rig_picker(state: &EditorState) -> Option<(Entity, &SpriteSkin2D)> {
+    let (owner, revision, skin) = state.skin2d.rig_picker.as_ref()?;
+    (state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some("Slot_Skin2dRig")
+        && Some(*owner) == state.inspected_entity() && *revision == state.asset_index_revision
+        && crate::inspector_actions::components::edit_lock(state, *owner).is_empty()).then_some((*owner, skin))
+}
+
+pub(crate) fn picker_marker(state: &EditorState) -> Option<String> {
+    if let Some((owner, skin)) = current_rig_picker(state) {
+        return Some(format!("SkinRigPicker::{}::{:?}::{}::{}", owner.to_bits(), skin.rig_guid, state.asset_index_revision, state.canvas_picker_page));
+    }
     let (anchor, revision) = current_joint_picker(state)?;
     Some(format!("RigJointPicker::{anchor}::{revision}"))
 }
 
-pub(crate) fn joint_picker_input(state: &EditorState, name: &str) -> bool {
-    name.starts_with("RigParentPick_") || name.starts_with("RigWeightPick_")
+pub(crate) fn picker_input(state: &EditorState, name: &str) -> bool {
+    name.starts_with("RigParentPick_") || name.starts_with("RigWeightPick_") || name.starts_with("SkinRigPick_")
         || (state.open_menu == OpenMenu::CanvasPicker
-            && state.canvas_picker.as_deref().is_some_and(joint_picker_anchor)
+            && state.canvas_picker.as_deref().is_some_and(|id| id == "Slot_Skin2dRig" || joint_picker_anchor(id))
             && matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious"))
 }
 
@@ -163,6 +183,7 @@ pub(crate) fn picker_entries(state: &EditorState, anchor: &str) -> Option<Vec<Me
     let mut entries = if anchor == "Pick_Skin2dBrushJoint" {
         brush::joint_entries(state)?
     } else if anchor == "Slot_Skin2dRig" {
+        if current_rig_picker(state).is_none() { return Some(Vec::new()); }
         let mut values = vec![item("SkinRigPick_None", None, "Unassigned", "")];
         values.extend(state.asset_index.iter().filter_map(|asset| {
             if !SpriteRig2DAsset::is_asset_path(&asset.path) { return None; }
@@ -275,7 +296,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 state.open_dock_panel("project", "Project", &["console"]);
                 crate::control_actions::inspect_asset(state, src.path.clone());
                 state.focus_panel = if name == "Btn_Skin2dLocateRig" { FocusPanel::Project } else { FocusPanel::Inspector };
-            } else if !state.is_playing { open(state, "Slot_Skin2dRig"); }
+            } else { open_rig(state, app); }
         }
         "AddComp_SpriteSkin2D" | "RemoveComp_SpriteSkin2D" | "Chk_Skin2dEnabled" | "Slot_Skin2dRig" | "Btn_Skin2dAddSpriteRenderer" | "Btn_Skin2dSetSimpleMode" => {
             if state.is_playing { return true; }
@@ -288,7 +309,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                         skin.enabled = !skin.enabled;
                         set_skin(state, app, e, Some(skin), "Toggle Sprite Skin 2D");
                     },
-                    "Slot_Skin2dRig" => open(state, name),
+                    "Slot_Skin2dRig" => open_rig(state, app),
                     "Btn_Skin2dAddSpriteRenderer" => crate::inspector_2d_actions::add_component(state, app, e, "Sprite"),
                     "Btn_Skin2dSetSimpleMode" => if let Some(mut sprite) = app.world.get::<me_render::SpriteRenderer>(e).cloned() {
                         sprite.draw_mode = me_base::SpriteDrawMode::Simple;
@@ -299,10 +320,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             }
         }
         _ if name.starts_with("SkinRigPick_") => {
-            if !state.is_playing && let Some(e) = state.inspected_entity() {
+            if let Some((e, original)) = current_rig_picker(state)
+                && app.world.get::<SpriteSkin2D>(e) == Some(original)
+                && picker_entries(state, "Slot_Skin2dRig").is_some_and(|rows| rows.iter().any(|row| matches!(row, MenuEntry::Item { id, enabled: true, .. } if id == name))) {
                 if name == "SkinRigPick_None" {
-                    let mut skin = app.world.get::<SpriteSkin2D>(e).cloned().unwrap_or_default();
-                    skin.shared_member = None;
+                    let mut skin = original.clone();
                     skin.rig_guid = None;
                     skin.rig_path.clear();
                     set_skin(state, app, e, Some(skin), "Clear Sprite Skin 2D Rig");

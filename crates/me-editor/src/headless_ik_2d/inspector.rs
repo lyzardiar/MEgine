@@ -137,7 +137,31 @@ pub(super) fn from_tip(ed: &mut Verification, evidence: &Evidence) -> VerifyResu
     evidence.undo(ed)?;
     ensure(history(ed).0 == before && ik(ed, host).solvers.is_empty() && ed.app.world.get_entity(goal).is_err(), "undo left a chain or target")?;
     key(ed, KeyCode::KeyY, CTRL);
-    ensure(super::super::capture_binding(ed, host).as_ref() == Some(&saved), "redo changed the binding or target ID")
+    ensure(super::super::capture_binding(ed, host).as_ref() == Some(&saved), "redo changed the binding or target ID")?;
+    evidence.undo(ed)?;
+    inspect(ed, "Btn_IkFromTip")?;
+    ed.tree();
+    key(ed, KeyCode::ArrowDown, PLAIN);
+    ensure(ed.state.menu_navigation.focus.as_deref() == Some("IkChoice_Btn_IkFromTip_3"), "Down did not focus the tip")?;
+    key(ed, KeyCode::Enter, PLAIN);
+    ensure(history(ed).0 == before + 1 && ik(ed, host).solvers.first().is_some_and(|c|
+        c.effector == IkEffector2D::Joint { tip_joint_id: 3 } && c.target.resolve_target(&ed.app.world).is_some()), "keyboard choice did not create the bound chain")?;
+    evidence.state(ed, host, "keyboard_from_tip")?;
+
+    let slot = format!("Slot_IkTarget_{}", ik(ed, host).solvers[0].id);
+    let goal = target(ed, host);
+    let query = format!("#{})", me_scene::scene_record_id(&ed.app.world, previous).ok_or("missing original goal ID")?);
+    inspect(ed, &slot)?;
+    ed.controls.route_key(crate::keyboard::EditorKeyInput { code: None, pressed: true, repeat: false, text: Some(&query) },
+        &mut ed.state, &mut ed.app, Some(&mut ed.compositor.scene_renderer));
+    ed.tree();
+    key(ed, KeyCode::Enter, PLAIN);
+    ensure(target(ed, host) == goal && history(ed).0 == before + 1, "search cleared the target")?;
+    key(ed, KeyCode::ArrowDown, PLAIN);
+    key(ed, KeyCode::Enter, PLAIN);
+    ensure(target(ed, host) == previous && history(ed).0 == before + 2, "Down and Enter did not bind the filtered goal")?;
+    evidence.undo(ed)?;
+    ensure(target(ed, host) == goal, "undo lost the new goal")
 }
 
 pub(super) fn narrow(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {

@@ -29,6 +29,9 @@ fn open(state: &mut EditorState, app: &mut App, host: Entity, name: &str) {
     let Upstream::Ready(rig) = upstream(&app.world, host) else { return };
     let owner = (host, std::sync::Arc::downgrade(rig));
     app.world.get_resource_or_init::<UiState>().picker_owner = Some(owner);
+    state.submenu_id = None;
+    state.menu_navigation.reset();
+    if target_slot(name) { state.menu_navigation.focus = Some(SEARCH.into()); }
     state.canvas_picker_page = 0;
     state.canvas_picker = Some(name.into());
     state.open_menu = OpenMenu::CanvasPicker;
@@ -141,8 +144,10 @@ fn choose(name: &str, state: &mut EditorState, app: &mut App, host: Entity) {
     save(state, app, host, &ik, "Set IK Chain Binding");
 }
 
+fn target_slot(name: &str) -> bool { matches!(control_id(name), Some((TARGET, _))) }
+
 pub(crate) fn target_picker_open(state: &EditorState) -> bool {
-    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().and_then(control_id).is_some_and(|(kind, _)| kind == TARGET)
+    state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref().is_some_and(target_slot)
 }
 
 pub(crate) fn keep_picker_open(state: &EditorState, id: &str) -> bool {

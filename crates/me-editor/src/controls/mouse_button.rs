@@ -562,8 +562,8 @@ impl EditorInputController {
         if name == "PlayButton" && state.is_playing { state.canvas_controls.focus = Some(name.clone()); }
 
         if crate::controls_ctx::press_submenu(&name, state) { return; }
-        if crate::inspector_skin2d::joint_picker_input(state, &name) {
-            if crate::inspector_skin2d::joint_picker_marker(state)
+        if crate::inspector_skin2d::picker_input(state, &name) {
+            if crate::inspector_skin2d::picker_marker(state)
                 .is_some_and(|marker| tree.iter().any(|(_, node)| node.name == marker))
             {
                 handle_unity_command(&name, state, app, renderer.as_deref_mut());

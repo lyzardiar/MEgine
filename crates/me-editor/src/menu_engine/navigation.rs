@@ -45,7 +45,7 @@ fn lighting_layer_entry(id: &str) -> bool {
 }
 
 fn keyboard_canvas_entry(id: &str) -> bool {
-    crate::physics_2d::component_picker::anchor_for_action(id).is_some() || lighting_layer_entry(id) || ["SkinRigPick_", "RigSourcePick_", "RigParentPick_", "RigWeightPick_"]
+    crate::physics_2d::component_picker::anchor_for_action(id).is_some() || lighting_layer_entry(id) || ["IkChoice_", "SkinRigPick_", "RigSourcePick_", "RigParentPick_", "RigWeightPick_"]
         .iter().any(|prefix| id.starts_with(prefix))
 }
 
@@ -133,6 +133,11 @@ pub(crate) fn key(state: &mut EditorState, app: &mut App, code: KeyCode, pressed
     drop(snapshot);
     let focus = state.menu_navigation.focus.as_deref();
     let current = rows.iter().position(|(name, _)| Some(name.as_str()) == focus);
+    // A new search or page must not silently choose the first row (often Unassigned).
+    if menu == OpenMenu::CanvasPicker && matches!(code, Enter | NumpadEnter)
+        && (focus == Some("Input_IkTargetSearch") || current.is_none() && rows.iter().any(|(id, _)| id.starts_with("IkChoice_") || id.starts_with("SkinRigPick_"))) {
+        return true;
+    }
     // Losing a neighbor can disable the focused move command between frames.
     // Never fall through to the first enabled row (usually Reset Component).
     if current.is_none() && matches!(code, Enter | NumpadEnter)

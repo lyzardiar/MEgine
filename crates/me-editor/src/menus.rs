@@ -578,7 +578,7 @@ fn attach_local_popover(
         .or_else(|| crate::inspector_raw_image::texture_picker::marker(state))
         .or_else(|| crate::inspector_particle_2d::flipbook_actions::marker(state))
         .or_else(|| crate::inspector_event_trigger::picker_marker(state))
-        .or_else(|| crate::inspector_skin2d::joint_picker_marker(state))
+        .or_else(|| crate::inspector_skin2d::picker_marker(state))
         .or_else(|| mesh_material_popup_marker(state))
     {
         let id = tree.spawn(marker, me_ui::WidgetKind::Panel, me_ui::UiStyle {

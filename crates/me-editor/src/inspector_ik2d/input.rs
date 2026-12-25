@@ -168,12 +168,17 @@ pub(crate) fn picker_key(state: &mut EditorState, app: &mut App, code: Option<Ke
     let mut ui = app.world.get_resource_or_init::<UiState>();
     match code {
         Some(KeyCode::Escape) => { state.close_menus(); return true; }
-        Some(KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::Tab | KeyCode::Enter) => return false,
+        Some(KeyCode::Tab) => return false,
         Some(KeyCode::Backspace) if !ctrl && !alt => { ui.search.pop(); }
         Some(KeyCode::KeyA) if ctrl => ui.search.clear(),
-        _ if !ctrl && !alt => if let Some(text) = input { ui.search.extend(text.chars().filter(|ch| !ch.is_control())); },
-        _ => {}
+        _ if !ctrl && !alt => {
+            let Some(text) = input.filter(|s| s.chars().any(|ch| !ch.is_control())) else { return true };
+            ui.search.extend(text.chars().filter(|ch| !ch.is_control()));
+        }
+        _ => return true,
     }
+    state.menu_navigation.reset();
+    state.menu_navigation.focus = Some(commands::SEARCH.into());
     state.canvas_picker_page = 0;
     true
 }

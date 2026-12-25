@@ -205,6 +205,7 @@ fn skin2d_rig_picker_rows_rebind_clear_and_restore_the_component() {
     editor.state.focus_panel = FocusPanel::Inspector;
 
     editor.click("Slot_Skin2dRig");
+    let stale = editor.form();
     let mut shared = original.clone();
     shared.shared_member = Some(SpritePartMember2D {
         group_root_id: 7,
@@ -212,16 +213,46 @@ fn skin2d_rig_picker_rows_rebind_clear_and_restore_the_component() {
         part_id: 2,
     });
     editor.app.world.entity_mut(entity).insert(shared.clone());
-    editor.click("SkinRigPick_None");
+    editor.click_in(&stale, "SkinRigPick_None");
+    assert_eq!(editor.skin(entity), &shared);
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 0);
+
+    editor.app.world.entity_mut(entity).insert(original.clone());
+    editor.click("Slot_Skin2dRig");
+    let stale = editor.form();
+    editor.state.refresh_assets();
+    editor.click_in(&stale, "SkinRigPick_None");
+    assert_eq!(editor.skin(entity), &original);
+    editor.state.close_menus();
+
+    let other = editor.app.world.spawn((SceneName("Other".into()), LocalTransform::IDENTITY, original.clone())).id();
+    editor.click("Slot_Skin2dRig");
+    let stale = editor.form();
+    editor.state.select_entity(Some(other), &editor.app);
+    editor.click_in(&stale, "SkinRigPick_None");
+    assert_eq!(editor.skin(other), &original);
+    assert_eq!(editor.skin(entity), &original);
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), 0);
+    editor.state.close_menus();
+    editor.state.select_entity(Some(entity), &editor.app);
+    editor.click("Slot_Skin2dRig");
+    editor.form();
+    editor.key(KeyCode::Enter);
+    assert_eq!(editor.skin(entity), &original);
+    editor.state.menu_navigation.focus = Some("SkinRigPick_missing".into());
+    editor.key(KeyCode::Enter);
+    assert_eq!(editor.skin(entity), &original);
+    editor.key(KeyCode::Home);
+    assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some("SkinRigPick_None"));
+    editor.key(KeyCode::Enter);
     assert_eq!(editor.skin(entity), &SpriteSkin2D::default());
     assert!(editor.rig.path.is_file());
     assert_eq!(
         editor.state.undo(&mut editor.app).as_deref(),
         Some("Clear Sprite Skin 2D Rig")
     );
-    assert_eq!(editor.skin(entity), &shared);
+    assert_eq!(editor.skin(entity), &original);
 
-    editor.app.world.entity_mut(entity).insert(original.clone());
     editor.click("Slot_Skin2dRig");
     let choice = format!("SkinRigPick_{}", replacement.meta.guid);
     editor.click(&choice);
