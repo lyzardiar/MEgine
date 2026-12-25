@@ -14,7 +14,7 @@ fn native_audio_inspection_cold_warm_corrupt_cache_and_same_name_replacement() {
     click_asset(&mut state, clip.clone(), false, false, &mut app, None);
     assert!(state.audio.draft.as_ref().unwrap().loading);
     assert!(!me_asset::AssetMeta::sidecar_path(&clip).exists(), "selection must only enqueue");
-    importer::transport(&mut state, &mut app, Owner::Asset(clip.clone()), Transport::Play);
+    importer::transport(&mut state, &mut app, Owner::Asset(clip.clone()), Transport::Play { spatialize_preview: false });
     assert!(audio(&app).preview_slot().is_none());
     finish_native_inspection(&mut state, &mut app);
     let first = state.audio.draft.as_ref().unwrap().asset.as_ref().unwrap().clone();

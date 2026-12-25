@@ -232,13 +232,13 @@ pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, ac
                 }
                 action = Transport::Seek(frame);
             }
-            Transport::Play => asset_cue = Some(draft.cue_frame),
+            Transport::Play { .. } => asset_cue = Some(draft.cue_frame),
             Transport::Stop => draft.cue_frame = 0,
             _ => {}
         }
     }
     let owns = state.audio.preview_owner.as_ref() == Some(&owner);
-    if preview && matches!(action, Transport::Play | Transport::Seek(_)) && !owns {
+    if preview && matches!(action, Transport::Play { .. } | Transport::Seek(_)) && !owns {
         super::lifecycle(app, Lifecycle::StopPreview);
         state.audio.preview_owner = Some(owner.clone());
         state.audio.preview_cursor = 0;
@@ -247,9 +247,8 @@ pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, ac
         Transport::Seek(frame) if preview && playback == Playback::Stopped => { state.audio.preview_cursor = frame; Ok(()) }
         _ => host.transport(app, &state.project_root, &owner, action),
     };
-    if preview && matches!(action, Transport::Play) && result.is_ok() {
-        let option = match owner { Owner::Asset(_) => Transport::Loop(state.audio.asset_loop), _ => Transport::Spatial(state.audio.preview_spatial) };
-        result = host.transport(app, &state.project_root, &owner, option);
+    if preview && matches!(action, Transport::Play { .. }) && result.is_ok() {
+        if matches!(owner, Owner::Asset(_)) { result = host.transport(app, &state.project_root, &owner, Transport::Loop(state.audio.asset_loop)); }
         let cursor = asset_cue.unwrap_or(state.audio.preview_cursor);
         if result.is_ok() && cursor != 0 {
             result = host.transport(app, &state.project_root, &owner, Transport::Seek(cursor));
@@ -265,7 +264,7 @@ pub(crate) fn transport(state: &mut EditorState, app: &mut App, owner: Owner, ac
 
 pub(crate) fn toggle_transport(state: &mut EditorState, app: &mut App, owner: Owner) {
     let action = match voice(state, app, &owner).playback {
-        Playback::Stopped => Transport::Play, Playback::Playing => Transport::Pause, Playback::Paused => Transport::Resume,
+        Playback::Stopped => Transport::Play { spatialize_preview: state.audio.preview_spatial }, Playback::Playing => Transport::Pause, Playback::Paused => Transport::Resume,
     };
     transport(state, app, owner, action);
 }

@@ -157,7 +157,7 @@ fn preview_group(source: &AudioSource) -> MixerGroupRef {
     source.output_group.clone().unwrap_or_else(|| MixerGroupRef { id: source.bus.into(), name_hint: String::new() })
 }
 
-fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> {
+fn start_voice(app: &mut App, root: &Path, owner: &Owner, spatialize_preview: bool) -> Result<(), String> {
     let (clip, source, gain, pan) = match owner {
         Owner::Asset(path) => {
             let guid = assets::audition(app, root, path)?;
@@ -166,7 +166,7 @@ fn start_voice(app: &mut App, root: &Path, owner: &Owner) -> Result<(), String> 
         Owner::Source(entity) | Owner::Runtime(entity) => {
             let source = app.world.get::<AudioSource>(*entity).cloned().ok_or("AudioSource was removed")?;
             if matches!(owner, Owner::Runtime(_)) && !crate::state::EditorState::is_entity_active(app, *entity) { return Err("AudioSource is inactive".into()); }
-            let (gain, pan) = spatial(app, *entity, &source, matches!(owner, Owner::Runtime(_)));
+            let (gain, pan) = spatial(app, *entity, &source, spatialize_preview || matches!(owner, Owner::Runtime(_)));
             (clip_ref(&source), source, gain, pan)
         }
     };
@@ -269,7 +269,7 @@ impl AudioHost for EditorAudioHost {
     }
 
     fn transport(&self, app: &mut App, root: &Path, owner: &Owner, action: Transport) -> Result<(), String> {
-        if matches!(action, Transport::Play) { return start_voice(app, root, owner); }
+        if let Transport::Play { spatialize_preview } = action { return start_voice(app, root, owner, spatialize_preview); }
         let mut preview = app.world.get_non_send::<Runtime>().and_then(|runtime| runtime.preview.as_ref())
             .filter(|(active, _)| active == owner).map(|(_, params)| *params);
         let mut group = None;

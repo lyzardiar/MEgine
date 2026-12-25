@@ -113,6 +113,34 @@ fn audio_editor_production_import_reject_apply_and_exclusive_preview() {
 }
 
 #[test]
+fn audio_source_spatial_audition_at_max_distance_is_silent_from_first_frame() {
+    let (_project, mut state, mut app, entity) = setup();
+    app.world.entity_mut(entity).remove::<AudioListener>().insert(LocalTransform::from_translation(me_base::Vec3::X * 40.0));
+    app.world.spawn((AudioListener::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+    {
+        let mut source = app.world.get_mut::<AudioSource>(entity).unwrap();
+        source.clip = AudioClipRef::BuiltIn("beep".into());
+        source.max_distance = 40.0;
+    }
+    app.tick_edit_only();
+
+    action("AudioSrcPreviewSpatialToggle", &mut state, &mut app);
+    action("AudioSrcPreviewPlayPauseBtn", &mut state, &mut app);
+    let mut pcm = [0.0; 960];
+    assert_eq!(app.world.non_send_mut::<AudioEngine>().render_mock_into(&mut pcm), 480);
+    assert_eq!(audio(&app).preview_telemetry().unwrap().cursor, 480);
+    assert!(pcm.iter().all(|&sample| sample == 0.0));
+
+    action("AudioSrcPreviewStopBtn", &mut state, &mut app);
+    action("AudioSrcPreviewSpatialToggle", &mut state, &mut app);
+    action("AudioSrcPreviewPlayPauseBtn", &mut state, &mut app);
+    assert_eq!(app.world.non_send_mut::<AudioEngine>().render_mock_into(&mut pcm), 480);
+    assert!(pcm.iter().any(|sample| sample.abs() > 0.01));
+    assert!(!state.scene_dirty);
+    assert_eq!(history(&app), 0);
+}
+
+#[test]
 fn audio_import_apply_keeps_draft_and_external_sidecar_after_inspector_conflict() {
     check_external_audio_edit(false);
     check_external_audio_edit(true);

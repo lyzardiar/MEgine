@@ -52,7 +52,7 @@ impl AudioHost for TestHost {
     fn transport(&self, app: &mut App, _: &Path, owner: &Owner, action: Transport) -> Result<(), String> {
         let mut slot = fixture(app).voice.borrow_mut();
         match action {
-            Transport::Play => { *slot = Some((owner.clone(), Voice { playback: Playback::Playing, ..Default::default() })); }
+            Transport::Play { .. } => { *slot = Some((owner.clone(), Voice { playback: Playback::Playing, ..Default::default() })); }
             Transport::Stop if slot.as_ref().is_some_and(|(key, _)| key == owner) => { slot.take(); }
             _ if let Some((key, voice)) = &mut *slot && key == owner => match action {
                 Transport::Seek(frame) => voice.frame = frame,

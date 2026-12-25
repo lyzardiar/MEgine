@@ -109,7 +109,7 @@ pub(crate) struct Voice {
 pub(crate) enum Owner { Asset(PathBuf), Source(Entity), Runtime(Entity) }
 
 #[derive(Clone, Copy, Debug)]
-pub(crate) enum Transport { Play, Pause, Resume, Stop, Seek(u64), Loop(bool), Spatial(bool) }
+pub(crate) enum Transport { Play { spatialize_preview: bool }, Pause, Resume, Stop, Seek(u64), Loop(bool), Spatial(bool) }
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Lifecycle { StopPreview, SceneChanging, EnterPlay, Pause(bool), BeforeStep, AfterStep, ExitPlay, GameMute(bool) }

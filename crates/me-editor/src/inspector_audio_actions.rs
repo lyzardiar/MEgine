@@ -285,8 +285,8 @@ fn source_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
         }
         "AudioSrcPreviewPlayPauseBtn" if !state.is_playing && view().frames > 0 => importer::toggle_transport(state, app, owner),
         "AudioSrcPreviewStopBtn" if !state.is_playing => importer::transport(state, app, owner, Transport::Stop),
-        "AudioRetryPlayBtn" if !state.is_paused && view().frames > 0 => importer::transport(state, app, owner, Transport::Play),
-        "AudioRuntimePlayBtn" if state.is_playing && !state.is_paused && view().frames > 0 => importer::transport(state, app, owner, Transport::Play),
+        "AudioRetryPlayBtn" if !state.is_paused && view().frames > 0 => importer::transport(state, app, owner, Transport::Play { spatialize_preview: state.audio.preview_spatial }),
+        "AudioRuntimePlayBtn" if state.is_playing && !state.is_paused && view().frames > 0 => importer::transport(state, app, owner, Transport::Play { spatialize_preview: false }),
         "AudioRuntimePauseResumeBtn" if state.is_playing && !state.is_paused => {
             let action = if importer::voice(state, app, &owner).playback == Playback::Paused { Transport::Resume } else { Transport::Pause };
             importer::transport(state, app, owner, action);
