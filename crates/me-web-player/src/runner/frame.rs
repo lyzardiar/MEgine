@@ -2,12 +2,15 @@ use std::{path::Path, sync::Arc};
 
 use me_app::{App, CorePlugin};
 use me_asset::FontAssetIndex;
+use me_ecs::{Entity, With, World, bevy_ecs::{query::Or, system::RunSystemOnce}};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
 use me_platform::Vfs;
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, RenderPlugin, SceneRenderer};
+use me_render::particle_3d_frame::{ParticleDrawFrame3D, ParticleSpritePolicy};
 use me_scene::{SceneScriptHost, animation_2d::{AnimationAssets2D, AnimationRuntime2D}};
 use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin};
+use me_vfx::{ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D};
 use wasm_bindgen::JsValue;
 
 use super::{BootFailure, evidence};
@@ -34,9 +37,9 @@ impl GameFrame {
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
-        let rt_error = |error: String| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path);
-        let render_texture_index = me_asset::RenderTextureAssetIndex::from_vfs(&vfs, mounted_paths).map_err(|error| rt_error(error.to_string()))?;
-        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index).map_err(rt_error)?;
+        let scene_error = |error: String| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path);
+        let render_texture_index = me_asset::RenderTextureAssetIndex::from_vfs(&vfs, mounted_paths).map_err(|error| scene_error(error.to_string()))?;
+        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index).map_err(scene_error)?;
 
         let settings = read_font_settings(&vfs)?;
         let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, mounted_paths)
@@ -72,28 +75,24 @@ impl GameFrame {
         if physics_read_replay { me_scene::physics_read_2d_replay::prepare_startup(&mut app).map_err(replay_error)?; }
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
-        start_scripts(&mut app, options).map_err(|error| {
-            me_vfx::reset_particle_simulation_2d(&mut app.world);
-            let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
-            failure.detail["script_entry"] = serde_json::json!(script_entry);
-            failure
-        })?;
-        if physics_read_replay { me_scene::physics_read_2d_replay::apply_awake_request(&mut app); }
-        me_scene::format::start_scene_timelines(&mut app.world);
-        AnimationRuntime2D::begin(&mut app.world, animations);
-        AnimationRuntime2D::dispatch_initial_events(&mut app.world);
-        me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
-        me_physics::sync_bodies_and_colliders_2d(&mut app.world);
-        me_vfx::initialize_particle_simulation_2d(&mut app.world)
-            .map_err(|error| {
-                me_vfx::reset_particle_simulation_2d(&mut app.world);
-                BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string())
+        let startup = (|| {
+            start_scripts(&mut app, options).map_err(|error| {
+                let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
+                failure.detail["script_entry"] = serde_json::json!(script_entry);
+                failure
             })?;
-
-        if let Err(error) = mesh_textures.sync(&mut app.world, &mut renderer) {
-            me_vfx::reset_particle_simulation_2d(&mut app.world);
-            me_script::end_play_session(&mut app.world);
-            return Err(BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path));
+            if physics_read_replay { me_scene::physics_read_2d_replay::apply_awake_request(&mut app); }
+            me_scene::format::start_scene_timelines(&mut app.world);
+            AnimationRuntime2D::begin(&mut app.world, animations);
+            AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+            me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+            me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+            initialize_particles(&mut app.world).map_err(scene_error)?;
+            mesh_textures.sync(&mut app.world, &mut renderer).map_err(scene_error)
+        })();
+        if let Err(error) = startup {
+            stop_play(&mut app.world);
+            return Err(error);
         }
 
         Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu,
@@ -101,8 +100,7 @@ impl GameFrame {
     }
 
     pub fn stop(&mut self) {
-        me_vfx::reset_particle_simulation_2d(&mut self.app.world);
-        me_script::end_play_session(&mut self.app.world);
+        stop_play(&mut self.app.world);
     }
 
     pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) -> Result<(), String> {
@@ -110,16 +108,14 @@ impl GameFrame {
         if steps == 0 { self.app.tick_edit_only(); }
         for _ in 0..steps { self.app.tick_fixed_once(); }
         self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)?;
-        self.layout(size, dpr, max_texture_side);
-        Ok(())
+        self.layout(size, dpr, max_texture_side)
     }
 
     pub fn tick(&mut self, size: [u32; 2], dpr: f32, seconds: f32) -> Result<(), String> {
         let max_texture_side = self.configure_view(size);
         self.app.tick(seconds);
         self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)?;
-        self.layout(size, dpr, max_texture_side);
-        Ok(())
+        self.layout(size, dpr, max_texture_side)
     }
 
     pub fn mounted_mesh_file(&mut self, path: &str) { self.mesh_textures.mounted_file(path); }
@@ -135,14 +131,25 @@ impl GameFrame {
         max_texture_side
     }
 
-    fn layout(&mut self, size: [u32; 2], dpr: f32, max_texture_side: u32) {
+    fn layout(&mut self, size: [u32; 2], dpr: f32, max_texture_side: u32) -> Result<(), String> {
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
         let frame = self.app.world.resource::<me_app::Time>().frame_count;
-        let scene = self.app.world.resource::<ExtractedScene>().clone();
         let sprites = &self.sprites;
+        let world = &mut self.app.world;
+        let particle_draws = if let Some(runtime) = world.get_resource::<ParticleRuntime3D>() {
+            ParticleDrawFrame3D::prepare_resolving(runtime.simulation(), ParticleSpritePolicy::Player, |reference| {
+                sprites.get(reference.guid, &reference.path, reference.slice_id).ok_or_else(|| "Sprite was not preloaded for the Web scene".to_owned())
+            })?
+        } else { ParticleDrawFrame3D::default() };
+        let scene = {
+            let mut scene = world.resource_mut::<ExtractedScene>();
+            scene.particle_draws_3d = particle_draws;
+            scene.clone()
+        };
         self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
             |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
         publish_canvas_layout(&mut self.app, viewport, max_texture_side);
+        Ok(())
     }
 
     pub fn draw(&mut self, target: FrameTarget<'_>) {
@@ -173,15 +180,30 @@ fn new_game_app() -> App {
         .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
         .add_plugin(me_scene::NavigationPlugin3D)
-        .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D);
+        .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_scene::SceneParticlePlugin3D);
     app
 }
 
 fn start_scripts(app: &mut App, options: me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError> {
     me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+    me_vfx::begin_particle_playback_3d(&mut app.world);
     me_script::begin_play_session(&mut app.world, options)?;
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     Ok(())
+}
+
+fn initialize_particles(world: &mut World) -> Result<(), String> {
+    if world.query_filtered::<Entity, Or<(With<ParticleSystem2D>, With<ParticleSystem3D>)>>().iter(world).next().is_some() {
+        world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
+    }
+    me_vfx::initialize_particle_simulation_2d(world).map_err(|error| error.to_string())?;
+    me_vfx::initialize_particle_simulation_3d(world).map_err(|error| error.to_string())
+}
+
+fn stop_play(world: &mut World) {
+    me_vfx::reset_particle_simulation_2d(world);
+    me_vfx::reset_particle_simulation_3d(world);
+    me_script::end_play_session(world);
 }
 
 fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {

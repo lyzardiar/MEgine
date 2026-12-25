@@ -6,6 +6,7 @@ use me_ecs::World;
 use me_platform::Vfs;
 use me_render::{SceneRenderer, SpriteRenderer, SpriteTexture, sprite_assets::{SpriteReference, VfsSpriteAssets}};
 use me_scene::{UiImage, animation_2d::AnimationAssets2D};
+use me_vfx::ParticleSystem3D;
 
 use super::BootFailure;
 
@@ -23,6 +24,8 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
         .map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
     references.extend(world.query::<&SpriteRenderer>().iter(world).filter(|sprite| sprite.enabled)
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
+    references.extend(world.query::<&ParticleSystem3D>().iter(world)
+        .map(|particle| SpriteReference { guid: particle.sprite_guid, path: particle.sprite_path.clone(), slice_id: particle.sprite_slice_id }));
     references.extend(animations.sprite_references().iter().cloned());
     references.retain(|reference| !reference.is_empty());
     if references.is_empty() && me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty() { return Ok(SpriteSamples::default()); }

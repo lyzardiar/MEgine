@@ -47,7 +47,8 @@ impl ParticleDrawFrame3D {
         }).expect("Editor particles use the missing Sprite fallback")
     }
 
-    fn prepare_resolving(
+    /// Build a snapshot using Sprite bindings from the renderer's asset source.
+    pub fn prepare_resolving(
         simulation: &ParticleSimulation3D, policy: ParticleSpritePolicy, mut resolve: impl FnMut(&SpriteReference) -> Result<SpriteTexture, String>,
     ) -> Result<Self, String> {
         let mut quads = Vec::new();
