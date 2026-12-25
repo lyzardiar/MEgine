@@ -368,12 +368,13 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
                 width: Some(bw),
                 height: Some(22.0),
                 gap: 4.0,
-                pad: Some(if compact { [2.0, 0.0, 2.0, 0.0] } else { [6.0, 0.0, 6.0, 0.0] }),
+                pad: Some(if icon_filters { [0.0, 0.0, 0.0, 0.0] } else if compact { [2.0, 0.0, 2.0, 0.0] } else { [6.0, 0.0, 6.0, 0.0] }),
                 corner_radius: 2.0,
                 border_width: if on { 1.0 } else { 0.0 },
                 border_color: if on { pk::LINE } else { pk::CLEAR },
                 fill_color: if on { pk::PRESSED } else if state.hovered == id { pk::HOVER } else { pk::CLEAR },
                 align_items: Some(Align::Center),
+                justify: icon_filters.then_some(Align::Center),
                 flex_shrink: 0.0,
                 ..Default::default()
             },
@@ -479,7 +480,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
             let cw = (kit::measure(&cnt, 10.5, FontKind::SansSemibold) + 10.0).max(20.0);
             let pill = tree.spawn(format!("{id}::cnt"), WidgetKind::Label { text: cnt, font_size: 10.5 }, UiStyle {
                 width: Some(cw), height: Some(16.0), corner_radius: 8.0,
-                fill_color: if selected && focused(state) { crate::theme_ext::hex(0x3D75A8) } else { pk::TOOLBAR_BTN },
+                fill_color: if selected && focused(state) { crate::theme_ext::hex(0x3D75A8) } else if selected { pk::POPOVER } else { pk::TOOLBAR_BTN },
                 text_color: pk::WHITE, font: FontKind::SansSemibold, text_align: TextAlign::Center, flex_shrink: 0.0, ..Default::default()
             });
             tree.add_child(r, pill);

@@ -68,7 +68,12 @@ pub(crate) fn highlight_check(tree: &mut UiTree, state: &EditorState, id: &str) 
     if let Some(widget) = widget {
         let style = tree.get(widget).unwrap().style;
         let color = if crate::insp_widgets::shared_tab_control(id) && (style.border_color == pk::ERR || style.border_color == pk::PINK) { style.border_color } else { pk::HI };
-        tree.set_style(widget, UiStyle { border_width: 2.0, border_color: color, ..style });
+        let well_name = format!("{id}::well");
+        let target = tree.get(widget).unwrap().children.iter().copied()
+            .find(|&child| tree.get(child).is_some_and(|node| node.name == well_name))
+            .unwrap_or(widget);
+        let target_style = tree.get(target).unwrap().style;
+        tree.set_style(target, UiStyle { border_width: 2.0, border_color: color, ..target_style });
     }
 }
 

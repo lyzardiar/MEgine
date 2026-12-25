@@ -665,7 +665,8 @@ fn asset_tile(tree: &mut UiTree, state: &EditorState, i: usize, e: &DiskAssetEnt
         tree.add_child(tile, inp);
     } else {
         let width = z + 12.0;
-        let text = if e.is_dir { e.name.clone() } else { grid_caption::display(&e.name, width) };
+        let text_w = if selected { (width - 10.0).max(1.0) } else { width };
+        let text = if e.is_dir { e.name.clone() } else { grid_caption::display(&e.name, text_w) };
         if !e.is_dir { tree.get_mut(tile).unwrap().accessible_label = Some(e.name.clone()); }
         let label = tree.spawn(
             format!("{id}::lbl"),

@@ -312,7 +312,7 @@ impl PreviewDrawerLayout {
             PREVIEW_ICON + PREVIEW_BUTTON_GAP
         };
         let shade_width: f32 = SHADING_BUTTONS.iter().map(|&(_, label, _)| preview_text_width(label) + PREVIEW_BUTTON_GAP).sum();
-        let title_visible = top_width + title_width <= inner;
+        let title_visible = top_width + title_width + if expanded { PREVIEW_BUTTON_GAP } else { 0.0 } <= inner;
         let stacked = expanded && top_width + title_width + shade_width + PREVIEW_BUTTON_GAP > inner;
         let mut shade_rows = [0; SHADING_BUTTONS.len()];
         if stacked {

@@ -260,8 +260,8 @@ pub(super) fn build_scene_tools(
         tree.add_child(right, nav);
     }
     let animation_bar = anim_stacked.then(|| {
-        let band = float_bar(tree, "SceneTileAnimOverlay", 12.0, tile_anim::TOOL_WIDTH + 8.0);
-        tree.set_style(band, UiStyle { absolute_pos: Some([12.0, 76.0]), ..tree.get(band).unwrap().style });
+        let band = float_bar(tree, "SceneTileAnimOverlay", inset, tile_anim::TOOL_WIDTH + 8.0);
+        tree.set_style(band, UiStyle { absolute_pos: Some([inset, 76.0]), ..tree.get(band).unwrap().style });
         let animation = tile_anim::controls(tree, state, runtime);
         tree.add_child(band, animation);
         band
@@ -312,6 +312,23 @@ pub(super) fn build_orientation_gizmo(tree: &mut UiTree, state: &EditorState, [w
             (axis, colors[index % 3], index < 3, inv * axis.back)
         });
         axes.sort_by(|a, b| a.3.z.total_cmp(&b.3.z));
+        let lateral: Vec<[f32; 2]> = axes
+            .iter()
+            .filter_map(|(_, _, _, d)| (d.x.hypot(d.y) >= 0.35).then_some([c + d.x * 26.0, c - d.y * 26.0]))
+            .collect();
+        let rear_pos = [(17.0_f32, -17.0_f32), (-17.0, -17.0), (17.0, 17.0), (-17.0, 17.0)]
+            .into_iter()
+            .map(|(ox, oy)| [c + ox, c + oy])
+            .max_by(|a, b| {
+                let min_d2 = |p: [f32; 2]| {
+                    lateral
+                        .iter()
+                        .map(|q| (p[0] - q[0]).powi(2) + (p[1] - q[1]).powi(2))
+                        .fold(f32::INFINITY, f32::min)
+                };
+                min_d2(*a).total_cmp(&min_d2(*b))
+            })
+            .unwrap_or([c + 17.0, c - 17.0]);
         let mut cube_drawn = false;
         for (axis, axis_color, pos, d) in axes {
             if !cube_drawn && d.z >= 0.0 {
@@ -344,11 +361,11 @@ pub(super) fn build_orientation_gizmo(tree: &mut UiTree, state: &EditorState, [w
                 let lbl = if pos { axis.label.trim_start_matches('+') } else { axis.label };
                 (c, c, 16.0, fill, None, fg, lbl)
             } else {
-                // Offset rear end-on axis to top-right diagonal so both poles stay clickable.
+                // Place rear end-on pole in the quadrant farthest from lateral axes so it stays clickable.
                 let fill = if hovered { pk::WHITE } else if active { axis_color } else { hex(0x4A4A4A) };
                 let fg = if hovered { axis_color } else if active { pk::WHITE } else { pk::TEXT };
                 let lbl = if hovered || active { axis.label } else { "" };
-                (c + 17.0, c - 17.0, 14.0, fill, Some(axis_color), fg, lbl)
+                (rear_pos[0], rear_pos[1], 14.0, fill, Some(axis_color), fg, lbl)
             };
             let half = btn_sz * 0.5;
             let ball = tree.spawn(axis.button, WidgetKind::Button { label: label.into(), hovered: false, pressed: false }, UiStyle {
@@ -357,6 +374,7 @@ pub(super) fn build_orientation_gizmo(tree: &mut UiTree, state: &EditorState, [w
                 text_color: fg, text_align: TextAlign::Center, font: FontKind::SansSemibold, font_size: 10.0,
                 absolute_pos: Some([cx - half, cy - half]), ..Default::default()
             });
+            tree.get_mut(ball).unwrap().accessible_label = Some(axis.label.into());
             tree.add_child(gz, ball);
         }
         if !cube_drawn { spawn_cube(tree, gz, c); }

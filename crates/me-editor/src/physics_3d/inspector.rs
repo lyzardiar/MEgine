@@ -151,10 +151,21 @@ impl Form<'_> {
 }
 
 pub(crate) fn make_readonly(tree: &mut UiTree, id: UiNodeId) {
+    let well = {
+        let node = tree.get(id).unwrap();
+        let well_name = format!("{}::well", node.name);
+        node.children.iter().copied().find(|&child| tree.get(child).is_some_and(|n| n.name == well_name))
+    };
     let node = tree.get_mut(id).unwrap();
     node.kind = WidgetKind::Panel;
-    node.style.fill_color = pk::INPUT;
-    node.style.border_color = pk::INPUT_BORDER;
+    if let Some(well_id) = well {
+        let well_node = tree.get_mut(well_id).unwrap();
+        well_node.style.fill_color = pk::INPUT;
+        well_node.style.border_color = pk::INPUT_BORDER;
+    } else {
+        node.style.fill_color = pk::INPUT;
+        node.style.border_color = pk::INPUT_BORDER;
+    }
 }
 
 pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {

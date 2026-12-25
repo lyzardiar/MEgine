@@ -486,6 +486,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
             fill_color: pk::TITLE,
             corner_radius: 0.0,
             absolute_pos: Some([0.0, MENU_BAR_H - 1.0]),
+            hit_test_transparent: true,
             ..Default::default()
         },
     );
@@ -539,6 +540,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
                 width: Some(55.0),
                 height: Some(22.0),
                 gap: 0.0,
+                pad: Some([1.0, 0.0, 1.0, 0.0]),
                 corner_radius: 3.0,
                 border_width: 1.0,
                 border_color: pk::BTN_BORDER,
@@ -574,6 +576,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
             width: Some(transport_w),
             height: Some(24.0),
             gap: 0.0,
+            pad: Some([1.0, 0.0, 1.0, 0.0]),
             corner_radius: 3.0,
             border_width: 1.0,
             fill_color: pk::TOOLBAR_BTN,
@@ -698,6 +701,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
             fill_color: if state.is_playing { pk::ACCENT } else { pk::TITLE },
             corner_radius: 0.0,
             absolute_pos: Some([0.0, TOOLBAR_H - 1.0]),
+            hit_test_transparent: true,
             ..Default::default()
         },
     );
@@ -767,7 +771,7 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let top_l = tree.spawn(
         "StatusBar::line",
         WidgetKind::Panel,
-        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::TITLE, absolute_pos: Some([0.0, 0.0]), ..Default::default() },
+        UiStyle { width: Some(w), height: Some(1.0), fill_color: pk::TITLE, absolute_pos: Some([0.0, 0.0]), hit_test_transparent: true, ..Default::default() },
     );
     tree.add_child(bar, top_l);
 
