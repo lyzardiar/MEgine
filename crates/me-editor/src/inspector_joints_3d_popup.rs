@@ -9,7 +9,7 @@ impl Picker {
     pub(super) fn new(owner: Entity, kind: JointKind3D) -> Self { Self { owner, kind, index: 0, search: String::new() } }
 }
 
-impl JointUi { pub(in super::super) fn close_picker(&mut self) { self.picker = None; self.menu = None; } }
+impl JointUi { pub(in super::super) fn close_picker(&mut self) { self.picker = None; } }
 pub(in super::super) fn picking(state: &EditorState) -> bool { state.physics_3d_ui.joints.picker.is_some() }
 
 fn bodies(app: &App, owner: Entity, search: &str) -> Vec<Entity> {
