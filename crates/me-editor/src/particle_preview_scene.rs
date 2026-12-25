@@ -178,10 +178,12 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
             let references = two_d.map_or_else(Vec::new, |config| references(app, config));
             let record_id = app.world.get::<SceneRecordId>(entity).map(|record| record.0);
             let order = app.world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0);
-            let previous = preview.target.as_mut();
-            if let Some(target) = previous && target.same_context(entity, pose, has_pose, active, dt)
+            if let Some(target) = &preview.target && target.same_context(entity, has_pose, active, dt)
                 && target.config.two_d() == two_d && same_3d_config(target.config.three_d(), three_d)
+                && (three_d.is_some() || target.same_pose(pose))
                 && target.references == references && (references.is_empty() || target.order == order) {
+                if !target.same_pose(pose) { preview.sync_3d_pose(pose, order); }
+                let target = preview.target.as_mut().unwrap();
                 if target.name != name { target.name = name.to_owned(); }
                 target.record_id = record_id;
             } else {
@@ -239,7 +241,7 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
     preview.update(now, visible, max_steps);
 }
 
-fn same_3d_config(old: Option<&ParticleSystem3D>, new: Option<&ParticleSystem3D>) -> bool {
+pub(super) fn same_3d_config(old: Option<&ParticleSystem3D>, new: Option<&ParticleSystem3D>) -> bool {
     old == new || old.zip(new).is_some_and(|(old, new)| old.validate().is_err() && new.validate().is_err()
         && ron::to_string(old).is_ok_and(|old| ron::to_string(new).is_ok_and(|new| old == new)))
 }

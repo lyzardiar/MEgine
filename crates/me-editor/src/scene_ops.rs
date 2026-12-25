@@ -521,7 +521,7 @@ impl EditorState {
             })
             .flatten();
         self.scene_dirty = true;
-        self.particle_preview.reset_3d_context(app, self.inspected_entity());
+        self.particle_preview.reset_3d_after_history(app, self.inspected_entity());
         self.sync_after_scene_edit(app);
         self.lod_inspector.cancel();
         crate::inspector_2d::adaptive::after_history(self, app);

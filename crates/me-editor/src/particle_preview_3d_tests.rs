@@ -1,6 +1,8 @@
 use super::*;
 use crate::particle_preview::input::Control;
-use me_vfx::ParticleRuntime3D;
+use me_base::{Quat, Vec3};
+use me_scene::transaction::{SceneOp, TransactionBatch};
+use me_vfx::{ParticleRuntime3D, ParticleShape3D, ParticleSimulationSpace};
 
 fn author_config(dt: f64) -> ParticleSystem3D {
     ParticleSystem3D {
@@ -132,6 +134,121 @@ fn p3d_preview_seek_supersedes_and_cancels_without_exposing_work() {
         sync(&mut state, &mut app, now);
         assert_eq!((state.particle_preview.playback(), state.particle_preview.frame(), counts(&state)), (Playback::Paused, 4, (5, 3, 2, 2, 1)));
     }
+}
+
+#[test]
+fn p3d_preview_parent_pose_sync_preserves_play_pause_and_transform_history() {
+    for space in [ParticleSimulationSpace::Local, ParticleSimulationSpace::World] {
+        let (mut state, mut app, entity, now) = world(false);
+        let parent = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+        app.world.entity_mut(entity).insert(ParentEntity(parent));
+        {
+            let mut config = app.world.get_mut::<ParticleSystem3D>(entity).unwrap();
+            config.simulation_space = space;
+            config.play_on_awake = false;
+            config.lifetime = [1.0; 2];
+        }
+        app.tick_edit_only();
+        sync(&mut state, &mut app, now);
+        button(&mut state, &mut app, Control::Step, 230.0);
+        button(&mut state, &mut app, Control::Step, 230.0);
+        let before = completed(&state, &app).particles().next().unwrap();
+        let (ordinal, center, age_ticks) = (before.ordinal, before.center, before.age_ticks);
+        assert!(center.y > 0.0);
+        let stats = counts(&state);
+        let generation = state.particle_preview.generation();
+
+        button(&mut state, &mut app, Control::Play, 230.0);
+        sync(&mut state, &mut app, now);
+        let pose = LocalTransform::from_trs(Vec3::new(8.0, 0.0, 0.0), Quat::from_rotation_z(1.0), Vec3::splat(2.0));
+        assert!(state.commit_transforms(&mut app, [(parent, pose)], "gizmo_transform"));
+        sync(&mut state, &mut app, now);
+        let moved = if space == ParticleSimulationSpace::Local { pose.to_affine().transform_point3(center) } else { center };
+        let expect = |state: &EditorState, app: &App, playback, expected: Vec3| {
+            assert_eq!((state.particle_preview.playback(), state.particle_preview.generation(), completed(state, app).fixed_step, counts(state)),
+                (playback, generation, 2, stats));
+            let particle = completed(state, app).particles().next().unwrap();
+            assert_eq!((particle.ordinal, particle.age_ticks), (ordinal, age_ticks));
+            assert!(particle.center.abs_diff_eq(expected, 0.00001), "{space:?}: {:?}", particle.center);
+        };
+        expect(&state, &app, Playback::Playing, moved);
+
+        button(&mut state, &mut app, Control::Play, 230.0);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("gizmo_transform"));
+        let later = now + Duration::from_secs(2);
+        sync(&mut state, &mut app, later);
+        expect(&state, &app, Playback::Paused, center);
+        assert_eq!(state.redo(&mut app).as_deref(), Some("gizmo_transform"));
+        sync(&mut state, &mut app, later);
+        expect(&state, &app, Playback::Paused, moved);
+        button(&mut state, &mut app, Control::Play, 230.0);
+        sync(&mut state, &mut app, later);
+        sync(&mut state, &mut app, later + Duration::from_millis(17));
+        assert_eq!(completed(&state, &app).fixed_step, 3);
+    }
+}
+
+#[test]
+fn p3d_preview_pose_change_cancels_work_and_same_frame_seek_replays_at_current_pose() {
+    let (mut state, mut app, entity, now) = world(false);
+    go_to(&mut state, &mut app, "F2");
+    sync(&mut state, &mut app, now);
+    let centers = |state: &EditorState, app: &App| completed(state, app).particles().map(|particle| particle.center).collect::<Vec<_>>();
+    let before = centers(&state, &app);
+    assert_eq!(before.len(), 2);
+    let mut controls = EditorInputController::default();
+    let tree = pane_at_height(&state, &mut app, 230.0, 520.0);
+    let [x, y] = mouse_position(&tree, Control::Timeline.id());
+    controls.handle_cursor_moved(x, y, Some(&tree), &mut state, &mut app);
+    controls.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+    controls.handle_cursor_moved(1000.0, 0.0, Some(&tree), &mut state, &mut app);
+    sync(&mut state, &mut app, now);
+    let old_id = state.particle_preview.replay.as_ref().unwrap().id;
+    assert_eq!(state.particle_preview.playback(), Playback::Seeking(MAX_FRAME));
+
+    let offset = Vec3::new(8.0, 0.0, 0.0);
+    *app.world.get_mut::<LocalTransform>(entity).unwrap() = LocalTransform::from_translation(offset);
+    app.tick_edit_only();
+    sync(&mut state, &mut app, now);
+    assert_eq!((state.particle_preview.playback(), completed(&state, &app).fixed_step), (Playback::Paused, 2));
+    assert!(state.particle_preview.replay.is_none());
+    assert!(!input::captured_move(&mut state.particle_preview, x));
+    assert_ne!(state.particle_preview.sequence, old_id.sequence);
+    assert_eq!(centers(&state, &app), before);
+
+    go_to(&mut state, &mut app, "F2");
+    assert_eq!(state.particle_preview.playback(), Playback::Seeking(2));
+    sync(&mut state, &mut app, now);
+    assert_eq!((state.particle_preview.playback(), completed(&state, &app).fixed_step), (Playback::Paused, 2));
+    assert_eq!(centers(&state, &app), before.into_iter().map(|center| center + offset).collect::<Vec<_>>());
+}
+
+#[test]
+fn p3d_preview_emission_settings_reset_the_session() {
+    let (mut state, mut app, entity, now) = world(false);
+    let changes: [fn(&mut ParticleSystem3D); 4] = [
+        |config| config.shape = ParticleShape3D::Sphere { radius: 0.5 },
+        |config| config.spread_degrees = 45.0,
+        |config| config.simulation_space = ParticleSimulationSpace::Local,
+        |config| config.gravity = [0.0, -9.0, 0.0],
+    ];
+    for change in changes {
+        button(&mut state, &mut app, Control::Step, 230.0);
+        go_to(&mut state, &mut app, "F18000");
+        assert_eq!(state.particle_preview.playback(), Playback::Seeking(MAX_FRAME));
+        let generation = state.particle_preview.generation();
+        let mut config = app.world.get::<ParticleSystem3D>(entity).unwrap().clone();
+        change(&mut config);
+        let op = SceneOp::SetParticle3D { entity_bits: entity.to_bits(), settings: Some(Box::new(config)) };
+        assert!(state.commit_tx(&mut app, TransactionBatch { label: "edit_particle_3d".into(), ops: vec![op] }).is_some());
+        sync(&mut state, &mut app, now);
+        assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Ready, 0));
+        assert!(scene_simulation_3d(&state, &app, 0).is_none());
+        assert_ne!(state.particle_preview.generation(), generation);
+    }
+    button(&mut state, &mut app, Control::Step, 230.0);
+    assert_eq!(state.undo(&mut app).as_deref(), Some("edit_particle_3d"));
+    assert_eq!((state.particle_preview.playback(), state.particle_preview.frame()), (Playback::Ready, 0));
 }
 
 #[test]

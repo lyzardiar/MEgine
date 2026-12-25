@@ -1,15 +1,21 @@
-//! Adapt the shared world-space simulation to the selected Scene emitter.
+//! Adapt the shared 3D simulation to the selected Scene emitter.
 
 use super::{ParticlePreview, Target, input::Control, scene::EMITTER};
 use crate::{state::{EditorState, FocusPanel}, theme_ext::pk, workspace::find_rect};
 use me_app::App;
 use me_render::sprite_assets::SpriteReference;
 use me_ui::{UiStyle, UiTree};
-use me_vfx::{EmitterInput3D, ParticleSimulation3D, ParticleSystem3D};
+use me_vfx::{EmitterInput3D, ParticleDiagnostic3D, ParticleSimulation3D, ParticleSystem3D};
 use std::cell::{Cell, RefCell};
 
-fn input<'a>(target: &Target, config: &'a ParticleSystem3D) -> EmitterInput3D<'a> {
-    EmitterInput3D { key: EMITTER, hierarchy_order: target.order, hierarchy_active: target.active, config, world_transform: target.pose }
+fn sync_input(sim: &mut ParticleSimulation3D, target: &Target, config: &ParticleSystem3D) {
+    let config = ParticleSystem3D { play_on_awake: false, ..config.clone() };
+    sim.sync_inputs([EmitterInput3D { key: EMITTER, hierarchy_order: target.order, hierarchy_active: target.active, config: &config, world_transform: target.pose }]);
+}
+
+pub(super) fn sync_pose(sim: &mut ParticleSimulation3D, target: &Target, config: &ParticleSystem3D) -> Option<String> {
+    sync_input(sim, target, config);
+    sim.emitter(EMITTER)?.diagnostic.filter(|diagnostic| matches!(diagnostic, ParticleDiagnostic3D::InvalidTransform)).map(ToString::to_string)
 }
 
 pub(super) fn validate(target: &Target, config: &ParticleSystem3D) -> Option<String> {
@@ -21,15 +27,13 @@ pub(super) fn validate(target: &Target, config: &ParticleSystem3D) -> Option<Str
         Ok(sim) => sim,
         Err(error) => return Some(error.to_string()),
     };
-    let config = ParticleSystem3D { play_on_awake: false, ..config.clone() };
-    sim.sync_inputs([input(target, &config)]);
+    sync_input(&mut sim, target, config);
     sim.emitter(EMITTER)?.diagnostic.map(ToString::to_string)
 }
 
 pub(super) fn simulation(target: &Target, config: &ParticleSystem3D) -> ParticleSimulation3D {
     let mut sim = ParticleSimulation3D::new_preview(target.dt).expect("validated preview step");
-    let config = ParticleSystem3D { play_on_awake: false, ..config.clone() };
-    sim.sync_inputs([input(target, &config)]);
+    sync_input(&mut sim, target, config);
     assert!(sim.play(EMITTER), "validated preview emitter starts at F0");
     sim
 }

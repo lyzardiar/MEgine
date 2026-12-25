@@ -75,9 +75,12 @@ struct Target {
 }
 
 impl Target {
-    fn same_context(&self, entity: Entity, pose: Mat4, has_pose: bool, active: bool, dt: f64) -> bool {
+    fn same_context(&self, entity: Entity, has_pose: bool, active: bool, dt: f64) -> bool {
         self.entity == entity && self.active == active && self.has_pose == has_pose && self.dt.to_bits() == dt.to_bits()
-            && self.pose.to_cols_array().map(f32::to_bits) == pose.to_cols_array().map(f32::to_bits)
+    }
+
+    fn same_pose(&self, pose: Mat4) -> bool {
+        self.pose.to_cols_array().map(f32::to_bits) == pose.to_cols_array().map(f32::to_bits)
     }
 
     fn kind(&self) -> PreviewKind {
@@ -135,12 +138,13 @@ struct CompletedFrame {
     simulation: Simulation,
     frame: u64,
     seeds: SessionSeeds,
+    static_pose: bool,
     quads: [OnceCell<Vec<ParticleQuad2D>>; 3],
 }
 
 impl CompletedFrame {
     fn new(simulation: Simulation, frame: u64, seeds: SessionSeeds) -> Rc<Self> {
-        Rc::new(Self { simulation, frame, seeds, quads: Default::default() })
+        Rc::new(Self { simulation, frame, seeds, static_pose: true, quads: Default::default() })
     }
 }
 
@@ -210,6 +214,13 @@ impl ParticlePreview {
         }
     }
 
+    pub(crate) fn reset_3d_after_history(&mut self, app: &me_app::App, entity: Option<Entity>) {
+        let Some(target) = &self.target else { return; };
+        let Some(config) = target.config.three_d() else { return; };
+        let current = entity.filter(|&entity| entity == target.entity).and_then(|entity| app.world.get::<ParticleSystem3D>(entity));
+        if !scene::same_3d_config(Some(config), current) { self.reset_session(); }
+    }
+
     pub(crate) fn is_3d(&self) -> bool {
         self.target.as_ref().is_some_and(|target| target.kind() == PreviewKind::ThreeD)
     }
@@ -221,7 +232,7 @@ impl ParticlePreview {
             if old_config.flipbook == next_config.flipbook || next.error.is_some() { return false; }
             let config = ParticleSystem2D { flipbook: next_config.flipbook.clone(), ..old_config.clone() };
             next.references == old.references && (next.references.is_empty() || next.order == old.order)
-                && next_config == &config && next.same_context(old.entity, old.pose, old.has_pose, old.active, old.dt)
+                && next_config == &config && next.same_context(old.entity, old.has_pose, old.active, old.dt) && next.same_pose(old.pose)
         });
         let resume = self.completed.as_ref().filter(|_| flipbook_edit).map(|frame| (self.axis_frame(), frame.seeds));
         let contacts = self.input.contacts;
@@ -236,6 +247,29 @@ impl ParticlePreview {
         if let Some((frame, seeds)) = resume {
             self.completed = Some(CompletedFrame::new(Simulation::new(self.target.as_ref().unwrap(), seeds), 0, seeds));
             self.seek_completed(frame);
+        }
+    }
+
+    fn sync_3d_pose(&mut self, pose: Mat4, order: u32) {
+        self.cancel_pending();
+        // A drag can retain a frame from the previous pose for Escape.
+        self.input.hide();
+        let target = self.target.as_mut().unwrap();
+        target.pose = pose;
+        target.order = order;
+        let config = target.config.three_d().unwrap();
+        let error = if let Some(completed) = &mut self.completed {
+            let completed = Rc::get_mut(completed).expect("exclusive live preview");
+            let Simulation::ThreeD(sim) = &mut completed.simulation else { unreachable!() };
+            completed.static_pose &= completed.frame == 0;
+            three_d::sync_pose(sim, target, config)
+        } else {
+            three_d::validate(target, config)
+        };
+        if target.error != error {
+            target.error = error;
+            let target = self.target.take();
+            self.replace_target(target);
         }
     }
 
@@ -405,8 +439,9 @@ impl ParticlePreview {
         self.cancel_pending();
         self.mode = Playback::Paused;
         self.extend_axis(u64::from(frame));
-        if self.frame() == u64::from(frame) { return; }
-        let seeds = self.completed.as_ref().unwrap().seeds;
+        let completed = self.completed.as_ref().unwrap();
+        if completed.frame == u64::from(frame) && completed.static_pose { return; }
+        let seeds = completed.seeds;
         self.replay = Some(Replay {
             id: RequestId { generation: self.generation, sequence: self.sequence },
             target: frame, simulated: 0, simulation: Simulation::new(self.target.as_ref().unwrap(), seeds), seeds,
