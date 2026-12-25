@@ -1,6 +1,7 @@
 //! Transactional edits for authored 2D lighting.
 
 use super::{CanvasComponentEdit, InverseOp, SceneOp, TxError};
+use crate::prefab_diff::authoring_2d;
 use bevy_ecs::prelude::*;
 use me_ecs::{LocalTransform, WorldTransform};
 use me_render::{Light2D, LightMode2D, ShadowCaster2D, SpriteRenderer};
@@ -81,6 +82,7 @@ impl<'a> LightingOp<'a> {
         let entity = self.entity()?;
         let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(self.entity_bits))?;
         self.validate_presence(self.edit.kind().exists(live))?;
+        if let LightingEdit::Light(value) = &self.edit { authoring_2d::validate_light(live.get::<Light2D>(), *value)?; }
         let mut live = world.entity_mut(entity);
         match self.edit {
             LightingEdit::Light(value) => Ok(exchange_component(live, &CanvasComponentEdit::Light2D(value.cloned()))),
@@ -98,15 +100,29 @@ impl<'a> LightingOp<'a> {
 pub(super) struct LightingDryRun {
     removed: HashSet<Entity>,
     presence: HashMap<(Entity, ComponentKind), bool>,
+    lights: HashMap<Entity, Option<Light2D>>,
 }
 
 impl LightingDryRun {
     pub(super) fn despawn(&mut self, entity: Entity) { self.removed.insert(entity); }
 
+    pub(super) fn light<'a>(&'a self, world: &'a World, entity: Entity) -> Option<&'a Light2D> {
+        self.lights.get(&entity).map(Option::as_ref).unwrap_or_else(|| world.get::<Light2D>(entity))
+    }
+
+    pub(super) fn set_light(&mut self, entity: Entity, light: Option<Light2D>) { self.lights.insert(entity, light); }
+
+    pub(super) fn stage_light(&mut self, world: &World, entity: Entity, light: Option<&Light2D>) -> Result<bool, TxError> {
+        let previous = self.light(world, entity);
+        authoring_2d::validate_light(previous, light)?;
+        let changed = !authoring_2d::same_light_value(previous, light);
+        self.set_light(entity, light.cloned());
+        Ok(changed)
+    }
+
     pub(super) fn canvas_edit(&mut self, entity: Entity, component: &CanvasComponentEdit) {
         let (kind, exists) = match component {
             CanvasComponentEdit::Sprite(value) => (ComponentKind::Sprite, value.is_some()),
-            CanvasComponentEdit::Light2D(value) => (ComponentKind::Light, value.is_some()),
             CanvasComponentEdit::ShadowCaster2D(value) => (ComponentKind::Caster, value.is_some()),
             _ => return,
         };
@@ -117,6 +133,11 @@ impl LightingDryRun {
         let entity = op.entity()?;
         if self.removed.contains(&entity) { return Err(TxError::UnknownEntity(op.entity_bits)); }
         let live = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(op.entity_bits))?;
+        if let LightingEdit::Light(value) = &op.edit {
+            op.validate_presence(self.light(world, entity).is_some())?;
+            self.stage_light(world, entity, *value)?;
+            return Ok(());
+        }
         let kind = op.edit.kind();
         let exists = self.presence.get(&(entity, kind)).copied().unwrap_or_else(|| kind.exists(live));
         op.validate_presence(exists)?;

@@ -242,12 +242,14 @@ const CORE: &[Component] = &[
         edge_enabled, edge_color, edge_width, edge_offset, edge_uv_mode, miter_limit, sorting_layer, order_in_layer, light_mode;
         sprite!(sprite_shape_2d, "fill_sprite" => fill_sprite_guid, fill_sprite_path, fill_sprite_slice_id),
         sprite!(sprite_shape_2d, "edge_sprite" => edge_sprite_guid, edge_sprite_path, edge_sprite_slice_id)),
+    component!(line_renderer_2d: enabled, points, closed, width, color, sorting_layer, order_in_layer;),
     component!(trail_renderer_2d: enabled, min_sample_distance, lifetime_seconds, teleport_distance, head_width, tail_width, head_color, tail_color, max_samples, sorting_layer, order_in_layer;),
     component!(sorting_group: enabled, sorting_layer, order_in_layer, sort_at_root;),
     component!(sprite_mask_2d: enabled, sprite_guid, sprite_path, sprite_slice_id, alpha_cutoff, flip_x, flip_y, range_enabled;
         field!(sprite_mask_2d, "sprite_mask_2d.lower.sorting_layer" => lower.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.lower.order_in_layer" => lower.order_in_layer),
         field!(sprite_mask_2d, "sprite_mask_2d.upper.sorting_layer" => upper.sorting_layer), field!(sprite_mask_2d, "sprite_mask_2d.upper.order_in_layer" => upper.order_in_layer)),
-    component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
+    component!(rigid_body_2d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep, interpolation;),
+    super::authoring_2d::ONE_WAY,
     component!(fixed_joint_2d: enabled, connected_body, collide_connected, auto_configure_connected_anchor, local_anchor_a, local_anchor_b, reference_angle_deg;),
     component!(hinge_joint_2d: enabled, connected_body, collide_connected, auto_configure_connected_anchor, local_anchor_a, local_anchor_b,
         reference_angle_deg, use_limits, limits, use_motor, motor;),
@@ -275,13 +277,15 @@ const CORE: &[Component] = &[
     component!(area_directional_force_2d: enabled, direction_degrees, force_newtons, affected_layers;),
     component!(composite_collider_2d: enabled, friction, restitution, collision_mask;),
     component!(composite_member_2d: group;),
-    component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength;),
+    Component { whole: super::authoring_2d::LIGHT_WHOLE,
+        ..component!(light_2d: enabled, kind, color, intensity, target_sorting_layers, inner_radius, outer_radius, falloff_exponent, shadows_enabled, shadow_strength; super::authoring_2d::LIGHT) },
     component!(shadow_caster_2d: enabled, shape, self_shadows, target_sorting_layers;),
     component!(particle_system_2d: enabled, play_on_awake, duration, looping, prewarm, rate_per_second, bursts, max_particles, ring_buffer, shape, direction_degrees,
         start_speed, lifetime, acceleration, start_size, size_curve, start_color, color_gradient, seed, simulation_space, sorting_layer,
         order_in_layer, sort_mode, blend_mode, light_mode, trigger_only; sprite!(particle_system_2d),
         field!(particle_system_2d, crate::particle_references::COLLISION => sub_emitters.on_collision),
         field!(particle_system_2d, crate::particle_references::LIFETIME => sub_emitters.on_lifetime_end),
+        field!(particle_system_2d, PrefabParticleField::Collision.key() => collision),
         field!(particle_system_2d, PrefabParticleField::Flipbook.key() => flipbook),
         field!(particle_system_2d, PrefabParticleField::Noise.key() => noise),
         field!(particle_system_2d, PrefabParticleField::LimitVelocity.key() => limit_velocity),
@@ -366,7 +370,11 @@ const CANVAS: &[Component] = &[
 pub(super) fn components() -> impl Iterator<Item = &'static Component> { CORE.iter().chain(CANVAS) }
 
 pub(super) fn field(key: &str) -> Option<&'static Field> {
-    HEADER.iter().chain(components().flat_map(|component| std::iter::once(&component.whole).chain(component.fields))).find(|field| field.key == key)
+    static FIELDS: std::sync::LazyLock<std::collections::HashMap<&str, &Field>> = std::sync::LazyLock::new(|| {
+        HEADER.iter().chain(components().flat_map(|component| std::iter::once(&component.whole).chain(component.fields)))
+            .map(|field| (field.key, field)).collect()
+    });
+    FIELDS.get(key).copied()
 }
 
 fn render_texture_value(reference: &me_asset::RenderTextureRef) -> Result<Value, Error> {

@@ -7,6 +7,8 @@ use super::sorting_group_transaction::SortingGroupDryRun;
 use super::lighting_transaction::LightingDryRun;
 use super::physics_3d_transaction::Physics3DDryRun;
 use super::sprite_shape_transaction::{Edit as SpriteShapeEdit, Preview as SpriteShapePreview};
+use crate::prefab_diff::{self, authoring_2d};
+use me_physics::OneWayPlatform2D;
 
 fn is_tile_patch(op: &SceneOp) -> bool { matches!(op, SceneOp::PatchTileCells { .. }) }
 
@@ -29,8 +31,9 @@ impl TransactionLog {
         let mut staged_shapes = SpriteShapePreview::default();
         let mut staged_images = HashMap::<Entity, Option<&crate::UiImage>>::new();
         let mut staged_text = HashMap::<Entity, Option<&crate::UiText>>::new();
-        let mut staged_lines = HashMap::<Entity, Option<&me_render::LineRenderer2D>>::new();
+        let mut staged_lines = HashMap::<Entity, Option<std::borrow::Cow<'_, me_render::LineRenderer2D>>>::new();
         let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
+        let mut staged_platforms = HashMap::<Entity, Option<OneWayPlatform2D>>::new();
         let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
@@ -226,8 +229,9 @@ impl TransactionLog {
                     let result = validate_line_renderer_2d(world, *entity_bits, value.as_deref()).and_then(|entity| {
                         if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
                         let next = value.as_deref();
-                        let previous = staged_lines.insert(entity, next).unwrap_or_else(|| world.get::<me_render::LineRenderer2D>(entity));
+                        let previous = staged_lines.get(&entity).map_or_else(|| world.get::<me_render::LineRenderer2D>(entity), Option::as_deref);
                         mutations += usize::from(previous != next);
+                        staged_lines.insert(entity, next.map(std::borrow::Cow::Borrowed));
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
@@ -320,6 +324,43 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
+                SceneOp::SetPrefabField { entity_bits, field_key, value } if matches!(field_key.split('.').next(),
+                    Some("one_way_platform_2d" | "light_2d" | "line_renderer_2d" | "particle_system_2d" | "rigid_body_2d")) => {
+                    let result = prefab_transaction::validate_command(world, op).and_then(|()| {
+                        let entity = entity_from_bits(*entity_bits)?;
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let mut before = crate::format::capture_document_record(world, entity).ok_or(TxError::UnknownEntity(*entity_bits))?;
+                        if let Some(platform) = staged_platforms.get(&entity) {
+                            before.one_way_platform_2d = *platform;
+                            before.one_way_platform_2d_source = None;
+                        }
+                        before.light_2d = lighting.light(world, entity).cloned();
+                        if let Some(line) = staged_lines.get(&entity) { before.line_renderer_2d = line.as_deref().cloned(); }
+                        if let Some(particle) = staged_particles.get(&entity) { before.particle_system_2d.clone_from(particle); }
+                        let key = field_key.parse::<prefab_diff::PrefabFieldId>()?;
+                        let after = prefab_diff::staged_field(&before, &key, value.as_ref(), true)?;
+                        let changed = prefab_diff::track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change;
+                        match key.component_key() {
+                            Some("one_way_platform_2d") => { staged_platforms.insert(entity, crate::format::one_way::authoring_value(&after)); }
+                            Some("light_2d") => lighting.set_light(entity, after.light_2d),
+                            Some("line_renderer_2d") => { staged_lines.insert(entity, after.line_renderer_2d.map(std::borrow::Cow::Owned)); }
+                            Some("particle_system_2d") => {
+                                if let Some(next) = &after.particle_system_2d {
+                                    next.validate().map_err(|source| TxError::InvalidParticleSettings { entity: *entity_bits, source })?;
+                                    crate::particle_references::validate_edit(world, entity, before.particle_system_2d.as_ref(), next,
+                                        |target| staged_particles.get(&target).map_or_else(|| world.get::<me_vfx::ParticleSystem2D>(target), Option::as_ref))?;
+                                }
+                                staged_particles.insert(entity, after.particle_system_2d);
+                            }
+                            _ => {}
+                        }
+                        Ok(changed)
+                    });
+                    match result {
+                        Ok(changed) => mutations += usize::from(changed),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
                 SceneOp::SetPrefabField { .. } | SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. }
                 | SceneOp::RevertPrefabInstance { .. } | SceneOp::RevertPrefabInstanceWithOrigin { .. } | SceneOp::UnpackPrefabInstance { .. } => {
                     mutations += 1;
@@ -359,6 +400,26 @@ impl TransactionLog {
                 SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => {
                     mutations += 1;
                     if let Err(err) = sprite_skin_2d_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetCanvasComponent { entity_bits, component } if matches!(component.as_ref(), CanvasComponentEdit::OneWayPlatform2D(_) | CanvasComponentEdit::Light2D(_)) => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        match component.as_ref() {
+                            CanvasComponentEdit::OneWayPlatform2D(value) => {
+                                let previous = staged_platforms.entry(entity).or_insert_with(|| world.get::<OneWayPlatform2D>(entity).copied());
+                                authoring_2d::validate_platform(*previous, *value)?;
+                                let changed = !authoring_2d::same_platform_value(*previous, *value);
+                                *previous = *value;
+                                Ok(changed)
+                            }
+                            CanvasComponentEdit::Light2D(value) => lighting.stage_light(world, entity, value.as_ref()),
+                            _ => unreachable!(),
+                        }
+                    });
+                    match result {
+                        Ok(changed) => mutations += usize::from(changed),
+                        Err(error) => errors.push(error.to_string()),
+                    }
                 }
                 SceneOp::SetCanvasComponent { entity_bits, component } => {
                     mutations += 1;

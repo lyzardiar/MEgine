@@ -21,10 +21,12 @@ pub enum PrefabParticleField {
     Trails,
     #[serde(rename = "particle_system_2d.limit_velocity")]
     LimitVelocity,
+    #[serde(rename = "particle_system_2d.collision")]
+    Collision,
 }
 
 impl PrefabParticleField {
-    pub const ALL: [Self; 6] = [Self::Sprite, Self::Flipbook, Self::Noise, Self::Prewarm, Self::Trails, Self::LimitVelocity];
+    pub const ALL: [Self; 7] = [Self::Sprite, Self::Flipbook, Self::Noise, Self::Prewarm, Self::Trails, Self::LimitVelocity, Self::Collision];
 
     pub const fn key(self) -> &'static str {
         match self {
@@ -34,6 +36,7 @@ impl PrefabParticleField {
             Self::Prewarm => "particle_system_2d.prewarm",
             Self::Trails => "particle_system_2d.trails",
             Self::LimitVelocity => "particle_system_2d.limit_velocity",
+            Self::Collision => "particle_system_2d.collision",
         }
     }
 
@@ -44,6 +47,7 @@ impl PrefabParticleField {
             Self::Prewarm => a.prewarm == b.prewarm,
             Self::Trails => a.trails == b.trails,
             Self::LimitVelocity => a.limit_velocity == b.limit_velocity,
+            Self::Collision => a.collision == b.collision,
             Self::Flipbook => {
                 let (a, b) = (&a.flipbook, &b.flipbook);
                 a.enabled == b.enabled && a.mode == b.mode && a.start_phase == b.start_phase && a.wrap == b.wrap
@@ -66,6 +70,7 @@ impl PrefabParticleField {
             Self::Prewarm => to.prewarm = from.prewarm,
             Self::Trails => to.trails.clone_from(&from.trails),
             Self::LimitVelocity => to.limit_velocity = from.limit_velocity,
+            Self::Collision => to.collision = from.collision,
         }
     }
 }
@@ -134,7 +139,7 @@ impl PrefabAsset {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use me_vfx::{ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
+    use me_vfx::{ParticleFlipbookFrame2D, ParticleFlipbookMode2D, ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
 
     #[test]
     fn particle_prefab_flipbook_overrides_are_compound_and_undoable() {
@@ -185,5 +190,45 @@ mod tests {
         assert_eq!(PrefabParticleField::Flipbook.key(), "particle_system_2d.flipbook");
         let key = ron::to_string(&PrefabParticleField::Flipbook).unwrap();
         assert_eq!(ron::from_str::<PrefabParticleField>(&key).unwrap(), PrefabParticleField::Flipbook);
+    }
+
+    #[test]
+    fn particle_prefab_collision_override_is_validated_and_keeps_sub_emitter_slot() {
+        let mut prefab: PrefabAsset = ron::from_str(r#"(
+            schema_version: 20, name: "Particle",
+            entities: [(stable_id: 42, name: "Emitter", tag: "", parent_id: None,
+                translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+                particle_system_2d: Some(()),
+            )],
+        )"#).unwrap();
+        let field = PrefabParticleField::Collision;
+        let source = prefab.entities[0].particle_system_2d.as_ref().unwrap().clone();
+        let mut instance = source.clone();
+        instance.sub_emitters.on_collision = Some(ParticleSubEmitterSlot2D::new(ParticleSubEmitterTarget2D::Missing(83)));
+        assert!(prefab.particle_overrides(42, &instance).unwrap().is_empty());
+        instance.collision.enabled = true;
+        instance.collision.restitution = 1.25;
+        assert!(matches!(prefab.apply_particle_override(42, field, &instance), Err(PrefabParticleOverrideError::InvalidParticle(_))));
+        assert_eq!(prefab.entities[0].particle_system_2d.as_ref(), Some(&source));
+        instance.collision.restitution = 0.75;
+        assert_eq!(prefab.particle_overrides(42, &instance).unwrap(), [field]);
+
+        let mut world = World::new();
+        let entity = world.spawn(instance.clone()).id();
+        let mut log = TransactionLog::default();
+        assert_ne!(prefab.revert_particle_override(42, field, &mut world, entity, &mut log).unwrap(), NOOP_TRANSACTION_ID);
+        let reverted = ParticleSystem2D { collision: source.collision, ..instance.clone() };
+        assert_eq!(world.get::<ParticleSystem2D>(entity), Some(&reverted));
+        assert_eq!(prefab.revert_particle_override(42, field, &mut world, entity, &mut log).unwrap(), NOOP_TRANSACTION_ID);
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(entity), Some(&instance));
+        log.redo(&mut world).unwrap();
+        assert_eq!(world.get::<ParticleSystem2D>(entity), Some(&reverted));
+
+        assert!(prefab.apply_particle_override(42, field, &instance).unwrap());
+        assert_eq!(prefab.entities[0].particle_system_2d, Some(ParticleSystem2D { collision: instance.collision, ..source }));
+        assert!(!prefab.apply_particle_override(42, field, &instance).unwrap());
+        assert_eq!(field.key(), "particle_system_2d.collision");
+        assert_eq!(ron::from_str::<PrefabParticleField>(&ron::to_string(&field).unwrap()).unwrap(), field);
     }
 }

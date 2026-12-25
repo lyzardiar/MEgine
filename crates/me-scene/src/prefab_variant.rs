@@ -137,6 +137,7 @@ impl PrefabVariantDocument {
             }
             if let Some(position) = position {
                 prefab_diff::validate_physics(&template.entities[position], &record).map_err(|error| field_error(id, "physics", error))?;
+                prefab_diff::validate_authored_changes(&template.entities[position], &record).map_err(|error| field_error(id, "component", error))?;
                 prefab_diff::normalize(&mut record);
                 if id == root && let Some(rect) = &mut record.rect_transform {
                     rect.anchored_position = template.entities[position].rect_transform.map_or([0.0; 2], |rect| rect.anchored_position);

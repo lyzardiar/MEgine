@@ -7,6 +7,7 @@ use std::{collections::{BTreeSet, HashMap}, fmt, str::FromStr};
 mod canonical;
 mod fields;
 mod aspect_ratio;
+pub(crate) mod authoring_2d;
 mod graphic_effects;
 pub(crate) mod nav_agent;
 mod nav_link;
@@ -256,10 +257,22 @@ pub(crate) fn validate_physics(before: &EntityRecord, after: &EntityRecord) -> R
     crate::transaction::validate_prefab_physics(before, after).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))
 }
 
+pub(crate) fn validate_authored_changes(before: &EntityRecord, after: &EntityRecord) -> Result<(), PrefabDiffError> {
+    authoring_2d::validate(before, after)?;
+    if let Some(line) = &after.line_renderer_2d && before.line_renderer_2d.as_ref() != Some(line) {
+        line.validate().map_err(PrefabDiffError::InvalidValue)?;
+    }
+    if let Some(particle) = &after.particle_system_2d && before.particle_system_2d.as_ref().is_none_or(|old| old.collision != particle.collision) {
+        particle.validate().map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
+    }
+    Ok(())
+}
+
 pub(crate) fn staged_field(record: &EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<EntityRecord, PrefabDiffError> {
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
     if authored {
+        validate_authored_changes(record, &edited)?;
         nav_agent::validate(record.nav_agent_3d, edited.nav_agent_3d)?;
         if matches!(key.as_str(), aspect_ratio::COMPONENT_KEY | aspect_ratio::RATIO_KEY)
             && edited.aspect_ratio_fitter.is_some_and(|fitter| fitter.validated_ratio().is_none()) {

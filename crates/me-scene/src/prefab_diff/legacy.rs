@@ -45,8 +45,20 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
             "fixed_joint_2d" | "hinge_joint_2d" | "rigid_body_3d" | "collider_3d" => 27,
             // The two v27 binary layouts could store links or 3D joints, never both.
             "fixed_joint_3d" | "hinge_joint_3d" => 28,
-            "nav_agent_3d" => 62,
+            "nav_agent_3d" | "line_renderer_2d" => 62,
+            "one_way_platform_2d" => 80,
             "collider_material_3d" => 81,
+            "rigid_body_2d" | "particle_system_2d" | "light_2d" => {
+                // Presence was already tracked. A default in an older layout is not an authored leaf.
+                if !keys.contains(key) && (component.present)(instance) && (component.present)(source) {
+                    for field in component.fields {
+                        if stored_leaf(instance, field.key, schema) && (field.read)(instance)? != (field.read)(source)? {
+                            keys.insert(field.key.into());
+                        }
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         if keys.contains(key) { continue; }
@@ -61,4 +73,13 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
         }
     }
     Ok(())
+}
+
+fn stored_leaf(local: &EntityRecord, key: &str, schema: u32) -> bool {
+    match key {
+        "rigid_body_2d.interpolation" => schema >= 45 || local.rigid_body_2d.is_some_and(|body| body.interpolation != Default::default()),
+        "light_2d.height" => schema >= 26 || local.light_2d.as_ref().is_some_and(|light| light.height != 1.0),
+        "particle_system_2d.collision" => schema >= 33 || local.particle_system_2d.as_ref().is_some_and(|particle| !particle.collision.is_default()),
+        _ => false,
+    }
 }

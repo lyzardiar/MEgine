@@ -2,12 +2,12 @@ use super::EntityRecord;
 use me_physics::OneWayPlatform2D;
 use serde::{Serialize, Serializer};
 
-pub(super) fn authoring_value(record: &EntityRecord) -> Option<OneWayPlatform2D> {
+pub(crate) fn authoring_value(record: &EntityRecord) -> Option<OneWayPlatform2D> {
     let value = record.one_way_platform_2d?;
     Some(record.one_way_platform_2d_source.filter(|source| source.sanitized() == value).unwrap_or(value))
 }
 
-pub(super) fn normalize_record(record: &mut EntityRecord) {
+pub(crate) fn normalize_record(record: &mut EntityRecord) {
     let value = authoring_value(record);
     record.one_way_platform_2d_source = value.filter(|value| !value.has_valid_local_up()
         || !(1.0..=180.0).contains(&value.surface_arc_deg) || !(0.0..=4.0).contains(&value.max_penetration));

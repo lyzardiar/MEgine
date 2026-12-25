@@ -172,7 +172,7 @@ mod content_fit_tests;
 mod navigation_tests;
 #[cfg(test)]
 mod physics_tests;
-mod one_way;
+pub(crate) mod one_way;
 #[cfg(test)]
 mod one_way_tests;
 #[cfg(test)]

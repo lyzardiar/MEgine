@@ -1,6 +1,6 @@
 //! Apply authored record changes to live entities while retaining their handles.
 
-use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, SceneRecordData, camera_follow, camera_stack, canvas_bindings, composite_2d, lod_group, snapshot_record, spawn::materialize_mesh};
+use super::{EntityRecord, SceneActive, SceneLayer, SceneName, SceneStatic, SceneTag, SceneFormatError, camera_follow, camera_stack, canvas_bindings, composite_2d, lod_group, snapshot_record, spawn::materialize_mesh};
 use crate::{CanvasScaler, MeshTextureRefs, PhysicsMaterial2DPaths, PrefabInstanceNode, PrefabSourceRegistry, PrefabSourceState, RuntimeAnimationTarget2D, UiCanvas, prefab_diff::mesh_texture_identity};
 use crate::record_keys::record_id;
 use bevy_ecs::prelude::*;
@@ -10,9 +10,15 @@ use me_render::{DirectionalLight, LightMode2D, MeshRenderer, PointLight};
 use me_script::model::{ScriptComponents, ScriptEntityRef};
 use std::collections::{HashMap, HashSet};
 
-pub(crate) fn capture_document_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
-    let mut query = world.query::<SceneRecordData>();
-    let row = query.get(world, entity).ok()?;
+pub(crate) fn capture_document_record(world: &World, entity: Entity) -> Option<EntityRecord> {
+    // A dry-run cannot register components. An optional component may never have existed in this World.
+    let e = world.get_entity(entity).ok()?;
+    let row = (entity, e.get::<SceneName>(), e.get::<SceneTag>(), e.get::<SceneActive>(), e.get::<SceneLayer>(), e.get::<SceneStatic>(),
+        e.get::<ParentEntity>(), e.get::<LocalTransform>(), e.get::<MeshRenderer>(), e.get::<super::Camera3D>(), e.get::<DirectionalLight>(),
+        e.get::<PointLight>(), e.get::<SiblingIndex>(), e.get::<super::SiblingOrdinal>(),
+        (e.get::<super::SpriteRenderer>(), e.get::<super::RectTransform>(), e.get::<UiCanvas>(), e.get::<CanvasScaler>(), e.get::<super::UiImage>(),
+            e.get::<super::UiText>(), e.get::<super::UiButton>(), e.get::<super::AnimationPlayer2D>(), e.get::<super::UiLayoutGroup>(),
+            e.get::<super::UiLayoutElement>(), e.get::<super::RectMask2D>(), e.get::<super::ScrollRect>(), e.get::<super::UiInputField>()));
     Some(snapshot_record(world, row, &record_id, |parent| world.get::<LocalTransform>(parent).map(|_| record_id(world, parent))).1)
 }
 
@@ -254,7 +260,9 @@ pub(crate) fn apply_record_patch(
         put(&mut owner, after.ui_canvas_group.map(crate::CanvasGroup::normalized));
     }
     component!(ui_toggle_group);
-    component!(light_2d);
+    if !crate::prefab_diff::authoring_2d::same_platform(before, after) { put(&mut owner, super::one_way::authoring_value(after)); }
+    if !crate::prefab_diff::authoring_2d::same_light(before, after) { put(&mut owner, after.light_2d.clone()); }
+    component!(line_renderer_2d);
     component!(shadow_caster_2d);
     component!(particle_system_2d);
     component!(particle_system_3d);

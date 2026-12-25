@@ -591,6 +591,7 @@ fn validate_scope(before: &PrefabAsset, after: &PrefabAsset, items: &[PrefabAppl
     let identity = before.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
     for (old, new) in before.entities.iter().zip(&after.entities) {
         crate::prefab_diff::validate_physics(old, new)?;
+        crate::prefab_diff::validate_authored_changes(old, new)?;
         crate::prefab_diff::nav_agent::validate(old.nav_agent_3d, new.nav_agent_3d)?;
         let actual = diff_prefab_instance(new, Some(old), &identity)?;
         let expected: Vec<_> = items.iter().filter(|item| item.source_entity_id == old.stable_id).collect();

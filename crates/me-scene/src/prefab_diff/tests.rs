@@ -39,7 +39,49 @@ fn prefab_v27_link_cannot_have_removed_a_3d_joint() {
 }
 
 #[test]
+fn prefab_legacy_recovers_only_stored_2d_fields_and_component_presence() {
+    use me_physics::{RigidBody2D, RigidBodyInterpolation2D};
+    use me_render::{Light2D, LineRenderer2D};
+    use me_vfx::ParticleSystem2D;
+    let mut base = record(1, "Root", "");
+    base.light_2d = Some(Light2D::default());
+    base.rigid_body_2d = Some(RigidBody2D::default());
+    base.particle_system_2d = Some(ParticleSystem2D::default());
+    let mut source = base.clone();
+    source.light_2d.as_mut().unwrap().height = 5.0;
+    source.rigid_body_2d.as_mut().unwrap().interpolation = RigidBodyInterpolation2D::Interpolate;
+    source.particle_system_2d.as_mut().unwrap().collision.enabled = true;
+    source.line_renderer_2d = Some(LineRenderer2D::default());
+    source.one_way_platform_2d = Some(Default::default());
+    for schema in [25, 26, 31, 32, 33, 44, 45, 61, 62, 79, 80, 94] {
+        let mut local = base.clone();
+        linked(&mut local, &PrefabSourceRef::default(), 1, 1);
+        legacy::mark(local.prefab_link.as_mut().unwrap(), schema);
+        merge::inherit(&mut local, &source).unwrap();
+        let expected = [("light_2d.height", 26), ("particle_system_2d.collision", 33), ("rigid_body_2d.interpolation", 45),
+            ("line_renderer_2d", 62), ("one_way_platform_2d", 80)].into_iter().filter_map(|(key, first)| (schema >= first).then(|| key.to_owned())).collect();
+        assert_eq!(keys(&local), &expected, "schema {schema}");
+        assert_eq!(local.line_renderer_2d.is_none(), schema >= 62);
+        assert_eq!(local.one_way_platform_2d.is_none(), schema >= 80);
+        assert_eq!(local.particle_system_2d.as_ref().unwrap().collision.enabled, schema < 33);
+    }
+    let mut local = base.clone();
+    linked(&mut local, &PrefabSourceRef::default(), 1, 1);
+    legacy::mark(local.prefab_link.as_mut().unwrap(), 31);
+    local.light_2d = None;
+    local.particle_system_2d.as_mut().unwrap().collision.radius_scale = 2.0;
+    merge::inherit(&mut local, &source).unwrap();
+    assert_eq!(keys(&local), &BTreeSet::from(["particle_system_2d.collision".into()]));
+    assert_eq!(local.light_2d, source.light_2d);
+}
+
+#[test]
 fn prefab_diff_registry_and_canonical_edit() {
+    let mut registered = BTreeSet::new();
+    for field in fields::HEADER.iter().chain(fields::components().flat_map(|c| std::iter::once(&c.whole).chain(c.fields))) {
+        assert!(registered.insert(field.key), "duplicate field {}", field.key);
+        assert_eq!(fields::field(field.key).unwrap().key, field.key);
+    }
     assert_eq!(fields::components().find(|component| component.whole.key == "mesh").unwrap().fields.len(), 20);
     for valid in ["audio_source", "audio_listener", "audio_source.volume", "audio_listener.enabled",
         "ui_text.line_height_scale", "particle_system_2d.color_gradient", "tilemap.cells", "scripts.17.@enabled",
