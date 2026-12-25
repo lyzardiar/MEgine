@@ -154,6 +154,31 @@ fn script_animator_parameters_replay_startup_and_prefer_live_2d_controller() {
 }
 
 #[test]
+fn script_animator_parameters_reach_new_rebound_and_disabled_players_before_their_first_pose() {
+    let mut app = App::new();
+    app.add_plugin(ScriptPlugin);
+    let reference = ControllerRef { guid: AssetGuid::from_hash(b"live-script-animator"), path: "assets/live.controller.ron".into() };
+    let controller = AnimatorController::default();
+    app.world.spawn(player(&reference));
+    let rebound = app.world.spawn((AnimationPlayer2D::default(), controller.clone(), behavior())).id();
+    begin_animation(&mut app.world, &reference, &controller);
+    app.world.entity_mut(rebound).insert(player(&reference));
+    let added = app.world.spawn((player(&reference), controller.clone(), behavior())).id();
+    start_scripts(&mut app.world);
+    AnimationRuntime2D::refresh(&mut app.world);
+    for actor in [added, rebound] {
+        expect_parameters(&runtime_controller(&mut app.world, actor), i32::MIN, true);
+        app.world.get_mut::<AnimationPlayer2D>(actor).unwrap().enabled = false;
+        AnimationRuntime2D::refresh(&mut app.world);
+        call_canvas_entity_click(&mut app.world, actor, 1);
+        app.world.get_mut::<AnimationPlayer2D>(actor).unwrap().enabled = true;
+        AnimationRuntime2D::refresh(&mut app.world);
+        expect_parameters(&runtime_controller(&mut app.world, actor), i32::MAX, false);
+        assert_eq!(app.world.get::<AnimatorController>(actor).unwrap().parameters, controller.parameters);
+    }
+}
+
+#[test]
 fn script_animator_parameters_clear_startup_on_stop() {
     let mut app = App::new();
     app.add_plugin(ScriptPlugin);

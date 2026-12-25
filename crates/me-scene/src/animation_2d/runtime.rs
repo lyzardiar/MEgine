@@ -36,21 +36,18 @@ pub struct AnimationFrame2D {
     pub tick: Option<f64>,
 }
 
-#[derive(Component)]
-struct StartupAnimatorWrites {
+#[derive(Resource, Default)]
+struct PendingAnimatorWrites(HashMap<Entity, AnimatorWrites>);
+
+struct AnimatorWrites {
     reference: ControllerRef,
     values: HashMap<(String, Discriminant<AnimatorParamValue>), AnimatorParamValue>,
 }
 
-impl StartupAnimatorWrites {
+impl AnimatorWrites {
     fn apply(self, animator: &mut AnimatorController) {
         for ((name, _), value) in self.values { animator.set_parameter(&name, value); }
     }
-}
-
-fn take_startup_animator_writes(world: &mut World) -> Vec<(Entity, StartupAnimatorWrites)> {
-    let owners = world.query_filtered::<Entity, With<StartupAnimatorWrites>>().iter(world).collect::<Vec<_>>();
-    owners.into_iter().filter_map(|entity| world.entity_mut(entity).take::<StartupAnimatorWrites>().map(|writes| (entity, writes))).collect()
 }
 
 #[derive(Resource)]
@@ -108,33 +105,23 @@ impl AnimationRuntime2D {
     /// Start a session and publish F0 immediately, before any input, layout or extraction.
     /// As part of loading, the host validates Sprite sources or performs strict GPU preflight.
     pub fn begin(world: &mut World, assets: AnimationAssets2D) {
-        let startup = take_startup_animator_writes(world);
-        Self::stop(world);
+        if world.contains_resource::<Self>() { Self::stop(world); } else { Self::release_pose(world); }
         SpritePartRuntime2D::begin(world);
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
         let has_event_clips = assets.has_events();
         world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), pending_restarts: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
             pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, prepared_parts: Default::default(),
             initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
-        world.resource_scope(|world, mut runtime: Mut<Self>| {
-            for (entity, input) in startup {
-                let Some(player) = world.get::<AnimationPlayer2D>(entity) else { continue; };
-                if !player.enabled || !matches!(&player.driver, AnimationDriver2D::Animator(reference) if reference == &input.reference) { continue; }
-                let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt, entity);
-                if let Some(animator) = state.animator_mut() {
-                    input.apply(animator);
-                } else if let Some(mut animator) = world.get_mut::<AnimatorController>(entity) {
-                    input.apply(&mut animator);
-                }
-                runtime.players.insert(entity, state);
-            }
-            runtime.publish(world, false, None);
-        });
+        Self::refresh(world);
     }
 
     /// Release the effective channels and discard session clocks and asset data.
     pub fn stop(world: &mut World) {
-        drop(take_startup_animator_writes(world));
+        world.remove_resource::<PendingAnimatorWrites>();
+        Self::release_pose(world);
+    }
+
+    fn release_pose(world: &mut World) {
         world.remove_resource::<QuadVisualOverrides2D>();
         if let Some(session) = world.remove_resource::<Self>() {
             for (channel, value) in session.baselines { channel.write(world, &value); }
@@ -295,30 +282,28 @@ impl AnimationRuntime2D {
     }
 
     pub(crate) fn apply_animator_parameter(world: &mut World, entity: Entity, name: String, value: AnimatorParamValue) {
-        if let Some(player) = world.get::<AnimationPlayer2D>(entity).filter(|player| player.enabled)
+        if let Some(player) = world.get::<AnimationPlayer2D>(entity)
             && let AnimationDriver2D::Animator(reference) = &player.driver
             && (reference.guid != AssetGuid::ZERO || !reference.path.is_empty()) {
-            if let Some(runtime) = world.get_resource::<Self>() {
-                let state = runtime.pending_restarts.get(&entity).or_else(|| runtime.players.get(&entity));
-                if state.is_some_and(|state| state.driver == player.driver && state.animator().is_some()) {
+            let state = world.get_resource::<Self>().and_then(|runtime| runtime.pending_restarts.get(&entity).or_else(|| runtime.players.get(&entity)));
+            if let Some(state) = state.filter(|state| state.driver == player.driver) {
+                if state.animator().is_some() {
+                    if let Some(mut pending) = world.get_resource_mut::<PendingAnimatorWrites>() { pending.0.remove(&entity); }
                     world.resource_mut::<Self>().animator_mut(entity).unwrap().set_parameter(&name, value);
                     return;
                 }
             } else {
+                // Scripts can run before the first pose of the session, a new player or a replacement driver.
                 let reference = reference.clone();
-                let mut owner = world.entity_mut(entity);
-                let mut writes = owner.entry::<StartupAnimatorWrites>().or_insert_with(|| StartupAnimatorWrites { reference: reference.clone(), values: HashMap::new() }).into_mut();
-                if writes.reference != reference {
-                    *writes = StartupAnimatorWrites { reference, values: HashMap::new() };
-                }
-                // Preserve typed writes until the loaded controller can check the parameter name and type.
+                let mut pending = world.get_resource_or_insert_with(PendingAnimatorWrites::default);
+                let writes = pending.0.entry(entity).or_insert_with(|| AnimatorWrites { reference: reference.clone(), values: HashMap::new() });
+                if writes.reference != reference { *writes = AnimatorWrites { reference, values: HashMap::new() }; }
+                // A wrong-type write must not hide a valid value before the controller declares its type.
                 writes.values.insert((name, discriminant(&value)), value);
                 return;
             }
         }
-        if world.get::<StartupAnimatorWrites>(entity).is_some() {
-            world.entity_mut(entity).remove::<StartupAnimatorWrites>();
-        }
+        if let Some(mut pending) = world.get_resource_mut::<PendingAnimatorWrites>() { pending.0.remove(&entity); }
         if let Some(mut animator) = world.get_mut::<AnimatorController>(entity) {
             animator.set_parameter(&name, value);
         }
@@ -343,6 +328,8 @@ impl AnimationRuntime2D {
     fn publish(&mut self, world: &mut World, advance: bool, mut pending: Option<&mut PendingAnimationEvents2D>) {
         if pending.is_some() { crate::record_keys::assign_document_ids(world); }
         let mut pose = AnimationPose2D::default();
+        let mut inputs = world.remove_resource::<PendingAnimatorWrites>();
+        let mut fallback = Vec::new();
         self.players.retain(|entity, _| world.get::<AnimationPlayer2D>(*entity).is_some());
         self.pending_restarts.retain(|entity, state| world.get::<AnimationPlayer2D>(*entity).is_some_and(|player| state.driver == player.driver));
         if world.query::<&AnimationPlayer2D>().iter(world).next().is_some() {
@@ -354,6 +341,11 @@ impl AnimationRuntime2D {
                     fresh = true;
                 } else if fresh { self.players.insert(owner, PlayerState::new(player, &self.assets, self.fixed_dt, owner)); }
                 let state = self.players.get_mut(&owner).unwrap();
+                if let Some(input) = inputs.as_mut().and_then(|pending| pending.0.remove(&owner))
+                    && matches!(&player.driver, AnimationDriver2D::Animator(reference) if reference == &input.reference) {
+                    if let Some(animator) = state.animator_mut() { input.apply(animator); }
+                    else { fallback.push((owner, input)); }
+                }
                 if !player.enabled || state.mode == Playback::Stopped || !ancestry(world, owner).0 {
                     state.frame = None;
                     continue;
@@ -394,6 +386,9 @@ impl AnimationRuntime2D {
             }
         }
 
+        for (owner, input) in fallback {
+            if let Some(mut animator) = world.get_mut::<AnimatorController>(owner) { input.apply(&mut animator); }
+        }
         self.baselines.retain(|channel, baseline| {
             if pose.drives(channel) { return true; }
             channel.write(world, baseline);
