@@ -248,25 +248,102 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.fps_ewma = 144.0;
         editor_state.render_cpu_ms = 2.4;
-        for i in 0..64usize {
-            let phase = i as f32 * 0.24;
-            let sample = 2.2 + (phase.sin() * 0.5 + 0.5) * 4.2 + if i == 38 { 9.8 } else { 0.0 };
-            editor_state.frame_ms_history.push_back(sample);
-            use crate::tool_state::{CpuStageTimes, ProfilerCounters, ProfilerFrameSample};
+        use crate::gpu_profiler_ui as gpu_ui;
+        use crate::profiler_cpu::{Details, Scope};
+        use crate::theme_ext::{hex, pk};
+        use crate::tool_state::{frame_debugger_actions::Target, CpuStageTimes, ProfilerCounters, ProfilerFrameSample};
+        editor_state.tools.gpu_profiler.mode = gpu_ui::Mode::Hardware;
+        editor_state.tools.gpu_profiler.adapter = "Demo GPU (Simulated)".into();
+        for i in 0..crate::tool_state::MAX_PROFILER_FRAMES {
+            let p = i as f32 * 0.14;
+            let hill = |center: f32, width: f32| -> f32 {
+                let d = (i as f32 - center) / width;
+                (-d * d).exp()
+            };
+            let burst_a = hill(148.0, 2.2);
+            let burst_b = hill(238.0, 2.6);
+            let su = 1.35 * burst_a + 2.05 * burst_b;
+            let sui = 3.60 * burst_a + 5.35 * burst_b;
+            let sp = 1.75 * burst_a + 2.55 * burst_b;
+            let sa = 0.35 * burst_a + 0.55 * burst_b;
+            let ss = 2.10 * burst_a + 3.45 * burst_b;
+            let spr = 0.25 * burst_a + 0.40 * burst_b;
+            let upd = (0.88 + 0.22 * (p * 1.1).sin() + 0.08 * (p * 2.7).cos() + su).max(0.2);
+            let ui = (2.15 + 0.48 * (p * 0.65).sin() + 0.14 * (p * 1.9).cos() + sui).max(0.5);
+            let prep = (0.66 + 0.16 * (p * 1.3 + 0.8).sin() + sp).max(0.15);
+            let acq = (0.36 + 0.09 * (p * 1.8).sin() + sa).max(0.1);
+            let sub = (1.24 + 0.30 * (p * 0.85 + 1.4).sin() + ss).max(0.3);
+            let pres = (0.32 + 0.06 * (p * 1.5).sin() + spr).max(0.08);
+            let total = upd + ui + prep + acq + sub + pres;
+            editor_state.frame_ms_history.push_back(total);
+
+            let mut details = Details::default();
+            let ws = ui * 0.44;
+            let paint = ui * 0.30;
+            details.set(Scope::GameInput, upd * 0.24, 1);
+            details.set(Scope::AdvanceEditor, upd * 0.56, 1);
+            details.set(Scope::CanvasReference, ui * 0.08, 1);
+            details.set(Scope::Workspace, ws, 1);
+            details.set(Scope::ProjectPanel, ws * 0.36, 2);
+            details.set(Scope::WorkspaceLayout, ws * 0.38, 1);
+            details.set(Scope::Paint, paint, 1);
+            details.set(Scope::WidgetPaint, paint * 0.54, 1);
+            details.set(Scope::ThumbnailCollect, paint * 0.22, 1);
+            details.set(Scope::GameSlot, ui * 0.10, 1);
+            details.set(Scope::PrepareViewportScenes, prep * 0.72, 1);
+            details.set(Scope::ThumbnailPrepare, sub * 0.26, 1);
+
+            let frame_no = 100 + i as u64;
+            let times = CpuStageTimes::from_stages([Some(upd), Some(ui), Some(prep), Some(acq), Some(sub), Some(pres)], details);
             editor_state.tools.push_profiler_frame(ProfilerFrameSample {
                 demo: true,
-                ..ProfilerFrameSample::new(100 + i as u64, CpuStageTimes::first_stage(sample), ProfilerCounters {
-                    draw_items: if i == 38 { 48 } else { 4 },
+                ..ProfilerFrameSample::new(frame_no, times, ProfilerCounters {
+                    draw_items: if burst_b > 0.5 { 64 } else if burst_a > 0.5 { 42 } else { 12 },
                     mesh_bytes: 8_680 * 1024,
                     entities: 24,
                     rigid_bodies_3d: Some(6),
                 })
             });
+
+            let gmul = (1.0 + 0.22 * (p * 0.75 + 0.4).sin() + 1.15 * burst_a + 1.85 * burst_b) as f64;
+            let pass_defs: [(&str, f64, [f32; 4], f64); 7] = [
+                ("Shadow3D", 0.62 * gmul, hex(0x986FD8), 0.0),
+                ("Opaque3D", 0.94 * gmul, hex(0x3F8CE0), 0.04),
+                ("bloom_downsample_0", 0.18 * gmul, hex(0x56AE52), 0.02),
+                ("bloom_downsample_1", 0.14 * gmul, hex(0x56AE52), 0.0),
+                ("bloom_upsample_0", 0.16 * gmul, hex(0x47B8B8), 0.0),
+                ("PostFx3D", 0.34 * gmul, hex(0xD49B42), 0.03),
+                ("CanvasUi", 0.22 * gmul, pk::IC_CANVAS, 0.02),
+            ];
+            let mut cursor = 0.0_f64;
+            let mut sum_ms = 0.0_f64;
+            let mut passes = Vec::with_capacity(pass_defs.len());
+            for (label, dur, tint, gap) in pass_defs {
+                cursor += gap;
+                let end = cursor + dur;
+                sum_ms += dur;
+                passes.push(gpu_ui::Pass { label: label.into(), compute: false, ms: Some(dur), interval_ms: Some([cursor, end]), reason: None, tint });
+                cursor = end;
+            }
+            let ready = gpu_ui::Ready {
+                span_ms: Some(cursor), sum_ms: Some(sum_ms), envelope_ms: Some(cursor),
+                bubble_ms: Some((cursor - sum_ms).max(0.0)), truncated: 0, culled: 0, passes,
+            };
+            editor_state.tools.gpu_profiler.record(frame_no, Target::Game, gpu_ui::Frame::Ready(ready));
         }
         if args.iter().any(|a| a == "--prof-freeze") {
             editor_state.dock.set_split_ratio("r01", 0.43);
             editor_state.profiler_recording = false;
-            editor_state.tools.prof_selected_frame_no = editor_state.tools.prof_frames.get(38).map(|frame| frame.frame_no);
+            editor_state.tools.prof_selected_frame_no = editor_state.tools.prof_frames.get(238).map(|frame| frame.frame_no);
+        }
+        if args.iter().any(|a| a == "--prof-timeline") {
+            editor_state.tools.prof_view = crate::tool_state::ProfilerViewMode::Timeline;
+        }
+        if args.iter().any(|a| a == "--prof-gpu-intervals") {
+            editor_state.tools.gpu_profiler.gpu_tab = true;
+            let _ = gpu_ui::command("ProfGpuView_Intervals", &mut editor_state);
+        } else if args.iter().any(|a| a == "--prof-gpu") {
+            editor_state.tools.gpu_profiler.gpu_tab = true;
         }
     }
     if args.iter().any(|a| a == "--timeline-demo" || a == "--curves-demo") {
