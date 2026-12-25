@@ -34,6 +34,8 @@ pub mod pk {
     pub const TITLE_PLAY: [f32; 4] = hex(0x23303E);
     pub const SIDE: [f32; 4] = hex(0x383838);
     pub const EDITOR: [f32; 4] = hex(0x383838);
+    pub const SUB_BAR: [f32; 4] = hex(0x3C3C3C);
+    pub const SCENE_HDR: [f32; 4] = hex(0x424242);
     pub const CANVAS: [f32; 4] = hex(0x2E2E2E);
     pub const LINE: [f32; 4] = hex(0x232323);
     pub const INPUT: [f32; 4] = hex(0x2A2A2A);

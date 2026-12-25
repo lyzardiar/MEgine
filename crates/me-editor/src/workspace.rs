@@ -436,8 +436,8 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
         String::new()
     } else {
         runtime_scene_name(app, state).map_or_else(
-            || format!("{scene}{dirty} - MEngine"),
-            |runtime| format!("{runtime} (Play) - MEngine"),
+            || format!("{scene}{dirty} — MEngine"),
+            |runtime| format!("{runtime} · Play — MEngine"),
         )
     };
     let drag = tree.spawn(
