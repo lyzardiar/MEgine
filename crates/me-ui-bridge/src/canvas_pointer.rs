@@ -288,7 +288,8 @@ impl CanvasRuntime {
                 && world.get::<me_scene::VirtualListRowInstance>(row.row_entity).and_then(|instance| instance.bound_index).is_some_and(|index| index != row.pressed_index)
         });
         let (scroll_target, scrolled, scroll_before) = self.route_drag(world, &mut pointer, view_id, sample, action, reordered_release);
-        if !pending_drag && !reordered_release && let Some((_, origin)) = pointer.standard_press && sample.position.is_some_and(|position| {
+        if !pending_drag && !reordered_release && matches!(pointer.scroll, ScrollGesture::Idle)
+            && let Some((_, origin)) = pointer.standard_press && sample.position.is_some_and(|position| {
             let delta = me_base::Vec2::from_array(position) - me_base::Vec2::from_array(origin);
             delta.length_squared() >= 36.0
         }) { pointer.standard_press = None; }

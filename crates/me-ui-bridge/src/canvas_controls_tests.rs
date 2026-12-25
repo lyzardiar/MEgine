@@ -131,6 +131,50 @@ fn canvas_controls_drag_threshold_is_physical_and_cancellation_survives_return_e
 }
 
 #[test]
+fn canvas_standard_clicks_use_parent_drag_threshold_for_mouse_and_touch() {
+    use me_scene::{DropdownOption, UiDropdown, UiToggle};
+
+    for (pointer_id, scale) in [(MOUSE_POINTER_ID, 1.0), (1, 2.0)] {
+        for dropdown in [false, true] {
+            for (threshold, displacement, expected_click, expected_scroll) in [
+                (Some(24.0), 8.0, true, false), (Some(24.0), 25.0, false, true),
+                (Some(3.0), 2.0, true, false), (Some(3.0), 4.0, false, true),
+                (Some(6.0), 5.0, true, false), (Some(6.0), 6.0, false, true),
+                (None, 5.0 / scale, true, false), (None, 8.0 / scale, false, false),
+            ] {
+                let mut world = World::new();
+                let NestedScroll { outer, inner, button: control, .. } = nested_scroll(&mut world);
+                world.entity_mut(control).remove::<UiButton>();
+                if dropdown {
+                    world.entity_mut(control).insert(UiDropdown { options: vec![DropdownOption { text: "Choice".into(), ..Default::default() }], ..Default::default() });
+                } else {
+                    world.entity_mut(control).insert(UiToggle::default());
+                }
+                if let Some(threshold) = threshold {
+                    world.get_mut::<ScrollRect>(outer).unwrap().drag_threshold_px = threshold;
+                } else {
+                    world.entity_mut(outer).remove::<ScrollRect>();
+                    world.entity_mut(inner).remove::<ScrollRect>();
+                }
+                let mut runtime = CanvasRuntime::default();
+                runtime.begin_play(&mut world);
+                runtime.layout_frame(&mut world, CanvasViewport::from_target(420, 360, 2.0));
+                let [x, y] = local(&runtime, control, [0.0; 2]);
+                let pointer = |action, y| CanvasPointerSample { pointer_id, position: Some([x, y]), action, time: 1 };
+                let target = y - displacement * scale;
+                assert!(runtime.route_pointer(&mut world, pointer(PointerAction::Press(Left), y)).consumed);
+                let move_event = runtime.route_pointer(&mut world, pointer(PointerAction::Move, target));
+                assert_eq!(move_event.scroll.map(|scroll| scroll.receiver.entity), expected_scroll.then_some(outer), "pointer {pointer_id}, threshold {threshold:?}, distance {displacement}");
+                assert!(runtime.route_pointer(&mut world, pointer(PointerAction::Release(Left), target)).consumed);
+                let clicked = if dropdown { runtime.open_dropdown().is_some() } else { world.get::<UiToggle>(control).unwrap().is_on };
+                assert_eq!(clicked, expected_click, "pointer {pointer_id}, dropdown {dropdown}, threshold {threshold:?}, distance {displacement}");
+                assert!(runtime.active_scroll_drag(pointer_id).is_none());
+            }
+        }
+    }
+}
+
+#[test]
 fn canvas_controls_scroll_initialization_resize_lost_focus_and_missing_content() {
     let mut world = World::new();
     let NestedScroll { outer, outer_content, button, .. } = nested_scroll(&mut world);

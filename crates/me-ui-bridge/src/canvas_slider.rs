@@ -292,23 +292,21 @@ impl SliderPointer {
                 SliderGesture::Pending { projection, origin, parallel, scroll } => {
                     let delta = Vec2::from_array(position) - Vec2::from_array(*origin);
                     let orthogonal = scroll_axis(projection.direction);
-                    let scroll = (parallel.perp_dot(delta).abs() > parallel.dot(delta).abs()).then(|| {
-                        scroll.iter().find_map(|&target| canvas_scroll::pointer_geometry(frame, world, target).filter(|geometry| geometry.supports(orthogonal)))
-                    }).flatten();
-                    let threshold = if sample.pointer_id == crate::MOUSE_POINTER_ID { DRAG_THRESHOLD_PX }
-                        else { scroll.map_or(DRAG_THRESHOLD_PX, |geometry| geometry.threshold()) * threshold_scale };
-                    let crossed = delta.length_squared() >= threshold * threshold;
-                    if crossed || release {
+                    let mut scrolls = scroll.iter().filter_map(|&target| canvas_scroll::pointer_geometry(frame, world, target)).filter(|geometry| geometry.supports(orthogonal));
+                    let nearest = scrolls.next();
+                    let distance = delta.length();
+                    let crossed = |threshold: f32| distance.is_finite() && distance > 0.0 && distance >= threshold * threshold_scale;
+                    let perpendicular = parallel.perp_dot(delta).abs() > parallel.dot(delta).abs();
+                    let handoff = perpendicular.then(|| nearest.into_iter().chain(scrolls).find(|geometry| crossed(geometry.threshold()))).flatten();
+                    if let Some(geometry) = handoff {
+                        let gesture = if geometry.can_drag(orthogonal) { ScrollGesture::Drag { target: geometry.target, axis: orthogonal } } else { ScrollGesture::Suppressed };
+                        result.handoff = Some(SliderScrollHandoff { gesture, origin: *origin });
+                        result.cancelled = Some(projection.receiver);
+                        self.gesture = SliderGesture::Idle;
+                    } else if release || ((!perpendicular || nearest.is_none()) && crossed(nearest.map_or(DRAG_THRESHOLD_PX, |geometry| geometry.threshold()))) {
                         let slider = world.get::<UiSlider>(projection.receiver.entity).expect("validated Slider");
-                        if crossed && let Some(geometry) = scroll {
-                            let gesture = if geometry.can_drag(orthogonal) { ScrollGesture::Drag { target: geometry.target, axis: orthogonal } } else { ScrollGesture::Suppressed };
-                            result.handoff = Some(SliderScrollHandoff { gesture, origin: *origin });
-                            result.cancelled = Some(projection.receiver);
-                            self.gesture = SliderGesture::Idle;
-                        } else {
-                            result.change = projection.value_at(frame, slider, position, 0.0);
-                            self.gesture = SliderGesture::Drag { projection: *projection, grab_offset: 0.0, last: position };
-                        }
+                        result.change = projection.value_at(frame, slider, position, 0.0);
+                        self.gesture = SliderGesture::Drag { projection: *projection, grab_offset: 0.0, last: position };
                     }
                 }
                 SliderGesture::Drag { projection, grab_offset, last } if *last != position => {
@@ -553,6 +551,58 @@ mod tests {
         let handoff = pointer.route(&frame, &f.world, touch(PointerAction::Move, 12.0), dpi);
         assert_eq!(handoff.cancelled, Some(f.receiver));
         assert!(matches!(handoff.handoff.unwrap().gesture, ScrollGesture::Drag { target, .. } if Some(target.receiver.entity) == f.scroll));
+    }
+
+    #[test]
+    fn slider_uses_parent_drag_threshold_for_mouse_and_touch() {
+        for (id, scale) in [(crate::MOUSE_POINTER_ID, 1.0), (1, 2.0)] {
+            for (threshold, below, above) in [(24.0, 8.0, 25.0), (3.0, 2.0, 4.0), (6.0, 5.0, 6.0)] {
+                let mut f = Fixture::new(LeftToRight, true);
+                f.world.get_mut::<ScrollRect>(f.scroll.unwrap()).unwrap().drag_threshold_px = threshold;
+                let frame = f.frame();
+                let origin = point(&frame, f.track, [0.0; 2]);
+                let pointer_sample = |action, dx, dy| CanvasPointerSample { pointer_id: id, ..sample(action, plus(origin, dx * scale, dy * scale)) };
+                let press = pointer_sample(PointerAction::Press(Left), 0.0, 0.0);
+                let mut pointer = SliderPointer::default();
+
+                assert!(pointer.press(&frame, &f.world, f.receiver, press).change.is_none());
+                for (dx, dy) in [(below, 0.0), (0.0, -below)] {
+                    let waiting = pointer.route(&frame, &f.world, pointer_sample(PointerAction::Move, dx, dy), scale);
+                    assert!(waiting.consumed && waiting.change.is_none() && waiting.handoff.is_none());
+                    assert!(pointer.captured_receiver().is_none());
+                }
+                let tap = pointer.route(&frame, &f.world, pointer_sample(PointerAction::Release(Left), 0.0, -below), scale);
+                near(tap.change.unwrap().value, 0.5);
+                assert!(tap.handoff.is_none() && pointer.pressed_receiver().is_none());
+
+                for action in [PointerAction::Move, PointerAction::Release(Left)] {
+                    assert!(pointer.press(&frame, &f.world, f.receiver, press).change.is_none());
+                    let handoff = pointer.route(&frame, &f.world, pointer_sample(action, 0.0, -above), scale);
+                    assert!(handoff.consumed && handoff.change.is_none() && pointer.pressed_receiver().is_none());
+                    assert_eq!(handoff.cancelled, Some(f.receiver));
+                    assert!(matches!(handoff.handoff.unwrap().gesture, ScrollGesture::Drag { target, .. } if Some(target.receiver.entity) == f.scroll));
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn slider_nested_drag_threshold_prioritizes_first_matching_scroll() {
+        let mut f = Fixture::new(LeftToRight, true);
+        let inner = f.scroll.unwrap();
+        let outer = f.world.spawn((ParentEntity(f.receiver.canvas), RectTransform { size_delta: [300.0; 2], ..Default::default() }, RectMask2D::default())).id();
+        let content = f.world.spawn((ParentEntity(outer), RectTransform { size_delta: [380.0; 2], ..Default::default() })).id();
+        f.world.entity_mut(outer).insert(ScrollRect { content: RuntimeCanvasEntityBinding::bind(content), drag_threshold_px: 12.0, ..Default::default() });
+        f.world.entity_mut(inner).insert(ParentEntity(content));
+        f.world.get_mut::<ScrollRect>(inner).unwrap().drag_threshold_px = 24.0;
+        let frame = f.frame();
+        let origin = point(&frame, f.track, [0.0; 2]);
+        for (distance, expected) in [(13.0, outer), (25.0, inner)] {
+            let mut pointer = SliderPointer::default();
+            assert!(f.press(&mut pointer, &frame, origin).change.is_none());
+            let handoff = f.route(&mut pointer, &frame, PointerAction::Move, plus(origin, 0.0, -distance)).handoff.unwrap();
+            assert!(matches!(handoff.gesture, ScrollGesture::Drag { target, .. } if target.receiver.entity == expected));
+        }
     }
 
     #[test]
