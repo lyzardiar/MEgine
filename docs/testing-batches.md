@@ -4,7 +4,7 @@
 
 ## 2026-12-25　编辑器 Unity 深色主题对齐（M1–M4 及独立终审）
 
-`hub_32826711` 在 Windows Debug 分 4 个里程碑与 1 轮独立缺口终审验证 `80a7bb3b..2ae20d0b`（共 15 个功能／修复／测试提交）。除标注的历史遗留项外，所有构建、定向回归、集成测试、架构与资产检查退出码均为 0。
+`hub_32826711` 在 Windows Debug 分 4 个里程碑、1 轮独立缺口终审与 Profiler 专项升级验证 `80a7bb3b..b9ba7a75`（共 18 个功能／修复／测试提交）。除标注的历史遗留项外，所有构建、定向回归、集成测试、架构与资产检查退出码均为 0。
 
 | 里程碑 | 提交范围 | 验证结果 |
 | --- | --- | --- |
@@ -13,8 +13,9 @@
 | M3 Inspector 与预览 | `98e2c87c..dcf3ead7` | 实体头 `#3E3E3E` 顶块、中性深灰复选框、外置 `X`/`Y`/`Z` 数值槽、对象选择器与枚举下拉区分、扁平子分组、`Add Component` 按钮与 3D 预览抽屉。Inspector 去重回归 448/448 通过（0 失败），5 组离屏截图（`default`/`scrolled`/`camera`/`light`/`playing`）目检通过，`mesh_inspector.rs` 精简至 579 行。 |
 | M4 视口与全量收官 | `8cf11da0..1aa2afbc` | 非 Prefab 3D 隐藏冗余路径条、Scene 锐角浮动工具条与 3D 六向 Orientation Gizmo、Game 扁平工具条与紧凑 Statistics 浮窗、`--ui-scale` 高 DPI 截图、`viewport_tabs.rs` 拆分为 345 行。`me-editor` 全量串行单测（`RUST_MIN_STACK=16777216 --test-threads=1`）初测 2,238 通过、16 失败、48 忽略；其中 4 项属 M1 主题／布局断言更新（`native_dock`、`ua08_layout_focus`、`polygon_tests`、`tile_palette_tests`），修正后 83/83 定向复测通过（含 79 项 Scene／Game 回归）；`lighting_shadow_pixels` 集成测试 5/5 通过；9 组离屏截图（`default`、`game_play_stats`、`game_edit_stats`、`wide`、`tall`、`2by3_stats`、`console`、`dpi150_default`、`dpi150_2by3_stats`）目检通过。 |
 | 终审缺口修复 | `121fc63e..2ae20d0b` | 二级面板／弹窗审计（File 菜单、`Add Component`、`Project Settings`、`Build Settings`、`Lighting`、`Profiler`、`Timeline`、`Animator`、`Color Picker`）及 M1–M4 独立代码审查，一次性关闭 9 处缺口：3D 预览改用 Unity `#313131` 实色背景、`Add Component` 弹窗底边钳制、Animator 状态图去冷蓝黑、Orientation Gizmo 全角度防重叠与无障碍标签、外置 XYZ 数值槽单框聚焦与锁定态透明标签、顶栏胶囊 1 px 水平对齐与分割线透传、Project 选中胶囊宽度预算、PreviewHeaderBar 3 px 间距预算、Console 图标居中与非焦点重复徽章对比度。`me-render` 预览单测 7/7、受影响 `me-editor` 12 模块回归 741/741 全部通过（0 失败，9 忽略）；`npm run check:arch` 26 crate 0 错误／118 警告；`npm run check:asset-meta` 162 资产 0 错误；4 组复检截图（`default_after`/`menu_addcomp_after`/`animator_after`/`console_after`）目检通过，并清理 3 份当次临时测试目录。 |
+| Profiler 专项重构 | `ed342952..b9ba7a75` | 重构 Profiler 为 1:1 Unity 深色风格：扁平 `#3C3C3C` 工具栏、左栏 6 张带 3 px 彩条与图例的统一模块卡（调整 `compact` 阈值为 `h < 215` 保持 180 px 单测零回归）、`#232323` 连续无隙 CPU／GPU 堆叠面积图（自适应纵轴、防重叠 FPS 参考线、带顶帽白色游标）、5 列 CPU Hierarchy（含 `Self %`/`Calls`/`Self ms`）、新建 `timeline_view.rs` 4 层水平 CPU 火焰条视图、右对齐 GPU Passes 表与暗槽 `Queue Intervals`，并升级 `--profiler-demo` 为 300 帧多阶段 CPU+GPU 示例。Profiler 单测 16/16 通过（含新增 `Self ms` 与 `Timeline` 视图单测，0 失败，1 忽略）；`npm run check:arch` 0 错误／118 警告；5 组视图截图（`profiler_default_dock`/`profiler_hierarchy`/`profiler_timeline`/`profiler_gpu_table`/`profiler_gpu_intervals`）目检通过。 |
 
-全量单测剩余 12 项失败均核实为 `80a7bb3b` 之前已存在的非 UI 历史漂移，本次未越界修改并留档跟踪：`hierarchy_entry_tests`（6 项）、`canvas_nav_actions::tests`（1 项）、`canvas_ops::standard_controls::tests::raw_image_conflicts_*`（1 项）、`headless_constant_force_2d::inspector::constant_force_2d_inspector_replay`（1 项）、`inspector_2d::button_scripts::tests`（1 项）、`inspector_sorting_group::actions::tests`（1 项）、`scene_camera::tests::create_here_*`（1 项）。本地截图证据位于 `tmp/docs-artifacts/hub_32826711/unity-ui-m3/`、`unity-ui-m4/` 与 `unity-ui-audit/`。
+全量单测剩余 12 项失败均核实为 `80a7bb3b` 之前已存在的非 UI 历史漂移，本次未越界修改并留档跟踪：`hierarchy_entry_tests`（6 项）、`canvas_nav_actions::tests`（1 项）、`canvas_ops::standard_controls::tests::raw_image_conflicts_*`（1 项）、`headless_constant_force_2d::inspector::constant_force_2d_inspector_replay`（1 项）、`inspector_2d::button_scripts::tests`（1 项）、`inspector_sorting_group::actions::tests`（1 项）、`scene_camera::tests::create_here_*`（1 项）。本地截图证据位于 `tmp/docs-artifacts/hub_32826711/unity-ui-m3/`、`unity-ui-m4/`、`unity-ui-audit/` 与 `unity-profiler/`。
 
 ## 2026-12-25　组件运行、编辑与实例继承
 
