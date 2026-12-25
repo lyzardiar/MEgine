@@ -1,6 +1,6 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
-use super::{BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, TEXTURE, TITLE, dual, fields, playback_allowed, preview_name, selected_kind, sprite_ref, writable};
+use super::{BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SPACE, SPACES, TEXTURE, TITLE, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
 use crate::insp_widgets::{component_header_checkable, compact_inspector_section, disable_checkbox, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
@@ -8,7 +8,7 @@ use crate::{kit, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_
 use me_app::App;
 use me_ecs::Entity;
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
-use me_vfx::{ParticleBlendMode, ParticleRuntime3D, ParticleSystem3D};
+use me_vfx::{ParticleBlendMode, ParticleRuntime3D, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D};
 
 pub(super) const PLOT: &str = "Particle3DCurvePlot";
 const POPUP: &str = "Particle3DCurvePopup";
@@ -196,7 +196,18 @@ impl Form<'_> {
         }
         self.number("duration", "Duration", value.duration, " s");
         self.number("seed", "Seed", value.seed, "");
+        let row = self.row(SHAPE, "Shape", false);
+        self.pick(row, SHAPE, SHAPES[shape_index(value.shape)].1, None);
+        match value.shape {
+            ParticleShape3D::Point => {}
+            ParticleShape3D::Sphere { radius } => self.number("shape.radius", "Radius", radius, " u"),
+            ParticleShape3D::Box { half_extents } => self.vector("shape.half_extents", "Half Extents", ["X", "Y", "Z"], half_extents, " u"),
+        }
+        let row = self.row(SPACE, "Simulation Space", false);
+        self.pick(row, SPACE, SPACES[usize::from(value.simulation_space == ParticleSimulationSpace::Local)].1, None);
         self.vector("direction", "Direction", ["X", "Y", "Z"], value.direction, "");
+        self.number("spread_degrees", "Spread Half Angle", value.spread_degrees, "°");
+        self.vector("gravity", "Gravity", ["X", "Y", "Z"], value.gravity, "");
         self.vector("start_speed", "Speed", ["Min", "Max"], value.start_speed, " u/s");
         self.vector("lifetime", "Lifetime", ["Min", "Max"], value.lifetime, " s");
         self.vector("start_size", "Start Size", ["Min", "Max"], value.start_size, " u");

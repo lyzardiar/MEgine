@@ -329,7 +329,14 @@ fn particle_3d_inspector_author_and_scene_roundtrip() {
     for id in ["Particle3DEnabled", "Particle3DAwake", "Particle3DLoop"] { editor.click(id); }
     editor.group(&[("duration", "2.5")]);
     editor.group(&[("seed", "0")]);
+    editor.click(SHAPE);
+    editor.click("CanvasPick_Particle3DShape_2");
+    editor.group(&[("shape.half_extents[0]", "1"), ("shape.half_extents[1]", "2"), ("shape.half_extents[2]", "3")]);
+    editor.click(SPACE);
+    editor.click("CanvasPick_Particle3DSpace_1");
     editor.group(&[("direction[0]", "1"), ("direction[1]", "0"), ("direction[2]", "-0.5")]);
+    editor.group(&[("spread_degrees", "30")]);
+    editor.group(&[("gravity[0]", "1"), ("gravity[1]", "-9.8"), ("gravity[2]", "-0.5")]);
     editor.group(&[("start_speed[0]", "2"), ("start_speed[1]", "3")]);
     editor.group(&[("lifetime[0]", "2"), ("lifetime[1]", "4")]);
     editor.group(&[("start_size[0]", "0.5"), ("start_size[1]", "0.75")]);
@@ -359,7 +366,9 @@ fn particle_3d_inspector_author_and_scene_roundtrip() {
     editor.click("Particle3DCurveApply");
 
     let expected = ParticleSystem3D { enabled: false, play_on_awake: false, looping: false, duration: 2.5, seed: 0, rate_per_second: 14.0,
-        bursts: vec![ParticleBurst { time_seconds: 1.25, count: 5 }], direction: [1.0, 0.0, -0.5], start_speed: [2.0, 3.0], lifetime: [2.0, 4.0],
+        bursts: vec![ParticleBurst { time_seconds: 1.25, count: 5 }], shape: ParticleShape3D::Box { half_extents: [1.0, 2.0, 3.0] },
+        simulation_space: ParticleSimulationSpace::Local, direction: [1.0, 0.0, -0.5], spread_degrees: 30.0,
+        start_speed: [2.0, 3.0], gravity: [1.0, -9.8, -0.5], lifetime: [2.0, 4.0],
         start_size: [0.5, 0.75], color_gradient: vec![ParticleColorKey { t: 0.0, value: [0.25, 0.5, 0.75, 0.8] }, ParticleColorKey { t: 1.0, value: [1.0; 4] }],
         size_curve: vec![ParticleSizeKey { t: 0.0, value: 0.5 }, ParticleSizeKey { t: 1.0, value: 1.0 }], sprite_guid: crate::canvas_preview::asset_meta(&sprite).map(|meta| meta.guid),
         sprite_path: "assets/RuleSwatches.png".into(), sprite_slice_id: 1, blend_mode: ParticleBlendMode::Additive, max_particles: 300 };
@@ -383,6 +392,115 @@ fn particle_3d_inspector_author_and_scene_roundtrip() {
         assert_eq!(actual, &expected, "{extension}");
         editor.state.select_entity(Some(entity), &editor.app);
     }
+}
+
+#[test]
+fn particle_3d_inspector_shape_and_motion_use_atomic_validated_transactions() {
+    let mut editor = Editor::new(EditorState::default());
+    editor.command(ADD_INSP);
+    assert!(find_rect(&editor.tree(), "Particle3DField_shape.radius").is_none());
+    assert!(find_rect(&editor.tree(), "Particle3DField_shape.half_extents[0]").is_none());
+    editor.click(SHAPE);
+    editor.click("CanvasPick_Particle3DShape_1");
+    assert_eq!(editor.value().shape, ParticleShape3D::Sphere { radius: 0.5 });
+    editor.group(&[("shape.radius", "1024")]);
+    assert_eq!(editor.value().shape, ParticleShape3D::Sphere { radius: 1024.0 });
+    let history = editor.history();
+    editor.click(SHAPE);
+    editor.click("CanvasPick_Particle3DShape_1");
+    assert_eq!(editor.value().shape, ParticleShape3D::Sphere { radius: 1024.0 });
+    assert_eq!(editor.history(), history);
+    editor.group(&[("shape.radius", "NaN")]);
+    assert_eq!(editor.state.particle_3d_inspector.issue.as_ref().unwrap().field, "shape.radius");
+    assert_eq!(editor.history(), history);
+    editor.key(KeyCode::Escape);
+
+    editor.click(SHAPE);
+    editor.click("CanvasPick_Particle3DShape_2");
+    assert_eq!(editor.value().shape, ParticleShape3D::Box { half_extents: [0.5; 3] });
+    assert!(find_rect(&editor.tree(), "Particle3DField_shape.radius").is_none());
+    let history = editor.history();
+    editor.group(&[("shape.half_extents[0]", "9"), ("shape.half_extents[1]", "1025"), ("shape.half_extents[2]", "0")]);
+    assert_eq!(editor.state.particle_3d_inspector.issue.as_ref().unwrap().field, "shape.half_extents[1]");
+    assert_eq!(editor.value().shape, ParticleShape3D::Box { half_extents: [0.5; 3] });
+    assert_eq!(editor.history(), history);
+    editor.key(KeyCode::Escape);
+    editor.group(&[("shape.half_extents[0]", "0"), ("shape.half_extents[1]", "1024"), ("shape.half_extents[2]", "2")]);
+    assert_eq!(editor.history(), (history.0 + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.value().shape, ParticleShape3D::Box { half_extents: [0.5; 3] });
+    editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(editor.value().shape, ParticleShape3D::Box { half_extents: [0.0, 1024.0, 2.0] });
+
+    editor.group(&[("spread_degrees", "180")]);
+    editor.group(&[("gravity[0]", "-1000"), ("gravity[1]", "1000"), ("gravity[2]", "-9.8")]);
+    assert_eq!(editor.value().spread_degrees, 180.0);
+    assert_eq!(editor.value().gravity, [-1000.0, 1000.0, -9.8]);
+    let authored = editor.value().clone();
+    let history = editor.history();
+    editor.group(&[("spread_degrees", "180.01")]);
+    assert_eq!(editor.state.particle_3d_inspector.issue.as_ref().unwrap().field, "spread_degrees");
+    editor.key(KeyCode::Escape);
+    editor.group(&[("gravity[0]", "0"), ("gravity[2]", "-inf")]);
+    assert_eq!(editor.state.particle_3d_inspector.issue.as_ref().unwrap().field, "gravity[2]");
+    editor.key(KeyCode::Escape);
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), history);
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.value().gravity, [0.0; 3]);
+    assert_eq!(editor.value().spread_degrees, 180.0);
+    editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(editor.value(), &authored);
+
+    editor.command("PlayButton");
+    assert!(editor.state.is_playing);
+    let tree = editor.tree();
+    for id in [SHAPE, SPACE, "Particle3DField_shape.half_extents[0]", "Particle3DField_spread_degrees", "Particle3DField_gravity[0]"] {
+        assert!(tree.iter().any(|(_, node)| node.name == id && matches!(node.kind, WidgetKind::Panel)), "{id}");
+        editor.command(id);
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
+        assert!(fields::current(&editor.state).is_none());
+    }
+    editor.command("CanvasPick_Particle3DShape_0");
+    editor.command("CanvasPick_Particle3DSpace_1");
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), (0, 0));
+}
+
+#[test]
+fn particle_3d_inspector_shape_and_motion_track_prefab_overrides() {
+    let (mut editor, _, project) = project_editor();
+    editor.command(ADD_INSP);
+    let entity = editor.state.selected.unwrap();
+    let source = "assets/Emitter.prefab.ron";
+    let saved = me_scene::save_prefab_subtree(&mut editor.app.world, entity, &project.0, source).unwrap();
+    for (owner, link) in saved.links { editor.app.world.entity_mut(owner).insert(link); }
+    let path = project.0.join(source);
+    let source_bytes = fs::read(&path).unwrap();
+    let overrides = |editor: &Editor| editor.app.world.get::<me_scene::PrefabInstanceNode>(entity).unwrap().overridden_fields.clone();
+    assert!(overrides(&editor).is_empty());
+    let history = editor.history();
+
+    editor.click(SHAPE);
+    editor.click("CanvasPick_Particle3DShape_1");
+    editor.group(&[("shape.radius", "3")]);
+    editor.click(SPACE);
+    editor.click("CanvasPick_Particle3DSpace_1");
+    editor.group(&[("spread_degrees", "37")]);
+    editor.group(&[("gravity[0]", "1"), ("gravity[1]", "-2"), ("gravity[2]", "3")]);
+    let expected = ["particle_system_3d.shape", "particle_system_3d.simulation_space", "particle_system_3d.spread_degrees", "particle_system_3d.gravity"];
+    let keys = overrides(&editor);
+    assert_eq!(keys.len(), expected.len());
+    assert!(expected.into_iter().all(|key| keys.contains(key)));
+    assert_eq!(editor.history(), (history.0 + 5, 0));
+    let authored = editor.value().clone();
+    for _ in 0..5 { editor.state.undo(&mut editor.app).unwrap(); }
+    assert!(overrides(&editor).is_empty());
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+    for _ in 0..5 { editor.state.redo(&mut editor.app).unwrap(); }
+    assert_eq!(overrides(&editor), keys);
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(fs::read(path).unwrap(), source_bytes);
 }
 
 #[test]
@@ -463,19 +581,20 @@ fn particle_3d_inspector_widths_warning_and_hit_rectangles() {
     editor.command("Particle3DAddBurst");
     let entity = editor.state.selected.unwrap();
     editor.app.world.get_mut::<ParticleSystem3D>(entity).unwrap().sprite_path = "assets/missing-long-texture-reference.png".into();
+    editor.app.world.get_mut::<ParticleSystem3D>(entity).unwrap().shape = ParticleShape3D::Box { half_extents: [0.5; 3] };
     for width in [440.0, 320.0, 300.0, 299.0, 260.0, 259.0, 200.0] {
         let mut tree = UiTree::new();
         let root = tree.spawn("TestInspector", WidgetKind::Panel, UiStyle { width: Some(width), ..Default::default() });
         build(&mut tree, &editor.app, &editor.state, root, entity, width);
         tree.set_root(root);
         tree.compute_layout(width, 1800.0);
-        for id in ["Particle3DField_direction[0]", "Particle3DField_direction[2]", "Particle3DField_bursts[0].time_seconds",
+        for id in [SHAPE, SPACE, "Particle3DField_spread_degrees", "Particle3DField_direction[0]", "Particle3DField_direction[2]", "Particle3DField_bursts[0].time_seconds",
             "Particle3DField_bursts[0].count", "Particle3DDeleteBurst_0", TEXTURE, "Particle3DLocateTexture", "Particle3DField_max_particles"] {
             let rect = find_rect(&tree, id).unwrap();
             assert!(rect.width >= 24.0 && rect.height >= 24.0 && rect.x >= 0.0 && rect.x + rect.width <= width + 0.1, "{width} {id}: {rect:?}");
             assert_eq!(hover_name(&tree, rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), id);
         }
-        for (field, count) in [("direction", 3), ("start_speed", 2), ("lifetime", 2), ("start_size", 2)] {
+        for (field, count) in [("shape.half_extents", 3), ("direction", 3), ("gravity", 3), ("start_speed", 2), ("lifetime", 2), ("start_size", 2)] {
             let label = find_rect(&tree, &format!("{field}::label")).unwrap();
             let first = find_rect(&tree, &format!("Particle3DField_{field}[0]")).unwrap();
             if width < 260.0 { assert!(label.y + label.height <= first.y, "{width} {field}"); }

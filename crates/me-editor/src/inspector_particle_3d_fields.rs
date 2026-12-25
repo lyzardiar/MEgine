@@ -3,7 +3,7 @@
 use super::{Curve, Issue, commit, settings, writable};
 use crate::state::{EditorState, FocusPanel, FocusedInput};
 use me_app::App;
-use me_vfx::ParticleSystem3D;
+use me_vfx::{ParticleShape3D, ParticleSystem3D};
 
 pub(super) const PREFIX: &str = "Particle3DField_";
 
@@ -126,8 +126,18 @@ fn read(value: &ParticleSystem3D, field: &str) -> Option<String> {
         "seed" => value.seed.to_string(),
         "rate_per_second" => value.rate_per_second.to_string(),
         "max_particles" => value.max_particles.to_string(),
+        "spread_degrees" => value.spread_degrees.to_string(),
+        "shape.radius" => match value.shape {
+            ParticleShape3D::Sphere { radius } => radius.to_string(),
+            _ => return None,
+        },
         _ => match indexed(field)? {
             ("direction", i, "") => value.direction.get(i)?.to_string(),
+            ("gravity", i, "") => value.gravity.get(i)?.to_string(),
+            ("shape.half_extents", i, "") => match value.shape {
+                ParticleShape3D::Box { half_extents } => half_extents.get(i)?.to_string(),
+                _ => return None,
+            },
             ("start_speed", i, "") => value.start_speed.get(i)?.to_string(),
             ("lifetime", i, "") => value.lifetime.get(i)?.to_string(),
             ("start_size", i, "") => value.start_size.get(i)?.to_string(),
@@ -152,8 +162,18 @@ fn assign(value: &mut ParticleSystem3D, field: &str, raw: &str) -> Result<(), Is
         "seed" => value.seed = integer()?,
         "rate_per_second" => value.rate_per_second = number()?,
         "max_particles" => value.max_particles = integer()?,
+        "spread_degrees" => value.spread_degrees = float()?,
+        "shape.radius" => match &mut value.shape {
+            ParticleShape3D::Sphere { radius } => *radius = float()?,
+            _ => return Err(stale()),
+        },
         _ => match indexed(field).ok_or_else(stale)? {
             ("direction", i, "") => *value.direction.get_mut(i).ok_or_else(stale)? = float()?,
+            ("gravity", i, "") => *value.gravity.get_mut(i).ok_or_else(stale)? = float()?,
+            ("shape.half_extents", i, "") => match &mut value.shape {
+                ParticleShape3D::Box { half_extents } => *half_extents.get_mut(i).ok_or_else(stale)? = float()?,
+                _ => return Err(stale()),
+            },
             ("start_speed", i, "") => *value.start_speed.get_mut(i).ok_or_else(stale)? = float()?,
             ("lifetime", i, "") => *value.lifetime.get_mut(i).ok_or_else(stale)? = number()?,
             ("start_size", i, "") => *value.start_size.get_mut(i).ok_or_else(stale)? = float()?,
