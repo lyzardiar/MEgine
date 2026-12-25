@@ -306,8 +306,14 @@ fn prefab_variant_publish_rechecks_base_and_preserves_sidecars() {
 #[test]
 fn prefab_variant_keeps_legacy_linked_bin_readable() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let bin = load_scene_bin(&root.join("src/format/fixtures/prefab_apply_v27.bin")).unwrap();
-    let ron = load_scene_ron(&root.join("../../assets/prefab-instance-overrides/scenes/DualInstances.mscene.ron")).unwrap();
+    let mut bin = load_scene_bin(&root.join("src/format/fixtures/prefab_apply_v27.bin")).unwrap();
+    let mut ron = load_scene_ron(&root.join("../../assets/prefab-instance-overrides/scenes/DualInstances.mscene.ron")).unwrap();
+    let mut registry = PrefabSourceRegistry::scan(&root.join("../..")).unwrap();
+    for document in [&mut bin, &mut ron] {
+        let report = reconcile_scene_prefabs(document, &mut registry).unwrap();
+        assert_eq!((report.resolved_instances, report.migrated_links), (2, 10));
+        assert!(!report.has_effective_change && !report.has_link_change);
+    }
     assert_eq!(bin, ron);
     assert_eq!(bin.entities.iter().filter(|record| record.prefab_link.is_some()).count(), 10);
 }
