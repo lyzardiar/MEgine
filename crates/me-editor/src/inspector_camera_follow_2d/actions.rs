@@ -36,6 +36,7 @@ pub(crate) fn camera_remove_reason(state: &EditorState, app: &App, kind: crate::
 fn removal_reason(app: &App, e: me_ecs::Entity) -> &'static str {
     if app.world.get::<CameraFollow2D>(e).is_some() && app.world.get::<me_render::VirtualCamera2D>(e).is_none() { "Cannot remove Camera while Camera Follow 2D depends on it" }
     else if app.world.get::<me_scene::CameraTargetTexture>(e).is_some() { "Switch to Main Display first" }
+    else if let Some(reason) = crate::inspector_camera_stack_2d::rig_dependency(&app.world, e) { reason }
     else if crate::inspector_camera_stack_2d::removal_blocked(&app.world, e) { "Camera Stack uses this camera" }
     else { "" }
 }

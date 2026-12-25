@@ -152,6 +152,34 @@ fn camera_removal_requires_explicit_unlink_and_preserves_undo_steps() {
 }
 
 #[test]
+fn virtual_camera_roles_protect_single_and_group_camera_edits() {
+    use crate::selection::Selection;
+    use me_render::{VirtualCamera2D, VirtualCameraRig2D};
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let camera = Camera3D { projection: CameraProjection::Orthographic, ..Default::default() };
+    let base = app.world.spawn((LocalTransform::IDENTITY, camera, CameraStack2D::default(), VirtualCameraRig2D::default())).id();
+    let plain = app.world.spawn((LocalTransform::IDENTITY, camera)).id();
+    let before = history(&app);
+    for targets in [vec![base], vec![plain, base]] {
+        state.select_entities(Selection::group(targets), &app);
+        remove_blocked(&mut state, &mut app, CompKind::Camera, "Remove Virtual Camera Rig 2D first");
+        assert_eq!(app.world.get::<Camera3D>(plain), Some(&camera));
+        assert_eq!(app.world.get::<Camera3D>(base), Some(&camera));
+        assert!(app.world.get::<CameraStack2D>(base).is_some());
+    }
+    let candidate = app.world.spawn((LocalTransform::IDENTITY, VirtualCamera2D::default())).id();
+    let free = app.world.spawn(LocalTransform::IDENTITY).id();
+    for targets in [vec![candidate], vec![free, candidate]] {
+        state.select_entities(Selection::group(targets), &app);
+        state.open_menu = OpenMenu::AddComponent;
+        press(&mut state, &mut app, "AddComp_Camera");
+        assert_eq!(history(&app), before);
+        assert!(app.world.get::<Camera3D>(candidate).is_none() && app.world.get::<Camera3D>(free).is_none());
+    }
+}
+
+#[test]
 fn add_respects_inspector_owner_existing_components_and_follow_dependency() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();

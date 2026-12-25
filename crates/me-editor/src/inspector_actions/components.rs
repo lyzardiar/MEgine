@@ -169,7 +169,7 @@ fn camera_ops(state: &EditorState, app: &App, entity: Entity, action: &str) -> R
         let Some(Clipboard::Camera(camera)) = state.copied_component.clone() else { return Err("Copy a Camera first"); };
         if constrained && camera.projection != CameraProjection::Orthographic
             || overlay && (!camera.active || camera.pixel_perfect_2d.is_some())
-            || base && state.inspected_entities().len() > 1 && !camera.active {
+            || base && current.active && !camera.active {
             return Err("Copied settings conflict with this 2D camera's projection or overlay role");
         }
         if constrained && !crate::inspector_camera_stack_2d::valid_orthographic_clip(&camera) {

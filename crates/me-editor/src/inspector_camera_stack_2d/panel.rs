@@ -118,8 +118,10 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     }
     let add = button(tree, state, ADD_OVERLAY, "Add Overlay", Some(ic::PLUS), width, editable);
     tree.add_child(section, add);
-    let remove = button(tree, state, &format!("{REMOVE_STACK}{}", base.to_bits()), "Remove Camera Stack 2D", Some(ic::TRASH_2), width, editable);
+    let dependency = rig_dependency(world, base);
+    let remove = button(tree, state, &format!("{REMOVE_STACK}{}", base.to_bits()), "Remove Camera Stack 2D", Some(ic::TRASH_2), width, editable && dependency.is_none());
     tree.add_child(section, remove);
+    if let Some(reason) = dependency { status(tree, section, "CameraStack2D_RigDependency", reason, ic::CIRCLE_HELP, pk::MUTED, width); }
 }
 
 fn readonly(tree: &mut UiTree, section: UiNodeId, state: &EditorState, width: f32) {

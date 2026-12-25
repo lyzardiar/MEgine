@@ -79,6 +79,37 @@ fn camera_stack_remove_button_preserves_camera_and_restores_order_masks_and_miss
 }
 
 #[test]
+fn camera_stack_rechecks_rig_dependency_after_layout_and_allows_explicit_unlink() {
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_shell_app(true);
+    let camera = Camera3D { projection: CameraProjection::Orthographic, ..Default::default() };
+    let base = app.world.spawn((LocalTransform::IDENTITY, SceneRecordId(797), camera, CameraStack2D::default())).id();
+    state.select_entity(Some(base), &app);
+    let id = format!("{REMOVE_STACK}{}", base.to_bits());
+    let prior = controls(&state, &app, base);
+    let rig = me_render::VirtualCameraRig2D { enabled: false, ..Default::default() };
+    state.commit_tx(&mut app, TransactionBatch::set_virtual_camera_2d(base, None, Some(rig))).unwrap();
+    let history = |app: &App| app.world.resource::<TransactionLog>().undo_len();
+    let before = history(&app);
+    state.scene_dirty = false;
+    click(&prior, &id, &mut state, &mut app);
+    assert_eq!(history(&app), before);
+    assert!(!state.scene_dirty);
+    controls(&state, &app, base);
+    assert!(!state.camera_stack.order.borrow().contains(&id));
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&CameraStack2D::default()));
+    state.commit_tx(&mut app, TransactionBatch::set_virtual_camera_2d(base, None, None)).unwrap();
+    let tree = controls(&state, &app, base);
+    click(&tree, &id, &mut state, &mut app);
+    assert_eq!(history(&app), before + 2);
+    assert!(app.world.get::<CameraStack2D>(base).is_none());
+    state.undo(&mut app).unwrap();
+    state.undo(&mut app).unwrap();
+    assert_eq!(app.world.get::<CameraStack2D>(base), Some(&CameraStack2D::default()));
+    assert_eq!(app.world.get::<me_render::VirtualCameraRig2D>(base), Some(&rig));
+}
+
+#[test]
 fn camera_stack_remove_on_linked_prefab_tracks_only_instance_presence_override() {
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();

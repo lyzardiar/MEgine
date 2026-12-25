@@ -126,7 +126,7 @@ fn audit_route_camera_paste_values_preserves_2d_roles_and_rejects_conflicts() {
 
     for (source, owners) in [
         (perspective_source, destinations.as_slice()),
-        (inactive_source, &destinations[3..]),
+        (inactive_source, &destinations[2..]),
         (pixel_source, &destinations[3..]),
     ] {
         copy_camera(&mut state, &mut app, source);

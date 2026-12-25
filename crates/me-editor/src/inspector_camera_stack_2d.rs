@@ -87,6 +87,10 @@ pub(crate) fn overlay_in_use(world: &World, entity: Entity) -> bool {
     world.try_query::<&CameraStack2D>().is_some_and(|mut stacks| stacks.iter(world).any(|s| s.overlays.iter().any(|row| live(world, row.camera) == Some(entity))))
 }
 
+pub(crate) fn rig_dependency(world: &World, base: Entity) -> Option<&'static str> {
+    world.get::<me_render::VirtualCameraRig2D>(base).map(|_| "Remove Virtual Camera Rig 2D first")
+}
+
 pub(crate) fn removal_blocked(world: &World, entity: Entity) -> bool {
     world.get::<CameraStack2D>(entity).is_some_and(|s| !s.overlays.is_empty()) || overlay_in_use(world, entity)
 }
@@ -201,7 +205,7 @@ fn command(id: &str, state: &mut EditorState, app: &mut App) {
     }
     if let Some(owner) = id.strip_prefix(REMOVE_STACK) {
         if owner.parse::<u64>() == Ok(base.to_bits()) && edit_allowed(state, base)
-            && app.world.get::<CameraStack2D>(base).is_some()
+            && app.world.get::<CameraStack2D>(base).is_some() && rig_dependency(&app.world, base).is_none()
             && state.commit_tx(app, TransactionBatch::set_camera_stack_2d(base, None)).is_some()
         {
             cancel(state);

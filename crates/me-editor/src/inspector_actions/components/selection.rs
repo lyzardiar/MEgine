@@ -16,6 +16,7 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
+        if kind == Kind::Camera && app.world.get::<me_render::VirtualCamera2D>(e).is_some() { return "Use a separate object for a Camera"; }
         if matches!(kind, Kind::GraphicEffect(_)) && let Some(reason) = crate::inspector_graphic_effects::host_reason(&app.world, Some(e)) { return reason; }
         if kind == Kind::ContentSizeFitter {
             let reason = crate::canvas_layout_actions::content_fit::add_reason(&app.world, Some(e));
