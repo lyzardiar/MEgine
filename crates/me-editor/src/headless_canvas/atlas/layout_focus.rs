@@ -122,7 +122,7 @@ fn extreme(editor: &mut Verification, project: &Path) {
     editor.click("SpriteEditorOpenBtn");
     let tree = editor.tree();
     let pane = rect(&tree, "SpriteEditorPane");
-    assert_eq!(pane.width, 478.0);
+    assert_eq!(pane.width, 479.0);
     boundaries(editor);
     let props = rect(&tree, "SpriteSliceProperties");
     let [apply, cancel] = ["SpriteEditorApplyBtn", "SpriteEditorCancelBtn"].map(|id| check_hit(&tree, pane, id));

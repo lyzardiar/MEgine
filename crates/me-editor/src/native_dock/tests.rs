@@ -188,7 +188,8 @@ fn native_host_keeps_primary_size_and_real_tab_hit_targets() {
         let rect = workspace::find_rect(&tree, &tab).unwrap();
         assert!(r.contains(rect.x, rect.y));
         assert_eq!(hover_name(&tree, rect.x + 10., rect.y + 11.), tab);
-        assert_eq!(hover_name(&tree, 16., 51.), "DockTab_r_0");
+        let primary_tab = workspace::find_rect(&tree, "DockTab_r_0").unwrap();
+        assert_eq!(hover_name(&tree, primary_tab.x + 10., primary_tab.y + 11.), "DockTab_r_0");
         assert!(tree.hit_test(12000., 100.).is_none());
         assert_eq!(
             crate::controls_ctx::compute_dock_drop(&state, r.x + 100., 80.)

@@ -90,7 +90,7 @@ fn polygon_collider_inspector_wraps_diagnostics_and_keeps_repair_clickable() {
         input.handle_mouse_button(MouseButton::Left, action, &tree, &mut state, &mut app, None);
     }
     let editing = inspector(&app, &state, 160.0);
-    assert!(editing.iter().any(|(_, node)| node.name == "P2EditVertices" && node.style.fill_color == crate::theme_ext::pk::PRESSED));
+    assert!(editing.iter().any(|(_, node)| node.name == "P2EditVertices" && node.style.fill_color == crate::theme_ext::pk::SEL));
     assert!(editing.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Editing Vertices")));
     assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
 

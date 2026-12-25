@@ -615,7 +615,7 @@ mod rule_tile {
         let id = format!("TilePaletteTile_{}", reference.tile_guid);
         let (_, badge) = tree.iter().find(|(_, n)| n.name == format!("{id}::rule_badge")).unwrap();
         assert_eq!([badge.computed_rect.width, badge.computed_rect.height, badge.style.corner_radius], [7.0, 7.0, 0.0]);
-        assert_eq!(badge.style.fill_color, crate::theme_ext::hex(0x38BDF8));
+        assert_eq!(badge.style.fill_color, crate::theme_ext::pk::IC_CANVAS);
         let title = tree.iter().filter_map(|(_, node)| {
             if node.name.starts_with("TilePaletteBody::selected") && let WidgetKind::Label { text, .. } = &node.kind { Some(text.as_str()) } else { None }
         }).collect::<Vec<_>>().join(" ");
