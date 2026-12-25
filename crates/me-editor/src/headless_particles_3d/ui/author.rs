@@ -214,6 +214,14 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     d.click("PlayButton")?;
     require(!d.editor.state.is_playing, "global Stop did not end Play")?;
     require(d.config()? == Some(expected), "global Stop failed to restore the pre-Play fields and region")?;
+    // The copied legacy fixture only builds its startup scene until this saved scene is included.
+    let project = me_project::Project::open(&d.editor.state.project_root)?;
+    let startup = project.scene_list()?.catalog.startup()?.clone();
+    let entry = project.scene_choices()?.into_iter().find(|entry| entry.path == format!("assets/scenes/{SCENE}.mscene.ron")).ok_or("missing authored scene sidecar")?;
+    let mut manifest = project.manifest;
+    let scenes = manifest.scenes.get_or_insert_with(|| vec![me_project::ProjectSceneEntry { guid: startup.guid, path: startup.path, enabled: true }]);
+    if let Some(previous) = scenes.iter_mut().find(|scene| scene.path == entry.path) { *previous = entry; } else { scenes.push(entry); }
+    me_project::atomic_ron(&project.root.join(me_project::PROJECT_FILE), &manifest, true)?;
     rows.push(json!({"author_roundtrip": "saved RON, binary archive, reopened and restored Play snapshot", "scene": format!("project/assets/scenes/{SCENE}.mscene.ron"), "binary": "EditorAuthoring.mscene.bin", "settings": d.config()?}));
     Ok(())
 }

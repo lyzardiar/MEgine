@@ -354,9 +354,18 @@ fn scene_layout(d: &mut Driver, width: f32, height: f32) -> Result<Value> {
 fn inspector_layout(d: &mut Driver, width: f32, height: f32) -> Result<Value> {
     let tree = d.tree();
     let inspector = rect(&tree, "InspectorBody")?;
-    let x = rect(&tree, "Particle3DField_direction[0]")?;
-    let z = rect(&tree, "Particle3DField_direction[2]")?;
-    require((width < 300.0 || x.y == z.y) && (width > 259.0 || x.y < z.y), "Inspector XYZ did not follow the width breakpoint")?;
+    for field in ["direction", "gravity"] {
+        let label = rect(&tree, &format!("{field}::label"))?;
+        let first = rect(&tree, &format!("Particle3DField_{field}[0]"))?;
+        if width < 260.0 { require(label.y + label.height <= first.y, format!("{field} label overlaps compact XYZ row"))?; }
+        if width >= 320.0 { require(label.x + label.width <= first.x, format!("{field} label overlaps inline XYZ row"))?; }
+        let mut end = inspector.x;
+        for axis in 0..3 {
+            let cell = rect(&tree, &format!("Particle3DField_{field}[{axis}]"))?;
+            require(cell.y == first.y && cell.x >= end && cell.width >= 54.0, format!("{field}[{axis}] invalid XYZ cell {cell:?}"))?;
+            end = cell.x + cell.width;
+        }
+    }
     let mut fields = Vec::new();
     for id in author::LAYOUT_FIELDS {
         d.reveal(id)?;
