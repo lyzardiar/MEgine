@@ -33,6 +33,9 @@ impl TransactionLog {
         let mut staged_text = HashMap::<Entity, Option<&crate::UiText>>::new();
         let mut staged_lines = HashMap::<Entity, Option<std::borrow::Cow<'_, me_render::LineRenderer2D>>>::new();
         let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
+        let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
+        let mut staged_skins = HashMap::<Entity, Option<crate::SerializedSpriteSkin2D>>::new();
+        let mut staged_libraries = HashMap::<Entity, Option<me_render::SharedSpriteSkeleton2D>>::new();
         let mut staged_platforms = HashMap::<Entity, Option<OneWayPlatform2D>>::new();
         let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
@@ -160,7 +163,7 @@ impl TransactionLog {
                 SceneOp::SpawnPhysics3D { preset: super::Physics3DPreset::HingePendulum, .. } => spawns += 2,
                 SceneOp::Spawn { .. } | SceneOp::SpawnSpotLight { .. } | SceneOp::SpawnParticle2D { .. } | SceneOp::SpawnCameraFollow2D { .. } | SceneOp::SpawnPhysics3D { .. }
                 | SceneOp::SpawnSpriteShape2D { .. } => spawns += 1,
-                SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, local, .. } => match sprite_ik_transaction::preview_target(world, &batch.ops[..index], &despawned, *host_bits, *solver_id, *local) {
+                SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, local, .. } => match sprite_ik_transaction::preview_target(world, &batch.ops[..index], &despawned, &staged_ik, *host_bits, *solver_id, *local) {
                     Ok(()) => { spawns += 1; mutations += 1; }
                     Err(err) => errors.push(err.to_string()),
                 },
@@ -325,7 +328,7 @@ impl TransactionLog {
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SetPrefabField { entity_bits, field_key, value } if matches!(field_key.split('.').next(),
-                    Some("one_way_platform_2d" | "light_2d" | "line_renderer_2d" | "particle_system_2d" | "rigid_body_2d")) => {
+                    Some("one_way_platform_2d" | "light_2d" | "line_renderer_2d" | "particle_system_2d" | "rigid_body_2d" | "sprite_ik_2d" | "sprite_skin_2d" | "shared_sprite_skeleton_2d")) => {
                     let result = prefab_transaction::validate_command(world, op).and_then(|()| {
                         let entity = entity_from_bits(*entity_bits)?;
                         if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
@@ -334,13 +337,19 @@ impl TransactionLog {
                             before.one_way_platform_2d = *platform;
                             before.one_way_platform_2d_source = None;
                         }
+                        if let Some(ik) = staged_ik.get(&entity) { before.sprite_ik_2d.clone_from(ik); }
+                        if let Some(skin) = staged_skins.get(&entity) { before.sprite_skin_2d.clone_from(skin); }
+                        if let Some(library) = staged_libraries.get(&entity) { before.shared_sprite_skeleton_2d.clone_from(library); }
                         before.light_2d = lighting.light(world, entity).cloned();
                         if let Some(line) = staged_lines.get(&entity) { before.line_renderer_2d = line.as_deref().cloned(); }
                         if let Some(particle) = staged_particles.get(&entity) { before.particle_system_2d.clone_from(particle); }
                         let key = field_key.parse::<prefab_diff::PrefabFieldId>()?;
                         let after = prefab_diff::staged_field(&before, &key, value.as_ref(), true)?;
-                        let changed = prefab_diff::track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change;
+                        let changed = prefab_diff::track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change || prefab_diff::asset_paths_changed(&before, &after);
                         match key.component_key() {
+                            Some("sprite_ik_2d") => { staged_ik.insert(entity, after.sprite_ik_2d); }
+                            Some("sprite_skin_2d") => { staged_skins.insert(entity, after.sprite_skin_2d); }
+                            Some("shared_sprite_skeleton_2d") => { staged_libraries.insert(entity, after.shared_sprite_skeleton_2d); }
                             Some("one_way_platform_2d") => { staged_platforms.insert(entity, crate::format::one_way::authoring_value(&after)); }
                             Some("light_2d") => lighting.set_light(entity, after.light_2d),
                             Some("line_renderer_2d") => { staged_lines.insert(entity, after.line_renderer_2d.map(std::borrow::Cow::Owned)); }
@@ -399,9 +408,35 @@ impl TransactionLog {
                     mutations += 1;
                     if let Err(err) = audio_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
                 }
-                SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => {
-                    mutations += 1;
-                    if let Err(err) = sprite_skin_2d_transaction::target(world, *entity_bits) { errors.push(err.to_string()); }
+                SceneOp::SetSpriteIk2D { entity_bits, value } => {
+                    let result = sprite_skin_2d_transaction::target(world, *entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let previous = staged_ik.entry(entity).or_insert_with(|| world.get::<me_render::SpriteIk2D>(entity)
+                            .map(|ik| crate::SerializedSpriteIk2D::capture(ik, |target| crate::scene_record_id(world, target))));
+                        if !prefab_diff::sprite_bindings::same_ik(previous.as_ref(), value.as_ref()) {
+                            prefab_diff::sprite_bindings::validate_ik(previous.as_ref(), value.as_ref())?;
+                            mutations += 1;
+                            previous.clone_from(value);
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => {
+                    let result = sprite_skin_2d_transaction::target(world, *entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        if let SceneOp::SetSpriteSkin2D { value, .. } = op {
+                            let previous = staged_skins.entry(entity).or_insert_with(|| world.get::<me_render::SpriteSkin2D>(entity).map(crate::SerializedSpriteSkin2D::from));
+                            mutations += usize::from(previous != value);
+                            previous.clone_from(value);
+                        } else if let SceneOp::SetSharedSpriteSkeleton2D { value, .. } = op {
+                            let previous = staged_libraries.entry(entity).or_insert_with(|| world.get::<me_render::SharedSpriteSkeleton2D>(entity).cloned());
+                            mutations += usize::from(previous != value);
+                            previous.clone_from(value);
+                        }
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SetCanvasComponent { entity_bits, component } if matches!(component.as_ref(), CanvasComponentEdit::OneWayPlatform2D(_) | CanvasComponentEdit::Light2D(_)) => {
                     let result = entity_from_bits(*entity_bits).and_then(|entity| {

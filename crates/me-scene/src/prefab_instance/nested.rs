@@ -298,9 +298,10 @@ pub(crate) fn materialize(index: &PrefabAssetIndex, parent: &PrefabSourceRef, au
             }
             let stored = &mut info.authored.entities[ids[&id]];
             let merged = &mut effective.entities[ids[&id]];
-            crate::prefab_diff::legacy::remap_joints(stored, raw, &upstream);
+            crate::prefab_diff::legacy::repair_references(stored, raw, &upstream);
             merged.fixed_joint_3d = stored.fixed_joint_3d;
             merged.hinge_joint_3d = stored.hinge_joint_3d;
+            merged.sprite_skin_2d.clone_from(&stored.sprite_skin_2d);
             inherit_with_keys(merged, &upstream, true).map_err(|error| issue(Corrupt(error.to_string())))?;
             crate::prefab_diff::validate_physics(member, merged).map_err(|error| issue(Corrupt(error.to_string())))?;
             if stored.prefab_link != merged.prefab_link { stored.prefab_link.clone_from(&merged.prefab_link); }

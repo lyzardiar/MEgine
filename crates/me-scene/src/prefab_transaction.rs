@@ -262,7 +262,7 @@ fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabField
 fn change_record(world: &mut World, entity: Entity, before: EntityRecord, mut after: EntityRecord) -> Result<InverseOp, TxError> {
     // Keep the original representation when an explicit revert only removes metadata.
     let effective = track_prefab_edits(&before, &after, None, &HashMap::new())?.has_effective_change
-        || crate::prefab_diff::canvas_assets::paths_changed(&before, &after)
+        || crate::prefab_diff::asset_paths_changed(&before, &after)
         || crate::PhysicsMaterial2DPaths::from_record(&before) != crate::PhysicsMaterial2DPaths::from_record(&after);
     if !effective {
         if before.prefab_link == after.prefab_link { return Ok(InverseOp::Noop); }
@@ -502,6 +502,8 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         && entity_from_bits(*entity_bits).ok().and_then(|entity| world.get::<me_render::SpriteShape2D>(entity)) == Some(shape.as_ref())
     { return Ok(None); }
     let bits = match op {
+        SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => *host_bits,
+        SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
@@ -596,7 +598,7 @@ impl PrefabEdit {
         let template = source(world, node).and_then(|source| source.entities.iter().find(|record| record.stable_id == node.source_entity_id));
         let ids = if template.is_some() { source_ids(world, node.instance_root) } else { HashMap::new() };
         let edit = track_prefab_edits(&self.before, &after, template, &ids)?;
-        let changed = edit.has_effective_change || crate::prefab_diff::canvas_assets::paths_changed(&self.before, &after);
+        let changed = edit.has_effective_change || crate::prefab_diff::asset_paths_changed(&self.before, &after);
         Ok(changed.then_some((self.entity, edit.overridden_fields)))
     }
 }
@@ -722,6 +724,10 @@ pub(super) fn replay(
     effects: &mut super::PatchEffects, inverse: &mut Vec<InverseOp>, spawned_record_ids: &[Option<me_ecs::SceneRecordId>],
 ) -> Result<(), TxError> {
     preserve_agent_runtime(world, op, effects);
+    let replay_native = |world: &mut World, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects| match op {
+        SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } => super::sprite_ik_transaction::create_target(world, *host_bits, *solver_id, name, *local, spawned_record_ids.get(spawned.len()).copied().flatten(), spawned),
+        _ => apply_native(world, op, spawned, effects),
+    };
     match replay {
         Some(PrefabReplay::Skip) => {}
         Some(PrefabReplay::Node(node)) => {
@@ -741,13 +747,10 @@ pub(super) fn replay(
             if let Some((entity, _)) = updates.iter().find(|(entity, _)| world.get::<PrefabInstanceNode>(*entity).is_none()) {
                 return Err(TxError::InvalidPrefabRoot(entity.to_bits()));
             }
-            inverse.push(apply_native(world, op, spawned, effects)?);
+            inverse.push(replay_native(world, spawned, effects)?);
             for (entity, fields) in updates { inverse.push(set_overrides(world, *entity, fields.clone())?); }
         }
-        None => inverse.push(match op {
-            SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } => super::sprite_ik_transaction::create_target(world, *host_bits, *solver_id, name, *local, spawned_record_ids.get(spawned.len()).copied().flatten(), spawned)?,
-            _ => apply_native(world, op, spawned, effects)?,
-        }),
+        None => inverse.push(replay_native(world, spawned, effects)?),
     }
     Ok(())
 }

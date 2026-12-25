@@ -107,6 +107,8 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
     if groups.is_empty() { return Ok(report); }
     let mut staged = scene.entities.clone();
     let mut occupied = staged.iter().map(|record| record.stable_id).collect::<HashSet<_>>();
+    // A detached skin has only the old document ID, without a separate Missing variant.
+    occupied.extend(staged.iter().filter_map(crate::sprite_parts_2d::references::root_id));
     reserve_missing_record_ids(staged.clone(), &mut occupied);
     let source_refs: HashSet<_> = staged.iter().filter_map(|record| record.prefab_link.as_ref().filter(|link| reserve_all_sources || includes(link.instance_root_id)).map(|link| &link.source)).collect();
     for source in source_refs {
@@ -158,7 +160,7 @@ fn reconcile(scene: &mut SceneAsset, registry: &mut PrefabSourceRegistry, includ
                 let mut before = original.clone();
                 normalize(&mut before);
                 let mut updated = before.clone();
-                super::legacy::remap_joints(&mut updated, src, &source);
+                super::legacy::repair_references(&mut updated, src, &source);
                 merge::inherit(&mut updated, &source)?;
                 super::validate_physics(&before, &updated)?;
                 updated.prefab_link.as_mut().expect("merged linked record").source_entity_id = src.stable_id;

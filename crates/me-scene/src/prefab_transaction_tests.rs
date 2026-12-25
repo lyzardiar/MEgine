@@ -13,6 +13,8 @@ mod authoring_2d;
 mod line_particles;
 #[path = "prefab_transaction_tests/canvas_assets.rs"]
 mod canvas_assets;
+#[path = "prefab_transaction_tests/sprite_bindings.rs"]
+mod sprite_bindings;
 
 fn record(id: u64, name: &str, fields: &str) -> EntityRecord {
     ron::from_str(&format!(r#"(

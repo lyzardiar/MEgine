@@ -181,7 +181,7 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
 }
 
 /// Validate and normalize an authoring template in memory with the scene migration rules.
-pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
+pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatError> {
     if prefab.schema_version < 2 { return Err(invalid(format!("schema version {} is below 2", prefab.schema_version))); }
     if prefab.schema_version > SCENE_SCHEMA_VERSION { return Err(SceneFormatError::UnsupportedVersion(prefab.schema_version)); }
     for record in &prefab.entities {
@@ -193,6 +193,7 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     let ids: HashSet<_> = prefab.entities.iter().map(|record| record.stable_id).collect();
     if ids.len() != prefab.entities.len() { return Err(invalid("duplicate source entity ID")); }
     crate::particle_references::validate_prefab_closure(&prefab.entities)?;
+    crate::prefab_diff::legacy::repair_nested_skins(&mut prefab.entities, prefab.schema_version);
     let groups = crate::sprite_parts_2d::references::prefab_roots(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }

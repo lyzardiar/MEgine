@@ -15,12 +15,47 @@ pub(crate) fn mark(link: &mut SerializedPrefabLink, schema: u32) {
     if schema < 95 { link.overridden_fields.insert(format!("{PREFIX}{schema}")); }
 }
 
-/// An old 3D joint could retain its template ID and bind an unrelated scene entity.
+fn unclaimed_skin(link: &SerializedPrefabLink) -> bool {
+    !link.overridden_fields.contains("sprite_skin_2d") && !link.overridden_fields.contains("sprite_skin_2d.binding")
+}
+
+/// A legacy parent must pass the ancestor check before its child asset can be resolved.
+/// Accept only a source ID from this position's own chain of ancestors.
+pub(crate) fn repair_nested_skins(rows: &mut [EntityRecord], schema: u32) {
+    if schema >= 95 || !rows.iter().any(|row| row.prefab_link.is_some() && crate::sprite_parts_2d::references::root_id(row).is_some()) { return; }
+    let by_id: std::collections::HashMap<_, _> = rows.iter().map(|row| (row.stable_id, row)).collect();
+    let fixes: Vec<_> = rows.iter().enumerate().filter_map(|(i, row)| {
+        let root = crate::sprite_parts_2d::references::root_id(row)?;
+        let link = row.prefab_link.as_ref().filter(|link| unclaimed_skin(link))?;
+        let mut mapped = None;
+        let mut parent = row.parent_id;
+        for _ in 0..rows.len() {
+            let Some(ancestor) = parent.and_then(|id| by_id.get(&id)) else { break; };
+            let Some(other) = ancestor.prefab_link.as_ref() else { break; };
+            if other.instance_root_id != link.instance_root_id || other.source != link.source { break; }
+            let id = ancestor.snapshot_record_id.unwrap_or(ancestor.stable_id);
+            if id == root { return None; }
+            if other.source_entity_id == root { mapped = Some((i, id)); }
+            parent = ancestor.parent_id;
+        }
+        mapped
+    }).collect();
+    for (i, id) in fixes {
+        if let Some(member) = rows[i].sprite_skin_2d.as_mut().and_then(|skin| skin.shared_member.as_mut()) { member.group_root_id = id; }
+    }
+}
+
+/// Old 3D joints and shared sprite members could retain their template IDs.
 /// Repair only exact, unclaimed Entity references. Never revive an explicit Missing.
-pub(crate) fn remap_joints(instance: &mut EntityRecord, template: &EntityRecord, projected: &EntityRecord) {
+pub(crate) fn repair_references(instance: &mut EntityRecord, template: &EntityRecord, projected: &EntityRecord) {
     use me_physics::SerializedBodyBinding::Entity;
     let Some(link) = &instance.prefab_link else { return; };
     if !link.overridden_fields.iter().any(|key| version(key).is_some()) { return; }
+    if unclaimed_skin(link)
+        && let Some(member) = instance.sprite_skin_2d.as_mut().and_then(|skin| skin.shared_member.as_mut())
+        && Some(member.group_root_id) == crate::sprite_parts_2d::references::root_id(template)
+        && let Some(mapped) = crate::sprite_parts_2d::references::root_id(projected)
+    { member.group_root_id = mapped; }
     for (component, field, local, raw, mapped) in [
         ("fixed_joint_3d", "fixed_joint_3d.connected_body", instance.fixed_joint_3d.as_mut().map(|j| &mut j.connected_body),
             template.fixed_joint_3d.map(|j| j.connected_body), projected.fixed_joint_3d.map(|j| j.connected_body)),
@@ -45,6 +80,10 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
             "fixed_joint_2d" | "hinge_joint_2d" | "rigid_body_3d" | "collider_3d" => 27,
             // The two v27 binary layouts could store links or 3D joints, never both.
             "fixed_joint_3d" | "hinge_joint_3d" => 28,
+            "sprite_skin_2d" => 21,
+            "shared_sprite_skeleton_2d" => 53,
+            // One of the two v63 writers did not store IK. Preserve explicit values from either.
+            "sprite_ik_2d" => 64,
             "nav_agent_3d" | "line_renderer_2d" => 62,
             "one_way_platform_2d" => 80,
             "collider_material_3d" => 81,
@@ -68,6 +107,10 @@ pub(super) fn recover(instance: &EntityRecord, source: &EntityRecord, keys: &mut
             if local || schema >= first { keys.insert(key.into()); }
         } else if local {
             for field in component.fields {
+                if field.key == "sprite_skin_2d.binding" && schema < 53
+                    && source.sprite_skin_2d.as_ref().is_some_and(|skin| skin.shared_member.is_some())
+                    && instance.sprite_skin_2d.as_ref().is_some_and(|skin| skin.shared_member.is_none() && skin.rig_guid.is_none() && skin.rig_path.is_empty())
+                { continue; }
                 if (field.read)(instance)? != (field.read)(source)? { keys.insert(field.key.into()); }
             }
         }

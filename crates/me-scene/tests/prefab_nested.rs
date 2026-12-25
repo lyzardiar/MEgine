@@ -123,6 +123,49 @@ fn nested_canvas_and_scaler_revert_separately_and_survive_reopen() {
     assert_eq!(fs::read(project.join(&child.path)).unwrap(), bytes);
 }
 
+#[test]
+fn legacy_nested_sprite_skin_maps_the_child_root_before_recovering_overrides() {
+    use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpritePartMember2D};
+    let scratch = Scratch::new();
+    let project = &scratch.0;
+    let mut root = record(10, None);
+    root.shared_sprite_skeleton_2d = Some(SharedSpriteSkeleton2D {
+        library_guid: me_base::AssetGuid([8; 16]), library_path: "assets/parts.spriteparts.ron".into(),
+    });
+    let mut arm = record(11, Some(10));
+    arm.sprite_skin_2d = Some(SerializedSpriteSkin2D {
+        shared_member: Some(SpritePartMember2D { group_root_id: 10, category_id: 1, part_id: 4 }), ..Default::default()
+    });
+    let child = source(project, "Child", &prefab("Child", vec![root.clone(), arm.clone()]));
+    for (row, id, parent) in [(&mut root, 2, 1), (&mut arm, 3, 2)] {
+        row.prefab_link = Some(SerializedPrefabLink { source: child.clone(), instance_root_id: 2, source_entity_id: row.stable_id, overridden_fields: Default::default() });
+        row.stable_id = id;
+        row.parent_id = Some(parent);
+    }
+    arm.sprite_skin_2d.as_mut().unwrap().enabled = false;
+    let mut legacy = PrefabAsset { schema_version: 94, ..prefab("Parent", vec![record(1, None), root, arm]) };
+    let parent = source(project, "Parent", &legacy);
+    assert!(upgrade_prefab(PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, ..legacy.clone() }).is_err());
+    legacy.entities[2].prefab_link.as_mut().unwrap().instance_root_id = 7;
+    assert!(upgrade_prefab(legacy.clone()).is_err());
+    let link = legacy.entities[2].prefab_link.as_mut().unwrap();
+    link.instance_root_id = 2;
+    link.overridden_fields.insert("sprite_skin_2d.binding".into());
+    assert!(upgrade_prefab(legacy).is_err());
+    let check = |asset: &PrefabAsset| {
+        let arm = asset.entities.iter().find(|row| row.stable_id == 3).unwrap();
+        let skin = arm.sprite_skin_2d.as_ref().unwrap();
+        assert_eq!(skin.shared_member.unwrap().group_root_id, 2);
+        assert!(!skin.enabled);
+        assert_eq!(arm.prefab_link.as_ref().unwrap().overridden_fields, ["sprite_skin_2d.enabled".into()].into());
+    };
+    let mut workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
+    check(&workspace.resolve().unwrap().1);
+    workspace.save().unwrap();
+    check(workspace.authored());
+    check(&NestedPrefabWorkspace::open(project, &parent).unwrap().resolve().unwrap().1);
+}
+
 fn legacy_nested_nav_agent_prefabs(project: &Path) -> (PrefabAsset, PrefabSourceRef, PrefabSourceRef) {
     let mut child_root = record(1, None);
     child_root.nav_agent_3d = Some(NavAgent3D { speed: 4.0, acceleration: 8.0, ..Default::default() });

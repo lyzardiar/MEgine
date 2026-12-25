@@ -83,6 +83,46 @@ fn field(key: &str) -> PrefabApplyScope { PrefabApplyScope::Field(key.parse().un
 fn component(key: &str) -> PrefabApplyScope { PrefabApplyScope::Component(key.parse().unwrap()) }
 
 #[test]
+fn sprite_skin_and_ik_apply_remap_each_sibling_and_block_external_targets() {
+    use me_render::{SerializedIkTargetBinding, SharedSpriteSkeleton2D, SpriteIk2D, SpriteSkin2D, sprite_skin::SpritePartMember2D};
+    use me_scene::{SerializedSpriteIk2D, SerializedSpriteSkin2D, SerializedTwoBoneIkChain2D};
+    let mut f = Fixture::new();
+    let (left, right) = (f.left[1], f.right[1]);
+    let root = scene_record_id(&f.world, f.left[0]).unwrap();
+    let member = SpritePartMember2D { group_root_id: root, category_id: 4, part_id: 7 };
+    f.edit(SceneOp::SetSharedSpriteSkeleton2D { entity_bits: f.left[0].to_bits(), value: Some(SharedSpriteSkeleton2D {
+        library_guid: me_base::AssetGuid([3; 16]), library_path: "assets/Body.spriteparts.ron".into(),
+    }) });
+    f.edit(SceneOp::SetSpriteSkin2D { entity_bits: left.to_bits(), value: Some(SerializedSpriteSkin2D { shared_member: Some(member), ..Default::default() }) });
+    f.edit(SceneOp::SetSpriteIk2D { entity_bits: left.to_bits(), value: Some(SerializedSpriteIk2D::default()) });
+    let all = preview_prefab_apply(&mut f.world, &f.project, left, PrefabApplyScope::Instance).unwrap();
+    assert_eq!(commit_prefab_apply(&mut f.world, &f.project, &all).unwrap(), 3);
+    assert_eq!(f.disk().entities[1].sprite_skin_2d.as_ref().unwrap().shared_member.unwrap().group_root_id, 10);
+    assert_eq!(f.world.get::<SpriteSkin2D>(right).unwrap().shared_member.unwrap().group_root_id, scene_record_id(&f.world, f.right[0]).unwrap());
+    assert_eq!(f.world.get::<SharedSpriteSkeleton2D>(f.left[0]), f.world.get::<SharedSpriteSkeleton2D>(f.right[0]));
+
+    let solvers = "sprite_ik_2d.solvers";
+    let chain = |id| vec![SerializedTwoBoneIkChain2D { id: 19, target: SerializedIkTargetBinding::Entity(id), ..Default::default() }];
+    f.field(right, "sprite_ik_2d.weight", 0.3_f32);
+    f.field(left, solvers, chain(scene_record_id(&f.world, f.left[2]).unwrap()));
+    let plan = preview_prefab_apply(&mut f.world, &f.project, left, field(solvers)).unwrap();
+    assert_eq!(commit_prefab_apply(&mut f.world, &f.project, &plan).unwrap(), 1);
+    let saved = f.disk().entities[1].sprite_ik_2d.clone().unwrap();
+    assert_eq!((saved.solvers, saved.next_solver_id), (chain(12), 20));
+    let peer = f.world.get::<SpriteIk2D>(right).unwrap();
+    assert_eq!((peer.weight, peer.next_solver_id, peer.solvers[0].target.resolve_target(&f.world)), (0.3, 20, Some(f.right[2])));
+    assert_eq!(f.keys(right), ["sprite_ik_2d.weight"]);
+    assert!(f.keys(left).is_empty());
+
+    let before = fs::read(&f.path).unwrap();
+    f.field(left, solvers, chain(scene_record_id(&f.world, f.right[2]).unwrap()));
+    assert!(matches!(preview_prefab_apply(&mut f.world, &f.project, left, field(solvers)), Err(PrefabApplyError::Unsupported(_))));
+    assert_eq!(fs::read(&f.path).unwrap(), before);
+    assert_eq!(f.keys(left), [solvers]);
+    f.check_identity(plan.source());
+}
+
+#[test]
 fn field_then_component_preserve_sibling_overrides_and_inherit_other_keys() {
     let mut f = Fixture::new();
     let (left, right) = (f.left[1], f.right[1]);

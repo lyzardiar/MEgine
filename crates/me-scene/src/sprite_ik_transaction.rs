@@ -18,7 +18,8 @@ pub(super) fn apply(world: &mut World, entity_bits: u64, value: Option<&Serializ
     let before = world.get::<SpriteIk2D>(entity).map(|ik| SerializedSpriteIk2D::capture(ik, |target| {
         authored_scene_entity(world, target).then(|| record_id(world, target))
     }));
-    if before.as_ref() == value { return Ok(InverseOp::Noop); }
+    if crate::prefab_diff::sprite_bindings::same_ik(before.as_ref(), value) { return Ok(InverseOp::Noop); }
+    crate::prefab_diff::sprite_bindings::validate_ik(before.as_ref(), value)?;
     restore(world, entity, value);
     Ok(InverseOp::RestoreSpriteIk2D(entity, before))
 }
@@ -53,7 +54,7 @@ fn validate_target(world: &World, host: Entity, parent: Option<Entity>, solver_i
     Ok(())
 }
 
-pub(super) fn preview_target(world: &World, prior: &[SceneOp], despawned: &HashSet<Entity>, host_bits: u64, solver_id: u32, local: LocalTransform) -> Result<(), TxError> {
+pub(super) fn preview_target(world: &World, prior: &[SceneOp], despawned: &HashSet<Entity>, staged: &HashMap<Entity, Option<SerializedSpriteIk2D>>, host_bits: u64, solver_id: u32, local: LocalTransform) -> Result<(), TxError> {
     let host = entity_from_bits(host_bits)?;
     if despawned.contains(&host) { return Err(TxError::UnknownEntity(host_bits)); }
     let parent = prior.iter().rev().find_map(|op| match op {
@@ -61,11 +62,7 @@ pub(super) fn preview_target(world: &World, prior: &[SceneOp], despawned: &HashS
         _ => None,
     }).unwrap_or_else(|| world.get::<ParentEntity>(host).map(|parent| parent.0.to_bits())).map(entity_from_bits).transpose()?;
     if let Some(parent) = parent && despawned.contains(&parent) { return Err(TxError::UnknownEntity(parent.to_bits())); }
-    let staged = prior.iter().rev().find_map(|op| match op {
-        SceneOp::SetSpriteIk2D { entity_bits, value } if *entity_bits == host_bits => Some(value.as_ref()),
-        _ => None,
-    });
-    if let Some(staged) = staged {
+    if let Some(staged) = staged.get(&host) {
         return validate_target(world, host, parent, solver_id, staged.into_iter().flat_map(|ik| &ik.solvers).map(|chain| chain.id), local);
     }
     validate_target(world, host, parent, solver_id, live_solver_ids(world, host), local)

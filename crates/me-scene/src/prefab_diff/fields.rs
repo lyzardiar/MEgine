@@ -238,6 +238,9 @@ const CORE: &[Component] = &[
                 Ok(())
             },
         }),
+    component!(sprite_skin_2d: enabled; super::sprite_bindings::BINDING),
+    component!(shared_sprite_skeleton_2d: ; super::sprite_bindings::LIBRARY),
+    super::sprite_bindings::IK,
     component!(sprite_shape_2d: enabled, control_points, spline_detail_tolerance, fill_enabled, fill_color, fill_pixels_per_unit_scale, fill_uv_offset,
         edge_enabled, edge_color, edge_width, edge_offset, edge_uv_mode, miter_limit, sorting_layer, order_in_layer, light_mode;
         sprite!(sprite_shape_2d, "fill_sprite" => fill_sprite_guid, fill_sprite_path, fill_sprite_slice_id),

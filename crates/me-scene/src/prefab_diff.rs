@@ -9,6 +9,7 @@ mod fields;
 mod aspect_ratio;
 pub(crate) mod authoring_2d;
 pub(crate) mod canvas_assets;
+pub(crate) mod sprite_bindings;
 mod graphic_effects;
 pub(crate) mod nav_agent;
 mod nav_link;
@@ -254,12 +255,19 @@ pub fn write_prefab_field(record: &mut EntityRecord, key: &PrefabFieldId, value:
     Ok(())
 }
 
+pub(crate) fn asset_paths_changed(before: &EntityRecord, after: &EntityRecord) -> bool {
+    canvas_assets::paths_changed(before, after)
+        || before.sprite_skin_2d.as_ref().zip(after.sprite_skin_2d.as_ref()).is_some_and(|(a, b)| a.rig_path != b.rig_path)
+        || before.shared_sprite_skeleton_2d.as_ref().zip(after.shared_sprite_skeleton_2d.as_ref()).is_some_and(|(a, b)| a.library_path != b.library_path)
+}
+
 pub(crate) fn validate_physics(before: &EntityRecord, after: &EntityRecord) -> Result<(), PrefabDiffError> {
     crate::transaction::validate_prefab_physics(before, after).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))
 }
 
 pub(crate) fn validate_authored_changes(before: &EntityRecord, after: &EntityRecord) -> Result<(), PrefabDiffError> {
     authoring_2d::validate(before, after)?;
+    sprite_bindings::validate_ik(before.sprite_ik_2d.as_ref(), after.sprite_ik_2d.as_ref())?;
     if let Some(line) = &after.line_renderer_2d && before.line_renderer_2d.as_ref() != Some(line) {
         line.validate().map_err(PrefabDiffError::InvalidValue)?;
     }
