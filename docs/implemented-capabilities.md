@@ -125,13 +125,24 @@
 | Android 工具链和打包 | Windows 下按 ABI 设置 QuickJS 所需的 NDK 目标、API 26 和头文件。预检与编译共用宿主 LLVM 和 NDK 的 DLL 搜索路径。缺库时在生成 Gradle 工程前返回 4。通过 editor-build 生成 ARM64 Debug APK，核对 2 个启用场景、15 项资产、v1 与 v2 签名、16 KiB 对齐。 | 隔离缓存，需 SDK 35、NDK r27c、Gradle 8.10.2、AGP 8.7.2 与宿主 libclang。实测 `LIBCLANG_PATH` 指向 NDK 29 的宿主 DLL，目标仍用 r27c。AGP 元数据有 v1 签名警告。x86_64 只复核参数，本次未装机或测发布签名。 |
 | Windows Hub | Windows 离线发布 21 项检查通过，涵盖四个模板、创建、导入、重启和中断恢复。后台核对默认场景，点击前再次校验。新项目定位到选中行，刷新保留滚动。目录短暂占用限时重试，替换后不误删。 | 仅测本机卷。未验证网络共享卷、远程更新和真实设备的文件占用。 |
 
-### 组件 Inspector 与 Canvas 交互（`hub_32826711`）
+### 编辑器 Unity 深色主题与工作区（`hub_32826711`）
 
-截至 2026-12-24，编辑器交互更新至 `a9eca15b`。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
+截至 2026-12-25，编辑器界面对齐至 Unity 深色主题基线（`80a7bb3b..1aa2afbc`）。查看[验证范围与原始记录](testing-batches.md)。
 
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
-| 组件布局与状态 | 组件标题高 28 px，分组高 24 px，长标题可换为两行，高 40 px。窄栏按可用宽度将标签、轴值、引用和按钮分行。粉色表示焦点、选中与滑条进度，蓝色标记 Prefab 覆盖。单击滑杆圆柄保留原值，水平拖动或点击轨道可调值。勾选框区分开启、关闭、混合与只读。 | Windows Debug。核心 44 组、扩展 20 组和 Canvas 多选与预制体 10 组各检查 200、320、440 px 三档布局，另查添加组件菜单、150% 缩放下的网格面板和聚光灯面板的中文预编辑。未与 Unity 或 Cocos PinK 逐像素比对。[共享控件](../crates/me-editor/src/insp_widgets.rs) · [样式](../crates/me-editor/src/inspector_style.rs) |
+| 壳层、菜单与停靠 | 顶栏采用双层结构（26 px 菜单栏 + 32 px 主工具栏，含居左保存／撤销／重做、居中 Play／Pause／Step 胶囊、居右项目设置与布局下拉）。状态栏单行展示日志计数、状态提示、脚本调试与 GPU 标签。停靠标签栏采用中性深灰底、2 px Unity 蓝顶条与 3 px 分割线，弹窗菜单统一深灰样式。 | Windows Debug。覆盖 `Default`、`Wide`、`Tall`、`2 by 3` 四种布局与 `150% DPI`（`--ui-scale 1.5`）离屏截图目检。[工作区](../crates/me-editor/src/workspace.rs) · [停靠宿主](../crates/me-editor/src/dock_host.rs) |
+| Hierarchy、Project 与 Console | Hierarchy 显示可折叠场景标题条（含场景名与对象计数）、斑马纹行、Unity 蓝选中整行与中性图标。Project 渲染实心灰 SDF 文件夹、文件名胶囊选中态、两栏目录树与底栏缩放滑条。Console 采用 26 px 扁平工具条、双行日志列表与深灰详情区。 | Windows Debug。离屏截图与面板定向回归通过。[面板](../crates/me-editor/src/panels.rs) · [Project](../crates/me-editor/src/project_panel.rs) · [Console](../crates/me-editor/src/console_panel.rs) |
+| Inspector 与 3D 预览 | 实体头统一 `#3E3E3E` 顶块，复选框采用深灰凹槽与浅灰勾选／混合横线。向量属性采用外置中性 `X`/`Y`/`Z` 标签与独立 `#2A2A2A` 数值槽。对象选择器（凹槽 + `○`）与枚举下拉（凸起 + `▾`）视觉分离；子分组折行透明扁平化；底部为居中 24 px `Add Component` 按钮。3D 预览抽屉统一 `#3E3E3E`/`#333333`/`#2E2E2E` 分层与扁平着色模式切换。 | Windows Debug。Inspector 去重回归 448/448 通过，5 组多组件离屏截图目检通过。[共享控件](../crates/me-editor/src/insp_widgets.rs) · [网格预览](../crates/me-editor/src/mesh_inspector.rs) |
+| Scene 与 Game 视口 | 普通 3D 场景隐藏冗余路径条（保留 Prefab 隔离与 2D 工具条宿主）。Scene 浮动工具条采用 `#3C3C3C` 3 px 锐角叠层、Unity 蓝激活工具键与凹陷灰 Grid／Gizmos 开关；右上角精简为 3D 六向 Orientation Gizmo（中心立方体 + 正向彩球／负向灰球 + 半透明底 `Persp`/`Iso` 按钮）。Game 工具条采用 26 px 扁平样式与降噪 Play 态语言控件；`Statistics` 浮窗采用紧凑 `#323232` 卡片；无头 `--capture-editor` 新增 `--ui-scale` 参数支持真实高 DPI 截图。 | Windows Debug。Scene／Game 定向与修复验证 83/83、`lighting_shadow_pixels` 5/5 通过；全量 `me-editor` 串行单测 2,238 通过，另 12 项历史非 UI 失败保留记录。未在非 Windows 平台实机验证。[视口入口](../crates/me-editor/src/viewport_tabs.rs) · [Scene 叠层](../crates/me-editor/src/viewport_tabs/scene_overlays.rs) · [Game 工具条](../crates/me-editor/src/viewport_tabs/game_toolbar.rs) |
+
+### 组件 Inspector 与 Canvas 交互（`hub_32826711`）
+
+截至 2026-12-24，编辑器交互更新至 `a9eca15b`（配色已由上方 2026-12-25 Unity 深色主题基线替代）。下表汇总各专项在对应候选上的实测结果，未做整版联合验收。查看[验证范围与原始记录](testing-batches.md)。
+
+| 能力 | 已确认的结果 | 验证边界 |
+| --- | --- | --- |
+| 组件布局与状态 | 组件标题高 28 px，分组高 24 px，长标题可换为两行，高 40 px。窄栏按可用宽度将标签、轴值、引用和按钮分行。Unity 蓝表示焦点、选中与滑条进度，蓝色标记 Prefab 覆盖。单击滑杆圆柄保留原值，水平拖动或点击轨道可调值。勾选框区分开启、关闭、混合与只读。 | Windows Debug。核心 44 组、扩展 20 组和 Canvas 多选与预制体 10 组各检查 200、320、440 px 三档布局，另查添加组件菜单、150% 缩放下的网格面板和聚光灯面板的中文预编辑。[共享控件](../crates/me-editor/src/insp_widgets.rs) · [样式](../crates/me-editor/src/inspector_style.rs) |
 | 实体组件 Inspector | 支持固定选区、搜索添加缺失组件、复制与粘贴组件、重置和移除。多选时显示公共属性，混合值用横线标识。可精确输入或拖动单轴，按对象保留比例和未改通道。Transform 锁定比例时，缩放保留各轴的相对正负号。部分轴为零时不能从零轴联动，三轴全为零时可同时恢复。覆盖 Transform、Rect Transform、渲染、材质、灯光、相机、物理、音频和动画。可批量指定材质与贴图、音频、Timeline 和 Animator 资产。删除活动对象后，层级和固定选区各自保留仍存在的对象。 | Windows Debug。实测输入、批量撤销、取消、锁定和三档宽度离屏布局。各组件可编辑字段仍有差异。[交互](../crates/me-editor/src/inspector_multi.rs) · [验证范围](testing-batches.md) |
 | Inspector 相对数值 | Transform、灯光、相机、材质与 UV、碰撞器和音源的常用数值框支持 `+=`、`-=`、`*=`、`/=`。例如选中 X 为 −3 和 5 的两个对象，输入 `+=2` 后分别变为 −1 和 7。一次撤销同时恢复两个原值。 | 每个对象按自身范围计算。除零、溢出或任一碰撞器尺寸非法时整组不写入。优先级要求整数，音频循环采样位置仍用绝对整数。 |
 | 2D 与 Canvas 多选 | 支持 Sprite、Image 填充与透明度命中、Text 字体栈、Button 单击事件、Canvas Group 透明度与交互开关、Raw Image 纹理、着色和 UV 矩形。混合颜色可单独调整 HSV 通道。一次撤销可恢复每个对象的原值。 | Windows Debug。验证了混合值、无效 UV、资源失效和拖动中切换选区。固定 Inspector 与顶部 Component 菜单分别使用固定对象和层级选区。 |

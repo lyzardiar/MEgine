@@ -2,6 +2,19 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+## 2026-12-25　编辑器 Unity 深色主题对齐（M1–M4）
+
+`hub_32826711` 在 Windows Debug 分 4 个里程碑验证 `80a7bb3b..1aa2afbc`（共 12 个功能／测试提交）。除标注的历史遗留项外，所有里程碑构建、定向回归、集成测试、架构与资产检查退出码均为 0。
+
+| 里程碑 | 提交范围 | 验证结果 |
+| --- | --- | --- |
+| M1 壳层与主题 | `80a7bb3b..649bb5b9` | Unity 深灰／蓝调色板与基础控件、双层顶栏菜单／工具栏、停靠标签与弹窗。Debug 构建与壳层定向回归通过，`Default` 离屏截图目检通过。 |
+| M2 核心导航面板 | `1edb85c0..a1bd8b14` | Hierarchy 场景标题条与斑马纹、Project 实心灰 SDF 文件夹与文件名选中胶囊、Console 扁平工具条与双行日志。Debug 构建、三面板定向回归与离屏截图目检通过。 |
+| M3 Inspector 与预览 | `98e2c87c..dcf3ead7` | 实体头 `#3E3E3E` 顶块、中性深灰复选框、外置 `X`/`Y`/`Z` 数值槽、对象选择器与枚举下拉区分、扁平子分组、`Add Component` 按钮与 3D 预览抽屉。Inspector 去重回归 448/448 通过（0 失败），5 组离屏截图（`default`/`scrolled`/`camera`/`light`/`playing`）目检通过，`mesh_inspector.rs` 精简至 579 行。 |
+| M4 视口与全量收官 | `8cf11da0..1aa2afbc` | 非 Prefab 3D 隐藏冗余路径条、Scene 锐角浮动工具条与 3D 六向 Orientation Gizmo、Game 扁平工具条与紧凑 Statistics 浮窗、`--ui-scale` 高 DPI 截图、`viewport_tabs.rs` 拆分为 345 行。`me-editor` 全量串行单测（`RUST_MIN_STACK=16777216 --test-threads=1`）初测 2,238 通过、16 失败、48 忽略；其中 4 项属 M1 主题／布局断言更新（`native_dock`、`ua08_layout_focus`、`polygon_tests`、`tile_palette_tests`），修正后 83/83 定向复测通过（含 79 项 Scene／Game 回归）；`lighting_shadow_pixels` 集成测试 5/5 通过；`npm run check:arch` 26 crate 0 错误／118 警告（较基线 121 降 3）；`npm run check:asset-meta` 162 资产 0 错误。9 组离屏截图（`default`、`game_play_stats`、`game_edit_stats`、`wide`、`tall`、`2by3_stats`、`console`、`dpi150_default`、`dpi150_2by3_stats`）目检通过。 |
+
+全量单测剩余 12 项失败均核实为 `80a7bb3b` 之前已存在的非 UI 历史漂移，本次未越界修改并留档跟踪：`hierarchy_entry_tests`（6 项）、`canvas_nav_actions::tests`（1 项）、`canvas_ops::standard_controls::tests::raw_image_conflicts_*`（1 项）、`headless_constant_force_2d::inspector::constant_force_2d_inspector_replay`（1 项）、`inspector_2d::button_scripts::tests`（1 项）、`inspector_sorting_group::actions::tests`（1 项）、`scene_camera::tests::create_here_*`（1 项）。本地截图证据位于 `tmp/docs-artifacts/hub_32826711/unity-ui-m3/` 与 `tmp/docs-artifacts/hub_32826711/unity-ui-m4/`。
+
 ## 2026-12-25　组件运行、编辑与实例继承
 
 `hub_32826711` 在 Windows Debug 自 `ff75feac` 起分批验证。表内为实际命令结果，含重复覆盖。除单列的首次失败和中断外，通过项的退出码均为 0。
