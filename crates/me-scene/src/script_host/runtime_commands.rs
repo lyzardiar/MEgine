@@ -1,6 +1,7 @@
 //! Deferred runtime command dispatch for `SceneScriptHost`.
 
 use crate::{UiButton, UiCanvas, UiImage, UiText, animation_2d::AnimationRuntime2D};
+use me_anim::AnimatorParamValue;
 use me_base::Vec2;
 use me_ecs::{DetectChangesMut, Entity, ParentEntity, World};
 use me_physics::{FixedJoint2D, HingeJoint2D, JointKind2D, PhysicsWorld2D, RuntimeBodyBinding, effective_joint_gizmo_2d};
@@ -81,16 +82,10 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
                 joint.motor.max_torque = max_torque;
             }
         }
-        AnimatorFloat(name, value) => {
-            if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {
-                animator.set_float(&name, value);
-            }
-        }
-        AnimatorBool(name, value) => {
-            if let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() && let Some(animator) = runtime.animator_mut(entity) {
-                animator.set_bool(&name, value);
-            }
-        }
+        AnimatorFloat(name, value) => AnimationRuntime2D::apply_animator_parameter(world, entity, name, AnimatorParamValue::Float(value)),
+        AnimatorInt(name, value) => AnimationRuntime2D::apply_animator_parameter(world, entity, name, AnimatorParamValue::Int(value)),
+        AnimatorBool(name, value) => AnimationRuntime2D::apply_animator_parameter(world, entity, name, AnimatorParamValue::Bool(value)),
+        AnimatorTrigger(name, armed) => AnimationRuntime2D::apply_animator_parameter(world, entity, name, AnimatorParamValue::Trigger(armed)),
         AnimatorOverrideWeight(weight) => {
             if weight.is_finite() && let Some(mut runtime) = world.get_resource_mut::<AnimationRuntime2D>() {
                 runtime.set_override_weight(entity, weight.clamp(0.0, 1.0) as f32);

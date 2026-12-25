@@ -281,20 +281,31 @@ impl AnimatorController {
     }
 
     pub fn set_float(&mut self, name: &str, v: f32) {
-        if let Some(p) = self.parameters.iter_mut().find(|p| p.name == name) {
-            p.value = AnimatorParamValue::Float(v);
-        }
+        self.set_parameter(name, AnimatorParamValue::Float(v));
+    }
+
+    pub fn set_int(&mut self, name: &str, v: i32) {
+        self.set_parameter(name, AnimatorParamValue::Int(v));
     }
 
     pub fn set_bool(&mut self, name: &str, v: bool) {
-        if let Some(p) = self.parameters.iter_mut().find(|p| p.name == name) {
-            p.value = AnimatorParamValue::Bool(v);
-        }
+        self.set_parameter(name, AnimatorParamValue::Bool(v));
     }
 
     pub fn fire_trigger(&mut self, name: &str) {
-        if let Some(p) = self.parameters.iter_mut().find(|p| p.name == name) {
-            p.value = AnimatorParamValue::Trigger(true);
+        self.set_parameter(name, AnimatorParamValue::Trigger(true));
+    }
+
+    pub fn reset_trigger(&mut self, name: &str) {
+        self.set_parameter(name, AnimatorParamValue::Trigger(false));
+    }
+
+    /// Change the value of an existing parameter while preserving its declared type.
+    pub fn set_parameter(&mut self, name: &str, value: AnimatorParamValue) {
+        if matches!(value, AnimatorParamValue::Float(v) if !v.is_finite()) { return; }
+        if let Some(param) = self.parameters.iter_mut().find(|param| param.name == name)
+            && std::mem::discriminant(&param.value) == std::mem::discriminant(&value) {
+            param.value = value;
         }
     }
 

@@ -491,7 +491,13 @@ export interface ScriptHostApi {
   setBodyFrozen2D(target: EntityId | null, frozen: boolean): void;
   setBodyFrozen2D(frozen: boolean): void;
   setAnimatorFloat(target: EntityId | null, name: string, value: number): void;
+  /** Set an existing Int parameter. The value must be a signed 32-bit integer. */
+  setAnimatorInt(target: EntityId | null, name: string, value: number): void;
   setAnimatorBool(target: EntityId | null, name: string, value: boolean): void;
+  /** Arm an existing Trigger parameter until a transition consumes it. */
+  fireAnimatorTrigger(target: EntityId | null, name: string): void;
+  /** Disarm an existing Trigger parameter before a transition consumes it. */
+  resetAnimatorTrigger(target: EntityId | null, name: string): void;
   /** Set the 2D Animator override weight for the next animation step. Finite values are clamped to [0, 1]. */
   setAnimatorOverrideWeight(target: EntityId | null, weight: number): void;
   setAnimationPaused(target: EntityId | null, paused: boolean): void;

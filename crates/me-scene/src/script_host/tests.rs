@@ -5,6 +5,10 @@ use me_physics::{Collider2D, OneWayPlatform2D};
 use me_script::{CanvasGroupState, CanvasGroupWrite};
 
 #[cfg(not(target_arch = "wasm32"))]
+#[path = "animator_tests.rs"]
+mod animator_tests;
+
+#[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn one_shot_2d_checks_source_and_parent_again_at_commit() {
     let host = SceneScriptHost;

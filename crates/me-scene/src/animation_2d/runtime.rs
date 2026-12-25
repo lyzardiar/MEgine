@@ -1,14 +1,14 @@
 //! Editor and Player share one fixed-step playback session.
 
-use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationEventDelivery2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
+use super::{AnimationAssets2D, AnimationChannel2D, AnimationDiagnostic2D, AnimationDriver2D, AnimationEventDelivery2D, AnimationEventSummary2D, AnimationPlayer2D, AnimationPose2D, AnimationValue2D,
     events::{self, EventTrace, PendingAnimationEvents2D}, pose::ancestry, valid_speed};
 use crate::{EntityRecord, sprite_parts_2d::{PreparedSpriteParts2D, SpritePartRuntime2D}};
 use bevy_ecs::prelude::*;
-use me_anim::{anim2d::{FixedClock2D, TrackProperty2D}, controller::AnimatorController};
+use me_anim::{AnimatorParamValue, anim2d::{ControllerRef, FixedClock2D, TrackProperty2D}, controller::AnimatorController};
 use me_app::{App, Plugin, Stage, Time};
 use me_base::AssetGuid;
 use me_render::QuadVisualOverrides2D;
-use std::collections::{HashMap, HashSet};
+use std::{collections::{HashMap, HashSet}, mem::{Discriminant, discriminant}};
 
 mod player;
 mod readout;
@@ -34,6 +34,23 @@ pub struct AnimationFrame2D {
     pub state: Option<String>,
     pub clip: Option<AssetGuid>,
     pub tick: Option<f64>,
+}
+
+#[derive(Component)]
+struct StartupAnimatorWrites {
+    reference: ControllerRef,
+    values: HashMap<(String, Discriminant<AnimatorParamValue>), AnimatorParamValue>,
+}
+
+impl StartupAnimatorWrites {
+    fn apply(self, animator: &mut AnimatorController) {
+        for ((name, _), value) in self.values { animator.set_parameter(&name, value); }
+    }
+}
+
+fn take_startup_animator_writes(world: &mut World) -> Vec<(Entity, StartupAnimatorWrites)> {
+    let owners = world.query_filtered::<Entity, With<StartupAnimatorWrites>>().iter(world).collect::<Vec<_>>();
+    owners.into_iter().filter_map(|entity| world.entity_mut(entity).take::<StartupAnimatorWrites>().map(|writes| (entity, writes))).collect()
 }
 
 #[derive(Resource)]
@@ -91,6 +108,7 @@ impl AnimationRuntime2D {
     /// Start a session and publish F0 immediately, before any input, layout or extraction.
     /// As part of loading, the host validates Sprite sources or performs strict GPU preflight.
     pub fn begin(world: &mut World, assets: AnimationAssets2D) {
+        let startup = take_startup_animator_writes(world);
         Self::stop(world);
         SpritePartRuntime2D::begin(world);
         let fixed_dt = world.get_resource::<Time>().map_or(FixedClock2D::DEFAULT_DT, |time| FixedClock2D::host_fixed_dt(time.fixed_dt));
@@ -98,11 +116,25 @@ impl AnimationRuntime2D {
         world.insert_resource(Self { fixed_dt, steps: 0, assets, players: HashMap::new(), pending_restarts: HashMap::new(), baselines: HashMap::new(), diagnostics: Vec::new(),
             pose: AnimationPose2D::default(), events: EventTrace::default(), tree_diagnostics: Vec::new(), has_event_clips, prepared_parts: Default::default(),
             initial_events_dispatched: false, ignored_shared_tracks: Default::default() });
-        Self::refresh(world);
+        world.resource_scope(|world, mut runtime: Mut<Self>| {
+            for (entity, input) in startup {
+                let Some(player) = world.get::<AnimationPlayer2D>(entity) else { continue; };
+                if !player.enabled || !matches!(&player.driver, AnimationDriver2D::Animator(reference) if reference == &input.reference) { continue; }
+                let mut state = PlayerState::new(player, &runtime.assets, runtime.fixed_dt, entity);
+                if let Some(animator) = state.animator_mut() {
+                    input.apply(animator);
+                } else if let Some(mut animator) = world.get_mut::<AnimatorController>(entity) {
+                    input.apply(&mut animator);
+                }
+                runtime.players.insert(entity, state);
+            }
+            runtime.publish(world, false, None);
+        });
     }
 
     /// Release the effective channels and discard session clocks and asset data.
     pub fn stop(world: &mut World) {
+        drop(take_startup_animator_writes(world));
         world.remove_resource::<QuadVisualOverrides2D>();
         if let Some(session) = world.remove_resource::<Self>() {
             for (channel, value) in session.baselines { channel.write(world, &value); }
@@ -260,6 +292,36 @@ impl AnimationRuntime2D {
 
     pub fn animator_mut(&mut self, entity: Entity) -> Option<&mut AnimatorController> {
         self.player_input(entity)?.animator_mut()
+    }
+
+    pub(crate) fn apply_animator_parameter(world: &mut World, entity: Entity, name: String, value: AnimatorParamValue) {
+        if let Some(player) = world.get::<AnimationPlayer2D>(entity).filter(|player| player.enabled)
+            && let AnimationDriver2D::Animator(reference) = &player.driver
+            && (reference.guid != AssetGuid::ZERO || !reference.path.is_empty()) {
+            if let Some(runtime) = world.get_resource::<Self>() {
+                let state = runtime.pending_restarts.get(&entity).or_else(|| runtime.players.get(&entity));
+                if state.is_some_and(|state| state.driver == player.driver && state.animator().is_some()) {
+                    world.resource_mut::<Self>().animator_mut(entity).unwrap().set_parameter(&name, value);
+                    return;
+                }
+            } else {
+                let reference = reference.clone();
+                let mut owner = world.entity_mut(entity);
+                let mut writes = owner.entry::<StartupAnimatorWrites>().or_insert_with(|| StartupAnimatorWrites { reference: reference.clone(), values: HashMap::new() }).into_mut();
+                if writes.reference != reference {
+                    *writes = StartupAnimatorWrites { reference, values: HashMap::new() };
+                }
+                // Preserve typed writes until the loaded controller can check the parameter name and type.
+                writes.values.insert((name, discriminant(&value)), value);
+                return;
+            }
+        }
+        if world.get::<StartupAnimatorWrites>(entity).is_some() {
+            world.entity_mut(entity).remove::<StartupAnimatorWrites>();
+        }
+        if let Some(mut animator) = world.get_mut::<AnimatorController>(entity) {
+            animator.set_parameter(&name, value);
+        }
     }
 
     fn player_input(&mut self, entity: Entity) -> Option<&mut PlayerState> {

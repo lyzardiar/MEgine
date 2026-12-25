@@ -151,11 +151,16 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
             if max_torque < 0.0 { return Err(range_error("invalid hinge motor")); }
             HingeJointMotor { enabled: flag("enabled")?, speed_deg, max_torque }
         }
-        "setAnimatorFloat" | "setAnimatorBool" => {
+        "setAnimatorFloat" | "setAnimatorInt" | "setAnimatorBool" | "setAnimatorTrigger" => {
             let name = string(&get(value, "name")?)?;
             if name.is_empty() || name.len() > 256 { return Err(range_error("invalid animator parameter name")); }
             let field = get(value, "value")?;
-            if op == "setAnimatorFloat" { AnimatorFloat(name, scalar(&field)?) } else { AnimatorBool(name, boolean(&field)?) }
+            match op {
+                "setAnimatorFloat" => AnimatorFloat(name, scalar(&field)?),
+                "setAnimatorInt" => AnimatorInt(name, field.as_f64().and_then(crate::runtime_api::animator_i32).ok_or_else(|| range_error("expected a signed 32-bit integer"))?),
+                "setAnimatorBool" => AnimatorBool(name, boolean(&field)?),
+                _ => AnimatorTrigger(name, boolean(&field)?),
+            }
         }
         "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_f64().ok_or_else(|| type_error("expected a number"))?),
         "setAnimationPaused" => AnimationPaused(boolean(value)?),

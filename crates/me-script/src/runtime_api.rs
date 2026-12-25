@@ -111,7 +111,9 @@ pub enum ScriptRuntimeCommand {
     HingeJointLimits { enabled: bool, min_deg: f32, max_deg: f32 },
     HingeJointMotor { enabled: bool, speed_deg: f32, max_torque: f32 },
     AnimatorFloat(String, f32),
+    AnimatorInt(String, i32),
     AnimatorBool(String, bool),
+    AnimatorTrigger(String, bool),
     AnimatorOverrideWeight(f64),
     AnimationPaused(bool),
     ReplayAnimation,
@@ -243,6 +245,10 @@ pub(crate) fn optional_entity<'js>(ctx: &Ctx<'js>, entity: Option<Entity>) -> rq
     entity.map_or_else(|| Ok(Value::new_null(ctx.clone())), |entity| entity_object(ctx, entity).map(Object::into_value))
 }
 
+pub(crate) fn animator_i32(value: f64) -> Option<i32> {
+    ((f64::from(i32::MIN)..=f64::from(i32::MAX)).contains(&value) && value.fract() == 0.0).then_some(value as i32)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'js>) -> rquickjs::Result<ScriptRuntimeCommand> {
     use ScriptRuntimeCommand::*;
@@ -271,13 +277,17 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
             if torque < 0.0 { return Err(Exception::throw_range(ctx, "invalid hinge motor")); }
             HingeJointMotor { enabled: motor.get::<_, Coerced<bool>>("enabled")?.0, speed_deg: speed as f32, max_torque: torque as f32 }
         }
-        "setAnimatorFloat" | "setAnimatorBool" => {
+        "setAnimatorFloat" | "setAnimatorInt" | "setAnimatorBool" | "setAnimatorTrigger" => {
             let parameter = Object::from_js(ctx, value)?;
             let name: String = parameter.get("name")?;
             if name.is_empty() || name.len() > 256 { return Err(Exception::throw_range(ctx, "invalid animator parameter name")); }
             let value = parameter.get("value")?;
-            if op == "setAnimatorFloat" { AnimatorFloat(name, number(&value, -f32::MAX, f32::MAX)?) }
-            else { AnimatorBool(name, boolean(&value)?) }
+            match op {
+                "setAnimatorFloat" => AnimatorFloat(name, number(&value, -f32::MAX, f32::MAX)?),
+                "setAnimatorInt" => AnimatorInt(name, value.as_number().and_then(animator_i32).ok_or_else(|| Exception::throw_range(ctx, "expected a signed 32-bit integer"))?),
+                "setAnimatorBool" => AnimatorBool(name, boolean(&value)?),
+                _ => AnimatorTrigger(name, boolean(&value)?),
+            }
         }
         "setAnimatorOverrideWeight" => AnimatorOverrideWeight(value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected a number"))?),
         "setAnimationPaused" => AnimationPaused(boolean(&value)?),
