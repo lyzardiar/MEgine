@@ -8,6 +8,7 @@ use me_render::sprite_skin::{ExtractedSpriteSkin2D, ResolvedSpriteRig2D, SharedS
 use std::{collections::{BTreeMap, BTreeSet, HashMap, HashSet}, path::Path, sync::Arc};
 
 mod assets;
+pub(crate) mod references;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize)]
 pub struct SpritePartSlot2D {
@@ -186,40 +187,41 @@ impl SpritePartRuntime2D {
             runtime.groups.insert(id, Group { root, catalog, matrices: None, matrix_evaluations: 0 });
         }
         let authored: Vec<_> = world.query::<(Entity, &SpriteSkin2D)>().iter(world).filter_map(|(entity, skin)| {
-            if added.is_some_and(|added| !added.contains(&entity)) { return None; }
+            if !skin.enabled || added.is_some_and(|added| !added.contains(&entity)) { return None; }
             let binding = skin.shared_member?;
-            Some((entity, skin, binding, SpritePartSlot2D { group_root_id: binding.group_root_id, category_id: binding.category_id }))
+            let slot = SpritePartSlot2D { group_root_id: binding.group_root_id, category_id: binding.category_id };
+            Some((entity, binding, slot, runtime.validate_owner(world, entity, skin, slot)))
         }).collect();
         let mut slots = HashSet::new();
-        let duplicates: HashSet<_> = authored.iter().map(|(_, _, _, slot)| *slot).filter(|slot| !slots.insert(*slot)).collect();
-        for (entity, skin, binding, slot) in authored.into_iter().filter(|(_, skin, ..)| skin.enabled) {
+        let duplicates: HashSet<_> = authored.iter().filter_map(|(_, _, slot, owner)| owner.is_ok().then_some(*slot)).filter(|slot| !slots.insert(*slot)).collect();
+        for (entity, binding, slot, owner) in authored {
             let id = crate::record_keys::record_id(world, entity);
             let author = binding.part_id;
-            let result = runtime.validate_member(world, entity, skin, slot, duplicates.contains(&slot))
+            let unique = owner.is_ok() && !duplicates.contains(&slot);
+            let result = owner.and_then(|()| Self::validate_sprite(world, entity, !unique))
                 .and_then(|()| runtime.catalog(slot)?.part(slot.category_id, author).map(|_| ()));
             let fault = result.err();
             if let Some(reason) = &fault {
                 runtime.faults.push(SpritePartBindingFault2D { member_id: id, selection: SpritePartRequest2D { slot, part_id: author }, reason: reason.clone() });
             }
-            if !duplicates.contains(&slot) { runtime.members.insert(slot, Member { entity, id, author, fault }); }
+            if unique { runtime.members.insert(slot, Member { entity, id, author, fault }); }
         }
         runtime.faults.sort_unstable_by_key(|fault| (fault.member_id, fault.selection.slot));
         if publish_author { runtime.publish(world, false); }
         world.insert_resource(runtime);
     }
 
-    fn validate_member(&self, world: &World, entity: Entity, skin: &SpriteSkin2D, slot: SpritePartSlot2D, duplicate: bool) -> Result<(), SpritePartFault2D> {
+    fn validate_owner(&self, world: &World, entity: Entity, skin: &SpriteSkin2D, slot: SpritePartSlot2D) -> Result<(), SpritePartFault2D> {
         use SpritePartFault2D::*;
         if skin.rig_guid.is_some() || !skin.rig_path.is_empty() { return Err(MixedBinding); }
         let group = self.groups.get(&slot.group_root_id).ok_or(GroupMissing)?;
-        let mut ancestor = entity;
-        let mut visited = HashSet::from([entity]);
-        loop {
-            let parent = world.get::<ParentEntity>(ancestor).ok_or(OutsideGroup)?.0;
-            if !visited.insert(parent) { return Err(OutsideGroup); }
-            if parent == group.root { break; }
-            ancestor = parent;
-        }
+        let parent = world.get::<ParentEntity>(entity).ok_or(OutsideGroup)?.0;
+        if group.root == entity || references::ancestor(world, parent, slot.group_root_id) != Some(group.root) { return Err(OutsideGroup); }
+        Ok(())
+    }
+
+    fn validate_sprite(world: &World, entity: Entity, duplicate: bool) -> Result<(), SpritePartFault2D> {
+        use SpritePartFault2D::*;
         if duplicate { return Err(DuplicateCategory); }
         let sprite = world.get::<SpriteRenderer>(entity).ok_or(SpriteMissing)?;
         if sprite.draw_mode != SpriteDrawMode::Simple { return Err(DrawMode); }
@@ -299,11 +301,14 @@ impl SpritePartRuntime2D {
         let member = self.members.get(&slot).ok_or_else(|| {
             if self.faults.iter().any(|fault| fault.selection.slot == slot && fault.reason == SpritePartFault2D::DuplicateCategory) {
                 SpritePartFault2D::DuplicateCategory
-            } else { SpritePartFault2D::MemberMissing }
+            } else {
+                self.faults.iter().find(|fault| fault.selection.slot == slot).map_or(SpritePartFault2D::MemberMissing, |fault| fault.reason.clone())
+            }
         })?;
         if let Some(fault) = &member.fault { return Err(fault.clone()); }
         let skin = world.get::<SpriteSkin2D>(member.entity).filter(|skin| skin.enabled).ok_or(SpritePartFault2D::MemberMissing)?;
-        self.validate_member(world, member.entity, skin, slot, false)
+        self.validate_owner(world, member.entity, skin, slot)?;
+        Self::validate_sprite(world, member.entity, false)
     }
 
     pub(crate) fn take_step(world: &mut World) -> PreparedSpriteParts2D {

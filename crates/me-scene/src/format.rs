@@ -900,6 +900,7 @@ pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tile
 }
 
 pub(crate) fn prepare_scene_records(scene: &SceneAsset) -> Result<Vec<Option<me_ecs::tilemap::Tilemap>>, SceneFormatError> {
+    spawn::validate_record_ids(&scene.entities)?;
     validate_line_renderers(&scene.entities)?;
     tilemap::prepare_records(&scene.entities)
 }
@@ -915,15 +916,21 @@ pub fn instantiate_prefab(
 
 /// Instantiate a Prefab and retain the source stable ID for each spawned entity.
 pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root_offset: Vec3, overrides: &[PrefabOverride]) -> HashMap<u64, Entity> {
-    if let Err(err) = crate::particle_references::validate_prefab_closure(&prefab.entities) {
-        tracing::warn!(%err, "prefab instantiation rejected");
-        return HashMap::new();
-    }
+    let groups = match crate::particle_references::validate_prefab_closure(&prefab.entities).and_then(|_| crate::sprite_parts_2d::references::prefab_roots(&prefab.entities)) {
+        Ok(groups) => groups,
+        Err(err) => {
+            tracing::warn!(%err, "prefab instantiation rejected");
+            return HashMap::new();
+        }
+    };
     let mut canonical;
-    let (records, document_ids) = if prefab.entities.iter().any(|record| record.relative_joint_2d.is_some()) {
+    let (records, document_ids) = if !groups.is_empty() || prefab.entities.iter().any(|record| record.relative_joint_2d.is_some()) {
         canonical = prefab.entities.clone();
         relative_joint_2d::normalize_records(&mut canonical);
         let ids = crate::prefab_instance::allocate_instance_ids(world, &canonical);
+        for record in &mut canonical {
+            if let Some(member) = record.sprite_skin_2d.as_mut().and_then(|skin| skin.shared_member.as_mut()) { member.group_root_id = ids[&groups[&member.group_root_id]]; }
+        }
         (canonical.as_slice(), Some(ids))
     } else {
         (prefab.entities.as_slice(), None)

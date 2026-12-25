@@ -1,5 +1,6 @@
 use super::*;
 use crate::animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationPlayer2D, AnimationPlugin2D, AnimationRuntime2D, RuntimeAnimationTarget2D};
+use crate::{PrefabSourceRef, SceneOp, TransactionBatch, TransactionLog, capture_prefab_subtree, capture_scene_subtree, instantiate_linked_prefab, scene_record_id};
 use me_app::{App, CorePlugin};
 use me_asset::sprite_rig::SpriteRig2DAsset;
 use me_base::{AssetGuid, Vec3};
@@ -177,4 +178,216 @@ fn sprite_part_tracks_keep_color_and_deduplicate_ignored_member_drivers() {
     let member_writes: Vec<_> = pose.writes().iter().filter(|write| write.channel.target == sleeve).map(|write| write.channel.property).collect();
     assert_eq!(member_writes, [TrackProperty2D::SpriteRgb]);
     assert_eq!(pose.writes().iter().filter(|write| write.channel.target == root).count(), 2);
+}
+
+fn assert_group_draws(world: &World, groups: &[(Entity, Entity, Entity)]) {
+    let runtime = world.resource::<SpritePartRuntime2D>();
+    assert!(runtime.binding_faults().is_empty(), "{:?}", runtime.binding_faults());
+    let mut group_ids = BTreeSet::new();
+    let mut palettes: Vec<&Arc<SpriteSkinMatrices2D>> = Vec::new();
+    for &(root, badge, sleeve) in groups {
+        let root_id = scene_record_id(world, root).unwrap();
+        assert!(group_ids.insert(root_id));
+        let mut selections = BTreeSet::new();
+        let group_palettes = [badge, sleeve].map(|entity| {
+            let binding = world.get::<SpriteSkin2D>(entity).unwrap().shared_member.unwrap();
+            assert_eq!(binding.group_root_id, root_id);
+            selections.insert((binding.category_id, binding.part_id));
+            let draw = world.get::<SharedSpriteDraw2D>(entity).expect("valid member must publish a shared draw");
+            &draw.0.shared.as_ref().unwrap().matrices
+        });
+        assert_eq!(selections, BTreeSet::from([(10, 101), (20, 201)]));
+        assert!(Arc::ptr_eq(group_palettes[0], group_palettes[1]));
+        assert!(palettes.iter().all(|other| !Arc::ptr_eq(group_palettes[0], other)));
+        palettes.push(group_palettes[0]);
+    }
+}
+
+#[test]
+fn sprite_part_copied_groups_draw_independently_after_redo() {
+    let (mut app, root, badge, sleeve, guid) = fixture();
+    let world = &mut app.world;
+    let subtree = capture_scene_subtree(world, root).unwrap();
+    let mut log = TransactionLog::default();
+    let mut groups = vec![(root, badge, sleeve)];
+    for x in [2.0, 4.0] {
+        let (_, copied) = log.apply(world, TransactionBatch { label: "Copy shared sprites".into(), ops: vec![
+            SceneOp::PasteSubtree { subtree: Box::new(subtree.clone()), parent: None, root_offset: [x, 0.0, 0.0] },
+        ] }).unwrap();
+        let [root, badge, sleeve] = copied[..] else { panic!("expected one group and two members") };
+        groups.push((root, badge, sleeve));
+    }
+    load(world, guid);
+    assert_group_draws(world, &groups);
+    let (root, badge, sleeve) = groups.pop().unwrap();
+    let old_entities = [root, badge, sleeve];
+    let ids = old_entities.map(|entity| scene_record_id(world, entity).unwrap());
+    log.undo(world).unwrap();
+    assert!(old_entities.iter().all(|&entity| world.get_entity(entity).is_err()));
+    load(world, guid);
+    assert_group_draws(world, &groups);
+
+    log.redo(world).unwrap();
+    let by_id: HashMap<_, _> = world.query::<(Entity, &SceneRecordId)>().iter(world).map(|(entity, id)| (id.0, entity)).collect();
+    let [root, badge, sleeve] = ids.map(|id| by_id[&id]);
+    assert_ne!([root, badge, sleeve], old_entities);
+    groups.push((root, badge, sleeve));
+    load(world, guid);
+    assert_group_draws(world, &groups);
+}
+
+#[test]
+fn sprite_part_raw_and_linked_prefabs_draw_independently() {
+    let (mut app, root, badge, sleeve, guid) = fixture();
+    let world = &mut app.world;
+    let prefab = capture_prefab_subtree(world, root).unwrap().prefab;
+    let source = PrefabSourceRef { guid: None, path: "assets/SharedSprites.prefab.ron".into() };
+    let mut groups = vec![(root, badge, sleeve)];
+    for x in [2.0, 4.0] {
+        let raw = crate::format::instantiate_prefab_with_map(world, &prefab, Vec3::X * x, &[]);
+        groups.push((raw[&7], raw[&8], raw[&9]));
+        let linked = instantiate_linked_prefab(world, &prefab, source.clone(), Vec3::NEG_X * x).unwrap();
+        let [root, badge, sleeve] = linked[..] else { panic!("expected one group and two linked members") };
+        groups.push((root, badge, sleeve));
+    }
+    load(world, guid);
+    assert_group_draws(world, &groups);
+}
+
+#[test]
+fn sprite_part_cross_world_paste_isolates_a_missing_root_from_a_matching_id() {
+    let (mut author, _, _, sleeve, _) = fixture();
+    let subtree = capture_scene_subtree(&mut author.world, sleeve).unwrap();
+    let (mut destination, root, badge, sleeve, guid) = fixture();
+    let world = &mut destination.world;
+    let (_, copied) = TransactionLog::default().apply(world, TransactionBatch { label: "Paste shared sprite outside its world".into(), ops: vec![
+        SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: Some(root), root_offset: [0.0, 0.0, 0.0] },
+    ] }).unwrap();
+    let [pasted] = copied[..] else { panic!("expected one pasted member") };
+    assert_eq!(world.get::<ParentEntity>(pasted), Some(&ParentEntity(root)));
+    let binding = world.get::<SpriteSkin2D>(pasted).unwrap().shared_member.unwrap();
+    assert_ne!(binding.group_root_id, SLEEVE.group_root_id);
+    assert_eq!((binding.category_id, binding.part_id), (SLEEVE.category_id, 201));
+
+    load(world, guid);
+    assert!(world.get::<SharedSpriteDraw2D>(pasted).is_none());
+    for entity in [badge, sleeve] { assert!(world.get::<SharedSpriteDraw2D>(entity).is_some()); }
+    let faults = world.resource::<SpritePartRuntime2D>().binding_faults();
+    assert_eq!(faults.len(), 1);
+    assert_eq!(faults[0].member_id, scene_record_id(world, pasted).unwrap());
+    assert_eq!(faults[0].reason, SpritePartFault2D::GroupMissing);
+}
+
+#[test]
+fn sprite_part_prefabs_reject_external_group_roots() {
+    let (mut app, root, _, sleeve, _) = fixture();
+    let world = &mut app.world;
+    assert!(capture_prefab_subtree(world, sleeve).is_err());
+    let mut prefab = capture_prefab_subtree(world, root).unwrap().prefab;
+    let external_root_id = 1000;
+    let library = world.get::<SharedSpriteSkeleton2D>(root).unwrap().clone();
+    world.spawn((SceneRecordId(external_root_id), library));
+    let row = prefab.entities.iter_mut().find(|row| row.stable_id == 9).unwrap();
+    row.sprite_skin_2d.as_mut().unwrap().shared_member.as_mut().unwrap().group_root_id = external_root_id;
+    let count = world.entities().count_spawned();
+    assert!(crate::format::instantiate_prefab_with_map(world, &prefab, Vec3::ZERO, &[]).is_empty());
+    let source = PrefabSourceRef { guid: None, path: "assets/ExternalGroup.prefab.ron".into() };
+    assert!(instantiate_linked_prefab(world, &prefab, source, Vec3::ZERO).is_err());
+    assert_eq!(world.entities().count_spawned(), count);
+}
+
+fn paste(tree: crate::SceneSubtree, parent: Option<Entity>) -> SceneOp {
+    SceneOp::PasteSubtree { subtree: Box::new(tree), parent, root_offset: [0.0; 3] }
+}
+
+fn group_id(world: &World, member: Entity) -> u64 {
+    world.get::<SpriteSkin2D>(member).unwrap().shared_member.unwrap().group_root_id
+}
+
+#[test]
+fn sprite_part_outside_or_disabled_member_cannot_steal_a_live_slot() {
+    let (mut app, root, badge, sleeve, guid) = fixture();
+    let world = &mut app.world;
+    let other = world.spawn(me_ecs::LocalTransform::IDENTITY).id();
+    let subtree = capture_scene_subtree(world, sleeve).unwrap();
+    let (_, copied) = TransactionLog::default().apply(world, TransactionBatch { label: "Copy part".into(), ops: vec![
+        paste(subtree.clone(), Some(other)), paste(subtree, Some(root)),
+    ] }).unwrap();
+    assert_ne!(group_id(world, copied[0]), 7);
+    assert_eq!(group_id(world, copied[1]), 7);
+    world.get_mut::<SpriteSkin2D>(copied[1]).unwrap().enabled = false;
+    // Old serialized scenes may still contain a live root outside the member's ancestry.
+    world.get_mut::<SpriteSkin2D>(copied[0]).unwrap().shared_member.as_mut().unwrap().group_root_id = 7;
+    load(world, guid);
+    for entity in [badge, sleeve] { assert!(world.get::<SharedSpriteDraw2D>(entity).is_some()); }
+    let faults = world.resource::<SpritePartRuntime2D>().binding_faults();
+    assert_eq!(faults.len(), 1);
+    assert_eq!(faults[0].reason, SpritePartFault2D::OutsideGroup);
+}
+
+#[test]
+fn sprite_part_mixed_paste_redo_retains_orphan_ids_and_rejects_collisions() {
+    let (mut source, root, _, sleeve, _) = fixture();
+    let group = capture_scene_subtree(&mut source.world, root).unwrap();
+    let member = capture_scene_subtree(&mut source.world, sleeve).unwrap();
+    let mut world = World::new();
+    let mut log = TransactionLog::default();
+    let (_, pasted) = log.apply(&mut world, TransactionBatch { label: "Copy group and detached parts".into(), ops: vec![
+        paste(member.clone(), None), paste(group, None), paste(member, None),
+    ] }).unwrap();
+    let orphan = group_id(&world, pasted[0]);
+    assert_ne!(orphan, group_id(&world, pasted[4]));
+    assert_eq!(group_id(&world, pasted[2]), scene_record_id(&world, pasted[1]).unwrap());
+    assert!(pasted.iter().all(|&entity| scene_record_id(&world, entity) != Some(orphan)));
+    let saved = crate::capture_scene_document(&mut world, "Copies");
+    let expected = crate::format::document_fingerprint(&saved).unwrap();
+    log.undo(&mut world).unwrap();
+    let blocker = world.spawn((me_ecs::LocalTransform::IDENTITY, SceneRecordId(orphan))).id();
+    assert!(log.redo(&mut world).is_err());
+    assert_eq!(world.entities().count_spawned(), 1);
+    world.despawn(blocker);
+    log.redo(&mut world).unwrap();
+    assert_eq!(crate::format::document_fingerprint(&crate::capture_scene_document(&mut world, "Copies")).unwrap(), expected);
+    let restored = crate::format::try_restore_scene_snapshot(&mut world, &saved).unwrap();
+    assert!(!restored.contains_key(&orphan));
+    assert_eq!(crate::format::document_fingerprint(&crate::capture_scene_document(&mut world, "Copies")).unwrap(), expected);
+}
+
+#[test]
+fn sprite_part_missing_root_stays_missing_after_assignment_and_same_world_replacement() {
+    let (mut app, root, _, sleeve, _) = fixture();
+    let world = &mut app.world;
+    let subtree = capture_scene_subtree(world, sleeve).unwrap();
+    let snapshot = crate::capture_scene_snapshot(world, "Replacement");
+    let restored = crate::format::try_restore_scene_snapshot(world, &snapshot).unwrap();
+    let replacement = restored[&root.to_bits()];
+    assert_ne!(root, replacement);
+    let (_, pasted) = TransactionLog::default().apply(world, TransactionBatch { label: "Paste after restore".into(), ops: vec![paste(subtree, Some(replacement))] }).unwrap();
+    assert_ne!(group_id(world, pasted[0]), 7);
+    let unassigned = world.spawn(me_ecs::LocalTransform::IDENTITY).id();
+    let missing = unassigned.to_bits();
+    world.get_mut::<SpriteSkin2D>(pasted[0]).unwrap().shared_member.as_mut().unwrap().group_root_id = missing;
+    let scene = crate::capture_scene_document(world, "Save");
+    assert_ne!(scene_record_id(world, unassigned), Some(missing));
+    assert!(!scene.entities.iter().any(|row| row.stable_id == missing));
+}
+
+#[test]
+fn sprite_part_snapshot_prefab_and_duplicate_ids_respect_both_key_spaces() {
+    let (mut app, root, badge, sleeve, guid) = fixture();
+    let world = &mut app.world;
+    let mut scene = crate::capture_scene_snapshot(world, "Snapshot");
+    let prefab = crate::PrefabAsset { schema_version: scene.schema_version, name: scene.name.clone(), entities: scene.entities.clone() };
+    let raw = crate::format::instantiate_prefab_with_map(world, &prefab, Vec3::ZERO, &[]);
+    let linked = instantiate_linked_prefab(world, &prefab, PrefabSourceRef { guid: None, path: "assets/Snapshot.prefab.ron".into() }, Vec3::ZERO).unwrap();
+    load(world, guid);
+    assert_group_draws(world, &[(root, badge, sleeve), (raw[&root.to_bits()], raw[&badge.to_bits()], raw[&sleeve.to_bits()]), (linked[0], linked[1], linked[2])]);
+    let count = world.entities().count_spawned();
+    let first = scene.entities[0].clone();
+    scene.entities[1].snapshot_record_id = first.snapshot_record_id;
+    assert!(crate::format::try_restore_scene_snapshot(world, &scene).is_err());
+    scene.entities[1].snapshot_record_id = Some(10);
+    scene.entities[1].stable_id = first.stable_id;
+    assert!(crate::format::try_restore_scene_snapshot(world, &scene).is_err());
+    assert_eq!(world.entities().count_spawned(), count);
 }

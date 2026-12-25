@@ -442,7 +442,7 @@ impl TransactionLog {
         let mut prefab_replay = Vec::with_capacity(batch.ops.len());
         let result = (|| {
             for op in &mut batch.ops {
-                if let SceneOp::PasteSubtree { subtree, .. } = op { subtree.prepare_cut_paste(world, spawned_entities.len()); }
+                if let SceneOp::PasteSubtree { subtree, parent, .. } = op { subtree.prepare_paste(world, *parent, spawned_entities.len())?; }
                 prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
             let mut derived = follow_up(world);
@@ -452,7 +452,7 @@ impl TransactionLog {
             preflight_mixed_patches(world, &derived, false)?;
             camera_follow_transaction::preflight(world, &derived)?;
             for op in &mut derived {
-                if let SceneOp::PasteSubtree { subtree, .. } = op { subtree.prepare_cut_paste(world, spawned_entities.len()); }
+                if let SceneOp::PasteSubtree { subtree, parent, .. } = op { subtree.prepare_paste(world, *parent, spawned_entities.len())?; }
                 prefab_replay.push(prefab_transaction::apply_tracked(world, op, &mut spawned_entities, &mut effects, &mut inverse_ops)?);
             }
             batch.ops.extend(derived);

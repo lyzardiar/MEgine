@@ -11,9 +11,21 @@ use me_physics::{RuntimeBodyBinding, SerializedBodyBinding};
 use me_render::{DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
 use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::ScriptEntityRef;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+
+pub(super) fn validate_record_ids(records: &[EntityRecord]) -> Result<(), SceneFormatError> {
+    let mut keys = HashSet::with_capacity(records.len());
+    let mut documents = records.iter().any(|row| row.snapshot_record_id.is_some()).then(|| HashSet::with_capacity(records.len()));
+    for row in records {
+        if !keys.insert(row.stable_id) { return Err(SceneFormatError::DuplicateEntityId(row.stable_id)); }
+        let id = row.snapshot_record_id.unwrap_or(row.stable_id);
+        if documents.as_mut().is_some_and(|ids| !ids.insert(id)) { return Err(SceneFormatError::DuplicateEntityId(id)); }
+    }
+    Ok(())
+}
 
 pub(crate) fn prepare_spawn_records(records: &[EntityRecord]) -> Result<Vec<Option<Tilemap>>, SceneFormatError> {
+    validate_record_ids(records)?;
     if let Some(err) = records.iter().flat_map(particle_record_errors).next() { return Err(err); }
     super::validate_line_renderers(records)?;
     tilemap::prepare_records(records)

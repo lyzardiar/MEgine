@@ -49,14 +49,6 @@ pub(super) struct PreparedScene {
 impl PreparedScene {
     pub(super) fn new(world: &mut World, mut scene: SceneAsset, additive: bool) -> Result<Self, String> {
         let tiles = format::prepare_scene_records(&scene).map_err(|error| error.to_string())?;
-        let mut record_keys = HashSet::new();
-        let mut local_ids = HashSet::new();
-        for record in &scene.entities {
-            let local_id = record.snapshot_record_id.unwrap_or(record.stable_id);
-            if !record_keys.insert(record.stable_id) || !local_ids.insert(local_id) {
-                return Err(format!("duplicate scene entity ID {local_id}"));
-            }
-        }
         let (ids, last_record_id) = if additive {
             let (ids, last) = remap_record_keys(world, &mut scene);
             (Some(ids), last)
@@ -89,9 +81,6 @@ impl PreparedScene {
 fn remap_record_keys(world: &mut World, scene: &mut SceneAsset) -> (HashMap<u64, u64>, u64) {
     let mut occupied = occupied_document_ids(world);
     occupied.extend(target_entities(world).into_iter().map(|entity| record_id(world, entity)));
-    // Reserve existing roots referenced by a surviving shared Sprite Skin even if the root is missing.
-    occupied.extend(world.query::<&me_render::sprite_skin::SpriteSkin2D>().iter(world)
-        .filter_map(|skin| skin.shared_member.map(|member| member.group_root_id)));
     let mut last = world.get_resource::<SceneInstanceSequence>().map_or(0, |sequence| sequence.last_record_id);
     let mut allocate = || {
         last += 1;

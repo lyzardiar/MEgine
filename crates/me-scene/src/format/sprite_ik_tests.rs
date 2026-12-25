@@ -173,9 +173,12 @@ fn sprite_ik_2d_copy_and_prefab_remap_internal_and_external_targets() {
     assert_eq!(binding(&world, copied[0], 1), RuntimeIkTargetBinding::Entity { entity: external, stable_id: 303 });
 
     let mut other = World::new();
+    let same_number = other.spawn((LocalTransform::IDENTITY, SceneRecordId(303))).id();
     let (_, pasted) = TransactionLog::default().apply(&mut other, TransactionBatch { label: "Paste IK".into(),
         ops: vec![SceneOp::PasteSubtree { subtree: Box::new(subtree), parent: None, root_offset: [0.0; 3] }] }).unwrap();
+    assert_eq!(binding(&other, pasted[0], 0), RuntimeIkTargetBinding::Entity { entity: pasted[1], stable_id: record_id(&other, pasted[1]) });
     assert_eq!(binding(&other, pasted[0], 1), RuntimeIkTargetBinding::Missing(303));
+    assert_eq!(scene_record_id(&other, same_number), Some(303));
 
     let entities = capture_scene_document(&mut world, "IK").entities.into_iter().filter(|row| [101, 202].contains(&row.stable_id)).collect();
     let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "IK".into(), entities };

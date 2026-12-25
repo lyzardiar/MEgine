@@ -15,6 +15,8 @@ pub enum SceneFormatError {
     Binary(String),
     #[error("unsupported scene schema version {0}")]
     UnsupportedVersion(u32),
+    #[error("duplicate scene entity ID {0}")]
+    DuplicateEntityId(u64),
     #[error("invalid Prefab: {0}")]
     InvalidPrefab(String),
     #[error("entity {entity} ({name}): invalid line_renderer_2d.{reason}")]

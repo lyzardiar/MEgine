@@ -90,6 +90,11 @@ pub(crate) fn map_references(record: &mut EntityRecord, mut map: impl FnMut(&str
             };
         }
     }
+    if let Some(member) = record.sprite_skin_2d.as_mut().and_then(|skin| skin.shared_member.as_mut())
+        && let Some((id, false)) = map("sprite_skin_2d.binding", member.group_root_id, false)
+    {
+        member.group_root_id = id;
+    }
     if let Some(ik) = &mut record.sprite_ik_2d {
         use me_render::SerializedIkTargetBinding::*;
         for chain in &mut ik.solvers {

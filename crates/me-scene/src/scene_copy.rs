@@ -1,5 +1,6 @@
 use super::{TxError, rebind_entity};
 use crate::format::{EntityRecord, SCENE_SCHEMA_VERSION, SceneFormatError, capture_selection_records, spawn_records, validate_line_renderers};
+use crate::sprite_parts_2d::references as groups;
 use crate::{AnimationTarget2D, CanvasEntityBinding, prefab_instance::{allocate_instance_ids, copy_prefab_links, is_linked_root}, record_keys::{assign_document_ids, record_id}};
 use bevy_ecs::{prelude::*, world::WorldId};
 use me_base::Vec3;
@@ -11,6 +12,12 @@ use std::collections::{HashMap, HashSet};
 
 #[path = "cut_animation.rs"]
 mod cut_animation;
+
+#[derive(Clone, Debug)]
+struct GroupPaste {
+    ids: HashMap<u64, u64>,
+    isolated: Vec<u64>,
+}
 
 #[cfg(test)]
 #[path = "scene_copy_tests.rs"]
@@ -27,6 +34,8 @@ pub struct SceneSubtree {
     external_targets: HashMap<u64, Entity>,
     // Preserve the authored ID of an external binding target if it cannot be resolved on paste.
     external_binding_ids: HashMap<u64, u64>,
+    group_roots: HashMap<u64, Entity>,
+    group_paste: Option<Box<GroupPaste>>,
 }
 
 /// Capture a copyable subtree. The root is first and its source parent is removed.
@@ -43,7 +52,15 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
     let mut roots = Vec::new();
     let mut external_targets = HashMap::new();
     let mut external_binding_ids = HashMap::new();
+    let mut group_roots = HashMap::new();
     for (index, record) in records.iter_mut().enumerate() {
+        if let Some(id) = groups::root_id(record)
+            && let Some(parent) = record.parent_id.and_then(Entity::try_from_bits)
+            && let Some(root) = groups::ancestor(world, parent, id)
+            && !ids.contains(&root.to_bits())
+        {
+            group_roots.insert(id, root);
+        }
         if record.parent_id.is_none_or(|parent| !ids.contains(&parent)) {
             roots.push((index, record.parent_id.map(Entity::from_bits)));
             record.parent_id = None;
@@ -157,7 +174,7 @@ fn capture(world: &mut World, order: &[Entity]) -> Option<SceneSubtree> {
     {
         Some(crate::transaction::reparent_local_preserving_world(world, order[roots[0].0], None).ok()?)
     } else { None };
-    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, roots, external_targets, external_binding_ids })
+    Some(SceneSubtree { source_world: Some(world.id()), cut: None, detached_pose, records, roots, external_targets, external_binding_ids, group_roots, group_paste: None })
 }
 
 /// Walk preorder, preserving the input order of siblings.
@@ -208,9 +225,7 @@ impl SceneSubtree {
     /// Scene replacement can reuse the same ECS world, but must not resolve old handles in the new scene.
     pub fn detach_scene(&mut self) {
         self.detach_roots();
-        self.source_world = None;
-        self.finish_cut();
-        self.external_targets.clear();
+        self.detach_source_scene();
     }
 
     /// Original handles in root-first order. They may be stale after the source scene changes.
@@ -240,6 +255,7 @@ impl SceneSubtree {
         self.source_world = None;
         self.finish_cut();
         self.external_targets.clear();
+        self.group_roots.clear();
     }
 
     /// Change only the root of a clipboard clone. Child and duplicate operations use local TRS.
@@ -261,6 +277,45 @@ impl SceneSubtree {
 
     pub(super) fn len(&self) -> usize { self.records.len() }
 
+    // Only the owned transaction copy is prepared. Keep its actual destination IDs for Redo.
+    pub(super) fn prepare_paste(&mut self, world: &mut World, parent: Option<Entity>, first_spawn: usize) -> Result<(), TxError> {
+        self.prepare_cut_paste(world, first_spawn);
+        if !self.records.iter().any(|row| groups::root_id(row).is_some()) { return Ok(()); }
+        self.validate_paste(world, parent)?;
+        let ids = allocate_instance_ids(world, &self.records);
+        let by_document: HashMap<_, _> = self.records.iter().map(|row| (row.snapshot_record_id.unwrap_or(row.stable_id), ids[&row.stable_id])).collect();
+        let same_world = self.source_world == Some(world.id());
+        let mut attachments: HashMap<_, _> = self.roots.iter().map(|&(i, old)| (self.records[i].stable_id, parent.or(old.filter(|_| same_world)))).collect();
+        let mut isolated = HashMap::new();
+        let mut occupied = None;
+        let mut next = 1;
+        for row in &mut self.records {
+            // Selection records are in parent-first order. All descendants share their root's attachment.
+            if let Some(parent_id) = row.parent_id { attachments.insert(row.stable_id, attachments[&parent_id]); }
+            let Some(member) = row.sprite_skin_2d.as_mut().and_then(|skin| skin.shared_member.as_mut()) else { continue; };
+            let id = member.group_root_id;
+            if let Some(&mapped) = by_document.get(&id) {
+                member.group_root_id = mapped;
+            } else if same_world && let Some(&original) = self.group_roots.get(&id)
+                && attachments[&row.stable_id].and_then(|parent| groups::ancestor(world, parent, id)) == Some(original)
+            {
+                continue;
+            } else {
+                let used = occupied.get_or_insert_with(|| {
+                    let mut used = crate::record_keys::occupied_document_ids(world);
+                    used.extend(ids.values().copied());
+                    used
+                });
+                member.group_root_id = *isolated.entry(id).or_insert_with(|| {
+                    while next == id || !used.insert(next) { next += 1; }
+                    next
+                });
+            }
+        }
+        self.group_paste = Some(Box::new(GroupPaste { ids, isolated: isolated.into_values().collect() }));
+        Ok(())
+    }
+
     pub(super) fn validate_paste(&self, world: &World, parent: Option<Entity>) -> Result<(), TxError> {
         validate_line_renderers(&self.records)?;
         let same_world = self.source_world == Some(world.id());
@@ -280,8 +335,18 @@ impl SceneSubtree {
         let particle_bindings = self.records.iter().any(crate::particle_references::has_slots);
         let external = same_world.then_some(&self.external_targets);
         let offset = Some(Vec3::from_array(root_offset));
-        let ids = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
-        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids.as_ref())?;
+        let fresh;
+        let ids = if let Some(plan) = &self.group_paste {
+            let occupied = crate::record_keys::occupied_document_ids(world);
+            if let Some(&id) = plan.ids.values().chain(&plan.isolated).find(|id| occupied.contains(*id)) {
+                return Err(SceneFormatError::DuplicateEntityId(id).into());
+            }
+            Some(&plan.ids)
+        } else {
+            fresh = self.records.iter().any(is_linked_root).then(|| allocate_instance_ids(world, &self.records));
+            fresh.as_ref()
+        };
+        let entities = spawn_records(world, &self.records, SCENE_SCHEMA_VERSION, offset, external, Some(&self.external_binding_ids), ids)?;
         if particle_bindings || self.records.iter().any(|record| record.lod_group.is_some() || record.composite_member_2d.is_some() || record.navmesh_link_3d.is_some()) { assign_document_ids(world); }
         if particle_bindings {
             let ids = self.records.iter().map(|record| (record.snapshot_record_id.unwrap_or(record.stable_id), record_id(world, entities[&record.stable_id]))).collect();
@@ -306,7 +371,7 @@ impl SceneSubtree {
         for (_, parent) in &mut self.roots {
             if let Some(parent) = parent { rebind_entity(entities, parent); }
         }
-        for entity in self.external_targets.values_mut() {
+        for entity in self.external_targets.values_mut().chain(self.group_roots.values_mut()) {
             rebind_entity(entities, entity);
         }
     }

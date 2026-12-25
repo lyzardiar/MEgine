@@ -111,6 +111,10 @@ pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
             .filter_map(|(_, slot)| slot.map(|slot| slot.target.record_id())));
     }
     if any_joint(world) { crate::joint_bindings::reserve_missing_ids(world, &mut occupied); }
+    if any_with_component::<me_render::SpriteSkin2D>(world) {
+        occupied.extend(world.query_filtered::<&me_render::SpriteSkin2D, Without<TransientSceneEntity>>().iter(world)
+            .filter_map(|skin| skin.shared_member.map(|member| member.group_root_id)));
+    }
     if any_with_component::<me_render::SpriteIk2D>(world) { crate::transaction::sprite_ik_transaction::reserve_missing_ids(world, &mut occupied); }
     occupied
 }
@@ -297,6 +301,7 @@ pub(crate) fn restore_spawned_document_ids(world: &mut World, entities: &[Entity
         }
     }
     crate::particle_references::remap_live(world, entities.iter().copied(), &particle_ids);
+    crate::sprite_parts_2d::references::remap_live(world, entities, &particle_ids);
     crate::joint_bindings::reassign_target_ids(world, &restored);
     crate::format::camera_follow::sync_document_ids(world);
     crate::format::camera_stack::reassign_world(world, &stack_ids);

@@ -118,7 +118,7 @@ fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Res
         let mut overrides = BTreeSet::new();
         let mut outside_reference = None;
         map_references(&mut record, |key, id, missing| {
-            if nested_parent || crate::particle_references::is_slot(key) {
+            if nested_parent || crate::particle_references::is_slot(key) || key == "sprite_skin_2d.binding" {
                 if nested_parent && missing || !ids.contains(&id) { outside_reference = Some((key.to_owned(), id)); }
                 return Some((id, missing));
             }
@@ -193,6 +193,7 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     let ids: HashSet<_> = prefab.entities.iter().map(|record| record.stable_id).collect();
     if ids.len() != prefab.entities.len() { return Err(invalid("duplicate source entity ID")); }
     crate::particle_references::validate_prefab_closure(&prefab.entities)?;
+    let groups = crate::sprite_parts_2d::references::prefab_roots(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
     let scene = SceneAsset { schema_version: prefab.schema_version, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
@@ -204,6 +205,7 @@ pub fn upgrade_prefab(prefab: PrefabAsset) -> Result<PrefabAsset, SceneFormatErr
     let entities = order.into_iter().map(|id| {
         let mut record = by_id.remove(&id).expect("validated source node");
         record.snapshot_record_id = None;
+        if let Some(member) = record.sprite_skin_2d.as_mut().and_then(|skin| skin.shared_member.as_mut()) { member.group_root_id = groups[&member.group_root_id]; }
         map_references(&mut record, |_, id, missing| Some((id, missing || !ids.contains(&id))));
         record
     }).collect();
