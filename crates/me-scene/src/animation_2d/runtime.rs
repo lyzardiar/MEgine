@@ -39,6 +39,12 @@ pub struct AnimationFrame2D {
 #[derive(Resource, Default)]
 struct PendingAnimatorWrites(HashMap<Entity, AnimatorWrites>);
 
+impl PendingAnimatorWrites {
+    fn discard(world: &mut World, entity: Entity) {
+        if let Some(mut pending) = world.get_resource_mut::<Self>() { pending.0.remove(&entity); }
+    }
+}
+
 struct AnimatorWrites {
     reference: ControllerRef,
     values: HashMap<(String, Discriminant<AnimatorParamValue>), AnimatorParamValue>,
@@ -169,6 +175,9 @@ impl AnimationRuntime2D {
 
     /// Re-arm the playhead without publishing a pose or dispatching inside a script callback.
     pub fn restart_player(world: &mut World, entity: Entity) {
+        // Replay recreates the graph with its authored defaults. Drop writes made before
+        // this command even if the first pose of a newly bound driver has yet to publish.
+        PendingAnimatorWrites::discard(world, entity);
         Self::restart(world, entity, None);
     }
 
@@ -190,6 +199,7 @@ impl AnimationRuntime2D {
                 if state.is_layered() {
                     runtime.pending_restarts.insert(entity, state);
                 } else {
+                    runtime.pending_restarts.remove(&entity);
                     runtime.players.insert(entity, state);
                 }
             }
@@ -288,7 +298,7 @@ impl AnimationRuntime2D {
             let state = world.get_resource::<Self>().and_then(|runtime| runtime.pending_restarts.get(&entity).or_else(|| runtime.players.get(&entity)));
             if let Some(state) = state.filter(|state| state.driver == player.driver) {
                 if state.animator().is_some() {
-                    if let Some(mut pending) = world.get_resource_mut::<PendingAnimatorWrites>() { pending.0.remove(&entity); }
+                    PendingAnimatorWrites::discard(world, entity);
                     world.resource_mut::<Self>().animator_mut(entity).unwrap().set_parameter(&name, value);
                     return;
                 }
@@ -303,7 +313,7 @@ impl AnimationRuntime2D {
                 return;
             }
         }
-        if let Some(mut pending) = world.get_resource_mut::<PendingAnimatorWrites>() { pending.0.remove(&entity); }
+        PendingAnimatorWrites::discard(world, entity);
         if let Some(mut animator) = world.get_mut::<AnimatorController>(entity) {
             animator.set_parameter(&name, value);
         }

@@ -1,6 +1,6 @@
 use super::SceneScriptHost;
-use crate::animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationPlayer2D, AnimationRuntime2D};
-use me_anim::{AnimatorParamValue, anim2d::ControllerRef, controller::AnimatorController};
+use crate::animation_2d::{AnimationAssets2D, AnimationDriver2D, AnimationPlayer2D, AnimationPlugin2D, AnimationRuntime2D};
+use me_anim::{AnimatorParamValue, anim2d::ControllerRef, controller::{AnimatorController, AnimatorStateNode, OverrideLayer2D}};
 use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::{Entity, World};
@@ -23,6 +23,15 @@ impl ScriptSourceLoader for AnimatorBehavior {
                     ctx.setAnimatorBool(ctx.entity, "Jump", false);
                 },
                 onCanvasClick(ctx, count) {
+                    if (count === 6) {
+                        ctx.fireAnimatorTrigger(ctx.entity, "Jump");
+                        ctx.replayAnimation(ctx.entity);
+                        return;
+                    }
+                    if (count === 7) {
+                        ctx.setAnimatorInt(ctx.entity, "ComboStep", 17);
+                        return;
+                    }
                     if (count === 1) {
                         ctx.resetAnimatorTrigger(ctx.entity, "Jump");
                         ctx.setAnimatorInt(ctx.entity, "ComboStep", 2147483647);
@@ -189,4 +198,52 @@ fn script_animator_parameters_clear_startup_on_stop() {
     let controller = AnimatorController::default();
     begin_animation(&mut app.world, &reference, &controller);
     assert_eq!(runtime_controller(&mut app.world, actor).parameters, controller.parameters);
+}
+
+#[test]
+fn script_animator_replay_resets_rebound_controller_inputs() {
+    let source = ControllerRef { guid: AssetGuid::from_hash(b"replay-source"), path: "assets/source.controller.ron".into() };
+    let target = ControllerRef { guid: AssetGuid::from_hash(b"replay-target"), path: "assets/target.controller.ron".into() };
+    let original = AnimatorController { default_state: "Source".into(), states: vec![AnimatorStateNode::empty("Source".into(), [0.0; 2])], ..AnimatorController::idle() };
+    let project = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for layered in [false, true] {
+        let controller = AnimatorController { override_layer_2d: layered.then(|| OverrideLayer2D {
+            weight: 1.0, default_state: "Upper".into(), states: vec![AnimatorStateNode::empty("Upper".into(), [0.0; 2])], transitions: Vec::new(),
+        }), ..AnimatorController::default() };
+        for (refresh_before_write, write_after_replay, refresh_after_write) in [
+            (false, false, false), (false, true, false), (true, false, false), (true, true, false), (false, true, true),
+        ] {
+            let case = format!("override={layered}, refresh_before_write={refresh_before_write}, write_after_replay={write_after_replay}, refresh_after_write={refresh_after_write}");
+            let mut app = App::new();
+            app.add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D);
+            let actor = app.world.spawn((me_ecs::LocalTransform::IDENTITY, player(&source), controller.clone(), behavior())).id();
+            let other = app.world.spawn(player(&target)).id();
+            let assets = AnimationAssets2D::load_with_controller_overrides(&mut app.world, project, &[(source.guid, &original), (target.guid, &controller)]).unwrap();
+            AnimationRuntime2D::begin(&mut app.world, assets);
+            start_scripts(&mut app.world);
+
+            app.world.get_mut::<AnimationPlayer2D>(actor).unwrap().driver = AnimationDriver2D::Animator(target.clone());
+            assert_eq!(app.world.resource::<AnimationRuntime2D>().frame(actor).unwrap().state.as_deref(), Some("Source"), "{case}");
+            call_canvas_entity_click(&mut app.world, actor, 6);
+            if refresh_before_write { AnimationRuntime2D::refresh(&mut app.world); }
+            if write_after_replay { call_canvas_entity_click(&mut app.world, actor, 7); }
+            if refresh_after_write { AnimationRuntime2D::refresh(&mut app.world); }
+
+            let mut expected = controller.clone();
+            if write_after_replay { expected.set_int("ComboStep", 17); }
+            for step in 1..=2 {
+                app.tick_fixed_once();
+                assert_eq!(runtime_controller(&mut app.world, actor).parameters, expected.parameters, "{case}, step={step}");
+                let runtime = app.world.resource::<AnimationRuntime2D>();
+                assert_eq!(runtime.steps(), step, "{case}");
+                assert_eq!(runtime.animator_fixed_frame(actor).unwrap().state, "Idle", "{case}, step={step}");
+                assert_eq!(runtime.override_fixed_frame(actor).map(|frame| frame.frame.state.as_str()), layered.then_some("Upper"), "{case}, step={step}");
+            }
+            assert_eq!(runtime_controller(&mut app.world, other).parameters, controller.parameters, "{case}");
+            assert_eq!(app.world.get::<AnimatorController>(actor), Some(&controller), "{case}");
+            assert_eq!(app.world.resource::<AnimationRuntime2D>().assets().controller(&target).unwrap(), &controller, "{case}");
+            let saved = crate::capture_scene_document(&mut app.world, "Animator replay").entities.into_iter().find_map(|record| record.animator_controller).unwrap();
+            assert_eq!(saved.parameters, controller.parameters, "{case}");
+        }
+    }
 }
