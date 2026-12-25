@@ -1,6 +1,6 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
-use super::{BLEND, FOLDS, Issue, MENU, PREVIEW, TEXTURE, TITLE, dual, fields, preview_name, selected_kind, sprite_ref, writable};
+use super::{BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, TEXTURE, TITLE, dual, fields, playback_allowed, preview_name, selected_kind, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
 use crate::insp_widgets::{component_header_checkable, compact_inspector_section, disable_checkbox, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
@@ -8,7 +8,7 @@ use crate::{kit, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_
 use me_app::App;
 use me_ecs::Entity;
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
-use me_vfx::{ParticleBlendMode, ParticleSystem3D};
+use me_vfx::{ParticleBlendMode, ParticleRuntime3D, ParticleSystem3D};
 
 pub(super) const PLOT: &str = "Particle3DCurvePlot";
 const POPUP: &str = "Particle3DCurvePopup";
@@ -59,6 +59,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         let reason = crate::inspector_actions::components::edit_lock(state, entity);
         note(tree, parent, "Particle3DLocked", reason, width, pk::MUTED, false);
     }
+    if state.is_playing { playback(tree, app, state, parent, entity, width); }
     for (index, title) in ["Main", "Emission", "Over Lifetime", "Renderer"].into_iter().enumerate() {
         let group = index + 1;
         let id = format!("Particle3DFold{}", FOLDS[group]);
@@ -87,6 +88,20 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         if let Some(issue) = issue.filter(|issue| !issue.field.starts_with("bursts[")) {
             note(form.tree, body, &format!("{id}::issue"), &issue.description(), form.width, pk::ERR, true);
         }
+    }
+}
+
+fn playback(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, entity: Entity, width: f32) {
+    let allowed = playback_allowed(state, app, entity);
+    let row = kit::row(tree, "Particle3DPlayControls", 24.0, 4.0, [8.0, 0.0]);
+    button(tree, state, row, PLAY_RESTART, "Restart", allowed);
+    button(tree, state, row, PLAY_STOP, "Stop", allowed);
+    tree.add_child(parent, row);
+    if let Some(emitter) = app.world.get_resource::<ParticleRuntime3D>().and_then(|runtime| runtime.simulation().emitter(entity.to_bits())) {
+        note(tree, parent, "Particle3DPlayCount", &format!("Live Particles: {}", emitter.stats.alive), width, pk::MUTED, false);
+    }
+    if allowed && (state.is_paused || state.script_debug.paused.is_some()) {
+        note(tree, parent, "Particle3DPlayPaused", "Commands apply on the next fixed step.", width, pk::MUTED, false);
     }
 }
 

@@ -17,7 +17,7 @@ use me_ecs::Entity;
 use me_render::sprite_assets::SpriteReference;
 use me_scene::{SceneOp, TransactionBatch};
 use me_ui::{UiRect, UiTree};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleSystem2D, ParticleSystem3D};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticlePlayback3D, ParticlePlaybackResult3D, ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D};
 use std::{cell::{Cell, RefCell}, collections::BTreeMap};
 use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
 
@@ -30,6 +30,8 @@ const TEXTURE: &str = "Particle3DTexture";
 const MAX_ALIVE: &str = "Particle3DField_max_particles";
 const BLEND: &str = "Particle3DBlend";
 const PREVIEW: &str = "Particle3DPreviewKind";
+const PLAY_RESTART: &str = "Particle3DPlayRestart";
+const PLAY_STOP: &str = "Particle3DPlayStop";
 const FOLDS: [&str; 5] = ["Component", "Main", "Emission", "OverLifetime", "Renderer"];
 const BLENDS: [ParticleBlendMode; 2] = [ParticleBlendMode::Alpha, ParticleBlendMode::Additive];
 
@@ -67,6 +69,12 @@ fn dual(app: &App, entity: Entity) -> bool {
 
 fn writable(state: &EditorState, entity: Entity) -> bool {
     crate::inspector_actions::components::edit_lock(state, entity).is_empty()
+}
+
+fn playback_allowed(state: &EditorState, app: &App, entity: Entity) -> bool {
+    state.is_playing && !state.inspector_locked && !state.multi_selected() && state.selected == Some(entity)
+        && !state.locked_entities.contains(&entity.to_bits()) && app.world.contains_resource::<ParticleRuntime3D>()
+        && me_vfx::check_particle_playback_3d(&app.world, entity) == ParticlePlaybackResult3D::Queued
 }
 
 fn attachment_error(state: &EditorState, app: &App, entity: Option<Entity>) -> Option<&'static str> {
@@ -244,6 +252,13 @@ pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool
     let Some(entity) = state.inspected_entity().filter(|&entity| app.world.get::<ParticleSystem3D>(entity).is_some()) else { return true; };
     state.focus_panel = FocusPanel::Inspector;
     state.particle_3d_inspector.focus = Some(name.into());
+    if matches!(name, PLAY_RESTART | PLAY_STOP) {
+        if playback_allowed(state, app, entity) {
+            let command = if name == PLAY_RESTART { ParticlePlayback3D::Restart } else { ParticlePlayback3D::Stop };
+            me_vfx::queue_particle_playback_3d(&mut app.world, entity, command);
+        }
+        return true;
+    }
     if let Some(fold) = command.strip_prefix("Fold").and_then(|fold| FOLDS.iter().position(|&group| group == fold)) {
         state.particle_3d_inspector.folds[fold] ^= true;
         return true;

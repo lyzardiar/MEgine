@@ -215,6 +215,108 @@ fn particle_3d_component_reset_duplicate_and_play_lock() {
     assert_eq!(editor.history(), edit_history);
 }
 
+fn manual_emitter() -> (Editor, ParticleSystem3D) {
+    let mut editor = Editor::new(EditorState::default());
+    editor.command(ADD_INSP);
+    change(&mut editor.state, &mut editor.app, "Configure Test Emitter", |value| {
+        value.play_on_awake = false;
+        value.rate_per_second = 0.0;
+        value.bursts = vec![ParticleBurst { time_seconds: 0.0, count: 2 }];
+    });
+    let authored = editor.value().clone();
+    (editor, authored)
+}
+
+fn play_emitter(editor: &Editor, entity: Entity) -> (u64, usize) {
+    let emitter = editor.app.world.resource::<ParticleRuntime3D>().simulation().emitter(entity.to_bits()).unwrap();
+    (emitter.fixed_step, emitter.stats.alive)
+}
+
+#[test]
+fn particle_3d_inspector_playback_steps_restart_stop_without_history() {
+    let (mut editor, authored) = manual_emitter();
+    let edit_history = editor.history();
+    assert!(find_rect(&editor.tree(), PLAY_RESTART).is_none());
+    editor.command("PlayButton");
+    editor.command("PauseButton");
+    assert!(editor.state.is_playing && editor.state.is_paused);
+    let entity = editor.state.selected.unwrap();
+    let play_history = editor.history();
+    assert_eq!(play_emitter(&editor, entity), (0, 0));
+
+    editor.click(PLAY_RESTART);
+    assert_eq!(play_emitter(&editor, entity), (0, 0));
+    editor.command("StepButton");
+    assert_eq!(play_emitter(&editor, entity), (1, 2));
+    editor.command("StepButton");
+    assert_eq!(play_emitter(&editor, entity), (2, 2));
+    editor.click(PLAY_RESTART);
+    editor.command("StepButton");
+    assert_eq!(play_emitter(&editor, entity), (1, 2));
+    editor.click(PLAY_STOP);
+    assert_eq!(play_emitter(&editor, entity), (1, 2));
+    editor.command("StepButton");
+    assert_eq!(play_emitter(&editor, entity), (0, 0));
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), play_history);
+
+    editor.command("PlayButton");
+    assert_eq!(editor.value(), &authored);
+    assert_eq!(editor.history(), edit_history);
+    assert_eq!(editor.state.undo(&mut editor.app).as_deref(), Some("Configure Test Emitter"));
+    assert_eq!(editor.value(), &ParticleSystem3D::default());
+}
+
+#[test]
+fn particle_3d_inspector_playback_rejects_invalid_targets() {
+    use crate::selection::Selection;
+
+    let (mut editor, authored) = manual_emitter();
+    editor.command("PlayButton");
+    let entity = editor.state.selected.unwrap();
+    let (enabled_tree, point) = editor.center(PLAY_RESTART);
+    let assert_disabled = |editor: &mut Editor| {
+        let tree = editor.tree();
+        for name in [PLAY_RESTART, PLAY_STOP] {
+            assert!(tree.iter().any(|(_, node)| node.name == name && matches!(node.kind, WidgetKind::Panel)), "{name}");
+        }
+    };
+
+    editor.state.locked_entities.insert(entity.to_bits());
+    assert_disabled(&mut editor);
+    editor.command(PLAY_RESTART);
+    editor.state.locked_entities.remove(&entity.to_bits());
+    editor.state.inspector_locked = true;
+    editor.state.locked_entity = Some(entity);
+    assert_disabled(&mut editor);
+    editor.command(PLAY_RESTART);
+    editor.state.inspector_locked = false;
+    editor.state.locked_entity = None;
+
+    editor.app.world.get_mut::<ParticleSystem3D>(entity).unwrap().enabled = false;
+    assert_disabled(&mut editor);
+    editor.mouse(&enabled_tree, point, ElementState::Pressed);
+    editor.mouse(&enabled_tree, point, ElementState::Released);
+    editor.app.world.entity_mut(entity).insert(authored.clone());
+
+    let other = editor.app.world.spawn(me_ecs::LocalTransform::IDENTITY).id();
+    editor.state.select_entities(Selection::group(vec![other, entity]), &editor.app);
+    assert!(editor.state.multi_selected());
+    assert!(find_rect(&editor.tree(), PLAY_RESTART).is_none());
+    editor.command(PLAY_RESTART);
+    editor.state.select_entity(Some(entity), &editor.app);
+    editor.command("StepButton");
+    assert_eq!(play_emitter(&editor, entity), (0, 0));
+
+    me_vfx::begin_particle_playback_3d(&mut editor.app.world);
+    assert_disabled(&mut editor);
+    editor.command(PLAY_RESTART);
+    me_vfx::initialize_particle_simulation_3d(&mut editor.app.world).unwrap();
+    editor.command("StepButton");
+    assert_eq!(play_emitter(&editor, entity), (0, 0));
+    assert_eq!(editor.value(), &authored);
+}
+
 #[test]
 fn particle_3d_inspector_author_and_scene_roundtrip() {
     let (mut editor, sprite, _project) = project_editor();
