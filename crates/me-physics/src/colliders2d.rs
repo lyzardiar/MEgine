@@ -53,6 +53,12 @@ impl Surface {
         InteractionGroups::new(Group::from_bits_retain(self.group), Group::from_bits_retain(self.mask), InteractionTestMode::And)
     }
 
+    pub fn collision_types(self) -> ActiveCollisionTypes {
+        let mut types = ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_FIXED | ActiveCollisionTypes::KINEMATIC_KINEMATIC;
+        if self.sensor { types |= ActiveCollisionTypes::FIXED_FIXED; }
+        types
+    }
+
     pub fn build(self, shape: SharedShape, pose: Pose) -> Collider {
         ColliderBuilder::new(shape)
             .position(pose)
@@ -64,7 +70,7 @@ impl Surface {
             .sensor(self.sensor)
             .collision_groups(self.groups())
             .active_events(ActiveEvents::COLLISION_EVENTS)
-            .active_collision_types(ActiveCollisionTypes::default() | ActiveCollisionTypes::KINEMATIC_FIXED | ActiveCollisionTypes::KINEMATIC_KINEMATIC)
+            .active_collision_types(self.collision_types())
             .build()
     }
 

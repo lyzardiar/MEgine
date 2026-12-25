@@ -158,6 +158,61 @@ fn frame_accumulates_start_and_stop_and_respects_both_layer_masks() {
 }
 
 #[test]
+fn fixed_trigger_overlaps_respect_layers_and_track_motion() {
+    for fixed_body in [false, true] {
+        let mut app = app([0.0; 2]);
+        let sensor = app.world.spawn((SceneLayer(31), Collider2D { is_sensor: true, collision_mask: 1 << 7, ..Default::default() })).id();
+        let other = app.world.spawn((SceneLayer(7), Collider2D { collision_mask: 1 << 31, ..Default::default() })).id();
+        if fixed_body { app.world.entity_mut(other).insert(RigidBody2D { kind: BodyKind::Fixed, ..Default::default() }); }
+        let enter = TriggerEvent2D { kind: PhysicsEventKind::Enter, sensor, other };
+        let exit = TriggerEvent2D { kind: PhysicsEventKind::Exit, ..enter };
+        tick(&mut app);
+        let sensor_handle = physics(&app).collider_handles(sensor).next().unwrap();
+        let other_handle = physics(&app).collider_handles(other).next().unwrap();
+        assert_eq!(physics(&app).narrow_phase.intersection_pair(sensor_handle, other_handle), Some(true));
+        assert_eq!(events(&app).triggers, [enter]);
+        assert!(events(&app).collisions.is_empty());
+
+        tick(&mut app);
+        assert!(events(&app).triggers.is_empty());
+        for (entity, mask) in [(sensor, 1 << 7), (other, 1 << 31)] {
+            app.world.get_mut::<Collider2D>(entity).unwrap().collision_mask = 0;
+            tick(&mut app);
+            assert_eq!(physics(&app).narrow_phase.intersection_pair(sensor_handle, other_handle), Some(false));
+            assert_eq!(events(&app).triggers, [exit]);
+            app.world.get_mut::<Collider2D>(entity).unwrap().collision_mask = mask;
+            tick(&mut app);
+            assert_eq!(events(&app).triggers, [enter]);
+        }
+        shift(&mut app, other, 4.0);
+        tick(&mut app);
+        assert_eq!(events(&app).triggers, [exit]);
+        tick(&mut app);
+        assert!(events(&app).triggers.is_empty() && events(&app).collisions.is_empty());
+    }
+}
+
+#[test]
+fn fixed_collider_hot_toggle_updates_sensor_pairs_without_replacing_handles() {
+    let mut app = app([0.0; 2]);
+    let sensor = app.world.spawn(Collider2D::default()).id();
+    let other = app.world.spawn(Collider2D::default()).id();
+    tick(&mut app);
+    let sensor_handle = physics(&app).collider_handles(sensor).next().unwrap();
+    let other_handle = physics(&app).collider_handles(other).next().unwrap();
+    assert!(events(&app).triggers.is_empty() && events(&app).collisions.is_empty());
+    for (enabled, kind) in [(true, PhysicsEventKind::Enter), (false, PhysicsEventKind::Exit), (true, PhysicsEventKind::Enter)] {
+        app.world.get_mut::<Collider2D>(sensor).unwrap().is_sensor = enabled;
+        tick(&mut app);
+        assert_eq!(physics(&app).collider_handles(sensor).next(), Some(sensor_handle));
+        assert_eq!(physics(&app).collider_handles(other).next(), Some(other_handle));
+        assert_eq!(physics(&app).narrow_phase.intersection_pair(sensor_handle, other_handle), enabled.then_some(true));
+        assert_eq!(events(&app).triggers, [TriggerEvent2D { kind, sensor, other }]);
+        assert!(events(&app).collisions.is_empty());
+    }
+}
+
+#[test]
 fn overlap_exit_is_emitted_on_ancestor_disable_component_disable_and_despawn() {
     let mut app = app([0.0, 0.0]);
     let sensor = app.world.spawn(Collider2D { is_sensor: true, ..Default::default() }).id();

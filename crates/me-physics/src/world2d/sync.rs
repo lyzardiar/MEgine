@@ -136,6 +136,7 @@ impl PhysicsWorld2D {
                         owner.group = group;
                         if owner.is_sensor != spec.surface.sensor {
                             collider.set_sensor(spec.surface.sensor);
+                            collider.set_active_collision_types(spec.surface.collision_types());
                             owner.is_sensor = spec.surface.sensor;
                             owner.sensor_generation += 1;
                             self.changed_sensors.insert(handle);
