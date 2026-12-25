@@ -5,7 +5,7 @@ use crate::state::{EditorState, FocusPanel, OpenMenu};
 use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::Entity;
-use me_scene::{PrefabInstanceNode, PrefabSourceRef};
+use me_scene::{PrefabInstanceNode, PrefabSourceRef, prefab_diff::PrefabFieldId};
 use me_scene::transaction::{PrefabApplyError, PrefabApplyPreview, PrefabApplyScope, commit_prefab_apply_with_refresh, preview_prefab_apply, preview_prefab_variant_revert, recover_prefab_source_edit};
 use me_ui::UiTree;
 use std::{cell::{Cell, RefCell}, collections::HashMap, path::PathBuf};
@@ -154,13 +154,13 @@ pub(crate) fn fail_next_refresh_after_write(state: &mut EditorState, reason: imp
     state.prefab_ui.apply.fail_next_refresh = Some(reason.into());
 }
 
-fn disabled(state: &EditorState, node: &PrefabInstanceNode, has_changes: bool) -> Option<&'static str> {
+fn disabled(state: &EditorState, node: &PrefabInstanceNode, has_changes: bool, check_source_file: bool) -> Option<&'static str> {
     if state.is_playing { return Some("Apply disabled in Play Mode"); }
     if pending_reason(state, node).is_some() { return Some("Prefab saved. Re-scan before applying."); }
     if writing(state) { return Some("Applying…"); }
     if !super::resolved(node) || guid(node).is_none() { return Some("Prefab source unresolved"); }
     if !has_changes { return Some("No writable overrides"); }
-    if prefab_ops::source_path(state, node).and_then(|path| std::fs::metadata(path).ok()).is_some_and(|meta| meta.permissions().readonly()) {
+    if check_source_file && prefab_ops::source_path(state, node).and_then(|path| std::fs::metadata(path).ok()).is_some_and(|meta| meta.permissions().readonly()) {
         return Some("Prefab source is read-only");
     }
     None
@@ -184,20 +184,27 @@ fn target_locked(app: &App, state: &EditorState, entity: Entity, root: Entity, s
 }
 
 pub(crate) fn scope_reason(app: &App, state: &EditorState, entity: Entity, scope: &PrefabApplyScope) -> Option<&'static str> {
+    scope_reason_inner(app, state, entity, scope, true)
+}
+
+pub(super) fn popup_field_can_apply(app: &App, state: &EditorState, entity: Entity, field: PrefabFieldId) -> bool {
+    scope_reason_inner(app, state, entity, &PrefabApplyScope::Field(field), false).is_none()
+}
+
+fn scope_reason_inner(app: &App, state: &EditorState, entity: Entity, scope: &PrefabApplyScope, check_source_file: bool) -> Option<&'static str> {
     let Some(node) = linked(app, entity) else { return Some("Prefab source unresolved") };
     if state.is_paused { return Some("Apply disabled while paused"); }
     if !state.is_playing && target_locked(app, state, entity, node.instance_root, scope) { return Some("Prefab target is locked"); }
-    let reason = disabled(state, node, has_changes(app, entity, node, scope));
+    let reason = disabled(state, node, has_changes(app, entity, node, scope), check_source_file);
     if !super::resolved(node) || state.is_playing || pending_reason(state, node).is_some() || writing(state) { return reason; }
     let nested_member = |entity| linked(app, entity).is_some_and(|member| {
         super::registered_source(app, member).and_then(|source| source.nested.as_ref())
             .is_some_and(|nested| nested.position_of(member.source_entity_id).is_some())
     });
     match scope {
-        PrefabApplyScope::Component(_) | PrefabApplyScope::MeshSection(_) if nested_member(entity) => Some("Use Apply Field for nested overrides"),
         PrefabApplyScope::Instance if super::members(app, node.instance_root).into_iter().any(|member| {
             linked(app, member).is_some_and(|node| node.overridden_fields.iter().any(|key| !me_scene::prefab_diff::is_override_metadata(key))) && nested_member(member)
-        }) => Some("Use Apply Field for nested overrides"),
+        }) => Some("Apply a field or component on the nested member"),
         PrefabApplyScope::Field(field) if prefab_ops::nested_placement_locked(app, entity, field.as_str()) => Some("Nested placement is locked in the scene"),
         _ => reason,
     }
@@ -260,8 +267,8 @@ fn open_session(state: &mut EditorState, app: &mut App, mut session: Session) {
 
 fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_rows: bool) {
     if session.blurred || !session.visible(state, app) { return; }
-    let root = match &session.target {
-        Target::Instance { root, .. } => *root,
+    let (owner, root) = match &session.target {
+        Target::Instance { owner, root } => (*owner, *root),
         Target::Variant { return_focus, .. } => {
             focus(state, "PrefabVariantAssetLocateBase".into());
             state.prefab_ui.focus_fallbacks = [return_focus.clone(), "PrefabVariantAssetRevertAll".into(), "PrefabVariantAssetLocateBase".into()].into();
@@ -275,7 +282,7 @@ fn restore_focus(state: &mut EditorState, app: &App, session: &Session, keep_row
         return;
     }
     let mut targets = match &session.scope {
-        PrefabApplyScope::Field(field) => field_controls(field.as_str()),
+        PrefabApplyScope::Field(field) => field_controls(field.as_str(), owner),
         PrefabApplyScope::MeshSection(section) => vec![super::mesh_menu(*section).into()],
         PrefabApplyScope::Component(key) => component_fold(key.as_str()).map(|id| {
             super::fields::component_menu_id(key.as_str(), id.trim_start_matches("Fold_"))

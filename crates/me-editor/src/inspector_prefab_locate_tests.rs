@@ -348,3 +348,99 @@ fn mesh_group_prefab_locate_expands_only_the_subsection_that_contains_the_field(
     }
     assert_eq!(e.history(), history);
 }
+
+#[test]
+fn prefab_locates_physics_and_agent_fields_and_reverts_only_the_material_path() {
+    use me_physics::{Collider3D, ColliderMaterial3D, HingeJoint3D, JointMotor3D, RigidBody3D};
+    use me_scene::NavAgent3D;
+
+    const PATH: &str = "collider_material_3d.path";
+    const PICK: &str = "Btn_Col3dMaterialPick";
+    const INITIAL: &str = "assets/Initial.physmat.ron";
+    let mut app = crate::build_editor_app(true);
+    let template = app.world.spawn((LocalTransform::IDENTITY, SceneName("Physics Template".into()))).id();
+    app.world.spawn((LocalTransform::IDENTITY, ParentEntity(template), SceneName("Physics Member".into()),
+        RigidBody3D::default(), Collider3D::default(), ColliderMaterial3D { path: INITIAL.into(), resolved: None },
+        HingeJoint3D { use_motor: false, ..Default::default() }, NavAgent3D::default()));
+    let mut e = Editor::with_template(app, template);
+    e.edit("rigid_body_3d.gravity_scale", &0.25_f32);
+    e.edit("collider_3d.friction", &0.81_f32);
+    e.edit(PATH, &"assets/Changed.physmat.ron");
+    e.edit("nav_agent_3d.speed", &13.0_f32);
+    e.edit("hinge_joint_3d.motor", &JointMotor3D { target_speed_deg: 30.0, max_torque: 4.0 });
+
+    e.state.fold_rigidbody = true;
+    e.jump("rigid_body_3d.gravity_scale", "Input_Rb3dGravityScale");
+    assert!(!e.state.fold_rigidbody);
+    e.state.fold_collider = true;
+    e.state.canvas_fields_folded.remove("Fold_Phys3dSurface");
+    let tree = e.jump("collider_3d.friction", "Input_Col3dFriction");
+    assert!(!e.state.fold_collider && find_rect(&tree, PICK).is_some());
+    let tree = e.jump("hinge_joint_3d.motor", "Chk_Hj3dUseMotor");
+    assert!(find_rect(&tree, "Input_Hj3dMotorSpeed").is_none());
+    e.state.canvas_fields_folded.insert("Fold_NavAgent3D".into());
+    let control = format!("NavAgent_Speed@{}", e.member.to_bits());
+    let tree = e.jump("nav_agent_3d.speed", &control);
+    assert!(find_rect(&tree, &format!("NavAgent_Speed@{}", e.peer.to_bits())).is_none());
+
+    let tree = e.jump(PATH, PICK);
+    e.click_control(&tree, PICK, MouseButton::Right);
+    assert_eq!(e.state.open_menu, OpenMenu::PrefabFieldContext);
+    assert_eq!(e.state.prefab_ui.target.as_deref(), Some(PATH));
+    let before = e.history();
+    e.click("FieldCtx_RevertField");
+    assert_eq!(e.history(), before + 1);
+    assert_eq!(e.app.world.get::<ColliderMaterial3D>(e.member).unwrap().path, INITIAL);
+    assert_eq!(e.app.world.get::<Collider3D>(e.member).unwrap().friction, 0.81);
+    assert_eq!(e.app.world.get::<ColliderMaterial3D>(e.peer).unwrap().path, INITIAL);
+}
+
+#[test]
+fn prefab_joint_component_menus_isolate_kinds_and_reject_an_old_tree_owner() {
+    use me_physics::{FixedJoint2D, FixedJoint3D, HingeJoint2D, HingeJoint3D, RigidBody2D, RigidBody3D};
+
+    let mut app = crate::build_editor_app(true);
+    let template = app.world.spawn((LocalTransform::IDENTITY, SceneName("Joint Template".into()))).id();
+    app.world.spawn((LocalTransform::IDENTITY, ParentEntity(template), SceneName("Joint Member".into()),
+        RigidBody2D::default(), RigidBody3D::default(), FixedJoint2D::default(), HingeJoint2D::default(),
+        FixedJoint3D::default(), HingeJoint3D::default()));
+    let mut e = Editor::with_template(app, template);
+    let fields = ["fixed_joint_2d.enabled", "hinge_joint_2d.enabled", "fixed_joint_3d.enabled", "hinge_joint_3d.enabled"];
+    let menus = ["P2FixedMenu", "P2HingeMenu", "Menu_Fj3d", "Menu_Hj3d"];
+    let remove = ["P2FixedRemove", "P2HingeRemove", "Btn_Fj3dRemove", "Btn_Hj3dRemove"];
+    for key in fields { e.edit(key, &false); }
+
+    for (index, ((key, menu), remove)) in fields.into_iter().zip(menus).zip(remove).enumerate() {
+        focus(&mut e.state, menu.into());
+        let tree = e.tree(360.0);
+        e.click_control(&tree, menu, MouseButton::Left);
+        assert_eq!(component_context_key(&e.state).as_deref(), key.split_once('.').map(|(component, _)| component));
+        let tree = e.tree(360.0);
+        assert!(find_rect(&tree, remove).is_some());
+        assert!(find_rect(&tree, "CompCtx_ApplyPrefab").is_some());
+        let before = e.history();
+        e.click_control(&tree, "CompCtx_RevertComp", MouseButton::Left);
+        assert_eq!(e.history(), before + 1);
+        assert_eq!(linked(&e.app, e.member).unwrap().overridden_fields.len(), fields.len() - index - 1);
+        assert!(!linked(&e.app, e.member).unwrap().overridden_fields.contains(key));
+    }
+
+    let key = fields[2];
+    let anchor = menus[2];
+    e.edit(key, &false);
+    focus(&mut e.state, anchor.into());
+    let tree = e.tree(360.0);
+    e.click_control(&tree, anchor, MouseButton::Left);
+    let stale = e.tree(360.0);
+    e.state.select_entity(Some(e.peer), &e.app);
+    assert!(crate::prefab_input::edit(&mut e.state, &mut e.app, e.peer, key, &false));
+    focus(&mut e.state, anchor.into());
+    let tree = e.tree(360.0);
+    e.click_control(&tree, anchor, MouseButton::Left);
+    assert_eq!(component_context_key(&e.state).as_deref(), Some("fixed_joint_3d"));
+    let before = e.history();
+    e.click_control(&stale, "CompCtx_RevertComp", MouseButton::Left);
+    assert_eq!(e.history(), before);
+    assert!(linked(&e.app, e.peer).unwrap().overridden_fields.contains(key));
+    assert!(linked(&e.app, e.member).unwrap().overridden_fields.contains(key));
+}

@@ -846,6 +846,9 @@ impl EditorInputController {
             return;
         }
         if crate::localization_preview::click(&name, state, app) || crate::localization_ui::picker_pointer(&name, state, app) { return; }
+        if matches!(name.as_str(), "CompCtx_RevertComp" | "CompCtx_RemoveAddedComp" | "CompCtx_ApplyPrefab")
+            && matches!(state.open_menu, OpenMenu::CompContext | OpenMenu::CanvasPicker) && state.component_menu_owner.is_some()
+            && !crate::inspector_actions::components::pointer_menu_current(tree, state) { return; }
         if crate::inspector_panel::prefab::variant_asset::click(&name, state, app)
             || crate::inspector_panel::prefab::prefab_ops::click(&name, state, app) { return; }
         let menu_for = match name.as_str() {
@@ -912,6 +915,7 @@ impl EditorInputController {
             return;
         }
         if crate::inspector_actions::folds::is_command(&name)
+            || crate::inspector_components::physics_3d::is_joint_menu_anchor(&name)
             || matches!(name.as_str(), crate::inspector_lod_group::RESET | crate::inspector_lod_group::REMOVE)
             || state.open_menu == OpenMenu::ColorPicker && name.starts_with("ColorSwatch_")
                 && (state.canvas_color_owner.is_some() || state.skin_ui.mesh_menu_owner.is_some_and(|(menu, _)| menu == OpenMenu::ColorPicker))

@@ -1,7 +1,7 @@
 //! Prefab difference list and local restore menus.
 
 use super::{button, hierarchy_label, label, linked, members, overrides, source_record, stable_id};
-use super::fields::{is_whole, marked_component, title};
+use super::fields::{is_physics_or_agent_field, is_whole, marked_component, title};
 use super::{apply, confirm};
 use me_scene::transaction::PrefabApplyScope;
 use crate::{kit, menu_engine::{MenuEntry, item_ex, menu_popover}, state::{EditorState, OpenMenu}, theme_ext::pk, workspace::find_rect};
@@ -99,6 +99,7 @@ struct Difference {
     key: String,
     id: String,
     enabled: bool,
+    can_apply: bool,
 }
 
 fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorState, link: &PrefabInstanceNode, win: [f32; 2]) {
@@ -110,9 +111,13 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     let mut rows = Vec::new();
     for entity in members(app, link.instance_root) {
         let enabled = linked(app, entity).is_some_and(|node| super::prefab_ops::can_revert_member(state, entity, node));
-        rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key), enabled }));
+        rows.extend(overrides(app, entity).into_iter().map(|key| Difference { entity, key: key.into(), id: item_id(app, entity, key),
+            enabled: enabled && (key != "collider_material_3d" || app.world.get::<me_physics::Collider3D>(entity).is_some()),
+            can_apply: is_physics_or_agent_field(key) && (!state.inspector_locked || state.inspected_entity() == Some(entity))
+                && key.parse().is_ok_and(|field| apply::popup_field_can_apply(app, state, entity, field)) }));
     }
     *state.prefab_ui.popup_rows.borrow_mut() = rows.iter().map(|row| (row.id.clone(), row.enabled)).collect();
+    *state.prefab_ui.popup_field_apply.borrow_mut() = rows.iter().filter(|row| row.can_apply).map(|row| row.id.clone()).collect();
     let step = if wide && base.is_none() { 24.0 } else if base.is_some() { 55.0 } else { 38.0 };
     let placement = root_placement(app, link.instance_root);
     let upgraded = match link.source_state {
@@ -142,7 +147,8 @@ fn differences(tree: &mut UiTree, root: UiNodeId, app: &mut App, state: &EditorS
     };
     let mut offset = state.prefab_ui.list_scroll.get().min(rows.len().saturating_sub(1));
     if let Some(index) = state.prefab_ui.reveal.get().then(|| {
-        state.prefab_ui.keyboard.as_deref().and_then(|id| rows.iter().position(|row| row.id == id || super::prefab_ops::revert_id(&row.id).as_deref() == Some(id)))
+        state.prefab_ui.keyboard.as_deref().and_then(|id| rows.iter().position(|row| row.id == id
+            || super::prefab_ops::revert_id(&row.id).as_deref() == Some(id) || super::prefab_ops::row_apply_id(&row.id).as_deref() == Some(id)))
     }).flatten() {
         if index < offset { offset = index; }
         while index >= offset + capacity(offset) { offset += 1; }
@@ -264,6 +270,10 @@ fn difference_row(tree: &mut UiTree, card: UiNodeId, app: &mut App, state: &Edit
     if wide { label(tree, heading, &format!("{}::value", diff.id), &value, pk::MUTED); }
     button(tree, state, heading, &super::prefab_ops::revert_id(&diff.id).unwrap(), if wide { "Revert" } else { "" },
         (!wide).then_some(ic::ROTATE_CCW), [if wide { 47.0 } else { 18.0 }, 18.0], diff.enabled, false);
+    if is_physics_or_agent_field(&diff.key) {
+        let id = super::prefab_ops::row_apply_id(&diff.id).unwrap();
+        button(tree, state, heading, &id, "Apply", None, [39.0, 18.0], diff.can_apply, false);
+    }
     if !wide {
         if let Some(node) = linked(app, diff.entity).filter(|node| super::registered_source(app, node).is_some_and(|entry| entry.variant.is_some() || entry.variant_issue.is_some())) {
             let source = super::template_origin_label(app, node, &field);

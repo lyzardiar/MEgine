@@ -457,6 +457,10 @@ fn mesh_menu(section: PrefabMeshSection) -> &'static str {
 }
 
 fn component_scope(app: &App, state: &EditorState, entity: Entity, key: &str) -> Option<PrefabApplyScope> {
+    if matches!(key, "fixed_joint_2d" | "hinge_joint_2d" | "fixed_joint_3d" | "hinge_joint_3d" | "rigid_body_3d" | "collider_3d" | "nav_agent_3d")
+        && matches!(state.open_menu, OpenMenu::CanvasPicker | OpenMenu::CompContext)
+        && (crate::inspector_actions::components::current_owner(state, app) != Some(entity)
+            || !crate::inspector_actions::components::blocked(state, app, entity).is_empty()) { return None; }
     if key == "lod_group" {
         if !crate::inspector_actions::components::blocked(state, app, entity).is_empty() { return None; }
         if state.open_menu == OpenMenu::CanvasPicker && crate::inspector_lod_group::target(state, app) != Some(entity) { return None; }
@@ -502,6 +506,10 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
             crate::inspector_2d::inspector_sprite_shape_2d::MENU => "sprite_shape_2d",
             "CompMenu_LayoutGroup" => "layout_group",
             "CompMenu_LayoutElement" => "layout_element",
+            "P2FixedMenu" => "fixed_joint_2d",
+            "P2HingeMenu" => "hinge_joint_2d",
+            "Menu_Fj3d" => "fixed_joint_3d",
+            "Menu_Hj3d" => "hinge_joint_3d",
             picker => return crate::inspector_actions::comp_from_trigger(picker).and_then(|kind| match kind {
                 CompKind::Sprite => Some("sprite"), CompKind::UiImage => Some("ui_image"), CompKind::UiText => Some("ui_text"),
                 CompKind::UiButton => Some("ui_button"), CompKind::UiRawImage => Some("ui_raw_image"), CompKind::UiMask => Some("ui_mask"),
@@ -516,6 +524,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
                 CompKind::Timeline => Some("timeline"), CompKind::Animator => Some("animator"),
                 CompKind::Light2D => Some("light_2d"), CompKind::ShadowCaster2D => Some("shadow_caster_2d"),
                 CompKind::RigidBody2D => Some("rigid_body_2d"), CompKind::Collider2D => Some("collider_2d"),
+                CompKind::RigidBody => Some("rigid_body_3d"), CompKind::Collider => Some("collider_3d"), CompKind::NavAgent3D => Some("nav_agent_3d"),
                 CompKind::NavSurface3D => Some("navmesh_surface_3d"), CompKind::NavLink3D => Some("navmesh_link_3d"),
                 CompKind::GraphicEffect(k) => Some(k.component()),
                 _ => None,
@@ -537,6 +546,7 @@ pub(crate) fn component_context_key(state: &EditorState) -> Option<String> {
         CompKind::Timeline => "timeline", CompKind::Animator => "animator",
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::RigidBody2D => "rigid_body_2d", CompKind::Collider2D => "collider_2d",
+        CompKind::RigidBody => "rigid_body_3d", CompKind::Collider => "collider_3d", CompKind::NavAgent3D => "nav_agent_3d",
         CompKind::NavSurface3D => "navmesh_surface_3d",
         CompKind::NavLink3D => "navmesh_link_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),

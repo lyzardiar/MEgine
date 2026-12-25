@@ -26,7 +26,56 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("ui_navigation", "UiNavigation"), ("ui_canvas_group", "CanvasGroup"), ("ui_slider", "UiSlider"), ("ui_scrollbar", "UiScrollbar"),
     ("aspect_ratio_fitter", "AspectRatioFitter"),
     ("ui_toggle", "UiToggle"), ("ui_dropdown", "UiDropdown"), ("ui_input_field", "UiInputField"), ("ui_scroll_rect", "ScrollRect"), ("ui_rect_mask_2d", "RectMask2D"),
-    ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"),
+    ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"), ("nav_agent_3d", "NavAgent3D"),
+    ("rigid_body_3d", "RigidBody"), ("collider_3d", "Collider"),
+    ("fixed_joint_3d", "FixedJoint3D"), ("hinge_joint_3d", "HingeJoint3D"),
+];
+
+const PHYSICS_FIELDS: &[(&str, &[&str])] = &[
+    ("rigid_body_3d.enabled", &["Chk_Rb3dEnabled"]), ("rigid_body_3d.kind", &["RbKindPickBtn"]),
+    ("rigid_body_3d.gravity_scale", &["Input_Rb3dGravityScale"]), ("rigid_body_3d.linear_damping", &["Input_Rb3dLinDamp"]),
+    ("rigid_body_3d.angular_damping", &["Input_Rb3dAngDamp"]), ("rigid_body_3d.linear_velocity", &["Input_Rb3dLinVelX", "Input_Rb3dLinVelY", "Input_Rb3dLinVelZ"]),
+    ("rigid_body_3d.angular_velocity", &["Input_Rb3dAngVelX", "Input_Rb3dAngVelY", "Input_Rb3dAngVelZ"]),
+    ("rigid_body_3d.lock_rotation", &["Chk_Rb3dLockRotX", "Chk_Rb3dLockRotY", "Chk_Rb3dLockRotZ"]),
+    ("rigid_body_3d.ccd_enabled", &["Chk_Rb3dCcd"]), ("rigid_body_3d.can_sleep", &["Chk_Rb3dAllowSleep"]),
+    ("collider_3d.enabled", &["Chk_Col3dEnabled"]), ("collider_3d.shape", &["ColShapePickBtn", "Input_Col3dHalfX", "Input_Col3dHalfY", "Input_Col3dHalfZ", "Input_Col3dRadius", "Input_Col3dHalfHeight", "Seg_Col3dCapsuleAxis_X", "Seg_Col3dCapsuleAxis_Y", "Seg_Col3dCapsuleAxis_Z"]),
+    ("collider_3d.offset", &["Input_Col3dOffsetX", "Input_Col3dOffsetY", "Input_Col3dOffsetZ"]),
+    ("collider_3d.friction", &["Input_Col3dFriction"]), ("collider_3d.restitution", &["Input_Col3dBounce"]),
+    ("collider_3d.density", &["Input_Col3dDensity"]), ("collider_3d.is_sensor", &["ColTriggerToggle"]),
+    ("collider_3d.collision_mask", &["Col3dMaskBtn"]), ("collider_material_3d.path", &["Btn_Col3dMaterialPick"]),
+    ("fixed_joint_2d.enabled", &["P2FixedEnabled"]), ("fixed_joint_2d.connected_body", &["P2FixedBodyPick"]),
+    ("fixed_joint_2d.collide_connected", &["P2FixedCollide"]), ("fixed_joint_2d.auto_configure_connected_anchor", &["P2FixedAutoAnchor"]),
+    ("fixed_joint_2d.local_anchor_a", &["CanvasEdit_P2_FixedAnchorA_0", "CanvasEdit_P2_FixedAnchorA_1"]),
+    ("fixed_joint_2d.local_anchor_b", &["CanvasEdit_P2_FixedAnchorB_0", "CanvasEdit_P2_FixedAnchorB_1"]),
+    ("fixed_joint_2d.reference_angle_deg", &["CanvasEdit_P2_FixedRefAngle_0"]),
+    ("hinge_joint_2d.enabled", &["P2HingeEnabled"]), ("hinge_joint_2d.connected_body", &["P2HingeBodyPick"]),
+    ("hinge_joint_2d.collide_connected", &["P2HingeCollide"]), ("hinge_joint_2d.auto_configure_connected_anchor", &["P2HingeAutoAnchor"]),
+    ("hinge_joint_2d.local_anchor_a", &["CanvasEdit_P2_HingeAnchorA_0", "CanvasEdit_P2_HingeAnchorA_1"]),
+    ("hinge_joint_2d.local_anchor_b", &["CanvasEdit_P2_HingeAnchorB_0", "CanvasEdit_P2_HingeAnchorB_1"]),
+    ("hinge_joint_2d.reference_angle_deg", &["CanvasEdit_P2_HingeRefAngle_0"]), ("hinge_joint_2d.use_limits", &["P2HingeUseLimits"]),
+    ("hinge_joint_2d.limits", &["CanvasEdit_P2_HingeLimitMin_0", "CanvasEdit_P2_HingeLimitMax_0"]), ("hinge_joint_2d.use_motor", &["P2HingeUseMotor"]),
+    ("hinge_joint_2d.motor", &["CanvasEdit_P2_HingeMotorSpeed_0", "CanvasEdit_P2_HingeMotorTorque_0"]),
+    ("fixed_joint_3d.enabled", &["Chk_Fj3dEnabled"]), ("fixed_joint_3d.connected_body", &["Btn_Fj3dBodyPick"]),
+    ("fixed_joint_3d.collide_connected", &["Chk_Fj3dCollide"]), ("fixed_joint_3d.auto_configure_connected_anchor", &["Chk_Fj3dAutoConfig"]),
+    ("fixed_joint_3d.local_anchor_a", &["Input_Fj3dAnchorA_X", "Input_Fj3dAnchorA_Y", "Input_Fj3dAnchorA_Z"]),
+    ("fixed_joint_3d.local_anchor_b", &["Input_Fj3dAnchorB_X", "Input_Fj3dAnchorB_Y", "Input_Fj3dAnchorB_Z"]),
+    ("fixed_joint_3d.reference_rotation", &["Input_Fj3dRefEuler_X", "Input_Fj3dRefEuler_Y", "Input_Fj3dRefEuler_Z", "Input_Fj3dRefQuat_X", "Input_Fj3dRefQuat_Y", "Input_Fj3dRefQuat_Z", "Input_Fj3dRefQuat_W"]),
+    ("hinge_joint_3d.enabled", &["Chk_Hj3dEnabled"]), ("hinge_joint_3d.connected_body", &["Btn_Hj3dBodyPick"]),
+    ("hinge_joint_3d.collide_connected", &["Chk_Hj3dCollide"]), ("hinge_joint_3d.auto_configure_connected_anchor", &["Chk_Hj3dAutoConfig"]),
+    ("hinge_joint_3d.local_anchor_a", &["Input_Hj3dAnchorA_X", "Input_Hj3dAnchorA_Y", "Input_Hj3dAnchorA_Z"]),
+    ("hinge_joint_3d.local_anchor_b", &["Input_Hj3dAnchorB_X", "Input_Hj3dAnchorB_Y", "Input_Hj3dAnchorB_Z"]),
+    ("hinge_joint_3d.local_axis_a", &["Input_Hj3dAxisA_X", "Input_Hj3dAxisA_Y", "Input_Hj3dAxisA_Z"]),
+    ("hinge_joint_3d.local_axis_b", &["Input_Hj3dAxisB_X", "Input_Hj3dAxisB_Y", "Input_Hj3dAxisB_Z"]),
+    ("hinge_joint_3d.reference_angle_deg", &["Input_Hj3dRefAngle"]), ("hinge_joint_3d.use_limits", &["Chk_Hj3dUseLimits"]),
+    ("hinge_joint_3d.limits", &["Input_Hj3dLimitMin", "Input_Hj3dLimitMax"]), ("hinge_joint_3d.use_motor", &["Chk_Hj3dUseMotor"]),
+    ("hinge_joint_3d.motor", &["Input_Hj3dMotorSpeed", "Input_Hj3dMotorTorque"]),
+];
+
+const AGENT_FIELDS: &[(&str, &str)] = &[
+    ("nav_agent_3d.enabled", "NavAgentEnabledToggle"), ("nav_agent_3d.speed", "NavAgent_Speed"),
+    ("nav_agent_3d.acceleration", "NavAgent_Accel"), ("nav_agent_3d.angular_speed_deg", "NavAgent_AngularSpeed"),
+    ("nav_agent_3d.stopping_distance", "NavAgent_StoppingDist"), ("nav_agent_3d.base_offset", "NavAgent_BaseOffset"),
+    ("nav_agent_3d.auto_braking", "NavAgentAutoBrakingToggle"),
 ];
 
 // The first control in each binding is the keyboard focus destination.
@@ -266,6 +315,10 @@ pub(super) const FIELDS: &[(&str, &[&str])] = &[
 pub(super) fn component_menu_id(key: &str, suffix: &str) -> String {
     if let Some(slot) = suffix.strip_prefix("Script_") { format!("ScriptMenu_{slot}") }
     else if key == "audio_source" { "CompMenu_AudioSrc".to_owned() }
+    else if key == "fixed_joint_2d" { "P2FixedMenu".into() }
+    else if key == "hinge_joint_2d" { "P2HingeMenu".into() }
+    else if key == "fixed_joint_3d" { "Menu_Fj3d".into() }
+    else if key == "hinge_joint_3d" { "Menu_Hj3d".into() }
     else { format!("CompMenu_{suffix}") }
 }
 
@@ -279,6 +332,8 @@ pub(super) fn component_fold(key: &str) -> Option<String> {
     if key == "lod_group" { return Some(crate::inspector_lod_group::HEADER.into()); }
     if key == "rigid_body_2d" { return Some("P2FoldBody".into()); }
     if key == "collider_2d" { return Some("P2FoldCollider".into()); }
+    if key == "fixed_joint_2d" { return Some("P2FoldFixedJoint".into()); }
+    if key == "hinge_joint_2d" { return Some("P2FoldHingeJoint".into()); }
     if key == "buoyancy_effector_2d" { return Some(crate::physics_2d::buoyancy_effector::FOLD.into()); }
     if let Some(slot) = key.strip_prefix("scripts.") { return Some(format!("Fold_Script_{slot}")); }
     COMPONENTS.iter().find(|(component, _)| *component == key).map(|(_, fold)| format!("Fold_{fold}"))
@@ -295,6 +350,7 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
         return Some(fold.into());
     }
     if matches!(key, "camera_target_texture" | "camera_target_texture.target") { return Some("Fold_Camera".into()); }
+    if matches!(key, "collider_material_3d" | "collider_material_3d.path") { return component_fold("collider_3d"); }
     if matches!(key, "ui_canvas.scale_mode" | "ui_canvas.reference_resolution" | "ui_canvas.match_width_or_height" | "ui_canvas.scale_factor") { return Some("Fold_CanvasScaler".into()); }
     key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)
 }
@@ -304,7 +360,20 @@ pub(super) fn slider_target(name: &str) -> bool {
     name.starts_with("Slider_") && FIELDS.iter().chain(AUDIO_FIELDS).any(|(_, controls)| controls.contains(&name))
 }
 
-pub(super) fn field_controls(key: &str) -> Vec<String> {
+pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
+    if let Some((_, control)) = AGENT_FIELDS.iter().find(|(field, _)| *field == key) { return vec![format!("{control}@{}", entity.to_bits())]; }
+    if key == "collider_material_3d" { return vec!["Btn_Col3dMaterialPick".into()]; }
+    if let Some((_, controls)) = PHYSICS_FIELDS.iter().find(|(field, _)| *field == key) {
+        let mut result: Vec<String> = controls.iter().map(ToString::to_string).collect();
+        if key.starts_with("fixed_joint_2d.") || key.starts_with("hinge_joint_2d.") {
+            result.extend(controls.iter().filter_map(|id| {
+                if let Some(number) = id.strip_prefix("CanvasEdit_") { Some(format!("P2Readonly::{number}")) }
+                else if id.starts_with("P2") && !id.contains("::") { Some(format!("{id}::readonly")) }
+                else { None }
+            }));
+        }
+        return result;
+    }
     if let Some((_, controls)) = FIELDS.iter().chain(AUDIO_FIELDS).find(|(field, _)| *field == key) { return controls.iter().map(ToString::to_string).collect(); }
     let Some((slot, field)) = key.strip_prefix("scripts.").and_then(|key| key.split_once('.')) else { return Vec::new(); };
     match field {
@@ -348,6 +417,14 @@ pub(super) fn is_whole(key: &str) -> bool {
     key.parse::<PrefabFieldId>().is_ok_and(|field| field.component_key() == Some(key))
 }
 
+pub(super) fn is_physics_or_agent_field(key: &str) -> bool {
+    PHYSICS_FIELDS.iter().any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
+}
+
+pub(super) fn collider_surface_field(key: &str) -> bool {
+    matches!(key, "collider_material_3d" | "collider_material_3d.path" | "collider_3d.friction" | "collider_3d.restitution" | "collider_3d.density")
+}
+
 fn row_toggle(key: &str) -> bool {
     key.ends_with(".@enabled") || matches!(key, "mesh.enabled" | "rigid_body_2d.enabled" | "collider_2d.enabled" | "buoyancy_effector_2d.enabled" | "sprite_shape_2d.enabled"
         | "ui_mask.enabled" | "ui_shadow.enabled" | "ui_outline.enabled" | "layout_group.enabled" | "layout_group.child_alignment" | "ui_rect_mask_2d.enabled" | "ui_scroll_rect.enabled"
@@ -389,6 +466,18 @@ fn header_field(key: &str) -> bool {
 }
 
 pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, node: &PrefabInstanceNode, entity: Entity, width: f32, key: &str) {
+    if is_physics_or_agent_field(key) {
+        if node.overridden_fields.contains(key) {
+            let mut hits = state.prefab_ui.field_hits.borrow_mut();
+            for name in field_controls(key, entity) {
+                let Some(control) = locate(tree, &name) else { continue; };
+                let height = tree.get(control).unwrap().style.height.unwrap_or(20.0);
+                strip(tree, control, &name, -2.0, height);
+                hits.push((name, key.into()));
+            }
+        }
+        return;
+    }
     if let Some((_, controls)) = AUDIO_FIELDS.iter().find(|(field, _)| *field == key) {
         if node.overridden_fields.contains(key) {
             for &id in *controls {
@@ -408,7 +497,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
         }
         return;
     }
-    let controls = field_controls(key);
+    let controls = field_controls(key, entity);
     let Some(control) = controls.iter().find_map(|name| locate(tree, name)) else { return; };
     let placement = me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key)
         && (entity == node.instance_root || super::prefab_ops::nested_placement_locked(app, entity, key));
@@ -520,6 +609,8 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
             crate::inspector_lod_group::HEADER => ("LodGroup", Some("lod_group")),
             "P2FoldBody" => ("", Some("rigid_body_2d")),
             "P2FoldCollider" => ("", Some("collider_2d")),
+            "P2FoldFixedJoint" => ("", Some("fixed_joint_2d")),
+            "P2FoldHingeJoint" => ("", Some("hinge_joint_2d")),
             name => (name.strip_prefix("Fold_")?, None),
         };
         let key = if let Some(key) = physics_key { key.to_owned() }
@@ -560,6 +651,13 @@ pub(super) fn decorate(tree: &mut UiTree, app: &App, state: &EditorState, conten
         if matches!(key.as_str(), "active" | "name" | "is_static" | "tag" | "layer" | "transform.translation" | "rect_transform.anchored_position") || is_whole(key) { continue; }
         decorate_field(tree, app, state, node, entity, width, key);
     }
+    let material = "collider_material_3d";
+    if marked_component(app, node, material).is_some() && app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some()
+        && let Some(row) = locate(tree, "Btn_Col3dMaterialPick::row") {
+        let id = super::apply::ghost_menu(material);
+        state.prefab_ui.menu_hits.borrow_mut().push((id.clone(), material.into()));
+        button(tree, state, row, &id, "", Some(ic::MORE_VERTICAL), [22.0, 22.0], true, false);
+    }
     append_removed(tree, app, state, content, entity, node, is_variant);
     if is_variant {
         decorate_origins(tree, app, state, entity, node, width);
@@ -574,14 +672,14 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
         [format!("scripts.{id}.@script"), format!("scripts.{id}.@enabled")]
             .into_iter().chain(slot.fields.iter().map(move |field| format!("scripts.{id}.{}", field.name)))
     }).collect::<Vec<_>>();
-    let controls = tree.iter().filter(|(_, node)| !node.name.contains("::")).map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
-    let keys = FIELDS.iter().map(|(key, _)| *key).chain(script_keys.iter().map(String::as_str));
+    let controls = tree.iter().map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
+    let keys = FIELDS.iter().chain(PHYSICS_FIELDS).map(|(key, _)| *key).chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str));
     let mut occupied = std::collections::HashSet::new();
     let has_canvas = app.world.get::<me_scene::UiCanvas>(entity).is_some();
     for key in keys {
         if key.starts_with("canvas_scaler.") && has_canvas || key.starts_with("ui_canvas.") && !has_canvas { continue; }
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
-        let Some(control) = field_controls(key).iter().find_map(|name| controls.get(name).copied()) else { continue; };
+        let Some(control) = field_controls(key, entity).iter().find_map(|name| controls.get(name).copied()) else { continue; };
         if !occupied.insert(control) { continue; }
         let header = header_field(key);
         let row = field_row(tree, control, key, header);
@@ -610,7 +708,7 @@ fn attach_origin(tree: &mut UiTree, state: &EditorState, row: UiNodeId, key: &st
 fn append_variant_keys(tree: &mut UiTree, app: &App, state: &EditorState, content: UiNodeId, entity: Entity, node: &PrefabInstanceNode, variant: &RegisteredPrefabVariant) {
     let member = &node.source_entity_id;
     for key in variant.effective_keys.get(member).into_iter().flatten() {
-        if locate(tree, &format!("PrefabOrigin_{key}")).is_some() || !field_controls(key.as_str()).is_empty() { continue; }
+        if locate(tree, &format!("PrefabOrigin_{key}")).is_some() || !field_controls(key.as_str(), entity).is_empty() { continue; }
         let origin = origin_label(app, entity, key.as_str());
         let caption = if is_whole(key.as_str()) && origin == "Variant" && field_value(source_record(app, node), key) == "Absent" {
             format!("Variant Removed · {}", title(key.as_str()))
@@ -671,6 +769,7 @@ fn append_removed(tree: &mut UiTree, app: &App, state: &EditorState, content: Ui
     });
     for key in keys {
         if !node.overridden_fields.contains(&key) || !is_whole(&key) || component_fold(&key).is_some_and(|fold| locate(tree, &fold).is_some()) { continue; }
+        if key == "collider_material_3d" && (app.world.get::<me_physics::ColliderMaterial3D>(entity).is_some() || app.world.get::<me_physics::Collider3D>(entity).is_none()) { continue; }
         if let Some(source) = source
             && !key.parse::<PrefabFieldId>().is_ok_and(|field| read_prefab_field(source, &field).is_ok_and(|value| value.is_some())) { continue; }
         let id = format!("PrefabRemovedComp_{key}");

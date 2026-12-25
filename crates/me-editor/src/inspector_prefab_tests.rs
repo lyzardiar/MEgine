@@ -695,6 +695,6 @@ fn prefab_audio_added_headers_use_existing_component_menus() {
         ("audio_listener.enabled", "Fold_AudioLst", "AudioLstEnabledToggle"),
     ] {
         assert_eq!(super::fields::destination_fold(key).as_deref(), Some(fold));
-        assert!(super::fields::field_controls(key).iter().any(|name| name == control));
+        assert!(super::fields::field_controls(key, inspector.entity(101)).iter().any(|name| name == control));
     }
 }

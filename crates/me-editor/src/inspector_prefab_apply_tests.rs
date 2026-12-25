@@ -291,6 +291,46 @@ fn prefab_apply_field_confirmation_is_scoped_and_safe_by_default() {
 }
 
 #[test]
+fn prefab_apply_agent_override_from_narrow_list_by_keyboard_can_cancel() {
+    const FIELD: &str = "nav_agent_3d.speed";
+    const ITEM: &str = "PrefabOvrItem_101_nav_agent_3d.speed";
+    const APPLY: &str = "PrefabOvrApply_101_nav_agent_3d.speed";
+    let project = super::Project::stage();
+    let source = project.asset(SOURCE);
+    let mut prefab: me_scene::PrefabAsset = ron::from_str(&fs::read_to_string(&source).unwrap()).unwrap();
+    prefab.entities.iter_mut().find(|row| row.stable_id == 11).unwrap().nav_agent_3d = Some(Default::default());
+    fs::write(&source, ron::to_string(&prefab).unwrap()).unwrap();
+    let original = fs::read(&source).unwrap();
+    let mut editor = Inspector::open(project, SCENE);
+    editor.field(101, FIELD, &13.0_f32);
+    let history = editor.undo_len();
+
+    editor.select(100);
+    click(&mut editor, "PrefabOverridesBtn");
+    let tree = editor.tree(WIDTH);
+    let button = rect(&tree, APPLY);
+    assert_eq!(hover_name(&tree, button.x + button.width * 0.5, button.y + button.height * 0.5), APPLY);
+    crate::inspector_panel::prefab::focus(&mut editor.state, ITEM.into());
+    editor.press(KeyCode::Tab);
+    editor.press(KeyCode::Tab);
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(APPLY));
+    editor.press(KeyCode::Enter);
+    let popup = editor.tree(WIDTH);
+    narrow_actions(&popup, &[apply::CANCEL, apply::CONFIRM]);
+    assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+    assert_eq!(editor.state.inspected_entity(), Some(editor.entity(101)));
+    assert_eq!(text(&popup, "PrefabApplyConfirm::title"), "Apply Field");
+
+    editor.press(KeyCode::Enter);
+    assert!(find_rect(&editor.tree(WIDTH), "PrefabApplyConfirm").is_none());
+    let target = format!("NavAgent_Speed@{}", editor.entity(101).to_bits());
+    assert_eq!(prefab_ops::keyboard_target(&editor.state).as_deref(), Some(target.as_str()));
+    assert_eq!(fs::read(&source).unwrap(), original);
+    assert_eq!(editor.undo_len(), history);
+    assert!(editor.node(101).overridden_fields.contains(FIELD));
+}
+
+#[test]
 fn prefab_apply_component_ghost_and_all_share_the_same_confirmation() {
     let mut editor = changed_instances();
     editor.select(101);

@@ -166,7 +166,8 @@ impl MenuOwner {
                 "P2BodyKind" if self.targets.is_some() => super::super::physics::enabled(app, entity, CompKind::RigidBody2D, anchor),
                 "P2Shape" | "P2Direction" if self.targets.is_some() => super::super::physics::enabled(app, entity, CompKind::Collider2D, anchor),
                 _ => Control::from_menu(anchor).is_some_and(|kind| kind.present(world, entity))
-                    || crate::physics_2d::component_picker::present(anchor, world, entity),
+                    || crate::physics_2d::component_picker::present(anchor, world, entity)
+                    || crate::inspector_components::physics_3d::joint_menu_present(anchor, world, entity),
             },
         }
     }
@@ -304,7 +305,8 @@ fn named_action(id: &str) -> Option<&'static str> {
         _ if id.starts_with("SortingGroupLayer_") => Some(crate::inspector_sorting_group::LAYER),
         "AspectFitterMenu_Remove" => Some(layout::aspect::MENU),
         _ => canvas_control_menu::anchor_for_action(id)
-            .or_else(|| crate::physics_2d::component_picker::anchor_for_action(id)),
+            .or_else(|| crate::physics_2d::component_picker::anchor_for_action(id))
+            .or_else(|| crate::inspector_components::physics_3d::joint_menu_anchor_for_action(id)),
     }
 }
 

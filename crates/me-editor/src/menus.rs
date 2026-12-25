@@ -145,7 +145,9 @@ fn attach_local_popover(
                 else if picker.starts_with("Tl2dBoneMore_") { "Btn_Tl2dAddTrack" }
                 else if picker.starts_with("Rule") { state.rule_tile.picker_anchor.as_deref().unwrap_or(picker) }
                 else if matches!(picker, "SpriteAtlasAddSpriteBtn" | "SpriteAtlasAddFolderBtn") { "SpriteAtlasAddBtn" } else if picker.starts_with("TileFrameNewSourcePick_") { state.tile_asset_draft.picker_anchor.as_deref().unwrap_or(picker) } else { picker };
-            let entries = crate::inspector_image_fill::gradient::picker_entries(state, app, picker).unwrap_or_else(|| crate::inspector_2d_actions::picker_entries(state, app));
+            let entries = crate::inspector_components::physics_3d::joint_menu_entries(state, app, picker)
+                .or_else(|| crate::inspector_image_fill::gradient::picker_entries(state, app, picker))
+                .unwrap_or_else(|| crate::inspector_2d_actions::picker_entries(state, app));
             (anchor, prefab::augment_component_entries(app, state, entries))
         },
         OpenMenu::Skin3dPicker => {

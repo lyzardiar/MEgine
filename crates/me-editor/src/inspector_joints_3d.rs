@@ -17,7 +17,6 @@ pub(super) struct JointUi {
     pub(super) tool: Option<(Entity, JointKind3D)>,
     pub(super) drag: Option<super::joint_tool::Drag>,
     picker: Option<picker::Picker>,
-    menu: Option<(Entity, JointKind3D)>,
     draft: Option<(Entity, JointKind3D, String)>,
     error: Option<&'static str>,
     euler: bool,
@@ -72,6 +71,25 @@ pub(super) fn commit_joint(app: &mut App, state: &mut EditorState, entity: Entit
 fn prefix(kind: JointKind3D) -> &'static str { if kind == JointKind3D::Fixed { "Fj3d" } else { "Hj3d" } }
 fn fold(kind: JointKind3D) -> &'static str { if kind == JointKind3D::Fixed { "Fold_FixedJoint3D" } else { "Fold_HingeJoint3D" } }
 fn title(kind: JointKind3D) -> &'static str { if kind == JointKind3D::Fixed { "Fixed Joint 3D" } else { "Hinge Joint 3D" } }
+const MENUS: [(&str, JointKind3D, &str); 2] = [
+    ("Menu_Fj3d", JointKind3D::Fixed, "Btn_Fj3dRemove"), ("Menu_Hj3d", JointKind3D::Hinge, "Btn_Hj3dRemove"),
+];
+
+pub(crate) fn joint_menu_present(anchor: &str, world: &World, owner: Entity) -> bool {
+    MENUS.iter().any(|&(menu, kind, _)| anchor == menu && Joint::read(world, owner, kind).is_some())
+}
+
+pub(crate) fn joint_menu_anchor_for_action(id: &str) -> Option<&'static str> {
+    MENUS.into_iter().find(|&(_, _, remove)| id == remove).map(|(anchor, _, _)| anchor)
+}
+
+pub(crate) fn is_joint_menu_anchor(id: &str) -> bool { MENUS.iter().any(|&(anchor, _, _)| id == anchor) }
+
+pub(crate) fn joint_menu_entries(state: &EditorState, app: &App, anchor: &str) -> Option<Vec<crate::menu_engine::MenuEntry>> {
+    let (_, _, remove) = MENUS.into_iter().find(|&(menu, _, _)| menu == anchor)?;
+    let reason = crate::inspector_actions::components::menu_blocked(state, app);
+    Some(vec![crate::menu_engine::item_ex(remove, None, "Remove Joint", reason, reason.is_empty(), false)])
+}
 
 pub(super) fn attachment(name: &str) -> Option<JointKind3D> {
     match name { "AddComp_FixedJoint3D" => Some(JointKind3D::Fixed), "AddComp_HingeJoint3D" => Some(JointKind3D::Hinge), _ => None }
@@ -109,7 +127,6 @@ pub(super) fn build(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity
         crate::insp_widgets::component_header_checkable(tree, form.state, parent, fold(kind), &format!("Chk_{id}Enabled"), joint.enabled(), None, title(kind), !folded, &format!("Menu_{id}"));
         if folded { continue; }
         let body = form.section(tree, parent, &format!("{id}Fields"));
-        if form.state.physics_3d_ui.joints.menu == Some((entity, kind)) { form.button(tree, body, &format!("Btn_{id}Remove"), "Remove Joint", true); }
         form.button(tree, body, &format!("Btn_{id}EditTool"), if form.state.physics_3d_ui.joints.tool == Some((entity, kind)) { "Editing Joint" } else { "Edit Joint" }, joint.enabled());
         let (label, reason) = slot_label(world, entity, joint.binding());
         let pick = form.button(tree, body, &format!("Btn_{id}BodyPick"), "Connected Body ▾", true);
@@ -315,6 +332,21 @@ pub(super) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid:
 }
 
 pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if let Some((anchor, kind, _)) = MENUS.into_iter().find(|&(anchor, _, remove)| name == anchor || name == remove) {
+        if name == anchor {
+            if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(anchor) { state.close_menus(); }
+            else if let Some(owner) = state.inspected_entity().filter(|&owner| joint_menu_present(anchor, &app.world, owner))
+                && crate::inspector_actions::components::blocked(state, app, owner).is_empty() {
+                state.close_menus();
+                crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, anchor);
+            }
+        } else if state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(anchor)
+            && crate::inspector_actions::components::menu_blocked(state, app).is_empty() && let Some(owner) = state.inspected_entity() {
+            state.close_menus();
+            commit(app, state, owner, if kind == JointKind3D::Fixed { Joint3DEdit::Fixed(None) } else { Joint3DEdit::Hinge(None) });
+        }
+        return true;
+    }
     if let Some(kind) = KINDS.into_iter().find(|&kind| fold(kind) == name) {
         if !state.canvas_fields_folded.remove(fold(kind)) { state.canvas_fields_folded.insert(fold(kind).into()); }
         return true;
@@ -364,8 +396,6 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
                 actions::commit(state, app, "Add Rigidbody 3D", SceneOp::SetRigidBody3D { entity_bits: target.to_bits(), body: Some(RigidBody3D::default()) });
             }
         }
-        "" if name.starts_with("Menu_") => { state.physics_3d_ui.joints.menu = (state.physics_3d_ui.joints.menu != Some((entity, kind))).then_some((entity, kind)); }
-        "Remove" => { state.physics_3d_ui.joints.menu = None; commit(app, state, entity, if kind == JointKind3D::Fixed { Joint3DEdit::Fixed(None) } else { Joint3DEdit::Hinge(None) }); return true; }
         "SnapNow" | "AlignAxisB" | "CaptureRot" => if !old.auto() { derive_connected(&mut next, &app.world, entity, kind, field); },
         _ => if let Joint::Hinge(j) = &mut next {
             match field {

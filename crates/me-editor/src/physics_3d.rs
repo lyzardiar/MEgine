@@ -39,6 +39,7 @@ pub(crate) use inspector::{build_inspector, make_readonly};
 pub(crate) use actions::{DIRECTIONS, Field, body_edit, capsule, collider_edit, default_shape, is_attachment, shape_kind};
 pub(crate) use mask_popover::{attach, key as popup_key, press as popup_press, scroll};
 pub(crate) use settings::build_settings;
+pub(crate) use joints::{is_joint_menu_anchor, joint_menu_anchor_for_action, joint_menu_entries, joint_menu_present};
 
 pub(crate) fn joint_picker_key(code: Option<KeyCode>, text: Option<&str>, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
     joints::picker_key(code, text, reverse, state, app)
