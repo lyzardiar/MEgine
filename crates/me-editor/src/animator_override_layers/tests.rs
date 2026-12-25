@@ -327,13 +327,16 @@ fn override_transition_parameter_menu_sets_resets_and_clears_only_the_condition(
     replay.command("AnimState_1");
     replay.command("AnimAddParam_Float");
     replay.command("AnimAddParam_Bool");
+    replay.command("AnimAddParam_Int");
     replay.command("AnimTrans_0");
 
     let params = &replay.controller().parameters;
     let float_index = params.iter().rposition(|param| matches!(param.value, AnimatorParamValue::Float(_))).unwrap();
     let bool_index = params.iter().rposition(|param| matches!(param.value, AnimatorParamValue::Bool(_))).unwrap();
+    let int_index = params.iter().rposition(|param| matches!(param.value, AnimatorParamValue::Int(_))).unwrap();
     let float = params[float_index].clone();
     let boolean = params[bool_index].clone();
+    let integer = params[int_index].clone();
     let original_edge = replay.layer().transitions[0].clone();
     assert!(original_edge.has_exit_time);
     let original_meta = fs::read(me_asset::AssetMeta::sidecar_path(&replay.graph)).unwrap();
@@ -360,6 +363,30 @@ fn override_transition_parameter_menu_sets_resets_and_clears_only_the_condition(
     replay.key(KeyCode::Enter);
     let guard = replay.layer().transitions[0].condition.as_ref().unwrap();
     assert_eq!((guard.op, guard.threshold), (ConditionOp::Less, 0.75));
+
+    choose(&mut replay, &format!("AnimLayerParameter_{int_index}"), &integer.name, integer.value.kind_badge());
+    let threshold = "Field_AnimLayerConditionThreshold";
+    let before = replay.depth().0;
+    replay.command(threshold);
+    replay.state.numeric_draft = i32::MIN.to_string();
+    replay.key(KeyCode::Enter);
+    let stored = replay.layer().transitions[0].clone();
+    assert_eq!(stored.condition.as_ref().unwrap().threshold, i32::MIN as f32);
+    assert_eq!(replay.depth(), (before + 1, 0));
+    let ui = replay.ui(381.0, 500.0);
+    assert!(ui.iter().any(|(_, node)| node.name == threshold && node.accessible_label.as_deref() == Some("-2147483648")));
+    for invalid in ["1.5", "16777217", "2147483648", "-2147483649"] {
+        replay.command(threshold);
+        assert_eq!(replay.state.numeric_draft, "-2147483648");
+        replay.state.numeric_draft = invalid.into();
+        replay.key(KeyCode::Enter);
+        assert!(replay.state.animator2d.blend.issue().is_some_and(|(field, _)| field == threshold));
+        assert_eq!(replay.layer().transitions, [stored.clone()]);
+        assert_eq!(replay.depth(), (before + 1, 0));
+    }
+    replay.command(threshold);
+    replay.key(KeyCode::Enter);
+    assert_eq!(replay.depth(), (before + 1, 0));
 
     choose(&mut replay, &format!("AnimLayerParameter_{bool_index}"), &boolean.name, boolean.value.kind_badge());
     let with_boolean = replay.layer().transitions[0].clone();
@@ -396,5 +423,42 @@ fn override_transition_parameter_menu_sets_resets_and_clears_only_the_condition(
     replay.restart_editor();
     assert_eq!(replay.layer().transitions, [original_edge]);
     assert_eq!(fs::read(me_asset::AssetMeta::sidecar_path(&replay.graph)).unwrap(), original_meta);
+    replay.assert_scene_clean();
+}
+
+#[test]
+fn hierarchical_animator_int_rule_keeps_the_exact_threshold() {
+    let mut replay = Replay::open();
+    for command in ["AnimAddParam_Int", "AnimAddParam_Float", "AnimSSMCreate", "AnimSSMAny", "AnimSSMRoute_0", "AnimSSMRule_0"] { replay.command(command); }
+    let field = "Input_AnimSSMDraftThreshold";
+    let original_edges = replay.controller().sub_state_machine_2d.as_ref().unwrap().edges.clone();
+    let depth = replay.depth();
+    for input in ["-2147483648", "1.5", "16777217", "2147483648"] {
+        replay.command(field);
+        replay.state.numeric_draft = input.into();
+        replay.key(KeyCode::Enter);
+        assert_eq!(replay.depth(), depth);
+        assert_eq!(replay.controller().sub_state_machine_2d.as_ref().unwrap().edges, original_edges);
+        let ui = replay.ui(381.0, 500.0);
+        assert_eq!(ui.iter().any(|(_, node)| node.name == "AnimSSMError"), input != "-2147483648");
+    }
+    replay.command(field);
+    assert_eq!(replay.state.numeric_draft, "-2147483648");
+    replay.key(KeyCode::Enter);
+    replay.command("AnimSSMCommitLink");
+    let graph = replay.controller().sub_state_machine_2d.as_ref().unwrap();
+    assert_eq!(graph.edges.len(), original_edges.len() + 1);
+    assert_eq!(graph.edges.last().unwrap().condition.as_ref().unwrap().threshold, i32::MIN as f32);
+    assert_eq!(replay.depth(), (depth.0 + 1, 0));
+    let ui = replay.ui(381.0, 500.0);
+    assert!(ui.iter().any(|(_, node)| node.name == "AnimSSMCondition" && matches!(&node.kind, WidgetKind::Label { text, .. } if text.ends_with("-2147483648"))));
+
+    for command in ["AnimSSMAny", "AnimSSMRoute_1", "AnimSSMRule_1", field] { replay.command(command); }
+    replay.state.numeric_draft = "0.75".into();
+    replay.key(KeyCode::Enter);
+    replay.command("AnimSSMCommitLink");
+    let graph = replay.controller().sub_state_machine_2d.as_ref().unwrap();
+    assert_eq!(graph.edges.last().unwrap().condition.as_ref().unwrap().threshold, 0.75);
+    assert_eq!(replay.depth(), (depth.0 + 2, 0));
     replay.assert_scene_clean();
 }

@@ -1,6 +1,6 @@
 use super::{doc, message, pk, parse_weight};
 use doc::{field_row, operations};
-use crate::{menu_engine::{MenuEntry, item}, state::{EditorState, FocusedInput}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
+use crate::{inspector_components::animator::graph::{condition_parameter, format_threshold, parse_threshold}, menu_engine::{MenuEntry, item}, state::{EditorState, FocusedInput}, timeline_2d_actions as tl, tool_state::AnimatorSelection};
 use me_anim::{AnimatorController, AnimatorTransition, ConditionOp, anim2d::{BlendCurve2D, MAX_BLEND_DURATION_2D}, controller::{ParamCondition, valid_graph_name_2d}};
 use me_app::App;
 use me_ui::{UiNodeId, UiTree};
@@ -31,7 +31,7 @@ pub(crate) fn transition_controls(tree: &mut UiTree, state: &EditorState, parent
     if let Some(condition) = &edge.condition {
         doc::button(tree, state, parent, OP, &format!("Operation {}", condition.op.symbol()), pk::HI);
         if !matches!(condition.op, ConditionOp::IfTrue | ConditionOp::IfFalse) {
-            field_row(tree, state, parent, THRESHOLD, "Threshold", &condition.threshold.to_string(), width);
+            field_row(tree, state, parent, THRESHOLD, "Threshold", &format_threshold(condition.threshold, condition_parameter(&ctrl.parameters, condition)), width);
         }
     }
     if edge.has_exit_time { field_row(tree, state, parent, EXIT, "Exit Time", &edge.exit_time.to_string(), width); }
@@ -69,7 +69,10 @@ fn numeric_value(ctrl: &AnimatorController, selection: AnimatorSelection, field:
         EXIT => edge.exit_time,
         DURATION => edge.blend_2d.duration_sec,
         SWITCH => edge.blend_2d.discrete_switch_weight,
-        THRESHOLD => edge.condition.as_ref()?.threshold,
+        THRESHOLD => {
+            let condition = edge.condition.as_ref()?;
+            return Some(format_threshold(condition.threshold, condition_parameter(&ctrl.parameters, condition)));
+        }
         _ => return None,
     };
     Some(value.to_string())
@@ -153,7 +156,9 @@ fn edit_value(ctrl: &mut AnimatorController, selection: AnimatorSelection, field
         EXIT => { edge.exit_time = in_range(finite()?, f32::MAX, "Enter a non-negative exit time.")?; }
         DURATION => { edge.blend_2d.duration_sec = in_range(finite()?, MAX_BLEND_DURATION_2D, "Blend duration must be between 0 and 10 seconds.")?; }
         SWITCH => { edge.blend_2d.discrete_switch_weight = parse_weight(text)?; }
-        THRESHOLD => if let Some(condition) = &mut edge.condition { condition.threshold = finite()?; },
+        THRESHOLD => if let Some(condition) = &mut edge.condition {
+            condition.threshold = parse_threshold(text, condition_parameter(&ctrl.parameters, condition))?;
+        },
         _ => {}
     }
     Ok(())

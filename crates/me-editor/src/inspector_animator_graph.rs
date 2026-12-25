@@ -1,6 +1,6 @@
 //! Authoring for the Animator component on the inspected entity. The 2D document owns its own history.
 use crate::{insp_widgets as ui, inspector_actions::fields, inspector_anim2d::{self as doc, blend}, kit, menu_engine::{MenuEntry, item_ex}, state::EditorState, theme_ext::pk, timeline_2d_actions as tl, tool_state::AnimatorSelection};
-use me_anim::{AnimatorController, AnimatorParamValue as Param, AnimatorTransition, ConditionOp as Op, ParamCondition};
+use me_anim::{AnimatorController, AnimatorParam, AnimatorParamValue as Param, AnimatorTransition, ConditionOp as Op, ParamCondition};
 use me_app::App;
 use me_ui::{FontKind, UiNodeId, UiTree};
 
@@ -60,7 +60,7 @@ fn dropdown(tree: &mut UiTree, state: &EditorState, side: UiNodeId, id: &str, la
     tree.add_child(row, button);
 }
 
-pub(crate) fn transition(tree: &mut UiTree, state: &EditorState, side: UiNodeId, tr: &AnimatorTransition, width: f32) {
+pub(crate) fn transition(tree: &mut UiTree, state: &EditorState, side: UiNodeId, ctrl: &AnimatorController, tr: &AnimatorTransition, width: f32) {
     let row = row(tree, side, BLEND, "Blend (s)");
     ui::slider_bar(tree, row, "Slider_AnimTransDur", tr.duration, 0.0, 1.0);
     doc::field(tree, state, row, BLEND, 62.0, &tr.duration.to_string());
@@ -68,7 +68,9 @@ pub(crate) fn transition(tree: &mut UiTree, state: &EditorState, side: UiNodeId,
     dropdown(tree, state, side, PARAM, "Condition", tr.condition.as_ref().map_or("None", |c| &c.param), width);
     if let Some(rule) = &tr.condition {
         dropdown(tree, state, side, OP, "Operation", operation(rule.op), width);
-        if !matches!(rule.op, Op::IfTrue | Op::IfFalse) { field_row(tree, state, side, THRESHOLD, "Threshold", &rule.threshold.to_string(), width); }
+        if !matches!(rule.op, Op::IfTrue | Op::IfFalse) {
+            field_row(tree, state, side, THRESHOLD, "Threshold", &format_threshold(rule.threshold, parameter(ctrl, tr)), width);
+        }
     }
 }
 
@@ -83,8 +85,11 @@ fn edge<'a>(state: &EditorState, ctrl: &'a AnimatorController) -> Option<&'a Ani
 }
 
 fn parameter<'a>(ctrl: &'a AnimatorController, tr: &AnimatorTransition) -> Option<&'a Param> {
-    let name = &tr.condition.as_ref()?.param;
-    ctrl.parameters.iter().find(|p| p.name == *name).map(|p| &p.value)
+    condition_parameter(&ctrl.parameters, tr.condition.as_ref()?)
+}
+
+pub(crate) fn condition_parameter<'a>(parameters: &'a [AnimatorParam], condition: &ParamCondition) -> Option<&'a Param> {
+    parameters.iter().find(|p| p.name == condition.param).map(|p| &p.value)
 }
 
 pub(crate) fn picker(state: &EditorState, app: &App, anchor: &str, count: usize) -> Option<Vec<MenuEntry>> {
@@ -109,7 +114,10 @@ fn field_value(state: &EditorState, ctrl: &AnimatorController, id: &str) -> Opti
     let value = match id {
         BLEND => tr.duration,
         EXIT if tr.has_exit_time => tr.exit_time,
-        THRESHOLD if matches!(parameter(ctrl, tr)?, Param::Float(_) | Param::Int(_)) => tr.condition.as_ref()?.threshold,
+        THRESHOLD => {
+            let param = parameter(ctrl, tr).filter(|param| matches!(param, Param::Float(_) | Param::Int(_)))?;
+            return Some(format_threshold(tr.condition.as_ref()?.threshold, Some(param)));
+        }
         _ => return None,
     };
     Some(value.to_string())
@@ -182,15 +190,18 @@ fn apply(state: &mut EditorState, app: &mut App, next: AnimatorTransition) {
     fields::animator(state, app, |_, ctrl| if let Some(tr) = ctrl.transitions.get_mut(i) { *tr = next; });
 }
 
-fn parse(text: &str, field: &str, int: bool) -> Result<f32, &'static str> {
-    if int {
+pub(crate) fn parse_threshold(text: &str, parameter: Option<&Param>) -> Result<f32, &'static str> {
+    if matches!(parameter, Some(Param::Int(_))) {
         let value = text.trim().parse::<i32>().map_err(|_| "Enter a 32-bit integer.")?;
         if f64::from(value as f32) != f64::from(value) { return Err("This threshold cannot be stored exactly."); }
         return Ok(value as f32);
     }
-    let value = crate::inspector_actions::finite_number(text).ok_or("Enter a finite number.")?;
-    if field != THRESHOLD && value < 0.0 { return Err("Use zero or a positive value."); }
-    Ok(value)
+    crate::inspector_actions::finite_number(text).ok_or("Enter a finite number.")
+}
+
+pub(crate) fn format_threshold(value: f32, parameter: Option<&Param>) -> String {
+    let integer = value as i32;
+    if matches!(parameter, Some(Param::Int(_))) && f64::from(integer) == f64::from(value) { integer.to_string() } else { value.to_string() }
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) -> bool {
@@ -201,8 +212,11 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
     let Some(ctrl) = doc::controller(state, app) else { return true };
     if field_value(state, ctrl, field).is_none() { return true; }
     let Some(tr) = edge(state, ctrl) else { return true };
-    let int = field == THRESHOLD && matches!(parameter(ctrl, tr), Some(Param::Int(_)));
-    match parse(&state.numeric_draft, field, int) {
+    let param = if field == THRESHOLD { parameter(ctrl, tr) } else { None };
+    let value = parse_threshold(&state.numeric_draft, param).and_then(|value| {
+        if field != THRESHOLD && value < 0.0 { Err("Use zero or a positive value.") } else { Ok(value) }
+    });
+    match value {
         Ok(value) => {
             let mut next = tr.clone();
             match field {

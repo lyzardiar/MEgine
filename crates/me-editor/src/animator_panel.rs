@@ -48,11 +48,20 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
 
     let Some(e) = state.inspected_entity().filter(|e| app.world.get_entity(*e).is_ok()) else {
-        build_empty_animator(tree, root, state, w, h, "No GameObject selected", "Select an entity in Hierarchy to inspect or edit its Animator Controller.", false);
+        build_empty_animator(tree, root, state, w, h, "No GameObject selected", &["Select an entity in Hierarchy to inspect or edit its Animator Controller."], false);
         return root;
     };
     let ent_name = app.world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()));
     let Some(authored) = doc::controller(state, app) else {
+        if let Some(reference) = &state.animator2d.active {
+            let guid;
+            let asset = if reference.path.is_empty() { guid = reference.guid.to_string(); guid.as_str() } else { reference.path.as_str() };
+            let play_details = [asset, "Stop Play Mode to relink the asset."];
+            let edit_details = [asset, "Inspector → Animation Player 2D", "Controller → Relink Asset…"];
+            let details: &[&str] = if state.is_playing { &play_details } else { &edit_details };
+            build_empty_animator(tree, root, state, w, h, "Cannot load 2D Animator Controller", details, false);
+            return root;
+        }
         build_empty_animator(
             tree,
             root,
@@ -60,7 +69,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
             w,
             h,
             &format!("'{ent_name}' has no AnimatorController"),
-            "Attach an AnimatorController component to author state machines, parameters, and cross-fade transitions.",
+            &["Attach an AnimatorController component to author state machines, parameters, and cross-fade transitions."],
             true,
         );
         return root;
@@ -351,7 +360,7 @@ fn build_animator_sidebar(
                     crate::animator_override_layers::transition_controls(tree, state, side, ctrl, tr, w - 20.0);
                 } else { crate::inspector_anim2d::events::animator_transition(tree, state, side, ctrl, tr, w - 20.0); }
                 if state.is_playing { return viewport; }
-            } else { entity_graph::transition(tree, state, side, tr, w - 20.0); }
+            } else { entity_graph::transition(tree, state, side, ctrl, tr, w - 20.0); }
             let exit = kit::row(tree, "AnimTransExitToggle_Row", 22.0, 5.0, [0.0, 0.0]);
             let label = kit::text(tree, "AnimTransExitToggle_Row::lbl", "Has Exit Time", 12.0, pk::TEXT, FontKind::Sans, None);
             let toggle = checkbox_box(tree, "AnimTransExitToggle", tr.has_exit_time);
@@ -781,16 +790,20 @@ fn draw_badge(tree: &mut UiTree, canvas: UiNodeId, id: &str, [mx, my]: [f32; 2],
 }
 
 #[allow(clippy::too_many_arguments)]
-fn build_empty_animator(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, h: f32, title: &str, subtitle: &str, show_add: bool) {
+fn build_empty_animator(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, h: f32, title: &str, details: &[&str], show_add: bool) {
     let b = tree.spawn(
         "AnimatorEmpty",
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 8.0, align_items: Some(Align::Center), justify: Some(Align::Center), ..Default::default() },
     );
     let t1 = tree.spawn("AnimatorEmpty::t1", WidgetKind::Label { text: title.into(), font_size: 13.0 }, UiStyle { height: Some(20.0), text_color: pk::HI, font: FontKind::SansSemibold, text_align: TextAlign::Center, ..Default::default() });
-    let t2 = tree.spawn("AnimatorEmpty::t2", WidgetKind::Label { text: subtitle.into(), font_size: 12.0 }, UiStyle { height: Some(18.0), text_color: pk::MUTED, text_align: TextAlign::Center, ..Default::default() });
     tree.add_child(b, t1);
-    tree.add_child(b, t2);
+    let fit_details = details.len() > 1;
+    for (i, &detail) in details.iter().enumerate() {
+        let label = tree.spawn(format!("AnimatorEmpty::t{}", i + 2), WidgetKind::Label { text: detail.into(), font_size: 12.0 }, UiStyle { width: fit_details.then_some((w - 16.0).max(0.0)), height: Some(18.0), text_color: pk::MUTED, text_align: TextAlign::Center, ellipsis: fit_details, ..Default::default() });
+        if fit_details { tree.get_mut(label).unwrap().accessible_label = Some(detail.into()); }
+        tree.add_child(b, label);
+    }
     if show_add {
         let create = kit::text_btn(tree, state, "AddComp_Animator", Some(ic::PLUS), "Create Animator Controller", false, 26.0, true, true, pk::PINK);
         let example = kit::text_btn(tree, state, "AddComp_AnimatorExample", None, "Add Locomotion Example", false, 26.0, true, false, pk::TEXT);
@@ -799,3 +812,7 @@ fn build_empty_animator(tree: &mut UiTree, parent: UiNodeId, state: &EditorState
     }
     tree.add_child(parent, b);
 }
+
+#[cfg(test)]
+#[path = "animator_panel_missing_tests.rs"]
+mod missing_tests;

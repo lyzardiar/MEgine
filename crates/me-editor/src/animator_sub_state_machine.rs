@@ -1,4 +1,4 @@
-use crate::{inspector_anim2d as doc, kit, state::{EditorState, FocusPanel}, theme_ext::pk, tool_state::AnimatorSelection};
+use crate::{inspector_anim2d as doc, inspector_components::animator::graph::{condition_parameter, format_threshold, parse_threshold}, kit, state::{EditorState, FocusPanel}, theme_ext::pk, tool_state::AnimatorSelection};
 use me_anim::{AnimatorController, AnimatorStateNode, controller::*};
 use me_app::App;
 use me_base::AssetGuid;
@@ -515,7 +515,12 @@ pub(crate) fn sidebar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
     }
     if let Some(Selection::Edge(id)) = session.selection && let Some(edge) = graph.edges.iter().find(|edge| edge.id == id) {
         line(tree, "AnimSSMEdgeDetail", &format!("#{} → {}", id, entry_name(graph, target_entry(edge.target))));
-        let condition = edge.condition.as_ref().map(|condition| condition.summary());
+        let condition = edge.condition.as_ref().map(|condition| {
+            let param = condition_parameter(&ctrl.parameters, condition);
+            if matches!(param, Some(AnimatorParamValue::Int(_))) && !matches!(condition.op, ConditionOp::IfTrue | ConditionOp::IfFalse) {
+                format!("{} {} {}", condition.param, condition.op.symbol(), format_threshold(condition.threshold, param))
+            } else { condition.summary() }
+        });
         let condition = condition.as_deref().unwrap_or("Exit Time");
         line(tree, "AnimSSMCondition", condition);
         button(tree, "AnimSSMSource", "查看源");
@@ -561,7 +566,8 @@ pub(crate) fn sidebar(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, 
                         button(tree, &format!("AnimSSMRuleOp_{index}"), &format!("{marker}{}", op.symbol()));
                     }
                     if matches!(parameter.value, AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_)) {
-                        doc::field(tree, state, parent, "Input_AnimSSMDraftThreshold", w - 24.0, &format!("阈值 {}", session.rule_threshold));
+                        let threshold = format_threshold(session.rule_threshold, Some(&parameter.value));
+                        doc::field(tree, state, parent, "Input_AnimSSMDraftThreshold", w - 24.0, &format!("阈值 {threshold}"));
                     }
                 }
                 doc::field(tree, state, parent, "Input_AnimSSMDraftExit", w - 24.0, &format!("Exit Time {}", session.exit_time.map_or_else(|| "off".into(), |value| value.to_string())));
@@ -585,10 +591,14 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
     if !field.starts_with("Input_AnimSSM") { return false; }
     if state.is_playing { return true; }
     if field == "Input_AnimSSMDraftThreshold" {
+        let parameter = state.animator2d.graph.rule.and_then(|index| doc::controller(state, app)?.parameters.get(index)).map(|param| &param.value);
+        let Some(parameter @ (AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_))) = parameter else { return true; };
+        let threshold = parse_threshold(&state.numeric_draft, Some(parameter))
+            .map_err(|error| if matches!(parameter, AnimatorParamValue::Float(_)) { "阈值要求有限数值" } else { error });
         let graph = &mut state.animator2d.graph;
-        match state.numeric_draft.trim().parse::<f32>() {
-            Ok(value) if value.is_finite() => { graph.rule_threshold = value; graph.error = None; }
-            _ => graph.error = Some("阈值要求有限数值".into()),
+        match threshold {
+            Ok(value) => { graph.rule_threshold = value; graph.error = None; }
+            Err(error) => graph.error = Some(error.into()),
         }
         return true;
     }
@@ -642,9 +652,12 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, field: &str) 
 
 pub(crate) fn input(name: &str, state: &mut EditorState, app: &App) -> bool {
     if !name.starts_with("Input_AnimSSM") || state.is_playing { return false; }
-    let Some(graph) = doc::controller(state, app).and_then(|ctrl| ctrl.sub_state_machine_2d.as_ref()) else { return false };
+    let Some(ctrl) = doc::controller(state, app) else { return false };
+    let Some(graph) = &ctrl.sub_state_machine_2d else { return false };
     let value = if name == "Input_AnimSSMDraftThreshold" {
-        state.animator2d.graph.rule_threshold.to_string()
+        let parameter = state.animator2d.graph.rule.and_then(|index| ctrl.parameters.get(index)).map(|param| &param.value);
+        let Some(parameter @ (AnimatorParamValue::Float(_) | AnimatorParamValue::Int(_))) = parameter else { return true; };
+        format_threshold(state.animator2d.graph.rule_threshold, Some(parameter))
     } else if name == "Input_AnimSSMDraftExit" {
         state.animator2d.graph.exit_time.map_or_else(|| "off".into(), |value| value.to_string())
     } else { match state.animator2d.graph.selection {
