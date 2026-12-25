@@ -38,7 +38,8 @@ fn missing_animator_asset_offers_relink_and_preserves_the_binding() {
     let entity = app.world.spawn(player).id();
     state.selected = Some(entity);
     doc::sync_controller(&mut state, &app);
-    assert!(state.animator2d.missing);
+    assert_eq!(state.animator2d.active.as_ref(), Some(&reference));
+    assert!(doc::controller(&state, &app).is_none());
 
     let tree = panel(&app, &state);
     for text in ["Cannot load 2D Animator Controller", PATH, "Inspector → Animation Player 2D", "Controller → Relink Asset…"] {
@@ -65,7 +66,8 @@ fn unreadable_animator_asset_displays_its_guid_without_a_path_hint() {
     player.driver = AnimationDriver2D::Animator(ControllerRef { guid: meta.guid, path: String::new() });
     state.selected = Some(app.world.spawn(player).id());
     doc::sync_controller(&mut state, &app);
-    assert!(state.animator2d.missing);
+    assert_eq!(state.animator2d.active.as_ref().map(|asset| asset.guid), Some(meta.guid));
+    assert!(doc::controller(&state, &app).is_none());
 
     let tree = panel(&app, &state);
     assert!(shows(&tree, &meta.guid.to_string()));
