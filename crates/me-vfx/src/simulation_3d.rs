@@ -3,8 +3,8 @@ use std::{collections::HashMap, fmt};
 use me_base::{AssetGuid, Mat4, Vec3};
 
 use crate::emission::{EmissionSchedule, quantize_ticks};
-use crate::sampling::sample_range;
-use crate::{ParticleBlendMode, ParticlePlayback3D, ParticleSystem3D, ParticleValidationError, sample_color_gradient, sample_size_curve};
+use crate::sampling::{sample_range, sample_unit};
+use crate::{ParticleBlendMode, ParticlePlayback3D, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D, ParticleValidationError, sample_color_gradient, sample_size_curve};
 
 pub const MAX_PARTICLES_PER_SESSION_3D: usize = 16_384;
 pub const MAX_PARTICLES_PER_PREVIEW_3D: usize = 4_096;
@@ -164,6 +164,7 @@ impl ParticleSimulation3D {
 
     pub(crate) fn apply_playback(&mut self, key: u64, command: ParticlePlayback3D) {
         if let Some(emitter) = self.emitters.get_mut(&key) {
+            if emitter.pose.is_some() { emitter.diagnostic = None; }
             emitter.session = match command {
                 ParticlePlayback3D::Restart => emitter.pose.map(|_| Session::default()),
                 ParticlePlayback3D::Stop => None,
@@ -194,23 +195,66 @@ impl ParticleSimulation3D {
 
 #[derive(Clone, Copy)]
 struct Pose {
-    center: Vec3,
+    world: Mat4,
     direction: Vec3,
+    cone: Option<Cone>,
 }
 
 impl Pose {
-    fn new(matrix: Mat4, direction: [f32; 3]) -> Option<Self> {
-        if !matrix.is_finite() { return None; }
+    fn new(world: Mat4, config: &ParticleSystem3D) -> Option<Self> {
+        if !world.is_finite() { return None; }
         // Normalize in f64 so very small or large finite scale does not underflow or overflow the length.
-        let linear = matrix.as_dmat4();
-        let [x, y, z] = direction.map(f64::from);
-        let direction = (linear.x_axis.truncate() * x + linear.y_axis.truncate() * y + linear.z_axis.truncate() * z).try_normalize()?.as_vec3();
-        Some(Self { center: matrix.w_axis.truncate(), direction })
+        let local = Vec3::from_array(config.direction).as_dvec3();
+        let transformed = world.as_dmat4().transform_vector3(local).try_normalize()?;
+        let direction = match config.simulation_space {
+            ParticleSimulationSpace::World => transformed,
+            ParticleSimulationSpace::Local => local.try_normalize()?,
+        }.as_vec3();
+        let cone = (config.spread_degrees > 0.0).then(|| {
+            let (x, y) = direction.any_orthonormal_pair();
+            let height = 2.0 * (f64::from(config.spread_degrees).to_radians() * 0.5).sin().powi(2);
+            Cone { x, y, height }
+        });
+        Some(Self { world, direction, cone })
+    }
+
+    fn sample_direction(&self, seed: u32, ordinal: u64) -> Vec3 {
+        let Some(cone) = self.cone else { return self.direction };
+        // Uniform solid angle from a narrow cone up to the full sphere.
+        let h = cone.height * sample_unit(seed, ordinal, 6);
+        let (sin, cos) = (std::f64::consts::TAU * sample_unit(seed, ordinal, 7)).sin_cos();
+        self.direction * (1.0 - h) as f32 + (cone.x * cos as f32 + cone.y * sin as f32) * (h * (2.0 - h)).sqrt() as f32
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Cone {
+    x: Vec3,
+    y: Vec3,
+    height: f64,
+}
+
+fn sample_position(shape: ParticleShape3D, seed: u32, ordinal: u64) -> Vec3 {
+    let sample = |slot| sample_unit(seed, ordinal, slot);
+    match shape {
+        ParticleShape3D::Point => Vec3::ZERO,
+        ParticleShape3D::Box { half_extents } => {
+            Vec3::from_array(half_extents) * Vec3::from_array([0, 1, 2].map(|slot| (2.0 * sample(slot) - 1.0) as f32))
+        }
+        ParticleShape3D::Sphere { radius } => {
+            let r = f64::from(radius) * sample(0).cbrt();
+            let z = 2.0 * sample(1) - 1.0;
+            let xy = r * (1.0 - z * z).sqrt();
+            let (sin, cos) = (std::f64::consts::TAU * sample(2)).sin_cos();
+            Vec3::new((xy * cos) as f32, (xy * sin) as f32, (r * z) as f32)
+        }
     }
 }
 
 struct Particle {
     ordinal: u64,
+    /// The integrator operates in simulation space. Snapshots always expose world centers.
+    position: Vec3,
     center: Vec3,
     velocity: Vec3,
     age_ticks: u64,
@@ -223,6 +267,7 @@ struct Session {
     fixed_step: u64,
     phase: u64,
     stats: ParticleStats3D,
+    invalid_on_sync: bool,
     particles: Vec<Particle>,
 }
 
@@ -248,6 +293,7 @@ impl Emitter {
 
     fn sync(&mut self, input: EmitterInput3D<'_>, fixed_dt: f64, sync_generation: u64) {
         let was_eligible = self.pose.is_some();
+        let moved = self.pose.is_some_and(|pose| pose.world != input.world_transform);
         let config_changed = &self.config != input.config;
         self.sync_generation = sync_generation;
         self.hierarchy_order = input.hierarchy_order;
@@ -256,7 +302,8 @@ impl Emitter {
             self.schedule = Self::schedule(input.config, fixed_dt);
         }
         let active = input.hierarchy_active && input.config.enabled && self.schedule.is_ok();
-        self.pose = active.then(|| Pose::new(input.world_transform, input.config.direction)).flatten();
+        if !active { self.pose = None; }
+        else if moved || config_changed || !was_eligible { self.pose = Pose::new(input.world_transform, input.config); }
         if self.pose.is_none() {
             self.session = None;
             self.diagnostic = active.then_some(ParticleDiagnostic3D::InvalidTransform);
@@ -264,12 +311,28 @@ impl Emitter {
             let start = self.session.is_some() || self.config.play_on_awake;
             self.session = start.then(Session::default);
             self.diagnostic = None;
+        } else if moved && self.config.simulation_space == ParticleSimulationSpace::Local && let Some(session) = &mut self.session {
+            // Paused previews can change transform without advancing the fixed clock.
+            session.particles.retain_mut(|particle| {
+                particle.center = input.world_transform.transform_point3(particle.position);
+                particle.center.is_finite()
+            });
+            let invalid = session.stats.alive - session.particles.len();
+            if invalid != 0 {
+                session.stats.alive -= invalid;
+                session.stats.invalid += invalid as u64;
+                session.invalid_on_sync = true;
+                self.diagnostic = Some(ParticleDiagnostic3D::NonFiniteState);
+            }
         }
     }
 
     fn advance(&mut self, dt: f32) -> usize {
-        let Some(session) = &mut self.session else { return 0 };
-        self.diagnostic = None;
+        let (Some(session), Some(pose)) = (&mut self.session, &self.pose) else { return 0 };
+        self.diagnostic = std::mem::take(&mut session.invalid_on_sync).then_some(ParticleDiagnostic3D::NonFiniteState);
+        let local = self.config.simulation_space == ParticleSimulationSpace::Local;
+        let delta_v = Vec3::from_array(self.config.gravity) * dt;
+        let gravity_offset = delta_v * (0.5 * dt);
         session.fixed_step += 1;
         session.particles.retain_mut(|particle| {
             particle.age_ticks += 1;
@@ -277,7 +340,9 @@ impl Emitter {
                 session.stats.expired += 1;
                 return false;
             }
-            particle.center += particle.velocity * dt;
+            particle.position += particle.velocity * dt + gravity_offset;
+            particle.velocity += delta_v;
+            particle.center = if local { pose.world.transform_point3(particle.position) } else { particle.position };
             if particle.center.is_finite() { return true; }
             session.stats.invalid += 1;
             self.diagnostic = Some(ParticleDiagnostic3D::NonFiniteState);
@@ -288,7 +353,7 @@ impl Emitter {
     }
 
     fn emit(&mut self, fixed_dt: f64, available: usize) -> usize {
-        let (Some(session), Some(pose), Ok(schedule)) = (&mut self.session, self.pose, &self.schedule) else { return 0 };
+        let (Some(session), Some(pose), Ok(schedule)) = (&mut self.session, &self.pose, &self.schedule) else { return 0 };
         let requested = schedule.requests(session.fixed_step, &mut session.phase, self.config.looping);
         let room = (self.config.max_particles as usize - session.stats.alive).min(available);
         let accepted = requested.min(room as u64);
@@ -296,23 +361,33 @@ impl Emitter {
         session.stats.requested += requested;
         session.stats.spawned += accepted;
         session.stats.dropped_capacity += requested - accepted;
-        session.stats.alive += accepted as usize;
         let config = &self.config;
+        let local = config.simulation_space == ParticleSimulationSpace::Local;
         session.particles.reserve(accepted as usize);
         for ordinal in first_ordinal..first_ordinal + accepted {
+            let offset = sample_position(config.shape, config.seed, ordinal);
+            let center = pose.world.transform_point3(offset);
+            if !center.is_finite() {
+                session.stats.invalid += 1;
+                self.diagnostic = Some(ParticleDiagnostic3D::NonFiniteState);
+                continue;
+            }
             let speed = sample_range(config.start_speed, config.seed, ordinal, 3) as f32;
             let lifetime = sample_range(config.lifetime, config.seed, ordinal, 4);
             let start_size = sample_range(config.start_size, config.seed, ordinal, 5) as f32;
             session.particles.push(Particle {
                 ordinal,
-                center: pose.center,
-                velocity: pose.direction * speed,
+                position: if local { offset } else { center },
+                center,
+                velocity: pose.sample_direction(config.seed, ordinal) * speed,
                 age_ticks: 0,
                 life_ticks: quantize_ticks(lifetime, fixed_dt).max(1),
                 start_size,
             });
         }
-        accepted as usize
+        let added = session.particles.len() - session.stats.alive;
+        session.stats.alive = session.particles.len();
+        added
     }
 
     fn snapshot(&self, key: u64) -> EmitterSnapshot3D<'_> {

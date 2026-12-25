@@ -17,7 +17,7 @@ fn audio_scene_reads_particle_baseline_mscene52() {
     let scene = ParticleSceneV52 {
         schema_version: 52, name: "Particle baseline".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![
-            EntityV52 { stable_id: 3, name: "Emitter".into(), particle_system_3d: Some(particles.clone()), audio_source: Some(old_source.clone().into()), ..Default::default() },
+            EntityV52 { stable_id: 3, name: "Emitter".into(), particle_system_3d: Some(particles.clone().into()), audio_source: Some(old_source.clone().into()), ..Default::default() },
             EntityV52 { stable_id: 4, name: "Child".into(), parent_id: Some(3), ..Default::default() },
         ],
     };
@@ -41,7 +41,7 @@ fn audio_scene_reads_mixer_candidate_mscene52() {
             schema_version: 52, name: "Mixer candidate".into(), physics_2d: Default::default(), physics_3d: Default::default(),
             audio_startup_snapshot: startup,
             entities: vec![EntityV52 {
-                stable_id: 12, name: "Orphan source".into(), audio_source: Some(source.clone()), particle_system_3d: Some(particles.clone()), ..Default::default()
+                stable_id: 12, name: "Orphan source".into(), audio_source: Some(source.clone()), particle_system_3d: Some(particles.clone().into()), ..Default::default()
             }],
         };
         let decoded = decode_v52(rkyv::to_bytes::<rkyv::rancor::Error>(&archived).unwrap());

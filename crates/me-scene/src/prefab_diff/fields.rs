@@ -269,7 +269,7 @@ const CORE: &[Component] = &[
         field!(particle_system_2d, PrefabParticleField::LimitVelocity.key() => limit_velocity),
         field!(particle_system_2d, PrefabParticleField::Trails.key() => trails)),
     component!(particle_system_3d: enabled, play_on_awake, looping, duration, seed, rate_per_second, bursts, direction, start_speed, lifetime,
-        start_size, color_gradient, size_curve, blend_mode, max_particles; sprite!(particle_system_3d)),
+        start_size, color_gradient, size_curve, blend_mode, max_particles, shape, spread_degrees, simulation_space, gravity; sprite!(particle_system_3d)),
     component!(grid_2d: layout, cell_size;),
     physics_collider_component!(tilemap_collider_2d, tilemap_collider_2d_material_path: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask),
     component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),

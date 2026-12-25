@@ -51,7 +51,7 @@ struct EntityV52<A> {
     light_2d: Option<SerializedLight2D>,
     shadow_caster_2d: Option<SerializedShadowCaster2D>,
     particle_system_2d: Option<super::particle_v69::ParticleV69>,
-    particle_system_3d: Option<SerializedParticleSystem3D>,
+    particle_system_3d: Option<super::v94::ParticleSystem3DV94>,
     content_size_fitter: Option<ContentSizeFitter>,
     ui_slider: Option<SerializedUiSlider>,
     ui_toggle: Option<super::canvas_sprite_swap::ToggleV52>,
@@ -182,7 +182,7 @@ impl<A: Into<SerializedAudioSource>> From<EntityV52<A>> for EntityRecord {
             light_2d: row.light_2d,
             shadow_caster_2d: row.shadow_caster_2d,
             particle_system_2d: row.particle_system_2d.map(Into::into),
-            particle_system_3d: row.particle_system_3d,
+            particle_system_3d: row.particle_system_3d.map(Into::into),
             content_size_fitter: row.content_size_fitter,
             ui_slider: row.ui_slider,
             ui_toggle: row.ui_toggle.map(Into::into),
@@ -295,7 +295,7 @@ fn mscene52_preserves_3d_particles_and_independent_sprite_rig() {
         schema_version: 52, name: "MSCENE52".into(), physics_2d: Default::default(), physics_3d: Default::default(),
         entities: vec![EntityV52 {
             stable_id: 7, name: "Emitter with rig".into(), active: true, rotation: [0.0, 0.0, 0.0, 1.0], scale: [1.0; 3],
-            particle_system_3d: Some(particles.clone()),
+            particle_system_3d: Some(particles.clone().into()),
             sprite_skin_2d: Some(super::SpriteSkinV49 { enabled: false, rig_guid: Some(rig_guid), rig_path: "assets/Old.spriterig.ron".into() }),
             grid_2d: Some(SerializedGrid2D { layout: SerializedGridLayout2D::Isometric, cell_size: [2.0, 1.0] }),
             ..Default::default()

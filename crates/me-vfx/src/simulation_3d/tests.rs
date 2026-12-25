@@ -23,6 +23,138 @@ fn close_center(actual: Vec3, expected: Vec3) {
 }
 
 #[test]
+fn particle_3d_birth_volumes_and_cones_are_uniform_and_repeatable() {
+    const N: u32 = 4096;
+    let axis = Vec3::new(1.0, -2.0, 3.0).normalize();
+    for shape in [ParticleShape3D::Point, ParticleShape3D::Sphere { radius: 2.0 }, ParticleShape3D::Box { half_extents: [1.0, 2.0, 0.0] }] {
+        for spread in [0.0_f32, 0.01, 55.0, 180.0] {
+            let config = ParticleSystem3D {
+                shape, spread_degrees: spread, direction: axis.to_array(), seed: 743, start_speed: [4.0; 2],
+                rate_per_second: 0.0, bursts: vec![burst(0.0, N)], max_particles: N, ..Default::default()
+            };
+            let mut simulation = ParticleSimulation3D::new(DT).unwrap();
+            simulation.sync_inputs([input(1, 0, &config, Mat4::IDENTITY)]);
+            simulation.step();
+            let initial: Vec<_> = simulation.quads().map(|q| q.center).collect();
+            assert_eq!(initial.len(), N as usize);
+            let mut sum = Vec3::ZERO;
+            let mut second = Vec3::ZERO;
+            let mut cos_sum = 0.0;
+            let cos_min = spread.to_radians().cos();
+            simulation.step();
+            for (origin, sample) in initial.iter().copied().zip(simulation.quads()) {
+                let direction = (sample.center - origin) / (4.0 * DT as f32);
+                close(direction.length(), 1.0);
+                let cos = axis.dot(direction);
+                assert!(cos >= cos_min - 1e-5);
+                cos_sum += f64::from(cos);
+                match shape {
+                    ParticleShape3D::Point => assert_eq!(origin, Vec3::ZERO),
+                    ParticleShape3D::Sphere { radius } => assert!(origin.length() <= radius + 1e-6),
+                    ParticleShape3D::Box { half_extents } => assert!(origin.abs().cmple(Vec3::from_array(half_extents)).all()),
+                }
+                sum += origin;
+                second += origin * origin;
+            }
+            assert!((cos_sum / f64::from(N) - f64::from(1.0 + cos_min) / 2.0).abs() < 0.03);
+            assert!((sum / N as f32).abs().max_element() < 0.06);
+            let expected = match shape {
+                ParticleShape3D::Point => Vec3::ZERO,
+                ParticleShape3D::Sphere { .. } => Vec3::splat(4.0 / 5.0),
+                ParticleShape3D::Box { .. } => Vec3::new(1.0, 4.0, 0.0) / 3.0,
+            };
+            assert!((second / N as f32 - expected).abs().max_element() < 0.06);
+            let first: Vec<_> = simulation.quads().map(|q| (q.ordinal, q.center, q.life_ticks, q.size)).collect();
+            simulation.apply_playback(1, ParticlePlayback3D::Restart);
+            simulation.step();
+            assert!(simulation.quads().map(|q| q.center).eq(initial));
+            simulation.step();
+            assert!(simulation.quads().map(|q| (q.ordinal, q.center, q.life_ticks, q.size)).eq(first));
+        }
+    }
+}
+
+#[test]
+fn particle_3d_gravity_and_motion_use_the_selected_simulation_space() {
+    let local = ParticleSystem3D {
+        simulation_space: ParticleSimulationSpace::Local, shape: ParticleShape3D::Box { half_extents: [1.0, 0.5, 2.0] },
+        direction: [1.0, 0.0, 0.0], start_speed: [3.0; 2], gravity: [0.0, -9.0, 2.0], lifetime: [3.0; 2],
+        rate_per_second: 0.0, bursts: vec![burst(0.0, 1)], looping: false, ..Default::default()
+    };
+    let world = ParticleSystem3D { simulation_space: ParticleSimulationSpace::World, ..local.clone() };
+    let at = |matrix| [input(1, 0, &local, matrix), input(2, 1, &world, matrix)];
+    let initial = Mat4::from_scale_rotation_translation(Vec3::new(2.0, 3.0, 1.0), Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(3.0, 5.0, 7.0));
+    let moved = Mat4::from_scale_rotation_translation(Vec3::new(3.0, 1.0, 0.5), Quat::from_rotation_x(0.5), Vec3::new(-5.0, 6.0, 1.0));
+    let mut sim = ParticleSimulation3D::new(0.125).unwrap();
+    sim.sync_inputs(at(initial));
+    sim.step();
+    let origin = sim.quads().next().unwrap().center;
+    let offset = sample_position(local.shape, local.seed, 0);
+    close_center(origin, initial.transform_point3(offset));
+    assert!(sim.quads().all(|q| q.center == origin));
+    sim.sync_inputs(at(moved));
+    for tick in 0..=8 {
+        let t = tick as f32 * 0.125;
+        let delta = Vec3::from_array(local.gravity) * (0.5 * t * t);
+        for q in sim.quads() {
+            assert_eq!((q.age_ticks, q.size, q.ordinal), (tick, 0.25, 0));
+            let expected = if q.emitter_key == 1 { moved.transform_point3(offset + Vec3::X * (3.0 * t) + delta) }
+                else { origin + Vec3::Y * (3.0 * t) + delta };
+            close_center(q.center, expected);
+        }
+        assert_eq!(sim.quads().count(), 2);
+        sim.step();
+    }
+}
+
+#[test]
+fn particle_3d_nonfinite_centers_release_capacity_at_birth_and_on_a_paused_move() {
+    let huge = Mat4::from_scale(Vec3::splat(f32::MAX));
+    let config = ParticleSystem3D {
+        shape: ParticleShape3D::Box { half_extents: [1024.0; 3] }, rate_per_second: 0.0,
+        bursts: vec![burst(0.0, 1)], looping: false, ..Default::default()
+    };
+    let local = ParticleSystem3D { simulation_space: ParticleSimulationSpace::Local, ..config.clone() };
+    let mut sim = ParticleSimulation3D::with_capacity(DT, 1).unwrap();
+    let inputs = |matrix| [input(1, 0, &config, huge), input(2, 1, &local, matrix)];
+    sim.sync_inputs(inputs(Mat4::IDENTITY));
+    sim.step();
+    let first = sim.emitter(1).unwrap();
+    assert_eq!(counts(first.stats), (1, 1, 0, 0, 0));
+    assert_eq!(first.stats.invalid, 1);
+    assert_eq!(sim.quads().next().unwrap().emitter_key, 2);
+    sim.sync_inputs(inputs(huge));
+    assert_eq!(sim.quads().count(), 0);
+    assert_eq!(sim.fixed_step(), 1);
+    for _ in 0..2 {
+        let second = sim.emitter(2).unwrap();
+        assert_eq!(counts(second.stats), (1, 1, 0, 0, 0));
+        assert_eq!(second.diagnostic, Some(&ParticleDiagnostic3D::NonFiniteState));
+        sim.step();
+    }
+    assert!(sim.emitter(2).unwrap().diagnostic.is_none());
+}
+
+#[test]
+fn particle_3d_shape_and_dynamics_validation_reports_the_exact_field() {
+    let config = ParticleSystem3D {
+        shape: ParticleShape3D::Box { half_extents: [0.0, 32.0, 1024.0] },
+        simulation_space: ParticleSimulationSpace::Local, spread_degrees: 180.0, gravity: [-1000.0, 0.0, 1000.0], ..Default::default()
+    };
+    config.validate().unwrap();
+    assert_eq!(ron::from_str::<ParticleSystem3D>(&ron::to_string(&config).unwrap()).unwrap(), config);
+    for (bad, field) in [
+        (ParticleSystem3D { shape: ParticleShape3D::Sphere { radius: f32::NAN }, ..config.clone() }, "shape.radius"),
+        (ParticleSystem3D { shape: ParticleShape3D::Box { half_extents: [0.0, -0.5, 2.0] }, ..config.clone() }, "shape.half_extents[1]"),
+        (ParticleSystem3D { gravity: [0.0, 0.0, f32::INFINITY], ..config.clone() }, "gravity[2]"),
+        (ParticleSystem3D { gravity: [-1000.5, 0.0, 0.0], ..config.clone() }, "gravity[0]"),
+        (ParticleSystem3D { spread_degrees: 180.01, ..config }, "spread_degrees"),
+    ] {
+        assert_eq!(bad.validate().unwrap_err().field, field);
+    }
+}
+
+#[test]
 fn particle_3d_fixed_steps_f0_through_f7_and_request_ordinals() {
     let config = ParticleSystem3D {
         seed: 7, duration: 4.0 * DT, looping: false, lifetime: [3.0 * DT; 2], rate_per_second: 30.0,

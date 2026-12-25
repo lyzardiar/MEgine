@@ -4,9 +4,18 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
 use crate::config::{check_curve, check_elements, check_number, check_range, check_sprite_path, invalid};
-use crate::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleSizeKey, ParticleValidationError, ParticleValidationReason};
+use crate::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleSimulationSpace, ParticleSizeKey, ParticleValidationError, ParticleValidationReason};
 
-/// Persistent author data for a world-space point emitter.
+/// Birth volume in emitter-local units, centered on its origin.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
+pub enum ParticleShape3D {
+    #[default]
+    Point,
+    Sphere { radius: f32 },
+    Box { half_extents: [f32; 3] },
+}
+
+/// Persistent author data shared by the game and independent scene preview.
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[serde(default)]
 pub struct ParticleSystem3D {
@@ -17,9 +26,15 @@ pub struct ParticleSystem3D {
     pub seed: u32,
     pub rate_per_second: f64,
     pub bursts: Vec<ParticleBurst>,
-    /// Local direction. The simulation normalizes the transformed direction at birth.
+    pub shape: ParticleShape3D,
+    pub simulation_space: ParticleSimulationSpace,
+    /// Local axis of the emission cone.
     pub direction: [f32; 3],
+    /// Half angle in degrees. 0 follows the axis, 180 covers the entire sphere.
+    pub spread_degrees: f32,
     pub start_speed: [f32; 2],
+    /// Constant acceleration measured in simulation units per second squared.
+    pub gravity: [f32; 3],
     pub lifetime: [f64; 2],
     pub start_size: [f32; 2],
     pub color_gradient: Vec<ParticleColorKey>,
@@ -41,8 +56,12 @@ impl Default for ParticleSystem3D {
             seed: 1,
             rate_per_second: 10.0,
             bursts: Vec::new(),
+            shape: ParticleShape3D::Point,
+            simulation_space: ParticleSimulationSpace::World,
             direction: [0.0, 1.0, 0.0],
+            spread_degrees: 0.0,
             start_speed: [1.0; 2],
+            gravity: [0.0; 3],
             lifetime: [1.0; 2],
             start_size: [0.25; 2],
             color_gradient: [0.0, 1.0].map(|t| ParticleColorKey { t, value: [1.0; 4] }).to_vec(),
@@ -67,9 +86,16 @@ impl ParticleSystem3D {
             check_number(burst.time_seconds, &(0.0..self.duration), "[0, duration)", format_args!("bursts[{row}].time_seconds"))?;
             check_number(burst.count, &(1.0..=65536.0), "[1, 65536]", format_args!("bursts[{row}].count"))?;
         }
+        match self.shape {
+            ParticleShape3D::Point => {}
+            ParticleShape3D::Sphere { radius } => check_number(radius, &(0.0..=1024.0), "[0, 1024]", "shape.radius")?,
+            ParticleShape3D::Box { half_extents } => check_elements(half_extents, &(0.0..=1024.0), "[0, 1024]", "shape.half_extents")?,
+        }
         check_elements(self.direction, &(..), "finite", "direction")?;
         if self.direction == [0.0; 3] { return Err(invalid("direction", OutOfRange("the set of nonzero vectors"))); }
+        check_number(self.spread_degrees, &(0.0..=180.0), "[0, 180]", "spread_degrees")?;
         check_range(self.start_speed, &(0.0..=1024.0), "[0, 1024]", "start_speed")?;
+        check_elements(self.gravity, &(-1000.0..=1000.0), "[-1000, 1000]", "gravity")?;
         check_range(self.lifetime, &(0.0001..=300.0), "[0.0001, 300]", "lifetime")?;
         check_range(self.start_size, &(0.0..=16.0), "[0, 16]", "start_size")?;
         check_lifetime_curve("color_gradient", &self.color_gradient, |key| key.t, |row, key| {

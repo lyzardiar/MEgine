@@ -1,6 +1,8 @@
+use me_base::Vec3;
+use me_physics::{BodyKind, RigidBody3D};
 use me_project::StagingDir;
 use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, save_scene_bin};
-use me_vfx::{ParticleBurst, ParticleSystem3D};
+use me_vfx::{ParticleBurst, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D};
 use serde_json::Value;
 use std::{fs, path::Path, process::Command};
 
@@ -100,4 +102,80 @@ fn particles_3d_report_samples_f0_through_f7_without_changing_capture() {
     println!("F0..F7: counts, culling and F4 capture match (adapter={}, backend={}, driver={}, driver_info={}, format={})",
         report["adapter"], report["backend"], report["driver"], report["driver_info"], report["format"]);
     println!("BLAKE3 fixture={} F4.compared.png={}", blake3::hash(&fs::read(project.join(SCENE)).unwrap()), blake3::hash(&f4_png));
+}
+
+#[test]
+fn particles_3d_report_preserves_shape_cone_and_simulation_space() {
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/particles-3d-report");
+    fs::create_dir_all(&artifacts).unwrap();
+    let fixture = StagingDir::new(&artifacts).unwrap();
+    let project = fixture.path();
+    let record = |id, parent, z| format!(r#"(stable_id: {id}, name: "Record {id}", tag: "", parent_id: {parent:?},
+        translation: (0.0,0.0,{z:.1}), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0))"#);
+    let records = [record(10, None, 0.0), record(11, Some(10), 0.0), record(12, Some(10), 0.0), record(13, None, 0.0), record(101, None, 4.0)].join(",");
+    let mut scene: SceneAsset = ron::from_str(&format!(r#"(schema_version: {SCENE_SCHEMA_VERSION}, name: "Particle Motion", entities: [{records}])"#)).unwrap();
+    scene.entities[0].rotation = [0.0, 0.0, 1.0, 0.0];
+    scene.entities[0].scale = [2.0, 3.0, 1.0];
+    scene.entities[0].rigid_body_3d = Some(RigidBody3D { kind: BodyKind::KinematicPosition, linear_velocity: [6.0, 0.0, 0.0], ..Default::default() });
+    let burst = ParticleSystem3D {
+        seed: 7, looping: false, rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 8 }], ..Default::default()
+    };
+    let boxed = ParticleSystem3D {
+        shape: ParticleShape3D::Box { half_extents: [0.5, 0.25, 0.75] }, start_speed: [0.0; 2], gravity: [0.0, -180.0, 0.0], ..burst.clone()
+    };
+    scene.entities[1].particle_system_3d = Some(ParticleSystem3D { simulation_space: ParticleSimulationSpace::Local, ..boxed.clone() });
+    scene.entities[2].particle_system_3d = Some(boxed);
+    scene.entities[3].rotation = scene.entities[0].rotation;
+    scene.entities[3].particle_system_3d = Some(ParticleSystem3D {
+        shape: ParticleShape3D::Sphere { radius: 0.5 }, start_speed: [6.0; 2], spread_degrees: 30.0, ..burst
+    });
+    scene.entities[4].camera = Some(me_render::Camera3D { clear_flags: me_render::CameraClearFlags::SolidColor, ..Default::default() });
+    save_scene_bin(&project.join(SCENE), &scene).unwrap();
+    capture(project, 3, "motion.png", Some("motion.json"));
+
+    let report = read_report(project, "motion.json");
+    let frames = report["frames"].as_array().unwrap();
+    assert_eq!(frames.len(), 4);
+    for (step, frame) in frames.iter().enumerate().skip(1) {
+        let emitters = frame["emitters"].as_array().unwrap();
+        assert_eq!(emitters.iter().map(|emitter| emitter["entity_id"].as_u64().unwrap()).collect::<Vec<_>>(), [11, 12, 13]);
+        for emitter in emitters {
+            assert_eq!(emitter["alive"], 8, "F{step}: {emitter}");
+            assert!(emitter["diagnostic"].is_null(), "F{step}: {emitter}");
+            assert_eq!(emitter["particles"][0]["age_ticks"], step - 1);
+        }
+        assert_eq!(frame["cameras"], serde_json::json!([{ "entity_id": 101, "submitted_quads": 24 }]), "F{step}");
+    }
+    let center = |frame: usize, emitter: usize, ordinal: usize| {
+        let center = frames[frame]["emitters"][emitter]["particles"][ordinal]["center"].clone();
+        Vec3::from_array(serde_json::from_value(center).unwrap())
+    };
+    let near = |actual: Vec3, expected: Vec3| assert!(actual.distance(expected) < 1e-5, "{actual:?} != {expected:?}");
+    let dt = DT as f32;
+    let time = 2.0 * dt;
+    let gravity_displacement = -180.0 * time * time * 0.5;
+    let mut box_spans_axes = false;
+    let mut sphere_has_offset = false;
+    let mut cone_has_lateral_motion = false;
+    for ordinal in 0..8 {
+        let local_birth = center(1, 0, ordinal);
+        let world_birth = center(1, 1, ordinal);
+        near(local_birth, world_birth);
+        let offset = (local_birth - Vec3::X * (6.0 * dt)).abs();
+        assert!(offset.cmple(Vec3::new(1.00001, 0.75001, 0.75001)).all(), "{offset:?}");
+        box_spans_axes |= offset.min_element() > 1e-5;
+        near(center(3, 0, ordinal) - local_birth, Vec3::new(6.0 * time, -3.0 * gravity_displacement, 0.0));
+        near(center(3, 1, ordinal) - world_birth, Vec3::Y * gravity_displacement);
+
+        let sphere_birth = center(1, 2, ordinal);
+        assert!(sphere_birth.length() <= 0.50001, "{sphere_birth:?}");
+        sphere_has_offset |= sphere_birth.length_squared() > 1e-5;
+        let velocity = (center(2, 2, ordinal) - sphere_birth) / dt;
+        assert!((velocity.length() - 6.0).abs() < 1e-4, "{velocity:?}");
+        assert!(-velocity.y >= 6.0 * 30.0_f32.to_radians().cos() - 1e-4, "{velocity:?}");
+        cone_has_lateral_motion |= velocity.z.abs() > 1e-3;
+    }
+    assert!(box_spans_axes, "box births must use all three axes");
+    assert!(sphere_has_offset, "sphere births must leave the origin");
+    assert!(cone_has_lateral_motion, "cone velocities must leave the rotated axis in depth");
 }

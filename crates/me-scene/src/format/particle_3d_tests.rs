@@ -3,7 +3,7 @@ use crate::transaction::{SceneOp, TransactionBatch, TransactionLog};
 use me_base::AssetGuid;
 use me_ecs::SceneRecordId;
 use me_render::{CameraFollow2D, RuntimeEntityBinding, SceneEntityBinding};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleSeed, ParticleSizeKey, ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleColorKey, ParticleSeed, ParticleShape3D, ParticleSimulationSpace, ParticleSizeKey, ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
 use std::path::Path;
 
 #[test]
@@ -75,6 +75,10 @@ fn author_settings() -> SerializedParticleSystem3D {
         sprite_slice_id: 23,
         blend_mode: ParticleBlendMode::Additive,
         max_particles: 47,
+        shape: ParticleShape3D::Box { half_extents: [0.25, 0.5, 0.75] },
+        spread_degrees: 25.0,
+        simulation_space: ParticleSimulationSpace::Local,
+        gravity: [0.0, -3.0, 1.0],
     }
 }
 
@@ -166,4 +170,63 @@ fn a_running_particle_session_does_not_change_saved_or_snapshot_data() {
     let restored = try_restore_scene_snapshot(&mut world, &before).unwrap()[&emitter.to_bits()];
     assert_eq!(world.get::<SerializedParticleSystem3D>(restored), Some(&authored));
     assert!(!world.contains_resource::<ParticleRuntime3D>());
+}
+
+#[test]
+fn particle_3d_legacy_ron_defaults_omitted_emitter_fields() {
+    let legacy = r#"(
+        schema_version: 94,
+        name: "Legacy emitter",
+        entities: [(
+            stable_id: 19, name: "Emitter", tag: "", parent_id: None,
+            translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            particle_system_3d: Some((duration: 2.5, seed: 317, direction: (0.0, 0.6, 0.8), max_particles: 95)),
+        )],
+    )"#;
+    let scene = decode_scene_ron(legacy).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    let particle = scene.entities[0].particle_system_3d.as_ref().unwrap();
+    assert_eq!((particle.duration, particle.seed, particle.direction, particle.max_particles), (2.5, 317, [0.0, 0.6, 0.8], 95));
+    assert_eq!(
+        (&particle.shape, particle.spread_degrees, particle.simulation_space, particle.gravity),
+        (&ParticleShape3D::Point, 0.0, ParticleSimulationSpace::World, [0.0; 3]),
+    );
+}
+
+#[test]
+fn particle_3d_prefab_tracks_and_reverts_each_emitter_field() {
+    use crate::prefab_diff::{PrefabDifferenceKind, copy_prefab_field, diff_prefab_instance, track_prefab_edits};
+
+    let (mut world, _) = author_world(&author_settings());
+    let source = capture_scene_document(&mut world, "Source").entities.remove(0);
+    let mut before = source.clone();
+    before.prefab_link = Some(crate::SerializedPrefabLink {
+        source: Default::default(), instance_root_id: 19, source_entity_id: 19, overridden_fields: Default::default(),
+    });
+    let mut after = before.clone();
+    let particle = after.particle_system_3d.as_mut().unwrap();
+    particle.shape = ParticleShape3D::Sphere { radius: 2.0 };
+    particle.spread_degrees = 75.0;
+    particle.simulation_space = ParticleSimulationSpace::World;
+    particle.gravity = [1.0, -5.0, 2.0];
+
+    let refs = [(19, 19)].into_iter().collect();
+    let differences = diff_prefab_instance(&after, Some(&source), &refs).unwrap();
+    let changed = track_prefab_edits(&before, &after, Some(&source), &refs).unwrap();
+    let expected = ["shape", "spread_degrees", "simulation_space", "gravity"].map(|field| format!("particle_system_3d.{field}"));
+    assert!(changed.has_effective_change);
+    assert_eq!(changed.overridden_fields, expected.into_iter().collect());
+    assert_eq!(differences.len(), 4);
+    let field = "particle_system_3d.shape".parse().unwrap();
+    for difference in differences {
+        assert_eq!(difference.kind, PrefabDifferenceKind::Field);
+        let mut instance = after.clone();
+        copy_prefab_field(&mut instance, &source, &refs, &difference.field).unwrap();
+        assert_eq!(diff_prefab_instance(&instance, Some(&source), &refs).unwrap().len(), 3);
+        if difference.field == field {
+            let reverted = instance.particle_system_3d.as_ref().unwrap();
+            assert_eq!(reverted.shape, author_settings().shape);
+            assert_eq!((reverted.spread_degrees, reverted.simulation_space, reverted.gravity), (75.0, ParticleSimulationSpace::World, [1.0, -5.0, 2.0]));
+        }
+    }
 }

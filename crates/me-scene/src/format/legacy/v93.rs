@@ -111,7 +111,7 @@ fn mscene93_upgrades_two_slot_mesh_textures_to_four_slots() {
     let mesh = row.mesh.as_ref().unwrap();
     assert_eq!((mesh.albedo_tex, mesh.normal_tex, mesh.orm_tex, mesh.emissive_tex), (0, 0, 7, 6));
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE94"));
+    assert!(saved.starts_with(b"MSCENE95"));
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     bytes[..8].copy_from_slice(SCENE_BIN_MAGIC);
     assert!(decode_scene_bin(&bytes).is_err());

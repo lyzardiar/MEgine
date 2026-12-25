@@ -56,7 +56,7 @@ mod tests {
         let mut mixed = scene.clone();
         mixed.entities[0].mesh.as_mut().unwrap().normal_tex = 35;
         let bytes = crate::format::encode_scene_bin(&mixed).unwrap();
-        assert!(bytes.starts_with(b"MSCENE94"));
+        assert!(bytes.starts_with(b"MSCENE95"));
         assert_eq!(crate::format::decode_scene_bin(&bytes).unwrap(), scene);
         let restored = restore_scene_snapshot(&mut world, &mixed)[&scene.entities[0].stable_id];
         assert_eq!(world.get::<MaterialMaps>(restored), Some(&maps));

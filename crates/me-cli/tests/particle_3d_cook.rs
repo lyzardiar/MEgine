@@ -59,6 +59,11 @@ fn particle_3d_cook_packages_sprite_region_and_preserves_output_on_invalid_refer
     particle.sprite_guid = Some(key.guid);
     particle.sprite_path = stale_path.into();
     particle.sprite_slice_id = key.slice_id;
+    particle.shape = ron::from_str("Sphere(radius: 1.25)").unwrap();
+    particle.spread_degrees = 37.0;
+    particle.simulation_space = ron::from_str("Local").unwrap();
+    particle.gravity = [0.25, -9.5, 2.0];
+    let authored = particle.clone();
     save_scene_ron(&scene_file, &scene).unwrap();
     let cooked = cook();
     assert!(cooked.status.success(), "{}", String::from_utf8_lossy(&cooked.stderr));
@@ -77,6 +82,18 @@ fn particle_3d_cook_packages_sprite_region_and_preserves_output_on_invalid_refer
     let published = [package.join("build-manifest.ron"), archive, source.path.clone(), AssetMeta::sidecar_path(&source.path),
         SpriteAtlasCatalog::index_path(&package), page, SpriteAtlasCatalog::index_path(&project)]
         .map(|path| { let bytes = fs::read(&path).unwrap(); (path, bytes) });
+    let assert_rejected = |additional_context: &[&str]| {
+        for (command, result) in [("cook --clean", cook()), ("build --target windows", build())] {
+            let error = String::from_utf8_lossy(&result.stderr).replace('\\', "/");
+            assert_eq!(result.status.code(), Some(1), "{command}: {error}");
+            for context in [scene_path, "entity 41 (Billboard Emitter)", "ParticleSystem3D"].into_iter().chain(additional_context.iter().copied()) {
+                assert!(error.contains(context), "{command} missing {context:?}: {error}");
+            }
+            for (file, bytes) in &published {
+                assert!(fs::read(file).unwrap().as_slice() == bytes, "{command} modified {}", file.display());
+            }
+        }
+    };
 
     for (guid, path, slice, reason) in [
         (None, stale_path, 0, "missing Sprite source or sidecar"),
@@ -87,15 +104,21 @@ fn particle_3d_cook_packages_sprite_region_and_preserves_output_on_invalid_refer
         particle.sprite_path = path.into();
         particle.sprite_slice_id = slice;
         save_scene_ron(&scene_file, &scene).unwrap();
-        for (command, result) in [("cook --clean", cook()), ("build --target windows", build())] {
-            let error = String::from_utf8_lossy(&result.stderr).replace('\\', "/");
-            assert_eq!(result.status.code(), Some(1), "{command}: {error}");
-            for context in [scene_path, "entity 41 (Billboard Emitter)", "ParticleSystem3D", path, reason] {
-                assert!(error.contains(context), "{command} missing {context:?}: {error}");
-            }
-            for (file, bytes) in &published {
-                assert!(fs::read(file).unwrap().as_slice() == bytes, "{command} modified {}", file.display());
-            }
-        }
+        assert_rejected(&[path, reason]);
+    }
+    for (shape, spread, gravity, field, bounds) in [
+        ("Sphere(radius: -1.0)", 37.0, authored.gravity, "shape.radius", "[0, 1024]"),
+        ("Box(half_extents: (1.0, 1025.0, 1.0))", 37.0, authored.gravity, "shape.half_extents[1]", "[0, 1024]"),
+        ("Sphere(radius: 1.25)", 181.0, authored.gravity, "spread_degrees", "[0, 180]"),
+        ("Sphere(radius: 1.25)", 37.0, [0.25, -9.5, -1001.0], "gravity[2]", "[-1000, 1000]"),
+    ] {
+        let mut particle = authored.clone();
+        particle.shape = ron::from_str(shape).unwrap();
+        particle.spread_degrees = spread;
+        particle.gravity = gravity;
+        scene.entities[0].particle_system_3d = Some(particle);
+        // Write malformed author data so the production CLI exercises its own validation.
+        fs::write(&scene_file, ron::to_string(&scene).unwrap()).unwrap();
+        assert_rejected(&[field, bounds]);
     }
 }
