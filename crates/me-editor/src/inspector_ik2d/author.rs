@@ -6,7 +6,11 @@ use me_ecs::{LocalTransform, ParentEntity, World, WorldTransform};
 use me_render::{SpriteRenderer, sprite_ik::{SpriteIkReadout2D, validate_ik_chain}, sprite_skin::{ResolvedSpriteRig2D, SpriteRigAssets2D, SpriteSkinPose2D}};
 use me_scene::{SceneName, SceneOp, SerializedSpriteIk2D, TransactionBatch};
 
-pub(super) enum Upstream<'a> { MissingSkin, Disabled, Unassigned, Suspended, Ready(&'a ResolvedSpriteRig2D) }
+pub(super) enum Upstream<'a> { MissingSkin, Disabled, Unassigned, Suspended, Ready(&'a std::sync::Arc<ResolvedSpriteRig2D>) }
+
+pub(super) fn can_add(ik: &SpriteIk2D) -> bool {
+    ik.solvers.len() < MAX_IK_SOLVERS_PER_SKIN && ik.next_solver_id < u32::MAX && ik.solvers.iter().all(|chain| chain.id < u32::MAX - 1)
+}
 
 pub(super) fn upstream(world: &World, host: Entity) -> Upstream<'_> {
     let Some(skin) = world.get::<SpriteSkin2D>(host) else { return Upstream::MissingSkin };
@@ -140,8 +144,18 @@ pub(crate) struct TargetRequest {
 pub(crate) fn target_request(world: &World, host: Entity, cid: u32) -> Option<TargetRequest> {
     let chain = world.get::<SpriteIk2D>(host)?.solvers.iter().find(|chain| chain.id == cid)?;
     let [_, _, tip] = matrices(world, host, rig(world, host)?, chain, true)?;
+    target_at(world, host, chain, tip)
+}
+
+impl TargetRequest {
+    pub(super) fn create(self) -> SceneOp {
+        SceneOp::CreateSpriteIkTarget2D { host_bits: self.host.to_bits(), solver_id: self.cid, name: self.name, local: self.local }
+    }
+}
+
+pub(super) fn target_at(world: &World, host: Entity, chain: &TwoBoneIkChain2D, tip: Mat4) -> Option<TargetRequest> {
     let plane = host_plane(world, host)?;
-    if determinant(plane).abs() < 1e-8 { return None; }
+    if !plane.is_finite() || determinant(plane).abs() < 1e-8 { return None; }
     let tip = plane * tip;
     let parent = world.get::<ParentEntity>(host).map(|parent| parent.0);
     let inverse = match parent {
@@ -151,7 +165,7 @@ pub(crate) fn target_request(world: &World, host: Entity, cid: u32) -> Option<Ta
     let position = inverse.transform_point3(tip.w_axis.truncate());
     let axis = inverse.transform_vector3(tip.x_axis.truncate()).truncate();
     if !position.is_finite() || !axis.is_finite() || axis.length_squared() < 1e-12 { return None; }
-    Some(TargetRequest { host, cid, #[cfg(test)] parent, name: format!("{}_{}_Target", name(world, host), chain.name),
+    Some(TargetRequest { host, cid: chain.id, #[cfg(test)] parent, name: format!("{}_{}_Target", name(world, host), chain.name),
         local: LocalTransform::from_trs(position, Quat::from_rotation_z(axis.y.atan2(axis.x)), Vec3::ONE) })
 }
 

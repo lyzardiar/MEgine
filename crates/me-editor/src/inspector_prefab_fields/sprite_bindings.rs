@@ -4,7 +4,7 @@ pub(super) const SOLVERS: &str = "sprite_ik_2d.solvers";
 pub(super) const FIELDS: &[(&str, &[&str])] = &[
     ("sprite_ik_2d.enabled", &["Chk_Ik2dEnabled"]),
     ("sprite_ik_2d.weight", &["Input_IkGlobalWeight", "Slider_IkGlobalWeight", "Input_IkGlobalWeight::readOnly"]),
-    (SOLVERS, &["Btn_IkAddChain"]),
+    (SOLVERS, &["Btn_IkAddChain", "Btn_IkFromTip"]),
     ("sprite_skin_2d.enabled", &["Chk_Skin2dEnabled", "Chk_Skin2dEnabled::readonly"]),
     ("sprite_skin_2d.binding", &["Slot_Skin2dRig", "SkinSwapMode", "SkinSwapGroupRoot", "SkinSwapCategory", "SkinSwapAuthorPart"]),
     ("shared_sprite_skeleton_2d.library", &["SkinSwapLibrary"]),

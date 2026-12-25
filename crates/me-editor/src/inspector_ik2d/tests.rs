@@ -9,6 +9,20 @@ use me_scene::{SceneName, TransactionLog};
 #[cfg(test)]
 #[path = "tests/target_menu.rs"]
 mod target_menu;
+mod from_tip;
+
+fn rig_fixture(name: &str) -> (App, EditorState, Entity) {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.new_2d_scene(&mut app);
+    state.project_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_owned();
+    state.assets_root = state.project_root.join("assets");
+    let host = app.world.spawn((SceneName("Arm".into()), LocalTransform::IDENTITY, SpriteRenderer::default(), SpriteIk2D::default())).id();
+    state.select_entity(Some(host), &app);
+    let rig = state.assets_root.join(format!("sprite-ik-2d/Rigs/{name}.spriterig.ron"));
+    assert!(crate::inspector_skin2d::drop_rig(&mut state, &mut app, host, &rig));
+    (app, state, host)
+}
 
 fn invoke(app: &mut App, state: &mut EditorState, id: &str) {
     assert!(handle_unity_command(id, state, app, None), "{id}");

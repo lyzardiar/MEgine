@@ -117,6 +117,29 @@ pub(super) fn create(ed: &mut Verification, evidence: &Evidence) -> VerifyResult
     evidence.state(ed, reopened, "saved_and_reopened")
 }
 
+pub(super) fn from_tip(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
+    let host = open(ed, "K1_ThreeJointFree")?;
+    let previous = target(ed, host);
+    expand_ik(ed)?;
+    inspect(ed, "Btn_IkChainDelete_1")?;
+    ensure(ik(ed, host).solvers.is_empty(), "delete did not clear the original solver")?;
+    let before = history(ed).0;
+    inspect(ed, "Btn_IkFromTip")?;
+    choice(ed, evidence, "#3 Tip")?;
+    let chain = ik(ed, host).solvers.first().ok_or("chain not created")?;
+    ensure(history(ed).0 == before + 1 && chain.root_joint_id == 1 && chain.mid_joint_id == 2
+        && chain.effector == IkEffector2D::Joint { tip_joint_id: 3 }, "tip choice did not author its two ancestors in one edit")?;
+    let goal = target(ed, host);
+    let saved = super::super::capture_binding(ed, host).ok_or("new target was not bound")?;
+    ensure(previous != goal && ed.app.world.get_entity(previous).is_ok(), "creating a new chain reused or removed the previous goal")?;
+    evidence.state(ed, host, "from_tip")?;
+    select(ed, host)?;
+    evidence.undo(ed)?;
+    ensure(history(ed).0 == before && ik(ed, host).solvers.is_empty() && ed.app.world.get_entity(goal).is_err(), "undo left a chain or target")?;
+    key(ed, KeyCode::KeyY, CTRL);
+    ensure(super::super::capture_binding(ed, host).as_ref() == Some(&saved), "redo changed the binding or target ID")
+}
+
 pub(super) fn narrow(ed: &mut Verification, evidence: &Evidence) -> VerifyResult {
     let host = open(ed, "K5_TargetMissing")?;
     skinning_2d::layout(ed, 200.0, false, "timeline");

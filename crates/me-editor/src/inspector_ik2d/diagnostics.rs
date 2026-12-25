@@ -30,10 +30,14 @@ pub(super) fn written(chain: &TwoBoneIkChain2D) -> [Option<u32>; 3] {
     [Some(chain.root_joint_id), Some(chain.mid_joint_id), tip]
 }
 
+pub(super) fn reserved_joints(rig: &ResolvedSpriteRig2D, ik: &SpriteIk2D, skip: Option<usize>) -> HashSet<u32> {
+    ik.solvers.iter().enumerate().filter(|(slot, chain)| {
+        Some(*slot) != skip && chain.enabled && validate_ik_chain(rig, chain).is_ok()
+    }).flat_map(|(_, chain)| written(chain).into_iter().flatten()).collect()
+}
+
 fn repair_bind(world: &World, host: Entity, rig: &ResolvedSpriteRig2D, ik: &SpriteIk2D, index: usize) -> Option<TwoBoneIkChain2D> {
-    let reserved: std::collections::HashSet<_> = ik.solvers.iter().enumerate().filter(|(slot, chain)| {
-        *slot != index && chain.enabled && validate_ik_chain(rig, chain).is_ok()
-    }).flat_map(|(_, chain)| written(chain).into_iter().flatten()).collect();
+    let reserved = reserved_joints(rig, ik, Some(index));
     rig.asset().skeleton.joints.iter().find_map(|joint| {
         let parent = joint.parent_id?;
         if reserved.contains(&parent) || reserved.contains(&joint.id) { return None; }

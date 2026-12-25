@@ -3,15 +3,7 @@ use crate::menu_engine::MenuEntry;
 use winit::keyboard::KeyCode;
 
 fn target_fixture() -> (App, EditorState, Entity) {
-    let mut app = crate::build_editor_app(true);
-    let mut state = EditorState::default();
-    state.new_2d_scene(&mut app);
-    state.project_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap().to_owned();
-    state.assets_root = state.project_root.join("assets");
-    let host = app.world.spawn((SceneName("Arm".into()), LocalTransform::IDENTITY, SpriteRenderer::default(), SpriteIk2D::default())).id();
-    state.select_entity(Some(host), &app);
-    let rig = state.assets_root.join("sprite-ik-2d/Rigs/TwoJointArm.spriterig.ron");
-    assert!(crate::inspector_skin2d::drop_rig(&mut state, &mut app, host, &rig));
+    let (mut app, mut state, host) = rig_fixture("TwoJointArm");
     invoke(&mut app, &mut state, "Btn_IkAddChain");
     (app, state, host)
 }
@@ -117,6 +109,17 @@ fn check_joint_pages(app: &mut App, state: &mut EditorState, host: Entity) {
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), depth + 1);
     state.undo(app).unwrap();
     assert_eq!(author::snapshot(&app.world, app.world.get::<SpriteIk2D>(host).unwrap()), saved);
+
+    // A wrist can have children. It must still be available as the end of a limb.
+    invoke(app, state, "Btn_IkFromTip");
+    let tip = "IkChoice_Btn_IkFromTip_12";
+    invoke(app, state, tip);
+    assert_eq!(app.world.resource::<TransactionLog>().undo_len(), depth);
+    invoke(app, state, "CanvasPickerNext");
+    invoke(app, state, tip);
+    let chain = &app.world.get::<SpriteIk2D>(host).unwrap().solvers[1];
+    assert_eq!((chain.root_joint_id, chain.mid_joint_id, chain.effector), (10, 11, IkEffector2D::Joint { tip_joint_id: 12 }));
+    assert!(chain.target.resolve_target(&app.world).is_some());
 }
 
 #[test]

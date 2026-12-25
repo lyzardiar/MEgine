@@ -2,6 +2,7 @@
 mod author;
 mod commands;
 mod diagnostics;
+mod from_tip;
 #[cfg(test)]
 mod tests;
 pub(crate) mod input;
@@ -25,7 +26,7 @@ use std::collections::HashSet;
 pub(crate) struct UiState {
     folded: HashSet<(Entity, u32)>,
     search: String,
-    picker_owner: Option<Entity>,
+    picker_owner: Option<(Entity, std::sync::Weak<ResolvedSpriteRig2D>)>,
     drop_feedback: Option<(Entity, u32, bool)>,
     session: Option<input::Session>,
 }
@@ -191,7 +192,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     labeled_toggle(ui.tree, state, body, "Chk_Ik2dShowGizmos", "Show IK Gizmos", state.ik2d_show_gizmos, width);
     ui.separator(body, width);
     let rig = draw_upstream(&mut ui, body, author::upstream(world, host), width);
-    let can_add = edit && rig.is_some() && ik.solvers.len() < MAX_IK_SOLVERS_PER_SKIN && ik.next_solver_id < u32::MAX;
+    let can_add = edit && rig.is_some() && author::can_add(ik);
     let count = format!("Solvers (Serial): {} / {MAX_IK_SOLVERS_PER_SKIN}", ik.solvers.len());
     let at_cap = ik.solvers.len() >= MAX_IK_SOLVERS_PER_SKIN;
     let add_text = if at_cap { "Max 16 solvers reached" } else { "+ Add IK Chain" };
@@ -202,6 +203,10 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
         let row = ui.row(body, "SpriteIk2D::solvers", width);
         ui.label(row, "SpriteIk2D::count", &count, pk::MUTED, width - 96.0);
         ui.button(row, "Btn_IkAddChain", add_text, 92.0, can_add);
+    }
+    if rig.is_some() && !at_cap {
+        let label = if author::can_add(ik) { "+ Chain and Target from Tip…" } else { "No solver IDs available" };
+        ui.button(body, commands::FROM_TIP, label, width, can_add);
     }
     if ik.solvers.len() > MAX_IK_SOLVERS_PER_SKIN { ui.banner(body, "Banner_IkSolverCapExceeded", "Only the first 16 solvers execute.", pk::WARN, width); }
     if rig.is_some() && diagnostics::degenerate(world, host, ik) {
