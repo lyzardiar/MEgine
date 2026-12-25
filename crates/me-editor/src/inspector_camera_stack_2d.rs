@@ -83,7 +83,7 @@ fn live(world: &World, binding: RuntimeEntityBinding) -> Option<Entity> {
 
 fn name(world: &World, entity: Entity) -> &str { world.get::<SceneName>(entity).map_or("Camera", |name| name.0.as_str()) }
 
-fn overlay_in_use(world: &World, entity: Entity) -> bool {
+pub(crate) fn overlay_in_use(world: &World, entity: Entity) -> bool {
     world.try_query::<&CameraStack2D>().is_some_and(|mut stacks| stacks.iter(world).any(|s| s.overlays.iter().any(|row| live(world, row.camera) == Some(entity))))
 }
 

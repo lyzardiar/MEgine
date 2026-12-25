@@ -463,6 +463,9 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
         return true;
     }
     if !targets.iter().all(|&t| editable(state, t, kind)) { return true; }
+    if name == "CompCtx_Paste" && kind != Kind::Transform && super::components::handles(kind) {
+        return super::components::context(state, app, e, name);
+    }
     match name {
         "CompCtx_ResetPosition" | "CompCtx_ResetRotation" | "CompCtx_ResetScale" if kind == Kind::Transform => {
             super::transforms::edit(state, app, name, |mut tr| {

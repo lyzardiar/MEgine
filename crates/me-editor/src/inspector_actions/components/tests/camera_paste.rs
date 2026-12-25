@@ -21,6 +21,51 @@ fn paste_camera(state: &mut EditorState, app: &mut App, target: Entity) {
 }
 
 #[test]
+fn clipboard_batch_validates_every_camera_role_before_pasting() {
+    use crate::selection::Selection;
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    let initial = Camera3D { active: true, projection: CameraProjection::Orthographic, ..Default::default() };
+    let value = Camera3D { orthographic_size: 7.25, far: 257.0, ..initial };
+    let free = app.world.spawn((LocalTransform::IDENTITY, initial)).id();
+    let follow = app.world.spawn((LocalTransform::IDENTITY, initial, CameraFollow2D::default())).id();
+    let rig = app.world.spawn((LocalTransform::IDENTITY, initial, VirtualCameraRig2D::default())).id();
+    let base = app.world.spawn((LocalTransform::IDENTITY, initial, CameraStack2D::default())).id();
+    let before = history(&app);
+    for (other, invalid) in [
+        (follow, Camera3D { projection: CameraProjection::Perspective, ..value }),
+        (rig, Camera3D { projection: CameraProjection::Perspective, ..value }),
+        (base, Camera3D { near: 8.0, far: 3.0, ..value }),
+        (base, Camera3D { orthographic_size: 0.0, ..value }),
+        (base, Camera3D { active: false, ..value }),
+    ] {
+        let source = app.world.spawn((LocalTransform::IDENTITY, invalid)).id();
+        copy_camera(&mut state, &mut app, source);
+        state.select_entities(Selection::group(vec![free, other]), &app);
+        state.scene_dirty = false;
+        command(&mut state, &mut app, CompKind::Camera, "CompCtx_Paste");
+        assert_eq!(history(&app), before, "{invalid:?}");
+        assert!(!state.scene_dirty);
+        for e in [free, other] { assert_eq!(app.world.get::<Camera3D>(e), Some(&initial)); }
+    }
+    let source = app.world.spawn((LocalTransform::IDENTITY, value)).id();
+    copy_camera(&mut state, &mut app, source);
+    let group = [free, follow, rig, base];
+    state.select_entities(Selection::group(group.to_vec()), &app);
+    state.locked_entities.insert(base.to_bits());
+    command(&mut state, &mut app, CompKind::Camera, "CompCtx_Paste");
+    state.locked_entities.clear();
+    assert_eq!(history(&app), before);
+    for _ in 0..2 { command(&mut state, &mut app, CompKind::Camera, "CompCtx_Paste"); }
+    assert_eq!(history(&app), before + 1);
+    for e in group { assert_eq!(app.world.get::<Camera3D>(e), Some(&value)); }
+    state.undo(&mut app).unwrap();
+    for e in group { assert_eq!(app.world.get::<Camera3D>(e), Some(&initial)); }
+    state.redo(&mut app).unwrap();
+    for e in group { assert_eq!(app.world.get::<Camera3D>(e), Some(&value)); }
+}
+
+#[test]
 fn audit_route_camera_paste_values_preserves_2d_roles_and_rejects_conflicts() {
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();

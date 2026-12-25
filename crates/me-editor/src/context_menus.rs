@@ -259,9 +259,9 @@ pub fn build_component_context_menu(state: &EditorState, app: &me_app::App) -> V
     let can_remove = reason.is_empty() && !matches!(kind, CompKind::Transform | CompKind::Material);
     let can_reset = editable && (kind != CompKind::AudioListener || targets.iter().any(|&entity| app.world.get::<me_audio::AudioListener>(entity).is_some_and(|listener| !listener.enabled)));
     let can_copy = owner_current && targets.len() == 1 && multi_components::supports(kind);
-    let can_paste = editable && if multiple || !components::handles(kind) && kind != CompKind::AudioSource {
-        state.copied_multi_component.as_ref().is_some_and(|(source, _)| *source == kind)
-    } else if kind == CompKind::AudioSource { state.audio.copied_source.is_some() } else { components::can_paste(state, kind) };
+    let can_paste = editable && if components::handles(kind) { components::can_paste(state, kind) }
+        else if !multiple && kind == CompKind::AudioSource { state.audio.copied_source.is_some() }
+        else { state.copied_multi_component.as_ref().is_some_and(|(source, _)| *source == kind) };
     let paste_new = if owner_current && let Some(source) = components::paste_as_new::batch_kind(state, app) {
         item_ex("CompCtx_PasteNew", Some(ic::CLIPBOARD), format!("Paste {} As New", source.label()), "", true, false)
     } else { components::paste_as_new::entry(state, app) };

@@ -77,6 +77,7 @@ pub(crate) fn set_context(state: &mut EditorState, kind: CompKind) {
 }
 
 pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
+    if state.inspected_entities().len() > 1 && state.copied_multi_component.is_none() { return false; }
     match (kind, state.copied_component.as_ref()) {
         (CompKind::Transform, _) => state.copied_transform.is_some(),
         (CompKind::Camera, Some(Clipboard::Camera(_)))
@@ -168,10 +169,9 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
     let current = *app.world.get::<Camera3D>(entity).ok_or("Missing Camera")?;
     let entity_bits = entity.to_bits();
     let base = app.world.get::<CameraStack2D>(entity).is_some();
-    let links = stack_links(app, entity);
     if action == "CompCtx_Remove" {
         let mut ops = Vec::new();
-        for (owner, stack) in links {
+        for (owner, stack) in stack_links(app, entity) {
             if !blocked(state, app, owner).is_empty() {
                 return Err("A camera stack using this camera is locked. Unlock it first.");
             }
@@ -185,18 +185,18 @@ fn camera_ops(state: &EditorState, app: &mut App, entity: Entity, action: &str) 
         return Ok(ops);
     }
     // Keep the routing components on the destination. A settings paste cannot detach a stack.
-    let constrained = base || !links.is_empty() || app.world.get::<CameraFollow2D>(entity).is_some()
+    let overlay = crate::inspector_camera_stack_2d::overlay_in_use(&app.world, entity);
+    let constrained = base || overlay || app.world.get::<CameraFollow2D>(entity).is_some()
         || app.world.get::<me_render::VirtualCameraRig2D>(entity).is_some();
     let next = if action == "CompCtx_Paste" {
         let Some(Clipboard::Camera(camera)) = state.copied_component.clone() else { return Err("Copy a Camera first"); };
         if constrained && camera.projection != CameraProjection::Orthographic
-            || !links.is_empty() && (!camera.active || camera.pixel_perfect_2d.is_some()) {
+            || overlay && (!camera.active || camera.pixel_perfect_2d.is_some())
+            || base && state.inspected_entities().len() > 1 && !camera.active {
             return Err("Copied settings conflict with this 2D camera's projection or overlay role");
         }
-        if (base || !links.is_empty())
-            && !crate::inspector_camera_stack_2d::valid_orthographic_clip(&camera)
-        {
-            return Err("Copied Camera has an invalid orthographic size or clip range for this 2D camera stack");
+        if constrained && !crate::inspector_camera_stack_2d::valid_orthographic_clip(&camera) {
+            return Err("Copied Camera has an invalid orthographic size or clip range for this 2D camera");
         }
         camera
     } else {
@@ -301,25 +301,30 @@ pub(super) fn context(state: &mut EditorState, app: &mut App, entity: Entity, ac
     if !matches!(action, "CompCtx_Reset" | "CompCtx_Remove" | "CompCtx_Copy" | "CompCtx_Paste") { return false; }
     let Some(kind) = state.context_comp.filter(|kind| handles(*kind)) else { return false; };
     if action == "CompCtx_Copy" { copy(state, app, entity, kind); return true; }
-    let reason = blocked(state, app, entity);
-    if !reason.is_empty() { state.log("WARN", reason); return true; }
     if action == "CompCtx_Paste" && !can_paste(state, kind) { return true; }
     if kind == CompKind::Transform {
+        let reason = blocked(state, app, entity);
+        if !reason.is_empty() { state.log("WARN", reason); return true; }
         if action == "CompCtx_Reset" { state.edit_transform(app, entity, |t| *t = LocalTransform::IDENTITY, "reset_transform"); }
         if action == "CompCtx_Paste" && let Some(value) = state.copied_transform {
             state.edit_transform(app, entity, |t| *t = value, "paste_transform");
         }
         return true;
     }
-    match edits(state, app, entity, kind, action) {
-        Ok(ops) => {
-            let verb = match action { "CompCtx_Reset" => "Reset", "CompCtx_Paste" => "Paste", _ => "Remove" };
-            let label = format!("{verb} {}", kind.label());
-            if state.commit_tx(app, TransactionBatch { label, ops }).is_some() && kind == CompKind::Camera {
-                super::camera::clear_pixel_cache(app, entity);
-            }
+    let targets = state.inspected_entities();
+    let mut ops = Vec::with_capacity(targets.len());
+    for &target in targets {
+        let reason = blocked(state, app, target);
+        if !reason.is_empty() { state.log("WARN", reason); return true; }
+        match edits(state, app, target, kind, action) {
+            Ok(edits) => ops.extend(edits),
+            Err(reason) => { state.log("WARN", reason); return true; }
         }
-        Err(reason) => state.log("WARN", reason),
+    }
+    let verb = match action { "CompCtx_Reset" => "Reset", "CompCtx_Paste" => "Paste", _ => "Remove" };
+    let label = format!("{verb} {}", kind.label());
+    if state.commit_tx(app, TransactionBatch { label, ops }).is_some() && kind == CompKind::Camera {
+        for &target in state.inspected_entities() { super::camera::clear_pixel_cache(app, target); }
     }
     true
 }

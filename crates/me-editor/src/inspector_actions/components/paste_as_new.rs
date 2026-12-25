@@ -40,11 +40,8 @@ pub(in super::super) fn begin_copy(state: &mut EditorState, kind: CompKind) {
 pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kind: CompKind) {
     begin_copy(state, kind);
     let world = &app.world;
-    let unavailable = if state.is_playing
-        || state.is_paused
-        || state.script_debug.paused.is_some()
-        || world.get::<TransientSceneEntity>(owner).is_some()
-    {
+    let authored = !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && world.get::<TransientSceneEntity>(owner).is_none();
+    let unavailable = if !authored {
         Some("Copy an authored component in Edit mode")
     } else if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer)
         && (world.get::<SkinnedMesh3D>(owner).is_some()
@@ -55,7 +52,7 @@ pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kin
     } else {
         None
     };
-    state.copied_multi_component = unavailable.is_none().then(|| super::super::multi_components::Value::read(app, owner, kind)).flatten().map(|value| (kind, value));
+    state.copied_multi_component = authored.then(|| super::super::multi_components::Value::read(app, owner, kind)).flatten().map(|value| (kind, value));
     let runtime_only_clip = kind == CompKind::AudioSource && world.get::<me_audio::AudioSource>(owner).is_some_and(|source| !source.clip_id.is_empty())
         && state.audio.copied_source.as_ref().is_some_and(|value| value.clip == me_audio::AudioClipRef::None);
     let clipboard = &mut state.component_paste_new;
