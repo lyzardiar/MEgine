@@ -202,6 +202,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     let is_static = header::common(state, app, header::is_static);
     let start = tree.get(content).unwrap().children.len();
     let hdr = kit::row(tree, "InspNameRow", 34.0, 3.0, [8.0, 10.0]);
+    tree.get_mut(hdr).unwrap().style.fill_color = crate::inspector_style::HEADER;
     let act_cb = checkbox_value(tree, "InspActiveToggle", active, !locked);
     tree.get_mut(act_cb).unwrap().accessible_label = Some("Active".into());
     tree.add_child(hdr, act_cb);
@@ -267,6 +268,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         None => transforms::MIXED.into(),
     };
     let meta = kit::row(tree, "InspTagLayerRow", 30.0, 6.0, [10.0, 10.0]);
+    tree.get_mut(meta).unwrap().style.fill_color = crate::inspector_style::HEADER;
     let tl = kit::text(tree, "InspTag::l", "Tag", 11.5, pk::TEXT, FontKind::Sans, None);
     let tf = picker_field(tree, state, "InspTagPick", None, tag_str, state.open_menu == OpenMenu::TagPick);
     let ll = kit::text(tree, "InspLayer::l", "Layer", 11.5, pk::TEXT, FontKind::Sans, None);
@@ -280,6 +282,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     tree.add_child(content, meta);
     let layer_row = if w < 260.0 {
         let row = kit::row(tree, "InspPhysicsLayerRow", 28.0, 6.0, [10.0, 10.0]);
+        tree.get_mut(row).unwrap().style.fill_color = crate::inspector_style::HEADER;
         tree.add_child(content, row);
         row
     } else { meta };
@@ -470,22 +473,21 @@ fn add_button(tree: &mut UiTree, state: &EditorState, content: UiNodeId, w: f32)
     let sep = kit::hline(tree, "InspAddSep");
     tree.get_mut(sep).unwrap().style.fill_color = crate::inspector_style::EDGE;
     tree.add_child(content, sep);
-    let wrap = kit::row(tree, "InspAddWrap", 50.0, 0.0, [14.0, 14.0]);
+    let wrap = kit::row(tree, "InspAddWrap", 42.0, 0.0, [14.0, 14.0]);
     tree.set_style(wrap, UiStyle { justify: Some(Align::Center), ..tree.get(wrap).unwrap().style });
-    let highlight = state.hovered == "OpenAddCompBtn" || state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn");
+    let open_or_flash = state.open_menu == OpenMenu::AddComponent || state.script_ui.flashing("OpenAddCompBtn");
+    let highlight = state.hovered == "OpenAddCompBtn" || open_or_flash;
     let add = tree.spawn(
         "OpenAddCompBtn",
         WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle {
-            direction: FlexDir::Row, width: Some((w - 30.0).clamp(100.0, 230.0)), height: Some(28.0), gap: 6.0,
-            corner_radius: 3.0, border_width: 1.0, border_color: if highlight { pk::PINK } else { crate::inspector_style::OUTLINE },
-            fill_color: if highlight { crate::inspector_style::HEADER_HOVER } else { crate::inspector_style::PICKER },
+            direction: FlexDir::Row, width: Some((w - 30.0).clamp(100.0, 230.0)), height: Some(24.0), gap: 0.0,
+            corner_radius: 3.0, border_width: 1.0, border_color: if open_or_flash { pk::ACCENT } else { pk::BTN_BORDER },
+            fill_color: if highlight { pk::BTN_HOVER } else { pk::BTN },
             align_items: Some(Align::Center), justify: Some(Align::Center), ..Default::default()
         },
     );
-    let pi = kit::icon(tree, "OpenAddCompBtn::ic", ic::PLUS, 14.0, pk::PINK);
-    let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.5, pk::HI, FontKind::Sans, None);
-    tree.add_child(add, pi);
+    let pt = kit::text(tree, "OpenAddCompBtn::lbl", "Add Component", 12.0, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(add, pt);
     tree.add_child(wrap, add);
     tree.add_child(content, wrap);

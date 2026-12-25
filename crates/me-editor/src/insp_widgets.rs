@@ -77,7 +77,8 @@ fn fold_header(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &st
     } else { kit::text_grow(tree, format!("{id}::lbl"), title, 12.0, color, FontKind::SansSemibold) };
     tree.add_child(h, label);
     if let Some((key, glyph)) = action {
-        let button = kit::icon_btn(tree, state, key, glyph, 22.0, 13.0, false, pk::TEXT);
+        let color = if state.hovered == key { pk::HI } else { pk::MUTED };
+        let button = kit::icon_btn(tree, state, key, glyph, 22.0, 13.0, false, color);
         tree.add_child(h, button);
     }
     tree.add_child(parent, h);
@@ -88,9 +89,9 @@ pub(crate) fn section_fold(tree: &mut UiTree, state: &EditorState, body: UiNodeI
     let bar = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
         direction: FlexDir::Row, height: Some(style::GROUP_H), flex_shrink: 0.0, gap: 4.0, pad: Some([2.0, 0.0, 4.0, 0.0]),
         align_items: Some(Align::Center), corner_radius: 2.0,
-        fill_color: if state.hovered == id { style::HEADER_HOVER } else { style::GROUP }, ..Default::default()
+        fill_color: if state.hovered == id { style::HEADER_HOVER } else { pk::CLEAR }, ..Default::default()
     });
-    let text = kit::text_grow(tree, format!("{id}::label"), title, 12.0, pk::HI, FontKind::SansSemibold);
+    let text = kit::text_grow(tree, format!("{id}::label"), title, 12.0, pk::TEXT, FontKind::SansSemibold);
     let arrow = kit::icon(tree, format!("{id}::chevron"), if open { ic::CHEVRON_DOWN } else { ic::CHEVRON_RIGHT }, 12.0, pk::TEXT);
     tree.get_mut(bar).unwrap().accessible_label = Some(title.into());
     tree.add_child(bar, arrow);
@@ -171,7 +172,7 @@ pub(crate) fn checkbox_value(tree: &mut UiTree, id: &str, value: Option<bool>, e
     if value.is_none() {
         let mark = tree.get(control).unwrap().children[0];
         let line = tree.spawn(format!("{id}::mixed"), WidgetKind::Panel, UiStyle { width: Some(9.0), height: Some(2.0), corner_radius: 0.0, flex_shrink: 0.0,
-            hit_test_transparent: true, fill_color: if enabled { pk::PINK } else { pk::MUTED }, ..Default::default() });
+            hit_test_transparent: true, fill_color: if enabled { pk::HI } else { pk::MUTED }, ..Default::default() });
         tree.add_child(mark, line);
     }
     control
@@ -186,14 +187,14 @@ pub(crate) fn checkbox_control(tree: &mut UiTree, id: &str, checked: bool, enabl
     );
     let mark = tree.spawn(
         format!("{id}::mark"), WidgetKind::Panel,
-        UiStyle { width: Some(16.0), height: Some(16.0), corner_radius: 3.0, border_width: 1.0,
-            border_color: if !enabled { style::OUTLINE } else if checked { pk::PINK } else { pk::DIM },
-            fill_color: if !enabled { style::GROUP } else if checked { pk::PINK } else { style::INPUT },
+        UiStyle { width: Some(16.0), height: Some(16.0), corner_radius: 2.0, border_width: 1.0,
+            border_color: if !enabled { style::OUTLINE } else if checked { crate::theme_ext::hex(0x525252) } else { crate::theme_ext::hex(0x464646) },
+            fill_color: if !enabled { style::GROUP } else { style::INPUT },
             align_items: Some(Align::Center), justify: Some(Align::Center), hit_test_transparent: true, ..Default::default() },
     );
     tree.add_child(b, mark);
     if checked {
-        let ck = kit::icon(tree, format!("{id}::ck"), ic::CHECK, 12.0, if enabled { pk::TITLE } else { pk::MUTED });
+        let ck = kit::icon(tree, format!("{id}::ck"), ic::CHECK, 11.5, if enabled { pk::HI } else { pk::MUTED });
         tree.add_child(mark, ck);
     }
     b
@@ -257,11 +258,23 @@ pub fn field_box(tree: &mut UiTree, id: &str, hover: bool) -> UiNodeId {
     )
 }
 
+fn is_object_picker(id: &str) -> bool {
+    matches!(
+        id,
+        "InspMeshField" | "MaterialPickBtn" | "UiImgSpritePickBtn" | "SpriteAssetPickBtn"
+            | "AlbedoTexPickBtn" | "OrmTexPickBtn" | "NormalTexPickBtn" | "EmissionTexPickBtn"
+            | "AudioClipPickBtn" | "Slot_Skin3dModel"
+    ) || id.ends_with("AssetPickBtn") || id.ends_with("TexPickBtn") || id.ends_with("SpritePickBtn")
+}
+
 pub fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Option<(char, [f32; 4])>, value: &str, open: bool) -> UiNodeId {
-    let f = field_box(tree, id, state.hovered == id);
+    let object = is_object_picker(id);
+    let hovered = state.hovered == id;
+    let f = field_box(tree, id, hovered);
     let node = tree.get_mut(f).unwrap();
-    node.style.fill_color = style::PICKER;
-    if open { node.style.border_color = pk::PINK; }
+    node.style.fill_color = if object { style::INPUT } else { style::PICKER };
+    node.style.corner_radius = 2.0;
+    node.style.border_color = if open { pk::ACCENT } else if hovered { pk::MUTED } else { style::OUTLINE };
     node.accessible_label = Some(value.into());
     if let Some((g, c)) = lead {
         let i = kit::icon(tree, format!("{id}::ic"), g, 13.0, c);
@@ -269,8 +282,7 @@ pub fn picker_field(tree: &mut UiTree, state: &EditorState, id: &str, lead: Opti
     }
     let t = kit::text_grow(tree, format!("{id}::lbl"), value, 12.0, pk::HI, FontKind::Sans);
     tree.add_child(f, t);
-    let object = matches!(id, "UiImgSpritePickBtn" | "SpriteAssetPickBtn");
-    let chev = kit::icon(tree, format!("{id}::chev"), if object { ic::CIRCLE } else { ic::CHEVRON_DOWN }, 11.5, pk::TEXT);
+    let chev = kit::icon(tree, format!("{id}::chev"), if object { ic::CIRCLE } else { ic::CHEVRON_DOWN }, if object { 11.0 } else { 11.5 }, pk::MUTED);
     tree.add_child(f, chev);
     f
 }
@@ -435,28 +447,46 @@ pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId,
     let editing = state.focused_input == crate::state::FocusedInput::InspectorNumber && state.numeric_field.as_deref() == field_id;
     let invalid = if editing { !crate::inspector_actions::valid_number(field_id.unwrap_or_default(), state) } else { invalid };
     let grow = axis.is_some() || id.starts_with("Scrub_CtrlInt_") || id.starts_with("Scrub_Multi_");
+    let hovered = state.hovered == id;
     let focused = state.focused_input == crate::state::FocusedInput::None && state.canvas_controls.focus.as_deref() == Some(id);
-    let field = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
-        direction: FlexDir::Row, width: Some(if grow { 0.0 } else { 60.0 }), height: Some(FIELD_H),
-        flex_grow: if grow { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
-        pad: Some([4.0, 0.0, if axis.is_some() { 3.0 } else { 5.0 }, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
-        border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else if state.hovered == id { pk::MUTED } else { pk::INPUT_BORDER },
-        fill_color: pk::INPUT, ..Default::default()
-    });
-    if let Some((axis, color)) = axis {
-        let a = kit::text(tree, format!("{id}::ax"), axis, 10.5, color, FontKind::SansSemibold, None);
-        tree.add_child(field, a);
-    }
     let content = if editing {
         tree.spawn(format!("{id}::inp"), WidgetKind::TextInput { value: state.numeric_draft.clone(), placeholder: "0".into(), focused: true, ime_preedit: state.ime_preedit.clone() },
-            UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(20.0), text_color: pk::WHITE, font_size: 12.0,
+            UiStyle { flex_grow: 1.0, width: Some(0.0), height: Some(if axis.is_some() { 18.0 } else { 20.0 }), text_color: pk::WHITE, font_size: 12.0,
                 fill_color: if state.canvas_replace_draft { crate::theme_ext::hex(0x315880) } else { [0.0; 4] }, ..Default::default() })
     } else {
         let label = kit::text_grow(tree, format!("{id}::v"), &text, 12.0, pk::HI, FontKind::Sans);
         if axis.is_none() { tree.set_style(label, UiStyle { text_align: TextAlign::Right, ..tree.get(label).unwrap().style }); }
         label
     };
-    tree.add_child(field, content);
+    let field = if let Some((ax, _)) = axis {
+        let outer = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            direction: FlexDir::Row, width: Some(0.0), height: Some(FIELD_H), flex_grow: 1.0, flex_shrink: 0.0,
+            align_items: Some(Align::Center), gap: 2.0, pad: Some([0.0, 0.0, 0.0, 0.0]), corner_radius: 2.0,
+            border_width: 0.0, clip_children: true, fill_color: pk::CLEAR,
+            border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else { pk::CLEAR }, ..Default::default()
+        });
+        let ax_lbl = kit::text(tree, format!("{id}::ax"), ax, 11.0, if hovered || editing { pk::HI } else { pk::MUTED }, FontKind::Sans, Some(9.0));
+        tree.set_style(ax_lbl, UiStyle { height: Some(FIELD_H), text_align: TextAlign::Center, flex_shrink: 0.0, hit_test_transparent: true, ..tree.get(ax_lbl).unwrap().style });
+        let well = tree.spawn(format!("{id}::well"), WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(20.0), corner_radius: 2.0, border_width: 1.0,
+            fill_color: style::INPUT, pad: Some([4.0, 0.0, 3.0, 0.0]), align_items: Some(Align::Center), clip_children: true, hit_test_transparent: true,
+            border_color: if invalid { pk::ERR } else if editing || focused { pk::ACCENT } else if hovered { pk::MUTED } else { style::OUTLINE }, ..Default::default()
+        });
+        tree.add_child(well, content);
+        tree.add_child(outer, ax_lbl);
+        tree.add_child(outer, well);
+        outer
+    } else {
+        let single = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            direction: FlexDir::Row, width: Some(if grow { 0.0 } else { 60.0 }), height: Some(FIELD_H),
+            flex_grow: if grow { 1.0 } else { 0.0 }, flex_shrink: 0.0, align_items: Some(Align::Center), gap: 3.0,
+            pad: Some([4.0, 0.0, 5.0, 0.0]), corner_radius: 2.0, border_width: 1.0, clip_children: true,
+            border_color: if invalid { pk::ERR } else if editing || focused { pk::PINK } else if hovered { pk::MUTED } else { style::OUTLINE },
+            fill_color: style::INPUT, ..Default::default()
+        });
+        tree.add_child(single, content);
+        single
+    };
     tree.add_child(row, field);
     invalid
 }

@@ -91,7 +91,9 @@ fn control(tree: &mut UiTree, id: UiNodeId, width: f32) {
         || matches!(node.kind, WidgetKind::Label { .. }) && node.name.ends_with("_Val");
     if input && style.border_width == 1.0 {
         if style.fill_color == pk::INPUT {
-            let picker = row && node.children.last().and_then(|child| tree.get(*child)).is_some_and(|child| child.name.ends_with("::chev"));
+            let picker = row && node.children.last().and_then(|child| tree.get(*child)).is_some_and(|child| {
+                child.name.ends_with("::chev") && matches!(child.kind, WidgetKind::Icon { glyph, .. } if glyph != me_ui::icons::lucide::CIRCLE)
+            });
             style.fill_color = if picker { PICKER } else { INPUT };
             style.corner_radius = 2.0;
         }
