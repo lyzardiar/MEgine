@@ -29,13 +29,13 @@ fn hierarchy_entry_edit_menu_clipboard_transactions_and_console_focus() {
     let menu = editor.top(OpenMenu::Edit, "Menu_Edit");
     editor.click(&menu, "HierDupBtn", MouseButton::Left);
     let duplicate = editor.selected();
-    assert_eq!(editor.app.world.get::<SceneName>(duplicate).unwrap().0, "Source_Copy");
+    assert_eq!(editor.app.world.get::<SceneName>(duplicate).unwrap().0, "Source (1)");
     assert_eq!(editor.children(duplicate).len(), 1);
     let menu = editor.top(OpenMenu::Edit, "Menu_Edit");
     editor.click(&menu, "HierDelBtn", MouseButton::Left);
     assert!(editor.app.world.get_entity(duplicate).is_err());
     editor.undo();
-    assert!(editor.named("Source_Copy").is_some());
+    assert!(editor.named("Source (1)").is_some());
 
     editor.select(Some(source));
     let menu = editor.top(OpenMenu::Edit, "Menu_Edit");

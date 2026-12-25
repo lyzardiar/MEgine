@@ -55,7 +55,8 @@ fn scene_target_mouse_cancel_select_duplicate_and_delete_use_the_hit() {
         command(&mut editor, &menu, "SceneCtx_DuplicateHit");
         let copy = editor.state.selected.unwrap();
         assert_ne!(copy, hit);
-        assert_eq!(editor.app.world.get::<SceneName>(copy).unwrap().0, "Target_Copy");
+        assert_eq!(editor.app.world.get::<SceneName>(copy).unwrap().0, "Target (1)");
+        assert_eq!(editor.local(copy), editor.local(hit));
         assert_eq!(editor.depth(), 1);
         editor.key(KeyCode::KeyZ, ModifiersState::CONTROL);
         assert_eq!(editor.depth(), 0);
@@ -104,7 +105,8 @@ fn scene_target_keyboard_shortcuts_use_hit_even_with_project_focus() {
     let _ = context(&mut editor, Some(hit));
     editor.key(KeyCode::KeyD, ModifiersState::CONTROL);
     let copy = editor.state.selected.unwrap();
-    assert_eq!(editor.app.world.get::<SceneName>(copy).unwrap().0, "Target_Copy");
+    assert_eq!(editor.app.world.get::<SceneName>(copy).unwrap().0, "Target (1)");
+    assert_eq!(editor.local(copy), editor.local(hit));
     let _ = context(&mut editor, Some(hit));
     editor.key(KeyCode::Delete, ModifiersState::empty());
     assert!(editor.app.world.get_entity(hit).is_err());

@@ -52,7 +52,7 @@ pub(crate) fn plan(app: &App, parent: Option<Entity>, name: &str, local: LocalTr
 impl EditorState {
     pub(crate) fn create_from_menu(&mut self, kind: &str, app: &mut App) {
         let parent = if self.open_menu == OpenMenu::HierContext || kind == "child" { self.selected } else { None };
-        if self.open_menu != OpenMenu::SceneContext { self.scene_ctx_hit = None; }
+        if self.open_menu != OpenMenu::SceneContext { self.clear_scene_context(); }
         self.spawn_gameobject(kind, parent, app);
     }
 
@@ -98,11 +98,14 @@ impl EditorState {
             "timeline_director" => ("Timeline Director", None),
             _ => (kind, None),
         };
+        let context = self.open_menu == OpenMenu::SceneContext && parent.is_none();
         let position = if parent.is_some() { Vec3::ZERO }
-            else if let Some((_, point)) = self.scene_ctx_hit.take() {
-                point + Vec3::Y * mesh.map_or(0.0, |(id, ..)| -me_render::builtin_mesh_aabb(id).0[1])
-            } else if matches!(kind, "physics_box" | "spot_light") { Vec3::Y * 3.0 }
+            else if context && let Some(point) = self.scene_context_position() {
+                if self.scene_is_2d { point } else { point - Vec3::Y * mesh.map_or(0.0, |(id, ..)| me_render::builtin_mesh_aabb(id).0[1]) }
+            } else if context && let Some(point) = self.scene_ctx_front { point }
+            else if matches!(kind, "physics_box" | "spot_light") { Vec3::Y * 3.0 }
             else { self.cam_target };
+        if context { self.clear_scene_context(); }
         if matches!(kind, "audio_source" | "audio_listener") {
             if self.is_playing || self.is_paused { return; }
             if audio::host(app).is_some() {
