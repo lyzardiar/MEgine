@@ -20,7 +20,7 @@ pub(super) fn build(
     let stage_h = tree.get(stage).and_then(|node| node.style.height).unwrap_or(f32::INFINITY);
     let compact = stage_h < 270.0;
     let row_h = if compact { 12.0 } else { 16.0 };
-    let box_w = (stage_w - 16.0).clamp(80.0, 302.0);
+    let box_w = (stage_w - 16.0).clamp(80.0, 276.0);
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
@@ -28,21 +28,21 @@ pub(super) fn build(
             direction: FlexDir::Column,
             width: Some(box_w),
             flex_shrink: 0.0,
-            gap: 2.0,
-            pad: Some([10.0, 8.0, 10.0, 8.0]),
-            corner_radius: 6.0,
+            gap: 1.0,
+            pad: Some([8.0, 6.0, 8.0, 6.0]),
+            corner_radius: 2.0,
             border_width: 1.0,
-            shadow_blur: 10.0,
-            fill_color: [0.10, 0.10, 0.12, 0.90],
+            shadow_blur: 4.0,
+            fill_color: crate::theme_ext::with_alpha(pk::POPOVER, 0.94),
             border_color: pk::FLOAT_BORDER,
             overlay: true,
-            absolute_pos: Some([(stage_w - box_w - 12.0).max(8.0), 10.0]),
+            absolute_pos: Some([(stage_w - box_w - 10.0).max(8.0), 8.0]),
             ..Default::default()
         },
     );
     let frozen = state.tools.frame_dbg.frozen(2);
     let heading = if frozen { "Statistics · Frozen" } else { "Statistics" };
-    let hdr = kit::text(tree, "GameStats::hdr", heading, 11.5, pk::HI, FontKind::SansSemibold, None);
+    let hdr = kit::text(tree, "GameStats::hdr", heading, 11.0, pk::HI, FontKind::SansSemibold, None);
     tree.add_child(panel, hdr);
     let sep = kit::hline(tree, "GameStats::sep");
     tree.add_child(panel, sep);

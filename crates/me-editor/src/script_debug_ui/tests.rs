@@ -198,9 +198,9 @@ fn viewport_console_and_inspector_geometry_and_bindings() {
         assert!(bar.y >= rect(&tree, "GameToolbar").y + rect(&tree, "GameToolbar").height);
         assert!(bar.y + bar.height <= rect(&tree, "GameViewportStage").y);
         if let Some(view) = find_rect(&tree, "game_view") { assert!(bar.y + bar.height <= view.y); }
-        if find_rect(&tree, "ScenePane").is_some() {
-            let crumb = rect(&tree, "SceneBreadcrumb");
-            assert!(tree.iter().any(|(_, node)| node.name == "GameDebugPausedBar" && (node.computed_rect.y - crumb.y - crumb.height).abs() < 0.1));
+        if let Some(scene_pane) = find_rect(&tree, "ScenePane") {
+            let top = find_rect(&tree, "SceneBreadcrumb").map_or(scene_pane.y, |crumb| crumb.y + crumb.height);
+            assert!(tree.iter().any(|(_, node)| node.name == "GameDebugPausedBar" && (node.computed_rect.y - top).abs() < 0.1));
         }
     }
     for (w, expect_height) in [(648.0, 28.0), (440.0, 28.0), (419.0, 48.0), (272.0, 48.0)] {

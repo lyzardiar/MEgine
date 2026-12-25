@@ -140,7 +140,15 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
     let preview = &state.tools.localization;
     let locale = preview.locale(state.is_playing);
     let explicit = preview.preview_locale.is_some();
-    let accent = if state.is_playing { pk::PINK } else if explicit { pk::IC_CANVAS } else { pk::TEXT };
+    let accent = if game {
+        if explicit { pk::IC_CANVAS } else { pk::TEXT }
+    } else if state.is_playing {
+        pk::PINK
+    } else if explicit {
+        pk::IC_CANVAS
+    } else {
+        pk::TEXT
+    };
     let open = state.open_menu == OpenMenu::LocalePreview && state.context_anchor_id == id;
     let cycle = game && width >= 560.0;
     let icon_only = width < 240.0 || game && width < 480.0;
@@ -151,7 +159,7 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
             else if explicit { format!("Preview: {locale}") }
             else { format!("Default ({locale})") }
         } else { locale.to_owned() };
-        kit::text_btn(tree, state, id, (width >= 360.0).then_some(ic::GLOBE), &label, width >= 360.0, 22.0, true, open, accent)
+        kit::text_btn(tree, state, id, (width >= 360.0).then_some(ic::GLOBE), &label, width >= 360.0, 22.0, !game, open, accent)
     };
     if game && !icon_only {
         // Long locale tags must not consume the fixed toolbar actions. The menu and
@@ -164,14 +172,30 @@ pub(crate) fn toolbar(tree: &mut UiTree, state: &EditorState, width: f32, game: 
         }
     }
     tree.get_mut(button).unwrap().accessible_label = Some(format!("Preview locale: {locale}"));
-    if state.is_playing || explicit {
+    if game {
+        let style = &mut tree.get_mut(button).unwrap().style;
+        style.corner_radius = 2.0;
+        if open {
+            style.fill_color = pk::PRESSED;
+            style.border_width = 1.0;
+            style.border_color = pk::LINE;
+        } else if explicit {
+            style.border_width = 1.0;
+            style.border_color = pk::SEL_BORDER;
+        } else {
+            style.border_width = 0.0;
+            style.border_color = pk::CLEAR;
+        }
+    } else if state.is_playing || explicit {
         let style = &mut tree.get_mut(button).unwrap().style;
         style.border_width = 1.0;
         style.border_color = accent;
     }
     if !cycle { return button; }
-    let previous = kit::icon_btn(tree, state, "GameLocalePrevBtn", ic::ARROW_LEFT, 22.0, 13.0, false, pk::TEXT);
-    let next = kit::icon_btn(tree, state, "GameLocaleNextBtn", ic::ARROW_RIGHT, 22.0, 13.0, false, pk::TEXT);
+    let prev_color = if state.hovered == "GameLocalePrevBtn" { pk::HI } else { pk::MUTED };
+    let next_color = if state.hovered == "GameLocaleNextBtn" { pk::HI } else { pk::MUTED };
+    let previous = kit::icon_btn(tree, state, "GameLocalePrevBtn", ic::ARROW_LEFT, 22.0, 13.0, false, prev_color);
+    let next = kit::icon_btn(tree, state, "GameLocaleNextBtn", ic::ARROW_RIGHT, 22.0, 13.0, false, next_color);
     let row = kit::row(tree, "GameLocalePreview", 22.0, 2.0, [0.0; 2]);
     let mut group = tree.get(row).unwrap().style.clone();
     group.width = Some(tree.get(button).unwrap().style.width.unwrap_or(100.0) + 48.0);
