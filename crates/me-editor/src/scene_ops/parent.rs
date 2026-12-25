@@ -44,14 +44,6 @@ impl EditorState {
         }
     }
 
-    pub(super) fn create_empty_child(&mut self, app: &mut App, parent: Entity, name: String, translation: [f32; 3], kind: &str) {
-        if self.is_playing || !self.can_add_under(app, parent) { return; }
-        let local = LocalTransform { translation, ..LocalTransform::IDENTITY };
-        let index = canvas_ops::next_sibling(&app.world, Some(parent));
-        let op = empty_node(name, "EditorCreated", local, Some(parent), index, false);
-        self.commit_empty_node(app, Some(parent), TransactionBatch { label: format!("create_{kind}"), ops: vec![op] });
-    }
-
     pub fn create_empty_parent_selected(&mut self, app: &mut App) {
         if self.multi_selected() { self.group_selected_entities(app); return; }
         if self.block_single_entity_action() { return; }

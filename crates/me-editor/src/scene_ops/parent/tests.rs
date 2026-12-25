@@ -65,9 +65,10 @@ fn empty_child_and_root_wrapper_rebind_after_two_undos() {
     state.spawn_gameobject("child", Some(wrapper), &mut app);
     let extra = state.selected.unwrap();
     assert_eq!(parent(&app, extra), Some(wrapper));
-    assert_eq!(app.world.get::<LocalTransform>(extra).unwrap().translation, [0.0, 0.5, 0.0]);
+    assert_eq!(app.world.get::<LocalTransform>(extra), Some(&LocalTransform::IDENTITY));
+    assert_eq!(app.world.get::<SceneTag>(extra).unwrap().0, "Untagged");
     assert_eq!(undo_len(&app), 2);
-    assert_eq!(state.undo(&mut app).as_deref(), Some("create_child"));
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Create GameObject"));
     assert!(app.world.get_entity(extra).is_err());
     assert_eq!(parent(&app, child), Some(wrapper));
     assert!(state.undo(&mut app).is_some());
@@ -79,7 +80,11 @@ fn empty_child_and_root_wrapper_rebind_after_two_undos() {
     let children = canvas_ops::siblings(&app.world, Some(replacement));
     assert_eq!(children.len(), 2);
     assert_eq!(children[0], child);
-    assert_eq!(app.world.get::<SceneTag>(children[1]).unwrap().0, "EditorCreated");
+    assert_ne!(children[1], extra);
+    assert_eq!(parent(&app, children[1]), Some(replacement));
+    assert_eq!(app.world.get::<LocalTransform>(children[1]), Some(&LocalTransform::IDENTITY));
+    assert_eq!(app.world.get::<SceneTag>(children[1]).unwrap().0, "Untagged");
+    assert_eq!(app.world.get::<SceneName>(children[1]).unwrap().0, "GameObject");
 }
 
 #[test]
