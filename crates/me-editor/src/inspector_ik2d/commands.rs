@@ -169,7 +169,8 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
     let keyed = control_id(id);
     let known = matches!(id, "AddComp_SpriteIk2D" | "Btn_Skin2dAddIk2D" | "Fold_SpriteIk2D" | "Chk_Ik2dEnabled" | "Chk_Ik2dShowGizmos" | MENU |
         "Reset_SpriteIk2D" | "Remove_SpriteIk2D" | "Btn_IkAddChain" | FROM_TIP | "Btn_IkAddSpriteSkin2D" | "Btn_IkEnableSkin2D" | "Btn_IkFocusSkin2dRig" |
-        "Btn_IkInspectUpstreamRig" | "Btn_IkFixDegenerateTransform" | "Btn_IkPingDegenerateSource" | SEARCH)
+        "Btn_IkInspectUpstreamRig" | "Btn_IkFixDegenerateTransform" | "Btn_IkPingDegenerateSource" | "Btn_IkBindingMode" |
+        "Btn_IkAddRenderer" | "Btn_IkEnableRenderer" | "Btn_IkUseSimpleMode" | "Btn_IkSelectInactive" | SEARCH)
         || id.starts_with(CHOICE) || input::field(id).is_some()
         || keyed.is_some_and(|(prefix, _)| matches!(prefix, TARGET | ROOT | MID | TIP | MIRROR | "Fold_IkChain" | "Chk_IkChainEnabled" |
             "Btn_IkChainUp" | "Btn_IkChainDown" | "Btn_IkChainDelete" | "Btn_IkEffModeJoint" | "Btn_IkEffModeOffset" | "Btn_IkResetOffsetUnitX" |
@@ -188,7 +189,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
             state.ik2d_show_gizmos = !state.ik2d_show_gizmos;
             if !state.ik2d_show_gizmos { crate::scene_ik2d_overlay::finish(state, app, false); }
         }
-        "Btn_IkInspectUpstreamRig" => { crate::inspector_skin2d::command("Btn_Skin2dInspectRig", state, app); }
+        "Btn_IkInspectUpstreamRig" if matches!(upstream(&app.world, host), Upstream::Suspended) => {
+            crate::inspector_skin2d::command("Btn_Skin2dInspectRig", state, app);
+        }
         _ => if let Some(("Fold_IkChain", cid)) = keyed {
             let mut ui = app.world.get_resource_or_init::<UiState>();
             if ui.folded.remove(&(host, cid)) { state.ik2d_expanded_chain = Some((host, cid)); }
@@ -203,7 +206,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) -> bool 
 }
 
 pub(super) fn inspection_action(id: &str) -> bool {
-    matches!(id, "Btn_IkInspectUpstreamRig" | "Btn_IkPingDegenerateSource")
+    matches!(id, "Btn_IkInspectUpstreamRig" | "Btn_IkPingDegenerateSource" | "Btn_IkSelectInactive")
         || matches!(control_id(id), Some(("Btn_IkInspectZeroBoneRig", _)))
 }
 
@@ -215,10 +218,21 @@ fn edit(id: &str, keyed: Option<(&str, u32)>, state: &mut EditorState, app: &mut
         }
         "Btn_IkAddSpriteSkin2D" => { crate::inspector_skin2d::command("AddComp_SpriteSkin2D", state, app); }
         "Btn_IkEnableSkin2D" if matches!(upstream(&app.world, host), Upstream::Disabled) => { crate::inspector_skin2d::command("Chk_Skin2dEnabled", state, app); }
-        "Btn_IkFocusSkin2dRig" => {
-            state.canvas_fields_folded.remove("Fold_SpriteSkin2D");
-            state.canvas_controls.focus = Some("Slot_Skin2dRig".into());
-            crate::inspector_skin2d::command("Slot_Skin2dRig", state, app);
+        "Btn_IkBindingMode" if matches!(upstream(&app.world, host), Upstream::Shared) => crate::inspector_skin2d::focus_binding(state, app, true),
+        "Btn_IkFocusSkin2dRig" if matches!(upstream(&app.world, host), Upstream::Unassigned) => crate::inspector_skin2d::focus_binding(state, app, false),
+        "Btn_IkAddRenderer" | "Btn_IkEnableRenderer" | "Btn_IkUseSimpleMode" | "Btn_IkSelectInactive" => {
+            if app.world.get::<SpriteIk2D>(host).is_none() || rig(&app.world, host).is_none() { return; }
+            match (id, diagnostics::pause(app, host)) {
+                ("Btn_IkAddRenderer", Some(diagnostics::Pause::Missing)) => { crate::inspector_skin2d::command("Btn_Skin2dAddSpriteRenderer", state, app); }
+                ("Btn_IkEnableRenderer", Some(diagnostics::Pause::Disabled)) => {
+                    let mut sprite = app.world.get::<me_render::SpriteRenderer>(host).unwrap().clone();
+                    sprite.enabled = true;
+                    crate::canvas_ops::edit_components(state, app, host, "Enable Sprite Renderer", [me_scene::transaction::CanvasComponentEdit::Sprite(Some(sprite))]);
+                }
+                ("Btn_IkUseSimpleMode", Some(diagnostics::Pause::DrawMode)) => { crate::inspector_skin2d::command("Btn_Skin2dSetSimpleMode", state, app); }
+                ("Btn_IkSelectInactive", Some(diagnostics::Pause::Inactive(entity))) => select(state, app, entity),
+                _ => {}
+            }
         }
         MENU => crate::inspector_actions::components::bind_named_menu(state, OpenMenu::CanvasPicker, MENU),
         SEARCH => {}

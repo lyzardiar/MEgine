@@ -6,7 +6,7 @@ use me_ecs::{LocalTransform, ParentEntity, World, WorldTransform};
 use me_render::{SpriteRenderer, sprite_ik::{SpriteIkReadout2D, validate_ik_chain}, sprite_skin::{ResolvedSpriteRig2D, SpriteRigAssets2D, SpriteSkinPose2D}};
 use me_scene::{SceneName, SceneOp, SerializedSpriteIk2D, TransactionBatch};
 
-pub(super) enum Upstream<'a> { MissingSkin, Disabled, Unassigned, Suspended, Ready(&'a std::sync::Arc<ResolvedSpriteRig2D>) }
+pub(super) enum Upstream<'a> { MissingSkin, Shared, Disabled, Unassigned, Suspended, Ready(&'a std::sync::Arc<ResolvedSpriteRig2D>) }
 
 pub(super) fn can_add(ik: &SpriteIk2D) -> bool {
     ik.solvers.len() < MAX_IK_SOLVERS_PER_SKIN && ik.next_solver_id < u32::MAX && ik.solvers.iter().all(|chain| chain.id < u32::MAX - 1)
@@ -14,6 +14,7 @@ pub(super) fn can_add(ik: &SpriteIk2D) -> bool {
 
 pub(super) fn upstream(world: &World, host: Entity) -> Upstream<'_> {
     let Some(skin) = world.get::<SpriteSkin2D>(host) else { return Upstream::MissingSkin };
+    if skin.shared_member.is_some() { return Upstream::Shared; }
     if !skin.enabled { return Upstream::Disabled; }
     if skin.rig_guid.is_none() && skin.rig_path.is_empty() { return Upstream::Unassigned; }
     world.get_resource::<SpriteRigAssets2D>().and_then(|assets| assets.resolve(skin).ok())
@@ -29,7 +30,7 @@ pub(super) fn snapshot(world: &World, ik: &SpriteIk2D) -> SerializedSpriteIk2D {
 }
 
 pub(super) fn editable(state: &EditorState, entity: Entity) -> bool {
-    !state.is_playing && !state.locked_entities.contains(&entity.to_bits())
+    crate::inspector_actions::components::edit_lock(state, entity).is_empty()
 }
 
 pub(super) fn set(state: &mut EditorState, app: &mut App, host: Entity, value: Option<SerializedSpriteIk2D>, label: &str) -> bool {

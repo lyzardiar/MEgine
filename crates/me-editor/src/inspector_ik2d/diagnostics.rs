@@ -22,6 +22,34 @@ pub(crate) fn refresh_console(state: &mut EditorState, world: &mut World) {
 
 pub(crate) fn reset_console(world: &mut World) { world.remove_resource::<ConsoleWarnings>(); }
 
+pub(super) enum Pause { Missing, Disabled, DrawMode, Inactive(Entity) }
+
+// A paused renderer still allows setup and editing of the resolved skeleton.
+pub(super) fn pause(app: &App, host: Entity) -> Option<Pause> {
+    let Some(sprite) = app.world.get::<me_render::SpriteRenderer>(host) else { return Some(Pause::Missing) };
+    if !sprite.enabled { return Some(Pause::Disabled); }
+    if sprite.draw_mode != me_base::SpriteDrawMode::Simple { return Some(Pause::DrawMode); }
+    std::iter::once(host).chain(crate::inspector_2d::inspector_ui_mask_diag::parents(app, host))
+        .find(|&e| app.world.get::<me_ecs::SceneActive>(e).is_some_and(|flag| !flag.0)).map(Pause::Inactive)
+}
+
+pub(super) fn draw_pause(ui: &mut Panel<'_>, parent: UiNodeId, app: &App, host: Entity, width: f32) {
+    let (id, text, action, label) = match pause(app, host) {
+        None => return,
+        Some(Pause::Missing) => ("Banner_IkMissingRenderer", "IK needs a Sprite Renderer.", "Btn_IkAddRenderer", "Add Sprite Renderer"),
+        Some(Pause::Disabled) => ("Banner_IkDisabledRenderer", "IK paused. Sprite Renderer is disabled.", "Btn_IkEnableRenderer", "Enable Sprite Renderer"),
+        Some(Pause::DrawMode) => ("Banner_IkDrawMode", "IK paused. Sprite Renderer must use Simple draw mode.", "Btn_IkUseSimpleMode", "Use Simple Draw Mode"),
+        Some(Pause::Inactive(entity)) => {
+            let text = format!("IK paused. {} is inactive.", name(&app.world, entity));
+            let card = ui.banner(parent, "Banner_IkInactive", &text, pk::INFO, width);
+            if entity != host { ui.fix(card, "Btn_IkSelectInactive", "Select Inactive Ancestor", width, true); }
+            return;
+        }
+    };
+    let card = ui.banner(parent, id, text, pk::INFO, width);
+    ui.fix(card, action, label, width, true);
+}
+
 pub(super) fn written(chain: &TwoBoneIkChain2D) -> [Option<u32>; 3] {
     let tip = match chain.effector {
         IkEffector2D::Joint { tip_joint_id } if chain.constrain_effector_rotation => Some(tip_joint_id),

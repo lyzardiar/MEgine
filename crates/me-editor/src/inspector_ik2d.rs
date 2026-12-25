@@ -192,6 +192,7 @@ pub(crate) fn component(tree: &mut UiTree, app: &App, state: &EditorState, paren
     labeled_toggle(ui.tree, state, body, "Chk_Ik2dShowGizmos", "Show IK Gizmos", state.ik2d_show_gizmos, width);
     ui.separator(body, width);
     let rig = draw_upstream(&mut ui, body, author::upstream(world, host), width);
+    if rig.is_some() { diagnostics::draw_pause(&mut ui, body, app, host, width); }
     let can_add = edit && rig.is_some() && author::can_add(ik);
     let count = format!("Solvers (Serial): {} / {MAX_IK_SOLVERS_PER_SKIN}", ik.solvers.len());
     let at_cap = ik.solvers.len() >= MAX_IK_SOLVERS_PER_SKIN;
@@ -224,6 +225,7 @@ fn draw_upstream<'a>(ui: &mut Panel<'_>, parent: UiNodeId, upstream: author::Ups
     use author::Upstream::*;
     let (id, text, color, action, label) = match upstream {
         Ready(rig) => return Some(rig),
+        Shared => ("Banner_IkSharedSkin", "Shared parts follow their group skeleton. This IK needs an independent rig.", pk::INFO, "Btn_IkBindingMode", "Review Binding Mode"),
         MissingSkin => ("Banner_IkMissingSkin2D", "IK requires Sprite Skin 2D.", pk::WARN, "Btn_IkAddSpriteSkin2D", "+ Add Sprite Skin 2D"),
         Disabled => ("Banner_IkUnassignedRig", "Sprite Skin 2D is disabled.", pk::INFO, "Btn_IkEnableSkin2D", "Enable Sprite Skin 2D"),
         Unassigned => ("Banner_IkUnassignedRig", "Assign a rig to use IK.", pk::MUTED, "Btn_IkFocusSkin2dRig", "Choose Rig Asset"),

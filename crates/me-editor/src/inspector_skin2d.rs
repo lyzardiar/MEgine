@@ -199,6 +199,13 @@ pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
     fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
 }
 
+pub(crate) fn focus_binding(state: &mut EditorState, app: &mut App, shared: bool) {
+    let anchor = if shared { "SkinSwapMode" } else { "Slot_Skin2dRig" };
+    state.canvas_fields_folded.remove("Fold_SpriteSkin2D");
+    state.skin2d.reveal = Some(anchor.into());
+    command(anchor, state, app);
+}
+
 pub(crate) fn scroll_to_issue(tree: &UiTree, state: &mut EditorState) -> bool {
     let Some(id) = state.skin2d.reveal.take() else { return false };
     let Some(body) = crate::workspace::find_rect(tree, "InspectorBody") else { return false };

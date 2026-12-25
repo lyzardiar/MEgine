@@ -10,6 +10,7 @@ use me_scene::{SceneName, TransactionLog};
 #[path = "tests/target_menu.rs"]
 mod target_menu;
 mod from_tip;
+mod prerequisites;
 
 fn rig_fixture(name: &str) -> (App, EditorState, Entity) {
     let mut app = crate::build_editor_app(true);
