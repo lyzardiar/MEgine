@@ -126,6 +126,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
 
         // Profiler Window
         "ProfView_Hier" => state.tools.prof_view = ProfilerViewMode::Hierarchy,
+        "ProfView_Timeline" => state.tools.prof_view = ProfilerViewMode::Timeline,
         "ProfView_Bars" => state.tools.prof_view = ProfilerViewMode::Flat,
         "ProfTargetBtn" => {
             state.profiler_target_fps = if (state.profiler_target_fps - 60.0).abs() < 1.0 { 120.0 } else { 60.0 };

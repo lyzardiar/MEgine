@@ -61,8 +61,13 @@ impl CpuStageTimes {
         CpuStage::ALL.into_iter().zip(self.stages).filter_map(|(stage, ms)| Some((stage, ms?)))
     }
 
+    #[cfg(test)]
     pub(crate) fn first_stage(ms: f32) -> Self {
         Self { stages: [Some(ms), None, None, None, None, None], ..Default::default() }
+    }
+
+    pub(crate) fn from_stages(stages: [Option<f32>; 6], details: crate::profiler_cpu::Details) -> Self {
+        Self { stages, details }
     }
 }
 
@@ -134,6 +139,7 @@ impl ProfilerFrameSample {
 pub enum ProfilerViewMode {
     #[default]
     Hierarchy,
+    Timeline,
     Flat,
 }
 

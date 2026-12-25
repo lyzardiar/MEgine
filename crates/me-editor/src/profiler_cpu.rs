@@ -76,6 +76,10 @@ pub(crate) struct Details([Option<Sample>; SCOPE_COUNT]);
 
 impl Details {
     pub(crate) fn get(&self, scope: Scope) -> Option<Sample> { self.0[scope as usize] }
+
+    pub(crate) fn set(&mut self, scope: Scope, ms: f32, calls: u32) {
+        self.0[scope as usize] = Some(Sample { ms, calls });
+    }
 }
 
 struct State {

@@ -337,3 +337,37 @@ fn gpu_profiler_groups_real_bloom_labels_and_keeps_culled_nodes_separate() {
     assert!(find_named_rect(&tree, "ProfGpuPassRow_bloom_pyramid").is_none());
     println!("GPU-UE-03/04 UI: interval view and real Bloom labels, culled row separated");
 }
+
+#[test]
+fn profiler_cpu_self_columns_and_timeline_view_render_all_stages() {
+    use crate::profiler_cpu::{Details, Scope};
+    use crate::tool_state::{CpuStageTimes, ProfilerFrameSample, ProfilerViewMode};
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = fixture();
+    let mut details = Details::default();
+    details.set(Scope::Workspace, 2.0, 1);
+    details.set(Scope::ProjectPanel, 0.8, 2);
+    let times = CpuStageTimes::from_stages([Some(1.0), Some(3.0), Some(0.5), Some(0.2), Some(1.3), Some(0.3)], details);
+    state.tools.push_profiler_frame(ProfilerFrameSample::new(30, times, Default::default()));
+    assert!(command("ProfCpuBar_30", &mut state));
+
+    let build = |s: &EditorState, a: &me_app::App| {
+        let mut tree = UiTree::new();
+        let root = crate::profiler_panel::build_profiler_body(&mut tree, a, s, 960.0, 460.0);
+        tree.set_root(root);
+        tree.compute_layout(960.0, 460.0);
+        tree
+    };
+    let hier = build(&state, &app);
+    for id in ["ProfCol_SelfPct", "ProfCol_Calls", "ProfCol_SelfTime", "ProfScope_Ui::c_self_ms", "ProfScope_Workspace::c_self_ms"] {
+        assert!(find_named_rect(&hier, id).is_some(), "missing {id}");
+    }
+    assert!(crate::tool_actions::handle_tool_command("ProfView_Timeline", &mut state, &mut app));
+    assert_eq!(state.tools.prof_view, ProfilerViewMode::Timeline);
+    let tl = build(&state, &app);
+    for id in ["ProfTimelineRuler", "ProfTl_Redraw", "ProfTl_Update", "ProfTl_Ui", "ProfTl_Workspace", "ProfTl_ProjectPanel"] {
+        let r = find_named_rect(&tl, id).unwrap_or_else(|| panic!("missing {id}"));
+        assert!(r.width > 0.0 && r.x + r.width <= 960.1, "{id} {r:?}");
+    }
+}
