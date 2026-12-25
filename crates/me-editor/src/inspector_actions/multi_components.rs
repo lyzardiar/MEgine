@@ -456,8 +456,8 @@ pub(crate) fn context(name: &str, state: &mut EditorState, app: &mut App, e: Ent
     }
     if name == "CompCtx_Copy" {
         if targets.len() == 1 {
+            super::components::paste_as_new::begin_copy(state, kind);
             state.copied_multi_component = Value::read(app, e, kind).map(|value| (kind, value));
-            state.component_paste_new.record_shared_copy();
             state.log("INFO", format!("Copied {}", kind.label()));
         }
         return true;

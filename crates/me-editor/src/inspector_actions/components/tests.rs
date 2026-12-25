@@ -4,6 +4,7 @@ use me_ecs::SceneRecordId;
 use me_render::CameraStackOverlay2D;
 use me_scene::TransactionLog;
 
+mod clipboard;
 mod lightmenu;
 mod mesh_textures;
 mod camera_paste;

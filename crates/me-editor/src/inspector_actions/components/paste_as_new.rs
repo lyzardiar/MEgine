@@ -28,13 +28,17 @@ pub(crate) struct State {
     unavailable: Option<&'static str>,
 }
 
-impl State {
-    pub(in super::super) fn record_shared_copy(&mut self) {
-        *self = Self { revision: self.revision.wrapping_add(1), ..Self::default() };
-    }
+pub(in super::super) fn begin_copy(state: &mut EditorState, kind: CompKind) {
+    state.copied_transform = None;
+    state.copied_component = None;
+    state.copied_multi_component = None;
+    // Audio captures its authored source before recording the copy.
+    if kind != CompKind::AudioSource { state.audio.copied_source = None; }
+    state.component_paste_new = State { revision: state.component_paste_new.revision.wrapping_add(1), ..State::default() };
 }
 
 pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kind: CompKind) {
+    begin_copy(state, kind);
     let world = &app.world;
     let unavailable = if state.is_playing
         || state.is_paused
@@ -56,7 +60,6 @@ pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kin
         && state.audio.copied_source.as_ref().is_some_and(|value| value.clip == me_audio::AudioClipRef::None);
     let clipboard = &mut state.component_paste_new;
     clipboard.kind = Some(kind);
-    clipboard.revision = clipboard.revision.wrapping_add(1);
     clipboard.unavailable = unavailable.or(runtime_only_clip.then_some("Copied source uses a runtime-only clip registration"));
 }
 

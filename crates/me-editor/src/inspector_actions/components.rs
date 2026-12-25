@@ -211,7 +211,7 @@ fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
     paste_as_new::record_copy(state, app, entity, kind);
     let world = &app.world;
     if kind == CompKind::Material && world.get::<MeshRenderer>(entity).is_some_and(|m| m.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
-        state.copied_component = None;
+        state.copied_multi_component = None;
         state.log("WARN", "This base map belongs to its model. Assign a Project texture or choose None before copying the material.");
         return;
     }
@@ -236,7 +236,10 @@ fn copy(state: &mut EditorState, app: &App, entity: Entity, kind: CompKind) {
         };
     }
     if can_paste(state, kind) { state.log("INFO", format!("Copied {} values", kind.label())); }
-    else if kind == CompKind::MeshFilter { state.log("WARN", "Only built-in and static model filters can be copied"); }
+    else if kind == CompKind::MeshFilter {
+        state.copied_multi_component = None;
+        state.log("WARN", "Only built-in and static model filters can be copied");
+    }
 }
 
 fn edits(state: &EditorState, app: &mut App, entity: Entity, kind: CompKind, action: &str) -> Result<Vec<SceneOp>, &'static str> {
