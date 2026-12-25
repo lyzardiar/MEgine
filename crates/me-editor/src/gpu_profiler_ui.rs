@@ -6,7 +6,7 @@ mod input;
 mod tests;
 pub(crate) use input::{command, key, press, scroll};
 
-use crate::{kit, state::EditorState, theme_ext::{pk, with_alpha}, tool_state::frame_debugger_actions::Target};
+use crate::{kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, tool_state::frame_debugger_actions::Target};
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 use std::{cell::{Cell, RefCell}, collections::{BTreeMap, HashSet}};
 
@@ -257,7 +257,9 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
     let lane_h = (height - 12.0 - banner).max(0.0) / if gpu_on { 2.0 } else { 1.0 };
     let cpu_peak = state.tools.prof_frames.iter().map(|f| f.total_ms).fold(0.0, f32::max);
     let gpu_peak = view.frames.values().filter_map(|sample| if let Frame::Ready(sample) = &sample.data { sample.span_ms } else { None }).fold(0.0, f64::max) as f32;
-    let scale = [(budget * 1.25).max(cpu_peak * 1.15).max(6.0), (budget * 1.25).max(gpu_peak * 1.15).max(2.0)];
+    let cpu_scale = (cpu_peak * 1.18).max(if cpu_peak > budget * 0.55 { budget * 1.08 } else { 9.0 }).max(6.0);
+    let gpu_scale = (gpu_peak * 1.22).max(4.5);
+    let scale = [cpu_scale, gpu_scale];
     let slot = ((width - 8.0) / crate::tool_state::MAX_PROFILER_FRAMES as f32).max(3.0);
     let frames = &state.tools.prof_frames;
     let visible = (((width - 8.0) / slot) as usize).min(frames.len());
@@ -265,54 +267,107 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
     let start = state.tools.prof_selected_frame_no.and_then(|f| frames.iter().position(|sample| sample.frame_no == f))
         .map_or(max_start, |index| index.saturating_sub(visible / 2).min(max_start));
     for lane in 0..if gpu_on { 2 } else { 1 } {
-        let (id, label, bar) = if lane == 0 { ("ProfCpuChartPlot", "CPU Redraw · Main Thread · ms", "ProfCpuBar") }
-            else { ("ProfGpuChartPlot", "GPU · Game / Scene · Active Span ms", "ProfGpuBar") };
-        let plot = tree.spawn(id, WidgetKind::Panel, UiStyle { height: Some(lane_h), flex_shrink: 0.0, clip_children: true, fill_color: pk::SIDE, ..Default::default() });
+        let (id, label, bar) = if lane == 0 { ("ProfCpuChartPlot", "CPU Usage · Main Thread (ms)", "ProfCpuBar") }
+            else { ("ProfGpuChartPlot", "GPU Usage · Game / Scene (ms)", "ProfGpuBar") };
+        let plot = tree.spawn(id, WidgetKind::Panel, UiStyle { height: Some(lane_h), flex_shrink: 0.0, clip_children: true, fill_color: hex(0x232323), corner_radius: 0.0, ..Default::default() });
         tree.add_child(parent, plot);
         let plot_h = (lane_h - 12.0).max(1.0);
-        rect(tree, plot, format!("{id}::budget"), [4.0, lane_h - plot_h * (budget / scale[lane])], [width - 8.0, 1.0], pk::DIM);
+        let lbl_w = 108.0_f32.min((width - 12.0).max(1.0));
+        let mut label_ys: Vec<f32> = Vec::new();
+        let mut try_grid_lbl = |tree: &mut UiTree, lid: String, txt: &str, y: f32, col: [f32; 4]| {
+            let ly = (y - 11.0).clamp(1.0, (lane_h - 12.0).max(1.0));
+            if label_ys.iter().any(|&prev| (ly - prev).abs() < 12.5) { return; }
+            label_ys.push(ly);
+            let lbl = kit::text(tree, lid, txt, 9.0, col, FontKind::Mono, Some(lbl_w));
+            tree.set_style(lbl, UiStyle { absolute_pos: Some([(width - lbl_w - 6.0).max(4.0), ly]), height: Some(11.0), text_align: TextAlign::Right, hit_test_transparent: true, ..tree.get(lbl).unwrap().style });
+            tree.add_child(plot, lbl);
+        };
+        let budget_y = lane_h - plot_h * (budget / scale[lane]);
+        if budget <= scale[lane] * 1.02 {
+            rect(tree, plot, format!("{id}::budget"), [4.0, budget_y.max(0.0)], [(width - 8.0).max(0.0), 1.0], hex(0x5A5A5A));
+            if lane_h >= 40.0 { try_grid_lbl(tree, format!("{id}::budget_lbl"), &format!("{budget:.1} ms ({:.0} FPS)", 1000.0 / budget.max(1.0)), budget_y, pk::MUTED); }
+        } else {
+            rect(tree, plot, format!("{id}::budget"), [4.0, 0.0], [(width - 8.0).max(0.0), 1.0], with_alpha(hex(0x5A5A5A), 0.35));
+        }
+        if lane_h >= 40.0 {
+            for (idx, (thresh, text)) in [(33.33_f32, "33.3 ms (30 FPS)"), (16.67, "16.7 ms (60 FPS)"), (8.33, "8.3 ms (120 FPS)"), (4.17, "4.2 ms"), (2.0, "2.0 ms")].into_iter().enumerate() {
+                if thresh < scale[lane] * 0.92 && (thresh - budget).abs() > 0.6 {
+                    let y = lane_h - plot_h * (thresh / scale[lane]);
+                    rect(tree, plot, format!("{id}::grid_{idx}"), [4.0, y], [(width - 8.0).max(0.0), 1.0], hex(0x303030));
+                    try_grid_lbl(tree, format!("{id}::grid_lbl_{idx}"), text, y, pk::DIM);
+                }
+            }
+        }
         for (i, cpu) in frames.iter().skip(start).take(visible).enumerate() {
             let frame = cpu.frame_no;
             let name = format!("{bar}_{frame}");
             let style = UiStyle { absolute_pos: Some([width - 4.0 - (visible - i) as f32 * slot, 0.0]), width: Some(slot), height: Some(lane_h), corner_radius: 0.0, ..Default::default() };
             let node = tree.spawn(&name, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, style);
             tree.add_child(plot, node);
-            if state.tools.prof_selected_frame_no == Some(frame) { rect(tree, node, format!("{name}::selection"), [0.0, 0.0], [slot, lane_h], with_alpha(pk::HI, 0.12)); }
+            let selected = state.tools.prof_selected_frame_no == Some(frame);
             if lane == 0 {
                 let mut bottom = lane_h;
                 for (index, (stage, time)) in cpu.times.stages().enumerate() {
                     let tint = crate::profiler_panel::stage_color(stage);
                     let size = plot_h * (time / scale[lane]);
                     bottom -= size;
-                    if size > 0.0 { rect(tree, node, format!("{name}::cpu{index}"), [0.0, bottom], [(slot - 0.8).max(2.0), size], tint); }
+                    if size > 0.0 { rect(tree, node, format!("{name}::cpu{index}"), [0.0, bottom], [slot, size], tint); }
+                }
+                if lane_h - bottom > 1.5 {
+                    rect(tree, node, format!("{name}::edge"), [0.0, bottom.max(0.0)], [slot, 1.0], with_alpha(pk::WHITE, 0.25));
                 }
             } else {
                 let sample = view.frame(frame);
                 let measured_tint = if view.frame_target(frame) == Some(Target::Scene) { pk::IC_MESH } else { pk::IC_CANVAS };
-                let (size, tint) = match sample {
-                    Some(Frame::Ready(data)) => match data.span_ms {
-                        Some(ms) => ((plot_h * ms as f32 / scale[lane]).clamp(1.0, plot_h), measured_tint),
-                        None => (4.0, pk::DIM),
-                    },
-                    Some(Frame::Pending) => (6.0, with_alpha(measured_tint, 0.5)),
-                    Some(Frame::Dropped("AnomalousCounterDelta")) => (6.0, pk::ERR),
-                    Some(Frame::Dropped("ReadbackAborted")) => (5.0, with_alpha(pk::WARN, 0.55)),
-                    Some(Frame::Dropped(_)) => (5.0, pk::DIM),
-                    _ => (4.0, with_alpha(pk::MUTED, 0.45)),
-                };
-                let bar_w = (slot - 0.8).max(2.0);
-                rect(tree, node, format!("{name}::gpu"), [0.0, lane_h - size], [bar_w, size], tint);
-                if matches!(sample, Some(Frame::Ready(data)) if data.truncated > 0) { rect(tree, node, format!("{name}::cap"), [0.0, (lane_h - size - 2.0).max(0.0)], [slot, 2.0], pk::WARN); }
+                let mut stacked = false;
+                let mut top = lane_h;
+                if let Some(Frame::Ready(data)) = sample && let Some(span) = data.span_ms.filter(|&s| s > 0.0) {
+                    let pass_sum: f64 = data.passes.iter().filter_map(|p| p.ms.filter(|&m| m > 0.0)).sum();
+                    if pass_sum > 0.0 {
+                        let total_bar_h = (plot_h * span as f32 / scale[lane]).clamp(1.0, plot_h);
+                        let mut bottom = lane_h;
+                        for (index, pass) in data.passes.iter().enumerate() {
+                            let Some(ms) = pass.ms.filter(|&m| m > 0.0) else { continue };
+                            let size = total_bar_h * (ms / pass_sum) as f32;
+                            bottom -= size;
+                            if size > 0.0 { rect(tree, node, format!("{name}::gpu{index}"), [0.0, bottom], [slot, size], pass.tint); }
+                        }
+                        top = (lane_h - total_bar_h).max(0.0);
+                        if total_bar_h > 1.5 { rect(tree, node, format!("{name}::edge"), [0.0, top], [slot, 1.0], with_alpha(pk::WHITE, 0.25)); }
+                        stacked = true;
+                    }
+                }
+                if !stacked {
+                    let (size, tint) = match sample {
+                        Some(Frame::Ready(data)) => match data.span_ms {
+                            Some(ms) => ((plot_h * ms as f32 / scale[lane]).clamp(1.0, plot_h), measured_tint),
+                            None => (4.0, pk::DIM),
+                        },
+                        Some(Frame::Pending) => (6.0, with_alpha(measured_tint, 0.5)),
+                        Some(Frame::Dropped("AnomalousCounterDelta")) => (6.0, pk::ERR),
+                        Some(Frame::Dropped("ReadbackAborted")) => (5.0, with_alpha(pk::WARN, 0.55)),
+                        Some(Frame::Dropped(_)) => (5.0, pk::DIM),
+                        _ => (4.0, with_alpha(pk::MUTED, 0.45)),
+                    };
+                    top = (lane_h - size).max(0.0);
+                    rect(tree, node, format!("{name}::gpu"), [0.0, lane_h - size], [slot, size], tint);
+                    if matches!(sample, Some(Frame::Ready(_))) && size > 1.5 { rect(tree, node, format!("{name}::edge"), [0.0, top], [slot, 1.0], with_alpha(pk::WHITE, 0.25)); }
+                }
+                if matches!(sample, Some(Frame::Ready(data)) if data.truncated > 0) { rect(tree, node, format!("{name}::cap"), [0.0, (top - 2.0).max(0.0)], [slot, 2.0], pk::WARN); }
             }
-            if state.tools.prof_selected_frame_no == Some(frame) { rect(tree, node, format!("{name}::cur"), [(slot - 1.5) * 0.5, 0.0], [1.5, lane_h], pk::HI); }
+            if selected {
+                rect(tree, node, format!("{name}::selection"), [0.0, 0.0], [slot, lane_h], with_alpha(pk::WHITE, 0.14));
+                rect(tree, node, format!("{name}::cur"), [(slot - 1.5) * 0.5, 0.0], [1.5, lane_h], pk::WHITE);
+                if lane_h >= 36.0 { rect(tree, node, format!("{name}::head"), [(slot - 7.0) * 0.5, 0.0], [7.0, 4.0], pk::WHITE); }
+            } else if state.hovered == name {
+                rect(tree, node, format!("{name}::hover"), [0.0, 0.0], [slot, lane_h], with_alpha(pk::WHITE, 0.07));
+            }
         }
-        let text = kit::text(tree, format!("{id}::title"), label, 9.0, pk::TEXT, FontKind::Mono, Some((width - 8.0).max(1.0)));
-        tree.set_style(text, UiStyle { absolute_pos: Some([4.0, 0.0]), height: Some(12.0), ..tree.get(text).unwrap().style });
-        // The title is painted behind the full-height frame hit targets.
+        let text = kit::text(tree, format!("{id}::title"), label, 9.5, pk::TEXT, FontKind::SansSemibold, Some((kit::measure(label, 9.5, FontKind::SansSemibold) + 8.0).min((width - 8.0).max(1.0))));
+        tree.set_style(text, UiStyle { absolute_pos: Some([4.0, 1.0]), height: Some(12.0), pad: Some([3.0, 0.0, 3.0, 0.0]),
+            fill_color: with_alpha(hex(0x232323), 0.72), corner_radius: 2.0, hit_test_transparent: true, ..tree.get(text).unwrap().style });
         tree.add_child(plot, text);
-        let plot_node = tree.get_mut(plot).unwrap();
-        let title = plot_node.children.pop().unwrap();
-        plot_node.children.insert(0, title);
+        if lane == 0 && gpu_on { rect(tree, plot, format!("{id}::sep"), [0.0, (lane_h - 1.0).max(0.0)], [width, 1.0], hex(0x161616)); }
     }
     if !gpu_on {
         let (id, message) = match view.mode {
@@ -322,29 +377,38 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
         label(tree, parent, id, &message, width, banner, pk::INFO);
     }
     let axis = if let Some(first) = frames.get(start) { format!("#{}     ·     Budget {budget:.2} ms     ·     #{}", first.frame_no, frames.get(start + visible.saturating_sub(1)).map_or(first.frame_no, |f| f.frame_no)) } else { "Waiting for host frames".into() };
-    label(tree, parent, "ProfSharedFrameAxis", &axis, width, 12.0, pk::MUTED);
+    let axis_node = kit::text(tree, "ProfSharedFrameAxis", &axis, 9.5, pk::MUTED, FontKind::Mono, Some(width));
+    tree.set_style(axis_node, UiStyle { height: Some(12.0), pad: Some([6.0, 0.0, 6.0, 0.0]), fill_color: hex(0x2B2B2B),
+        corner_radius: 0.0, ellipsis: true, flex_shrink: 0.0, ..tree.get(axis_node).unwrap().style });
+    tree.add_child(parent, axis_node);
 }
 
 pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, inline: bool) {
     let view = &state.tools.gpu_profiler;
     let row = kit::row(tree, "ProfDetailBar", 20.0, 4.0, [4.0, 4.0]);
+    tree.set_style(row, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(row).unwrap().style });
     tree.add_child(parent, row);
-    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Redraw", 95.0, 20.0, !view.gpu_tab);
+    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Usage", 95.0, 20.0, !view.gpu_tab);
     button(tree, row, state, "ProfDetailTab_Gpu", "GPU Passes", 86.0, 20.0, view.gpu_tab);
     if inline {
         button(tree, row, state, "ProfMod_Gpu", &format!("GPU {}", card_value(state)), 100.0, 20.0, view.gpu_tab);
     }
-    if view.gpu_tab {
-        button(tree, row, state, "ProfGpuDetails", "Details", 54.0, 20.0, view.popup == Some(Popup::Details));
-        if width >= 420.0 {
-            let status = view.selected(state.tools.prof_selected_frame_no).map_or_else(|| "N/A".into(), |(no, data)| {
-                let target = target_name(view.frame_target(no).unwrap_or(view.actual));
+    if view.gpu_tab { button(tree, row, state, "ProfGpuDetails", "Details", 54.0, 20.0, view.popup == Some(Popup::Details)); }
+    if width >= 420.0 {
+        let (lbl_id, summary) = if view.gpu_tab {
+            ("ProfDetailBar::frame", view.selected(state.tools.prof_selected_frame_no).map_or_else(|| "N/A".into(), |(no, data)| {
                 let prefix = if state.tools.prof_selected_frame_no.is_none() && matches!(data, Frame::Ready(_)) { "Latest Ready" } else { "Frame" };
-                format!("{prefix} · {target} #{no}")
-            });
-            let title = kit::text_grow(tree, "ProfDetailBar::frame", &status, 10.0, pk::MUTED, FontKind::Mono);
-            tree.add_child(row, title);
-        }
+                format!("{prefix} · {} #{no}", target_name(view.frame_target(no).unwrap_or(view.actual)))
+            }))
+        } else {
+            let cpu = state.tools.prof_selected_frame_no.and_then(|no| state.tools.prof_frames.iter().find(|f| f.frame_no == no)).or_else(|| state.tools.prof_frames.back());
+            ("ProfDetailBar::cpu_frame", cpu.map_or_else(|| "No frame".into(), |f| {
+                format!("Frame #{} · {:.2} ms ({:.1} FPS)", f.frame_no, f.total_ms, if f.total_ms > 0.0 { 1000.0 / f.total_ms } else { 0.0 })
+            }))
+        };
+        let title = kit::text_grow(tree, lbl_id, &summary, 10.0, pk::MUTED, FontKind::Mono);
+        tree.set_style(title, UiStyle { text_align: TextAlign::Right, ..tree.get(title).unwrap().style });
+        tree.add_child(row, title);
     }
 }
 
@@ -364,11 +428,21 @@ pub(crate) fn finish(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: 
 }
 
 pub(crate) fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, text: &str, w: f32, h: f32, active: bool) {
-    let fill = if active { with_alpha(pk::PINK, 0.17) } else if state.hovered == id { pk::HOVER } else { pk::INPUT };
+    let disabled = !input::enabled(state, id);
     let focused = state.focus_panel == crate::state::FocusPanel::Profiler && state.tools.gpu_profiler.focus == id;
+    let hovered = !active && !disabled && state.hovered == id;
+    let fill = if active { if id == "ProfRecordBtn" { pk::PRESSED } else { pk::SEL } }
+        else if hovered { pk::HOVER } else { pk::CLEAR };
+    let text_color = if disabled { pk::DIM }
+        else if active && id == "ProfRecordBtn" { pk::ERR }
+        else if active { pk::WHITE }
+        else if hovered { pk::HI } else { pk::TEXT };
+    let (border_width, border_color) = if focused { (1.0, pk::ACCENT) }
+        else if active { (1.0, if id == "ProfRecordBtn" { pk::LINE } else { pk::SEL_BORDER }) }
+        else { (0.0, pk::CLEAR) };
     let node = tree.spawn(id, WidgetKind::Button { label: text.into(), hovered: false, pressed: false }, UiStyle {
-        width: Some(w), height: Some(h), flex_shrink: 0.0, text_color: if !input::enabled(state, id) { pk::DIM } else if id == "ProfRecordBtn" { if active { pk::ERR } else { pk::MUTED } } else if active { pk::PINK } else { pk::TEXT }, text_align: TextAlign::Center,
-        font_size: 10.5, font: FontKind::Sans, ellipsis: true, fill_color: fill, border_width: if focused { 1.0 } else { 0.0 }, border_color: pk::PINK,
+        width: Some(w), height: Some(h), flex_shrink: 0.0, text_color, text_align: TextAlign::Center,
+        font_size: 10.5, font: FontKind::Sans, ellipsis: true, fill_color: fill, border_width, border_color,
         corner_radius: 2.0, ..Default::default()
     });
     tree.add_child(parent, node);
@@ -381,6 +455,6 @@ pub(crate) fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, w
 }
 
 fn rect(tree: &mut UiTree, parent: UiNodeId, id: String, at: [f32; 2], [width, height]: [f32; 2], fill_color: [f32; 4]) {
-    let node = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some(at), width: Some(width), height: Some(height), fill_color, corner_radius: 0.0, ..Default::default() });
+    let node = tree.spawn(id, WidgetKind::Panel, UiStyle { absolute_pos: Some(at), width: Some(width), height: Some(height), fill_color, corner_radius: 0.0, hit_test_transparent: true, ..Default::default() });
     tree.add_child(parent, node);
 }

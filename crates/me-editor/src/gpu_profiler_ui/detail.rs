@@ -78,7 +78,8 @@ fn summary_lines(tree: &mut UiTree, node: UiNodeId, state: &EditorState, w: f32)
 
 fn sub_bar(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
     let view = &state.tools.gpu_profiler;
-    let sub = kit::row(tree, "ProfGpuSubBar", 22.0, 4.0, [0.0, 0.0]);
+    let sub = kit::row(tree, "ProfGpuSubBar", 22.0, 4.0, [6.0, 6.0]);
+    tree.set_style(sub, UiStyle { fill_color: pk::EDITOR, ..tree.get(sub).unwrap().style });
     for (id, text, w, active) in [
         ("ProfGpuView_Table", "Pass Table", 68.0, !view.intervals),
         ("ProfGpuView_Intervals", "Queue Intervals", 92.0, view.intervals),
@@ -86,6 +87,12 @@ fn sub_bar(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
         ("ProfShowCulledToggle", "Show Culled", 77.0, view.show_culled),
     ] { button(tree, sub, state, id, text, w, 22.0, active); }
     tree.add_child(parent, sub);
+}
+
+fn hdr_label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32) {
+    let node = kit::text(tree, id, text, 10.0, pk::MUTED, FontKind::SansSemibold, Some(width));
+    tree.set_style(node, UiStyle { height: Some(20.0), ellipsis: true, flex_shrink: 0.0, ..tree.get(node).unwrap().style });
+    tree.add_child(parent, node);
 }
 
 fn unavailable(view: &View, selected: Option<(u64, &Frame)>) -> (&'static str, String, [f32; 4]) {
@@ -118,20 +125,29 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     let target = view.frame_target(no).unwrap_or(view.actual);
     let extra = if compact { 0.0 } else { 42.0 };
     if !compact {
-        label(tree, parent, "ProfGpuSummaryStrip", &summary(state, no, ready), width, 20.0, pk::TEXT);
+        let strip = kit::text(tree, "ProfGpuSummaryStrip", &summary(state, no, ready), 10.0, pk::TEXT, FontKind::Mono, Some(width));
+        tree.set_style(strip, UiStyle { height: Some(20.0), pad: Some([8.0, 0.0, 8.0, 0.0]), fill_color: pk::EDITOR, ellipsis: true, flex_shrink: 0.0, ..tree.get(strip).unwrap().style });
+        tree.add_child(parent, strip);
         sub_bar(tree, parent, state);
     }
     let full = width >= 460.0 && !view.intervals;
     let name_w = (width - if full { 355.0 } else if view.intervals { 286.0 } else { 204.0 }).max(20.0);
     let hdr = kit::row(tree, "ProfGpuColHdr", 20.0, 0.0, [4.0, 4.0]);
-    tree.set_style(hdr, UiStyle { fill_color: pk::TITLE, ..tree.get(hdr).unwrap().style });
-    label(tree, hdr, "ProfGpuColHdr::name", "Pass Label", name_w, 20.0, pk::MUTED);
-    label(tree, hdr, "ProfGpuColHdr::type", "Type", 60.0, 20.0, pk::MUTED);
+    tree.set_style(hdr, UiStyle { fill_color: pk::ZEBRA, ..tree.get(hdr).unwrap().style });
+    hdr_label(tree, hdr, "ProfGpuColHdr::name", "Pass Label", name_w);
+    hdr_label(tree, hdr, "ProfGpuColHdr::type", "Type", 60.0);
     if full { button(tree, hdr, state, "ProfGpuSort_Calls", "Calls", 46.0, 20.0, view.sort == Sort::Calls); }
     if !view.intervals { button(tree, hdr, state, "ProfGpuSort_Share", "Share %", 58.0, 20.0, view.sort == Sort::Share); }
     button(tree, hdr, state, "ProfGpuSort_Ms", "GPU ms", 78.0, 20.0, !view.intervals && view.sort == Sort::Ms);
-    if full { label(tree, hdr, "ProfGpuColHdr::window", "Win P50 / P95 ms", 105.0, 20.0, pk::MUTED); }
-    if view.intervals { label(tree, hdr, "ProfGpuColHdr::interval", "Queue Intervals (ms)", 140.0, 20.0, pk::MUTED); }
+    if full {
+        hdr_label(tree, hdr, "ProfGpuColHdr::window", "Win P50 / P95 ms", 105.0);
+        let win_id = tree.iter().find(|(_, n)| n.name == "ProfGpuColHdr::window").map(|(id, _)| id);
+        if let Some(id) = win_id {
+            let st = tree.get(id).unwrap().style;
+            tree.set_style(id, UiStyle { text_align: TextAlign::Right, pad: Some([0.0, 0.0, 4.0, 0.0]), ..st });
+        }
+    }
+    if view.intervals { hdr_label(tree, hdr, "ProfGpuColHdr::interval", "Queue Intervals (ms)", 140.0); }
     tree.add_child(parent, hdr);
 
     let list_h = (height - extra - 20.0).max(0.0);
@@ -154,28 +170,56 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         let reason = pass.reason;
         let group = id.ends_with("_bloom_pyramid");
         let name = if group { format!("{} bloom_pyramid", if view.expanded.contains("bloom_pyramid") { "▾" } else { "▸" }) } else { pass.label.clone() };
-        let fill = if state.hovered == *id || view.focus == *id { pk::HOVER } else if i % 2 == 1 { pk::ZEBRA } else { pk::CLEAR };
+        let focused = state.focus_panel == crate::state::FocusPanel::Profiler && view.focus == *id;
+        let fill = if focused { pk::SEL } else if state.hovered == *id { pk::HOVER } else if i % 2 == 1 { pk::ZEBRA } else { pk::CLEAR };
         let node = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle { direction: FlexDir::Row, align_items: Some(Align::Center),
-            height: Some(ROW_H), width: Some(width), pad: Some([4.0, 0.0, 4.0, 0.0]), flex_shrink: 0.0, fill_color: fill, ..Default::default() });
+            height: Some(ROW_H), width: Some(width), gap: 0.0, pad: Some([4.0, 0.0, 4.0, 0.0]), flex_shrink: 0.0, fill_color: fill, corner_radius: 0.0, ..Default::default() });
         tree.add_child(body, node);
+        let swatch_wrap = tree.spawn(format!("{id}::swatch_wrap"), WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Row, align_items: Some(Align::Center), width: Some(10.0), height: Some(ROW_H),
+            flex_shrink: 0.0, hit_test_transparent: true, ..Default::default()
+        });
+        let swatch = tree.spawn(format!("{id}::swatch"), WidgetKind::Panel, UiStyle {
+            width: Some(6.0), height: Some(6.0), corner_radius: 1.0, fill_color: pass.tint,
+            flex_shrink: 0.0, hit_test_transparent: true, ..Default::default()
+        });
+        tree.add_child(swatch_wrap, swatch);
+        tree.add_child(node, swatch_wrap);
         let title = if row.elapsed.is_none() && !group { format!("{name} · {}", reason.unwrap_or("N/A")) } else { name };
-        label(tree, node, &format!("{id}::name"), &title, name_w, ROW_H, pass.tint);
-        label(tree, node, &format!("{id}::type"), if pass.compute { "Compute" } else { "Render" }, 60.0, ROW_H, pk::MUTED);
-        if full { label(tree, node, &format!("{id}::calls"), &row.calls.to_string(), 46.0, ROW_H, pk::TEXT); }
+        label(tree, node, &format!("{id}::name"), &title, (name_w - 10.0).max(10.0), ROW_H, if focused { pk::WHITE } else { pass.tint });
+        label(tree, node, &format!("{id}::type"), if pass.compute { "Compute" } else { "Render" }, 60.0, ROW_H, if focused { pk::WHITE } else { pk::MUTED });
+        let rlabel = |tree: &mut UiTree, lid: String, txt: &str, cw: f32, col: [f32; 4]| {
+            let cell = kit::text(tree, lid, txt, 10.0, col, FontKind::Mono, Some(cw));
+            tree.set_style(cell, UiStyle { height: Some(ROW_H), text_align: TextAlign::Right, pad: Some([0.0, 0.0, 4.0, 0.0]), ellipsis: true, flex_shrink: 0.0, ..tree.get(cell).unwrap().style });
+            tree.add_child(node, cell);
+        };
+        if full { rlabel(tree, format!("{id}::calls"), &row.calls.to_string(), 46.0, if focused { pk::WHITE } else { pk::TEXT }); }
         if !view.intervals {
             let share = row.elapsed.zip(ready.sum_ms.filter(|&sum| sum > 0.0)).map_or_else(|| "N/A".into(), |(x, sum)| format!("{:.1}%", x * 100.0 / sum));
-            label(tree, node, &format!("{id}::share"), &share, 58.0, ROW_H, pk::TEXT);
+            rlabel(tree, format!("{id}::share"), &share, 58.0, if focused { pk::WHITE } else { pk::TEXT });
         }
-        label(tree, node, &format!("{id}::ms"), &ms(row.elapsed), 78.0, ROW_H, pk::HI);
+        rlabel(tree, format!("{id}::ms"), &ms(row.elapsed), 78.0, if focused { pk::WHITE } else { pk::HI });
         if full {
             let stats = view.window_stats(target, Some(if group { ("bloom_", true) } else { (&pass.label, false) }));
-            label(tree, node, &format!("{id}::window"), &format!("{} / {}", ms(stats.p50), ms(stats.p95)), 105.0, ROW_H, pk::MUTED);
+            rlabel(tree, format!("{id}::window"), &format!("{} / {}", ms(stats.p50), ms(stats.p95)), 105.0, if focused { pk::WHITE } else { pk::MUTED });
         }
-        if view.intervals && let Some([start, end]) = pass.interval_ms && let Some(envelope) = ready.envelope_ms.filter(|v| *v > 0.0) {
+        if view.intervals {
+            let track_x = name_w + 142.0;
             let interval_w = (width - name_w - 146.0).max(1.0);
-            let start_x = (start / envelope) as f32 * interval_w;
-            let end_x = (end / envelope) as f32 * interval_w;
-            rect(tree, node, format!("{id}::interval"), [name_w + 142.0 + start_x, 9.0], [(end_x - start_x).max(1.0), 4.0], pass.tint);
+            let track = tree.spawn(format!("{id}::track"), WidgetKind::Panel, UiStyle {
+                absolute_pos: Some([track_x, 5.0]), width: Some(interval_w), height: Some(12.0),
+                fill_color: hex(0x232323), corner_radius: 2.0, hit_test_transparent: true, ..Default::default()
+            });
+            tree.add_child(node, track);
+            if let Some([start, end]) = pass.interval_ms && let Some(envelope) = ready.envelope_ms.filter(|v| *v > 0.0) {
+                let start_x = ((start / envelope).clamp(0.0, 1.0) as f32 * interval_w).min((interval_w - 1.0).max(0.0));
+                let end_x = (end / envelope).clamp(0.0, 1.0) as f32 * interval_w;
+                let bar = tree.spawn(format!("{id}::interval"), WidgetKind::Panel, UiStyle {
+                    absolute_pos: Some([track_x + start_x, 6.0]), width: Some((end_x - start_x).max(1.0)), height: Some(10.0),
+                    fill_color: pass.tint, corner_radius: 1.5, hit_test_transparent: true, ..Default::default()
+                });
+                tree.add_child(node, bar);
+            }
         }
     }
 }
@@ -188,7 +232,8 @@ pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f
     tree.add_child(root, backdrop);
     let width = if popup == Popup::Target { 206.0 } else { (w - 8.0).min(620.0) };
     let panel = tree.spawn("ProfPopup", WidgetKind::Panel, UiStyle { absolute_pos: Some([4.0, 29.0]), width: Some(width),
-        direction: FlexDir::Column, pad: Some([4.0, 3.0, 4.0, 3.0]), gap: 2.0, fill_color: pk::SIDE, popup: true, border_width: 1.0, border_color: pk::LINE, ..Default::default() });
+        direction: FlexDir::Column, pad: Some([4.0, 3.0, 4.0, 3.0]), gap: 2.0, fill_color: pk::POPOVER, popup: true,
+        border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 3.0, shadow_blur: 6.0, ..Default::default() });
     tree.add_child(root, panel);
     match popup {
         Popup::Target => {
@@ -219,7 +264,7 @@ fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, width: f32) {
     if needed <= available { return; }
     let w = needed.min(width - 8.0);
     let id = kit::text(tree, "ProfilerBody::pass-tooltip", &title, 10.0, pk::TEXT, FontKind::Mono, Some(w));
-    tree.set_style(id, UiStyle { absolute_pos: Some([width - w - 4.0, 29.0]), height: Some(22.0), ellipsis: true,
-        popup: true, hit_test_transparent: true, fill_color: pk::SIDE, border_color: pk::LINE, border_width: 1.0, ..tree.get(id).unwrap().style });
+    tree.set_style(id, UiStyle { absolute_pos: Some([width - w - 4.0, 29.0]), height: Some(22.0), pad: Some([4.0, 0.0, 4.0, 0.0]), ellipsis: true,
+        popup: true, hit_test_transparent: true, fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 3.0, shadow_blur: 6.0, ..tree.get(id).unwrap().style });
     tree.add_child(root, id);
 }
