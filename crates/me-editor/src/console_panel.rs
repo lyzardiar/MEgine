@@ -18,8 +18,33 @@ pub(crate) use input::{context_menu, reconcile_dock_focus, focused, key, reset_s
 #[cfg(test)]
 mod tests;
 
-const BAR_H: f32 = 32.0;
-const LOG_H: f32 = 24.0;
+const BAR_H: f32 = 26.0;
+const LOG_H: f32 = 32.0;
+
+fn flat_toolbar_btn_width(label: &str) -> f32 {
+    16.0 + kit::measure(label, 12.0, FontKind::Sans)
+}
+
+fn flat_toolbar_btn(
+    tree: &mut UiTree, state: &EditorState, id: &str, icon: char, label: Option<&str>, width: f32, active: bool, locked: bool,
+) -> UiNodeId {
+    let fg = if locked { pk::DIM } else if active { pk::WHITE } else { pk::TEXT };
+    let fill = if active { pk::PRESSED } else if !locked && state.hovered == id { pk::HOVER } else { pk::CLEAR };
+    let b = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        direction: FlexDir::Row, width: Some(width), height: Some(22.0), corner_radius: 2.0,
+        border_width: if active { 1.0 } else { 0.0 }, border_color: if active { pk::LINE } else { pk::CLEAR },
+        fill_color: fill, align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+    });
+    match label {
+        Some(text) => {
+            let lbl = kit::text(tree, format!("{id}::lbl"), text, 12.0, fg, FontKind::Sans, None);
+            tree.set_style(lbl, UiStyle { text_align: TextAlign::Center, ..tree.get(lbl).unwrap().style });
+            tree.add_child(b, lbl);
+        }
+        None => { let ic = kit::icon(tree, format!("{id}::ic"), icon, 14.0, fg); tree.add_child(b, ic); }
+    }
+    b
+}
 
 pub fn level_icon(level: &str) -> (char, [f32; 4]) {
     match level {
@@ -276,11 +301,12 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         ("ConsoleFilter_Err", ic::CIRCLE_X, pk::ERR, n_err, state.console_show_err),
     ];
     let filter_width = |label: &str| (if compact { 27.0 } else { 35.0 }) + kit::measure(label, 12.0, FontKind::Sans);
-    let actions_w: f32 = actions.iter().map(|(_, label, _, _)| kit::text_btn_width(label, false, false)).sum();
+    let actions_w: f32 = actions.iter().map(|(_, label, _, _)| flat_toolbar_btn_width(label)).sum();
     let action_gaps = (actions.len() - 1) as f32;
-    let icon_actions = actions_w + action_gaps * gap + 2.0 * pad > w;
+    let sep_w = if compact { 0.0 } else { 3.0 * (1.0 + gap) };
+    let icon_actions = actions_w + sep_w + action_gaps * gap + 2.0 * pad > w;
     let action_icon_w = ((w - action_gaps * gap - 2.0 * pad) / actions.len() as f32).clamp(16.0, 24.0);
-    let actions_w = if icon_actions { actions.len() as f32 * action_icon_w } else { actions_w };
+    let actions_w = if icon_actions { actions.len() as f32 * action_icon_w } else { actions_w + sep_w };
     let filters_w: f32 = filters.iter().map(|(_, _, _, count, _)| filter_width(&count.to_string())).sum();
     let icon_filters = filters_w + 72.0 + 4.0 * gap + 2.0 * pad > w;
     let filters_w = if icon_filters { 3.0 * 22.0 } else { filters_w };
@@ -288,18 +314,24 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let stacked = icon_actions || actions_w + search_w + filters_w + (action_gaps + 5.0) * gap + 2.0 * pad > w;
     let bar_h = if stacked { 2.0 * BAR_H } else { BAR_H };
     let toolbar = tree.spawn("ConsoleToolbar", WidgetKind::Panel, UiStyle { direction: FlexDir::Column,
-        height: Some(bar_h), flex_shrink: 0.0, ..Default::default() });
+        height: Some(bar_h), fill_color: pk::SUB_BAR, corner_radius: 0.0, flex_shrink: 0.0, ..Default::default() });
     let actions_row = kit::row(tree, "ConsoleToolbar::actions", BAR_H, gap, [pad; 2]);
     tree.add_child(toolbar, actions_row);
-    for (id, label, icon, active) in actions {
+    for (idx, (id, label, icon, active)) in actions.into_iter().enumerate() {
         let locked = state.script_debug.paused.is_some() && id != "ConsoleCollapseBtn";
-        let color = if locked { pk::DIM } else if active { pk::PINK } else { pk::TEXT };
-        let button = if icon_actions { kit::icon_btn(tree, state, id, icon, action_icon_w, 14.0, active, color) }
-            else { kit::text_btn(tree, state, id, None, label, false, 22.0, true, active, color) };
+        let button = if icon_actions {
+            flat_toolbar_btn(tree, state, id, icon, None, action_icon_w, active, locked)
+        } else {
+            flat_toolbar_btn(tree, state, id, icon, Some(label), flat_toolbar_btn_width(label), active, locked)
+        };
         tree.get_mut(button).unwrap().accessible_label = Some(if id == auto_clear::RELOAD {
             format!("{label} ({})", auto_clear::RELOAD_SCOPE)
         } else { label.into() });
         tree.add_child(actions_row, button);
+        if !compact && !icon_actions && matches!(idx, 0 | 1 | 4) {
+            let sep = kit::vsep(tree, format!("ConsoleToolbar::sep{idx}"), 16.0);
+            tree.add_child(actions_row, sep);
+        }
     }
 
     let filters_row = if stacked {
@@ -311,13 +343,13 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let wrap = tree.spawn(
         "ConsoleSearchWrap",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(search_w), height: Some(24.0), flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, width: Some(search_w), height: Some(22.0), align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default() },
     );
     let search = kit::search_box(tree, "ConsoleSearchInput", &state.console_search, "Filter", state.focused_input == FocusedInput::ConsoleSearch, &state.ime_preedit);
     tree.get_mut(search).unwrap().accessible_label = Some("Filter messages, entities and script stacks (Ctrl+F)".into());
     tree.add_child(wrap, search);
     if !state.console_search.is_empty() && search_w >= 60.0 {
-        let clear = kit::icon_btn(tree, state, "ConsoleClearSearchBtn", ic::X, 24.0, 14.0, false, pk::TEXT);
+        let clear = kit::icon_btn(tree, state, "ConsoleClearSearchBtn", ic::X, 22.0, 14.0, false, pk::TEXT);
         tree.get_mut(clear).unwrap().accessible_label = Some("Clear Console filter (Esc)".into());
         tree.add_child(wrap, clear);
     }
@@ -337,9 +369,9 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
                 height: Some(22.0),
                 gap: 4.0,
                 pad: Some(if compact { [2.0, 0.0, 2.0, 0.0] } else { [6.0, 0.0, 6.0, 0.0] }),
-                corner_radius: 4.0,
+                corner_radius: 2.0,
                 border_width: if on { 1.0 } else { 0.0 },
-                border_color: if on { pk::INPUT_BORDER } else { pk::CLEAR },
+                border_color: if on { pk::LINE } else { pk::CLEAR },
                 fill_color: if on { pk::PRESSED } else if state.hovered == id { pk::HOVER } else { pk::CLEAR },
                 align_items: Some(Align::Center),
                 flex_shrink: 0.0,
@@ -393,7 +425,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         let selected = dr.selected;
         let id = format!("ConsoleRow_{idx}");
         let fill = if selected {
-            pk::SEL
+            if focused(state) { pk::SEL } else { pk::SEL_UNFOCUSED }
         } else if state.hovered == id {
             pk::HOVER
         } else if idx % 2 == 1 {
@@ -401,51 +433,55 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
         } else {
             pk::CLEAR
         };
-        let r = tree.spawn(
-            id.clone(),
-            WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
-            UiStyle {
-                direction: FlexDir::Row,
-                height: Some(LOG_H),
-                gap: 8.0,
-                pad: Some([12.0, 0.0, 12.0, 0.0]),
-                corner_radius: 0.0,
-                border_width: if selected { 1.0 } else { 0.0 },
-                border_color: pk::SEL_BORDER,
-                fill_color: fill,
-                align_items: Some(Align::Center),
-                flex_shrink: 0.0,
-                ..Default::default()
-            },
-        );
+        let r = tree.spawn(id.clone(), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            direction: FlexDir::Row, height: Some(LOG_H), gap: 8.0, pad: Some([10.0, 0.0, 10.0, 0.0]),
+            corner_radius: 0.0, border_width: 0.0, fill_color: fill, align_items: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
+        });
         let (g, c) = level_icon(dr.entry.level);
-        let i = kit::icon(tree, format!("{id}::ic_{}", record_id(state, dr.index)), g, 13.0, c);
+        let ic_color = if selected && dr.entry.level != "ERR" && dr.entry.level != "WARN" { pk::WHITE } else { c };
+        let i = kit::icon(tree, format!("{id}::ic_{}", record_id(state, dr.index)), g, 16.0, ic_color);
         tree.add_child(r, i);
-        if state.console_show_timestamp {
-            let t = kit::text(tree, format!("{id}::t"), &dr.entry.time, 11.5, pk::MUTED, FontKind::Mono, None);
-            tree.add_child(r, t);
-        }
+        let text_col = tree.spawn(format!("{id}::text"), WidgetKind::Panel, UiStyle {
+            direction: FlexDir::Column, flex_grow: 1.0, width: Some(0.0), height: Some(LOG_H),
+            gap: 0.0, justify: Some(Align::Center), clip_children: true, ..Default::default()
+        });
         let first_line = dr.entry.message.lines().next().unwrap_or_default();
-        let m = kit::text_grow(tree, format!("{id}::m"), first_line, 12.5, if selected { pk::WHITE } else { pk::TEXT }, FontKind::Sans);
-        tree.add_child(r, m);
+        let m = tree.spawn(format!("{id}::m"), WidgetKind::Label { text: first_line.to_owned(), font_size: 12.0 }, UiStyle {
+            height: Some(16.0), text_color: if selected { pk::WHITE } else { pk::HI }, text_align: TextAlign::Left,
+            font: FontKind::Sans, ellipsis: true, flex_shrink: 0.0, ..Default::default()
+        });
+        tree.add_child(text_col, m);
+        let secondary = dr.entry.message.lines().nth(1).map(str::trim).filter(|s| !s.is_empty()).map(str::to_owned)
+            .or_else(|| dr.entry.origin.as_ref().map(source_label));
+        if state.console_show_timestamp || secondary.is_some() {
+            let sub_color = if selected && focused(state) { crate::theme_ext::hex(0xCFE4F8) } else if selected { pk::TEXT } else { pk::MUTED };
+            let sub = tree.spawn(format!("{id}::sub"), WidgetKind::Panel, UiStyle {
+                direction: FlexDir::Row, height: Some(13.0), gap: 6.0, align_items: Some(Align::Center),
+                clip_children: true, flex_shrink: 0.0, ..Default::default()
+            });
+            if state.console_show_timestamp {
+                let t = kit::text(tree, format!("{id}::t"), &dr.entry.time, 10.5, sub_color, FontKind::Mono, None);
+                tree.set_style(t, UiStyle { height: Some(13.0), ..tree.get(t).unwrap().style });
+                tree.add_child(sub, t);
+            }
+            if let Some(sec) = secondary {
+                let s = tree.spawn(format!("{id}::sec"), WidgetKind::Label { text: sec, font_size: 10.5 }, UiStyle {
+                    flex_grow: 1.0, width: Some(0.0), height: Some(13.0), text_color: sub_color,
+                    text_align: TextAlign::Left, font: FontKind::Sans, ellipsis: true, ..Default::default()
+                });
+                tree.add_child(sub, s);
+            }
+            tree.add_child(text_col, sub);
+        }
+        tree.add_child(r, text_col);
         if state.console_collapse && dr.count > 1 {
-            let cnt = format!("x{}", dr.count);
-            let cw = kit::measure(&cnt, 10.5, FontKind::SansSemibold) + 12.0;
-            let pill = tree.spawn(
-                format!("{id}::cnt"),
-                WidgetKind::Label { text: cnt, font_size: 10.5 },
-                UiStyle {
-                    width: Some(cw),
-                    height: Some(16.0),
-                    corner_radius: 8.0,
-                    fill_color: pk::PRESSED,
-                    text_color: pk::HI,
-                    font: FontKind::SansSemibold,
-                    text_align: TextAlign::Center,
-                    flex_shrink: 0.0,
-                    ..Default::default()
-                },
-            );
+            let cnt = dr.count.to_string();
+            let cw = (kit::measure(&cnt, 10.5, FontKind::SansSemibold) + 10.0).max(20.0);
+            let pill = tree.spawn(format!("{id}::cnt"), WidgetKind::Label { text: cnt, font_size: 10.5 }, UiStyle {
+                width: Some(cw), height: Some(16.0), corner_radius: 8.0,
+                fill_color: if selected && focused(state) { crate::theme_ext::hex(0x3D75A8) } else { pk::TOOLBAR_BTN },
+                text_color: pk::WHITE, font: FontKind::SansSemibold, text_align: TextAlign::Center, flex_shrink: 0.0, ..Default::default()
+            });
             tree.add_child(r, pill);
         }
         tree.add_child(list, r);
@@ -461,6 +497,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     // Unity bottom selected log detail / stack trace pane
     if show_detail {
         let dl = kit::hline(tree, "ConsoleDetail::line");
+        tree.set_style(dl, UiStyle { fill_color: pk::TITLE, ..tree.get(dl).unwrap().style });
         tree.add_child(body, dl);
         let det = tree.spawn(
             "ConsoleDetailPane",
@@ -470,7 +507,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
                 height: Some(detail_h),
                 gap: if detail_h > 62.0 { 4.0 } else { 2.0 },
                 pad: Some(if detail_h > 62.0 { [12.0, 6.0, 12.0, 6.0] } else { [12.0, 2.0, 12.0, 2.0] }),
-                fill_color: pk::TITLE,
+                fill_color: pk::CANVAS,
                 clip_children: true,
                 flex_shrink: 0.0,
                 ..Default::default()
@@ -490,7 +527,10 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
                 let text = detail_text(dr.entry);
                 let scroll = state.script_ui.console_detail_scroll.min(text.lines().count().saturating_sub(1));
                 for (index, line) in text.lines().skip(scroll).take(if detail_h > 62.0 { 4 } else { 2 }).enumerate() {
-                    let msg = kit::text(tree, format!("ConsoleDetail::msg{index}"), line, 10.0, pk::HI, FontKind::Mono, Some((w - 24.0).max(20.0)));
+                    let msg = kit::text(tree, format!("ConsoleDetail::msg{index}"), line, 11.0, pk::TEXT, FontKind::Mono, Some((w - 24.0).max(20.0)));
+                    if detail_h <= 62.0 {
+                        tree.set_style(msg, UiStyle { height: Some(15.0), ..tree.get(msg).unwrap().style });
+                    }
                     tree.add_child(det, msg);
                 }
             }

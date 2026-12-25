@@ -33,11 +33,20 @@ fn primary_source(origin: &ScriptLogOrigin) -> Option<SourceLocation> {
         .or_else(|| frames(origin).into_iter().next().map(|frame| frame.source))
 }
 
+fn detail_button(tree: &mut UiTree, state: &EditorState, id: &str, icon: char, label: &str, width: f32, enabled: bool) -> UiNodeId {
+    let fill = if enabled && state.hovered == id { pk::TOOLBAR_BTN_HOVER } else { pk::TOOLBAR_BTN };
+    let button = view::button(tree, state, id, Some(icon), label, width, 20.0, pk::TEXT, fill, enabled);
+    tree.set_style(button, UiStyle {
+        fill_color: fill, corner_radius: 2.0, border_width: 1.0, border_color: pk::BTN_BORDER, ..tree.get(button).unwrap().style
+    });
+    button
+}
+
 pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, row: UiNodeId, entry: &ConsoleEntry, width: f32) {
     let Some(origin) = &entry.origin else {
         let compact = width < 280.0;
-        let button = view::button(tree, state, "ConsoleDetailCopyBtn", Some(ic::COPY),
-            if compact { "" } else { "Copy Message" }, if compact { 22.0 } else { 112.0 }, 20.0, pk::TEXT, pk::INPUT, true);
+        let button = detail_button(tree, state, "ConsoleDetailCopyBtn", ic::COPY,
+            if compact { "" } else { "Copy Message" }, if compact { 22.0 } else { 112.0 }, true);
         tree.get_mut(button).unwrap().accessible_label = Some("Copy Message (Ctrl+C)".into());
         tree.add_child(row, button);
         return;
@@ -58,7 +67,7 @@ pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, 
     ];
     for (id, icon, label, enabled) in actions {
         let w = if narrow { 22.0 } else { kit::measure(label, 11.0, FontKind::SansSemibold) + 25.0 };
-        let button = view::button(tree, state, id, Some(icon), if narrow { "" } else { label }, w, 20.0, pk::TEXT, pk::INPUT, enabled);
+        let button = detail_button(tree, state, id, icon, if narrow { "" } else { label }, w, enabled);
         tree.get_mut(button).unwrap().accessible_label = Some(match id {
             "ConsoleOpenIdeBtn" => "Open source in VS Code",
             "ConsoleSelectOriginBtn" => "Select Entity",
