@@ -1,6 +1,6 @@
 use super::{Driver, Editor, Result, Value, center, hit, rect, require};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleSystem3D};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D};
 use serde_json::json;
 use std::{fs, path::Path};
 use winit::{event::ElementState, keyboard::{KeyCode, ModifiersState}};
@@ -59,6 +59,17 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     require(d.config()? == Some(ParticleSystem3D::default()), "Redo Add Component did not restore defaults")?;
 
     let mut expected = ParticleSystem3D::default();
+    for (id, option, update) in [
+        ("Particle3DShape", 2, (|p: &mut ParticleSystem3D| p.shape = ParticleShape3D::Box { half_extents: [0.5; 3] }) as fn(&mut ParticleSystem3D)),
+        ("Particle3DSpace", 1, |p| p.simulation_space = ParticleSimulationSpace::Local),
+    ] {
+        let before = d.editor.history();
+        d.click_inspector(id)?;
+        d.click(&format!("CanvasPick_{id}_{option}"))?;
+        update(&mut expected);
+        require(d.config()? == Some(expected.clone()), format!("{id} did not apply"))?;
+        d.one_edit(id, before, rows)?;
+    }
     for (id, update) in [
         ("Particle3DEnabled", (|p: &mut ParticleSystem3D| p.enabled = false) as fn(&mut ParticleSystem3D)),
         ("Particle3DAwake", |p| p.play_on_awake = false), ("Particle3DLoop", |p| p.looping = false),
@@ -72,7 +83,10 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     for (fields, update) in [
         (&[("duration", "2")][..], (|p: &mut ParticleSystem3D| p.duration = 2.0) as fn(&mut ParticleSystem3D)),
         (&[("seed", "37")], |p| p.seed = 37),
+        (&[("shape.half_extents[0]", "1"), ("shape.half_extents[1]", "2"), ("shape.half_extents[2]", "3")], |p| p.shape = ParticleShape3D::Box { half_extents: [1.0, 2.0, 3.0] }),
         (&[("direction[0]", "1"), ("direction[1]", "0"), ("direction[2]", "2")], |p| p.direction = [1.0, 0.0, 2.0]),
+        (&[("spread_degrees", "35")], |p| p.spread_degrees = 35.0),
+        (&[("gravity[0]", "2"), ("gravity[1]", "-9.8"), ("gravity[2]", "1")], |p| p.gravity = [2.0, -9.8, 1.0]),
         (&[("start_speed[0]", "2"), ("start_speed[1]", "4")], |p| p.start_speed = [2.0, 4.0]),
         (&[("lifetime[0]", "0.25"), ("lifetime[1]", "0.75")], |p| p.lifetime = [0.25, 0.75]),
         (&[("start_size[0]", "0.5"), ("start_size[1]", "0.75")], |p| p.start_size = [0.5, 0.75]),
@@ -86,6 +100,8 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     }
     for (fields, key) in [
         (&[("direction[0]", "0"), ("direction[2]", "0")][..], KeyCode::Enter),
+        (&[("shape.half_extents[1]", "-1")], KeyCode::Enter), (&[("spread_degrees", "181")], KeyCode::Enter),
+        (&[("gravity[0]", "7"), ("gravity[1]", "-1001")], KeyCode::Enter),
         (&[("lifetime[0]", "1")], KeyCode::Enter), (&[("seed", "91")], KeyCode::Escape),
     ] {
         let before = d.editor.history();
