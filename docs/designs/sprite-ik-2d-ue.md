@@ -75,10 +75,10 @@
 | :--- | :--- | :--- |
 | **总开关与菜单** | `Fold_SpriteIk2D`<br/>`Chk_Ik2dEnabled`<br/>`CompMenu_SpriteIk2D` | `SpriteIk2D.enabled == false` 时跳过全部链求解，保证 `FinalPose2D == AnimatedPose2D`（`0 ULP`），标题附注 `"Bypassed"`；右上 `⋮` 菜单提供 `Reset_SpriteIk2D` 与 `Remove_SpriteIk2D`（各记 `1` 笔场景 Undo）。 |
 | **全局权重与视图开关** | `Slider_IkGlobalWeight`<br/>`Input_IkGlobalWeight`<br/>`Chk_Ik2dShowGizmos` | `weight` 闭区间 `[0.0, 1.0]`（`0.0` 时标注 `0 ULP Bypass`）；`Chk_Ik2dShowGizmos` 修改 `state.ik2d_show_gizmos`（默认 `true`），**不置 `scene_dirty`、不入 Undo 栈**。 |
-| **增删调序与上限** | `Btn_IkAddChain`<br/>`Btn_IkChainUp_<cid>`<br/>`Btn_IkChainDown_<cid>`<br/>`Btn_IkChainDelete_<cid>` | • 新增链取 `cid = ik.next_solver_id.max(max_id + 1)` 并将 `next_solver_id` 递增为 `cid.saturating_add(1)`，默认 `effector = LocalOffset([1.0, 0.0])`；删除链**严禁回退 `next_solver_id`**。<br/>• 达 `MAX_IK_SOLVERS_PER_SKIN = 16` 时禁用 `Btn_IkAddChain`（提示 `"Max 16 solvers reached"`；手写超限场景展开 `Banner_IkSolverCapExceeded` 提示仅前 `16` 条执行）。<br/>• `Up / Down` 交换切片顺序，直接控制 `0..N` 串行求值与 64 位掩码子树即时 FK 刷新先后（各记 `1` 笔场景 Undo）。 |
+| **增删调序与上限** | `Btn_IkAddChain`<br/>`Btn_IkFromTip`<br/>`Btn_IkChainUp_<cid>`<br/>`Btn_IkChainDown_<cid>`<br/>`Btn_IkChainDelete_<cid>` | • `From Tip` 从末端沿父链取两段，只有两关节时使用局部偏移。按当前姿态确定弯折方向，跳过已占用或零长度的解算关节。创建链与同级目标共用一笔撤销。<br/>• 新增链取 `cid = ik.next_solver_id.max(max_id + 1)` 并将 `next_solver_id` 递增为 `cid.saturating_add(1)`，默认 `effector = LocalOffset([1.0, 0.0])`；删除链**严禁回退 `next_solver_id`**。<br/>• 达 `MAX_IK_SOLVERS_PER_SKIN = 16` 时禁用 `Btn_IkAddChain`（提示 `"Max 16 solvers reached"`；手写超限场景展开 `Banner_IkSolverCapExceeded` 提示仅前 `16` 条执行）。<br/>• `Up / Down` 交换切片顺序，直接控制 `0..N` 串行求值与 64 位掩码子树即时 FK 刷新先后（各记 `1` 笔场景 Undo）。 |
 | **直系关节双向智能拾取** | `Pick_IkRootJoint_<cid>`<br/>`Pick_IkMidJoint_<cid>` | • **选 `Mid` 自动推填父 `Root`**：列出全部 `parent_id.is_some()` 的关节；选中 `mid_id` 时在**同一笔原子事务**内自动将 `root_joint_id` 设为 `parent_id(mid_id)`；若 `mid_id` 无子关节（如双关节 `TwoJointArm` 的 `#2 Forearm`），自动平滑切为 `LocalOffset([1.0, 0.0])` 并置 `constrain_effector_rotation = false`。<br/>• **选 `Root` 过滤直系子 `Mid`**：列出有子节点的关节；选中 `root_id` 后将 `Mid` 主列表过滤为 `parent_id(j) == Some(root_id)` 的直系子集（唯一子关节时自动填入）。 |
-| **效应器双模式兼容** | `Btn_IkEffModeJoint_<cid>`<br/>`Btn_IkEffModeOffset_<cid>`<br/>`Pick_IkTipJoint_<cid>`<br/>`Input_IkOffsetX/Y_<cid>` | • `Joint (Tip)` 仅列出满足 `parent_id(tip) == Some(mid_joint_id)` 的直系子关节；当 `mid` 为叶关节（如 `TwoJointArm`）时，`Btn_IkEffModeJoint_<cid>` 置灰提示 `"#<mid> has no child joint; Local Offset drives 2-joint rigs natively"`，确保旧双关节骨架零修改接入。<br/>• 从有效 `Joint` 切至 `LocalOffset` 时自动拷贝 `tip` 的 `bind_pose.translation`（近零回退 `[1.0, 0.0]`）保持末端 $P_2$ 世界位置零跳变，并提供 `Btn_IkResetOffsetUnitX_<cid> ("[1, 0]")`。下方常驻等宽骨长读数 `Lbl_IkBoneLengths_<cid>::lbl`（`L1 = <fmt> u · L2 = <fmt> u`）。 |
-| **目标拾取与末端建点** | `Slot_IkTarget_<cid>`<br/>`Btn_IkPingTarget_<cid>`<br/>`Btn_IkClearTarget_<cid>`<br/>`Btn_IkCreateTarget_<cid>` | • 支持点击可搜索场景实体弹层（首项 `None (Unassigned)`，排除宿主自身）与从 `Hierarchy` 直接拖放实体（拖入宿主自身描 `pk::ERR` 红框拒绝，合法实体描 `pk::OK` 单笔绑定）。<br/>• **三态槽位显示**：未指定显示灰字 `"None (Transform)"`；有效绑定显示 `⌖ <Name> (#<stable_id>)`（失活时附灰标 `"(Inactive · Skipped)"`）；目标被删显示红字红框 **`✖ Missing (#<stable_id>)`**。<br/>• **`Btn_IkCreateTarget_<cid>`（`"[⌖ At Tip]"` / `"[⌖ Create Target at Effector]"`）**：按当前姿态世界末端 $X_{\text{world}} = A_{2\times 2} P_2^{\text{fk}} + \vec{b}_2$ 与世界 $+X$ 朝向，在宿主同级父节点下新建 `<Host>_<Chain>_Target` 并在**同一笔 `TransactionBatch`** 内绑定至 `chain.target`（创建当帧零抖动；按 `1` 次 `Ctrl+Z` 同步撤回新建实体与槽位绑定，零悬空 `Missing`）。 |
+| **效应器双模式兼容** | `Btn_IkEffModeJoint_<cid>`<br/>`Btn_IkEffModeOffset_<cid>`<br/>`Pick_IkTipJoint_<cid>`<br/>`Input_IkOffsetX/Y_<cid>` | • `Joint (Tip)` 仅列出满足 `parent_id(tip) == Some(mid_joint_id)` 的直系子关节；当 `mid` 为叶关节（如 `TwoJointArm`）时，`Btn_IkEffModeJoint_<cid>` 置灰提示 `"#<mid> has no child joint; Local Offset drives 2-joint rigs natively"`，确保旧双关节骨架零修改接入。<br/>• 从有效 `Joint` 切至 `LocalOffset` 时优先使用时间轴当前帧的局部平移，其次取运行姿态，缺失时取 `bind_pose.translation`，近零时回退 `[1.0, 0.0]`。切回 `Joint` 时选用唯一的直系子关节或唯一匹配当前偏移的关节。分叉不明确时打开列表，由用户选择，取消不改动。提供 `Btn_IkResetOffsetUnitX_<cid> ("[1, 0]")`。下方常驻等宽骨长读数 `Lbl_IkBoneLengths_<cid>::lbl`（`L1 = <fmt> u · L2 = <fmt> u`）。 |
+| **目标拾取与末端建点** | `Slot_IkTarget_<cid>`<br/>`Btn_IkPingTarget_<cid>`<br/>`Btn_IkClearTarget_<cid>`<br/>`Btn_IkCreateTarget_<cid>`<br/>`Btn_IkMatchPose_<cid>` | • 支持点击可搜索场景实体弹层（首项 `None (Unassigned)`，排除宿主自身）与从 `Hierarchy` 直接拖放实体（拖入宿主自身描 `pk::ERR` 红框拒绝，合法实体描 `pk::OK` 单笔绑定）。<br/>• **三态槽位显示**：未指定显示灰字 `"None (Transform)"`；有效绑定显示 `⌖ <Name> (#<stable_id>)`（失活时附灰标 `"(Inactive · Skipped)"`）；目标被删显示红字红框 **`✖ Missing (#<stable_id>)`**。<br/>• `At Tip` 按当前帧求解后的末端世界位置与 +X 朝向，在宿主同级创建 `<Host>_<Chain>_Target` 并绑定。撤销时移除新实体并恢复原绑定。<br/>• `Match Target to FK Pose` 使用求解前的动画姿势。将末端位置和 +X 朝向转换到已有目标的父空间，保留目标编号、父级、缩放及所有引用。共享目标的各链都能看到变化。重复对齐不增加历史记录。 |
 | **弯折、镜像、旋转与权重** | `Seg_IkBendCcw/Cw_<cid>`<br/>`Btn_IkFlipBend_<cid>`<br/>`Pick_IkMirrorMode_<cid>`<br/>`Chk_IkConstrainRot_<cid>`<br/>`Slider/Input_IkChainWeight_<cid>` | • `Bend Dir` 切换 `CounterClockwise (+1)` / `Clockwise (-1)` 或点击 `[⇄ Flip]` 单步翻转。<br/>• `Mirror Mode` 切换 `Preserve Anatomy`（默认，$s_{\text{eff}} = s$）与 `World Chirality`（$s_{\text{eff}} = \sigma \cdot s$）；奇数次反射 $\sigma = -1$ 时常驻 `Lbl_IkMirrorHint_<cid>::lbl`（`"Mirrored (σ = −1) · Effective Bend: <CCW|CW>"`）。<br/>• `Chk_IkConstrainRot_<cid>` 在 `Joint` 模式下启用；`LocalOffset` 模式下置灰说明需 `Tip Joint`。<br/>• `Lbl_IkEffWeight_<cid>::lbl` 实时显示 $w_{\text{eff}} = w_{\text{mgr}} \times w_{\text{chain}}$（`0.00` 时标 `(0 ULP)`）。 |
 
 ### 2.2 七类 `IkFault2D` 诊断横幅与一键原子修复矩阵
@@ -124,6 +124,7 @@
 | **`scene_view::ik_rot_<cid>`**<br/>（末端朝向旋转环） | 同上，且 `effector == Joint` 且 `constrain_effector_rotation == true` | `+X` 握点 **`12.0 × 12.0 px`** + 同心环带 **`17.0 px <= r <= 27.0 px`**（$R_{\text{rot}} = 22.0\text{ px}$） | 32 段圆环弦 + 指向 $\mathbf{d}_{\text{target}}$ 的 `pk::AXIS_X`（`#E5484D`）轴杆与握点（与内层 `7 px` 半宽留 `10 px` 隔离带防抢中心平移）；拖拽时旁驻 `Target θ: <deg>° · Tip +X`。 |
 
 - **五级命中优先级（防误选重叠蒙皮网格）**：**P1** 视口顶栏／弹层 $\to$ **P2a** `scene_view::ik_target_<cid>`（`14×14 px`） $\to$ **P2b** `scene_view::ik_rot_<cid>`（握点或 `17..27 px` 环带） $\to$ **P3** 常规骨骼关节 `scene_view::bone_joint_<jid>` 与其他组件 Gizmo $\to$ **P4** 精灵／蒙皮网格射线拾取。即使靶标完全落在上臂或前臂蒙皮网格内部（如 `K2_InnerFold` 的 `T = (0.2, 0)`），左键点拖 100% 在 **P2a** 命中靶标，绝不误切选背景精灵。
+- **目标写入保护**　宿主或目标只读、隐藏，宿主渲染暂停，目标为宿主祖先或时间轴正在播放时禁止对齐与拖动。时间轴直接驱动目标平移时，禁止平移和对齐。拖动期间改绑、切换预览、父级变换变化或其他操作修改目标时，撤回仍由本次拖动控制的分量，保留外部修改。
 - **拖拽数学与修饰键**：
   - **XY 位移（`TranslateXY`）**：按住 **`Shift`** 在移动超 `3 px` 后锁定主位移轴（绘 `pk::AXIS_X / AXIS_Y` 贯通细线）；按住 **`Ctrl`**（或开启全局 `Snap`）按 `snap_increment` 吸附世界坐标；经 $M_{\text{parent}}^{-1}$ 逆变换写回局部坐标并保持深度 $T_{wz,0}$ 恒定。
   - **外圈旋转（`RotateEffectorZ`）**：计算包裹角增量 $\Delta\phi$，按住 **`Shift` 或 `Ctrl`** 按 **`15°`** 步长吸附并显示径向刻度，写回 `target_entity` 局部 Z 旋转，同帧驱动 `#3 Tip` 世界 $+X$ 对齐 `Target +X`。
@@ -175,14 +176,14 @@ Rig 空间圆 $R_{\max} = L_1 + L_2$ 与 $R_{\min} = |L_1 - L_2|$ 经宿主复�
 
 ---
 
-## 5. `K1 ~ K5` 双端夹具真值映射与实现后走查清单（`IK-UE-01 ~ IK-UE-12`）
+## 5. `K1 ~ K5` 双端夹具真值映射与实现后走查清单（`IK-UE-01 ~ IK-UE-14`）
 
 ### 5.1 标准 `320 × 180` 采样基准（对齐 [sprite-ik-2d.md](sprite-ik-2d.md) §5.1–§5.3）
 
 - **画幅与正交映射**：`320 × 180` RGBA8 sRGB，纯黑清屏 `(0,0,0,255)`，正交相机 `(0,0,10)`，`orthographic_size = 4.5`（$1\text{ u} = 20\text{ px}$，$x_s = 160 + 20x,\; y_s = 90 - 20y$），`fixed_dt = 1/60 s`，角度／坐标容差 `<= 1e-4`，像素容差 `±1`（红 `=(255,0,0)`、青 `=(0,255,255)`、黄 `=(255,255,0)`、黑 `=(0,0,0)`）。
 - **12 个双关节采样点**：`P_horiz_red(168,94)`、`P_rest_tip(192,95)`、`P_mid_45(190,78)`、`P_bent_tip(180,76)`、`P_ccw_outer(185,76)`、`P_cw_upper(156,76)`、`P_cw_tip(174,65)`、`P_up_tip(160,58)`、`P_up_over(160,36)`、`P_un_fold(175,90)`、`P_mir_red(152,94)`、`P_mir_tip(138,75)`；**三关节附加点**：`(168,94)`、`(180,80)`、`(180,56)`、`(194,70)`。
 
-### 5.2 `IK-UE-01 ~ IK-UE-12` 全链路走查表（区分无窗口后台证据与独立桌面会话复验）
+### 5.2 `IK-UE-01 ~ IK-UE-14` 全链路走查表（区分无窗口后台证据与独立桌面会话复验）
 
 | 走查编号 | 对应夹具场景与帧号 | 可复现操作步骤 | 预期界面反馈（`Inspector` · `Scene 2D` · `Game / Player`）与定量像素／几何真值 | 验证方式分类 |
 | :---: | :--- | :--- | :--- | :--- |
@@ -198,6 +199,8 @@ Rig 空间圆 $R_{\max} = L_1 + L_2$ 与 $R_{\min} = |L_1 - L_2|$ 经宿主复�
 | **`IK-UE-10`** | 多链冲突／退化注入 · `InvalidWeights.mscene.ron` vs `K5_TargetMissing` | 注入双链重叠关节、`LocalOffset=[0,0]` 与宿主 `scale.x=0` 验证修复钮；在双端运行 `InvalidWeights` 与 `K5_TargetMissing`。 | `OverlappingJointChain`、`ZeroLengthBone`、`DegenerateTransform` 各记 `1` 条去重 `WARN` 且零 `NaN`；`InvalidWeights` 在 Editor 静态回退并挂起 IK、在 **`me-player` 非零退出**；`K5_TargetMissing` 在 **`me-player` 退出码 `0` 正常回退动画**。 | 后台无窗口回放 |
 | **`IK-UE-11`** | 全量 13 个 IK 场景 · 旧 `Bend.mscene.ron` · 历史 `MSCENE` 归档 | 在 `2 by 3` 开启 `Game` 顶栏 `Gizmos` 对比 `view_id: 0` 与 `view_id: 2`；核验排序、光照、像素相机、图集重烘焙与参数化 `N -> N+1`（`MSCENE{N+1:02}`）归档兼容。 | `game_view` 零辅助线泄漏且与 `me-player` 16 张 PNG 逐像素一致；加载 `v2..v{N}` / `MSCENE03..MSCENE{N:02}` 自动补 `sprite_ik_2d: None` 且 `scene_dirty == false`；旧 `Bend.mscene.ron` SHA-256 零改动且 `F0/F15/F30` 零回归。 | 后台无窗口回放 |
 | **`IK-UE-12`** | `1600×900` · `1024×720` · `880×640`（`Inspector = 200 px`） | 在 `200 px` 极窄栏展开单链、单轴偏移、`✖ Missing (#<stable_id>)` 与诊断卡，检查几何盒模型、子节点 `"::"`、`corner_radius == 0.0` 及门禁脚本。 | 全部可交互控件 `width >= 20 px`、零重叠零截断、中心命中 100%；聚焦输入框期间完全屏蔽 `Q/W/E/R/T/F/Space/Delete`；`check-arch.py`（`controls.rs < 1000`）与 `check:asset-meta` 均退出 `0`。 | 后台无窗口门禁与几何断言 |
+| **`IK-UE-13`** | `K1_ThreeJointFree` | 以鼠标或键盘选择 `From Tip`，按编号查找并换绑已有目标。 | 选择末端时建立整条链与同级目标。一次撤销移除两者，重做保持编号。搜索回车不能清空绑定。 | 编辑器离屏输入回放 |
+| **`IK-UE-14`** | `K5_TargetLifecycle` 第 30 帧 | 新建目标并撤销，再把已有目标对齐到动画原姿势，检查重复点击、撤销和重做。 | 新目标在求解位置 `(0, 2)`。对齐已有目标后位置为 `(1, 1)`，+X 朝向为 `+90°`，实体与绑定不变。 | 编辑器离屏输入回放 |
 
 ### 5.3 无窗口复现产物与零残留自清理纪律
 
