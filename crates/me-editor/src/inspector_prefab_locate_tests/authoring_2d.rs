@@ -62,6 +62,7 @@ fn prefab_locates_light_height_and_body_interpolation_when_editable_or_readonly(
     let mut e = editor(Light2DKind::Global);
     e.edit(HEIGHT, &2.0_f32);
     let tree = e.jump(HEIGHT, "RevertField_light_2d.height");
+    assert!(find_rect(&tree, "Light2dHeightReadonly").is_some());
     assert!(find_rect(&tree, "Slider_Light2dHeight").is_none());
     e.press(KeyCode::Enter, false);
     let light = e.app.world.get::<Light2D>(e.member).unwrap();

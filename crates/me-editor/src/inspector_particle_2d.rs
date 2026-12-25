@@ -99,6 +99,12 @@ impl Inspector {
     pub(crate) fn set_component_open(&mut self, open: bool) { self.folds[0] = open; }
     pub(crate) fn expand(&mut self) { self.set_component_open(true); }
 
+    pub(crate) fn reveal_collision(&mut self) {
+        self.expand();
+        self.folds[FOLDS.iter().position(|&name| name == "Collision").unwrap()] = true;
+        self.focus_layout_dirty.set(true);
+    }
+
     fn set_limit_error(&mut self, index: usize, error: Option<String>) {
         if self.limit_errors[index] != error {
             self.limit_errors[index] = error;

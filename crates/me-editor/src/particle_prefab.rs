@@ -9,6 +9,13 @@ use std::{collections::HashMap, path::{Path, PathBuf}};
 
 pub(crate) const PICKER: &str = "Particle2DPrefabOverrides";
 
+fn field_suffix(field: Field) -> &'static str {
+    match field {
+        Field::Sprite => "Sprite", Field::Flipbook => "Flipbook", Field::Noise => "Noise", Field::Prewarm => "Prewarm",
+        Field::Trails => "Trails", Field::LimitVelocity => "LimitVelocity", Field::Collision => "Collision",
+    }
+}
+
 #[derive(Clone)]
 struct Source {
     path: PathBuf,
@@ -46,7 +53,7 @@ impl State {
         let mut entries = Vec::new();
         if let Some((_, fields)) = &self.menu {
             for &field in fields {
-                let suffix = match field { Field::Sprite => "Sprite", Field::Flipbook => "Flipbook", Field::Noise => "Noise", Field::Prewarm => "Prewarm", Field::Trails => "Trails", Field::LimitVelocity => "LimitVelocity" };
+                let suffix = field_suffix(field);
                 entries.push(item_ex(format!("{PICKER}::key-{suffix}"), None, field.key(), "", false, false));
                 let title = if field == Field::LimitVelocity { "Limit Velocity" } else { suffix };
                 for action in ["Revert", "Apply"] {
@@ -90,16 +97,11 @@ pub(crate) fn select(state: &mut EditorState, app: &mut App, action: &str) {
     let Some(entity) = state.inspected_entity() else { return; };
     if !crate::particle_2d_ops::writable(state, entity) { return; }
     let links = &state.particle_inspector.prefab;
-    let (field, apply) = match action {
-        "RevertSprite" => (Field::Sprite, false), "ApplySprite" => (Field::Sprite, true),
-        "RevertFlipbook" => (Field::Flipbook, false), "ApplyFlipbook" => (Field::Flipbook, true),
-        "RevertPrewarm" => (Field::Prewarm, false), "ApplyPrewarm" => (Field::Prewarm, true),
-        "RevertLimitVelocity" => (Field::LimitVelocity, false), "ApplyLimitVelocity" => (Field::LimitVelocity, true),
-        "RevertNoise" => (Field::Noise, false), "ApplyNoise" => (Field::Noise, true),
-        "RevertTrails" => (Field::Trails, false), "ApplyTrails" => (Field::Trails, true),
-        _ => return,
-    };
-    if !links.menu.as_ref().is_some_and(|(owner, fields)| *owner == entity && fields.contains(&field)) { return; }
+    let Some((owner, fields)) = &links.menu else { return; };
+    if *owner != entity { return; }
+    let (suffix, apply) = if let Some(key) = action.strip_prefix("Apply") { (key, true) }
+        else if let Some(key) = action.strip_prefix("Revert") { (key, false) } else { return; };
+    let Some(&field) = fields.iter().find(|&&field| field_suffix(field) == suffix) else { return; };
     let Some(link) = links.sources.get(&entity).cloned() else { return; };
     crate::inspector_particle_2d::cancel_limit_input(state);
     if let Err(error) = edit(state, app, entity, &link, field, apply) {

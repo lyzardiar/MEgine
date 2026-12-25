@@ -118,6 +118,9 @@ fn build_light(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId
         slider(tree, row, "Slider_Light2dShadowStrength", light.shadow_strength, pk::PINK, light.shadows_enabled);
         if light.shadows_enabled { input(tree, state, row, "Light2dShadowStrength", &fmt_num(light.shadow_strength)); }
         else { note(tree, row, "Light2dShadowStrengthLocked", &fmt_num(light.shadow_strength), pk::DIM); }
+    } else if app.world.get::<me_scene::PrefabInstanceNode>(entity).is_some_and(|node| node.overridden_fields.contains("light_2d.height")) {
+        let row = property(tree, body, "Light2dHeight", "Point Height");
+        note(tree, row, "Light2dHeightReadonly", &fmt_num(light.height), pk::DIM);
     }
     mask(tree, state, body, "Light2d", &light.target_sorting_layers);
     if let Err(issue) = light.validate() {

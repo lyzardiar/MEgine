@@ -1,6 +1,6 @@
 //! Inspector controls for the 2D Prefab authoring fields.
 
-use crate::{inspector_line_renderer_2d as line, physics_2d::interpolation, state::EditorState};
+use crate::{inspector_panel::line_renderer_2d as line, physics_2d::interpolation, state::EditorState};
 use me_ecs::Entity;
 
 pub(in super::super) const COMPONENTS: &[(&str, &str, &str)] = &[

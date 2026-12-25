@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn particle_prefab_collision_menu_reverts_and_applies_only_collision() {
+    let (mut editor, asset, _project) = flipbook_sprite();
+    let mut authored = ParticleSystem2D { prewarm: true, ..Default::default() };
+    authored.collision.enabled = true;
+    authored.collision.restitution = 0.75;
+    let emitter = editor.attach_fixture(authored.clone());
+    let scene = me_scene::capture_scene_document(&mut editor.app.world, "Collision");
+    let mut record = scene.entities.into_iter().find(|row| row.particle_system_2d.is_some()).unwrap();
+    let id = record.stable_id;
+    record.particle_system_2d = Some(ParticleSystem2D::default());
+    let prefab = me_scene::PrefabAsset { schema_version: scene.schema_version, name: scene.name, entities: vec![record] };
+    let path = asset.with_file_name("collision.prefab.ron");
+    std::fs::write(&path, ron::to_string(&prefab).unwrap()).unwrap();
+    editor.state.particle_inspector.prefab.register(&path, &prefab, &[(id, emitter)].into());
+    let picker = crate::particle_prefab::PICKER;
+    editor.click(picker);
+    editor.click(&format!("CanvasPick_{picker}_RevertCollision"));
+    assert_eq!(editor.settings().collision, Default::default());
+    assert!(editor.settings().prewarm);
+    assert_eq!(editor.history(), (1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(editor.settings(), &authored);
+    editor.click(picker);
+    editor.click(&format!("CanvasPick_{picker}_ApplyCollision"));
+    let applied: me_scene::PrefabAsset = ron::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    let source = applied.entities[0].particle_system_2d.as_ref().unwrap();
+    assert_eq!(source.collision, authored.collision);
+    assert!(!source.prewarm);
+    assert_eq!(editor.history(), (0, 1));
+}
+
+#[test]
 fn collision_mask_draft_layer_31_and_sliders_commit_once() {
     let mut editor = Editor::new();
     editor.attach_fixture(ParticleSystem2D::default());
