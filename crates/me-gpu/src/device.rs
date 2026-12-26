@@ -34,6 +34,7 @@ pub struct GpuCapabilities {
     pub supports_timestamp_query: bool,
     pub timestamp_query_disabled_by_config: bool,
     pub supports_multi_draw_indirect: bool,
+    pub supports_msaa_4x: bool,
     pub max_binding_array_elements: u32,
 }
 
@@ -241,6 +242,16 @@ impl GpuDevice {
             .await
             .map_err(|e| GpuError::RequestDevice(e.to_string()))?;
 
+        let color_msaa = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float).flags;
+        let depth_msaa = adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float).flags;
+        let supports_msaa_4x = info.device_type != wgpu::DeviceType::Cpu
+            && !mobile_gl
+            && color_msaa.contains(
+                wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
+                    | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
+            )
+            && depth_msaa.contains(wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4);
+
         let caps = GpuCapabilities {
             adapter_name: info.name,
             backend: info.backend,
@@ -251,6 +262,7 @@ impl GpuDevice {
             supports_timestamp_query: want_ts,
             timestamp_query_disabled_by_config: config.disable_timestamp_query,
             supports_multi_draw_indirect: want_mdi,
+            supports_msaa_4x,
             max_binding_array_elements: max_binding_array,
         };
 
