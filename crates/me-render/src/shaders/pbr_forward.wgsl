@@ -1,4 +1,3 @@
-const PI: f32 = 3.14159265359;
 const INV_PI: f32 = 0.31830988618;
 const INV_TAU: f32 = 0.15915494309;
 
@@ -172,6 +171,13 @@ fn sample_env_hdr(dir: vec3<f32>, mip: f32) -> vec3<f32> {
     return textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(dir), mip).rgb;
 }
 
+fn environment_mips(roughness: f32, mip_count: u32) -> vec2<f32> {
+    let max_mip = f32(mip_count - 1u);
+    let spec_max = min(6.0, max_mip);
+    let spec_mip = clamp(roughness * (1.7 - 0.7 * roughness) * spec_max, 0.0, spec_max);
+    return vec2<f32>(spec_mip, min(7.0, max_mip));
+}
+
 // Lazarov / Karis analytical GGX split-sum DFG approximation (fast & physically calibrated)
 fn env_brdf_approx(roughness: f32, n_dot_v: f32) -> vec2<f32> {
     let c0 = vec4<f32>(-1.0, -0.0275, -0.572, 0.022);
@@ -181,11 +187,22 @@ fn env_brdf_approx(roughness: f32, n_dot_v: f32) -> vec2<f32> {
     return vec2<f32>(-1.04, 1.04) * a004 + r.zw;
 }
 
-fn distribution_ggx(n_dot_h: f32, roughness: f32) -> f32 {
-    let a = roughness * roughness;
+fn min_direct_ggx_alpha(normal_dx: vec3<f32>, normal_dy: vec3<f32>, view_dx: vec3<f32>, view_dy: vec3<f32>) -> f32 {
+    let normal_slope2 = dot(normal_dx, normal_dx) + dot(normal_dy, normal_dy);
+    let view_slope2 = dot(view_dx, view_dx) + dot(view_dy, view_dy);
+    // Estimate the half-vector slope as half the view slope for a fixed light direction.
+    // Limit filtering to lobes with perceptual roughness below 0.2.
+    return sqrt(min(0.5 * (normal_slope2 + 0.25 * view_slope2), 0.0016));
+}
+
+fn distribution_ggx(n_dot_h: f32, roughness: f32, min_alpha: f32) -> f32 {
+    let noh = clamp(n_dot_h, 0.0, 1.0);
+    let a = max(roughness * roughness, min_alpha);
     let a2 = a * a;
-    let denom = n_dot_h * n_dot_h * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * denom * denom, 1e-5);
+    // Factor 1 - NoH² to preserve the narrow peak near NoH = 1 in f32.
+    let denom = (1.0 - noh) * (1.0 + noh) + a2 * noh * noh;
+    let ratio = a / denom;
+    return INV_PI * ratio * ratio;
 }
 
 fn geometry_smith(n_dot_v: f32, n_dot_l: f32, roughness: f32) -> f32 {
@@ -207,16 +224,17 @@ fn eval_pbr(
     albedo: vec3<f32>,
     metallic: f32,
     roughness: f32,
+    min_alpha: f32,
     energy_comp: vec3<f32>,
 ) -> vec3<f32> {
     let n_dot_l = max(dot(n, l), 0.0);
     if (n_dot_l <= 0.0) { return vec3<f32>(0.0); }
     let n_dot_v = max(dot(n, v), 1e-4);
     let h = normalize(v + l);
-    let n_dot_h = max(dot(n, h), 0.0);
+    let n_dot_h = dot(n, h);
     let h_dot_v = max(dot(h, v), 0.0);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
-    let d = distribution_ggx(n_dot_h, roughness);
+    let d = distribution_ggx(n_dot_h, roughness, min_alpha);
     let g = geometry_smith(n_dot_v, n_dot_l, roughness);
     let f = fresnel_schlick(h_dot_v, f0);
     let spec = ((d * g * f) / max(4.0 * n_dot_v * n_dot_l, 1e-4)) * energy_comp;
@@ -409,10 +427,18 @@ fn fs_overdraw(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(1.0, 0.0, 0.0, 0.0);
 }
 
+fn clamp_hdr_output(lit: vec3<f32>) -> vec3<f32> {
+    // Prevent overflow when the forward color is written to Rgba16Float.
+    return clamp(lit, vec3<f32>(-65504.0), vec3<f32>(65504.0));
+}
+
 fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let bias_scale = exp2(globals.urp_params.x);
     let duv_dx = dpdx(in.uv) * bias_scale;
     let duv_dy = dpdy(in.uv) * bias_scale;
+    let world_normal = normalize(in.world_normal);
+    let v = normalize(globals.camera_pos.xyz - in.world_pos);
+    let min_alpha = min_direct_ggx_alpha(dpdx(world_normal), dpdy(world_normal), dpdx(v), dpdy(v));
 
     let obj = objects[in.obj_idx];
     let albedo_layer = i32(obj.mr_model.w + 0.5);
@@ -476,10 +502,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let model_id = u32(obj.mr_model.z + 0.5);
     let debug_mode = globals.params.y;
 
-    var ng = normalize(in.world_normal);
-    if (!front_facing) {
-        ng = -ng;
-    }
+    let ng = select(-world_normal, world_normal, front_facing);
     var n = ng;
     if (normal_layer > 0) {
         let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
@@ -499,7 +522,6 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, out_cutout_a); }
     if (model_id == 2u) { return vec4<f32>(albedo + emissive, select(out_cutout_a, alpha, obj.flags.w > 0.5)); }
 
-    let v = normalize(globals.camera_pos.xyz - in.world_pos);
     let n_dot_v = max(dot(n, v), 1e-4);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
     let dfg = env_brdf_approx(roughness, n_dot_v);
@@ -528,7 +550,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
             * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
     } else {
         let sun_rad = globals.dir_light_color.rgb * globals.dir_light_color.w;
-        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, energy_comp) * sun_rad * shadow;
+        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, min_alpha, energy_comp) * sun_rad * shadow;
         if (is_foliage) {
             // Wrapped diffuse + view-dependent backlit subsurface transmission for crisp, vibrant foliage.
             let raw_ndl = dot(n, l_dir);
@@ -566,7 +588,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)
                     * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             } else {
-                radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, energy_comp)
+                radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, min_alpha, energy_comp)
                     * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             }
         }
@@ -577,10 +599,10 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     // Lagarde specular occlusion preserves sculpted crevices without muddying clean bright metals
     let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.32, 1.0);
 
-    // Spherical SH9 cosine-hemisphere diffuse irradiance (mip 7) + solid-angle GGX specular mips (0..6)
+    // Spherical SH9 cosine-hemisphere diffuse irradiance (mip 7) + specular radiance (mips 0..6)
     // paired with Three.js-style HDRI hemisphere bounce floor so shaded areas stay clean & cool instead of black.
-    let max_mip = f32(max(textureNumLevels(env_hdr_tex), 2u) - 1u);
-    let irr_mip = min(7.0, max_mip);
+    let env_mips = environment_mips(roughness, textureNumLevels(env_hdr_tex));
+    let irr_mip = env_mips.y;
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
     let env_irradiance = sample_env_hdr(n, irr_mip);
@@ -593,8 +615,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let ibl_diffuse = kd_ibl * albedo * clean_irradiance * globals.amb_ibl.x * total_ao;
 
     let r_dir = reflect(-v, n);
-    let spec_mip = clamp(roughness * (1.7 - 0.7 * roughness) * max(irr_mip - 0.5, 0.0), 0.0, irr_mip);
-    let env_spec = sample_env_hdr(r_dir, spec_mip);
+    let env_spec = sample_env_hdr(r_dir, env_mips.x);
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
 
     var lit = radiance + ibl_diffuse + ibl_spec + emissive;
@@ -614,6 +635,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
         let sun_scatter = globals.dir_light_color.rgb * clamp(globals.dir_light_color.w * 0.14, 0.0, 0.55) * pow(sun_amount, 6.0);
         lit = mix(lit, globals.fog_color.rgb + sun_scatter, fog_f);
     }
+    lit = clamp_hdr_output(lit);
     let is_transparent = obj.flags.w > 0.5;
     if (is_transparent) {
         let fresnel_a = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 4.0);
