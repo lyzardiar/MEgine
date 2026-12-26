@@ -93,7 +93,7 @@ fn legacy_saved_distance_overrides_only_when_it_differs_from_its_tier() {
     for (saved, expected) in [(tier.shadow_distance, None), (42.0, None), (70.0, Some(70.0))] {
         let project = project();
         let legacy = LegacySnapshot {
-            environment: SceneEnvironment::default(),
+            environment: SceneEnvironment { exposure_ev: 2.5, ..Default::default() },
             fog_alpha: 1.0,
             pipeline: RenderPipelineAsset { shadow_distance: saved, ..tier },
             environment_override: false,
@@ -103,6 +103,7 @@ fn legacy_saved_distance_overrides_only_when_it_differs_from_its_tier() {
         author_distance(&mut app, 86.0);
         assert_eq!(*app.world.resource::<RenderPipelineAsset>(), tier);
         assert_eq!(shadow_distance_override(&state), expected);
+        assert_eq!(viewport_environment(&state), SceneEnvironment::default());
         assert_view_distance(&state, &app, expected.or(Some(86.0)));
 
         assert!(apply_tool_slider("Slider_UrpShadowDist", tier.shadow_distance / MAX_SHADOW_DISTANCE, &mut state, &mut app));

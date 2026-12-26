@@ -77,9 +77,7 @@ impl EditorState {
         reset_physics_worlds(app);
         asset_import::populate_default_scene(app);
         self.reset_scene_editor_state(app);
-        if let Some(r) = renderer {
-            r.reset_default_environment();
-        }
+        self.use_studio_environment_hdr(renderer);
         self.active_scene_name = "Main.mscene.ron".into();
         self.active_scene_path = None;
         self.scene_dirty = false;
@@ -778,6 +776,7 @@ mod duplicate;
 pub(crate) mod multi_selection;
 mod history;
 mod loading;
+pub(crate) use loading::EnvironmentHdr;
 mod parent;
 
 pub(crate) fn reset_physics_worlds(app: &mut App) {

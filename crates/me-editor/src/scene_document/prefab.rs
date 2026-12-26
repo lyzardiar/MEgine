@@ -1,9 +1,9 @@
 //! Edit a native Prefab source using the regular scene world and Inspector.
-use crate::state::EditorState;
+use crate::{scene_ops::EnvironmentHdr, state::EditorState};
 use me_app::App;
 use me_asset::{PrefabAssetIndex, PrefabAssetLocation};
 use me_ecs::{LocalTransform, ParentEntity};
-use me_render::SceneRenderer;
+use me_render::{SceneEnvironment, SceneRenderer};
 use me_scene::{
     PrefabAsset, SceneAsset, SceneName, UiCanvas, capture_scene_document, upgrade_prefab,
 };
@@ -25,6 +25,8 @@ enum Host {
         scene: SceneAsset,
         is_2d: bool,
         dirty: bool,
+        environment: (SceneEnvironment, f32),
+        hdr: Box<EnvironmentHdr>,
     },
 }
 
@@ -123,6 +125,8 @@ pub(crate) fn open(
                     scene: capture_scene_document(&mut app.world, state.active_scene_name.clone()),
                     is_2d: state.scene_is_2d,
                     dirty: state.scene_dirty,
+                    environment: crate::preview_lighting::scene_environment(state),
+                    hdr: Box::new(state.scene_environment_hdr.clone()),
                 }
             }
         });
@@ -271,7 +275,7 @@ pub(crate) fn save(state: &mut EditorState, app: &mut App) -> bool {
 pub(crate) fn close(
     state: &mut EditorState,
     app: &mut App,
-    renderer: Option<&mut SceneRenderer>,
+    mut renderer: Option<&mut SceneRenderer>,
 ) -> Result<(), String> {
     crate::scene_leave::check_replacement(state, app)?;
     let Some(doc) = &state.prefab_document else {
@@ -286,8 +290,12 @@ pub(crate) fn close(
             scene,
             is_2d,
             dirty,
+            environment,
+            hdr,
         } => {
             let (scene, is_2d, dirty) = (scene.clone(), *is_2d, *dirty);
+            let (environment, fog_alpha) = *environment;
+            let hdr = hdr.as_ref().clone();
             if state.is_playing {
                 state.exit_play_mode(app);
             }
@@ -295,6 +303,8 @@ pub(crate) fn close(
             me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene)
                 .map_err(|e| e.to_string())?;
             state.reset_scene_editor_state(app);
+            crate::preview_lighting::set_scene_environment(state, environment, fog_alpha);
+            state.set_environment_hdr(hdr, renderer.as_deref_mut());
             state.active_scene_name = scene.name;
             state.active_scene_path = None;
             state.scene_dirty = dirty;
@@ -367,6 +377,66 @@ mod tests {
         state.new_2d_scene(&mut app);
         assert!(state.try_save_current_scene(&mut app));
         (stage, state, app, location)
+    }
+
+    #[test]
+    fn prefab_mode_restores_the_legacy_host_environment() {
+        use crate::preview_lighting::{hdr_override, viewport_environment};
+
+        let (_folder, mut state, mut app, location) = editor();
+        let scene = state.assets_root.join("LegacyHost.mscene");
+        let sky = state.assets_root.join("host.hdr");
+        let manual = state.assets_root.join("manual.hdr");
+        fs::write(&scene, r#"{"world":{"entities":[{"name":"Host Environment","components":{"EnvironmentLight":{"texture":"host.hdr","hdr_tint":[0.5,0.75,1.0],"background_intensity":0,"exposure":-0.625,"fog_color":[0.2,0.3,0.4,0.5]}}}]}}"#).unwrap();
+        fs::write(&sky, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x40\x20\x81").unwrap();
+        fs::write(&manual, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x20\x40\x80\x81").unwrap();
+        let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
+        let mut renderer = SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+        let revision = |renderer: &SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+
+        state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
+        assert!(state.active_scene_path.is_none());
+        let name = state.active_scene_name.clone();
+        let authored = viewport_environment(&state);
+        assert_eq!(authored.background_intensity, Some(0.0));
+        assert_eq!(authored.exposure_ev, -0.625);
+        state.open_asset(&manual, &mut app, Some(&mut renderer));
+        assert_eq!(hdr_override(&state), Some(manual.as_path()));
+
+        open(&mut state, &mut app, &location.path, None, Some(&mut renderer)).unwrap();
+        assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Studio));
+        assert_eq!(hdr_override(&state), None);
+        assert_eq!(viewport_environment(&state), SceneEnvironment::default());
+        state.sync_environment_hdr(&mut renderer);
+        let prefab_revision = revision(&renderer);
+
+        close(&mut state, &mut app, Some(&mut renderer)).unwrap();
+        assert!(state.prefab_document.is_none());
+        assert!(state.active_scene_path.is_none());
+        assert_eq!(state.active_scene_name, name);
+        assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Legacy { environment, .. } if environment.texture == "host.hdr" && environment.tint() == [0.5, 0.75, 1.0]));
+        assert_eq!(hdr_override(&state), None);
+        assert_eq!(viewport_environment(&state), authored);
+        assert_eq!(state.tools.fog_color[3], 0.5);
+        assert_eq!(revision(&renderer), prefab_revision + 1);
+        assert!(!state.console_logs.iter().any(|entry| entry.message.contains("Legacy environment HDR failed")));
+
+        fs::remove_file(&sky).unwrap();
+        state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
+        let warning_count = |state: &EditorState| state.console_logs.iter().filter(|entry| entry.message.contains("Legacy environment HDR failed")).count();
+        assert_eq!(warning_count(&state), 1);
+        open(&mut state, &mut app, &location.path, None, Some(&mut renderer)).unwrap();
+        state.sync_environment_hdr(&mut renderer);
+        let prefab_revision = revision(&renderer);
+        let cache = state.project_root.join("Library/Cache/fast_v4");
+        let hdr_entries = || fs::read_dir(&cache).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with("h_"))).count();
+        let cached = hdr_entries();
+        fs::write(&sky, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x60\x44\x28\x81").unwrap();
+
+        close(&mut state, &mut app, Some(&mut renderer)).unwrap();
+        assert_eq!(revision(&renderer), prefab_revision + 1);
+        assert_eq!(warning_count(&state), 1);
+        assert_eq!(hdr_entries(), cached + 1, "Prefab exit did not prepare the repaired host HDR");
     }
 
     #[test]

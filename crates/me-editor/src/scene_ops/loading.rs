@@ -3,9 +3,60 @@ use crate::asset_import;
 use crate::state::{EditorState, audio};
 use me_app::App;
 use me_base::Vec3;
-use me_render::{SceneEnvironment, SceneRenderer};
+use me_render::SceneRenderer;
+
+#[derive(Clone, Default)]
+pub(crate) enum EnvironmentHdr {
+    #[default]
+    Studio,
+    Project { root: std::path::PathBuf, settings: me_project::ProjectEnvironmentSettings },
+    Legacy { asset_root: std::path::PathBuf, environment: me_project::LegacyEnvironment },
+}
 
 impl EditorState {
+    pub(crate) fn set_environment_hdr(&mut self, environment: EnvironmentHdr, renderer: Option<&mut SceneRenderer>) {
+        self.scene_environment_hdr = environment;
+        self.environment_hdr_pending = true;
+        if let Some(renderer) = renderer { self.sync_environment_hdr(renderer); }
+    }
+
+    pub(crate) fn use_studio_environment_hdr(&mut self, renderer: Option<&mut SceneRenderer>) {
+        self.set_environment_hdr(EnvironmentHdr::Studio, renderer);
+    }
+
+    pub(crate) fn sync_environment_hdr(&mut self, renderer: &mut SceneRenderer) {
+        if !std::mem::take(&mut self.environment_hdr_pending) { return; }
+        let cache_root = self.project_root.join("Library/Cache");
+        if let Some(path) = crate::preview_lighting::hdr_override(self) {
+            if let Some(blob) = crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, path, "hdr_user_env", |_, _, _| {}) {
+                renderer.upload_environment_hdr_f16(&blob);
+                return;
+            }
+            self.log("WARN", format!("Failed to decode preview environment HDR '{}'", path.display()));
+            crate::preview_lighting::clear_hdr_override(self);
+        }
+        let hdr = match &self.scene_environment_hdr {
+            EnvironmentHdr::Studio => Ok(None),
+            EnvironmentHdr::Project { root, settings } => {
+                if let Some(path) = settings.resolve_hdr_path(root) {
+                    crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, &path, "hdr_project_env", |_, _, _| {})
+                        .map(Some).ok_or_else(|| format!("Failed to decode project environment HDR '{}'", path.display()))
+                } else if let Some(raw) = settings.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    Err(format!("Project environment HDR not found or outside project root: '{raw}'"))
+                } else { Ok(None) }
+            }
+            EnvironmentHdr::Legacy { asset_root, environment } => asset_import::prepare_legacy_environment_hdr(&cache_root, asset_root, environment)
+                .map_err(|error| format!("Legacy environment HDR failed, using the studio environment ({error})")),
+        };
+        match hdr {
+            Ok(Some(blob)) => renderer.upload_environment_hdr_f16(&blob),
+            fallback => {
+                if let Err(warning) = fallback { self.log("WARN", warning); }
+                renderer.reset_default_environment();
+            }
+        }
+    }
+
     /// Mount a project's `assets/` folder as the Project browser root and expand `assets/scenes`.
     pub fn open_project_assets_dir(&mut self, assets_dir: std::path::PathBuf) {
         if !assets_dir.is_dir() {
@@ -35,6 +86,8 @@ impl EditorState {
         self.warn_scene_replacement(app);
         reset_physics_worlds(app);
         self.reset_scene_editor_state(app);
+        self.scene_environment_hdr = loaded.environment_hdr;
+        self.environment_hdr_pending = false;
         me_scene::skinning_3d::clear_skinning_document(&mut app.world);
         self.active_scene_name = loaded.title.clone();
         self.active_scene_path = None;
@@ -127,7 +180,7 @@ impl EditorState {
     pub(crate) fn apply_project_environment_for_scene(
         &mut self,
         scene_path: &std::path::Path,
-        mut renderer: Option<&mut SceneRenderer>,
+        renderer: Option<&mut SceneRenderer>,
     ) {
         let abs_scene = if scene_path.is_absolute() {
             scene_path.to_path_buf()
@@ -135,40 +188,13 @@ impl EditorState {
             self.absolute_scene_path(scene_path)
         };
         let env_root = resolve_environment_root(&self.project_root, &abs_scene);
-        if let Some(cfg) = me_project::ProjectEnvironmentSettings::load(&env_root) {
-            crate::preview_lighting::set_scene_environment(self, SceneEnvironment {
-                ambient_intensity: cfg.ambient_intensity,
-                ibl_intensity: cfg.ibl_intensity,
-                exposure_ev: cfg.exposure_ev,
-                bloom_enabled: cfg.bloom_enabled,
-                bloom_intensity: cfg.bloom_intensity,
-                bloom_threshold: cfg.bloom_threshold,
-                ssao_enabled: cfg.ssao_enabled,
-                ssao_radius: cfg.ssao_radius,
-                fog_enabled: cfg.fog_enabled,
-                fog_color: cfg.fog_color,
-                fog_density: cfg.fog_density,
-                ..Default::default()
-            }, 1.0);
-            if let Some(r) = renderer.as_deref_mut() {
-                if let Some(hdr_path) = cfg.resolve_hdr_path(&env_root) {
-                    let cache_root = self.project_root.join("Library/Cache");
-                    if let Some(blob) = crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, &hdr_path, "hdr_project_env", |_, _, _| {}) {
-                        r.upload_environment_hdr_f16(&blob);
-                    } else {
-                        self.log("WARN", format!("Failed to decode project environment HDR '{}'", hdr_path.display()));
-                        r.reset_default_environment();
-                    }
-                } else {
-                    if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                        self.log("WARN", format!("Project environment HDR not found or outside project root: '{raw}'"));
-                    }
-                    r.reset_default_environment();
-                }
-            }
-        } else if let Some(r) = renderer.as_deref_mut() {
-            r.reset_default_environment();
-        }
+        let hdr = if let Some(settings) = me_project::ProjectEnvironmentSettings::load(&env_root) {
+            crate::preview_lighting::set_scene_environment(self, me_scene::project_scene_environment(&settings), 1.0);
+            EnvironmentHdr::Project { root: env_root, settings }
+        } else {
+            EnvironmentHdr::Studio
+        };
+        self.set_environment_hdr(hdr, renderer);
     }
 
     pub(crate) fn try_load_mscene_path_into_viewport(
@@ -260,4 +286,113 @@ fn corrupt_mscene_preserves_play_session_and_mixer() {
     assert!(app.world.get::<me_scene::SceneName>(play_entity).is_some());
     assert_eq!(state.mixer.selected, snapshot);
     assert!(state.mixer.solo.contains(&MixerGroupId::MUSIC));
+}
+
+#[cfg(test)]
+#[test]
+fn deferred_scene_hdr_updates_once_and_yields_to_newer_uploads() {
+    let artifacts = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts).unwrap();
+    let root = project.path().canonicalize().unwrap();
+    let assets = root.join("assets");
+    let valid = assets.join("Valid.mscene.ron");
+    let corrupt = assets.join("Corrupt.mscene.ron");
+    let legacy = assets.join("Legacy.mscene");
+    let hdr = assets.join("sky.hdr");
+    let manual_hdr = assets.join("manual.hdr");
+    let settings = root.join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(&settings, r#"(hdr_texture: Some("assets/sky.hdr"), ambient_intensity: 0.375)"#).unwrap();
+    std::fs::write(&hdr, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x40\x20\x81").unwrap();
+    std::fs::write(&manual_hdr, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x20\x40\x80\x81").unwrap();
+    std::fs::write(&corrupt, b"(").unwrap();
+    std::fs::write(&legacy, r#"{"world":{"entities":[{"name":"Environment","components":{"EnvironmentLight":{"texture":"sky.hdr","hdr_tint":[0.5,0.75,1.0]}}}]}}"#).unwrap();
+    crate::scene_document::save_scene_document(&valid, "assets/Valid.mscene.ron", &crate::canvas_ops::new_2d_template()).unwrap();
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root, assets);
+    let gpu = me_gpu::GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()).unwrap();
+    let mut compositor = crate::compositor::EditorCompositor::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let paint = me_ui::PaintOutput::default();
+    let revision = |compositor: &crate::compositor::EditorCompositor| compositor.scene_renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+    let start = revision(&compositor);
+
+    state.try_load_mscene_path_into_viewport(&valid, &mut app, None).unwrap();
+    assert_eq!(crate::preview_lighting::viewport_environment(&state).ambient_intensity, 0.375);
+    assert_eq!(revision(&compositor), start);
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), start + 1);
+
+    state.new_2d_scene(&mut app);
+    assert!(state.try_load_mscene_path_into_viewport(&corrupt, &mut app, Some(&mut compositor.scene_renderer)).is_err());
+    assert_eq!(revision(&compositor), start + 1);
+    compositor.prepare_viewports(&mut app, &mut state, &paint);
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), start + 2);
+
+    state.reset_default_scene_with_renderer(&mut app, None);
+    state.try_load_mscene_path_into_viewport(&valid, &mut app, Some(&mut compositor.scene_renderer)).unwrap();
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), start + 3);
+
+    state.reset_default_scene_with_renderer(&mut app, None);
+    assert_eq!(revision(&compositor), start + 3);
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), start + 4);
+
+    state.reset_default_scene_with_renderer(&mut app, None);
+    state.open_asset(&hdr, &mut app, Some(&mut compositor.scene_renderer));
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), start + 5);
+
+    state.reset_default_scene_with_renderer(&mut app, None);
+    state.try_load_mscene_path_into_viewport(&legacy, &mut app, Some(&mut compositor.scene_renderer)).unwrap();
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), start + 6);
+
+    use crate::preview_lighting::{command, hdr_override, viewport_environment};
+    for scene in [&valid, &legacy] {
+        state.try_load_mscene_path_into_viewport(scene, &mut app, Some(&mut compositor.scene_renderer)).unwrap();
+        if scene == &legacy {
+            assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Legacy { environment, .. } if environment.tint() == [0.5, 0.75, 1.0]));
+        } else {
+            assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Project { .. }));
+        }
+        let authored = viewport_environment(&state);
+        let original = revision(&compositor);
+        state.open_asset(&manual_hdr, &mut app, Some(&mut compositor.scene_renderer));
+        assert_eq!(hdr_override(&state), Some(manual_hdr.as_path()));
+        let mut tree = me_ui::UiTree::new();
+        let root = crate::kit::row(&mut tree, "HdrHistoryTest", 24.0, 0.0, [0.0; 2]);
+        crate::preview_lighting::build_controls(&mut tree, root, &state);
+        assert!(tree.iter().any(|(_, node)| node.name == "UseSceneEnvironment"));
+        assert!(command(&mut state, &mut app, "PreviewToneMappingToggle"));
+        assert!(command(&mut state, &mut app, "UseSceneEnvironment"));
+        assert!(hdr_override(&state).is_none());
+        assert_eq!(viewport_environment(&state), authored);
+        compositor.prepare_views(&mut app, &mut state, &paint);
+        assert_eq!(revision(&compositor), original + 2);
+
+        assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+        assert_eq!(hdr_override(&state), Some(manual_hdr.as_path()));
+        assert_ne!(viewport_environment(&state).tone_mapping, authored.tone_mapping);
+        compositor.prepare_viewports(&mut app, &mut state, &paint);
+        assert_eq!(revision(&compositor), original + 3);
+        assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+        assert!(hdr_override(&state).is_none());
+        assert_eq!(viewport_environment(&state), authored);
+        compositor.prepare_views(&mut app, &mut state, &paint);
+        assert_eq!(revision(&compositor), original + 4);
+    }
+
+    assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+    state.new_2d_scene(&mut app);
+    assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+    assert!(hdr_override(&state).is_none());
+    assert!(viewport_environment(&state).tone_mapping);
+    let before_sync = revision(&compositor);
+    compositor.prepare_views(&mut app, &mut state, &paint);
+    assert_eq!(revision(&compositor), before_sync + 1);
 }

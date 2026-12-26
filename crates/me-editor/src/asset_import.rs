@@ -28,6 +28,7 @@ pub struct LoadedOrcaScene {
     pub cam_fov: f32,
     pub environment: SceneEnvironment,
     pub fog_alpha: f32,
+    pub(crate) environment_hdr: crate::scene_ops::EnvironmentHdr,
     pub hdr_warning: Option<String>,
     pub load_ms: f64,
     pub first_mesh_name: Option<String>,
@@ -545,12 +546,11 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
 
     // Match Player even if the environment follows its meshes or the pack has moved.
     let environment = parsed.world.entities.iter().filter(|e| e.active).find_map(|e| e.components.env_light.as_ref());
-    let hdr = environment.map_or(Ok(None), |env| {
-        let Some(hdr_path) = env.resolve_hdr_path(&assets_dir).map_err(|err| format!("'{}': {err}", env.texture.trim()))? else { return Ok(None); };
-        let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
-        load_or_prepare_hdr_f16(&cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba))
-            .map(Some).ok_or_else(|| format!("could not read or prepare '{}'", hdr_path.display()))
+    let environment_hdr = environment.filter(|env| !env.texture.trim().is_empty()).map_or(crate::scene_ops::EnvironmentHdr::Studio, |env| {
+        let environment = me_project::LegacyEnvironment { texture: env.texture.clone(), hdr_tint: Some(env.tint()), ..Default::default() };
+        crate::scene_ops::EnvironmentHdr::Legacy { asset_root: assets_dir.clone(), environment }
     });
+    let hdr = environment.map_or(Ok(None), |env| prepare_legacy_environment_hdr(&cache_root, &assets_dir, env));
     let hdr_warning = match hdr {
         Ok(Some(blob)) => {
             renderer.upload_environment_hdr_f16(&blob);
@@ -680,11 +680,19 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
         cam_fov,
         environment,
         fog_alpha,
+        environment_hdr,
         hdr_warning,
         load_ms,
         first_mesh_name,
         assets_dir,
     }
+}
+
+pub(crate) fn prepare_legacy_environment_hdr(cache_root: &Path, asset_root: &Path, env: &me_project::LegacyEnvironment) -> Result<Option<Vec<u8>>, String> {
+    let Some(hdr_path) = env.resolve_hdr_path(asset_root).map_err(|err| format!("'{}': {err}", env.texture.trim()))? else { return Ok(None); };
+    let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
+    load_or_prepare_hdr_f16(cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba))
+        .map(Some).ok_or_else(|| format!("could not read or prepare '{}'", hdr_path.display()))
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! UI builders and interactive command/slider handlers for `Project Settings > Quality (URP)`
 //! and `Lighting > Post-Processing`.
 
-use crate::insp_widgets::{checkbox_row, component_header, section_body, slider_row};
+use crate::insp_widgets::{checkbox_row, component_header, inspector_available_width, property_rows, section_body, slider_row};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -23,8 +23,10 @@ fn pill_row<const N: usize>(
     options: [(&str, &str, bool); N],
 ) {
     let row = kit::row(tree, row_id, 24.0, 5.0, [0.0, 0.0]);
-    let lbl = kit::text(tree, format!("{row_id}::lbl"), label, 11.5, pk::TEXT, FontKind::Sans, Some(108.0));
-    tree.add_child(row, lbl);
+    if !label.is_empty() {
+        let lbl = kit::text(tree, format!("{row_id}::lbl"), label, 11.5, pk::TEXT, FontKind::Sans, Some(108.0));
+        tree.add_child(row, lbl);
+    }
     for (id, text, active) in options {
         let b = kit::text_btn(
             tree,
@@ -160,26 +162,47 @@ pub fn build_urp_lighting_postfx_sections(tree: &mut UiTree, body: UiNodeId, app
         .unwrap_or_default();
 
     let open_tm = !state.tools.light_folded.contains("PostSec_Ibl");
-    component_header(tree, state, body, "PostSec_Ibl", Some((ic::GLOBE, pk::INFO)), "Tonemapping & HDRI Reflections (URP)", open_tm, None);
+    component_header(tree, state, body, "PostSec_Ibl", Some((ic::GLOBE, pk::INFO)), "HDR Background & Post FX", open_tm, None);
     if open_tm {
         let sec = section_body(tree, "PostIblBody");
-        pill_row(
-            tree,
-            sec,
-            state,
-            "UrpPost_Tonemap",
-            "Tonemapping",
-            [
+        let narrow = inspector_available_width(tree, body) < 360.0;
+        let environment = crate::preview_lighting::viewport_environment(state);
+        checkbox_row(tree, sec, "PreviewToneMappingToggle", if environment.tone_mapping { "Tone Mapping" } else { "Tone Mapping (Off)" }, environment.tone_mapping);
+        if environment.tone_mapping {
+            let options = [
                 ("UrpTm_Neutral", "Neutral", urp.tonemap_mode == TonemapMode::Neutral),
                 ("UrpTm_AgxBase", "AgX Base", urp.tonemap_mode == TonemapMode::AgxBase),
                 ("UrpTm_AgxPunchy", "AgX Punchy", urp.tonemap_mode == TonemapMode::AgxPunchy),
                 ("UrpTm_Aces", "ACES Filmic", urp.tonemap_mode == TonemapMode::AcesFilmic),
-            ],
-        );
+            ];
+            if narrow {
+                pill_row(tree, sec, state, "UrpPost_Tonemap", "", [options[0], options[1]]);
+                pill_row(tree, sec, state, "UrpPost_TonemapMore", "", [options[2], options[3]]);
+            } else {
+                pill_row(tree, sec, state, "UrpPost_Tonemap", "", options);
+            }
+        }
+        checkbox_row(tree, sec, "PreviewBackgroundToggle", "HDR Background", environment.background_enabled);
+        if let Some(gain) = crate::preview_lighting::background_intensity_override(state) {
+            slider_row(tree, sec, "Slider_BackgroundGain", "Background Gain", gain, 0.0, crate::preview_lighting::MAX_BACKGROUND_INTENSITY);
+            let restore = kit::text_btn(tree, state, "UseSceneBackgroundGain", None, "Use Scene Gain", false, 22.0, true, false, pk::TEXT);
+            tree.add_child(sec, restore);
+        } else {
+            let gain = format!("{} {:.2}", if environment.background_intensity.is_some() { "Scene" } else { "IBL" }, environment.sky_gain());
+            let (_, row) = property_rows(tree, sec, "PostBackgroundGain", "Background Gain", 155.0, 5.0);
+            let readout = kit::text_grow(tree, "PostBackgroundGainValue", &gain, 11.5, pk::MUTED, FontKind::Sans);
+            tree.add_child(row, readout);
+            let customize = kit::text_btn(tree, state, "CustomizeBackgroundGain", None, "Customize", false, 22.0, true, false, pk::TEXT);
+            tree.add_child(row, customize);
+        }
         slider_row(tree, sec, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
         slider_row(tree, sec, "Slider_ExposureEv", "Exposure (EV)", state.tools.exposure_ev, -3.0, 3.0);
         slider_row(tree, sec, "Slider_UrpRenderScale", "Render Scale", urp.render_scale, 0.5, 2.0);
-        pill_row(tree, sec, state, "UrpPost_Upscale", "Upscaling", [
+        if narrow {
+            let label = kit::text(tree, "UrpPost_Upscale::lbl", "Upscaling", 11.5, pk::TEXT, FontKind::Sans, None);
+            tree.add_child(sec, label);
+        }
+        pill_row(tree, sec, state, "UrpPost_Upscale", if narrow { "" } else { "Upscaling" }, [
             ("UrpUpscale_Linear", "Linear", urp.upscaling_filter == UpscalingFilter::Bilinear),
             ("UrpUpscale_Cas", "FidelityFX CAS", urp.upscaling_filter == UpscalingFilter::FidelityFxCas),
         ]);
@@ -255,6 +278,8 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         "UrpSoftShadowsBtn" => urp.soft_shadows = !urp.soft_shadows,
         "UrpLocalShadowsBtn" => urp.additional_light_shadows = !urp.additional_light_shadows,
         "UrpSsaoFullBtn" => urp.ssao_full_resolution = !urp.ssao_full_resolution,
+        "UrpTm_Neutral" | "UrpTm_AgxBase" | "UrpTm_AgxPunchy" | "UrpTm_Aces"
+            if !crate::preview_lighting::viewport_environment(state).tone_mapping => return true,
         "UrpTm_Neutral" => urp.tonemap_mode = TonemapMode::Neutral,
         "UrpTm_AgxBase" => urp.tonemap_mode = TonemapMode::AgxBase,
         "UrpTm_AgxPunchy" => urp.tonemap_mode = TonemapMode::AgxPunchy,

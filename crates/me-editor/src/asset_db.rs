@@ -475,6 +475,7 @@ impl EditorState {
                 let cache_root = self.project_root.join("Library/Cache");
                 if let Some(blob) = crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, path, "hdr_user_env", |_, _, _| {}) {
                     r.upload_environment_hdr_f16(&blob);
+                    crate::preview_lighting::record_hdr_override(self, app, path.to_owned());
                     self.log("INFO", format!("Applied HDRI environment skybox '{name}'"));
                 } else {
                     self.log("ERR", format!("Failed decoding HDRI '{name}'"));

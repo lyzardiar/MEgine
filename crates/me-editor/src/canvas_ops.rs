@@ -158,6 +158,7 @@ impl EditorState {
         let scene = new_2d_template();
         me_scene::restore_scene_snapshot(&mut app.world, &scene);
         self.reset_scene_editor_state(app);
+        self.use_studio_environment_hdr(None);
         self.active_scene_name = "NewScene2D.mscene.ron".into();
         self.active_scene_path = None;
         self.frame_2d_scene();

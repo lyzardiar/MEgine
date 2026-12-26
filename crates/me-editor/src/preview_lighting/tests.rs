@@ -55,8 +55,7 @@ mod shadow_distance;
 fn render_preview_and_dock_limit_reads_and_replace_only_their_own_files() {
     let project = project();
     let root = project.path();
-    let (mut state, app) = editor(root);
-    let snapshot = Snapshot::capture(&state, &app);
+    let (mut state, mut app) = editor(root);
     let shared = root.join("shared");
     let dock = "Library/EditorLayouts/custom.ron";
     fs::create_dir_all(root.join("Library/EditorLayouts")).unwrap();
@@ -65,7 +64,9 @@ fn render_preview_and_dock_limit_reads_and_replace_only_their_own_files() {
     fs::hard_link(&shared, root.join(dock)).unwrap();
     assert_eq!(layout_file::read(root, FILE, MAX_BYTES).unwrap_err().kind(), io::ErrorKind::InvalidData);
     assert!(layout_file::write(root, "Library/EditorLayouts/../../shared", "oops").is_err());
-    save(&mut state, snapshot);
+    change(&mut state, &mut app, |state, _| state.tools.fog_enabled = !state.tools.fog_enabled);
+    let snapshot = Snapshot::capture(&state, &app);
+    assert!(snapshot.environment_overrides.fog_enabled.is_some());
     state.save_custom_layout();
     assert_eq!(fs::read(&shared).unwrap(), vec![b'a'; MAX_BYTES as usize + 1]);
     let (reopened, next_app) = editor(root);
@@ -79,12 +80,12 @@ fn render_preview_lighting_pointer_history_and_reopen() {
     let path = project.path().join(FILE);
     let (mut state, mut app) = editor(project.path());
     let mut input = EditorInputController::default();
-    let original = Snapshot::capture(&state, &app);
+    let original = viewport_environment(&state);
     let history = app.world.resource::<TransactionLog>().undo_len();
     state.scene_dirty = false;
 
     click(&mut input, "LightFogToggle", &mut state, &mut app);
-    assert_ne!(state.tools.fog_enabled, original.environment.fog_enabled);
+    assert_ne!(state.tools.fog_enabled, original.fog_enabled);
     let toggled = fs::read(&path).unwrap();
     let tree = lighting(&state, &app);
     move_to(&mut input, &tree, point(&tree, "Slider_FogDensity", 0.45), &mut state, &mut app);
@@ -92,14 +93,14 @@ fn render_preview_lighting_pointer_history_and_reopen() {
     move_to(&mut input, &tree, point(&tree, "Slider_FogDensity", 0.8), &mut state, &mut app);
 
     let dragged = state.tools.fog_density;
-    assert_ne!(dragged, original.environment.fog_density);
+    assert_ne!(dragged, original.fog_density);
     assert_eq!(fs::read(&path).unwrap(), toggled);
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, &tree, &mut state, &mut app, None);
     assert_eq!(state.preview_lighting.undo.len(), 2);
     assert_ne!(fs::read(&path).unwrap(), toggled);
 
     click(&mut input, "RenderPreviewUndo", &mut state, &mut app);
-    assert_eq!(state.tools.fog_density, original.environment.fog_density);
+    assert_eq!(state.tools.fog_density, original.fog_density);
     assert_eq!(fs::read(&path).unwrap(), toggled);
     click(&mut input, "RenderPreviewRedo", &mut state, &mut app);
     assert_eq!(state.tools.fog_density, dragged);
@@ -226,7 +227,7 @@ fn quality_settings_pointer_changes_reach_scene_and_game_in_edit_and_play() {
     let (reopened, next_app) = editor(project.path());
     let persisted = Snapshot::capture(&reopened, &next_app);
     assert_eq!(persisted.pipeline, expected);
-    assert!(!persisted.environment_override);
+    assert_eq!(persisted.environment_overrides, EnvironmentOverrides::default());
 }
 
 fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &str, exposure_ev: f32, emissive_scale: f32) -> SceneEnvironment {
@@ -247,6 +248,7 @@ fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &st
         cam_fov: 55.0,
         environment,
         fog_alpha: 1.0,
+        environment_hdr: Default::default(),
         hdr_warning: None,
         load_ms: 0.0,
         first_mesh_name: None,
@@ -267,17 +269,18 @@ fn legacy_hdr_fallback_warns_and_preserves_scene_lighting() {
     let mut renderer = me_render::SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
     let revision = |renderer: &me_render::SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
     fs::write(project.path().join("invalid.hdr"), b"invalid HDR").unwrap();
+    assert!(slider(&mut state, &mut app, "Slider_ExposureEv", 0.75));
     for (i, texture) in ["missing.hdr", "invalid.hdr"].into_iter().enumerate() {
         fs::write(&scene, format!(r#"{{"world":{{"entities":[{{"name":"Environment","components":{{"EnvironmentLight":{{"texture":"{texture}","ambient_intensity":0.25,"emissive_scale":0.375}}}}}}]}}}}"#)).unwrap();
         state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
         let settings = viewport_environment(&state);
-        assert_eq!((settings.ambient_intensity, settings.emissive_scale), (0.25, 0.375));
+        assert_eq!((settings.ambient_intensity, settings.emissive_scale, settings.exposure_ev), (0.25, 0.375, 1.5));
         assert!(state.console_logs.iter().any(|entry| entry.level == "WARN" && entry.message.contains(texture)));
         assert_eq!(revision(&renderer), i as u64 + 1);
     }
     fs::write(&scene, r#"{"world":{"entities":[]}}"#).unwrap();
     state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
-    assert_eq!(viewport_environment(&state), SceneEnvironment::default());
+    assert_eq!(viewport_environment(&state), SceneEnvironment { exposure_ev: 1.5, ..Default::default() });
     assert_eq!(revision(&renderer), 3);
 }
 
@@ -303,7 +306,7 @@ fn quality_only_preference_keeps_each_scene_environment_and_undo_returns_to_curr
     click(&mut EditorInputController::default(), "LightFogToggle", &mut reopened, &mut next_app);
     let saved_override = fs::read_to_string(&saved_path).unwrap();
     assert!(!saved_override.contains("emissive_scale"));
-    let override_env = SceneEnvironment { fog_enabled: false, emissive_scale: first.emissive_scale, ..second };
+    let override_env = SceneEnvironment { fog_enabled: false, ..first };
     switch_example_environment(&mut reopened, &mut next_app, "Courtyard", 0.4, 1.0);
     check_viewports(&reopened, &next_app, quality, override_env);
     assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
@@ -313,7 +316,7 @@ fn quality_only_preference_keeps_each_scene_environment_and_undo_returns_to_curr
     assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
     reopened.new_2d_scene(&mut next_app);
     check_viewports(&reopened, &next_app, quality, SceneEnvironment::default());
-    assert_eq!(Snapshot::capture(&reopened, &next_app).environment, SceneEnvironment::default());
+    assert_eq!(Snapshot::capture(&reopened, &next_app).environment_overrides, EnvironmentOverrides::default());
     assert_eq!(*next_app.world.resource::<RenderPipelineAsset>(), quality);
 }
 
@@ -337,4 +340,140 @@ fn legacy_render_preview_file_preserves_its_environment_override() {
     let (mut state, mut app) = editor(path);
     switch_example_environment(&mut state, &mut app, "Interior", 1.6, 1.25);
     check_viewports(&state, &app, legacy.pipeline, SceneEnvironment { emissive_scale: 1.25, ..legacy.environment });
+}
+
+#[test]
+fn exposure_preview_follows_disk_scene_environment_and_preserves_authoring_files() {
+    let project = project();
+    let root = project.path();
+    let (mut state, mut app) = editor(root);
+    let mut fixtures = Vec::new();
+    for (folder, environment) in [
+        ("Courtyard", "(exposure_ev: 0.5, ibl_intensity: 0.25, fog_density: 0.04, ssao_enabled: false)"),
+        ("Interior", "(exposure_ev: -0.25, ibl_intensity: 1.5, fog_density: 0.12, ssao_enabled: true)"),
+    ] {
+        let relative = format!("{folder}/Scene.mscene.ron");
+        let scene = state.assets_root.join(&relative);
+        let settings = scene.parent().unwrap().join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(&settings, environment).unwrap();
+        crate::scene_document::save_scene_document(&scene, &relative, &crate::canvas_ops::new_2d_template()).unwrap();
+        let authored = [&scene, &me_asset::AssetMeta::sidecar_path(&scene), &settings].map(|path| (path.to_path_buf(), fs::read(path).unwrap()));
+        fixtures.push((scene, authored));
+    }
+    state.try_load_mscene_path_into_viewport(&fixtures[0].0, &mut app, None).unwrap();
+    assert_eq!(viewport_environment(&state).exposure_ev, 0.5);
+    assert!(slider(&mut state, &mut app, "Slider_ExposureEv", 0.75));
+    let layout = root.join(FILE);
+    let preview = fs::read_to_string(&layout).unwrap();
+    let saved: Snapshot = ron::from_str(&preview).unwrap();
+    assert_eq!(saved.environment_overrides, EnvironmentOverrides { exposure_ev: Some(1.5), ..Default::default() });
+    assert!(!preview.contains("ibl_intensity") && !preview.contains("fog_density") && !preview.contains("ssao_enabled"));
+
+    state.try_load_mscene_path_into_viewport(&fixtures[1].0, &mut app, None).unwrap();
+    let interior = SceneEnvironment { exposure_ev: -0.25, ibl_intensity: 1.5, fog_density: 0.12, ssao_enabled: true, ..Default::default() };
+    let overridden = SceneEnvironment { exposure_ev: 1.5, ..interior };
+    assert_eq!(viewport_environment(&state), overridden);
+    assert_eq!(fs::read_to_string(&layout).unwrap(), preview);
+    assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+    assert_eq!(viewport_environment(&state), interior);
+    assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+    assert_eq!(viewport_environment(&state), overridden);
+    assert_eq!(fs::read_to_string(&layout).unwrap(), preview);
+
+    let (mut reopened, mut next_app) = editor(root);
+    reopened.try_load_mscene_path_into_viewport(&fixtures[1].0, &mut next_app, None).unwrap();
+    assert_eq!(viewport_environment(&reopened), overridden);
+    assert!(slider(&mut reopened, &mut next_app, "Slider_UrpShadowDist", 0.25));
+    let mut input = EditorInputController::default();
+    click(&mut input, "UseSceneEnvironment", &mut reopened, &mut next_app);
+    assert_eq!(viewport_environment(&reopened), interior);
+    assert!(find_rect(&lighting(&reopened, &next_app), "UseSceneEnvironment").is_none());
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
+    assert_eq!(viewport_environment(&reopened), overridden);
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewRedo"));
+    assert_eq!(viewport_environment(&reopened), interior);
+    assert_eq!(shadow_distance_override(&reopened), Some(40.0));
+    let reset: Snapshot = ron::from_str(&fs::read_to_string(&layout).unwrap()).unwrap();
+    assert_eq!(reset.environment_overrides, EnvironmentOverrides::default());
+    let (mut reopened, mut next_app) = editor(root);
+    reopened.try_load_mscene_path_into_viewport(&fixtures[1].0, &mut next_app, None).unwrap();
+    assert_eq!(viewport_environment(&reopened), interior);
+    assert_eq!(Snapshot::capture(&reopened, &next_app), reset);
+    assert!(!reopened.scene_dirty);
+    for (_, authored) in fixtures {
+        for (path, bytes) in authored { assert_eq!(fs::read(path).unwrap(), bytes); }
+    }
+}
+
+#[test]
+fn failed_hdr_undo_and_redo_preserve_other_preview_history() {
+    let project = project();
+    let (mut state, mut app) = editor(project.path());
+    let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
+    let mut renderer = me_render::SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let removed = project.path().join("removed.hdr");
+    let valid = project.path().join("valid.hdr");
+    let header = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n";
+    let replace_removed = || fs::write(&removed, [header.as_slice(), &[0x20, 0x40, 0x80, 0x81]].concat()).unwrap();
+    replace_removed();
+    fs::write(&valid, [header.as_slice(), &[0x80, 0x40, 0x20, 0x81]].concat()).unwrap();
+    let scene_exposure = viewport_environment(&state).exposure_ev;
+
+    state.open_asset(&removed, &mut app, Some(&mut renderer));
+    assert_eq!(hdr_override(&state), Some(removed.as_path()));
+    assert!(slider(&mut state, &mut app, "Slider_ExposureEv", 0.75));
+    state.open_asset(&valid, &mut app, Some(&mut renderer));
+    assert_eq!(hdr_override(&state), Some(valid.as_path()));
+    fs::remove_file(&removed).unwrap();
+    assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+    state.sync_environment_hdr(&mut renderer);
+    assert_eq!(hdr_override(&state), None);
+    assert_eq!(viewport_environment(&state).exposure_ev, 1.5);
+    assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+    assert_eq!(viewport_environment(&state).exposure_ev, scene_exposure);
+    assert!(state.preview_lighting.undo.is_empty());
+    assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+    assert_eq!(viewport_environment(&state).exposure_ev, 1.5);
+    assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+    state.sync_environment_hdr(&mut renderer);
+    assert_eq!(hdr_override(&state), Some(valid.as_path()));
+
+    replace_removed();
+    state.open_asset(&removed, &mut app, Some(&mut renderer));
+    assert_eq!(hdr_override(&state), Some(removed.as_path()));
+    assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+    state.sync_environment_hdr(&mut renderer);
+    fs::remove_file(&removed).unwrap();
+    assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+    state.sync_environment_hdr(&mut renderer);
+    assert_eq!(hdr_override(&state), None);
+    assert!(command(&mut state, &mut app, "RenderPreviewUndo"));
+    state.sync_environment_hdr(&mut renderer);
+    assert_eq!(hdr_override(&state), Some(valid.as_path()));
+    assert!(command(&mut state, &mut app, "RenderPreviewRedo"));
+    assert_eq!(hdr_override(&state), None);
+    state.sync_environment_hdr(&mut renderer);
+    assert_eq!(viewport_environment(&state).exposure_ev, 1.5);
+}
+
+#[test]
+fn restored_preview_overrides_clear_to_the_default_scene_environment() {
+    let project = project();
+    let (mut state, mut app) = editor(project.path());
+    let original = viewport_environment(&state);
+    assert!(slider(&mut state, &mut app, "Slider_ExposureEv", 0.75));
+    let overridden = SceneEnvironment { exposure_ev: 1.5, ..original };
+
+    let (mut reopened, mut next_app) = editor(project.path());
+    assert_eq!(viewport_environment(&reopened), overridden);
+    assert!(command(&mut reopened, &mut next_app, "UseSceneEnvironment"));
+    assert_eq!(viewport_environment(&reopened), original);
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
+    assert_eq!(viewport_environment(&reopened), overridden);
+    assert!(command(&mut reopened, &mut next_app, "RenderPreviewRedo"));
+    assert_eq!(viewport_environment(&reopened), original);
+
+    let (reopened, _) = editor(project.path());
+    assert_eq!(viewport_environment(&reopened), original);
 }
