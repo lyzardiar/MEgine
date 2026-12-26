@@ -21,6 +21,7 @@ struct FrameGlobals {
     csm_vp: array<mat4x4<f32>, 3>,
     csm_splits: vec4<f32>,
     cam_forward: vec4<f32>,
+    directional_shadow: vec4<f32>,
 };
 
 struct VsOut {

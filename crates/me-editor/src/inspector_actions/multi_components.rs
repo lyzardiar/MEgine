@@ -568,7 +568,7 @@ pub(super) fn change_light(name: &str, state: &mut EditorState, app: &mut App) {
             _ => return,
         };
         let next = match to {
-            Kind::DirectionalLight => Value::Directional(DirectionalLight { color, intensity, cast_shadows }),
+            Kind::DirectionalLight => Value::Directional(DirectionalLight { color, intensity, cast_shadows, ..Default::default() }),
             Kind::PointLight => Value::Point(PointLight { color, intensity, range }),
             _ => Value::Spot(SpotLight { color, intensity, range, cast_shadows, ..Default::default() }.normalized()),
         };

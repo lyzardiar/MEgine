@@ -165,7 +165,7 @@ pub(crate) fn apply_record_patch(
         put(&mut owner, after.lod_group.as_ref().map(|group| lod_group::resolve(group, stable, |id| id)));
     }
     if before.dir_light != after.dir_light {
-        put(&mut owner, after.dir_light.as_ref().map(|l| DirectionalLight { color: l.color, intensity: l.intensity, cast_shadows: l.cast_shadows }));
+        put(&mut owner, after.dir_light.map(DirectionalLight::normalized_shadows));
     }
     if before.spot_light != after.spot_light { put(&mut owner, after.spot_light); }
     if before.point_light != after.point_light {

@@ -155,6 +155,10 @@ impl CanvasComponentEdit {
 
     pub(super) fn canonical_author_value(&self) -> Cow<'_, Self> {
         match self {
+            Self::DirectionalLight(Some(value)) => {
+                let canonical = value.normalized_shadows();
+                if canonical == *value { Cow::Borrowed(self) } else { Cow::Owned(Self::DirectionalLight(Some(canonical))) }
+            }
             Self::CameraTargetTexture(Some(value)) => {
                 let mut canonical = value.clone();
                 canonical.set_target(value.target());
@@ -577,10 +581,7 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             }
             live.get::<crate::skinning_3d::StaticMesh3D>() == binding.as_ref() && current == next.as_ref() && previous_textures == textures
         }
-        CanvasComponentEdit::DirectionalLight(value) => {
-            let fields = |light: &me_render::DirectionalLight| (light.color, light.intensity, light.cast_shadows);
-            live.get::<me_render::DirectionalLight>().map(fields) == value.as_ref().map(fields)
-        }
+        CanvasComponentEdit::DirectionalLight(value) => live.get::<me_render::DirectionalLight>() == value.as_ref(),
         CanvasComponentEdit::SpotLight(value) => live.get::<me_render::SpotLight>() == value.as_ref(),
         CanvasComponentEdit::PointLight(value) => {
             let fields = |light: &me_render::PointLight| (light.color, light.intensity, light.range);

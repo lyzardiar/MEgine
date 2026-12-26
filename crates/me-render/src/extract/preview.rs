@@ -75,6 +75,7 @@ impl ExtractedScene {
                 direction: Vec3::new(-0.55, -0.72, -0.42).normalize(),
                 color: Vec3::new(1.0, 0.97, 0.92),
                 intensity: 3.4,
+                ..Default::default()
             }),
             point_light_sources: Vec::new(), spot_lights: Vec::new(),
             point_lights: vec![

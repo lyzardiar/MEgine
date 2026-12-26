@@ -90,7 +90,7 @@ pub(super) fn variant(source: &SceneAsset, case: &str) -> Result<SceneAsset> {
     let mut spot = self::spot(light)?.ok_or("source has no SpotLight")?;
     match case {
         "Point" | "PointParentOff" => light.point_light = Some(SerializedPointLight { color: spot.color, intensity: spot.intensity, range: spot.range }),
-        "Directional" | "DirectionalParentOff" => light.dir_light = Some(SerializedDirLight { color: spot.color, intensity: 1.5, cast_shadows: true }),
+        "Directional" | "DirectionalParentOff" => light.dir_light = Some(SerializedDirLight { color: spot.color, intensity: 1.5, cast_shadows: true, ..Default::default() }),
         "Rotated" => light.rotation = rotation().to_array(),
         "Near" => light.translation[1] = 2.5,
         "Far" => light.translation[1] = 7.0,

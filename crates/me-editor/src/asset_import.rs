@@ -60,8 +60,8 @@ struct V1Components {
     transform: Option<V1Transform>,
     #[serde(rename = "Camera3D", default, deserialize_with = "me_scene::legacy_camera::deserialize")]
     camera: Option<Camera3D>,
-    #[serde(rename = "DirectionalLight")]
-    dir_light: Option<V1DirLight>,
+    #[serde(rename = "DirectionalLight", default, deserialize_with = "me_scene::legacy_directional_light::deserialize_editor")]
+    dir_light: Option<DirectionalLight>,
     #[serde(rename = "PointLight")]
     point_light: Option<V1PointLight>,
     #[serde(rename = "EnvironmentLight")]
@@ -78,16 +78,6 @@ struct V1Transform {
     rotation: [f32; 4],
     #[serde(default = "default_scale")]
     scale: [f32; 3],
-}
-
-#[derive(Deserialize)]
-struct V1DirLight {
-    #[serde(default = "default_white4")]
-    color: [f32; 4],
-    #[serde(default = "default_three")]
-    intensity: f32,
-    #[serde(default = "default_true")]
-    cast_shadows: bool,
 }
 
 #[derive(Deserialize)]
@@ -598,17 +588,8 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
             app.world.spawn((SceneName(ent.name.clone()), camera, tr, WorldTransform::IDENTITY));
         }
 
-        if let Some(ref dl) = ent.components.dir_light {
-            app.world.spawn((
-                SceneName(ent.name.clone()),
-                DirectionalLight {
-                    color: [dl.color[0], dl.color[1], dl.color[2]],
-                    intensity: dl.intensity,
-                    cast_shadows: dl.cast_shadows,
-                },
-                tr,
-                WorldTransform::IDENTITY,
-            ));
+        if let Some(light) = ent.components.dir_light {
+            app.world.spawn((SceneName(ent.name.clone()), light, tr, WorldTransform::IDENTITY));
         }
 
         if let Some(ref pl) = ent.components.point_light {
@@ -704,6 +685,23 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
         first_mesh_name,
         assets_dir,
     }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_directional_light_overrides_reach_editor_extraction() {
+    let source = r#"{"DirectionalLight":{"color":[0.25,0.5,0.75,1],"intensity":4,"cast_shadows":false,"shadow_strength":0.96,"shadow_distance":130,"shadow_bias":0,"shadow_normal_bias":0.018}}"#;
+    let components: V1Components = serde_json::from_str(source).unwrap();
+    let mut app = App::new();
+    app.world.insert_resource(ExtractedScene::default());
+    app.world.spawn((components.dir_light.unwrap(), LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+    let mut schedule = me_ecs::Schedule::default();
+    schedule.add_systems(me_render::extract_scene_system);
+    schedule.run(&mut app.world);
+
+    let light = app.world.resource::<ExtractedScene>().dir_light.unwrap();
+    assert_eq!((light.color.to_array(), light.intensity, light.cast_shadows), ([0.25, 0.5, 0.75], 4.0, false));
+    assert_eq!((light.shadow_strength, light.shadow_distance, light.shadow_bias, light.shadow_normal_bias), (Some(0.96), Some(130.0), Some(0.0), Some(0.018)));
 }
 
 #[cfg(test)]

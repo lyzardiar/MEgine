@@ -80,6 +80,31 @@ fn spot_light_extraction_respects_ancestors_and_point_shadow_override() {
 }
 
 #[test]
+fn directional_light_extraction_normalizes_shadows_and_preserves_lighting() {
+    let mut world = World::new();
+    world.insert_resource(ExtractedScene::default());
+    let light = DirectionalLight {
+        color: [0.25, 0.5, 0.75],
+        intensity: 8.0,
+        cast_shadows: false,
+        shadow_strength: Some(f32::NAN),
+        shadow_distance: Some(250.0),
+        shadow_bias: Some(f32::INFINITY),
+        shadow_normal_bias: Some(0.0),
+    };
+    let entity = world.spawn((light, WorldTransform::IDENTITY)).id();
+    let mut schedule = Schedule::default();
+    schedule.add_systems(extract_scene_system);
+    schedule.run(&mut world);
+
+    let extracted = world.resource::<ExtractedScene>().dir_light.unwrap();
+    assert_eq!(extracted.source, Some(entity));
+    assert_eq!((extracted.color.to_array(), extracted.intensity, extracted.cast_shadows), (light.color, light.intensity, light.cast_shadows));
+    assert_eq!((extracted.shadow_strength, extracted.shadow_distance, extracted.shadow_bias, extracted.shadow_normal_bias), (None, Some(160.0), None, Some(0.0)));
+    assert_eq!(world.get::<DirectionalLight>(entity).unwrap().shadow_distance, Some(250.0));
+}
+
+#[test]
 fn spot_light_hard_and_narrow_cones_pack_stable_parameters() {
     // The same arithmetic as local_cone_attenuation in pbr_forward.wgsl, evaluated at cosine boundaries.
     let weight = |scale: f32, outer: f32, cosine: f32| {
@@ -405,7 +430,7 @@ fn spot_light_wgsl_matches_point_inside_and_has_no_contribution_outside() {
     let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
     let mut scene = ExtractedScene::material_preview(None, width as f32 / height as f32);
     scene.point_lights.clear();
-    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: -Vec3::Y, color: Vec3::ONE, intensity: 0.0 });
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: -Vec3::Y, color: Vec3::ONE, intensity: 0.0, ..Default::default() });
     let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         renderer.render_urp_with_debug(scene, FrameTarget { color: &target.view, depth: None, size: [width, height], format: target.format }, None);
         target.readback_rgba8(&gpu).unwrap()

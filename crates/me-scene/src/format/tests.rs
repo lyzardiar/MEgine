@@ -3,6 +3,93 @@ use crate::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasSca
 use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
+const LEGACY_DIRECTIONAL_LIGHT_RON: &str = r#"(
+    schema_version: 95, name: "Sun", entities: [
+        (stable_id: 1, name: "Sun", tag: "", translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0),
+         dir_light: Some((color: (0.75,0.5,0.25), intensity: 2.0, cast_shadows: false))),
+    ],
+)"#;
+
+#[test]
+fn directional_shadow_values_roundtrip_and_restore_play_snapshot() {
+    let mut scene = decode_scene_ron(LEGACY_DIRECTIONAL_LIGHT_RON).unwrap();
+    let old = scene.entities[0].dir_light.unwrap();
+    assert_eq!(old, DirectionalLight { color: [0.75, 0.5, 0.25], intensity: 2.0, cast_shadows: false, ..Default::default() });
+    assert_eq!(scene.schema_version, 96);
+    let ron = ron::to_string(scene_for_save(&scene).unwrap().as_ref()).unwrap();
+    assert!(!ron.contains("shadow_strength"));
+
+    let authored = DirectionalLight { shadow_strength: Some(0.0), shadow_distance: Some(0.0), shadow_bias: Some(0.025), shadow_normal_bias: Some(0.5), ..old };
+    scene.entities[0].dir_light = Some(authored);
+    let ron = ron::to_string(scene_for_save(&scene).unwrap().as_ref()).unwrap();
+    assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
+    let mut world = World::new();
+    let entity = restore_scene_snapshot(&mut world, &scene)[&1];
+    assert_eq!(world.get::<DirectionalLight>(entity), Some(&authored));
+
+    let snapshot = capture_scene_snapshot(&mut world, "Sun");
+    assert_eq!(snapshot.entities[0].dir_light, Some(authored));
+    let binary = encode_scene_bin(&snapshot).unwrap();
+    assert!(binary.starts_with(b"MSCENE96"));
+    let binary = decode_scene_bin(&binary).unwrap();
+    assert_eq!(binary, snapshot);
+    world.entity_mut(entity).remove::<DirectionalLight>();
+    let restored = restore_scene_snapshot(&mut world, &binary)[&snapshot.entities[0].stable_id];
+    assert_eq!(world.get::<DirectionalLight>(restored), Some(&authored));
+
+    let invalid = DirectionalLight { shadow_strength: Some(f32::NAN), shadow_distance: Some(200.0), shadow_bias: Some(0.1), shadow_normal_bias: Some(-0.1), ..old };
+    let normalized = DirectionalLight { shadow_strength: None, shadow_distance: Some(160.0), shadow_bias: Some(0.05), shadow_normal_bias: Some(0.0), ..old };
+    scene.entities[0].dir_light = Some(invalid);
+    let ron = ron::to_string(&scene).unwrap();
+    assert_eq!(decode_scene_ron(&ron).unwrap().entities[0].dir_light, Some(normalized));
+    assert_eq!(scene_for_save(&scene).unwrap().entities[0].dir_light, Some(normalized));
+}
+
+#[test]
+fn directional_shadow_prefab_fields_and_component_replay() {
+    use crate::prefab_diff::{PrefabDifferenceKind, PrefabFieldValue, copy_prefab_field, diff_prefab_instance, read_prefab_field, write_prefab_field};
+
+    let base = decode_scene_ron(LEGACY_DIRECTIONAL_LIGHT_RON).unwrap().entities.remove(0);
+    let mut updated = base.clone();
+    let ids = Default::default();
+    let fields = [("dir_light.shadow_bias", 0.025_f32), ("dir_light.shadow_distance", 0.0), ("dir_light.shadow_normal_bias", 0.5), ("dir_light.shadow_strength", 0.0)];
+    for (name, value) in fields {
+        let field = name.parse().unwrap();
+        write_prefab_field(&mut updated, &field, Some(&PrefabFieldValue::new(&Some(value)).unwrap())).unwrap();
+        assert_eq!(read_prefab_field(&updated, &field).unwrap().unwrap().decode::<Option<f32>>().unwrap(), Some(value));
+    }
+    let diffs = diff_prefab_instance(&updated, Some(&base), &ids).unwrap();
+    assert_eq!(diffs.iter().map(|diff| (diff.field.as_str(), diff.kind)).collect::<Vec<_>>(), fields.map(|(name, _)| (name, PrefabDifferenceKind::Field)));
+    assert!(!updated.dir_light.unwrap().cast_shadows);
+
+    let mut world = World::new();
+    let entity = world.spawn((LocalTransform::IDENTITY, base.dir_light.unwrap())).id();
+    let apply_ids = [(base.stable_id, entity)].into();
+    prefab_edit::apply_record_patch(&mut world, entity, &base, &updated, &apply_ids, None);
+    assert_eq!(world.get::<DirectionalLight>(entity).copied(), updated.dir_light);
+
+    let mut reset = updated.clone();
+    for (name, _) in fields { copy_prefab_field(&mut reset, &base, &ids, &name.parse().unwrap()).unwrap(); }
+    assert_eq!(reset.dir_light, base.dir_light);
+    assert!(diff_prefab_instance(&reset, Some(&base), &ids).unwrap().is_empty());
+
+    let component = "dir_light".parse().unwrap();
+    let mut removed = updated.clone();
+    write_prefab_field(&mut removed, &component, None).unwrap();
+    let diffs = diff_prefab_instance(&removed, Some(&updated), &ids).unwrap();
+    assert_eq!((diffs.len(), &diffs[0].field, diffs[0].kind), (1, &component, PrefabDifferenceKind::RemovedComponent));
+    prefab_edit::apply_record_patch(&mut world, entity, &updated, &removed, &apply_ids, None);
+    assert!(world.get::<DirectionalLight>(entity).is_none());
+
+    let mut added = removed.clone();
+    let value = read_prefab_field(&updated, &component).unwrap();
+    write_prefab_field(&mut added, &component, value.as_ref()).unwrap();
+    let diffs = diff_prefab_instance(&added, Some(&removed), &ids).unwrap();
+    assert_eq!((diffs.len(), &diffs[0].field, diffs[0].kind), (1, &component, PrefabDifferenceKind::AddedComponent));
+    prefab_edit::apply_record_patch(&mut world, entity, &removed, &added, &apply_ids, None);
+    assert_eq!(world.get::<DirectionalLight>(entity).copied(), updated.dir_light);
+}
+
 #[test]
 fn scene_roundtrip_and_play_restore_preserve_authored_components_and_order() {
     let mut world = World::new();

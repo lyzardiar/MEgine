@@ -10,6 +10,37 @@ fn batch(ops: Vec<SceneOp>) -> TransactionBatch {
 }
 
 #[test]
+fn directional_light_paste_and_reset_track_shadow_only_edits() {
+    use me_render::DirectionalLight;
+
+    let mut world = World::new();
+    let initial = DirectionalLight::default();
+    let pasted = DirectionalLight { shadow_strength: Some(0.0), shadow_distance: Some(200.0), shadow_bias: Some(0.025), shadow_normal_bias: Some(0.5), ..initial };
+    let expected = DirectionalLight { shadow_distance: Some(160.0), ..pasted };
+    let entity = world.spawn((LocalTransform::IDENTITY, initial)).id();
+    let edit = |label: &str, value| TransactionBatch { label: label.into(), ops: vec![SceneOp::SetCanvasComponent {
+        entity_bits: entity.to_bits(), component: Box::new(CanvasComponentEdit::DirectionalLight(Some(value))),
+    }] };
+    let mut log = TransactionLog::default();
+
+    assert_ne!(log.apply(&mut world, edit("Paste Directional Light", pasted)).unwrap().0, NOOP_TRANSACTION_ID);
+    assert_eq!(world.get::<DirectionalLight>(entity), Some(&expected));
+    assert_eq!(log.apply(&mut world, edit("Paste Directional Light", pasted)).unwrap().0, NOOP_TRANSACTION_ID);
+    assert_ne!(log.apply(&mut world, edit("Reset Directional Light", initial)).unwrap().0, NOOP_TRANSACTION_ID);
+    assert_eq!(world.get::<DirectionalLight>(entity), Some(&initial));
+    assert_eq!(log.undo_len(), 2);
+
+    for state in [expected, initial] {
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<DirectionalLight>(entity), Some(&state));
+    }
+    for state in [expected, initial] {
+        log.redo(&mut world).unwrap();
+        assert_eq!(world.get::<DirectionalLight>(entity), Some(&state));
+    }
+}
+
+#[test]
 fn aspect_ratio_fitter_history_preserves_authored_rect_and_elides_noops() {
     let mut world = World::new();
     let rect = RectTransform { anchor_min: [0.1, 0.2], anchor_max: [0.7, 0.8], pivot: [0.25, 0.75], anchored_position: [-7.0, 13.0], size_delta: [60.0, 80.0], rotation_degrees: 210.0 };

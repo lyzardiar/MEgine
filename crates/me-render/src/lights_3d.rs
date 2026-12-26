@@ -9,6 +9,16 @@ use std::collections::HashSet;
 impl DirectionalLight {
     /// Direction used for the default scene's sun and invalid world axes.
     pub fn default_direction() -> Vec3 { Vec3::new(-0.45, -0.82, -0.35).normalize() }
+
+    /// Clamp authored overrides while keeping missing and explicit zero values distinct.
+    pub fn normalized_shadows(mut self) -> Self {
+        fn normalized(value: Option<f32>, max: f32) -> Option<f32> { value.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, max)) }
+        self.shadow_strength = normalized(self.shadow_strength, 1.0);
+        self.shadow_distance = normalized(self.shadow_distance, 160.0);
+        self.shadow_bias = normalized(self.shadow_bias, 0.05);
+        self.shadow_normal_bias = normalized(self.shadow_normal_bias, 1.0);
+        self
+    }
 }
 
 /// Authored full cone angles in degrees. Also used as the scene serialization contract.
@@ -136,13 +146,19 @@ impl LightingQueries3D<'_, '_> {
     pub(crate) fn extract(&mut self, out: &mut ExtractedScene, hierarchy: &SceneHierarchy, display: Option<&me_ecs::transform::RuntimeDisplayTransforms>) {
         out.dir_light = self.directional.iter().filter(|(entity, ..)| hierarchy.is_active(*entity))
             .min_by_key(|(entity, _, _, order)| (order.map_or(entity.index_u32(), |order| order.0), entity.to_bits()))
-            .map(|(entity, light, world, _)| ExtractedDirLight {
-                source: Some(entity),
-                direction: light_world_direction(crate::display_transform(display, entity, world))
-                    .unwrap_or_else(DirectionalLight::default_direction),
-                color: Vec3::from_array(light.color),
-                intensity: light.intensity,
-                cast_shadows: light.cast_shadows,
+            .map(|(entity, light, world, _)| {
+                let light = light.normalized_shadows();
+                ExtractedDirLight {
+                    source: Some(entity),
+                    direction: light_world_direction(crate::display_transform(display, entity, world)).unwrap_or_else(DirectionalLight::default_direction),
+                    color: Vec3::from_array(light.color),
+                    intensity: light.intensity,
+                    cast_shadows: light.cast_shadows,
+                    shadow_strength: light.shadow_strength,
+                    shadow_distance: light.shadow_distance,
+                    shadow_bias: light.shadow_bias,
+                    shadow_normal_bias: light.shadow_normal_bias,
+                }
             });
 
         out.point_lights.clear();

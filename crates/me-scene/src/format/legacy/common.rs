@@ -69,6 +69,7 @@ impl From<SerializedMeshRenderer> for MeshRecord {
 }
 
 #[derive(Archive, Deserialize, Serialize)]
+#[cfg_attr(test, derive(serde::Deserialize))]
 pub(super) struct DirLightRecord {
     color: [f32; 3],
     intensity: f32,
@@ -78,8 +79,15 @@ pub(super) struct DirLightRecord {
 impl From<DirLightRecord> for SerializedDirLight {
     fn from(old: DirLightRecord) -> Self {
         Self {
-            color: old.color, intensity: old.intensity, cast_shadows: old.cast_shadows,
+            color: old.color, intensity: old.intensity, cast_shadows: old.cast_shadows, ..Default::default()
         }
+    }
+}
+
+#[cfg(test)]
+impl From<SerializedDirLight> for DirLightRecord {
+    fn from(light: SerializedDirLight) -> Self {
+        Self { color: light.color, intensity: light.intensity, cast_shadows: light.cast_shadows }
     }
 }
 

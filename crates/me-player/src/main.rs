@@ -231,6 +231,7 @@ fn spawn_demo(app: &mut App) {
             color: [1.0, 0.95, 0.85],
             intensity: 3.5,
             cast_shadows: true,
+            ..Default::default()
         },
         LocalTransform::from_trs(
             Vec3::ZERO,

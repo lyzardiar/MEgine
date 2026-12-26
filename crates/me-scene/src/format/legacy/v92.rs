@@ -148,7 +148,7 @@ fn caret_width_mscene92_preserves_input_style_graphics_and_preview() {
         ..style
     });
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE95"));
+    assert!(saved.starts_with(b"MSCENE96"));
     check_preview(&saved);
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     assert_eq!(

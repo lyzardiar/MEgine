@@ -101,7 +101,7 @@ pub(super) fn stage(editor: &mut Editor, counts: bool) -> Result<Value> {
     entities.push(camera);
     let mut light = entity(22, "Main Light", None)?;
     light.rotation = Quat::from_rotation_arc(Vec3::NEG_Z, Vec3::from_array(script.main_light.direction).normalize()).to_array();
-    light.dir_light = Some(SerializedDirLight { color: [1.0; 3], intensity: 3.0, cast_shadows: script.main_light.cast_shadows });
+    light.dir_light = Some(SerializedDirLight { color: [1.0; 3], intensity: 3.0, cast_shadows: script.main_light.cast_shadows, ..Default::default() });
     entities.push(light);
     let mut scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Static Mesh LOD Authoring".into(), physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities };
     if counts { stage_count_scene(&project, &scene)?; }

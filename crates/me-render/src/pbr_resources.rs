@@ -47,6 +47,7 @@ pub(crate) struct FrameGlobals {
     pub(crate) csm_vp: [[[f32; 4]; 4]; 3],
     pub(crate) csm_splits: [f32; 4],
     pub(crate) cam_forward: [f32; 4],
+    pub(crate) directional_shadow: [f32; 4], // strength, depth bias, normal bias (m), authored range (m)
 }
 
 #[repr(C, align(16))]

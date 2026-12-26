@@ -19,6 +19,7 @@ struct FrameGlobals {
     csm_vp: array<mat4x4<f32>, 3>,
     csm_splits: vec4<f32>,
     cam_forward: vec4<f32>,
+    directional_shadow: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;

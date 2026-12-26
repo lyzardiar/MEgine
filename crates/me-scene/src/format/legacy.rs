@@ -156,7 +156,7 @@ mod v72;
 pub(super) use v72::decode_bin_v72;
 mod input_field_v84;
 mod v94;
-pub(super) use v94::{decode_bin_v94, preview_v94};
+pub(super) use v94::{decode_bin_v94, decode_bin_v95, preview_v94, preview_v95};
 mod v93;
 pub(super) use v93::{decode_bin_v93, preview_v93};
 mod v92;

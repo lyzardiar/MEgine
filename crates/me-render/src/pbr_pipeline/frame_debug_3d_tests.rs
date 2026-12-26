@@ -190,7 +190,7 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
     scene.pipeline.additional_light_shadows = true;
     scene.env.bloom_enabled = true;
-    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0, ..Default::default() });
     // Keep the local trace to one depth view so its draw steps are independent of cube-face ordering.
     scene.point_lights.clear();
     scene.spot_lights.push(downward_test_spot());
@@ -294,8 +294,14 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
     scene.point_lights.clear();
     scene.spot_lights.push(downward_test_spot());
 
-    for cast_shadows in [true, false, true] {
-        scene.dir_light.as_mut().unwrap().cast_shadows = cast_shadows;
+    for (enabled, strength, distance) in [
+        (true, None, None), (false, None, None), (true, Some(0.0), None), (true, None, Some(0.0)), (true, None, None),
+    ] {
+        let light = scene.dir_light.as_mut().unwrap();
+        light.cast_shadows = enabled;
+        light.shadow_strength = strength;
+        light.shadow_distance = distance;
+        let cast_shadows = enabled && strength.is_none() && distance.is_none();
         let mut trace = Trace { directional_depth: Some(&depth), ..Default::default() };
         let frame = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
         renderer.render_urp_with_debug(&scene, frame, Some(&mut trace));
@@ -335,7 +341,7 @@ fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
     let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
     let mut scene = ExtractedScene::material_preview(None, 1.5);
     scene.point_lights.clear();
-    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(1.0, 0.1, -1.0).normalize(), color: Vec3::ONE, intensity: 4.0 });
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(1.0, 0.1, -1.0).normalize(), color: Vec3::ONE, intensity: 4.0, ..Default::default() });
     let mut cube = scene.draws[0];
     cube.mesh_id = 0;
     cube.render_flags[2] = 1.0;
@@ -822,7 +828,7 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     let mut scene = ExtractedScene::material_preview(None, 1.5);
     scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.5, 1.5);
     scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(0.9, 0.1, -1.0).normalize(),
-        color: Vec3::ONE, intensity: 4.0 });
+        color: Vec3::ONE, intensity: 4.0, ..Default::default() });
     scene.point_lights.clear();
     let mut world = me_ecs::World::new();
     let mut cube = |z: f32, scale: Vec3| {
@@ -869,4 +875,46 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     scene.draws.remove(0);
     let (_, removed) = render(&mut renderer, &scene);
     assert!(exposed != removed, "partially visible subject must contribute pixels");
+}
+
+#[test]
+fn directional_receiver_controls_change_pixels_without_rebuilding_shadow_depth() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.5, 1.5);
+    scene.point_lights.clear();
+    let sun = ExtractedDirLight { cast_shadows: true, direction: Vec3::new(0.9, 0.1, -1.0).normalize(), color: Vec3::ONE, intensity: 4.0,
+        shadow_distance: Some(12.0), ..Default::default() };
+    let mut caster = scene.draws[0];
+    caster.mesh_id = 0;
+    caster.model = Mat4::from_translation(Vec3::NEG_Z * 5.0);
+    caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
+    let mut wall = caster;
+    wall.model = Mat4::from_translation(Vec3::NEG_Z * 7.0) * Mat4::from_scale(Vec3::new(9.0, 6.0, 0.2));
+    wall.render_flags[2] = 0.0;
+    scene.draws = vec![caster, wall];
+    let mut render = |light: ExtractedDirLight| {
+        scene.dir_light = Some(light);
+        let target = FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+        let stats = renderer.render_urp_frame(&scene, target, None, None).unwrap().unwrap();
+        (stats, output.readback_rgba8(&gpu).unwrap())
+    };
+    let (initial, dark) = render(sun);
+    assert_eq!(initial.shadow_draws, 1);
+    let (cached, dim) = render(ExtractedDirLight { shadow_strength: Some(0.65), ..sun });
+    assert_eq!((cached.shadow_draws, cached.reused_shadow_views), (0, 1));
+    let (biased, changed) = render(ExtractedDirLight { shadow_bias: Some(0.05), ..sun });
+    assert_eq!((biased.shadow_draws, biased.reused_shadow_views), (0, 1));
+    assert!(dark != changed);
+    let (offset, moved) = render(ExtractedDirLight { shadow_normal_bias: Some(1.0), ..sun });
+    assert_eq!((offset.shadow_draws, offset.reused_shadow_views), (0, 1));
+    assert!(dark != moved);
+    let (near, beyond) = render(ExtractedDirLight { shadow_distance: Some(6.0), ..sun });
+    assert_eq!(near.reused_shadow_views, 0);
+    let (off, lit) = render(ExtractedDirLight { shadow_strength: Some(0.0), ..sun });
+    assert_eq!(off.shadow_draws, 0);
+    assert!(beyond == lit, "receivers outside the authored range must remain lit");
+    assert!(dark.iter().zip(&dim).zip(&lit).filter(|((a,b),c)| a < b && b < c).count() > 12);
 }

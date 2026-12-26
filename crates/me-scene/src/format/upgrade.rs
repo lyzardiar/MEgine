@@ -1,6 +1,6 @@
 //! Convert older scene versions and prepare canonical archive values.
 
-use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_errors, tilemap};
+use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SerializedDirLight, canvas_bindings, canvas_group, font, joints_3d, lighting_2d, particle_record_errors, tilemap};
 use super::tilemap::SerializedTilemap;
 use crate::{AnimationTarget2D, RectTransform, UiImage, UiTextOverflow};
 use std::borrow::Cow;
@@ -149,6 +149,7 @@ pub(super) fn upgrade_scene_with_diagnostics(mut scene: SceneAsset, diagnostics:
     for record in &mut scene.entities {
         if let Some(link) = &mut record.prefab_link { crate::prefab_diff::legacy::mark(link, schema); }
         if let (Some(mesh), Some(refs)) = (&mut record.mesh, &record.mesh_textures) { refs.clear_serialized_layers(mesh); }
+        record.dir_light = record.dir_light.map(SerializedDirLight::normalized_shadows);
         record.ui_image = record.ui_image.take().map(UiImage::normalized);
         if let Some(camera) = &mut record.camera_target_texture { camera.set_target(camera.target()); }
         // Transitional inline sprite RON used v33 with explicit rich-text and link fields.
@@ -187,6 +188,7 @@ pub(crate) fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, 
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.sprite.as_ref().is_some_and(|sprite| sprite.adaptive_threshold.to_bits() != sprite.effective_adaptive_threshold().to_bits())
         || record.area_directional_force_2d.is_some_and(|value| !value.is_normalized())
+        || record.dir_light.is_some_and(|light| light != light.normalized_shadows())
         || record.surface_effector_2d.is_some_and(|value| value != value.normalized())
         || record.constant_force_2d.is_some_and(|value| !value.is_normalized())
         || record.buoyancy_effector_2d.is_some_and(|value| !value.is_normalized())

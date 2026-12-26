@@ -24,7 +24,9 @@ const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
 mod tests;
 
 fn directional_shadow_size(scene: &ExtractedScene, software: bool) -> Option<u32> {
-    if scene.debug_mode == crate::DebugViewMode::Overdraw || !scene.dir_light.is_some_and(|light| light.cast_shadows) {
+    if scene.debug_mode == crate::DebugViewMode::Overdraw || !scene.dir_light.is_some_and(|light| {
+        light.cast_shadows && light.shadow_strength != Some(0.0) && light.shadow_distance != Some(0.0)
+    }) {
         return None;
     }
     Some(if software { SHADOW_SIZE_SW } else { scene.pipeline.main_light_shadow_resolution.size() })
@@ -39,7 +41,7 @@ fn shadow_attachment(size: u32) -> ResourceDesc {
 }
 
 impl SceneRenderer {
-    /// The 4096虏 depth target required by a visible Scene or Game view is
+    /// The 4096x4096 depth target required by a visible Scene or Game view is
     /// larger than the entire idle cache. Keep one only while it is in use,
     /// so a smaller Inspector pass does not evict it on every frame.
     pub fn prepare_viewport_shadows<'a>(&mut self, views: impl Iterator<Item = &'a ExtractedScene>) {
@@ -208,13 +210,14 @@ impl SceneRenderer {
             direction: Vec3::new(-0.4, -0.8, -0.4).normalize(),
             color: Vec3::new(1.0, 0.96, 0.88),
             intensity: if urp.fallback_directional_light { 3.0 } else { 0.0 },
+            ..Default::default()
         });
         let msaa_4x = urp.anti_aliasing == AntiAliasingMode::Msaa4x
             && !unfiltered_debug
             && self.gpu.caps.supports_msaa_4x
             && !self.gpu.caps.is_software;
         let msaa_samples = if msaa_4x { 4 } else { 1 };
-        let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, dir_light.direction, urp.shadow_distance, size, draw_count)).unwrap_or_default();
+        let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, [width, height], dir_light.direction, urp.shadow_distance, dir_light.shadow_distance, size, draw_count)).unwrap_or_default();
         for c in 0..csm.cascade_count {
             self.gpu.queue.write_buffer(
                 &pipelines.dir_shadow_vp_bufs[c],
@@ -326,6 +329,12 @@ impl SceneRenderer {
             csm_vp: [csm.light_vps[1], csm.light_vps[2], csm.light_vps[3]],
             csm_splits: csm.splits,
             cam_forward: csm.cam_forward,
+            directional_shadow: [
+                dir_light.shadow_strength.unwrap_or(1.0),
+                dir_light.shadow_bias.unwrap_or(-1.0),
+                dir_light.shadow_normal_bias.unwrap_or(-1.0),
+                dir_light.shadow_distance.unwrap_or(0.0),
+            ],
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 

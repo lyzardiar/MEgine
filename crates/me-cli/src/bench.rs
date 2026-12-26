@@ -367,6 +367,7 @@ fn run_aaa_scene_gpu_bench(
             color: [1.0, 0.95, 0.86],
             intensity: 3.6,
             cast_shadows: true,
+            ..Default::default()
         },
         LocalTransform::IDENTITY,
         WorldTransform::IDENTITY,

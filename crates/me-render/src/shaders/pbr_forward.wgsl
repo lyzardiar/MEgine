@@ -20,6 +20,7 @@ struct FrameGlobals {
     csm_vp: array<mat4x4<f32>, 3>,
     csm_splits: vec4<f32>,
     cam_forward: vec4<f32>,
+    directional_shadow: vec4<f32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -288,7 +289,9 @@ fn sample_shadow_cascade(
 
     // For thin double-sided foliage, bias toward the sun so sun-away cards do not self-shadow into mud.
     let bias_dir = select(n, safe_skin_direction(mix(n, l_dir, 0.78), l_dir), is_foliage);
-    let normal_bias = select(mix(0.022, 0.006, ndl), 0.030, is_foliage) * n_mul;
+    // Authored bias is the grazing-angle reference. Keep the slope, foliage and cascade response.
+    let normal_scale = select(1.0, globals.directional_shadow.z / 0.022, globals.directional_shadow.z >= 0.0);
+    let normal_bias = select(mix(0.022, 0.006, ndl), 0.030, is_foliage) * n_mul * normal_scale;
     let lp = vp * vec4<f32>(world_pos + bias_dir * normal_bias, 1.0);
     let ndc = lp.xyz / max(lp.w, 1e-5);
     let uv_local = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
@@ -298,7 +301,8 @@ fn sample_shadow_cascade(
     let softness = max(globals.urp_extra.x, 0.15);
     let full_texel = max(globals.amb_ibl.z, 1.0 / 4096.0);
     let texel = full_texel * 1.45 * softness;
-    let depth_bias = mix(0.00032, 0.00007, ndl) * d_mul;
+    let depth_scale = select(1.0, globals.directional_shadow.y / 0.00032, globals.directional_shadow.y >= 0.0);
+    let depth_bias = mix(0.00032, 0.00007, ndl) * d_mul * depth_scale;
 
     let q_off = vec2<f32>(f32(cascade_idx & 1u) * 0.5, f32(cascade_idx >> 1u) * 0.5);
     let uv_center = select(uv_local, q_off + uv_local * 0.5, is_atlas);
@@ -337,10 +341,14 @@ fn sample_shadow_cascade(
 }
 
 fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, frag_xy: vec2<f32>, is_foliage: bool) -> f32 {
-    if (globals.cam_forward.w < 1.5) {
-        return sample_shadow_cascade(0u, globals.light_vp, world_pos, n, l_dir, frag_xy, is_foliage, false);
-    }
     let view_z = dot(world_pos - globals.camera_pos.xyz, globals.cam_forward.xyz);
+    if (globals.cam_forward.w < 1.5) {
+        let range = globals.directional_shadow.w;
+        if (range > 0.0 && view_z >= range) { return 1.0; }
+        let sh = sample_shadow_cascade(0u, globals.light_vp, world_pos, n, l_dir, frag_xy, is_foliage, false);
+        if (range <= 0.0) { return sh; }
+        return mix(sh, 1.0, clamp((view_z / range - 0.86) / 0.14, 0.0, 1.0));
+    }
     let splits = globals.csm_splits;
     var c = 3u;
     var split_far = splits.w;
@@ -359,12 +367,12 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, frag_xy: 
     let sh0 = sample_shadow_cascade(c, cascade_vp(c), world_pos, n, l_dir, frag_xy, is_foliage, true);
     let blend_start = split_far * 0.86;
     if (c < 3u && view_z > blend_start) {
-        let t = clamp((view_z - blend_start) / max(split_far - blend_start, 1e-4), 0.0, 1.0);
+        let t = clamp((view_z - blend_start) / max(split_far - blend_start, 1e-20), 0.0, 1.0);
         let sh1 = sample_shadow_cascade(c + 1u, cascade_vp(c + 1u), world_pos, n, l_dir, frag_xy, is_foliage, true);
         return mix(sh0, sh1, t);
     }
     if (c == 3u && view_z > blend_start) {
-        let t = clamp((view_z - blend_start) / max(split_far - blend_start, 1e-4), 0.0, 1.0);
+        let t = clamp((view_z - blend_start) / max(split_far - blend_start, 1e-20), 0.0, 1.0);
         return mix(sh0, 1.0, t);
     }
     return sh0;
@@ -613,7 +621,8 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let l_dir = normalize(-globals.dir_light_dir.xyz);
     var shadow = 1.0;
     if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5) {
-        shadow = sample_shadow(in.world_pos, ng, l_dir, in.clip_pos.xy, is_foliage);
+        let visibility = sample_shadow(in.world_pos, ng, l_dir, in.clip_pos.xy, is_foliage);
+        shadow = mix(1.0, visibility, globals.directional_shadow.x);
         if (is_foliage) {
             // Soften dense canopy self-shadowing so foliage interiors stay luminous rather than pitch-black.
             shadow = mix(0.32, 1.0, shadow);

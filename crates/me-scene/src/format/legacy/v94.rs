@@ -1,4 +1,4 @@
-//! Frozen MSCENE94 layout before 3D emitter shapes and simulation settings.
+//! Frozen MSCENE94 and MSCENE95 layouts before directional shadow overrides.
 
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
@@ -86,59 +86,138 @@ impl From<SerializedParticleSystem3D> for ParticleSystem3DV94 {
     }
 }
 
-archive_scene!(@controls @material [physics_material::WithMaterial]
-    [SerializedUiInputField] [UiImage] [UiText]
-    SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
-    [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
-    [spot_light: Option<me_render::SpotLight>,], EntityV94, SceneV94,
-    buoyancy_effector_2d: Option<BuoyancyEffector2D>,
-    navmesh_link_3d: Option<crate::NavMeshLink3D>,
-    one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>,
-    animator_controller: Option<SerializedAnimatorController>,
-    collider_material_3d: Option<me_physics::ColliderMaterial3D>,
-    static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
-    prefab_audio_tracked: bool,
-    mesh_textures: Option<MeshTextureRefs>,
-    collider_2d_material_path: String,
-    tilemap_collider_2d_material_path: String,
-    canvas_renderer: Option<CanvasRendererSettings>);
-
-pub(in crate::format) fn decode_bin_v94(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
-    decode_scene_layout!(
-        payload,
-        94,
-        ArchivedSceneV94,
-        SceneV94,
-        navmesh_surface_3d,
-        nav_agent_3d,
-        ui_event_trigger,
-        surface_effector_2d,
-        ui_raw_image,
-        constant_force_2d,
-        relative_joint_2d,
-        sprite_shape_2d,
-        buoyancy_effector_2d,
-        navmesh_link_3d,
-        one_way_platform_2d,
-        spot_light,
-        timeline_player,
-        animator_controller,
-        collider_material_3d,
-        static_mesh_3d,
-        prefab_audio_tracked,
-        mesh_textures,
-        collider_2d_material_path,
-        tilemap_collider_2d_material_path,
-        canvas_renderer
-    );
-    Err(SceneFormatError::Binary(
-        "unrecognized MSCENE94 entity layout".into(),
-    ))
+#[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(RkyvSerialize))]
+enum ParticleShapeV95 {
+    Point,
+    Sphere { radius: f32 },
+    Box { half_extents: [f32; 3] },
 }
 
-crate::format::binary::preview::preview_reader!(preview_v94, ArchivedSceneV94, 94, UiImage, row =>
-    crate::format::binary::preview::read_option(&row.mesh_textures)?);
+#[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(RkyvSerialize))]
+struct ParticleSystem3DV95 {
+    enabled: bool,
+    play_on_awake: bool,
+    looping: bool,
+    duration: f64,
+    seed: u32,
+    rate_per_second: f64,
+    bursts: Vec<ParticleBurst>,
+    shape: ParticleShapeV95,
+    simulation_space: ParticleSimulationSpace,
+    direction: [f32; 3],
+    spread_degrees: f32,
+    start_speed: [f32; 2],
+    gravity: [f32; 3],
+    lifetime: [f64; 2],
+    start_size: [f32; 2],
+    color_gradient: Vec<ParticleColorKey>,
+    size_curve: Vec<ParticleSizeKey>,
+    sprite_guid: Option<AssetGuid>,
+    sprite_path: String,
+    sprite_slice_id: u32,
+    blend_mode: ParticleBlendMode,
+    max_particles: u32,
+}
+
+impl From<ParticleSystem3DV95> for SerializedParticleSystem3D {
+    fn from(row: ParticleSystem3DV95) -> Self {
+        Self {
+            enabled: row.enabled,
+            play_on_awake: row.play_on_awake,
+            looping: row.looping,
+            duration: row.duration,
+            seed: row.seed,
+            rate_per_second: row.rate_per_second,
+            bursts: row.bursts,
+            shape: match row.shape {
+                ParticleShapeV95::Point => ParticleShape3D::Point,
+                ParticleShapeV95::Sphere { radius } => ParticleShape3D::Sphere { radius },
+                ParticleShapeV95::Box { half_extents } => ParticleShape3D::Box { half_extents },
+            },
+            simulation_space: row.simulation_space,
+            direction: row.direction,
+            spread_degrees: row.spread_degrees,
+            start_speed: row.start_speed,
+            gravity: row.gravity,
+            lifetime: row.lifetime,
+            start_size: row.start_size,
+            color_gradient: row.color_gradient,
+            size_curve: row.size_curve,
+            sprite_guid: row.sprite_guid,
+            sprite_path: row.sprite_path,
+            sprite_slice_id: row.sprite_slice_id,
+            blend_mode: row.blend_mode,
+            max_particles: row.max_particles,
+        }
+    }
+}
+
+macro_rules! archive_v94_layout {
+    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty)?) => {
+        archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d])?
+            [SerializedUiInputField] [UiImage] [UiText]
+            SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
+            [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
+            [spot_light: Option<me_render::SpotLight>,], $entity, $scene,
+            buoyancy_effector_2d: Option<BuoyancyEffector2D>,
+            navmesh_link_3d: Option<crate::NavMeshLink3D>,
+            one_way_platform_2d: Option<OneWayPlatform2D>,
+            $(#[rkyv(with = rkyv::with::Skip)] $skipped: $skipped_ty,)?
+            timeline_player: Option<SerializedTimelinePlayer>,
+            animator_controller: Option<SerializedAnimatorController>,
+            collider_material_3d: Option<me_physics::ColliderMaterial3D>,
+            static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
+            prefab_audio_tracked: bool,
+            mesh_textures: Option<MeshTextureRefs>,
+            collider_2d_material_path: String,
+            tilemap_collider_2d_material_path: String,
+            canvas_renderer: Option<CanvasRendererSettings>);
+
+        pub(in crate::format) fn $decode(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
+            decode_scene_layout!(
+                payload,
+                $version,
+                $archive,
+                $scene,
+                navmesh_surface_3d,
+                nav_agent_3d,
+                ui_event_trigger,
+                surface_effector_2d,
+                ui_raw_image,
+                constant_force_2d,
+                relative_joint_2d,
+                sprite_shape_2d,
+                buoyancy_effector_2d,
+                navmesh_link_3d,
+                one_way_platform_2d,
+                $($skipped,)?
+                spot_light,
+                timeline_player,
+                animator_controller,
+                collider_material_3d,
+                static_mesh_3d,
+                prefab_audio_tracked,
+                mesh_textures,
+                collider_2d_material_path,
+                tilemap_collider_2d_material_path,
+                canvas_renderer
+            );
+            Err(SceneFormatError::Binary(
+                concat!("unrecognized MSCENE", stringify!($version), " entity layout").into(),
+            ))
+        }
+
+        crate::format::binary::preview::preview_reader!($preview, $archive, $version, UiImage, row =>
+            crate::format::binary::preview::read_option(&row.mesh_textures)?);
+    };
+}
+
+archive_v94_layout!(94, EntityV94, SceneV94, ArchivedSceneV94, decode_bin_v94, preview_v94);
+archive_v94_layout!(95, EntityV95, SceneV95, ArchivedSceneV95, decode_bin_v95, preview_v95,
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>);
+
 
 #[test]
 fn prefab_v94_preserves_untracked_agent_until_the_source_is_available() {
@@ -188,6 +267,7 @@ fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
         Some(MeshTextureRef { guid: None, path: format!("assets/{slot}.png") })
     });
     let textures = MeshTextureRefs { base, normal, orm, emission };
+    let light = SerializedDirLight { color: [0.5, 0.75, 1.0], intensity: 2.0, cast_shadows: true, ..Default::default() };
     let old = SceneV94 {
         schema_version: 94,
         name: "3D particles and four textures".into(),
@@ -196,6 +276,7 @@ fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
                 stable_id: 3, name: "Emitter".into(), active: true, particle_system_3d: Some(particle.clone().into()),
                 mesh: Some(SerializedMeshRenderer::from(&MeshRenderer { albedo_tex: 9, normal_tex: 8, orm_tex: 7, emissive_tex: 6, ..Default::default() })),
                 mesh_textures: Some(textures.clone()),
+                dir_light: Some(light.clone().into()),
                 ..Default::default()
             },
             EntityV94 { stable_id: 4, name: "Child".into(), parent_id: Some(3), sibling_index: 2, ..Default::default() },
@@ -212,13 +293,58 @@ fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
     assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
     let row = &scene.entities[0];
     assert_eq!(row.particle_system_3d.as_ref(), Some(&particle));
+    assert_eq!(row.dir_light.as_ref(), Some(&light));
     assert_eq!(row.mesh_textures.as_ref(), Some(&textures));
     assert!(scene.entities[1].particle_system_3d.is_none());
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE95"));
+    assert!(saved.starts_with(b"MSCENE96"));
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     assert_eq!(read_binary_scene_preview(&saved, 2, || false).unwrap()[0].mesh_textures.as_ref(), Some(&textures));
     bytes[..8].copy_from_slice(SCENE_BIN_MAGIC);
     assert!(decode_scene_bin(&bytes).is_err());
     assert!(read_binary_scene_preview(&bytes, 2, || false).is_err());
+}
+
+#[test]
+fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads() {
+    let light = SerializedDirLight { color: [0.5, 0.75, 1.0], intensity: 2.0, cast_shadows: true, ..Default::default() };
+    let particle = ParticleSystem3DV95 {
+        enabled: true, play_on_awake: true, looping: true, duration: 3.0, seed: 17, rate_per_second: 12.0,
+        bursts: vec![ParticleBurst { time_seconds: 0.5, count: 7 }], shape: ParticleShapeV95::Box { half_extents: [1.0, 2.0, 3.0] },
+        simulation_space: ParticleSimulationSpace::Local, direction: [0.0, 1.0, 0.0], spread_degrees: 17.0,
+        start_speed: [1.0, 2.0], gravity: [0.0, -9.5, 0.0], lifetime: [0.5, 1.0], start_size: [0.25, 0.5],
+        color_gradient: [0.0, 1.0].map(|t| ParticleColorKey { t, value: [1.0; 4] }).to_vec(),
+        size_curve: [0.0, 1.0].map(|t| ParticleSizeKey { t, value: 1.0 }).to_vec(),
+        sprite_guid: None, sprite_path: String::new(), sprite_slice_id: 0, blend_mode: ParticleBlendMode::Alpha, max_particles: 80,
+    };
+    let old = SceneV95 {
+        schema_version: 95, name: "Sun and emitter".into(),
+        entities: vec![
+            EntityV95 { stable_id: 11, active: true, dir_light: Some(light.clone().into()), particle_system_3d: Some(particle), ..Default::default() },
+            EntityV95 { stable_id: 12, active: true, parent_id: Some(11), sibling_index: 2, ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    let mut bytes = b"MSCENE95".to_vec();
+    bytes.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    let mut scene = decode_scene_bin(&bytes).unwrap();
+    assert_eq!(scene.schema_version, SCENE_SCHEMA_VERSION);
+    assert_eq!(scene.entities[0].dir_light.as_ref(), Some(&light));
+    let restored = scene.entities[0].particle_system_3d.as_ref().unwrap();
+    assert_eq!(restored.shape, ParticleShape3D::Box { half_extents: [1.0, 2.0, 3.0] });
+    assert_eq!(restored.simulation_space, ParticleSimulationSpace::Local);
+    assert_eq!((restored.spread_degrees, restored.gravity, restored.max_particles), (17.0, [0.0, -9.5, 0.0], 80));
+    assert!(scene.entities[1].dir_light.is_none());
+
+    let authored = SerializedDirLight {
+        shadow_strength: Some(0.0), shadow_distance: Some(48.0), shadow_bias: Some(0.003), shadow_normal_bias: Some(0.2), ..light
+    };
+    scene.entities[0].dir_light = Some(authored.clone());
+    let saved = encode_scene_bin(&scene).unwrap();
+    assert!(saved.starts_with(b"MSCENE96"));
+    assert_eq!(decode_scene_bin(&saved).unwrap().entities[0].dir_light.as_ref(), Some(&authored));
+    for file in [&bytes, &saved] {
+        let nodes = read_binary_scene_preview(file, 2, || false).unwrap();
+        assert_eq!((nodes[0].stable_id, nodes[1].parent_id, nodes[1].sibling_index), (11, Some(11), 2));
+    }
 }

@@ -8,7 +8,7 @@ use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, SiblingOrdinal, WorldTransform, tilemap::{Grid2D, Tilemap}};
 use me_physics::{RuntimeBodyBinding, SerializedBodyBinding};
-use me_render::{DirectionalLight, MeshRenderer, PointLight, ShadowCastingMode};
+use me_render::{MeshRenderer, PointLight, ShadowCastingMode};
 use me_render::sprite_skin::SpriteSkin2D;
 use me_script::model::ScriptEntityRef;
 use std::collections::{HashMap, HashSet};
@@ -238,13 +238,7 @@ pub(crate) fn spawn_record_with_id(
         cmd.insert(*c);
     }
     if let Some(camera) = rec.virtual_camera_2d { cmd.insert(camera); }
-    if let Some(l) = &rec.dir_light {
-        cmd.insert(DirectionalLight {
-            color: l.color,
-            intensity: l.intensity,
-            cast_shadows: l.cast_shadows,
-        });
-    }
+    if let Some(light) = rec.dir_light { cmd.insert(light.normalized_shadows()); }
     if let Some(l) = rec.spot_light { cmd.insert(l.normalized()); }
     if let Some(l) = &rec.point_light {
         cmd.insert(PointLight {

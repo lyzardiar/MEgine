@@ -31,7 +31,8 @@ struct Components {
     transform: Option<Transform>,
     #[serde(rename = "Camera3D", default, deserialize_with = "me_scene::legacy_camera::deserialize")]
     camera: Option<Camera3D>,
-    directional_light: Option<Sun>,
+    #[serde(default, deserialize_with = "me_scene::legacy_directional_light::deserialize_player")]
+    directional_light: Option<DirectionalLight>,
     point_light: Option<LocalLight>,
     environment_light: Option<me_project::LegacyEnvironment>,
     mesh_renderer: Option<Mesh>,
@@ -39,14 +40,6 @@ struct Components {
 
 #[derive(Deserialize)]
 struct Transform { position: [f32; 3], rotation: [f32; 4], scale: [f32; 3] }
-
-#[derive(Deserialize)]
-struct Sun {
-    color: [f32; 4],
-    intensity: f32,
-    #[serde(default = "enabled")]
-    cast_shadows: bool,
-}
 
 #[derive(Deserialize)]
 struct LocalLight { color: [f32; 4], intensity: f32, range: f32 }
@@ -190,7 +183,7 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
         let mut child = app.world.spawn((SceneName(entity.name.clone()), SceneActive(entity.active), tr, WorldTransform::IDENTITY));
         if let Some(camera) = c.camera { child.insert(camera); }
         if entity.active {
-            if let Some(sun) = &c.directional_light { child.insert(DirectionalLight { color: rgb(sun.color), intensity: sun.intensity, cast_shadows: sun.cast_shadows }); }
+            if let Some(sun) = c.directional_light { child.insert(sun); }
             if let Some(light) = &c.point_light { child.insert(PointLight { color: rgb(light.color), intensity: light.intensity, range: light.range }); }
         }
         if let Some(mesh) = &c.mesh_renderer {
@@ -225,6 +218,22 @@ mod tests {
     use super::*;
     use me_asset::{AssetMeta, ImporterKind};
     use me_project::{Project, Role};
+
+    #[test]
+    fn legacy_directional_light_overrides_reach_player_extraction() {
+        let source = r#"{"DirectionalLight":{"color":[0.25,0.5,0.75,1],"intensity":4,"shadow_strength":0,"shadow_distance":115,"shadow_bias":0.01,"shadow_normal_bias":0.02}}"#;
+        let components: Components = serde_json::from_str(source).unwrap();
+        let mut app = App::new();
+        app.world.insert_resource(ExtractedScene::default());
+        app.world.spawn((components.directional_light.unwrap(), LocalTransform::IDENTITY, WorldTransform::IDENTITY));
+        let mut schedule = me_ecs::Schedule::default();
+        schedule.add_systems(me_render::extract_scene_system);
+        schedule.run(&mut app.world);
+
+        let light = app.world.resource::<ExtractedScene>().dir_light.unwrap();
+        assert_eq!((light.color.to_array(), light.intensity, light.cast_shadows), ([0.25, 0.5, 0.75], 4.0, true));
+        assert_eq!((light.shadow_strength, light.shadow_distance, light.shadow_bias, light.shadow_normal_bias), (Some(0.0), Some(115.0), Some(0.01), Some(0.02)));
+    }
 
     #[test]
     fn legacy_hdr_fallback_preserves_scene_lighting_and_resets_absent_environment() {

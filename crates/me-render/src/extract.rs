@@ -111,11 +111,19 @@ impl Default for Camera3D {
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct DirectionalLight {
     pub color: [f32; 3],
     pub intensity: f32,
     pub cast_shadows: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_strength: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_distance: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_bias: Option<f32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub shadow_normal_bias: Option<f32>,
 }
 
 impl Default for DirectionalLight {
@@ -124,6 +132,10 @@ impl Default for DirectionalLight {
             color: [1.0, 0.96, 0.88],
             intensity: 3.2,
             cast_shadows: true,
+            shadow_strength: None,
+            shadow_distance: None,
+            shadow_bias: None,
+            shadow_normal_bias: None,
         }
     }
 }
@@ -315,7 +327,7 @@ impl ExtractedMeshDraw {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ExtractedDirLight {
     /// ECS source of the main light, absent for built-in preview lights.
     pub source: Option<Entity>,
@@ -323,6 +335,10 @@ pub struct ExtractedDirLight {
     pub color: Vec3,
     pub intensity: f32,
     pub cast_shadows: bool,
+    pub shadow_strength: Option<f32>,
+    pub shadow_distance: Option<f32>,
+    pub shadow_bias: Option<f32>,
+    pub shadow_normal_bias: Option<f32>,
 }
 
 #[derive(Clone, Copy, Debug)]

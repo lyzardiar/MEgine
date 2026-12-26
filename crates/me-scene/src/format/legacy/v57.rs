@@ -26,7 +26,11 @@ macro_rules! archived_scene {
     (@with_text $($layout:tt)*) => {
         archived_scene!(@with_input [$crate::format::legacy::input_field_v84::InputFieldV84] $($layout)*);
     };
-    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $extra:ident: $ty:ty)*) => {
+    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty] $($layout:tt)*) => {
+        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [$collider $(, $material)?]
+            [$particle, $crate::format::legacy::v94::ParticleSystem3DV94] $($layout)*);
+    };
+    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty, $particle_3d:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $(#[$extra_attr:meta])* $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -44,7 +48,7 @@ macro_rules! archived_scene {
             scale: [f32; 3],
             mesh: Option<SerializedMeshRenderer>,
             camera: Option<SerializedCamera3D>,
-            dir_light: Option<SerializedDirLight>,
+            dir_light: Option<$crate::format::legacy::common::DirLightRecord>,
             point_light: Option<SerializedPointLight>,
             $($($after_point)*)?
             sprite: Option<$sprite>,
@@ -76,7 +80,7 @@ macro_rules! archived_scene {
             light_2d: Option<SerializedLight2D>,
             shadow_caster_2d: Option<SerializedShadowCaster2D>,
             particle_system_2d: Option<$particle>,
-            particle_system_3d: Option<$crate::format::legacy::v94::ParticleSystem3DV94>,
+            particle_system_3d: Option<$particle_3d>,
             content_size_fitter: Option<ContentSizeFitter>,
             ui_slider: Option<SerializedUiSlider>,
             ui_toggle: Option<SerializedUiToggle>,
@@ -114,7 +118,7 @@ macro_rules! archived_scene {
             virtual_camera_rig_2d: Option<SerializedVirtualCameraRig2D>,
             shared_sprite_skeleton_2d: Option<SharedSpriteSkeleton2D>,
             localized_text: Option<crate::LocalizedTextBinding>,
-            $($extra: $ty,)*
+            $($(#[$extra_attr])* $extra: $ty,)*
         }
 
         #[derive(Archive, RkyvDeserialize)]
@@ -145,7 +149,7 @@ macro_rules! archived_scene {
                     scale: $row.scale,
                     mesh: $row.mesh,
                     camera: $row.camera,
-                    dir_light: $row.dir_light,
+                    dir_light: $row.dir_light.map(Into::into),
                     spot_light: None, point_light: $row.point_light,
                     sprite: $row.sprite.map(Into::into),
                     rect_transform: $row.rect_transform,

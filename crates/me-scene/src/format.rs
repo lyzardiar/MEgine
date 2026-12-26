@@ -208,7 +208,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 95;
+pub const SCENE_SCHEMA_VERSION: u32 = 96;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -301,14 +301,7 @@ impl From<&MeshRenderer> for SerializedMeshRenderer {
     }
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
-)]
-pub struct SerializedDirLight {
-    pub color: [f32; 3],
-    pub intensity: f32,
-    pub cast_shadows: bool,
-}
+pub type SerializedDirLight = DirectionalLight;
 
 #[derive(
     Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize,
@@ -732,11 +725,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         camera_follow_2d: world.get::<me_render::CameraFollow2D>(e).cloned().map(|follow| camera_follow::capture(follow, target_id)),
         audio_source: world.get::<me_audio::AudioSource>(e).map(Into::into),
         audio_listener: world.get::<me_audio::AudioListener>(e).copied().map(Into::into),
-        dir_light: dlight.map(|l| SerializedDirLight {
-            color: l.color,
-            intensity: l.intensity,
-            cast_shadows: l.cast_shadows,
-        }),
+        dir_light: dlight.copied().map(DirectionalLight::normalized_shadows),
         spot_light: world.get::<me_render::SpotLight>(e).copied(),
         point_light: plight.map(|l| SerializedPointLight {
             color: l.color,
