@@ -32,6 +32,43 @@ fn audit_profiler_click(
 }
 
 #[test]
+fn profiler_cpu_details_separate_history_from_editor_fps() {
+    let app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let check = |state: &EditorState, width, expected: &str| {
+        let tree = audit_profiler_layout(state, &app, width, 180.0);
+        let (_, node) = tree.iter().find(|(_, node)| node.name == "ProfDetailBar::cpu_frame").unwrap();
+        let WidgetKind::Label { text, font_size } = &node.kind else { panic!("missing CPU frame label"); };
+        assert_eq!(text, expected);
+        let rect = node.computed_rect;
+        assert!(rect.x + rect.width <= width && rect.width >= kit::measure(text, *font_size, node.style.font), "{width}: {rect:?} {text}");
+    };
+    check(&state, 880.0, "No frame");
+    state.record_frame_timing(8.0, 31.25);
+    state.with_frame_status_label(Instant::now(), |label| assert_eq!(label, Some("32 FPS  8.00 ms CPU")));
+    check(&state, 880.0, "No frame · Editor 32 FPS");
+
+    for (frame, ms) in [(4, 500.0), (5, 8.0)] {
+        state.tools.push_profiler_frame(ProfilerFrameSample::new(frame, CpuStageTimes::first_stage(ms), Default::default()));
+    }
+    check(&state, 880.0, "Frame #5 · 8.00 ms · Editor 32 FPS");
+    assert!(command("ProfRecordBtn", &mut state));
+    assert!(!state.profiler_recording);
+    check(&state, 880.0, "Paused #5 · 8.00 ms · Editor 32 FPS");
+
+    assert!(command("ProfCpuBar_4", &mut state));
+    assert_eq!(state.tools.prof_selected_frame_no, Some(4));
+    check(&state, 880.0, "Selected #4 · 500.00 ms · Editor 32 FPS");
+    check(&state, 400.0, "#4 · 500.00 ms");
+    state.tools.prof_selected_frame_no = Some(99);
+    check(&state, 880.0, "No frame · Editor 32 FPS");
+
+    assert!(command("ProfCurrentBtn", &mut state));
+    assert!(state.profiler_recording && state.tools.prof_selected_frame_no.is_none());
+    check(&state, 880.0, "Frame #5 · 8.00 ms · Editor 32 FPS");
+}
+
+#[test]
 fn audit_route_profiler_nested_scope_reopens_and_scrolls_in_short_dock() {
     const REDRAW: &str = "ProfScope_Redraw";
     const UI: &str = "ProfScope_Ui";

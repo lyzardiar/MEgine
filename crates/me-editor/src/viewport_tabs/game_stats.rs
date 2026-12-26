@@ -1,5 +1,7 @@
 //! Optional Game viewport statistics and Canvas focus readout.
 
+use std::time::Instant;
+
 use crate::{game_input::GamePixelStatus, gpu_profiler_ui::{self, Frame, Mode}, kit, state::{EditorState, audio}, theme_ext::pk,
     tool_state::frame_debugger_actions::Target};
 use me_render::Frame2dStats;
@@ -59,11 +61,9 @@ pub(super) fn build(
     let audio = audio::host(app).filter(|host| host.device_status(app).is_some()).map(|host| host.bus(app, audio::Bus::Master));
     rows.push(("audio", "Scene audio", audio_value(audio, state.game_mute_audio)));
     rows.push(("gpu", "Game GPU sample", game_gpu(state, stats.is_some())));
-    let fps = if state.fps_ewma > 0.0 {
-        let precision = if state.fps_ewma < 1.0 { 2 } else { 1 };
-        format!("{:.*} FPS · {:.2} ms CPU", precision, state.fps_ewma, state.render_cpu_ms)
-    } else { UNAVAILABLE.into() };
-    rows.push(("editor", "Editor redraw", fps));
+    state.with_frame_status_label(Instant::now(), |label| {
+        rows.push(("editor", "Editor redraw", label.unwrap_or(UNAVAILABLE).to_owned()));
+    });
 
     if let GamePixelStatus::Active(layout) = pixel {
         let [rw, rh] = layout.reference_resolution;
@@ -273,6 +273,33 @@ mod tests {
                 assert_eq!(text("GameStats::triangles::value"), Some("123456"));
             }
         }
+    }
+
+    #[test]
+    fn game_stats_editor_redraw_uses_status_label_availability() {
+        use std::time::Duration;
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::default();
+        state.game_show_stats = true;
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        let mut last = None;
+        state.record_present(&mut last, start, ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true, 0);
+
+        let readout = |app: &mut me_app::App, state: &EditorState| {
+            let mut tree = UiTree::new();
+            crate::viewport_tabs::build_game_pane(&mut tree, app, state, 640.0, 480.0);
+            tree.iter().find_map(|(_, node)| match &node.kind {
+                WidgetKind::Label { text, .. } if node.name == "GameStats::editor::value" => Some(text.clone()),
+                _ => None,
+            }).unwrap()
+        };
+        assert_eq!(readout(&mut app, &state), "20 FPS  11.00 ms CPU");
+        state.record_primary_present_miss(last, start + ms(1050));
+        assert_eq!(readout(&mut app, &state), UNAVAILABLE);
+        state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true, 0);
+        assert_eq!(readout(&mut app, &state), "6 FPS  11.00 ms CPU");
     }
 
     #[test]

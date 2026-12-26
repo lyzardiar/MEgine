@@ -866,6 +866,8 @@ impl NativeEditorRunner {
                             self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, profile.finish(), counters));
                             if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.profile_finished = Some(Instant::now()); }
                         }
+                    } else {
+                        self.editor_state.record_primary_present_miss(self.last_present, acquired);
                     }
                     comp.recycle_paint(paint);
                     if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.paint_recycled = Some(Instant::now()); }

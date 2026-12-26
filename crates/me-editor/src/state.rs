@@ -444,6 +444,7 @@ pub struct EditorState {
     pub last_frame_ms: f32,
     pub render_cpu_ms: f32,
     pub fps_ewma: f32,
+    primary_fps_stale: bool,
     frame_status_label: std::cell::RefCell<frame_timing::StatusLabel>,
 }
 
@@ -830,6 +831,7 @@ impl EditorState {
             last_frame_ms: 0.0,
             render_cpu_ms: 0.0,
             fps_ewma: 0.0,
+            primary_fps_stale: false,
             frame_status_label: Default::default(),
         };
         if let Some(game) = game { game.install(&mut s); }

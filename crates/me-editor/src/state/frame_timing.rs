@@ -6,26 +6,45 @@ use super::EditorState;
 pub(super) struct StatusLabel {
     updated_at: Option<Instant>,
     label: String,
+    fps_len: usize,
 }
 
 impl EditorState {
     pub(crate) fn with_frame_status_label(&self, now: Instant, draw: impl FnOnce(Option<&str>)) {
-        if self.fps_ewma <= 0.0 || self.script_debug.paused.is_some() { return draw(None); }
+        self.with_cached_frame_status(now, |status| draw(status.map(|status| status.label.as_str())));
+    }
+
+    pub(crate) fn with_editor_fps_label(&self, now: Instant, draw: impl FnOnce(Option<&str>)) {
+        self.with_cached_frame_status(now, |status| draw(status.map(|status| &status.label[..status.fps_len])));
+    }
+
+    fn with_cached_frame_status(&self, now: Instant, draw: impl FnOnce(Option<&StatusLabel>)) {
+        if self.fps_ewma <= 0.0 || self.primary_fps_stale || self.script_debug.paused.is_some() { return draw(None); }
         let mut cache = self.frame_status_label.borrow_mut();
         if cache.updated_at.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_millis(250)) {
             cache.updated_at = Some(now);
             cache.label.clear();
             let precision = if self.fps_ewma < 1.0 { 2 } else { 0 };
-            let _ = write!(cache.label, "{:.*} FPS  {:.2} ms CPU", precision, self.fps_ewma, self.render_cpu_ms);
+            let _ = write!(cache.label, "{:.*} FPS", precision, self.fps_ewma);
+            cache.fps_len = cache.label.len();
+            let _ = write!(cache.label, "  {:.2} ms CPU", self.render_cpu_ms);
         }
-        draw(Some(&cache.label));
+        draw(Some(&cache));
     }
 
     pub(crate) fn suspend_present_timing(&mut self, last: &mut Option<Instant>) {
         *last = None;
         self.fps_ewma = 0.0;
+        self.primary_fps_stale = false;
         self.render_cpu_ms = 0.0;
         self.frame_status_label.get_mut().updated_at = None;
+    }
+
+    pub(crate) fn record_primary_present_miss(&mut self, last: Option<Instant>, now: Instant) {
+        if self.primary_fps_stale || self.fps_ewma <= 0.0 { return; }
+        // Allow at least two recent frame intervals before hiding the rate during retries.
+        let grace_secs = (2.0 / self.fps_ewma).max(1.0);
+        self.primary_fps_stale = last.is_some_and(|prev| now.saturating_duration_since(prev).as_secs_f32() >= grace_secs);
     }
 
     pub(crate) fn profiler_needs_redraw(&self) -> bool {
@@ -39,8 +58,13 @@ impl EditorState {
             if last.is_none() { self.suspend_present_timing(last); }
             let interval_ms = last.replace(presented).map_or(0.0, |prev| presented.saturating_duration_since(prev).as_secs_f32() * 1000.0);
             self.record_frame_timing(cpu_ms, interval_ms);
+            if self.primary_fps_stale {
+                self.primary_fps_stale = false;
+                self.frame_status_label.get_mut().updated_at = None;
+            }
             interval_ms
         } else {
+            self.record_primary_present_miss(*last, presented);
             self.record_cpu_sample(cpu_ms);
             0.0
         };
@@ -136,19 +160,65 @@ mod tests {
         state.record_present(&mut last, start, ms(11), ms(0), true, 0);
         state.record_present(&mut last, start + ms(50), ms(11), ms(0), true, 0);
         assert_eq!(label(&state, start + ms(50)).as_deref(), Some("20 FPS  11.00 ms CPU"));
+        state.record_frame_timing(11.0, 10.0);
+        state.with_editor_fps_label(start + ms(52), |fps| assert_eq!(fps, Some("20 FPS")));
 
         state.script_debug.paused = Some(crate::script_debug_ui::PausedSite {
             location: me_script::SourceLocation { script_path: "assets/DebugMover.ts".into(), line: 21, col: 25 },
             function: "onUpdate".into(), reason: "Breakpoint", entity: None,
         });
         assert_eq!(label(&state, start + ms(55)), None);
+        state.with_editor_fps_label(start + ms(55), |fps| assert!(fps.is_none()));
         state.script_debug.paused = None;
         state.suspend_present_timing(&mut last);
         assert_eq!(label(&state, start + ms(60)), None);
         state.record_present(&mut last, start + ms(100), ms(90), ms(5), true, 0);
         assert_eq!(label(&state, start + ms(100)), None);
         state.record_present(&mut last, start + ms(110), ms(3), ms(1), true, 0);
+        state.with_editor_fps_label(start + ms(110), |fps| assert_eq!(fps, Some("100 FPS")));
         assert_eq!(label(&state, start + ms(110)).as_deref(), Some("100 FPS  2.00 ms CPU"));
+    }
+
+    #[test]
+    fn fps_labels_tolerate_short_misses_and_refresh_after_a_stall() {
+        let mut state = EditorState::default();
+        state.profiler_recording = true;
+        let mut last = None;
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        state.record_present(&mut last, start, ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start + ms(100), ms(11), ms(0), false, 1);
+        state.with_editor_fps_label(start + ms(100), |fps| assert_eq!(fps, Some("20 FPS")));
+        state.with_frame_status_label(start + ms(1000), |label| assert_eq!(label, Some("20 FPS  11.00 ms CPU")));
+
+        state.record_present(&mut last, start + ms(1050), ms(11), ms(0), false, 1);
+        state.with_frame_status_label(start + ms(1050), |label| assert!(label.is_none()));
+        state.with_editor_fps_label(start + ms(1050), |fps| assert!(fps.is_none()));
+        assert_eq!((last, state.fps_ewma, state.frame_ms_history.len()), (Some(start + ms(50)), 20.0, 4));
+
+        state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true, 0);
+        assert!((state.fps_ewma - 1000.0 / 170.0).abs() < 0.001);
+        state.with_editor_fps_label(start + ms(1100), |fps| assert_eq!(fps, Some("6 FPS")));
+    }
+
+    #[test]
+    fn fps_labels_keep_real_one_and_two_fps_during_surface_retries() {
+        let ms = Duration::from_millis;
+        for (interval, label) in [(ms(1000), "1 FPS"), (ms(500), "2 FPS")] {
+            let mut state = EditorState::default();
+            let mut last = None;
+            let start = Instant::now();
+            state.record_present(&mut last, start, ms(11), ms(0), true, 0);
+            state.record_present(&mut last, start + interval, ms(11), ms(0), true, 0);
+
+            let retry = start + interval * 3 - ms(1);
+            state.record_primary_present_miss(last, retry);
+            state.with_editor_fps_label(retry, |fps| assert_eq!(fps, Some(label)));
+            let recovered = retry + ms(1);
+            state.record_present(&mut last, recovered, ms(11), ms(0), true, 0);
+            state.with_editor_fps_label(recovered + ms(250), |fps| assert!(fps.is_some()));
+        }
     }
 
     #[test]

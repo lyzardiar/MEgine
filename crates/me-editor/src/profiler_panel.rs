@@ -109,7 +109,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         if chart_h > 0.0 { gpu_ui::timeline(tree, right, state, right_w, chart_h, budget_ms); }
         if !single_pane { let midline = kit::hline(tree, "ProfilerRight::midline"); tree.add_child(right, midline); }
         if !single_pane || chart_h == 0.0 {
-            gpu_ui::tabs(tree, right, state, right_w, left_w == 0.0);
+            gpu_ui::tabs(tree, right, state, sample, right_w, left_w == 0.0);
             let detail_h = (content_h - chart_h - if single_pane { 20.0 } else { 21.0 }).max(0.0);
             if state.tools.gpu_profiler.gpu_tab { gpu_ui::details(tree, right, state, right_w, detail_h, compact); }
             else { build_call_tree_section(tree, right, state, sample, right_w, detail_h); }

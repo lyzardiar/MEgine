@@ -371,7 +371,7 @@ mod tests {
         for (name, text) in [
             ("StatusPerf", "32 FPS  8.00 ms CPU"),
             ("GameStats::editor::value", "32.0 FPS · 8.00 ms CPU"),
-            ("ProfDetailBar::cpu_frame", "Frame #4 · 500.00 ms (2.0 FPS)"),
+            ("ProfDetailBar::cpu_frame", "Selected #4 · 500.00 ms · Editor 32 FPS"),
             ("ProfilerBar::status", "FROZEN CPU #4 (500.00 ms) · GPU N/A"),
         ] {
             tree.spawn(name, WidgetKind::Label { text: text.into(), font_size: 11.0 }, Default::default());
@@ -386,7 +386,7 @@ mod tests {
         let hud = timing.hud(Some(&tree));
         assert_eq!(hud.main_fps, "");
         assert_eq!(hud.game_fps, "32.0 FPS · 8.00 ms CPU");
-        assert_eq!(hud.cpu_frame, "Frame #4 · 500.00 ms (2.0 FPS)");
+        assert_eq!(hud.cpu_frame, "Selected #4 · 500.00 ms · Editor 32 FPS");
         assert_eq!(hud.profiler_status, "FROZEN CPU #4 (500.00 ms) · GPU N/A");
 
         timing.tail.primary_presented = true;

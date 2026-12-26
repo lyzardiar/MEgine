@@ -6,10 +6,10 @@ mod input;
 mod tests;
 pub(crate) use input::{command, key, press, scroll};
 
-use crate::{kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, tool_state::frame_debugger_actions::Target};
+use crate::{kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, tool_state::{ProfilerFrameSample, frame_debugger_actions::Target}};
 use me_ui::tree::UiPaintBand;
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{cell::{Cell, RefCell}, collections::{BTreeMap, HashSet}};
+use std::{cell::{Cell, RefCell}, collections::{BTreeMap, HashSet}, fmt::Write, time::Instant};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Mode { #[default] Unknown, Hardware, Disabled, Unsupported }
@@ -474,33 +474,44 @@ fn stack_band(bands: &mut Vec<UiPaintBand>, top: f32, bottom: f32, color: [f32; 
     }
 }
 
-pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, inline: bool) {
+pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, cpu: Option<&ProfilerFrameSample>, width: f32, inline: bool) {
     let view = &state.tools.gpu_profiler;
-    let row = kit::row(tree, "ProfDetailBar", 20.0, 4.0, [4.0, 4.0]);
+    let (cpu_tab_w, gpu_tab_w, inline_tab_w) = (95.0, 86.0, 100.0);
+    let gap = 4.0;
+    let pad = 4.0;
+    let row = kit::row(tree, "ProfDetailBar", 20.0, gap, [pad, pad]);
     tree.set_style(row, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(row).unwrap().style });
     tree.add_child(parent, row);
-    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Usage", 95.0, 20.0, !view.gpu_tab);
-    button(tree, row, state, "ProfDetailTab_Gpu", "GPU Passes", 86.0, 20.0, view.gpu_tab);
+    button(tree, row, state, "ProfDetailTab_Cpu", "CPU Usage", cpu_tab_w, 20.0, !view.gpu_tab);
+    button(tree, row, state, "ProfDetailTab_Gpu", "GPU Passes", gpu_tab_w, 20.0, view.gpu_tab);
     if inline {
-        button(tree, row, state, "ProfMod_Gpu", &format!("GPU {}", card_value(state)), 100.0, 20.0, view.gpu_tab);
+        button(tree, row, state, "ProfMod_Gpu", &format!("GPU {}", card_value(state)), inline_tab_w, 20.0, view.gpu_tab);
     }
-    if view.gpu_tab { button(tree, row, state, "ProfGpuDetails", "Details", 54.0, 20.0, view.popup == Some(Popup::Details)); }
-    if width >= 420.0 {
-        let (lbl_id, summary) = if view.gpu_tab {
-            ("ProfDetailBar::frame", view.selected_row(state.tools.prof_selected_frame_no).map_or_else(|| "N/A".into(), |(no, row)| {
-                let prefix = if state.tools.prof_selected_frame_no.is_none() && matches!(row.data, Frame::Ready(_)) { "Latest Ready" } else { "Frame" };
-                format!("{prefix} · {} #{no}", target_name(row.target))
-            }))
-        } else {
-            let cpu = state.tools.prof_selected_frame_no.and_then(|no| state.tools.prof_frames.iter().find(|f| f.frame_no == no)).or_else(|| state.tools.prof_frames.back());
-            ("ProfDetailBar::cpu_frame", cpu.map_or_else(|| "No frame".into(), |f| {
-                format!("Frame #{} · {:.2} ms ({:.1} FPS)", f.frame_no, f.total_ms, if f.total_ms > 0.0 { 1000.0 / f.total_ms } else { 0.0 })
-            }))
-        };
-        let title = kit::text_grow(tree, lbl_id, &summary, 10.0, pk::MUTED, FontKind::Mono);
-        tree.set_style(title, UiStyle { text_align: TextAlign::Right, ..tree.get(title).unwrap().style });
-        tree.add_child(row, title);
-    }
+    let (id, summary) = if view.gpu_tab {
+        button(tree, row, state, "ProfGpuDetails", "Details", 54.0, 20.0, view.popup == Some(Popup::Details));
+        if width < 420.0 { return; }
+        ("ProfDetailBar::frame", view.selected_row(state.tools.prof_selected_frame_no).map_or_else(|| "N/A".into(), |(no, row)| {
+            let prefix = if state.tools.prof_selected_frame_no.is_none() && matches!(row.data, Frame::Ready(_)) { "Latest Ready" } else { "Frame" };
+            format!("{prefix} · {} #{no}", target_name(row.target))
+        }))
+    } else {
+        let available = width - cpu_tab_w - gpu_tab_w - 2.0 * (gap + pad) - if inline { inline_tab_w + gap } else { 0.0 };
+        if available < 96.0 { return; }
+        let mut summary = cpu.map_or_else(|| "No frame".into(), |sample| {
+            let prefix = if available < 144.0 { "" } else if state.tools.prof_selected_frame_no.is_some() { "Selected " }
+                else if state.profiler_recording { "Frame " } else { "Paused " };
+            format!("{prefix}#{} · {:.2} ms", sample.frame_no, sample.total_ms)
+        });
+        if available >= 280.0 {
+            state.with_editor_fps_label(Instant::now(), |fps| {
+                if let Some(fps) = fps { let _ = write!(summary, " · Editor {fps}"); }
+            });
+        }
+        ("ProfDetailBar::cpu_frame", summary)
+    };
+    let title = kit::text_grow(tree, id, &summary, 10.0, pk::MUTED, FontKind::Mono);
+    tree.set_style(title, UiStyle { text_align: TextAlign::Right, ..tree.get(title).unwrap().style });
+    tree.add_child(row, title);
 }
 
 pub(crate) fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, compact: bool) {
