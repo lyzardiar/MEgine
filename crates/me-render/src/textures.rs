@@ -1,17 +1,25 @@
 //! GPU 2D-Array PBR material texture bank (`albedo` sRGB, `normal` linear, `orm` linear
-//! Occlusion/Roughness/Metallic, `emissive` sRGB) + GGX-convolved mipmapped `Rgba16Float`
+//! Occlusion/Roughness/Metallic, `emissive` sRGB) + spherically convolved `Rgba16Float`
 //! equirectangular HDRI environment map for `me-render`.
 //!
 //! Supports per-scene adaptive array allocation (`configure_for_scene`) so medium scenes like
 //! UE4 Sun Temple run all 48 Albedo/Normal/ORM maps at native 1024x1024 while massive 254-material
 //! scenes like Bistro run 1024x1024 Albedo + 512x512 Normal/ORM cleanly within VRAM budgets.
 
+mod env_ibl;
+mod prepare;
+#[cfg(test)]
+mod tests;
+
+pub use env_ibl::{prepare_environment_hdr_f16, prepared_env_hdr_byte_len};
+pub use prepare::{prepare_texture_mips_rgba, prepared_mip_chain_byte_len};
+
 use me_gpu::{wgpu, GpuDevice};
 use std::{collections::HashMap, sync::{OnceLock, atomic::{AtomicU64, Ordering}}};
 
 pub const ENV_HDR_WIDTH: u32 = 2048;
 pub const ENV_HDR_HEIGHT: u32 = 1024;
-pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..9 = GGX specular, mip 10 = diffuse irradiance
+pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..6 = GGX specular, mip 7..10 = SH9 diffuse irradiance
 
 fn next_project_texture_generation() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
@@ -358,8 +366,8 @@ impl MaterialTextureBank {
         layer
     }
 
-    /// Upload a linear-light RGBA32F equirectangular HDRI and generate a smooth, GGX-convolved
-    /// roughness & irradiance mip chain (`Rgba16Float`, 512x256, 9 mips).
+    /// Upload a linear-light RGBA32F equirectangular HDRI and generate a spherically convolved
+    /// roughness & SH9 irradiance mip chain (`Rgba16Float`, 2048x1024, 11 mips).
     pub fn upload_environment_hdr_rgba32f(
         &mut self,
         gpu: &GpuDevice,
@@ -372,7 +380,7 @@ impl MaterialTextureBank {
         }
     }
 
-    /// Upload a pre-convolved `Rgba16Float` 9-mip HDRI pyramid produced by `prepare_environment_hdr_f16`.
+    /// Upload a pre-convolved `Rgba16Float` 11-mip HDRI pyramid produced by `prepare_environment_hdr_f16`.
     pub fn upload_environment_hdr_f16(&mut self, gpu: &GpuDevice, f16_mip_blob: &[u8]) {
         if f16_mip_blob.len() < prepared_env_hdr_byte_len() {
             return;
@@ -425,14 +433,16 @@ impl MaterialTextureBank {
                     let dir = me_base::Vec3::new(sin_t * cos_p, cos_t, sin_t * sin_p);
                     let up = dir.y;
                     let mut col = if up >= 0.0 {
-                        me_base::Vec3::new(0.95, 0.88, 0.78).lerp(me_base::Vec3::new(0.24, 0.46, 0.86), up.powf(0.55)) * 1.3
+                        me_base::Vec3::new(0.84, 0.92, 0.98)
+                            .lerp(me_base::Vec3::new(0.24, 0.50, 0.92), up.powf(0.55))
                     } else {
-                        me_base::Vec3::new(0.56, 0.48, 0.40).lerp(me_base::Vec3::new(0.18, 0.15, 0.12), (-up).powf(0.5))
+                        me_base::Vec3::new(0.34, 0.37, 0.33)
+                            .lerp(me_base::Vec3::new(0.18, 0.20, 0.19), (-up).powf(0.5))
                     };
                     let sun_dot = dir.dot(sun_dir).max(0.0);
-                    col += me_base::Vec3::new(1.0, 0.92, 0.78) * (sun_dot.powf(120.0) * 14.0 + sun_dot.powf(12.0) * 1.3);
+                    col += me_base::Vec3::new(1.0, 0.94, 0.82) * (sun_dot.powf(160.0) * 18.0 + sun_dot.powf(16.0) * 1.1);
                     let fill_dot = dir.dot(fill_dir).max(0.0);
-                    col += me_base::Vec3::new(0.65, 0.78, 1.0) * fill_dot.powf(8.0) * 0.8;
+                    col += me_base::Vec3::new(0.75, 0.86, 1.0) * fill_dot.powf(8.0) * 0.45;
                     let i = ((y * DEF_W + x) * 4) as usize;
                     pixels[i] = col.x;
                     pixels[i + 1] = col.y;
@@ -497,134 +507,6 @@ fn create_array_tex(
     (tex, view)
 }
 
-fn srgb_to_linear_lut() -> &'static [f32; 256] {
-    static LUT: OnceLock<[f32; 256]> = OnceLock::new();
-    LUT.get_or_init(|| {
-        let mut t = [0.0f32; 256];
-        for (i, slot) in t.iter_mut().enumerate() {
-            let v = i as f32 / 255.0;
-            *slot = if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) };
-        }
-        t
-    })
-}
-
-fn linear_to_srgb_lut() -> &'static [u8; 4097] {
-    static LUT: OnceLock<[u8; 4097]> = OnceLock::new();
-    LUT.get_or_init(|| {
-        let mut t = [0u8; 4097];
-        for (i, slot) in t.iter_mut().enumerate() {
-            let v = i as f32 / 4096.0;
-            let e = if v <= 0.003_130_8 { v * 12.92 } else { 1.055 * v.powf(1.0 / 2.4) - 0.055 };
-            *slot = (e.clamp(0.0, 1.0) * 255.0).round() as u8;
-        }
-        t
-    })
-}
-
-fn renormalize_normals(rgba: &mut [u8]) {
-    for px in rgba.as_chunks_mut::<4>().0 {
-        let nx = px[0] as f32 * (2.0 / 255.0) - 1.0;
-        let ny = px[1] as f32 * (2.0 / 255.0) - 1.0;
-        let nz = (px[2] as f32 * (2.0 / 255.0) - 1.0).max(0.05);
-        let inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-5);
-        px[0] = ((nx * inv * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-        px[1] = ((ny * inv * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-        px[2] = ((nz * inv * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-        px[3] = 255;
-    }
-}
-
-/// Total byte length of a flat RGBA8 full mipmap chain starting at square `base_size`.
-pub fn prepared_mip_chain_byte_len(base_size: u32) -> usize {
-    let mut s = base_size;
-    let mut total = 0usize;
-    loop {
-        total += (s * s * 4) as usize;
-        if s <= 1 {
-            break;
-        }
-        s = (s / 2).max(1);
-    }
-    total
-}
-
-/// CPU-parallel-safe helper: resizes an RGBA8 image to `target_size`, optionally renormalizes
-/// normal vectors, and generates the entire mip chain into one contiguous byte buffer.
-pub fn prepare_texture_mips_rgba(
-    w: u32,
-    h: u32,
-    rgba: &[u8],
-    target_size: u32,
-    srgb: bool,
-    is_normal: bool,
-) -> Vec<u8> {
-    let mut cur = resample_rgba_bilinear(w, h, rgba, target_size);
-    if is_normal {
-        renormalize_normals(&mut cur);
-    }
-    let mut out = Vec::with_capacity(prepared_mip_chain_byte_len(target_size));
-    let s2l = if srgb { Some(srgb_to_linear_lut()) } else { None };
-    let l2s = if srgb { Some(linear_to_srgb_lut()) } else { None };
-    let mut cur_size = target_size;
-    loop {
-        out.extend_from_slice(&cur);
-        if cur_size <= 1 {
-            break;
-        }
-        let next_size = (cur_size / 2).max(1);
-        cur = downsample_rgba_2x2(&cur, cur_size as usize, next_size as usize, s2l, l2s);
-        if is_normal {
-            renormalize_normals(&mut cur);
-        }
-        cur_size = next_size;
-    }
-    out
-}
-
-/// Total byte length of a pre-convolved `Rgba16Float` 9-mip equirectangular HDRI pyramid.
-pub fn prepared_env_hdr_byte_len() -> usize {
-    let mut lw = ENV_HDR_WIDTH;
-    let mut lh = ENV_HDR_HEIGHT;
-    let mut total = 0usize;
-    for _ in 0..ENV_HDR_MIPS {
-        total += (lw * lh * 8) as usize;
-        lw = (lw / 2).max(1);
-        lh = (lh / 2).max(1);
-    }
-    total
-}
-
-/// CPU-parallel-safe helper: resamples and GGX-convolves an equirectangular RGBA32F HDRI into a
-/// contiguous 9-mip `Rgba16Float` pyramid ready for instant GPU upload or disk caching.
-pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Vec<u8>> {
-    if w == 0 || h == 0 || rgba32f.len() < (w * h * 4) as usize {
-        return None;
-    }
-    let mut out = Vec::with_capacity(prepared_env_hdr_byte_len());
-    let mut level = resample_hdr_equirect(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
-    let mut lw = ENV_HDR_WIDTH;
-    let mut lh = ENV_HDR_HEIGHT;
-    for mip in 0..ENV_HDR_MIPS {
-        let upload_buf: std::borrow::Cow<'_, [f32]> = if mip <= 1 {
-            std::borrow::Cow::Borrowed(&level)
-        } else {
-            let passes = match mip { 2 => 2, 3 => 4, 4 => 7, 5 => 10, _ => 13 };
-            std::borrow::Cow::Owned(blur_hdr_equirect(&level, lw, lh, passes))
-        };
-        pack_rgba32f_to_f16_into(&upload_buf, &mut out);
-        if mip + 1 < ENV_HDR_MIPS {
-            let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
-            let next = downsample_hdr_2x2(&upload_buf, lw, lh, nw, nh);
-            drop(upload_buf);
-            level = next;
-            lw = nw;
-            lh = nh;
-        }
-    }
-    Some(out)
-}
-
 fn upload_prepared_mips(
     gpu: &GpuDevice,
     texture: &wgpu::Texture,
@@ -680,259 +562,5 @@ fn upload_solid_layer_with_mips(gpu: &GpuDevice, texture: &wgpu::Texture, layer:
         );
         if cur_size <= 1 { break; }
         cur_size = (cur_size / 2).max(1);
-    }
-}
-
-fn downsample_rgba_2x2(
-    src: &[u8],
-    sw: usize,
-    nw: usize,
-    s2l: Option<&[f32; 256]>,
-    l2s: Option<&[u8; 4097]>,
-) -> Vec<u8> {
-    let mut out = vec![0u8; nw * nw * 4];
-    let row_stride = sw * 4;
-    if let (Some(s2l), Some(l2s)) = (s2l, l2s) {
-        for y in 0..nw {
-            let r0 = &src[(y * 2) * row_stride..(y * 2 + 1) * row_stride];
-            let r1 = &src[(y * 2 + 1) * row_stride..(y * 2 + 2) * row_stride];
-            let dst = &mut out[y * nw * 4..(y + 1) * nw * 4];
-            for x in 0..nw {
-                let sx = x * 8;
-                let dx = x * 4;
-                let r = (s2l[r0[sx] as usize] + s2l[r0[sx + 4] as usize] + s2l[r1[sx] as usize] + s2l[r1[sx + 4] as usize]) * 0.25;
-                let g = (s2l[r0[sx + 1] as usize] + s2l[r0[sx + 5] as usize] + s2l[r1[sx + 1] as usize] + s2l[r1[sx + 5] as usize]) * 0.25;
-                let b = (s2l[r0[sx + 2] as usize] + s2l[r0[sx + 6] as usize] + s2l[r1[sx + 2] as usize] + s2l[r1[sx + 6] as usize]) * 0.25;
-                let a = (r0[sx + 3] as u32 + r0[sx + 7] as u32 + r1[sx + 3] as u32 + r1[sx + 7] as u32 + 2) >> 2;
-                dst[dx] = l2s[(r * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
-                dst[dx + 1] = l2s[(g * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
-                dst[dx + 2] = l2s[(b * 4096.0 + 0.5).clamp(0.0, 4096.0) as usize];
-                dst[dx + 3] = a as u8;
-            }
-        }
-    } else {
-        for y in 0..nw {
-            let r0 = &src[(y * 2) * row_stride..(y * 2 + 1) * row_stride];
-            let r1 = &src[(y * 2 + 1) * row_stride..(y * 2 + 2) * row_stride];
-            let dst = &mut out[y * nw * 4..(y + 1) * nw * 4];
-            for x in 0..nw {
-                let sx = x * 8;
-                let dx = x * 4;
-                dst[dx] = ((r0[sx] as u32 + r0[sx + 4] as u32 + r1[sx] as u32 + r1[sx + 4] as u32 + 2) >> 2) as u8;
-                dst[dx + 1] = ((r0[sx + 1] as u32 + r0[sx + 5] as u32 + r1[sx + 1] as u32 + r1[sx + 5] as u32 + 2) >> 2) as u8;
-                dst[dx + 2] = ((r0[sx + 2] as u32 + r0[sx + 6] as u32 + r1[sx + 2] as u32 + r1[sx + 6] as u32 + 2) >> 2) as u8;
-                dst[dx + 3] = ((r0[sx + 3] as u32 + r0[sx + 7] as u32 + r1[sx + 3] as u32 + r1[sx + 7] as u32 + 2) >> 2) as u8;
-            }
-        }
-    }
-    out
-}
-
-fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32) -> Vec<u8> {
-    let expected = (sw * sh * 4) as usize;
-    if sw == dst && sh == dst && src.len() >= expected {
-        return src[..expected].to_vec();
-    }
-    let mut out = vec![255u8; (dst * dst * 4) as usize];
-    if src.len() < expected || sw == 0 || sh == 0 {
-        return out;
-    }
-    if dst != 0 && sw >= dst * 2 && sh >= dst * 2 && sw.is_multiple_of(dst) && sh.is_multiple_of(dst) {
-        let bx = (sw / dst) as usize;
-        let by = (sh / dst) as usize;
-        // A large source can have valid RGBA8 dimensions while a box-filter sum exceeds u32.
-        let count = (bx * by) as u64;
-        let half = count / 2;
-        let swu = sw as usize;
-        let dstu = dst as usize;
-        for y in 0..dstu {
-            for x in 0..dstu {
-                let mut acc = [0u64; 4];
-                for oy in 0..by {
-                    let row = (y * by + oy) * swu;
-                    for ox in 0..bx {
-                        let si = (row + x * bx + ox) * 4;
-                        acc[0] += u64::from(src[si]);
-                        acc[1] += u64::from(src[si + 1]);
-                        acc[2] += u64::from(src[si + 2]);
-                        acc[3] += u64::from(src[si + 3]);
-                    }
-                }
-                let di = (y * dstu + x) * 4;
-                out[di] = ((acc[0] + half) / count) as u8;
-                out[di + 1] = ((acc[1] + half) / count) as u8;
-                out[di + 2] = ((acc[2] + half) / count) as u8;
-                out[di + 3] = ((acc[3] + half) / count) as u8;
-            }
-        }
-        return out;
-    }
-    let scale_x = sw as f32 / dst as f32;
-    let scale_y = sh as f32 / dst as f32;
-    let swi = (sw - 1) as f32;
-    let shi = (sh - 1) as f32;
-    for y in 0..dst {
-        let fy = ((y as f32 + 0.5) * scale_y - 0.5).clamp(0.0, shi);
-        let y0 = fy.floor() as u32;
-        let y1 = (y0 + 1).min(sh - 1);
-        let ty = fy - y0 as f32;
-        for x in 0..dst {
-            let fx = ((x as f32 + 0.5) * scale_x - 0.5).clamp(0.0, swi);
-            let x0 = fx.floor() as u32;
-            let x1 = (x0 + 1).min(sw - 1);
-            let tx = fx - x0 as f32;
-            let i00 = ((y0 * sw + x0) * 4) as usize;
-            let i10 = ((y0 * sw + x1) * 4) as usize;
-            let i01 = ((y1 * sw + x0) * 4) as usize;
-            let i11 = ((y1 * sw + x1) * 4) as usize;
-            let di = ((y * dst + x) * 4) as usize;
-            let w00 = (1.0 - tx) * (1.0 - ty);
-            let w10 = tx * (1.0 - ty);
-            let w01 = (1.0 - tx) * ty;
-            let w11 = tx * ty;
-            for c in 0..4 {
-                let v = src[i00 + c] as f32 * w00
-                    + src[i10 + c] as f32 * w10
-                    + src[i01 + c] as f32 * w01
-                    + src[i11 + c] as f32 * w11;
-                out[di + c] = v.round().clamp(0.0, 255.0) as u8;
-            }
-        }
-    }
-    out
-}
-
-fn resample_hdr_equirect(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec<f32> {
-    let mut out = vec![0.0f32; (dw * dh * 4) as usize];
-    for y in 0..dh {
-        let v = (y as f32 + 0.5) / dh as f32;
-        let fy = (v * sh as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
-        let y0 = fy.floor() as u32;
-        let y1 = (y0 + 1).min(sh - 1);
-        let ty = fy - y0 as f32;
-        for x in 0..dw {
-            let u = (x as f32 + 0.5) / dw as f32;
-            let fx = (u * sw as f32 - 0.5).rem_euclid(sw as f32);
-            let x0 = fx.floor() as u32 % sw;
-            let x1 = (x0 + 1) % sw;
-            let tx = fx - fx.floor();
-            let i00 = ((y0 * sw + x0) * 4) as usize;
-            let i10 = ((y0 * sw + x1) * 4) as usize;
-            let i01 = ((y1 * sw + x0) * 4) as usize;
-            let i11 = ((y1 * sw + x1) * 4) as usize;
-            let di = ((y * dw + x) * 4) as usize;
-            let w00 = (1.0 - tx) * (1.0 - ty);
-            let w10 = tx * (1.0 - ty);
-            let w01 = (1.0 - tx) * ty;
-            let w11 = tx * ty;
-            for c in 0..3 {
-                let val = src[i00 + c] * w00 + src[i10 + c] * w10 + src[i01 + c] * w01 + src[i11 + c] * w11;
-                out[di + c] = if val.is_finite() { val.clamp(0.0, 32.0) } else { 0.0 };
-            }
-            out[di + 3] = 1.0;
-        }
-    }
-    out
-}
-
-/// Separable 5-tap Gaussian convolution on an equirectangular HDRI (seamless wrap in U, clamp in V).
-fn blur_hdr_equirect(src: &[f32], w: u32, h: u32, passes: usize) -> Vec<f32> {
-    let wu = w as usize;
-    let hu = h as usize;
-    let mut cur = src.to_vec();
-    let mut tmp = vec![0.0f32; cur.len()];
-    let weights = [0.0625f32, 0.25, 0.375, 0.25, 0.0625];
-    for _ in 0..passes {
-        // Horizontal wrap pass
-        for y in 0..hu {
-            let row = y * wu;
-            for x in 0..wu {
-                let mut acc = [0.0f32; 3];
-                for (k, &wt) in weights.iter().enumerate() {
-                    let dx = k as isize - 2;
-                    let sx = ((x as isize + dx).rem_euclid(wu as isize)) as usize;
-                    let si = (row + sx) * 4;
-                    acc[0] += cur[si] * wt;
-                    acc[1] += cur[si + 1] * wt;
-                    acc[2] += cur[si + 2] * wt;
-                }
-                let di = (row + x) * 4;
-                tmp[di] = acc[0];
-                tmp[di + 1] = acc[1];
-                tmp[di + 2] = acc[2];
-                tmp[di + 3] = 1.0;
-            }
-        }
-        // Vertical clamp pass
-        for y in 0..hu {
-            for x in 0..wu {
-                let mut acc = [0.0f32; 3];
-                for (k, &wt) in weights.iter().enumerate() {
-                    let dy = k as isize - 2;
-                    let sy = (y as isize + dy).clamp(0, hu as isize - 1) as usize;
-                    let si = (sy * wu + x) * 4;
-                    acc[0] += tmp[si] * wt;
-                    acc[1] += tmp[si + 1] * wt;
-                    acc[2] += tmp[si + 2] * wt;
-                }
-                let di = (y * wu + x) * 4;
-                cur[di] = acc[0];
-                cur[di + 1] = acc[1];
-                cur[di + 2] = acc[2];
-                cur[di + 3] = 1.0;
-            }
-        }
-    }
-    cur
-}
-
-fn downsample_hdr_2x2(src: &[f32], sw: u32, sh: u32, nw: u32, nh: u32) -> Vec<f32> {
-    let mut out = vec![0.0f32; (nw * nh * 4) as usize];
-    for y in 0..nh {
-        let sy0 = (y * 2).min(sh - 1);
-        let sy1 = (y * 2 + 1).min(sh - 1);
-        for x in 0..nw {
-            let sx0 = (x * 2) % sw;
-            let sx1 = (x * 2 + 1) % sw;
-            let i00 = ((sy0 * sw + sx0) * 4) as usize;
-            let i10 = ((sy0 * sw + sx1) * 4) as usize;
-            let i01 = ((sy1 * sw + sx0) * 4) as usize;
-            let i11 = ((sy1 * sw + sx1) * 4) as usize;
-            let di = ((y * nw + x) * 4) as usize;
-            for c in 0..3 {
-                out[di + c] = (src[i00 + c] + src[i10 + c] + src[i01 + c] + src[i11 + c]) * 0.25;
-            }
-            out[di + 3] = 1.0;
-        }
-    }
-    out
-}
-
-fn f32_to_f16_bits(val: f32) -> u16 {
-    let bits = val.to_bits();
-    let sign = ((bits >> 16) & 0x8000) as u16;
-    let exp = ((bits >> 23) & 0xff) as i32;
-    let frac = bits & 0x7fffff;
-    if exp == 255 {
-        return sign | 0x7c00 | if frac != 0 { 0x0200 } else { 0 };
-    }
-    let new_exp = exp - 127 + 15;
-    if new_exp >= 31 {
-        return sign | 0x7c00;
-    }
-    if new_exp <= 0 {
-        if new_exp < -10 {
-            return sign;
-        }
-        let mant = (frac | 0x800000) >> (1 - new_exp + 13);
-        return sign | (mant as u16);
-    }
-    sign | ((new_exp as u16) << 10) | ((frac >> 13) as u16)
-}
-
-fn pack_rgba32f_to_f16_into(rgba32f: &[f32], out: &mut Vec<u8>) {
-    out.reserve(rgba32f.len() * 2);
-    for &v in rgba32f {
-        out.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
     }
 }

@@ -161,7 +161,7 @@ pub fn load_or_prepare_tex_mips(
     is_normal: bool,
 ) -> Option<Vec<u8>> {
     let expected = prepared_mip_chain_byte_len(target_size);
-    let tag = format!("tex_v4_{target_size}_{}_{}", u8::from(srgb), u8::from(is_normal));
+    let tag = format!("tex_v5_{target_size}_{}_{}", u8::from(srgb), u8::from(is_normal));
     let key = fast_meta_hash(tex_path, &tag);
     let cache_path = cache_root.join("fast_v4").join(format!("t_{key}.bin"));
     if let Ok(bytes) = std::fs::read(&cache_path)
@@ -200,7 +200,7 @@ where
     F: FnOnce(u32, u32, &mut [f32]),
 {
     let expected = prepared_env_hdr_byte_len();
-    let key = fast_meta_hash(hdr_path, &format!("{mode_tag}_2k_v5"));
+    let key = fast_meta_hash(hdr_path, &format!("{mode_tag}_2k_v6"));
     let cache_path: PathBuf = cache_root.join("fast_v4").join(format!("h_{key}.bin"));
     if let Ok(bytes) = std::fs::read(&cache_path)
         && bytes.len() == 12 + expected
