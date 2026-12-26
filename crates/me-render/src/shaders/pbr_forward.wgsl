@@ -403,27 +403,13 @@ fn local_shadow_plane_gradient(vp_x: vec3<f32>, vp_y: vec3<f32>, normal: vec3<f3
 }
 
 fn local_shadow_plane_pcf(slot: i32, pixel: vec2<f32>, center: vec2<f32>, origin: vec2<f32>, side: f32, inv_width: f32, depth: f32, gradient: vec2<f32>) -> f32 {
-    // Merge the overlapping bilinear footprints. Center coordinates are exact at the atlas sizes.
+    // Merge nine overlapping bilinear footprints into one tile-safe 4x4 window.
     let base = clamp(floor(center - 1.5) + 0.5, vec2<f32>(0.5), vec2<f32>(side - 3.5));
     let wx = local_shadow_plane_weights(center.x - base.x);
     let wy = local_shadow_plane_weights(center.y - base.y);
     let offsets = vec4<f32>(0.0, 1.0, 2.0, 3.0);
-    let uv_x = (origin.x + base.x + offsets) * inv_width;
-    let uv_y = (origin.y + base.y + offsets) * inv_width;
-    let refs = vec4<f32>(depth + dot(gradient, base - pixel) - LOCAL_SHADOW_PLANE_EPSILON) + gradient.x * offsets;
-    var result = 0.0;
-    for (var y = 0; y < 4; y++) {
-        let weight = wy[y];
-        if (weight == 0.0) { continue; }
-        let ref_row = refs + gradient.y * f32(y);
-        let sampled = vec4<f32>(
-            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.x, uv_y[y]), slot, ref_row.x),
-            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.y, uv_y[y]), slot, ref_row.y),
-            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.z, uv_y[y]), slot, ref_row.z),
-            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.w, uv_y[y]), slot, ref_row.w));
-        result += weight * dot(wx, sampled);
-    }
-    return result;
+    let refs_x = vec4<f32>(depth + dot(gradient, base - pixel) - LOCAL_SHADOW_PLANE_EPSILON) + gradient.x * offsets;
+    return local_shadow_plane_samples(slot, origin + base, inv_width, refs_x, gradient.y * offsets, wx, wy);
 }
 
 fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, light: GpuLocalLight, plane: vec4<f32>) -> f32 {
@@ -445,46 +431,58 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     let biased = world_pos + n * mix(0.012, 0.003, ndl);
     let ray = biased - light.pos_range.xyz;
     let axes = abs(ray);
-    let major = max(max(axes.x, axes.y), axes.z);
+    let yz_major = max(axes.y, axes.z);
+    let major = max(axes.x, yz_major);
     if (major <= 0.05) { return 1.0; }
     let depth_bias = mix(0.00018, 0.00004, ndl) * light.offset_shadow.z;
     let side = floor(width / 3.0);
     let plane_distance = dot(plane.xyz, ray);
     let use_plane = light.offset_shadow.w > 0.0 && abs(plane_distance) > max(1e-9, major * plane.w);
     let plane_scale = -2.0 * light.offset_shadow.w / (side * select(1.0, plane_distance, use_plane));
-    // The six 92-degree views overlap. Blend only at seams and keep the PCF footprint inside its tile.
-    let weights = smoothstep(vec3<f32>(0.986 * major), vec3<f32>(major), axes);
+    // Sample the dominant face first. Only overlapping faces need another projection or a blend weight.
+    let faces = select(vec3<i32>(0, 2, 4), vec3<i32>(1, 3, 5), ray < vec3<f32>(0.0));
+    let prefer_z = axes.z > axes.y;
+    let prefer_yz = yz_major > axes.x;
+    var face = select(faces.x, select(faces.y, faces.z, prefer_z), prefer_yz);
+    let primary = select(1u, select(2u, 4u, prefer_z), prefer_yz);
+    let seam = 0.986 * major;
+    let eligible = select(vec3<u32>(0u), vec3<u32>(1u, 2u, 4u), axes > vec3<f32>(seam));
+    var pending = (eligible.x | eligible.y | eligible.z) & ~primary;
+    var weight = 1.0;
     var sum = 0.0;
     var total = 0.0;
-    for (var axis = 0; axis < 3; axis++) {
-        let weight = weights[axis];
-        if (weight <= 0.0) { continue; }
-        let face = 2 * axis + select(0, 1, ray[axis] < 0.0);
+    loop {
         let vp = globals.local_shadow_vp[slot][face];
         let lp = vp * vec4<f32>(biased, 1.0);
-        if (lp.z <= 0.0 || lp.z >= lp.w) { continue; }
-        let ndc = lp.xyz / lp.w;
-        let pixel = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * side;
-        let origin = vec2<f32>(vec2<i32>(face % 3, face / 3)) * side;
-        let center = clamp(pixel, vec2<f32>(1.5), vec2<f32>(side - 1.5));
-        let uv = (origin + center) * inv_width;
-        var gradient = vec2<f32>(0.0);
-        var span = -1.0;
-        if (use_plane) {
-            let vp_x = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
-            let vp_y = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
-            gradient = local_shadow_plane_gradient(vp_x, vp_y, plane.xyz, plane_scale);
-            span = dot(abs(gradient), abs(center - pixel) + 1.9);
+        if (lp.z > 0.0 && lp.z < lp.w) {
+            let ndc = lp.xyz / lp.w;
+            let pixel = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * side;
+            let origin = vec2<f32>(vec2<i32>(face % 3, face / 3)) * side;
+            let center = clamp(pixel, vec2<f32>(1.5), vec2<f32>(side - 1.5));
+            let uv = (origin + center) * inv_width;
+            var gradient = vec2<f32>(0.0);
+            var span = -1.0;
+            if (use_plane) {
+                let vp_x = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
+                let vp_y = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
+                gradient = local_shadow_plane_gradient(vp_x, vp_y, plane.xyz, plane_scale);
+                span = dot(abs(gradient), abs(center - pixel) + 1.9);
+            }
+            var shadow: f32;
+            if (span > 0.0 && span < min(ndc.z, 1.0 - ndc.z)) {
+                shadow = local_shadow_plane_pcf(slot, pixel, center, origin, side, inv_width, ndc.z, gradient);
+            } else {
+                let bias = select(depth_bias, LOCAL_SHADOW_PLANE_EPSILON, span == 0.0);
+                shadow = local_shadow_pcf(slot, uv, ndc.z - bias, texel);
+            }
+            sum += weight * shadow;
+            total += weight;
         }
-        var shadow: f32;
-        if (span > 0.0 && span < min(ndc.z, 1.0 - ndc.z)) {
-            shadow = local_shadow_plane_pcf(slot, pixel, center, origin, side, inv_width, ndc.z, gradient);
-        } else {
-            let bias = select(depth_bias, LOCAL_SHADOW_PLANE_EPSILON, span == 0.0);
-            shadow = local_shadow_pcf(slot, uv, ndc.z - bias, texel);
-        }
-        sum += weight * shadow;
-        total += weight;
+        if (pending == 0u) { break; }
+        let axis = select(select(2u, 1u, (pending & 2u) != 0u), 0u, (pending & 1u) != 0u);
+        pending &= pending - 1u;
+        face = faces[axis];
+        weight = smoothstep(seam, major, axes[axis]);
     }
     if (total == 0.0) { return 1.0; }
     return sum / total;

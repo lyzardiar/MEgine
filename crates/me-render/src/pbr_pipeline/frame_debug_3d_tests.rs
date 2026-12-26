@@ -592,6 +592,97 @@ fn point_shadow_keeps_flat_receivers_lit_and_captures_thin_nearby_casters() {
 }
 
 #[test]
+fn point_shadow_seams_keep_sloped_receivers_and_atlas_slots_consistent() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.pipeline.additional_light_shadows = true;
+    scene.pipeline.fallback_directional_light = false;
+    scene.pipeline.anti_aliasing = crate::AntiAliasingMode::Disabled;
+    scene.env.ambient_intensity = 0.0;
+    scene.env.ibl_intensity = 0.0;
+    scene.env.ssao_enabled = false;
+    scene.dir_light = None;
+
+    let mut world = me_ecs::World::new();
+    let light = world.spawn_empty().id();
+    scene.point_light_sources = [light, world.spawn_empty().id()].map(|entity| crate::PointLightSource {
+        entity, hierarchy_order: 0, cast_shadows: false,
+    }).to_vec();
+    let mut receiver = scene.draws[0];
+    receiver.entity = world.spawn_empty().id();
+    receiver.mesh_id = 2;
+    receiver.dynamic_occlusion = false;
+    receiver.base_color = [0.8, 0.8, 0.8, 1.0];
+    receiver.metallic_roughness_model[0] = 0.0;
+    receiver.metallic_roughness_model[1] = 0.85;
+    receiver.render_flags[0] = 1.0;
+    receiver.render_flags[2] = crate::ShadowCastingMode::On as u8 as f32;
+    let mut caster = receiver;
+    caster.entity = world.spawn_empty().id();
+    caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
+
+    for (surface, right) in [(Vec3::new(6.0, -3.0, 6.0), Vec3::X - Vec3::Z), (Vec3::new(-6.0, -6.0, 6.0), Vec3::X + Vec3::Z)] {
+        let right = right.normalize();
+        let normal = Vec3::Y * 0.8 - Vec3::new(surface.x, 0.0, surface.z).normalize() * 0.6;
+        let up = normal.cross(right);
+        scene.camera = crate::ExtractedCamera::from_pose_ortho(surface + normal * 20.0, -normal, up, 1.35, 1.5);
+        scene.camera.clear_flags = crate::CameraClearFlags::SolidColor;
+        let plane = |center: Vec3, scale: f32| Mat4::from_cols((right * scale).extend(0.0), normal.extend(0.0), (-up * scale).extend(0.0), center.extend(1.0));
+        receiver.model = plane(surface, 0.2);
+        caster.model = plane(surface * (1.0 + 0.045 / normal.dot(surface)), 0.055);
+        scene.draws = vec![receiver, caster];
+        scene.point_lights = vec![
+            ExtractedPointLight { position: Vec3::ZERO, range: 18.0, color: Vec3::ONE, intensity: 2.0 * surface.length_squared() },
+            // This light has priority for a shadow slot but cannot illuminate either mesh.
+            ExtractedPointLight { position: -surface.normalize() * 12.0, range: 1.0, color: Vec3::ONE, intensity: 5_000.0 },
+        ];
+        let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
+            let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+            assert_eq!((stats.local_lights_uploaded, stats.mesh_instances), (2, 1), "receiver at {surface:?}");
+            let pixels = output.readback_rgba8(&gpu).unwrap();
+            // Columns 47/48 cross the face blend. Row 19 samples the filtering footprint at the blocker edge.
+            let probes = [(18u32, 32u32), (44, 32), (47, 32), (48, 32), (51, 32), (77, 32), (47, 19), (48, 19)];
+            let green = probes.map(|(x, y)| {
+                ((y - 1)..=(y + 1)).map(|row| u32::from(pixels[((row * SIZE[0] + x) * 4 + 1) as usize])).sum::<u32>() as f32 / 3.0
+            });
+            (stats.shadow_instances, green)
+        };
+
+        scene.point_light_sources.iter_mut().for_each(|source| source.cast_shadows = false);
+        let (shadow_instances, lit) = render(&mut renderer, &scene);
+        assert_eq!(shadow_instances, 0);
+        assert!(lit.iter().all(|green| *green > 30.0), "receiver at {surface:?}, lit {lit:?}");
+        let retained = |sample: [f32; 8]| std::array::from_fn::<_, 8, _>(|i| sample[i] / lit[i]);
+
+        scene.point_light_sources[0].cast_shadows = true;
+        scene.draws.truncate(1);
+        let (shadow_instances, clear) = render(&mut renderer, &scene);
+        assert!(shadow_instances >= 2, "receiver at {surface:?} must cast across the face boundary");
+        let clear = retained(clear);
+        assert!(clear.iter().all(|green| (1.0 - green).abs() <= 0.08), "receiver at {surface:?}, unobstructed {clear:?}");
+
+        scene.draws.push(caster);
+        assert_eq!(scene.point_shadow_status(light, &scene.camera, true), crate::PointShadowStatus::Assigned(0));
+        let (shadow_instances, first_slot) = render(&mut renderer, &scene);
+        assert!(shadow_instances >= 2, "blocker at {surface:?} must cast across the face boundary");
+        scene.point_light_sources[1].cast_shadows = true;
+        assert_eq!(scene.point_shadow_status(light, &scene.camera, true), crate::PointShadowStatus::Assigned(1));
+        let (_, second_slot) = render(&mut renderer, &scene);
+
+        let blocked = retained(first_slot);
+        eprintln!("receiver at {surface:?}: lit {lit:?}, clear {clear:?}, atlas slot 0 {first_slot:?}, atlas slot 1 {second_slot:?}");
+        assert!(first_slot.iter().zip(second_slot).all(|(a, b)| (a - b).abs() <= 3.0), "point shadow changed across atlas slots at {surface:?}");
+        assert!(blocked[1..5].iter().all(|green| *green <= 0.60), "receiver at {surface:?}, occluded seam {blocked:?}");
+        assert!([blocked[0], blocked[5]].iter().all(|green| (1.0 - green).abs() <= 0.06), "receiver at {surface:?}, side controls {blocked:?}");
+        assert!(blocked[6..].iter().all(|green| (0.12..=0.96).contains(green)), "receiver at {surface:?}, blocker edge {blocked:?}");
+        assert!((blocked[6] - blocked[7]).abs() <= 0.10, "receiver at {surface:?}, penumbra differs across the seam {blocked:?}");
+    }
+}
+
+#[test]
 fn static_shadows_reuse_only_live_unchanged_depth_views() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);

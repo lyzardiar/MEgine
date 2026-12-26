@@ -5,10 +5,22 @@ use me_render::{DebugViewMode, ExtractedCamera, ExtractedScene, FrameTarget, Sce
 #[test]
 fn depth_view_wgsl_validates_forward_and_display_stages() {
     use me_gpu::wgpu::naga::{front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
-    let forward = concat!(include_str!("../src/shaders/pbr_forward.wgsl"), "\n", include_str!("../src/shaders/skin_palette.wgsl"));
-    for source in [forward, include_str!("../src/shaders/tonemap_agx.wgsl"), include_str!("../src/shaders/post_bloom_ssao.wgsl")] {
-        let module = wgsl::parse_str(source).expect("parse production WGSL");
-        Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module).expect("validate production WGSL");
+    let forward_compare = concat!(
+        include_str!("../src/shaders/pbr_forward.wgsl"), "\n", include_str!("../src/shaders/skin_palette.wgsl"), "\n",
+        include_str!("../src/shaders/pbr_point_shadow_compare.wgsl"),
+    );
+    let forward_gather = concat!(
+        include_str!("../src/shaders/pbr_forward.wgsl"), "\n", include_str!("../src/shaders/skin_palette.wgsl"), "\n",
+        include_str!("../src/shaders/pbr_point_shadow_gather.wgsl"),
+    );
+    for (label, source) in [
+        ("forward compare", forward_compare),
+        ("forward gather", forward_gather),
+        ("tonemap", include_str!("../src/shaders/tonemap_agx.wgsl")),
+        ("post", include_str!("../src/shaders/post_bloom_ssao.wgsl")),
+    ] {
+        let module = wgsl::parse_str(source).unwrap_or_else(|err| panic!("parse {label} WGSL: {err:?}"));
+        Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module).unwrap_or_else(|err| panic!("validate {label} WGSL: {err:?}"));
     }
 }
 

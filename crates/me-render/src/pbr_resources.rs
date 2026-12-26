@@ -55,7 +55,7 @@ pub(crate) struct GpuLocalLight {
     pub(crate) pos_range: [f32; 4],
     pub(crate) color_intensity: [f32; 4],
     pub(crate) dir_scale: [f32; 4],
-    pub(crate) offset_shadow: [f32; 4], // angle offset, shadow slot, spot depth bias or point bias scale, outer cosine
+    pub(crate) offset_shadow: [f32; 4], // angle offset, shadow slot, spot depth bias or point bias scale, point-light projection B coefficient or spot outer cosine
 }
 
 const _: () = assert!(std::mem::size_of::<GpuLocalLight>() == 64);
@@ -79,9 +79,23 @@ const _: () = {
 };
 
 const SHADOW_WGSL: &str = concat!(include_str!("shaders/shadow.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"));
-const PBR_FORWARD_WGSL: &str = concat!(include_str!("shaders/pbr_forward.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"));
+const PBR_FORWARD_COMPARE_WGSL: &str = concat!(
+    include_str!("shaders/pbr_forward.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"), "\n",
+    include_str!("shaders/pbr_point_shadow_compare.wgsl"),
+);
+const PBR_FORWARD_GATHER_WGSL: &str = concat!(
+    include_str!("shaders/pbr_forward.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"), "\n",
+    include_str!("shaders/pbr_point_shadow_gather.wgsl"),
+);
 const POST_BLOOM_SSAO_WGSL: &str = include_str!("shaders/post_bloom_ssao.wgsl");
 const TONEMAP_AGX_WGSL: &str = include_str!("shaders/tonemap_agx.wgsl");
+
+fn pbr_forward_wgsl(backend: wgpu::Backend) -> &'static str {
+    match backend {
+        wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 => PBR_FORWARD_GATHER_WGSL,
+        _ => PBR_FORWARD_COMPARE_WGSL,
+    }
+}
 
 fn mesh_vertex_layouts(skinned: bool) -> &'static [Option<wgpu::VertexBufferLayout<'static>>] {
     const MESH_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
@@ -192,14 +206,14 @@ impl SharedPipelines {
     }
 
     pub(crate) fn msaa4x_pipelines(&self, gpu: &GpuDevice) -> &Msaa4xPipelines {
-        self.msaa4x.get_or_init(|| Msaa4xPipelines::new(gpu, &self.pbr_bgl, PBR_FORWARD_WGSL))
+        self.msaa4x.get_or_init(|| Msaa4xPipelines::new(gpu, &self.pbr_bgl, pbr_forward_wgsl(gpu.caps.backend)))
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
         self.overdraw_pipelines.get_or_init(|| {
             let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("me-render-overdraw"),
-                source: wgpu::ShaderSource::Wgsl(PBR_FORWARD_WGSL.into()),
+                source: wgpu::ShaderSource::Wgsl(pbr_forward_wgsl(gpu.caps.backend).into()),
             });
             let layout = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
                 label: Some("me-render-overdraw-pl"),
@@ -263,7 +277,7 @@ impl SharedPipelines {
         });
         let pbr_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-pbr"),
-            source: wgpu::ShaderSource::Wgsl(PBR_FORWARD_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(pbr_forward_wgsl(gpu.caps.backend).into()),
         });
         let post_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-bloom-ssao"),
