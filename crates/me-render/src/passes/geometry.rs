@@ -1,5 +1,5 @@
 use super::*;
-use crate::pbr_resources::{LOCAL_SHADOW_FACES, MAX_CSM_CASCADES};
+use crate::pbr_resources::{LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, ShadowPassUniform};
 
 const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
 const FORWARD_BINDINGS: &[&str] = &[
@@ -65,6 +65,7 @@ pub(crate) struct ShadowPassNode {
     pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) reuse: crate::pbr_pipeline::shadow_cache::ShadowReuse,
     pub(crate) cascade_count: usize,
+    pub(crate) dir_shadow_vps: [[[f32; 4]; 4]; MAX_CSM_CASCADES],
     pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
     pub(crate) local_face_counts: [usize; MAX_LOCAL_SHADOWS],
@@ -177,8 +178,13 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
         if ctx.node.exec_step == 0 && self.reuse.sun.as_ref() == Some(shadow_view) {
             reused = self.cascade_count;
         } else {
+            let vp_bufs = &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count];
+            for (buffer, &light_vp) in vp_bufs.iter().zip(&self.dir_shadow_vps) {
+                let vp = ShadowPassUniform { light_vp };
+                ctx.gpu.queue.write_buffer(buffer, 0, bytemuck::bytes_of(&vp));
+            }
             self.render_shadow_target(
-                ctx, shadow_view, &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count],
+                ctx, shadow_view, vp_bufs,
                 (self.cascade_count == 4).then_some((2, (self.shadow_size / 2).max(1))),
                 "shadow_csm_pass", "shadow_csm_depth", None, &mut totals,
             );

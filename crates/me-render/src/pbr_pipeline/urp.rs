@@ -218,13 +218,6 @@ impl SceneRenderer {
             && !self.gpu.caps.is_software;
         let msaa_samples = if msaa_4x { 4 } else { 1 };
         let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, [width, height], dir_light.direction, urp.shadow_distance, dir_light.shadow_distance, size, draw_count)).unwrap_or_default();
-        for c in 0..csm.cascade_count {
-            self.gpu.queue.write_buffer(
-                &pipelines.dir_shadow_vp_bufs[c],
-                0,
-                bytemuck::bytes_of(&ShadowPassUniform { light_vp: csm.light_vps[c] }),
-            );
-        }
 
         let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
         let gpu_lights = local_lights.as_ref().map(|lights| lights.gpu_lights()).unwrap_or_default();
@@ -585,6 +578,7 @@ impl SceneRenderer {
                 shadow_id,
                 reuse,
                 cascade_count: csm.cascade_count,
+                dir_shadow_vps: csm.light_vps,
                 shadow_size,
                 local_shadow_ids,
                 local_face_counts,
