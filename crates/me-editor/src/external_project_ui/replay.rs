@@ -194,21 +194,31 @@ impl Replay {
     }
 }
 
+#[cfg(test)]
+const NATIVE_PICKER_SCENE: &str = "assets/scenes/Main.mscene.ron";
+
+#[cfg(test)]
+fn native_picker_fixture() -> (me_project::StagingDir, PathBuf) {
+    use std::fs;
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit/scene-tests");
+    fs::create_dir_all(&base).unwrap();
+    let fixture = me_project::StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let destination = fixture.path().join("other");
+    fs::create_dir_all(fixture.path().join("assets")).unwrap();
+    fs::create_dir_all(destination.join("assets/scenes")).unwrap();
+    crate::scene_document::save_scene_document(&destination.join(NATIVE_PICKER_SCENE), NATIVE_PICKER_SCENE, &crate::canvas_ops::new_2d_template()).unwrap();
+    fs::write(destination.join(me_project::PROJECT_FILE), format!(r#"(name: "Other", engine_version: "1.0.0", startup_scene: "{NATIVE_PICKER_SCENE}")"#)).unwrap();
+    (fixture, destination)
+}
+
 #[test]
 fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Result<(), String> {
     use crate::state::ActiveModal;
     use std::fs;
-    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
-    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/editor-audit/scene-tests/native-{nonce}"));
-    fs::create_dir_all(root.join("assets")).unwrap();
-    let root = root.canonicalize().unwrap();
-    let destination = root.join("other");
-    let file = "assets/scenes/Main.mscene.ron";
-    fs::create_dir_all(destination.join("assets/scenes")).unwrap();
-    crate::scene_document::save_scene_document(&destination.join(file), file, &crate::canvas_ops::new_2d_template()).unwrap();
-    fs::write(destination.join("meproject.ron"), format!(r#"(name: "Other", engine_version: "1.0.0", startup_scene: "{file}")"#)).unwrap();
+    let (fixture, destination) = native_picker_fixture();
+    let root = fixture.path();
     let mut app = crate::build_editor_app(true);
-    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut state = EditorState::for_project(root.to_path_buf(), root.join("assets"));
     state.external_projects = State::with_registry(Registry::memory());
     state.new_2d_scene(&mut app);
     state.spawn_gameobject("empty", None, &mut app);
@@ -229,10 +239,17 @@ fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Resu
     replay.click("SceneLeaveDiscard")?;
     let next = poll_effect(&mut replay.state, None).ok_or("project switch was not resumed")?;
     assert!(me_project::same_directory(&next.state.project_root, &destination));
-    assert_eq!(next.state.active_scene_path, Some(destination.join(file)));
+    assert_eq!(next.state.active_scene_path, Some(destination.join(NATIVE_PICKER_SCENE)));
     assert!(next.state.profiler_recording && !next.state.profiler_start_pending);
+    Ok(())
+}
 
-    let mut next = native::prepare(&mut replay.state, &destination, false).ok_or("native project switch could not be prepared")?;
+#[test]
+fn native_picker_starts_profiler_on_first_drawable_panel() -> Result<(), String> {
+    let (fixture, destination) = native_picker_fixture();
+    let root = fixture.path();
+    let mut state = EditorState::for_project(root.to_path_buf(), root.join("assets"));
+    let mut next = native::prepare(&mut state, &destination, false).ok_or("native project switch could not be prepared")?;
     assert!(!crate::dock_host::panel_visible(&next.state, "profiler"));
     assert!(!next.state.profiler_recording && next.state.profiler_start_pending);
     next.state.start_pending_profiler(false);
