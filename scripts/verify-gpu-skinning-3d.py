@@ -75,6 +75,14 @@ def verify_probes(f0, f30, direct, check):
         r, g, b = rgb
         return g > r + 50 and b > r + 50
 
+    def srgb_to_linear(channel):
+        value = channel / 255
+        return value / 12.92 if value <= 0.04045 else ((value + 0.055) / 1.055) ** 2.4
+
+    def linear_cyan(rgb):
+        r, g, b = map(srgb_to_linear, rgb)
+        return min(g, b) - r > 50 / 255
+
     def dark(value, ref):
         return value <= 0.65 * ref
 
@@ -82,12 +90,22 @@ def verify_probes(f0, f30, direct, check):
         return abs(value - ref) <= 0.12 * ref
 
     samples = [(f0.getpixel(point), f30.getpixel(point)) for _, point in PROBES]
-    a, b, rest, _, _, _, ref = samples
-    ref0, ref30 = map(luma, ref)
+    a, *_, ref = samples
+    prod_ref = list(map(luma, ref))
+    ref0, ref30 = prod_ref
     # Retain the production images and require the shadow to be visible there.
     # Test its contrast in direct light, isolated from additive environment terms.
     sun = [tuple(direct[i].getpixel(point) for i in (0, 30)) for _, point in PROBES]
     sun_ref = list(map(luma, sun[-1]))
+
+    def cyan_pair(index, expected):
+        for frame, present in enumerate(expected):
+            production, directional = samples[index][frame], sun[index][frame]
+            if linear_cyan(production) != present or cyan(directional) != present:
+                return False
+            if not present and (not lit(luma(production), prod_ref[frame]) or not lit(luma(directional), sun_ref[frame])):
+                return False
+        return True
 
     def shadow_pair(index, expected):
         for frame, is_shadow in enumerate(expected):
@@ -105,8 +123,8 @@ def verify_probes(f0, f30, direct, check):
 
     results = [
         red(a[0]) and red(a[1]),
-        not cyan(b[0]) and cyan(b[1]),
-        cyan(rest[0]) and not cyan(rest[1]),
+        cyan_pair(1, (False, True)),
+        cyan_pair(2, (True, False)),
         shadow_pair(3, (True, True)),
         shadow_pair(4, (False, True)),
         shadow_pair(5, (True, False)),

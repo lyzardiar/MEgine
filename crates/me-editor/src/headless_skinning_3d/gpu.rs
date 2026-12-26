@@ -234,9 +234,24 @@ fn directional_shadow(values: [f64; 2], ground: [f64; 2], expected: [bool; 2]) -
     })
 }
 
+fn cyan_pose(color: [u8; 4], sun: [u8; 4], depths: [f32; 2], surface: f32, occupied: bool) -> bool {
+    // ACES compresses bright sRGB differences. Check display-linear chroma in
+    // the production capture and the original byte contrast in isolated light.
+    let linear = |byte| {
+        let x = f64::from(byte) / 255.0;
+        if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+    };
+    let cyan = linear(color[1].min(color[2])) - linear(color[0]) > 50.0 / 255.0;
+    let direct_cyan = sun[1].min(sun[2]).saturating_sub(sun[0]) > 50;
+    cyan == occupied && direct_cyan == occupied && if occupied {
+        on_receiver(depths, surface)
+    } else {
+        depths.into_iter().all(|z| z > surface + 3.0 / 65535.0)
+    }
+}
+
 fn probes(scene: &ExtractedScene, f0: &Frame, f30: &Frame, direct: [&Frame; 2], report: &mut Report) {
     let red = |[r, g, b, _]: [u8; 4]| r.saturating_sub(g) > 60 && r.saturating_sub(b) > 60;
-    let cyan = |[r, g, b, _]: [u8; 4]| g.saturating_sub(r) > 50 && b.saturating_sub(r) > 50;
     let luma = |[r, g, b, _]: [u8; 4]| f64::from(r) * 0.2126 + f64::from(g) * 0.7152 + f64::from(b) * 0.0722;
     let ground = [f0, f30].map(|frame| luma(frame.color.get_pixel(320, 266).0));
     let sun_ground = direct.map(|frame| luma(frame.color.get_pixel(320, 266).0));
@@ -260,12 +275,15 @@ fn probes(scene: &ExtractedScene, f0: &Frame, f30: &Frame, direct: [&Frame; 2], 
         let sun_depth = direct.map(read_depth);
         let sun_rgb = direct.map(|frame| frame.color.get_pixel(x, y).0);
         let sun = sun_rgb.map(luma);
-        let receiver = (projection[0] - x as f32).abs() <= 1.0 && (projection[1] - y as f32).abs() <= 1.0
-            && on_receiver(device_depth, p.z / p.w) && on_receiver(sun_depth, p.z / p.w);
+        let aligned = (projection[0] - x as f32).abs() <= 1.0 && (projection[1] - y as f32).abs() <= 1.0;
+        let receiver = aligned && on_receiver(device_depth, p.z / p.w) && on_receiver(sun_depth, p.z / p.w);
         let pass = match index {
             0 => red(a) && red(b),
-            1 => !cyan(a) && cyan(b),
-            2 => cyan(a) && !cyan(b),
+            1 | 2 => aligned && (0..2).all(|i| {
+                let occupied = (index == 1) == (i == 1);
+                cyan_pose([a, b][i], sun_rgb[i], [device_depth[i], sun_depth[i]], p.z / p.w, occupied)
+                    && (occupied || (lit(l[i], ground[i]) && lit(sun[i], sun_ground[i])))
+            }),
             3..=5 => {
                 let expected = [[true, true], [false, true], [true, false]][index - 3];
                 receiver && directional_shadow(sun, sun_ground, expected) && (0..2).all(|i| {
@@ -278,6 +296,21 @@ fn probes(scene: &ExtractedScene, f0: &Frame, f30: &Frame, direct: [&Frame; 2], 
             "directional_rgba": sun_rgb, "directional_luma": sun, "directional_ground_luma": sun_ground, "directional_depth": sun_depth,
             "specified_world": world, "world_projected_pixel": projection, "world_projected_depth": p.z / p.w, "gpu_depth": device_depth}));
     }
+}
+
+#[test]
+fn skin_cyan_pose_requires_both_colors_and_matching_depth() {
+    let bar = [187, 228, 233, 255];
+    let sun = [117, 191, 199, 255];
+    let ground = [230, 233, 237, 255];
+    let z = 0.992;
+    assert!(cyan_pose(bar, sun, [z; 2], z, true));
+    assert!(cyan_pose(ground, ground, [0.995; 2], z, false));
+    assert!(!cyan_pose(ground, sun, [z; 2], z, true));
+    assert!(!cyan_pose(bar, ground, [z; 2], z, true));
+    assert!(!cyan_pose(bar, sun, [z, 0.995], z, true));
+    assert!(!cyan_pose(ground, ground, [z, 0.995], z, false));
+    assert!(!cyan_pose(bar, sun, [0.995; 2], z, false));
 }
 
 #[test]

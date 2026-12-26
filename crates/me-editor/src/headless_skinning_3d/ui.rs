@@ -29,10 +29,16 @@ fn tree(editor: &mut Replay, [w, h]: [u32; 2]) -> UiTree {
     crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut editor.app, &editor.state, w as f32, h as f32)
 }
 
-fn capture(editor: &mut Replay, tree: &UiTree, size: [u32; 2], output: &Path, name: &str, report: &mut Report) -> Result<Vec<u8>> {
+struct UiCapture {
+    rgba: Vec<u8>,
+    preview_clear: Option<[u8; 4]>,
+}
+
+fn capture(editor: &mut Replay, tree: &UiTree, size: [u32; 2], output: &Path, name: &str, report: &mut Report) -> Result<UiCapture> {
     let target = OffscreenCaptureTarget::new(&editor.gpu, size[0], size[1]);
     let paint = editor.compositor.collect_ui_paint(tree);
     let (scene, preview, game) = editor.compositor.prepare_views(&mut editor.app, &mut editor.state, &paint);
+    let preview_clear = preview.as_ref().map(|(scene, _, _)| scene.camera.clear_color.map(|c| (c.clamp(0.0, 1.0) * 255.0).round() as u8));
     let views: Vec<_> = [scene.as_ref(), preview.as_ref(), game.as_ref()].into_iter().enumerate()
         .filter_map(|(id, slot)| slot.map(|(scene, w, h)| (id as u32, scene, *w, *h))).collect();
     editor.compositor.render_frame(&views, crate::overlay_cfg(&editor.app, &editor.state), false, &paint, &target.view, size);
@@ -40,11 +46,12 @@ fn capture(editor: &mut Replay, tree: &UiTree, size: [u32; 2], output: &Path, na
     let rgba = target.readback_rgba8(&editor.gpu)?;
     image::save_buffer(&path, &rgba, size[0], size[1], image::ColorType::Rgba8)?;
     report.evidence.insert(name.into(), json!({"path": path, "nodes": tree.iter().count(), "viewports": views.iter().map(|(id, _, w, h)| [*id, *w, *h]).collect::<Vec<_>>()}));
-    Ok(rgba)
+    Ok(UiCapture { rgba, preview_clear })
 }
 
-fn check_preview_frame(report: &mut Report, id: &str, tree: &UiTree, size: [u32; 2], rgba: &[u8]) -> Result {
+fn check_preview_frame(report: &mut Report, id: &str, tree: &UiTree, size: [u32; 2], frame: &UiCapture) -> Result {
     let rect = find_named_rect(tree, "MaterialPreviewViewport").ok_or("missing preview")?;
+    let clear = frame.preview_clear.ok_or("missing preview scene")?;
     let [x, y, w, h] = [rect.x, rect.y, rect.width, rect.height].map(|v| v.round() as u32);
     if x + w > size[0] || y + h > size[1] { return Err("preview exceeds capture bounds".into()); }
     let mut bounds = [w, h, 0, 0];
@@ -52,13 +59,13 @@ fn check_preview_frame(report: &mut Report, id: &str, tree: &UiTree, size: [u32;
     for row in 0..h {
         for col in 0..w {
             let start = (((y + row) * size[0] + x + col) * 4) as usize;
-            if rgba[start..start + 3].iter().all(|&c| c < 32) { continue; }
+            if frame.rgba[start..start + 4] == clear { continue; }
             bounds = [bounds[0].min(col), bounds[1].min(row), bounds[2].max(col), bounds[3].max(row)];
             pixels += 1;
         }
     }
     report.check(id, pixels > 500 && bounds[0] >= 2 && bounds[1] >= 2 && bounds[2] + 2 < w && bounds[3] + 2 < h,
-        json!({"viewport": [x, y, w, h], "foreground_bounds": bounds, "pixels": pixels}));
+        json!({"viewport": [x, y, w, h], "clear_rgba": clear, "foreground_bounds": bounds, "pixels": pixels}));
     Ok(())
 }
 
@@ -102,8 +109,8 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
         && visible(&material, "GlbPreviewMat_0") && visible(&material, "GlbSaveMat_0")
         && preview.draws.first().is_some_and(|draw| draw.mesh_id == 1 && draw.skin.is_none() && draw.base_color == [1.0; 4]),
         json!({"mesh": preview.draws.first().map(|draw| draw.mesh_id)}));
-    let rgba = capture(editor, &material, WIDE, output, "ui-06-glb-material-preview-1600x900.png", report)?;
-    check_preview_frame(report, "ui-material-preview-frame", &material, WIDE, &rgba)?;
+    let frame = capture(editor, &material, WIDE, output, "ui-06-glb-material-preview-1600x900.png", report)?;
+    check_preview_frame(report, "ui-material-preview-frame", &material, WIDE, &frame)?;
     crate::inspector_skinned_3d::preview_command(&mut editor.state, "PreviewMode_Mesh");
     crate::inspector_skinned_3d::preview_command(&mut editor.state, "GlbTab_2");
     crate::inspector_skinned_3d::preview_command(&mut editor.state, "GlbClipRow_1");
@@ -111,8 +118,8 @@ pub(super) fn importer(editor: &mut Replay, model: &Path, output: &Path, report:
     let wide = tree(editor, WIDE);
     report.check("ui-importer-animation", rig && visible(&wide, "Slider_GlbPrevTime") && title(&wide, 1)
         && label(&wide, "Bend90") && label(&wide, "0.50s / 1.00s"), json!({"rig": rig, "preview": title(&wide, 1)}));
-    let rgba = capture(editor, &wide, WIDE, output, "ui-01-glb-importer-anim-preview-1600x900.png", report)?;
-    check_preview_frame(report, "ui-importer-bent-frame", &wide, WIDE, &rgba)?;
+    let frame = capture(editor, &wide, WIDE, output, "ui-01-glb-importer-anim-preview-1600x900.png", report)?;
+    check_preview_frame(report, "ui-importer-bent-frame", &wide, WIDE, &frame)?;
 
     let size = [880, 640];
     layout(editor, size, 200.0, "scene_view", "project");
@@ -162,27 +169,31 @@ fn scene_picking(editor: &mut Replay, output: &Path, report: &mut Report) -> Res
     let saved = (state.cam_yaw, state.cam_pitch, state.cam_target, state.cam_distance, state.scene_is_iso, state.show_gizmos);
     (state.cam_yaw, state.cam_pitch, state.cam_target, state.cam_distance, state.scene_is_iso, state.show_gizmos) = (0.0, 0.0, Vec3::new(0.0, 0.55, 0.0), 3.1, true, false);
     let mut input = EditorInputController::default();
-    let mut click = |x, y, button| -> Result<Option<String>> {
+    let limit = editor.gpu.device.limits().max_texture_dimension_2d;
+    let mut click = |x, y, button| -> Result<(Option<String>, [u32; 2])> {
         let scene = tree(editor, WIDE);
         let rect = find_named_rect(&scene, "scene_view").ok_or("missing Scene viewport")?;
-        let camera = editor.state.build_scene_camera(rect.width / rect.height);
-        let ndc = (camera.proj * camera.view).project_point3(Vec3::new(x, y, 0.2));
+        let size = crate::game_input::viewport_dimensions(&editor.app.world, [rect.width, rect.height]).map(|side| side.min(limit));
+        let scene_view = crate::viewport_scene::build_mesh_pick_scene(&editor.app, &editor.state, rect.width / rect.height);
+        let camera = scene_view.frame_camera(size, limit).ok_or("missing Scene frame camera")?;
+        let ndc = camera.view_proj.project_point3(Vec3::new(x, y, 0.2));
         input.cursor_px = [rect.x + (ndc.x + 1.0) * rect.width * 0.5, rect.y + (1.0 - ndc.y) * rect.height * 0.5];
         for event in [ElementState::Pressed, ElementState::Released] {
             input.handle_mouse_button(button, event, &scene, &mut editor.state, &mut editor.app, Some(&mut editor.compositor.scene_renderer));
         }
-        Ok(editor.state.selected.and_then(|e| editor.app.world.get::<me_scene::SceneName>(e)).map(|n| n.0.clone()))
+        Ok((editor.state.selected.and_then(|e| editor.app.world.get::<me_scene::SceneName>(e)).map(|n| n.0.clone()), size))
     };
-    let vacant = click(2.1, 0.2, MouseButton::Left)?;
-    let rest = click(-0.9, 0.2, MouseButton::Left)?;
-    let corner = click(0.75, 0.9, MouseButton::Left)?;
-    let bent = click(1.5, 0.9, MouseButton::Left)?;
+    let (vacant, _) = click(2.1, 0.2, MouseButton::Left)?;
+    let (rest, _) = click(-0.9, 0.2, MouseButton::Left)?;
+    let (corner, _) = click(0.75, 0.9, MouseButton::Left)?;
+    let (bent, _) = click(1.5, 0.9, MouseButton::Left)?;
     report.check("ui-f30-scene-pick", vacant.is_none() && rest.as_deref() == Some("Arm_Rest") && corner.is_none() && bent.as_deref() == Some("Arm_Bent"),
         json!({"vacant": vacant, "rest": rest, "empty_corner": corner, "bent": bent}));
-    let selected = click(1.5, 0.9, MouseButton::Right)?;
+    let (selected, target_size) = click(1.5, 0.9, MouseButton::Right)?;
     let hit = editor.state.scene_ctx_hit.filter(|(e, _)| Some(*e) == editor.state.selected).map(|(_, p)| p);
     report.check("ui-f30-scene-menu", editor.state.open_menu == OpenMenu::SceneContext && selected.as_deref() == Some("Arm_Bent")
-        && hit.is_some_and(|p| p.abs_diff_eq(Vec3::new(1.5, 0.9, 0.2), 1e-3)), json!({"selected": selected, "point": hit.map(|p| p.to_array())}));
+        && hit.is_some_and(|p| p.abs_diff_eq(Vec3::new(1.5, 0.9, 0.2), 1e-3)),
+        json!({"selected": selected, "point": hit.map(|p| p.to_array()), "open_menu": format!("{:?}", editor.state.open_menu), "target_size": target_size}));
     editor.state.close_menus();
     editor.state.show_gizmos = true;
     let scene = tree(editor, WIDE);
@@ -221,8 +232,8 @@ pub(super) fn play(editor: &mut Replay, output: &Path, report: &mut Report) -> R
         _ => None,
     }).collect::<Vec<_>>().join(" ");
     report.check("ui-f30-posed-bounds", bounds == "Skinned World AABB: C(1.10,0.60,0.00) Sz(1.20,1.20,0.40)", json!(bounds));
-    let rgba = capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report)?;
-    check_preview_frame(report, "ui-f30-bent-frame", &tree, WIDE, &rgba)?;
+    let frame = capture(editor, &tree, WIDE, output, "ui-02-multi-instance-f30-and-telemetry-1600x900.png", report)?;
+    check_preview_frame(report, "ui-f30-bent-frame", &tree, WIDE, &frame)?;
     scene_picking(editor, output, report)
 }
 
@@ -249,8 +260,8 @@ pub(super) fn animator(editor: &mut Replay, output: &Path, report: &mut Report) 
         json!({"name": meta.name, "vertices": meta.vertex_count, "triangles": meta.triangle_count, "bytes": meta.vram_bytes}));
     report.check("ui-animator-binding", visible(&tree, "Pick_AnimStateMotion3D") && label(&tree, "ActiveBend")
         && label(&tree, "Bend90") && label(&tree, "bob/spin suppressed"), json!({"motion": crate::animator_skin3d_ext::motion(&editor.state, &editor.app, bent)}));
-    let rgba = capture(editor, &tree, size, output, "ui-03-animator-clip-binding-1280x720.png", report)?;
-    check_preview_frame(report, "ui-skin-preview-frame", &tree, size, &rgba)
+    let frame = capture(editor, &tree, size, output, "ui-03-animator-clip-binding-1280x720.png", report)?;
+    check_preview_frame(report, "ui-skin-preview-frame", &tree, size, &frame)
 }
 
 pub(super) fn invalid(editor: &mut Replay, output: &Path, report: &mut Report) -> Result {
