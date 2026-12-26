@@ -546,6 +546,12 @@ impl EditorState {
                 self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
                 self.scene_disk_revision = Some((path.clone(), revision));
                 self.scene_meta_identity = Some((path.clone(), read_scene_meta_identity(&path, &relative)));
+                if self.active_scene_path.is_none() && self.legacy_scene_source.take().is_some() {
+                    // Rebind the authored environment without clearing the viewport preview.
+                    crate::preview_lighting::set_scene_environment(self, me_render::SceneEnvironment::default(), 1.0);
+                    self.apply_project_environment_for_scene(&path, None);
+                    self.log("WARN", save_as::LEGACY_NOTICE.join(" "));
+                }
                 self.active_scene_path = Some(path);
                 self.clear_scene_save_conflict();
                 self.scene_dirty = false;

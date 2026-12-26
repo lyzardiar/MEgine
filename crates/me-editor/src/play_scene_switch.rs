@@ -9,11 +9,49 @@ pub(crate) fn begin(state: &mut crate::state::EditorState, world: &mut World, pr
         Ok(list) => {
             let mut runtime_scripts = scripts.clone();
             runtime_scripts.project_root = project.root.clone();
-            let path = state.active_scene_path.as_ref().and_then(|path| path.strip_prefix(&project.root).or_else(|_| path.strip_prefix(&state.project_root)).ok())
-                .map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
+            let path = match state.active_scene_path.as_deref() {
+                Some(path) => path.strip_prefix(&project.root).or_else(|_| path.strip_prefix(&state.project_root)).ok(),
+                None => state.legacy_scene_source.as_deref().and_then(|path| path.strip_prefix(&project.root).ok()),
+            }.map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
             me_scene::scene_switch::begin(world, list.catalog, &path, runtime_scripts, state.asset_index_revision);
         }
         Err(error) => state.log("ERR", error.to_string()),
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn play_scene_identity_distinguishes_imported_native_unsaved_and_external_scenes() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().join("project");
+    let assets = root.join("assets");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::write(root.join(me_project::PROJECT_FILE), r#"(name: "Scene identity", engine_version: "2.0.0", startup_scene: "assets/Main.mscene")"#).unwrap();
+    std::fs::write(assets.join("Main.mscene"), r#"{"world":{"entities":[]}}"#).unwrap();
+    let project = me_project::Project::open(&root).unwrap();
+    let mut state = crate::state::EditorState::for_project(project.root.clone(), project.assets.clone());
+    let scripts = me_script::ScriptSessionOptions::editor(&project.root, None);
+    let legacy = project.assets.join("Main.mscene");
+    let standalone = project.assets.join("Exterior.mscene");
+    let native = project.assets.join("Native.mscene.ron");
+    let external = stage.path().canonicalize().unwrap().join("External.mscene");
+    for (document, source, expected_name, expected_path, expected_index) in [
+        (None, Some(legacy.clone()), "Main", "assets/Main.mscene", Some(0)),
+        (None, Some(standalone), "Exterior", "assets/Exterior.mscene", None),
+        (Some(native), Some(legacy), "Native", "assets/Native.mscene.ron", None),
+        (None, None, "", "", None),
+        (None, Some(external), "", "", None),
+    ] {
+        state.active_scene_path = document.clone();
+        state.legacy_scene_source = source.clone();
+        let mut world = World::new();
+        begin(&mut state, &mut world, &project, &scripts);
+        let current = &world.resource::<me_script::SceneSwitchQueue>().current;
+        assert_eq!(current.name, expected_name);
+        assert_eq!(current.path, expected_path);
+        assert_eq!(current.build_index, expected_index);
+        assert_eq!(state.active_scene_path, document);
+        assert_eq!(state.legacy_scene_source, source);
     }
 }
 

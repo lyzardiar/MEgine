@@ -72,6 +72,88 @@ fn lk09_editor_save_preserves_legacy_ron_and_existing_sidecar() {
 }
 
 #[test]
+fn imported_native_copy_rebinds_authored_environment_after_publication() {
+    use crate::{preview_lighting, scene_ops::EnvironmentHdr};
+
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit");
+    fs::create_dir_all(&artifacts).unwrap();
+    let stage = me_project::StagingDir::new(&artifacts).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    let assets = root.join("assets");
+    let scenes = assets.join("scenes");
+    let scoped = assets.join("scoped");
+    fs::create_dir_all(&scenes).unwrap();
+    let settings = scoped.join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let project_environment = "(ambient_intensity: 0.375)";
+    fs::write(&settings, project_environment).unwrap();
+
+    let source = scenes.join("Legacy.mscene");
+    let authored = r#"{"texture":"sky.hdr","ambient_intensity":0.75,"hdr_sun_exclusion":{"center_uv":[0.25,0.5],"radius_deg":1.0}}"#;
+    let document = format!(r#"{{"world":{{"entities":[{{"name":"Environment","components":{{"EnvironmentLight":{authored}}}}}]}}}}"#);
+    fs::write(&source, &document).unwrap();
+    let environment: me_project::LegacyEnvironment = serde_json::from_str(authored).unwrap();
+    let preview = assets.join("Preview.hdr");
+    let occupied = scenes.join("Occupied.mscene.ron");
+    fs::write(&occupied, b"existing destination").unwrap();
+
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root.clone(), assets.clone());
+    let notice = save_as::LEGACY_NOTICE.join(" ");
+    let warning_count = |state: &EditorState| state.console_logs.iter().filter(|entry| entry.level == "WARN" && entry.message == notice).count();
+    for (destination, project_scoped) in [(scoped.join("Copy.mscene.bin"), true), (scenes.join("Legacy_2.mscene.ron"), false)] {
+        state.new_2d_scene(&mut app);
+        state.active_scene_name = "Legacy.mscene".into();
+        state.legacy_scene_source = Some(source.clone());
+        let (authored_environment, fog_alpha) = me_scene::legacy_environment::scene_environment(Some(&environment));
+        preview_lighting::set_scene_environment(&mut state, authored_environment, fog_alpha);
+        state.set_environment_hdr(EnvironmentHdr::Legacy { asset_root: assets.clone(), environment: environment.clone() }, None);
+        preview_lighting::record_hdr_override(&mut state, &mut app, preview.clone());
+        state.scene_dirty = true;
+
+        let previous_warnings = warning_count(&state);
+        assert!(!state.try_save_scene_to(&mut app, Some(occupied.clone()), None));
+        assert!(!state.try_save_scene_to(&mut app, Some(source.clone()), None));
+        assert!(!state.try_save_scene_to(&mut app, Some(root.join("Other.mscene.ron")), None));
+        assert_eq!(warning_count(&state), previous_warnings);
+        assert_eq!(fs::read(&occupied).unwrap(), b"existing destination");
+        assert!(!root.join("Other.mscene.ron").exists());
+        assert!(state.active_scene_path.is_none() && state.scene_dirty);
+        assert_eq!(state.legacy_scene_source.as_deref(), Some(source.as_path()));
+        assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Legacy { environment, .. }
+            if environment.validated_hdr_sun_exclusion() == Ok(Some(([0.25, 0.5], 1.0)))));
+
+        if project_scoped {
+            assert!(state.try_save_scene_to(&mut app, Some(destination.clone()), None));
+        } else {
+            let open_target = scenes.join("Legacy.mscene.ron");
+            assert!(state.try_save_scene_before_open(&mut app, &open_target));
+            assert!(!open_target.exists());
+        }
+        assert_eq!(state.active_scene_path.as_deref(), Some(destination.as_path()));
+        assert!(state.legacy_scene_source.is_none() && !state.scene_dirty);
+        assert_eq!(warning_count(&state), previous_warnings + 1);
+        assert!(state.environment_hdr_pending);
+        assert_eq!(preview_lighting::hdr_override(&state), Some(preview.as_path()));
+        assert!(preview_lighting::command(&mut state, &mut app, "RenderPreviewUndo"));
+        assert!(preview_lighting::hdr_override(&state).is_none());
+        let saved_environment = preview_lighting::scene_environment(&state);
+        if project_scoped {
+            assert_eq!(saved_environment.0.ambient_intensity, 0.375);
+            assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Project { root, .. } if root == &scoped));
+        } else {
+            assert_eq!(saved_environment.0, me_render::SceneEnvironment::default());
+            assert!(matches!(state.scene_environment_hdr, EnvironmentHdr::Studio));
+        }
+
+        state.try_load_mscene_path_into_viewport(&destination, &mut app, None).unwrap();
+        assert_eq!(preview_lighting::scene_environment(&state), saved_environment);
+        assert_eq!(fs::read(&source).unwrap(), document.as_bytes());
+        assert_eq!(fs::read(&settings).unwrap(), project_environment.as_bytes());
+    }
+}
+
+#[test]
 fn relative_joint_legacy_normalization_replay() {
     use crate::{state::EditorLayout, theme_ext::build_ide_theme, workspace::build_editor_ui_tree};
     use me_ui::WidgetKind;

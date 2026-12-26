@@ -8,9 +8,9 @@ use winit::keyboard::{KeyCode, ModifiersState};
 
 const PAGE: usize = 3;
 pub(crate) const LEGACY_NOTICE: [&str; 3] = [
-    "The original .mscene file is kept.",
-    "The native copy cannot restore legacy environment settings",
-    "or runtime mesh and texture bindings.",
+    "The original .mscene stays on disk.",
+    "Imported meshes and textures may be missing on reopen.",
+    "The copy uses the destination scene environment.",
 ];
 
 pub(crate) struct Draft {

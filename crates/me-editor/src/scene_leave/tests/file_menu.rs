@@ -154,10 +154,10 @@ fn file_open_saves_imported_copy_without_reusing_the_selected_path() {
         let copy_meta = me_asset::AssetMeta::sidecar_path(&copy);
         let meta_bytes = fs::read(&copy_meta).unwrap();
         assert_eq!(me_scene::format::load_scene_ron(&copy).unwrap().name, "Imported: Lobby");
+        assert!(editor.state.legacy_scene_source.is_none());
 
         if remove_target {
             assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
-            assert_eq!(editor.state.legacy_scene_source.as_ref(), Some(&source));
             assert!(editor.state.console_logs.iter().any(|entry| entry.level == "ERR"
                 && entry.message.starts_with("Open ") && entry.message.contains("Imported.mscene.ron")));
             let saved = me_scene::format::load_scene_ron(&copy).unwrap();
@@ -170,7 +170,6 @@ fn file_open_saves_imported_copy_without_reusing_the_selected_path() {
             assert_eq!(me_scene::format::load_scene_ron(&copy).unwrap().entities.len(), saved.entities.len() + 1);
         } else {
             assert_eq!(editor.state.active_scene_path.as_ref(), Some(&target));
-            assert!(editor.state.legacy_scene_source.is_none());
             assert_eq!(fs::read(&target).unwrap(), target_bytes);
         }
     }

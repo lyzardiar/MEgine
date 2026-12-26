@@ -1,7 +1,7 @@
 use super::*;
 use crate::{control_actions::{click_asset, handle_unity_command}, controls::EditorInputController};
 use me_scene::{SceneName, TransactionLog};
-use std::{fs, path::Path, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs, path::Path};
 use winit::event::{ElementState, MouseButton};
 
 mod animation_drafts;
@@ -13,22 +13,22 @@ struct Editor {
     state: EditorState,
     app: App,
     input: EditorInputController,
+    _stage: me_project::StagingDir,
 }
 
 impl Editor {
     fn dirty() -> Self {
-        let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!(
-            "../../tmp/docs-artifacts/editor-audit/scene-tests/{}-{nonce}", std::process::id()
-        ));
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-audit/scene-tests");
+        fs::create_dir_all(&parent).unwrap();
+        let stage = me_project::StagingDir::new(&parent).unwrap();
+        let root = stage.path().canonicalize().unwrap();
         fs::create_dir_all(root.join("assets/scenes")).unwrap();
-        let root = root.canonicalize().unwrap();
         let mut state = EditorState::for_project(root.clone(), root.join("assets"));
         let mut app = crate::build_editor_app(true);
         state.new_2d_scene(&mut app);
         state.spawn_gameobject("empty", None, &mut app);
         assert!(state.scene_dirty && state.selected.is_some());
-        Self { state, app, input: EditorInputController::default() }
+        Self { state, app, input: EditorInputController::default(), _stage: stage }
     }
 
     fn action(&mut self, id: &str) {
@@ -481,6 +481,7 @@ fn legacy_save_shows_conversion_notice_and_protects_both_existing_files() {
     assert!(!copy.exists());
     editor.key(KeyCode::Escape, ModifiersState::empty());
     assert!(editor.state.scene_dirty && editor.state.active_scene_path.is_none());
+    assert_eq!(editor.state.legacy_scene_source.as_ref(), Some(&source));
 
     editor.action("SaveSceneAsBtn");
     editor.key(KeyCode::Enter, ModifiersState::empty());
@@ -490,7 +491,7 @@ fn legacy_save_shows_conversion_notice_and_protects_both_existing_files() {
     editor.action("SaveSceneBtn");
     editor.click("SceneSaveAsCreate");
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
-    assert_eq!(editor.state.legacy_scene_source.as_ref(), Some(&source));
+    assert!(editor.state.legacy_scene_source.is_none());
     assert_eq!(fs::read(&source).unwrap(), b"legacy");
     assert_eq!(fs::read(&occupied).unwrap(), b"older native scene");
     assert_eq!(fs::read(&reserved).unwrap(), b"reserved sidecar");
@@ -523,6 +524,7 @@ fn legacy_scene_leave_defaults_to_cancel_and_saves_only_after_confirmation() {
     editor.exit();
     editor.click("SceneLeaveSave");
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
+    assert!(editor.state.legacy_scene_source.is_none());
     assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
     assert_eq!(fs::read(&source).unwrap(), b"legacy");
 }
