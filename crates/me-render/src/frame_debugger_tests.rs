@@ -353,7 +353,8 @@ fn frame_debug_core_keeps_glyphs_frozen_and_replays_2d_steps() {
 fn frame_debug_core_previews_shadow_depth_hdr_and_final_srgb() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);
-    let scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
+    let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
+    scene.env.bloom_enabled = true;
     let (live, _) = renderer.render_headless_capture_with_draws(&scene, SIZE[0], SIZE[1], CanvasDraw::default()).unwrap();
     let mut frozen = renderer.capture_frame_debug(capture_input(&scene, CanvasDraw::default()), None).unwrap();
     assert_eq!(max_diff(&live, &frozen.preview().read_rgba8(&gpu).unwrap()), 0);

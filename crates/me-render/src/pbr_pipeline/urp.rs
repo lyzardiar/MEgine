@@ -282,7 +282,7 @@ impl SceneRenderer {
                 env.exposure_ev.clamp(-6.0, 6.0),
                 if env.bloom_enabled { env.bloom_intensity.clamp(0.0, 4.0) } else { 0.0 },
                 env.bloom_threshold.clamp(0.05, 8.0),
-                if env.ssao_enabled { env.ssao_radius.clamp(0.0, 3.0) } else { 0.0 },
+                if env.ssao_enabled && urp.ssao_intensity > 0.0 { env.ssao_radius.clamp(0.0, 3.0) } else { 0.0 },
             ],
             amb_ibl: [
                 env.ambient_intensity.clamp(0.0, 6.0),
@@ -451,7 +451,9 @@ impl SceneRenderer {
         );
         let ssao_raw_id = graph.create_transient(ao_desc());
         let ssao_id = graph.create_transient(ao_desc());
-        let bloom_id = if unfiltered_debug { hdr_id } else {
+        // Match fs_tonemap's intensity cutoff. An unused binding can alias HDR without a mip chain.
+        let bloom_active = !unfiltered_debug && globals.env_post[1] > 0.001;
+        let bloom_id = if !bloom_active { hdr_id } else {
             let id = graph.create_transient(tex_desc(half_w, half_h, wgpu::TextureFormat::Rgba16Float, color_usage));
             graph.label_resource(id, "bloom_mip0");
             id
@@ -499,7 +501,7 @@ impl SceneRenderer {
             Some(id)
         });
         // Keep the bound count texture separate from effects that filter or re-expose it.
-        let bloom_mip_views = (!unfiltered_debug).then(|| self.ensure_bloom_pyramid(width, height));
+        let bloom_mip_views = bloom_active.then(|| self.ensure_bloom_pyramid(width, height));
         let bloom = bloom_mip_views.as_ref().map(|views| {
             let mut access = vec![PassAccess::Read(hdr_id), PassAccess::Write(bloom_id)];
             let names = ["bloom_mip1", "bloom_mip2", "bloom_mip3", "bloom_mip4"];
@@ -584,12 +586,18 @@ impl SceneRenderer {
         }
         // Atmosphere fog still needs depth coverage when occlusion is disabled.
         // Keeping both SSAO producers disconnected lets the graph cull them.
-        const TONEMAP_BINDINGS: [&str; 7] = ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "ssao_blurred"];
-        let (ssao_input, texture_bindings): (_, &'static [&'static str]) = if unfiltered_debug {
-            (hdr_id, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "hdr_color", "hdr_color"])
-        } else if globals.env_post[3] > 0.001 {
-            (ssao_id, &TONEMAP_BINDINGS)
-        } else if fog_lin[3] > 0.0001 {
+        const fn tonemap_inputs(ao: &'static str) -> [[&'static str; 7]; 2] {
+            [
+                ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "hdr_color", ao],
+                ["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", ao],
+            ]
+        }
+        const AO: [[&str; 7]; 2] = tonemap_inputs("ssao_blurred");
+        const FOG: [[&str; 7]; 2] = tonemap_inputs("depth_coverage");
+        const UNUSED: [[&str; 7]; 2] = tonemap_inputs("hdr_color");
+        let (ssao_input, bindings) = if !unfiltered_debug && globals.env_post[3] > 0.001 {
+            (ssao_id, &AO)
+        } else if !unfiltered_debug && fog_lin[3] > 0.0001 {
             let coverage = graph.create_transient(ao_desc());
             graph.label_resource(coverage, "depth_coverage");
             graph.add_pass(
@@ -602,10 +610,10 @@ impl SceneRenderer {
                 }),
                 &[PassAccess::Read(depth_id), PassAccess::Write(coverage)],
             );
-            (coverage, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "depth_coverage"])
+            (coverage, &FOG)
         } else {
             // Neither occlusion nor atmospheric fog reads the SSAO channels.
-            (hdr_id, &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler", "bloom_mip0", "hdr_color"])
+            (hdr_id, &UNUSED)
         };
         let mut tonemap_access = vec![PassAccess::Read(hdr_id)];
         if bloom_id != hdr_id { tonemap_access.push(PassAccess::Read(bloom_id)); }
@@ -619,7 +627,7 @@ impl SceneRenderer {
                 hdr_id,
                 bloom_id,
                 ssao_input,
-                texture_bindings,
+                texture_bindings: &bindings[usize::from(bloom_active)],
                 out_id: ldr_id,
             }),
             &tonemap_access,

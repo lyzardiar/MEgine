@@ -127,6 +127,46 @@ fn sample_attachment(gpu: &GpuDevice, enc: &mut wgpu::CommandEncoder, src: &wgpu
 }
 
 #[test]
+fn disabled_post_effects_skip_gpu_work_and_keep_fog_coverage() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let target = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.env.bloom_threshold = 0.05;
+    scene.env.ssao_enabled = true;
+    scene.pipeline.ssao_intensity = 0.0;
+    scene.env.fog_density = 0.1;
+    let mut reference = None;
+    for (enabled, intensity, fog, active) in [
+        (false, 1.0, false, false), (true, 0.0, false, false), (true, 0.001, false, false),
+        (true, 1.0, false, true), (false, 1.0, false, false), (false, 0.0, true, false),
+    ] {
+        scene.env.bloom_enabled = enabled;
+        scene.env.bloom_intensity = intensity;
+        scene.env.fog_enabled = fog;
+        let mut trace = Trace { expected_culled: 2, ..Default::default() };
+        renderer.render_urp_with_debug(&scene, FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format }, Some(&mut trace));
+        let passes = |prefix: &str| trace.passes.iter().filter(|(name, _)| name.starts_with(prefix)).count();
+        assert_eq!(passes("bloom_"), if active { 9 } else { 0 });
+        assert_eq!(passes("ssao_"), 0);
+        assert_eq!(passes("depth_coverage"), usize::from(fog));
+        let bindings = trace.events.iter().find(|e| e.source_label == "tonemap_agx_pass").unwrap().bindings;
+        assert_eq!(bindings[5], if active { "bloom_mip0" } else { "hdr_color" });
+        assert_eq!(bindings[6], if fog { "depth_coverage" } else { "hdr_color" });
+        let rgba = target.readback_rgba8(&gpu).unwrap();
+        if reference.is_none() {
+            assert_eq!(renderer.probe_urp_allocations()[1], 0);
+            reference = Some(rgba);
+        } else if active {
+            assert_eq!(renderer.probe_urp_allocations()[1], 4);
+            assert_ne!(reference.as_ref().unwrap(), &rgba);
+        } else if !fog {
+            assert_eq!(reference.as_ref().unwrap(), &rgba);
+        }
+    }
+}
+
+#[test]
 fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let target = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
@@ -135,6 +175,7 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let frame_target = || FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
     let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
     scene.pipeline.additional_light_shadows = true;
+    scene.env.bloom_enabled = true;
     scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
     // The material preview has two fill lights. This trace needs exactly one local shadow.
     scene.point_lights.clear();

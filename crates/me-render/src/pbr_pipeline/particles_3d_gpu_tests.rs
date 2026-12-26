@@ -187,7 +187,8 @@ fn particle_3d_hdr_depth_uv_blend_and_empty_path() {
         let stages: Vec<_> = events.iter().map(|event| event.stage).collect();
         let part = stages.iter().position(|&stage| stage == "particle_3d").unwrap();
         assert_eq!(stages[part - 1], "pbr_transparent");
-        assert_eq!(events[part + 1].source_label, "bloom_prefilter");
+        assert_eq!(events[part + 1].source_label, "tonemap_agx_pass");
+        assert!(!events.iter().any(|e| e.source_label.starts_with("bloom_")));
         assert!(!events.iter().any(|e| e.source_label.starts_with("ssao_")));
         scene.particle_draws_3d = snapshot(&mut renderer, &mut assets, &[(0, Vec3::NEG_Z, &solid)]);
         let (equal, depth, _) = probe(&mut renderer, &scene);
