@@ -281,15 +281,15 @@ fn frame_debug_lod_ld06_pass_modes_and_frozen_replay() {
             let [draw] = local_pass.draws.as_slice() else { panic!("expected one local shadow Draw"); };
             let source = draw.source.unwrap();
             assert_eq!((draw.indices, draw.base_vertex, draw.triangles()), ((0, 144), 0, 48));
-            assert_eq!((draw.pipeline.as_str(), draw.cull_mode.as_deref()), ("me-render-shadow-2s-pipe", None));
+            assert_eq!((draw.pipeline.as_str(), draw.cull_mode.as_deref()), ("me-render-point-shadow-2s-pipe", None));
             assert_eq!((source.renderer_stable_id, source.cast_shadows), (Some(MEMBER_IDS[1]), 2));
             assert_eq!(source.mesh_identity, draw.lod.unwrap().mesh_identity);
             let index_hash: String = source.index_sha256.iter().map(|byte| format!("{byte:02x}")).collect();
             assert_eq!(index_hash, "a1d5762fb818bc296b7e2c5eac684fc5e50e7d62e7d2db0de21a31dfad94e9e5");
             let sun = f.assert_pass(report, "shadow_csm_pass", shadow).unwrap();
-            for step in [sun, local.unwrap()] {
+            for (step, pipeline) in [(sun, "me-render-shadow-2s-pipe"), (local.unwrap(), "me-render-point-shadow-2s-pipe")] {
                 let event = &report.events[step as usize];
-                assert_eq!(event.pipeline_label, "me-render-shadow-2s-pipe");
+                assert_eq!(event.pipeline_label, pipeline);
                 assert_eq!(event.state.cull_mode, None);
             }
         }

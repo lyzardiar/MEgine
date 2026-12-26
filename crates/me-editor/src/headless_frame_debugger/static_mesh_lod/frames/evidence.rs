@@ -142,8 +142,16 @@ fn check_draws(sample: &Sample, frame: &LodFrameDrawEvidence, index_sha256: [&st
             if let Some(mode) = expected.cast_shadows {
                 require(source.cast_shadows == me_render::ShadowCastingMode::from(mode) as u8, "encoded shadow mode differs from the plan")?;
             }
-            if expected.two_sided && index != 0 {
-                require(draw.pipeline == "me-render-shadow-2s-pipe" && draw.cull_mode.is_none(), "TwoSided caster did not encode the two-sided shadow pipeline")?;
+            if index != 0 && (expected.two_sided || sample.case == "LD-06") {
+                let point = sample.case == "LD-06" && index == 2;
+                let (pipeline, cull) = match (point, expected.two_sided) {
+                    (true, true) => ("me-render-point-shadow-2s-pipe", None),
+                    (true, false) => ("me-render-point-shadow-pipe", Some("Back")),
+                    (false, true) => ("me-render-shadow-2s-pipe", None),
+                    (false, false) => ("me-render-shadow-pipe", Some("Back")),
+                };
+                require(draw.pipeline == pipeline && draw.cull_mode.as_deref() == cull,
+                    format!("unexpected shadow pipeline or cull mode in {}: {:?}, expected {pipeline} {cull:?}", pass.label, (draw.pipeline.as_str(), &draw.cull_mode)))?;
             }
             counts[index] += draw.triangles();
         }

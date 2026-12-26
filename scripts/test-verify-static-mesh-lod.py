@@ -65,8 +65,11 @@ def encoded_frame(sample):
                       "color_decision": "shadows_only" if provenance and mode == 3 else
                       "outside_frustum" if provenance and want.get("color_visible") is False else "eligible"}
             two_sided = not forward and mode == 2
+            pipeline = "fixture-pipe"
+            if two_sided:
+                pipeline = "me-render-point-shadow-2s-pipe" if "local_shadow" in kind else "me-render-shadow-2s-pipe"
             draws.append({"event_id": 10 * pass_index + i, "stage": "pbr_opaque" if forward else "shadow_caster",
-                          "pipeline": "me-render-shadow-2s-pipe" if two_sided else "fixture-pipe", "cull_mode": None if two_sided else "Back",
+                          "pipeline": pipeline, "cull_mode": None if two_sided else "Back",
                           "indices": [0, triangles * 3], "instances": [i, i+1], "base_vertex": 0, "index_offset_bytes": 0,
                           "source": source, "lod": provenance})
         frame["passes"].append({"pass_index": pass_index, "label": label, "kind": kind, "draws": draws})
@@ -254,10 +257,31 @@ class ReconciliationTests(unittest.TestCase):
         with self.assertRaisesRegex(lod.ValidationError, "pass totals disagree"):
             self.reconcile("player", lambda report: report["frames"][0]["normal_pass_triangles"][0].update(lod_triangles=0))
 
-    def test_ld06_two_sided_and_retained_range_rejected(self):
-        mode = self.index("LD-06", 2)
-        with self.assertRaisesRegex(lod.ValidationError, "TwoSided"):
-            self.reconcile("editor", lambda report: report["frames"][mode]["debug"]["passes"][0]["draws"][0].update(cull_mode="Back"))
+    def test_ld06_two_sided_shadow_lanes(self):
+        sample = self.plan["frames"][self.index("LD-06", 2)]
+        lod.validate_draws(encoded_frame(sample), sample, SPEC, "LD-06 TwoSided")
+        for label, wrong_pipeline in (("shadow_csm_pass", "me-render-point-shadow-2s-pipe"),
+                                      ("shadow_local_pass[0]", "me-render-shadow-2s-pipe")):
+            for field, value, error in (
+                ("pipeline", wrong_pipeline, "TwoSided shadow requires"),
+                ("cull_mode", "Back", "without culling"),
+                ("cast_shadows", lod.SHADOW_MODES["On"], "caster shadow mode differs"),
+                ("indices", [0, 141], "index range"),
+                ("index_sha256", [0] * 32, "uploaded indices"),
+            ):
+                with self.subTest(pass_label=label, field=field):
+                    frame = encoded_frame(sample)
+                    draw = next(entry["draws"][0] for entry in frame["passes"] if entry["label"] == label)
+                    target = draw["source"] if field in ("cast_shadows", "index_sha256") else draw
+                    target[field] = value
+                    with self.assertRaisesRegex(lod.ValidationError, error):
+                        lod.validate_draws(frame, sample, SPEC, "LD-06 TwoSided")
+        frame = encoded_frame(sample)
+        next(entry for entry in frame["passes"] if entry["label"] == "shadow_local_pass[0]")["draws"].clear()
+        with self.assertRaisesRegex(lod.ValidationError, "local encoded 0 triangles, expected 48"):
+            lod.validate_draws(frame, sample, SPEC, "LD-06 TwoSided")
+
+    def test_ld06_retained_range_rejected(self):
         held = self.index("LD-06", 4)
         with self.assertRaisesRegex(lod.ValidationError, "index range"):
             self.reconcile("editor", lambda report: report["frames"][held]["debug"]["passes"][-1]["draws"][-1].update(indices=[0, 360]))

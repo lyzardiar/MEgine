@@ -93,8 +93,17 @@ pub(super) fn validate(frame: &Frame, evidence: &LodFrameDrawEvidence, manifest:
             if draw.instances.1.checked_sub(draw.instances.0) != Some(1) || draw.indices.1 <= draw.indices.0 || (draw.indices.1 - draw.indices.0) % 3 != 0 {
                 return Err(format!("invalid indexed LOD fixture submission in {}", pass.label));
             }
-            if expected.two_sided && lane != 0 && (source.cast_shadows != 2 || draw.pipeline != "me-render-shadow-2s-pipe" || draw.cull_mode.is_some()) {
-                return Err(format!("TwoSided did not choose the unculled shadow pipeline in {}", pass.label));
+            if lane != 0 && (expected.two_sided || frame.case == "LD-06") {
+                let point = frame.case == "LD-06" && lane == 2;
+                let (pipeline, cull) = match (point, expected.two_sided) {
+                    (true, true) => ("me-render-point-shadow-2s-pipe", None),
+                    (true, false) => ("me-render-point-shadow-pipe", Some("Back")),
+                    (false, true) => ("me-render-shadow-2s-pipe", None),
+                    (false, false) => ("me-render-shadow-pipe", Some("Back")),
+                };
+                if (expected.two_sided && source.cast_shadows != 2) || draw.pipeline != pipeline || draw.cull_mode.as_deref() != cull {
+                    return Err(format!("unexpected shadow pipeline or cull mode in {}: {:?}, expected {pipeline} {cull:?}", pass.label, (draw.pipeline.as_str(), &draw.cull_mode)));
+                }
             }
             if frame.case == "LD-04" && lane == 1 && expected.forward_triangles == Some(0) && source.color_decision != GeometryColorDecision::OutsideFrustum {
                 return Err("LD-04 shadow caster did not retain the out-of-frustum LOD".into());

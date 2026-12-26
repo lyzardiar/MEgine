@@ -326,7 +326,9 @@ def validate_draw(draw, lane, sample, spec, selection, context):
         mode = want.get("cast_shadows", "On")
         require(source["cast_shadows"] == SHADOW_MODES[mode], f"{context}: caster shadow mode differs")
         if lane != "forward" and want["two_sided"]:
-            require(draw["pipeline"] == "me-render-shadow-2s-pipe" and draw["cull_mode"] is None, f"{context}: missing TwoSided shadow pipeline")
+            # LD-06's local shadow pass comes from the fixture's point light.
+            pipeline = "me-render-point-shadow-2s-pipe" if lane == "local" else "me-render-shadow-2s-pipe"
+            require(draw["pipeline"] == pipeline and draw["cull_mode"] is None, f"{context}: {lane} TwoSided shadow requires {pipeline} without culling")
         if mode == "ShadowsOnly":
             require(source["color_decision"] == "shadows_only", f"{context}: ShadowsOnly color decision differs")
         if "color_visible" in want and not want["color_visible"]:
