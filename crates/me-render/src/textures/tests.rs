@@ -85,6 +85,15 @@ fn sh9_energy_conservation_uniform_and_upper_hemisphere() {
 
     let uniform = vec![1.0f32; (W * H * 4) as usize];
     let blob_u = prepare_environment_hdr_f16(W, H, &uniform).expect("uniform HDR pyramid");
+    for mip in 0..=6 {
+        let (offset, width, height) = env_mip_offset(mip);
+        for y in [0, height / 2, height - 1] {
+            for x in [0, width / 2, width - 1] {
+                let rgb = sample_f16_rgb(&blob_u, offset, width, x, y);
+                assert!(rgb.iter().all(|v| (0.99..=1.01).contains(v)), "uniform specular mip {mip} ({x},{y}) = {rgb:?}");
+            }
+        }
+    }
     let (off7, w7, h7) = env_mip_offset(7);
     assert_eq!((w7, h7), (16, 8));
     for y in 0..h7 {
@@ -121,6 +130,80 @@ fn sh9_energy_conservation_uniform_and_upper_hemisphere() {
     assert!((0.94..=1.02).contains(&zenith[0]), "zenith = {}", zenith[0]);
     assert!((0.46..=0.54).contains(&eq_avg), "equator avg = {}", eq_avg);
     assert!(nadir[0] <= 0.04, "nadir = {}", nadir[0]);
+}
+
+#[test]
+fn hdr_highlight_integrals_remain_linear_until_half_float_upload() {
+    const W: u32 = 128;
+    const H: u32 = 64;
+    const CAP_ROWS: u32 = 6;
+    const DARK: f32 = 2.0;
+    const BRIGHT: f32 = 4096.0;
+    const POINT: f32 = 1_000_000.0;
+    let mut hdr = Vec::with_capacity((W * H * 4) as usize);
+    for y in 0..H {
+        for x in 0..W {
+            let point = (67..=68).contains(&x) && (27..=28).contains(&y);
+            hdr.extend_from_slice(&[
+                if y < CAP_ROWS { BRIGHT } else { DARK },
+                if point { POINT } else { 0.0 },
+                if point { f32::NAN } else { 4.0 },
+                1.0,
+            ]);
+        }
+    }
+    let blob = prepare_environment_hdr_f16(W, H, &hdr).expect("high dynamic range pyramid");
+    let (offset, width, height) = env_mip_offset(0);
+    assert_eq!(sample_f16_rgb(&blob, offset, width, width / 2, 0), [BRIGHT, 0.0, 4.0]);
+    assert_eq!(sample_f16_rgb(&blob, offset, width, width * 68 / W, height * 28 / H), [DARK, 65504.0, 0.0]);
+
+    // Each of the four green source cells contributes L * solid_angle * K(N dot L),
+    // with K(u) = (1 + 2u + 1.25 P2(u)) / (4 pi) for normalized cosine SH9.
+    let (offset, width, _) = env_mip_offset(7);
+    let sh = sample_f16_rgb(&blob, offset, width, 8, 3)[1];
+    let sh_reference = 3193.24;
+    assert!((sh - sh_reference).abs() <= 0.05 * sh_reference, "unclipped green SH9 point = {sh}, expected {sh_reference}");
+
+    // For N=V at the pole, the reflected-direction density is proportional to D_GGX.
+    // Integrate D_GGX * (N dot L) over solid angle, using mu = N dot L
+    // and (N dot H)^2 = (1 + mu) / 2. The azimuth factor cancels in the normalization.
+    let cap_min_mu = (std::f64::consts::PI * f64::from(CAP_ROWS) / f64::from(H)).cos();
+    let reference = |roughness: f64| {
+        let alpha_sq = roughness.powi(4);
+        let integral = |min_mu: f64| {
+            const STEPS: u32 = 8192;
+            let step = (1.0 - min_mu) / f64::from(STEPS);
+            (0..STEPS).map(|i| {
+                let mu = min_mu + (f64::from(i) + 0.5) * step;
+                let ndoth_sq = (1.0 + mu) * 0.5;
+                let d = 1.0 + (alpha_sq - 1.0) * ndoth_sq;
+                mu * alpha_sq / (d * d)
+            }).sum::<f64>() * step
+        };
+        f64::from(DARK) + f64::from(BRIGHT - DARK) * integral(cap_min_mu) / integral(0.0)
+    };
+    let roughness_at_mip = |mip| (1.7 - (2.89 - 2.8 * f64::from(mip) / 6.0).sqrt()) / 1.4;
+    let sample_at_mip = |mip| {
+        let (offset, width, height) = env_mip_offset(mip);
+        [
+            f64::from(sample_f16_rgb(&blob, offset, width, width / 2, 0)[0]),
+            f64::from(sample_f16_rgb(&blob, offset, width, width / 2, height - 1)[0]),
+        ]
+    };
+    for (roughness, tolerance) in [(0.32_f64, 0.10), (0.64, 0.12)] {
+        let lod = roughness * (1.7 - 0.7 * roughness) * 6.0;
+        let base = lod.floor() as u32;
+        let fraction = lod.fract();
+        let lo = sample_at_mip(base);
+        let hi = sample_at_mip(base + 1);
+        let actual = lo[0] + fraction * (hi[0] - lo[0]);
+        let dark = lo[1] + fraction * (hi[1] - lo[1]);
+        let expected_lo = reference(roughness_at_mip(base));
+        let expected = expected_lo + fraction * (reference(roughness_at_mip(base + 1)) - expected_lo);
+        assert!((actual - expected).abs() <= tolerance * expected,
+            "GGX cap at R={roughness}, LOD={lod}: {actual}, expected {expected}");
+        assert!((dark - f64::from(DARK)).abs() <= 0.05, "GGX dark pole at R={roughness}, LOD={lod}: {dark}");
+    }
 }
 
 #[test]

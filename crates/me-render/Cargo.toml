@@ -16,6 +16,7 @@ me-asset.workspace = true
 me-nav.workspace = true
 image.workspace = true
 me-gpu.workspace = true
+me-jobs.workspace = true
 me-platform.workspace = true
 me-vfx.workspace = true
 bytemuck.workspace = true

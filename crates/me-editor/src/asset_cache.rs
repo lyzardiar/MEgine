@@ -191,7 +191,7 @@ pub fn load_or_prepare_tex_mips(
 
 fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str) -> PathBuf {
     let mut hash = blake3::Hasher::new();
-    hash.update(b"hdr_2k_v6");
+    hash.update(b"hdr_2k_v7");
     hash.update(blake3::hash(raw).as_bytes());
     hash.update(mode_tag.as_bytes());
     let hex = hash.finalize().to_hex();
@@ -269,8 +269,19 @@ mod tests {
         fs::write(&hdr, &source).unwrap();
         let original = fs::metadata(&hdr).unwrap();
 
+        let mut legacy_key = blake3::Hasher::new();
+        legacy_key.update(b"hdr_2k_v6");
+        legacy_key.update(blake3::hash(&source).as_bytes());
+        legacy_key.update(mode.as_bytes());
+        let legacy_hex = legacy_key.finalize().to_hex();
+        let legacy_path = cache.join("fast_v4").join(format!("h_{}.bin", &legacy_hex.as_str()[..24]));
+        let stale = vec![0; prepared_env_hdr_byte_len()];
+        write_hdr_cache(&legacy_path, &stale).expect("write a valid old-version cache entry");
+
         let cold = load_or_prepare_hdr_f16(&cache, &hdr, mode, |_, _, _| {}).expect("valid source HDR");
         assert_eq!(cold.len(), prepared_env_hdr_byte_len());
+        assert!(cold != stale, "old prefilter bytes were reused");
+        assert!(fs::read(&legacy_path).unwrap().get(12..) == Some(stale.as_slice()), "old cache entry changed");
         let warm = load_or_prepare_hdr_f16(&cache, &hdr, mode, |_, _, _| panic!("warm cache ran the transform")).unwrap();
         assert!(warm == cold, "warm cache changed the prepared HDR");
 

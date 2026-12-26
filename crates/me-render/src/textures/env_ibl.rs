@@ -1,4 +1,4 @@
-//! Spherical solid-angle HDRI environment prefiltering (mip 0 sharp, mips 1..6 pole-wrapped
+//! Solid-angle HDRI environment prefiltering (mip 0 sharp, mips 1..6 GGX
 //! specular convolution, mips 7..10 exact Ramamoorthi-Hanrahan L2 SH9 cosine irradiance).
 
 use std::borrow::Cow;
@@ -121,57 +121,135 @@ fn evaluate_sh9_equirect(sh: &[[f32; 3]; 9], w: u32, h: u32) -> Vec<f32> {
 /// CPU-parallel-safe helper: resamples and spherically convolves an equirectangular RGBA32F HDRI
 /// into a contiguous 11-mip `Rgba16Float` pyramid ready for GPU upload or disk cache.
 pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Vec<u8>> {
-    if w == 0 || h == 0 || rgba32f.len() < (w * h * 4) as usize {
-        return None;
-    }
+    let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
+    if len == 0 || rgba32f.len() < len { return None; }
     let mut out = Vec::with_capacity(prepared_env_hdr_byte_len());
-    let mut level = resample_hdr_equirect(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
+    let level = resample_environment_hdr(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
+    pack_rgba32f_to_f16_into(&level, &mut out);
 
-    let (mut sw, mut sh) = (ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
-    let mut sh_src = level.clone();
-    while sw > 128 || sh > 64 {
-        let (nw, nh) = ((sw / 2).max(1), (sh / 2).max(1));
-        sh_src = downsample_hdr_2x2(&sh_src, sw, sh, nw, nh);
-        sw = nw;
-        sh = nh;
+    // Keep the source pyramid independent of the filtered levels. A sharp emitter
+    // must contribute its full solid angle to each lobe, even above the f16 limit.
+    let mut levels: Vec<Vec<f32>> = Vec::with_capacity(5);
+    let mut width = ENV_HDR_WIDTH;
+    while width > 64 {
+        let next = downsample_hdr_2x2(levels.last().map_or(level.as_slice(), Vec::as_slice), width, width / 2, width / 2, width / 4);
+        levels.push(next);
+        width /= 2;
     }
-    let sh9 = project_hdr_sh9_irradiance(&sh_src, sw, sh);
-    drop(sh_src);
-
-    let mut lw = ENV_HDR_WIDTH;
-    let mut lh = ENV_HDR_HEIGHT;
-    for mip in 0..ENV_HDR_MIPS {
-        if mip >= 7 {
-            let irr = evaluate_sh9_equirect(&sh9, lw, lh);
-            pack_rgba32f_to_f16_into(&irr, &mut out);
+    drop(level);
+    let sh9 = project_hdr_sh9_irradiance(&levels[3], 128, 64);
+    for mip in 1..ENV_HDR_MIPS {
+        let w = ENV_HDR_WIDTH >> mip;
+        let h = (ENV_HDR_HEIGHT >> mip).max(1);
+        let pixels = if mip <= 6 {
+            // Invert environment_mips() in pbr_forward.wgsl.
+            let roughness = (1.7 - (2.89 - 2.8 * mip as f64 / 6.0).sqrt()) / 1.4;
+            let first = [0, 2, 3, 4, 4, 4][mip as usize - 1];
+            prefilter_ggx(&levels[first..], roughness.powi(4), w, h)
         } else {
-            let upload_buf: std::borrow::Cow<'_, [f32]> = if mip == 0 {
-                std::borrow::Cow::Borrowed(&level)
-            } else {
-                let passes = match mip { 1 => 1, 2 => 2, 3 => 4, 4 => 7, 5 => 10, _ => 14 };
-                let mut blurred = blur_hdr_equirect(&level, lw, lh, passes);
-                if mip == 6 {
-                    let irr = evaluate_sh9_equirect(&sh9, lw, lh);
-                    for i in (0..blurred.len()).step_by(4) {
-                        blurred[i] = blurred[i] * 0.65 + irr[i] * 0.35;
-                        blurred[i + 1] = blurred[i + 1] * 0.65 + irr[i + 1] * 0.35;
-                        blurred[i + 2] = blurred[i + 2] * 0.65 + irr[i + 2] * 0.35;
-                    }
-                }
-                std::borrow::Cow::Owned(blurred)
-            };
-            pack_rgba32f_to_f16_into(&upload_buf, &mut out);
-            if mip < 6 {
-                let (nw, nh) = ((lw / 2).max(1), (lh / 2).max(1));
-                let next = downsample_hdr_2x2(&upload_buf, lw, lh, nw, nh);
-                drop(upload_buf);
-                level = next;
-            }
-        }
-        lw = (lw / 2).max(1);
-        lh = (lh / 2).max(1);
+            evaluate_sh9_equirect(&sh9, w, h)
+        };
+        pack_rgba32f_to_f16_into(&pixels, &mut out);
     }
     Some(out)
+}
+
+fn resample_environment_hdr(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec<f32> {
+    let src = src.as_chunks::<4>().0;
+    let len = dw as usize * dh as usize;
+    if (sw, sh) == (dw, dh) {
+        let mut out = src[..len].to_vec();
+        for pixel in &mut out {
+            for c in &mut pixel[..3] { *c = clean_hdr_channel(*c); }
+            pixel[3] = 1.0;
+        }
+        return out.into_flattened();
+    }
+
+    // Filter a shrinking longitude axis first. Expand it only after filtering latitude.
+    let width = sw.min(dw) as usize;
+    let mut rows = [vec![[0.0; 3]; width], vec![[0.0; 3]; width]];
+    let mut cached_y = [None; 2];
+    let mut acc = vec![[0.0; 3]; width];
+    let mut out = vec![[0.0; 4]; len];
+    let u_taps: Vec<_> = if dw > sw { (0..dw).map(|x| hdr_center_taps(x, sw, dw, true)).collect() } else { Vec::new() };
+    let (sh64, dh64) = (u64::from(sh), u64::from(dh));
+    let half_step = std::f64::consts::FRAC_PI_2 / (sh64 * dh64) as f64;
+    // The cosine difference expressed as a product retains precision at the poles.
+    let band_area = |lo: u64, hi: u64| 2.0 * ((lo as f64 + hi as f64) * half_step).sin() * (((hi - lo) as f64) * half_step).sin();
+    for (y, dst) in out.chunks_exact_mut(dw as usize).enumerate() {
+        acc.fill([0.0; 3]);
+        let mut add_row = |sy: usize, weight: f64| {
+            let slot = sy % 2;
+            if cached_y[slot] != Some(sy) {
+                let sw = sw as usize;
+                resample_hdr_row(&src[sy * sw..(sy + 1) * sw], &mut rows[slot]);
+                cached_y[slot] = Some(sy);
+            }
+            for (value, sample) in acc.iter_mut().zip(&rows[slot]) {
+                for c in 0..3 { value[c] += sample[c] * weight; }
+            }
+        };
+        if dh < sh {
+            let lo = y as u64 * sh64;
+            let hi = lo + sh64;
+            let inv_area = 1.0 / band_area(lo, hi);
+            for sy in lo / dh64..hi.div_ceil(dh64) {
+                let weight = band_area(lo.max(sy * dh64), hi.min((sy + 1) * dh64)) * inv_area;
+                add_row(sy as usize, weight);
+            }
+        } else if dh > sh {
+            let (a, b, t) = hdr_center_taps(y as u32, sh, dh, false);
+            add_row(a, 1.0 - t);
+            if t > 0.0 { add_row(b, t); }
+        } else {
+            add_row(y, 1.0);
+        }
+
+        if u_taps.is_empty() {
+            for (pixel, rgb) in dst.iter_mut().zip(&acc) { *pixel = hdr_output_pixel(*rgb); }
+        } else {
+            for (pixel, &(a, b, t)) in dst.iter_mut().zip(&u_taps) {
+                *pixel = hdr_output_pixel(std::array::from_fn(|c| acc[a][c] * (1.0 - t) + acc[b][c] * t));
+            }
+        }
+    }
+    out.into_flattened()
+}
+
+fn resample_hdr_row(src: &[[f32; 4]], dst: &mut [[f64; 3]]) {
+    if src.len() == dst.len() {
+        for (value, sample) in dst.iter_mut().zip(src) {
+            for c in 0..3 { value[c] = f64::from(clean_hdr_channel(sample[c])); }
+        }
+        return;
+    }
+    let (sw, dw) = (src.len() as u64, dst.len() as u64);
+    let inv_width = 1.0 / sw as f64;
+    for (x, value) in dst.iter_mut().enumerate() {
+        let lo = x as u64 * sw;
+        let hi = lo + sw;
+        *value = [0.0; 3];
+        for sx in lo / dw..hi.div_ceil(dw) {
+            let weight = (hi.min((sx + 1) * dw) - lo.max(sx * dw)) as f64 * inv_width;
+            for c in 0..3 { value[c] += f64::from(clean_hdr_channel(src[sx as usize][c])) * weight; }
+        }
+    }
+}
+
+fn hdr_center_taps(i: u32, src: u32, dst: u32, wrap: bool) -> (usize, usize, f64) {
+    let x = (f64::from(i) + 0.5) * f64::from(src) / f64::from(dst) - 0.5;
+    let x = if wrap { x.rem_euclid(f64::from(src)) } else { x.clamp(0.0, f64::from(src - 1)) };
+    let a = x as u32 % src;
+    let b = if wrap { (a + 1) % src } else { (a + 1).min(src - 1) };
+    (a as usize, b as usize, x.fract())
+}
+
+fn clean_hdr_channel(value: f32) -> f32 { if value.is_finite() { value.max(0.0) } else { 0.0 } }
+
+fn hdr_output_pixel(rgb: [f64; 3]) -> [f32; 4] {
+    let [r, g, b] = rgb.map(|value| value.min(f64::from(f32::MAX)) as f32);
+    [r, g, b, 1.0]
 }
 
 fn resample_hdr_equirect(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec<f32> {
@@ -197,70 +275,82 @@ fn resample_hdr_equirect(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec
             let w10 = tx * (1.0 - ty);
             let w01 = (1.0 - tx) * ty;
             let w11 = tx * ty;
-            for c in 0..3 {
+            for c in 0..4 {
                 let val = src[i00 + c] * w00 + src[i10 + c] * w10 + src[i01 + c] * w01 + src[i11 + c] * w11;
-                out[di + c] = if val.is_finite() { val.clamp(0.0, 256.0) } else { 0.0 };
+                out[di + c] = if val.is_finite() { val.max(0.0) } else { 0.0 };
             }
-            out[di + 3] = 1.0;
         }
     }
     out
 }
 
-/// Separable 5-tap Gaussian convolution on an equirectangular HDRI (seamless wrap in U and over poles in V).
-fn blur_hdr_equirect(src: &[f32], w: u32, h: u32, passes: usize) -> Vec<f32> {
-    let wu = w as usize;
-    let hu = h as usize;
-    let mut cur = src.to_vec();
-    let mut tmp = vec![0.0f32; cur.len()];
-    let weights = [0.0625f32, 0.25, 0.375, 0.25, 0.0625];
-    for _ in 0..passes {
-        for y in 0..hu {
-            let row = y * wu;
-            for x in 0..wu {
-                let mut acc = [0.0f32; 3];
-                for (k, &wt) in weights.iter().enumerate() {
-                    let dx = k as isize - 2;
-                    let sx = ((x as isize + dx).rem_euclid(wu as isize)) as usize;
-                    let si = (row + sx) * 4;
-                    acc[0] += cur[si] * wt;
-                    acc[1] += cur[si + 1] * wt;
-                    acc[2] += cur[si + 2] * wt;
+/// Integrate the normalized GGX split-sum kernel for V = N on the sphere.
+/// Split its long tail into nested spherical caps. The coarsest grid covers
+/// the hemisphere. Finer grids add just the part above the previous cap,
+/// so small, bright emitters cannot be missed by a sparse sample sequence.
+fn prefilter_ggx(levels: &[Vec<f32>], alpha_sq: f64, w: u32, h: u32) -> Vec<f32> {
+    use std::f64::consts::{FRAC_PI_2, TAU};
+    let kernel = |mu: f64| {
+        let d = (1.0 - mu) + alpha_sq * (1.0 + mu);
+        mu.max(0.0) / (d * d)
+    };
+    let mut sum = Vec::new();
+    let mut width = 32u32;
+    for (i, src) in levels.iter().enumerate().rev() {
+        let n = width * 2;
+        sum = if sum.is_empty() {
+            vec![0.0; src.len()]
+        } else {
+            resample_hdr_equirect(width, width / 2, &sum, n, n / 2)
+        };
+        width = n;
+        let step = TAU / f64::from(n);
+        // The next finer cap starts exactly where this one saturates.
+        let cap = |width| if width == 1024 { 3.0 } else { 5.0 };
+        let radius = if n == 64 { FRAC_PI_2 } else { cap(n) * step };
+        let low = kernel(radius.cos());
+        let high = if i == 0 { kernel(1.0) } else { kernel((cap(n * 2) * step * 0.5).cos()) };
+        let n = n as usize;
+        let lat: Vec<_> = (0..n / 2).map(|y| ((y as f64 + 0.5) * step).sin_cos()).collect();
+        let cos_phi: Vec<_> = (0..=n / 2).map(|x| (x as f64 * step).cos()).collect();
+        let reach = (radius / step).ceil() as usize;
+        let mut rows: Vec<_> = sum.as_chunks_mut::<4>().0.chunks_exact_mut(n).enumerate().collect();
+        // Polar rows cover far more longitudes. Schedule them independently.
+        me_jobs::par_chunks_mut(&mut rows, if n >= 256 { 1 } else { 4 }, |chunk| {
+            for (index, row) in chunk {
+                let y = *index;
+                let (sy, cy) = lat[y];
+                for j in y.saturating_sub(reach)..=(y + reach).min(n / 2 - 1) {
+                    let (sj, cj) = lat[j];
+                    let source = &src.as_chunks::<4>().0[j * n..][..n];
+                    for (dx, &cos) in cos_phi.iter().enumerate() {
+                        let weight = kernel((cy * cj + sy * sj * cos).min(1.0)).min(high) - low;
+                        if weight <= 0.0 { break; }
+                        let weight = (weight * sj * step * step) as f32;
+                        add_wrapped_row(row, source, dx, weight);
+                        if dx > 0 && dx < n / 2 { add_wrapped_row(row, source, n - dx, weight); }
+                    }
                 }
-                let di = (row + x) * 4;
-                tmp[di] = acc[0];
-                tmp[di + 1] = acc[1];
-                tmp[di + 2] = acc[2];
-                tmp[di + 3] = 1.0;
             }
-        }
-        for y in 0..hu {
-            for x in 0..wu {
-                let mut acc = [0.0f32; 3];
-                for (k, &wt) in weights.iter().enumerate() {
-                    let dy = k as isize - 2;
-                    let sy = y as isize + dy;
-                    let (sy_w, sx_w) = if sy < 0 {
-                        ((-1 - sy).clamp(0, hu as isize - 1) as usize, (x + wu / 2) % wu)
-                    } else if sy >= hu as isize {
-                        ((2 * hu as isize - 1 - sy).clamp(0, hu as isize - 1) as usize, (x + wu / 2) % wu)
-                    } else {
-                        (sy as usize, x)
-                    };
-                    let si = (sy_w * wu + sx_w) * 4;
-                    acc[0] += tmp[si] * wt;
-                    acc[1] += tmp[si + 1] * wt;
-                    acc[2] += tmp[si + 2] * wt;
-                }
-                let di = (y * wu + x) * 4;
-                cur[di] = acc[0];
-                cur[di + 1] = acc[1];
-                cur[di + 2] = acc[2];
-                cur[di + 3] = 1.0;
-            }
+        });
+    }
+    for rgba in sum.as_chunks_mut::<4>().0 {
+        let inv = 1.0 / rgba[3];
+        for c in &mut rgba[..3] { *c *= inv; }
+        rgba[3] = 1.0;
+    }
+    if w == width { sum } else { resample_hdr_equirect(width, width / 2, &sum, w, h) }
+}
+
+#[inline]
+fn add_wrapped_row(out: &mut [[f32; 4]], src: &[[f32; 4]], offset: usize, weight: f32) {
+    let (left, right) = src.split_at(offset);
+    let (a, b) = out.split_at_mut(right.len());
+    for (dst, pixels) in [(a, right), (b, left)] {
+        for (value, sample) in dst.iter_mut().zip(pixels) {
+            for c in 0..4 { value[c] += sample[c] * weight; }
         }
     }
-    cur
 }
 
 fn downsample_hdr_2x2(src: &[f32], sw: u32, sh: u32, nw: u32, nh: u32) -> Vec<f32> {
@@ -315,6 +405,45 @@ fn f32_to_f16_bits(val: f32) -> u16 {
 fn pack_rgba32f_to_f16_into(rgba32f: &[f32], out: &mut Vec<u8>) {
     out.reserve(rgba32f.len() * 2);
     for &v in rgba32f {
-        out.extend_from_slice(&f32_to_f16_bits(v).to_le_bytes());
+        out.extend_from_slice(&f32_to_f16_bits(v.min(65504.0)).to_le_bytes());
+    }
+}
+
+#[cfg(test)]
+mod environment_resampling_tests {
+    use super::resample_environment_hdr;
+    use std::f64::consts::{PI, TAU};
+
+    #[test]
+    fn hdr_area_resampling_preserves_emitter_energy() {
+        let band = |y: u32, h: u32| (PI * f64::from(y) / f64::from(h)).cos() - (PI * f64::from(y + 1) / f64::from(h)).cos();
+        for (sw, sh, dw, dh) in [(8, 4, 2, 1), (7, 5, 3, 2)] {
+            for (x, y) in [(0, 0), (sw / 2, sh / 2), (sw - 1, sh - 1)] {
+                let mut src = vec![0.0; (sw * sh * 4) as usize];
+                src[((y * sw + x) * 4) as usize] = 12_000.0;
+                let dst = resample_environment_hdr(sw, sh, &src, dw, dh);
+                let energy: f64 = dst.chunks_exact((dw * 4) as usize).enumerate().map(|(row, pixels)| {
+                    pixels.iter().step_by(4).map(|&v| f64::from(v)).sum::<f64>() * band(row as u32, dh) * TAU / f64::from(dw)
+                }).sum();
+                let expected = 12_000.0 * band(y, sh) * TAU / f64::from(sw);
+                assert!((energy - expected).abs() < expected * 1e-6, "{sw}x{sh} to {dw}x{dh}, emitter ({x}, {y}): {energy}, expected {expected}");
+            }
+        }
+    }
+
+    #[test]
+    fn hdr_area_resampling_handles_mixed_axes_and_finite_range() {
+        let mut src = vec![0.0; 2 * 4 * 4];
+        src[8..16].copy_from_slice(&[4.0, 0.0, 0.0, 0.0, f32::INFINITY, 0.0, 0.0, 0.0]);
+        let dst = resample_environment_hdr(2, 4, &src, 4, 2);
+        for (&v, weight) in dst.iter().step_by(4).zip([0.75, 0.75, 0.25, 0.25, 0.0, 0.0, 0.0, 0.0]) {
+            assert!((v - 4.0 * std::f32::consts::FRAC_1_SQRT_2 * weight).abs() < 1e-6);
+        }
+
+        for (sw, sh) in [(3, 3), (8, 2), (2, 8), (8, 8)] {
+            let src = [f32::MAX, -1.0, f32::NAN, 0.0].repeat((sw * sh) as usize);
+            let dst = resample_environment_hdr(sw, sh, &src, 3, 3);
+            assert!(dst.chunks_exact(4).all(|pixel| pixel == [f32::MAX, 0.0, 0.0, 1.0]), "{sw}x{sh} to 3x3");
+        }
     }
 }

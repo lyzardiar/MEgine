@@ -696,20 +696,13 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     // Lagarde specular occlusion preserves sculpted crevices without muddying clean bright metals
     let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.32, 1.0);
 
-    // Spherical SH9 cosine-hemisphere diffuse irradiance (mip 7) + specular radiance (mips 0..6)
-    // paired with Three.js-style HDRI hemisphere bounce floor so shaded areas stay clean & cool instead of black.
+    // Mip 7 already integrates the incident hemisphere for this normal, including sky and ground.
     let env_mips = environment_mips(roughness, textureNumLevels(env_hdr_tex));
     let irr_mip = env_mips.y;
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
     let env_irradiance = sample_env_hdr(n, irr_mip);
-    let sky_top = sample_env_hdr(vec3<f32>(0.0, 1.0, 0.0), irr_mip);
-    let sky_hz = sample_env_hdr(vec3<f32>(1.0, 0.15, 0.0), irr_mip);
-    let hemi_sky = mix(sky_hz, sky_top, 0.55);
-    let hemi_ground = hemi_sky * vec3<f32>(0.42, 0.48, 0.44);
-    let hemi_fill = mix(hemi_ground, hemi_sky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
-    let clean_irradiance = max(env_irradiance, hemi_fill * 0.55);
-    let ibl_diffuse = kd_ibl * albedo * clean_irradiance * globals.amb_ibl.x * total_ao;
+    let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
 
     let r_dir = reflect(-v, n);
     let env_spec = sample_env_hdr(r_dir, env_mips.x);

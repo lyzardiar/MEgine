@@ -2317,6 +2317,7 @@ dependencies = [
  "me-base",
  "me-ecs",
  "me-gpu",
+ "me-jobs",
  "me-nav",
  "me-platform",
  "me-vfx",
