@@ -711,6 +711,10 @@ impl NativeEditorRunner {
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 self.sync_game_host_dpi();
+                // Clear the displayed sample on the final idle repaint, before building the UI.
+                if self.idle_settle_frames == 0 && self.last_present.is_some() && !self.needs_continuous_redraw() {
+                    self.editor_state.suspend_present_timing(&mut self.last_present);
+                }
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
                     let size = window.inner_size();
@@ -727,10 +731,6 @@ impl NativeEditorRunner {
                     return;
                 }
                 let now = Instant::now();
-                // Clear the displayed sample on the final idle repaint, before building the UI.
-                if self.idle_settle_frames == 0 && self.last_present.is_some() && !self.needs_continuous_redraw() {
-                    self.editor_state.suspend_present_timing(&mut self.last_present);
-                }
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;
                 let dt_sec = (frame_dt_ms * 0.001).clamp(0.001, 0.05);
