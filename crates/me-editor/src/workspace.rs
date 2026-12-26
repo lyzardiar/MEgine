@@ -839,24 +839,11 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
     tree.add_child(bar, debug);
     if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }
-    if state.fps_ewma > 0.0 {
-        thread_local! {
-            static PERF_LABEL: std::cell::RefCell<(Option<std::time::Instant>, String)> =
-                const { std::cell::RefCell::new((None, String::new())) };
-        }
-        PERF_LABEL.with_borrow_mut(|(last, label)| {
-            let now = std::time::Instant::now();
-            if last.is_none_or(|t| now.duration_since(t) >= std::time::Duration::from_millis(250)) {
-                *last = Some(now);
-                label.clear();
-                use std::fmt::Write;
-                let precision = if state.fps_ewma < 1.0 { 2 } else { 0 };
-                let _ = write!(label, "{:.*} FPS  {:.2} ms CPU", precision, state.fps_ewma, state.render_cpu_ms);
-            }
-            let p = kit::text(tree, "StatusPerf", label, 11.0, pk::HI, FontKind::Mono, None);
-            tree.add_child(bar, p);
-        });
-    }
+    state.with_frame_status_label(std::time::Instant::now(), |label| {
+        let color = if label.is_some() { pk::HI } else { pk::MUTED };
+        let p = kit::text(tree, "StatusPerf", label.unwrap_or("— FPS"), 11.0, color, FontKind::Mono, None);
+        tree.add_child(bar, p);
+    });
     if w >= 1100.0 && !state.gpu_label.is_empty() {
         let g = kit::text(tree, "StatusGpu", &state.gpu_label, 11.0, pk::MUTED, FontKind::Sans, None);
         tree.add_child(bar, g);

@@ -497,7 +497,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.config = Some(config);
         self.compositor = Some(compositor);
     }
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.last_present = None; self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.editor_state.suspend_present_timing(&mut self.last_present); self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
     fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
         if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
@@ -601,6 +601,7 @@ impl NativeEditorRunner {
                 self.editor_state.reload_prefab_sources(&mut self.app);
             }
             WindowEvent::Focused(false) => self.handle_focus_lost(),
+            WindowEvent::Occluded(true) => self.editor_state.suspend_present_timing(&mut self.last_present),
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
                     && new_size.width > 0
@@ -707,7 +708,7 @@ impl NativeEditorRunner {
                 player_build::poll(&mut self.editor_state, self.window.as_deref());
                 menus::creator_import::poll(&mut self.editor_state);
                 external_project_ui::poll_window(self);
-                if external_project_ui::render_window(self) { self.last_present = None; return; }
+                if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 self.sync_game_host_dpi();
                 let gamepads = self.gamepads.poll();
@@ -718,7 +719,7 @@ impl NativeEditorRunner {
                     if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
-                    self.last_present = None;
+                    self.editor_state.suspend_present_timing(&mut self.last_present);
                     script_debug_ui::frame_unwound(&mut self.editor_state, &mut self.app);
                     script_hot_reload::poll(&mut self.editor_state, &mut self.app);
                     crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
@@ -726,6 +727,10 @@ impl NativeEditorRunner {
                     return;
                 }
                 let now = Instant::now();
+                // Clear the displayed sample on the final idle repaint, before building the UI.
+                if self.idle_settle_frames == 0 && self.last_present.is_some() && !self.needs_continuous_redraw() {
+                    self.editor_state.suspend_present_timing(&mut self.last_present);
+                }
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;
                 let dt_sec = (frame_dt_ms * 0.001).clamp(0.001, 0.05);
@@ -777,7 +782,7 @@ impl NativeEditorRunner {
                     let was_playing = self.editor_state.is_playing;
                     if measure(Scope::AdvanceEditor, || native.advance(&mut self.editor_state, &mut self.app, now)) {
                         self.last_frame_instant = Instant::now();
-                        self.last_present = None;
+                        self.editor_state.suspend_present_timing(&mut self.last_present);
                         self.controls.finish_gizmo_drag(&mut self.editor_state, &mut self.app, false);
                         self.controls.finish_transform_scrub(&mut self.editor_state, &mut self.app, false);
                         self.controls.active_drag = None;
@@ -863,21 +868,16 @@ impl NativeEditorRunner {
                         let submit_end = Instant::now();
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::EncodeSubmit, submit_end); }
                         if let Some(timing) = &mut frame_timing { timing.present_started = Some(Instant::now()); }
-                        if let Some(frame) = primary {
-                            if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
-                            gpu.queue.present(frame);
-                        }
                         let floating_present_count = dock_frames.len();
-                        for dock_frame in dock_frames { gpu.queue.present(dock_frame); }
-                        let presented = Instant::now();
+                        let (primary_time, presented) = native_dock::present_frames(gpu, primary, dock_frames, self.window_capture.as_mut());
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Present, presented); }
                         if let Some(timing) = &mut frame_timing { timing.present_finished = Some(presented); }
                         if let Err(err) = self.startup_reporter.ready() {
                             return self.fail_startup(event_loop, err);
                         }
                         me_base::new_profiler_frame();
-                        if let Some(timing) = &mut frame_timing { timing.begin_present_record(self.editor_state.tools.prof_frame_counter, self.last_present, primary_presented, floating_present_count); }
-                        self.editor_state.record_present(&mut self.last_present, presented, submit_end - cpu_t0, acquired - acquire_started, primary_presented, floating_present_count);
+                        if let Some(timing) = &mut frame_timing { timing.begin_present_record(self.editor_state.tools.prof_frame_counter, self.last_present, primary_time, floating_present_count); }
+                        self.editor_state.record_present(&mut self.last_present, primary_time.unwrap_or(presented), submit_end - cpu_t0, acquired - acquire_started, primary_presented, floating_present_count);
                         if let Some(timing) = &mut frame_timing { timing.tail.record_finished = Some(Instant::now()); }
                         let fno = self.editor_state.tools.prof_frame_counter;
                         self.editor_state.tools.prof_frame_counter += 1;
@@ -899,7 +899,7 @@ impl NativeEditorRunner {
                     if !continuous { self.idle_settle_frames = self.idle_settle_frames.saturating_sub(1); }
                     if let Some(w) = &self.window { w.request_redraw(); }
                 } else {
-                    self.last_present = None;
+                    self.editor_state.suspend_present_timing(&mut self.last_present);
                 }
                 if let Some(timing) = &mut frame_timing { timing.tail.redraw_scheduled = Some(Instant::now()); }
             }

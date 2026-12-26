@@ -54,11 +54,11 @@ impl Timing {
         }
     }
 
-    pub(super) fn begin_present_record(&mut self, frame_no: u64, previous: Option<Instant>, primary_presented: bool, floating_present_count: usize) {
+    pub(super) fn begin_present_record(&mut self, frame_no: u64, previous: Option<Instant>, primary_time: Option<Instant>, floating_present_count: usize) {
         self.tail.record_started = Some(Instant::now());
         self.tail.frame_no = Some(frame_no);
-        self.tail.present_interval = self.present_finished.zip(previous).map(|(presented, previous)| presented.duration_since(previous));
-        self.tail.primary_presented = primary_presented;
+        self.tail.present_interval = primary_time.zip(previous).map(|(presented, previous)| presented.duration_since(previous));
+        self.tail.primary_presented = primary_time.is_some();
         self.tail.floating_present_count = floating_present_count;
     }
 
@@ -114,7 +114,7 @@ mod tests {
         let ms = Duration::from_millis;
         let mut first = Timing::start_at(start, None);
         first.present_finished = Some(start + ms(5));
-        first.begin_present_record(0, None, false, 2);
+        first.begin_present_record(0, Some(start), None, 2);
         assert_eq!(first.tail.present_interval, None);
         assert_eq!((first.tail.primary_presented, first.tail.floating_present_count), (false, 2));
         assert_eq!(first.slow_reasons(start + ms(99)), (false, false));
@@ -127,13 +127,13 @@ mod tests {
         let ms = Duration::from_millis;
         let mut first = Timing::start_at(start, None);
         first.present_finished = Some(start + ms(5));
-        first.begin_present_record(0, None, true, 0);
+        first.begin_present_record(0, None, first.present_finished, 0);
         let first_end = start + ms(120);
         assert_eq!(first.slow_reasons(first_end), (true, false));
 
         let mut next = Timing::start_at(start + ms(150), Some(first_end));
-        next.present_finished = Some(start + ms(158));
-        next.begin_present_record(1, first.present_finished, true, 0);
+        next.present_finished = Some(start + ms(160));
+        next.begin_present_record(1, first.present_finished, Some(start + ms(158)), 1);
         assert_eq!(next.idle, Some(ms(30)));
         assert_eq!(next.tail.present_interval, Some(ms(153)));
         assert_eq!(next.slow_reasons(start + ms(160)), (false, true));

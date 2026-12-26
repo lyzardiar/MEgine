@@ -103,6 +103,18 @@ pub(crate) fn resize_surface(gpu: &GpuDevice, surface: &wgpu::Surface<'static>, 
     }
 }
 
+/// Measure primary throughput at its own present boundary, independent of dock order.
+pub(crate) fn present_frames(gpu: &GpuDevice, primary: Option<wgpu::SurfaceTexture>, dock_frames: Vec<wgpu::SurfaceTexture>, capture: Option<&mut me_gpu::NativeWindowCapture>) -> (Option<Instant>, Instant) {
+    let primary_time = primary.map(|frame| {
+        if let Some(capture) = capture { capture.capture_if_requested(gpu, &frame.texture); }
+        gpu.queue.present(frame);
+        Instant::now()
+    });
+    if dock_frames.is_empty() && let Some(time) = primary_time { return (primary_time, time); }
+    for frame in dock_frames { gpu.queue.present(frame); }
+    (primary_time, Instant::now())
+}
+
 pub(crate) fn acquire_frame(
     gpu: &GpuDevice,
     window: &Arc<Window>,
