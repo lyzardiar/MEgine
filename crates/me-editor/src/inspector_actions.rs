@@ -129,6 +129,7 @@ pub fn handle_inspector_command(
     if crate::asset_db::typed_material::command(name, state, app) { return true; }
     if material_inspector::command(state, app, name, renderer.as_deref_mut()) { return true; }
     if animator::command(state, app, name) { return true; }
+    if light3d::clear_shadow(name, state, app) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
     if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
     if (name.starts_with("CompMenu_") || crate::inspector_canvas_control_actions::Control::ALL.iter().any(|k| k.menu_id() == name))
@@ -623,6 +624,9 @@ pub(crate) fn resolve_number(input: &str, current: f32) -> Option<f32> {
 
 pub(crate) fn valid_number(field: &str, state: &EditorState) -> bool {
     let input = &state.numeric_draft;
+    if light3d::shadow_number(field).is_some() {
+        return state.canvas_replace_draft && input == light3d::SHADOW_DEFAULT_TEXT || finite_number(input).is_some();
+    }
     if input == transforms::MIXED && state.canvas_replace_draft { return true; }
     if input.contains('=') {
         return (transforms::Axis::parse(field).is_some() || physics::Number::parse(field).is_some() || fields::supports(field))
@@ -645,6 +649,10 @@ pub fn commit_inspector_number(state: &mut EditorState, app: &mut App) {
     state.focused_input = FocusedInput::None;
     let Some(field) = state.numeric_field.take() else { return };
     state.canvas_replace_draft = false;
+    if let Some(field) = light3d::shadow_number(&field) {
+        if let Some(value) = finite_number(&state.numeric_draft) { light3d::set_shadow_number(state, app, field, value); }
+        return;
+    }
     let value = NumberEdit::parse(&state.numeric_draft);
     if material::uv_field(&field) && state.skin_ui.uv_number.is_some() {
         material::commit_uv(state, app, &field, value);

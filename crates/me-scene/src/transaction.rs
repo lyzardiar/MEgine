@@ -14,7 +14,7 @@ mod physics_material_2d;
 pub(crate) use transient::reject_transient;
 mod reverse;
 mod light3d;
-pub use light3d::Light3DEdit;
+pub use light3d::{DirectionalShadowField, Light3DEdit};
 use reverse::{apply_inverse_op, rebind_entity, restored_stable_ids, reverse_ops};
 pub use reverse::HistoryChange;
 #[path = "audio_transaction.rs"] mod audio_transaction;

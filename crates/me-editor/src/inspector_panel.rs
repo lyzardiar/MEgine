@@ -10,6 +10,7 @@
 pub(crate) mod trail;
 #[path = "inspector_line_renderer_2d.rs"]
 pub(crate) mod line_renderer_2d;
+mod directional_shadow;
 pub(crate) mod point_shadow;
 #[path = "tile_inspector_actions.rs"]
 pub(crate) mod tile_inspector_actions;
@@ -347,6 +348,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
             tree.add_child(r, sw);
             inspector_slider(tree, state, sec, "Slider_DirLightIntensity", "Intensity", dl.intensity);
             checkbox_row(tree, sec, "DirLightShadowsToggle", "Cast Shadows", dl.cast_shadows);
+            directional_shadow::draw(tree, sec, app, state, e, dl);
         }
     }
     if let Some(pl) = app.world.get::<PointLight>(e) {

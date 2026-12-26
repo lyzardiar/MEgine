@@ -184,6 +184,13 @@ pub(crate) fn update_menu_hover(tree: &UiTree, x: f32, y: f32, state: &mut Edito
     }
 }
 
+fn select_hierarchy_from_context(state: &mut EditorState, app: &mut App, target: Option<Entity>) {
+    if state.selected != target && !state.inspector_locked && state.focused_input == FocusedInput::InspectorNumber {
+        crate::keyboard::finish_text_focus(state, app);
+    }
+    crate::state::audio::actions::select(state, app, target, FocusPanel::Hierarchy);
+}
+
 pub(crate) fn dispatch_right_click(
     cursor_px: [f32; 2],
     name: &str,
@@ -245,7 +252,7 @@ pub(crate) fn dispatch_right_click(
         if state.multi_selected() && state.entity_selected(entity) {
             state.focus_panel = FocusPanel::Hierarchy;
         } else {
-            crate::state::audio::actions::select(state, app, Some(entity), FocusPanel::Hierarchy);
+            select_hierarchy_from_context(state, app, Some(entity));
         }
         if state.audio.deferred.is_some() { return; }
         state.open_menu = OpenMenu::HierContext;
@@ -266,7 +273,7 @@ pub(crate) fn dispatch_right_click(
     {
         Some("ProjectBody" | "AssetsSection") => Context::empty(cursor_px).open(state, app),
         Some("HierarchySection") => {
-            crate::state::audio::actions::select(state, app, None, FocusPanel::Hierarchy);
+            select_hierarchy_from_context(state, app, None);
             if state.audio.deferred.is_some() { return; }
             state.open_menu = OpenMenu::HierContext;
         }

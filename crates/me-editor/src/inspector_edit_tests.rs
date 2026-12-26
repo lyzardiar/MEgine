@@ -11,6 +11,8 @@ mod component_clipboard;
 mod animator;
 #[path = "inspector_timeline_tests.rs"]
 mod timeline;
+#[path = "inspector_directional_shadow_tests.rs"]
+mod directional_shadow;
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight, SpotLight};
 
 impl Probe {

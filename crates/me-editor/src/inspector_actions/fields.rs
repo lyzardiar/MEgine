@@ -317,7 +317,7 @@ fn control(field: &str) -> &str {
     }
 }
 
-pub(crate) fn supports(field: &str) -> bool { number(control(field), 0.0).is_some() }
+pub(crate) fn supports(field: &str) -> bool { super::light3d::shadow_number(field).is_some() || number(control(field), 0.0).is_some() }
 
 pub(crate) fn whole_number(field: &str) -> bool { control(field) == "Slider_MultiPriority" }
 
@@ -333,6 +333,7 @@ pub(crate) fn read(state: &EditorState, app: &App, field: &str) -> Option<f32> {
 }
 
 pub(super) fn draft(state: &EditorState, app: &App, field: &str) -> Option<String> {
+    if let Some(field) = super::light3d::shadow_number(field) { return super::light3d::shadow_draft(state, app, field); }
     let n = number(control(field), 0.0)?;
     if n.kind == Kind::Standard(Control::Scrollbar) && !standard::selection::independent(state, app) { return None; }
     if distance(control(field)) && !distances_enabled(state, app) { return None; }

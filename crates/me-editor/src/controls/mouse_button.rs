@@ -745,6 +745,12 @@ impl EditorInputController {
             if preserve_inspector { return; }
         }
         if let Some(kind) = crate::insp_widgets::number_control(&name) {
+            if crate::inspector_actions::light3d::shadow_number(kind).is_some() {
+                if state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
+                state.close_menus();
+                crate::inspector_actions::begin_number_edit(state, app, kind);
+                return;
+            }
             if let Some(owner) = material_inspector::target(state) {
                 if !owner.valid(state) || state.focused_input == FocusedInput::InspectorNumber && state.numeric_field.as_deref() == Some(kind) { return; }
                 state.close_menus();

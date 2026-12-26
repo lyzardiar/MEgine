@@ -3,10 +3,26 @@ use crate::state::{ColorTarget, EditorState, euler_deg_to_quat, quat_to_euler_de
 use me_app::App;
 use me_ecs::{Entity, LocalTransform};
 use me_render::{DirectionalLight, PointLight, SpotLight};
-use me_scene::{SceneOp, TransactionBatch, transaction::Light3DEdit};
+use me_scene::{SceneOp, TransactionBatch, transaction::{DirectionalShadowField, Light3DEdit}};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum LightKind { Directional, Point }
+
+pub(crate) struct ShadowControl {
+    pub field: DirectionalShadowField,
+    pub label: &'static str,
+    pub number: &'static str,
+    pub clear: &'static str,
+}
+
+pub(crate) const SHADOW_CONTROLS: [ShadowControl; 4] = [
+    ShadowControl { field: DirectionalShadowField::Strength, label: "Shadow Strength", number: "Slider_DirShadowStrength_Val", clear: "ClearDirShadowStrength" },
+    ShadowControl { field: DirectionalShadowField::Distance, label: "Shadow Distance (m)", number: "Slider_DirShadowDistance_Val", clear: "ClearDirShadowDistance" },
+    ShadowControl { field: DirectionalShadowField::Bias, label: "Shadow Bias", number: "Slider_DirShadowBias_Val", clear: "ClearDirShadowBias" },
+    ShadowControl { field: DirectionalShadowField::NormalBias, label: "Shadow Normal Bias (m)", number: "Slider_DirShadowNormalBias_Val", clear: "ClearDirShadowNormalBias" },
+];
+
+pub(crate) const SHADOW_DEFAULT_TEXT: &str = "Default";
 
 #[derive(Clone, Copy, PartialEq)]
 enum Value {
@@ -45,6 +61,7 @@ impl Value {
             Self::Property(Light3DEdit::DirectionalColor(_)) => "dir_light.color",
             Self::Property(Light3DEdit::DirectionalIntensity(_)) => "dir_light.intensity",
             Self::Property(Light3DEdit::DirectionalShadows(_)) => "dir_light.cast_shadows",
+            Self::Property(Light3DEdit::DirectionalShadow(field, _)) => field.prefab_key(),
             Self::Property(Light3DEdit::PointColor(_)) => "point_light.color",
             Self::Property(Light3DEdit::PointIntensity(_)) => "point_light.intensity",
             Self::Property(Light3DEdit::PointRange(_)) => "point_light.range",
@@ -67,6 +84,8 @@ impl Value {
             Self::Property(Light3DEdit::DirectionalColor(_) | Light3DEdit::PointColor(_)) => "Set Light Color",
             Self::Property(Light3DEdit::DirectionalIntensity(_) | Light3DEdit::PointIntensity(_)) => "Set Light Intensity",
             Self::Property(Light3DEdit::DirectionalShadows(_)) => "Set Light Cast Shadows",
+            Self::Property(Light3DEdit::DirectionalShadow(_, None)) => "Clear Directional Shadow Override",
+            Self::Property(Light3DEdit::DirectionalShadow(_, Some(_))) => "Set Directional Shadow Override",
             Self::Property(Light3DEdit::PointRange(_)) => "Set Point Light Range",
             Self::Spot(_) => "Edit Spot Light",
             Self::Rotation(_) => "Rotate Directional Light",
@@ -126,6 +145,35 @@ fn edit(state: &mut EditorState, app: &mut App, entity: Entity, value: Value) {
     } else {
         value.commit(state, app, entity);
     }
+}
+
+pub(crate) fn shadow_number(id: &str) -> Option<DirectionalShadowField> {
+    SHADOW_CONTROLS.iter().find(|control| control.number == id).map(|control| control.field)
+}
+
+pub(crate) fn shadow_editable(state: &EditorState, app: &App, entity: Entity, field: DirectionalShadowField) -> bool {
+    editable(state, entity) && !crate::inspector_panel::prefab::prefab_ops::nested_placement_locked(app, entity, field.prefab_key())
+}
+
+pub(super) fn shadow_draft(state: &EditorState, app: &App, field: DirectionalShadowField) -> Option<String> {
+    let entity = state.inspected_entity()?;
+    if !shadow_editable(state, app, entity, field) { return None; }
+    let light = app.world.get::<DirectionalLight>(entity)?;
+    Some(field.get(light).map_or_else(|| SHADOW_DEFAULT_TEXT.into(), |value| value.to_string()))
+}
+
+pub(super) fn set_shadow_number(state: &mut EditorState, app: &mut App, field: DirectionalShadowField, input: f32) {
+    if let (Some(entity), Some(value)) = (state.inspected_entity(), field.normalize(input)) {
+        edit(state, app, entity, Value::Property(Light3DEdit::DirectionalShadow(field, Some(value))));
+    }
+}
+
+pub(super) fn clear_shadow(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    let Some(control) = SHADOW_CONTROLS.iter().find(|control| control.clear == name) else { return false; };
+    if let Some(entity) = state.inspected_entity() {
+        edit(state, app, entity, Value::Property(Light3DEdit::DirectionalShadow(control.field, None)));
+    }
+    true
 }
 
 pub(crate) fn slider(id: &str, t: f32, state: &mut EditorState, app: &mut App) -> bool {
@@ -310,5 +358,26 @@ fn light3d_linked_instance_grabs_one_override_and_undo_restores_the_source() {
     assert!(!overridden(&app));
     state.redo(&mut app).unwrap();
     assert_eq!(intensity(&app), 6.0);
+    assert!(overridden(&app));
+
+    let distance = |app: &App| app.world.get::<DirectionalLight>(entity).unwrap().shadow_distance;
+    let distance_override = |app: &App| app.world.get::<PrefabInstanceNode>(entity).unwrap().overridden_fields.contains("dir_light.shadow_distance");
+    let control = &SHADOW_CONTROLS[1];
+    crate::inspector_actions::begin_number_edit(&mut state, &app, control.number);
+    assert_eq!(state.numeric_draft, SHADOW_DEFAULT_TEXT);
+    state.numeric_draft = "90".into();
+    crate::inspector_actions::commit_inspector_number(&mut state, &mut app);
+    assert_eq!(distance(&app), Some(90.0));
+    assert!(distance_override(&app));
+    assert!(overridden(&app));
+    assert!(handle_unity_command(control.clear, &mut state, &mut app, None));
+    assert_eq!(distance(&app), None);
+    assert!(!distance_override(&app));
+    state.undo(&mut app).unwrap();
+    assert_eq!(distance(&app), Some(90.0));
+    assert!(distance_override(&app));
+    state.redo(&mut app).unwrap();
+    assert_eq!(distance(&app), None);
+    assert!(!distance_override(&app));
     assert!(overridden(&app));
 }
