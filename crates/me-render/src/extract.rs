@@ -352,16 +352,16 @@ impl Default for SceneEnvironment {
     fn default() -> Self {
         Self {
             ambient_intensity: 1.0,
-            ibl_intensity: 0.45,
+            ibl_intensity: 0.85,
             fog_enabled: false,
-            fog_color: [0.42, 0.48, 0.58],
-            fog_density: 0.015,
+            fog_color: [0.58, 0.72, 0.86],
+            fog_density: 0.012,
             exposure_ev: 0.0,
             bloom_enabled: true,
-            bloom_intensity: 0.18,
-            bloom_threshold: 1.45,
+            bloom_intensity: 0.22,
+            bloom_threshold: 1.15,
             ssao_enabled: true,
-            ssao_radius: 0.38,
+            ssao_radius: 0.35,
         }
     }
 }

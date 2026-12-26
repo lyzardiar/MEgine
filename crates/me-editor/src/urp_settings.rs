@@ -161,6 +161,7 @@ pub fn build_urp_lighting_postfx_sections(tree: &mut UiTree, body: UiNodeId, app
                 ("UrpTm_Neutral", "Neutral", urp.tonemap_mode == TonemapMode::Neutral),
                 ("UrpTm_AgxBase", "AgX Base", urp.tonemap_mode == TonemapMode::AgxBase),
                 ("UrpTm_AgxPunchy", "AgX Punchy", urp.tonemap_mode == TonemapMode::AgxPunchy),
+                ("UrpTm_Aces", "ACES Filmic", urp.tonemap_mode == TonemapMode::AcesFilmic),
             ],
         );
         slider_row(tree, sec, "Slider_IblIntensity", "IBL Reflections", state.tools.ibl_intensity, 0.0, 2.5);
@@ -245,6 +246,7 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         "UrpTm_Neutral" => urp.tonemap_mode = TonemapMode::Neutral,
         "UrpTm_AgxBase" => urp.tonemap_mode = TonemapMode::AgxBase,
         "UrpTm_AgxPunchy" => urp.tonemap_mode = TonemapMode::AgxPunchy,
+        "UrpTm_Aces" => urp.tonemap_mode = TonemapMode::AcesFilmic,
         "UrpAniso_Off" => urp.anisotropic_filtering = AnisotropicMode::Disabled,
         "UrpAniso_8x" => urp.anisotropic_filtering = AnisotropicMode::PerTexture8x,
         "UrpAniso_16x" => urp.anisotropic_filtering = AnisotropicMode::Forced16x,

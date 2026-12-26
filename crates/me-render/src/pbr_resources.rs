@@ -2,7 +2,7 @@
 //! for `SceneRenderer`.
 
 use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
-use crate::passes::{create_aux_bind_group_layouts, create_pbr_bind_group_layout};
+use crate::passes::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
 use bytemuck::{Pod, Zeroable};
 use me_asset::CookedVertex;
 use me_gpu::resources::SKIN_VERTEX_STRIDE;
@@ -119,6 +119,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) shadow_bgl: wgpu::BindGroupLayout,
     pub(crate) pbr_bgl: wgpu::BindGroupLayout,
     pub(crate) post_tex_bgl: wgpu::BindGroupLayout,
+    pub(crate) bloom_prefilter_bgl: wgpu::BindGroupLayout,
     pub(crate) ssao_bgl: wgpu::BindGroupLayout,
     pub(crate) tonemap_bgl: wgpu::BindGroupLayout,
     pub(crate) shadow_sampler: wgpu::Sampler,
@@ -276,6 +277,7 @@ impl SharedPipelines {
 
         let depth_compare = gpu.caps.backend == wgpu::Backend::Gl;
         let (shadow_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl) = create_aux_bind_group_layouts(gpu, depth_compare);
+        let bloom_prefilter_bgl = create_bloom_prefilter_bind_group_layout(gpu);
         let pbr_bgl = create_pbr_bind_group_layout(gpu);
 
         let shadow_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
@@ -299,7 +301,7 @@ impl SharedPipelines {
                     depth_write_enabled: Some(true),
                     depth_compare: Some(wgpu::CompareFunction::Less),
                     stencil: Default::default(),
-                    bias: wgpu::DepthBiasState { constant: 2, slope_scale: 1.8, clamp: 0.0 },
+                    bias: wgpu::DepthBiasState { constant: 1, slope_scale: 1.25, clamp: 0.0 },
                 }),
                 multisample: Default::default(),
                 fragment: Some(wgpu::FragmentState {
@@ -405,6 +407,11 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&post_tex_bgl)],
             immediate_size: 0,
         });
+        let bloom_prefilter_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("me-render-bloom-pre-pl"),
+            bind_group_layouts: &[Some(&bloom_prefilter_bgl)],
+            immediate_size: 0,
+        });
         let ssao_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-ssao-pl"),
             bind_group_layouts: &[Some(&ssao_bgl)],
@@ -448,7 +455,7 @@ impl SharedPipelines {
         let ssao_entry = if depth_compare { "fs_depth_coverage" } else { "fs_ssao" };
         let ssao_pipeline = make_fullscreen_pipe("me-render-ssao-pipe", &ssao_pl, ssao_entry, wgpu::TextureFormat::Rgba16Float, None);
         let ssao_blur_pipeline = make_fullscreen_pipe("me-render-ssao-blur-pipe", &post_pl, "fs_ssao_blur", wgpu::TextureFormat::Rgba16Float, None);
-        let bloom_prefilter_pipeline = make_fullscreen_pipe("me-render-bloom-pre", &post_pl, "fs_bloom_prefilter", wgpu::TextureFormat::Rgba16Float, None);
+        let bloom_prefilter_pipeline = make_fullscreen_pipe("me-render-bloom-pre", &bloom_prefilter_pl, "fs_bloom_prefilter", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_down_pipeline = make_fullscreen_pipe("me-render-bloom-down", &post_pl, "fs_bloom_down", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_up_pipeline = make_fullscreen_pipe("me-render-bloom-up", &post_pl, "fs_bloom_up", wgpu::TextureFormat::Rgba16Float, Some(additive_blend));
         let resolve_pipeline = make_fullscreen_pipe("me-render-resolve-cas-fxaa", &post_pl, "fs_cas_fxaa", output_format, None);
@@ -516,7 +523,7 @@ impl SharedPipelines {
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
             overdraw_pipelines: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
-            tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, ssao_bgl, tonemap_bgl,
+            tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
             globals_buf, objects_buf, lights_buf,
             dir_shadow_vp_buf, local_shadow_vp_bufs,

@@ -38,12 +38,57 @@ fn vs_full(@builtin(vertex_index) vid: u32) -> VsOut {
 @group(0) @binding(0) var src_tex: texture_2d<f32>;
 @group(0) @binding(1) var src_sampler: sampler;
 @group(0) @binding(2) var<uniform> globals: FrameGlobals;
+@group(0) @binding(3) var env_hdr_tex: texture_2d<f32>;
+@group(0) @binding(4) var env_sampler: sampler;
+
+const INV_PI: f32 = 0.31830988618;
+const INV_TAU: f32 = 0.15915494309;
+
+fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
+    let d = normalize(dir);
+    let u = atan2(d.z, d.x) * INV_TAU + 0.5;
+    let v = acos(clamp(d.y, -1.0, 1.0)) * INV_PI;
+    return vec2<f32>(u, v);
+}
+
+fn eval_sky_radiance(uv: vec2<f32>) -> vec3<f32> {
+    let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
+    let ray_dir = normalize(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz);
+    var sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * globals.amb_ibl.w;
+    let fog_d = globals.fog_color.w;
+    if (fog_d > 0.0001) {
+        let hz_band = exp(-max(ray_dir.y, 0.0) * 7.5);
+        let dense_veil = clamp(fog_d * 4.0, 0.0, 0.85);
+        let sky_fog = clamp(max(clamp(fog_d * 28.0, 0.0, 0.96) * hz_band, dense_veil), 0.0, 0.96);
+        let l_dir = normalize(-globals.dir_light_dir.xyz);
+        let sun_scatter = globals.dir_light_color.rgb
+            * clamp(globals.dir_light_color.w * 0.14, 0.0, 0.55)
+            * pow(max(dot(ray_dir, l_dir), 0.0), 6.0);
+        sky = mix(sky, globals.fog_color.rgb + sun_scatter, sky_fog);
+    }
+    return sky;
+}
+
+fn sample_bloom_hdr(uv: vec2<f32>) -> vec3<f32> {
+    let hdr = textureSample(src_tex, src_sampler, uv);
+    if (hdr.a < 0.995 && globals.urp_extra.z < 0.5) {
+        let sky = eval_sky_radiance(uv);
+        let cov = clamp(hdr.a, 0.0, 1.0);
+        var additive = vec3<f32>(0.0);
+        if (globals.urp_extra.w > 0.5 && hdr.a <= 0.0) {
+            let hdr_clear = quantizeToF16(globals.clear_srgb.rgb);
+            additive = max(hdr.rgb - hdr_clear, vec3<f32>(0.0));
+        }
+        return select(hdr.rgb, vec3<f32>(0.0), hdr.a <= 0.0) + sky * (1.0 - cov) + additive;
+    }
+    return hdr.rgb;
+}
 
 fn soft_threshold(c: vec3<f32>, threshold: f32) -> vec3<f32> {
-    let safe_c = min(c, vec3<f32>(12.0));
+    let safe_c = min(max(c, vec3<f32>(0.0)), vec3<f32>(24.0));
     let luma = max(safe_c.r, max(safe_c.g, safe_c.b));
-    // Tight URP knee (0.16) so ordinary sunlit diffuse surfaces never bleed milky haze
-    let knee = threshold * 0.16;
+    let knee = threshold * 0.45;
     let soft = clamp(luma - threshold + knee, 0.0, 2.0 * knee);
     let contrib = max(luma - threshold, (soft * soft) / max(4.0 * knee, 1e-4));
     return safe_c * (contrib / max(luma, 1e-4));
@@ -60,19 +105,19 @@ fn fs_bloom_prefilter(in: VsOut) -> @location(0) vec4<f32> {
     let t = 1.0 / max(dims, vec2<f32>(1.0));
     let th = globals.env_post.z;
 
-    let a = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-2.0, -2.0) * t).rgb, th);
-    let b = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 0.0, -2.0) * t).rgb, th);
-    let c = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 2.0, -2.0) * t).rgb, th);
-    let d = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-1.0, -1.0) * t).rgb, th);
-    let e = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 1.0, -1.0) * t).rgb, th);
-    let f = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-2.0,  0.0) * t).rgb, th);
-    let g = soft_threshold(textureSample(src_tex, src_sampler, in.uv).rgb, th);
-    let h = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 2.0,  0.0) * t).rgb, th);
-    let i = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-1.0,  1.0) * t).rgb, th);
-    let j = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 1.0,  1.0) * t).rgb, th);
-    let k = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-2.0,  2.0) * t).rgb, th);
-    let l = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 0.0,  2.0) * t).rgb, th);
-    let m = soft_threshold(textureSample(src_tex, src_sampler, in.uv + vec2<f32>( 2.0,  2.0) * t).rgb, th);
+    let a = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>(-2.0, -2.0) * t), th);
+    let b = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 0.0, -2.0) * t), th);
+    let c = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 2.0, -2.0) * t), th);
+    let d = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>(-1.0, -1.0) * t), th);
+    let e = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 1.0, -1.0) * t), th);
+    let f = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>(-2.0,  0.0) * t), th);
+    let g = soft_threshold(sample_bloom_hdr(in.uv), th);
+    let h = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 2.0,  0.0) * t), th);
+    let i = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>(-1.0,  1.0) * t), th);
+    let j = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 1.0,  1.0) * t), th);
+    let k = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>(-2.0,  2.0) * t), th);
+    let l = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 0.0,  2.0) * t), th);
+    let m = soft_threshold(sample_bloom_hdr(in.uv + vec2<f32>( 2.0,  2.0) * t), th);
 
     let g0 = (d + e + i + j) * 0.25;
     let g1 = (a + b + f + g) * 0.25;
@@ -126,7 +171,7 @@ fn fs_bloom_up(in: VsOut) -> @location(0) vec4<f32> {
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x, -t.y)).rgb;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>(-t.x,  t.y)).rgb;
     col += textureSample(src_tex, src_sampler, in.uv + vec2<f32>( t.x,  t.y)).rgb;
-    return vec4<f32>(col * (0.54 / 16.0), 1.0);
+    return vec4<f32>(col * (0.78 / 16.0), 1.0);
 }
 
 // --- Bind Group for Depth SSAO Pass ---
@@ -203,24 +248,28 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     }
     let n = normalize(cross(dpdy, dpdx));
 
-    let screen_r = clamp((radius * 0.30) / max(view_dist, 0.55), 0.002, 0.022);
+    let aspect = dims.x / max(dims.y, 1.0);
+    let base_r = clamp((radius * 0.34) / max(view_dist, 0.55), 0.002, 0.024);
+    let screen_r = vec2<f32>(base_r / aspect, base_r);
     // Jimenez Interleaved Gradient Noise (clean high-frequency blue-like distribution, zero blotches!)
     let ign = fract(52.9829189 * fract(dot(floor(in.clip_pos.xy), vec2<f32>(0.06711056, 0.00583715))));
     let angle = ign * 6.2831853;
-    let ca = cos(angle) * screen_r;
-    let sa = sin(angle) * screen_r;
+    let ca = cos(angle);
+    let sa = sin(angle);
     let rot_r = mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-sa, ca));
 
-    // 8-tap golden-angle Vogel disk (equal-area coverage, 33% fewer depth loads than 12 taps).
-    let taps = array<vec2<f32>, 8>(
-        vec2<f32>( 0.2500,  0.0000), vec2<f32>(-0.3193,  0.2925),
-        vec2<f32>( 0.0489, -0.5569), vec2<f32>( 0.4024,  0.5249),
-        vec2<f32>(-0.7385, -0.1306), vec2<f32>( 0.6996, -0.4450),
-        vec2<f32>(-0.2340,  0.8705), vec2<f32>(-0.4463, -0.8593),
+    // 12-tap golden-angle Vogel disk with aspect-corrected screen radius for clean, noise-free contact AO.
+    let taps = array<vec2<f32>, 12>(
+        vec2<f32>( 0.2041,  0.0000), vec2<f32>(-0.2607,  0.2388),
+        vec2<f32>( 0.0399, -0.4547), vec2<f32>( 0.3285,  0.4286),
+        vec2<f32>(-0.6030, -0.1066), vec2<f32>( 0.5712, -0.3633),
+        vec2<f32>(-0.1911,  0.7107), vec2<f32>(-0.3644, -0.7016),
+        vec2<f32>( 0.8126,  0.2569), vec2<f32>(-0.8688,  0.2246),
+        vec2<f32>( 0.4355, -0.8303), vec2<f32>( 0.1999,  0.9578),
     );
     var occ = 0.0;
-    for (var i = 0; i < 8; i++) {
-        let off = rot_r * taps[i];
+    for (var i = 0; i < 12; i++) {
+        let off = (rot_r * taps[i]) * screen_r;
         let suv = clamp(in.uv + off, vec2<f32>(0.002), vec2<f32>(0.998));
         let spx = clamp(vec2<i32>(suv * dims), vec2<i32>(0), max_px);
         let sd = textureLoad(depth_tex, spx, 0);
@@ -233,48 +282,50 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
             let dist = dist2 * inv_dist;
             let nd = dot(n, diff * inv_dist);
             let range_fade = clamp(1.0 - dist * inv_max_r, 0.0, 1.0);
-            occ += max(nd - 0.18, 0.0) * range_fade * range_fade;
+            occ += max(nd - 0.22, 0.0) * range_fade * range_fade;
         }
     }
-    let ao = clamp(1.0 - (occ / 8.0) * 1.25, 0.52, 1.0);
+    let ao = clamp(1.0 - (occ / 12.0) * 1.15, 0.62, 1.0);
     return vec4<f32>(ao, view_dist, 0.0, 1.0);
 }
 
-// 13-tap diamond/inner-ring Linear-Depth-Aware Bilateral Blur (`src_tex.r = ao`, `src_tex.g = view_dist`)
-// Eliminates all dynamic exp() calls via compile-time spatial weights and fast rational depth falloff.
+// 17-tap exact-texel Linear-Depth-Aware Bilateral Blur (`src_tex.r = ao`, `src_tex.g = view_dist`).
+// Uses integer textureLoad to prevent half-res bilinear occlusion bleeding across silhouettes & foliage.
 @fragment
 fn fs_ssao_blur(in: VsOut) -> @location(0) vec4<f32> {
-    let dims = vec2<f32>(textureDimensions(src_tex));
-    let t = 1.0 / max(dims, vec2<f32>(1.0));
-    let center_s = textureSample(src_tex, src_sampler, in.uv);
+    let dims = vec2<i32>(textureDimensions(src_tex));
+    let max_px = dims - vec2<i32>(1);
+    let px = clamp(vec2<i32>(in.uv * vec2<f32>(dims)), vec2<i32>(0), max_px);
+    let center_s = textureLoad(src_tex, px, 0);
     if (center_s.a < 0.2) {
         return center_s;
     }
     let center_ao = center_s.r;
     let center_z = max(center_s.g, 0.05);
-    let inv_z_thresh = 1.0 / max(center_z * 0.045, 0.035);
+    let inv_z_thresh = 1.0 / max(center_z * 0.04, 0.03);
 
-    // Precomputed exp(-(dx*dx + dy*dy) * 0.32): d2=1 -> 0.72614904, d2=2 -> 0.52729242, d2=4 -> 0.27803730
-    let offsets = array<vec2<f32>, 12>(
-        vec2<f32>(-1.0,  0.0), vec2<f32>( 1.0,  0.0), vec2<f32>( 0.0, -1.0), vec2<f32>( 0.0,  1.0),
-        vec2<f32>(-1.0, -1.0), vec2<f32>( 1.0, -1.0), vec2<f32>(-1.0,  1.0), vec2<f32>( 1.0,  1.0),
-        vec2<f32>(-2.0,  0.0), vec2<f32>( 2.0,  0.0), vec2<f32>( 0.0, -2.0), vec2<f32>( 0.0,  2.0),
+    let offsets = array<vec2<i32>, 16>(
+        vec2<i32>(-1,  0), vec2<i32>( 1,  0), vec2<i32>( 0, -1), vec2<i32>( 0,  1),
+        vec2<i32>(-1, -1), vec2<i32>( 1, -1), vec2<i32>(-1,  1), vec2<i32>( 1,  1),
+        vec2<i32>(-2,  0), vec2<i32>( 2,  0), vec2<i32>( 0, -2), vec2<i32>( 0,  2),
+        vec2<i32>(-3,  0), vec2<i32>( 3,  0), vec2<i32>( 0, -3), vec2<i32>( 0,  3),
     );
-    let spatial = array<f32, 12>(
-        0.72614904, 0.72614904, 0.72614904, 0.72614904,
-        0.52729242, 0.52729242, 0.52729242, 0.52729242,
-        0.27803730, 0.27803730, 0.27803730, 0.27803730,
+    let spatial = array<f32, 16>(
+        0.82, 0.82, 0.82, 0.82,
+        0.67, 0.67, 0.67, 0.67,
+        0.45, 0.45, 0.45, 0.45,
+        0.22, 0.22, 0.22, 0.22,
     );
 
     var sum = center_ao;
     var wsum = 1.0;
-    for (var i = 0; i < 12; i++) {
-        let uv = clamp(in.uv + offsets[i] * t, vec2<f32>(0.001), vec2<f32>(0.999));
-        let s = textureSampleLevel(src_tex, src_sampler, uv, 0.0);
+    for (var i = 0; i < 16; i++) {
+        let spx = clamp(px + offsets[i], vec2<i32>(0), max_px);
+        let s = textureLoad(src_tex, spx, 0);
         if (s.a < 0.2) { continue; }
         let dz = (s.g - center_z) * inv_z_thresh;
         let dz2 = dz * dz;
-        let w = spatial[i] / (1.0 + dz2 * (2.5 + dz2 * 3.125));
+        let w = spatial[i] / (1.0 + dz2 * (3.0 + dz2 * 4.0));
         sum += s.r * w;
         wsum += w;
     }

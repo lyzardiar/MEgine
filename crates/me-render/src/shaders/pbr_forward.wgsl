@@ -62,8 +62,13 @@ struct VsOut {
 fn build_vout(pos: vec3<f32>, normal: vec3<f32>, uv: vec2<f32>, tangent: vec4<f32>, inst: u32) -> VsOut {
     let obj = objects[inst];
     let world = obj.model * vec4<f32>(pos, 1.0);
-    let n = normalize((obj.model * vec4<f32>(normal, 0.0)).xyz);
-    let t = normalize((obj.model * vec4<f32>(tangent.xyz, 0.0)).xyz);
+    let a = obj.model[0].xyz;
+    let b = obj.model[1].xyz;
+    let c = obj.model[2].xyz;
+    let bc = cross(b, c);
+    let cofactors = mat3x3<f32>(bc, cross(c, a), cross(a, b));
+    let n = safe_skin_direction((cofactors * normal) * select(1.0, -1.0, dot(a, bc) < 0.0), normal);
+    let t = safe_skin_direction((obj.model * vec4<f32>(tangent.xyz, 0.0)).xyz, tangent.xyz);
     return pack_vout(world, n, uv, vec4<f32>(t, tangent.w), inst, obj.uv_st);
 }
 
@@ -226,33 +231,44 @@ fn eval_standard_blinn(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f3
     return (albedo * (1.0 - metallic * 0.5) * INV_PI + spec) * n_dot_l;
 }
 
-fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>) -> f32 {
+fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, frag_xy: vec2<f32>, is_foliage: bool) -> f32 {
     let ndl = max(dot(n, l_dir), 0.0);
-    let normal_bias = mix(0.036, 0.010, ndl);
-    let lp = globals.light_vp * vec4<f32>(world_pos + n * normal_bias, 1.0);
+    // For thin double-sided foliage, bias toward the sun so sun-away cards do not self-shadow into mud.
+    let bias_dir = select(n, safe_skin_direction(mix(n, l_dir, 0.78), l_dir), is_foliage);
+    let normal_bias = select(mix(0.024, 0.007, ndl), 0.032, is_foliage);
+    let lp = globals.light_vp * vec4<f32>(world_pos + bias_dir * normal_bias, 1.0);
     let ndc = lp.xyz / max(lp.w, 1e-5);
     let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
     if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
     let softness = max(globals.urp_extra.x, 0.15);
-    let texel = max(globals.amb_ibl.z, 1.0 / 4096.0) * 1.15 * softness;
-    let depth_bias = mix(0.00085, 0.00022, ndl);
-    let poisson = array<vec2<f32>, 16>(
-        vec2<f32>(-0.94201624, -0.39906216), vec2<f32>( 0.94558609, -0.76890725),
-        vec2<f32>(-0.09418410, -0.92938870), vec2<f32>( 0.34495938,  0.29387760),
-        vec2<f32>(-0.91588581,  0.45771432), vec2<f32>(-0.81544232, -0.87912464),
-        vec2<f32>(-0.38277543,  0.27676845), vec2<f32>( 0.97484398,  0.75648379),
-        vec2<f32>( 0.44323325, -0.97511554), vec2<f32>( 0.53742981, -0.47373420),
-        vec2<f32>(-0.26496911, -0.41893023), vec2<f32>( 0.79197514,  0.19090188),
-        vec2<f32>(-0.24188840,  0.99706507), vec2<f32>(-0.81409955,  0.91437590),
-        vec2<f32>( 0.19984126,  0.78641367), vec2<f32>( 0.14383161, -0.14100790),
+    let texel = max(globals.amb_ibl.z, 1.0 / 4096.0) * 1.45 * softness;
+    let depth_bias = mix(0.00038, 0.00008, ndl);
+    // Per-pixel IGN rotation of a 16-tap equal-area Vogel disk eliminates stipple banding completely.
+    let ign = fract(52.9829189 * fract(dot(floor(frag_xy), vec2<f32>(0.06711056, 0.00583715))));
+    let angle = ign * 6.2831853;
+    let ca = cos(angle) * texel;
+    let sa = sin(angle) * texel;
+    let rot = mat2x2<f32>(vec2<f32>(ca, sa), vec2<f32>(-sa, ca));
+    let vogel = array<vec2<f32>, 16>(
+        vec2<f32>( 0.1768,  0.0000), vec2<f32>(-0.2258,  0.2068),
+        vec2<f32>( 0.0346, -0.3938), vec2<f32>( 0.2845,  0.3712),
+        vec2<f32>(-0.5222, -0.0924), vec2<f32>( 0.4947, -0.3147),
+        vec2<f32>(-0.1655,  0.6155), vec2<f32>(-0.3156, -0.6076),
+        vec2<f32>( 0.7037,  0.2225), vec2<f32>(-0.7524,  0.1945),
+        vec2<f32>( 0.3771, -0.7191), vec2<f32>( 0.1731,  0.8295),
+        vec2<f32>(-0.6787, -0.5696), vec2<f32>( 0.8926, -0.2016),
+        vec2<f32>(-0.6203,  0.7204), vec2<f32>(-0.0890, -0.9800),
     );
     var sum = 0.0;
     for (var i = 0; i < 16; i++) {
-        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + poisson[i] * texel, ndc.z - depth_bias);
+        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + rot * vogel[i], ndc.z - depth_bias);
     }
-    return sum * 0.0625;
+    // Smoothly feather the shadow frustum boundary to avoid hard square edges in wide outdoor scenes.
+    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+    let fade = smoothstep(0.004, 0.06, edge);
+    return mix(1.0, sum * 0.0625, fade);
 }
 
 fn local_cone_attenuation(light: GpuLocalLight, l_dir: vec3<f32>) -> f32 {
@@ -398,10 +414,15 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     let dfg = env_brdf_approx(roughness, n_dot_v);
     let energy_comp = vec3<f32>(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
+    let is_foliage = alpha_cutoff > 0.001 && obj.tex_extra.w > 0.5 && metallic < 0.15;
     let l_dir = normalize(-globals.dir_light_dir.xyz);
     var shadow = 1.0;
     if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5) {
-        shadow = sample_shadow(in.world_pos, ng, l_dir);
+        shadow = sample_shadow(in.world_pos, ng, l_dir, in.clip_pos.xy, is_foliage);
+        if (is_foliage) {
+            // Soften dense canopy self-shadowing so foliage interiors stay luminous rather than pitch-black.
+            shadow = mix(0.32, 1.0, shadow);
+        }
     }
 
     var radiance = vec3<f32>(0.0);
@@ -415,8 +436,19 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         radiance += eval_standard_blinn(n, v, l_dir, albedo, metallic, roughness)
             * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
     } else {
-        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, energy_comp)
-            * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
+        let sun_rad = globals.dir_light_color.rgb * globals.dir_light_color.w;
+        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, energy_comp) * sun_rad * shadow;
+        if (is_foliage) {
+            // Wrapped diffuse + view-dependent backlit subsurface transmission for crisp, vibrant foliage.
+            let raw_ndl = dot(n, l_dir);
+            let wrap = 0.42;
+            let wrap_ndl = clamp((raw_ndl + wrap) / ((1.0 + wrap) * (1.0 + wrap)), 0.0, 1.0);
+            let extra_wrap = max(wrap_ndl - max(raw_ndl, 0.0), 0.0);
+            let back_l = normalize(l_dir + n * 0.35);
+            let sss = pow(clamp(dot(v, -back_l), 0.0, 1.0), 3.0) * 0.50 + max(-raw_ndl, 0.0) * 0.22;
+            let trans_tint = albedo * (albedo * 0.35 + vec3<f32>(0.65));
+            radiance += trans_tint * sun_rad * (extra_wrap * 0.55 + sss) * INV_PI * mix(0.42, 1.0, shadow);
+        }
     }
 
     let local_count = globals.params.x;
@@ -450,31 +482,46 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     }
 
     // Pure baked ORM occlusion (screen-space SSAO is applied cleanly to indirect lighting in PostFX!)
-    let total_ao = clamp(ao_map, 0.16, 1.0);
+    let total_ao = clamp(ao_map, 0.22, 1.0);
     // Lagarde specular occlusion preserves sculpted crevices without muddying clean bright metals
-    let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.28, 1.0);
+    let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.32, 1.0);
 
-    // Real 2K mipmapped HDRI Image-Based Lighting (diffuse irradiance + crisp roughness-matched specular).
+    // Spherical SH9 cosine-hemisphere diffuse irradiance (mip 7) + solid-angle GGX specular mips (0..6)
+    // paired with Three.js-style HDRI hemisphere bounce floor so shaded areas stay clean & cool instead of black.
     let max_mip = f32(max(textureNumLevels(env_hdr_tex), 2u) - 1u);
-    let irr_mip = max(max_mip - 1.4, 0.0);
+    let irr_mip = min(7.0, max_mip);
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
     let env_irradiance = sample_env_hdr(n, irr_mip);
-    let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
+    let sky_top = sample_env_hdr(vec3<f32>(0.0, 1.0, 0.0), irr_mip);
+    let sky_hz = sample_env_hdr(vec3<f32>(1.0, 0.15, 0.0), irr_mip);
+    let hemi_sky = mix(sky_hz, sky_top, 0.55);
+    let hemi_ground = hemi_sky * vec3<f32>(0.42, 0.48, 0.44);
+    let hemi_fill = mix(hemi_ground, hemi_sky, clamp(n.y * 0.5 + 0.5, 0.0, 1.0));
+    let clean_irradiance = max(env_irradiance, hemi_fill * 0.55);
+    let ibl_diffuse = kd_ibl * albedo * clean_irradiance * globals.amb_ibl.x * total_ao;
 
     let r_dir = reflect(-v, n);
-    let spec_mip = clamp(roughness * (max_mip - 1.8), 0.0, irr_mip);
+    let spec_mip = clamp(roughness * (1.7 - 0.7 * roughness) * max(irr_mip - 0.5, 0.0), 0.0, irr_mip);
     let env_spec = sample_env_hdr(r_dir, spec_mip);
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
 
     var lit = radiance + ibl_diffuse + ibl_spec + emissive;
     let luma_w = vec3<f32>(0.2126, 0.7152, 0.0722);
-    let indirect_ratio = clamp(dot(ibl_diffuse, luma_w) / max(dot(lit, luma_w), 1e-4), 0.0, 1.0);
+    // Dampen SSAO influence on thin alpha-cutout foliage to avoid gritty soot inside canopies & grass.
+    let indirect_ratio = clamp(dot(ibl_diffuse, luma_w) / max(dot(lit, luma_w), 1e-4), 0.0, 1.0)
+        * select(1.0, 0.25, is_foliage);
     let fog_d = globals.fog_color.w;
     if (fog_d > 0.0001) {
-        let view_dist = length(globals.camera_pos.xyz - in.world_pos);
-        let fog_f = clamp(1.0 - exp(-pow(view_dist * fog_d, 2.0)), 0.0, 1.0);
-        lit = mix(lit, globals.fog_color.rgb, fog_f);
+        let view_vec = in.world_pos - globals.camera_pos.xyz;
+        let view_dist = length(view_vec);
+        let view_dir = view_vec / max(view_dist, 1e-4);
+        let height_falloff = exp(-max(in.world_pos.y - globals.camera_pos.y + 4.0, 0.0) * 0.018);
+        let fog_eff = fog_d * mix(0.55, 1.15, height_falloff);
+        let fog_f = clamp(1.0 - exp(-pow(view_dist * fog_eff, 2.0)), 0.0, 1.0);
+        let sun_amount = max(dot(view_dir, l_dir), 0.0);
+        let sun_scatter = globals.dir_light_color.rgb * clamp(globals.dir_light_color.w * 0.14, 0.0, 0.55) * pow(sun_amount, 6.0);
+        lit = mix(lit, globals.fog_color.rgb + sun_scatter, fog_f);
     }
     let is_transparent = obj.flags.w > 0.5;
     if (is_transparent) {

@@ -64,15 +64,15 @@ fn tonemap_agx_base(val: vec3<f32>) -> vec3<f32> {
     return clamp(m2 * v, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// Blender 4.x / Sobotka AgX Punchy look: deep crisp blacks + rich midtone chroma saturation
+// Calibrated AgX Punchy look: crisp contrast + vibrant chroma without crushing midtone shadows
 fn tonemap_agx_punchy(val: vec3<f32>) -> vec3<f32> {
     let base = tonemap_agx_base(val);
-    let sloped = pow(max(base, vec3<f32>(0.0)), vec3<f32>(1.24));
+    let sloped = pow(max(base, vec3<f32>(0.0)), vec3<f32>(1.10));
     let luma = dot(sloped, vec3<f32>(0.2126, 0.7152, 0.0722));
-    return clamp(vec3<f32>(luma) + (sloped - vec3<f32>(luma)) * 1.20, vec3<f32>(0.0), vec3<f32>(1.0));
+    return clamp(vec3<f32>(luma) + (sloped - vec3<f32>(luma)) * 1.14, vec3<f32>(0.0), vec3<f32>(1.0));
 }
 
-// Khronos PBR Neutral / Unity URP Neutral tonemapper (zero hue shift, crisp sRGBencoding)
+// Khronos PBR Neutral / Unity URP Neutral tonemapper (zero hue shift, exact sRGB encoding)
 fn tonemap_urp_neutral(color: vec3<f32>) -> vec3<f32> {
     let start_compression = 0.8 - 0.04;
     let desaturation = 0.15;
@@ -88,7 +88,26 @@ fn tonemap_urp_neutral(color: vec3<f32>) -> vec3<f32> {
         let g = 1.0 - 1.0 / (desaturation * (peak - new_peak) + 1.0);
         c = mix(c, vec3<f32>(new_peak), g);
     }
-    return pow(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)), vec3<f32>(1.0 / 2.2));
+    return linear_to_srgb(clamp(c, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
+// Three.js ACESFilmicToneMapping (Stephen Hill RRT+ODT fitted matrices + exact sRGB encoding)
+fn tonemap_aces_filmic(color: vec3<f32>) -> vec3<f32> {
+    let aces_in = mat3x3<f32>(
+        vec3<f32>(0.59719, 0.07600, 0.02840),
+        vec3<f32>(0.35458, 0.90834, 0.13383),
+        vec3<f32>(0.04823, 0.01566, 0.83777),
+    );
+    let aces_out = mat3x3<f32>(
+        vec3<f32>( 1.60475, -0.10208, -0.00327),
+        vec3<f32>(-0.53108,  1.10813, -0.07276),
+        vec3<f32>(-0.07367, -0.00605,  1.07602),
+    );
+    let v = aces_in * (max(color, vec3<f32>(0.0)) * (1.0 / 0.6));
+    let a = v * (v + vec3<f32>(0.0245786)) - vec3<f32>(0.000090537);
+    let b = v * (0.983729 * v + vec3<f32>(0.4329510)) + vec3<f32>(0.238081);
+    let mapped = clamp(aces_out * (a / max(b, vec3<f32>(1e-5))), vec3<f32>(0.0), vec3<f32>(1.0));
+    return linear_to_srgb(mapped);
 }
 
 fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
@@ -155,12 +174,21 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         let sky_exp = globals.amb_ibl.w;
         var sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * sky_exp;
         if (fog_d > 0.0001) {
-            let hz_band = 1.0 - clamp(abs(ray_dir.y) / 0.55, 0.0, 1.0);
-            let sky_fog = clamp(fog_d * 14.0, 0.0, 0.95) * (0.55 + 0.45 * hz_band);
-            sky = mix(sky, globals.fog_color.rgb, sky_fog);
+            let hz_band = exp(-max(ray_dir.y, 0.0) * 7.5);
+            let dense_veil = clamp(fog_d * 4.0, 0.0, 0.85);
+            let sky_fog = clamp(max(clamp(fog_d * 28.0, 0.0, 0.96) * hz_band, dense_veil), 0.0, 0.96);
+            let l_dir = normalize(-globals.dir_light_dir.xyz);
+            let sun_scatter = globals.dir_light_color.rgb
+                * clamp(globals.dir_light_color.w * 0.14, 0.0, 0.55)
+                * pow(max(dot(ray_dir, l_dir), 0.0), 6.0);
+            sky = mix(sky, globals.fog_color.rgb + sun_scatter, sky_fog);
         }
-        col = mix(sky, col, clamp(hdr.a, 0.0, 1.0)) + additive;
-    } else if (ssao_s.a < 0.15 && fog_d > 0.0001) {
+        // Premultiplied-over compositing: ALPHA_BLENDING already scaled transparent col by hdr.a,
+        // while empty sky pixels (hdr.a <= 0.0) may only hold additive particle radiance.
+        let cov = clamp(hdr.a, 0.0, 1.0);
+        col = select(col, vec3<f32>(0.0), hdr.a <= 0.0) + sky * (1.0 - cov) + additive;
+    } else if (ssao_s.a < 0.02 && fog_d > 0.0001) {
+        // Empty background pixels with opaque clear_color (depth == 1.0 -> exact ssao_s.a == 0.0).
         let sky_fog = clamp(fog_d * 8.0, 0.0, 0.92);
         col = mix(col, globals.fog_color.rgb, sky_fog);
     }
@@ -168,7 +196,7 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let bloom_i = globals.env_post.y;
     if (bloom_i > 0.001) {
         let bloom = textureSample(bloom_tex, hdr_sampler, in.uv).rgb;
-        col += bloom * bloom_i * 0.80;
+        col += bloom * bloom_i * 0.85;
     }
 
     col *= exp2(globals.env_post.x);
@@ -178,8 +206,10 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         out_srgb = tonemap_urp_neutral(col);
     } else if (tm_mode == 1u) {
         out_srgb = tonemap_agx_base(col);
-    } else {
+    } else if (tm_mode == 2u) {
         out_srgb = tonemap_agx_punchy(col);
+    } else {
+        out_srgb = tonemap_aces_filmic(col);
     }
     if solid {
         if additive_only {

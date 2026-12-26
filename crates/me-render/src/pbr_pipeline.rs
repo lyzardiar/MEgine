@@ -43,7 +43,6 @@ const MAX_TONEMAP_BG_CACHE: usize = 2;
 #[derive(Clone, Copy)]
 pub(crate) enum PostTexCacheSlot {
     SsaoBlur,
-    BloomPrefilter,
     BloomMip,
     Resolve,
 }
@@ -83,6 +82,14 @@ struct PostTexBgKey {
     src_view: wgpu::TextureView,
     linear_sampler: wgpu::Sampler,
     globals_buf: wgpu::Buffer,
+}
+
+struct BloomPrefilterBgKey {
+    src_view: wgpu::TextureView,
+    linear_sampler: wgpu::Sampler,
+    globals_buf: wgpu::Buffer,
+    env_hdr_view: wgpu::TextureView,
+    env_sampler: wgpu::Sampler,
 }
 
 struct TonemapBgKey {
@@ -128,7 +135,7 @@ pub(crate) struct PbrBindGroupCache {
     forward: Vec<(ForwardBgKey, wgpu::BindGroup)>,
     ssao: Vec<(SsaoBgKey, wgpu::BindGroup)>,
     ssao_blur: Vec<(PostTexBgKey, wgpu::BindGroup)>,
-    bloom_prefilter: Vec<(PostTexBgKey, wgpu::BindGroup)>,
+    bloom_prefilter: Vec<(BloomPrefilterBgKey, wgpu::BindGroup)>,
     bloom_mip: Vec<(PostTexBgKey, wgpu::BindGroup)>,
     tonemap: Vec<(TonemapBgKey, wgpu::BindGroup)>,
     resolve: Vec<(PostTexBgKey, wgpu::BindGroup)>,
@@ -149,7 +156,6 @@ impl PbrBindGroupCache {
     fn post_slot(&mut self, slot: PostTexCacheSlot) -> (&mut Vec<(PostTexBgKey, wgpu::BindGroup)>, usize) {
         match slot {
             PostTexCacheSlot::SsaoBlur => (&mut self.ssao_blur, MAX_POST_BG_CACHE),
-            PostTexCacheSlot::BloomPrefilter => (&mut self.bloom_prefilter, MAX_POST_BG_CACHE),
             PostTexCacheSlot::BloomMip => (&mut self.bloom_mip, MAX_BLOOM_MIP_BG_CACHE),
             PostTexCacheSlot::Resolve => (&mut self.resolve, MAX_POST_BG_CACHE),
         }
@@ -341,6 +347,48 @@ impl PbrBindGroupCache {
         let mut guard = cache.lock().unwrap();
         let (entries, cap) = guard.post_slot(slot);
         lru_store(entries, cap, matches, key, bg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn bloom_prefilter(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        layout: &wgpu::BindGroupLayout,
+        src_view: &wgpu::TextureView,
+        linear_sampler: &wgpu::Sampler,
+        globals_buf: &wgpu::Buffer,
+        env_hdr_view: &wgpu::TextureView,
+        env_sampler: &wgpu::Sampler,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &BloomPrefilterBgKey| {
+            &k.src_view == src_view
+                && &k.linear_sampler == linear_sampler
+                && &k.globals_buf == globals_buf
+                && &k.env_hdr_view == env_hdr_view
+                && &k.env_sampler == env_sampler
+        };
+        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().bloom_prefilter, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("bloom_prefilter"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(src_view) },
+                wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(linear_sampler) },
+                wgpu::BindGroupEntry { binding: 2, resource: globals_buf.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::TextureView(env_hdr_view) },
+                wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::Sampler(env_sampler) },
+            ],
+        });
+        let key = BloomPrefilterBgKey {
+            src_view: src_view.clone(),
+            linear_sampler: linear_sampler.clone(),
+            globals_buf: globals_buf.clone(),
+            env_hdr_view: env_hdr_view.clone(),
+            env_sampler: env_sampler.clone(),
+        };
+        lru_store(&mut cache.lock().unwrap().bloom_prefilter, MAX_POST_BG_CACHE, matches, key, bg)
     }
 
     #[allow(clippy::too_many_arguments)]

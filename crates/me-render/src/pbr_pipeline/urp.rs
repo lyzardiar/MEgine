@@ -207,17 +207,27 @@ impl SceneRenderer {
         });
         let row2 = camera.view.row(2);
         let cam_forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
-        let half_cfg = (urp.shadow_distance * 0.5).clamp(8.0, 60.0);
-        let (shadow_center, shadow_half) = if draw_count > 12 {
-            (camera.position + cam_forward * (half_cfg * 0.52), half_cfg)
+        let half_cfg = (urp.shadow_distance * 0.5).clamp(8.0, 96.0);
+        let (raw_shadow_center, shadow_half) = if draw_count > 12 {
+            (camera.position + cam_forward * (half_cfg * 0.48), half_cfg)
         } else {
             (Vec3::ZERO, half_cfg.min(16.0))
         };
         let up_ref = if dir_light.direction.y.abs() > 0.96 { Vec3::Z } else { Vec3::Y };
-        let light_pos = shadow_center - dir_light.direction * 55.0;
+        // Snap orthographic shadow frustum to texel grid in light space to eliminate camera-motion shimmer.
+        let snap_view = glam::camera::rh::view::look_at_mat4(-dir_light.direction * 65.0, Vec3::ZERO, up_ref);
+        let texel_world = (2.0 * shadow_half) / shadow_size.max(1) as f32;
+        let center_ls = (snap_view * raw_shadow_center.extend(1.0)).truncate();
+        let snapped_ls = Vec3::new(
+            (center_ls.x / texel_world).round() * texel_world,
+            (center_ls.y / texel_world).round() * texel_world,
+            center_ls.z,
+        );
+        let shadow_center = (snap_view.inverse() * snapped_ls.extend(1.0)).truncate();
+        let light_pos = shadow_center - dir_light.direction * (shadow_half + 45.0);
         let light_view = glam::camera::rh::view::look_at_mat4(light_pos, shadow_center, up_ref);
         let light_proj = glam::camera::rh::proj::directx::orthographic(
-            -shadow_half, shadow_half, -shadow_half, shadow_half, 0.5, 140.0,
+            -shadow_half, shadow_half, -shadow_half, shadow_half, 0.5, shadow_half * 2.5 + 110.0,
         );
 
         let dir_light_vp = (light_proj * light_view).to_cols_array_2d();
@@ -255,12 +265,22 @@ impl SceneRenderer {
         let inv_view_proj_mat = view_proj_mat.inverse();
 
         let env = &scene.env;
+        let srgb_to_lin = |c: f32| {
+            let x = c.clamp(0.0, 1.0);
+            if x <= 0.04045 { x / 12.92 } else { ((x + 0.055) / 1.055).powf(2.4) }
+        };
         let fog_lin = [
-            env.fog_color[0].clamp(0.0, 1.0).powf(2.2),
-            env.fog_color[1].clamp(0.0, 1.0).powf(2.2),
-            env.fog_color[2].clamp(0.0, 1.0).powf(2.2),
+            srgb_to_lin(env.fog_color[0]),
+            srgb_to_lin(env.fog_color[1]),
+            srgb_to_lin(env.fog_color[2]),
             if env.fog_enabled { env.fog_density.clamp(0.0, 0.5) } else { 0.0 },
         ];
+        // Keep night skies dark while preserving clean daytime HDRI sky luminance under ACES Filmic.
+        let sky_exp = if env.ibl_intensity <= 0.25 {
+            env.ibl_intensity.clamp(0.04, 4.0)
+        } else {
+            (env.ibl_intensity * 1.05).clamp(0.35, 4.0)
+        };
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
@@ -279,7 +299,7 @@ impl SceneRenderer {
                 env.ambient_intensity.clamp(0.0, 6.0),
                 env.ibl_intensity.clamp(0.0, 6.0),
                 1.0 / shadow_size as f32,
-                env.ibl_intensity.clamp(0.04, 4.0),
+                sky_exp,
             ],
             params: [
                 gpu_lights.len() as u32,
@@ -538,6 +558,7 @@ impl SceneRenderer {
                 Box::new(BloomPyramidPassNode {
                     pipelines: Arc::clone(&pipelines),
                     bind_group_cache: Arc::clone(&self.bind_group_cache),
+                    env_hdr_view: views.env_hdr.clone(),
                     hdr_id,
                     bloom_out_id: bloom_id,
                     mip_ids,

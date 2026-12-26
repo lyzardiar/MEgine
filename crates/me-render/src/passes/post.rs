@@ -95,6 +95,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for SsaoBlurPassNode {
 pub(crate) struct BloomPyramidPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
     pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
+    pub(crate) env_hdr_view: wgpu::TextureView,
     pub(crate) hdr_id: GraphResourceId,
     pub(crate) bloom_out_id: GraphResourceId,
     pub(crate) mip_ids: [GraphResourceId; 4],
@@ -124,8 +125,18 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for BloomPyramidPassNode {
         };
 
         let clear = dont_care();
-        run_step(ctx, crate::pbr_pipeline::PostTexCacheSlot::BloomPrefilter, &self.pipelines.bloom_prefilter_pipeline, hdr_view, self.bloom_out_id, clear, "bloom_prefilter", "bloom_mip0",
-            &["hdr_color", "linear sampler", "frame globals"]);
+        let prefilter_bg = crate::pbr_pipeline::PbrBindGroupCache::bloom_prefilter(
+            &self.bind_group_cache,
+            ctx.gpu,
+            &self.pipelines.bloom_prefilter_bgl,
+            hdr_view,
+            &self.pipelines.linear_sampler,
+            &self.pipelines.globals_buf,
+            &self.env_hdr_view,
+            &self.pipelines.env_sampler,
+        );
+        fullscreen(ctx, "bloom_prefilter", "bloom_mip0", self.bloom_out_id, false, &self.pipelines.bloom_prefilter_pipeline, &prefilter_bg, clear,
+            &["hdr_color", "linear sampler", "frame globals", "environment HDR", "environment sampler"]);
         if ctx.is_stopped() {
             return;
         }
