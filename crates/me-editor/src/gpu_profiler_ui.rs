@@ -20,6 +20,7 @@ pub(crate) enum Frame { Pending, NotSampled(&'static str), Dropped(&'static str)
 pub(crate) struct CapturedFrame {
     pub(crate) target: Target,
     pub(crate) data: Frame,
+    pass_timings: detail::FramePassTimings,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -105,11 +106,11 @@ impl Default for View {
 }
 
 impl View {
-    fn window(&self, target: Target) -> impl Iterator<Item = &Frame> {
+    fn window(&self, target: Target) -> impl Iterator<Item = &CapturedFrame> {
         use me_render::gpu_profiler_stats::GPU_PROFILER_WINDOW;
 
         let first = self.frames.last_key_value().map_or(0, |(&frame, _)| frame.saturating_sub(GPU_PROFILER_WINDOW as u64 - 1));
-        self.frames.range(first..).rev().filter_map(move |(_, row)| (row.target == target).then_some(&row.data))
+        self.frames.range(first..).rev().filter_map(move |(_, row)| (row.target == target).then_some(row))
     }
 
     fn window_stats(&self, target: Target) -> me_render::gpu_profiler::GpuWindowStats {
@@ -118,8 +119,8 @@ impl View {
 
         let mut values = [0.0; GPU_PROFILER_WINDOW];
         let mut stats = GpuWindowStats::default();
-        for data in self.window(target) {
-            match data {
+        for row in self.window(target) {
+            match &row.data {
                 Frame::Ready(frame) => {
                     stats.ready_count += 1;
                     if let Some(value) = frame.span_ms {
@@ -193,7 +194,7 @@ impl View {
 
     pub(crate) fn record(&mut self, frame: u64, target: Target, sample: Frame) {
         if matches!(sample, Frame::Ready(_)) { self.latest_ready = self.latest_ready.max(Some(frame)); }
-        self.frames.insert(frame, CapturedFrame { target, data: sample });
+        self.frames.insert(frame, CapturedFrame { target, data: sample, pass_timings: Default::default() });
         while self.frames.len() > crate::tool_state::MAX_PROFILER_FRAMES { self.frames.pop_first(); }
         self.reset_evicted_latest();
     }

@@ -21,21 +21,40 @@ impl<'a> Row<'a> {
 enum PassWindowKey<'a> { Exact(&'a str), Bloom }
 
 #[derive(Default)]
+pub(super) struct FramePassTimings {
+    exact: std::cell::OnceCell<Box<[(usize, f64)]>>,
+    bloom: std::cell::OnceCell<Option<f64>>,
+}
+
+impl FramePassTimings {
+    fn exact(&self, passes: &[Pass]) -> &[(usize, f64)] {
+        self.exact.get_or_init(|| {
+            let mut measured: Vec<_> = passes.iter().enumerate().filter_map(|(index, pass)| pass.ms.map(|ms| (index, ms))).collect();
+            // Preserve encoded order when summing duplicate labels.
+            measured.sort_unstable_by(|a, b| passes[a.0].label.cmp(&passes[b.0].label).then_with(|| a.0.cmp(&b.0)));
+            measured.dedup_by(|later, earlier| {
+                if passes[later.0].label != passes[earlier.0].label { return false; }
+                earlier.1 += later.1;
+                true
+            });
+            measured.into_boxed_slice()
+        })
+    }
+
+    fn bloom(&self, passes: &[Pass]) -> Option<f64> {
+        *self.bloom.get_or_init(|| passes.iter().filter_map(|pass| pass.ms.filter(|_| pass.label.starts_with("bloom_"))).reduce(|a, b| a + b))
+    }
+}
+
+#[derive(Default)]
 struct WindowSamples {
-    last_frame: Option<usize>,
     frames: Vec<f64>,
 }
 
 impl WindowSamples {
-    fn add(&mut self, frame: usize, ms: f64) {
-        if self.last_frame == Some(frame) {
-            let last = self.frames.len() - 1;
-            self.frames[last] += ms;
-        } else {
-            if self.frames.is_empty() { self.frames.reserve_exact(me_render::gpu_profiler_stats::GPU_PROFILER_WINDOW); }
-            self.frames.push(ms);
-            self.last_frame = Some(frame);
-        }
+    fn add(&mut self, ms: f64) {
+        if self.frames.is_empty() { self.frames.reserve_exact(me_render::gpu_profiler_stats::GPU_PROFILER_WINDOW); }
+        self.frames.push(ms);
     }
 
     fn percentiles(&mut self) -> [Option<f64>; 2] {
@@ -92,15 +111,81 @@ mod tests {
     }
 
     #[test]
+    fn pass_timing_cache_keeps_encoded_duplicate_totals_on_first_and_warm_scan() {
+        let large = 4096.0_f64;
+        let half_ulp = f64::EPSILON * 2048.0;
+        assert_ne!((large + (half_ulp + half_ulp)).to_bits(), large.to_bits());
+        let passes = [("shade", Some(large)), ("bloom_z", Some(large)), ("shade", Some(half_ulp)),
+                      ("bloom_a", Some(half_ulp)), ("shade", Some(half_ulp)), ("bloom_z", Some(half_ulp)), ("shade", None)]
+            .map(|(label, ms)| Pass { label: label.into(), compute: false, ms, interval_ms: None, reason: None, tint: [0.0; 4] });
+        let timings = FramePassTimings::default();
+        assert!(timings.exact.get().is_none() && timings.bloom.get().is_none());
+        assert_eq!(timings.bloom(&passes), Some(large));
+        assert!(timings.exact.get().is_none());
+        let exact = timings.exact(&passes);
+        assert_eq!(exact, &[(3, half_ulp), (1, large), (0, large)]);
+        assert!(std::ptr::eq(exact, timings.exact(&passes)));
+        assert_eq!(timings.bloom(&passes), Some(large));
+    }
+
+    #[test]
+    fn gpu_pass_windows_stay_lazy_across_page_changes_and_follow_latest_ready() {
+        let mut state = EditorState::default();
+        let app = crate::build_editor_app(true);
+        let data = |ms| Frame::Ready(Ready { span_ms: Some(ms), sum_ms: Some(ms), passes: vec![
+            Pass { label: "shade".into(), compute: false, ms: Some(ms), interval_ms: Some([0.0, ms]), reason: None, tint: pk::INFO },
+        ], ..Default::default() });
+        state.tools.gpu_profiler.record(1, Target::Scene, data(1.0));
+        for no in 2..=4 { state.tools.gpu_profiler.record(no, Target::Scene, Frame::Pending); }
+        let build = |state: &EditorState, width| {
+            let mut tree = UiTree::new();
+            crate::profiler_panel::build_profiler_body(&mut tree, &app, state, width, 260.0);
+            tree
+        };
+        let stats = |tree: &UiTree| tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name == "ProfGpuPassRow_0::window" => Some(text.clone()),
+            _ => None,
+        });
+        let cold = |state: &EditorState, no| state.tools.gpu_profiler.frames[&no].pass_timings.exact.get().is_none();
+
+        assert_eq!(stats(&build(&state, 660.0)), None);
+        assert!(command("ProfDetailTab_Gpu", &mut state));
+        assert_eq!(stats(&build(&state, 600.0)), None);
+        assert!(command("ProfGpuView_Intervals", &mut state));
+        let intervals = build(&state, 660.0);
+        assert!(intervals.iter().any(|(_, node)| node.name == "ProfGpuColHdr::interval"));
+        assert_eq!(stats(&intervals), None);
+        assert!(cold(&state, 1));
+
+        assert!(command("ProfGpuView_Table", &mut state));
+        assert_eq!(stats(&build(&state, 660.0)).as_deref(), Some("1.000 ms / 1.000 ms"));
+        assert!(!cold(&state, 1));
+        assert!(command("ProfDetailTab_Cpu", &mut state));
+        let view = &mut state.tools.gpu_profiler;
+        assert!(view.complete(view.epoch, 3, data(3.0)));
+        assert!(view.complete(view.epoch, 2, data(2.0)));
+        assert_eq!(stats(&build(&state, 660.0)), None);
+        assert!(cold(&state, 2) && cold(&state, 3));
+
+        assert!(command("ProfDetailTab_Gpu", &mut state));
+        let tree = build(&state, 660.0);
+        assert_eq!(stats(&tree).as_deref(), Some("2.000 ms / 3.000 ms"));
+        assert!(tree.iter().any(|(_, node)| node.name == "ProfDetailBar::frame"
+            && matches!(&node.kind, WidgetKind::Label { text, .. } if text.contains("Scene #3"))));
+        assert_eq!(state.tools.gpu_profiler.latest_ready, Some(3));
+        assert!(matches!(state.tools.gpu_profiler.selected(None), Some((3, Frame::Ready(_)))));
+        assert!(!cold(&state, 2) && !cold(&state, 3));
+    }
+
+    #[test]
     fn pass_window_uses_nearest_rank_over_frame_totals() {
         let mut samples = WindowSamples::default();
         assert_eq!(samples.percentiles(), [None; 2]);
-        samples.add(0, 0.25);
-        samples.add(0, 0.75);
+        samples.add(1.0);
         assert_eq!(samples.percentiles(), [Some(1.0); 2]);
         for frame in 1..20 {
             let ms = ((frame * 7) % 20 + 1) as f64;
-            samples.add(frame, ms);
+            samples.add(ms);
         }
         assert_eq!(samples.percentiles(), [Some(10.0), Some(19.0)]);
     }
@@ -123,14 +208,21 @@ impl<'a> PassWindows<'a> {
             }
         }
         if exact.is_empty() && bloom.is_none() { return Self::default(); }
-        // Matching passes add in encoded order, with one accumulated value per frame.
-        for (index, data) in view.window(target).enumerate() {
-            let Frame::Ready(frame) = data else { continue };
-            for pass in &frame.passes {
-                let Some(ms) = pass.ms else { continue };
-                if let Some(samples) = exact.get_mut(pass.label.as_str()) { samples.add(index, ms); }
-                if let Some(samples) = &mut bloom && pass.label.starts_with("bloom_") { samples.add(index, ms); }
+        for row in view.window(target) {
+            let Frame::Ready(frame) = &row.data else { continue };
+            if !exact.is_empty() {
+                let mut timed = row.pass_timings.exact(&frame.passes);
+                for (&label, samples) in &mut exact {
+                    while let Some((&(index, ms), rest)) = timed.split_first() {
+                        match frame.passes[index].label.as_str().cmp(label) {
+                            std::cmp::Ordering::Less => timed = rest,
+                            std::cmp::Ordering::Equal => { samples.add(ms); timed = rest; break; }
+                            std::cmp::Ordering::Greater => break,
+                        }
+                    }
+                }
             }
+            if let Some(samples) = &mut bloom && let Some(ms) = row.pass_timings.bloom(&frame.passes) { samples.add(ms); }
         }
         Self {
             exact: exact.into_iter().map(|(label, mut samples)| (label, samples.percentiles())).collect(),
@@ -256,7 +348,7 @@ fn unavailable(view: &View, selected: Option<(u64, &Frame)>) -> (&'static str, S
 pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, compact: bool) {
     let view = &state.tools.gpu_profiler;
     let selected = view.selected_row(state.tools.prof_selected_frame_no);
-    let Some((no, CapturedFrame { target, data: Frame::Ready(ready) })) = selected else {
+    let Some((no, CapturedFrame { target, data: Frame::Ready(ready), .. })) = selected else {
         rows(view, std::iter::empty(), 0);
         let (id, mut text, tint) = unavailable(view, selected.map(|(no, row)| (no, &row.data)));
         if selected.is_none() && let Some(no) = state.tools.prof_selected_frame_no {

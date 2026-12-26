@@ -184,6 +184,11 @@ fn gpu_profiler_visible_window_columns_keep_per_frame_pass_totals() {
     ];
     let tree = table(&state);
     for (row, value) in expected { assert_eq!(window(&tree, row), value, "{row}"); }
+    let view = &mut state.tools.gpu_profiler;
+    assert!(view.complete(view.epoch, 65, data(&[("shade", Some(10.0)), ("dead", None)])));
+    let tree = table(&state);
+    assert_eq!(window(&tree, "0"), "3.000 ms / 10.000 ms");
+    assert_eq!(window(&tree, "5"), "N/A / N/A");
     state.tools.gpu_profiler.record(250, Target::Scene, Frame::Pending);
     let tree = table(&state);
     for (row, _) in expected { assert_eq!(window(&tree, row), "N/A / N/A", "{row}"); }
