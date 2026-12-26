@@ -465,3 +465,93 @@ fn near_opaque_unlit_transparency_retains_hdr_background() {
         scene.env.background_enabled = true;
     }
 }
+
+#[test]
+fn msaa_4x_opaque_cutout_and_continuous_alpha_keep_color_coverage_and_depth() {
+    use me_gpu::wgpu;
+
+    let Ok(gpu) = GpuDevice::new_headless(GpuDeviceConfig::default()) else {
+        eprintln!("MSAA coverage skipped: headless adapter unavailable");
+        return;
+    };
+    if !gpu.caps.supports_msaa_4x || gpu.caps.is_software {
+        eprintln!("MSAA coverage skipped: hardware 4x MSAA unavailable");
+        return;
+    }
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let depth = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("MSAA coverage test depth"),
+        size: wgpu::Extent3d { width: SIZE[0], height: SIZE[1], depth_or_array_layers: 1 },
+        mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Depth32Float,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, view_formats: &[],
+    }).create_view(&Default::default());
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.camera = ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.0, 1.5);
+    scene.camera.clear_flags = CameraClearFlags::SolidColor;
+    scene.camera.clear_color = [0.0; 4];
+    scene.pipeline.cas_sharpness = 0.0;
+    scene.pipeline.fallback_directional_light = false;
+    scene.dir_light = None;
+    scene.point_lights.clear();
+    scene.env.ambient_intensity = 0.0;
+    scene.env.ibl_intensity = 0.0;
+    scene.env.tone_mapping = false;
+    scene.env.ssao_enabled = false;
+    scene.env.bloom_enabled = false;
+    scene.env.fog_enabled = false;
+    scene.env.exposure_ev = 0.0;
+
+    let mut front = scene.draws[0];
+    front.mesh_id = 5;
+    front.model = Mat4::from_translation(Vec3::NEG_Z * 2.0) * Mat4::from_scale(Vec3::new(2.0, 2.0, 1.0));
+    front.base_color = [0.0, 0.0, 0.0, 0.5];
+    front.emissive = [0.25, 0.0, 0.0, 0.0];
+    front.metallic_roughness_model = [0.0, 0.5, 0.0, 0.0];
+    front.render_flags[2] = ShadowCastingMode::Off as u8 as f32;
+    front.render_flags[3] = 0.0;
+    front.tex_extra = [0.0; 4];
+    front.dynamic_occlusion = false;
+
+    let mut back = front;
+    back.model = Mat4::from_translation(Vec3::new(0.5, 0.0, -3.0));
+    back.base_color = [0.0, 0.0, 1.0, 1.0];
+    back.emissive = [0.0; 4];
+    back.metallic_roughness_model[2] = 2.0;
+    scene.draws = vec![front, back];
+
+    let mut check = |scene: &ExtractedScene, expected: [[u8; 4]; 2]| {
+        let target = FrameTarget { color: &output.view, depth: Some(&depth), size: SIZE, format: output.format };
+        let stats = renderer.render_urp_frame(scene, target, None, None).unwrap().unwrap();
+        assert_eq!(stats.mesh_instances, 2);
+        assert_eq!(stats.resolved_msaa_depth, scene.pipeline.anti_aliasing == AntiAliasingMode::Msaa4x);
+        let pixels = output.readback_rgba8(&gpu).unwrap();
+        assert_rgba_near(pixel(&pixels, SKY), [0; 4], 1);
+        // Both pixels are inside the red quad. Only the right pixel also has blue geometry behind it.
+        for (position, rgba) in [[40, 32], [56, 32]].into_iter().zip(expected) {
+            assert_rgba_near(pixel(&pixels, position), rgba, 2);
+        }
+    };
+    let opaque = [[137, 0, 0, 255]; 2];
+    scene.pipeline.anti_aliasing = AntiAliasingMode::Disabled;
+    check(&scene, opaque);
+    scene.pipeline.anti_aliasing = AntiAliasingMode::Msaa4x;
+    check(&scene, opaque);
+    // The CPU pipeline selector and WGSL both treat the cutoff boundary itself as opaque.
+    scene.draws[0].base_color[3] = 0.0;
+    scene.draws[0].tex_extra[2] = 0.001;
+    check(&scene, opaque);
+    scene.draws[0].tex_extra[2] = 0.001_f32.next_up();
+    check(&scene, [[0; 4], [0, 0, 255, 255]]);
+    scene.draws[0] = front;
+    scene.draws[0].tex_extra[2] = 0.5;
+    check(&scene, [[137, 0, 0, 128], [99, 0, 188, 255]]);
+    scene.draws[0].tex_extra[2] = 0.0;
+    scene.draws[0].base_color[3] = 0.25;
+    scene.draws[0].render_flags[3] = 1.0;
+    check(&scene, [[137, 0, 0, 64], [71, 0, 225, 255]]);
+    scene.draws[0] = front;
+    scene.pipeline.anti_aliasing = AntiAliasingMode::Disabled;
+    check(&scene, opaque);
+}
