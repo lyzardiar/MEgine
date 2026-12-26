@@ -371,9 +371,9 @@ impl TextEngine {
         let canvas = matches!(mode, LayoutMode::Canvas { .. });
         let key = LayoutKey {
             text: text.into(),
-            font_size_q: if canvas { font_size.to_bits() } else { (font_size * 10.0).round() as u32 },
-            max_width_q: if canvas { max_w.to_bits() } else { max_w.round() as u32 },
-            max_height_q: if mode == LayoutMode::Widget { max_h.round() as u32 } else { 0 },
+            font_size_q: font_size.to_bits(),
+            max_width_q: max_w.to_bits(),
+            max_height_q: if mode == LayoutMode::Widget { max_h.to_bits() } else { 0 },
             font,
             mode,
             canvas_stack: canvas.then_some((0, self.registry_epoch)),
@@ -646,6 +646,52 @@ mod tests {
         let cut = engine.shape_cached("sun-temple-very-long-asset-name.mscene", 12.0, FontKind::Sans, 80.0, 20.0, LayoutMode::Ellipsis);
         assert!(full.runs[0].line_w > 80.0);
         assert!(cut.runs[0].line_w <= 80.0);
+    }
+
+    #[test]
+    fn editor_ellipsis_layout_tracks_fractional_width_at_fit_boundary() {
+        let mut engine = TextEngine::new();
+        let text = "sun-temple-very-long-asset-name.mscene";
+        let font = FontKind::Sans;
+        let mode = LayoutMode::Ellipsis;
+        let (size, wide) = [12.0, 12.1, 12.2].into_iter().find_map(|size| {
+            let width = engine.shape_raw(text, size, font, 0.0, 0.0, mode).runs[0].line_w;
+            (width.next_down().round() == width.round()).then_some((size, width))
+        }).expect("a font size with the full-text boundary inside the old width bucket");
+        let narrow = wide.next_down();
+        let full = engine.shape_cached(text, size, font, wide, 20.0, mode);
+        engine.layout_cache.clear();
+        let cut = engine.shape_cached(text, size, font, narrow, 20.0, mode);
+        assert!(cut.runs[0].line_w <= narrow);
+        assert_eq!(full.runs[0].line_w, wide);
+        assert_ne!(full.runs[0].glyphs, cut.runs[0].glyphs);
+
+        for order in [[(wide, &full), (narrow, &cut)], [(narrow, &cut), (wide, &full)]] {
+            engine.layout_cache.clear();
+            for (width, expected) in order.into_iter().chain(order) {
+                let layout = engine.shape_cached(text, size, font, width, 20.0, mode);
+                assert_eq!(layout.runs[0].line_w, expected.runs[0].line_w);
+                assert_eq!(layout.runs[0].glyphs, expected.runs[0].glyphs);
+            }
+        }
+    }
+
+    #[test]
+    fn editor_widget_layout_tracks_fractional_font_size() {
+        let mut engine = TextEngine::new();
+        let font = FontKind::Sans;
+        let text = "Editor text";
+        for mode in [LayoutMode::Widget, LayoutMode::Ellipsis] {
+            for sizes in [[12.01, 12.04, 12.01], [12.04, 12.01, 12.04]] {
+                engine.layout_cache.clear();
+                for size in sizes {
+                    let expected = engine.shape_raw(text, size, font, 300.0, 40.0, mode);
+                    let layout = engine.shape_cached(text, size, font, 300.0, 40.0, mode);
+                    assert_eq!(layout.metrics.line_height, expected.metrics.line_height);
+                    assert_eq!(layout.runs[0].glyphs, expected.runs[0].glyphs);
+                }
+            }
+        }
     }
 
     #[test]
