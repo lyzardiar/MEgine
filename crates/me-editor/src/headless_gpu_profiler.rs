@@ -11,7 +11,7 @@ use me_project::StagingDir;
 use me_render::gpu_profiler::LiveGpuProfiler;
 use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
-use std::{fs, path::{Path, PathBuf}, sync::Arc, time::Instant};
+use std::{fs, path::Path, sync::Arc, time::Instant};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
@@ -299,7 +299,7 @@ fn label_contains(tree: &UiTree, text: &str) -> bool {
 #[test]
 #[ignore = "requires a native GPU and an isolated ME_GPU_PROFILER_SMOKE_DIR"]
 fn gpu_profiler_probe_smoke() {
-    let output = PathBuf::from(std::env::var_os("ME_GPU_PROFILER_SMOKE_DIR").expect("set ME_GPU_PROFILER_SMOKE_DIR"));
+    let output = std::path::PathBuf::from(std::env::var_os("ME_GPU_PROFILER_SMOKE_DIR").expect("set ME_GPU_PROFILER_SMOKE_DIR"));
     std::thread::Builder::new().stack_size(8 * 1024 * 1024).spawn(move || {
         let run = || -> Result {
             fs::create_dir_all(&output)?;
