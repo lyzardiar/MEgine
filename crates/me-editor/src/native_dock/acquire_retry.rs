@@ -4,6 +4,7 @@ use std::time::{Duration, Instant};
 pub(crate) struct AcquireRetry {
     timeouts: u8,
     slow_successes: u8,
+    initial_probe_finished: bool,
     applied: Option<Duration>,
     deadline: Option<Instant>,
 }
@@ -20,8 +21,12 @@ impl AcquireRetry {
 
     pub(crate) fn can_acquire(&self, now: Instant) -> bool { self.deadline.is_none_or(|deadline| now >= deadline) }
 
+    pub(super) fn initial_probe_pending(&self) -> bool { !self.initial_probe_finished }
+
+    pub(super) fn finish_initial_probe(&mut self) { self.initial_probe_finished = true; }
+
     pub(super) fn changed_budget(&mut self) -> Option<Duration> {
-        let budget = if self.slow_successes == 2 { Self::FAST } else if self.timeouts == 2 { Self::RETRY } else { Self::NORMAL };
+        let budget = if self.initial_probe_pending() || self.slow_successes == 2 { Self::FAST } else if self.timeouts == 2 { Self::RETRY } else { Self::NORMAL };
         (self.applied.replace(budget) != Some(budget)).then_some(budget)
     }
 
@@ -30,12 +35,13 @@ impl AcquireRetry {
         self.timeouts = 0;
         // Some Windows drivers return Success only when the supplied wait expires.
         // A fast result under the short budget does not imply a normal wait is safe.
-        if self.slow_successes < 2 {
+        if !self.initial_probe_pending() && self.slow_successes < 2 {
             self.slow_successes = if elapsed >= Self::NORMAL { self.slow_successes + 1 } else { 0 };
         }
     }
 
     pub(super) fn timeout(&mut self, now: Instant) {
+        self.finish_initial_probe();
         if self.slow_successes == 2 {
             // A single short wait can miss the next FIFO image or submission.
             self.deadline = Some(now + Self::FAST);
@@ -55,7 +61,8 @@ impl AcquireRetry {
 
     pub(super) fn reset(&mut self) -> bool {
         let clear_budget = self.applied.is_some();
-        *self = Self::default();
+        // Keep the completed probe for this surface through hide and reconfiguration.
+        *self = Self { initial_probe_finished: self.initial_probe_finished, ..Self::default() };
         clear_budget
     }
 
@@ -99,6 +106,7 @@ mod tests {
     fn short_budget_changes_once_and_success_restarts_full_attempts() {
         let now = Instant::now();
         let mut retry = AcquireRetry::default();
+        retry.finish_initial_probe();
         assert_eq!(retry.changed_budget(), Some(AcquireRetry::NORMAL));
         retry.timeout(now);
         assert_eq!(retry.changed_budget(), None);
@@ -150,7 +158,7 @@ mod tests {
         let now = Instant::now();
         let mut retry = AcquireRetry::default();
         assert!(!retry.reset());
-        assert_eq!(retry.changed_budget(), Some(AcquireRetry::NORMAL));
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::FAST));
         retry.timeout(now);
         assert!(retry.reset());
         assert!(!retry.reset());
@@ -160,9 +168,69 @@ mod tests {
     }
 
     #[test]
+    fn first_probe_keeps_short_budget_across_successes_without_slow_history() {
+        let mut retry = AcquireRetry::default();
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::FAST));
+        for ms in [0, 1, 110, 112, 0] {
+            retry.success(Duration::from_millis(ms));
+            assert!(retry.initial_probe_pending());
+            assert_eq!(retry.changed_budget(), None);
+            assert!(!retry.active());
+        }
+
+        retry.finish_initial_probe();
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::NORMAL));
+        retry.success(AcquireRetry::NORMAL);
+        assert_eq!(retry.changed_budget(), None);
+        retry.success(AcquireRetry::NORMAL);
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::FAST));
+        assert!(!retry.initial_probe_pending());
+    }
+
+    #[test]
+    fn initial_miss_switches_budget_without_counting_a_timeout_or_wake() {
+        let now = Instant::now();
+        let mut retry = AcquireRetry::default();
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::FAST));
+        retry.finish_initial_probe();
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::NORMAL));
+        assert!(!retry.timed_out());
+        assert_eq!(retry.wake(now), (None, false));
+
+        retry.timeout(now);
+        assert!(retry.timed_out());
+        assert_eq!(retry.changed_budget(), None);
+        assert_eq!(retry.wake(now), (Some(now + AcquireRetry::BACKOFF), false));
+        retry.timeout(now + AcquireRetry::BACKOFF);
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::RETRY));
+    }
+
+    #[test]
+    fn cancellation_keeps_completed_probe_on_same_surface_only() {
+        let now = Instant::now();
+        let mut retry = AcquireRetry::default();
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::FAST));
+        retry.finish_initial_probe();
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::NORMAL));
+        retry.timeout(now);
+        assert!(retry.reset());
+        assert!(!retry.initial_probe_pending());
+        assert_eq!(retry.wake(now + AcquireRetry::BACKOFF), (None, false));
+
+        retry.reconfigured(now);
+        assert_eq!(retry.wake(now + AcquireRetry::BACKOFF), (None, true));
+        assert_eq!(retry.changed_budget(), Some(AcquireRetry::NORMAL));
+
+        let mut replacement = AcquireRetry::default();
+        assert!(replacement.initial_probe_pending());
+        assert_eq!(replacement.changed_budget(), Some(AcquireRetry::FAST));
+    }
+
+    #[test]
     fn slow_success_is_per_window_and_stays_limited_until_real_backpressure() {
         let mut primary = AcquireRetry::default();
         let mut dock = AcquireRetry::default();
+        primary.finish_initial_probe();
         assert_eq!(primary.changed_budget(), Some(AcquireRetry::NORMAL));
         for ms in [16, 33, 50, 100, 17, 110] {
             primary.success(Duration::from_millis(ms));
@@ -170,7 +238,7 @@ mod tests {
         }
         primary.success(Duration::from_millis(109));
         assert_eq!(primary.changed_budget(), Some(AcquireRetry::FAST));
-        assert_eq!(dock.changed_budget(), Some(AcquireRetry::NORMAL));
+        assert_eq!(dock.changed_budget(), Some(AcquireRetry::FAST));
         for _ in 0..600 {
             primary.success(Duration::from_micros(100));
             assert_eq!(primary.changed_budget(), None);

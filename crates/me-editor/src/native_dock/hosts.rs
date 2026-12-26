@@ -182,13 +182,29 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
     }).flatten();
     #[cfg(not(windows))]
     let vk_surface: Option<u64> = None;
-    let (current, acquire_timestamps) = measure_with_timestamps(scope, trace, || surface.get_current_texture());
-    let timed_out = retry.timed_out();
+    let mut initial_probe_miss = None;
+    let (current, acquire_timestamps) = measure_with_timestamps(scope, trace, || {
+        let probe_started = (adaptive && retry.initial_probe_pending()).then(Instant::now);
+        let current = surface.get_current_texture();
+        if let Some(started) = probe_started && matches!(&current, Timeout) {
+            let probe_elapsed = started.elapsed();
+            // A Vulkan Timeout returns before any image is acquired. Give the original demand one full wait.
+            retry.finish_initial_probe();
+            if let Some(budget) = retry.changed_budget() { set_acquire_budget(surface, Some(budget)); }
+            initial_probe_miss = Some((probe_elapsed, Instant::now()));
+            return surface.get_current_texture();
+        }
+        current
+    });
+    let timed_out = retry.timed_out() || initial_probe_miss.is_some();
     if adaptive {
         match &current {
             Timeout => retry.timeout(Instant::now()),
             Success(_) | Suboptimal(_) => {
-                if let Some((start, end)) = acquire_timestamps { retry.success(end.duration_since(start)); }
+                if let Some((start, end)) = acquire_timestamps {
+                    let attempt_started = initial_probe_miss.map_or(start, |(_, retry_started)| retry_started);
+                    retry.success(end.duration_since(attempt_started));
+                }
             }
             _ => cancel_acquire_retry(surface, retry),
         }
@@ -206,6 +222,7 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
             let recovery = match gpu.create_surface(Arc::clone(window)) {
                 Ok(replacement) if replacement.get_capabilities(&gpu.adapter).formats.contains(&config.format) => {
                     *surface = replacement;
+                    *retry = AcquireRetry::default();
                     surface.configure(&gpu.device, config);
                     if timed_out { retry.reconfigured(Instant::now()); }
                     "Replaced"
@@ -219,8 +236,9 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
         Occluded => (None, "Occluded", None),
         Validation => (None, "Validation", None),
     };
+    let initial_probe_timeout_ms = initial_probe_miss.map(|(elapsed, _)| elapsed.as_secs_f64() * 1000.0);
     #[cfg(windows)]
-    tracing::trace!(target: "me_editor::slow_frame", hwnd = u64::from(window.id()), ?dock_window_id, ?vk_surface, result, ?recovery, "surface acquire");
+    tracing::trace!(target: "me_editor::slow_frame", hwnd = u64::from(window.id()), ?dock_window_id, ?vk_surface, result, ?recovery, ?initial_probe_timeout_ms, "surface acquire");
     if let Some((started, finished)) = acquire_timestamps {
         let acquire = finished.duration_since(started);
         let recovery_time = recovery.map(|_| finished.elapsed());
@@ -234,6 +252,7 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
                 surface_size = ?[config.width, config.height], present_mode = ?config.present_mode,
                 focused = window.has_focus(), minimized = ?window.is_minimized(),
                 acquire_ms = acquire.as_secs_f64() * 1000.0, recovery_ms = ?recovery_time.map(|d| d.as_secs_f64() * 1000.0),
+                ?initial_probe_timeout_ms,
                 "slow surface acquire");
         }
     }
