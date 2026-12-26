@@ -4,7 +4,7 @@ use super::{Editor, Result, STANDARD, fixture, require};
 use crate::{
     controls_ctx::{find_named_rect, hover_name, resolve_hit},
     keyboard::EditorKeyInput,
-    state::FocusPanel,
+    state::{FocusPanel, FocusedInput},
     tool_state::frame_debugger_actions::Target,
 };
 use me_asset::AssetMeta;
@@ -16,6 +16,10 @@ use me_ui::{DockNode, DockTab, PaintOutput, SplitAxis, UiRect, UiTree, ViewportS
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersState}};
+
+const SPOT_OUTER_ANGLE: &str = "Slider_SpotOuterAngle_Val";
+const SPOT_INNER_ANGLE: &str = "Slider_SpotInnerAngle_Val";
+const SPOT_RANGE: &str = "Slider_SpotRange_Val";
 
 impl Editor {
     fn snapshot(&mut self) -> SceneAsset { capture_scene_document(&mut self.app.world, "Spot Light QA") }
@@ -70,38 +74,35 @@ impl Editor {
 
     fn hide_menu(&mut self) { self.state.close_menus(); }
 
-    fn inspector_field(&mut self, field: &str) -> Result<(String, UiRect)> {
+    fn inspector_field(&mut self, id: &str) -> Result<UiRect> {
         let tree = self.tree();
-        let id = field_id(&tree, field)?;
-        let r = rect(&tree, &id)?;
+        let (_, node) = tree.iter().find(|(_, node)| node.name == id && matches!(&node.kind, WidgetKind::Button { .. }))
+            .ok_or_else(|| format!("missing Spot Light numeric field {id}"))?;
+        let r = node.computed_rect;
         let body = rect(&tree, "InspectorBody")?;
         let up = (r.y - body.y - 3.0).min(0.0);
         let down = (r.y + r.height + 3.0 - body.y - body.height).max(0.0);
         self.state.insp_scroll = (self.state.insp_scroll + up + down).max(0.0);
         let tree = self.tree();
-        let r = rect(&tree, &id)?;
+        let r = rect(&tree, id)?;
+        let body = rect(&tree, "InspectorBody")?;
         let at = center(r);
         require(r.width > 0.0 && r.height > 0.0 && r.x >= body.x - 0.5 && r.x + r.width <= body.x + body.width + 0.5 &&
             r.y >= body.y - 0.5 && r.y + r.height <= body.y + body.height + 0.5 && hover_name(&tree, at[0], at[1]) == id,
-            format!("Spot Light {field} is clipped or misses its hit target"))?;
-        Ok((id, r))
+            format!("Spot Light numeric field {id} is clipped or misses its hit target"))?;
+        Ok(r)
     }
 
-    fn number(&mut self, field: &str, value: f32) -> Result<f32> {
-        let (id, r) = self.inspector_field(field)?;
-        let tree = self.tree();
-        let kind = &tree.iter().find(|(_, node)| node.name == id).ok_or("Inspector control disappeared")?.1.kind;
-        if let WidgetKind::Slider { min, max, .. } = kind {
-            let x = r.x + r.width * ((value - min) / (max - min)).clamp(0.0, 1.0);
-            self.click_at([x, center(r)[1]]);
-            Ok(0.15)
-        } else {
-            self.click_at(center(r));
-            self.key(KeyCode::KeyA, ModifiersState::CONTROL);
-            self.controls.handle_ime_commit(&value.to_string(), &mut self.state);
-            self.key(KeyCode::Enter, ModifiersState::empty());
-            Ok(0.05)
-        }
+    fn number(&mut self, id: &str, value: f32) -> Result {
+        let r = self.inspector_field(id)?;
+        self.click_at(center(r));
+        require(self.state.focused_input == FocusedInput::InspectorNumber && self.state.numeric_field.as_deref() == Some(id),
+            format!("Spot Light numeric field {id} did not enter editing"))?;
+        self.key(KeyCode::KeyA, ModifiersState::CONTROL);
+        self.controls.handle_ime_commit(&value.to_string(), &mut self.state);
+        self.key(KeyCode::Enter, ModifiersState::empty());
+        require(self.state.focused_input == FocusedInput::None && self.state.numeric_field.is_none(),
+            format!("Spot Light numeric field {id} did not commit"))
     }
 
     fn transaction(&mut self, before: &SceneAsset, after: &SceneAsset, depth: usize) -> Result {
@@ -148,20 +149,21 @@ impl Editor {
         self.open(&saved)?;
         self.select("HeroSpot")?;
         let before = self.snapshot();
-        let outer_tolerance = self.number("Outer Angle", 18.0)?;
+        let tolerance = 0.05;
+        self.number(SPOT_OUTER_ANGLE, 18.0)?;
         let outer = self.snapshot();
         let light = fixture::hero(&outer)?;
-        require((light.outer_angle_deg - 18.0).abs() <= outer_tolerance && light.inner_angle_deg == light.outer_angle_deg, "decreasing Outer Angle did not push Inner Angle down")?;
+        require((light.outer_angle_deg - 18.0).abs() <= tolerance && light.inner_angle_deg == light.outer_angle_deg, "decreasing Outer Angle did not push Inner Angle down")?;
         self.transaction(&before, &outer, 0)?;
-        let inner_tolerance = self.number("Inner Angle", 74.0)?;
+        self.number(SPOT_INNER_ANGLE, 74.0)?;
         let inner = self.snapshot();
         let light = fixture::hero(&inner)?;
-        require((light.inner_angle_deg - 74.0).abs() <= inner_tolerance && light.inner_angle_deg == light.outer_angle_deg, "increasing Inner Angle did not push Outer Angle up")?;
+        require((light.inner_angle_deg - 74.0).abs() <= tolerance && light.inner_angle_deg == light.outer_angle_deg, "increasing Inner Angle did not push Outer Angle up")?;
         self.transaction(&outer, &inner, 1)?;
-        let range_tolerance = self.number("Range", 8.0)?;
+        self.number(SPOT_RANGE, 8.0)?;
         let ranged = self.snapshot();
         let expected = fixture::hero(&ranged)?;
-        require((expected.range - 8.0).abs() <= range_tolerance && expected.range != light.range, "Inspector Range edit did not commit")?;
+        require((expected.range - 8.0).abs() <= tolerance && expected.range != light.range, "Inspector Range edit did not commit")?;
         self.transaction(&inner, &ranged, 2)?;
 
         require(self.state.try_save_current_scene(&mut self.app), format!("Save Authoring failed: {}", self.state.status_message))?;
@@ -183,7 +185,7 @@ impl Editor {
             self.select("HeroSpot")?;
             let body = rect(&self.tree(), "InspectorBody")?;
             require((body.width - width).abs() <= 1.1, format!("Inspector width {:.1}, expected {width}", body.width))?;
-            for field in ["Inner Angle", "Outer Angle", "Range"] { self.inspector_field(field)?; }
+            for field in [SPOT_INNER_ANGLE, SPOT_OUTER_ANGLE, SPOT_RANGE] { self.inspector_field(field)?; }
             widths.push([size[0], size[1], body.width.round() as u32]);
         }
         Ok(json!({"transactions": 4, "persisted_fields": 9, "inspector_widths": widths}))
@@ -265,15 +267,6 @@ fn menu_label(tree: &UiTree, label: &str) -> Result<[f32; 2]> {
     let (owner, _) = resolve_hit(tree, node_id).ok_or("menu label has no hit owner")?;
     require(hover_name(tree, at[0], at[1]) == owner, format!("menu item {label} does not receive pointer"))?;
     Ok(at)
-}
-
-fn field_id(tree: &UiTree, label: &str) -> Result<String> {
-    let key = label.replace(' ', "").to_ascii_lowercase();
-    tree.iter().find(|(_, node)| {
-        let id = node.name.to_ascii_lowercase();
-        !node.name.contains("::") && id.contains("spot") && id.replace('_', "").contains(&key)
-            && matches!(node.kind, WidgetKind::TextInput { .. } | WidgetKind::Slider { .. })
-    }).map(|(_, node)| node.name.clone()).ok_or_else(|| format!("missing editable Spot Light {label} field").into())
 }
 
 fn overlay_lines(report: &FrameCaptureReport) -> u32 {
