@@ -21,7 +21,7 @@ sealed class Program : Form
     static readonly HttpClient Http = new(new HttpClientHandler { AutomaticDecompression = System.Net.DecompressionMethods.All }) { Timeout = TimeSpan.FromSeconds(15), MaxResponseContentBufferSize = 6_000_000 };
     readonly WebView2 panel = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(18, 25, 31) };
     Market? market;
-    bool registered;
+    bool registered, captureKey, capturing;
 
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr window, int id, uint flags, Keys key);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr window, int id);
@@ -46,6 +46,7 @@ sealed class Program : Form
         Shown += StartPanel;
         FormClosed += (_, _) => {
             if (registered) UnregisterHotKey(Handle, 1);
+            if (captureKey) UnregisterHotKey(Handle, 2);
             market?.Dispose();
         };
     }
@@ -69,6 +70,7 @@ sealed class Program : Form
             core.WebMessageReceived += OnMessage;
             market = new Market(env, this);
             registered = RegisterHotKey(Handle, 1, 0x4003, Keys.D); // Ctrl + Alt + D，忽略按键重复
+            captureKey = RegisterHotKey(Handle, 2, 0x4003, Keys.X);
             core.Navigate(Origin + "index.html");
         } catch (Exception ex) {
             MessageBox.Show("启动失败，请确认已安装 Microsoft Edge WebView2。\n" + ex.Message, Text);
@@ -78,25 +80,68 @@ sealed class Program : Form
 
     protected override void WndProc(ref Message m)
     {
-        if (m.Msg == Hotkey && m.WParam == 1) {
-            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-            Activate();
-            Import(true);
+        if (m.Msg == Hotkey) {
+            if (capturing) return;
+            if (m.WParam == 2) BeginInvoke(() => Scan());
+            if (m.WParam == 1) { ShowPanel(); Import(true); }
             return;
         }
         base.WndProc(ref m);
     }
 
+    void ShowPanel()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        Activate();
+    }
+
+    async void Scan(bool delayed = false, bool clipboard = false)
+    {
+        if (capturing) return;
+        capturing = true;
+        try {
+            if (delayed) {
+                WindowState = FormWindowState.Minimized;
+                await Task.Delay(3000);
+                if (IsDisposed) return;
+            }
+            using var crop = clipboard ? Clipboard.GetImage() as Bitmap : ItemCapture.SelectItem();
+            if (crop == null) {
+                if (delayed) ShowPanel();
+                if (clipboard) Send(new { cmd = "error", error = "没有读到截图，请重新框选装备。" });
+                return;
+            }
+            ShowPanel();
+            if ((long)crop.Width * crop.Height > 4_000_000) throw new InvalidOperationException("选区太大，请只框选一件装备的属性框。");
+            Send(new { cmd = "scanning" });
+            using var preview = new MemoryStream();
+            crop.Save(preview, System.Drawing.Imaging.ImageFormat.Png);
+            string text = "", note = "";
+            try { text = await ItemOcr.Read(crop); }
+            catch (InvalidOperationException e) { note = e.Message; }
+            catch (Exception) { note = "Windows 识别失败，请对照原图手动输入，或重新框选。"; }
+            if (!IsDisposed) Send(new { cmd = "review", text, note, image = Convert.ToBase64String(preview.ToArray()) });
+        } catch (Exception ex) {
+            if (IsDisposed) return;
+            ShowPanel();
+            Send(new { cmd = "error", error = ex is InvalidOperationException ? ex.Message : "未能截取装备。请切到无边框窗口模式，或用 Win+Shift+S 截图后点「粘贴装备」。" });
+        } finally {
+            capturing = false;
+        }
+    }
+
     void Import(bool hotkey = false)
     {
+        if (capturing) return;
         try {
             var text = Clipboard.GetText();
             if (text.Length <= 24000 && text.Contains("---")) {
                 Send(new { cmd = "item", text, hotkey });
                 return;
             }
+            if (Clipboard.ContainsImage()) { Scan(clipboard:true); return; }
         } catch (ExternalException) { }
-        Send(new { cmd = "error", error = "未读到装备，请在游戏里对准一件物品按 Ctrl+C，再试一次。" });
+        Send(new { cmd = "error", error = "没有读到装备文字或截图。请在游戏电脑运行本工具，悬停装备后按 Ctrl+Alt+X 框选属性。" });
     }
 
     void Send(object value)
@@ -122,9 +167,10 @@ sealed class Program : Form
             switch (cmd) {
                 case "ready":
                     Text = "流放手札 · 流放之路 2 国服";
-                    Send(new { cmd, registered, pinned = TopMost });
+                    Send(new { cmd, registered, captureKey, pinned = TopMost });
                     break;
                 case "paste": Import(); break;
+                case "capture": BeginInvoke(() => Scan(delayed:true)); break;
                 case "hide": WindowState = FormWindowState.Minimized; break;
                 case "pin": TopMost = !TopMost; Send(new { cmd, pinned = TopMost }); break;
                 case "open": OpenLink(msg.GetProperty("url").GetString()!); break;

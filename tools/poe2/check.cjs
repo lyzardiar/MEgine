@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const {parseItem, tradeIdentity, statIndex, matchStats, tradeQuery, tradeUrl, summarize, parsePrices} = require('./ui/core');
+const {normalizeOcr, parseItem, tradeIdentity, statIndex, matchStats, tradeQuery, tradeUrl, summarize, parsePrices} = require('./ui/core');
 const {picks,readGuides,searchGuides} = require('./ui/builds');
 const findListings = require('./trade');
 const weapon = [
@@ -60,6 +60,41 @@ test('缺少攻速、零攻速与非武器不会显示虚构的 DPS',() => {
 
 test('拒绝无关文本、倒置区间、混合物品和不完整区间',() => {
   for (const value of ['普通聊天', '物理伤害: 100-40',weapon+'\n'+weapon,weapon.replace('1-49','1-'), 'a'.repeat(24001)]) assert.throws(() => parseItem(value));
+});
+
+const scan = raw => parseItem(normalizeOcr(raw),true);
+test('截图保留底材与词缀，未识别稀有度时不限制市集',() => {
+  const item = scan('暮 色 破 风\n双 弦 弓\n弓 类\n品 质 ： +20％\n物 理 伤 害 ： 124 一 236\n元素伤害 18 _ 42 ， 8 · 72\n混沌伤害：12-28\n每 秒 攻 击 次 数 ： 1 ， 60\n物 理 伤 害 提 高 128 ％');
+  assert.equal(item.name,'暮色破风');
+  assert.equal(item.total,432);
+  assert.deepEqual(item.mods,['物理伤害提高128%']);
+  const {query} = tradeQuery(tradeIdentity(item,[]));
+  assert.equal(query.type,'双弦弓');
+  assert.equal(query.filters.type_filters,undefined);
+});
+
+test('截图正确区分战弩小数、区间和装填时间',() => {
+  const item = scan('黯 焰 战 弩\n物 理 伤 害 ： 1 1 ． 7 - 66 ． 95\n火 焰 伤 害 ： 6 ． 3 - 36 ． 05\n每 秒 攻 击 次 数 ： 1 ． 50\n装 壇 时 间 ： 0 ． 85 秒');
+  assert.equal(item.type,'黯焰战弩');
+  assert.equal(item.total,90.75);
+  assert.equal(item.stats.reload_time,0.85);
+});
+
+test('无稀有度的盾牌截图保留腐化、护甲、格挡和结界',() => {
+  const item = scan('核 验 重 盾\n朽 木 塔 盾\n护 甲 ． 218\n格 挡 几 率 ： 26 ％\n符 文 结 界 ： 19\n需 求 ： 等 级 1 3\n已 腐 化');
+  assert.equal(item.type,'朽木塔盾');
+  assert.equal(item.total,null);
+  assert.equal(item.corrupted,true);
+  assert.deepEqual(item.stats,{ar:218,block:26,ward:19});
+});
+
+test('截图发现分隔符歧义、疑似漏点、漏行或异常数值时需要校对',() => {
+  const text = '双弦弓\n物理伤害：100一200\n元素伤害：10-40，1-49\n每秒攻击次数：1.60';
+  for (const rate of ['160','16','1丐0','0','1.6%','']) assert.throws(() => scan(text.replace('1.60',rate)));
+  for (const value of ['10.40','40-10','10-','10-40-50']) assert.throws(() => scan(text.replace('10-40',value)),/区间/);
+  assert.throws(() => scan(text.replace('元素伤害','元素翟軎')),/伤害类型/);
+  assert.throws(() => scan('每秒攻击次数：1.60'),/伤害区间/);
+  assert.equal(scan(text).total,320);
 });
 
 test('同名词缀区分武器局部与全局，排除多值模糊匹配',() => {

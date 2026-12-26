@@ -44,7 +44,7 @@ document.addEventListener('click', e => {
 });
 document.querySelectorAll('a').forEach(a => { a.target = '_blank'; a.rel = 'noopener noreferrer'; });
 
-let current, baseline, view, isSample;
+let current, baseline, view, isSample, previousText = null;
 function show(id) {
   view = id;
   error();
@@ -55,6 +55,7 @@ function show(id) {
     $(button.dataset.view).hidden = !active;
   }
   $('importBar').hidden = id === 'bd';
+  $('scanning').hidden = true;
   editor(false);
   if (id === 'trade') requestData(['leagues','items','stats']);
   if (id === 'bd') {
@@ -67,42 +68,75 @@ function show(id) {
 for (const button of document.querySelectorAll('nav button')) button.onclick = () => show(button.dataset.view);
 $('toTrade').onclick = () => show('trade');
 $('pin').onclick = () => send('pin');
+$('capture').onclick = () => send('capture');
+$('cancel').onclick = () => show('gear');
 
 function editor(open) {
+  if (!open && previousText !== null) {
+    $('raw').value = previousText;
+    previousText = null;
+    $('preview').removeAttribute('src');
+    $('review').hidden = $('original').hidden = $('cancel').hidden = true;
+  }
   $('editor').hidden = !open;
   $('edit').setAttribute('aria-expanded',String(open));
   $('edit').textContent = open ? '收起文本' : '编辑文本';
-  if (open) { $('raw').focus(); $('raw').select(); }
+  if (open) {
+    $('raw').focus({preventScroll:true});
+    if (previousText === null) $('raw').select();
+    else $('raw').setSelectionRange(0,0);
+  }
 }
 
-function useItem(text, example=false, keepView=false) {
+function reviewImage({image,text,note}) {
+  if ($('scanning').hidden) return;
+  $('scanning').hidden = true;
+  previousText = $('raw').value;
+  $('review').hidden = $('original').hidden = $('cancel').hidden = false;
+  $('preview').src = 'data:image/png;base64,' + image;
+  $('raw').value = normalizeOcr(text);
+  $('reviewNote').textContent = note || (text ? '请对照原图核对底材、伤害区间和攻速。可直接修改识别文字，确认后再分析。' : '未识别到文字，请对照原图输入属性，或取消后重新框选。');
+  editor(true);
+  if (text) {
+    try { parseItem($('raw').value,true); }
+    catch (err) { error(err.message); }
+  }
+}
+
+function useItem(text, example=false, keepView=false, screenshot=false) {
   try {
-    const parsed = parseItem(text);
+    const parsed = parseItem(text,screenshot);
     current = parsed;
     isSample = example;
-    $('raw').value = text;
     drawGear();
     fillTrade();
     show(keepView && view === 'trade' ? 'trade' : 'gear');
+    $('raw').value = text;
   } catch (err) { error(err.message); }
 }
 $('sample').onclick = () => useItem(sample,true,true);
 $('edit').onclick = () => editor($('editor').hidden);
-$('editor').onsubmit = e => { e.preventDefault(); useItem($('raw').value, $('raw').value === sample, true); };
-$('clear').onclick = () => { $('raw').value = ''; $('raw').focus(); };
+$('editor').onsubmit = e => { e.preventDefault(); useItem($('raw').value, $('raw').value === sample, true, previousText !== null); };
+$('raw').oninput = () => error();
+$('clear').onclick = () => { error(); $('raw').value = ''; $('raw').focus(); };
 $('paste').onclick = async () => {
   if (host) return send('paste');
   try { useItem(await navigator.clipboard.readText(), false, true); }
   catch { editor(true); error('无法读取剪贴板，请在文本框内按 Ctrl+V。'); }
 };
 document.addEventListener('paste', e => {
+  if (host && view !== 'bd' && !e.target.matches('input') && e.clipboardData.files[0]?.type.startsWith('image/')) {
+    e.preventDefault();
+    return send('paste');
+  }
   if (e.target.matches('input,textarea') || view === 'bd') return;
   e.preventDefault();
   useItem(e.clipboardData.getData('text/plain'),false,true);
 });
 document.addEventListener('keydown', e => {
   if (e.key === 'Escape') {
-    if (!$('editor').hidden) editor(false);
+    if (previousText !== null || !$('scanning').hidden) show('gear');
+    else if (!$('editor').hidden) editor(false);
     else if (host) send('hide');
   }
   if (e.key === 'Enter' && e.ctrlKey && !$('editor').hidden) $('editor').requestSubmit();
@@ -278,7 +312,7 @@ function fillTrade() {
   drawStats();
   $('prices').value = '';
   resetPrices();
-  $('tradeHint').textContent = (isSample ? '当前为示例装备。' : '') + (val('min') ? '默认下限取武器 DPS 的 90%，可改或清空。' : '') + '仅查立即购买挂单。勾选属性或词缀后可调整数值。';
+  $('tradeHint').textContent = (isSample ? '当前为示例装备。' : '') + (!current.rarity ? '未识别稀有度，默认不限。' : '') + (val('min') ? '默认下限取武器 DPS 的 90%，可改或清空。' : '') + '仅查立即购买挂单。勾选属性或词缀后可调整数值。';
 }
 function conditions() {
   const league = val('league');
@@ -381,12 +415,26 @@ $('refresh').onclick = () => requestData(['guides'],true);
 
 if (host) {
   host.addEventListener('message', ({data:m}) => {
-    if (m.cmd === 'error') return error(m.error);
+    if (m.cmd === 'error') {
+      if (!$('scanning').hidden) show('gear');
+      return error(m.error);
+    }
+    if (m.cmd === 'scanning') {
+      show('gear');
+      $('importBar').hidden = $('gear').hidden = true;
+      $('scanning').hidden = false;
+      return;
+    }
+    if (m.cmd === 'review') return reviewImage(m);
     if (m.cmd === 'item') return useItem(m.text,false,!m.hotkey);
     if (m.cmd === 'ready' || m.cmd === 'pin') {
       $('pin').hidden = false;
       $('pin').setAttribute('aria-pressed',String(m.pinned));
-      if (m.cmd === 'ready') $('keys').textContent = m.registered ? 'Ctrl+C 复制　Ctrl+Alt+D 唤出分析　Esc 最小化' : '唤出快捷键被占用，请手动粘贴装备';
+      if (m.cmd === 'ready') {
+        $('capture').hidden = false;
+        $('hint').textContent = m.captureKey ? '悬停装备，按 Ctrl+Alt+X 框选' : 'Ctrl+Alt+X 被占用，请用延时框选';
+        $('keys').textContent = (m.captureKey ? 'Ctrl+Alt+X 框选' : 'Ctrl+Alt+X 被占用') + (m.registered ? '　Ctrl+Alt+D 粘贴' : '　Ctrl+Alt+D 被占用') + '　Esc 取消或最小化';
+      }
     } else if (m.cmd === 'search') {
       busy = false;
       $('search').disabled = false;
@@ -409,6 +457,8 @@ if (host) {
   });
   send('ready');
 } else {
+  $('paste').classList.add('primary');
+  $('paste').title = '粘贴装备文字';
   $('reload').hidden = $('search').hidden = $('refresh').hidden = true;
   $('source').textContent = '浏览器模式 · 请核对赛季后打开网页市集';
 }

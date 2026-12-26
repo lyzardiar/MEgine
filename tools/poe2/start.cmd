@@ -7,4 +7,4 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-start "" "bin\Release\net8.0-windows\ExileDesk.exe"
+start "" "bin\Release\net8.0-windows10.0.19041.0\ExileDesk.exe"

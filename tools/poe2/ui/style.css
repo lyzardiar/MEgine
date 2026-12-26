@@ -38,6 +38,12 @@ input,select,textarea { min-width:0; width:100%; padding-inline:9px; color:var(-
 textarea { display:block; resize:vertical; margin:0 0 10px; line-height:1.6 }
 input::placeholder,textarea::placeholder { color:#9fb1b8 }
 #editor { padding-block:16px; border-bottom:1px solid var(--line) }
+#scanning { padding:26px 0; color:var(--teal) }
+#reviewNote { margin:8px 0 15px }
+#review:not([hidden]) + #inputs { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; margin-bottom:16px }
+#original,#original:not([hidden]) + textarea { height:clamp(210px,55dvh,640px); margin:0; resize:none }
+#original { overflow:auto; background:#0b1014; border:1px solid var(--line); border-radius:6px }
+#preview { display:block; max-width:100%; margin:auto }
 #error,#baseWarning { margin-top:12px; color:var(--warn); overflow-wrap:anywhere }
 #pin { margin-left:auto }
 #importBar { padding:16px 0; border-bottom:1px solid var(--line) }
@@ -119,6 +125,10 @@ footer { padding:10px 24px; border-top:1px solid var(--line); background:var(--b
   .grid { grid-template-columns:1fr 1fr }
 }
 @media(max-width:610px) {
+  #review:not([hidden]) + #inputs { grid-template-columns:1fr; gap:10px }
+  #original,#original:not([hidden]) + textarea { height:clamp(165px,31dvh,380px) }
+  #importBar button { padding-inline:6px }
+  #capture svg { display:none }
   .analysis { display:block }
   aside { border:0; padding:0; margin-top:22px }
   .brand { font-size:0; gap:0 }

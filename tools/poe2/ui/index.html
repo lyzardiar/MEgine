@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; form-action 'none'">
   <title>流放手札 · POE 2 国服</title>
   <link rel="stylesheet" href="style.css">
   <script defer src="core.js"></script>
@@ -22,16 +22,25 @@
   </header>
   <main>
     <div id="importBar" class="line">
-      <button id="paste" class="primary"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 3h6v4H9zM9 12h6M9 16h5"/></svg>粘贴装备</button>
+      <button id="capture" class="primary" hidden title="窗口将最小化，请在 3 秒内把鼠标移到装备上"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V4h5m8 0h5v5M3 15v5h5m8 0h5v-5M7 12h10"/></svg>3 秒后框选</button>
+      <button id="paste" title="粘贴装备文字或用 Win+Shift+S 截取的装备图片">粘贴装备</button>
       <button id="edit" aria-expanded="false" aria-controls="editor">编辑文本</button>
-      <span class="grow hint">指向游戏装备，按 <kbd>Ctrl+C</kbd> 复制</span>
+      <span id="hint" class="grow hint">指向游戏装备，按 <kbd>Ctrl+C</kbd> 复制</span>
       <button id="sample" class="flat">载入示例</button>
     </div>
-    <form id="editor" hidden>
-      <textarea id="raw" rows="7" maxlength="24000" aria-label="装备文本" placeholder="在这里粘贴游戏装备说明，按 Ctrl+Enter 分析"></textarea>
-      <div class="line"><button class="primary">分析装备</button><button id="clear" type="button">清空输入</button><span class="muted">Ctrl+Enter</span></div>
-    </form>
+    <div role="status" id="scanning" hidden>正在本机识别装备截图…</div>
     <div role="alert" id="error" hidden></div>
+    <form id="editor" hidden>
+      <div id="review" hidden>
+        <div class="line"><h1 class="grow">校对装备截图</h1><span class="muted">仅在本机识别</span></div>
+        <p id="reviewNote"></p>
+      </div>
+      <div id="inputs">
+        <div id="original" hidden><img id="preview" alt="框选的装备截图"></div>
+        <textarea id="raw" rows="7" maxlength="24000" aria-label="装备文本" placeholder="每行填写一项，例如&#10;双弦弓&#10;物理伤害: 100-200&#10;每秒攻击次数: 1.60" spellcheck="false"></textarea>
+      </div>
+      <div class="line"><button class="primary">分析装备</button><button id="clear" type="button">清空输入</button><span class="muted grow">Ctrl+Enter</span><button class="flat" id="cancel" type="button" hidden>取消校对</button></div>
+    </form>
     <section id="gear" aria-label="装备分析">
       <div class="line titleLine">
         <div class="grow"><div class="line"><h1 id="name"></h1><span class="tag" id="example">示例</span></div><div id="identity"></div></div>
