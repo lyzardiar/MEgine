@@ -192,3 +192,50 @@ fn runtime_display_follows_2d_components_without_freezing_3d_edit_refresh() {
     app.tick(0.0);
     check_camera(&app, 9.0, false);
 }
+
+#[test]
+fn paused_display_releases_removed_virtual_rig_with_rigidbody_present() {
+    use crate::virtual_camera_2d::VirtualCameraDiagnostics2D;
+    use me_render::{CameraStack2D, CameraStackPlan2D, CameraStackTarget2D, ExtractedScene, RenderPlugin, ScreenCameraCandidate2D,
+        VirtualCamera2D, VirtualCameraOutput2D, VirtualCameraRig2D};
+
+    let mut app = App::new();
+    app.add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(CameraFollow2DPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = H;
+    let body = app.world.spawn((SceneRecordId(1), LocalTransform::from_translation(Vec3::X * 16.0), WorldTransform::IDENTITY,
+        RigidBody2D { kind: BodyKind::Fixed, ..Default::default() })).id();
+    let follow = CameraFollow2D { target: RuntimeEntityBinding::Entity { entity: body, stable_id: 1 }, ..Default::default() };
+    let candidate = app.world.spawn((SceneRecordId(2), LocalTransform::IDENTITY, WorldTransform::IDENTITY, VirtualCamera2D::default(), follow)).id();
+    let camera = Camera3D { projection: CameraProjection::Orthographic, orthographic_size: 2.0, ..Default::default() };
+    let rig = VirtualCameraRig2D { blend_ticks: 4, ..Default::default() };
+    let base = app.world.spawn((SceneRecordId(3), LocalTransform::from_translation(Vec3::new(4.0, 0.0, 10.0)), WorldTransform::IDENTITY,
+        camera, CameraStack2D::default(), rig)).id();
+    begin_play_camera_follow_2d(&mut app.world);
+    app.world.get_mut::<VirtualCameraRig2D>(base).unwrap().cameras[0] = RuntimeEntityBinding::Entity { entity: candidate, stable_id: 2 };
+    app.tick_fixed_once();
+    app.tick_fixed_once();
+
+    let frame = |app: &App| {
+        let scene = app.world.resource::<ExtractedScene>();
+        assert!(scene.uses_runtime_display);
+        let cameras = [ScreenCameraCandidate2D { entity: base, stable_id: Some(3), hierarchy_order: 0, hierarchy_active: true, target: Default::default(),
+            camera: app.world.get::<Camera3D>(base), transform: Some(displayed(app, base)), follow: None, held_polygon_center: None,
+            stack: app.world.get::<CameraStack2D>(base) }];
+        let target = CameraStackTarget2D { size: [640, 360], max_texture_side: 4096, has_depth: true };
+        let output = app.world.get_resource::<VirtualCameraOutput2D>().copied();
+        CameraStackPlan2D::build_with_virtual(scene, &cameras, target, output).members()[0].frame.unwrap()
+    };
+    let blended = frame(&app);
+    assert_eq!(blended.position, Vec3::new(7.0, 0.0, 10.0));
+    let body_display = *displayed(&app, body);
+    app.tick_edit_only();
+    assert_eq!(frame(&app), blended);
+    assert_eq!(app.world.resource::<VirtualCameraOutput2D>().elapsed_ticks, 1);
+
+    app.world.entity_mut(base).remove::<VirtualCameraRig2D>();
+    app.tick_edit_only();
+    assert_eq!(frame(&app).position, Vec3::new(4.0, 0.0, 10.0));
+    assert_eq!(*displayed(&app, body), body_display);
+    assert!(!app.world.contains_resource::<VirtualCameraOutput2D>());
+    assert!(!app.world.contains_resource::<VirtualCameraDiagnostics2D>());
+}

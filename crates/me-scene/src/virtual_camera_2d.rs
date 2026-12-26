@@ -36,6 +36,11 @@ pub(crate) fn clear(world: &mut World) {
     world.remove_resource::<VirtualCameraDiagnostics2D>();
 }
 
+pub(crate) fn clear_removed_rig(world: &mut World) {
+    let base = world.get_resource::<VirtualCameraDiagnostics2D>().and_then(|diagnostics| diagnostics.base);
+    if base.is_some_and(|base| world.get::<VirtualCameraRig2D>(base).is_none()) { clear(world); }
+}
+
 pub fn bound_candidate(world: &World, binding: RuntimeEntityBinding) -> Option<(Entity, u64)> {
     let RuntimeEntityBinding::Entity { entity, stable_id } = binding else { return None; };
     (scene_record_id(world, entity) == Some(stable_id)).then_some((entity, stable_id))

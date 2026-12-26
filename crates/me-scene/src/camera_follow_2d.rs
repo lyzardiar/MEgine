@@ -129,6 +129,8 @@ fn camera_follow_2d_publish_display_system(world: &mut World) {
     let needs_display = has_live_component::<CameraFollow2D>(world) || has_live_component::<me_render::VirtualCameraRig2D>(world) || has_physics_2d(world);
     if !needs_display && world.remove_resource::<RuntimeDisplayTransforms>().is_some() {
         crate::virtual_camera_2d::clear(world);
+    } else if !active {
+        crate::virtual_camera_2d::clear_removed_rig(world);
     }
     if !active { return; }
     let time = *world.resource::<Time>();
