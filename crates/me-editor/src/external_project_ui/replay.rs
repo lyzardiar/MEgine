@@ -230,6 +230,18 @@ fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Resu
     let next = poll_effect(&mut replay.state, None).ok_or("project switch was not resumed")?;
     assert!(me_project::same_directory(&next.state.project_root, &destination));
     assert_eq!(next.state.active_scene_path, Some(destination.join(file)));
+    assert!(next.state.profiler_recording && !next.state.profiler_start_pending);
+
+    let mut next = native::prepare(&mut replay.state, &destination, false).ok_or("native project switch could not be prepared")?;
+    assert!(!crate::dock_host::panel_visible(&next.state, "profiler"));
+    assert!(!next.state.profiler_recording && next.state.profiler_start_pending);
+    next.state.start_pending_profiler(false);
+    assert!(!next.state.profiler_recording && next.state.profiler_start_pending);
+    next.state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
+    let drawable = crate::dock_host::panel_visible_on(&next.state, "profiler", true, |_| false);
+    assert!(drawable);
+    next.state.start_pending_profiler(drawable);
+    assert!(next.state.profiler_recording && !next.state.profiler_start_pending);
     Ok(())
 }
 

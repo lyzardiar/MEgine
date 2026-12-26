@@ -452,7 +452,6 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         }
         if self.startup_profiler {
             control_actions::handle_unity_command("Win_Profiler", &mut self.editor_state, &mut self.app, Some(&mut compositor.scene_renderer));
-            self.editor_state.profiler_recording = true;
         }
         self.editor_state.gpu_label = gpu_label(&gpu);
         self.editor_state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
@@ -666,6 +665,10 @@ impl NativeEditorRunner {
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 self.sync_game_host_dpi();
+                if self.editor_state.profiler_start_pending {
+                    let drawable = self.profiler_output_drawable();
+                    self.editor_state.start_pending_profiler(drawable);
+                }
                 // Clear the displayed sample on the final idle repaint, before building the UI.
                 if self.idle_settle_frames == 0 && self.last_present.is_some() && !self.needs_continuous_redraw() {
                     self.editor_state.suspend_present_timing(&mut self.last_present);
@@ -943,6 +946,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     if profiler_gpu { state.audio.profiler_open = false; state.tools.gpu_profiler.gpu_tab = true; state.tools.gpu_profiler.compact_timeline = false; }
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }
+    state.defer_profiler_start();
     let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {
         let err = me_project::ProjectError::new("GraphicsInitFailed", err.to_string());
         if let Err(report_error) = reporter.failed(&err) { eprintln!("{report_error}"); }

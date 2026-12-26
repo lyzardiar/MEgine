@@ -10,6 +10,15 @@ pub(super) struct StatusLabel {
 }
 
 impl EditorState {
+    pub(crate) fn defer_profiler_start(&mut self) {
+        self.profiler_recording = false;
+        self.profiler_start_pending = true;
+    }
+
+    pub(crate) fn start_pending_profiler(&mut self, drawable: bool) {
+        if drawable && std::mem::take(&mut self.profiler_start_pending) { self.profiler_recording = true; }
+    }
+
     pub(crate) fn with_frame_status_label(&self, now: Instant, draw: impl FnOnce(Option<&str>)) {
         self.with_cached_frame_status(now, |status| draw(status.map(|status| status.label.as_str())));
     }
@@ -118,6 +127,43 @@ mod tests {
         state.native_docks.enabled = true;
         assert_eq!(state.presented_profiler_page(true, |_| false), "none");
         assert_eq!(state.presented_profiler_page(false, |id| id == wid.0), "audio");
+    }
+
+    #[test]
+    fn native_profiler_starts_for_visible_main_and_floating_layouts() {
+        for floating in [false, true] {
+            let mut state = EditorState::default();
+            state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
+            let wid = if floating {
+                let (path, index) = state.dock.tab_location("profiler").unwrap();
+                state.native_docks.enabled = true;
+                Some(state.dock.float_existing_tab(&path, index, [10.0; 2], [500.0; 2]).unwrap().0)
+            } else { None };
+            state.defer_profiler_start();
+            let visible = |state: &EditorState, shown| crate::dock_host::panel_visible_on(state, "profiler", !floating && shown, |id| shown && Some(id) == wid);
+            for shown in [false, true] {
+                let drawable = visible(&state, shown);
+                assert_eq!(drawable, shown);
+                state.start_pending_profiler(drawable);
+                assert_eq!(state.profiler_recording, shown);
+                assert_eq!(state.profiler_start_pending, !shown);
+            }
+
+            if let Some(wid) = wid {
+                state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::new(3, Default::default(), Default::default()));
+                assert!(crate::gpu_profiler_ui::command("ProfGpuBar_3", &mut state));
+                assert!(state.dock.redock_native_window(wid));
+                assert!(state.dock.floating.is_empty());
+                let drawable = crate::dock_host::panel_visible_on(&state, "profiler", true, |_| false);
+                assert!(drawable);
+                state.start_pending_profiler(drawable);
+                assert_eq!(state.tools.prof_selected_frame_no, Some(3));
+            } else {
+                assert!(crate::gpu_profiler_ui::command("ProfRecordBtn", &mut state));
+                state.start_pending_profiler(true);
+            }
+            assert!(!state.profiler_recording && !state.profiler_start_pending);
+        }
     }
 
     #[test]

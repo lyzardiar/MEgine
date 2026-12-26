@@ -36,6 +36,10 @@ pub(crate) struct Submission {
     recording: bool,
 }
 
+fn session_open(state: &EditorState) -> bool {
+    !state.profiler_start_pending && state.dock.is_tab_present("profiler")
+}
+
 pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_>, paint: &PaintOutput, output: [u32; 2], capture: Option<u32>, replay: Option<u32>) -> Submission {
     let game = visible(draws, paint, output, 2).is_some();
     let scene = visible(draws, paint, output, 0).is_some();
@@ -52,7 +56,7 @@ pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_
     let id = target.id();
     let disposition = disposition(if target == Target::Game { game } else { scene }, capture == Some(id), replay == Some(id));
     Submission { target, frame_no: state.tools.prof_frame_counter, disposition,
-        open: state.dock.is_tab_present("profiler"), recording: state.profiler_recording }
+        open: session_open(state), recording: state.profiler_recording }
 }
 
 fn shared_target(target: Target) -> TargetViewport {
@@ -74,9 +78,10 @@ pub(crate) fn begin<'a>(live: &'a mut LiveGpuProfiler, gpu: &GpuDevice, generati
 }
 
 pub(crate) fn poll_idle(state: &mut EditorState, gpu: &GpuDevice) -> bool {
+    let open = session_open(state);
     let tools = &mut state.tools;
     let live = &mut tools.live_gpu_profiler;
-    if !state.dock.is_tab_present("profiler") {
+    if !open {
         if !live.has_gpu_pool() && !live.is_recording() { return false; }
         live.close(gpu);
     } else {
@@ -218,6 +223,49 @@ fn tint(category: GpuPassCategory, label: &str) -> [f32; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_profiler_defers_hidden_cpu_and_gpu_capture_and_preserves_pause() {
+        let mut state = EditorState::default();
+        let mut app = me_app::App::new();
+        state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
+        state.open_dock_panel("project", "Project", &["profiler", "console"]);
+        assert!(!crate::dock_host::panel_visible(&state, "profiler"));
+        state.defer_profiler_start();
+        let submission = |state: &mut EditorState| prepare(state, 0, &[], &PaintOutput::default(), [800, 600], None, None);
+        let hidden = submission(&mut state);
+        assert!(!hidden.open && !hidden.recording);
+        state.record_frame_timing(1.0, 16.0);
+        assert!(state.frame_ms_history.is_empty());
+
+        crate::control_actions::handle_unity_command("Win_Profiler", &mut state, &mut app, None);
+        assert!(crate::dock_host::panel_visible(&state, "profiler"));
+        assert!(state.profiler_start_pending);
+        let not_drawn = submission(&mut state);
+        assert!(!not_drawn.open && !not_drawn.recording);
+        state.start_pending_profiler(true);
+        state.open_dock_panel("project", "Project", &["profiler", "console"]);
+        let switched = submission(&mut state);
+        assert!(switched.open && switched.recording);
+        state.record_frame_timing(2.0, 16.0);
+        assert_eq!(state.frame_ms_history.back(), Some(&2.0));
+
+        state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::new(3, Default::default(), Default::default()));
+        for action in ["ProfRecordBtn", "ProfCpuBar_3"] {
+            crate::control_actions::handle_unity_command("Win_Profiler", &mut state, &mut app, None);
+            crate::gpu_profiler_ui::command("ProfCurrentBtn", &mut state);
+            assert!(crate::gpu_profiler_ui::command(action, &mut state));
+            let selected = state.tools.prof_selected_frame_no;
+            assert_eq!(selected, (action == "ProfCpuBar_3").then_some(3));
+            state.open_dock_panel("project", "Project", &["profiler", "console"]);
+            let (path, index) = state.dock.tab_location("profiler").unwrap();
+            assert!(state.dock.close_tab(&path, index).is_some());
+            crate::control_actions::handle_unity_command("Win_Profiler", &mut state, &mut app, None);
+            let paused = submission(&mut state);
+            assert!(paused.open && !paused.recording);
+            assert_eq!(state.tools.prof_selected_frame_no, selected);
+        }
+    }
 
     #[test]
     fn gpu_profiler_handoff_tracks_actual_capture_and_fallback() {
