@@ -39,6 +39,7 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
 
 mod cpu_scope;
 mod timeline;
+mod ui_equivalence;
 
 #[test]
 fn profiler_cpu_project_scope_is_measured_and_folds_with_workspace() {
