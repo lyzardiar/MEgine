@@ -24,6 +24,7 @@ const BISTRO_NIGHT: Sample = Sample { scene: "Night", ..BISTRO_DAY };
 struct Probe {
     assets: PathBuf,
     output: PathBuf,
+    project: PathBuf,
     texture_cap: u32,
     journal: File,
 }
@@ -44,7 +45,7 @@ impl Probe {
         let path = self.assets.join(sample.pack).join("scenes").join(format!("{}.mscene", sample.scene));
         let prepared = prepare_standalone_mscene(&path).unwrap_or_else(|error| panic!("{label}: {error}"));
         let old = renderer.material_layer_lifetime();
-        let loaded = load_prepared_mscene(&self.output, prepared, app, renderer);
+        let loaded = load_prepared_mscene(&self.project, prepared, app, renderer);
         let hit = Weak::ptr_eq(&old, &renderer.material_layer_lifetime());
         let prefix = format!("{}/", loaded.assets_dir.to_string_lossy().replace('\\', "/"));
         let meshes = renderer.all_meshes().iter().filter(|mesh| !mesh.is_builtin).collect::<Vec<_>>();
@@ -58,7 +59,7 @@ impl Probe {
         assert_eq!((meshes.len(), matching_sources), (sample.meshes, sample.meshes), "{label}: resident meshes must all come from the current pack");
         assert!(loaded.count >= sample.meshes && loaded.hdr_warning.is_none(), "{label}: incomplete source load");
 
-        let mut editor = EditorState::for_project(self.output.clone(), self.output.join("assets"));
+        let mut editor = EditorState::for_project(self.project.clone(), self.project.join("assets"));
         crate::preview_lighting::set_scene_environment(&mut editor, loaded.environment, loaded.fog_alpha);
         app.tick_edit_only();
         let [width, height] = SIZE;
@@ -110,7 +111,9 @@ fn run() {
     }
     let texture_cap = std::env::var("ME_ORCA_GPU_REUSE_TEXTURE_CAP").map_or(256, |value| value.parse::<u32>().expect("texture cap must be an integer"));
     assert!((128..=2048).contains(&texture_cap));
-    let mut probe = Probe { assets, journal: File::create_new(output.join("events.jsonl")).expect("use a new output directory for each run"), output, texture_cap };
+    let journal = File::create_new(output.join("events.jsonl")).expect("use a new output directory for each run");
+    let stage = me_project::StagingDir::new(&output).expect("create GPU reuse staging directory");
+    let mut probe = Probe { assets, output, project: stage.path().to_owned(), texture_cap, journal };
     let gpu = GpuDevice::new_headless(Default::default()).unwrap();
     probe.record(json!({ "adapter": crate::gpu_label(&gpu), "software": gpu.caps.is_software, "dimensions": SIZE, "texture_cap": texture_cap }));
     assert!(!gpu.caps.is_software, "this verification requires a native GPU");
@@ -164,6 +167,8 @@ fn run() {
     probe.compare("bistro-night-hot-vs-single", &bistro_night, &bistro_night_single, true);
     let sun_exterior_single = probe.load(&mut renderer(), &mut probe.app(), SUN_EXTERIOR, "sun-exterior-single", false);
     probe.compare("sun-exterior-hot-vs-single", &sun_exterior, &sun_exterior_single, true);
+    drop(stage);
+    assert!(!probe.project.try_exists().expect("inspect GPU reuse staging directory after cleanup"), "GPU reuse staging directory survived cleanup: {}", probe.project.display());
     probe.record(json!({ "status": "passed" }));
 }
 

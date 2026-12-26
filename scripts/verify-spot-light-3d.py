@@ -107,15 +107,17 @@ class Run:
         self.report["checks"][check_name] = {"passed": bool(passed), "detail": detail}
         return passed
 
-    def invoke(self, name, role, *args):
+    def invoke(self, name, role, *args, env_overrides=None):
         command = [self.bins[role], *args]
         log = self.output / "logs" / f"{name}.log"
         info = {"args": list(map(str, command)), "log": str(log.relative_to(self.output))}
+        if env_overrides:
+            info["env_overrides"] = env_overrides
         self.report["commands"].append(info)
         with log.open("xb") as stream:
             try:
                 info["exit_code"] = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT,
-                                                   cwd=self.repo, env=self.env, timeout=300).returncode
+                                                   cwd=self.repo, env=self.env | (env_overrides or {}), timeout=300).returncode
             except subprocess.TimeoutExpired:
                 info["exit_code"] = None
         return info["exit_code"], log
@@ -257,7 +259,9 @@ def verify(run):
     editor_dir = run.output / "editor"
     player_dir = run.output / "player"
     player_dir.mkdir()
-    status, log = run.invoke("editor-verify", "editor", "--nographics", "--verify-spot-light-3d", editor_dir)
+    # Showcase loads from the checkout. Leave its disk cache untouched during this photometry probe.
+    status, log = run.invoke("editor-verify", "editor", "--nographics", "--verify-spot-light-3d", editor_dir,
+                             env_overrides={"MENGINE_EDITOR_FAST_CACHE_MAX_MIB": "0"})
     run.check("Editor verifier exit", status == 0, {"exit_code": status, "log": log.name})
     require((editor_dir / "summary.json").is_file(), "Editor did not generate its report; see editor-verify.log")
     summary = load_json(editor_dir / "summary.json")

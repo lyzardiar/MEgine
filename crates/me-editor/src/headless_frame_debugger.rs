@@ -64,24 +64,37 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
 
 fn verify(output: &Path, no_timestamps: bool) -> Result {
     let output = std::path::absolute(output)?;
-    let project = fixture_project(&output)?;
-    let mut editor = fixture_editor(project.path(), no_timestamps, &[CANVAS, PBR])?;
-    println!("adapter={} backend={:?} timestamps={}", editor.gpu.caps.adapter_name,
-        editor.gpu.caps.backend, editor.gpu.caps.supports_timestamp_query);
-    let canvas_order = fixtures::canvas(&mut editor, &output)?;
-    graph_checks::canvas(&mut editor)?;
-    let pbr_order = fixtures::pbr(&mut editor, &output)?;
-    write_ron(&output.join("event_order.ron"), &(canvas_order, pbr_order))?;
-    workspace_checks::verify(&mut editor, &output.join("ui"))?;
-    graph_checks::verify(&mut editor, &output)?;
-    pixel_history::verify(&mut editor, &output.join("pixel-history"))?;
+    let pixel_history = with_fixture_editor(&output, no_timestamps, &[CANVAS, PBR], |editor| {
+        println!("adapter={} backend={:?} timestamps={}", editor.gpu.caps.adapter_name,
+            editor.gpu.caps.backend, editor.gpu.caps.supports_timestamp_query);
+        let canvas_order = fixtures::canvas(editor, &output)?;
+        graph_checks::canvas(editor)?;
+        let pbr_order = fixtures::pbr(editor, &output)?;
+        write_ron(&output.join("event_order.ron"), &(canvas_order, pbr_order))?;
+        workspace_checks::verify(editor, &output.join("ui"))?;
+        graph_checks::verify(editor, &output)?;
+        pixel_history::verify(editor, &output.join("pixel-history"))
+    })?;
+    println!("{pixel_history}");
     println!("Frame Debugger offscreen verification passed");
     Ok(())
 }
 
-fn fixture_project(output: &Path) -> Result<StagingDir> {
+fn with_fixture_editor<T>(output: &Path, no_timestamps: bool, fixtures: &[&str], verify: impl FnOnce(&mut Editor) -> Result<T>) -> Result<T> {
     fs::create_dir_all(output)?;
-    Ok(StagingDir::new(output)?)
+    let project = StagingDir::new(output)?;
+    let path = project.path().to_path_buf();
+    let result = fixture_editor(&path, no_timestamps, fixtures).and_then(|mut editor| verify(&mut editor));
+    drop(project);
+    let cleanup_error = match fs::symlink_metadata(&path) {
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return result,
+        Err(error) => format!("could not confirm removal of Frame Debugger fixture project {}: {error}", path.display()),
+        Ok(_) => format!("Frame Debugger fixture project remains after cleanup: {}", path.display()),
+    };
+    match result {
+        Ok(_) => Err(cleanup_error.into()),
+        Err(error) => Err(format!("{error}. {cleanup_error}").into()),
+    }
 }
 
 fn fixture_editor(project: &Path, no_timestamps: bool, fixtures: &[&str]) -> Result<Editor> {

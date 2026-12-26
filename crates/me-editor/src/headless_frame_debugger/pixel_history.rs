@@ -10,12 +10,12 @@ const KEYS: ModifiersState = ModifiersState::empty();
 
 pub(super) fn verify_only(output: &Path, no_timestamps: bool) -> Result {
     let output = std::path::absolute(output)?;
-    let project = fixture_project(&output)?;
-    let mut editor = fixture_editor(project.path(), no_timestamps, &[CANVAS])?;
-    verify(&mut editor, &output)
+    let summary = with_fixture_editor(&output, no_timestamps, &[CANVAS], |editor| verify(editor, &output))?;
+    println!("{summary}");
+    Ok(())
 }
 
-pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result {
+pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result<String> {
     fs::create_dir_all(output)?;
     verify_coordinates(output)?;
     let reports = verify_pixel_history_fixtures(&editor.gpu)?;
@@ -90,8 +90,7 @@ pub(super) fn verify(editor: &mut Editor, output: &Path) -> Result {
     editor.state.tools.frame_dbg.accept_pixel_result(stale);
     require(editor.state.tools.frame_dbg.pixel_history.result.as_ref().is_some_and(|result| result.query.capture_id == live_query.capture_id
         && result.query.request_id == live_query.request_id), "FPH-04 old callback replaced the accepted new result")?;
-    println!("Pixel history GPU reports={} Canvas capture={capture} request={request} pixel={pixel:?} rows=3 layouts={} recapture=pass", reports.len(), layouts.len());
-    Ok(())
+    Ok(format!("Pixel history GPU reports={} Canvas capture={capture} request={request} pixel={pixel:?} rows=3 layouts={} recapture=pass", reports.len(), layouts.len()))
 }
 
 fn verify_coordinates(output: &Path) -> Result {
