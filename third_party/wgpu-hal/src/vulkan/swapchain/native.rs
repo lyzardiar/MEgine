@@ -290,6 +290,10 @@ impl Surface for NativeSurface {
 
         Ok(Box::new(NativeSwapchain {
             raw,
+            #[cfg(windows)]
+            surface: self.raw,
+            #[cfg(windows)]
+            pre_acquire_budget: None,
             functor,
             device: Arc::clone(&device.shared),
             images,
@@ -314,6 +318,10 @@ impl Surface for NativeSurface {
 
 pub(crate) struct NativeSwapchain {
     raw: vk::SwapchainKHR,
+    #[cfg(windows)]
+    surface: vk::SurfaceKHR,
+    #[cfg(windows)]
+    pre_acquire_budget: Option<core::time::Duration>,
     functor: khr::swapchain::Device,
     device: Arc<DeviceShared>,
     images: Vec<vk::Image>,
@@ -365,6 +373,11 @@ pub(crate) struct NativeSwapchain {
     /// This must only be set if [`wgt::Features::VULKAN_GOOGLE_DISPLAY_TIMING`] is enabled, and
     /// so the VK_GOOGLE_display_timing extension is present.
     next_present_time: Option<vk::PresentTimeGOOGLE>,
+}
+
+#[cfg(windows)]
+fn remaining_acquire_budget_ns(budget_ns: u64, elapsed: core::time::Duration) -> u64 {
+    core::time::Duration::from_nanos(budget_ns).saturating_sub(elapsed).as_nanos() as u64
 }
 
 impl Drop for NativeSwapchain {
@@ -457,11 +470,14 @@ impl Swapchain for NativeSwapchain {
         // thus waited for `locked_swapchain_semaphores.acquire`, wait for all
         // of them to finish, thus ensuring that it's okay to pass `acquire` to
         // `vkAcquireNextImageKHR` again.
-        let completed = self.device.wait_for_fence(
-            fence,
-            acquire_semaphore_guard.previously_used_submission_index,
-            timeout_ns,
-        )?;
+        #[cfg(windows)]
+        let budget = self.pre_acquire_budget.map(|limit| (limit.as_nanos().min(u128::from(timeout_ns)) as u64, std::time::Instant::now()));
+        let fence_timeout_ns = timeout_ns;
+        #[cfg(windows)]
+        let fence_timeout_ns = budget.map_or(fence_timeout_ns, |(ns, _)| ns);
+        let completed = self.log_acquire_wait("pre_acquire_fence", fence_timeout_ns, || {
+            self.device.wait_for_fence(fence, acquire_semaphore_guard.previously_used_submission_index, fence_timeout_ns)
+        })?;
         if !completed {
             return Err(crate::SurfaceError::Timeout);
         }
@@ -469,15 +485,18 @@ impl Swapchain for NativeSwapchain {
         let acquire_fence = self.fence.unwrap_or_else(vk::Fence::null);
 
         // will block if no image is available
-        let (index, suboptimal) = match unsafe {
+        let acquire_timeout_ns = timeout_ns;
+        #[cfg(windows)]
+        let acquire_timeout_ns = budget.map_or(acquire_timeout_ns, |(ns, started)| remaining_acquire_budget_ns(ns, started.elapsed()));
+        let (index, suboptimal) = match self.log_acquire_wait("acquire_next_image", acquire_timeout_ns, || unsafe {
             profiling::scope!("vkAcquireNextImageKHR");
             self.functor.acquire_next_image(
                 self.raw,
-                timeout_ns,
+                acquire_timeout_ns,
                 acquire_semaphore_guard.acquire,
                 acquire_fence,
             )
-        } {
+        }) {
             // We treat `VK_SUBOPTIMAL_KHR` as `VK_SUCCESS` on Android.
             // See the comment in `Queue::present`.
             #[cfg(target_os = "android")]
@@ -485,6 +504,11 @@ impl Swapchain for NativeSwapchain {
             #[cfg(not(target_os = "android"))]
             Ok(pair) => pair,
             Err(error) => {
+                #[cfg(windows)]
+                let error = match error {
+                    vk::Result::NOT_READY if budget.is_some() => vk::Result::TIMEOUT,
+                    _ => error,
+                };
                 return match error {
                     vk::Result::TIMEOUT => Err(crate::SurfaceError::Timeout),
                     vk::Result::NOT_READY | vk::Result::ERROR_OUT_OF_DATE_KHR => {
@@ -499,13 +523,11 @@ impl Swapchain for NativeSwapchain {
         };
 
         if let Some(fence) = self.fence {
+            // The `wait_all` argument must be `true` to avoid crash on some Android devices. See https://github.com/gfx-rs/wgpu/pull/8769
+            self.log_acquire_wait("post_acquire_fence", timeout_ns, || unsafe {
+                self.device.raw.wait_for_fences(&[fence], true, timeout_ns)
+            }).map_err(map_host_device_oom_and_lost_err)?;
             unsafe {
-                // The `wait_all` argument must be `true` to avoid crash on some Android devices. See https://github.com/gfx-rs/wgpu/pull/8769
-                self.device
-                    .raw
-                    .wait_for_fences(&[fence], true, timeout_ns)
-                    .map_err(map_host_device_oom_and_lost_err)?;
-
                 self.device
                     .raw
                     .reset_fences(&[fence])
@@ -630,6 +652,10 @@ impl Swapchain for NativeSwapchain {
             #[cfg(not(target_os = "android"))]
             log::debug!("Suboptimal present of frame {}", texture.index);
         }
+        #[cfg(windows)]
+        log::trace!(target: "wgpu_hal::vulkan::surface_acquire",
+            "surface_acquire vk_surface={:?} vk_swapchain={:?} stage=present image_index={} suboptimal={}",
+            self.surface, self.raw, texture.index, suboptimal);
         Ok(())
     }
 
@@ -643,6 +669,31 @@ impl Swapchain for NativeSwapchain {
 }
 
 impl NativeSwapchain {
+    #[cfg(windows)]
+    pub(in crate::vulkan) fn set_pre_acquire_timeout(&mut self, timeout: Option<core::time::Duration>) {
+        self.pre_acquire_budget = timeout;
+    }
+
+    fn log_acquire_wait<T: core::fmt::Debug>(&self, stage: &str, timeout_ns: u64, wait: impl FnOnce() -> T) -> T {
+        #[cfg(windows)]
+        {
+            const TARGET: &str = "wgpu_hal::vulkan::surface_acquire";
+            if log::log_enabled!(target: TARGET, log::Level::Debug) {
+                let started = std::time::Instant::now();
+                let result = wait();
+                let elapsed = started.elapsed();
+                let level = if elapsed >= core::time::Duration::from_millis(20) { log::Level::Debug } else { log::Level::Trace };
+                log::log!(target: TARGET, level,
+                    "surface_acquire vk_surface={:?} vk_swapchain={:?} stage={} wait_ms={:.3} timeout_ns={} result={:?}",
+                    self.surface, self.raw, stage, elapsed.as_secs_f64() * 1000.0, timeout_ns, result);
+                return result;
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = (stage, timeout_ns);
+        wait()
+    }
+
     pub(crate) fn as_raw(&self) -> vk::SwapchainKHR {
         self.raw
     }

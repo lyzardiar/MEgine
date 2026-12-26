@@ -221,6 +221,18 @@ pub struct Surface {
 }
 
 impl Surface {
+    /// Shares a time budget across the submission fence and image acquisition on this swapchain.
+    ///
+    /// The fence after image acquisition keeps the caller's full timeout. `None` and new
+    /// swapchains use the original timeout. This has no effect without a native swapchain.
+    #[cfg(windows)]
+    pub fn set_pre_acquire_timeout(&self, timeout: Option<core::time::Duration>) {
+        let mut swapchain = self.swapchain.write();
+        if let Some(native) = swapchain.as_mut().and_then(|sc| sc.as_any_mut().downcast_mut::<swapchain::NativeSwapchain>()) {
+            native.set_pre_acquire_timeout(timeout);
+        }
+    }
+
     /// Returns the raw Vulkan surface handle.
     ///
     /// Returns `None` if the surface is a DXGI surface.
