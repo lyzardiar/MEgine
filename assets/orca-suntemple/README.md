@@ -4,6 +4,8 @@ MEgine renders the imported UE4 geometry with 48 PBR materials, nine firepit poi
 
 Open the project from the repository root. Both applications start in the rotunda. The last command opens the exterior directly.
 
+In File → Open, choose `scenes/Main.mscene` for the rotunda or `scenes/Exterior.mscene` for the courtyard. The old three-entity `Main.mscene.ron` is preserved as a compatibility fixture in `crates/me-scene/tests/fixtures/sun-temple-v2.ron`.
+
 ```powershell
 .\target\debug\me-editor.exe --project assets\orca-suntemple
 .\target\debug\me-player.exe --project assets\orca-suntemple

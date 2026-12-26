@@ -66,7 +66,8 @@ fn file_open_distinguishes_imported_sun_temple_from_same_named_documents() {
     let gpu = me_gpu::GpuDevice::new_headless(Default::default()).expect("importing ORCA scenes requires a GPU device");
     let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
     let imported = copy_sample_file(&editor, "assets/orca-suntemple/scenes/Main.mscene");
-    let editable = copy_sample_file(&editor, "assets/orca-suntemple/scenes/Main.mscene.ron");
+    let editable = imported.with_extension("mscene.ron");
+    fs::copy(repository().join("crates/me-scene/tests/fixtures/sun-temple-v2.ron"), &editable).unwrap();
     let binary = imported.with_extension("mscene.bin");
     me_scene::format::save_scene_bin(&binary, &crate::canvas_ops::new_2d_template()).unwrap();
     copy_sample_file(&editor, "assets/orca-suntemple/scenes/Exterior.mscene");

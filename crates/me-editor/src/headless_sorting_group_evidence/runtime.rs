@@ -268,7 +268,6 @@ pub(super) fn canvas_click(editor: &mut Verification, output: &Path) -> Result {
 pub(super) fn legacy(root: &Path, out: &Path) -> Result {
     use std::collections::BTreeSet;
     const RON_HISTORY: &[&str] = &[
-        "assets/orca-suntemple/scenes/Main.mscene.ron",
         "assets/canvas-2d-mvp/scenes/Main.mscene.ron",
         "assets/sprite-canvas-animation/scenes/Animator.mscene.ron",
         "assets/canvas-mask-scroll-input/scenes/Main.mscene.ron",
