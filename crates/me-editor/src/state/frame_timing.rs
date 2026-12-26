@@ -6,14 +6,15 @@ impl EditorState {
         self.profiler_recording && !self.external_projects.active() && crate::dock_host::panel_visible(self, "profiler")
     }
 
-    pub(crate) fn record_present(&mut self, last: &mut Option<Instant>, presented: Instant, cpu_to_submit: Duration, acquire: Duration) {
+    pub(crate) fn record_present(&mut self, last: &mut Option<Instant>, presented: Instant, cpu_to_submit: Duration, acquire: Duration, primary_presented: bool, floating_present_count: usize) {
         // Keep failed acquire attempts in the interval, but not in the CPU work estimate.
         let interval_ms = last.replace(presented).map_or(0.0, |prev| (presented - prev).as_secs_f32() * 1000.0);
         let cpu_ms = cpu_to_submit.saturating_sub(acquire).as_secs_f32() * 1000.0;
         self.record_frame_timing(cpu_ms, interval_ms);
         tracing::trace!(target: "me_editor::slow_frame", frame_no = self.tools.prof_frame_counter, interval_ms, cpu_ms,
             acquire_ms = acquire.as_secs_f32() * 1000.0, fps = self.fps_ewma, recording = self.profiler_recording,
-            visible = crate::dock_host::panel_visible(self, "profiler"), gpu_tab = self.tools.gpu_profiler.gpu_tab, "editor present");
+            visible = crate::dock_host::panel_visible(self, "profiler"), gpu_tab = self.tools.gpu_profiler.gpu_tab,
+            primary_presented, floating_present_count, "editor present");
     }
 
     pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
@@ -64,15 +65,15 @@ mod tests {
         let mut last = None;
         let start = Instant::now();
         let ms = Duration::from_millis;
-        state.record_present(&mut last, start, ms(701), ms(640));
+        state.record_present(&mut last, start, ms(701), ms(640), true, 0);
         assert_eq!(state.fps_ewma, 0.0);
         // No present on the intervening retries. The successful frame itself waited 12 ms.
-        state.record_present(&mut last, start + ms(500), ms(20), ms(12));
+        state.record_present(&mut last, start + ms(500), ms(20), ms(12), false, 1);
         assert_eq!((state.fps_ewma, state.render_cpu_ms), (2.0, 8.0));
         last = None;
-        state.record_present(&mut last, start + ms(60_500), ms(9), ms(1));
+        state.record_present(&mut last, start + ms(60_500), ms(9), ms(1), true, 2);
         assert_eq!(state.fps_ewma, 2.0);
-        state.record_present(&mut last, start + ms(60_520), ms(10), ms(2));
+        state.record_present(&mut last, start + ms(60_520), ms(10), ms(2), true, 0);
         assert!((state.fps_ewma - 1000.0 / 442.4).abs() < 0.001);
         assert_eq!(state.last_frame_ms, 8.0);
     }

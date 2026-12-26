@@ -94,7 +94,8 @@ pub(crate) fn poll_idle(state: &mut EditorState, gpu: &GpuDevice) -> bool {
 pub(crate) fn sync(tools: &mut ToolWindowState, gpu: &GpuDevice) -> bool {
     let live = &tools.live_gpu_profiler;
     let view = &mut tools.gpu_profiler;
-    let before = (view.mode, view.late, view.overhead_us);
+    let before = (view.mode, view.late);
+    let overhead_us = view.overhead_us;
     let mut changed = false;
     match live.timing_mode() {
         Some(LiveGpuTimingMode::Hardware { .. }) => { view.mode = Mode::Hardware; }
@@ -111,7 +112,7 @@ pub(crate) fn sync(tools: &mut ToolWindowState, gpu: &GpuDevice) -> bool {
     view.overhead_us = live.cpu_overhead_us().unwrap_or(0.0).round() as u64;
     let oldest = tools.prof_frames.front().map_or(0, |sample| sample.frame_no);
     let frames_changed = sync_frames(view, oldest, live.epoch(), live.frames(), |frame| live.frame(frame));
-    frames_changed || changed || before != (view.mode, view.late, view.overhead_us)
+    frames_changed || changed || before != (view.mode, view.late) || (view.gpu_tab && overhead_us != view.overhead_us)
 }
 
 #[derive(Default)]
@@ -389,6 +390,7 @@ mod tests {
         host.state.profiler_recording = false;
         let writes = host.live().counters().io.query_writes_encoded;
         assert!(matches!(host.state.tools.gpu_profiler.frame(2), Some(Frame::Pending)));
+        assert!(!host.state.tools.gpu_profiler.gpu_tab);
         assert!(poll_idle(&mut host.state, &host.gpu));
         assert!(matches!(host.state.tools.gpu_profiler.frame(2), Some(Frame::Ready(_))));
         assert_eq!(host.live().in_flight_count(), 0);
@@ -396,6 +398,15 @@ mod tests {
         assert_eq!(host.state.tools.prof_frame_counter, 4);
         assert!(host.live().frame(3).is_none());
         assert_eq!(host.live().counters().io.query_writes_encoded, writes);
+
+        let tools = &mut host.state.tools;
+        let overhead_us = tools.gpu_profiler.overhead_us;
+        tools.gpu_profiler.overhead_us = u64::MAX;
+        assert!(!sync(tools, &host.gpu));
+        assert_eq!(tools.gpu_profiler.overhead_us, overhead_us);
+        tools.gpu_profiler.gpu_tab = true;
+        tools.gpu_profiler.overhead_us = u64::MAX;
+        assert!(sync(tools, &host.gpu));
     }
 
     #[test]

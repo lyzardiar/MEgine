@@ -466,6 +466,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         let mut config = surface.get_default_config(&gpu.adapter, size.width.max(1), size.height.max(1)).expect("surface config");
         config.format = format;
         config.present_mode = present_mode;
+        tracing::debug!(target: "me_editor::slow_frame", ?present_mode, uncap_fps, width = config.width, height = config.height, "editor primary surface");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
@@ -855,7 +856,8 @@ impl NativeEditorRunner {
                     if let Some(view) = target {
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Acquire, acquired); }
                         comp.set_dock_outputs(outputs);
-                        if primary.is_none() { comp.skip_primary_output(); }
+                        let primary_presented = primary.is_some();
+                        if !primary_presented { comp.skip_primary_output(); }
                         let stats = comp.render_live_frame_with_view_plans(&self.app, &views, ov, &mut self.editor_state, &paint, &view, [cfg.width, cfg.height], &lod);
                         self.app.world.insert_resource(comp.game_frame_stats(stats));
                         let submit_end = Instant::now();
@@ -865,6 +867,7 @@ impl NativeEditorRunner {
                             if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
                             gpu.queue.present(frame);
                         }
+                        let floating_present_count = dock_frames.len();
                         for dock_frame in dock_frames { gpu.queue.present(dock_frame); }
                         let presented = Instant::now();
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Present, presented); }
@@ -873,7 +876,7 @@ impl NativeEditorRunner {
                             return self.fail_startup(event_loop, err);
                         }
                         me_base::new_profiler_frame();
-                        self.editor_state.record_present(&mut self.last_present, presented, submit_end - cpu_t0, acquired - acquire_started);
+                        self.editor_state.record_present(&mut self.last_present, presented, submit_end - cpu_t0, acquired - acquire_started, primary_presented, floating_present_count);
                         let fno = self.editor_state.tools.prof_frame_counter;
                         self.editor_state.tools.prof_frame_counter += 1;
                         if let Some(profile) = cpu_profile {
