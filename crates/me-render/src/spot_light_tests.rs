@@ -261,8 +261,8 @@ fn point_shadow_fades_at_allocation_thresholds() {
         (6.5, 38.0, true, Assigned(0), 0.25),
         (6.01, 36.0, true, Assigned(0), 0.000298),
         (7.0, 39.99, true, Assigned(0), 0.00001872),
-        (6.0, 36.0, true, Assigned(0), 0.0),
-        (7.0, 40.0, true, Assigned(0), 0.0),
+        (POINT_SHADOW_MIN_INTENSITY, 36.0, true, LowIntensity, 0.0),
+        (7.0, POINT_SHADOW_MAX_DISTANCE, true, OutsideDistance, 0.0),
         (5.99, 36.0, true, LowIntensity, 0.0),
         (7.0, 40.01, true, OutsideDistance, 0.0),
         (7.0, 36.0, false, PipelineDisabled, 0.0),
@@ -282,6 +282,59 @@ fn point_shadow_fades_at_allocation_thresholds() {
         assert!((packed[0].dir_scale[0] - weight).abs() < 1e-6, "intensity {intensity}, distance {distance}, weight {}", packed[0].dir_scale[0]);
         assert_eq!(plan.shadow_matrices[0], if assigned { matrices } else { [None; LOCAL_SHADOW_FACES] });
     }
+}
+
+#[test]
+fn point_shadow_slots_rank_by_visible_contribution() {
+    use PointShadowStatus::*;
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let mut add_point = |position, intensity| {
+        let entity = world.spawn_empty().id();
+        scene.point_lights.push(ExtractedPointLight { position, intensity, range: 20.0, color: Vec3::ONE });
+        scene.point_light_sources.push(PointLightSource { entity, hierarchy_order: 0, cast_shadows: true });
+        entity
+    };
+    let focus = CameraLightMetrics::new(&scene.camera).focus;
+    let endpoints: [_; MAX_LOCAL_SHADOWS] = std::array::from_fn(|i| {
+        let axis = |bit: usize| if i & bit == 0 { -0.5 } else { 0.5 };
+        add_point(focus + Vec3::new(axis(1), axis(2), axis(4)), POINT_SHADOW_MIN_INTENSITY)
+    });
+    let full = add_point(focus + Vec3::NEG_Z * 10.0, POINT_SHADOW_FULL_INTENSITY);
+
+    let plan = LocalLightPlan::new(&scene);
+    let packed = plan.gpu_lights();
+    assert_eq!(packed.len(), endpoints.len() + 1);
+    assert_eq!(packed[endpoints.len()].offset_shadow[1], 0.0);
+    assert_eq!(packed[endpoints.len()].dir_scale[0], 1.0);
+    assert_eq!(plan.shadow_matrices.iter().flatten().flatten().count(), LOCAL_SHADOW_FACES);
+    for (light, entity) in packed.iter().zip(endpoints) {
+        assert_eq!(light.offset_shadow[1], -1.0);
+        assert_eq!(light.dir_scale[0], 0.0);
+        assert_eq!(light.color_intensity[3], POINT_SHADOW_MIN_INTENSITY);
+        assert_eq!(scene.point_shadow_status(entity, &scene.camera, true), LowIntensity);
+    }
+
+    // The closer lights now have positive shadow weight and still rank first by raw score.
+    for light in &mut scene.point_lights[..endpoints.len()] { light.intensity += 0.01; }
+    let plan = LocalLightPlan::new(&scene);
+    let packed = plan.gpu_lights();
+    assert_eq!(packed[endpoints.len()].offset_shadow[1], 0.0);
+    assert_eq!(scene.point_shadow_status(full, &scene.camera, true), Assigned(0));
+    assert_eq!(plan.shadow_matrices.iter().flatten().flatten().count(), MAX_LOCAL_SHADOWS * LOCAL_SHADOW_FACES);
+    let mut rejected = 0;
+    for (light, entity) in packed.iter().zip(endpoints) {
+        let status = scene.point_shadow_status(entity, &scene.camera, true);
+        if light.offset_shadow[1] < 0.0 {
+            assert_eq!(status, ShadowBudget);
+            assert_eq!(light.dir_scale[0], 0.0);
+            rejected += 1;
+        } else {
+            assert_eq!(status, Assigned(light.offset_shadow[1] as usize));
+            assert!(light.dir_scale[0] > 0.0 && light.dir_scale[0] < 0.001);
+        }
+    }
+    assert_eq!(rejected, 1);
 }
 
 #[test]
@@ -351,7 +404,7 @@ fn point_shadow_status_uses_live_camera_thresholds_and_shared_slots() {
     let spot_only = LocalLightPlan::new(&scene).gpu_lights();
     assert!(spot_only[1].offset_shadow[1] >= 0.0, "spot on the same entity casts independently");
     assert_eq!(spot_only[1].offset_shadow[2], spot_bias);
-    scene.point_lights[0].intensity = 6.0;
+    scene.point_lights[0].intensity = POINT_SHADOW_FULL_INTENSITY;
     let assigned = status(&scene);
     assert!(matches!(assigned, PointShadowStatus::Assigned(_)));
     let original_camera = scene.camera;

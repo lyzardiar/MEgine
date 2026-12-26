@@ -117,7 +117,7 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
 
     let sequence = [5.99, 5.99, 6.01, 6.01, 5.99, 5.99].map(|intensity| {
         scene.point_lights[0].intensity = intensity;
-        let status = if intensity < 6.0 { LowIntensity } else { Assigned(0) };
+        let status = if intensity <= 6.0 { LowIntensity } else { Assigned(0) };
         assert_eq!(scene.point_shadow_status(light, &scene.camera, true), status);
         render(&scene)
     });
@@ -138,21 +138,23 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
         scene.draws[0].render_flags[0] = 1.0;
         (shadow_amount(&shadowed, &unshadowed), shadowed, unshadowed)
     };
-    let [zero, half, full] = [6.0, 6.5, 8.0].map(|intensity| {
+    let [zero, half, full] = [(6.0, LowIntensity), (6.5, Assigned(0)), (8.0, Assigned(0))].map(|(intensity, status)| {
         scene.point_lights[0].intensity = intensity;
-        assert_eq!(scene.point_shadow_status(light, &scene.camera, true), Assigned(0));
+        assert_eq!(scene.point_shadow_status(light, &scene.camera, true), status);
         compare(&mut scene)
     });
+    assert_eq!((zero.1.local_passes, zero.1.stats.shadow_draws, zero.1.stats.reused_shadow_views), (0, 0, 0));
     // The first assigned sample warms the slot after the last unassigned frame.
-    assert_reused_local_depth(&half.1);
+    assert_eq!(half.1.local_passes, 1);
+    assert!(half.1.stats.shadow_instances > 0);
     assert_reused_local_depth(&full.1);
     let (zero, half, full) = (zero.0, half.0, full.0);
     assert!(zero.abs() < 0.03 && full > 0.60 && (0.35..0.65).contains(&(half / full)), "intensity shadow fractions: {zero}, {half}, {full}");
 
     // The allocation ranks distance to the camera focus nine units forward. Move along the optical axis.
-    let [distance_full, distance_half, distance_edge, distance_off] = [36.0, 38.0, 39.99, 40.01].map(|distance| {
+    let [distance_full, distance_half, distance_edge, distance_off] = [36.0, 38.0, 39.99, 40.0].map(|distance| {
         scene.camera = camera(distance + 9.0);
-        let status = if distance > 40.0 { OutsideDistance } else { Assigned(0) };
+        let status = if distance >= 40.0 { OutsideDistance } else { Assigned(0) };
         assert_eq!(scene.point_shadow_status(light, &scene.camera, true), status);
         compare(&mut scene)
     });

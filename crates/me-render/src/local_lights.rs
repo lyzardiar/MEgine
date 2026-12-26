@@ -88,7 +88,7 @@ impl ExtractedScene {
             } else { InvalidProjection };
         }
         let (distance, in_front, _) = CameraLightMetrics::new(camera).measure(light);
-        if let Some(reason) = point_rejection(light, distance, in_front) { return reason; }
+        if let Err(reason) = point_shadow_weight(light, distance, in_front) { return reason; }
         if plan.lights.iter().any(|entry| entry.slot.is_some() && entry.light.is_point()
             && nearby_point(entry.light.position(), light.position()))
         {
@@ -252,22 +252,19 @@ const POINT_SHADOW_FULL_INTENSITY: f32 = 7.0;
 const POINT_SHADOW_MAX_DISTANCE: f32 = 40.0;
 const POINT_SHADOW_FULL_DISTANCE: f32 = 36.0;
 
-fn point_shadow_weight(intensity: f32, distance: f32) -> f32 {
+fn point_shadow_weight(light: LocalLight<'_>, distance: f32, in_front: f32) -> Result<f32, PointShadowStatus> {
+    use PointShadowStatus::*;
+    let intensity = light.intensity();
+    if intensity <= POINT_SHADOW_MIN_INTENSITY { return Err(LowIntensity); }
+    if matches!(light, LocalLight::Point(point, _) if point.range <= point_shadow_planes(point.range).0) { return Err(RangeTooShort); }
+    if distance >= POINT_SHADOW_MAX_DISTANCE { return Err(OutsideDistance); }
+    if in_front < -0.35 && distance > 16.0 { return Err(BehindCamera); }
     let smooth = |t: f32| {
         let t = t.clamp(0.0, 1.0);
         t * t * (3.0 - 2.0 * t)
     };
-    smooth((intensity - POINT_SHADOW_MIN_INTENSITY) / (POINT_SHADOW_FULL_INTENSITY - POINT_SHADOW_MIN_INTENSITY))
-        * smooth((POINT_SHADOW_MAX_DISTANCE - distance) / (POINT_SHADOW_MAX_DISTANCE - POINT_SHADOW_FULL_DISTANCE))
-}
-
-fn point_rejection(light: LocalLight<'_>, distance: f32, in_front: f32) -> Option<PointShadowStatus> {
-    use PointShadowStatus::*;
-    if light.intensity() < POINT_SHADOW_MIN_INTENSITY { Some(LowIntensity) }
-    else if matches!(light, LocalLight::Point(point, _) if point.range <= point_shadow_planes(point.range).0) { Some(RangeTooShort) }
-    else if distance > POINT_SHADOW_MAX_DISTANCE { Some(OutsideDistance) }
-    else if in_front < -0.35 && distance > 16.0 { Some(BehindCamera) }
-    else { None }
+    Ok(smooth((intensity - POINT_SHADOW_MIN_INTENSITY) / (POINT_SHADOW_FULL_INTENSITY - POINT_SHADOW_MIN_INTENSITY))
+        * smooth((POINT_SHADOW_MAX_DISTANCE - distance) / (POINT_SHADOW_MAX_DISTANCE - POINT_SHADOW_FULL_DISTANCE)))
 }
 
 fn nearby_point(a: Vec3, b: Vec3) -> bool {
@@ -317,25 +314,27 @@ impl<'a> LocalLightPlan<'a> {
             let light = entry.light;
             if !light.cast_shadows() || light.exceeds_shadow_angle() { continue; }
             let (distance, in_front, score) = metrics.measure(light);
-            if light.is_point() {
-                if point_rejection(light, distance, in_front).is_some() { continue; }
-            } else if light.intensity() <= 0.0 {
-                continue;
-            }
-            candidates.push((score, index, distance));
+            let weight = if light.is_point() {
+                let Ok(weight) = point_shadow_weight(light, distance, in_front) else { continue; };
+                weight
+            } else {
+                if light.intensity() <= 0.0 { continue; }
+                1.0
+            };
+            candidates.push((score * weight, index, weight));
         }
         // Stable sorting preserves legacy point-light tie order and the mixed upload ordering.
         candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut chosen_points = Vec::<Vec3>::with_capacity(MAX_LOCAL_SHADOWS);
         let mut slot = 0;
-        for (_, index, distance) in candidates {
+        for (_, index, weight) in candidates {
             let entry = &mut plan.lights[index];
             let light = entry.light;
             if light.is_point() {
                 // Coincident spotlights can aim in distinct directions. Deduplicate legacy bulbs.
                 if chosen_points.iter().any(|pos| nearby_point(*pos, light.position())) { continue; }
                 chosen_points.push(light.position());
-                entry.point_shadow_weight = point_shadow_weight(light.intensity(), distance);
+                entry.point_shadow_weight = weight;
             }
             entry.slot = Some(slot);
             plan.shadow_matrices[slot] = light.shadow_view_projections();

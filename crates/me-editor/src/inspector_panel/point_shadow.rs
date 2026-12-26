@@ -27,9 +27,9 @@ fn status_text(app: &App, state: &EditorState, entity: Entity) -> (String, bool)
             PipelineDisabled => "Local shadows off",
             NotExtracted => "Light absent from Scene",
             UploadBudget => "Local light budget",
-            LowIntensity => "Intensity below 6",
+            LowIntensity => "Intensity too low for shadows",
             RangeTooShort => "Range too short for shadows",
-            OutsideDistance => "Outside shadow distance",
+            OutsideDistance => "At or beyond shadow distance",
             BehindCamera => "Behind Scene camera",
             NearbyPointAssigned => "Nearby point has a slot",
             ShadowBudget => "Local shadow slots full",
@@ -80,8 +80,13 @@ mod tests {
         app.tick_edit_only();
         assert!(status_text(&app, &state, entity).1);
         state.cam_target.x += 70.0;
-        assert_eq!(status_text(&app, &state, entity).0, "Outside shadow distance");
+        assert_eq!(status_text(&app, &state, entity), ("At or beyond shadow distance".into(), false));
         state.cam_target.x = 0.0;
+
+        app.world.get_mut::<PointLight>(entity).unwrap().intensity = 6.0;
+        app.tick_edit_only();
+        assert_eq!(status_text(&app, &state, entity), ("Intensity too low for shadows".into(), false));
+        app.world.get_mut::<PointLight>(entity).unwrap().intensity = 12.0;
 
         app.world.get_mut::<PointLight>(entity).unwrap().range = 0.1;
         app.tick_edit_only();
