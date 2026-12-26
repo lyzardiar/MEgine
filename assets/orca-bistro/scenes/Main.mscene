@@ -110,6 +110,10 @@
             "diffuse_intensity": 0.24,
             "specular_intensity": 0.75,
             "texture": "Assets/Textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr",
+            "hdr_sun_exclusion": {
+              "center_uv": [0.594970703125, 0.23388671875],
+              "radius_deg": 0.75
+            },
             "background_enabled": true,
             "background_intensity": 0.95,
             "exposure": 0.06,
