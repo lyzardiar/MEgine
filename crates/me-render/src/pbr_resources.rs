@@ -190,6 +190,7 @@ fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::
 pub(crate) struct SharedPipelines {
     pub(crate) shadow_pipeline: [DebugPipeline; 2],
     pub(crate) shadow_double_sided_pipeline: [DebugPipeline; 2],
+    shadow_clear_pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
     point_shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
     shadow_pl: wgpu::PipelineLayout,
     shadow_shader: wgpu::ShaderModule,
@@ -228,6 +229,31 @@ pub(crate) struct SharedPipelines {
 }
 
 impl SharedPipelines {
+    pub(crate) fn shadow_clear_pipeline(&self, gpu: &GpuDevice) -> &wgpu::RenderPipeline {
+        self.shadow_clear_pipeline.get_or_init(|| gpu.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some("me-render-shadow-clear-pipe"),
+            layout: None,
+            vertex: wgpu::VertexState {
+                module: &self.shadow_shader,
+                entry_point: Some("vs_shadow_clear"),
+                compilation_options: Default::default(),
+                buffers: &[],
+            },
+            primitive: Default::default(),
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: wgpu::TextureFormat::Depth32Float,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(wgpu::CompareFunction::Always),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: None,
+            multiview_mask: None,
+            cache: None,
+        }))
+    }
+
     pub(crate) fn point_shadow_pipeline(&self, gpu: &GpuDevice, two_sided: bool, skinned: bool) -> &DebugPipeline {
         const LABELS: [[&str; 2]; 2] = [
             ["me-render-point-shadow-pipe", "me-render-point-shadow-skinned-pipe"],
@@ -605,6 +631,7 @@ impl SharedPipelines {
 
         Self {
             shadow_pipeline, shadow_double_sided_pipeline,
+            shadow_clear_pipeline: std::sync::OnceLock::new(),
             point_shadow_pipelines: Default::default(), shadow_pl, shadow_shader,
             pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,

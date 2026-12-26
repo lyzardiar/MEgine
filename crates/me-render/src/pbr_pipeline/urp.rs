@@ -447,10 +447,10 @@ impl SceneRenderer {
             self.shadow_cache.history(sun_only_history).prepare(&packets, &gpu_objs, &csm, local_shadow_matrices, &self.material_layers,
                 self.textures.albedo_count(), urp.anisotropic_filtering)
         };
-        // Each local layer is cleared as a unit. Reused layers need no per-face buffer writes.
+        // A retained face keeps both its depth tile and its projection.
         for (slot, &count) in local_face_counts.iter().enumerate() {
-            if reuse.locals & (1 << slot) != 0 { continue; }
             for face in 0..count {
+                if reuse.local_faces[slot] & (1 << face) != 0 { continue; }
                 let vp = ShadowPassUniform { light_vp: local_vps[slot][face] };
                 self.gpu.queue.write_buffer(&pipelines.local_shadow_vp_bufs[slot][face], 0, bytemuck::bytes_of(&vp));
             }
@@ -543,7 +543,11 @@ impl SceneRenderer {
             let view = &pipelines.local_shadow_layer_views[slot];
             let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
             ext.insert(id, view);
-            shadow_access.push(PassAccess::Write(id));
+            let retained = reuse.local_faces[slot].count_ones() as usize;
+            if retained < local_face_counts[slot] {
+                if retained != 0 { shadow_access.push(PassAccess::Read(id)); }
+                shadow_access.push(PassAccess::Write(id));
+            }
             forward_access.push(PassAccess::Read(id));
             Some(id)
         });

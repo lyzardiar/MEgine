@@ -6,6 +6,9 @@ use me_gpu::{GpuDeviceConfig, OffscreenCaptureTarget};
 #[path = "particles_3d_gpu_tests.rs"]
 mod particles_3d;
 
+#[path = "point_shadow_depth_tests.rs"]
+mod point_shadow_depth;
+
 const SIZE: [u32; 2] = [96, 64];
 
 fn downward_test_spot() -> crate::ExtractedSpotLight {
@@ -26,6 +29,8 @@ struct Trace<'a> {
     events: Vec<DebugEvent>,
     preview: Option<&'a OffscreenCaptureTarget>,
     directional_depth: Option<&'a OffscreenCaptureTarget>,
+    local_depth: Option<&'a OffscreenCaptureTarget>,
+    local_depth_load: Option<wgpu::LoadOp<f32>>,
     directional_size: Option<[u32; 2]>,
     forward_preview: Option<(&'a OffscreenCaptureTarget, &'a OffscreenCaptureTarget)>,
 }
@@ -57,6 +62,9 @@ impl FrameDebug3d for Trace<'_> {
         if pass.label.starts_with("shadow_local_pass") {
             assert_eq!(pass.depth.as_ref().unwrap().array_layer, Some(0));
         }
+        if self.local_depth.is_some() && pass.label == "shadow_local_pass[0]" {
+            self.local_depth_load = Some(pass.depth.as_ref().unwrap().ops.load);
+        }
         if pass.label.starts_with("bloom_up") || pass.label.contains("overlay") {
             assert_eq!(pass.color.as_ref().unwrap().ops.load, wgpu::LoadOp::Load);
         }
@@ -74,6 +82,9 @@ impl FrameDebug3d for Trace<'_> {
             let view = pass.depth.as_ref().unwrap().view;
             self.directional_size = Some([view.texture().width(), view.texture().height()]);
             sample_attachment(gpu, encoder, view, &target.view, true);
+        }
+        if let Some(target) = self.local_depth.filter(|_| pass.label == "shadow_local_pass[0]") {
+            sample_attachment(gpu, encoder, pass.depth.as_ref().unwrap().view, &target.view, true);
         }
         if let Some((color, depth)) = self.forward_preview.filter(|_| pass.label == "forward_pbr_pass") {
             sample_attachment(gpu, encoder, pass.color.as_ref().unwrap().view, &color.view, false);
@@ -778,13 +789,13 @@ fn static_shadows_reuse_only_live_unchanged_depth_views() {
     scene.draws[0].base_color[0] *= 0.5;
     assert_eq!(render(&mut renderer, &scene), (0, 7), "opaque color changes cannot affect shadow depth");
     scene.draws[0].model = Mat4::from_translation(Vec3::X * 0.1) * scene.draws[0].model;
-    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (2, 5));
     scene.draws[0].tex_extra[2] = 0.5;
-    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (2, 5));
     scene.draws[0].uv_scale_offset[2] += 0.25;
-    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (2, 5));
     scene.draws[0].base_color[3] = 0.25;
-    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (2, 5));
     assert_eq!(render(&mut renderer, &scene), (0, 7));
 
     renderer.pool.clear();

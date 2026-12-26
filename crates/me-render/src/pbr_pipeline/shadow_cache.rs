@@ -1,7 +1,7 @@
 //! Reuse completed shadow targets while their physical storage still holds their depth.
 use super::csm::CsmPlan;
 use crate::passes::DrawPacket;
-use crate::pbr_resources::{GpuDrawObject, LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES};
+use crate::pbr_resources::{GpuDrawObject, LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
 use crate::pipeline_asset::AnisotropicMode;
 use me_gpu::{wgpu, CompiledGraph, GraphResourceId, TransientTexturePool};
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use std::sync::{Arc, Weak};
 #[derive(Default)]
 pub(crate) struct ShadowReuse {
     pub sun: Option<wgpu::TextureView>,
-    pub locals: u16,
+    pub local_faces: [u8; MAX_LOCAL_SHADOWS],
 }
 
 struct Lights {
@@ -174,14 +174,16 @@ impl ShadowCache {
 
         let sun = old_sun.filter(|_| csm.cascade_count > 0 && prev.cascades == csm.cascade_count
             && prev.sun == csm.light_vps && dirty & ((1u64 << MAX_CSM_CASCADES) - 1) == 0);
-        let mut locals = 0;
-        for (slot, faces) in local.iter().enumerate() {
-            let mask = ((1u64 << LOCAL_SHADOW_FACES) - 1) << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES);
-            if dirty & mask == 0 && *faces == prev.local[slot] && faces.iter().any(Option::is_some) {
-                locals |= 1 << slot;
-            }
-        }
-        ShadowReuse { sun, locals }
+        let all_faces = (1u8 << LOCAL_SHADOW_FACES) - 1;
+        let local_faces = std::array::from_fn(|slot| {
+            let faces = &local[slot];
+            if *faces != prev.local[slot] { return 0; }
+            let active = faces.iter().enumerate().fold(0, |mask, (face, vp)| mask | (u8::from(vp.is_some()) << face));
+            if (active != 1 && active != all_faces) || faces.iter().flatten().any(|vp| !vp.is_finite()) { return 0; }
+            let shift = MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES;
+            active & !((dirty >> shift) as u8)
+        });
+        ShadowReuse { sun, local_faces }
     }
 
     pub(super) fn finish(&mut self, graph: &CompiledGraph, pool: &TransientTexturePool, id: GraphResourceId) {
@@ -197,7 +199,6 @@ impl ShadowCache {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::pbr_resources::MAX_LOCAL_SHADOWS;
     use bytemuck::Zeroable;
     use me_base::{Mat4, Vec3};
     use me_gpu::MeshAllocation;
@@ -212,9 +213,10 @@ mod tests {
         }
     }
 
-    fn prepare_locals(cache: &mut ShadowCache, draws: &[DrawPacket], objects: &[GpuDrawObject], layers: &Arc<()>, count: u32) -> u16 {
+    fn prepare_locals(cache: &mut ShadowCache, draws: &[DrawPacket], objects: &[GpuDrawObject], layers: &Arc<()>, count: u32) -> u8 {
         let local = std::array::from_fn(|slot| std::array::from_fn(|face| (slot < 2 && face == 0).then_some(Mat4::IDENTITY)));
-        cache.prepare(draws, objects, &CsmPlan::default(), &local, layers, count, AnisotropicMode::Disabled).locals
+        let reuse = cache.prepare(draws, objects, &CsmPlan::default(), &local, layers, count, AnisotropicMode::Disabled);
+        reuse.local_faces[0] | (reuse.local_faces[1] << 1)
     }
 
     #[test]
@@ -274,7 +276,7 @@ mod tests {
     }
 
     #[test]
-    fn last_cube_face_invalidates_only_its_slot() {
+    fn caster_changes_reuse_other_faces_in_the_last_slot() {
         let mut cache = ShadowCache::default();
         let layers = Arc::new(());
         let slot = MAX_LOCAL_SHADOWS - 1;
@@ -287,34 +289,83 @@ mod tests {
         local[0][0] = Some(Mat4::IDENTITY);
         local[slot] = [Some(Mat4::IDENTITY); LOCAL_SHADOW_FACES];
         let csm = CsmPlan::default();
-        let mut prepare = |draws: &[DrawPacket], objects: &[GpuDrawObject], local: &LocalShadowMatrices| {
-            cache.prepare(draws, objects, &csm, local, &layers, 1, AnisotropicMode::Disabled).locals
+        let mut prepare = |draws: &[DrawPacket], objects: &[GpuDrawObject], albedo_count| {
+            cache.prepare(draws, objects, &csm, &local, &layers, albedo_count, AnisotropicMode::Disabled).local_faces
         };
-        let reuse_both = 1 | (1 << slot);
-        assert_eq!(prepare(&draws, &objects, &local), 0);
-        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+        let mut full = [0; MAX_LOCAL_SHADOWS];
+        full[0] = 1;
+        full[slot] = 0x3f;
+        let mut partial = full;
+        partial[slot] &= !(1 << face);
+        assert_eq!(prepare(&draws, &objects, 1), [0; MAX_LOCAL_SHADOWS]);
+        assert_eq!(prepare(&draws, &objects, 1), full);
 
         objects[0].model[3][0] = 1.0;
-        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&draws, &objects, 1), partial);
         draws[0].shadow_mask = 0;
-        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&draws, &objects, 1), partial);
         draws[0].shadow_mask = last_face;
-        assert_eq!(prepare(&draws, &objects, &local), 1);
-        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+        assert_eq!(prepare(&draws, &objects, 1), partial);
+        assert_eq!(prepare(&draws, &objects, 1), full);
+
+        draws[0].instanceable = false;
+        assert_eq!(prepare(&draws, &objects, 1), partial);
+        assert_eq!(prepare(&draws, &objects, 1), partial);
+        draws[0].instanceable = true;
+        draws[0].alpha_cutout = true;
+        objects[0].mr_model[3] = 1.0;
+        assert_eq!(prepare(&draws, &objects, 1), partial);
+        assert_eq!(prepare(&draws, &objects, 2), partial);
+        assert_eq!(prepare(&draws, &objects, 2), full);
+    }
+
+    #[test]
+    fn local_matrix_and_layout_changes_start_the_whole_slot_cold() {
+        let mut cache = ShadowCache::default();
+        let layers = Arc::new(());
+        let slot = MAX_LOCAL_SHADOWS - 1;
+        let face = LOCAL_SHADOW_FACES - 1;
+        let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        local[0][0] = Some(Mat4::IDENTITY);
+        local[slot] = [Some(Mat4::IDENTITY); LOCAL_SHADOW_FACES];
+        let csm = CsmPlan::default();
+        let mut prepare = |local: &LocalShadowMatrices| {
+            cache.prepare(&[], &[], &csm, local, &layers, 1, AnisotropicMode::Disabled).local_faces
+        };
+        let mut other_slot = [0; MAX_LOCAL_SHADOWS];
+        other_slot[0] = 1;
+        let mut point = other_slot;
+        point[slot] = 0x3f;
+        let mut spot = other_slot;
+        spot[slot] = 1;
+        assert_eq!(prepare(&local), [0; MAX_LOCAL_SHADOWS]);
+        assert_eq!(prepare(&local), point);
 
         local[slot][face] = Some(Mat4::from_scale(Vec3::splat(2.0)));
-        assert_eq!(prepare(&draws, &objects, &local), 1);
-        draws[0].shadow_mask = 0;
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), point);
         local[slot][1..].fill(None);
-        assert_eq!(prepare(&draws, &objects, &local), 1);
-        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), spot);
         local[slot][0] = None;
-        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), other_slot);
         local[slot][0] = Some(Mat4::IDENTITY);
-        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), spot);
         local[slot] = [Some(Mat4::IDENTITY); LOCAL_SHADOW_FACES];
-        assert_eq!(prepare(&draws, &objects, &local), 1);
-        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), point);
+
+        local[slot][face] = None;
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), other_slot);
+        local[slot][face] = Some(Mat4::from_scale(Vec3::splat(f32::INFINITY)));
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), other_slot);
+        local[slot][face] = Some(Mat4::IDENTITY);
+        assert_eq!(prepare(&local), other_slot);
+        assert_eq!(prepare(&local), point);
     }
 
     #[test]

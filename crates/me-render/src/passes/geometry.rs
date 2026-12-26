@@ -82,12 +82,14 @@ impl ShadowPassNode {
         layer: Option<u32>,
         totals: &mut MeshTotals,
     ) {
+        let retained = layer.map_or(0, |slot| self.reuse.local_faces[slot as usize]);
+        let load = if retained == 0 { wgpu::LoadOp::Clear(1.0) } else { wgpu::LoadOp::Load };
         let desc = wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
                 view: target_view,
-                depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                depth_ops: Some(wgpu::Operations { load, store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
             timestamp_writes: None,
@@ -102,6 +104,7 @@ impl ShadowPassNode {
         let view_base = layer.map_or(0, |slot| MAX_CSM_CASCADES + slot as usize * LOCAL_SHADOW_FACES);
         let point = layer.is_some() && vp_bufs.len() == LOCAL_SHADOW_FACES;
         'views: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
+            if retained & (1 << ci) != 0 { continue; }
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
                 &self.bind_group_cache, ctx.gpu, &self.pipelines.shadow_bgl, vp_buf, &self.pipelines.objects_buf,
                 &self.views.albedo, &self.views.material_sampler, &self.skin_palette, label,
@@ -111,6 +114,11 @@ impl ShadowPassNode {
                 let y = ci as u32 / columns * side;
                 pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0.0, 1.0);
                 pass.set_scissor_rect(x, y, side, side);
+                // Attachment clears affect the entire atlas. Clear each dirty tile even when its last caster left.
+                if retained != 0 {
+                    pass.set_pipeline(self.pipelines.shadow_clear_pipeline(ctx.gpu));
+                    pass.draw(0..3, 0..1);
+                }
             }
             let mut current = None;
             pass.set_bind_group(0, &bg, &[]);
@@ -178,10 +186,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
             }
             let face_count = self.local_face_counts[slot];
             if let Some(id) = id.filter(|_| face_count != 0) {
-                if self.reuse.locals & (1 << slot) != 0 {
-                    reused += face_count;
-                    continue;
-                }
+                let retained = self.reuse.local_faces[slot].count_ones() as usize;
+                reused += retained;
+                if retained == face_count { continue; }
                 let view = ctx.view(id).expect("local shadow view");
                 let name = ctx.node.resource(id).and_then(|resource| resource.label).expect("local shadow label");
                 self.render_shadow_target(

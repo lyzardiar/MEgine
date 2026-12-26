@@ -126,7 +126,7 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
     for sample in [&sequence[0], &sequence[1], &sequence[4], &sequence[5]] {
         assert_eq!((sample.local_passes, sample.stats.shadow_draws, sample.stats.reused_shadow_views), (0, 0, 0));
     }
-    assert_eq!(sequence[2].local_passes, 1);
+    assert_eq!((sequence[2].local_passes, sequence[2].stats.reused_shadow_views), (1, 0));
     assert!(sequence[2].stats.shadow_instances > 0);
     assert_reused_local_depth(&sequence[3]);
 
@@ -175,7 +175,7 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
     assert_eq!(scene.point_shadow_status(light, &scene.camera, true), Assigned(1));
     assert_eq!(scene.point_shadow_status(other, &scene.camera, true), Assigned(0));
     let shifted = render(&scene);
-    assert_eq!(shifted.local_passes, 2);
+    assert_eq!((shifted.local_passes, shifted.stats.reused_shadow_views), (2, 0));
     assert_pixels_near(shifted.green, original.green);
     let cached = render(&scene);
     assert_eq!((cached.local_passes, cached.stats.shadow_draws, cached.stats.reused_shadow_views), (0, 0, 12));
@@ -184,7 +184,7 @@ fn point_shadow_fade_preserves_direct_light_and_reuses_depth() {
     scene.point_lights[1].intensity = 5.99;
     assert_eq!(scene.point_shadow_status(light, &scene.camera, true), Assigned(0));
     let restored = render(&scene);
-    assert_eq!(restored.local_passes, 1);
+    assert_eq!((restored.local_passes, restored.stats.reused_shadow_views), (1, 0));
     assert!(restored.stats.shadow_instances > 0);
     assert_pixels_near(restored.green, original.green);
 }

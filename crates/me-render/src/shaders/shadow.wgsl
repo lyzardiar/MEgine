@@ -25,6 +25,12 @@ struct ShadowVsOut {
 };
 
 @vertex
+fn vs_shadow_clear(@builtin(vertex_index) vertex: u32) -> @builtin(position) vec4<f32> {
+    let corner = vec2<f32>(f32((vertex << 1u) & 2u), f32(vertex & 2u));
+    return vec4<f32>(corner * 2.0 - 1.0, 1.0, 1.0);
+}
+
+@vertex
 fn vs_shadow(
     @location(0) pos: vec3<f32>,
     @location(2) uv: vec2<f32>,
