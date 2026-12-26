@@ -28,7 +28,6 @@ fn status_text(app: &App, state: &EditorState, entity: Entity) -> (String, bool)
             NotExtracted => "Light absent from Scene",
             UploadBudget => "Local light budget",
             LowIntensity => "Intensity below 6",
-            LowHeight => "World Y below 1.2",
             OutsideDistance => "Outside shadow distance",
             BehindCamera => "Behind Scene camera",
             NearbyPointAssigned => "Nearby point has a slot",
@@ -70,7 +69,7 @@ mod tests {
         let mut app = crate::build_editor_shell_app(true);
         let mut state = EditorState::default();
         state.scene_is_2d = false;
-        state.cam_target = Vec3::new(0.0, 2.0, 0.0);
+        state.cam_target = Vec3::new(0.0, -2.0, 0.0);
         let entity = app.world.spawn((
             PointLight { intensity: 12.0, ..Default::default() },
             LocalTransform::from_translation(state.cam_target),

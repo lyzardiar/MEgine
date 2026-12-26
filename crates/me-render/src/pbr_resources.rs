@@ -53,7 +53,7 @@ pub(crate) struct GpuLocalLight {
     pub(crate) pos_range: [f32; 4],
     pub(crate) color_intensity: [f32; 4],
     pub(crate) dir_scale: [f32; 4],
-    pub(crate) offset_shadow: [f32; 4], // angle offset, shadow slot, depth bias, outer cosine
+    pub(crate) offset_shadow: [f32; 4], // angle offset, shadow slot, spot depth bias or point bias scale, outer cosine
 }
 
 const _: () = assert!(std::mem::size_of::<GpuLocalLight>() == 64);

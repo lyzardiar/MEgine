@@ -37,7 +37,6 @@ pub enum PointShadowStatus {
     NotExtracted,
     UploadBudget,
     LowIntensity,
-    LowHeight,
     OutsideDistance,
     BehindCamera,
     NearbyPointAssigned,
@@ -149,12 +148,17 @@ impl LocalLight<'_> {
     fn gpu(self, slot: Option<usize>) -> GpuLocalLight {
         let slot = slot.map_or(-1.0, |slot| slot as f32);
         match self {
-            Self::Point(light, _) => GpuLocalLight {
-                pos_range: light.position.extend(light.range).to_array(),
-                color_intensity: light.color.extend(light.intensity).to_array(),
-                dir_scale: [0.0, -1.0, 0.0, 0.0],
-                offset_shadow: [1.0, slot, 0.0, 0.0],
-            },
+            Self::Point(light, _) => {
+                let (near, far) = point_shadow_planes(light.range);
+                // Match the legacy receiver depth offset in scene units.
+                let bias_scale = (near / (far - near)) / (0.55 / (far - 0.55));
+                GpuLocalLight {
+                    pos_range: light.position.extend(light.range).to_array(),
+                    color_intensity: light.color.extend(light.intensity).to_array(),
+                    dir_scale: [0.0, -1.0, 0.0, 0.0],
+                    offset_shadow: [1.0, slot, bias_scale, 0.0],
+                }
+            }
             Self::Spot(spot) => {
                 let light = spot.light;
                 let (scale, outer_cos) = cone_parameters(light);
@@ -173,12 +177,19 @@ impl LocalLight<'_> {
             Self::Point(light, _) => {
                 let target = Vec3::new(light.position.x, light.position.y - 4.0, light.position.z);
                 let view = glam::camera::rh::view::look_at_mat4(light.position, target, Vec3::Z);
-                let proj = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, light.range.clamp(8.0, 22.0));
+                let (near, far) = point_shadow_planes(light.range);
+                let fov_degrees = 149.0 - (far - 8.0) * 0.5;
+                let proj = glam::camera::rh::proj::directx::perspective(fov_degrees.to_radians(), 1.0, near, far);
                 proj * view
             }
             Self::Spot(spot) => spot_shadow_view_projection(*spot),
         }
     }
+}
+
+fn point_shadow_planes(range: f32) -> (f32, f32) {
+    let far = range.clamp(8.0, 22.0);
+    (far * 0.025, far)
 }
 
 fn cone_parameters(light: SpotLight) -> (f32, f32) {
@@ -232,7 +243,6 @@ impl CameraLightMetrics {
 fn point_rejection(light: LocalLight<'_>, distance: f32, in_front: f32) -> Option<PointShadowStatus> {
     use PointShadowStatus::*;
     if light.intensity() < 6.0 { Some(LowIntensity) }
-    else if light.position().y < 1.2 { Some(LowHeight) }
     else if distance > 40.0 { Some(OutsideDistance) }
     else if in_front < -0.35 && distance > 16.0 { Some(BehindCamera) }
     else { None }

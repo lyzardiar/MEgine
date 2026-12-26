@@ -378,7 +378,7 @@ fn local_cone_attenuation(light: GpuLocalLight, l_dir: vec3<f32>) -> f32 {
     return t * t;
 }
 
-fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, spot_bias: f32, is_point: bool) -> f32 {
+fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, bias_or_scale: f32, is_point: bool) -> f32 {
     let ndl = max(dot(n, l_dir), 0.0);
     let normal_bias = select(0.0, mix(0.012, 0.003, ndl), is_point);
     let lp = globals.local_shadow_vp[slot] * vec4<f32>(world_pos + n * normal_bias, 1.0);
@@ -390,10 +390,8 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     if (uv.x <= 0.005 || uv.x >= 0.995 || uv.y <= 0.005 || uv.y >= 0.995 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
-    let texel = select(1.0 / f32(textureDimensions(local_shadow_array).x), 1.0 / 1024.0, is_point) * 0.90;
-    // Perspective depth is highly non-linear near far plane, so keep depth bias tight to preserve
-    // thin bollard, chair leg, Vespa wheel, and menu-stand shadows without peter-panning.
-    let depth_bias = select(spot_bias, mix(0.00018, 0.00004, ndl), is_point);
+    let texel = 1.0 / f32(textureDimensions(local_shadow_array).x) * 0.90;
+    let depth_bias = select(bias_or_scale, mix(0.00018, 0.00004, ndl) * bias_or_scale, is_point);
     let offs = array<vec2<f32>, 9>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0),
         vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0),
