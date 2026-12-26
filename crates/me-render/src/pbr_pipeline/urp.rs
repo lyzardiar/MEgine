@@ -1,5 +1,6 @@
 use super::*;
 use super::frame_debug_3d::{FrameDebug3d, begin_graph_submit};
+use super::visibility::{Bounds, Frustum};
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
@@ -329,6 +330,7 @@ impl SceneRenderer {
         let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
         self.skin_palette.begin_view();
         let preview = self.skin_meshes.begin_view(draws);
+        let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
         let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && debug.is_none()).then(|| {
             super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
@@ -353,7 +355,8 @@ impl SceneRenderer {
                     skin_info,
                 });
                 let lod = plan.and_then(|plan| plan.draw_source(d.entity));
-                let color_visible = lod.is_none_or(|(_, visible)| visible)
+                let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, d.skin.is_some() || skin_mesh.is_some());
+                let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
                     && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
                 let cast_shadows = d.render_flags[2].round() as u8;
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
@@ -406,8 +409,6 @@ impl SceneRenderer {
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         let packets_arc = Arc::new(packets);
-        let forward_packets = if packets_arc.iter().all(|packet| packet.color_visible) { Arc::clone(&packets_arc) }
-            else { Arc::new(packets_arc.iter().copied().filter(|packet| packet.color_visible).collect()) };
         let shadow_packets = if overdraw { Arc::new(Vec::new()) } else { Arc::clone(&packets_arc) };
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
@@ -539,7 +540,7 @@ impl SceneRenderer {
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
-                draws: forward_packets,
+                draws: Arc::clone(&packets_arc),
                 particles,
                 shadow_id,
                 depth_id,

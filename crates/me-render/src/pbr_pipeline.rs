@@ -23,6 +23,7 @@ mod project_texture_tests;
 mod csm;
 mod urp;
 mod dynamic_occlusion;
+mod visibility;
 mod pick_view;
 pub use pick_view::pick_scene_view;
 

@@ -294,6 +294,44 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
 }
 
 #[test]
+fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.point_lights.clear();
+    scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(1.0, 0.1, -1.0).normalize(), color: Vec3::ONE, intensity: 4.0 });
+    let mut cube = scene.draws[0];
+    cube.mesh_id = 0;
+    cube.render_flags[2] = 1.0;
+    let draw = |x, z| crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(x, 0.0, z)), ..cube };
+    let mesh = renderer.cpu_mesh(cube.mesh_id);
+    assert!(visibility::Bounds::for_draw(mesh, cube.model, true).is_none(), "bind-pose bounds cannot cull an animated mesh");
+    assert!(visibility::Bounds::for_draw(mesh, cube.model, false).is_some());
+    scene.draws = vec![draw(0.0, -3.0), draw(-6.0, -3.0), draw(0.0, 3.0), draw(0.0, -25.0)];
+    scene.camera = crate::ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 1.5, 0.1, 10.0);
+    let mut trace = Trace::default();
+    renderer.render_urp_with_debug(&scene, target(), Some(&mut trace));
+    let ids = |stage| trace.events.iter().filter(|e| e.stage == stage).map(|e| e.mesh.unwrap().obj_idx).collect::<Vec<_>>();
+    assert_eq!(ids("pbr_opaque"), [0]);
+    assert!(ids("shadow_caster").contains(&1), "color culling must not discard an offscreen shadow");
+    let rendered = output.readback_rgba8(&gpu).unwrap();
+    scene.draws.truncate(1);
+    renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+    assert!(rendered == output.readback_rgba8(&gpu).unwrap());
+    scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.0, 1.5);
+    scene.draws = vec![draw(3.1, -2.0), draw(4.5, -2.0)];
+    for mode in [crate::DebugViewMode::Lit, crate::DebugViewMode::Wireframe, crate::DebugViewMode::Overdraw, crate::DebugViewMode::Depth] {
+        scene.debug_mode = mode;
+        let mut trace = Trace { expected_culled: if matches!(mode, crate::DebugViewMode::Depth | crate::DebugViewMode::Overdraw) { 2 } else { 0 }, ..Default::default() };
+        renderer.render_urp_with_debug(&scene, target(), Some(&mut trace));
+        let visible: Vec<_> = trace.events.iter().filter(|e| e.stage != "shadow_caster").filter_map(|e| e.mesh.map(|m| m.obj_idx)).collect();
+        assert_eq!(visible, [0], "{mode:?}");
+    }
+}
+
+#[test]
 fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
