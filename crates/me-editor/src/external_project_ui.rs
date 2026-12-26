@@ -882,7 +882,7 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
             let paint = compositor.collect_ui_paint(&tree);
             compositor.prepare_color_wheel(&runner.app, &runner.editor_state, &paint);
             compositor.set_external_frame(runner.editor_state.external_projects.frame().map(|(_, pixels)| pixels));
-            let presented = if let Some(frame) = crate::native_dock::acquire_frame(gpu, window, surface, config) {
+            let presented = if let (Some(frame), _) = crate::native_dock::acquire_frame(gpu, window, surface, config) {
                 let target = frame.texture.create_view(&Default::default());
                 compositor.render_frame(&[], Default::default(), false, &paint, &target, [config.width, config.height]);
                 gpu.queue.present(frame);

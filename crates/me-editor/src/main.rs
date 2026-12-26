@@ -497,7 +497,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.config = Some(config);
         self.compositor = Some(compositor);
     }
-    fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.editor_state.suspend_present_timing(&mut self.last_present); self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
+    fn suspended(&mut self, event_loop: &ActiveEventLoop) { self.suspend_window_timing(); self.handle_window_event(event_loop, WindowEvent::Focused(false)); }
     fn exiting(&mut self, _: &ActiveEventLoop) { if self.editor_state.game_input.captured { self.editor_state.game_window_focus(&mut self.app, false); } }
     fn new_events(&mut self, _: &ActiveEventLoop, cause: winit::event::StartCause) {
         if matches!(cause, winit::event::StartCause::ResumeTimeReached { .. }) {
@@ -593,6 +593,7 @@ impl NativeEditorRunner {
         self.editor_state.asset_refresh.native = true;
         self.editor_state.native_sprite_preview.enabled = true;
         let mut frame_timing = None;
+        let mut redraw_requested = false;
         match event {
             WindowEvent::CloseRequested => self.request_close(event_loop),
             WindowEvent::Focused(true) => {
@@ -601,7 +602,7 @@ impl NativeEditorRunner {
                 self.editor_state.reload_prefab_sources(&mut self.app);
             }
             WindowEvent::Focused(false) => self.handle_focus_lost(),
-            WindowEvent::Occluded(true) => self.editor_state.suspend_present_timing(&mut self.last_present),
+            WindowEvent::Occluded(true) => self.suspend_window_timing(),
             WindowEvent::Resized(new_size) => {
                 if let (Some(gpu), Some(surface), Some(cfg)) = (&self.gpu, &self.surface, &mut self.config)
                     && new_size.width > 0
@@ -851,7 +852,8 @@ impl NativeEditorRunner {
                         timing.acquire_started = Some(acquire_started);
                     }
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::PrepareViews, acquire_started); }
-                    let primary = self.window.as_ref().and_then(|window| native_dock::acquire_frame(gpu, window, surface, cfg));
+                    let (primary, primary_occluded) = self.window.as_ref().map_or((None, false), |window| native_dock::acquire_frame(gpu, window, surface, cfg));
+                    if primary_occluded { self.editor_state.suspend_present_timing(&mut self.last_present); }
                     let (outputs, dock_frames) = self.docks.acquire(gpu, &self.editor_state);
                     let acquired = Instant::now();
                     if let Some(timing) = &mut frame_timing { timing.acquire_finished = Some(acquired); }
@@ -897,7 +899,7 @@ impl NativeEditorRunner {
                 let continuous = self.needs_continuous_redraw();
                 if continuous || self.idle_settle_frames > 0 {
                     if !continuous { self.idle_settle_frames = self.idle_settle_frames.saturating_sub(1); }
-                    if let Some(w) = &self.window { w.request_redraw(); }
+                    if let Some(w) = &self.window { w.request_redraw(); redraw_requested = true; }
                 } else {
                     self.editor_state.suspend_present_timing(&mut self.last_present);
                 }
@@ -907,7 +909,7 @@ impl NativeEditorRunner {
         }
         self.sync_game_text_window();
         if let Some(timing) = frame_timing {
-            self.last_traced_redraw_end = Some(timing.finish(&self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height])));
+            self.last_traced_redraw_end = timing.finish(&self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height]), redraw_requested);
         }
     }
 }

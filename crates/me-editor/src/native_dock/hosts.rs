@@ -120,15 +120,18 @@ pub(crate) fn acquire_frame(
     window: &Arc<Window>,
     surface: &mut wgpu::Surface<'static>,
     config: &wgpu::SurfaceConfiguration,
-) -> Option<wgpu::SurfaceTexture> {
+) -> (Option<wgpu::SurfaceTexture>, bool) {
     acquire_window_frame(gpu, window, surface, config, None)
 }
 
+fn surface_is_occluded(current: &wgpu::CurrentSurfaceTexture) -> bool { matches!(current, wgpu::CurrentSurfaceTexture::Occluded) }
+
 fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgpu::Surface<'static>,
-    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>) -> Option<wgpu::SurfaceTexture> {
+    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>) -> (Option<wgpu::SurfaceTexture>, bool) {
     use wgpu::CurrentSurfaceTexture::*;
     let acquire_started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
     let current = surface.get_current_texture();
+    let occluded = surface_is_occluded(&current);
     let acquire_finished = acquire_started.map(|_| Instant::now());
     let (frame, result, recovery) = match current {
         Success(frame) => (Some(frame), "Success", None),
@@ -166,7 +169,7 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
                 "slow surface acquire");
         }
     }
-    frame
+    (frame, occluded)
 }
 
 fn client_size(model: &FloatingDockWindow, gpu: &GpuDevice) -> [u32; 2] {
@@ -322,7 +325,7 @@ impl Hosts {
             let Some(host) = self.windows.get_mut(&wid) else {
                 continue;
             };
-            let Some(frame) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid))
+            let (Some(frame), _) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid))
             else {
                 continue;
             };
@@ -470,6 +473,13 @@ impl NativeEditorRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn surface_occlusion_is_distinct_from_acquire_retries() {
+        use wgpu::CurrentSurfaceTexture::*;
+        assert!(surface_is_occluded(&Occluded));
+        for retry in [Timeout, Outdated, Lost, Validation] { assert!(!surface_is_occluded(&retry)); }
+    }
 
     #[test]
     fn surface_resize_compares_clamped_physical_dimensions() {

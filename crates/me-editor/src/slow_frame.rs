@@ -6,6 +6,13 @@ use crate::state::EditorState;
 
 const SLOW_FRAME: Duration = Duration::from_millis(100);
 
+impl crate::NativeEditorRunner {
+    pub(super) fn suspend_window_timing(&mut self) {
+        self.editor_state.suspend_present_timing(&mut self.last_present);
+        self.last_traced_redraw_end = None;
+    }
+}
+
 #[derive(Default)]
 pub(super) struct TailTiming {
     frame_no: Option<u64>,
@@ -67,11 +74,12 @@ impl Timing {
         (redraw + self.idle.unwrap_or_default() >= SLOW_FRAME, self.tail.present_interval.is_some_and(|interval| interval >= SLOW_FRAME))
     }
 
-    pub(super) fn finish(&self, state: &EditorState, surface_size: Option<[u32; 2]>) -> Instant {
-        // Return the pre-log boundary so the next redraw gap includes synchronous diagnostics.
+    pub(super) fn finish(&self, state: &EditorState, surface_size: Option<[u32; 2]>, redraw_requested: bool) -> Option<Instant> {
+        // Track synchronous diagnostics in the next gap only if another frame was requested.
         let redraw_end = Instant::now();
+        let next_redraw_seed = redraw_requested.then_some(redraw_end);
         let (slow_redraw_cycle, slow_present_interval) = self.slow_reasons(redraw_end);
-        if !slow_redraw_cycle && !slow_present_interval { return redraw_end; }
+        if !slow_redraw_cycle && !slow_present_interval { return next_redraw_seed; }
         let redraw = redraw_end.duration_since(self.redraw_started);
         let tail = &self.tail;
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
@@ -100,7 +108,7 @@ impl Timing {
             redraw_request_ms = ?between(tail.prefab_finished, tail.redraw_scheduled),
             ime_sync_ms = ?between(tail.redraw_scheduled, Some(redraw_end)),
             "slow editor frame");
-        redraw_end
+        next_redraw_seed
     }
 }
 
@@ -119,6 +127,19 @@ mod tests {
         assert_eq!((first.tail.primary_presented, first.tail.floating_present_count), (false, 2));
         assert_eq!(first.slow_reasons(start + ms(99)), (false, false));
         assert_eq!(first.slow_reasons(start + ms(100)), (true, false));
+    }
+
+    #[test]
+    fn idle_redraw_does_not_seed_the_next_redraw_gap() {
+        let state = EditorState::default();
+        let start = Instant::now();
+        let timing = Timing::start_at(start, None);
+        for (scheduled, expected) in [(false, (false, false)), (true, (true, false))] {
+            let previous = timing.finish(&state, None, scheduled);
+            let resumed = Instant::now() + Duration::from_millis(500);
+            let timing = Timing::start_at(resumed, previous);
+            assert_eq!(timing.slow_reasons(resumed + Duration::from_millis(10)), expected);
+        }
     }
 
     #[test]
