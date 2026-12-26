@@ -106,7 +106,9 @@ impl EditorState {
         if self.is_playing {
             audio::actions::select(self, app, Some(next), FocusPanel::Hierarchy);
         } else {
-            self.pick_object(app, Some(next), FocusPanel::Hierarchy, false, true);
+            let mut selection = self.capture_selection();
+            if !selection.extend_range(&order, next, false) { return; }
+            audio::actions::select_group(self, app, selection, FocusPanel::Hierarchy);
             self.apply_multi_selection_view_defaults();
         }
     }

@@ -17,6 +17,20 @@ impl Selection {
 
     pub fn group(members: Vec<Entity>) -> Self { Self { anchor: members.last().copied(), members } }
 
+    pub(crate) fn extend_range(&mut self, order: &[Entity], target: Entity, additive: bool) -> bool {
+        let index = |e| order.iter().position(|&row| row == e);
+        let Some(end) = index(target) else { return false; };
+        let start = self.anchor.and_then(index).or_else(|| self.active().and_then(index)).unwrap_or(end);
+        self.anchor = Some(order[start]);
+        if additive {
+            let in_range: HashSet<_> = order[start.min(end)..=start.max(end)].iter().copied().collect();
+            self.members.retain(|e| !in_range.contains(e));
+        } else { self.members.clear(); }
+        if start <= end { self.members.extend_from_slice(&order[start..=end]); }
+        else { self.members.extend(order[end..=start].iter().rev().copied()); }
+        true
+    }
+
     fn remap(&mut self, ids: &HashMap<u64, Entity>) {
         let map = |entity: Entity| ids.get(&entity.to_bits()).copied();
         self.members = self.members.iter().copied().filter_map(map).collect();
@@ -106,17 +120,7 @@ impl EditorState {
         let Some(target) = entity.filter(|&e| app.world.get_entity(e).is_ok()) else { return; };
         let mut next = self.capture_selection();
         if shift && panel == FocusPanel::Hierarchy {
-            let order = self.visible_hier_order.borrow();
-            let index = |e| order.iter().position(|&row| row == e);
-            let Some(end) = index(target) else { return; };
-            let start = next.anchor.and_then(index).or_else(|| next.active().and_then(index)).unwrap_or(end);
-            next.anchor = Some(order[start]);
-            if ctrl {
-                let in_range: HashSet<_> = order[start.min(end)..=start.max(end)].iter().copied().collect();
-                next.members.retain(|e| !in_range.contains(e));
-            } else { next.members.clear(); }
-            if start <= end { next.members.extend_from_slice(&order[start..=end]); }
-            else { next.members.extend(order[end..=start].iter().rev().copied()); }
+            if !next.extend_range(&self.visible_hier_order.borrow(), target, ctrl) { return; }
         } else {
             if let Some(index) = next.members.iter().position(|&e| e == target) {
                 next.members.remove(index);

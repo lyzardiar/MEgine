@@ -56,12 +56,20 @@ fn hierarchy_entry_edit_menu_clipboard_transactions_and_console_focus() {
 }
 
 #[test]
-fn hierarchy_entry_group_context_and_keyboard_preserve_both_objects() {
+fn hierarchy_entry_group_context_and_keyboard_operate_on_both_objects() {
     let mut editor = Editor::new();
     let first = editor.node("First", None, 0);
     let second = editor.node("Second", None, 1);
-    editor.select(Some(first));
-    editor.state.toggle_entity_selection(second, &editor.app);
+    let row = |entity: Entity| format!("EntityRow_{}", entity.to_bits());
+    let toggle = |editor: &mut Editor, entity| {
+        let tree = editor.tree();
+        editor.input.modifiers = Mods::CONTROL;
+        editor.click(&tree, &row(entity), MouseButton::Left);
+        editor.input.modifiers = Mods::empty();
+    };
+    let tree = editor.tree();
+    editor.click(&tree, &row(first), MouseButton::Left);
+    toggle(&mut editor, second);
 
     let menu = editor.hierarchy(first);
     assert_eq!(editor.state.selected_entities(), &[first, second]);
@@ -73,27 +81,45 @@ fn hierarchy_entry_group_context_and_keyboard_preserve_both_objects() {
     assert_eq!(editor.state.selected, Some(second));
     assert!(!editor.state.multi_selected());
 
-    editor.state.toggle_entity_selection(first, &editor.app);
+    toggle(&mut editor, first);
     let menu = editor.top(OpenMenu::Edit, "Menu_Edit");
     for id in ["HierCutBtn", "HierCopyBtn", "HierPasteBtn", "HierDupBtn", "HierDelBtn"] {
         assert!(!has(&menu, id), "{id}");
     }
     editor.state.close_menus();
-    for (key, mods) in [
-        (KeyCode::Delete, Mods::empty()),
-        (KeyCode::KeyX, Mods::CONTROL),
-        (KeyCode::KeyD, Mods::CONTROL),
-        (KeyCode::F2, Mods::empty()),
-    ] {
-        editor.key(key, mods);
-    }
+    editor.key(KeyCode::F2, Mods::empty());
+    assert_eq!(editor.state.focused_input, FocusedInput::None);
     assert_eq!(editor.state.selected_entities(), &[second, first]);
     assert_eq!(editor.history(), 0);
+
+    editor.key(KeyCode::KeyD, Mods::CONTROL);
+    let copies = [editor.named("First (1)").unwrap(), editor.named("Second (1)").unwrap()];
+    assert_eq!(editor.state.selected_entities().len(), copies.len());
+    assert!(copies.iter().all(|entity| editor.state.selected_entities().contains(entity)));
     assert!(editor.app.world.get_entity(first).is_ok());
     assert!(editor.app.world.get_entity(second).is_ok());
+    assert_eq!(editor.history(), 1);
+    editor.undo();
+    assert!(copies.iter().all(|&entity| editor.app.world.get_entity(entity).is_err()));
+    assert_eq!(editor.state.selected_entities(), &[second, first]);
+
+    for (key, mods) in [(KeyCode::Delete, Mods::empty()), (KeyCode::KeyX, Mods::CONTROL)] {
+        let selected = editor.state.selected_entities().to_vec();
+        editor.key(key, mods);
+        assert!(selected.iter().all(|&entity| editor.app.world.get_entity(entity).is_err()));
+        assert!(editor.state.selected_entities().is_empty());
+        assert_eq!(editor.history(), 1);
+        if key == KeyCode::KeyX { assert_eq!(editor.state.copied_entity.as_ref().unwrap().root_indices().len(), 2); }
+        editor.undo();
+        let second = editor.named("Second").unwrap();
+        let first = editor.named("First").unwrap();
+        assert_eq!(editor.state.selected_entities(), &[second, first]);
+    }
+    let second = editor.named("Second").unwrap();
     let menu = editor.hierarchy(second);
     editor.click(&menu, "HierClearSelection", MouseButton::Left);
     assert_eq!(editor.state.selected, None);
+    assert_eq!(editor.history(), 0);
 }
 
 #[test]
@@ -266,8 +292,13 @@ fn hierarchy_scene_root_tracks_dirty_name_count_and_clears_selection_without_edi
     assert_root(&editor.tree(), "雪原", "3");
     let saved = me_scene::load_scene_ron(&path).unwrap();
     assert_eq!(saved.entities.len(), 3);
-    let parent_record = saved.entities.iter().find(|record| record.name == parent_name).unwrap();
-    let child_record = saved.entities.iter().find(|record| record.name == child_name).unwrap();
+    let parent_id = me_scene::scene_record_id(&editor.app.world, parent).unwrap();
+    let child_id = me_scene::scene_record_id(&editor.app.world, child).unwrap();
+    let parent_record = saved.entities.iter().find(|record| record.stable_id == parent_id).unwrap();
+    let child_record = saved.entities.iter().find(|record| record.stable_id == child_id).unwrap();
+    assert_eq!(parent_record.name, parent_name);
+    assert_eq!(child_record.name, child_name);
+    assert_eq!(parent_record.parent_id, None);
     assert_eq!(child_record.parent_id, Some(parent_record.stable_id));
 }
 
