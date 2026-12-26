@@ -48,7 +48,7 @@ fn scene_savepoint_undo_redo_save_as_and_divergent_branch() {
     let (_stage, mut state, mut app, entity) = saved_editor();
     rename(&mut state, &mut app, entity, "Saved");
     let binary = state.assets_root.join("scenes/Branch.mscene.bin");
-    assert!(state.try_save_scene_to(&mut app, Some(binary.clone())));
+    assert!(state.try_save_scene_to(&mut app, Some(binary.clone()), None));
     let saved = fs::read(&binary).unwrap();
     rename(&mut state, &mut app, entity, "Next");
     state.undo(&mut app).unwrap();
@@ -147,7 +147,7 @@ fn scene_savepoint_conflict_cannot_adopt_an_unsaved_edit_or_clear_the_warning() 
     assert!(state.scene_dirty);
     assert_eq!(fs::read(&path).unwrap(), b"external revision");
     let recovered = state.assets_root.join("scenes/Recovered.mscene.ron");
-    assert!(state.try_save_scene_to(&mut app, Some(recovered.clone())));
+    assert!(state.try_save_scene_to(&mut app, Some(recovered.clone()), None));
     assert!(!state.scene_dirty && state.scene_save_conflict.is_none());
     state.open_scene_document(&recovered, &mut app).unwrap();
     state.select_by_name(&mut app, "Local");

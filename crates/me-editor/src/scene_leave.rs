@@ -442,7 +442,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
             (state.active_scene_name.clone(), format!("Save changes before {destination}?"), [save, "Don't Save", "Cancel"])
         }
     };
-    let mut line = |id, value: &str, color| {
+    let mut line = |id: &str, value: &str, color| {
         let row = kit::row(tree, format!("{id}Row"), 29.0, 0.0, [14.0, 14.0]);
         let text = kit::text(tree, id, value, 12.5, color, FontKind::Sans, Some(width - 28.0));
         tree.add_child(row, text);
