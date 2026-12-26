@@ -1,7 +1,13 @@
-# UE4 Sun Temple (NVIDIA ORCA / Epic Games 1:1)
+# Sun Temple (NVIDIA ORCA / Epic Games)
 
-1:1 import of Epic Games' AAA UE4 Sun Temple (606,376 triangles, 48 PBR materials, 15 dynamic firepit PointLights, 4-cascade CSM, Cubemap IBL, SSAO, Bloom, AgX).
+MEgine renders the imported UE4 geometry with 48 PBR materials, nine firepit point lights, cascaded sun shadows, HDR image-based lighting, SSAO, bloom and AgX tone mapping.
 
-- Press `1` / `2` / `3`: Live switch **PBR** / **Toon** / **Standard**
-- Press `C`: Cycle Colonnade / Statue Close-up / Courtyard / Ocean Balcony cameras
-- `WASD` + `Q/E` + Arrows: Free-fly through the temple
+Open the project from the repository root. Both applications start in the rotunda. The last command opens the exterior directly.
+
+```powershell
+.\target\debug\me-editor.exe --project assets\orca-suntemple
+.\target\debug\me-player.exe --project assets\orca-suntemple
+.\target\debug\me-editor.exe --mscene assets\orca-suntemple\scenes\Exterior.mscene
+```
+
+The interior keeps its authored sun direction. The exterior aligns the sun with the HDRI. Both scenes use sun intensity `5.5`, firepit intensity `10.0` with an `8.0` range, ambient intensity `0.50` and IBL intensity `0.85`. These values were tuned for MEgine. Only the glowing coals emit light in the firepit material set.

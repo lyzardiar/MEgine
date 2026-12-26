@@ -43,7 +43,12 @@ pub struct Presentation {
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
     render_texture_index: me_asset::RenderTextureAssetIndex,
     render_texture_index_scanned: bool,
-    project_env: Option<me_render::SceneEnvironment>,
+    environment: PresentationEnvironment,
+}
+
+enum PresentationEnvironment {
+    Legacy { restore_project: bool },
+    Project(Option<me_render::SceneEnvironment>),
 }
 
 type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>;
@@ -97,40 +102,16 @@ impl Presentation {
 
     pub(crate) fn with_canvas_fonts(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
-        let mut project_env = None;
-        if let Some(path) = legacy {
+        let environment = if let Some(path) = legacy {
             crate::legacy_scene::load(app, &mut renderer, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
-        } else if let Some(cfg) = me_project::ProjectEnvironmentSettings::load(project) {
-            if let Some(hdr_path) = cfg.resolve_hdr_path(project) {
-                match std::fs::read(&hdr_path) {
-                    Ok(bytes) => match me_render::decode_radiance_hdr_rgba32f(&bytes) {
-                        Ok((w, h, rgba32f)) => {
-                            renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
-                        }
-                        Err(err) => tracing::warn!(path = %hdr_path.display(), %err, "Failed to decode project environment HDR"),
-                    },
-                    Err(err) => tracing::warn!(path = %hdr_path.display(), %err, "Failed to read project environment HDR"),
-                }
-            } else if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                tracing::warn!(hdr = raw, "Project environment HDR not found or outside project root");
-            }
-            let env = me_render::SceneEnvironment {
-                ambient_intensity: cfg.ambient_intensity,
-                ibl_intensity: cfg.ibl_intensity,
-                exposure_ev: cfg.exposure_ev,
-                bloom_enabled: cfg.bloom_enabled,
-                bloom_intensity: cfg.bloom_intensity,
-                bloom_threshold: cfg.bloom_threshold,
-                ssao_enabled: cfg.ssao_enabled,
-                ssao_radius: cfg.ssao_radius,
-                fog_enabled: cfg.fog_enabled,
-                fog_color: cfg.fog_color,
-                fog_density: cfg.fog_density,
-            };
-            project_env = Some(env);
-            app.world.resource_mut::<ExtractedScene>().env = env;
-        }
+            PresentationEnvironment::Legacy { restore_project: true }
+        } else {
+            let env = Self::load_project_environment(&mut renderer, project, false);
+            let mut extracted = app.world.resource_mut::<ExtractedScene>();
+            if let Some(env) = env { extracted.env = env; } else { extracted.env.emissive_scale = 1.0; }
+            PresentationEnvironment::Project(env)
+        };
         let scan_rt = needs_render_textures(&mut app.world)
             || app.world.contains_resource::<me_script::SceneSwitchQueue>();
         let render_texture_index = if scan_rt {
@@ -150,10 +131,53 @@ impl Presentation {
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, project: project.to_path_buf(),
-            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, project_env })
+            render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment })
     }
 
-    pub(crate) fn clear_project_env(&mut self) { self.project_env = None; }
+    fn load_project_environment(renderer: &mut SceneRenderer, project: &Path, reset_hdr_on_fallback: bool) -> Option<me_render::SceneEnvironment> {
+        let config = me_project::ProjectEnvironmentSettings::load(project);
+        let hdr = config.as_ref().and_then(|cfg| {
+            let Some(path) = cfg.resolve_hdr_path(project) else {
+                if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                    tracing::warn!(hdr = raw, "Project environment HDR not found or outside project root");
+                }
+                return None;
+            };
+            match std::fs::read(&path) {
+                Ok(bytes) => match me_render::decode_radiance_hdr_rgba32f(&bytes) {
+                    Ok(hdr) => Some(hdr),
+                    Err(err) => { tracing::warn!(path = %path.display(), %err, "Failed to decode project environment HDR"); None }
+                },
+                Err(err) => { tracing::warn!(path = %path.display(), %err, "Failed to read project environment HDR"); None }
+            }
+        });
+        if let Some((w, h, rgba32f)) = hdr {
+            renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
+        } else if reset_hdr_on_fallback {
+            renderer.reset_default_environment();
+        }
+        config.map(|cfg| me_render::SceneEnvironment {
+            ambient_intensity: cfg.ambient_intensity,
+            ibl_intensity: cfg.ibl_intensity,
+            exposure_ev: cfg.exposure_ev,
+            bloom_enabled: cfg.bloom_enabled,
+            bloom_intensity: cfg.bloom_intensity,
+            bloom_threshold: cfg.bloom_threshold,
+            ssao_enabled: cfg.ssao_enabled,
+            ssao_radius: cfg.ssao_radius,
+            fog_enabled: cfg.fog_enabled,
+            fog_color: cfg.fog_color,
+            fog_density: cfg.fog_density,
+            ..Default::default()
+        })
+    }
+
+    pub(crate) fn clear_project_env(&mut self) {
+        match &mut self.environment {
+            PresentationEnvironment::Legacy { restore_project } => *restore_project = false,
+            PresentationEnvironment::Project(env) => *env = None,
+        }
+    }
 
     pub(crate) fn prepare_canvas_fonts(app: &mut App, gpu: &GpuDevice, project: &Path) -> GlyphAtlas {
         let (settings, issue) = me_project::ProjectFontSettings::load_state(project).for_runtime();
@@ -300,6 +324,7 @@ impl Presentation {
         let Some(kind) = change else { return Ok(false); };
         self.commit_scene(app, prepared.expect("scene resources prepared before commit"));
         if kind == me_scene::scene_switch::SceneChangeKind::Single {
+            self.restore_project_environment(app);
             me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
         } else {
             me_scene::skinning_3d::sync_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer));
@@ -346,10 +371,22 @@ impl Presentation {
         self.clear_scene_mask_bindings(app);
         self.render_textures.invalidate();
         self.scene_revision = scene_revision(app);
-        if let Some(env) = self.project_env {
+        self.sync_canvas_mask_assets(app);
+    }
+
+    fn restore_project_environment(&mut self, app: &mut App) {
+        if let PresentationEnvironment::Legacy { restore_project } = self.environment {
+            let env = if restore_project {
+                Self::load_project_environment(&mut self.renderer, &self.project, true)
+            } else {
+                self.renderer.reset_default_environment();
+                None
+            };
+            self.environment = PresentationEnvironment::Project(env);
+        }
+        if let PresentationEnvironment::Project(Some(env)) = self.environment {
             app.world.resource_mut::<ExtractedScene>().env = env;
         }
-        self.sync_canvas_mask_assets(app);
     }
 
     fn clear_scene_mask_bindings(&mut self, app: &mut App) {
@@ -371,9 +408,7 @@ impl Presentation {
         mesh_textures.apply(&mut app.world);
         self.mesh_textures = mesh_textures;
         refresh_extracted_mesh_textures(&mut app.world);
-        if let Some(env) = self.project_env {
-            app.world.resource_mut::<ExtractedScene>().env = env;
-        }
+        self.restore_project_environment(app);
         self.scene_revision = revision;
         Ok(true)
     }

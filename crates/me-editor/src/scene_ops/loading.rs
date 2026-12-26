@@ -54,6 +54,7 @@ impl EditorState {
         crate::preview_lighting::set_scene_environment(self, SceneEnvironment {
             ambient_intensity: loaded.ambient_intensity,
             ibl_intensity: loaded.ibl_intensity,
+            emissive_scale: loaded.emissive_scale,
             exposure_ev: loaded.exposure_ev,
             bloom_enabled: true,
             bloom_intensity: loaded.bloom_intensity,
@@ -160,6 +161,7 @@ impl EditorState {
                 fog_enabled: cfg.fog_enabled,
                 fog_color: cfg.fog_color,
                 fog_density: cfg.fog_density,
+                ..Default::default()
             }, 1.0);
             if let Some(r) = renderer.as_deref_mut() {
                 if let Some(hdr_path) = cfg.resolve_hdr_path(&env_root) {

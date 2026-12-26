@@ -370,7 +370,7 @@ impl SceneRenderer {
                     model: d.model.to_cols_array_2d(),
                     base_color: d.base_color,
                     mr_model,
-                    emissive: d.emissive,
+                    emissive: env.draw_emissive(d.emissive),
                     uv_st: d.uv_scale_offset,
                     flags: d.render_flags,
                     tex_extra: d.tex_extra,

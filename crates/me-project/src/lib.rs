@@ -14,6 +14,7 @@ pub mod creator_scripts;
 mod cache_tests;
 pub mod environment_settings;
 pub mod font_settings;
+mod legacy_environment;
 pub mod localization_settings;
 mod paths;
 mod manifest_edit;
@@ -23,6 +24,7 @@ mod startup;
 
 pub use environment_settings::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
 pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};
+pub use legacy_environment::LegacyEnvironment;
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};
 pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, RuntimeSceneCatalog, SceneAddress, SceneEntry, scene_short_name};
 #[cfg(any(windows, unix))]

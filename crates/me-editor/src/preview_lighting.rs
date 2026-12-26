@@ -47,6 +47,7 @@ impl PreviewEnvironment {
                 bloom_threshold: tools.bloom_threshold,
                 ssao_enabled: tools.ssao_enabled,
                 ssao_radius: tools.ssao_radius,
+                ..Default::default()
             },
             fog_alpha,
         }
@@ -157,6 +158,13 @@ pub(crate) fn set_scene_environment(state: &mut EditorState, settings: SceneEnvi
     state.preview_lighting.scene_environment = Some(environment);
     if !state.preview_lighting.environment_override {
         environment.install(state);
+    }
+}
+
+pub(crate) fn viewport_environment(state: &EditorState) -> SceneEnvironment {
+    SceneEnvironment {
+        emissive_scale: state.preview_lighting.scene_environment.map_or(1.0, |env| env.settings.emissive_scale),
+        ..PreviewEnvironment::capture(state).settings
     }
 }
 

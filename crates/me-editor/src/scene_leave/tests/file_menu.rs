@@ -2,7 +2,7 @@ use super::{ActiveModal, Editor, Path, PathBuf, SceneName, SceneRenderer, fs};
 use crate::state::FocusPanel;
 use me_ecs::Entity;
 use me_gpu::wgpu;
-use me_render::{Camera3D, CameraProjection, DirectionalLight, ExtractedScene, MeshRenderer};
+use me_render::{Camera3D, CameraProjection, DirectionalLight, ExtractedScene, MeshRenderer, PointLight};
 
 fn repository() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -231,7 +231,7 @@ fn file_sample_menu_opens_each_legacy_scene_with_its_camera_mesh_and_lighting() 
             mesh: "M_StoneCeiling_Inst",
             mesh_file: "suntemple_m41.glb",
             key_light: "Temple Sun",
-            light_intensity: 9.72,
+            light_intensity: 5.5,
             camera_fov: 60.0,
         },
         LegacySample {
@@ -242,7 +242,7 @@ fn file_sample_menu_opens_each_legacy_scene_with_its_camera_mesh_and_lighting() 
             mesh: "M_StoneCeiling_Inst",
             mesh_file: "suntemple_m41.glb",
             key_light: "Temple Sun",
-            light_intensity: 8.64,
+            light_intensity: 5.5,
             camera_fov: 50.0,
         },
         LegacySample {
@@ -273,6 +273,12 @@ fn file_sample_menu_opens_each_legacy_scene_with_its_camera_mesh_and_lighting() 
         let scene_path = copy_sample_file(&editor, &format!("assets/{}/scenes/{}", sample.pack, sample.scene));
         let mesh_path = format!("assets/{}/Models/{}", sample.pack, sample.mesh_file);
         copy_sample_file(&editor, &mesh_path);
+        let night = sample.id == "LoadBistroNightBtn";
+        let emissive_material = editor.state.assets_root.join("orca-bistro/Materials/bistro_m000_pbr.mmat");
+        if night {
+            fs::create_dir_all(emissive_material.parent().unwrap()).unwrap();
+            fs::write(&emissive_material, r#"{"emissive":[0.25,0.5,1.0],"emissive_strength":2.0}"#).unwrap();
+        }
         choose_sample(&mut editor, sample.id, Some(&mut renderer));
 
         assert_eq!(editor.state.active_scene_name, sample.title, "{}", sample.id);
@@ -283,14 +289,28 @@ fn file_sample_menu_opens_each_legacy_scene_with_its_camera_mesh_and_lighting() 
         assert_eq!(camera.projection, CameraProjection::Perspective, "{}", sample.id);
         assert_eq!(camera.fov_y_degrees, sample.camera_fov, "{}", sample.id);
 
-        let mesh = named_entity(&mut editor, sample.mesh);
-        let mesh = editor.app.world.get::<MeshRenderer>(mesh).unwrap();
+        let mesh_entity = named_entity(&mut editor, sample.mesh);
+        let mesh = editor.app.world.get::<MeshRenderer>(mesh_entity).unwrap();
         let source = renderer.mesh_metadata(mesh.mesh_id).and_then(|meta| meta.source_path.as_deref());
         assert_eq!(source, Some(mesh_path.as_str()), "{}", sample.id);
+        if night {
+            assert_eq!(mesh.emissive, [0.5, 1.0, 2.0]);
+            editor.state.apply_material_to(&[mesh_entity], &emissive_material, &mut editor.app, Some(&mut renderer)).unwrap();
+            assert_eq!(editor.app.world.get::<MeshRenderer>(mesh_entity).unwrap().emissive, [0.5, 1.0, 2.0]);
+        }
 
         let light = named_entity(&mut editor, sample.key_light);
         let intensity = editor.app.world.get::<DirectionalLight>(light).unwrap().intensity;
         assert!((intensity - sample.light_intensity).abs() < 1e-4, "{}: {intensity}", sample.id);
+        let view = crate::build_viewport_scene(&editor.app, &editor.state, true, 1.0);
+        assert_eq!(view.env.emissive_scale, if night { 1.25 } else { 1.0 }, "{}", sample.id);
+        if sample.pack == "orca-suntemple" {
+            let lights = editor.app.world.query::<&PointLight>().iter(&editor.app.world).map(|light| (light.intensity, light.range)).collect::<Vec<_>>();
+            assert_eq!(lights, [(10.0, 8.0); 9], "{}", sample.id);
+            let env = &editor.state.tools;
+            assert_eq!((env.ambient_intensity, env.ibl_intensity), (0.5, 0.85));
+            assert_eq!((env.exposure_ev, env.ssao_radius), if sample.scene == "Main.mscene" { (-0.1, 0.36) } else { (-0.22, 0.42) });
+        }
 
         editor.state.spawn_gameobject("empty", None, &mut editor.app);
     }

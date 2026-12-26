@@ -228,9 +228,10 @@ fn quality_settings_pointer_changes_reach_scene_and_game_in_edit_and_play() {
     assert!(!persisted.environment_override);
 }
 
-fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &str, exposure_ev: f32) -> SceneEnvironment {
+fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &str, exposure_ev: f32, emissive_scale: f32) -> SceneEnvironment {
     let environment = SceneEnvironment {
         exposure_ev,
+        emissive_scale,
         fog_enabled: true,
         fog_density: 0.045,
         ..Default::default()
@@ -246,6 +247,7 @@ fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &st
         cam_fov: 55.0,
         ambient_intensity: environment.ambient_intensity,
         ibl_intensity: environment.ibl_intensity,
+        emissive_scale: environment.emissive_scale,
         exposure_ev,
         bloom_intensity: environment.bloom_intensity,
         bloom_threshold: environment.bloom_threshold,
@@ -267,22 +269,24 @@ fn quality_only_preference_keeps_each_scene_environment_and_undo_returns_to_curr
 
     let project = project();
     let (mut state, mut app) = editor(project.path());
-    let first = switch_example_environment(&mut state, &mut app, "Courtyard", 0.4);
+    let first = switch_example_environment(&mut state, &mut app, "Courtyard", 0.4, 1.0);
     assert!(crate::tool_actions::handle_tool_command("UrpTier_Low", &mut state, &mut app));
     let quality = RenderPipelineAsset::from_tier(UrpQualityTier::Performant);
     check_viewports(&state, &app, quality, first);
     let saved_path = project.path().join(FILE);
     let saved = fs::read(&saved_path).unwrap();
-    let second = switch_example_environment(&mut state, &mut app, "Interior", 1.6);
+    let second = switch_example_environment(&mut state, &mut app, "Interior", 1.6, 1.25);
     check_viewports(&state, &app, quality, second);
     assert_eq!(fs::read(&saved_path).unwrap(), saved);
 
     let (mut reopened, mut next_app) = editor(project.path());
-    switch_example_environment(&mut reopened, &mut next_app, "Interior", 1.6);
+    switch_example_environment(&mut reopened, &mut next_app, "Interior", 1.6, 1.25);
     check_viewports(&reopened, &next_app, quality, second);
     click(&mut EditorInputController::default(), "LightFogToggle", &mut reopened, &mut next_app);
-    let override_env = SceneEnvironment { fog_enabled: false, ..second };
-    switch_example_environment(&mut reopened, &mut next_app, "Courtyard", 0.4);
+    let saved_override = fs::read_to_string(&saved_path).unwrap();
+    assert!(!saved_override.contains("emissive_scale"));
+    let override_env = SceneEnvironment { fog_enabled: false, emissive_scale: first.emissive_scale, ..second };
+    switch_example_environment(&mut reopened, &mut next_app, "Courtyard", 0.4, 1.0);
     check_viewports(&reopened, &next_app, quality, override_env);
     assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
     check_viewports(&reopened, &next_app, quality, first);
@@ -290,6 +294,7 @@ fn quality_only_preference_keeps_each_scene_environment_and_undo_returns_to_curr
     check_viewports(&reopened, &next_app, quality, override_env);
     assert!(command(&mut reopened, &mut next_app, "RenderPreviewUndo"));
     reopened.new_2d_scene(&mut next_app);
+    check_viewports(&reopened, &next_app, quality, SceneEnvironment::default());
     assert_eq!(Snapshot::capture(&reopened, &next_app).environment, SceneEnvironment::default());
     assert_eq!(*next_app.world.resource::<RenderPipelineAsset>(), quality);
 }
@@ -312,6 +317,6 @@ fn legacy_render_preview_file_preserves_its_environment_override() {
     };
     layout_file::write(path, FILE, &ron::to_string(&legacy).unwrap()).unwrap();
     let (mut state, mut app) = editor(path);
-    switch_example_environment(&mut state, &mut app, "Courtyard", 0.4);
-    check_viewports(&state, &app, legacy.pipeline, legacy.environment);
+    switch_example_environment(&mut state, &mut app, "Interior", 1.6, 1.25);
+    check_viewports(&state, &app, legacy.pipeline, SceneEnvironment { emissive_scale: 1.25, ..legacy.environment });
 }

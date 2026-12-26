@@ -337,6 +337,8 @@ pub struct ExtractedPointLight {
 pub struct SceneEnvironment {
     pub ambient_intensity: f32,
     pub ibl_intensity: f32,
+    #[serde(default = "default_emissive_scale", skip_serializing_if = "is_default_emissive_scale")]
+    pub emissive_scale: f32,
     pub fog_enabled: bool,
     pub fog_color: [f32; 3],
     pub fog_density: f32,
@@ -348,11 +350,22 @@ pub struct SceneEnvironment {
     pub ssao_radius: f32,
 }
 
+fn default_emissive_scale() -> f32 { 1.0 }
+fn is_default_emissive_scale(scale: &f32) -> bool { *scale == default_emissive_scale() }
+
+impl SceneEnvironment {
+    pub(crate) fn draw_emissive(&self, [r, g, b, normal_layer]: [f32; 4]) -> [f32; 4] {
+        let scale = self.emissive_scale;
+        [r * scale, g * scale, b * scale, normal_layer]
+    }
+}
+
 impl Default for SceneEnvironment {
     fn default() -> Self {
         Self {
             ambient_intensity: 1.0,
             ibl_intensity: 0.85,
+            emissive_scale: default_emissive_scale(),
             fog_enabled: false,
             fog_color: [0.58, 0.72, 0.86],
             fog_density: 0.012,
@@ -363,6 +376,23 @@ impl Default for SceneEnvironment {
             ssao_enabled: true,
             ssao_radius: 0.35,
         }
+    }
+}
+
+#[cfg(test)]
+mod environment_tests {
+    use super::SceneEnvironment;
+
+    #[test]
+    fn scene_emissive_scale_defaults_to_one_and_preserves_normal_texture_layer() {
+        let env = SceneEnvironment::default();
+        let emissive = [0.25, 0.5, 2.0, 17.0];
+        let legacy = ron::to_string(&env).unwrap();
+        assert!(!legacy.contains("emissive_scale"));
+        assert_eq!(ron::from_str::<SceneEnvironment>(&legacy).unwrap().draw_emissive(emissive), emissive);
+        let night = SceneEnvironment { emissive_scale: 1.25, ..env };
+        let night = ron::from_str::<SceneEnvironment>(&ron::to_string(&night).unwrap()).unwrap();
+        assert_eq!(night.draw_emissive(emissive), [0.3125, 0.625, 2.5, 17.0]);
     }
 }
 

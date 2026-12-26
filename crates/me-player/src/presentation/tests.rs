@@ -533,6 +533,69 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
 }
 
 #[test]
+fn player_legacy_environment_changes_only_on_single_scene_switch() {
+    use me_script::{SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
+
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+
+    for project_hdr in [false, true] {
+        let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = me_scene::scene_switch::verify::prepare(temp.path()).unwrap().canonicalize().unwrap();
+        let project = me_project::Project::open(&root).unwrap();
+        let catalog = project.scene_list().unwrap().catalog;
+        let write_hdr = |name: &str, pixel: [u8; 4]| {
+            let mut bytes = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
+            bytes.extend_from_slice(&pixel);
+            fs::write(root.join(name), bytes).unwrap();
+        };
+        write_hdr("legacy.hdr", [128, 64, 32, 129]);
+        if project_hdr {
+            write_hdr("project.hdr", [32, 64, 128, 129]);
+            let path = root.join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, r#"(hdr_texture: Some("project.hdr"), ambient_intensity: 0.5)"#).unwrap();
+        }
+
+        let legacy = "Legacy.mscene";
+        fs::write(root.join(legacy), r#"{"world":{"entities":[{"entity":1,"name":"Environment","components":{"EnvironmentLight":{"texture":"legacy.hdr","ambient_intensity":0.25,"emissive_scale":0.375}}}]}}"#).unwrap();
+        let mut app = crate::load_app(&root, Some(Path::new(legacy)), true).unwrap();
+        let scripts = ScriptSessionOptions::player(&root, None).with_adapter(me_scene::SceneScriptHost);
+        me_scene::scene_switch::begin(&mut app.world, catalog, legacy, scripts, 0);
+        crate::begin_player_session(&mut app, &root, None).unwrap();
+        let _canvas = crate::canvas::PlayerCanvas::new(&mut app, 64, 64, 1.0, gpu.device.limits().max_texture_dimension_2d).unwrap();
+        let mut presentation = Presentation::new(&mut app, Arc::clone(&gpu), HEADLESS_FORMAT, &root, Some(&root.join(legacy))).unwrap();
+
+        let lighting = |app: &App| {
+            let env = app.world.resource::<ExtractedScene>().env;
+            (env.ambient_intensity, env.emissive_scale)
+        };
+        let hdr_revision = |presentation: &Presentation| presentation.renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+        let request = |app: &mut App, target| assert!(app.world.resource_mut::<SceneSwitchQueue>().request(target));
+        let legacy_revision = hdr_revision(&presentation);
+        assert_eq!(legacy_revision, 1);
+        assert_eq!(lighting(&app), (0.25, 0.375));
+        for (target, succeeds) in [(SceneSwitchTarget::Index(2), false), (SceneSwitchTarget::AdditiveIndex(1), true), (SceneSwitchTarget::UnloadAdditive, true)] {
+            request(&mut app, target);
+            assert_eq!(presentation.advance_scene(&mut app).unwrap(), succeeds, "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+            assert_eq!(lighting(&app), (0.25, 0.375));
+            assert_eq!(hdr_revision(&presentation), legacy_revision);
+        }
+
+        request(&mut app, SceneSwitchTarget::Index(1));
+        assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+        let ambient = if project_hdr { 0.5 } else { me_render::SceneEnvironment::default().ambient_intensity };
+        assert_eq!(lighting(&app), (ambient, 1.0));
+        assert_eq!(hdr_revision(&presentation), legacy_revision + 1);
+
+        request(&mut app, SceneSwitchTarget::Index(0));
+        assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+        assert_eq!(lighting(&app), (ambient, 1.0));
+        assert_eq!(hdr_revision(&presentation), legacy_revision + 1);
+        crate::end_player_session(&mut app);
+    }
+}
+
+#[test]
 fn player_mesh_textures_survive_failed_and_successful_scene_switches() {
     use me_ecs::{LocalTransform, SceneRecordId, WorldTransform};
     use me_render::MeshRenderer;

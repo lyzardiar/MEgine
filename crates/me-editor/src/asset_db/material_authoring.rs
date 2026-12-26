@@ -114,7 +114,7 @@ impl MaterialRonAsset {
 
     fn legacy(state: &EditorState, path: &Path, text: &str) -> Result<Self, String> {
         let source: crate::asset_import::V1MaterialFile = serde_json::from_str(text).map_err(|err| err.to_string())?;
-        let mut mat = Self::capture(state, &source.parameters(MeshRenderer::default().base_color, false), None);
+        let mut mat = Self::capture(state, &source.parameters(MeshRenderer::default().base_color), None);
         mat.metallic = mat.metallic.clamp(0.0, 1.0);
         mat.roughness = mat.roughness.clamp(0.04, 1.0);
         let [base, normal, orm, emission] = source.textures();
@@ -139,7 +139,7 @@ impl MaterialRonAsset {
     fn parameters(&self, current: MeshRenderer) -> MeshRenderer {
         // Older materials may inherit color, transparency and culling from each destination.
         if let Some(source) = &self.legacy_source {
-            let inherited = source.parameters(current.base_color, false);
+            let inherited = source.parameters(current.base_color);
             return MeshRenderer { base_color: inherited.base_color, transparent: inherited.transparent, double_sided: inherited.double_sided, ..self.authored(current) };
         }
         self.authored(current)

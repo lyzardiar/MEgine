@@ -28,6 +28,7 @@ pub struct LoadedOrcaScene {
     pub cam_fov: f32,
     pub ambient_intensity: f32,
     pub ibl_intensity: f32,
+    pub emissive_scale: f32,
     pub exposure_ev: f32,
     pub bloom_intensity: f32,
     pub bloom_threshold: f32,
@@ -71,7 +72,7 @@ struct V1Components {
     #[serde(rename = "PointLight")]
     point_light: Option<V1PointLight>,
     #[serde(rename = "EnvironmentLight")]
-    env_light: Option<V1EnvLight>,
+    env_light: Option<me_project::LegacyEnvironment>,
     #[serde(rename = "MeshRenderer")]
     mesh_renderer: Option<V1MeshRenderer>,
 }
@@ -114,34 +115,6 @@ struct V1PointLight {
     intensity: f32,
     #[serde(default = "default_ten")]
     range: f32,
-}
-
-#[derive(Deserialize)]
-struct V1EnvLight {
-    #[serde(default = "default_diffuse")]
-    diffuse_intensity: f32,
-    #[serde(default = "default_specular")]
-    specular_intensity: f32,
-    #[serde(default)]
-    texture: String,
-    #[serde(default)]
-    exposure: f32,
-    #[serde(default)]
-    ambient_intensity: Option<f32>,
-    #[serde(default)]
-    ibl_intensity: Option<f32>,
-    #[serde(default)]
-    bloom_intensity: Option<f32>,
-    #[serde(default)]
-    bloom_threshold: Option<f32>,
-    #[serde(default)]
-    ssao_radius: Option<f32>,
-    #[serde(default)]
-    fog_color: Option<[f32; 4]>,
-    #[serde(default)]
-    fog_density: Option<f32>,
-    #[serde(default)]
-    hdr_mode: String,
 }
 
 #[derive(Deserialize)]
@@ -191,15 +164,14 @@ pub(crate) struct V1MaterialFile {
 impl V1MaterialFile {
     pub(crate) fn textures(&self) -> [&str; 4] { [&self.base_color_texture, &self.normal_texture, &self.metallic_roughness_texture, &self.emissive_texture] }
 
-    pub(crate) fn parameters(&self, fallback: [f32; 4], night: bool) -> MeshRenderer {
+    pub(crate) fn parameters(&self, fallback: [f32; 4]) -> MeshRenderer {
         let base_color = self.base_color.unwrap_or(fallback);
         let shading_model = match self.shader.as_str() { "toon" => 1, "unlit" => 2, "standard" => 3, _ => 0 };
-        let strength = if night { self.emissive_strength * 1.25 } else { self.emissive_strength };
         let surface = self.surface.to_ascii_lowercase();
         let cutout = matches!(surface.as_str(), "mask" | "cutout" | "alpha_test");
         let transparent = matches!(surface.as_str(), "transparent" | "blend") || (!cutout && base_color[3] < 0.96);
         MeshRenderer {
-            base_color, shading_model, metallic: self.metallic, roughness: self.roughness, emissive: self.emissive.map(|v| v * strength),
+            base_color, shading_model, metallic: self.metallic, roughness: self.roughness, emissive: self.emissive.map(|v| v * self.emissive_strength),
             alpha_cutoff: if cutout { self.alpha_cutoff.clamp(0.05, 0.95) } else { 0.0 },
             double_sided: self.double_sided || cutout || transparent, transparent, normal_scale: self.normal_scale, ..Default::default()
         }
@@ -214,8 +186,6 @@ fn default_fov() -> f32 { 60.0 }
 fn default_near() -> f32 { 0.15 }
 fn default_far() -> f32 { 600.0 }
 fn default_cutoff() -> f32 { 0.5 }
-fn default_diffuse() -> f32 { 0.2 }
-fn default_specular() -> f32 { 0.7 }
 fn default_quat() -> [f32; 4] { [0.0, 0.0, 0.0, 1.0] }
 fn default_scale() -> [f32; 3] { [1.0, 1.0, 1.0] }
 fn default_white4() -> [f32; 4] { [1.0, 1.0, 1.0, 1.0] }
@@ -603,11 +573,27 @@ fn load_orca_mscene(
     let mut point_light_count = 0usize;
     let mut first_mesh_name: Option<String> = None;
 
-    let is_orca = sample_rel.contains("suntemple") || sample_rel.contains("bistro");
-    let is_night = is_orca && scene_file.eq_ignore_ascii_case("Night.mscene");
-    let is_suntemple_interior =
-        sample_rel.contains("suntemple") && scene_file.eq_ignore_ascii_case("Main.mscene");
-    let is_bistro_day = sample_rel.contains("bistro") && !is_night;
+    // Match Player even if the environment follows its meshes or the pack has moved.
+    let environment = parsed.world.entities.iter().filter(|e| e.active).find_map(|e| e.components.env_light.as_ref());
+    let emissive_scale = environment.and_then(|env| env.emissive_scale).unwrap_or(1.0);
+    if let Some(env) = environment {
+        if let Some(hdr_path) = resolve_asset_rel(&assets_dir, &env.texture) {
+            let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
+            if let Some(hdr_f16) = load_or_prepare_hdr_f16(&cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba)) {
+                renderer.upload_environment_hdr_f16(&hdr_f16);
+                uploaded_hdr = true;
+            }
+        }
+        ambient_intensity = env.ambient();
+        ibl_intensity = env.ibl();
+        exposure_ev = env.exposure;
+        bloom_intensity = env.bloom_intensity.unwrap_or(0.16);
+        bloom_threshold = env.bloom_threshold.unwrap_or(1.45);
+        ssao_radius = env.ssao_radius.unwrap_or(0.42);
+        if let Some(fc) = env.fog_color { fog_color = fc; }
+        fog_density = env.fog_density.unwrap_or(0.0).max(0.0);
+        fog_enabled = fog_density > 0.0001;
+    }
 
     for ent in &parsed.world.entities {
         if !ent.active {
@@ -646,20 +632,11 @@ fn load_orca_mscene(
         }
 
         if let Some(ref dl) = ent.components.dir_light {
-            let intensity = if is_night {
-                (dl.intensity * 4.2).clamp(0.75, 0.98)
-            } else if is_bistro_day {
-                dl.intensity * 0.88
-            } else if is_orca {
-                dl.intensity * 0.72
-            } else {
-                dl.intensity
-            };
             app.world.spawn((
                 SceneName(ent.name.clone()),
                 DirectionalLight {
                     color: [dl.color[0], dl.color[1], dl.color[2]],
-                    intensity,
+                    intensity: dl.intensity,
                     cast_shadows: dl.cast_shadows,
                 },
                 tr,
@@ -669,158 +646,16 @@ fn load_orca_mscene(
 
         if let Some(ref pl) = ent.components.point_light {
             point_light_count += 1;
-            let pt_mul = if is_night {
-                if pl.intensity >= 20.0 { 1.32 } else { 0.08 }
-            } else if is_bistro_day {
-                1.15
-            } else if is_suntemple_interior {
-                0.52
-            } else if is_orca {
-                0.85
-            } else {
-                1.0
-            };
             app.world.spawn((
                 SceneName(ent.name.clone()),
                 PointLight {
                     color: [pl.color[0], pl.color[1], pl.color[2]],
-                    intensity: pl.intensity * pt_mul,
+                    intensity: pl.intensity,
                     range: pl.range,
                 },
                 tr,
                 WorldTransform::IDENTITY,
             ));
-        }
-
-        if let Some(ref env) = ent.components.env_light {
-            let is_forest_misty = env.hdr_mode == "forest_misty";
-            if let Some(hdr_path) = resolve_asset_rel(&assets_dir, &env.texture) {
-                let mode_tag = if is_night {
-                    "hdr_v4_bistro_night"
-                } else if is_forest_misty {
-                    "hdr_v4_forest_misty"
-                } else if is_suntemple_interior {
-                    "hdr_v4_suntemple_rotunda"
-                } else if is_bistro_day {
-                    "hdr_v4_bistro_day"
-                } else {
-                    "hdr_v4_exterior"
-                };
-                if let Some(hdr_f16) = load_or_prepare_hdr_f16(&cache_root, &hdr_path, mode_tag, |w, h, rgba32f| {
-                    if is_night {
-                        for px in rgba32f.as_chunks_mut::<4>().0 {
-                            px[0] *= 0.018;
-                            px[1] *= 0.032;
-                            px[2] *= 0.088;
-                        }
-                    } else if is_forest_misty {
-                        for px in rgba32f.as_chunks_mut::<4>().0 {
-                            px[0] *= 0.042;
-                            px[1] *= 0.095;
-                            px[2] *= 0.165;
-                        }
-                    } else if is_suntemple_interior {
-                        // Clean, continuous UE4 rotunda reflection capture: bright sunlit dome
-                        // zenith -> luminous warm travertine walls -> soft marble floor bounce,
-                        // eliminating dark sky/horizon bands on Winged Victory's silver chest.
-                        let wu = w as usize;
-                        let hu = h as usize;
-                        for y in 0..hu {
-                            let v = (y as f32 + 0.5) / hu as f32; // 0=zenith, 0.5=equator, 1=nadir
-                            let theta = v * std::f32::consts::PI;
-                            let up = theta.cos(); // +1 zenith .. 0 horizon .. -1 nadir
-                            let rotunda = if up >= 0.0 {
-                                let t = up.powf(0.65);
-                                [
-                                    1.02 * (1.0 - t) + 1.42 * t,
-                                    0.96 * (1.0 - t) + 1.36 * t,
-                                    0.88 * (1.0 - t) + 1.28 * t,
-                                ]
-                            } else {
-                                let t = (-up).powf(0.75);
-                                [
-                                    1.02 * (1.0 - t) + 0.62 * t,
-                                    0.96 * (1.0 - t) + 0.55 * t,
-                                    0.88 * (1.0 - t) + 0.47 * t,
-                                ]
-                            };
-                            for x in 0..wu {
-                                let i = (y * wu + x) * 4;
-                                let r = rgba32f[i];
-                                let g = rgba32f[i + 1];
-                                let b = rgba32f[i + 2];
-                                let luma = (0.2126 * r + 0.7152 * g + 0.0722 * b).clamp(0.0, 6.0);
-                                // Soft neutral-warm HDRI detail blended smoothly into rotunda radiance
-                                let hr = luma * 1.03;
-                                let hg = luma * 1.00;
-                                let hb = luma * 0.94;
-                                rgba32f[i] = rotunda[0] * 0.76 + hr * 0.24;
-                                rgba32f[i + 1] = rotunda[1] * 0.76 + hg * 0.24;
-                                rgba32f[i + 2] = rotunda[2] * 0.76 + hb * 0.24;
-                            }
-                        }
-                    }
-                }) {
-                    renderer.upload_environment_hdr_f16(&hdr_f16);
-                    uploaded_hdr = true;
-                }
-            }
-            ambient_intensity = if is_night {
-                0.018
-            } else if is_bistro_day {
-                1.45
-            } else if is_suntemple_interior {
-                0.095
-            } else {
-                (env.diffuse_intensity * 0.65).clamp(0.08, 0.45)
-            };
-            ibl_intensity = if is_night {
-                0.16
-            } else if is_bistro_day {
-                0.42
-            } else if is_suntemple_interior {
-                0.96
-            } else {
-                (env.specular_intensity * 1.10).clamp(0.35, 1.4)
-            };
-            exposure_ev = if is_bistro_day {
-                0.06
-            } else if is_night {
-                0.08
-            } else if is_suntemple_interior {
-                -0.04
-            } else {
-                env.exposure
-            };
-            bloom_intensity = if is_night {
-                0.28
-            } else if is_bistro_day {
-                0.18
-            } else {
-                0.16
-            };
-            bloom_threshold = if is_night {
-                1.18
-            } else {
-                1.45
-            };
-            ssao_radius = if is_night {
-                0.48
-            } else if is_suntemple_interior {
-                0.36
-            } else {
-                0.42
-            };
-            if let Some(v) = env.ambient_intensity { ambient_intensity = v; }
-            if let Some(v) = env.ibl_intensity { ibl_intensity = v; }
-            if let Some(v) = env.bloom_intensity { bloom_intensity = v; }
-            if let Some(v) = env.bloom_threshold { bloom_threshold = v; }
-            if let Some(v) = env.ssao_radius { ssao_radius = v; }
-            if let Some(fc) = env.fog_color { fog_color = fc; }
-            if let Some(fd) = env.fog_density {
-                fog_density = fd.max(0.0);
-                fog_enabled = fog_density > 0.0001;
-            }
         }
 
         if let Some(ref mr) = ent.components.mesh_renderer
@@ -840,7 +675,7 @@ fn load_orca_mscene(
                 .and_then(|m| emissive_layers.get(&m.emissive_texture).copied())
                 .unwrap_or(0);
 
-            let material = mat.map(|m| m.parameters(default_white4(), is_night)).unwrap_or_else(|| MeshRenderer {
+            let material = mat.map(|m| m.parameters(default_white4())).unwrap_or_else(|| MeshRenderer {
                 base_color: [1.0; 4], metallic: 0.08, roughness: 0.62, ..Default::default()
             });
 
@@ -897,6 +732,7 @@ fn load_orca_mscene(
         cam_fov,
         ambient_intensity,
         ibl_intensity,
+        emissive_scale,
         exposure_ev,
         bloom_intensity,
         bloom_threshold,

@@ -33,7 +33,7 @@ struct Components {
     camera: Option<Camera>,
     directional_light: Option<Sun>,
     point_light: Option<LocalLight>,
-    environment_light: Option<Environment>,
+    environment_light: Option<me_project::LegacyEnvironment>,
     mesh_renderer: Option<Mesh>,
 }
 
@@ -63,22 +63,6 @@ struct Sun {
 
 #[derive(Deserialize)]
 struct LocalLight { color: [f32; 4], intensity: f32, range: f32 }
-
-#[derive(Deserialize, Default)]
-#[serde(default)]
-struct Environment {
-    texture: String,
-    diffuse_intensity: Option<f32>,
-    specular_intensity: Option<f32>,
-    exposure: f32,
-    ambient_intensity: Option<f32>,
-    ibl_intensity: Option<f32>,
-    bloom_intensity: Option<f32>,
-    bloom_threshold: Option<f32>,
-    ssao_radius: Option<f32>,
-    fog_color: Option<[f32; 4]>,
-    fog_density: Option<f32>,
-}
 
 #[derive(Deserialize)]
 struct Mesh {
@@ -169,6 +153,7 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
     let root = if parent.file_name().is_some_and(|name| name.eq_ignore_ascii_case("scenes")) { parent.parent().unwrap_or(parent) } else { parent };
     let scene: SceneFile = read_json(&path)?;
     let entities = &scene.world.entities;
+    let environment = entities.iter().filter(|entity| entity.active).find_map(|entity| entity.components.environment_light.as_ref());
     let mut materials = HashMap::new();
     let mut meshes = HashMap::new();
     let mut textures: [BTreeMap<&str, u32>; 4] = std::array::from_fn(|_| BTreeMap::new());
@@ -229,22 +214,25 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
             app.world.entity_mut(spawned[&entity.entity]).insert(ParentEntity(*parent));
         }
     }
-    if let Some(env) = entities.iter().filter(|entity| entity.active).find_map(|entity| entity.components.environment_light.as_ref()) {
-        if !env.texture.is_empty() {
+    if let Some(env) = environment {
+        if !env.texture.trim().is_empty() {
             let path = asset_path(root, &env.texture)?;
             let bytes = std::fs::read(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
-            let (w, h, rgba32f) = me_render::decode_radiance_hdr_rgba32f(&bytes)
+            let (w, h, mut rgba32f) = me_render::decode_radiance_hdr_rgba32f(&bytes)
                 .map_err(|err| format!("decode {}: {err}", path.display()))?;
+            env.apply_hdr_tint(&mut rgba32f);
             renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
         }
         let density = env.fog_density.unwrap_or(0.0).max(0.0);
         app.world.resource_mut::<ExtractedScene>().env = SceneEnvironment {
-            ambient_intensity: env.ambient_intensity.unwrap_or_else(|| (env.diffuse_intensity.unwrap_or(0.2) * 0.65).clamp(0.08, 0.45)),
-            ibl_intensity: env.ibl_intensity.unwrap_or_else(|| (env.specular_intensity.unwrap_or(0.7) * 1.1).clamp(0.35, 1.4)),
+            ambient_intensity: env.ambient(), ibl_intensity: env.ibl(),
+            emissive_scale: env.emissive_scale.unwrap_or(1.0),
             exposure_ev: env.exposure, bloom_intensity: env.bloom_intensity.unwrap_or(0.16), bloom_threshold: env.bloom_threshold.unwrap_or(1.45),
             ssao_radius: env.ssao_radius.unwrap_or(0.42), fog_enabled: density > 0.0001, fog_density: density,
             fog_color: rgb(env.fog_color.unwrap_or([0.46, 0.56, 0.72, 1.0])), ..Default::default()
         };
+    } else {
+        app.world.resource_mut::<ExtractedScene>().env.emissive_scale = 1.0;
     }
     Ok(())
 }
@@ -252,23 +240,88 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
 #[cfg(test)]
 mod tests {
     use super::*;
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_project::{Project, Role};
 
     #[test]
     fn pbr_showcase_resolves_legacy_draw_assets() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pbr-showcase").canonicalize().unwrap();
-        let scene: SceneFile = read_json(&root.join("scenes/Main.mscene")).unwrap();
-        let entities = &scene.world.entities;
-        assert!(entities.iter().any(|entity| entity.components.camera.as_ref().is_some_and(|camera| camera.primary)));
-        let environment = entities.iter().find_map(|entity| entity.components.environment_light.as_ref()).unwrap();
-        assert!(asset_path(&root, &environment.texture).is_ok());
+        let surfaces = check_startup_scene("pbr-showcase", "scenes/Calibration.mscene", "Assets/Models/damaged_helmet.glb", "Assets/Textures/royal_esplanade_2k.hdr", None);
+        assert!(surfaces.into_iter().all(|count| count > 0));
+    }
+
+    #[test]
+    fn sun_temple_resolves_legacy_draw_assets() {
+        let surfaces = check_startup_scene("orca-suntemple", "scenes/Exterior.mscene", "Assets/Models/suntemple_m00.glb", "Assets/Textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr", Some(9));
+        assert!(surfaces[0] > 0);
+    }
+
+    fn check_startup_scene(pack: &str, alternate: &str, expected_mesh: &str, expected_hdr: &str, expected_points: Option<usize>) -> [usize; 2] {
+        let project = Project::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets").join(pack)).unwrap();
+        let script_warning = project.script_warning();
+        assert!(script_warning.is_none(), "{pack}: {script_warning:?}");
+        let list = project.scene_list().unwrap();
+        assert!(list.warnings.is_empty() && list.issues.is_empty(), "{pack}: {list:?}");
+        let startup = project.scene(None, Role::Editor, false).unwrap();
+        assert_eq!(startup.relative, Path::new("scenes/Main.mscene"));
+        let alternate = project.scene(Some(Path::new(alternate)), Role::Editor, false).unwrap();
+        let read_meta = |scene: &Path| ron::from_str::<AssetMeta>(&std::fs::read_to_string(AssetMeta::sidecar_path(scene)).unwrap()).unwrap();
+        let main_meta = read_meta(&startup.absolute);
+        let alternate_meta = read_meta(&alternate.absolute);
+        for meta in [&main_meta, &alternate_meta] {
+            assert_eq!(meta.schema_version, 2);
+            assert_eq!(meta.importer, ImporterKind::Scene);
+            assert!(!meta.guid.is_zero());
+        }
+        assert_eq!(main_meta.guid, list.catalog.startup().unwrap().guid);
+        assert_ne!(main_meta.guid, alternate_meta.guid);
+
+        let scene: SceneFile = read_json(&startup.absolute).unwrap();
+        let active = || scene.world.entities.iter().filter(|entity| entity.active).map(|entity| &entity.components);
+        assert!(active().any(|components| components.camera.as_ref().is_some_and(|camera| camera.primary)));
+        assert!(active().any(|components| components.directional_light.as_ref().is_some_and(|light| light.intensity > 0.0 && light.cast_shadows)));
+        assert!(active().any(|components| components.point_light.as_ref().is_some_and(|light| light.intensity > 0.0 && light.range > 0.0)));
+        let environment = active().find_map(|components| components.environment_light.as_ref()).unwrap();
+        assert_eq!(environment.texture, expected_hdr);
+        assert!(asset_path(&project.root, &environment.texture).is_ok());
+        if let Some(count) = expected_points {
+            let exterior = read_json(&alternate.absolute).unwrap();
+            check_lights(&scene, &startup.relative, expected_hdr, count);
+            check_lights(&exterior, &alternate.relative, expected_hdr, count);
+        }
+        let meshes = || active().filter_map(|components| components.mesh_renderer.as_ref());
+        assert!(meshes().any(|mesh| mesh.mesh == expected_mesh));
         let layers = std::array::from_fn(|_| BTreeMap::new());
         let mut surfaces = [0; 2];
-        for mesh in entities.iter().filter_map(|entity| entity.components.mesh_renderer.as_ref()) {
-            assert!(asset_path(&root, &mesh.mesh).is_ok());
-            let material: Material = read_json(&asset_path(&root, &mesh.material).unwrap()).unwrap();
-            for texture in material.textures().into_iter().filter(|path| !path.is_empty()) { assert!(asset_path(&root, texture).is_ok()); }
+        for mesh in meshes() {
+            assert!(asset_path(&project.root, &mesh.mesh).is_ok());
+            let material: Material = read_json(&asset_path(&project.root, &mesh.material).unwrap()).unwrap();
+            for texture in material.textures().into_iter().filter(|path| !path.is_empty()) { assert!(asset_path(&project.root, texture).is_ok()); }
             surfaces[usize::from(material.mesh_renderer(0, &layers, mesh).transparent)] += 1;
         }
-        assert!(surfaces.into_iter().all(|count| count > 0));
+        surfaces
+    }
+
+    fn check_lights(scene: &SceneFile, path: &Path, expected_hdr: &str, expected_points: usize) {
+        let active = || scene.world.entities.iter().filter(|entity| entity.active);
+        let sun = active().find_map(|entity| entity.components.directional_light.as_ref()).unwrap();
+        assert!(sun.cast_shadows && emits_light(sun.color, sun.intensity), "{}: invalid sun", path.display());
+        let environment = active().find_map(|entity| entity.components.environment_light.as_ref()).unwrap();
+        assert_eq!(environment.texture, expected_hdr, "{}", path.display());
+        assert_eq!((sun.intensity, environment.ambient(), environment.ibl()), (5.5, 0.5, 0.85));
+        assert_eq!(environment.tint(), [1.0; 3]);
+        let mut positions = Vec::new();
+        for entity in active() {
+            let Some(light) = &entity.components.point_light else { continue; };
+            assert!(emits_light(light.color, light.intensity) && light.range.is_finite() && light.range > 0.0, "{}: invalid point light {}", path.display(), entity.name);
+            let position = entity.components.transform.as_ref().unwrap().position;
+            assert!(position.into_iter().all(f32::is_finite) && !positions.contains(&position), "{}: invalid or duplicate point light position for {}", path.display(), entity.name);
+            positions.push(position);
+        }
+        assert_eq!(positions.len(), expected_points, "{}: active point lights", path.display());
+    }
+
+    fn emits_light(color: [f32; 4], intensity: f32) -> bool {
+        let peak = rgb(color).into_iter().fold(0.0_f32, f32::max) * intensity;
+        intensity.is_finite() && intensity > 0.0 && color.into_iter().all(|value| value.is_finite() && value >= 0.0) && peak.is_finite() && peak > 0.0
     }
 }
