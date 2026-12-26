@@ -124,7 +124,8 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             .filter(|n| (1..=MAX_CAPTURE_PROFILER_FRAMES).contains(n))
             .unwrap_or_else(|| panic!("--profiler-frames expects 1..={MAX_CAPTURE_PROFILER_FRAMES}"))
     } else { 0 };
-    let explicit_scene = args.iter().any(|a| a == "--mscene").then(|| arg_value(args, "--mscene").filter(|p| !p.trim().is_empty() && !p.starts_with("--")).expect("--mscene requires a scene path"));
+    let explicit_scene = args.iter().any(|a| a == "--mscene").then(|| arg_value(args, "--mscene").filter(|p| !p.trim().is_empty() && !p.starts_with("--"))
+        .unwrap_or_else(|| { eprintln!("--mscene requires a scene path"); std::process::exit(1) }));
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
     let ui_scale = args.iter().any(|a| a == "--ui-scale").then(|| {
@@ -504,8 +505,8 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let target = OffscreenCaptureTarget::new(&gpu, width, height);
     let mut compositor = EditorCompositor::new(Arc::clone(&gpu), target.format);
     if let Some(scene) = explicit_scene {
-        editor_state.try_load_mscene_path_into_viewport(Path::new(scene), &mut app, Some(&mut compositor.scene_renderer))
-            .unwrap_or_else(|error| panic!("--mscene '{scene}': {error}"));
+        let result = editor_state.try_load_mscene_path_into_viewport(Path::new(scene), &mut app, Some(&mut compositor.scene_renderer));
+        if let Err(error) = result { eprintln!("--mscene '{scene}': {error}"); std::process::exit(1); }
     } else if args.iter().any(|a| a == "--suntemple") {
         editor_state.load_suntemple_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
     } else if args.iter().any(|a| a == "--suntemple-ext") {
