@@ -1,4 +1,4 @@
-//! Conservative WebGPU clip tests for static meshes. Keep animated or invalid bounds visible.
+//! Conservative WebGPU clip tests. Keep draws with unverified bounds visible.
 use crate::gizmo::PickMeshData;
 use crate::pbr_resources::{LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_DRAWS, MAX_LOCAL_SHADOWS};
 use me_base::{Mat4, Vec3, Vec4};
@@ -10,6 +10,8 @@ pub(super) struct Bounds {
 }
 
 impl Bounds {
+    pub(super) fn from_pose((center, extent): (Vec3, Vec3)) -> Self { Self { center, extent } }
+
     pub(super) fn for_draw(mesh: Option<&PickMeshData>, model: Mat4, animated: bool) -> Option<Self> {
         if animated { return None; }
         let mesh = mesh.filter(|m| !m.positions.is_empty())?;

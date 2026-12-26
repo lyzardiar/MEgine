@@ -359,8 +359,14 @@ impl SceneRenderer {
                     && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
                 let cast_shadows = d.render_flags[2].round() as u8;
                 let transparent = d.is_transparent();
-                let shadow_mask = if cast_shadows == 0 || transparent { 0 } else {
-                    let mask = self.shadow_masks.mask(draw_index, bounds);
+                let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else {
+                    // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
+                    let shadow_bounds = if skin_mesh.is_some() && !individual_draws {
+                        self.mesh_meta.get(d.mesh_id as usize).and_then(|meta| meta.skin_bounds.as_ref())
+                            .zip(self.skin_palette.resolved_matrices(skin_info))
+                            .and_then(|(skin, palette)| skin.shadow_bounds(d.model, palette)).map(Bounds::from_pose)
+                    } else { bounds };
+                    let mask = self.shadow_masks.mask(draw_index, shadow_bounds);
                     culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
                     mask
                 };

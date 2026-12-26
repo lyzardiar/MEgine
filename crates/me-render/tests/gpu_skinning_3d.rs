@@ -6,7 +6,7 @@ use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_gpu::resources::MegaBuffer;
 use me_gpu::{wgpu, GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_render::pbr_pipeline::frame_debug_3d::{DebugEvent, DebugEventKind, DebugPass, FrameDebug3d};
-use me_render::{DebugViewMode, ExtractedDirLight, ExtractedPointLight, ExtractedScene, FrameTarget, MeshRenderer, RenderPlugin, SceneRenderer, ShadowCastingMode, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
+use me_render::{CanvasOverlay, DebugViewMode, ExtractedDirLight, ExtractedPointLight, ExtractedScene, FrameTarget, MeshRenderer, RenderPlugin, SceneRenderer, ShadowCastingMode, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 
 const SIZE: [u32; 2] = [640, 360];
 const SUN: Vec3 = Vec3::new(0.0, -0.8, -0.6);
@@ -71,12 +71,15 @@ fn bent_reference(mesh: &CookedMesh) -> CookedMesh {
 struct Trace<'a> {
     pass: String,
     events: Vec<(String, DebugEvent)>,
+    draw_events: bool,
     depth_pipeline: &'a wgpu::RenderPipeline,
     depth_captures: [&'a OffscreenCaptureTarget; 3],
+    depth_written: [bool; 3],
 }
 
 impl FrameDebug3d for Trace<'_> {
     fn stopped(&self) -> bool { false }
+    fn captures_draw_events(&self) -> bool { self.draw_events }
     fn graph_compiled(&mut self, _: usize) {}
     fn begin_submit(&mut self, _: &'static str) {}
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
@@ -92,6 +95,7 @@ impl FrameDebug3d for Trace<'_> {
             "shadow_local_pass[0]" => 2,
             _ => return,
         };
+        self.depth_written[index] = true;
         let depth = pass.depth.as_ref().expect("production depth attachment");
         assert!(depth.can_sample());
         let group = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
@@ -202,13 +206,17 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     let frame_target = || FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
     let depth_pipeline = depth_pipeline(&gpu);
     let mut renderer = SceneRenderer::new(gpu.clone(), target.format);
-    let capture = |scene: &ExtractedScene, renderer: &mut SceneRenderer, label: &str| {
-        let mut trace = Trace { pass: String::new(), events: Vec::new(), depth_pipeline: &depth_pipeline, depth_captures: depths.each_ref() };
+    let capture_with_mode = |scene: &ExtractedScene, renderer: &mut SceneRenderer, label: &str, draw_events| {
+        let mut trace = Trace { pass: String::new(), events: Vec::new(), draw_events, depth_pipeline: &depth_pipeline, depth_captures: depths.each_ref(), depth_written: [false; 3] };
         renderer.render_urp_with_debug(scene, frame_target(), Some(&mut trace));
         let color = target.readback_rgba8(&gpu).unwrap();
         let depth = depths.each_ref().map(|depth| depth.readback_rgba8(&gpu).unwrap());
         save_capture(label, &color);
-        (color, depth, trace.events)
+        (color, depth, trace.events, trace.depth_written)
+    };
+    let capture = |scene: &ExtractedScene, renderer: &mut SceneRenderer, label: &str| {
+        let (color, depth, events, _) = capture_with_mode(scene, renderer, label, true);
+        (color, depth, events)
     };
     let (mesh, weights) = bar();
     let guid = AssetGuid([0x53; 16]);
@@ -299,7 +307,7 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
         let local_shadow = label == "shadow_local_pass[0]";
         assert_eq!(draws.len(), if local_shadow { 12 } else { 2 }, "{label}");
         if local_shadow {
-            // Animated bounds are unknown, so each skinned caster submits to all six faces.
+            // Full draw capture submits each skinned caster to all six faces.
             for entity in [a, b] {
                 assert_eq!(draws.iter().filter(|(_, event)| event.mesh.unwrap().entity == entity).count(), 6, "{label} {entity:?}");
             }
@@ -345,6 +353,55 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     assert!(lit(b_shadow.0, ground.0) && shadow(b_shadow.1, ground.1));
     assert!(shadow(b_shadow_void.0, ground.0) && lit(b_shadow_void.1, ground.1));
     assert_eq!(ground.0, ground.1);
+
+    let mut shadow_inside = rest.clone();
+    shadow_inside.draws.retain(|draw| draw.entity == b || draw.entity == floor);
+    // The bind pose lies strictly inside the point light's +X face.
+    shadow_inside.point_lights[0].position = Vec3::new(-1.0, 1.1, 0.0);
+    let mut shadow_outside = shadow_inside.clone();
+    let [start, count, _, _] = shadow_inside.draws.iter().find(|draw| draw.entity == b).unwrap().skin.unwrap().skin_info();
+    assert_eq!(count, 2);
+    // Move both joints while keeping the instance transform and bind-pose bounds fixed.
+    let away = SkinMatrixGpu::from_mat4(Mat4::from_translation(Vec3::X * 256.0));
+    shadow_outside.skin_matrices[start as usize..(start + count) as usize].fill(away);
+    let (inside_color, inside_depth, _, written) = capture_with_mode(&shadow_inside, &mut renderer, "shadow-inside-full", true);
+    assert_eq!(written, [true; 3], "initial full depth readbacks");
+    let (outside_color, outside_depth, _, written) = capture_with_mode(&shadow_outside, &mut renderer, "shadow-outside-full", true);
+    assert_eq!(written, [true; 3], "outside full depth readbacks");
+    for i in 1..3 {
+        assert!(inside_depth[i].as_chunks::<4>().0.iter().any(|px| px[2] != 0), "inside shadow depth {i}");
+        assert!(outside_depth[i].as_chunks::<4>().0.iter().all(|px| px[2] == 0), "outside shadow depth {i}");
+    }
+    let poses = [
+        ("shadow-inside", &shadow_inside, &inside_color, &inside_depth),
+        ("shadow-outside", &shadow_outside, &outside_color, &outside_depth),
+        ("shadow-return", &shadow_inside, &inside_color, &inside_depth),
+    ];
+    for (label, scene, expected_color, expected_depth) in poses {
+        let (color, depth, events, written) = capture_with_mode(scene, &mut renderer, &format!("{label}-passes"), false);
+        assert!(events.is_empty() && written == [true; 3], "{label}: passes-only depth readbacks {written:?}");
+        assert_eq!(changed(&color, expected_color, 0), 0, "{label}: passes-only color");
+        for i in 1..3 {
+            assert_eq!(changed(&depth[i], &expected_depth[i], 0), 0, "{label}: shadow depth {i}");
+        }
+    }
+
+    // A full capture invalidates the cache before the independent production sequence.
+    let mut shadow_off = shadow_inside.clone();
+    shadow_off.draws.iter_mut().find(|draw| draw.entity == b).unwrap().render_flags[2] = 0.0;
+    let (unshadowed, _, _) = capture(&shadow_off, &mut renderer, "shadow-off-full");
+    assert!(changed(&inside_color, &unshadowed, 3) > 0, "the fixture must receive visible shadows");
+    let [inside_stats, outside_stats, return_stats] = poses.map(|(label, scene, expected_color, _)| {
+        let stats = renderer.render_frame(scene, frame_target(), CanvasOverlay::default()).geometry.unwrap();
+        let color = target.readback_rgba8(&gpu).unwrap();
+        assert_eq!(changed(&color, expected_color, 0), 0, "{label}: production color");
+        println!("{label}: {stats:?}");
+        stats
+    });
+    assert!(inside_stats.shadow_instances > 0 && inside_stats.culled_shadow_instances >= 5);
+    assert_eq!((outside_stats.shadow_draws, outside_stats.shadow_instances), (0, 0));
+    assert!(outside_stats.reused_shadow_views >= 5, "unchanged point faces must be reused on exit");
+    assert!(return_stats.shadow_instances > 0 && return_stats.reused_shadow_views >= 5, "return pose must render while reusing unchanged point faces");
 
     let reference_rest_id = renderer.upload_mesh(&mesh).unwrap();
     let reference_bent_id = renderer.upload_mesh(&bent_reference(&mesh)).unwrap();

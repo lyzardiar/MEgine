@@ -1,6 +1,7 @@
 //! Per-instance 3D skinning inputs and the bounds shared by extraction and GPU submission.
 
 use crate::extract::ExtractedScene;
+use glam::{DMat4, DVec3, DVec4};
 use me_anim::SkinMatrixGpu;
 pub use me_asset::gltf_skin::MAX_SKIN_JOINTS;
 use me_asset::{CookedMesh, gltf_skin::SkinVertexData};
@@ -55,6 +56,59 @@ impl SkinBounds {
         }
         let (center, size) = ((min + max) * 0.5, max - min);
         (center.is_finite() && size.is_finite()).then_some((center, size))
+    }
+
+    /// Bounds the normalized world coordinates of vertices submitted by the shadow shader.
+    pub(crate) fn shadow_bounds(&self, model: Mat4, palette: &[SkinMatrixGpu]) -> Option<(Vec3, Vec3)> {
+        if model.row(3) != glam::Vec4::W || !model.is_finite() || !(self.0.len()..=MAX_SKIN_JOINTS).contains(&palette.len()) { return None; }
+
+        // The validated weights sum to nearly one. Allow up to 2 for overflow checks.
+        // The error budget covers the shader's three sums of up to four products,
+        // normalization by the resulting w, and the f64 box calculation.
+        const ROUNDING: f64 = 32.0 * f32::EPSILON as f64;
+        const UNDERFLOW: f64 = 64.0 * f32::MIN_POSITIVE as f64;
+        const LIMIT: f64 = 0.25 * f32::MAX as f64;
+        let abs = |m: DMat4| DMat4::from_cols(m.x_axis.abs(), m.y_axis.abs(), m.z_axis.abs(), m.w_axis.abs());
+        let model = model.as_dmat4();
+        let abs_model = abs(model);
+        let underflow_model = abs_model * DVec4::ONE + DVec4::ONE;
+        let (mut min, mut max) = (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY));
+        let mut weight_underflow = DVec3::ZERO;
+        for (&(lo, hi), joint) in self.0.iter().zip(palette) {
+            if lo.x > hi.x { continue; }
+            let joint = Mat4::from_cols_array_2d(&joint.cols);
+            if joint.row(3) != glam::Vec4::W || !joint.is_finite() { return None; }
+            let joint = joint.as_dmat4();
+            let abs_joint = abs(joint);
+            let (lo, hi) = (lo.as_dvec3(), hi.as_dvec3());
+            let point = lo.abs().max(hi.abs()).extend(1.0);
+            // Use at least 1 per input component here so zero vertex coordinates cannot hide matrix overflow.
+            let intermediate = abs_joint * point.max(DVec4::ONE);
+            if intermediate.max_element().max((abs_model * intermediate).max_element()) >= LIMIT { return None; }
+
+            let matrix = model * joint;
+            let center = matrix.transform_point3((lo + hi) * 0.5);
+            let half = (hi - lo) * 0.5;
+            let extent = (abs(matrix) * half.extend(0.0)).truncate();
+            let joint_point = abs_joint * point;
+            let magnitude = abs_model * joint_point;
+            // Account for subnormal inputs and results flushed in the matrix and vertex products.
+            let underflow = underflow_model * (point.element_sum() + 1.0)
+                + DVec4::splat(joint_point.element_sum())
+                + abs_model * (abs_joint * DVec4::new(1.0, 1.0, 1.0, 0.0));
+            let extent = extent + (magnitude * ROUNDING + underflow * UNDERFLOW).truncate();
+            // Rounding bounds blend with the same positive weights as the exact transformed boxes.
+            min = min.min(center - extent);
+            max = max.max(center + extent);
+            // A flushed weight itself can lose its whole contribution, independent of its normalized weight.
+            weight_underflow = weight_underflow.max(magnitude.truncate());
+        }
+
+        let center = ((min + max) * 0.5).as_vec3();
+        let center64 = center.as_dvec3();
+        let extent = ((center64 - min).max(max - center64) + weight_underflow * UNDERFLOW).as_vec3();
+        let extent = Vec3::from_array(extent.to_array().map(f32::next_up));
+        (center.is_finite() && extent.is_finite()).then_some((center, extent))
     }
 }
 
@@ -230,6 +284,13 @@ impl SkinPaletteBuffer {
         Some([start as u32, palette.len() as u32, 0, 0])
     }
 
+    /// Read the palette range returned by append for the current view.
+    pub(crate) fn resolved_matrices(&self, info: [u32; 4]) -> Option<&[SkinMatrixGpu]> {
+        let [start, count, _, _] = info;
+        if start == 0 || count == 0 { return None; }
+        self.matrices.get(start as usize..)?.get(..count as usize)
+    }
+
     pub(crate) fn upload(&mut self, gpu: &GpuDevice) {
         let count = self.matrices.len();
         if count == 1 && self.uploaded_identity {
@@ -276,6 +337,73 @@ mod tests {
         }
         palette[1].cols[2][0] = f32::NAN;
         assert!(bounds.transformed(model, &palette).is_none());
+    }
+
+    #[test]
+    fn shadow_bounds_enclose_tolerant_gpu_weights_and_ignore_unused_joints() {
+        let mesh = crate::primitives::create_quad_mesh(0.5);
+        let weights = [0.25, 0.745, 0.0, 0.0];
+        let vertices = [SkinVertexData { joints: [0, 1, 255, 0], weights }; 4];
+        let bounds = SkinBounds::from_stream(&mesh, bytemuck::cast_slice(&vertices), 3).unwrap();
+        let model = Mat4::from_scale(Vec3::new(-2.0, 3.0, 1.0)) * Mat4::from_rotation_y(0.7);
+        let tip = Mat4::from_translation(Vec3::new(4.0, -2.0, 1.0)) * Mat4::from_rotation_z(0.83);
+        let mut unused = SkinMatrixGpu::IDENTITY;
+        unused.cols[0][0] = f32::NAN;
+        let palette = [SkinMatrixGpu::IDENTITY, SkinMatrixGpu::from_mat4(tip), unused];
+        let (center, extent) = bounds.shadow_bounds(model, &palette).unwrap();
+        let world = model * (Mat4::IDENTITY * weights[0] + tip * weights[1]);
+        for vertex in &mesh.vertices {
+            let p = world * Vec3::from_array(vertex.position).extend(1.0);
+            let normalized = p.truncate().as_dvec3() / f64::from(p.w);
+            assert!((normalized - center.as_dvec3()).abs().cmple(extent.as_dvec3()).all());
+        }
+        assert!(bounds.shadow_bounds(model, &palette[..2]).is_none());
+    }
+
+    #[test]
+    fn shadow_bounds_cover_rounding_before_large_translations_cancel() {
+        let shift = 123_456_784.0_f32;
+        let palette = [SkinMatrixGpu::from_mat4(Mat4::from_translation(Vec3::X * shift)); 2];
+        let model = Mat4::from_translation(Vec3::X * -shift);
+        let mut mesh = crate::primitives::create_quad_mesh(0.5);
+        for vertex in &mut mesh.vertices { vertex.position[0] -= 8.0; }
+        let weights = [0.03, 0.97, 0.0, 0.0];
+        let vertices = [SkinVertexData { joints: [0, 1, 0, 0], weights }; 4];
+        let bounds = SkinBounds::from_stream(&mesh, bytemuck::cast_slice(&vertices), 2).unwrap();
+        let (center, extent) = bounds.shadow_bounds(model, &palette).unwrap();
+        // Keep both products rounded before adding, as in an unfused shader execution.
+        let rounded = std::hint::black_box(shift * weights[0]) + std::hint::black_box(shift * weights[1]);
+        assert_eq!(rounded - shift, 8.0);
+        for vertex in &mesh.vertices {
+            let p = Vec3::from_array(vertex.position) + Vec3::X * (rounded - shift);
+            assert!((p - center).abs().cmple(extent).all());
+        }
+    }
+
+    #[test]
+    fn shadow_bounds_keep_rounding_local_to_each_joint() {
+        let bounds = SkinBounds(vec![(Vec3::splat(-0.5), Vec3::splat(0.5)); 2].into());
+        let remote = SkinMatrixGpu::from_mat4(Mat4::from_translation(Vec3::X * 1_000_000.0));
+        let (center, extent) = bounds.shadow_bounds(Mat4::IDENTITY, &[SkinMatrixGpu::IDENTITY, remote]).unwrap();
+        let lower = f64::from(center.x) - f64::from(extent.x);
+        assert!((-0.6..=-0.5).contains(&lower), "{lower}");
+    }
+
+    #[test]
+    fn shadow_bounds_fall_back_when_projection_or_overflow_is_unbounded() {
+        let bounds = SkinBounds(vec![(Vec3::ZERO, Vec3::ONE)].into());
+        let mut projective = Mat4::IDENTITY;
+        projective.x_axis.w = 0.25;
+        assert!(bounds.shadow_bounds(projective, &[SkinMatrixGpu::IDENTITY]).is_none());
+        assert!(bounds.shadow_bounds(Mat4::IDENTITY, &[SkinMatrixGpu::from_mat4(projective)]).is_none());
+        let mut invalid = SkinMatrixGpu::IDENTITY;
+        invalid.cols[0][0] = f32::NAN;
+        assert!(bounds.shadow_bounds(Mat4::IDENTITY, &[invalid]).is_none());
+        let extreme = Mat4::from_scale(Vec3::splat(f32::MAX));
+        let joint = SkinMatrixGpu::from_mat4(Mat4::from_scale(Vec3::splat(2.0)));
+        assert!(bounds.shadow_bounds(extreme, &[joint]).is_none());
+        let empty = SkinBounds(vec![(Vec3::splat(f32::INFINITY), Vec3::splat(f32::NEG_INFINITY))].into());
+        assert!(empty.shadow_bounds(Mat4::IDENTITY, &[SkinMatrixGpu::IDENTITY]).is_none());
     }
 
     #[test]
