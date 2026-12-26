@@ -269,6 +269,39 @@ fn gpu_profiler_all_zero_readback_drops_once_and_keeps_frame_and_statistics() {
 }
 
 #[test]
+fn gpu_profiler_uniform_multi_pass_readback_drops_only_that_frame() {
+    let mut session = Session { recording: true, ..Default::default() };
+    let mut io = MockTimestampBackend::default();
+    let first = record(&mut session, 501, 10.0, 7);
+    let next = record(&mut session, 504, 10.0, 3);
+    for no in [501, 504] {
+        let row = session.history.as_mut().unwrap().frame_mut(no).unwrap();
+        row.passes[0].timing = GpuPassTiming::UnsupportedOnBackend;
+    }
+    io.ready(first, &[[10_000, 10_000]; 6]);
+    io.ready(next, &[[20_000, 20_000], [30_000, 130_000]]);
+    session.harvest(507, &mut io);
+
+    let dropped = frame(&session, 501);
+    assert_eq!(dropped.gpu_state, FrameGpuState::Dropped(GpuDropReason::AnomalousCounterDelta));
+    assert_eq!(dropped.passes[0].timing, GpuPassTiming::UnsupportedOnBackend);
+    assert!(dropped.passes.iter().skip(1).all(|pass| pass.timing == GpuPassTiming::Unavailable));
+    assert_eq!((session.counters.anomalous_counter_frames, session.counters.completed_gpu_frames, session.latest), (1, 1, Some(504)));
+    assert_eq!(session.history.as_ref().unwrap().window(None).valid_count, 1);
+    close_to(report(&session, 504).gpu_frame_span_ms, 1.0);
+    let ready = frame(&session, 504);
+    assert_eq!(ready.passes[0].timing, GpuPassTiming::UnsupportedOnBackend);
+    assert_eq!(ready.passes[1].gpu_ms(), Some(0.0));
+    assert_eq!(ready.passes[2].gpu_ms(), Some(1.0));
+
+    let single = summarize_gpu_frame(&[[10_000, 10_000]], 10.0, 1).unwrap();
+    let distinct = summarize_gpu_frame(&[[10_000, 10_000], [20_000, 20_000]], 10.0, 2).unwrap();
+    assert_eq!(single.gpu_frame_span_ms, Some(0.0));
+    assert_eq!(distinct.gpu_frame_span_ms, Some(0.0));
+    assert_eq!(distinct.gpu_envelope_span_ms, Some(0.1));
+}
+
+#[test]
 fn gpu_profiler_ut06_nearest_rank_excludes_missing_samples() {
     let mut session = Session::default();
     for i in 0..20u64 {

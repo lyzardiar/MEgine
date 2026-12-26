@@ -63,8 +63,10 @@ pub fn summarize_gpu_frame(pairs: &[[u64; 2]], period_ns: f32, total_passes: u32
         return Ok(report);
     };
     if pairs.len() > MAX_TIMESTAMP_PASSES as usize { return Err(AnomalousCounterDelta); }
-    // A nonempty all-zero readback has no usable clock data.
-    if *first == [0, 0] && pairs.iter().all(|&pair| pair == [0, 0]) { return Err(AnomalousCounterDelta); }
+    // All-zero readbacks and multi-pass readbacks stuck on one tick carry no usable timing.
+    if first[0] == first[1] && (first[0] == 0 || pairs.len() > 1) && pairs[1..].iter().all(|pair| pair == first) {
+        return Err(AnomalousCounterDelta);
+    }
     let mut storage = [(0i128, 0i128); MAX_TIMESTAMP_PASSES as usize];
     let intervals = &mut storage[..pairs.len()];
     let mut sum = 0i128;
