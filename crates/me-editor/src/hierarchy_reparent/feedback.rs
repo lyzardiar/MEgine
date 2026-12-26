@@ -1,11 +1,11 @@
 use super::{Drop, nearest_group, parent_of};
 use crate::{kit, state::EditorState, theme_ext::{hex, pk}};
 use me_app::App;
-use me_ecs::{Entity, HierarchyOrder, World, WorldTransform, tilemap::Tilemap};
+use me_ecs::{Entity, HierarchyOrder, ParentEntity, World, WorldTransform, tilemap::Tilemap};
 use me_render::{SortingGroup, SpriteRenderer, sorting_layer_rank, world_sort_key};
-use me_scene::SceneName;
+use me_scene::{SceneActive, SceneName, UiCanvas};
 use me_ui::{Align, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, hash_map::Entry};
 
 #[derive(Clone, Copy)]
 enum Role { Root, Local, Escape, Disabled, Leaf }
@@ -52,6 +52,7 @@ struct Rail {
 
 #[derive(Default)]
 pub(crate) struct GroupRow {
+    pub(crate) active: bool,
     badge: Option<(Role, String, String, i32)>,
     rails: Vec<Rail>,
     transform_refs: Vec<usize>,
@@ -66,57 +67,52 @@ type Cohort = (Option<Entity>, i32, i32, i32);
 type Ranked = (Entity, u32, bool);
 
 impl GroupRows {
-    pub fn collect(app: &App, state: &EditorState, entities: impl IntoIterator<Item = Entity>) -> Self {
+    pub fn collect(app: &App, state: &EditorState, candidates: &[Entity], visible: impl Iterator<Item = Entity>, next: Option<Entity>) -> Self {
+        let mut visible = visible.peekable();
+        let mut rows = HashMap::new();
+        if visible.peek().is_none() { return Self(rows); }
+
         let world = &app.world;
         let hovered = row_entity(&state.hovered);
         let filtered = !state.hierarchy_search.trim().is_empty();
-        let mut rows = HashMap::new();
+        let has_groups = world.component_id::<SortingGroup>().is_some_and(|id| world.archetypes().iter().any(|a| !a.is_empty() && a.contains(id)));
         let mut cohorts: HashMap<Cohort, Vec<Ranked>> = HashMap::new();
-        for e in entities {
+        let mut ancestry = RankAncestry::default();
+        for e in visible {
             let group = world.get::<SortingGroup>(e);
-            let drawable = draw_layer(world, e);
-            let ancestors = ancestors(world, e);
-            let scope = ancestors.iter().rev().find(|(_, group)| group.is_some_and(|g| g.enabled)).map(|(e, _)| *e);
-            let escape = group.is_some_and(|g| g.enabled && g.sort_at_root);
-            let badge = if let Some(g) = group {
-                let role = if !g.enabled { Role::Disabled } else if escape { Role::Escape } else if scope.is_some() { Role::Local } else { Role::Root };
-                Some((role, g.sorting_layer.as_str(), g.order_in_layer, g.enabled))
-            } else {
-                drawable.map(|(layer, order, enabled)| (Role::Leaf, layer, order, enabled))
-            };
-            let active = EditorState::is_entity_active(app, e);
-            let mut row = GroupRow { escape, owner: scope.map(|e| name(world, e)), ..GroupRow::default() };
-            if let Some((role, layer, order, _)) = badge {
-                row.badge = Some((role, layer.into(), layer_code(layer).into(), order));
+            let context = ancestry.get(world, e);
+            let drawable = drawable(world, e).filter(|_| context.map_or_else(|| crate::canvas_ops::canvas_ancestor(world, e).is_none(), |context| !context.in_canvas));
+            let ancestors = if has_groups && !filtered { ancestors(world, e) } else { Vec::new() };
+            let scope = if has_groups && filtered { ancestry.scope(world, e) }
+                else { ancestors.iter().rev().find(|(_, group)| group.is_some_and(|g| g.enabled)).map(|(e, _)| *e) };
+            let mut row = GroupRow::for_entity(group, ancestors, context.is_some_and(|context| context.active));
+            if let Some(g) = group {
+                let role = if !g.enabled { Role::Disabled } else if row.escape { Role::Escape } else if scope.is_some() { Role::Local } else { Role::Root };
+                row.badge = Some((role, g.sorting_layer.clone(), layer_code(&g.sorting_layer).into(), g.order_in_layer));
+            } else if let Some((layer, order, _)) = drawable {
+                row.badge = Some((Role::Leaf, layer.into(), layer_code(layer).into(), order));
+                if filtered { row.owner = scope.map(|owner| name(world, owner)); }
             }
-            let keys = group.filter(|g| g.enabled).map(|g| (g.sorting_layer.as_str(), g.order_in_layer, true))
-                .into_iter().chain(drawable.filter(|(_, _, enabled)| *enabled).map(|(layer, order, _)| (layer, order, false)));
-            for (layer, order, is_group) in keys {
-                let z = world.get::<WorldTransform>(e).map_or(0.0, |t| t.to_mat4().w_axis.z);
-                if active && z.is_finite() {
-                    let (layer, order, z, h) = world_sort_key(layer, order, z, e, world.get::<HierarchyOrder>(e));
-                    let scope = if is_group && escape { None } else if !is_group && group.is_some_and(|g| g.enabled) { Some(e) } else { scope };
-                    cohorts.entry((scope, layer, order, z)).or_default().push((e, h, is_group));
+            if row.active {
+                for (key, member) in rank_entries(world, e, group, drawable, || scope).into_iter().flatten() {
+                    cohorts.entry(key).or_default().push(member);
                 }
-            }
-            // Escape drops outer sorting rails for its whole subtree, while the hierarchy indentation remains.
-            if !filtered {
-                let mut local_depth = 0;
-                for (i, (ancestor, group)) in ancestors.into_iter().enumerate() {
-                    let Some(group) = group else { continue };
-                    if group.enabled && group.sort_at_root {
-                        row.transform_refs.extend(row.rails.drain(..).map(|rail| rail.depth));
-                        local_depth = 0;
-                    }
-                    let color = if !active || !group.enabled { pk::MUTED }
-                        else if group.sort_at_root { pk::IC_LIGHT }
-                        else { [pk::IC_IMAGE, pk::INFO, pk::IC_MESH][local_depth.min(2)] };
-                    row.rails.push(Rail { depth: i + 1, group: ancestor, color, disabled: !group.enabled && active });
-                    if group.enabled { local_depth += 1; }
-                }
-                if escape { row.rails.clear(); }
             }
             rows.insert(e, row);
+        }
+        // A visible badge ranks against all matching candidates, including hidden descendants.
+        if !cohorts.is_empty() {
+            for &e in candidates {
+                if rows.contains_key(&e) { continue; }
+                let group = world.get::<SortingGroup>(e).filter(|g| g.enabled);
+                let drawable = drawable(world, e).filter(|(_, _, enabled)| *enabled);
+                if group.is_none() && drawable.is_none() { continue; }
+                let Some(context) = ancestry.get(world, e).filter(|context| context.active) else { continue; };
+                let drawable = drawable.filter(|_| !context.in_canvas);
+                for (key, member) in rank_entries(world, e, group, drawable, || has_groups.then(|| ancestry.scope(world, e)).flatten()).into_iter().flatten() {
+                    if let Some(members) = cohorts.get_mut(&key) { members.push(member); }
+                }
+            }
         }
         for ((parent, _, _, _), members) in &mut cohorts {
             if members.len() < 2 { continue; }
@@ -127,17 +123,91 @@ impl GroupRows {
                 if let Some(row) = rows.get_mut(e) && (*is_group || row.rank.is_none()) { row.rank = Some((i + 1, members.len(), reveal)); }
             }
         }
+        // The last visible rail still needs the next row's group membership and escape state.
+        if has_groups && !filtered && let Some(e) = next {
+            rows.entry(e).or_insert_with(|| GroupRow::for_entity(world.get::<SortingGroup>(e), ancestors(world, e), ancestry.get(world, e).is_some_and(|context| context.active)));
+        }
         Self(rows)
     }
 
     pub fn row(&self, entity: Entity) -> Option<&GroupRow> { self.0.get(&entity) }
 }
 
-fn ancestors(world: &World, e: Entity) -> Vec<(Entity, Option<&SortingGroup>)> {
+#[derive(Clone, Copy)]
+struct RankContext {
+    active: bool,
+    group: Option<Entity>,
+    in_canvas: bool,
+}
+
+#[derive(Default)]
+struct RankAncestry {
+    resolved: HashMap<Entity, Option<RankContext>>,
+    path: Vec<(Entity, RankContext)>,
+}
+
+impl RankAncestry {
+    fn get(&mut self, world: &World, mut entity: Entity) -> Option<RankContext> {
+        let root = RankContext { active: true, group: None, in_canvas: false };
+        let mut context = loop {
+            // A repeated unresolved entry marks a cycle. Cyclic entities cannot enter a rank.
+            match self.resolved.entry(entity) {
+                Entry::Occupied(entry) => break *entry.get(),
+                Entry::Vacant(entry) => { entry.insert(None); }
+            }
+            let Ok(node) = world.get_entity(entity) else {
+                let missing = RankContext { active: false, ..root };
+                self.resolved.insert(entity, Some(missing));
+                break Some(missing);
+            };
+            self.path.push((entity, RankContext {
+                active: node.get::<SceneActive>().is_none_or(|active| active.0),
+                group: node.get::<SortingGroup>().filter(|group| group.enabled).map(|_| entity),
+                in_canvas: node.get::<UiCanvas>().is_some(),
+            }));
+            let Some(parent) = node.get::<ParentEntity>() else { break Some(root); };
+            entity = parent.0;
+        };
+        for (entity, local) in self.path.drain(..).rev() {
+            if let Some(parent) = &mut context {
+                parent.active &= local.active;
+                parent.group = local.group.or(parent.group);
+                parent.in_canvas |= local.in_canvas;
+                self.resolved.insert(entity, context);
+            }
+        }
+        context
+    }
+
+    fn scope(&mut self, world: &World, entity: Entity) -> Option<Entity> {
+        let parent = parent_of(world, entity)?;
+        self.get(world, parent).map_or_else(|| nearest_group(world, entity), |context| context.group)
+    }
+}
+
+fn rank_entries(world: &World, e: Entity, group: Option<&SortingGroup>, drawable: Option<(&str, i32, bool)>, scope: impl FnOnce() -> Option<Entity>) -> [Option<(Cohort, Ranked)>; 2] {
+    let group = group.filter(|g| g.enabled);
+    let drawable = drawable.filter(|(_, _, enabled)| *enabled);
+    if group.is_none() && drawable.is_none() { return [None, None]; }
+    let z = world.get::<WorldTransform>(e).map_or(0.0, |t| t.to_mat4().w_axis.z);
+    if !z.is_finite() { return [None, None]; }
+    let scope = group.is_none_or(|g| !g.sort_at_root).then(scope).flatten();
+    let rank = |layer, order_in_layer, is_group, parent| {
+        let (layer, order, z, h) = world_sort_key(layer, order_in_layer, z, e, world.get::<HierarchyOrder>(e));
+        ((parent, layer, order, z), (e, h, is_group))
+    };
+    let group_rank = group.map(|g| rank(g.sorting_layer.as_str(), g.order_in_layer, true, if g.sort_at_root { None } else { scope }));
+    let drawable_rank = drawable.map(|(layer, order, _)| rank(layer, order, false, group.map(|_| e).or(scope)));
+    [group_rank, drawable_rank]
+}
+
+fn ancestors(world: &World, entity: Entity) -> Vec<(Entity, Option<&SortingGroup>)> {
     let mut result = Vec::new();
-    let mut cursor = parent_of(world, e);
+    let mut seen = HashSet::new();
+    let mut cursor = parent_of(world, entity);
     for _ in 0..world.entities().len() {
         let Some(e) = cursor else { break };
+        if !seen.insert(e) { break; }
         result.push((e, world.get::<SortingGroup>(e)));
         cursor = parent_of(world, e);
     }
@@ -145,11 +215,14 @@ fn ancestors(world: &World, e: Entity) -> Vec<(Entity, Option<&SortingGroup>)> {
     result
 }
 
+fn drawable(world: &World, e: Entity) -> Option<(&str, i32, bool)> {
+    if let Some(s) = world.get::<SpriteRenderer>(e) { Some((s.sorting_layer.as_str(), s.order_in_layer, s.enabled)) }
+    else if let Some(t) = world.get::<Tilemap>(e) { Some((t.sorting_layer.as_str(), t.order_in_layer, t.enabled)) }
+    else { let p = world.get::<me_vfx::ParticleSystem2D>(e)?; Some((p.sorting_layer.as_str(), p.order_in_layer, p.enabled)) }
+}
+
 fn draw_layer(world: &World, e: Entity) -> Option<(&str, i32, bool)> {
-    let item = if let Some(s) = world.get::<SpriteRenderer>(e) { (s.sorting_layer.as_str(), s.order_in_layer, s.enabled) }
-        else if let Some(t) = world.get::<Tilemap>(e) { (t.sorting_layer.as_str(), t.order_in_layer, t.enabled) }
-        else { let p = world.get::<me_vfx::ParticleSystem2D>(e)?; (p.sorting_layer.as_str(), p.order_in_layer, p.enabled) };
-    crate::canvas_ops::canvas_ancestor(world, e).is_none().then_some(item)
+    drawable(world, e).filter(|_| crate::canvas_ops::canvas_ancestor(world, e).is_none())
 }
 
 fn row_entity(hit: &str) -> Option<Entity> {
@@ -166,6 +239,26 @@ fn name(world: &World, e: Entity) -> String {
 }
 
 impl GroupRow {
+    fn for_entity(group: Option<&SortingGroup>, ancestors: Vec<(Entity, Option<&SortingGroup>)>, active: bool) -> Self {
+        let escape = group.is_some_and(|g| g.enabled && g.sort_at_root);
+        let mut row = Self { active, escape, ..Self::default() };
+        let mut local_depth = 0;
+        for (i, (ancestor, group)) in ancestors.into_iter().enumerate() {
+            let Some(group) = group else { continue };
+            if group.enabled && group.sort_at_root {
+                row.transform_refs.extend(row.rails.drain(..).map(|rail| rail.depth));
+                local_depth = 0;
+            }
+            let color = if !active || !group.enabled { pk::MUTED }
+                else if group.sort_at_root { pk::IC_LIGHT }
+                else { [pk::IC_IMAGE, pk::INFO, pk::IC_MESH][local_depth.min(2)] };
+            row.rails.push(Rail { depth: i + 1, group: ancestor, color, disabled: !group.enabled && active });
+            if group.enabled { local_depth += 1; }
+        }
+        if escape { row.rails.clear(); }
+        row
+    }
+
     pub fn has_badge(&self) -> bool { self.badge.is_some() }
 
     pub fn draw_rails(&self, tree: &mut UiTree, id: &str, indent: UiNodeId, depth: usize, layout: RowLayout, next: Option<&Self>) {

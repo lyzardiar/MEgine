@@ -127,13 +127,16 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let flat = hierarchy_order::rows(&app.world, state, &entities);
     let body_h = (h - hdr_h - TOOLBAR_H - refs_h).max(0.0);
     let viewport = hierarchy_scroll::Viewport::new(state, &flat, w, body_h);
-    let groups = GroupRows::collect(app, state, entities.iter().copied());
+    let visible_rows = flat.iter().enumerate().skip(viewport.start).take(viewport.visible);
+    let visible_entities = visible_rows.clone().filter_map(|(_, row)| row.entity);
+    let has_entity_rows = visible_entities.clone().next().is_some();
+    let next = flat.get(viewport.start.saturating_add(viewport.visible)).and_then(|row| row.entity);
+    let groups = GroupRows::collect(app, state, &entities, visible_entities.clone(), next);
     let layout = RowLayout::new(viewport.row_width);
-    let row_templates = crate::inspector_virtual_list::templates(&app.world);
-    // Badge and icon lookups scale with the rendered rows, including one overscan row.
-    for e in flat.iter().skip(viewport.start).take(viewport.visible).filter_map(|row| row.entity) {
+    let row_templates = has_entity_rows.then(|| crate::inspector_virtual_list::templates(&app.world)).unwrap_or_default();
+    for e in visible_entities {
         let name = hierarchy_search::entity_name(&app.world, e);
-        let active = EditorState::is_entity_active(app, e);
+        let active = groups.row(e).is_some_and(|row| row.active);
         let cam = app.world.get::<Camera3D>(e);
         let sun = app.world.get::<DirectionalLight>(e).is_some();
         let pt = app.world.get::<PointLight>(e).is_some() || app.world.get::<me_render::SpotLight>(e).is_some();
@@ -199,7 +202,7 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         format!("{} selected", state.selected_entities().len())
     } else { entities.len().to_string() };
 
-    for (index, entry) in flat.iter().enumerate().skip(viewport.start).take(viewport.visible) {
+    for (index, entry) in visible_rows {
         let row = match entry.entity {
             None => build_scene_root_row(tree, state, &scene_label, &count_badge, viewport.row_width),
             Some(e) => {

@@ -215,3 +215,141 @@ fn hierarchy_search_flat_results_do_not_fold_or_jump_visible_rows() {
     let tree = editor.tree(168.0, 0.75);
     assert!(find_named_rect(&tree, &format!("EntityRow_{}", rows[7].to_bits())).is_some());
 }
+
+#[test]
+fn hierarchy_viewport_keeps_a_folded_sort_peer_and_the_next_rail() {
+    use me_ecs::{HierarchyOrder, SiblingIndex};
+    use me_ui::WidgetKind;
+
+    let mut editor = Editor::new();
+    let group = editor.app.world.spawn((SortingGroup::default(), SiblingIndex(0))).id();
+    let front = editor.app.world.spawn((ParentEntity(group), SiblingIndex(0), HierarchyOrder(0), SpriteRenderer::default())).id();
+    let folder = editor.app.world.spawn((LocalTransform::IDENTITY, ParentEntity(group), SiblingIndex(1))).id();
+    let peer = editor.app.world.spawn((ParentEntity(folder), HierarchyOrder(1), SpriteRenderer::default())).id();
+    editor.state.collapsed_nodes.insert(folder.to_bits());
+    editor.state.selected = Some(peer);
+    let front_id = format!("EntityRow_{}", front.to_bits());
+    let folder_id = format!("EntityRow_{}", folder.to_bits());
+    let rail = format!("{front_id}::rail_1");
+    let rank = format!("{front_id}::tie_rank");
+
+    let tree = editor.tree(344.0, 2.0);
+    assert_eq!(editor.state.visible_hier_order.borrow().as_slice(), &[group, front, folder]);
+    assert!(!tree.iter().any(|(_, n)| n.name == folder_id));
+    assert_eq!(tree.iter().find(|(_, n)| n.name == rail).unwrap().1.style.height, Some(ROW_H));
+    assert!(tree.iter().any(|(_, n)| n.name == rank && matches!(&n.kind, WidgetKind::Label { text, .. } if text == "#1/2 ↓")));
+
+    let is_ranked = |editor: &mut Editor| editor.tree(344.0, 2.0).iter().any(|(_, n)| n.name == rank);
+    editor.state.hidden_entities.insert(peer.to_bits());
+    assert!(is_ranked(&mut editor));
+    editor.app.world.entity_mut(folder).insert(me_scene::SceneActive(false));
+    assert!(!is_ranked(&mut editor));
+    editor.app.world.entity_mut(folder).remove::<me_scene::SceneActive>();
+    editor.app.world.get_mut::<SpriteRenderer>(peer).unwrap().enabled = false;
+    assert!(!is_ranked(&mut editor));
+    editor.app.world.get_mut::<SpriteRenderer>(peer).unwrap().enabled = true;
+    editor.app.world.entity_mut(folder).insert(SortingGroup::default());
+    assert!(!is_ranked(&mut editor));
+    editor.app.world.get_mut::<SortingGroup>(folder).unwrap().enabled = false;
+    assert!(is_ranked(&mut editor));
+    editor.app.world.entity_mut(folder).insert(me_scene::UiCanvas::default());
+    assert!(!is_ranked(&mut editor));
+    editor.app.world.entity_mut(folder).remove::<me_scene::UiCanvas>();
+    assert!(is_ranked(&mut editor));
+
+    editor.app.world.entity_mut(folder).remove::<ParentEntity>();
+    let tree = editor.tree(344.0, 2.0);
+    assert!(!tree.iter().any(|(_, n)| n.name == rank));
+    assert_eq!(tree.iter().find(|(_, n)| n.name == rail).unwrap().1.style.height, Some(13.0));
+
+    editor.app.world.entity_mut(peer).insert((ParentEntity(group), SiblingIndex(1)));
+    assert!(editor.tree(344.0, 2.0).iter().any(|(_, n)| n.name == rank));
+    editor.app.world.despawn(peer);
+    assert!(!editor.tree(344.0, 2.0).iter().any(|(_, n)| n.name == rank));
+}
+
+#[test]
+fn hierarchy_search_lists_cycle_members_without_sort_ranks() {
+    let mut editor = Editor::new();
+    let a = editor.app.world.spawn((SortingGroup::default(), SceneName("Cycle A".into()))).id();
+    let b = editor.app.world.spawn((SortingGroup::default(), SceneName("Cycle B".into()), ParentEntity(a))).id();
+    editor.app.world.entity_mut(a).insert(ParentEntity(b));
+    let front = editor.app.world.spawn((SceneName("Cycle Sprite A".into()), ParentEntity(b), SpriteRenderer::default())).id();
+    let peer = editor.app.world.spawn((SceneName("Cycle Sprite B".into()), ParentEntity(b), SpriteRenderer::default())).id();
+    let front_rank = format!("EntityRow_{}::tie_rank", front.to_bits());
+    let tree = editor.tree(344.0, 8.0);
+    assert!(editor.state.visible_hier_order.borrow().is_empty());
+    assert!(!tree.iter().any(|(_, n)| n.name.starts_with("EntityRow_")));
+
+    editor.state.hierarchy_search = "Cycle".into();
+    editor.state.selected = Some(b);
+    let tree = editor.tree(344.0, 8.0);
+    assert_eq!(editor.state.visible_hier_order.borrow().as_slice(), &[a, b, front, peer]);
+    assert!(!tree.iter().any(|(_, n)| n.name.ends_with("::tie_rank")));
+    assert!(!EditorState::is_entity_active(&editor.app, a));
+    editor.app.world.entity_mut(a).remove::<ParentEntity>();
+    assert!(EditorState::is_entity_active(&editor.app, b));
+    editor.state.hierarchy_search.clear();
+    let tree = editor.tree(344.0, 8.0);
+    assert_eq!(editor.state.visible_hier_order.borrow().as_slice(), &[a, b, front, peer]);
+    assert!(tree.iter().any(|(_, n)| n.name == front_rank));
+}
+
+#[test]
+#[ignore = "manual CPU timing"]
+fn hierarchy_profiler_cpu_timing() {
+    use std::{hint::black_box, time::Instant};
+
+    fn measure(editor: &mut Editor, case: &str, drag: bool) {
+        const WARMUP: usize = 8;
+        const SAMPLES: usize = 41;
+        let mut timings = Vec::with_capacity(SAMPLES);
+        for sample in 0..WARMUP + SAMPLES {
+            let start = Instant::now();
+            let mut tree = UiTree::new();
+            let root = build_hierarchy_pane(&mut tree, &mut editor.app, &editor.state, 344.0, 560.0);
+            if drag {
+                tree.set_root(root);
+                tree.compute_layout(344.0, 560.0);
+                assert!(crate::hierarchy_reparent::overlay(&mut tree, root, &editor.state, &editor.app, [344.0, 560.0]));
+            }
+            black_box(&tree);
+            let elapsed = start.elapsed().as_micros();
+            if sample >= WARMUP { timings.push(elapsed); }
+        }
+        timings.sort_unstable();
+        println!("hierarchy_cpu {case} n={SAMPLES} median_us={} p95_us={}", timings[SAMPLES / 2], timings[(SAMPLES * 95).div_ceil(100) - 1]);
+    }
+
+    let mut wide = Editor::new();
+    for _ in 0..20_000 {
+        wide.app.world.spawn(LocalTransform::IDENTITY);
+    }
+    wide.state.collapsed_nodes.insert(SCENE_ROOT_KEY);
+    measure(&mut wide, "wide_root_collapsed", false);
+    wide.state.collapsed_nodes.clear();
+    measure(&mut wide, "wide_expanded", false);
+
+    let mut deep = Editor::new();
+    let source = deep.app.world.spawn(LocalTransform::IDENTITY).id();
+    let group = deep.app.world.spawn(SortingGroup::default()).id();
+    for _ in 0..64 {
+        let mut parent = group;
+        for _ in 0..80 {
+            parent = deep.app.world.spawn((ParentEntity(parent), SpriteRenderer::default())).id();
+        }
+    }
+    deep.state.selected = Some(group);
+    deep.state.collapsed_nodes.insert(group.to_bits());
+    measure(&mut deep, "deep_group_collapsed", false);
+    deep.state.collapsed_nodes.clear();
+    measure(&mut deep, "deep_group_expanded", false);
+
+    crate::hierarchy_reparent::begin(&mut deep.state, &mut deep.app, source);
+    let tree = deep.tree(344.0, (560.0 - TOOLBAR_H) / ROW_H);
+    let target = find_named_rect(&tree, &format!("EntityRow_{}", group.to_bits())).expect("group row");
+    let cursor = [target.x + target.width / 2.0, target.y + target.height / 2.0];
+    crate::hierarchy_reparent::track(&tree, &mut deep.state, &deep.app, cursor);
+    assert_eq!(deep.state.hier_drop_target, Some(group.to_bits()));
+    measure(&mut deep, "deep_group_drag_preview", true);
+}

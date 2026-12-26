@@ -21,7 +21,9 @@ fn issue(slot: &'static str, message: impl Into<String>, warning: bool, actions:
 fn entities(world: &World) -> impl Iterator<Item = Entity> + '_ { world.archetypes().iter().flat_map(|a| a.entities()).map(|e| e.id()) }
 
 pub(crate) fn templates(world: &World) -> HashSet<Entity> {
-    entities(world).filter_map(|owner| {
+    let Some(component) = world.component_id::<UiVirtualList>() else { return HashSet::new(); };
+    world.archetypes().iter().filter(|a| a.contains(component)).flat_map(|a| a.entities()).filter_map(|entity| {
+        let owner = entity.id();
         let target = world.get::<UiVirtualList>(owner)?.row_template.resolve(world)?;
         let canvas = canvas_ancestor(world, owner)?;
         (canvas_ancestor(world, target) == Some(canvas)).then_some(target)
