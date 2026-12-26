@@ -246,7 +246,7 @@ fn corrupt_mscene_preserves_play_session_and_mixer() {
     state.new_2d_scene(&mut app);
     state.enter_play_mode_with(&mut app, |_, _, _| Ok(()));
     assert!(state.is_playing);
-    let play_entity = app.world.spawn((me_scene::SceneName("Play-only entity".into()),));
+    let play_entity = app.world.spawn((me_scene::SceneName("Play-only entity".into()),)).id();
     assert!(state.mixer.add_snapshot().unwrap());
     let snapshot = state.mixer.selected;
     assert_ne!(snapshot, state.mixer.asset.default_snapshot);
