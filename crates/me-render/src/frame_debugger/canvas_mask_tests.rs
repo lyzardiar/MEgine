@@ -13,6 +13,31 @@ fn stencil_pixel(depth: usize) -> [u8; 4] {
 }
 
 #[test]
+fn frame_debugger_skips_canvas_pass_when_empty_effect_is_rejected() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, ..Default::default() }).unwrap();
+    let mut renderer = SceneRenderer::new(gpu, FORMAT);
+    let mut world = me_ecs::World::new();
+    let scene = ortho_scene(&mut world);
+    let effect = OrderedPrimitive::CanvasEffect(Arc::new(CanvasEffect {
+        origin: [0.0; 2], size: [8, 8], paint_to_grid: Mat4::IDENTITY, source: Vec::new(), shadow: None, outline: None,
+    }));
+
+    let canvas = CanvasDraw { primitives: std::slice::from_ref(&effect), glyph_atlas: None };
+    let empty = renderer.capture_frame_debug(capture_input(&scene, canvas), None).unwrap();
+    assert!(!empty.report().passes.iter().any(|pass| pass.pass_label == "canvas_overlay_2d"));
+    assert_contiguous(empty.report());
+
+    let primitives = [effect, OrderedPrimitive::Quad(solid([0.0, 0.0, 8.0, 8.0], [1.0; 4]))];
+    let canvas = CanvasDraw { primitives: &primitives, glyph_atlas: None };
+    let visible = renderer.capture_frame_debug(capture_input(&scene, canvas), None).unwrap();
+    assert_contiguous(visible.report());
+    let pass = visible.report().passes.iter().find(|pass| pass.pass_label == "canvas_overlay_2d").unwrap();
+    if matches!(visible.report().gpu_timing_mode, GpuTimingMode::Hardware { .. }) {
+        assert!(pass.gpu_time_ms.is_some());
+    }
+}
+
+#[test]
 fn canvas_stencil8_orders_masks_and_inspects_replay_without_color_side_effects() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { enable_validation: true, disable_timestamp_query: true, ..Default::default() }).unwrap();
     let mut renderer = SceneRenderer::new(gpu.clone(), FORMAT);

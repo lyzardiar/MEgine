@@ -59,9 +59,14 @@ pub(super) fn clear_target(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, 
     if let Some(debug) = debug { debug.end_pass(gpu, encoder, &info); }
 }
 
-struct QuadTrace<'a> { debug: &'a mut dyn FrameDebug3d, stage: &'static str }
+struct QuadTrace<'a, 'pass, 'view> { debug: &'a mut dyn FrameDebug3d, info: &'pass DebugPass<'view>, stage: &'static str, began: bool }
 
-impl OrderedDrawObserver for QuadTrace<'_> {
+impl OrderedDrawObserver for QuadTrace<'_, '_, '_> {
+    fn begin_pass(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>> {
+        self.began = true;
+        self.debug.begin_pass(self.info)
+    }
+
     fn captures_draw_events(&self) -> bool { self.debug.captures_draw_events() }
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool {
         self.debug.ordered_draw(self.stage, draw);
@@ -73,12 +78,9 @@ pub(crate) fn ordered_pass(gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, 
     stage: &'static str, run: &mut dyn for<'a> FnMut(&mut wgpu::CommandEncoder, Option<OrderedPassTrace<'a>>) -> OrderedQuadStats,
 ) -> OrderedQuadStats {
     let Some(debug) = debug.as_deref_mut() else { return run(encoder, None); };
-    let query = debug.begin_pass(info).map(|writes| (writes.query_set.clone(), writes.beginning_of_pass_write_index, writes.end_of_pass_write_index));
-    let writes = query.as_ref().map(|(query_set, begin, end)| wgpu::RenderPassTimestampWrites {
-        query_set, beginning_of_pass_write_index: *begin, end_of_pass_write_index: *end,
-    });
-    let stats = run(encoder, Some(OrderedPassTrace { label: info.label, writes, draws: &mut QuadTrace { debug, stage } }));
-    debug.end_pass(gpu, encoder, info);
+    let mut trace = QuadTrace { debug, info, stage, began: false };
+    let stats = run(encoder, Some(OrderedPassTrace { label: info.label, writes: None, draws: &mut trace }));
+    if trace.began { trace.debug.end_pass(gpu, encoder, info); }
     stats
 }
 

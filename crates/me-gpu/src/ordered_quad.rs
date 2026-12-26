@@ -2,7 +2,7 @@
 
 use crate::draw_truncate::OrderedQuadDebugSource;
 use crate::lightmap_2d::{DIRECTIONAL_BASIS_WGSL, white_lightmap};
-use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_debug};
+use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_attachment, begin_quad_pass_with_debug};
 use crate::projected_quad::{ProjectedQuad, ProjectedTriangle, WorldProjectedTriangle};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrderedDrawObserver, OrderedParticleQuad2D, OrderedQuadKind, OrderedQuadSource};
 use bytemuck::{Pod, Zeroable};
@@ -538,8 +538,7 @@ impl OrderedQuadRenderer {
         if frame.quads.is_empty() && frame.clear.is_none() {
             return OrderedQuadStats::default();
         }
-        let (label, writes, mut observer) = trace_parts(trace);
-        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
+        let (mut pass, label, mut observer) = begin_traced_quad_pass(encoder, frame.target, frame.clear, None, trace);
         if frame.quads.is_empty() {
             return OrderedQuadStats::default();
         }
@@ -606,11 +605,19 @@ fn effect_texture_binding(binding: u32) -> wgpu::BindGroupLayoutEntry {
         ty: wgpu::BindingType::Texture { sample_type: wgpu::TextureSampleType::Float { filterable: true }, view_dimension: wgpu::TextureViewDimension::D2, multisampled: false } }
 }
 
-fn trace_parts(trace: Option<OrderedPassTrace<'_>>) -> (&str, Option<wgpu::RenderPassTimestampWrites<'_>>, Option<&mut dyn OrderedDrawObserver>) {
-    trace.map_or(("me-gpu-quad-batch-pass", None, None), |trace| {
-        let draws = trace.draws.captures_draw_events().then_some(trace.draws);
-        (trace.label, trace.writes, draws)
-    })
+fn begin_traced_quad_pass<'encoder, 'trace>(encoder: &'encoder mut wgpu::CommandEncoder, target: &wgpu::TextureView, clear: Option<wgpu::Color>,
+    attachment: Option<wgpu::RenderPassDepthStencilAttachment<'_>>, trace: Option<OrderedPassTrace<'trace>>,
+) -> (wgpu::RenderPass<'encoder>, &'trace str, Option<&'trace mut dyn OrderedDrawObserver>) {
+    let Some(trace) = trace else {
+        let label = "me-gpu-quad-batch-pass";
+        return (begin_quad_pass_with_attachment(encoder, target, clear, attachment, label, None), label, None);
+    };
+    let writes = match trace.writes {
+        Some(writes) => Some(writes),
+        None => trace.draws.begin_pass(),
+    };
+    let pass = begin_quad_pass_with_attachment(encoder, target, clear, attachment, trace.label, writes);
+    (pass, trace.label, trace.draws.captures_draw_events().then_some(trace.draws))
 }
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

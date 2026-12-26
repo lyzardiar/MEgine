@@ -1,8 +1,8 @@
 //! Per-target coverage atlas and separable square dilation for shared Canvas paint.
 
 use super::{CanvasMaskStencil, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats,
-    QuadBlend, create_ordered_pipeline, draw_instances, trace_parts};
-use crate::quad_batch::{begin_quad_pass, begin_quad_pass_with_attachment, quad_instances, quad_primitive};
+    QuadBlend, begin_traced_quad_pass, create_ordered_pipeline, draw_instances};
+use crate::quad_batch::{begin_quad_pass, quad_instances, quad_primitive};
 use crate::{BindlessTextureTable, GlyphAtlas, GpuDevice, LightMap2D, OrientedClip, ProjectedQuad};
 use bytemuck::{Pod, Zeroable};
 use me_base::{Mat4, UnitPolygonList, Vec3};
@@ -305,8 +305,7 @@ impl OrderedQuadRenderer {
         if primitives.iter().all(|item| item.effect().is_some()) && frame.clear.is_none() {
             return (OrderedQuadStats::default(), effects);
         }
-        let (label, writes, mut observer) = trace_parts(trace);
-        let mut pass = begin_quad_pass_with_attachment(encoder, frame.target, frame.clear, stencil.map(CanvasMaskStencil::attachment), label, writes);
+        let (mut pass, label, mut observer) = begin_traced_quad_pass(encoder, frame.target, frame.clear, stencil.map(CanvasMaskStencil::attachment), trace);
         if primitives.is_empty() { return (OrderedQuadStats::default(), effects); }
         if observer.is_some() { pass.push_debug_group(label); }
         let shared = self.bind_shared_with_masks(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap, masks.as_ref());

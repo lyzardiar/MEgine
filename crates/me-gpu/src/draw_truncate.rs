@@ -81,6 +81,9 @@ pub struct OrderedParticleDrawInfo {
 }
 
 pub trait OrderedDrawObserver {
+    /// Called immediately before an ordered render pass is encoded.
+    fn begin_pass(&mut self) -> Option<wgpu::RenderPassTimestampWrites<'_>> { None }
+
     fn captures_draw_events(&self) -> bool { true }
     fn draw(&mut self, draw: OrderedDrawInfo) -> bool;
 

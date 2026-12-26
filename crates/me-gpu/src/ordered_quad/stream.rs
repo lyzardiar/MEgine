@@ -1,9 +1,9 @@
 //! Persistent ordered quads retain GPU page runs and CPU draw identities.
 
 use super::{OrderedPassTrace, OrderedQuad, OrderedQuadDraw, OrderedQuadRenderer, OrderedQuadStats, OrderedQuadStreamPass, QuadBlend, QuadInstance, QuadMaterial,
-    needs_srgb_encoding, trace_parts};
+    begin_traced_quad_pass, needs_srgb_encoding};
 use super::normal::{DynamicQuadPool, NormalPages};
-use crate::quad_batch::{begin_quad_pass_with_debug, quad_instances, quad_primitive};
+use crate::quad_batch::{quad_instances, quad_primitive};
 use crate::projected_quad::ProjectedTriangleInstance;
 use crate::draw_truncate::OrderedQuadDebugSource;
 use crate::{BindlessTextureTable, GpuDevice, LightMap2D, OrderedDrawInfo, OrderedDrawObserver, OrderedDrawSource, OrderedQuadKind};
@@ -82,8 +82,7 @@ impl OrderedQuadRenderer {
                 assert!(Arc::ptr_eq(particle.table, &textures.identity), "particle quads belong to a different texture table");
             }
         }
-        let (label, writes, mut observer) = trace_parts(trace);
-        let mut pass = begin_quad_pass_with_debug(encoder, frame.target, frame.clear, None, label, writes);
+        let (mut pass, label, mut observer) = begin_traced_quad_pass(encoder, frame.target, frame.clear, None, trace);
         if draws.peek().is_none() { return OrderedQuadStats::default(); }
         if observer.is_some() { pass.push_debug_group(label); }
         let shared = self.bind_shared(gpu, textures, &mut pass, frame.space, frame.glyph_atlas, lightmap);
