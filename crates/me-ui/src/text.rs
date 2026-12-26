@@ -24,8 +24,8 @@ use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
 use crate::tree::UiRect;
 use cosmic_text::{Attrs, AttrsList, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
-use self::layout_cache::{LayoutCache, MeasureCache, MeasureKey};
-use std::sync::Arc;
+use self::layout_cache::{EllipsisLayout, LayoutCache, MeasureCache, MeasureKey};
+use std::{borrow::Borrow, sync::Arc};
 
 const MAX_LAYOUT_CACHE_ENTRIES: usize = 4096;
 
@@ -359,6 +359,45 @@ impl TextEngine {
         CachedLayout { metrics, preferred_width: None, runs, missing: Vec::new(), registered_fonts: false }
     }
 
+    fn shape_ellipsis_unwrapped(&mut self, text: &str, font_size: f32, font: FontKind, kind: EllipsisLayout) -> Arc<CachedLayout> {
+        // Ellipsis's unwrapped shaping ignores width and height. The final layout cache still keys by width.
+        let key = LayoutKey {
+            text: text.into(), font_size_q: font_size.to_bits(), max_width_q: 0, max_height_q: 0,
+            font, mode: LayoutMode::Ellipsis, canvas_stack: None, rich: None, inline: Vec::new(),
+        };
+        if let Some(hit) = self.layout_cache.get_ellipsis(&key, kind) { return hit; }
+        let layout = Arc::new(self.shape_raw(text, font_size, font, 0.0, 0.0, LayoutMode::Ellipsis));
+        self.layout_cache.insert_ellipsis(key, Arc::clone(&layout), kind);
+        layout
+    }
+
+    fn fit_ellipsis<T: Borrow<CachedLayout>>(text: &str, max_w: f32, mut shape: impl FnMut(&str) -> T) -> T {
+        // Binary-search the longest prefix that fits together with a trailing ellipsis.
+        // Keep the scalar iterator at the known-fitting boundary so each
+        // probe scans at most half the remaining range without a char Vec.
+        let mut lower = text.char_indices();
+        let (mut lo, mut hi) = (0usize, text.chars().count());
+        let mut best = shape("…");
+        let mut candidate = String::new();
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            let mut probe = lower.clone();
+            let (byte, ch) = probe.nth(mid - lo - 1).expect("mid is within the original text");
+            candidate.clear();
+            candidate.push_str(text[..byte + ch.len_utf8()].trim_end());
+            candidate.push('…');
+            let l = shape(&candidate);
+            if l.borrow().runs.first().is_none_or(|r| r.line_w <= max_w) {
+                best = l;
+                lo = mid;
+                lower = probe;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        best
+    }
+
     fn shape_cached(
         &mut self,
         text: &str,
@@ -386,34 +425,22 @@ impl TextEngine {
         }
 
         self.canvas_shapes += u64::from(canvas);
-        let mut layout = self.shape_raw(text, font_size, font, max_w, max_h, mode);
-        if mode == LayoutMode::Ellipsis && layout.runs.first().is_some_and(|r| r.line_w > max_w) {
-            // Binary-search the longest prefix that fits together with a trailing ellipsis.
-            // Keep the scalar iterator at the known-fitting boundary so each
-            // probe scans at most half the remaining range without a char Vec.
-            let mut lower = text.char_indices();
-            let (mut lo, mut hi) = (0usize, text.chars().count());
-            let mut best = self.shape_raw("…", font_size, font, max_w, max_h, mode);
-            let mut candidate = String::new();
-            while lo < hi {
-                let mid = (lo + hi).div_ceil(2);
-                let mut probe = lower.clone();
-                let (byte, ch) = probe.nth(mid - lo - 1).expect("mid is within the original text");
-                candidate.clear();
-                candidate.push_str(text[..byte + ch.len_utf8()].trim_end());
-                candidate.push('…');
-                let l = self.shape_raw(&candidate, font_size, font, max_w, max_h, mode);
-                if l.runs.first().is_none_or(|r| r.line_w <= max_w) {
-                    best = l;
-                    lo = mid;
-                    lower = probe;
-                } else {
-                    hi = mid - 1;
-                }
+        // Leave room for the suffix in every cached candidate.
+        let layout = if mode == LayoutMode::Ellipsis && text.len() <= 128 - "…".len() {
+            let full = self.shape_ellipsis_unwrapped(text, font_size, font, EllipsisLayout::Full);
+            if full.runs.first().is_some_and(|r| r.line_w > max_w) {
+                Self::fit_ellipsis(text, max_w, |candidate| self.shape_ellipsis_unwrapped(candidate, font_size, font, EllipsisLayout::Candidate))
+            } else {
+                full
             }
-            layout = best;
-        }
-        let layout = Arc::new(layout);
+        } else {
+            let full = self.shape_raw(text, font_size, font, max_w, max_h, mode);
+            if mode == LayoutMode::Ellipsis && full.runs.first().is_some_and(|r| r.line_w > max_w) {
+                Arc::new(Self::fit_ellipsis(text, max_w, |candidate| self.shape_raw(candidate, font_size, font, max_w, max_h, mode)))
+            } else {
+                Arc::new(full)
+            }
+        };
         self.layout_cache.insert(key, layout.clone());
         layout
     }

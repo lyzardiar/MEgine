@@ -44,7 +44,7 @@ impl TextEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::text::{FontKind, LayoutMode, TextAlign, line_width};
+    use crate::text::{EllipsisLayout, FontKind, LayoutMode, TextAlign, line_width};
     use crate::UiRect;
 
     fn same_quads(actual: &[TextQuadInstance], expected: &[TextQuadInstance]) {
@@ -146,6 +146,58 @@ mod tests {
             assert_eq!(quads.len(), output.text_quads.len());
             assert!(quads.iter().all(|q| q.clip_rect == [10.0, 14.0, 92.0, 19.0] && q.color == color));
         }
+    }
+
+    #[test]
+    fn ui_paint_ellipsis_reuses_exact_prefix_across_frame_labels() {
+        let mut engine = TextEngine::new();
+        let mode = LayoutMode::Ellipsis;
+        let font = FontKind::Sans;
+        let prefix = "Profiler panel…";
+        let first_text = "Profiler panel build  12.34 ms";
+        let second_text = "Profiler panel build  15.67 ms";
+        let expected = engine.shape_raw(prefix, 10.0, font, 0.0, 0.0, mode);
+        let width = expected.runs[0].line_w + 0.01;
+        let first = engine.shape_cached(first_text, 10.0, font, width, 20.0, mode);
+        let second = engine.shape_cached(second_text, 10.0, font, width + 0.05, 30.0, mode);
+        assert_eq!(first.runs[0].glyphs, expected.runs[0].glyphs);
+        assert!(Arc::ptr_eq(&first, &second));
+
+        let long_text = first_text.repeat(16);
+        let long = engine.shape_cached(&long_text, 10.0, font, width, 20.0, mode);
+        assert_eq!(long.runs[0].glyphs, expected.runs[0].glyphs);
+        assert!(!Arc::ptr_eq(&first, &long));
+
+        let larger = engine.shape_ellipsis_unwrapped(prefix, 10.001, font, EllipsisLayout::Candidate);
+        let mono = engine.shape_ellipsis_unwrapped(prefix, 10.0, FontKind::Mono, EllipsisLayout::Candidate);
+        assert!(!Arc::ptr_eq(&first, &larger));
+        assert!(!Arc::ptr_eq(&first, &mono));
+        let wide_first = engine.shape_cached(first_text, 10.0, font, 400.0, 20.0, mode);
+        let wide_second = engine.shape_cached(second_text, 10.0, font, 400.0, 20.0, mode);
+        assert_ne!(wide_first.runs[0].glyphs, wide_second.runs[0].glyphs);
+    }
+
+    #[test]
+    fn ui_paint_ellipsis_reuses_full_layout_across_exact_widths() {
+        let mut engine = TextEngine::new();
+        let (text, size, font, mode) = ("PrepareViews", 10.0, FontKind::Sans, LayoutMode::Ellipsis);
+        let expected = engine.shape_raw(text, size, font, 0.0, 0.0, mode);
+        let width = expected.runs[0].line_w;
+        let narrow = f32::from_bits(width.to_bits() - 1);
+        let cut = engine.shape_cached(text, size, font, narrow, 20.0, mode);
+        let full = engine.shape_cached(text, size, font, width, 20.0, mode);
+        let wider = engine.shape_cached(text, size, font, width + 12.0, 30.0, mode);
+        assert_ne!(cut.runs[0].glyphs, expected.runs[0].glyphs);
+        assert_eq!(full.runs[0].glyphs, expected.runs[0].glyphs);
+        assert_eq!(full.runs[0].line_y.to_bits(), expected.runs[0].line_y.to_bits());
+        assert_eq!(full.runs[0].line_w.to_bits(), expected.runs[0].line_w.to_bits());
+        assert!(Arc::ptr_eq(&full, &wider));
+        assert!(Arc::ptr_eq(&full, &engine.shape_ellipsis_unwrapped(text, size, font, EllipsisLayout::Full)));
+        assert!(Arc::ptr_eq(&cut, &engine.shape_cached(text, size, font, narrow, 20.0, mode)));
+        let large = engine.shape_cached(text, size + 0.001, font, width + 100.0, 20.0, mode);
+        let mono = engine.shape_cached(text, size, FontKind::Mono, width + 100.0, 20.0, mode);
+        assert!(!Arc::ptr_eq(&full, &large));
+        assert!(!Arc::ptr_eq(&full, &mono));
     }
 
     #[test]

@@ -5,6 +5,14 @@ use super::raster::CachedGlyph;
 use std::{borrow::{Borrow, Cow}, collections::HashMap, hash::{BuildHasherDefault, Hasher}, sync::Arc};
 
 const MAX_MEASURE_CACHE_ENTRIES: usize = 2048;
+const MAX_ELLIPSIS_CACHE_ENTRIES: usize = 256;
+const MAX_FULL_ELLIPSIS_CACHE_ENTRIES: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(super) enum EllipsisLayout {
+    Full,
+    Candidate,
+}
 
 /// Fast non-cryptographic hasher for internal bounded text caches (no extra crate dep).
 #[derive(Default)]
@@ -77,6 +85,8 @@ struct WidgetGlyphs {
 pub(super) struct LayoutCache {
     editor: Domain,
     canvas: Domain,
+    ellipsis_full: Domain,
+    ellipsis_candidates: Domain,
 }
 
 impl LayoutCache {
@@ -89,7 +99,23 @@ impl LayoutCache {
     }
 
     pub(super) fn insert(&mut self, key: LayoutKey<'_>, value: Arc<CachedLayout>) {
-        self.domain(&key).insert(key, value);
+        self.domain(&key).insert(key, value, MAX_LAYOUT_CACHE_ENTRIES);
+    }
+
+    fn ellipsis_domain(&mut self, kind: EllipsisLayout) -> (&mut Domain, usize) {
+        match kind {
+            EllipsisLayout::Full => (&mut self.ellipsis_full, MAX_FULL_ELLIPSIS_CACHE_ENTRIES),
+            EllipsisLayout::Candidate => (&mut self.ellipsis_candidates, MAX_ELLIPSIS_CACHE_ENTRIES),
+        }
+    }
+
+    pub(super) fn get_ellipsis(&mut self, key: &LayoutKey<'_>, kind: EllipsisLayout) -> Option<Arc<CachedLayout>> {
+        self.ellipsis_domain(kind).0.get(key)
+    }
+
+    pub(super) fn insert_ellipsis(&mut self, key: LayoutKey<'_>, value: Arc<CachedLayout>, kind: EllipsisLayout) {
+        let (domain, capacity) = self.ellipsis_domain(kind);
+        domain.insert(key, value, capacity);
     }
 
     /// The just-shaped widget was touched or inserted at the head of its LRU.
@@ -122,6 +148,8 @@ impl LayoutCache {
     #[cfg(test)]
     pub(super) fn clear(&mut self) {
         self.editor.clear();
+        self.ellipsis_full.clear();
+        self.ellipsis_candidates.clear();
         self.clear_canvas();
     }
 }
@@ -156,7 +184,7 @@ impl Domain {
         Some(Arc::clone(&self.entries[index].value))
     }
 
-    fn insert(&mut self, key: LayoutKey<'_>, value: Arc<CachedLayout>) {
+    fn insert(&mut self, key: LayoutKey<'_>, value: Arc<CachedLayout>, capacity: usize) {
         if let Some(&index) = self.index.get(&key) {
             self.entries[index].value = value;
             self.entries[index].widget = WidgetGlyphs::default();
@@ -165,7 +193,7 @@ impl Domain {
         }
         let key = StoredKey::new(key);
         let new = Entry { key: key.clone(), value, widget: WidgetGlyphs::default(), links: Links::default() };
-        let index = if self.entries.len() == MAX_LAYOUT_CACHE_ENTRIES {
+        let index = if self.entries.len() == capacity {
             let index = self.oldest.expect("full layout cache has an oldest entry");
             self.detach(index);
             self.index.remove(&self.entries[index].key);
@@ -361,6 +389,32 @@ mod tests {
         assert!(cache.get(&key("File 0", false)).is_some());
         assert_eq!(cache.len(), MAX_LAYOUT_CACHE_ENTRIES);
         assert!(Arc::ptr_eq(&cache.get(&key("Project", false)).unwrap(), &title));
+    }
+
+    #[test]
+    fn ui_paint_ellipsis_domains_evict_independently_of_completed_layouts() {
+        let mut cache = LayoutCache::default();
+        let layout = layout();
+        let editor = key("Retained editor row", false);
+        cache.insert(editor.clone(), layout.clone());
+        let candidate = |i| LayoutKey { mode: LayoutMode::Ellipsis, ..key(format!("Scope {i}…"), false) };
+        for i in 0..MAX_ELLIPSIS_CACHE_ENTRIES {
+            cache.insert_ellipsis(candidate(i), layout.clone(), EllipsisLayout::Candidate);
+        }
+        assert!(cache.get_ellipsis(&candidate(0), EllipsisLayout::Candidate).is_some());
+        cache.insert_ellipsis(candidate(MAX_ELLIPSIS_CACHE_ENTRIES), layout.clone(), EllipsisLayout::Candidate);
+        assert!(cache.get_ellipsis(&candidate(0), EllipsisLayout::Candidate).is_some());
+        assert!(cache.get_ellipsis(&candidate(1), EllipsisLayout::Candidate).is_none());
+        assert!(cache.get_ellipsis(&candidate(0), EllipsisLayout::Full).is_none());
+        for i in 0..=MAX_FULL_ELLIPSIS_CACHE_ENTRIES {
+            cache.insert_ellipsis(candidate(i), layout.clone(), EllipsisLayout::Full);
+        }
+        assert!(cache.get_ellipsis(&candidate(0), EllipsisLayout::Full).is_none());
+        assert!(cache.get_ellipsis(&candidate(0), EllipsisLayout::Candidate).is_some());
+        assert_eq!(cache.ellipsis_full.entries.len(), MAX_FULL_ELLIPSIS_CACHE_ENTRIES);
+        assert_eq!(cache.ellipsis_candidates.entries.len(), MAX_ELLIPSIS_CACHE_ENTRIES);
+        assert!(cache.get(&editor).is_some());
+        assert_eq!(cache.len(), 1);
     }
 
     #[test]
