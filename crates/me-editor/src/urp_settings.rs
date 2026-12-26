@@ -112,7 +112,15 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
         ],
     );
 
-    slider_row(tree, pane, "Slider_UrpShadowDist", "Shadow Dist (m)", urp.shadow_distance, 15.0, 90.0);
+    let preview_distance = crate::preview_lighting::shadow_distance_override(state);
+    let shadow_distance = preview_distance
+        .or_else(|| crate::viewport_scene::authored_shadow_distance(app))
+        .unwrap_or(urp.shadow_distance);
+    slider_row(tree, pane, "Slider_UrpShadowDist", "Shadow Dist (m)", shadow_distance, 0.0, crate::preview_lighting::MAX_SHADOW_DISTANCE);
+    if preview_distance.is_some() {
+        let clear = kit::text_btn(tree, state, "UseSceneShadowDistance", Some(ic::ROTATE_CCW), "Use Scene Shadow Distance", false, 22.0, true, false, pk::TEXT);
+        tree.add_child(pane, clear);
+    }
 
     let flags = kit::row(tree, "UrpRow_Flags", 24.0, 8.0, [0.0, 0.0]);
     for (id, txt, on) in [
@@ -212,7 +220,6 @@ pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
         "Slider_UrpRenderScale" => urp.render_scale = (0.5 + t * 1.5).clamp(0.5, 2.0),
         "Slider_UrpCasSharp" => urp.cas_sharpness = t,
         "Slider_UrpMipBias" => urp.texture_mip_bias = -1.0 + t * 1.5,
-        "Slider_UrpShadowDist" => urp.shadow_distance = 15.0 + t * 75.0,
         "Slider_UrpSsaoIntensity" => urp.ssao_intensity = t * 1.5,
         "Slider_UrpSsaoDirect" => urp.ssao_direct_lighting_strength = t.clamp(0.0, 1.0),
         _ => return false,

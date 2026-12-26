@@ -95,6 +95,17 @@ pub(crate) fn build_mesh_pick_scene(app: &App, state: &EditorState, aspect: f32)
         draws, lod_groups: extracted.lod_groups.clone(), skin_matrices: extracted.skin_matrices.clone(), ..Default::default() }
 }
 
+pub(crate) fn authored_shadow_distance(app: &App) -> Option<f32> {
+    app.world.get_resource::<ExtractedScene>()?;
+    AuthoritativeScene::get(&app.world).dir_light?.shadow_distance
+}
+
+fn apply_preview_shadow_distance(state: &EditorState, scene: &mut ExtractedScene) {
+    if let (Some(distance), Some(light)) = (crate::preview_lighting::shadow_distance_override(state), scene.dir_light.as_mut()) {
+        light.shadow_distance = Some(distance);
+    }
+}
+
 /// Build `ExtractedScene` for `Scene` (`view_id: 0`, independent editor camera + scene visibility)
 /// vs `Game` (`view_id: 2`, `MainCamera`).
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
@@ -118,6 +129,7 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
         scene.pipeline = *urp;
     }
     scene.env = crate::preview_lighting::viewport_environment(state);
+    apply_preview_shadow_distance(state, &mut scene);
     scene.draws.retain(|d| {
         if !EditorState::is_entity_active(app, d.entity) {
             return false;
@@ -196,6 +208,7 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
     {
         scene.set_preview_skin_palette(&palette.palette);
     }
+    apply_preview_shadow_distance(state, &mut scene);
     scene
 }
 

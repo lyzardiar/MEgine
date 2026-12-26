@@ -2,7 +2,7 @@ use std::{collections::VecDeque, io};
 use crate::state::layout_file;
 
 use me_app::App;
-use me_render::{RenderPipelineAsset, SceneEnvironment};
+use me_render::{RenderPipelineAsset, SceneEnvironment, UrpQualityTier};
 use me_ui::{UiNodeId, UiTree};
 use serde::{Deserialize, Serialize};
 
@@ -11,6 +11,15 @@ use crate::{kit, state::EditorState, theme_ext::pk};
 const FILE: &str = "Library/EditorLayouts/render-preview.ron";
 const MAX_BYTES: u64 = 16 * 1024;
 const HISTORY_LIMIT: usize = 64;
+pub(crate) const MAX_SHADOW_DISTANCE: f32 = 160.0;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+enum PreviewShadowDistance {
+    #[default]
+    Legacy,
+    Scene,
+    Override(f32),
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 struct Snapshot {
@@ -20,6 +29,8 @@ struct Snapshot {
     // Existing files applied their saved environment to every scene.
     #[serde(default = "legacy_environment_override")]
     environment_override: bool,
+    #[serde(default)]
+    shadow_distance: PreviewShadowDistance,
 }
 
 fn legacy_environment_override() -> bool { true }
@@ -79,6 +90,7 @@ impl Snapshot {
             fog_alpha: env.fog_alpha,
             pipeline: app.world.get_resource::<RenderPipelineAsset>().copied().unwrap_or_default(),
             environment_override: state.preview_lighting.environment_override,
+            shadow_distance: shadow_distance_override(state).map_or(PreviewShadowDistance::Scene, PreviewShadowDistance::Override),
         }
     }
 
@@ -94,7 +106,25 @@ impl Snapshot {
         };
         environment.install(state);
         state.preview_lighting.environment_override = self.environment_override;
-        app.world.insert_resource(self.pipeline);
+        let mut pipeline = self.pipeline;
+        state.preview_lighting.shadow_distance_override = match self.shadow_distance {
+            PreviewShadowDistance::Legacy => {
+                // Older layouts lack an override flag. A preset from either version follows the scene distance.
+                let saved_distance = pipeline.shadow_distance;
+                // The original preview files predate the revised URP tier distances.
+                let old_preset = match pipeline.quality_tier {
+                    UrpQualityTier::Performant => 45.0,
+                    UrpQualityTier::Balanced => 42.0,
+                    UrpQualityTier::HighFidelity => 38.0,
+                    UrpQualityTier::Ultra => 36.0,
+                };
+                pipeline.shadow_distance = RenderPipelineAsset::from_tier(pipeline.quality_tier).shadow_distance;
+                (saved_distance != pipeline.shadow_distance && saved_distance != old_preset).then_some(saved_distance)
+            }
+            PreviewShadowDistance::Scene => None,
+            PreviewShadowDistance::Override(distance) => Some(distance),
+        };
+        app.world.insert_resource(pipeline);
     }
 
     fn is_valid(self) -> bool {
@@ -119,6 +149,10 @@ impl Snapshot {
         valid_fields.into_iter().all(|(value, min, max)| (min..=max).contains(&value))
             && env.fog_color.into_iter().chain([self.fog_alpha]).all(|c| (0.0..=1.0).contains(&c))
             && (64..=2048).contains(&urp.max_texture_size)
+            && match self.shadow_distance {
+                PreviewShadowDistance::Legacy | PreviewShadowDistance::Scene => true,
+                PreviewShadowDistance::Override(distance) => (0.0..=MAX_SHADOW_DISTANCE).contains(&distance),
+            }
     }
 }
 
@@ -130,6 +164,7 @@ pub(crate) struct History {
     enabled: bool,
     environment_override: bool,
     scene_environment: Option<PreviewEnvironment>,
+    shadow_distance_override: Option<f32>,
     pending: Option<(Gesture, Snapshot)>,
     undo: VecDeque<(Snapshot, Snapshot)>,
     redo: Vec<(Snapshot, Snapshot)>,
@@ -159,6 +194,10 @@ pub(crate) fn set_scene_environment(state: &mut EditorState, settings: SceneEnvi
     if !state.preview_lighting.environment_override {
         environment.install(state);
     }
+}
+
+pub(crate) fn shadow_distance_override(state: &EditorState) -> Option<f32> {
+    state.preview_lighting.shadow_distance_override
 }
 
 pub(crate) fn viewport_environment(state: &EditorState) -> SceneEnvironment {
@@ -241,6 +280,7 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -
         "Slider_BloomIntensity" => state.tools.bloom_intensity = t * 1.5,
         "Slider_BloomThreshold" => state.tools.bloom_threshold = 0.4 + t * 2.6,
         "Slider_SsaoRadius" => state.tools.ssao_radius = 0.05 + t * 1.15,
+        "Slider_UrpShadowDist" => state.preview_lighting.shadow_distance_override = Some(t * MAX_SHADOW_DISTANCE),
         _ => { crate::urp_settings::apply_urp_slider(id, t, app); }
     });
     true
@@ -262,6 +302,7 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool 
                 save(state, entry.1);
             }
         }
+        "UseSceneShadowDistance" => change(state, app, |state, _| state.preview_lighting.shadow_distance_override = None),
         "LightFogToggle" => change(state, app, |state, _| state.tools.fog_enabled = !state.tools.fog_enabled),
         "LightBloomToggle" => change(state, app, |state, _| state.tools.bloom_enabled = !state.tools.bloom_enabled),
         "LightSsaoToggle" => change(state, app, |state, _| state.tools.ssao_enabled = !state.tools.ssao_enabled),

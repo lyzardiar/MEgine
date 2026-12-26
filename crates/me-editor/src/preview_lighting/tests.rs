@@ -49,6 +49,7 @@ fn click_in(input: &mut EditorInputController, tree: &UiTree, id: &str, fraction
 }
 
 mod post_fx_history;
+mod shadow_distance;
 
 #[test]
 fn render_preview_and_dock_limit_reads_and_replace_only_their_own_files() {
