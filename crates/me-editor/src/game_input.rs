@@ -95,10 +95,8 @@ pub(crate) fn physical_game_slot(slot: UiRect) -> Option<UiRect> {
     })
 }
 
-fn scaled_game_slot(tree: &UiTree) -> Option<UiRect> {
-    let r = find_named_rect(tree, "game_view")?;
-    let s = tree.scale_factor;
-    physical_game_slot(UiRect { x: r.x * s, y: r.y * s, width: r.width * s, height: r.height * s })
+fn scaled_game_slot(slot: UiRect, scale: f32) -> Option<UiRect> {
+    physical_game_slot(UiRect { x: slot.x * scale, y: slot.y * scale, width: slot.width * scale, height: slot.height * scale })
 }
 
 fn game_pixel_status(scene: &ExtractedScene, slot: UiRect, texture_limit: u32) -> GamePixelStatus {
@@ -140,7 +138,11 @@ fn valid_game_slot(viewport: CanvasViewport) -> Option<GameSlot> {
 
 pub(crate) fn game_view_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
     matches!(hover_name(tree, cursor[0], cursor[1]).as_str(), "game_view" | "GameViewportStage")
-        && find_named_rect(tree, "game_view").and_then(physical_game_slot).is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, cursor))
+        && game_slot_contains(find_named_rect(tree, "game_view"), cursor)
+}
+
+fn game_slot_contains(slot: Option<UiRect>, cursor: [f32; 2]) -> bool {
+    slot.and_then(physical_game_slot).is_some_and(|slot| me_ui::rect_layout::contains_pixel(slot, cursor))
 }
 
 pub(crate) fn game_stats_hit(tree: &UiTree, cursor: [f32; 2]) -> bool {
@@ -569,7 +571,7 @@ impl EditorState {
         if phase == CanvasTouchPhase::Down && self.game_input.touches.contains(&key) { return true; }
         let s = tree.scale_factor;
         let phys_pos = [position[0] * s, position[1] * s];
-        let Some(slot) = scaled_game_slot(tree) else {
+        let Some(slot) = find_named_rect(tree, "game_view").and_then(|slot| scaled_game_slot(slot, s)) else {
             if !self.game_input.touches.contains(&key) { return false; }
             self.sync_game_slot(app, UiRect::default());
             return true;
@@ -607,26 +609,41 @@ impl EditorState {
     }
 
     pub(crate) fn game_pointer(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction) -> bool {
-        let s = tree.scale_factor;
-        let slot = scaled_game_slot(tree);
-        if game_stats_hit(tree, cursor) {
+        self.game_pointer_with_hover(tree, cursor, action, &hover_name(tree, cursor[0], cursor[1]))
+    }
+
+    pub(crate) fn game_pointer_with_hover(&mut self, tree: &UiTree, cursor: [f32; 2], action: PointerAction, hovered: &str) -> bool {
+        // The HUD consumes editor input even when the Game session is inactive.
+        if hovered == "GameStatsOverlay" {
             let finishing = if let PointerAction::Release(button) = action { self.game_input.routed_mouse_buttons.remove(&button) }
                 else { false };
-            if self.game_live() && self.game_input.window_accepts_input() && let Some(slot) = slot
+            if self.game_live() && self.game_input.window_accepts_input()
                 && (self.game_captured() && finishing
                     || action == PointerAction::Move && self.game_input.last_hit.is_some())
+                && let Some(slot) = find_named_rect(tree, "game_view").and_then(|slot| scaled_game_slot(slot, tree.scale_factor))
             {
                 // An existing drag must end, but the HUD never supplies a Canvas hit point.
                 self.game_input.pointer.push((action, None, slot));
             }
             return true;
         }
-        let inside = game_view_hit(tree, cursor);
-        self.queue_game_pointer(slot, inside, [cursor[0] * s, cursor[1] * s], action)
+        if !self.game_pointer_available() { return false; }
+        let slot = find_named_rect(tree, "game_view");
+        let inside = matches!(hovered, "game_view" | "GameViewportStage") && game_slot_contains(slot, cursor);
+        let scale = tree.scale_factor;
+        self.queue_game_pointer_in_slot(slot.and_then(|slot| scaled_game_slot(slot, scale)), inside, [cursor[0] * scale, cursor[1] * scale], action)
     }
 
     pub(crate) fn queue_game_pointer(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
-        if !self.game_live() || !self.game_input.window_accepts_input() || !self.dock.is_tab_active("game_view") { return false; }
+        if !self.game_pointer_available() { return false; }
+        self.queue_game_pointer_in_slot(slot, inside, cursor, action)
+    }
+
+    fn game_pointer_available(&self) -> bool {
+        self.game_live() && self.game_input.window_accepts_input() && self.dock.is_tab_active("game_view")
+    }
+
+    fn queue_game_pointer_in_slot(&mut self, slot: Option<UiRect>, inside: bool, cursor: [f32; 2], action: PointerAction) -> bool {
         if inside && action == PointerAction::Press(MouseButton::Left) {
             if !self.game_capture_owned() {
                 // Hover samples already in the queue precede the click that starts this drag.
@@ -673,8 +690,8 @@ impl EditorState {
         let s = tree.scale_factor;
         let phys_pos = [position[0] * s, position[1] * s];
         let hit = game_view_hit(tree, position);
-        let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { scaled_game_slot(tree) } else { None };
-        let available = self.game_live() && self.game_input.window_accepts_input() && self.dock.is_tab_active("game_view");
+        let slot = if hit || app.world.contains_resource::<GameWheelTrace>() { find_named_rect(tree, "game_view").and_then(|slot| scaled_game_slot(slot, s)) } else { None };
+        let available = self.game_pointer_available();
         let canvas = slot.filter(|_| hit && available).map(|slot| self.route_game_wheel(app, slot, phys_pos, delta, shift));
         let handled = canvas.is_some() || hit && self.is_playing;
         if let Some(mut trace) = app.world.get_resource_mut::<GameWheelTrace>() {

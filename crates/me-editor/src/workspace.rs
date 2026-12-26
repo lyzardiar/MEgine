@@ -275,6 +275,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         attach_active_modal(&mut tree, root, app, state, width, height);
         compute_workspace_layout(&mut tree, width, height);
     }
+    crate::gpu_profiler_ui::finalize_timeline_hover(&mut tree, state);
     #[cfg(test)]
     WORKSPACE_TIMES.with(|timing| {
         let ([create, solve, finish], count) = timing.get();
@@ -838,7 +839,7 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
     tree.add_child(bar, debug);
     if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }
-    if state.fps_ewma > 0.5 {
+    if state.fps_ewma > 0.0 {
         thread_local! {
             static PERF_LABEL: std::cell::RefCell<(Option<std::time::Instant>, String)> =
                 const { std::cell::RefCell::new((None, String::new())) };
@@ -849,7 +850,8 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
                 *last = Some(now);
                 label.clear();
                 use std::fmt::Write;
-                let _ = write!(label, "{:.0} FPS  {:.2} ms", state.fps_ewma, state.render_cpu_ms);
+                let precision = if state.fps_ewma < 1.0 { 2 } else { 0 };
+                let _ = write!(label, "{:.*} FPS  {:.2} ms CPU", precision, state.fps_ewma, state.render_cpu_ms);
             }
             let p = kit::text(tree, "StatusPerf", label, 11.0, pk::HI, FontKind::Mono, None);
             tree.add_child(bar, p);

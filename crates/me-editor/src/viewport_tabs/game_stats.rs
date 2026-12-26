@@ -59,8 +59,9 @@ pub(super) fn build(
     let audio = audio::host(app).filter(|host| host.device_status(app).is_some()).map(|host| host.bus(app, audio::Bus::Master));
     rows.push(("audio", "Scene audio", audio_value(audio, state.game_mute_audio)));
     rows.push(("gpu", "Game GPU sample", game_gpu(state, stats.is_some())));
-    let fps = if state.fps_ewma > 0.5 {
-        format!("{:.1} FPS · {:.2} ms CPU", state.fps_ewma, state.render_cpu_ms)
+    let fps = if state.fps_ewma > 0.0 {
+        let precision = if state.fps_ewma < 1.0 { 2 } else { 1 };
+        format!("{:.*} FPS · {:.2} ms CPU", precision, state.fps_ewma, state.render_cpu_ms)
     } else { UNAVAILABLE.into() };
     rows.push(("editor", "Editor redraw", fps));
 

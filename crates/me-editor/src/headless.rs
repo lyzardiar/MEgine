@@ -20,6 +20,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Instant;
 
+const MAX_CAPTURE_PROFILER_FRAMES: u32 = 600;
+const CAPTURE_PROFILER_TAIL_FRAMES: usize = 60;
+
 #[cfg(feature = "canvas-layout-replay")]
 #[path = "headless_canvas_layout_flush.rs"]
 mod headless_canvas_layout_flush;
@@ -113,6 +116,14 @@ pub(crate) fn run_capture_or_verify_m3(args: &[String]) -> bool {
 }
 
 pub fn run_capture_editor(out_path: &Path, args: &[String]) {
+    let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
+    let mut record = if args.iter().any(|a| a == "--profiler-frames") {
+        assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
+            "--profiler-frames requires an edit-mode editor capture without demo data");
+        arg_value(args, "--profiler-frames").and_then(|n| n.parse::<u32>().ok())
+            .filter(|n| (1..=MAX_CAPTURE_PROFILER_FRAMES).contains(n))
+            .unwrap_or_else(|| panic!("--profiler-frames expects 1..={MAX_CAPTURE_PROFILER_FRAMES}"))
+    } else { 0 };
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
     let ui_scale = args.iter().any(|a| a == "--ui-scale").then(|| {
@@ -233,17 +244,11 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.log("ERR", "Missing AudioClip reference on AudioSource_1");
         editor_state.console_selected = Some(3);
     }
-    let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
-    let mut record = if args.iter().any(|a| a == "--profiler-frames") {
-        assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
-            "--profiler-frames requires an edit-mode editor capture without demo data");
-        let count = arg_value(args, "--profiler-frames").and_then(|n| n.parse::<u32>().ok())
-            .filter(|n| (1..=120).contains(n)).expect("--profiler-frames expects 1..120");
+    if record > 0 {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.dock.set_split_ratio("r01", 0.46);
         editor_state.profiler_recording = true;
-        count
-    } else { 0 };
+    }
     if demo {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.fps_ewma = 144.0;
@@ -683,7 +688,15 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
                     crate::gpu_profiler_host::sync(tools, &gpu);
                 }
                 println!("Offscreen GPU profile: {} queries still in flight", tools.live_gpu_profiler.in_flight_count());
-                println!("Offscreen edit profile: {requested_frames} measured CPU redraws, no acquire or present");
+                let tail = tools.prof_frames.iter().rev().take(CAPTURE_PROFILER_TAIL_FRAMES);
+                let mut redraw_ms: Vec<_> = tail.clone().map(|sample| sample.total_ms).collect();
+                let mut ui_ms: Vec<_> = tail.map(|sample| {
+                    sample.times.stages().find(|(stage, _)| *stage == CpuStage::Ui).expect("offscreen redraw has UI timing").1
+                }).collect();
+                let [redraw_p50, redraw_p95] = capture_profiler_percentiles(&mut redraw_ms);
+                let [ui_p50, ui_p95] = capture_profiler_percentiles(&mut ui_ms);
+                println!("Offscreen edit profile: {requested_frames} measured CPU redraws, no acquire or present, samples={}, retained_frames={}, cpu_redraw_p50_ms={redraw_p50:.3}, cpu_redraw_p95_ms={redraw_p95:.3}, ui_p50_ms={ui_p50:.3}, ui_p95_ms={ui_p95:.3}",
+                    redraw_ms.len(), tools.prof_frames.len());
             }
             continue;
         }
@@ -728,6 +741,12 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         println!("Game GPU submissions: 2D {} batches / {} quads, UI {} batches / {} primitives",
             stats.world.batches, stats.world.quads, stats.overlay.batches, stats.overlay.quads);
     }
+}
+
+fn capture_profiler_percentiles(samples: &mut [f32]) -> [f32; 2] {
+    samples.sort_unstable_by(f32::total_cmp);
+    let n = samples.len();
+    [(samples[(n - 1) / 2] + samples[n / 2]) * 0.5, samples[(95 * n).div_ceil(100) - 1]]
 }
 
 /// Run the same permission and transaction path as the chat panel in the M3 scratch scene.
@@ -871,6 +890,19 @@ pub fn run_m3_verification() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_profiler_percentiles_use_median_and_nearest_rank() {
+        assert_eq!(capture_profiler_percentiles(&mut [7.0]), [7.0, 7.0]);
+        let mut samples: [f32; 60] = std::array::from_fn(|i| (60 - i) as f32);
+        assert_eq!(capture_profiler_percentiles(&mut samples), [30.5, 57.0]);
+    }
+
+    #[test]
+    #[should_panic(expected = "--profiler-frames expects 1..=600")]
+    fn capture_profiler_rejects_too_many_frames_before_gpu_setup() {
+        run_capture_editor(Path::new(""), &["--profiler-frames".into(), "601".into()]);
+    }
 
     #[test]
     fn m3_local_edit_honors_approval_and_replays_both_transactions() {

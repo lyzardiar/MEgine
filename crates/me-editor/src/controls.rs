@@ -180,8 +180,13 @@ impl EditorInputController {
     }
 
     pub fn handle_cursor_moved(&mut self, x: f32, y: f32, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) {
+        self.handle_cursor_moved_with_hover(x, y, tree, None, state, app);
+    }
+
+    pub(crate) fn handle_cursor_moved_with_hover(&mut self, x: f32, y: f32, tree: Option<&UiTree>, hovered: Option<&str>, state: &mut EditorState, app: &mut App) {
         let [dx, dy] = [x - self.cursor_px[0], y - self.cursor_px[1]];
         self.cursor_px = [x, y];
+        state.tools.gpu_profiler.set_timeline_pointer(self.cursor_px);
         let first_thumb_move = match &mut self.active_drag {
             Some(ActiveDrag::Slider { thumb, .. }) => {
                 if thumb.as_ref().is_some_and(|grab| !grab.moved(x, state)) { return; }
@@ -208,7 +213,7 @@ impl EditorInputController {
         if crate::modal_windows::blocks_workspace(state) {
             state.asset_preview.release();
             crate::project_panel::marquee::cancel(state);
-            state.hovered = tree.map(|tree| crate::controls_ctx::hover_name(tree, x, y)).unwrap_or_default();
+            state.hovered = hovered.map(str::to_owned).unwrap_or_else(|| tree.map(|tree| hover_name(tree, x, y)).unwrap_or_default());
             return;
         }
         if crate::inspector_2d::text_edit::motion(state, tree, self.cursor_px) { return; }
@@ -255,9 +260,13 @@ impl EditorInputController {
             if captured { return; }
         }
         if let Some(t) = tree {
-            update_menu_hover(t, x, y, state);
-            if !self.editor_touch && !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() && state.game_pointer(t, self.cursor_px, PointerAction::Move) {
-                return;
+            if state.open_menu != OpenMenu::None { update_menu_hover(t, x, y, state); }
+            if !self.editor_touch && !self.canvas_range_drag(state) && state.skin_ui.draft.is_none() {
+                let routed = match hovered {
+                    Some(name) => state.game_pointer_with_hover(t, self.cursor_px, PointerAction::Move, name),
+                    None => state.game_pointer(t, self.cursor_px, PointerAction::Move),
+                };
+                if routed { return; }
             }
         }
 

@@ -6,6 +6,7 @@
 mod agent;
 pub(crate) use agent::ChatErase;
 mod console;
+mod frame_timing;
 mod game_layout;
 pub(crate) mod layout_file;
 mod menus;
@@ -906,21 +907,6 @@ impl EditorState {
         let dbl = matches!(&self.last_click, Some((prev, t)) if prev == id && now.duration_since(*t).as_millis() < 400);
         self.last_click = if dbl { None } else { Some((id.to_owned(), now)) };
         dbl
-    }
-
-    pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
-        self.render_cpu_ms = self.render_cpu_ms * 0.85 + cpu_ms * 0.15;
-        self.last_frame_ms = cpu_ms;
-        if frame_dt_ms > 0.05 && frame_dt_ms < 500.0 {
-            let inst_fps = 1000.0 / frame_dt_ms;
-            self.fps_ewma = self.fps_ewma * 0.88 + inst_fps * 0.12;
-        }
-        if self.profiler_recording {
-            if self.frame_ms_history.len() >= 60 {
-                self.frame_ms_history.pop_front();
-            }
-            self.frame_ms_history.push_back(cpu_ms);
-        }
     }
 
     pub(crate) fn component_menu_target(&self) -> Option<Entity> {

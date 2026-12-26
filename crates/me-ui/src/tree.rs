@@ -16,6 +16,14 @@ pub struct UiRect {
     pub height: f32,
 }
 
+/// A full-width, node-local horizontal rectangle. Its geometry has no layout or hit-test cost.
+#[derive(Clone, Copy, Debug)]
+pub struct UiPaintBand {
+    pub top: f32,
+    pub bottom: f32,
+    pub color: [f32; 4],
+}
+
 impl UiRect {
     #[inline]
     pub fn contains(&self, px: f32, py: f32) -> bool {
@@ -145,6 +153,7 @@ pub struct UiNode {
     pub parent: Option<UiNodeId>,
     pub children: Vec<UiNodeId>,
     pub computed_rect: UiRect,
+    paint_bands: std::ops::Range<usize>,
     solver: SolverNode,
     pending_style_check: bool,
     pub layout_dirty: bool,
@@ -163,6 +172,7 @@ enum LayoutEngine {
 
 pub struct UiTree {
     nodes: FlatSlotPool<UiNode>,
+    paint_bands: Vec<UiPaintBand>,
     layout: LayoutEngine,
     sync_stack: Vec<(UiNodeId, f32, f32)>,
     pending_style_checks: Vec<(UiNodeId, LayoutStyle)>,
@@ -202,6 +212,7 @@ impl UiTree {
     fn with_engine(layout: LayoutEngine) -> Self {
         Self {
             nodes: FlatSlotPool::new(),
+            paint_bands: Vec::new(),
             layout,
             sync_stack: Vec::new(),
             pending_style_checks: Vec::new(),
@@ -244,10 +255,24 @@ impl UiTree {
             parent: None,
             children: Vec::new(),
             computed_rect: UiRect::default(),
+            paint_bands: 0..0,
             solver,
             pending_style_check: false,
             layout_dirty: true,
         })
+    }
+
+    /// Paint ordered bands over the node's background and under its children.
+    pub fn spawn_with_paint_bands(&mut self, name: impl Into<String>, kind: WidgetKind, style: UiStyle, bands: &[UiPaintBand]) -> UiNodeId {
+        let id = self.spawn(name, kind, style);
+        let start = self.paint_bands.len();
+        self.paint_bands.extend_from_slice(bands);
+        self.nodes.get_mut(id).unwrap().paint_bands = start..self.paint_bands.len();
+        id
+    }
+
+    pub(crate) fn paint_bands(&self, node: &UiNode) -> &[UiPaintBand] {
+        &self.paint_bands[node.paint_bands.clone()]
     }
 
     /// Permute a complete sibling list at construction time, without detaching nodes.

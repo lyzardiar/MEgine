@@ -122,27 +122,69 @@ fn profiler_cpu_records_only_observed_stages_and_clear_leaves_no_sample() {
 }
 
 #[test]
-fn gpu_profiler_window_excludes_dropped_frames_and_unsupported_compute() {
+fn gpu_profiler_frame_window_excludes_other_targets_and_missing_samples() {
     let mut view = View::default();
     view.record(1, Target::Game, Frame::Ready(ready()));
     view.record(5, Target::Game, Frame::Dropped("AnomalousCounterDelta"));
-    let mut frame = ready();
-    frame.passes.push(Pass { label: "particle_compute_2d".into(), compute: true, ms: None,
-        interval_ms: None, reason: Some("Unsupported on Backend"), tint: pk::WARN });
-    view.record(123, Target::Game, Frame::Ready(frame));
+    view.record(123, Target::Game, Frame::Ready(ready()));
     view.record(124, Target::Game, Frame::Pending);
 
     let mut scene = ready();
     scene.span_ms = Some(6.0);
     view.record(122, Target::Scene, Frame::Ready(scene));
 
-    let frame = view.window_stats(Target::Game, None);
+    let frame = view.window_stats(Target::Game);
     assert_eq!((frame.valid_count, frame.ready_count, frame.dropped_count), (1, 1, 1));
     assert_eq!((frame.mean, frame.p95, frame.drop_rate_pct), (Some(3.5), Some(3.5), Some(50.0)));
-    assert_eq!(view.window_stats(Target::Game, Some(("viewport_pass_1", false))).p50, Some(0.8));
-    assert_eq!(view.window_stats(Target::Game, Some(("viewport_pass_", true))).p50, Some(4.0));
-    assert_eq!(view.window_stats(Target::Game, Some(("particle_compute_2d", false))).valid_count, 0);
-    assert_eq!(view.window_stats(Target::Scene, None).p50, Some(6.0));
+    assert_eq!(view.window_stats(Target::Scene).p50, Some(6.0));
+}
+
+#[test]
+fn gpu_profiler_visible_window_columns_keep_per_frame_pass_totals() {
+    let mut state = EditorState::default();
+    let view = &mut state.tools.gpu_profiler;
+    let data = |passes: &[(&str, Option<f64>)]| Frame::Ready(Ready {
+        passes: passes.iter().map(|&(label, ms)| Pass { label: label.into(), ms, compute: false, interval_ms: None, reason: None, tint: pk::INFO }).collect(),
+        ..Default::default()
+    });
+    view.record(3, Target::Game, data(&[("shade", Some(99.0)), ("shade", Some(88.0)), ("bloom_a", Some(11.0)), ("bloom_b", Some(12.0)), ("blit", Some(8.0)), ("dead", None)]));
+    view.record(11, Target::Game, data(&[("shade", Some(1_000.0)), ("dead", Some(1.0))]));
+    view.record(12, Target::Game, data(&[("shade", Some(1.0)), ("shade", Some(2.0)), ("bloom_a", Some(4.0)), ("bloom_b", Some(5.0))]));
+    view.record(30, Target::Scene, data(&[("shade", Some(2_000.0)), ("bloom_b", Some(3_000.0)), ("dead", Some(2.0))]));
+    view.record(60, Target::Game, data(&[("shade", Some(1.0)), ("bloom_a", Some(2.0)), ("bloom_b", None), ("blit", Some(0.0))]));
+    view.record(65, Target::Game, Frame::Pending);
+    view.record(90, Target::Game, Frame::Dropped("ReadbackAborted"));
+    view.record(111, Target::Game, Frame::NotSampled("Skipped"));
+    view.record(130, Target::Game, data(&[("shade", None), ("bloom_b", Some(7.0)), ("blit", Some(12.0)), ("bloom-unrelated", Some(500.0)), ("dead", None)]));
+    view.record(131, Target::Scene, Frame::Pending);
+    view.actual = Target::Scene;
+    view.expanded.insert("bloom_pyramid".into());
+    state.tools.prof_selected_frame_no = Some(3);
+
+    let table = |state: &EditorState| {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle::default());
+        detail::build(&mut tree, root, state, 660.0, 240.0, true);
+        tree
+    };
+    let window = |tree: &UiTree, row: &str| {
+        let id = format!("ProfGpuPassRow_{row}::window");
+        tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name == id => Some(text.clone()),
+            _ => None,
+        }).unwrap()
+    };
+    let expected = [
+        ("0", "1.000 ms / 3.000 ms"), ("1", "1.000 ms / 3.000 ms"),
+        ("2", "2.000 ms / 4.000 ms"), ("3", "5.000 ms / 7.000 ms"),
+        ("4", "0.000 ms / 12.000 ms"), ("5", "N/A / N/A"),
+        ("bloom_pyramid", "7.000 ms / 9.000 ms"),
+    ];
+    let tree = table(&state);
+    for (row, value) in expected { assert_eq!(window(&tree, row), value, "{row}"); }
+    state.tools.gpu_profiler.record(250, Target::Scene, Frame::Pending);
+    let tree = table(&state);
+    for (row, _) in expected { assert_eq!(window(&tree, row), "N/A / N/A", "{row}"); }
 }
 
 #[test]
@@ -230,6 +272,215 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
     let tree = layout(&state, &app, 420.0);
     assert!(rect_for(&tree, "ProfMod_Gpu").width >= 20.0);
     println!("GPU-UE-10 880x640/180: lanes 26+26, header 20, data 46, two 22 px rows; centers, scrolling, Esc and step verified");
+}
+
+#[test]
+fn gpu_profiler_timeline_uses_measured_sum_with_pass_fallback() {
+    let app = crate::build_editor_app(true);
+    let (bottom, top, untimed, culled) = ([0.1, 0.2, 0.3, 1.0], [0.4, 0.5, 0.6, 1.0], [0.7, 0.8, 0.9, 1.0], [0.2, 0.4, 0.6, 1.0]);
+    let bands = |sum_ms| {
+        let mut state = fixture();
+        let passes = [(Some(1.0), bottom, None), (None, untimed, Some("Untimed (>128 cap)")),
+            (Some(3.0), top, None), (None, culled, Some("Culled (0 queries)"))].into_iter().map(|(ms, tint, reason)| Pass {
+            label: String::new(), compute: false, ms, interval_ms: None, reason, tint,
+        }).collect();
+        state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(Ready { span_ms: Some(3.5), sum_ms, truncated: 1, culled: 1, passes, ..Default::default() }));
+        let tree = layout(&state, &app, 880.0);
+        let gpu = rect_for(&tree, "ProfGpuBar_14");
+        me_ui::UiPainter::collect(&tree).sdf_rects.into_iter().filter(|inst| inst.bounds[0] == gpu.x.round()
+            && (gpu.y.round()..(gpu.y + gpu.height).round()).contains(&inst.bounds[1]))
+            .map(|inst| (inst.fill_color, inst.bounds)).collect::<Vec<_>>()
+    };
+    let measured = bands(Some(4.0));
+    assert_eq!(measured.iter().map(|(color, _)| *color).collect::<Vec<_>>(), [bottom, top, with_alpha(pk::WHITE, 0.25), pk::WARN]);
+    for missing in [None, Some(0.0), Some(-1.0), Some(f64::NAN), Some(f64::INFINITY)] {
+        assert_eq!(bands(missing), measured);
+    }
+}
+
+#[test]
+fn gpu_profiler_full_timeline_batches_bands_and_preserves_frame_input() {
+    use crate::{controls::EditorInputController, tool_state::MAX_PROFILER_FRAMES};
+    use me_ui::UiPainter;
+    use winit::event::{ElementState, MouseButton};
+
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_app(true);
+    let frame_no = |index: usize| 10_000 + 2 * index as u64;
+    let selected = frame_no(120);
+    let hover = frame_no(121);
+    let (bottom, top, tiny) = ([0.1, 0.2, 0.3, 1.0], [0.4, 0.5, 0.6, 1.0], [0.7, 0.8, 0.9, 1.0]);
+    for i in 0..MAX_PROFILER_FRAMES {
+        let no = frame_no(i);
+        let times = CpuStageTimes::from_stages([Some(2.0); 6], Default::default());
+        state.tools.push_profiler_frame(ProfilerFrameSample::new(no, times, Default::default()));
+        let passes = (0..128).map(|j| Pass { label: String::new(), compute: false, ms: Some(if j == 0 { 0.000_001 } else { 1.0 }),
+            interval_ms: None, reason: None, tint: if j == 0 { tiny } else if j < 64 { bottom } else { top } }).collect();
+        state.tools.gpu_profiler.record(no, Target::Game, Frame::Ready(Ready { span_ms: Some(6.0), truncated: usize::from(no == selected), passes, ..Default::default() }));
+    }
+    let cpu_name = format!("ProfCpuBar_{selected}");
+    let gpu_name = format!("ProfGpuBar_{selected}");
+    let hover_name_id = format!("ProfGpuBar_{hover}");
+    state.focus_panel = FocusPanel::Profiler;
+    state.tools.prof_selected_frame_no = Some(selected);
+    state.tools.gpu_profiler.focus.clone_from(&gpu_name);
+    state.hovered.clone_from(&hover_name_id);
+
+    let (width, height) = (8.0 + 3.0 * MAX_PROFILER_FRAMES as f32, 96.0);
+    let mut tree = UiTree::new_reusing_layout();
+    tree.set_scale_factor(1.5);
+    let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, clip_children: true, ..Default::default() });
+    timeline(&mut tree, root, &state, width, height, 16.67);
+    finish(&mut tree, root, &state, width, height);
+    tree.set_root(root);
+    tree.compute_layout(width, height);
+    let hover_rect = rect_for(&tree, &hover_name_id);
+    state.tools.gpu_profiler.set_timeline_pointer([hover_rect.x + hover_rect.width * 0.5, hover_rect.y + hover_rect.height * 0.5]);
+    finalize_timeline_hover(&mut tree, &state);
+
+    let bars = tree.iter().filter(|(_, node)| matches!(node.kind, WidgetKind::Button { .. })
+        && (node.name.starts_with("ProfCpuBar_") || node.name.starts_with("ProfGpuBar_"))).collect::<Vec<_>>();
+    assert_eq!(bars.len(), 2 * MAX_PROFILER_FRAMES);
+    assert!(tree.len() <= 2 * MAX_PROFILER_FRAMES + 25, "{} nodes", tree.len());
+    assert!(bars.iter().all(|(_, node)| node.children.is_empty() || node.name == cpu_name || node.name == gpu_name));
+    assert_eq!(state.tools.gpu_profiler.focus_order.borrow().as_slice(), &[cpu_name.clone(), gpu_name.clone()]);
+    let cpu_cursor = rect_for(&tree, &format!("{cpu_name}::cur"));
+    let gpu_cursor = rect_for(&tree, &format!("{gpu_name}::cur"));
+    assert_eq!((cpu_cursor.x, cpu_cursor.width), (gpu_cursor.x, gpu_cursor.width));
+
+    let paint = UiPainter::collect(&tree);
+    let instances = &paint.sdf_rects;
+    assert!(instances.len() < 12 * MAX_PROFILER_FRAMES, "{} paint instances", instances.len());
+    let count = |color| instances.iter().filter(|inst| inst.fill_color == color).count();
+    assert_eq!((count(bottom), count(top), count(tiny)), (MAX_PROFILER_FRAMES, MAX_PROFILER_FRAMES, 0));
+    assert_eq!(count(crate::profiler_panel::stage_color(CpuStage::Update)), MAX_PROFILER_FRAMES);
+    assert_eq!(count(pk::WARN), 1);
+    assert_eq!(count(with_alpha(pk::WHITE, 0.07)), 1);
+    let gpu = rect_for(&tree, &gpu_name);
+    let pixel = |coord: f32| (coord * tree.scale_factor).round();
+    let gpu_y = pixel(gpu.y)..pixel(gpu.y + gpu.height);
+    let index = |color| instances.iter().position(|inst| inst.bounds[0] == pixel(gpu.x) && gpu_y.contains(&inst.bounds[1]) && inst.fill_color == color).unwrap();
+    let warn = &instances[index(pk::WARN)];
+    assert!(index(bottom) < index(top) && index(top) < index(pk::WARN) && index(pk::WARN) < index(with_alpha(pk::WHITE, 0.14)));
+    let plot = rect_for(&tree, "ProfGpuChartPlot");
+    assert_eq!(warn.clip_rect, [plot.x, plot.y, plot.width, plot.height].map(|v| v * tree.scale_factor));
+    assert!(instances.iter().any(|inst| inst.bounds[0] == gpu.x * tree.scale_factor && inst.bounds[1] == gpu.y * tree.scale_factor && inst.border_color == pk::PINK));
+
+    let mut controls = EditorInputController::default();
+    let cpu_first = format!("ProfCpuBar_{}", frame_no(0));
+    for (name, no, gpu) in [(&hover_name_id, hover, true), (&cpu_first, frame_no(0), false)] {
+        let r = rect_for(&tree, name);
+        controls.cursor_px = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+        assert_eq!(hover_name(&tree, controls.cursor_px[0], controls.cursor_px[1]), name.as_str());
+        controls.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
+        assert_eq!(state.tools.prof_selected_frame_no, Some(no));
+        assert_eq!(state.tools.gpu_profiler.focus(), name.as_str());
+        assert_eq!(state.tools.gpu_profiler.gpu_tab, gpu);
+    }
+    assert!(key(KeyCode::ArrowRight, &mut state, &mut app, false));
+    assert_eq!(state.tools.prof_selected_frame_no, Some(frame_no(1)));
+    assert_eq!(state.tools.gpu_profiler.focus(), format!("ProfCpuBar_{}", frame_no(1)));
+}
+
+#[test]
+fn gpu_profiler_stationary_hover_tracks_clicked_frame_through_history_scroll() {
+    use crate::controls::EditorInputController;
+    use winit::event::{ElementState, MouseButton};
+
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_app(true);
+    let mut controls = EditorInputController::default();
+    state.profiler_recording = true;
+    for no in 1..=300 {
+        state.tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(4.0), Default::default()));
+    }
+    let build = |state: &EditorState| {
+        let (width, height) = (128.0, 64.0);
+        let mut tree = UiTree::new();
+        let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, clip_children: true, ..Default::default() });
+        timeline(&mut tree, root, state, width, height, 16.67);
+        tree.set_root(root);
+        tree.compute_layout(width, height);
+        finalize_timeline_hover(&mut tree, state);
+        tree
+    };
+    let tree = build(&state);
+    let anchor = rect_for(&tree, "ProfCpuBar_299");
+    let point = [anchor.x, anchor.y + anchor.height * 0.5];
+    let old_hover = hover_name(&tree, point[0], point[1]);
+    assert_eq!(old_hover, "ProfCpuBar_299");
+    controls.handle_cursor_moved_with_hover(point[0], point[1], Some(&tree), Some(&old_hover), &mut state, &mut app);
+    state.hovered = old_hover;
+
+    state.tools.push_profiler_frame(ProfilerFrameSample::new(301, CpuStageTimes::first_stage(4.0), Default::default()));
+    let live = build(&state);
+    let marker = "ProfCpuChartPlot::hover";
+    let live_hover = hover_name(&live, point[0], point[1]);
+    assert_eq!(live_hover, "ProfCpuBar_300");
+    assert_eq!(rect_for(&live, marker), rect_for(&live, &live_hover));
+    assert_eq!(state.hovered, "ProfCpuBar_299");
+
+    assert!(scroll(&mut state, &live, point, [28.0, 0.0]));
+    let frozen = build(&state);
+    let frozen_hover = hover_name(&frozen, point[0], point[1]);
+    assert_ne!(frozen_hover, live_hover);
+    assert_eq!(rect_for(&frozen, marker), rect_for(&frozen, &frozen_hover));
+    assert!(command("ProfTargetViewportBtn", &mut state));
+    assert_eq!(rect_for(&build(&state), marker).width, 0.0);
+    assert!(command("ProfPopupBackdrop", &mut state));
+    let expected = frozen_hover.strip_prefix("ProfCpuBar_").unwrap().parse().unwrap();
+    controls.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &frozen, &mut state, &mut app, None);
+    assert_eq!(state.tools.prof_selected_frame_no, Some(expected));
+    assert_eq!(state.tools.gpu_profiler.focus(), frozen_hover);
+    controls.handle_window_cursor_left(&mut state, &mut app);
+    assert!(state.hovered.is_empty());
+    assert_eq!(rect_for(&build(&state), marker).width, 0.0);
+}
+
+#[test]
+fn gpu_profiler_capture_hover_names_a_frame_until_a_pointer_is_available() {
+    let mut state = fixture();
+    let app = crate::build_editor_app(true);
+    for no in 299..=300 {
+        state.tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(4.0), Default::default()));
+    }
+    state.hovered = "ProfCpuBar_299".into();
+    let build = |state: &EditorState| {
+        let mut tree = layout(state, &app, 880.0);
+        finalize_timeline_hover(&mut tree, state);
+        tree
+    };
+    let marker = "ProfCpuChartPlot::hover";
+    let capture = build(&state);
+    assert_eq!(rect_for(&capture, marker), rect_for(&capture, "ProfCpuBar_299"));
+    assert_eq!(me_ui::UiPainter::collect(&capture).sdf_rects.iter().filter(|inst| inst.fill_color == with_alpha(pk::WHITE, 0.07)).count(), 1);
+
+    let r = rect_for(&capture, "ProfCpuBar_300");
+    state.tools.gpu_profiler.set_timeline_pointer([r.x + r.width * 0.5, r.y + r.height * 0.5]);
+    assert_eq!(rect_for(&build(&state), marker), r);
+    state.tools.gpu_profiler.set_timeline_pointer([-1.0, -1.0]);
+    assert_eq!(rect_for(&build(&state), marker).width, 0.0);
+}
+
+#[test]
+fn gpu_profiler_timeline_hover_respects_build_settings_backdrop() {
+    let mut state = fixture();
+    let app = crate::build_editor_app(true);
+    let mut tree = layout(&state, &app, 880.0);
+    state.hovered = "ProfCpuBar_14".into();
+    let r = rect_for(&tree, &state.hovered);
+    let [x, y] = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+    state.tools.gpu_profiler.set_timeline_pointer([x, y]);
+    assert_eq!(hover_name(&tree, x, y), state.hovered);
+
+    state.active_modal = crate::state::ActiveModal::BuildSettings;
+    let root = tree.root().unwrap();
+    crate::modal_windows::attach_active_modal(&mut tree, root, &app, &state, 880.0, 640.0);
+    tree.compute_layout(880.0, 640.0);
+    assert_eq!(rect_for(&tree, &state.hovered), r);
+    assert_eq!(hover_name(&tree, x, y), "ModalBackdrop");
+    finalize_timeline_hover(&mut tree, &state);
+    assert_eq!(rect_for(&tree, "ProfCpuChartPlot::hover").width, 0.0);
 }
 
 #[test]

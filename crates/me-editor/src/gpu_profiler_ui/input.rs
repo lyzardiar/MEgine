@@ -15,7 +15,7 @@ fn freeze(state: &mut EditorState, frame: u64) {
 fn adjacent_frame(state: &EditorState, delta: isize) -> Option<u64> {
     let frames = &state.tools.prof_frames;
     let last = frames.len().checked_sub(1)?;
-    let current = frames.iter().position(|frame| Some(frame.frame_no) == state.tools.prof_selected_frame_no).unwrap_or(last);
+    let current = state.tools.prof_selected_frame_no.and_then(|no| frames.iter().position(|frame| frame.frame_no == no)).unwrap_or(last);
     let next = current.saturating_add_signed(delta).min(last);
     (next != current).then(|| frames[next].frame_no)
 }
@@ -114,7 +114,7 @@ pub(super) fn enabled(state: &EditorState, name: &str) -> bool {
     }
 }
 
-fn is_timeline(name: &str) -> bool { name.starts_with("ProfCpuBar_") || name.starts_with("ProfGpuBar_") }
+pub(super) fn is_timeline(name: &str) -> bool { name.starts_with("ProfCpuBar_") || name.starts_with("ProfGpuBar_") }
 
 fn is_control(name: &str) -> bool {
     name.starts_with("Prof") && !name.starts_with("ProfCol_") && !matches!(name, "ProfPopupBackdrop")
@@ -126,6 +126,7 @@ pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     let mut order = view.focus_order.borrow_mut();
     order.clear();
     let mut focus_nodes = Vec::new();
+    let frame_suffix = state.tools.prof_selected_frame_no.or_else(|| state.tools.prof_frames.back().map(|f| f.frame_no)).map(|frame| format!("_{frame}"));
     while let Some(id) = pending.pop() {
         let node = tree.get(id).unwrap();
         let name = node.name.as_str();
@@ -134,7 +135,7 @@ pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
             continue;
         }
         if matches!(node.kind, WidgetKind::Button { .. }) && !name.contains("::") && is_control(name) && enabled(state, name) {
-            let include = !is_timeline(name) || name.ends_with(&format!("_{}", state.tools.prof_selected_frame_no.unwrap_or_else(|| state.tools.prof_frames.back().map_or(0, |f| f.frame_no))));
+            let include = !is_timeline(name) || frame_suffix.as_ref().is_some_and(|suffix| name.ends_with(suffix));
             if include { order.push(name.to_owned()); focus_nodes.push(id); }
         }
         pending.extend(node.children.iter().rev().copied());
@@ -213,7 +214,10 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: 
 
 pub(crate) fn scroll(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], [horizontal, vertical]: [f32; 2]) -> bool {
     match region_at(tree, x, y, &["ProfilerBody", "ProfGpuTableBody", "ProfilerCallTree", "ProfCpuChartPlot", "ProfGpuChartPlot", "ProfilerModules"]).as_deref() {
-        Some("ProfCpuChartPlot" | "ProfGpuChartPlot") => { if horizontal != 0.0 { step(state, -(horizontal.round() as isize)); } }
+        Some("ProfCpuChartPlot" | "ProfGpuChartPlot") => {
+            state.tools.gpu_profiler.set_timeline_pointer([x, y]);
+            if horizontal != 0.0 { step(state, -(horizontal.round() as isize)); }
+        }
         Some("ProfGpuTableBody" | "ProfilerCallTree") => {
             let view = &mut state.tools.gpu_profiler;
             let limit = view.row_count.get().saturating_sub(view.visible_rows.get());

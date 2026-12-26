@@ -6,7 +6,7 @@
 //! Also emits an `accesskit::TreeUpdate` accessibility/automation snapshot.
 
 use crate::text::{FontKind, TextAlign, TextEngine, TextRun};
-use crate::tree::{UiNodeId, UiRect, UiTree, WidgetKind};
+use crate::tree::{UiNodeId, UiPaintBand, UiRect, UiTree, WidgetKind};
 use accesskit::{Node, NodeId as AkNodeId, Rect as AkRect, Role, TreeId, TreeInfo, TreeUpdate};
 use me_gpu::{GlyphAtlas, GpuDevice, SdfRectInstance, TextQuadInstance};
 use std::collections::{HashSet, VecDeque};
@@ -201,6 +201,16 @@ impl UiPainter {
         } else {
             clip
         };
+        let child_clip = if node.style.clip_children { effective_clip } else { clip };
+        let bands = tree.paint_bands(node);
+        if !bands.is_empty() {
+            let target = match layer {
+                2 => &mut out.popup_sdf_rects,
+                1 => &mut out.overlay_sdf_rects,
+                _ => &mut out.sdf_rects,
+            };
+            emit_bands(bands, r, child_clip, s, target);
+        }
 
         if paints_text && let Some(ctx) = text_ctx.as_deref_mut() {
             let target_text = match layer {
@@ -327,11 +337,6 @@ impl UiPainter {
             }
         }
 
-        let child_clip = if node.style.clip_children {
-            effective_clip
-        } else {
-            clip
-        };
         for &child in &node.children {
             Self::walk(
                 tree,
@@ -403,6 +408,33 @@ impl UiPainter {
     }
 }
 
+fn emit_bands(bands: &[UiPaintBand], r: UiRect, clip: [f32; 4], scale: f32, out: &mut Vec<SdfRectInstance>) {
+    let x0 = (r.x * scale).round();
+    let x1 = ((r.x + r.width) * scale).round();
+    let clip = scale_clip(clip, scale);
+    let [cx, cy, cw, ch] = clip;
+    let clipped = cw > 0.0 && ch > 0.0;
+    // The shader tests clip bounds against pixel centers, including either boundary.
+    if x1 <= x0 || (clipped && x1.min((cx + cw + 0.5).floor()) <= x0.max((cx - 0.5).ceil())) { return; }
+    let (clip_top, clip_bottom) = if clipped { ((cy - 0.5).ceil(), (cy + ch + 0.5).floor()) } else { (f32::NEG_INFINITY, f32::INFINITY) };
+    for band in bands {
+        let y0 = ((r.y + band.top) * scale).round();
+        let y1 = ((r.y + band.bottom) * scale).round();
+        if !(y1.min(clip_bottom) > y0.max(clip_top) && y1 > y0 && band.color[3] > 0.001) { continue; }
+        out.push(SdfRectInstance {
+            bounds: [x0, y0, x1 - x0, y1 - y0],
+            corner_radii: [0.0; 4],
+            fill_color: band.color,
+            border_color: [0.0; 4],
+            clip_rect: clip,
+            border_width: 0.0,
+            shadow_blur: 0.0,
+            shadow_offset_x: 0.0,
+            shadow_offset_y: 0.0,
+        });
+    }
+}
+
 struct TextEmitCtx<'a> {
     gpu: &'a GpuDevice,
     atlas: &'a mut GlyphAtlas,
@@ -465,5 +497,45 @@ mod tests {
         let ak = UiPainter::build_accesskit_update(&tree, Some(slot));
         let root_node = ak.nodes.iter().find(|(id, _)| *id == AkNodeId(root.to_raw_u64())).unwrap();
         assert_eq!(root_node.1.bounds(), Some(AkRect::new(0.0, 0.0, 300.0, 150.0)));
+    }
+
+    #[test]
+    fn paint_bands_follow_layer_order_and_skip_empty_physical_bounds() {
+        let mut tree = UiTree::new();
+        tree.set_scale_factor(1.5);
+        let root = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(20.0), height: Some(16.0), ..Default::default() });
+        let clip = tree.spawn("Clip", WidgetKind::Panel, UiStyle { absolute_pos: Some([2.0, 3.0]), width: Some(8.0), height: Some(6.0), overlay: true, clip_children: true, ..Default::default() });
+        let color = [0.1, 0.3, 0.5, 1.0];
+        let bands = [
+            UiPaintBand { top: 0.0, bottom: 1.0, color },
+            UiPaintBand { top: 3.0, bottom: 3.1, color },
+            UiPaintBand { top: 1.0, bottom: 7.0, color },
+            UiPaintBand { top: 8.5, bottom: 9.0, color },
+        ];
+        let bar = tree.spawn_with_paint_bands("Bar", WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            absolute_pos: Some([-2.0, -2.0]), width: Some(12.0), height: Some(10.0), ..Default::default()
+        }, &bands);
+        let cursor = tree.spawn("Bar::cur", WidgetKind::Panel, UiStyle { absolute_pos: Some([3.0, 4.0]), width: Some(2.0), height: Some(1.0), fill_color: [1.0; 4], hit_test_transparent: true, ..Default::default() });
+        let empty = tree.spawn_with_paint_bands("Empty", WidgetKind::Panel, UiStyle { absolute_pos: Some([4.0, 0.0]), width: Some(0.0), height: Some(8.0), ..Default::default() }, &bands);
+        let popup = tree.spawn_with_paint_bands("Popup", WidgetKind::Panel, UiStyle { absolute_pos: Some([16.0, 1.0]), width: Some(2.0), height: Some(8.0), popup: true, ..Default::default() }, &bands[2..3]);
+        tree.add_child(root, clip);
+        tree.add_child(clip, bar);
+        tree.add_child(bar, cursor);
+        tree.add_child(clip, empty);
+        tree.add_child(root, popup);
+        tree.set_root(root);
+        tree.compute_layout(20.0, 16.0);
+
+        let paint = UiPainter::collect(&tree);
+        assert!(paint.sdf_rects.is_empty());
+        assert_eq!(paint.overlay_sdf_rects.len(), 2);
+        assert_eq!(paint.popup_sdf_rects.len(), 1);
+        let overlay = &paint.overlay_sdf_rects;
+        assert_eq!(overlay[0].bounds, [0.0, 3.0, 18.0, 9.0]);
+        assert_eq!(overlay[0].fill_color, color);
+        assert_eq!(overlay[0].clip_rect, [3.0, 4.5, 12.0, 9.0]);
+        assert_eq!(overlay[1].fill_color, [1.0; 4]);
+        assert_eq!(overlay[1].clip_rect, overlay[0].clip_rect);
+        assert_eq!(tree.hit_test(3.0, 6.0), Some(bar));
     }
 }

@@ -332,6 +332,7 @@ struct NativeEditorRunner {
     gamepads: me_platform::NativeGamepads,
     last_tree: Option<UiTree>,
     last_frame_instant: Instant,
+    track_frame_interval: bool,
     last_traced_redraw_end: Option<Instant>,
     cursor_phys: (f64, f64),
     editor_touch: Option<(me_ui_bridge::CanvasTouchKey<DeviceId>, [f32; 2])>,
@@ -349,6 +350,7 @@ impl NativeEditorRunner {
     fn needs_continuous_redraw(&self) -> bool {
         let s = &self.editor_state;
         (s.is_playing && !s.is_paused)
+            || s.profiler_needs_redraw()
             || !self.controls.fly_keys.is_empty()
             || self.controls.active_drag.is_some()
             || s.dock_drag.is_some() || s.prefab_drag.is_some() || s.material_drag.is_some()
@@ -527,6 +529,8 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         }
     }
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        // Logical hover coordinates are stale after either the main or a dock window changes DPI.
+        if matches!(&event, WindowEvent::ScaleFactorChanged { .. }) { self.editor_state.hovered.clear(); }
         if !matches!(&event, WindowEvent::RedrawRequested | WindowEvent::Destroyed | WindowEvent::Occluded(true)) {
             self.idle_settle_frames = 4;
             if let Some(window) = &self.window { window.request_redraw(); }
@@ -625,13 +629,13 @@ impl NativeEditorRunner {
                 self.cursor_phys = (position.x, position.y);
                 let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0);
                 let (lx, ly) = (position.x as f32 / scale, position.y as f32 / scale);
+                let over = self.last_tree.as_ref().map(|t| hover_name(t, lx, ly)).unwrap_or_default();
                 let icon = match self.resize_direction() {
                     Some(ResizeDirection::East | ResizeDirection::West) => CursorIcon::EwResize,
                     Some(ResizeDirection::North | ResizeDirection::South) => CursorIcon::NsResize,
                     Some(ResizeDirection::NorthWest | ResizeDirection::SouthEast) => CursorIcon::NwseResize,
                     Some(ResizeDirection::NorthEast | ResizeDirection::SouthWest) => CursorIcon::NeswResize,
                     None => {
-                        let over = self.last_tree.as_ref().map(|t| hover_name(t, lx, ly)).unwrap_or_default();
                         if over == project_panel::split::ID || self.editor_state.project_split.dragging() { CursorIcon::ColResize }
                         else if over == "SortingGroupOrderScrub" || inspector_sorting_group::actions::dragging(&self.editor_state) { CursorIcon::EwResize }
                         else if let Some(sp) = over.strip_prefix("DockSplit_") {
@@ -654,18 +658,10 @@ impl NativeEditorRunner {
                         }
                     }
                 };
-                self.controls.handle_cursor_moved(
-                    lx,
-                    ly,
-                    self.last_tree.as_ref(),
-                    &mut self.editor_state,
-                    &mut self.app,
-                );
+                self.controls.handle_cursor_moved_with_hover(lx, ly, self.last_tree.as_ref(), Some(&over), &mut self.editor_state, &mut self.app);
                 self.editor_state.flush_game_pointer(&mut self.app);
                 if let Some(w) = self.source_window() { w.set_cursor(if self.editor_state.hier_drop_invalid { CursorIcon::NotAllowed } else { self.editor_state.game_cursor_icon(&self.app).unwrap_or(icon) }); }
-                if let Some(tree) = &self.last_tree {
-                    self.editor_state.hovered = hover_name(tree, lx, ly);
-                }
+                if self.last_tree.is_some() { self.editor_state.hovered = over; }
             }
             WindowEvent::CursorLeft { .. } => {
                 self.controls.handle_window_cursor_left(&mut self.editor_state, &mut self.app);
@@ -709,7 +705,7 @@ impl NativeEditorRunner {
                 player_build::poll(&mut self.editor_state, self.window.as_deref());
                 menus::creator_import::poll(&mut self.editor_state);
                 external_project_ui::poll_window(self);
-                if external_project_ui::render_window(self) { return; }
+                if external_project_ui::render_window(self) { self.track_frame_interval = false; return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 self.sync_game_host_dpi();
@@ -721,6 +717,7 @@ impl NativeEditorRunner {
                     if self.last_tree.is_some() || self.editor_state.game_input.captured { self.sync_game_layout([0; 2]); }
                     self.sync_game_text_window();
                     self.editor_state.play_clock = None;
+                    self.track_frame_interval = false;
                     script_debug_ui::frame_unwound(&mut self.editor_state, &mut self.app);
                     script_hot_reload::poll(&mut self.editor_state, &mut self.app);
                     crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
@@ -730,6 +727,9 @@ impl NativeEditorRunner {
                 let now = Instant::now();
                 let frame_dt_ms = (now - self.last_frame_instant).as_secs_f32() * 1000.0;
                 self.last_frame_instant = now;
+                // Exclude startup, shader warmup and time spent waiting for input. Keep slow continuous frames.
+                let sample_dt_ms = if self.track_frame_interval { frame_dt_ms } else { 0.0 };
+                self.track_frame_interval = self.last_tree.is_some();
                 let dt_sec = (frame_dt_ms * 0.001).clamp(0.001, 0.05);
 
                 if let (Some(gpu), Some(surface), Some(cfg), Some(comp)) = (&self.gpu, &mut self.surface, &mut self.config, &mut self.compositor) {
@@ -872,7 +872,7 @@ impl NativeEditorRunner {
                             return self.fail_startup(event_loop, err);
                         }
                         me_base::new_profiler_frame();
-                        self.editor_state.record_frame_timing(cpu_ms, frame_dt_ms);
+                        self.editor_state.record_frame_timing(cpu_ms, sample_dt_ms);
                         let fno = self.editor_state.tools.prof_frame_counter;
                         self.editor_state.tools.prof_frame_counter += 1;
                         if let Some(profile) = cpu_profile {
@@ -885,6 +885,7 @@ impl NativeEditorRunner {
                 }
                 crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
                 let continuous = self.needs_continuous_redraw();
+                self.track_frame_interval &= continuous || self.idle_settle_frames > 0;
                 if continuous || self.idle_settle_frames > 0 {
                     if !continuous { self.idle_settle_frames = self.idle_settle_frames.saturating_sub(1); }
                     if let Some(w) = &self.window { w.request_redraw(); }
@@ -964,6 +965,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         gamepads: me_platform::NativeGamepads::new(),
         last_tree: None,
         last_frame_instant: Instant::now(),
+        track_frame_interval: false,
         last_traced_redraw_end: None,
         cursor_phys: (0.0, 0.0),
         editor_touch: None,

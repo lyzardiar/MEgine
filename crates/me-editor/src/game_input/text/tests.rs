@@ -371,6 +371,7 @@ fn game_capture_stats_hud_owns_its_rectangle_in_the_real_game_pane() {
 
 #[test]
 fn game_capture_stats_blocks_new_mouse_touch_and_wheel_but_releases_an_existing_drag() {
+    use me_ui::pointer::PointerAction;
     use me_ui_bridge::{CanvasTouchKey, CanvasTouchPhase};
     let mut editor = Editor::new();
     let game = find_named_rect(&editor.tree, "game_view").unwrap();
@@ -401,6 +402,8 @@ fn game_capture_stats_blocks_new_mouse_touch_and_wheel_but_releases_an_existing_
 
     editor.mouse(confirm, ElementState::Pressed);
     assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_some());
+    assert!(editor.state.game_pointer_with_hover(&editor.tree, scroll, PointerAction::Move, "GameStatsOverlay"));
+    assert!(matches!(editor.state.game_input.pointer.last(), Some((PointerAction::Move, None, _))));
     editor.mouse(scroll, ElementState::Released);
     assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_none());
     assert_eq!(editor.runtime().click_count(editor.confirm), 1);
@@ -408,6 +411,35 @@ fn game_capture_stats_blocks_new_mouse_touch_and_wheel_but_releases_an_existing_
     editor.tree.compute_layout(540.0, 300.0);
     editor.controls.handle_wheel(MouseScrollDelta::PixelDelta(PhysicalPosition::new(0.0, -36.0)), Some(&editor.tree), &mut editor.state, &mut editor.app);
     assert_ne!(editor.runtime().scroll_status(&editor.app.world, editor.scroll).unwrap().normalized_position, before);
+}
+
+#[test]
+fn game_pointer_reuses_hover_and_routes_outside_until_release() {
+    use me_ui::pointer::PointerAction;
+    let mut editor = Editor::new();
+    let confirm = editor.point(editor.confirm);
+    let outside = [30.0, confirm[1]];
+    let left = GameMouseButton::Left;
+    assert!(!editor.state.game_pointer_with_hover(&editor.tree, confirm, PointerAction::Move, "game_view"));
+    editor.state.flush_game_pointer(&mut editor.app);
+    assert_eq!(editor.state.game_input.last_hit, Some(editor.confirm));
+    assert!(!editor.state.game_pointer_with_hover(&editor.tree, outside, PointerAction::Move, "scene_view"));
+    editor.state.flush_game_pointer(&mut editor.app);
+    assert!(editor.state.game_input.last_hit.is_none());
+
+    editor.mouse(confirm, ElementState::Pressed);
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_some());
+
+    assert!(editor.state.game_pointer_with_hover(&editor.tree, outside, PointerAction::Move, "scene_view"));
+    assert!(matches!(editor.state.game_input.pointer.last(), Some((PointerAction::Move, Some(point), _)) if *point == outside));
+    editor.mouse(outside, ElementState::Released);
+    assert!(editor.runtime().pointer_capture(me_ui_bridge::MOUSE_POINTER_ID).is_none());
+    assert!(!editor.state.game_input.routed_mouse_buttons.contains(&left));
+    assert_eq!(editor.runtime().click_count(editor.confirm), 0);
+
+    editor.state.dock.maximized = Some(me_ui::DockTab::new("scene_view", "Scene", true));
+    assert!(!editor.state.game_pointer_with_hover(&editor.tree, confirm, PointerAction::Move, "game_view"));
+    assert!(editor.state.game_input.pointer.is_empty());
 }
 
 #[test]

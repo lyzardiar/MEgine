@@ -498,6 +498,19 @@ pub(crate) fn shows_viewport(node: &DockNode, id: &str) -> bool {
     }
 }
 
+fn displaced_by_maximized_viewport(state: &EditorState, root: &DockNode) -> bool {
+    state.dock.maximized.as_ref().map(|tab| tab.id.as_str())
+        .is_some_and(|id| matches!(id, "scene_view" | "game_view") && shows_viewport(root, id))
+}
+
+pub(crate) fn panel_visible(state: &EditorState, id: &str) -> bool {
+    state.dock.maximized.as_ref().map_or_else(|| shows_viewport(&state.dock.main, id), |tab| tab.id == id)
+        || state.dock.floating.iter().any(|fl| {
+            (!state.native_docks.enabled() || state.native_docks.region(fl.window_id).is_some())
+                && !displaced_by_maximized_viewport(state, &fl.root) && shows_viewport(&fl.root, id)
+        })
+}
+
 /// Render detached floating Unity Dock windows (`FloatingDockWindow`).
 pub fn attach_floating_windows(
     tree: &mut UiTree,
@@ -507,12 +520,10 @@ pub fn attach_floating_windows(
     win_w: f32,
     win_h: f32,
 ) {
-    let maximized_viewport = state.dock.maximized.as_ref().map(|tab| tab.id.as_str())
-        .filter(|id| matches!(*id, "scene_view" | "game_view"));
     for fl in &state.dock.floating {
         // The main dock already presents this viewport while maximized.
         // Hide its original floating window so it cannot overlap the maximized controls.
-        if maximized_viewport.is_some_and(|id| shows_viewport(&fl.root, id)) { continue; }
+        if displaced_by_maximized_viewport(state, &fl.root) { continue; }
         if state.native_docks.enabled() {
             let wid = fl.window_id;
             let Some(rect) = state.native_docks.region(wid) else { continue };

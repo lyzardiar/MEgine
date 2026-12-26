@@ -11,6 +11,65 @@ struct Row<'a> {
     children: Vec<Row<'a>>,
 }
 
+impl<'a> Row<'a> {
+    fn window_key(&self) -> PassWindowKey<'a> {
+        if self.id.ends_with("_bloom_pyramid") { PassWindowKey::Bloom } else { PassWindowKey::Exact(&self.pass.label) }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum PassWindowKey<'a> { Exact(&'a str), Bloom }
+
+#[derive(Default)]
+struct WindowSamples {
+    sum: Option<f64>,
+    frames: Vec<f64>,
+}
+
+impl WindowSamples {
+    fn add(&mut self, ms: f64) { self.sum = Some(self.sum.map_or(ms, |sum| sum + ms)); }
+}
+
+#[derive(Default)]
+struct PassWindows<'a> {
+    exact: BTreeMap<&'a str, WindowSamples>,
+    bloom: Option<WindowSamples>,
+}
+
+impl<'a> PassWindows<'a> {
+    fn collect(view: &View, target: Target, keys: impl Iterator<Item = PassWindowKey<'a>>) -> Self {
+        let mut windows = Self::default();
+        for key in keys {
+            match key {
+                PassWindowKey::Exact(label) => { windows.exact.entry(label).or_default(); }
+                PassWindowKey::Bloom => { windows.bloom.get_or_insert_with(WindowSamples::default); }
+            }
+        }
+        if windows.exact.is_empty() && windows.bloom.is_none() { return windows; }
+        for data in view.window(target) {
+            let Frame::Ready(frame) = data else { continue };
+            for pass in &frame.passes {
+                let Some(ms) = pass.ms else { continue };
+                if let Some(samples) = windows.exact.get_mut(pass.label.as_str()) { samples.add(ms); }
+                if let Some(samples) = &mut windows.bloom && pass.label.starts_with("bloom_") { samples.add(ms); }
+            }
+            for samples in windows.exact.values_mut().chain(windows.bloom.iter_mut()) {
+                if let Some(sum) = samples.sum.take() { samples.frames.push(sum); }
+            }
+        }
+        for samples in windows.exact.values_mut().chain(windows.bloom.iter_mut()) { samples.frames.sort_unstable_by(f64::total_cmp); }
+        windows
+    }
+
+    fn percentiles(&self, key: PassWindowKey<'_>) -> [Option<f64>; 2] {
+        let samples = match key {
+            PassWindowKey::Exact(label) => self.exact.get(label),
+            PassWindowKey::Bloom => self.bloom.as_ref(),
+        };
+        samples.map_or([None; 2], |samples| percentiles(&samples.frames))
+    }
+}
+
 fn rows_for<'a>(ready: &'a Ready, view: &View) -> Vec<Row<'a>> {
     let mut rows = Vec::new();
     let mut mips = Vec::new();
@@ -52,24 +111,23 @@ fn compare(a: Option<f64>, b: Option<f64>, descending: bool) -> std::cmp::Orderi
     }
 }
 
-fn summary(state: &EditorState, no: u64, frame: &Ready) -> String {
-    let view = &state.tools.gpu_profiler;
-    let target = target_name(view.frame_target(no).unwrap_or(view.actual));
+fn summary(state: &EditorState, no: u64, target: Target, frame: &Ready) -> String {
+    let target = target_name(target);
     let pct = frame.span_ms.map_or_else(|| "N/A".into(), |span| format!("{:.1}%", span * f64::from(state.profiler_target_fps) * 0.1));
     format!("{target} #{no} · Active Span {} ({pct}) · Pass Sum {} · Bubble {} · Envelope {}",
         ms(frame.span_ms), ms(frame.sum_ms), ms(frame.bubble_ms), ms(frame.envelope_ms))
 }
 
-fn summary_lines(tree: &mut UiTree, node: UiNodeId, state: &EditorState, w: f32) {
+fn summary_lines(tree: &mut UiTree, node: UiNodeId, state: &EditorState, w: f32, selected: Option<(u64, &CapturedFrame)>) {
     let view = &state.tools.gpu_profiler;
-    if let Some((no, Frame::Ready(frame))) = view.selected(state.tools.prof_selected_frame_no) {
-        label(tree, node, "ProfGpuSummaryStrip", &summary(state, no, frame), w, 22.0, pk::TEXT);
+    let target = selected.map_or(view.actual, |(_, row)| row.target);
+    if let Some((no, CapturedFrame { data: Frame::Ready(frame), .. })) = selected {
+        label(tree, node, "ProfGpuSummaryStrip", &summary(state, no, target, frame), w, 22.0, pk::TEXT);
+        if view.show_culled && frame.culled > 0 {
+            label(tree, node, "ProfGpuCulledCount", &format!("{} Culled (0 queries)", frame.culled), w, 20.0, pk::MUTED);
+        }
     }
-    if view.show_culled && let Some((_, Frame::Ready(frame))) = view.selected(state.tools.prof_selected_frame_no) && frame.culled > 0 {
-        label(tree, node, "ProfGpuCulledCount", &format!("{} Culled (0 queries)", frame.culled), w, 20.0, pk::MUTED);
-    }
-    let target = view.selected(state.tools.prof_selected_frame_no).and_then(|(no, _)| view.frame_target(no)).unwrap_or(view.actual);
-    let stats = view.window_stats(target, None);
+    let stats = view.window_stats(target);
     let drop = stats.drop_rate_pct.map_or_else(|| "N/A".into(), |pct| format!("{pct:.1}%"));
     label(tree, node, "ProfGpuWindowStats", &format!("{} · 120f (N={}) · Mean {} · P50 {} · P95 {} · Max {} · Drop {drop}",
         target_name(target), stats.valid_count, ms(stats.mean), ms(stats.p50), ms(stats.p95), ms(stats.max)), w, 20.0, pk::MUTED);
@@ -89,10 +147,11 @@ fn sub_bar(tree: &mut UiTree, parent: UiNodeId, state: &EditorState) {
     tree.add_child(parent, sub);
 }
 
-fn hdr_label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32) {
+fn hdr_label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32) -> UiNodeId {
     let node = kit::text(tree, id, text, 10.0, pk::MUTED, FontKind::SansSemibold, Some(width));
     tree.set_style(node, UiStyle { height: Some(20.0), ellipsis: true, flex_shrink: 0.0, ..tree.get(node).unwrap().style });
     tree.add_child(parent, node);
+    node
 }
 
 fn unavailable(view: &View, selected: Option<(u64, &Frame)>) -> (&'static str, String, [f32; 4]) {
@@ -112,20 +171,20 @@ fn unavailable(view: &View, selected: Option<(u64, &Frame)>) -> (&'static str, S
 
 pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, compact: bool) {
     let view = &state.tools.gpu_profiler;
-    let selected = view.selected(state.tools.prof_selected_frame_no);
-    let Some((no, Frame::Ready(ready))) = selected else {
+    let selected = view.selected_row(state.tools.prof_selected_frame_no);
+    let Some((no, CapturedFrame { target, data: Frame::Ready(ready) })) = selected else {
         rows(view, std::iter::empty(), 0);
-        let (id, mut text, tint) = unavailable(view, selected);
+        let (id, mut text, tint) = unavailable(view, selected.map(|(no, row)| (no, &row.data)));
         if selected.is_none() && let Some(no) = state.tools.prof_selected_frame_no {
             text = format!("No GPU sample for frame #{no}");
         }
         label(tree, parent, id, &text, width, 22.0, tint);
         return;
     };
-    let target = view.frame_target(no).unwrap_or(view.actual);
+    let target = *target;
     let extra = if compact { 0.0 } else { 42.0 };
     if !compact {
-        let strip = kit::text(tree, "ProfGpuSummaryStrip", &summary(state, no, ready), 10.0, pk::TEXT, FontKind::Mono, Some(width));
+        let strip = kit::text(tree, "ProfGpuSummaryStrip", &summary(state, no, target, ready), 10.0, pk::TEXT, FontKind::Mono, Some(width));
         tree.set_style(strip, UiStyle { height: Some(20.0), pad: Some([8.0, 0.0, 8.0, 0.0]), fill_color: pk::EDITOR, ellipsis: true, flex_shrink: 0.0, ..tree.get(strip).unwrap().style });
         tree.add_child(parent, strip);
         sub_bar(tree, parent, state);
@@ -140,12 +199,9 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     if !view.intervals { button(tree, hdr, state, "ProfGpuSort_Share", "Share %", 58.0, 20.0, view.sort == Sort::Share); }
     button(tree, hdr, state, "ProfGpuSort_Ms", "GPU ms", 78.0, 20.0, !view.intervals && view.sort == Sort::Ms);
     if full {
-        hdr_label(tree, hdr, "ProfGpuColHdr::window", "Win P50 / P95 ms", 105.0);
-        let win_id = tree.iter().find(|(_, n)| n.name == "ProfGpuColHdr::window").map(|(id, _)| id);
-        if let Some(id) = win_id {
-            let st = tree.get(id).unwrap().style;
-            tree.set_style(id, UiStyle { text_align: TextAlign::Right, pad: Some([0.0, 0.0, 4.0, 0.0]), ..st });
-        }
+        let id = hdr_label(tree, hdr, "ProfGpuColHdr::window", "Win P50 / P95 ms", 105.0);
+        let st = tree.get(id).unwrap().style;
+        tree.set_style(id, UiStyle { text_align: TextAlign::Right, pad: Some([0.0, 0.0, 4.0, 0.0]), ..st });
     }
     if view.intervals { hdr_label(tree, hdr, "ProfGpuColHdr::interval", "Queue Intervals (ms)", 140.0); }
     tree.add_child(parent, hdr);
@@ -164,11 +220,14 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     if table_rows.is_empty() {
         label(tree, body, "ProfGpuEmptyPasses", "No encoded GPU passes", width, ROW_H, pk::MUTED);
     }
-    for (i, row) in table_rows.iter().enumerate().skip(first).take(visible) {
+    let visible_rows = table_rows.iter().enumerate().skip(first).take(visible);
+    let windows = full.then(|| PassWindows::collect(view, target, visible_rows.clone().map(|(_, row)| row.window_key())));
+    for (i, row) in visible_rows {
         let id = &row.id;
         let pass = row.pass;
         let reason = pass.reason;
-        let group = id.ends_with("_bloom_pyramid");
+        let window_key = row.window_key();
+        let group = matches!(window_key, PassWindowKey::Bloom);
         let name = if group { format!("{} bloom_pyramid", if view.expanded.contains("bloom_pyramid") { "▾" } else { "▸" }) } else { pass.label.clone() };
         let focused = state.focus_panel == crate::state::FocusPanel::Profiler && view.focus == *id;
         let fill = if focused { pk::SEL } else if state.hovered == *id { pk::HOVER } else if i % 2 == 1 { pk::ZEBRA } else { pk::CLEAR };
@@ -199,9 +258,9 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
             rlabel(tree, format!("{id}::share"), &share, 58.0, if focused { pk::WHITE } else { pk::TEXT });
         }
         rlabel(tree, format!("{id}::ms"), &ms(row.elapsed), 78.0, if focused { pk::WHITE } else { pk::HI });
-        if full {
-            let stats = view.window_stats(target, Some(if group { ("bloom_", true) } else { (&pass.label, false) }));
-            rlabel(tree, format!("{id}::window"), &format!("{} / {}", ms(stats.p50), ms(stats.p95)), 105.0, if focused { pk::WHITE } else { pk::MUTED });
+        if let Some(windows) = &windows {
+            let [p50, p95] = windows.percentiles(window_key);
+            rlabel(tree, format!("{id}::window"), &format!("{} / {}", ms(p50), ms(p95)), 105.0, if focused { pk::WHITE } else { pk::MUTED });
         }
         if view.intervals {
             let track_x = name_w + 142.0;
@@ -243,9 +302,10 @@ pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f
             if view.fallback { label(tree, panel, "ProfTargetFallback", "Game unavailable · using Scene", width - 8.0, 20.0, pk::INFO); }
         }
         Popup::Details => {
+            let selected = view.selected_row(state.tools.prof_selected_frame_no);
             sub_bar(tree, panel, state);
-            summary_lines(tree, panel, state, width - 8.0);
-            if let Some((no, Frame::Ready(ready))) = view.selected(state.tools.prof_selected_frame_no) && ready.truncated > 0 {
+            summary_lines(tree, panel, state, width - 8.0, selected);
+            if let Some((no, CapturedFrame { data: Frame::Ready(ready), .. })) = selected && ready.truncated > 0 {
                 label(tree, panel, "ProfTruncatedBanner", &format!("Timestamp pool truncated after 128 passes ({} untimed in Frame #{no})", ready.truncated), width - 8.0, 22.0, pk::WARN);
             }
         }
