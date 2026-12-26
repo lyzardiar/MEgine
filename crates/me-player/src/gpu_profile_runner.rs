@@ -163,7 +163,8 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     }
     if let Some(diagnostics) = &mut diagnostics { diagnostics.measured_start(modes); }
     let hardware = matches!(modes[2].profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
-    let initial = modes.each_ref().map(|mode| Traffic::read(&mode.profiler));
+    let warmup = modes.each_ref().map(|mode| report::counters(&mode.profiler));
+    let initial = warmup.map(report::CounterSnapshot::traffic);
     for round in 0..benchmark::ROUNDS {
         for (segment, mode) in benchmark::SCHEDULE.into_iter().enumerate() {
             let first_frame = modes[mode].frame_no + 1;
@@ -187,7 +188,8 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
             }
         }
     }
-    let steady = modes.each_ref().map(|mode| Traffic::read(&mode.profiler));
+    let measured = modes.each_ref().map(|mode| report::counters(&mode.profiler));
+    let steady = measured.map(report::CounterSnapshot::traffic);
     let traffic = std::array::from_fn(|mode| steady[mode].since(initial[mode]));
     let (mut result, mut passed) = benchmark::evaluate(samples, traffic, hardware)?;
     let active_features = modes[1].gpu.device.features() == modes[2].gpu.device.features();
@@ -206,7 +208,11 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     result["device_modes"] = json!(modes.each_ref().map(|mode| report::device(&mode.gpu)));
     result["initialization_and_warmup"] = json!(initial);
     for mode in &mut *modes { mode.drain(); }
-    result["final_mode_counters"] = json!(modes.each_ref().map(|mode| report::counters(&mode.profiler)));
+    result["final_mode_counters"] = json!(modes.each_ref().map(|mode| report::counters(&mode.profiler).json()));
+    result["timestamp_outcome_checkpoints"] = json!({
+        "warmup_end": warmup[2].json(), "measured_end": measured[2].json(),
+        "after_drain_mode": report::timing_name(&modes[2].profiler)
+    });
     if let Some(diagnostics) = diagnostics {
         let complete = diagnostics.attach(modes, &mut result);
         result["checks"]["complete_slot_trace"] = json!(complete);

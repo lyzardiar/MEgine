@@ -1,12 +1,15 @@
 use super::{CpuSample, Run, Traffic, micros};
 use me_gpu::{GpuDevice, wgpu};
-use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, LiveGpuProfiler, LiveGpuTimingMode}};
+use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, GpuProfilerCounters, LiveGpuProfiler, LiveGpuTimingMode}};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
 impl Traffic {
     pub(super) fn read(profiler: &LiveGpuProfiler) -> Self {
-        let counters = profiler.counters();
+        Self::from_counters(profiler.counters())
+    }
+
+    fn from_counters(counters: GpuProfilerCounters) -> Self {
         let io = counters.io;
         Self {
             query_set_creations: io.query_sets_created, buffer_creations: io.buffers_created, query_writes_encoded: io.query_writes_encoded,
@@ -36,14 +39,29 @@ pub(super) fn timing_name(profiler: &LiveGpuProfiler) -> &'static str {
     }
 }
 
-pub(super) fn counters(profiler: &LiveGpuProfiler) -> Value {
-    let count = profiler.counters();
-    json!({
-        "completed_gpu_frames": count.completed_gpu_frames, "late_discarded_frames": count.late_discarded_frames,
-        "dropped_slot_exhausted_frames": count.dropped_slot_exhausted_frames, "truncated_pass_frames": count.truncated_pass_frames,
-        "aborted_readback_frames": count.aborted_readback_frames, "anomalous_counter_frames": count.anomalous_counter_frames,
-        "in_flight_frames": profiler.in_flight_count(), "ring_allocated": profiler.has_gpu_pool(), "traffic": Traffic::read(profiler),
-    })
+#[derive(Clone, Copy)]
+pub(super) struct CounterSnapshot {
+    count: GpuProfilerCounters,
+    in_flight_frames: usize,
+    ring_allocated: bool,
+}
+
+pub(super) fn counters(profiler: &LiveGpuProfiler) -> CounterSnapshot {
+    CounterSnapshot { count: profiler.counters(), in_flight_frames: profiler.in_flight_count(), ring_allocated: profiler.has_gpu_pool() }
+}
+
+impl CounterSnapshot {
+    pub(super) fn traffic(self) -> Traffic { Traffic::from_counters(self.count) }
+
+    pub(super) fn json(self) -> Value {
+        let count = self.count;
+        json!({
+            "completed_gpu_frames": count.completed_gpu_frames, "late_discarded_frames": count.late_discarded_frames,
+            "dropped_slot_exhausted_frames": count.dropped_slot_exhausted_frames, "truncated_pass_frames": count.truncated_pass_frames,
+            "aborted_readback_frames": count.aborted_readback_frames, "anomalous_counter_frames": count.anomalous_counter_frames,
+            "in_flight_frames": self.in_flight_frames, "ring_allocated": self.ring_allocated, "traffic": self.traffic(),
+        })
+    }
 }
 
 pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
@@ -94,7 +112,7 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         "schema_version": 1, "gpu_timing_mode": timing_name(profiler), "device": device(&run.gpu),
         "timestamp_period_ns": timing.map(|(period, _)| period), "supports_compute_timestamps": timing.map(|(_, compute)| compute),
         "frames_rendered": run.frame_no, "latest_completed_frame": profiler.latest_completed_frame(),
-        "target_size": run.canvas.target_size(), "counters": counters(profiler), "frames": frames,
+        "target_size": run.canvas.target_size(), "counters": counters(profiler).json(), "frames": frames,
         "window": { "valid_count": window.valid_count, "ready_count": window.ready_count, "dropped_count": window.dropped_count,
             "drop_rate_pct": window.drop_rate_pct, "min": window.min, "mean": window.mean, "p50": window.p50, "p95": window.p95, "max": window.max }
     })
