@@ -858,6 +858,7 @@ impl NativeEditorRunner {
                         if let Err(err) = self.startup_reporter.ready() {
                             return self.fail_startup(event_loop, err);
                         }
+                        if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.startup_finished = Some(Instant::now()); }
                         me_base::new_profiler_frame();
                         if let Some(timing) = &mut frame_timing { timing.begin_present_record(self.editor_state.tools.prof_frame_counter, self.last_present, primary_time, floating_present_count); }
                         let acquire = acquired - acquire_started;
@@ -865,7 +866,7 @@ impl NativeEditorRunner {
                         if let Some(profiler_page) = profiler_page {
                             let state = &self.editor_state;
                             tracing::trace!(target: "me_editor::slow_frame", frame_no = state.tools.prof_frame_counter, interval_ms, cpu_ms,
-                                acquire_ms = acquire.as_secs_f32() * 1000.0, fps = state.fps_ewma, recording = state.profiler_recording,
+                                acquire_ms = acquire.as_secs_f32() * 1000.0, fps = state.frame_rate_fps, recording = state.profiler_recording,
                                 visible = dock_host::panel_visible(state, "profiler"), gpu_tab = state.tools.gpu_profiler.gpu_tab,
                                 profiler_page, profiler_compact_timeline = state.tools.gpu_profiler.compact_timeline,
                                 primary_presented, floating_present_count, "editor present");

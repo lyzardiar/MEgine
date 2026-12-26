@@ -306,7 +306,7 @@ mod tests {
         state.record_primary_present_miss(last, start + ms(1050));
         assert_eq!(readout(&mut app, &state), UNAVAILABLE);
         state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true);
-        assert_eq!(readout(&mut app, &state), "6 FPS  11.00 ms CPU");
+        assert_eq!(readout(&mut app, &state), "0.95 FPS  11.00 ms CPU");
     }
 
     #[test]

@@ -1,3 +1,4 @@
+use std::collections::VecDeque;
 use std::fmt::Write;
 use std::time::{Duration, Instant};
 use super::EditorState;
@@ -7,6 +8,34 @@ pub(super) struct StatusLabel {
     updated_at: Option<Instant>,
     label: String,
     fps_len: usize,
+}
+
+#[derive(Default)]
+pub(super) struct FrameRateWindow {
+    intervals_ns: VecDeque<u128>,
+    retained_ns: u128,
+}
+
+impl FrameRateWindow {
+    fn record(&mut self, interval: Duration) -> f32 {
+        const WINDOW_NS: u128 = 1_000_000_000;
+        let interval_ns = interval.as_nanos();
+        self.intervals_ns.push_back(interval_ns);
+        self.retained_ns += interval_ns;
+        while self.retained_ns - self.intervals_ns[0] >= WINDOW_NS {
+            self.retained_ns -= self.intervals_ns.pop_front().unwrap();
+        }
+        // Keep the whole oldest interval for its rate and count only the part inside the window.
+        let oldest = self.intervals_ns[0];
+        let overlap = oldest - self.retained_ns.saturating_sub(WINDOW_NS);
+        let frames = (self.intervals_ns.len() - 1) as f64 + overlap as f64 / oldest as f64;
+        (frames * WINDOW_NS as f64 / self.retained_ns.min(WINDOW_NS) as f64) as f32
+    }
+
+    fn clear(&mut self) {
+        self.intervals_ns.clear();
+        self.retained_ns = 0;
+    }
 }
 
 impl EditorState {
@@ -28,13 +57,14 @@ impl EditorState {
     }
 
     fn with_cached_frame_status(&self, now: Instant, draw: impl FnOnce(Option<&StatusLabel>)) {
-        if self.fps_ewma <= 0.0 || self.primary_fps_stale || self.script_debug.paused.is_some() { return draw(None); }
+        if self.frame_rate_fps <= 0.0 || self.primary_fps_stale || self.script_debug.paused.is_some() { return draw(None); }
         let mut cache = self.frame_status_label.borrow_mut();
         if cache.updated_at.is_none_or(|last| now.saturating_duration_since(last) >= Duration::from_millis(250)) {
             cache.updated_at = Some(now);
             cache.label.clear();
-            let precision = if self.fps_ewma < 1.0 { 2 } else { 0 };
-            let _ = write!(cache.label, "{:.*} FPS", precision, self.fps_ewma);
+            let fps = self.frame_rate_fps;
+            let precision = if fps < 1.0 { 2 } else if fps < 10.0 && (fps * 10.0).round() % 10.0 != 0.0 { 1 } else { 0 };
+            let _ = write!(cache.label, "{:.*} FPS", precision, fps);
             cache.fps_len = cache.label.len();
             let _ = write!(cache.label, "  {:.2} ms CPU", self.render_cpu_ms);
         }
@@ -43,16 +73,17 @@ impl EditorState {
 
     pub(crate) fn suspend_present_timing(&mut self, last: &mut Option<Instant>) {
         *last = None;
-        self.fps_ewma = 0.0;
+        self.frame_rate_fps = 0.0;
+        self.frame_rate_window.clear();
         self.primary_fps_stale = false;
         self.render_cpu_ms = 0.0;
         self.frame_status_label.get_mut().updated_at = None;
     }
 
     pub(crate) fn record_primary_present_miss(&mut self, last: Option<Instant>, now: Instant) {
-        if self.primary_fps_stale || self.fps_ewma <= 0.0 { return; }
+        if self.primary_fps_stale || self.frame_rate_fps <= 0.0 { return; }
         // Allow at least two recent frame intervals before hiding the rate during retries.
-        let grace_secs = (2.0 / self.fps_ewma).max(1.0);
+        let grace_secs = (2.0 / self.frame_rate_fps).max(1.0);
         self.primary_fps_stale = last.is_some_and(|prev| now.saturating_duration_since(prev).as_secs_f32() >= grace_secs);
     }
 
@@ -73,13 +104,15 @@ impl EditorState {
         let interval_ms = if primary_presented {
             // Keep failed acquire attempts in the interval while the primary window is active.
             if last.is_none() { self.suspend_present_timing(last); }
-            let interval_ms = last.replace(presented).map_or(0.0, |prev| presented.saturating_duration_since(prev).as_secs_f32() * 1000.0);
-            self.record_frame_timing(cpu_ms, interval_ms);
-            if self.primary_fps_stale {
+            let anchor = last.get_or_insert(presented);
+            let interval = presented.saturating_duration_since(*anchor);
+            *anchor = presented.max(*anchor);
+            self.record_frame_sample(cpu_ms, interval);
+            if self.primary_fps_stale && !interval.is_zero() {
                 self.primary_fps_stale = false;
                 self.frame_status_label.get_mut().updated_at = None;
             }
-            interval_ms
+            interval.as_secs_f32() * 1000.0
         } else {
             self.record_primary_present_miss(*last, presented);
             self.record_cpu_sample(cpu_ms);
@@ -89,14 +122,15 @@ impl EditorState {
     }
 
     pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
+        let interval = if frame_dt_ms > 0.05 { Duration::try_from_secs_f64(f64::from(frame_dt_ms) / 1000.0).unwrap_or_default() } else { Duration::ZERO };
+        self.record_frame_sample(cpu_ms, interval);
+    }
+
+    fn record_frame_sample(&mut self, cpu_ms: f32, interval: Duration) {
         if !cpu_ms.is_finite() || cpu_ms < 0.0 { return; }
-        self.render_cpu_ms = if self.fps_ewma == 0.0 { cpu_ms } else { self.render_cpu_ms * 0.85 + cpu_ms * 0.15 };
+        self.render_cpu_ms = if self.frame_rate_fps == 0.0 { cpu_ms } else { self.render_cpu_ms * 0.85 + cpu_ms * 0.15 };
         self.record_cpu_sample(cpu_ms);
-        if frame_dt_ms.is_finite() && frame_dt_ms > 0.05 {
-            // Smooth durations so a slow frame contributes its full time to the displayed rate.
-            let ms = if self.fps_ewma > 0.0 { 1000.0 / self.fps_ewma * 0.88 + frame_dt_ms * 0.12 } else { frame_dt_ms };
-            self.fps_ewma = 1000.0 / ms;
-        }
+        if !interval.is_zero() { self.frame_rate_fps = self.frame_rate_window.record(interval); }
     }
 
     fn record_cpu_sample(&mut self, cpu_ms: f32) {
@@ -200,21 +234,21 @@ mod tests {
         let start = Instant::now();
         let ms = Duration::from_millis;
         state.record_present(&mut last, start, ms(701), ms(640), true);
-        assert_eq!(state.fps_ewma, 0.0);
+        assert_eq!(state.frame_rate_fps, 0.0);
         // A floating window can present while the primary swapchain retries.
         state.record_present(&mut last, start + ms(250), ms(20), ms(12), false);
-        assert_eq!((last, state.fps_ewma), (Some(start), 0.0));
+        assert_eq!((last, state.frame_rate_fps), (Some(start), 0.0));
         state.record_present(&mut last, start + ms(500), ms(20), ms(12), true);
-        assert_eq!((state.fps_ewma, state.render_cpu_ms), (2.0, 8.0));
+        assert_eq!((state.frame_rate_fps, state.render_cpu_ms), (2.0, 8.0));
 
         state.suspend_present_timing(&mut last);
-        assert_eq!((last, state.fps_ewma, state.frame_ms_history.len()), (None, 0.0, 3));
+        assert_eq!((last, state.frame_rate_fps, state.frame_ms_history.len()), (None, 0.0, 3));
         state.record_present(&mut last, start + ms(60_500), ms(9), ms(1), false);
         assert_eq!(last, None);
         state.record_present(&mut last, start + ms(60_520), ms(10), ms(2), true);
-        assert_eq!(state.fps_ewma, 0.0);
+        assert_eq!(state.frame_rate_fps, 0.0);
         state.record_present(&mut last, start + ms(60_540), ms(10), ms(2), true);
-        assert_eq!((state.fps_ewma, state.render_cpu_ms, state.last_frame_ms), (50.0, 8.0, 8.0));
+        assert_eq!((state.frame_rate_fps, state.render_cpu_ms, state.last_frame_ms), (50.0, 8.0, 8.0));
     }
 
     #[test]
@@ -267,24 +301,26 @@ mod tests {
         state.record_present(&mut last, start + ms(1050), ms(11), ms(0), false);
         state.with_frame_status_label(start + ms(1050), |label| assert!(label.is_none()));
         state.with_editor_fps_label(start + ms(1050), |fps| assert!(fps.is_none()));
-        assert_eq!((last, state.fps_ewma, state.frame_ms_history.len()), (Some(start + ms(50)), 20.0, 4));
+        assert_eq!((last, state.frame_rate_fps, state.frame_ms_history.len()), (Some(start + ms(50)), 20.0, 4));
 
         state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true);
-        assert!((state.fps_ewma - 1000.0 / 170.0).abs() < 0.001);
-        state.with_editor_fps_label(start + ms(1100), |fps| assert_eq!(fps, Some("6 FPS")));
+        assert!((state.frame_rate_fps - 1000.0 / 1050.0).abs() < 0.001);
+        state.with_editor_fps_label(start + ms(1100), |fps| assert_eq!(fps, Some("0.95 FPS")));
     }
 
     #[test]
-    fn fps_labels_keep_real_one_and_two_fps_during_surface_retries() {
+    fn fps_labels_keep_real_low_rates_during_surface_retries() {
         let ms = Duration::from_millis;
-        for (interval, label) in [(ms(1000), "1 FPS"), (ms(500), "2 FPS")] {
+        for (interval, expected_rate, label) in [(ms(1000), 1.0, "1 FPS"), (ms(625), 1.6, "1.6 FPS"), (ms(500), 2.0, "2 FPS")] {
             let mut state = EditorState::default();
             let mut last = None;
             let start = Instant::now();
             state.record_present(&mut last, start, ms(11), ms(0), true);
             state.record_present(&mut last, start + interval, ms(11), ms(0), true);
+            state.record_present(&mut last, start + interval * 2, ms(11), ms(0), true);
+            assert!((state.frame_rate_fps - expected_rate).abs() < 0.001);
 
-            let retry = start + interval * 3 - ms(1);
+            let retry = start + interval * 4 - ms(1);
             state.record_primary_present_miss(last, retry);
             state.with_editor_fps_label(retry, |fps| assert_eq!(fps, Some(label)));
             let recovered = retry + ms(1);
@@ -299,16 +335,65 @@ mod tests {
         state.profiler_recording = true;
         state.record_frame_timing(655.0, 0.0);
         state.record_frame_timing(24.0, 50.0);
-        assert_eq!((state.fps_ewma, state.render_cpu_ms), (20.0, 24.0));
+        assert_eq!((state.frame_rate_fps, state.render_cpu_ms), (20.0, 24.0));
         state.record_frame_timing(24.0, 0.0);
         state.record_frame_timing(24.0, f32::INFINITY);
+        state.record_frame_timing(24.0, f32::MAX);
+        state.record_frame_timing(24.0, -1.0);
         state.record_frame_timing(f32::NAN, 1.0);
-        assert_eq!((state.fps_ewma, state.frame_ms_history.len()), (20.0, 4));
+        assert_eq!((state.frame_rate_fps, state.frame_ms_history.len()), (20.0, 6));
         state.record_frame_timing(24.0, 500.0);
-        assert!((state.fps_ewma - 1000.0 / 104.0).abs() < 0.001);
+        assert!((state.frame_rate_fps - 2000.0 / 550.0).abs() < 0.001);
         state.profiler_recording = false;
         for _ in 0..120 { state.record_frame_timing(24.0, 625.0); }
-        assert!((state.fps_ewma - 1.6).abs() < 0.001);
-        assert_eq!(state.frame_ms_history.len(), 5);
+        assert!((state.frame_rate_fps - 1.6).abs() < 0.001);
+        assert_eq!(state.frame_ms_history.len(), 7);
+    }
+
+    #[test]
+    fn frame_rate_window_weights_startup_at_exact_window_boundaries() {
+        let mut window = FrameRateWindow::default();
+        let ms = Duration::from_millis;
+        let ns = Duration::from_nanos(1);
+        assert_eq!(window.record(ms(800)), 1.25);
+        assert_eq!(window.record(ms(200) - ns), 2.0);
+        assert_eq!(window.record(ns), 3.0);
+        assert_eq!(window.record(ns), 4.0);
+        for _ in 0..50 { window.record(ms(20)); }
+        assert_eq!((window.intervals_ns.len(), window.retained_ns), (50, 1_000_000_000));
+
+        window.clear();
+        window.record(ms(800));
+        for _ in 0..9 { window.record(ms(20)); }
+        assert_eq!(window.record(ms(20)), 11.0);
+        assert!((window.record(ms(20)) - 11.975).abs() < 0.001);
+    }
+
+    #[test]
+    fn frame_rate_window_keeps_a_stall_until_it_leaves_the_window() {
+        let mut window = FrameRateWindow::default();
+        let ms = Duration::from_millis;
+        for _ in 0..60 { window.record(ms(20)); }
+        assert_eq!(window.record(ms(1000)), 1.0);
+        assert!((window.record(ms(1200)) - 1.0 / 1.2).abs() < 0.001);
+        assert!((window.record(ms(20)) - (1.0 + 0.98 / 1.2)).abs() < 0.001);
+        for _ in 0..48 { window.record(ms(20)); }
+        assert_eq!(window.record(ms(20)), 50.0);
+        assert_eq!(window.intervals_ns.len(), 50);
+    }
+
+    #[test]
+    fn present_intervals_keep_the_anchor_on_out_of_order_timestamps() {
+        let mut state = EditorState::default();
+        let mut last = None;
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        state.record_present(&mut last, start, ms(11), ms(0), true);
+        state.record_present(&mut last, start + ms(20), ms(11), ms(0), true);
+        assert_eq!(state.record_present(&mut last, start + ms(10), ms(11), ms(0), true).0, 0.0);
+        assert_eq!(state.record_present(&mut last, start + ms(20), ms(11), ms(0), true).0, 0.0);
+        assert_eq!(last, Some(start + ms(20)));
+        assert_eq!(state.record_present(&mut last, start + ms(40), ms(11), ms(0), true).0, 20.0);
+        assert_eq!(state.frame_rate_fps, 50.0);
     }
 }

@@ -167,7 +167,7 @@ fn viewport_console_and_inspector_geometry_and_bindings() {
     state.is_playing = true;
     state.script_debug.paused = Some(site());
     state.gpu_label = "Vulkan · Test".into();
-    state.fps_ewma = 60.0;
+    state.frame_rate_fps = 60.0;
     mock(&mut state, true);
     for source in ["DebugMover.ts", "MathHelper.js"] { fs::write(fixture.0.join("assets").join(source), "export default {};").unwrap(); }
     state.push_console("ERR", "RangeError: Step overflow".into(), Some(me_script::ScriptLogOrigin {

@@ -444,7 +444,8 @@ pub struct EditorState {
     pub status_message: String,
     pub last_frame_ms: f32,
     pub render_cpu_ms: f32,
-    pub fps_ewma: f32,
+    pub frame_rate_fps: f32,
+    frame_rate_window: frame_timing::FrameRateWindow,
     primary_fps_stale: bool,
     frame_status_label: std::cell::RefCell<frame_timing::StatusLabel>,
 }
@@ -832,7 +833,8 @@ impl EditorState {
             status_message: "Ready".into(),
             last_frame_ms: 0.0,
             render_cpu_ms: 0.0,
-            fps_ewma: 0.0,
+            frame_rate_fps: 0.0,
+            frame_rate_window: Default::default(),
             primary_fps_stale: false,
             frame_status_label: Default::default(),
         };

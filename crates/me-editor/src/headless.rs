@@ -202,7 +202,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         editor_state.submenu_id = Some(sub.to_owned());
     }
     if args.iter().any(|a| a == "--float-profiler") {
-        editor_state.fps_ewma = 240.0;
+        editor_state.frame_rate_fps = 240.0;
         editor_state.render_cpu_ms = 1.18;
         for i in 0..48 {
             let phase = i as f32 * 0.28;
@@ -244,7 +244,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     }
     if demo {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
-        editor_state.fps_ewma = 144.0;
+        editor_state.frame_rate_fps = 144.0;
         editor_state.render_cpu_ms = 2.4;
         use crate::gpu_profiler_ui as gpu_ui;
         use crate::profiler_cpu::{Details, Scope};
