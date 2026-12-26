@@ -4,7 +4,7 @@
 mod events;
 mod hosts;
 
-pub(crate) use hosts::{Hosts, acquire_frame, present_frames, resize_surface, surface_limit, surface_size};
+pub(crate) use hosts::{Hosts, acquire_frame, present_frames, resize_surface, surface_limit, surface_size, window_can_acquire};
 use me_ui::UiRect;
 
 const LANE_WIDTH: f32 = 32768.0;

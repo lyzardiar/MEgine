@@ -1,5 +1,5 @@
 use super::{LANE_WIDTH, MIN_SIZE, reachable_position};
-use crate::{EditorState, NativeEditorRunner, profiler_cpu::{Scope, measure_with_timestamps}};
+use crate::{EditorState, NativeEditorRunner, profiler_cpu::{Scope, measure_with_timestamps}, slow_frame::{AcquireSample, PresentSample, Timing}};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{FloatingDockWindow, UiRect};
 use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
@@ -30,6 +30,7 @@ pub(crate) struct Host {
     last_desktop: Option<[i32; 2]>,
     last_size: [f32; 2],
     hidden: bool,
+    pub(super) occluded: bool,
     pub(super) cursor: Option<PhysicalPosition<f64>>,
 }
 
@@ -103,16 +104,35 @@ pub(crate) fn resize_surface(gpu: &GpuDevice, surface: &wgpu::Surface<'static>, 
     }
 }
 
+type DockFrame = (u64, WindowId, wgpu::SurfaceTexture);
+
 /// Measure primary throughput at its own present boundary, independent of dock order.
-pub(crate) fn present_frames(gpu: &GpuDevice, primary: Option<wgpu::SurfaceTexture>, dock_frames: Vec<wgpu::SurfaceTexture>, capture: Option<&mut me_gpu::NativeWindowCapture>) -> (Option<Instant>, Instant) {
-    let primary_time = primary.map(|frame| {
-        if let Some(capture) = capture { capture.capture_if_requested(gpu, &frame.texture); }
+pub(crate) fn present_frames(gpu: &GpuDevice, primary: Option<wgpu::SurfaceTexture>, primary_window_id: Option<WindowId>, dock_frames: Vec<DockFrame>, capture: Option<&mut me_gpu::NativeWindowCapture>, mut timing: Option<&mut Timing>) -> (Option<Instant>, Instant) {
+    let mut present = |frame, window_id, dock_window_id: Option<u64>| {
+        let started = timing.is_some().then(Instant::now);
         gpu.queue.present(frame);
-        Instant::now()
+        let finished = (started.is_some() || dock_window_id.is_none()).then(Instant::now);
+        if let (Some(timing), Some(started), Some(finished)) = (timing.as_deref_mut(), started, finished) {
+            timing.record_present_call(PresentSample { window_id, dock_window_id, duration: finished.duration_since(started) });
+        }
+        finished
+    };
+    let primary_time = primary.and_then(|frame| {
+        if let Some(capture) = capture { capture.capture_if_requested(gpu, &frame.texture); }
+        present(frame, primary_window_id, None)
     });
     if dock_frames.is_empty() && let Some(time) = primary_time { return (primary_time, time); }
-    for frame in dock_frames { gpu.queue.present(frame); }
-    (primary_time, Instant::now())
+    let mut finished = None;
+    for (dock_id, window_id, frame) in dock_frames { finished = present(frame, Some(window_id), Some(dock_id)); }
+    (primary_time, finished.unwrap_or_else(Instant::now))
+}
+
+fn surface_can_acquire(size: PhysicalSize<u32>, minimized: Option<bool>, visible: Option<bool>) -> bool {
+    size.width > 0 && size.height > 0 && minimized != Some(true) && visible != Some(false)
+}
+
+pub(crate) fn window_can_acquire(window: &Window) -> bool {
+    surface_can_acquire(window.inner_size(), window.is_minimized(), window.is_visible())
 }
 
 pub(crate) fn acquire_frame(
@@ -120,16 +140,18 @@ pub(crate) fn acquire_frame(
     window: &Arc<Window>,
     surface: &mut wgpu::Surface<'static>,
     config: &wgpu::SurfaceConfiguration,
+    timing: Option<&mut Timing>,
 ) -> (Option<wgpu::SurfaceTexture>, bool) {
-    acquire_window_frame(gpu, window, surface, config, None)
+    acquire_window_frame(gpu, window, surface, config, None, timing)
 }
 
 fn surface_is_occluded(current: &wgpu::CurrentSurfaceTexture) -> bool { matches!(current, wgpu::CurrentSurfaceTexture::Occluded) }
 
 fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgpu::Surface<'static>,
-    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>) -> (Option<wgpu::SurfaceTexture>, bool) {
+    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>, timing: Option<&mut Timing>) -> (Option<wgpu::SurfaceTexture>, bool) {
     use wgpu::CurrentSurfaceTexture::*;
-    let trace = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG);
+    let debug = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG);
+    let trace = debug || timing.is_some();
     let scope = if dock_window_id.is_some() { Scope::FloatingSurfaceWait } else { Scope::PrimarySurfaceWait };
     let (current, acquire_timestamps) = measure_with_timestamps(scope, trace, || surface.get_current_texture());
     let occluded = surface_is_occluded(&current);
@@ -159,7 +181,10 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
     if let Some((started, finished)) = acquire_timestamps {
         let acquire = finished.duration_since(started);
         let recovery_time = recovery.map(|_| finished.elapsed());
-        if acquire + recovery_time.unwrap_or_default() >= Duration::from_millis(100) {
+        if let Some(timing) = timing {
+            timing.record_acquire(AcquireSample { window_id: window.id(), dock_window_id, result, recovery, acquire, recovery_time });
+        }
+        if debug && acquire + recovery_time.unwrap_or_default() >= Duration::from_millis(100) {
             tracing::debug!(target: "me_editor::slow_frame",
                 window_id = ?window.id(), window_role = if dock_window_id.is_some() { "floating" } else { "primary" },
                 ?dock_window_id, ?result, ?recovery, backend = ?gpu.caps.backend,
@@ -234,6 +259,7 @@ impl Host {
             config,
             lane,
             hidden: true,
+            occluded: false,
             title: model.title.clone(),
             last_position: model.position,
             last_desktop: model.desktop_position,
@@ -241,6 +267,8 @@ impl Host {
             cursor: None,
         })
     }
+
+    fn can_acquire(&self) -> bool { !self.hidden && !self.occluded && window_can_acquire(&self.window) }
 
     fn show(&mut self, show: bool) {
         if self.hidden == show {
@@ -304,6 +332,10 @@ impl Host {
 }
 
 impl Hosts {
+    pub(crate) fn has_drawable_output(&self, state: &EditorState) -> bool {
+        !state.external_projects.routed() && state.native_docks.regions().iter().any(|(id, _)| self.windows.get(id).is_some_and(Host::can_acquire))
+    }
+
     pub(crate) fn by_id(&self, id: WindowId) -> Option<u64> {
         self.windows
             .iter()
@@ -318,19 +350,21 @@ impl Hosts {
         &mut self,
         gpu: &GpuDevice,
         state: &EditorState,
-    ) -> (Vec<(UiRect, wgpu::TextureView)>, Vec<wgpu::SurfaceTexture>) {
+        mut timing: Option<&mut Timing>,
+    ) -> (Vec<(UiRect, wgpu::TextureView)>, Vec<DockFrame>) {
         let mut outputs = Vec::new();
         let mut frames = Vec::new();
         for &(wid, rect) in state.native_docks.regions() {
             let Some(host) = self.windows.get_mut(&wid) else {
                 continue;
             };
-            let (Some(frame), _) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid))
+            if !host.can_acquire() { continue; }
+            let (Some(frame), _) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid), timing.as_deref_mut())
             else {
                 continue;
             };
             outputs.push((rect, frame.texture.create_view(&Default::default())));
-            frames.push(frame);
+            frames.push((wid, host.window.id(), frame));
         }
         (outputs, frames)
     }
@@ -473,6 +507,18 @@ impl NativeEditorRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acquire_requires_a_nonempty_window_without_an_unavailable_state() {
+        let size = PhysicalSize::new(1600, 900);
+        assert!(surface_can_acquire(size, Some(false), Some(true)));
+        assert!(surface_can_acquire(size, None, None));
+        assert!(!surface_can_acquire(size, Some(true), Some(true)));
+        assert!(!surface_can_acquire(size, None, Some(false)));
+        for size in [PhysicalSize::new(0, 900), PhysicalSize::new(1600, 0)] {
+            assert!(!surface_can_acquire(size, Some(false), Some(true)));
+        }
+    }
 
     #[test]
     fn surface_occlusion_is_distinct_from_acquire_retries() {

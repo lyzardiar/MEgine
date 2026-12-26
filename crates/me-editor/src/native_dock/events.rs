@@ -2,7 +2,7 @@ use super::hosts::origin;
 use crate::{
     NativeEditorRunner,
     controls::ActiveDrag,
-    state::{EditorState, OpenMenu},
+    state::{EditorState, OpenMenu, WindowAction},
 };
 use me_ui::UiRect;
 use std::time::{Duration, Instant};
@@ -10,7 +10,7 @@ use winit::{
     dpi::PhysicalPosition,
     event::{ElementState, TouchPhase, WindowEvent},
     event_loop::ActiveEventLoop,
-    window::{Window, WindowId},
+    window::{ResizeDirection, Window, WindowId},
 };
 
 fn in_client(screen: [f32; 2], base: [f32; 2], region: UiRect) -> Option<[f32; 2]> {
@@ -106,7 +106,44 @@ fn client_cursor(window: &Window) -> Option<PhysicalPosition<f64>> {
     None
 }
 
+const RESIZE_BAND: f64 = 5.0;
+
 impl NativeEditorRunner {
+    pub(crate) fn resize_direction(&self) -> Option<ResizeDirection> {
+        if self.docks.source.is_some() || self.controls.dock_tab_captured() { return None; }
+        let w = self.window.as_ref()?;
+        if w.is_maximized() {
+            return None;
+        }
+        let size = w.inner_size();
+        let (x, y) = self.cursor_phys;
+        let (wf, hf) = (size.width as f64, size.height as f64);
+        let band = RESIZE_BAND * w.scale_factor().clamp(0.5, 4.0);
+        let (l, r, t, b) = (x < band, x > wf - band, y < band, y > hf - band);
+        Some(match (l, r, t, b) {
+            (true, _, true, _) => ResizeDirection::NorthWest,
+            (_, true, true, _) => ResizeDirection::NorthEast,
+            (true, _, _, true) => ResizeDirection::SouthWest,
+            (_, true, _, true) => ResizeDirection::SouthEast,
+            (true, _, _, _) => ResizeDirection::West,
+            (_, true, _, _) => ResizeDirection::East,
+            (_, _, true, _) => ResizeDirection::North,
+            (_, _, _, true) => ResizeDirection::South,
+            _ => return None,
+        })
+    }
+    pub(crate) fn apply_window_action(&mut self, event_loop: &ActiveEventLoop) {
+        let Some(action) = self.editor_state.window_action.take() else { return };
+        let Some(w) = &self.window else { return };
+        match action {
+            WindowAction::Minimize => w.set_minimized(true),
+            WindowAction::ToggleMaximize => w.set_maximized(!w.is_maximized()),
+            WindowAction::Close => self.request_close(event_loop),
+            WindowAction::CloseConfirmed => event_loop.exit(),
+            WindowAction::Drag => { let _ = w.drag_window(); }
+        }
+    }
+
     pub(crate) fn source_window(&self) -> Option<&Window> {
         self.docks
             .window(self.docks.source)
@@ -248,6 +285,7 @@ impl NativeEditorRunner {
                         && let Some(host) = self.docks.windows.get_mut(&wid)
                     {
                         host.cursor = None;
+                        if let WindowEvent::Occluded(occluded) = &event { host.occluded = *occluded; }
                     }
                     // Only the primary redraw advances the world and acquires the surfaces.
                     main.request_redraw();
