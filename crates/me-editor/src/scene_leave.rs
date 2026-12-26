@@ -26,6 +26,7 @@ pub(crate) enum Action {
     EditPrefab(PathBuf, Option<me_base::AssetGuid>),
     ClosePrefab,
     Open(PathBuf),
+    Sample(crate::sample_presets::SamplePreset),
     PhysicsSample,
     Startup(PathBuf),
     Project(PathBuf),
@@ -241,6 +242,10 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
             if let Err(error) = crate::scene_document::prefab::close(state, app, renderer) { state.log("ERR", error); }
         }
         Action::Open(path) => state.load_mscene_path_into_viewport(&path, app, renderer),
+        Action::Sample(preset) => match preset.resolve_in_project(&state.project_root) {
+            Ok(path) => state.load_mscene_path_into_viewport(&path, app, renderer),
+            Err(error) => state.log("ERR", error.to_string()),
+        },
         Action::PhysicsSample => crate::physics_2d::open_sample(state, app),
         Action::Startup(path) => crate::build_scenes::play_startup(state, app, &path, renderer),
         Action::Project(root) => crate::external_project_ui::schedule_native(state, root),
@@ -418,6 +423,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         Action::EditPrefab(path, _) => format!("editing Prefab {}", path.file_name().unwrap_or_default().to_string_lossy()),
         Action::ClosePrefab => "returning to the scene".into(),
         Action::OpenProjectScene(path) | Action::Open(path) => format!("opening {}", path.file_name().unwrap_or_default().to_string_lossy()),
+        Action::Sample(preset) => format!("opening {}", preset.menu_scene_name()),
         Action::PhysicsSample => "opening the Physics 2D sample".into(),
         Action::Startup(_) => "playing the startup scene".into(),
         Action::Project(root) => format!("opening project {}", root.display()),

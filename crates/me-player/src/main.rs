@@ -843,7 +843,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         let catalog = match built { Some(catalog) => catalog, None => project.scene_list()?.catalog };
         let relative = scene.relative.to_string_lossy().replace('\\', "/");
         let active = catalog.active_entry(&relative).map_or_else(|| relative.clone(), |entry| entry.path.clone());
-        (Some(scene.absolute), Some(project.manifest.script_entry), Some((catalog, active)))
+        (Some(legacy_scene::project_scene_path(scene)), Some(project.manifest.script_entry), Some((catalog, active)))
     } else {
         let scene = options.scene.clone().or_else(|| {
             let default = PathBuf::from("scenes/Main.mscene.ron");
@@ -867,11 +867,14 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
     let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
     app.world.insert_resource(action_input::OverridePath(overrides));
+    // A catalog scene keeps its project-relative name. An explicit pack keeps
+    // the absolute path and is resolved from its own scene directory.
+    let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path))
+        .map(|path| if runtime.is_some() { path.to_owned() } else { project.join(path) });
     if let Some((catalog, path)) = runtime {
         let scripts = me_script::ScriptSessionOptions::player(&project, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
         me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
     }
-    let legacy = scene.as_deref().filter(|path| legacy_scene::is_legacy(path)).map(|path| project.join(path));
     Ok(PlayerStartup { app, project, scene, legacy, script_entry, canvas_project })
 }
 

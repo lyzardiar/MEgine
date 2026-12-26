@@ -197,6 +197,7 @@ mod project_panel;
 mod rect_tool;
 mod rect_tool_layout;
 mod rect_tool_projection;
+mod sample_presets;
 mod scene_camera;
 mod scene_document;
 mod scene_leave;
@@ -326,6 +327,7 @@ struct NativeEditorRunner {
     disable_timestamp_query: bool,
     app: App,
     startup_scene: Option<std::path::PathBuf>,
+    standalone_startup_scene: bool,
     startup_error: Option<me_project::ProjectError>,
     editor_state: EditorState,
     controls: EditorInputController,
@@ -473,11 +475,8 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.editor_state.set_mask_checks(&mut self.app, true);
         scene_document::open_recent::enable_history(&mut self.editor_state);
         if let Some(path) = self.startup_scene.take() {
-            if let Err(err) = self.editor_state.try_load_mscene_path_into_viewport(&path, &mut self.app, Some(&mut compositor.scene_renderer)) {
-                if self.startup_reporter.requested() {
-                    return self.fail_startup(event_loop, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err));
-                }
-                self.editor_state.log("ERR", err);
+            if let Err(err) = self.editor_state.load_launch_scene(&path, self.standalone_startup_scene, &mut self.app, Some(&mut compositor.scene_renderer)) {
+                return self.fail_startup(event_loop, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err));
             }
         } else {
             self.editor_state.select_by_name(&mut self.app, "HeroSphere");
@@ -922,7 +921,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     let external = if args.iter().any(|arg| arg == "--external-project" || arg == "--creator-link" || arg == "--creator-start-scene" || arg == "--creator-play") {
         let invalid = |message: String| me_project::ProjectError::new("InvalidArgument", message);
         let options = external_projects::inspect::parse(args).map_err(invalid)?;
-        if args.iter().any(|arg| matches!(arg.to_str(), Some("--project" | "--scene" | "--mscene" | "--hub-result"))) {
+        if sample_presets::SamplePreset::from_args(args).is_some() || args.iter().any(|arg| matches!(arg.to_str(), Some("--project" | "--scene" | "--mscene" | "--hub-result"))) {
             return Err(invalid("Open a native project or an external project in separate sessions.".into()));
         }
         if options.out.is_some() || options.audit_prefabs || options.scenes.len() > 1 {
@@ -935,7 +934,8 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         }
         Some(options)
     } else { None };
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, sample: startup_sample, mut reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
+    let standalone_startup_scene = project.is_none() && !startup_sample;
     let mut state = project.map_or_else(EditorState::default, |project| {
         let mut state = EditorState::for_project(project.root, project.assets);
         state.canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
@@ -971,6 +971,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         event_proxy: event_loop.create_proxy(),
         app,
         startup_scene,
+        standalone_startup_scene,
         startup_reporter: reporter,
         startup_error: None,
         disable_timestamp_query,

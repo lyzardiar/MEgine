@@ -120,12 +120,6 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, String> {
     serde_json::from_slice(&json).map_err(|err| format!("parse {}: {err}", path.display()))
 }
 
-fn asset_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
-    let path = raw.trim().replace('\\', "/");
-    let relative = path.strip_prefix("Assets/").or_else(|| path.strip_prefix("assets/")).unwrap_or(&path);
-    me_project::contained_file(root, Path::new(relative), "LegacyAssetMissing").map_err(|err| err.to_string())
-}
-
 fn prepare_legacy_hdr(root: &Path, env: &me_project::LegacyEnvironment) -> Result<Option<Vec<u8>>, String> {
     let Some(path) = env.resolve_hdr_path(root).map_err(|err| err.to_string())? else { return Ok(None); };
     let bytes = std::fs::read(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
@@ -134,10 +128,24 @@ fn prepare_legacy_hdr(root: &Path, env: &me_project::LegacyEnvironment) -> Resul
     me_render::prepare_environment_hdr_f16(w, h, &rgba32f).map(Some).ok_or_else(|| format!("prepare {}: invalid HDR dimensions", path.display()))
 }
 
-pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<(), String> {
-    let path = path.canonicalize().map_err(|err| format!("resolve {}: {err}", path.display()))?;
-    let parent = path.parent().ok_or_else(|| format!("no scene directory for {}", path.display()))?;
-    let root = if parent.file_name().is_some_and(|name| name.eq_ignore_ascii_case("scenes")) { parent.parent().unwrap_or(parent) } else { parent };
+pub(crate) fn project_scene_path(scene: me_project::SceneLocation) -> PathBuf {
+    if is_legacy(&scene.relative) { scene.relative } else { scene.absolute }
+}
+
+fn resolve_scene_paths(project: &Path, path: &Path) -> Result<(PathBuf, PathBuf), String> {
+    let project_root = (!path.is_absolute()).then_some(project);
+    let scene = if let Some(root) = project_root {
+        me_project::contained_file(root, path, "LegacySceneMissing").map_err(|err| err.to_string())?
+    } else {
+        path.canonicalize().map_err(|err| format!("resolve {}: {err}", path.display()))?
+    };
+    let assets = me_project::legacy_scene_assets(&scene, project_root).map_err(|err| err.to_string())?;
+    Ok((scene, assets))
+}
+
+pub fn load(app: &mut App, renderer: &mut SceneRenderer, project: &Path, path: &Path) -> Result<(), String> {
+    let (path, assets) = resolve_scene_paths(project, path)?;
+    let root = assets.as_path();
     let scene: SceneFile = read_json(&path)?;
     let entities = &scene.world.entities;
     let environment = entities.iter().filter(|entity| entity.active).find_map(|entity| entity.components.environment_light.as_ref());
@@ -146,11 +154,11 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
     let mut textures: [BTreeMap<&str, u32>; 4] = std::array::from_fn(|_| BTreeMap::new());
     for mesh in entities.iter().filter_map(|entity| entity.components.mesh_renderer.as_ref()) {
         if !mesh.material.is_empty() && !materials.contains_key(mesh.material.as_str()) {
-            let material: Material = read_json(&asset_path(root, &mesh.material)?)?;
+            let material: Material = read_json(&me_project::legacy_asset_file(root, &mesh.material).map_err(|err| err.to_string())?)?;
             materials.insert(mesh.material.as_str(), material);
         }
         if !meshes.contains_key(mesh.mesh.as_str()) {
-            let path = asset_path(root, &mesh.mesh)?;
+            let path = me_project::legacy_asset_file(root, &mesh.mesh).map_err(|err| err.to_string())?;
             let cooked = me_asset::cook_gltf_mesh_uncached(&path).map_err(|err| format!("load {}: {err}", path.display()))?;
             let name = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or(&mesh.mesh);
             let id = renderer.upload_named_mesh(name, Some(mesh.mesh.clone()), &cooked).ok_or_else(|| format!("upload {}: GPU mesh allocation failed", path.display()))?;
@@ -166,7 +174,7 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
     let uploads = [SceneRenderer::upload_albedo_rgba, SceneRenderer::upload_normal_rgba, SceneRenderer::upload_orm_rgba, SceneRenderer::upload_emissive_rgba];
     for (layers, upload) in textures.iter_mut().zip(uploads) {
         for (path, layer) in layers {
-            let path = asset_path(root, path)?;
+            let path = me_project::legacy_asset_file(root, path).map_err(|err| err.to_string())?;
             let rgba = image::open(&path).map_err(|err| format!("decode {}: {err}", path.display()))?.into_rgba8();
             *layer = upload(renderer, rgba.width(), rgba.height(), rgba.as_raw());
             if *layer == 0 { return Err(format!("upload {}: GPU material texture allocation failed", path.display())); }
@@ -218,6 +226,31 @@ mod tests {
     use super::*;
     use me_asset::{AssetMeta, ImporterKind};
     use me_project::{Project, Role};
+
+    #[test]
+    fn legacy_player_uses_project_alias_and_preserves_explicit_pack_layout() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let pack = stage.path().canonicalize().unwrap();
+        let project = pack.join("scenes");
+        let alias = Path::new("Main.mscene");
+        std::fs::create_dir(&project).unwrap();
+        std::fs::write(project.join(alias), br#"{"world":{"entities":[]}}"#).unwrap();
+        let location = me_project::SceneLocation {
+            relative: alias.to_owned(), absolute: project.join("manifest.json"), flat_fallback: false,
+        };
+        assert_eq!(project_scene_path(location), alias);
+        let (scene, assets) = resolve_scene_paths(&project, alias).unwrap();
+        assert_eq!(scene, project.join(alias));
+        assert_eq!(assets, project);
+        assert_eq!(resolve_scene_paths(&project, &scene).unwrap(), (scene, pack.clone()));
+
+        let nested_pack = pack.join("Nested");
+        let nested_assets = nested_pack.join("assets");
+        std::fs::create_dir_all(&nested_assets).unwrap();
+        let manifest = nested_pack.join(alias);
+        std::fs::write(&manifest, br#"{"world":{"entities":[]}}"#).unwrap();
+        assert_eq!(resolve_scene_paths(&project, &manifest).unwrap(), (manifest, nested_assets));
+    }
 
     #[test]
     fn legacy_directional_light_overrides_reach_player_extraction() {

@@ -103,7 +103,7 @@ impl Presentation {
     pub(crate) fn with_canvas_fonts(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
         let environment = if let Some(path) = legacy {
-            crate::legacy_scene::load(app, &mut renderer, path)?;
+            crate::legacy_scene::load(app, &mut renderer, project, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
             PresentationEnvironment::Legacy { restore_project: true }
         } else {

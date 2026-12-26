@@ -1,5 +1,35 @@
 use std::path::{Path, PathBuf};
 
+/// Locate the asset directory of a known legacy pack before finding its scene.
+pub fn legacy_pack_assets(pack_root: &Path) -> PathBuf {
+    let nested = pack_root.join("assets");
+    if !pack_root.join("scenes").is_dir() && nested.is_dir() { nested } else { pack_root.to_owned() }
+}
+
+/// Resolve the asset directory for a canonical scene path. A project root named
+/// "scenes" is itself the pack when the scene is directly inside it.
+pub fn legacy_scene_assets(scene: &Path, project_root: Option<&Path>) -> crate::Result<PathBuf> {
+    let parent = scene.parent().ok_or_else(|| crate::ProjectError::at("LegacyAssetMissing", scene, "missing scene directory"))?;
+    let pack = if Some(parent) != project_root && parent.file_name().is_some_and(|name| name.eq_ignore_ascii_case("scenes")) {
+        parent.parent().unwrap_or(parent)
+    } else {
+        parent
+    };
+    let candidate = legacy_pack_assets(pack);
+    let assets = candidate.canonicalize().map_err(|err| crate::ProjectError::at("LegacyAssetMissing", &candidate, err))?;
+    if !assets.starts_with(pack) {
+        return Err(crate::ProjectError::at("PathOutsideRoot", &candidate, "legacy asset directory is outside its pack"));
+    }
+    Ok(assets)
+}
+
+/// Resolve a legacy manifest reference relative to a canonical asset pack root.
+pub fn legacy_asset_file(root: &Path, raw: &str) -> crate::Result<PathBuf> {
+    let path = raw.trim().replace('\\', "/");
+    let relative = path.strip_prefix("Assets/").or_else(|| path.strip_prefix("assets/")).unwrap_or(&path);
+    crate::contained_file(root, Path::new(relative), "LegacyAssetMissing")
+}
+
 /// EnvironmentLight data shared by the legacy scene importers.
 #[derive(Clone, Default, serde::Deserialize)]
 #[serde(default)]
@@ -25,11 +55,10 @@ pub struct LegacyEnvironment {
 
 impl LegacyEnvironment {
     pub fn resolve_hdr_path(&self, asset_root: &Path) -> crate::Result<Option<PathBuf>> {
-        let path = self.texture.trim().replace('\\', "/");
+        let path = self.texture.trim();
         if path.is_empty() { return Ok(None); }
-        let relative = path.strip_prefix("Assets/").or_else(|| path.strip_prefix("assets/")).unwrap_or(&path);
         let root = asset_root.canonicalize().map_err(|err| crate::ProjectError::at("LegacyAssetMissing", asset_root, err))?;
-        crate::contained_file(&root, Path::new(relative), "LegacyAssetMissing").map(Some)
+        legacy_asset_file(&root, path).map(Some)
     }
 
     pub fn ambient(&self) -> f32 {

@@ -116,6 +116,7 @@ pub(crate) fn run_capture_or_verify_m3(args: &[String]) -> bool {
 }
 
 pub fn run_capture_editor(out_path: &Path, args: &[String]) {
+    if let Err(error) = crate::project_startup::validate_capture_project_args(args) { eprintln!("{error}"); std::process::exit(1); }
     let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
     let mut record = if args.iter().any(|a| a == "--profiler-frames") {
         assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
@@ -504,25 +505,19 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let height = arg_value(args, "--height").and_then(|v| v.parse().ok()).unwrap_or(900u32);
     let target = OffscreenCaptureTarget::new(&gpu, width, height);
     let mut compositor = EditorCompositor::new(Arc::clone(&gpu), target.format);
-    if let Some(scene) = explicit_scene {
-        let result = editor_state.try_load_mscene_path_into_viewport(Path::new(scene), &mut app, Some(&mut compositor.scene_renderer));
-        if let Err(error) = result { eprintln!("--mscene '{scene}': {error}"); std::process::exit(1); }
-    } else if args.iter().any(|a| a == "--suntemple") {
-        editor_state.load_suntemple_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--suntemple-ext") {
-        editor_state.load_suntemple_exterior_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--bistro") {
-        editor_state.load_bistro_day_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--bistro-night") {
-        editor_state.load_bistro_night_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--pbr-showcase") {
-        editor_state.load_sample_preset("assets/pbr-showcase/scenes/Main.mscene", &mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--pbr-calibration") {
-        editor_state.load_sample_preset("assets/pbr-showcase/scenes/Calibration.mscene", &mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--forest") {
-        editor_state.load_sample_preset("assets/pine-forest/scenes/Main.mscene", &mut app, Some(&mut compositor.scene_renderer));
-    } else if args.iter().any(|a| a == "--forest-misty") {
-        editor_state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", &mut app, Some(&mut compositor.scene_renderer));
+    let selected = explicit_scene.map(|scene| (std::path::PathBuf::from(scene), true)).or_else(|| {
+        let preset = crate::sample_presets::SamplePreset::from_args(args)?;
+        let scene = preset.resolve_in_project(&editor_state.project_root).unwrap_or_else(|error| {
+            eprintln!("{error}");
+            std::process::exit(1);
+        });
+        Some((scene, false))
+    });
+    if let Some((path, standalone)) = selected
+        && let Err(error) = editor_state.load_launch_scene(&path, standalone, &mut app, Some(&mut compositor.scene_renderer))
+    {
+        eprintln!("--mscene '{}': {error}", path.display());
+        std::process::exit(1);
     }
     // Loading a scene reveals its own folder. Apply an explicit Project override last.
     if let Some(dir) = arg_value(args, "--project-dir") {

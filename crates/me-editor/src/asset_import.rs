@@ -258,97 +258,56 @@ pub fn import_single_glb(
     Ok((e, name, tris))
 }
 
-pub fn load_suntemple_scene(
-    project_root: &Path,
-    app: &mut App,
-    renderer: &mut SceneRenderer,
-) -> Result<LoadedOrcaScene, String> {
-    load_orca_preset(project_root, "assets/orca-suntemple", "Main.mscene", app, renderer)
-}
-
-pub fn load_suntemple_exterior_scene(
-    project_root: &Path,
-    app: &mut App,
-    renderer: &mut SceneRenderer,
-) -> Result<LoadedOrcaScene, String> {
-    load_orca_preset(project_root, "assets/orca-suntemple", "Exterior.mscene", app, renderer)
-}
-
-pub fn load_bistro_day_scene(
-    project_root: &Path,
-    app: &mut App,
-    renderer: &mut SceneRenderer,
-) -> Result<LoadedOrcaScene, String> {
-    load_orca_preset(project_root, "assets/orca-bistro", "Main.mscene", app, renderer)
-}
-
-pub fn load_bistro_night_scene(
-    project_root: &Path,
-    app: &mut App,
-    renderer: &mut SceneRenderer,
-) -> Result<LoadedOrcaScene, String> {
-    load_orca_preset(project_root, "assets/orca-bistro", "Night.mscene", app, renderer)
-}
+type AssetFiles = Vec<(String, PathBuf)>;
 
 pub(crate) struct PreparedOrcaScene {
     scene_path: PathBuf,
     scene_file: String,
-    sample_rel: String,
     assets_dir: PathBuf,
     parsed: V1SceneFile,
-    read_time: Duration,
+    parsed_mats: HashMap<String, V1MaterialFile>,
+    meshes: AssetFiles,
+    textures: [AssetFiles; 4],
+    manifest_time: Duration,
 }
 
-/// Load the requested `.mscene` file, resolving its asset pack from the scene directory.
-pub fn load_mscene_file(
-    project_root: &Path,
-    scene_path: &Path,
-    app: &mut App,
-    renderer: &mut SceneRenderer,
-) -> Result<LoadedOrcaScene, String> {
+/// Load a project legacy scene, resolving its asset pack from the scene directory.
+pub fn load_mscene_file(project_root: &Path, scene_path: &Path, app: &mut App, renderer: &mut SceneRenderer) -> Result<LoadedOrcaScene, String> {
     let prepared = prepare_mscene(project_root, scene_path, None)?;
     Ok(load_prepared_mscene(project_root, prepared, app, renderer))
 }
 
 pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
-    let scene_path = project_root.join(scene_path);
-    let parent = scene_path.parent().ok_or_else(|| format!("No parent for {}", scene_path.display()))?;
-    let pack_root = if parent
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n.eq_ignore_ascii_case("scenes"))
-    {
-        parent.parent().unwrap_or(parent)
-    } else {
-        parent
-    };
-    let sample_rel = pack_root.strip_prefix(project_root).unwrap_or(pack_root).to_string_lossy().replace('\\', "/");
-    prepare_orca_scene(sample_rel, orca_assets_dir(pack_root), scene_path, checked_bytes)
-}
-
-fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Option<PathBuf> {
-    let trimmed = raw.trim().replace('\\', "/");
-    if trimmed.is_empty() {
-        return None;
+    if scene_path.components().any(|part| part == std::path::Component::ParentDir) {
+        return Err(format!("Invalid project scene path: {}", scene_path.display()));
     }
-    let rel = trimmed
-        .strip_prefix("Assets/")
-        .or_else(|| trimmed.strip_prefix("assets/"))
-        .unwrap_or(&trimmed);
-    let candidate = assets_dir.join(rel);
-    candidate.is_file().then_some(candidate)
+    let root = project_root.canonicalize().map_err(|error| format!("Resolve project {}: {error}", project_root.display()))?;
+    let resolved = if !scene_path.is_absolute() {
+        me_project::contained_file(&root, scene_path, "LegacySceneMissing")
+    } else if let Ok(relative) = scene_path.strip_prefix(project_root).or_else(|_| scene_path.strip_prefix(&root)) {
+        me_project::contained_file(&root, relative, "LegacySceneMissing")
+    } else {
+        let actual = scene_path.canonicalize().map_err(|error| format!("Resolve scene {}: {error}", scene_path.display()))?;
+        let relative = actual.strip_prefix(&root).map_err(|_| format!("Scene {} is outside the project", scene_path.display()))?;
+        me_project::contained_file(&root, relative, "LegacySceneMissing")
+    }.map_err(|error| error.to_string())?;
+    prepare_orca_scene(scene_path, resolved, Some(&root), checked_bytes)
 }
 
-fn orca_assets_dir(pack_root: &Path) -> PathBuf {
-    let nested = pack_root.join("assets");
-    if !pack_root.join("scenes").is_dir() && nested.is_dir() { nested } else { pack_root.to_owned() }
+/// Standalone CLI imports are explicitly scoped to the selected file's real asset pack.
+pub(crate) fn prepare_standalone_mscene(scene_path: &Path) -> Result<PreparedOrcaScene, String> {
+    let resolved = scene_path.canonicalize().map_err(|error| format!("Resolve scene {}: {error}", scene_path.display()))?;
+    if !resolved.is_file() { return Err(format!("Expected a legacy .mscene file: {}", scene_path.display())); }
+    prepare_orca_scene(scene_path, resolved, None, None)
 }
 
-fn load_orca_preset(project_root: &Path, sample_rel: &str, scene_file: &str, app: &mut App, renderer: &mut SceneRenderer) -> Result<LoadedOrcaScene, String> {
-    let assets_dir = orca_assets_dir(&project_root.join(sample_rel));
-    let scene_path = assets_dir.join("scenes").join(scene_file);
-    let prepared = prepare_orca_scene(sample_rel.to_owned(), assets_dir, scene_path, None)?;
-    Ok(load_prepared_mscene(project_root, prepared, app, renderer))
+fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Result<Option<PathBuf>, String> {
+    if raw.trim().is_empty() { return Ok(None); }
+    match me_project::legacy_asset_file(assets_dir, raw) {
+        Ok(path) => Ok(Some(path)),
+        Err(error) if error.code == "LegacyAssetMissing" => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
 }
 
 fn read_orca_manifest(scene_path: &Path) -> Result<V1SceneFile, String> {
@@ -363,74 +322,54 @@ fn parse_orca_manifest(scene_path: &Path, bytes: &[u8]) -> Result<V1SceneFile, S
     serde_json::from_slice(bytes).map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))
 }
 
-fn prepare_orca_scene(sample_rel: String, assets_dir: PathBuf, scene_path: PathBuf, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
+fn prepare_orca_scene(requested: &Path, scene_path: PathBuf, project_root: Option<&Path>, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
     let start = Instant::now();
-    let scene_file = scene_path.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid scene filename: {}", scene_path.display()))?.to_owned();
+    if !requested.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mscene")) {
+        return Err(format!("Expected a legacy .mscene file: {}", requested.display()));
+    }
+    let scene_file = requested.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid scene filename: {}", requested.display()))?.to_owned();
+    let assets_dir = me_project::legacy_scene_assets(&scene_path, project_root).map_err(|err| err.to_string())?;
     let parsed = match checked_bytes {
         Some(bytes) => parse_orca_manifest(&scene_path, bytes)?,
         None => read_orca_manifest(&scene_path)?,
     };
-    Ok(PreparedOrcaScene { scene_path, scene_file, sample_rel, assets_dir, parsed, read_time: start.elapsed() })
+
+    let mut parsed_mats = HashMap::new();
+    let mut meshes = Vec::new();
+    let mut seen_meshes = HashSet::new();
+    let mut textures: [AssetFiles; 4] = Default::default();
+    let mut seen_textures: [HashSet<String>; 4] = Default::default();
+    for entity in parsed.world.entities.iter().filter(|entity| entity.active) {
+        if let Some(environment) = &entity.components.env_light {
+            resolve_asset_rel(&assets_dir, &environment.texture)?;
+        }
+        let Some(mesh) = &entity.components.mesh_renderer else { continue; };
+        if seen_meshes.insert(mesh.mesh.clone()) && let Some(path) = resolve_asset_rel(&assets_dir, &mesh.mesh)? {
+            meshes.push((mesh.mesh.clone(), path));
+        }
+        if !mesh.material.is_empty() && !parsed_mats.contains_key(&mesh.material) {
+            let material = resolve_asset_rel(&assets_dir, &mesh.material)?
+                .and_then(|path| std::fs::read_to_string(path).ok())
+                .and_then(|json| serde_json::from_str::<V1MaterialFile>(&json).ok())
+                .unwrap_or_default();
+            for ((files, seen), raw) in textures.iter_mut().zip(&mut seen_textures).zip(material.textures()) {
+                if seen.insert(raw.to_owned()) && let Some(path) = resolve_asset_rel(&assets_dir, raw)? {
+                    files.push((raw.to_owned(), path));
+                }
+            }
+            parsed_mats.insert(mesh.material.clone(), material);
+        }
+    }
+    Ok(PreparedOrcaScene { scene_path, scene_file, assets_dir, parsed, parsed_mats, meshes, textures, manifest_time: start.elapsed() })
 }
 
 pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaScene, app: &mut App, renderer: &mut SceneRenderer) -> LoadedOrcaScene {
-    let PreparedOrcaScene { scene_path, scene_file, sample_rel, assets_dir, parsed, read_time } = prepared;
+    let PreparedOrcaScene { scene_path, scene_file, assets_dir, parsed, parsed_mats, meshes: unique_meshes,
+        textures: [unique_albedos, unique_normals, unique_orms, unique_emissives], manifest_time } = prepared;
     let t_total = Instant::now();
-    // Unity-style root Library/Cache holds all cooked meshes, pre-baked texture mips, and HDRI pyramids.
     let cache_root = project_root.join("Library/Cache");
-
-    // 1. Parse all referenced `.mmat` files and deduplicate mesh & texture paths.
-    let mut parsed_mats: HashMap<String, V1MaterialFile> = HashMap::new();
-    let mut unique_meshes: Vec<(String, PathBuf)> = Vec::new();
-    let mut seen_meshes: HashSet<String> = HashSet::new();
-    let mut unique_albedos: Vec<(String, PathBuf)> = Vec::new();
-    let mut seen_albedos: HashSet<String> = HashSet::new();
-    let mut unique_normals: Vec<(String, PathBuf)> = Vec::new();
-    let mut seen_normals: HashSet<String> = HashSet::new();
-    let mut unique_orms: Vec<(String, PathBuf)> = Vec::new();
-    let mut seen_orms: HashSet<String> = HashSet::new();
-    let mut unique_emissives: Vec<(String, PathBuf)> = Vec::new();
-    let mut seen_emissives: HashSet<String> = HashSet::new();
-
-    for ent in &parsed.world.entities {
-        if !ent.active {
-            continue;
-        }
-        let Some(ref mr) = ent.components.mesh_renderer else { continue };
-        if seen_meshes.insert(mr.mesh.clone())
-            && let Some(p) = resolve_asset_rel(&assets_dir, &mr.mesh)
-        {
-            unique_meshes.push((mr.mesh.clone(), p));
-        }
-        if !mr.material.is_empty() && !parsed_mats.contains_key(&mr.material) {
-            let mat = resolve_asset_rel(&assets_dir, &mr.material)
-                .and_then(|p| std::fs::read_to_string(p).ok())
-                .and_then(|s| serde_json::from_str::<V1MaterialFile>(&s).ok())
-                .unwrap_or_default();
-            if seen_albedos.insert(mat.base_color_texture.clone())
-                && let Some(p) = resolve_asset_rel(&assets_dir, &mat.base_color_texture)
-            {
-                unique_albedos.push((mat.base_color_texture.clone(), p));
-            }
-            if seen_normals.insert(mat.normal_texture.clone())
-                && let Some(p) = resolve_asset_rel(&assets_dir, &mat.normal_texture)
-            {
-                unique_normals.push((mat.normal_texture.clone(), p));
-            }
-            if seen_orms.insert(mat.metallic_roughness_texture.clone())
-                && let Some(p) = resolve_asset_rel(&assets_dir, &mat.metallic_roughness_texture)
-            {
-                unique_orms.push((mat.metallic_roughness_texture.clone(), p));
-            }
-            if seen_emissives.insert(mat.emissive_texture.clone())
-                && let Some(p) = resolve_asset_rel(&assets_dir, &mat.emissive_texture)
-            {
-                unique_emissives.push((mat.emissive_texture.clone(), p));
-            }
-            parsed_mats.insert(mr.material.clone(), mat);
-        }
-    }
-    let t_manifest_ms = (read_time + t_total.elapsed()).as_secs_f64() * 1000.0;
+    let t_manifest_ms = manifest_time.as_secs_f64() * 1000.0;
+    let sample_rel = assets_dir.to_string_lossy().into_owned();
     let texture_counts = [unique_albedos.len() as u32, unique_normals.len() as u32, unique_orms.len() as u32, unique_emissives.len() as u32];
     let max_texture_size = app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
     let texture_sizes = renderer.texture_target_sizes(texture_counts, max_texture_size);
@@ -672,7 +611,7 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
         })
         .unwrap_or((Vec3::new(0.0, 2.0, 10.0), Quat::IDENTITY, 55.0));
     let t_spawn_ms = t_spawn.elapsed().as_secs_f64() * 1000.0;
-    let load_ms = (read_time + t_total.elapsed()).as_secs_f64() * 1000.0;
+    let load_ms = (manifest_time + t_total.elapsed()).as_secs_f64() * 1000.0;
     tracing::info!(
         target: "me_editor::load",
         "Loaded {} in {load_ms:.0}ms (manifest={t_manifest_ms:.0}ms, meshes={t_mesh_ms:.0}ms, textures={t_tex_ms:.0}ms, gpu={t_gpu_ms:.0}ms, spawn+hdr={t_spawn_ms:.0}ms)", scene_path.display()
@@ -698,7 +637,8 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
 }
 
 pub(crate) fn prepare_legacy_environment_hdr(cache_root: &Path, asset_root: &Path, env: &me_project::LegacyEnvironment) -> Result<Option<Vec<u8>>, String> {
-    let Some(hdr_path) = env.resolve_hdr_path(asset_root).map_err(|err| format!("'{}': {err}", env.texture.trim()))? else { return Ok(None); };
+    if env.texture.trim().is_empty() { return Ok(None); }
+    let hdr_path = me_project::legacy_asset_file(asset_root, &env.texture).map_err(|error| format!("'{}': {error}", env.texture.trim()))?;
     let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
     load_or_prepare_hdr_f16(cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba))
         .map(Some).ok_or_else(|| format!("could not read or prepare '{}'", hdr_path.display()))
@@ -765,4 +705,118 @@ fn parallel_map<T: Sync, R: Send, F: Fn(&T) -> Option<R> + Sync>(
         }
         out
     })
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_demo_uses_the_same_pack_for_relative_and_absolute_paths() {
+    let repo = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
+    let relative = Path::new("assets/pbr-showcase/scenes/Calibration.mscene");
+    let scene = repo.join(relative);
+    let pack = repo.join("assets/pbr-showcase");
+    for prepared in [prepare_mscene(&repo, relative, None), prepare_mscene(&repo, &scene, None), prepare_standalone_mscene(&scene)] {
+        let prepared = prepared.unwrap();
+        assert_eq!(prepared.scene_path, scene);
+        assert_eq!(prepared.assets_dir, pack);
+        assert!(prepared.meshes.iter().any(|(_, path)| path.ends_with("Models/damaged_helmet.glb")));
+    }
+    for native in ["Main.mscene.ron", "Main.mscene.bin"] {
+        assert!(crate::scene_document::is_scene_document(Path::new(native)));
+        assert!(!crate::scene_document::is_scene_document(relative));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_pack_rejects_escaping_manifest_references_before_import() {
+    use std::fs;
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().join("scenes");
+    fs::create_dir(&root).unwrap();
+    let scene = root.join("Main.mscene");
+    let material = root.join("Paint.mmat");
+    let write_scene = |mesh: &str, material: &str, texture: &str| {
+        let value = serde_json::json!({"world":{"entities":[{"name":"Test","components":{
+            "MeshRenderer":{"mesh":mesh,"material":material},"EnvironmentLight":{"texture":texture}
+        }}]}});
+        fs::write(&scene, value.to_string()).unwrap();
+    };
+    fs::write(stage.path().join("Outside.glb"), b"other project").unwrap();
+    fs::write(root.join("Mesh.glb"), b"valid path").unwrap();
+    fs::write(root.join("sky.hdr"), b"valid path").unwrap();
+    fs::write(root.join("Paint.png"), b"valid path").unwrap();
+    fs::write(&material, r#"{"base_color_texture":"assets/Paint.png"}"#).unwrap();
+    write_scene(r" Assets\Mesh.glb ", "Paint.mmat", "Assets/sky.hdr");
+    let prepared = prepare_mscene(&root, &scene, None).unwrap();
+    assert_eq!(prepared.assets_dir, root.canonicalize().unwrap());
+    assert_eq!(prepared.meshes.len(), 1);
+    assert_eq!(prepared.textures[0].len(), 1);
+    assert!(prepare_mscene(stage.path(), &scene, None).is_ok());
+    assert!(prepare_mscene(&root, &stage.path().join("Outside.glb"), None).is_err());
+    assert!(prepare_standalone_mscene(&scene).is_ok());
+
+    for (mesh, material, texture) in [
+        ("Assets/../Outside.glb", "Paint.mmat", ""),
+        ("Mesh.glb", "../Outside.mmat", ""),
+        ("Mesh.glb", "", "Assets/../Outside.hdr"),
+        ("C:/Outside.glb", "", ""),
+    ] {
+        write_scene(mesh, material, texture);
+        assert!(prepare_mscene(&root, &scene, None).err().unwrap().contains("InvalidRelativePath"));
+    }
+    for texture in ["base_color_texture", "normal_texture", "metallic_roughness_texture", "emissive_texture"] {
+        write_scene("Mesh.glb", "Paint.mmat", "");
+        fs::write(&material, serde_json::json!({ (texture): "Assets/../Outside.png" }).to_string()).unwrap();
+        assert!(prepare_mscene(&root, &scene, None).err().unwrap().contains("InvalidRelativePath"));
+    }
+    write_scene("Missing.glb", "Missing.mmat", "Missing.hdr");
+    assert!(prepare_mscene(&root, &scene, None).unwrap().meshes.is_empty());
+}
+
+#[cfg(any(windows, unix))]
+#[test]
+fn legacy_import_accepts_project_root_mapping_and_rejects_escaping_pack_links() {
+    use std::fs;
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().join("Project");
+    let mapped = stage.path().join("Mapped");
+    let outside = stage.path().join("Other");
+    let escaped = root.join("Escaped");
+    for dir in [&root, &outside] { fs::create_dir(dir).unwrap(); }
+    let link = |path: &Path, target: &Path| {
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            let output = std::process::Command::new("cmd.exe").creation_flags(0x08000000)
+                .args(["/d", "/c", "mklink", "/J"]).arg(path).arg(target).output().unwrap();
+            assert!(output.status.success(), "{output:?}");
+        }
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(target, path).unwrap();
+    };
+    fs::write(root.join("Main.mscene"), br#"{"world":{"entities":[]}}"#).unwrap();
+    fs::write(root.join("meproject.ron"), r#"(name:"Legacy",engine_version:"2.0.0",startup_scene:"Main.mscene")"#).unwrap();
+    fs::write(outside.join("Main.mscene"), br#"{"world":{"entities":[]}}"#).unwrap();
+    fs::write(outside.join("Model.glb"), b"outside mesh").unwrap();
+    link(&mapped, &root);
+    link(&escaped, &outside);
+
+    let project = me_project::Project::open(&mapped).unwrap();
+    let relative = Path::new("Main.mscene");
+    let editor_scene = project.scene(Some(relative), me_project::Role::Editor, false).unwrap();
+    assert_eq!(editor_scene, project.player_scene(Some(relative)).unwrap());
+    assert_eq!(prepare_mscene(&mapped, relative, None).unwrap().scene_path, editor_scene.absolute);
+    assert_eq!(prepare_mscene(&project.root, &mapped.join(relative), None).unwrap().scene_path, editor_scene.absolute);
+    assert!(project.scene(Some(&mapped.join(relative)), me_project::Role::Editor, false).is_err());
+    assert!(prepare_mscene(&mapped, Path::new("Escaped/Main.mscene"), None).err().unwrap().contains("PathOutsideRoot"));
+    assert_eq!(prepare_standalone_mscene(&escaped.join(relative)).unwrap().assets_dir, outside.canonicalize().unwrap());
+
+    fs::write(root.join(relative), br#"{"world":{"entities":[{"name":"External","components":{"MeshRenderer":{"mesh":"Assets/Escaped/Model.glb"}}}]}}"#).unwrap();
+    assert!(prepare_mscene(&mapped, relative, None).err().unwrap().contains("PathOutsideRoot"));
+    for path in [escaped, mapped] {
+        #[cfg(windows)]
+        fs::remove_dir(path).unwrap();
+        #[cfg(unix)]
+        fs::remove_file(path).unwrap();
+    }
 }

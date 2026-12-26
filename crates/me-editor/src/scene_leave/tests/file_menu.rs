@@ -185,7 +185,11 @@ fn file_open_rechecks_imported_scene_after_leave_without_stopping_play_on_failur
     editor.state.enter_play_mode_with(&mut editor.app, |_, _, _| Ok(()));
     let runtime = editor.app.world.spawn((SceneName("Play-only entity".into()),)).id();
     let history = editor.history();
-    for (replacement, error) in [(Some(b"{".as_slice()), "Invalid scene JSON"), (None, "Open ")] {
+    for (replacement, error) in [
+        (Some(b"{".as_slice()), "Invalid scene JSON"),
+        (Some(br#"{"world":{"entities":[{"name":"External","components":{"MeshRenderer":{"mesh":"Assets/../Other.glb"}}}]}}"#.as_slice()), "InvalidRelativePath"),
+        (None, "Open "),
+    ] {
         open_scene_picker(&mut editor, "scenes/Main.mscene");
         editor.click("SceneOpenRow0");
         assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);

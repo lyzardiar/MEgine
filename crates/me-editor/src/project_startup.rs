@@ -1,3 +1,4 @@
+use crate::sample_presets::SamplePreset;
 use me_project::{Project, ProjectError, Result, Role, StartupReporter};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -5,6 +6,7 @@ use std::path::PathBuf;
 pub(crate) struct Startup {
     pub project: Option<Project>,
     pub scene: Option<PathBuf>,
+    pub sample: bool,
     pub reporter: StartupReporter,
     pub nographics: bool,
     pub profiler: bool,
@@ -13,6 +15,13 @@ pub(crate) struct Startup {
     pub disable_timestamp_query: bool,
     pub dap_port: Option<u16>,
     pub screen_reader: Option<crate::headless_screen_reader::Options>,
+}
+
+pub(crate) fn validate_capture_project_args(args: &[String]) -> me_project::Result<()> {
+    if let Some(flag) = args.iter().find(|arg| matches!(arg.as_str(), "--project" | "--scene" | "--hub-result")) {
+        return Err(me_project::ProjectError::new("InvalidArgument", format!("{flag} is unsupported with --capture-editor; use --mscene to select a capture scene")));
+    }
+    Ok(())
 }
 
 impl Startup {
@@ -47,13 +56,18 @@ impl Startup {
         if (project.is_some() && legacy.is_some()) || (project.is_none() && (scene.is_some() || result.is_some())) {
             return Err(ProjectError::new("InvalidArgument", "use --project with --scene or --hub-result, or use --mscene on its own"));
         }
+        let sample = if project.is_none() && legacy.is_none() { SamplePreset::from_args(args) } else { None };
         let mut reporter = StartupReporter::new(result, Role::Editor, project.as_deref().unwrap_or(std::path::Path::new(".")), scene.as_deref())?;
         let resolved = (|| {
             let Some(path) = project else {
+                if nographics && let Some(scene) = legacy.as_deref().filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mscene"))) {
+                    return Err(ProjectError::at("RendererRequired", scene, "legacy scene requires an Editor renderer"));
+                }
                 let root = std::env::current_dir().and_then(std::fs::canonicalize)
                     .map_err(|err| ProjectError::new("ProjectUnreadable", err.to_string()))?;
+                let scene = sample.map(|preset| preset.resolve(&root, nographics)).transpose()?.or(legacy);
                 reporter.acquire_project_activity(&root)?;
-                return Ok((None, legacy));
+                return Ok((None, scene));
             };
             let project = Project::open(&path)?;
             let scene = project.scene(scene.as_deref(), Role::Editor, nographics)?;
@@ -68,11 +82,13 @@ impl Startup {
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
+        Ok(Self { project, scene, sample: sample.is_some(), reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
     }
 }
 
-fn project_path(scene: &me_project::SceneLocation) -> PathBuf { scene.absolute.clone() }
+fn project_path(scene: &me_project::SceneLocation) -> PathBuf {
+    if scene.relative.extension().is_some_and(|extension| extension == "mscene") { scene.relative.clone() } else { scene.absolute.clone() }
+}
 
 pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<PathBuf>, mut reporter: StartupReporter, options: Option<crate::headless_screen_reader::Options>) -> Result<()> {
     let mut app = crate::build_editor_app(true);
@@ -99,6 +115,43 @@ pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<P
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
+
+    #[test]
+    fn capture_rejects_unsupported_project_flags() {
+        let args = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
+        assert!(validate_capture_project_args(&args(&["--nographics", "--capture-editor", "out.png", "--mscene", "Main.mscene", "--project-dir", "Models"])).is_ok());
+        for flag in ["--project", "--scene", "--hub-result"] {
+            let error = validate_capture_project_args(&args(&["--capture-editor", "out.png", "--forest", flag, "path"])).unwrap_err();
+            assert_eq!(error.code, "InvalidArgument");
+            assert!(error.message.contains(flag));
+        }
+    }
+
+    #[test]
+    fn legacy_startup_retains_the_project_relative_entry_name() {
+        let mut scene = me_project::SceneLocation { relative: "assets/Demo.mscene".into(), absolute: "legacy.json".into(), flat_fallback: false };
+        assert_eq!(project_path(&scene), scene.relative);
+        scene.relative = "assets/Demo.mscene.ron".into();
+        assert_eq!(project_path(&scene), scene.absolute);
+    }
+
+    #[test]
+    fn explicit_scene_selection_keeps_priority_over_sample_aliases() {
+        let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
+        let startup = Startup::parse(&args(&["--suntemple", "--mscene", "chosen.mscene"])).unwrap();
+        assert_eq!(startup.scene, Some(PathBuf::from("chosen.mscene")));
+        assert!(!startup.sample);
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/orca-suntemple");
+        for scene in [None, Some("scenes/Exterior.mscene")] {
+            let mut values = vec![OsString::from("--suntemple"), OsString::from("--project"), root.clone().into_os_string()];
+            if let Some(scene) = scene { values.extend([OsString::from("--scene"), OsString::from(scene)]); }
+            let startup = Startup::parse(&values).unwrap();
+            assert_eq!(startup.scene.unwrap().file_name().unwrap(), if scene.is_some() { "Exterior.mscene" } else { "Main.mscene" });
+            assert!(!startup.sample);
+        }
+        assert_eq!(Startup::parse(&args(&["--suntemple", "--scene", "chosen.mscene"])).err().unwrap().code, "InvalidArgument");
+    }
 
     #[test]
     fn native_profiler_selects_cpu_or_gpu_details() {
@@ -107,6 +160,22 @@ mod tests {
             assert!(startup.profiler);
             assert_eq!(startup.profiler_gpu, gpu);
         }
+    }
+
+    #[test]
+    fn nographics_requires_a_renderer_for_an_explicit_legacy_scene() {
+        for headless in ["--nographics", "-nographics"] {
+            for scene in ["../pack/scenes/Main.mscene", "Main.MSCENE"] {
+                let args = [headless, "--mscene", scene].map(OsString::from);
+                let error = Startup::parse(&args).err().expect("legacy scene was accepted without a renderer");
+                assert_eq!(error.code, "RendererRequired");
+                assert!(error.message.contains(scene));
+            }
+        }
+
+        let args = ["--nographics", "--mscene", "Main.mscene.ron"].map(OsString::from);
+        let startup = Startup::parse(&args).unwrap();
+        assert_eq!(startup.scene, Some(PathBuf::from("Main.mscene.ron")));
     }
 
     #[test]

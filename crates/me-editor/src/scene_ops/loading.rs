@@ -104,10 +104,13 @@ impl EditorState {
         self.scene_dirty = false;
         // Keep the root `assets` directory mounted whenever it already encloses the loaded scene;
         // only re-root if opening an external folder outside `assets/`.
-        if !loaded.assets_dir.starts_with(&self.assets_root) {
-            self.open_project_assets_dir(loaded.assets_dir.clone());
+        let browse_assets = self.project_root.canonicalize().ok()
+            .and_then(|root| loaded.assets_dir.strip_prefix(root).ok().map(|path| self.project_root.join(path)))
+            .unwrap_or(loaded.assets_dir);
+        if !browse_assets.starts_with(&self.assets_root) {
+            self.open_project_assets_dir(browse_assets);
         } else {
-            let scenes_dir = loaded.assets_dir.join("scenes");
+            let scenes_dir = browse_assets.join("scenes");
             if scenes_dir.is_dir() {
                 self.open_folder(scenes_dir);
             }
@@ -141,46 +144,6 @@ impl EditorState {
         );
     }
 
-    pub fn load_suntemple_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
-        let Some(r) = renderer else { return };
-        self.close_scene_audio(app);
-        match asset_import::load_suntemple_scene(&self.project_root, app, r) {
-            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
-            Err(err) => self.log("WARN", err),
-        }
-    }
-
-    pub fn load_suntemple_exterior_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
-        let Some(r) = renderer else { return };
-        self.close_scene_audio(app);
-        match asset_import::load_suntemple_exterior_scene(&self.project_root, app, r) {
-            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
-            Err(err) => self.log("WARN", err),
-        }
-    }
-
-    pub fn load_bistro_day_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
-        let Some(r) = renderer else { return };
-        self.close_scene_audio(app);
-        match asset_import::load_bistro_day_scene(&self.project_root, app, r) {
-            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
-            Err(err) => self.log("WARN", err),
-        }
-    }
-
-    pub fn load_bistro_night_into_viewport(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
-        let Some(r) = renderer else { return };
-        self.close_scene_audio(app);
-        match asset_import::load_bistro_night_scene(&self.project_root, app, r) {
-            Ok(loaded) => self.apply_loaded_orca_scene(app, loaded),
-            Err(err) => self.log("WARN", err),
-        }
-    }
-
     pub fn load_mscene_path_into_viewport(&mut self, scene_path: &std::path::Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {
         if let Err(err) = self.try_load_mscene_path_into_viewport(scene_path, app, renderer) {
             self.log("ERR", err);
@@ -207,6 +170,13 @@ impl EditorState {
         self.set_environment_hdr(hdr, renderer);
     }
 
+    pub(crate) fn load_launch_scene(&mut self, path: &std::path::Path, standalone: bool, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        if standalone && !crate::scene_document::is_scene_document(path) {
+            return self.load_standalone_legacy_scene(path, app, renderer);
+        }
+        self.try_load_mscene_path_into_viewport(path, app, renderer)
+    }
+
     pub(crate) fn try_load_mscene_path_into_viewport(
         &mut self,
         scene_path: &std::path::Path,
@@ -225,6 +195,16 @@ impl EditorState {
     pub(crate) fn load_legacy_scene(&mut self, path: &std::path::Path, checked_bytes: Option<&[u8]>, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
         crate::scene_leave::check_replacement(self, app)?;
         let prepared = asset_import::prepare_mscene(&self.project_root, path, checked_bytes)?;
+        self.apply_prepared_legacy_scene(prepared, app, renderer)
+    }
+
+    fn load_standalone_legacy_scene(&mut self, path: &std::path::Path, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        crate::scene_leave::check_replacement(self, app)?;
+        let prepared = asset_import::prepare_standalone_mscene(path)?;
+        self.apply_prepared_legacy_scene(prepared, app, renderer)
+    }
+
+    fn apply_prepared_legacy_scene(&mut self, prepared: asset_import::PreparedOrcaScene, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
         let renderer = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
         if self.is_playing { self.exit_play_mode(app); }
         self.close_scene_audio(app);
@@ -270,6 +250,30 @@ fn resolve_environment_root(project_root: &std::path::Path, scene_path: &std::pa
 
 #[cfg(test)]
 #[test]
+fn launch_scene_scopes_external_legacy_and_preserves_native_loading() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path().join("project");
+    let assets = project.join("assets");
+    let scenes = stage.path().join("pack/scenes");
+    std::fs::create_dir_all(&assets).unwrap();
+    std::fs::create_dir_all(&scenes).unwrap();
+    let legacy = scenes.join("Legacy.mscene");
+    std::fs::write(&legacy, r#"{"world":{"entities":[]}}"#).unwrap();
+    let native = scenes.join("Native.mscene.ron");
+    crate::scene_document::save_scene_document(&native, "assets/Native.mscene.ron", &crate::canvas_ops::new_2d_template()).unwrap();
+
+    let mut state = EditorState::for_project(project, assets);
+    let mut app = crate::build_editor_app(true);
+    let scoped_error = state.load_launch_scene(&legacy, false, &mut app, None).unwrap_err();
+    assert!(scoped_error.contains("outside the project"), "{scoped_error}");
+    // An explicit external legacy file reaches renderer setup after successful pack validation.
+    assert_eq!(state.load_launch_scene(&legacy, true, &mut app, None).unwrap_err(), "legacy scene requires a renderer");
+    state.load_launch_scene(&native, true, &mut app, None).unwrap();
+    assert_eq!(state.active_scene_path.as_deref(), Some(native.as_path()));
+}
+
+#[cfg(test)]
+#[test]
 fn corrupt_mscene_preserves_play_session_and_mixer() {
     use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
     let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
@@ -291,7 +295,7 @@ fn corrupt_mscene_preserves_play_session_and_mixer() {
     state.mixer.solo.insert(MixerGroupId::MUSIC);
 
     let error = state.try_load_mscene_path_into_viewport(&relative, &mut app, None).unwrap_err();
-    assert!(error.starts_with(&format!("Invalid scene JSON {}:", path.display())), "{error}");
+    assert!(error.starts_with(&format!("Invalid scene JSON {}:", path.canonicalize().unwrap().display())), "{error}");
     assert!(state.is_playing);
     assert!(app.world.get::<me_scene::SceneName>(play_entity).is_some());
     assert_eq!(state.mixer.selected, snapshot);
