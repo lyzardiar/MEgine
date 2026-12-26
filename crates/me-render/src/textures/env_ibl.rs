@@ -253,35 +253,29 @@ fn hdr_output_pixel(rgb: [f64; 3]) -> [f32; 4] {
 }
 
 fn resample_hdr_equirect(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec<f32> {
-    let mut out = vec![0.0f32; (dw * dh * 4) as usize];
-    for y in 0..dh {
-        let v = (y as f32 + 0.5) / dh as f32;
-        let fy = (v * sh as f32 - 0.5).clamp(0.0, (sh - 1) as f32);
-        let y0 = fy.floor() as u32;
-        let y1 = (y0 + 1).min(sh - 1);
-        let ty = fy - y0 as f32;
-        for x in 0..dw {
-            let u = (x as f32 + 0.5) / dw as f32;
-            let fx = (u * sw as f32 - 0.5).rem_euclid(sw as f32);
-            let x0 = fx.floor() as u32 % sw;
-            let x1 = (x0 + 1) % sw;
-            let tx = fx - fx.floor();
-            let i00 = ((y0 * sw + x0) * 4) as usize;
-            let i10 = ((y0 * sw + x1) * 4) as usize;
-            let i01 = ((y1 * sw + x0) * 4) as usize;
-            let i11 = ((y1 * sw + x1) * 4) as usize;
-            let di = ((y * dw + x) * 4) as usize;
-            let w00 = (1.0 - tx) * (1.0 - ty);
-            let w10 = tx * (1.0 - ty);
-            let w01 = (1.0 - tx) * ty;
-            let w11 = tx * ty;
+    // The GGX pyramid uses power-of-two dimensions, so its center taps are exact in f32.
+    let taps = |i, src, dst, wrap| {
+        let (a, b, t) = hdr_center_taps(i, src, dst, wrap);
+        let t = t as f32;
+        (a, b, 1.0 - t, t)
+    };
+    let u_taps: Vec<_> = (0..dw).map(|x| taps(x, sw, dw, true)).collect();
+    let v_taps = (0..dh).map(|y| taps(y, sh, dh, false));
+    let src = src.as_chunks::<4>().0;
+    let sw = sw as usize;
+    let mut out = vec![[0.0; 4]; dw as usize * dh as usize];
+    for (dst, (y0, y1, ty0, ty1)) in out.chunks_exact_mut(dw as usize).zip(v_taps) {
+        let (row0, row1) = (&src[y0 * sw..][..sw], &src[y1 * sw..][..sw]);
+        for (pixel, &(x0, x1, tx0, tx1)) in dst.iter_mut().zip(&u_taps) {
+            let (p00, p10, p01, p11) = (row0[x0], row0[x1], row1[x0], row1[x1]);
+            let (w00, w10, w01, w11) = (tx0 * ty0, tx1 * ty0, tx0 * ty1, tx1 * ty1);
             for c in 0..4 {
-                let val = src[i00 + c] * w00 + src[i10 + c] * w10 + src[i01 + c] * w01 + src[i11 + c] * w11;
-                out[di + c] = if val.is_finite() { val.max(0.0) } else { 0.0 };
+                let val = p00[c] * w00 + p10[c] * w10 + p01[c] * w01 + p11[c] * w11;
+                pixel[c] = clean_hdr_channel(val);
             }
         }
     }
-    out
+    out.into_flattened()
 }
 
 /// Integrate the normalized GGX split-sum kernel for V = N on the sphere.
@@ -403,9 +397,23 @@ fn f32_to_f16_bits(val: f32) -> u16 {
 }
 
 fn pack_rgba32f_to_f16_into(rgba32f: &[f32], out: &mut Vec<u8>) {
-    out.reserve(rgba32f.len() * 2);
-    for &v in rgba32f {
-        out.extend_from_slice(&f32_to_f16_bits(v.min(65504.0)).to_le_bytes());
+    const FLOATS_PER_CHUNK: usize = 64 * 1024;
+    let pack = |src: &[f32], dst: &mut [u8]| {
+        for (&value, bytes) in src.iter().zip(dst.as_chunks_mut::<2>().0) {
+            *bytes = f32_to_f16_bits(value.min(65504.0)).to_le_bytes();
+        }
+    };
+    let start = out.len();
+    out.resize(start + rgba32f.len() * 2, 0);
+    let dst = &mut out[start..];
+
+    if rgba32f.len() <= FLOATS_PER_CHUNK {
+        pack(rgba32f, dst);
+    } else {
+        let mut chunks: Vec<_> = rgba32f.chunks(FLOATS_PER_CHUNK).zip(dst.chunks_mut(FLOATS_PER_CHUNK * 2)).collect();
+        me_jobs::par_chunks_mut(&mut chunks, 1, |chunks| {
+            for (src, dst) in chunks { pack(src, dst); }
+        });
     }
 }
 
@@ -413,6 +421,29 @@ fn pack_rgba32f_to_f16_into(rgba32f: &[f32], out: &mut Vec<u8>) {
 mod environment_resampling_tests {
     use super::resample_environment_hdr;
     use std::f64::consts::{PI, TAU};
+
+    #[test]
+    fn hdr_f16_pack_preserves_existing_bits_and_prefix() {
+        let cases = [
+            (0.0, 0x0000u16), (-0.0, 0x8000),
+            (f32::from_bits(0x337fffff), 0x0000), (f32::from_bits(0x33800000), 0x0001),
+            (f32::from_bits(0x387fffff), 0x03ff), (f32::from_bits(0x38800000), 0x0400),
+            (f32::from_bits(0x3f801fff), 0x3c00), (f32::from_bits(0x3f802000), 0x3c01),
+            (65504.0, 0x7bff), (f32::MAX, 0x7bff), (f32::INFINITY, 0x7bff), (f32::NEG_INFINITY, 0xfc00),
+            (f32::NAN, 0x7bff),
+        ];
+        let prefix = [0x35, 0xc8, 0x19];
+        for len in [0, cases.len(), 64 * 1024, 64 * 1024 + cases.len()] {
+            let input: Vec<_> = cases.iter().cycle().take(len).map(|&(value, _)| value).collect();
+            let mut out = prefix.to_vec();
+            super::pack_rgba32f_to_f16_into(&input, &mut out);
+            assert_eq!(&out[..prefix.len()], &prefix);
+            assert_eq!(out.len(), prefix.len() + len * 2);
+            for (index, (actual, &(_, expected))) in out[prefix.len()..].chunks_exact(2).zip(cases.iter().cycle()).enumerate() {
+                assert_eq!(actual, &expected.to_le_bytes(), "input len {len}, value {index}");
+            }
+        }
+    }
 
     #[test]
     fn hdr_area_resampling_preserves_emitter_energy() {
