@@ -343,6 +343,22 @@ impl SceneRenderer {
         for (draw_index, d) in draws.iter().enumerate() {
             let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
             if let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) {
+                let lod = plan.and_then(|plan| plan.draw_source(d.entity));
+                let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, d.skin.is_some() || skin_mesh.is_some());
+                let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
+                    && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
+                let cast_shadows = d.render_flags[2].round() as u8;
+                let transparent = d.is_transparent();
+                let shadow_mask = if cast_shadows == 0 || transparent { 0 } else {
+                    let mask = shadow_frusta.mask(bounds);
+                    culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
+                    mask
+                };
+                culled_meshes += usize::from(!color_visible && cast_shadows != 3);
+                // Only captured draws need stable source slots. Keep off-camera casters in the shared buffer.
+                if !individual_draws && shadow_mask == 0 && (!color_visible || cast_shadows == 3 || (depth_view && transparent)) {
+                    continue;
+                }
                 let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
                     vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
                 });
@@ -359,17 +375,6 @@ impl SceneRenderer {
                     tex_extra: d.tex_extra,
                     skin_info,
                 });
-                let lod = plan.and_then(|plan| plan.draw_source(d.entity));
-                let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, d.skin.is_some() || skin_mesh.is_some());
-                let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
-                    && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
-                let cast_shadows = d.render_flags[2].round() as u8;
-                let shadow_mask = if cast_shadows == 0 || d.is_transparent() { 0 } else {
-                    let mask = shadow_frusta.mask(bounds);
-                    culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
-                    mask
-                };
-                culled_meshes += usize::from(!color_visible && cast_shadows != 3);
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
                     renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
                     mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
@@ -386,7 +391,9 @@ impl SceneRenderer {
                     obj_idx,
                     entity: d.entity,
                     mesh_id: d.mesh_id,
-                    texture_layers: [mr_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32),
+                    texture_layers: if individual_draws {
+                        [mr_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32)
+                    } else { [0; 4] },
                     mesh,
                     wire,
                     skin_mesh,
@@ -395,8 +402,8 @@ impl SceneRenderer {
                     shadow_mask,
                     double_sided: d.tex_extra[3] > 0.5,
                     alpha_cutout: d.tex_extra[2] > 0.001,
-                    transparent: d.is_transparent(),
-                    instanceable: !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !d.is_transparent(),
+                    transparent,
+                    instanceable: !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent,
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
                     geometry_source,

@@ -413,7 +413,24 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (2, 2, 1), "a shadow caster between color draws occupies a buffer slot");
     assert_eq!(stats.shadow_instances, 3);
-    scene.draws.remove(1);
+    assert_eq!(renderer.scratch_gpu_objs.len(), 3);
+
+    let distant = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X * 1000.0), ..left };
+    scene.draws[1] = distant;
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.shadow_draws, stats.culled_meshes, stats.culled_shadow_instances), (1, 1, 1, 1));
+    assert_eq!(renderer.scratch_gpu_objs.len(), 2);
+    let compact = output.readback_rgba8(&gpu).unwrap();
+    let mut trace = Trace::default();
+    renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap();
+    assert!(trace.events.iter().filter_map(|e| e.mesh).map(|mesh| mesh.obj_idx).eq([0, 2, 0, 2]));
+    assert!(compact == output.readback_rgba8(&gpu).unwrap());
+    scene.draws = vec![distant];
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.shadow_draws, stats.culled_meshes), (0, 0, 1));
+    assert!(renderer.scratch_gpu_objs.is_empty());
+
+    scene.draws = vec![left, right];
     scene.set_preview_skin_palette(&[]);
     assert!(scene.draws[0].skin.is_some());
     let stats = render(&mut renderer, &scene);
