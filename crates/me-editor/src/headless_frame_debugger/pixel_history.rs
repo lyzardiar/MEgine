@@ -10,7 +10,8 @@ const KEYS: ModifiersState = ModifiersState::empty();
 
 pub(super) fn verify_only(output: &Path, no_timestamps: bool) -> Result {
     let output = std::path::absolute(output)?;
-    let mut editor = fixture_editor(&output, no_timestamps, &[CANVAS])?;
+    let project = fixture_project(&output)?;
+    let mut editor = fixture_editor(project.path(), no_timestamps, &[CANVAS])?;
     verify(&mut editor, &output)
 }
 

@@ -22,6 +22,7 @@ use crate::keyboard::EditorKeyInput;
 use crate::state::{EditorState, FocusPanel};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, wgpu};
+use me_project::StagingDir;
 use me_render::ExtractedScene;
 use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree};
 use std::{fs, path::{Path, PathBuf}, sync::Arc};
@@ -63,7 +64,8 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
 
 fn verify(output: &Path, no_timestamps: bool) -> Result {
     let output = std::path::absolute(output)?;
-    let mut editor = fixture_editor(&output, no_timestamps, &[CANVAS, PBR])?;
+    let project = fixture_project(&output)?;
+    let mut editor = fixture_editor(project.path(), no_timestamps, &[CANVAS, PBR])?;
     println!("adapter={} backend={:?} timestamps={}", editor.gpu.caps.adapter_name,
         editor.gpu.caps.backend, editor.gpu.caps.supports_timestamp_query);
     let canvas_order = fixtures::canvas(&mut editor, &output)?;
@@ -77,16 +79,20 @@ fn verify(output: &Path, no_timestamps: bool) -> Result {
     Ok(())
 }
 
-fn fixture_editor(output: &Path, no_timestamps: bool, fixtures: &[&str]) -> Result<Editor> {
+fn fixture_project(output: &Path) -> Result<StagingDir> {
+    fs::create_dir_all(output)?;
+    Ok(StagingDir::new(output)?)
+}
+
+fn fixture_editor(project: &Path, no_timestamps: bool, fixtures: &[&str]) -> Result<Editor> {
     let root = std::env::current_dir()?;
-    let project = output.join("project");
     for fixture in fixtures {
         require(root.join(fixture).is_file(), format!("fixture missing: {fixture}; run from the repository root"))?;
         let pack = Path::new(fixture).parent().and_then(Path::parent).ok_or("invalid fixture pack path")?;
         crate::headless_canvas::copy_fixture(&root.join(pack), &project.join(pack))?;
     }
     let gpu = GpuDevice::new_headless(GpuDeviceConfig { disable_timestamp_query: no_timestamps, enable_validation: true, ..Default::default() })?;
-    Ok(Editor::new(gpu, project))
+    Ok(Editor::new(gpu, project.to_path_buf()))
 }
 
 fn require(ok: bool, detail: impl Into<String>) -> Result {
