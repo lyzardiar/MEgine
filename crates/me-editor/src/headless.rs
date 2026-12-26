@@ -16,9 +16,12 @@ use me_ui::{DockDropZone, UiRect};
 use me_ui_bridge::{UiAutomationSnapshot, UiAutomationToolProvider};
 use parking_lot::RwLock;
 use serde_json::json;
-use std::path::Path;
+use std::{ffi::OsString, path::Path};
 use std::sync::Arc;
 use std::time::Instant;
+
+mod capture_output;
+use capture_output::{project_capture_output, save_capture_png};
 
 const MAX_CAPTURE_PROFILER_FRAMES: u32 = 600;
 const CAPTURE_PROFILER_TAIL_FRAMES: usize = 60;
@@ -83,40 +86,23 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
 }
 
-fn save_fast_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<(), String> {
-    use image::codecs::png::{CompressionType, FilterType, PngEncoder};
-    use image::{ExtendedColorType, ImageEncoder};
-    use std::io::Write;
-    let expected = (width as usize)
-        .checked_mul(height as usize)
-        .and_then(|px| px.checked_mul(4))
-        .ok_or_else(|| "PNG dimensions overflow".to_owned())?;
-    if rgba.len() != expected {
-        return Err(format!("invalid rgba size: got {}, expected {expected}", rgba.len()));
-    }
-    let file = std::fs::File::create(path).map_err(|e| e.to_string())?;
-    let mut writer = std::io::BufWriter::new(file);
-    PngEncoder::new_with_quality(&mut writer, CompressionType::Fast, FilterType::NoFilter)
-        .write_image(rgba, width, height, ExtendedColorType::Rgba8)
-        .map_err(|e| e.to_string())?;
-    writer.flush().map_err(|e| e.to_string())
-}
-
-pub(crate) fn run_capture_or_verify_m3(args: &[String]) -> bool {
+pub(crate) fn run_capture_or_verify_m3(args: &[OsString]) -> bool {
     if args.iter().any(|a| a == "--verify-m3") {
         run_m3_verification();
         return true;
     }
     if let Some(i) = args.iter().position(|a| a == "--capture-editor") {
-        let out = args.get(i + 1).map(|s| s.as_str()).unwrap_or("tmp/docs-artifacts/unity-realign/editor.png");
-        run_capture_editor(Path::new(out), args);
+        let out = args.get(i + 1).filter(|arg| !arg.as_encoded_bytes().starts_with(b"--") && *arg != "-nographics")
+            .map(Path::new).unwrap_or_else(|| Path::new("tmp/docs-artifacts/unity-realign/editor.png"));
+        if let Err(error) = run_capture_editor(out, args) { eprintln!("{error}"); std::process::exit(1); }
         return true;
     }
     false
 }
 
-pub fn run_capture_editor(out_path: &Path, args: &[String]) {
-    if let Err(error) = crate::project_startup::validate_capture_project_args(args) { eprintln!("{error}"); std::process::exit(1); }
+fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Result<()> {
+    let capture_args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
+    let args = capture_args.as_slice();
     let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
     let mut record = if args.iter().any(|a| a == "--profiler-frames") {
         assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
@@ -125,8 +111,12 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             .filter(|n| (1..=MAX_CAPTURE_PROFILER_FRAMES).contains(n))
             .unwrap_or_else(|| panic!("--profiler-frames expects 1..={MAX_CAPTURE_PROFILER_FRAMES}"))
     } else { 0 };
-    let explicit_scene = args.iter().any(|a| a == "--mscene").then(|| arg_value(args, "--mscene").filter(|p| !p.trim().is_empty() && !p.starts_with("--"))
-        .unwrap_or_else(|| { eprintln!("--mscene requires a scene path"); std::process::exit(1) }));
+    let crate::project_startup::Startup { project, scene, sample, reporter: _activity, .. } = crate::project_startup::Startup::parse_capture(args_os)?;
+    let project_assets = project.as_ref().map(|project| project.assets.clone());
+    if project_assets.is_some() {
+        project_capture_output(out_path).map_err(|error| me_project::ProjectError::at("InvalidCaptureOutput", out_path, error))?;
+    }
+    let standalone = project.is_none() && !sample;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
     let ui_scale = args.iter().any(|a| a == "--ui-scale").then(|| {
@@ -144,7 +134,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         texture_limit: gpu.device.limits().max_texture_dimension_2d,
         dpi_scale,
     });
-    let mut editor_state = EditorState::default();
+    let mut editor_state = crate::project_startup::editor_state(project);
     if let Some(scale) = ui_scale {
         editor_state.ui_scale_factor = scale;
     }
@@ -505,19 +495,9 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let height = arg_value(args, "--height").and_then(|v| v.parse().ok()).unwrap_or(900u32);
     let target = OffscreenCaptureTarget::new(&gpu, width, height);
     let mut compositor = EditorCompositor::new(Arc::clone(&gpu), target.format);
-    let selected = explicit_scene.map(|scene| (std::path::PathBuf::from(scene), true)).or_else(|| {
-        let preset = crate::sample_presets::SamplePreset::from_args(args)?;
-        let scene = preset.resolve_in_project(&editor_state.project_root).unwrap_or_else(|error| {
-            eprintln!("{error}");
-            std::process::exit(1);
-        });
-        Some((scene, false))
-    });
-    if let Some((path, standalone)) = selected
-        && let Err(error) = editor_state.load_launch_scene(&path, standalone, &mut app, Some(&mut compositor.scene_renderer))
-    {
-        eprintln!("--mscene '{}': {error}", path.display());
-        std::process::exit(1);
+    if let Some(path) = scene {
+        editor_state.load_launch_scene(&path, standalone, &mut app, Some(&mut compositor.scene_renderer))
+            .map_err(|error| me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, error))?;
     }
     // Loading a scene reveals its own folder. Apply an explicit Project override last.
     if let Some(dir) = arg_value(args, "--project-dir") {
@@ -605,10 +585,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             .scene_renderer
             .render_headless_capture(&scene, width, height)
             .expect("viewport capture");
-        if let Some(parent) = out_path.parent() {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        save_fast_png(out_path, width, height, &rgba).expect("save viewport png");
+        save_capture_png(out_path, width, height, &rgba, project_assets.as_deref())?;
         println!(
             "Captured viewport -> {} ({}x{}, draws={}, luma={:.3}, clipped={:.3}, dark={:.3})",
             out_path.display(),
@@ -619,7 +596,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             stats.clipped_white_ratio,
             stats.dark_pixel_ratio,
         );
-        return;
+        return Ok(());
     }
     crate::mesh_inspector::sync_mesh_inspector(&mut editor_state, &mut compositor.scene_renderer);
 
@@ -709,10 +686,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     };
 
     let rgba = target.readback_rgba8(&gpu).expect("readback editor screenshot");
-    if let Some(parent) = out_path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    save_fast_png(out_path, width, height, &rgba).expect("save editor png");
+    save_capture_png(out_path, width, height, &rgba, project_assets.as_deref())?;
     println!(
         "Captured editor -> {} ({}x{}, views={}, nodes={}, base_rects={}, overlay_rects={}, popup_rects={}, text_quads={})",
         out_path.display(),
@@ -737,6 +711,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         println!("Game GPU submissions: 2D {} batches / {} quads, UI {} batches / {} primitives",
             stats.world.batches, stats.world.quads, stats.overlay.batches, stats.overlay.quads);
     }
+    Ok(())
 }
 
 fn capture_viewport_scene(app: &mut me_app::App, state: &EditorState, use_editor_cam: bool, aspect: f32, overdraw: bool) -> ExtractedScene {
@@ -929,7 +904,7 @@ mod tests {
     #[test]
     #[should_panic(expected = "--profiler-frames expects 1..=600")]
     fn capture_profiler_rejects_too_many_frames_before_gpu_setup() {
-        run_capture_editor(Path::new(""), &["--profiler-frames".into(), "601".into()]);
+        run_capture_editor(Path::new(""), &["--profiler-frames".into(), "601".into()]).unwrap();
     }
 
     #[test]
@@ -952,7 +927,7 @@ mod tests {
                 "--project-dir", "canvas-2d-mvp/Textures", "--project-zoom", "96", "--create-ui", "input", "--render-scale", scale];
             if game { args.push("--game-tab"); }
             let path = dest.join(format!("{shot}.png"));
-            run_capture_editor(&path, &args.into_iter().map(String::from).collect::<Vec<_>>());
+            run_capture_editor(&path, &args.into_iter().map(OsString::from).collect::<Vec<_>>()).unwrap();
             let img = image::open(&path).unwrap().into_rgb8();
             assert_eq!(img.dimensions(), (1600, 900));
             if !game {
@@ -987,8 +962,8 @@ mod tests {
             ),
         ];
         for (path, flags) in shots {
-            let args: Vec<String> = flags.iter().map(|s| (*s).to_owned()).collect();
-            run_capture_editor(Path::new(path), &args);
+            let args: Vec<OsString> = flags.iter().map(OsString::from).collect();
+            run_capture_editor(Path::new(path), &args).unwrap();
         }
     }
 }

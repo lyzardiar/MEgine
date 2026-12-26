@@ -227,7 +227,7 @@ pub(super) fn run() {
         }
         return;
     }
-    if headless::run_capture_or_verify_m3(&args) { return; }
+    if headless::run_capture_or_verify_m3(&args_os) { return; }
     if let Err(err) = run_editor(&args_os) {
         eprintln!("me-editor: {err}");
         std::process::exit(if err.is_activity_conflict() { 5 } else if err.code == "NoEnabledStartupScene" { 3 } else { 1 });

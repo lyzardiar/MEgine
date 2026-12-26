@@ -922,11 +922,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     } else { None };
     let project_startup::Startup { project, scene: startup_scene, sample: startup_sample, mut reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let standalone_startup_scene = project.is_none() && !startup_sample;
-    let mut state = project.map_or_else(EditorState::default, |project| {
-        let mut state = EditorState::for_project(project.root, project.assets);
-        state.canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
-        state
-    });
+    let mut state = project_startup::editor_state(project);
     if let Some(options) = external {
         external_project_ui::open_cli(&mut state, &options.root, options.scenes.first().map(String::as_str), options.engine.as_deref())
             .map_err(|message| me_project::ProjectError::new("ExternalProjectFailed", message))?;

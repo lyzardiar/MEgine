@@ -1,4 +1,4 @@
-use crate::sample_presets::SamplePreset;
+use crate::{sample_presets::SamplePreset, state::EditorState};
 use me_project::{Project, ProjectError, Result, Role, StartupReporter};
 use std::ffi::OsString;
 use std::path::PathBuf;
@@ -17,15 +17,15 @@ pub(crate) struct Startup {
     pub screen_reader: Option<crate::headless_screen_reader::Options>,
 }
 
-pub(crate) fn validate_capture_project_args(args: &[String]) -> me_project::Result<()> {
-    if let Some(flag) = args.iter().find(|arg| matches!(arg.as_str(), "--project" | "--scene" | "--hub-result")) {
-        return Err(me_project::ProjectError::new("InvalidArgument", format!("{flag} is unsupported with --capture-editor; use --mscene to select a capture scene")));
-    }
-    Ok(())
-}
-
 impl Startup {
-    pub fn parse(args: &[OsString]) -> Result<Self> {
+    pub fn parse(args: &[OsString]) -> Result<Self> { Self::parse_with_mode(args, false) }
+
+    pub(crate) fn parse_capture(args: &[OsString]) -> Result<Self> { Self::parse_with_mode(args, true) }
+
+    fn parse_with_mode(args: &[OsString], capture: bool) -> Result<Self> {
+        if capture && args.iter().any(|arg| arg == "--hub-result") {
+            return Err(ProjectError::new("InvalidArgument", "--hub-result cannot be used with --capture-editor"));
+        }
         let value = |flag: &str| -> Result<Option<PathBuf>> {
             let Some(index) = args.iter().position(|arg| arg == flag) else { return Ok(None); };
             let path = args.get(index + 1).filter(|arg| !arg.to_string_lossy().starts_with("--"))
@@ -35,23 +35,31 @@ impl Startup {
             }
             Ok(Some(path.into()))
         };
-        let dap_port = value("--dap-port")?.map(|port| port.to_str().and_then(|port| port.parse::<u16>().ok()).ok_or_else(|| ProjectError::new("InvalidArgument", "--dap-port requires a port from 0 to 65535"))).transpose()?;
-        let nographics = args.iter().any(|arg| arg == "--nographics" || arg == "-nographics");
+        let dap_port = if capture { None } else {
+            value("--dap-port")?.map(|port| port.to_str().and_then(|port| port.parse::<u16>().ok()).ok_or_else(|| ProjectError::new("InvalidArgument", "--dap-port requires a port from 0 to 65535"))).transpose()?
+        };
+        // Offscreen capture has a GPU renderer even when requested with --nographics.
+        let nographics = !capture && args.iter().any(|arg| arg == "--nographics" || arg == "-nographics");
         let profiler_gpu = args.iter().any(|arg| arg == "--profiler-gpu");
         let profiler = profiler_gpu || args.iter().any(|arg| arg == "--profiler");
         let no_activate = args.iter().any(|arg| arg == "--no-activate");
         if nographics && (profiler || no_activate) {
             return Err(ProjectError::new("InvalidArgument", "--profiler, --profiler-gpu and --no-activate require a native editor window and cannot be used with --nographics"));
         }
-        let screen_reader = match (value("--canvas-screen-reader-script")?, value("--canvas-screen-reader-report")?) {
-            (Some(script), Some(report)) if nographics => Some(crate::headless_screen_reader::Options::new(args, script, report)?),
-            (Some(_), Some(_)) => return Err(ProjectError::new("InvalidArgument", "Canvas screen reader replay requires --nographics")),
-            (None, None) => None,
-            _ => return Err(ProjectError::new("InvalidArgument", "--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together")),
+        let screen_reader = if capture { None } else {
+            match (value("--canvas-screen-reader-script")?, value("--canvas-screen-reader-report")?) {
+                (Some(script), Some(report)) if nographics => Some(crate::headless_screen_reader::Options::new(args, script, report)?),
+                (Some(_), Some(_)) => return Err(ProjectError::new("InvalidArgument", "Canvas screen reader replay requires --nographics")),
+                (None, None) => None,
+                _ => return Err(ProjectError::new("InvalidArgument", "--canvas-screen-reader-script and --canvas-screen-reader-report must be supplied together")),
+            }
         };
         let project = value("--project")?;
         let scene = value("--scene")?;
         let legacy = value("--mscene")?;
+        if capture && legacy.as_ref().is_some_and(|path| path.to_string_lossy().trim().is_empty()) {
+            return Err(ProjectError::new("InvalidArgument", "--mscene requires a scene path"));
+        }
         let result = value("--hub-result")?;
         if (project.is_some() && legacy.is_some()) || (project.is_none() && (scene.is_some() || result.is_some())) {
             return Err(ProjectError::new("InvalidArgument", "use --project with --scene or --hub-result, or use --mscene on its own"));
@@ -60,13 +68,14 @@ impl Startup {
         let mut reporter = StartupReporter::new(result, Role::Editor, project.as_deref().unwrap_or(std::path::Path::new(".")), scene.as_deref())?;
         let resolved = (|| {
             let Some(path) = project else {
+                if capture && sample.is_none() { return Ok((None, legacy)); }
                 if nographics && let Some(scene) = legacy.as_deref().filter(|path| path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mscene"))) {
                     return Err(ProjectError::at("RendererRequired", scene, "legacy scene requires an Editor renderer"));
                 }
                 let root = std::env::current_dir().and_then(std::fs::canonicalize)
                     .map_err(|err| ProjectError::new("ProjectUnreadable", err.to_string()))?;
                 let scene = sample.map(|preset| preset.resolve(&root, nographics)).transpose()?.or(legacy);
-                reporter.acquire_project_activity(&root)?;
+                if !capture { reporter.acquire_project_activity(&root)?; }
                 return Ok((None, scene));
             };
             let project = Project::open(&path)?;
@@ -84,6 +93,14 @@ impl Startup {
         };
         Ok(Self { project, scene, sample: sample.is_some(), reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
     }
+}
+
+pub(crate) fn editor_state(project: Option<Project>) -> EditorState {
+    project.map_or_else(EditorState::default, |project| {
+        let mut state = EditorState::for_project(project.root, project.assets);
+        state.canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
+        state
+    })
 }
 
 fn project_path(scene: &me_project::SceneLocation) -> PathBuf {
@@ -118,13 +135,60 @@ mod tests {
     use std::path::Path;
 
     #[test]
-    fn capture_rejects_unsupported_project_flags() {
-        let args = |values: &[&str]| values.iter().map(|value| (*value).to_owned()).collect::<Vec<_>>();
-        assert!(validate_capture_project_args(&args(&["--nographics", "--capture-editor", "out.png", "--mscene", "Main.mscene", "--project-dir", "Models"])).is_ok());
-        for flag in ["--project", "--scene", "--hub-result"] {
-            let error = validate_capture_project_args(&args(&["--capture-editor", "out.png", "--forest", flag, "path"])).unwrap_err();
+    fn capture_preserves_default_and_standalone_scene_priority() {
+        let startup = Startup::parse_capture(&[]).unwrap();
+        assert!(startup.project.is_none() && startup.scene.is_none() && !startup.sample);
+        let args = ["--nographics", "--forest", "--mscene", "Main.mscene", "--project-dir", "Models"].map(OsString::from);
+        let startup = Startup::parse_capture(&args).unwrap();
+        assert_eq!(startup.scene.as_deref(), Some(Path::new("Main.mscene")));
+        assert!(startup.project.is_none() && !startup.sample && !startup.nographics);
+    }
+
+    #[test]
+    fn capture_resolves_project_startup_override_and_template() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = stage.path().canonicalize().unwrap();
+        let scenes = root.join("assets/scenes");
+        std::fs::create_dir_all(&scenes).unwrap();
+        std::fs::write(root.join(me_project::PROJECT_FILE), r#"(name: "Capture", engine_version: "2.0.0", template: Some(Canvas2D), startup_scene: "assets/scenes/Main.mscene.ron")"#).unwrap();
+        std::fs::write(scenes.join("Main.mscene.ron"), "()").unwrap();
+        std::fs::write(scenes.join("Exterior.mscene"), r#"{"world":{"entities":[]}}"#).unwrap();
+
+        let mut args = vec!["--nographics".into(), "--project".into(), root.clone().into_os_string(), "--forest".into()];
+        let startup = Startup::parse_capture(&args).unwrap();
+        assert_eq!(startup.scene, Some(scenes.join("Main.mscene.ron")));
+        assert!(!startup.sample && !startup.nographics);
+        assert_eq!(me_project::active_lock::probe_active_sessions(&root).unwrap().1.len(), 1);
+        drop(startup);
+        assert!(me_project::active_lock::probe_active_sessions(&root).unwrap().1.is_empty());
+
+        args.extend([OsString::from("--scene"), OsString::from("assets/scenes/Exterior.mscene")]);
+        let Startup { project, scene, reporter, .. } = Startup::parse_capture(&args).unwrap();
+        assert_eq!(scene.as_deref(), Some(Path::new("assets/scenes/Exterior.mscene")));
+        let state = editor_state(project);
+        assert!(state.canvas_project);
+        assert_eq!(state.project_root, root);
+        assert_eq!(state.assets_root, scenes.parent().unwrap());
+        drop(reporter);
+
+        *args.last_mut().unwrap() = "../Exterior.mscene".into();
+        assert_eq!(Startup::parse_capture(&args).err().unwrap().code, "InvalidRelativePath");
+        assert!(me_project::active_lock::probe_active_sessions(&root).unwrap().1.is_empty());
+    }
+
+    #[test]
+    fn capture_rejects_hub_result_and_invalid_scene_arguments() {
+        for (args, flag) in [
+            (&["--project", "missing", "--hub-result", "output.ron"][..], "--hub-result"),
+            (&["--hub-result"][..], "--hub-result"),
+            (&["--project"][..], "--project"),
+            (&["--project", "missing", "--mscene", "Main.mscene"][..], "--project"),
+            (&["--scene", "Main.mscene", "--forest"][..], "--scene"),
+        ] {
+            let args = args.iter().map(OsString::from).collect::<Vec<_>>();
+            let error = Startup::parse_capture(&args).err().unwrap();
             assert_eq!(error.code, "InvalidArgument");
-            assert!(error.message.contains(flag));
+            assert!(error.message.contains(flag), "{error}");
         }
     }
 
