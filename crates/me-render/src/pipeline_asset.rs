@@ -48,8 +48,9 @@ impl UrpQualityTier {
 #[repr(u8)]
 pub enum AntiAliasingMode {
     Disabled = 0,
-    #[default]
     FxaaQuality = 1,
+    #[default]
+    Msaa4x = 2,
 }
 
 impl AntiAliasingMode {
@@ -57,6 +58,7 @@ impl AntiAliasingMode {
         match self {
             Self::Disabled => "None",
             Self::FxaaQuality => "FXAA (Quality Subpixel)",
+            Self::Msaa4x => "MSAA 4x (Hardware + A2C)",
         }
     }
 }
@@ -235,7 +237,7 @@ impl RenderPipelineAsset {
                 quality_tier: tier,
                 hdr_enabled: true,
                 render_scale: 1.0,
-                anti_aliasing: AntiAliasingMode::FxaaQuality,
+                anti_aliasing: AntiAliasingMode::Msaa4x,
                 upscaling_filter: UpscalingFilter::FidelityFxCas,
                 cas_sharpness: 0.12,
                 max_texture_size: 2048,
@@ -256,7 +258,7 @@ impl RenderPipelineAsset {
                 quality_tier: tier,
                 hdr_enabled: true,
                 render_scale: 1.25,
-                anti_aliasing: AntiAliasingMode::FxaaQuality,
+                anti_aliasing: AntiAliasingMode::Msaa4x,
                 upscaling_filter: UpscalingFilter::FidelityFxCas,
                 cas_sharpness: 0.15,
                 max_texture_size: 2048,

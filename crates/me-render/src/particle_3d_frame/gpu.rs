@@ -66,7 +66,7 @@ pub(crate) struct ParticlePipelines3D {
 }
 
 impl ParticlePipelines3D {
-    fn new(gpu: &GpuDevice) -> Self {
+    fn new(gpu: &GpuDevice, sample_count: u32) -> Self {
         let shader = gpu.device.create_shader_module(wgpu::include_wgsl!("../shaders/particle_3d.wgsl"));
         let texture_layout = gpu.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("particle_3d_sprite_layout"),
@@ -91,7 +91,7 @@ impl ParticlePipelines3D {
             primitive: Default::default(),
             depth_stencil: Some(wgpu::DepthStencilState { format: wgpu::TextureFormat::Depth32Float, depth_write_enabled: Some(false),
                 depth_compare: Some(wgpu::CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }),
-            multisample: Default::default(),
+            multisample: wgpu::MultisampleState { count: sample_count.max(1), mask: !0, alpha_to_coverage_enabled: false },
             fragment: Some(wgpu::FragmentState { module: &shader, entry_point: Some("fs_main"), compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState { format: wgpu::TextureFormat::Rgba16Float, blend: Some(blend), write_mask: wgpu::ColorWrites::ALL })] }),
             multiview_mask: None,
@@ -118,11 +118,14 @@ impl ParticleSubmission3D {
 
     pub(crate) fn prepare(
         frame: &ParticleDrawFrame3D, camera: &ExtractedCamera, view_proj: Mat4, gpu: &GpuDevice,
-        pipelines: &mut Option<Arc<ParticlePipelines3D>>, textures: &mut Option<BindlessTextureTable>,
+        sample_count: u32,
+        pipelines: &mut [Option<Arc<ParticlePipelines3D>>; 2], textures: &mut Option<BindlessTextureTable>,
     ) -> Option<Self> {
         let quads = frame.sorted(camera.view, view_proj);
         if quads.is_empty() { return None; }
-        let pipelines = Arc::clone(pipelines.get_or_insert_with(|| Arc::new(ParticlePipelines3D::new(gpu))));
+        let slot = usize::from(sample_count > 1);
+        let count = if sample_count > 1 { 4 } else { 1 };
+        let pipelines = Arc::clone(pipelines[slot].get_or_insert_with(|| Arc::new(ParticlePipelines3D::new(gpu, count))));
         let textures = textures.get_or_insert_with(|| BindlessTextureTable::new(gpu, 128));
         let instances: Vec<_> = quads.iter().map(Instance::from).collect();
         let instances = gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

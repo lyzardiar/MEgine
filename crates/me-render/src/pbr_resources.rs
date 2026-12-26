@@ -1,6 +1,9 @@
 //! Shared GPU pipelines, uniform/storage buffers, samplers, and 8-layer local shadow depth array
 //! for `SceneRenderer`.
 
+mod msaa;
+pub(crate) use msaa::Msaa4xPipelines;
+
 use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use crate::passes::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
 use bytemuck::{Pod, Zeroable};
@@ -11,6 +14,7 @@ use me_gpu::{wgpu, GpuDevice};
 pub(crate) const MAX_LIGHTS: usize = 256;
 pub(crate) const MAX_DRAWS: usize = 16_384;
 pub(crate) const MAX_LOCAL_SHADOWS: usize = 8;
+pub(crate) const MAX_CSM_CASCADES: usize = 4;
 pub(crate) const SHADOW_SIZE_SW: u32 = 1024;
 pub(crate) const LOCAL_SHADOW_SIZE_HW: u32 = 1024;
 pub(crate) const LOCAL_SHADOW_SIZE_SW: u32 = 512;
@@ -38,6 +42,9 @@ pub(crate) struct FrameGlobals {
     pub(crate) urp_extra: [f32; 4],
     pub(crate) local_shadow_vp: [[[f32; 4]; 4]; MAX_LOCAL_SHADOWS],
     pub(crate) clear_srgb: [f32; 4],
+    pub(crate) csm_vp: [[[f32; 4]; 4]; 3],
+    pub(crate) csm_splits: [f32; 4],
+    pub(crate) cam_forward: [f32; 4],
 }
 
 #[repr(C, align(16))]
@@ -108,6 +115,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
     pub(crate) wire_pipeline: [DebugPipeline; 2],
     overdraw_pipelines: std::sync::OnceLock<[[DebugPipeline; 2]; 2]>,
+    msaa4x: std::sync::OnceLock<Msaa4xPipelines>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -129,7 +137,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) globals_buf: wgpu::Buffer,
     pub(crate) objects_buf: wgpu::Buffer,
     pub(crate) lights_buf: wgpu::Buffer,
-    pub(crate) dir_shadow_vp_buf: wgpu::Buffer,
+    pub(crate) dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES],
     pub(crate) local_shadow_vp_bufs: [wgpu::Buffer; MAX_LOCAL_SHADOWS],
     pub(crate) _local_shadow_tex: wgpu::Texture,
     pub(crate) local_shadow_array_view: wgpu::TextureView,
@@ -137,6 +145,10 @@ pub(crate) struct SharedPipelines {
 }
 
 impl SharedPipelines {
+    pub(crate) fn msaa4x_pipelines(&self, gpu: &GpuDevice) -> &Msaa4xPipelines {
+        self.msaa4x.get_or_init(|| Msaa4xPipelines::new(gpu, &self.pbr_bgl, PBR_FORWARD_WGSL))
+    }
+
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
         self.overdraw_pipelines.get_or_init(|| {
             let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
@@ -242,7 +254,8 @@ impl SharedPipelines {
                 mapped_at_creation: false,
             })
         };
-        let dir_shadow_vp_buf = make_vp_buf("me-render-dir-shadow-vp");
+        let dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES] =
+            std::array::from_fn(|i| make_vp_buf(&format!("me-render-dir-shadow-vp{i}")));
         let local_shadow_vp_bufs: [wgpu::Buffer; MAX_LOCAL_SHADOWS] =
             std::array::from_fn(|i| make_vp_buf(&format!("me-render-local-shadow-vp{i}")));
         let local_sh_size = if gpu.caps.is_software { LOCAL_SHADOW_SIZE_SW } else { LOCAL_SHADOW_SIZE_HW };
@@ -285,7 +298,7 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&shadow_bgl)],
             immediate_size: 0,
         });
-        let make_shadow_pipe = |label: &'static str, skinned: bool| {
+        let make_shadow_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>, skinned: bool| {
             DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
                 label: None,
                 layout: Some(&shadow_pl),
@@ -295,7 +308,7 @@ impl SharedPipelines {
                     compilation_options: Default::default(),
                     buffers: mesh_vertex_layouts(skinned),
                 },
-                primitive: wgpu::PrimitiveState::default(),
+                primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
                 depth_stencil: Some(wgpu::DepthStencilState {
                     format: wgpu::TextureFormat::Depth32Float,
                     depth_write_enabled: Some(true),
@@ -314,8 +327,14 @@ impl SharedPipelines {
                 cache: None,
             })
         };
-        let shadow_pipeline = [make_shadow_pipe("me-render-shadow-pipe", false), make_shadow_pipe("me-render-shadow-skinned-pipe", true)];
-        let shadow_double_sided_pipeline = [make_shadow_pipe("me-render-shadow-2s-pipe", false), make_shadow_pipe("me-render-shadow-skinned-2s-pipe", true)];
+        let shadow_pipeline = [
+            make_shadow_pipe("me-render-shadow-pipe", Some(wgpu::Face::Back), false),
+            make_shadow_pipe("me-render-shadow-skinned-pipe", Some(wgpu::Face::Back), true),
+        ];
+        let shadow_double_sided_pipeline = [
+            make_shadow_pipe("me-render-shadow-2s-pipe", None, false),
+            make_shadow_pipe("me-render-shadow-skinned-2s-pipe", None, true),
+        ];
 
         let pbr_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-pbr-pl"),
@@ -522,11 +541,12 @@ impl SharedPipelines {
             pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
             overdraw_pipelines: std::sync::OnceLock::new(),
+            msaa4x: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
             globals_buf, objects_buf, lights_buf,
-            dir_shadow_vp_buf, local_shadow_vp_bufs,
+            dir_shadow_vp_bufs, local_shadow_vp_bufs,
             _local_shadow_tex: local_shadow_tex,
             local_shadow_array_view, local_shadow_layer_views,
         }

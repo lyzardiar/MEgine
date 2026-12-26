@@ -18,6 +18,9 @@ struct FrameGlobals {
     urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=0
     local_shadow_vp: array<mat4x4<f32>, 8>,
     clear_srgb: vec4<f32>,
+    csm_vp: array<mat4x4<f32>, 3>,
+    csm_splits: vec4<f32>,
+    cam_forward: vec4<f32>,
 };
 
 struct VsOut {
@@ -400,7 +403,7 @@ fn fs_cas_fxaa(in: VsOut) -> @location(0) vec4<f32> {
         let dims = vec2<i32>(textureDimensions(src_tex));
         let px = clamp(vec2<i32>(in.uv * vec2<f32>(dims)), vec2<i32>(0), dims - vec2<i32>(1));
         var color = textureLoad(src_tex, px, 0).rgb;
-        if (globals.params.w != 0u) {
+        if ((globals.params.w & 1u) != 0u) {
             color = vec3<f32>(srgb_to_linear_ch(color.r), srgb_to_linear_ch(color.g), srgb_to_linear_ch(color.b));
         }
         return vec4<f32>(color, 1.0);
@@ -427,7 +430,7 @@ fn fs_cas_fxaa(in: VsOut) -> @location(0) vec4<f32> {
         col = clamp(((n + s + w + e) * wt + col) * rcp_wt, vec3<f32>(0.0), vec3<f32>(1.0));
     }
 
-    if (globals.params.w != 0u) {
+    if ((globals.params.w & 1u) != 0u) {
         col = vec3<f32>(srgb_to_linear_ch(col.r), srgb_to_linear_ch(col.g), srgb_to_linear_ch(col.b));
     }
     if (globals.urp_extra.z > 0.5) {

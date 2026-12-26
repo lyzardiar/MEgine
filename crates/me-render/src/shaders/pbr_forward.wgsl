@@ -17,6 +17,9 @@ struct FrameGlobals {
     urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<mat4x4<f32>, 8>,
     clear_srgb: vec4<f32>,
+    csm_vp: array<mat4x4<f32>, 3>,
+    csm_splits: vec4<f32>,
+    cam_forward: vec4<f32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -231,20 +234,59 @@ fn eval_standard_blinn(n: vec3<f32>, v: vec3<f32>, l: vec3<f32>, albedo: vec3<f3
     return (albedo * (1.0 - metallic * 0.5) * INV_PI + spec) * n_dot_l;
 }
 
-fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, frag_xy: vec2<f32>, is_foliage: bool) -> f32 {
+fn cascade_vp(idx: u32) -> mat4x4<f32> {
+    if (idx == 0u) { return globals.light_vp; }
+    if (idx == 1u) { return globals.csm_vp[0]; }
+    if (idx == 2u) { return globals.csm_vp[1]; }
+    return globals.csm_vp[2];
+}
+
+fn sample_shadow_cascade(
+    cascade_idx: u32,
+    vp: mat4x4<f32>,
+    world_pos: vec3<f32>,
+    n: vec3<f32>,
+    l_dir: vec3<f32>,
+    frag_xy: vec2<f32>,
+    is_foliage: bool,
+    is_atlas: bool,
+) -> f32 {
     let ndl = max(dot(n, l_dir), 0.0);
+    var c_normal_scale = 3.10;
+    var c_depth_scale = 1.65;
+    if (cascade_idx == 0u) {
+        c_normal_scale = 0.65;
+        c_depth_scale = 0.85;
+    } else if (cascade_idx == 1u) {
+        c_normal_scale = 1.15;
+        c_depth_scale = 1.00;
+    } else if (cascade_idx == 2u) {
+        c_normal_scale = 1.95;
+        c_depth_scale = 1.25;
+    }
+    let n_mul = select(1.0, c_normal_scale, is_atlas);
+    let d_mul = select(1.0, c_depth_scale, is_atlas);
+
     // For thin double-sided foliage, bias toward the sun so sun-away cards do not self-shadow into mud.
     let bias_dir = select(n, safe_skin_direction(mix(n, l_dir, 0.78), l_dir), is_foliage);
-    let normal_bias = select(mix(0.024, 0.007, ndl), 0.032, is_foliage);
-    let lp = globals.light_vp * vec4<f32>(world_pos + bias_dir * normal_bias, 1.0);
+    let normal_bias = select(mix(0.022, 0.006, ndl), 0.030, is_foliage) * n_mul;
+    let lp = vp * vec4<f32>(world_pos + bias_dir * normal_bias, 1.0);
     let ndc = lp.xyz / max(lp.w, 1e-5);
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (uv.x <= 0.002 || uv.x >= 0.998 || uv.y <= 0.002 || uv.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
+    let uv_local = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (uv_local.x <= 0.002 || uv_local.x >= 0.998 || uv_local.y <= 0.002 || uv_local.y >= 0.998 || ndc.z <= 0.0 || ndc.z >= 1.0) {
         return 1.0;
     }
     let softness = max(globals.urp_extra.x, 0.15);
-    let texel = max(globals.amb_ibl.z, 1.0 / 4096.0) * 1.45 * softness;
-    let depth_bias = mix(0.00038, 0.00008, ndl);
+    let full_texel = max(globals.amb_ibl.z, 1.0 / 4096.0);
+    let texel = full_texel * 1.45 * softness;
+    let depth_bias = mix(0.00032, 0.00007, ndl) * d_mul;
+
+    let q_off = vec2<f32>(f32(cascade_idx & 1u) * 0.5, f32(cascade_idx >> 1u) * 0.5);
+    let uv_center = select(uv_local, q_off + uv_local * 0.5, is_atlas);
+    let pad = full_texel * 1.5;
+    let uv_min = select(vec2<f32>(pad), q_off + vec2<f32>(pad), is_atlas);
+    let uv_max = select(vec2<f32>(1.0 - pad), q_off + vec2<f32>(0.5 - pad), is_atlas);
+
     // Per-pixel IGN rotation of a 16-tap equal-area Vogel disk eliminates stipple banding completely.
     let ign = fract(52.9829189 * fract(dot(floor(frag_xy), vec2<f32>(0.06711056, 0.00583715))));
     let angle = ign * 6.2831853;
@@ -263,12 +305,50 @@ fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, frag_xy: 
     );
     var sum = 0.0;
     for (var i = 0; i < 16; i++) {
-        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, uv + rot * vogel[i], ndc.z - depth_bias);
+        let tap_uv = clamp(uv_center + rot * vogel[i], uv_min, uv_max);
+        sum += textureSampleCompareLevel(shadow_tex, shadow_sampler, tap_uv, ndc.z - depth_bias);
     }
-    // Smoothly feather the shadow frustum boundary to avoid hard square edges in wide outdoor scenes.
-    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    let fade = smoothstep(0.004, 0.06, edge);
-    return mix(1.0, sum * 0.0625, fade);
+    let val = sum * 0.0625;
+    if (!is_atlas || cascade_idx == 3u) {
+        let edge = min(min(uv_local.x, 1.0 - uv_local.x), min(uv_local.y, 1.0 - uv_local.y));
+        let fade = smoothstep(0.004, 0.06, edge);
+        return mix(1.0, val, fade);
+    }
+    return val;
+}
+
+fn sample_shadow(world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, frag_xy: vec2<f32>, is_foliage: bool) -> f32 {
+    if (globals.cam_forward.w < 1.5) {
+        return sample_shadow_cascade(0u, globals.light_vp, world_pos, n, l_dir, frag_xy, is_foliage, false);
+    }
+    let view_z = dot(world_pos - globals.camera_pos.xyz, globals.cam_forward.xyz);
+    let splits = globals.csm_splits;
+    var c = 3u;
+    var split_far = splits.w;
+    if (view_z < splits.x) {
+        c = 0u;
+        split_far = splits.x;
+    } else if (view_z < splits.y) {
+        c = 1u;
+        split_far = splits.y;
+    } else if (view_z < splits.z) {
+        c = 2u;
+        split_far = splits.z;
+    } else if (view_z >= splits.w) {
+        return 1.0;
+    }
+    let sh0 = sample_shadow_cascade(c, cascade_vp(c), world_pos, n, l_dir, frag_xy, is_foliage, true);
+    let blend_start = split_far * 0.86;
+    if (c < 3u && view_z > blend_start) {
+        let t = clamp((view_z - blend_start) / max(split_far - blend_start, 1e-4), 0.0, 1.0);
+        let sh1 = sample_shadow_cascade(c + 1u, cascade_vp(c + 1u), world_pos, n, l_dir, frag_xy, is_foliage, true);
+        return mix(sh0, sh1, t);
+    }
+    if (c == 3u && view_z > blend_start) {
+        let t = clamp((view_z - blend_start) / max(split_far - blend_start, 1e-4), 0.0, 1.0);
+        return mix(sh0, 1.0, t);
+    }
+    return sh0;
 }
 
 fn local_cone_attenuation(light: GpuLocalLight, l_dir: vec3<f32>) -> f32 {
@@ -347,9 +427,20 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
     }
 
+    let msaa_active = (globals.params.w & 2u) != 0u;
     let alpha = obj.base_color.a * tex_albedo.a;
-    if (alpha_cutoff > 0.001 && alpha < alpha_cutoff) {
-        discard;
+    var a2c_alpha = 1.0;
+    if (alpha_cutoff > 0.001) {
+        if (msaa_active && obj.flags.w <= 0.5) {
+            // Derivative-sharpened alpha for crisp hardware 4x Alpha-to-Coverage on foliage edges.
+            let fw = max(fwidth(alpha), 1e-4);
+            a2c_alpha = clamp((alpha - alpha_cutoff) / fw + 0.5, 0.0, 1.0);
+            if (a2c_alpha <= 0.01) {
+                discard;
+            }
+        } else if (alpha < alpha_cutoff) {
+            discard;
+        }
     }
 
     if (globals.params.y == 3u) {
@@ -528,6 +619,11 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
         let fresnel_a = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 4.0);
         let out_a = clamp(mix(alpha, max(alpha, 0.68), fresnel_a * 0.65), 0.04, 0.96);
         return vec4<f32>(lit, out_a);
+    }
+    if (msaa_active) {
+        // Under 4x MSAA: opaque surfaces write exact 1.0 coverage (zero sky-edge dark halo),
+        // while cutout surfaces pass derivative-sharpened alpha to hardware A2C (BlendFactor::Constant writes 1.0).
+        return vec4<f32>(lit, select(1.0, a2c_alpha, alpha_cutoff > 0.001));
     }
     // Encode exact indirect diffuse ratio in `1.0 + indirect_ratio` (`Rgba16Float`) so URP SSAO
     // occludes ambient IBL cleanly without smearing dark soot over sunlit surfaces or highlights!

@@ -16,6 +16,9 @@ struct FrameGlobals {
     urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<mat4x4<f32>, 8>,
     clear_srgb: vec4<f32>,
+    csm_vp: array<mat4x4<f32>, 3>,
+    csm_splits: vec4<f32>,
+    cam_forward: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -153,9 +156,15 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let additive_only = any(additive > vec3<f32>(1e-6));
 
     // Unity URP SSAO: occlude Indirect/IBL diffuse cleanly; protect direct sunlight & specular!
+    let msaa_active = (globals.params.w & 2u) != 0u;
     if (hdr.a >= 0.995 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
         let ao = ssao_s.r;
-        let indirect_ratio = clamp(hdr.a - 1.0, 0.0, 1.0);
+        let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
+        let indirect_ratio = select(
+            clamp(hdr.a - 1.0, 0.0, 1.0),
+            clamp(1.0 / (1.0 + luma * 1.4), 0.15, 1.0),
+            msaa_active,
+        );
         let ssao_intensity = globals.urp_params.y;
         let direct_strength = globals.urp_params.z;
         let fog_fade = clamp(globals.fog_color.w * 5.0, 0.0, 0.90);

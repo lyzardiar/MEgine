@@ -44,6 +44,8 @@ pub(crate) struct ShadowPassNode {
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) sun_shadows: bool,
+    pub(crate) cascade_count: usize,
+    pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
 }
 
@@ -52,25 +54,33 @@ impl ShadowPassNode {
         &self,
         ctx: &mut PassContext<'_, '_>,
         target_view: &wgpu::TextureView,
-        vp_buf: &wgpu::Buffer,
+        vp_bufs: &[&wgpu::Buffer],
         draw_casters: bool,
+        atlas_2x2: bool,
         label: &str,
         name: &'static str,
         layer: Option<u32>,
     ) {
-        let bg = draw_casters.then(|| {
-            crate::pbr_pipeline::PbrBindGroupCache::shadow(
-                &self.bind_group_cache,
-                ctx.gpu,
-                &self.pipelines.shadow_bgl,
-                vp_buf,
-                &self.pipelines.objects_buf,
-                &self.views.albedo,
-                &self.views.material_sampler,
-                &self.skin_palette,
-                label,
-            )
-        });
+        let bgs: Vec<wgpu::BindGroup> = if draw_casters {
+            vp_bufs
+                .iter()
+                .map(|vp_buf| {
+                    crate::pbr_pipeline::PbrBindGroupCache::shadow(
+                        &self.bind_group_cache,
+                        ctx.gpu,
+                        &self.pipelines.shadow_bgl,
+                        vp_buf,
+                        &self.pipelines.objects_buf,
+                        &self.views.albedo,
+                        &self.views.material_sampler,
+                        &self.skin_palette,
+                        label,
+                    )
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let desc = wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[],
@@ -88,7 +98,14 @@ impl ShadowPassNode {
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
-        if let Some(bg) = &bg {
+        let sub = (self.shadow_size / 2).max(1);
+        'cascades: for (ci, bg) in bgs.iter().enumerate() {
+            if atlas_2x2 {
+                let qx = ((ci & 1) as u32) * sub;
+                let qy = ((ci >> 1) as u32) * sub;
+                pass.set_viewport(qx as f32, qy as f32, sub as f32, sub as f32, 0.0, 1.0);
+                pass.set_scissor_rect(qx, qy, sub, sub);
+            }
             let mut current = None;
             pass.set_bind_group(0, bg, &[]);
             for pkt in self.draws.iter() {
@@ -107,7 +124,7 @@ impl ShadowPassNode {
                 bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                 drew = true;
                 if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc) {
-                    break;
+                    break 'cascades;
                 }
             }
         }
@@ -126,11 +143,14 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
+        let count = self.cascade_count.clamp(1, self.pipelines.dir_shadow_vp_bufs.len());
+        let vp_refs: Vec<&wgpu::Buffer> = self.pipelines.dir_shadow_vp_bufs[..count].iter().collect();
         self.render_shadow_target(
             ctx,
             shadow_view,
-            &self.pipelines.dir_shadow_vp_buf,
+            &vp_refs,
             self.sun_shadows,
+            count == 4,
             "shadow_csm_pass",
             "shadow_csm_depth",
             None,
@@ -149,8 +169,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
                 self.render_shadow_target(
                     ctx,
                     view,
-                    &self.pipelines.local_shadow_vp_bufs[slot],
+                    &[&self.pipelines.local_shadow_vp_bufs[slot]],
                     true,
+                    false,
                     LOCAL_PASS_LABELS[slot],
                     name,
                     Some(slot as u32),
@@ -171,6 +192,8 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
     pub(crate) hdr_id: GraphResourceId,
+    pub(crate) hdr_ms_id: Option<GraphResourceId>,
+    pub(crate) depth_ms_id: Option<GraphResourceId>,
     pub(crate) clear: [f32; 4],
     pub(crate) debug_mode: u32,
     pub(crate) mesh_draws: Arc<std::sync::OnceLock<usize>>,
@@ -186,6 +209,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
         let depth_view = ctx.view(self.depth_id).expect("depth view");
         let hdr_view = ctx.view(self.hdr_id).expect("hdr view");
+        let msaa_views = match (self.hdr_ms_id, self.depth_ms_id) {
+            (Some(hm), Some(dm)) => Some((ctx.view(hm).expect("hdr msaa view"), ctx.view(dm).expect("depth msaa view"))),
+            _ => None,
+        };
+        let msaa_pipes = msaa_views.is_some().then(|| self.pipelines.msaa4x_pipelines(ctx.gpu));
         let bg = crate::pbr_pipeline::PbrBindGroupCache::forward(
             &self.bind_group_cache,
             ctx.gpu,
@@ -205,12 +233,17 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             &self.pipelines.local_shadow_array_view,
             &self.skin_palette,
         );
+        let (color_target, resolve_target, pass_depth_view) = if let Some((hm, dm)) = msaa_views {
+            (hm, Some(hdr_view), dm)
+        } else {
+            (hdr_view, None, depth_view)
+        };
         let desc = wgpu::RenderPassDescriptor {
             label: Some(if overdraw { "overdraw_count_pass" } else { "forward_pbr_pass" }),
             color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: hdr_view,
+                view: color_target,
                 depth_slice: None,
-                resolve_target: None,
+                resolve_target,
                 ops: wgpu::Operations {
                     load: wgpu::LoadOp::Clear(wgpu::Color {
                         r: self.clear[0] as f64,
@@ -222,7 +255,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 },
             })],
             depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: depth_view,
+                view: pass_depth_view,
                 depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
                 stencil_ops: None,
             }),
@@ -233,6 +266,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let info = ctx.data.is_some().then(|| {
             let mut info = DebugPass::from_descriptor(&desc, Some(ctx.node), "hdr_color", "main_depth", None);
             info.color_graph_id = Some(self.hdr_id);
+            if msaa_views.is_some()
+                && let Some(depth) = info.depth.as_mut()
+            {
+                depth.view = depth_view;
+            }
             info
         });
         let clear_started = info.as_ref().map(|_| me_gpu::time::Instant::now());
@@ -243,6 +281,9 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let mut mesh_draws = 0;
         'geometry: {
             pass.set_bind_group(0, &bg, &[]);
+            if msaa_pipes.is_some() {
+                pass.set_blend_constant(wgpu::Color::WHITE);
+            }
             if overdraw {
                 let pipelines = self.pipelines.overdraw_pipelines(ctx.gpu);
                 let mut current = None;
@@ -270,17 +311,28 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
-                    let variants = if pkt.double_sided { &self.pipelines.pbr_double_sided_pipeline } else { &self.pipelines.pbr_pipeline };
-                    let pipeline = &variants[usize::from(skinned)];
-                    if current != Some((pkt.double_sided, skinned)) {
-                        pass.set_pipeline(&pipeline.raw);
-                        current = Some((pkt.double_sided, skinned));
+                    let variant_key = if let Some(msaa) = msaa_pipes {
+                        let mode = if pkt.alpha_cutout { 2u8 } else if pkt.double_sided { 1u8 } else { 0u8 };
+                        let variants = match mode {
+                            2 => &msaa.pbr_cutout_a2c_pipeline,
+                            1 => &msaa.pbr_double_sided_pipeline,
+                            _ => &msaa.pbr_pipeline,
+                        };
+                        (mode, skinned, &variants[usize::from(skinned)])
+                    } else {
+                        let mode = u8::from(pkt.double_sided);
+                        let variants = if pkt.double_sided { &self.pipelines.pbr_double_sided_pipeline } else { &self.pipelines.pbr_pipeline };
+                        (mode, skinned, &variants[usize::from(skinned)])
+                    };
+                    if current != Some((variant_key.0, variant_key.1)) {
+                        pass.set_pipeline(&variant_key.2.raw);
+                        current = Some((variant_key.0, variant_key.1));
                     }
                     let alloc = pkt.mesh;
                     bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
                     mesh_draws += 1;
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc) {
+                    if draw_mesh(ctx.data, &mut pass, pkt, variant_key.2, "pbr_opaque", FORWARD_BINDINGS, alloc) {
                         break 'geometry;
                     }
                 }
@@ -295,7 +347,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
-                    let pipeline = &self.pipelines.pbr_transparent_pipeline[usize::from(skinned)];
+                    let variants = msaa_pipes.map_or(&self.pipelines.pbr_transparent_pipeline, |m| &m.pbr_transparent_pipeline);
+                    let pipeline = &variants[usize::from(skinned)];
                     if current != Some(skinned) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(skinned);
@@ -323,7 +376,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
-                    let pipeline = &self.pipelines.wire_pipeline[usize::from(skinned)];
+                    let variants = msaa_pipes.map_or(&self.pipelines.wire_pipeline, |m| &m.wire_pipeline);
+                    let pipeline = &variants[usize::from(skinned)];
                     if current != Some(skinned) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(skinned);
@@ -342,6 +396,32 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             record_clear(ctx.data, "forward color and depth clear", clear_encode_us);
         }
         close_pass(pass, info.as_ref());
+
+        // Resolve 4x MSAA depth into single-sample main_depth before end_pass so SSAO, editor
+        // overlays, and Frame Debugger depth previews all read resolved single-sample depth.
+        if let (Some((_, depth_ms_view)), Some(msaa)) = (msaa_views, msaa_pipes) {
+            let resolve_bg = crate::pbr_pipeline::PbrBindGroupCache::depth_resolve(
+                &self.bind_group_cache,
+                ctx.gpu,
+                &msaa.depth_resolve_bgl,
+                depth_ms_view,
+            );
+            let mut rpass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("depth_resolve_pass"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: depth_view,
+                    depth_ops: Some(wgpu::Operations { load: wgpu::LoadOp::Clear(1.0), store: wgpu::StoreOp::Store }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            rpass.set_pipeline(&msaa.depth_resolve_pipeline.raw);
+            rpass.set_bind_group(0, &resolve_bg, &[]);
+            rpass.draw(0..3, 0..1);
+        }
         finish_pass(ctx, info);
     }
 }

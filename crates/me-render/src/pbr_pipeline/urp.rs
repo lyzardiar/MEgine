@@ -205,37 +205,19 @@ impl SceneRenderer {
             color: Vec3::new(1.0, 0.96, 0.88),
             intensity: if urp.fallback_directional_light { 3.0 } else { 0.0 },
         });
-        let row2 = camera.view.row(2);
-        let cam_forward = Vec3::new(-row2.x, -row2.y, -row2.z).normalize_or_zero();
-        let half_cfg = (urp.shadow_distance * 0.5).clamp(8.0, 96.0);
-        let (raw_shadow_center, shadow_half) = if draw_count > 12 {
-            (camera.position + cam_forward * (half_cfg * 0.48), half_cfg)
-        } else {
-            (Vec3::ZERO, half_cfg.min(16.0))
-        };
-        let up_ref = if dir_light.direction.y.abs() > 0.96 { Vec3::Z } else { Vec3::Y };
-        // Snap orthographic shadow frustum to texel grid in light space to eliminate camera-motion shimmer.
-        let snap_view = glam::camera::rh::view::look_at_mat4(-dir_light.direction * 65.0, Vec3::ZERO, up_ref);
-        let texel_world = (2.0 * shadow_half) / shadow_size.max(1) as f32;
-        let center_ls = (snap_view * raw_shadow_center.extend(1.0)).truncate();
-        let snapped_ls = Vec3::new(
-            (center_ls.x / texel_world).round() * texel_world,
-            (center_ls.y / texel_world).round() * texel_world,
-            center_ls.z,
-        );
-        let shadow_center = (snap_view.inverse() * snapped_ls.extend(1.0)).truncate();
-        let light_pos = shadow_center - dir_light.direction * (shadow_half + 45.0);
-        let light_view = glam::camera::rh::view::look_at_mat4(light_pos, shadow_center, up_ref);
-        let light_proj = glam::camera::rh::proj::directx::orthographic(
-            -shadow_half, shadow_half, -shadow_half, shadow_half, 0.5, shadow_half * 2.5 + 110.0,
-        );
-
-        let dir_light_vp = (light_proj * light_view).to_cols_array_2d();
-        self.gpu.queue.write_buffer(
-            &pipelines.dir_shadow_vp_buf,
-            0,
-            bytemuck::bytes_of(&ShadowPassUniform { light_vp: dir_light_vp }),
-        );
+        let msaa_4x = urp.anti_aliasing == AntiAliasingMode::Msaa4x
+            && !unfiltered_debug
+            && self.gpu.caps.supports_msaa_4x
+            && !self.gpu.caps.is_software;
+        let msaa_samples = if msaa_4x { 4 } else { 1 };
+        let csm = super::csm::CsmPlan::build(camera, dir_light.direction, urp.shadow_distance, shadow_size, draw_count);
+        for c in 0..csm.cascade_count {
+            self.gpu.queue.write_buffer(
+                &pipelines.dir_shadow_vp_bufs[c],
+                0,
+                bytemuck::bytes_of(&ShadowPassUniform { light_vp: csm.light_vps[c] }),
+            );
+        }
 
         let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
         let gpu_lights = local_lights.as_ref().map(|lights| lights.gpu_lights()).unwrap_or_default();
@@ -250,7 +232,7 @@ impl SceneRenderer {
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
         let particles = if unfiltered_debug { None } else {
             ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
-                &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
+                msaa_samples, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
         };
         let geometry_evidence = debug.as_ref().is_some_and(|trace| trace.wants_geometry_evidence());
         if let Some(trace) = debug.as_deref_mut().filter(|_| geometry_evidence) {
@@ -284,7 +266,7 @@ impl SceneRenderer {
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
-            light_vp: dir_light_vp,
+            light_vp: csm.light_vps[0],
             camera_pos: camera.position.extend(1.0).to_array(),
             dir_light_dir: dir_light.direction.extend(f32::from(dir_light.cast_shadows)).to_array(),
             dir_light_color: dir_light.color.extend(dir_light.intensity).to_array(),
@@ -305,7 +287,7 @@ impl SceneRenderer {
                 gpu_lights.len() as u32,
                 scene.debug_mode as u32,
                 urp.tonemap_mode as u32,
-                u32::from(output_format.is_srgb()),
+                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1),
             ],
             urp_params: [
                 urp.texture_mip_bias.clamp(-1.5, 1.0),
@@ -325,6 +307,9 @@ impl SceneRenderer {
             ],
             local_shadow_vp: local_vps,
             clear_srgb: if solid_clear { camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)) } else { camera.clear_color },
+            csm_vp: [csm.light_vps[1], csm.light_vps[2], csm.light_vps[3]],
+            csm_splits: csm.splits,
+            cam_forward: csm.cam_forward,
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -387,6 +372,7 @@ impl SceneRenderer {
                     skin_info,
                     cast_shadows,
                     double_sided: d.tex_extra[3] > 0.5,
+                    alpha_cutout: d.tex_extra[2] > 0.001,
                     transparent: d.is_transparent(),
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
@@ -437,6 +423,21 @@ impl SceneRenderer {
             width, height, wgpu::TextureFormat::Rgba16Float,
             color_usage,
         ));
+        let (hdr_ms_id, depth_ms_id) = if msaa_4x {
+            let hm = graph.create_transient(ResourceDesc {
+                width, height, format: wgpu::TextureFormat::Rgba16Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT, sample_count: 4,
+            });
+            let dm = graph.create_transient(ResourceDesc {
+                width, height, format: wgpu::TextureFormat::Depth32Float,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, sample_count: 4,
+            });
+            graph.label_resource(hm, "hdr_color_msaa");
+            graph.label_resource(dm, "main_depth_msaa");
+            (Some(hm), Some(dm))
+        } else {
+            (None, None)
+        };
         let ao_desc = || tex_desc(
             ao_w, ao_h, wgpu::TextureFormat::Rgba16Float,
             color_usage,
@@ -473,6 +474,10 @@ impl SceneRenderer {
         };
         let mut shadow_access = vec![PassAccess::Write(shadow_id)];
         let mut forward_access = vec![PassAccess::Read(shadow_id), PassAccess::Write(depth_id), PassAccess::Write(hdr_id)];
+        if let (Some(hm), Some(dm)) = (hdr_ms_id, depth_ms_id) {
+            forward_access.push(PassAccess::Write(hm));
+            forward_access.push(PassAccess::Write(dm));
+        }
         const LOCAL_DEPTH_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
             "shadow_local_depth[0]", "shadow_local_depth[1]", "shadow_local_depth[2]", "shadow_local_depth[3]",
             "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
@@ -511,6 +516,8 @@ impl SceneRenderer {
                 draws: shadow_packets,
                 shadow_id,
                 sun_shadows: dir_light.cast_shadows,
+                cascade_count: csm.cascade_count,
+                shadow_size,
                 local_shadow_ids,
             }),
             &shadow_access,
@@ -528,6 +535,8 @@ impl SceneRenderer {
                 shadow_id,
                 depth_id,
                 hdr_id,
+                hdr_ms_id,
+                depth_ms_id,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { camera.clear_color },
                 debug_mode: scene.debug_mode as u32,
                 mesh_draws: Arc::clone(&mesh_draws),

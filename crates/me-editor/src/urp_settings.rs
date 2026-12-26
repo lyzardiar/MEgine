@@ -88,7 +88,11 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
         [
             ("UrpUpscale_Linear", "Linear", urp.upscaling_filter == UpscalingFilter::Bilinear),
             ("UrpUpscale_Cas", "FidelityFX CAS", urp.upscaling_filter == UpscalingFilter::FidelityFxCas),
-            ("UrpAa_Toggle", if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { "FXAA: ON" } else { "FXAA: OFF" }, urp.anti_aliasing == AntiAliasingMode::FxaaQuality),
+            ("UrpAa_Toggle", match urp.anti_aliasing {
+                AntiAliasingMode::Disabled => "AA: OFF",
+                AntiAliasingMode::FxaaQuality => "AA: FXAA",
+                AntiAliasingMode::Msaa4x => "AA: MSAA 4x",
+            }, urp.anti_aliasing != AntiAliasingMode::Disabled),
         ],
     );
 
@@ -234,7 +238,8 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         "UrpAa_Toggle" => {
             urp.anti_aliasing = match urp.anti_aliasing {
                 AntiAliasingMode::Disabled => AntiAliasingMode::FxaaQuality,
-                AntiAliasingMode::FxaaQuality => AntiAliasingMode::Disabled,
+                AntiAliasingMode::FxaaQuality => AntiAliasingMode::Msaa4x,
+                AntiAliasingMode::Msaa4x => AntiAliasingMode::Disabled,
             };
         }
         "UrpShadow_1024" => urp.main_light_shadow_resolution = ShadowResolution::Res1024,

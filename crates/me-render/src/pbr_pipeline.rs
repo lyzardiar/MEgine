@@ -20,6 +20,7 @@ mod model_material;
 pub use model_material::MODEL_SOURCE_ALBEDO;
 #[cfg(test)]
 mod project_texture_tests;
+mod csm;
 mod urp;
 mod dynamic_occlusion;
 mod pick_view;
@@ -139,6 +140,7 @@ pub(crate) struct PbrBindGroupCache {
     bloom_mip: Vec<(PostTexBgKey, wgpu::BindGroup)>,
     tonemap: Vec<(TonemapBgKey, wgpu::BindGroup)>,
     resolve: Vec<(PostTexBgKey, wgpu::BindGroup)>,
+    depth_resolve: Vec<(wgpu::TextureView, wgpu::BindGroup)>,
 }
 
 impl PbrBindGroupCache {
@@ -151,6 +153,7 @@ impl PbrBindGroupCache {
         self.bloom_mip.clear();
         self.tonemap.clear();
         self.resolve.clear();
+        self.depth_resolve.clear();
     }
 
     fn post_slot(&mut self, slot: PostTexCacheSlot) -> (&mut Vec<(PostTexBgKey, wgpu::BindGroup)>, usize) {
@@ -440,6 +443,27 @@ impl PbrBindGroupCache {
         };
         lru_store(&mut cache.lock().unwrap().tonemap, MAX_TONEMAP_BG_CACHE, matches, key, bg)
     }
+
+    pub(crate) fn depth_resolve(
+        cache: &Mutex<Self>,
+        gpu: &GpuDevice,
+        layout: &wgpu::BindGroupLayout,
+        depth_ms_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        let matches = |k: &wgpu::TextureView| k == depth_ms_view;
+        if let Some(hit) = lru_hit(&mut cache.lock().unwrap().depth_resolve, matches) {
+            return hit;
+        }
+        let bg = gpu.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("me-render-depth-resolve-bg"),
+            layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(depth_ms_view),
+            }],
+        });
+        lru_store(&mut cache.lock().unwrap().depth_resolve, MAX_POST_BG_CACHE, matches, depth_ms_view.clone(), bg)
+    }
 }
 
 /// Complete scene renderer executing Shadow -> HDR Forward+ PBR (Opaque + Glass) -> Depth SSAO
@@ -448,7 +472,7 @@ pub struct SceneRenderer {
     pub(crate) gpu: Arc<GpuDevice>,
     pub(crate) frame_debug_resources: Arc<()>,
     pub(crate) frame_2d: Frame2d,
-    particle_pipelines_3d: Option<Arc<crate::particle_3d_frame::ParticlePipelines3D>>,
+    particle_pipelines_3d: [Option<Arc<crate::particle_3d_frame::ParticlePipelines3D>>; 2],
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
     textures: MaterialTextureBank,
@@ -534,7 +558,7 @@ impl SceneRenderer {
             gpu,
             frame_debug_resources: Arc::new(()),
             frame_2d: Frame2d::default(),
-            particle_pipelines_3d: None,
+            particle_pipelines_3d: [None, None],
             pipelines: None,
             pipeline_format: output_format,
             textures,

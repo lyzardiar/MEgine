@@ -20,6 +20,7 @@ pub(crate) struct DrawPacket {
     pub skin_info: [u32; 4],
     pub cast_shadows: u8, // 0=Off, 1=On, 2=TwoSided, 3=ShadowsOnly
     pub double_sided: bool,
+    pub alpha_cutout: bool,
     pub transparent: bool,
     pub color_visible: bool,
     pub lod_source: Option<crate::LodDrawSource>,

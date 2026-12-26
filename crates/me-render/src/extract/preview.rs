@@ -63,6 +63,7 @@ impl ExtractedScene {
             },
             pipeline: RenderPipelineAsset {
                 render_scale: 1.0,
+                anti_aliasing: crate::pipeline_asset::AntiAliasingMode::FxaaQuality,
                 main_light_shadow_resolution: crate::pipeline_asset::ShadowResolution::Res1024,
                 additional_light_shadows: false,
                 ssao_full_resolution: false,

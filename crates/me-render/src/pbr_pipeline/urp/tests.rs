@@ -96,3 +96,31 @@ fn urp_material_sampler_selects_each_tier_and_preserves_software_fallback() {
         assert_eq!(std::ptr::eq(high, low), software);
     }
 }
+
+#[test]
+fn urp_msaa_4x_a2c_and_4cascade_csm_render_without_validation_errors() {
+    let Ok(gpu) = GpuDevice::new_headless(me_gpu::GpuDeviceConfig::default()) else {
+        eprintln!("msaa4x/csm check skipped: headless adapter unavailable");
+        return;
+    };
+    let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let mut scene = crate::ExtractedScene::material_preview(None, 16.0 / 9.0);
+    scene.pipeline = crate::RenderPipelineAsset::from_tier(crate::UrpQualityTier::Ultra);
+    scene.pipeline.main_light_shadow_resolution = crate::ShadowResolution::Res2048;
+    // Populate >12 draws including an alpha-cutout double-sided draw to exercise both 4-cascade CSM and A2C.
+    let base = scene.draws[0];
+    scene.draws.clear();
+    for i in 0..14 {
+        let mut d = base;
+        d.model = me_base::Mat4::from_translation(me_base::Vec3::new((i as f32 - 6.5) * 0.4, 0.0, -(i as f32) * 0.35));
+        if i % 3 == 0 {
+            d.tex_extra[2] = 0.5; // alpha_cutoff
+            d.tex_extra[3] = 1.0; // double_sided
+        }
+        scene.draws.push(d);
+    }
+    let (rgba, stats) = renderer.render_headless_capture(&scene, 160, 90).expect("msaa4x + csm capture");
+    assert_eq!(rgba.len(), 160 * 90 * 4);
+    assert_eq!(stats.draw_count, 14);
+    assert!(stats.mean_luma > 0.05, "expected lit MSAA 4x + CSM frame, got luma={}", stats.mean_luma);
+}
