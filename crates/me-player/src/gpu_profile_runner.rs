@@ -104,18 +104,19 @@ impl Run {
         self.frame_no += 1;
         let submit = Instant::now();
         let target = FrameTarget { color: &self.target.view, depth: None, size: self.canvas.target_size(), format: self.target.format };
-        match self.profiler.begin_prepared_draw(&self.gpu, self.frame_no, GENERATION, TargetViewport::Player) {
+        let stats = match self.profiler.begin_prepared_draw(&self.gpu, self.frame_no, GENERATION, TargetViewport::Player) {
             Some(mut sink) => {
-                self.presentation.render_profiled(&mut self.app, &self.gpu, target, &mut sink)?;
+                let stats = self.presentation.render_profiled(&mut self.app, &self.gpu, target, &mut sink)?;
                 sink.finish(&self.gpu);
+                stats
             }
-            None => self.presentation.render(&mut self.app, &self.gpu, target)?,
-        }
+            None => self.presentation.render_with_stats(&mut self.app, &self.gpu, target)?,
+        };
         let render_submit = submit.elapsed();
         if self.profiler.is_recording() && self.profiler.has_gpu_pool() {
             std::hint::black_box(self.profiler.measure_window_stats(None));
         }
-        Ok(CpuSample { frame: start.elapsed(), render_submit, direct_us: self.profiler.cpu_overhead_us() })
+        Ok(CpuSample { frame: start.elapsed(), render_submit, direct_us: self.profiler.cpu_overhead_us(), geometry: stats.geometry })
     }
 
     fn drain(&mut self) {
@@ -135,7 +136,12 @@ impl Drop for Run {
 }
 
 #[derive(Clone, Copy)]
-struct CpuSample { frame: Duration, render_submit: Duration, direct_us: Option<f64> }
+struct CpuSample {
+    frame: Duration,
+    render_submit: Duration,
+    direct_us: Option<f64>,
+    geometry: Option<me_render::GeometryFrameStats>,
+}
 
 fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
     let adapter = modes[0].gpu.adapter.get_info();

@@ -77,6 +77,12 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         json!({ "frame_no": frame_no, "target": "Player", "session_epoch": row.map(|row| row.identity.session_epoch),
             "device_generation": row.map(|row| row.identity.device_generation), "cpu_frame_ms": micros(sample.frame) / 1000.0,
             "cpu_render_submit_ms": micros(sample.render_submit) / 1000.0, "profiler_cpu_overhead_us": sample.direct_us,
+            "geometry": sample.geometry.map(|g| json!({
+                "mesh_draws": g.mesh_draws, "mesh_instances": g.mesh_instances, "mesh_triangles": g.mesh_triangles,
+                "saved_mesh_draws": g.saved_mesh_draws(), "culled_meshes": g.culled_meshes, "local_lights_uploaded": g.local_lights_uploaded,
+                "shadow_draws": g.shadow_draws, "shadow_instances": g.shadow_instances, "culled_shadow_instances": g.culled_shadow_instances,
+                "reused_shadow_views": g.reused_shadow_views,
+            })),
             "state": state, "reason": reason, "gpu_frame_span_ms": gpu.and_then(|r| r.gpu_frame_span_ms),
             "gpu_pass_sum_ms": gpu.and_then(|r| r.gpu_pass_sum_ms), "gpu_envelope_span_ms": gpu.and_then(|r| r.gpu_envelope_span_ms),
             "gpu_bubble_ms": gpu.and_then(|r| r.gpu_bubble_ms), "truncated_passes": gpu.map(|r| r.truncated_passes),
