@@ -10,6 +10,7 @@ pub(crate) enum Scope {
     CanvasReference,
     Workspace,
     ProjectPanel,
+    ProfilerBuild,
     WorkspaceLayout,
     Paint,
     WidgetPaint,
@@ -18,6 +19,9 @@ pub(crate) enum Scope {
     GameSlot,
     PrepareViewportScenes,
     LodRefresh,
+    LodProfilerBuild,
+    PrimarySurfaceWait,
+    FloatingSurfaceWait,
     ThumbnailPrepare,
 }
 
@@ -34,13 +38,14 @@ impl ScopeInfo {
     }
 }
 
-pub(crate) const SCOPE_COUNT: usize = 14;
+pub(crate) const SCOPE_COUNT: usize = 18;
 
 impl Scope {
     pub(crate) const ALL: [Self; SCOPE_COUNT] = [
         Self::GameInput, Self::AdvanceEditor, Self::CanvasReference, Self::Workspace, Self::ProjectPanel,
-        Self::WorkspaceLayout, Self::Paint, Self::WidgetPaint, Self::ThumbnailCollect, Self::SurfaceCollect,
-        Self::GameSlot, Self::PrepareViewportScenes, Self::LodRefresh, Self::ThumbnailPrepare,
+        Self::ProfilerBuild, Self::WorkspaceLayout, Self::Paint, Self::WidgetPaint, Self::ThumbnailCollect,
+        Self::SurfaceCollect, Self::GameSlot, Self::PrepareViewportScenes, Self::LodRefresh, Self::LodProfilerBuild,
+        Self::PrimarySurfaceWait, Self::FloatingSurfaceWait, Self::ThumbnailPrepare,
     ];
 
     pub(crate) fn info(self) -> ScopeInfo {
@@ -51,6 +56,7 @@ impl Scope {
             CanvasReference => ("CanvasReference", "Refresh Canvas reference", CpuStage::Ui, None),
             Workspace => ("Workspace", "Workspace build", CpuStage::Ui, None),
             ProjectPanel => ("ProjectPanel", "Project panel build", CpuStage::Ui, Some(Workspace)),
+            ProfilerBuild => ("ProfilerBuild", "Profiler panel build", CpuStage::Ui, Some(Workspace)),
             WorkspaceLayout => ("WorkspaceLayout", "Workspace layout", CpuStage::Ui, Some(Workspace)),
             Paint => ("Paint", "Collect UI paint", CpuStage::Ui, None),
             WidgetPaint => ("WidgetPaint", "Widget paint and text", CpuStage::Ui, Some(Paint)),
@@ -59,6 +65,9 @@ impl Scope {
             GameSlot => ("GameSlot", "Sync Game viewport", CpuStage::Ui, None),
             PrepareViewportScenes => ("PrepareViewportScenes", "Prepare viewport scenes", CpuStage::PrepareViews, None),
             LodRefresh => ("LodRefresh", "Rebuild LOD Inspector", CpuStage::PrepareViews, None),
+            LodProfilerBuild => ("LodProfilerBuild", "Profiler panel build", CpuStage::PrepareViews, Some(LodRefresh)),
+            PrimarySurfaceWait => ("PrimarySurfaceWait", "Primary surface wait", CpuStage::Acquire, None),
+            FloatingSurfaceWait => ("FloatingSurfaceWait", "Floating surface wait", CpuStage::Acquire, None),
             ThumbnailPrepare => ("ThumbnailPrepare", "Prepare thumbnails", CpuStage::EncodeSubmit, None),
         };
         ScopeInfo { id, name, stage, parent }
@@ -145,6 +154,19 @@ pub(crate) fn measure<T>(scope_id: Scope, work: impl FnOnce() -> T) -> T {
     work()
 }
 
+/// Shares a single pair of clock reads between the CPU capture and the caller's trace.
+pub(crate) fn measure_with_timestamps<T>(scope_id: Scope, trace: bool, work: impl FnOnce() -> T) -> (T, Option<(Instant, Instant)>) {
+    let mut timer = scope(scope_id);
+    let start = timer.as_ref().and_then(|timer| timer.started).or_else(|| trace.then(Instant::now));
+    let result = work();
+    let interval = start.map(|start| {
+        let end = Instant::now();
+        if let Some(timer) = &mut timer { timer.finish_at(end); }
+        (start, end)
+    });
+    (result, if trace { interval } else { None })
+}
+
 fn enter(scope: Scope, now: impl FnOnce() -> Instant) -> Option<ScopeTimer> {
     ACTIVE.with(|current| {
         let mut current = current.borrow_mut();
@@ -205,6 +227,54 @@ mod tests {
         assert_eq!((workspace.ms, workspace.calls, project.ms, project.calls), (6.0, 2, 2.0, 2));
         assert!(info.times.details.get(Scope::WorkspaceLayout).is_none());
         assert!(enter(Scope::GameInput, || panic!("capture already finished")).is_none());
+    }
+
+    #[test]
+    fn profiler_cpu_frame_phases_preserve_stage_totals_and_count_observed_calls() {
+        let start = Instant::now();
+        let at = |ms| start + Duration::from_millis(ms);
+        let mut frame = CpuStageTimer::new_native(start);
+        frame.finish_stage(CpuStage::Update, at(2));
+        assert!(enter(Scope::ProfilerBuild, || panic!("Profiler build requires Workspace")).is_none());
+        let mut workspace = enter(Scope::Workspace, || at(3)).unwrap();
+        enter(Scope::ProfilerBuild, || at(4)).unwrap().finish_at(at(6));
+        workspace.finish_at(at(7));
+        frame.finish_stage(CpuStage::Ui, at(8));
+        let mut lod = enter(Scope::LodRefresh, || at(9)).unwrap();
+        assert!(enter(Scope::ProfilerBuild, || panic!("Workspace build belongs to the UI phase")).is_none());
+        enter(Scope::LodProfilerBuild, || at(10)).unwrap().finish_at(at(11));
+        lod.finish_at(at(12));
+        frame.finish_stage(CpuStage::PrepareViews, at(13));
+        enter(Scope::PrimarySurfaceWait, || at(14)).unwrap().finish_at(at(17));
+        for (begin, end) in [(18, 20), (21, 25)] {
+            enter(Scope::FloatingSurfaceWait, || at(begin)).unwrap().finish_at(at(end));
+        }
+        frame.finish_stage(CpuStage::Acquire, at(26));
+        let sample = ProfilerFrameSample::new(1, frame.finish(), Default::default());
+        assert_eq!(sample.total_ms, 26.0);
+        assert_eq!(sample.times.stage_ms(CpuStage::Acquire), Some(13.0));
+        for (scope, parent, ms, calls) in [
+            (Scope::ProfilerBuild, "Workspace", 2.0, 1),
+            (Scope::LodProfilerBuild, "LodRefresh", 1.0, 1),
+            (Scope::PrimarySurfaceWait, "Acquire", 3.0, 1),
+            (Scope::FloatingSurfaceWait, "Acquire", 6.0, 2),
+        ] {
+            assert_eq!(scope.info().parent_id(), parent);
+            let detail = sample.times.details.get(scope).unwrap();
+            assert_eq!((detail.ms, detail.calls), (ms, calls));
+        }
+        assert!(sample.times.details.get(Scope::WorkspaceLayout).is_none());
+    }
+
+    #[test]
+    fn profiler_cpu_scope_shares_trace_timestamps() {
+        let capture = Capture::begin().unwrap();
+        capture.next_stage(CpuStage::PrepareViews);
+        let (result, timestamps) = measure_with_timestamps(Scope::PrimarySurfaceWait, true, || 7);
+        assert_eq!(result, 7);
+        let (start, end) = timestamps.unwrap();
+        let detail = capture.finish().get(Scope::PrimarySurfaceWait).unwrap();
+        assert_eq!((detail.ms, detail.calls), (end.duration_since(start).as_secs_f32() * 1000.0, 1));
     }
 
     #[test]

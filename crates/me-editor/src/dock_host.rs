@@ -11,6 +11,7 @@ use crate::inspector_panel::build_inspector;
 use crate::kit;
 use crate::lighting_panel::build_lighting_panel;
 use crate::panels::build_hierarchy_pane;
+use crate::profiler_cpu::{self, Scope};
 use crate::profiler_panel::build_profiler_body;
 use crate::project_panel::build_project_body;
 use crate::state::{EditorState, OpenMenu};
@@ -472,7 +473,10 @@ pub fn build_panel_content(
         "project" => build_project_body(tree, state, w, h),
         crate::tile_palette::ID => crate::tile_palette::build(tree, app, state, w, h),
         "console" => build_console_body(tree, app, state, w, h),
-        "profiler" => build_profiler_body(tree, app, state, w, h),
+        "profiler" => {
+            let _profile = profiler_cpu::scope(Scope::ProfilerBuild).or_else(|| profiler_cpu::scope(Scope::LodProfilerBuild));
+            build_profiler_body(tree, app, state, w, h)
+        },
         "audio_mixer" => crate::audio_mixer_panel::build(tree, app, state, w, h),
         "frame_debugger" => crate::tool_state::frame_debugger_panel::build(tree, app, state, w, h),
         "timeline" => build_timeline_body(tree, app, state, w, h),

@@ -1,5 +1,5 @@
 use super::{LANE_WIDTH, MIN_SIZE, reachable_position};
-use crate::{EditorState, NativeEditorRunner};
+use crate::{EditorState, NativeEditorRunner, profiler_cpu::{Scope, measure_with_timestamps}};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{FloatingDockWindow, UiRect};
 use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
@@ -129,10 +129,10 @@ fn surface_is_occluded(current: &wgpu::CurrentSurfaceTexture) -> bool { matches!
 fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgpu::Surface<'static>,
     config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>) -> (Option<wgpu::SurfaceTexture>, bool) {
     use wgpu::CurrentSurfaceTexture::*;
-    let acquire_started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
-    let current = surface.get_current_texture();
+    let trace = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG);
+    let scope = if dock_window_id.is_some() { Scope::FloatingSurfaceWait } else { Scope::PrimarySurfaceWait };
+    let (current, acquire_timestamps) = measure_with_timestamps(scope, trace, || surface.get_current_texture());
     let occluded = surface_is_occluded(&current);
-    let acquire_finished = acquire_started.map(|_| Instant::now());
     let (frame, result, recovery) = match current {
         Success(frame) => (Some(frame), "Success", None),
         Suboptimal(frame) => (Some(frame), "Suboptimal", None),
@@ -156,7 +156,7 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
         Occluded => (None, "Occluded", None),
         Validation => (None, "Validation", None),
     };
-    if let Some((started, finished)) = acquire_started.zip(acquire_finished) {
+    if let Some((started, finished)) = acquire_timestamps {
         let acquire = finished.duration_since(started);
         let recovery_time = recovery.map(|_| finished.elapsed());
         if acquire + recovery_time.unwrap_or_default() >= Duration::from_millis(100) {
