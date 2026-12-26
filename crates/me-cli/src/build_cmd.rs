@@ -176,12 +176,12 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         excluded.extend(generic_color_copies.iter().cloned());
         let material_table = cache_src.join(me_asset::physics_material_2d::cook::TABLE_PATH);
         excluded.insert(material_table.parent().expect("material table directory").to_owned());
-        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), &excluded)?;
+        copy_dir_recursive(&cache_src, &out_dir.join("Library").join("Cache"), &excluded, true)?;
         audio_assets::stage_windows(&cache_src, out_dir, &summary.audio)?;
     }
     let scripts = project_dir.join("scripts");
     if scripts.is_dir() {
-        copy_dir_recursive(&scripts, &out_dir.join("scripts"), &BTreeSet::new())?;
+        copy_dir_recursive(&scripts, &out_dir.join("scripts"), &BTreeSet::new(), false)?;
     }
 
     let script_root = project_dir.canonicalize().map_err(|error| error.to_string())?;
@@ -306,14 +306,16 @@ pub(crate) fn stage_input_actions(project: &Path, output: &Path) -> Result<Optio
     Ok(Some(destination))
 }
 
-fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>) -> Result<(), String> {
+fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>, omit_editor_cache: bool) -> Result<(), String> {
     std::fs::create_dir_all(dst).map_err(|e| e.to_string())?;
     for entry in std::fs::read_dir(src).map_err(|e| e.to_string())?.flatten() {
+        let name = entry.file_name();
+        if omit_editor_cache && (name == "fast_v4" || cfg!(windows) && name.eq_ignore_ascii_case("fast_v4")) { continue; }
         let from = entry.path();
         if exclude.contains(&from) || crate::physics_material_pack::loose_source(&from) { continue; }
-        let to = dst.join(entry.file_name());
+        let to = dst.join(name);
         if from.is_dir() {
-            copy_dir_recursive(&from, &to, exclude)?;
+            copy_dir_recursive(&from, &to, exclude, false)?;
         } else if from.is_file() && !is_loose_font(&from) && !crate::navmesh_pack::is_navmesh_payload(&from) && !crate::render_texture_pkg::loose_render_texture(&from) {
             std::fs::copy(&from, &to).map_err(|e| e.to_string())?;
         }
@@ -401,7 +403,21 @@ mod script_package_tests {
             startup_scene: "{scene}", script_entry: "{entry}",
         )"#)).unwrap();
 
+        let scratch = "Library/Cache/fast_v4/.mengine-stage-fixture/texture.bin";
+        let other_cache = "Library/Cache/other/fast_v4/keep.bin";
+        let other_script = "scripts/fast_v4/keep.txt";
+        for relative in [scratch, other_cache, other_script] {
+            let path = project.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, relative.as_bytes()).unwrap();
+        }
+
         build_project(&project, &package, AudioMixerPack::preflight(&project).unwrap()).unwrap();
+        assert!(!package.join("Library/Cache/fast_v4").exists());
+        assert_eq!(std::fs::read(project.join(scratch)).unwrap(), scratch.as_bytes());
+        for relative in [other_cache, other_script] {
+            assert_eq!(std::fs::read(package.join(relative)).unwrap(), relative.as_bytes());
+        }
         let packaged = me_project::Project::open(&package).unwrap();
         assert_eq!(packaged.manifest.script_entry, entry);
         assert_eq!(std::fs::read(package.join(entry)).unwrap(), std::fs::read(project.join(entry)).unwrap());
