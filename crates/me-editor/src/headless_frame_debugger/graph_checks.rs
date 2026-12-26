@@ -91,8 +91,15 @@ pub(super) fn canvas(editor: &mut Editor) -> Result {
     Ok(())
 }
 
+fn expected_pool(editor: &Editor) -> (u32, u32) {
+    let caps = &editor.gpu.caps;
+    let anti_aliasing = editor.app.world.resource::<me_render::RenderPipelineAsset>().anti_aliasing;
+    if anti_aliasing == me_render::AntiAliasingMode::Msaa4x && caps.supports_msaa_4x && !caps.is_software { (7, 4) } else { (5, 2) }
+}
+
 fn audit_slots(editor: &mut Editor, full: bool) -> Result {
-    let (submit, depth, output, reuse, raw, handoff, forward, bloom) = {
+    let (pool_slots, reuse) = expected_pool(editor);
+    let (submit, depth, output, raw, handoff, forward, bloom) = {
         let report = shared(editor)?;
         let graph = graph(editor)?;
         let resource = |name| graph.resources.iter().find(|r| r.label == name).ok_or_else(|| format!("RGI-03 resource {name} missing"));
@@ -101,27 +108,39 @@ fn audit_slots(editor: &mut Editor, full: bool) -> Result {
         let hdr = resource("hdr_color")?;
         let depth = resource("main_depth")?;
         let output = resource("viewport_color")?;
-        let slot = graph.transient_slots.get(2).ok_or("RGI-03 missing Slot #2")?;
         let bytes = if full { 7_372_800 } else { 1_843_200 };
-        require(report.target_size == SIZE && graph.physical_slot_count == 5 && graph.saved_transient_bytes == bytes
-            && graph.unaliased_transient_bytes.checked_sub(graph.aliased_pool_bytes) == Some(bytes),
-            format!("RGI-03 unexpected pool counts/bytes: slots={} saved={}", graph.physical_slot_count, graph.saved_transient_bytes))?;
-        require(slot.reused && slot.desc.estimated_bytes == bytes && slot.occupants.iter().map(|span| (span.resource_id, span.first_step, span.last_step))
-            .eq([(raw.resource_id, 2, 3), (tail.resource_id, if full { 5 } else { 4 }, if full { 6 } else { 5 })]),
-            "RGI-03 Slot #2 must contain the two exact disjoint spans")?;
+        require(report.target_size == SIZE && graph.physical_slot_count == pool_slots && graph.transient_slots.len() == pool_slots as usize
+            && graph.saved_transient_bytes == bytes && graph.unaliased_transient_bytes.checked_sub(graph.aliased_pool_bytes) == Some(bytes),
+            format!("RGI-03 expected {pool_slots} slots and {bytes} saved bytes, got {} slots and {} saved bytes",
+                graph.physical_slot_count, graph.saved_transient_bytes))?;
+        if pool_slots == 7 {
+            for (index, name, format, bytes) in [(2, "hdr_color_msaa", "Rgba16Float", 29_491_200), (3, "main_depth_msaa", "Depth32Float", 14_745_600)] {
+                let msaa = resource(name)?;
+                let slot = &graph.transient_slots[index as usize];
+                require(msaa.kind == GraphResourceKind::Transient && msaa.physical_slot == Some(index) && msaa.live_lifetime == Some((1, 1))
+                    && [msaa.desc.width, msaa.desc.height] == SIZE && msaa.desc.format == format && msaa.desc.sample_count == 4 && msaa.desc.estimated_bytes == bytes
+                    && !slot.reused && slot.occupants.iter().map(|span| span.resource_id).eq([msaa.resource_id]),
+                    format!("RGI-03 {name} must occupy its exact non-shared 4× MSAA slot #{index}"))?;
+            }
+        }
+        let slot = &graph.transient_slots[reuse as usize];
+        require(graph.transient_slots.iter().filter(|s| s.reused).map(|s| s.slot_index).eq([reuse])
+            && slot.desc.estimated_bytes == bytes && slot.occupants.iter().map(|span| (span.resource_id, span.first_step, span.last_step))
+                .eq([(raw.resource_id, 2, 3), (tail.resource_id, if full { 5 } else { 4 }, if full { 6 } else { 5 })]),
+            format!("RGI-03 Slot #{reuse} must be the only shared slot and contain the two exact disjoint spans"))?;
         require(graph.transient_slots.iter().all(|s| s.occupants.windows(2).all(|pair| pair[0].last_step < pair[1].first_step)
             && s.occupants.iter().all(|span| graph.resources.get(span.resource_id as usize)
                 .is_some_and(|r| r.physical_slot == Some(s.slot_index) && r.desc == s.desc && r.live_lifetime == Some((span.first_step, span.last_step)))))
-            && raw.physical_slot == Some(2) && tail.physical_slot == Some(2) && hdr.physical_slot != resource("tonemapped_color")?.physical_slot,
+            && raw.physical_slot == Some(reuse) && tail.physical_slot == Some(reuse) && hdr.physical_slot != resource("tonemapped_color")?.physical_slot,
             "RGI-03 transient slots overlap or split the expected alias")?;
         require([depth, output].iter().all(|r| r.kind == GraphResourceKind::External && r.physical_slot.is_none()) && output.is_terminal_output,
             "RGI-03 main_depth / viewport_color must remain external and unpooled")?;
-        (graph.submit_index, depth.resource_id, output.resource_id, slot.slot_index, raw.label.clone(), tail.label.clone(),
+        (graph.submit_index, depth.resource_id, output.resource_id, raw.label.clone(), tail.label.clone(),
             pass_step(report, "ssao_half_pass")?.1, pass_step(report, if full { "tonemap_agx_pass" } else { "bloom_down2" })?.1)
     };
     let tree = editor.tree();
     let badge = label(&tree, "Badge_FdRgPoolSaved::Label");
-    require(badge.contains("5 Slots") && badge.contains(if full { "7.03" } else { "1.76" }), format!("RGI-03 unexpected pool badge {badge:?}"))?;
+    require(badge.contains(&format!("{pool_slots} Slots")) && badge.contains(if full { "7.03" } else { "1.76" }), format!("RGI-03 unexpected pool badge {badge:?}"))?;
     editor.click_child("FdRgNodeRow_4::Label", "FdRgNodeRow_4")?;
     let text = detail(&editor.tree());
     require(text.contains("Reads:") && text.contains("Writes:") && text.contains("RAW") && text.contains("hdr_color") && text.contains("bloom_mip0"),
@@ -131,7 +150,7 @@ fn audit_slots(editor: &mut Editor, full: bool) -> Result {
         editor.click(&format!("FdRgSlotRow_{reuse}"))?;
         let text = detail(&editor.tree());
         require(fd(editor).graph.selection == Some(RgSelection::Slot(submit, reuse))
-            && text.contains(&format!("Resident @ Step #{step} · {resident}")), "RGI-04 Slot #2 resident did not change with the truncated step")?;
+            && text.contains(&format!("Resident @ Step #{step} · {resident}")), format!("RGI-04 Slot #{reuse} resident did not change with the truncated step"))?;
     }
     editor.click("Btn_FdRgGroupResources")?;
     require(fd(editor).graph.grouping == RgGrouping::Resources, "RGI-03 By Resource ID did not apply")?;
@@ -321,8 +340,9 @@ fn lifecycle(editor: &mut Editor) -> Result {
     capture(editor)?;
     run::open_graph(editor)?;
     editor.click("FdRgExpand_4")?;
-    editor.click("FdRgSlotRow_2")?;
-    require(fd(editor).graph.selection == Some(RgSelection::Slot(0, 2)), "RGI-08 slot precondition failed")?;
+    let (_, reuse) = expected_pool(editor);
+    editor.click(&format!("FdRgSlotRow_{reuse}"))?;
+    require(fd(editor).graph.selection == Some(RgSelection::Slot(0, reuse)), "RGI-08 shared slot precondition failed")?;
     editor.click("Btn_FrozenResumeLive")?;
     released(editor, "Resume Live")?;
     capture(editor)?;

@@ -102,6 +102,7 @@ pub(super) fn verify(editor: &mut Editor, errors: &mut Vec<String>) -> Result {
 }
 
 fn filters(editor: &mut Editor, zero: u32, dead_resource: u32) -> Result {
+    let (_, reuse) = expected_pool(editor);
     for (chip, filter, shown) in [
         ("Chip_FdRgLive", RgFilter::Live, 0),
         ("Chip_FdRgCulled", RgFilter::Culled, zero + 1),
@@ -115,7 +116,8 @@ fn filters(editor: &mut Editor, zero: u32, dead_resource: u32) -> Result {
         let slots: Vec<_> = tree.iter().filter_map(|(_, n)| n.name.strip_prefix("FdRgSlotRow_")?.parse::<u32>().ok()).collect();
         match filter {
             RgFilter::Live => require(!has(&tree, &format!("FdRgNodeRow_{}", zero + 1)), "RGI-02 Live included a culled node")?,
-            RgFilter::Aliased => require(slots == [2] && !has(&tree, "FdRgNodeRow_0"), "RGI-02 Aliased included a non-shared slot or unrelated node")?,
+            RgFilter::Aliased => require(slots == [reuse] && !has(&tree, "FdRgNodeRow_0"),
+                format!("RGI-02 Aliased expected only Slot #{reuse} and no unrelated node, got slots {slots:?}"))?,
             RgFilter::External => require(slots.is_empty(), "RGI-02 External included transient pool slots")?,
             _ => {}
         }
