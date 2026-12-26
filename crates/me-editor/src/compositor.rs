@@ -600,7 +600,8 @@ impl EditorCompositor {
                 self.lighting_stats.record(view_id, scene.active_camera.is_some(), stats.lighting);
                 self.particle_gpu_preview.drawn(view_id, stats.gpu_particle_indirect);
                 if view_id == 2 { game_stats = Some(stats); }
-                if let Some((overlay, projection, depth)) = viewport_overlay(view_id, scene, [width, height], texture_limit, overlay.clone(), game_gizmos, lod, lod_hud) {
+                if let Some((mut overlay, projection, depth)) = viewport_overlay(view_id, scene, [width, height], texture_limit, overlay.clone(), game_gizmos, lod, lod_hud) {
+                    overlay.resolved_msaa_depth = stats.geometry.is_some_and(|geometry| geometry.resolved_msaa_depth);
                     let depth = depth.then_some(&rt.depth_view);
                     #[cfg(test)]
                     let _probe = project_probe::render_scope(project_probe::RenderStep::Overlay);

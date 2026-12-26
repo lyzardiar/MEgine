@@ -27,6 +27,8 @@ struct OverlayUniforms {
     view_proj: [[f32; 4]; 4],
     inv_view_proj: [[f32; 4]; 4],
     camera_pos: [f32; 4], // xyz = camera world pos, w = output_is_srgb
+    resolved_msaa_depth: u32,
+    _padding: [u32; 3],
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +42,8 @@ pub struct SelectionBox {
 #[derive(Clone, Debug)]
 pub struct OverlayDrawDesc {
     pub show_grid: bool,
+    /// Enable the subpixel allowance when the depth attachment stores nearest 4x MSAA samples.
+    pub resolved_msaa_depth: bool,
     pub show_gizmos: bool,
     pub show_light_guides: bool,
     pub gizmo_mode: GizmoMode,
@@ -73,6 +77,7 @@ impl Default for OverlayDrawDesc {
     fn default() -> Self {
         Self {
             show_grid: true,
+            resolved_msaa_depth: false,
             show_gizmos: true,
             show_light_guides: true,
             gizmo_mode: GizmoMode::Translate,
@@ -394,6 +399,8 @@ impl EditorOverlayRenderer {
                 desc.camera_pos.z,
                 if self.output_is_srgb { 1.0 } else { 0.0 },
             ],
+            resolved_msaa_depth: u32::from(desc.resolved_msaa_depth),
+            _padding: [0; 3],
         };
         gpu.queue.write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&u));
         if total_lines > 0 {

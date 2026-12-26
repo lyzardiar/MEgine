@@ -726,6 +726,7 @@ impl SceneRenderer {
             culled_shadow_instances,
             reused_shadow_views: *reused,
             local_lights_uploaded: gpu_lights.len(),
+            resolved_msaa_depth: msaa_4x && external_depth.is_some(),
         })
     }
 }

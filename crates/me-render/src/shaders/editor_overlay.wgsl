@@ -8,6 +8,7 @@ struct OverlayUniforms {
     view_proj: mat4x4<f32>,
     inv_view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>, // xyz = camera world pos, w = output_is_srgb
+    resolved_msaa_depth: u32,
 };
 
 @group(0) @binding(0) var<uniform> u: OverlayUniforms;
@@ -134,8 +135,9 @@ fn fs_grid(in: GridVsOut) -> GridDepthOut {
     let center_depth = -dot(plane.xyw, vec3<f32>(in.ndc, 1.0)) / plane.z;
     let pixel_depth = abs(plane.xy / plane.z) * pixel_ndc;
     // Resolved 4x depth uses the nearest subsample, within 3/8 pixel on each axis.
-    // Allow that footprint and four Depth32Float rounding steps near depth 1.
-    let depth_margin = 0.375 * (pixel_depth.x + pixel_depth.y) + 4.0 / 16777216.0;
+    let sample_depth_margin = select(0.0, 0.375 * (pixel_depth.x + pixel_depth.y), u.resolved_msaa_depth != 0u);
+    // Allow four Depth32Float rounding steps near depth 1 in either path.
+    let depth_margin = sample_depth_margin + 4.0 / 16777216.0;
     var out: GridDepthOut;
     out.color = encode_color(grid_col);
     out.depth = clamp(center_depth - depth_margin, 0.0, 1.0);

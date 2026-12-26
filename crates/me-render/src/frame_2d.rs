@@ -94,6 +94,8 @@ pub struct GeometryFrameStats {
     pub reused_shadow_views: usize,
     /// Point and spot lights uploaded to the camera's forward shader.
     pub local_lights_uploaded: usize,
+    /// The viewport depth attachment contains the nearest sample from a 4x MSAA resolve.
+    pub resolved_msaa_depth: bool,
 }
 
 impl GeometryFrameStats {

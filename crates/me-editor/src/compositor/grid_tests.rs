@@ -47,6 +47,9 @@ fn scene_grid_toolbar_renders_grid_behind_opaque_foreground() {
     foreground.env.bloom_enabled = false;
     foreground.env.ssao_enabled = false;
     foreground.pipeline.render_scale = 1.0;
+    let mut thin = foreground.clone();
+    thin.pipeline.anti_aliasing = AntiAliasingMode::Disabled;
+    thin.draws[0].model = Mat4::from_translation(Vec3::Y * 0.0015) * Mat4::from_scale(Vec3::new(3.0, 0.001, 3.0));
     let mut empty = foreground.clone();
     empty.draws.clear();
 
@@ -58,6 +61,7 @@ fn scene_grid_toolbar_renders_grid_behind_opaque_foreground() {
         target.readback_rgba8(&gpu).unwrap()
     };
     let (empty_off, foreground_off) = (capture(&app, &state, &empty), capture(&app, &state, &foreground));
+    let thin_off = capture(&app, &state, &thin);
     let button = find_named_rect(&tree, "ToggleGridBtn").unwrap();
     let [x, y] = [button.x + button.width * 0.5, button.y + button.height * 0.5];
     assert_eq!(hover_name(&tree, x, y), "ToggleGridBtn");
@@ -68,6 +72,7 @@ fn scene_grid_toolbar_renders_grid_behind_opaque_foreground() {
     }
     assert!(state.show_grid);
     let (empty_on, foreground_on) = (capture(&app, &state, &empty), capture(&app, &state, &foreground));
+    let thin_on = capture(&app, &state, &thin);
 
     let [cx, cy] = [(slot.x + slot.width * 0.5) as usize, (slot.y + slot.height * 0.5) as usize];
     let pixel_delta = |a: &[u8], b: &[u8], x: usize, y: usize| {
@@ -82,22 +87,29 @@ fn scene_grid_toolbar_renders_grid_behind_opaque_foreground() {
     assert!(count_changes(&empty_off, &empty_on, cx) > 24, "the grid must be visible without an occluder");
     assert!(pixel_delta(&empty_off, &foreground_off, cx, cy) > 30, "the cube must cover the grid sample");
     assert_eq!(count_changes(&foreground_off, &foreground_on, cx), 0, "the grid must not paint over the cube");
+    assert!(pixel_delta(&empty_off, &thin_off, cx, cy) > 30, "the thin foreground slab must cover the grid sample");
+    assert_eq!(count_changes(&thin_off, &thin_on, cx), 0, "the grid must not paint over the thin foreground slab");
     let outside = cx + w as usize / 4;
     assert!(count_changes(&foreground_off, &foreground_on, outside) > 24, "the grid must stay visible outside the cube");
 }
 
 #[test]
 fn scene_grid_perspective_depth_respects_opaque_surfaces() {
-    check_perspective_grid_depth(AntiAliasingMode::Disabled);
+    check_grid_depth(AntiAliasingMode::Disabled, false);
 }
 
 #[test]
 #[ignore = "requires a hardware adapter with 4x MSAA"]
 fn scene_grid_perspective_depth_respects_opaque_surfaces_msaa4x() {
-    check_perspective_grid_depth(AntiAliasingMode::Msaa4x);
+    check_grid_depth(AntiAliasingMode::Msaa4x, false);
 }
 
-fn check_perspective_grid_depth(anti_aliasing: AntiAliasingMode) {
+#[test]
+fn scene_grid_orthographic_depth_respects_a_close_sloped_surface() {
+    check_grid_depth(AntiAliasingMode::Disabled, true);
+}
+
+fn check_grid_depth(anti_aliasing: AntiAliasingMode, orthographic: bool) {
     let size = [768, 512];
     let [width, height] = size.map(|side| side as f32);
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
@@ -109,14 +121,15 @@ fn check_perspective_grid_depth(anti_aliasing: AntiAliasingMode) {
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();
     state.cam_target = Vec3::ZERO;
-    state.cam_distance = 36.0;
+    state.cam_distance = if orthographic { 100.0 } else { 36.0 };
     state.cam_yaw = 0.30;
     state.cam_pitch = -0.28;
-    state.scene_is_iso = false;
+    state.scene_is_iso = orthographic;
     state.show_gizmos = false;
+    let slab_width = if orthographic { 40.0 } else { 14.0 };
     app.world.spawn((
         MeshRenderer { base_color: [0.9, 0.05, 0.05, 1.0], shading_model: 2, ..Default::default() },
-        LocalTransform { translation: [0.0, -0.025, 0.0], scale: [14.0, 0.05, 14.0], ..LocalTransform::IDENTITY },
+        LocalTransform { translation: [0.0, -0.025, 0.0], scale: [slab_width, 0.05, slab_width], ..LocalTransform::IDENTITY },
         WorldTransform::IDENTITY,
     ));
     app.tick_edit_only();
@@ -138,8 +151,10 @@ fn check_perspective_grid_depth(anti_aliasing: AntiAliasingMode) {
     floor.pipeline.render_scale = 1.0;
     floor.pipeline.anti_aliasing = anti_aliasing;
     let mut foreground = floor.clone();
-    // Move the slab 20 cm above the grid. The old fixed NDC lift can cross it at 36 m.
-    foreground.draws[0].model = Mat4::from_translation(Vec3::Y * 0.20) * foreground.draws[0].model;
+    // The 4x sample footprint can cross the close, slightly sloped orthographic slab.
+    let lift = if orthographic { Mat4::from_translation(Vec3::Y * 0.05) * Mat4::from_rotation_z(0.002) }
+        else { Mat4::from_translation(Vec3::Y * 0.20) };
+    foreground.draws[0].model = lift * foreground.draws[0].model;
 
     let mut capture = |scene: &ExtractedScene, show_grid| {
         state.show_grid = show_grid;

@@ -554,15 +554,17 @@ impl FrozenFrameInputs {
             renderer.swap_auxiliary_render_caches();
             renderer.frame_2d.render_texture_label = Some(label.clone());
         }
-        if let Some(stack) = &self.stack {
+        let resolved_msaa_depth = if let Some(stack) = &self.stack {
             let members: Vec<_> = stack.members.iter().map(|(world, camera)| CameraStackMemberCanvas2D { world, camera }).collect();
             let canvas = CameraStackCanvas2D { members: &members, overlay: &stack.overlay, glyph_atlas: stack.glyphs.as_ref() };
             renderer.render_camera_stack_2d_inner(CameraStackDrawInput2D { scene: &self.scene, plan: &stack.plan, entity_layers: &stack.layers, canvas }, target, Some(&mut trace), None)
                 .expect("validated frozen camera stack inputs");
+            false
         } else {
             let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: self.glyphs.as_ref() };
-            renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace);
-        }
+            renderer.render_composed_frame_with_debug_lighting(&self.scene, target, CanvasPaint::Ordered(canvas), self.lighting_preview, &mut trace)
+                .geometry.is_some_and(|geometry| geometry.resolved_msaa_depth)
+        };
         if let Some(sprites) = &mut sprites { sprites.swap(&mut renderer.frame_2d); }
         if let Some(textures) = &mut textures { std::mem::swap(&mut **textures, renderer.frame_2d.textures.as_mut().expect("frozen texture table")); }
         if self.auxiliary_label.is_some() {
@@ -573,8 +575,10 @@ impl FrozenFrameInputs {
             && !matches!(&trace.run, CaptureRun::History { .. }) {
             trace.include_history = false;
             let target = self.target.view_id();
+            let mut desc = overlay.desc.clone();
+            desc.resolved_msaa_depth = resolved_msaa_depth;
             overlay_renderer.render_desc_with_debug(&renderer.gpu, &self.color, self.depth.as_ref().filter(|_| overlay.depth),
-                overlay.projection, overlay.desc.clone(), target, target, true, &mut trace);
+                overlay.projection, desc, target, target, true, &mut trace);
         }
     }
 }

@@ -61,6 +61,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         navmesh_gizmo,
         nav_agent_gizmo,
         show_grid: state.show_grid && !state.scene_is_2d,
+        resolved_msaa_depth: false,
         show_gizmos: state.show_gizmos && !state.rect_tool,
         show_light_guides: state.scene_gizmo_types.lights_3d,
         gizmo_mode: state.gizmo_mode,

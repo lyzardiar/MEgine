@@ -810,6 +810,7 @@ fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
     let stats = crate::GeometryFrameStats {
         mesh_draws: 2, mesh_instances: 4, mesh_triangles: 80, culled_meshes: 5,
         shadow_draws: 3, shadow_instances: 6, culled_shadow_instances: 7, reused_shadow_views: 2, local_lights_uploaded: 8,
+        resolved_msaa_depth: true,
     };
     stack.members[0].world.geometry = Some(stats);
     stack.members[2].world.geometry = Some(stats);
@@ -817,6 +818,7 @@ fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
     assert_eq!((total.mesh_draws, total.saved_mesh_draws(), total.mesh_triangles, total.culled_meshes), (4, 4, 160, 10));
     assert_eq!((total.shadow_draws, total.shadow_instances, total.culled_shadow_instances, total.local_lights_uploaded), (6, 12, 14, 16));
     assert_eq!(total.reused_shadow_views, 4);
+    assert!(!total.resolved_msaa_depth);
 }
 
 #[test]
