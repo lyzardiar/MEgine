@@ -140,11 +140,15 @@ fn push_render_rows(rows: &mut Vec<Row>, stats: Option<Frame2dStats>) {
     if let Some(g) = geometry {
         let saved = g.saved_mesh_draws();
         let draw = if saved == 1 { "draw" } else { "draws" };
-        let instance = if g.shadow_instances == 1 { "instance" } else { "instances" };
+        let shadow = match (g.shadow_instances, g.reused_shadow_views) {
+            (n, 0) => format!("{} · {n} {}", g.shadow_draws, if n == 1 { "instance" } else { "instances" }),
+            (0, n) => format!("0 · {n} {} reused", if n == 1 { "view" } else { "views" }),
+            (n, views) => format!("{} · {n} inst · {views} reused", g.shadow_draws),
+        };
         rows.extend([
             ("instances", "3D instances", format!("{} · {saved} {draw} saved", g.mesh_instances)),
             ("triangles", "3D triangles", g.mesh_triangles.to_string()),
-            ("shadow", "Shadow draws", format!("{} · {} {instance}", g.shadow_draws, g.shadow_instances)),
+            ("shadow", "Shadow draws", shadow),
             ("culled", "Culled", format!("{} view · {} shadow", g.culled_meshes, g.culled_shadow_instances)),
         ]);
     }
@@ -216,6 +220,16 @@ mod tests {
         let values: Vec<_> = rows.iter().map(|(_, _, value)| value.as_str()).collect();
         assert_eq!(values, ["2", "5 · 3 draws saved", "1524", "3 · 9 instances", "13 view · 17 shadow",
             "1 draw · 8 prim", "3 draws · 11 prim", "7 uploaded", "2 classes"]);
+        for (draws, count, expected) in [(0, 0, "0 · 2 views reused"), (2, 5, "2 · 5 inst · 2 reused")] {
+            let mut cached = stats;
+            let g = cached.geometry.as_mut().unwrap();
+            g.shadow_draws = draws;
+            g.shadow_instances = count;
+            g.reused_shadow_views = 2;
+            rows.clear();
+            push_render_rows(&mut rows, Some(cached));
+            assert_eq!(rows.iter().find(|row| row.0 == "shadow").unwrap().2, expected);
+        }
         rows.clear();
         push_render_rows(&mut rows, None);
         assert_eq!(rows.len(), 5);

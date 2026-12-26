@@ -132,7 +132,7 @@ struct Probe {
     state: EditorState,
     target: OffscreenCaptureTarget,
     gpu: Arc<GpuDevice>,
-    pbr_effects: Option<(bool, bool)>,
+    pbr_effects: Option<(bool, bool, bool)>,
 }
 
 impl Probe {
@@ -216,8 +216,16 @@ impl Probe {
         let (scene, preview, mut game) = self.compositor.prepare_views(&mut self.app, &mut self.state, &paint);
         if let Some((scene, w, h)) = game.as_mut() {
             [*w, *h] = GAME;
-            if let Some((ssao, fog)) = self.pbr_effects {
+            if let Some((ssao, fog, rotate_sun)) = self.pbr_effects {
+                if rotate_sun {
+                    let sun = scene.dir_light.as_mut().ok_or("GP-02 missing sun")?;
+                    sun.direction = me_base::Vec3::new(0.8, -1.0, -0.5).normalize();
+                }
+                scene.env.bloom_enabled = true;
+                scene.env.bloom_intensity = 0.3;
                 scene.env.ssao_enabled = ssao;
+                scene.env.ssao_radius = 0.5;
+                scene.pipeline.ssao_intensity = 1.0;
                 scene.env.fog_enabled = fog;
                 scene.env.fog_density = 0.02;
             }

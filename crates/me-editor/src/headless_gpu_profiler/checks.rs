@@ -124,16 +124,35 @@ pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
 
 pub(super) fn pbr(editor: &mut Probe) -> Result<Value> {
     setup(editor, PBR, false)?;
+    // Isolate Game so a different Scene camera cannot replace the sun atlas between ticks.
+    if let DockNode::Split { first, .. } = &mut editor.state.dock.main {
+        **first = DockNode::Tabs { tabs: vec![DockTab::new("game_view", "Game", true)], active: 0 };
+    }
+    let geometry = |editor: &Probe| editor.app.world.resource::<crate::compositor::GameFrameStats>().0
+        .and_then(|stats| stats.geometry).ok_or("GP-02 missing Game geometry");
     let mut variants = Vec::new();
     for (enabled, fog, frames) in [(true, false, 60), (false, false, 60), (false, true, 8)] {
-        editor.pbr_effects = Some((enabled, fog));
         editor.click("ProfClearBtn")?;
-        ticks(editor, frames)?;
+        editor.compositor.scene_renderer.release_frame_targets();
+        editor.pbr_effects = Some((enabled, fog, true));
+        ticks(editor, 1)?;
+        let first = geometry(editor)?;
+        require(first.shadow_draws > 0 && first.reused_shadow_views == 0, "GP-02 cold shadow targets were not drawn")?;
+        editor.pbr_effects = Some((enabled, fog, false));
+        ticks(editor, 1)?;
+        let moved = geometry(editor)?;
+        require(moved.shadow_draws > 0, "GP-02 changing sun direction did not redraw shadows")?;
+        ticks(editor, frames - 2)?;
+        let cached = geometry(editor)?;
+        require(cached.shadow_draws == 0 && cached.reused_shadow_views > 0, "GP-02 static Game did not reuse shadow views")?;
         editor.click("ProfRecordBtn")?;
         ticks(editor, 3)?;
         let frame = newest(editor.profiler())?;
         let passes = labels(frame);
-        for (label, prefix) in [("shadow", "shadow_"), ("forward", "forward_pbr"), ("bloom", "bloom_"),
+        require(editor.profiler().frames().any(|row| row.passes.iter().any(|pass| pass.label.as_str().starts_with("shadow_"))),
+            "GP-02 missing shadow timestamps for cold or changed light")?;
+        require(!passes.iter().any(|pass| pass.starts_with("shadow_")), "GP-02 reused views reported an encoded shadow pass")?;
+        for (label, prefix) in [("forward", "forward_pbr"), ("bloom", "bloom_"),
             ("tonemap", "tonemap_"), ("resolve", "resolve_")] {
             require(passes.iter().any(|pass| pass.starts_with(prefix)), format!("GP-02 missing {label} Pass: {passes:?}"))?;
         }
@@ -146,7 +165,9 @@ pub(super) fn pbr(editor: &mut Probe) -> Result<Value> {
             format!("GP-02 disabled SSAO nodes were not both culled: {culled_ssao:?}"))?;
         require(passes.contains(&"depth_coverage_pass") == fog, "GP-02 depth coverage is required only for the fog-only variant")?;
         let state = if enabled { "encoded" } else { "culled" };
-        variants.push(json!({"ssao": enabled, "fog": fog, "ssao_graph_state": state, "culled_ssao_nodes": culled_ssao, "report": evidence(editor.profiler())}));
+        variants.push(json!({"ssao": enabled, "fog": fog, "ssao_graph_state": state, "culled_ssao_nodes": culled_ssao,
+            "cold_shadow_draws": first.shadow_draws, "moved_shadow_draws": moved.shadow_draws,
+            "reused_shadow_views": cached.reused_shadow_views, "report": evidence(editor.profiler())}));
         editor.click("ProfCurrentBtn")?;
     }
     Ok(json!({"variants": variants}))
