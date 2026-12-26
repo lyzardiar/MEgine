@@ -91,7 +91,7 @@ fn write_atomic(target: &Path, bytes: &[u8]) {
 
 /// Load a cooked mesh from the fast uncompressed binary cache, or cook & cache it on miss.
 pub fn load_or_cook_mesh_fast(cache_root: &Path, glb_path: &Path) -> Option<CookedMesh> {
-    let key = fast_meta_hash(glb_path, "mesh_v4_welded_ogl");
+    let key = fast_meta_hash(glb_path, "mesh_v5_welded_ogl");
     let cache_path = cache_root.join("fast_v4").join(format!("m_{key}.bin"));
     if let Some(mesh) = read_fast_mesh(&cache_path) {
         return Some(mesh);

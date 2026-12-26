@@ -308,7 +308,7 @@ fn run_aaa_scene_gpu_bench(
 
     for (idx, path) in glbs.iter().enumerate() {
         let raw = std::fs::read(path).map_err(|e| e.to_string())?;
-        let key = me_asset::CookKey::compute(&raw, &[], b"gltf_mesh_v2");
+        let key = me_asset::CookKey::compute(&raw, &[], b"gltf_mesh_v3");
         let mesh = me_asset::cook_gltf_mesh(&cache, key, path).map_err(|e| e.to_string())?;
         let Some(mesh_id) = renderer.upload_mesh(&mesh) else {
             continue;

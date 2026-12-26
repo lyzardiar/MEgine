@@ -7,10 +7,9 @@ pub(super) fn compute_uv_tangents(
 ) {
     use std::collections::HashMap;
     let n_verts = positions.len();
-    // Weld tangent accumulation across unwelded duplicate vertices sharing the same (pos, normal,
-    // UV-handedness) so smooth curved metals (e.g., Winged Victory) have zero polygonal seams.
+    // Weld matching corners while keeping UV seams and mirrored charts separate.
     let mut vert_group: Vec<u32> = vec![u32::MAX; n_verts];
-    let mut group_map: HashMap<([i32; 3], [i16; 3], i8), u32> = HashMap::with_capacity(n_verts / 2 + 1);
+    let mut group_map: HashMap<([i32; 3], [i16; 3], [u32; 2], i8), u32> = HashMap::with_capacity(n_verts / 2 + 1);
     let mut tan1: Vec<[f32; 3]> = Vec::with_capacity(n_verts / 2 + 1);
     let mut tan2: Vec<[f32; 3]> = Vec::with_capacity(n_verts / 2 + 1);
 
@@ -46,7 +45,7 @@ pub(super) fn compute_uv_tangents(
             (s2 * y1 - s1 * y2) * sign,
             (s2 * z1 - s1 * z2) * sign,
         ];
-        for idx in [i0, i1, i2] {
+        for (idx, uv) in [(i0, uv0), (i1, uv1), (i2, uv2)] {
             let p = positions[idx];
             let n = normals.get(idx).copied().unwrap_or([0.0, 1.0, 0.0]);
             let key = (
@@ -60,6 +59,7 @@ pub(super) fn compute_uv_tangents(
                     (n[1] * 256.0).round() as i16,
                     (n[2] * 256.0).round() as i16,
                 ],
+                uv.map(|component| (component + 0.0).to_bits()),
                 handed,
             );
             let gid = *group_map.entry(key).or_insert_with(|| {
@@ -112,5 +112,30 @@ pub(super) fn compute_uv_tangents(
             fz /= fl;
             out_tangents[i] = [fx, fy, fz, 1.0];
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::compute_uv_tangents;
+
+    #[test]
+    fn welds_only_matching_uv_corners_with_the_same_handedness() {
+        let positions = [[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]].repeat(4);
+        let normals = [[0.0, 0.0, 1.0]; 12];
+        let uvs = [
+            [0.0, 0.0], [1.0, 0.0], [0.0, 1.0],
+            [2.0, 2.0], [2.0, 1.0], [3.0, 2.0],
+            [-0.0, 0.0], [1.0, -1.0], [0.0, 1.0],
+            [0.0, 0.0], [1.0, 0.0], [0.0, -1.0],
+        ];
+        let mut tangents = [[0.0; 4]; 12];
+        compute_uv_tangents(&positions, &normals, &uvs, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], &mut tangents);
+
+        let length = 5.0_f32.sqrt();
+        assert_eq!(tangents[0], [2.0 / length, 1.0 / length, 0.0, -1.0]);
+        assert_eq!(tangents[3], [0.0, 1.0, 0.0, -1.0]);
+        assert_eq!(tangents[6], tangents[0]);
+        assert_eq!(tangents[9], [1.0, 0.0, 0.0, 1.0]);
     }
 }

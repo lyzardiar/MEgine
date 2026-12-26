@@ -279,7 +279,7 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                             Err(err) => { errors.lock().unwrap().push(format!("{}: {err}", me_project::cache_paths::display(&path))); return; }
                         };
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
-                        let key = CookKey::compute(&raw, &[], b"gltf_mesh_v2");
+                        let key = CookKey::compute(&raw, &[], b"gltf_mesh_v3");
                         match cook_gltf_mesh(&cache, key, &path) {
                             Ok(mesh) => {
                                 mesh_count.fetch_add(1, Ordering::Relaxed);
