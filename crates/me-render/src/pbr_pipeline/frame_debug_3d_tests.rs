@@ -318,8 +318,8 @@ fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
     cube.render_flags[2] = 1.0;
     let draw = |x, z| crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::new(x, 0.0, z)), ..cube };
     let mesh = renderer.cpu_mesh(cube.mesh_id);
-    assert!(visibility::Bounds::for_draw(mesh, cube.model, true).is_none(), "bind-pose bounds cannot cull an animated mesh");
-    assert!(visibility::Bounds::for_draw(mesh, cube.model, false).is_some());
+    assert!(crate::pbr_pipeline::visibility::Bounds::for_draw(mesh, cube.model, true).is_none(), "bind-pose bounds cannot cull an animated mesh");
+    assert!(crate::pbr_pipeline::visibility::Bounds::for_draw(mesh, cube.model, false).is_some());
     scene.draws = vec![draw(0.0, -3.0), draw(-6.0, -3.0), draw(0.0, 3.0), draw(0.0, -25.0)];
     scene.camera = crate::ExtractedCamera::from_pose_perspective(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 60.0, 1.5, 0.1, 10.0);
     let mut trace = Trace::default();
