@@ -607,9 +607,7 @@ impl NativeEditorRunner {
                     && new_size.height > 0
                 {
                     let size = native_dock::surface_size(gpu, new_size);
-                    cfg.width = size.width;
-                    cfg.height = size.height;
-                    surface.configure(&gpu.device, cfg);
+                    native_dock::resize_surface(gpu, surface, cfg, size, self.window.as_deref(), None);
                     if let Some(window) = &self.window { window.request_redraw(); }
                 }
                 self.sync_game_layout([new_size.width, new_size.height]);

@@ -75,8 +75,32 @@ pub(crate) fn surface_limit(gpu: &GpuDevice) -> u32 {
 /// The OS may deliver a transient oversized or minimized client before applying
 /// window constraints. Never pass a zero or oversized dimension to wgpu.
 pub(crate) fn surface_size(gpu: &GpuDevice, size: PhysicalSize<u32>) -> PhysicalSize<u32> {
-    let max = surface_limit(gpu);
+    clamp_surface_size(size, surface_limit(gpu))
+}
+
+fn clamp_surface_size(size: PhysicalSize<u32>, max: u32) -> PhysicalSize<u32> {
     PhysicalSize::new(size.width.clamp(1, max), size.height.clamp(1, max))
+}
+
+fn update_surface_size(config: &mut wgpu::SurfaceConfiguration, size: PhysicalSize<u32>) -> bool {
+    if config.width == size.width && config.height == size.height { return false; }
+    config.width = size.width;
+    config.height = size.height;
+    true
+}
+
+pub(crate) fn resize_surface(gpu: &GpuDevice, surface: &wgpu::Surface<'static>, config: &mut wgpu::SurfaceConfiguration, size: PhysicalSize<u32>, window: Option<&Window>, dock_window_id: Option<u64>) {
+    let previous_size = [config.width, config.height];
+    if !update_surface_size(config, size) { return; }
+    let started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
+    surface.configure(&gpu.device, config);
+    if let Some(elapsed) = started.map(|start| start.elapsed()).filter(|elapsed| *elapsed >= Duration::from_millis(100)) {
+        tracing::debug!(target: "me_editor::slow_frame",
+            window_id = ?window.map(Window::id), window_role = if dock_window_id.is_some() { "floating" } else { "primary" },
+            ?dock_window_id, backend = ?gpu.caps.backend, ?previous_size,
+            surface_size = ?[config.width, config.height], present_mode = ?config.present_mode,
+            configure_ms = elapsed.as_secs_f64() * 1000.0, "slow surface resize configure");
+    }
 }
 
 pub(crate) fn acquire_frame(
@@ -254,11 +278,7 @@ impl Host {
         self.last_position = model.position;
         self.last_desktop = model.desktop_position;
         self.last_size = model.size;
-        if self.config.width != size.width || self.config.height != size.height {
-            self.config.width = size.width;
-            self.config.height = size.height;
-            self.surface.configure(&gpu.device, &self.config);
-        }
+        resize_surface(gpu, &self.surface, &mut self.config, size, Some(self.window.as_ref()), Some(model.window_id));
         Some(UiRect {
             x: self.lane as f32 * LANE_WIDTH,
             y: 0.0,
@@ -432,5 +452,33 @@ impl NativeEditorRunner {
                 format!("Could not open dock window {wid}, returned panels to workspace: {reason}"),
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn surface_resize_compares_clamped_physical_dimensions() {
+        let mut config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format: wgpu::TextureFormat::Bgra8UnormSrgb,
+            width: 4096,
+            height: 900,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            color_space: wgpu::SurfaceColorSpace::Srgb,
+            view_formats: Vec::new(),
+        };
+        let max = 4096;
+        assert!(!update_surface_size(&mut config, clamp_surface_size(PhysicalSize::new(4096, 900), max)));
+        assert!(!update_surface_size(&mut config, clamp_surface_size(PhysicalSize::new(8192, 900), max)));
+        assert!(update_surface_size(&mut config, clamp_surface_size(PhysicalSize::new(8192, 1080), max)));
+        assert_eq!([config.width, config.height], [4096, 1080]);
+        assert!(!update_surface_size(&mut config, clamp_surface_size(PhysicalSize::new(8192, 1080), max)));
+        assert!(update_surface_size(&mut config, clamp_surface_size(PhysicalSize::new(1920, 1080), max)));
+        assert_eq!([config.width, config.height], [1920, 1080]);
     }
 }

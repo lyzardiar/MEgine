@@ -5,6 +5,7 @@ use crate::{
     state::{EditorState, OpenMenu},
 };
 use me_ui::UiRect;
+use std::time::{Duration, Instant};
 use winit::{
     dpi::PhysicalPosition,
     event::{ElementState, TouchPhase, WindowEvent},
@@ -188,7 +189,18 @@ impl NativeEditorRunner {
                 reader.process_event(&main, &event);
             }
             if matches!(event, WindowEvent::RedrawRequested) {
+                let reconcile_started = (tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG)
+                    && (!self.docks.windows.is_empty() || !self.editor_state.dock.floating.is_empty()))
+                    .then(|| (Instant::now(), self.docks.windows.len()));
                 self.reconcile_docks(event_loop);
+                if let Some((started, previous_windows)) = reconcile_started {
+                    let elapsed = started.elapsed();
+                    if elapsed >= Duration::from_millis(100) {
+                        tracing::debug!(target: "me_editor::slow_frame", window_id = ?id, previous_windows,
+                            floating_windows = self.docks.windows.len(), floating_models = self.editor_state.dock.floating.len(),
+                            reconcile_ms = elapsed.as_secs_f64() * 1000.0, "slow native dock reconcile");
+                    }
+                }
                 crate::asset_db::creation::os_drop::poll(&mut self.editor_state, &mut self.app);
             }
             None
