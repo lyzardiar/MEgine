@@ -51,7 +51,7 @@ pub(crate) fn plan(app: &App, parent: Option<Entity>, name: &str, local: LocalTr
 
 impl EditorState {
     pub(crate) fn create_from_menu(&mut self, kind: &str, app: &mut App) {
-        let parent = if self.open_menu == OpenMenu::HierContext || kind == "child" { self.selected } else { None };
+        let parent = if kind == "child" || self.open_menu == OpenMenu::HierContext && !matches!(kind, "empty" | "timeline_director") { self.selected } else { None };
         if self.open_menu != OpenMenu::SceneContext { self.clear_scene_context(); }
         self.spawn_gameobject(kind, parent, app);
     }
@@ -79,7 +79,8 @@ impl EditorState {
     }
 
     pub fn spawn_gameobject(&mut self, kind: &str, parent: Option<Entity>, app: &mut App) {
-        if kind == "child" && (self.is_playing || parent.is_none()) || !self.can_create_under(app, parent) { return; }
+        if self.is_playing && matches!(kind, "child" | "dir_light" | "camera" | "timeline_director") { return; }
+        if kind == "child" && parent.is_none() || !self.can_create_under(app, parent) { return; }
         let (name, mesh) = match kind {
             "empty" | "child" => ("GameObject", None),
             "sphere" => ("Sphere", Some((1, [0.92, 0.45, 0.24, 1.0], 0.5, 0.25))),

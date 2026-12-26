@@ -62,15 +62,24 @@ fn game_object_entry_creation_submenus_author_primitives_lights_audio_cameras_an
     }
 
     let owner = editor.node("Sound owner", None, 0);
-    editor.select(Some(owner));
-    let menu = editor.top(OpenMenu::GameObject, "Menu_GameObject");
-    let submenu = editor.branch(&menu, "go-audio");
-    editor.click(&submenu, "CreateAudioBtn", MouseButton::Left);
-    let audio = editor.selected();
-    assert_eq!(editor.parent(audio), Some(owner));
-    assert_eq!(editor.app.world.get::<LocalTransform>(audio).unwrap().translation, [0.0, 0.5, 0.0]);
-    assert!(editor.app.world.get::<me_audio::AudioSource>(audio).is_some());
-    editor.undo();
+    for (branch, parent, position) in [("go-audio", None, editor.state.cam_target), ("audio", Some(owner), Vec3::ZERO)] {
+        editor.select(Some(owner));
+        let menu = if parent.is_some() { editor.hierarchy(owner) } else { editor.top(OpenMenu::GameObject, "Menu_GameObject") };
+        let submenu = editor.branch(&menu, branch);
+        editor.click(&submenu, "CreateAudioBtn", MouseButton::Left);
+        let audio = editor.selected();
+        assert_eq!(editor.parent(audio), parent);
+        near(editor.app.world.get::<LocalTransform>(audio).unwrap().translation_vec(), position);
+        assert!(editor.app.world.get::<me_audio::AudioSource>(audio).is_some());
+        assert_eq!(editor.history(), 1);
+        let name = editor.app.world.get::<SceneName>(audio).unwrap().0.clone();
+        editor.undo();
+        assert!(editor.app.world.get_entity(audio).is_err());
+        let restored = redo_created(&mut editor, &name);
+        assert_eq!(editor.parent(restored), parent);
+        near(editor.app.world.get::<LocalTransform>(restored).unwrap().translation_vec(), position);
+        editor.undo();
+    }
 
     for (id, projection) in [
         ("CreateCameraBtn", CameraProjection::Perspective),
@@ -198,7 +207,50 @@ fn game_object_entry_read_only_creation_commands_are_disabled_during_play() {
     let submenu = editor.branch(&menu, "go-camera");
     assert!(!has(&submenu, "CreateCameraBtn"));
     assert!(has(&submenu, "CreateCamera2DBtn"));
+    assert!(crate::control_actions::handle_unity_command("CreateCameraBtn", &mut editor.state, &mut editor.app, None));
     assert_eq!(editor.history(), 0);
+}
+
+#[test]
+fn hierarchy_context_creation_rejects_an_old_scene_popup() {
+    let mut editor = Editor::new();
+    let owner = editor.node("Owner", None, 0);
+    let tree = editor.tree();
+    editor.click(&tree, "scene_view", MouseButton::Right);
+    assert_eq!(editor.state.open_menu, OpenMenu::SceneContext);
+    let menu = editor.tree();
+    let stale = editor.branch(&menu, "scene-create");
+    let menu = editor.hierarchy(owner);
+    let current = editor.branch(&menu, "3d-object");
+
+    editor.click(&stale, "CreateCubeBtn", MouseButton::Left);
+    assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
+    assert_eq!(editor.selected(), owner);
+    assert_eq!(editor.history(), 0);
+
+    editor.click(&current, "CreateCubeBtn", MouseButton::Left);
+    assert_eq!(editor.parent(editor.selected()), Some(owner));
+    assert_eq!(editor.history(), 1);
+}
+
+#[test]
+fn hierarchy_context_creation_rejects_a_popup_from_another_row() {
+    let mut editor = Editor::new();
+    let first = editor.node("First", None, 0);
+    let second = editor.node("Second", None, 1);
+    let menu = editor.hierarchy(first);
+    let stale = editor.branch(&menu, "audio");
+    let menu = editor.hierarchy(second);
+    let current = editor.branch(&menu, "audio");
+
+    editor.click(&stale, "CreateAudioBtn", MouseButton::Left);
+    assert_eq!(editor.state.open_menu, OpenMenu::HierContext);
+    assert_eq!(editor.selected(), second);
+    assert_eq!(editor.history(), 0);
+
+    editor.click(&current, "CreateAudioBtn", MouseButton::Left);
+    assert_eq!(editor.parent(editor.selected()), Some(second));
+    assert_eq!(editor.history(), 1);
 }
 
 #[test]
@@ -250,6 +302,14 @@ fn hierarchy_create_timeline_director_accepts_pointer_keyboard_and_blank_context
         editor.undo();
         assert!(editor.app.world.get_entity(director).is_err());
     }
+    let menu = editor.hierarchy(owner);
+    let submenu = editor.branch(&menu, "anim");
+    editor.click(&submenu, "CreateTimelineDirectorBtn", MouseButton::Left);
+    let director = editor.selected();
+    assert!(editor.app.world.get::<me_anim::TimelinePlayer>(director).is_some());
+    assert_eq!(editor.parent(director), None);
+    editor.undo();
+
     editor.select(None);
     let menu = editor.top(OpenMenu::Create, "Hier_Create");
     assert!(!has(&menu, "CreateParentBtn") && !has(&menu, "CreateChildBtn"));

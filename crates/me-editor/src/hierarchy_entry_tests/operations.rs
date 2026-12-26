@@ -164,6 +164,24 @@ fn game_object_entry_creation_covers_root_parent_child_order_and_undo() {
 }
 
 #[test]
+fn game_object_entry_wrap_respects_picking_lock() {
+    let mut editor = Editor::new();
+    let parent = editor.node("Parent", None, 0);
+    let child = editor.node("Child", Some(parent), 0);
+    for entity in [child, parent] {
+        editor.select(Some(child));
+        let menu = editor.top(OpenMenu::GameObject, "Menu_GameObject");
+        editor.state.locked_entities.insert(entity.to_bits());
+        editor.click(&menu, "CreateParentBtn", MouseButton::Left);
+        editor.key(KeyCode::KeyG, Mods::CONTROL | Mods::SHIFT);
+        assert_eq!(editor.selected(), child);
+        assert_eq!(editor.children(parent), [child]);
+        assert_eq!(editor.history(), 0);
+        editor.state.locked_entities.remove(&entity.to_bits());
+    }
+}
+
+#[test]
 fn game_object_entry_alignment_activation_and_detach_are_undoable() {
     let mut editor = Editor::new();
     let parent = editor.node("Parent", None, 0);

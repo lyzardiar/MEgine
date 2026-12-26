@@ -89,7 +89,10 @@ fn hierarchy_entry_group_context_and_keyboard_operate_on_both_objects() {
     editor.state.close_menus();
     editor.key(KeyCode::F2, Mods::empty());
     assert_eq!(editor.state.focused_input, FocusedInput::None);
+    editor.key(KeyCode::KeyN, Mods::ALT | Mods::SHIFT);
     assert_eq!(editor.state.selected_entities(), &[second, first]);
+    assert!(editor.children(first).is_empty());
+    assert!(editor.children(second).is_empty());
     assert_eq!(editor.history(), 0);
 
     editor.key(KeyCode::KeyD, Mods::CONTROL);

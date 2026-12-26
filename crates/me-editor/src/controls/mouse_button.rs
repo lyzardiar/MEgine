@@ -938,13 +938,19 @@ impl EditorInputController {
             }
             return;
         }
+        // Hierarchy creation reads the popup source when resolving its parent.
+        let hierarchy_create = state.open_menu == OpenMenu::HierContext && crate::scene_ops::create::menu_kind(&name).is_some()
+            && crate::controls_ctx::region_at(tree, self.cursor_px[0], self.cursor_px[1],
+                &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_some();
         let keep_audio_menu = crate::state::audio::input::is_popup(state.open_menu) && name.starts_with("Audio");
         let keep_canvas_warning = state.open_menu == OpenMenu::GameCanvasWarnings
             && crate::viewport_tabs::canvas_warnings::routes_in_menu(&name);
         let keep_canvas_mode = name == crate::canvas_binding_ui::MODE_PICKER && state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(name.as_str());
         let keep_mask_picker = crate::inspector_2d::inspector_ui_mask_actions::keep_sprite_picker(state, &name);
-        if !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
-        if handle_unity_command(&name, state, app, renderer.as_deref_mut()) {
+        if !hierarchy_create && !keep_mask_picker && !keep_canvas_warning && !keep_audio_menu && !keep_canvas_mode && !crate::inspector_tilemap::keep_picker(state, &name) && !crate::inspector_skin2d::swap::keep_picker(state, &name) && !crate::inspector_2d::text_overflow::keep_picker(state, &name) && !crate::inspector_canvas_sprite_swap::keep_picker(state, &name) && !crate::canvas_layout_actions::aspect::keep_menu(state, &name) && !crate::script_debug_ui::keep_menu(state, &name) && !crate::lighting_2d_input::keep_menu(state, &name) && !crate::sprite_importer::normal_map::keep_menu(state, &name) && !crate::inspector_sprite_mask::keep_menu(state, &name) && !crate::inspector_2d::inline_sprites::keep_picker(state, &name) && !crate::inspector_standard_control_actions::keep_scrollbar_picker(state, &name) { state.close_menus(); }
+        let handled = handle_unity_command(&name, state, app, renderer.as_deref_mut());
+        if hierarchy_create && state.open_menu == OpenMenu::HierContext { state.close_menus(); }
+        if handled {
             crate::inspector_2d::text_edit::press(state, app, &name, tree, self.cursor_px, self.modifiers.shift_key());
             crate::physics_2d::area_force::begin_number_drag(state, &name, self.cursor_px[0]);
             crate::sprite_authoring_ui::capture_input(state, &name);

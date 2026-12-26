@@ -1,7 +1,7 @@
 //! Empty hierarchy nodes are created at their final position in a single undo step.
 
 use super::{App, EditorState, Entity, LocalTransform, ParentEntity, SceneName, SceneOp, TransactionBatch};
-use crate::{canvas_ops, inspector_panel::prefab::prefab_ops};
+use crate::canvas_ops;
 use me_ecs::{SiblingIndex, World};
 use me_scene::{RectTransform, SceneTag};
 
@@ -27,14 +27,6 @@ pub(super) fn authored_node(
 }
 
 impl EditorState {
-    pub(super) fn can_add_under(&mut self, app: &App, entity: Entity) -> bool {
-        if prefab_ops::child_locked(app, entity) {
-            prefab_ops::topology_feedback(self, entity);
-            return false;
-        }
-        app.world.get::<LocalTransform>(entity).is_some()
-    }
-
     fn commit_empty_node(&mut self, app: &mut App, parent: Option<Entity>, batch: TransactionBatch) {
         if let Some(root) = self.commit_tx(app, batch).and_then(|entities| entities.first().copied()) {
             self.collapsed_nodes.remove(&crate::panels::SCENE_ROOT_KEY);
@@ -49,13 +41,13 @@ impl EditorState {
         if self.block_single_entity_action() { return; }
         if self.is_playing { return; }
         let Some(child) = self.selected else { return };
-        if !self.can_add_under(app, child) { return; }
+        if !self.can_create_under(app, Some(child)) { return; }
         if app.world.get::<me_ecs::tilemap::Tilemap>(child).is_some() {
             self.log("WARN", "A Tilemap must remain directly under its Grid.");
             return;
         }
         let parent = app.world.get::<ParentEntity>(child).map(|p| p.0);
-        if parent.is_some_and(|p| !self.can_add_under(app, p)) { return; }
+        if !self.can_create_under(app, parent) { return; }
         if let Err(error) = me_scene::validate_reparent(&app.world, child, parent) {
             self.log("WARN", format!("Cannot create parent: {error}"));
             return;

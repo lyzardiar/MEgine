@@ -229,7 +229,7 @@ fn group_across_rotated_ui_parents_preserves_canvas_geometry() {
 }
 
 #[test]
-fn creation_replays_every_preset_as_one_child_transaction() {
+fn creation_replays_each_hierarchy_preset_with_its_parent_and_layer() {
     let (mut p, [a, parent, ..]) = Probe::hierarchy(320.0);
     p.app.world.entity_mut(parent).insert(SceneLayer(7));
     p.pick(a, ModifiersState::empty());
@@ -237,6 +237,7 @@ fn creation_replays_every_preset_as_one_child_transaction() {
     let commands = ["CreateEmptyBtn", "CreateCubeBtn", "CreateSphereBtn", "CreatePlaneBtn", "CreateCapsuleBtn", "CreateCylinderBtn", "CreateQuadBtn",
         "CreateDirLightBtn", "CreateLightBtn", "CreateSpotLightBtn", "CreateCameraBtn", "CreateAudioBtn", "CreateAudioListenerBtn", "CreateTimelineDirectorBtn", "physics_box"];
     for command in commands {
+        let expected_parent = (!matches!(command, "CreateEmptyBtn" | "CreateTimelineDirectorBtn")).then_some(parent);
         p.state.open_menu = OpenMenu::HierContext;
         p.state.collapsed_nodes.insert(parent.to_bits());
         if command == "physics_box" { p.state.spawn_gameobject(command, Some(parent), &mut p.app); }
@@ -245,8 +246,8 @@ fn creation_replays_every_preset_as_one_child_transaction() {
         let e = p.state.selected.unwrap();
         assert_ne!(e, parent, "{command}");
         assert_eq!(p.history(), (1, 0), "{command}");
-        assert_eq!(p.parent(e), Some(parent));
-        assert!(!p.state.collapsed_nodes.contains(&parent.to_bits()));
+        assert_eq!(p.parent(e), expected_parent, "{command}");
+        assert_eq!(p.state.collapsed_nodes.contains(&parent.to_bits()), expected_parent.is_none(), "{command}");
         let name = p.object_name(e).to_owned();
         p.undo();
         assert_eq!(p.state.selected_entities(), &[a, parent]);
@@ -254,9 +255,10 @@ fn creation_replays_every_preset_as_one_child_transaction() {
         p.redo();
         let e = p.state.selected.unwrap();
         assert_eq!(p.object_name(e), name);
-        assert_eq!(p.parent(e), Some(parent));
-        assert_eq!(p.transform(e).translation, [0.0; 3]);
-        assert_eq!(p.app.world.get::<SceneLayer>(e).unwrap().0, 7);
+        assert_eq!(p.parent(e), expected_parent, "{command}");
+        let position = if expected_parent.is_some() { [0.0; 3] } else { p.state.cam_target.to_array() };
+        assert_eq!(p.transform(e).translation, position, "{command}");
+        assert_eq!(p.app.world.get::<SceneLayer>(e).unwrap().0, if expected_parent.is_some() { 7 } else { 0 }, "{command}");
         let world = &p.app.world;
         match command {
             "CreateEmptyBtn" => assert!(world.get::<MeshRenderer>(e).is_none()),

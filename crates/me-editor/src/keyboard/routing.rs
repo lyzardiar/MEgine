@@ -658,7 +658,7 @@ impl EditorInputController {
             }
             KeyCode::KeyG if pressed && ctrl && shift && !alt && !repeat && !in_project => state.create_empty_parent_selected(app),
             KeyCode::KeyN if pressed && ctrl && shift => { if scene_shortcuts { state.spawn_gameobject("empty", None, app); } }
-            KeyCode::KeyN if pressed && alt && shift => { if scene_shortcuts { state.spawn_gameobject("child", state.selected, app); } }
+            KeyCode::KeyN if pressed && alt && shift => { if scene_shortcuts { crate::control_actions::handle_unity_command("CreateChildBtn", state, app, renderer); } }
             KeyCode::KeyN if pressed && !repeat && ctrl && alt => crate::scene_leave::request(crate::scene_leave::Action::New2d, state, app, None),
             KeyCode::KeyN if pressed && !repeat && ctrl => crate::scene_leave::request(crate::scene_leave::Action::New, state, app, None),
             KeyCode::KeyF if pressed && ctrl && shift && scene_shortcuts => state.align_selected_with_view(app),

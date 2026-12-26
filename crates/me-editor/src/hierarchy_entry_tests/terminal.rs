@@ -67,6 +67,8 @@ fn terminal_hierarchy_create_toolbar_spawns_undoable_root_while_parent_selected(
     let mut editor = Editor::new();
     let parent = editor.node("Parent", None, 0);
     let child = editor.node("Child", Some(parent), 0);
+    let focus = Vec3::new(3.0, 1.75, -4.0);
+    editor.state.cam_target = focus;
     editor.select(Some(parent));
     let menu = editor.top(OpenMenu::Create, "Hier_Create");
     editor.click(&menu, "CreateEmptyBtn", MouseButton::Left);
@@ -74,7 +76,7 @@ fn terminal_hierarchy_create_toolbar_spawns_undoable_root_while_parent_selected(
     assert_ne!(created, parent);
     assert_eq!(editor.parent(created), None);
     assert_eq!(editor.children(parent), [child]);
-    assert_eq!(editor.app.world.get::<LocalTransform>(created).unwrap().translation[1], 1.0);
+    near(editor.app.world.get::<LocalTransform>(created).unwrap().translation_vec(), focus);
     assert!(editor.app.world.get::<MeshRenderer>(created).is_none());
     assert_eq!(editor.history(), 1);
     editor.undo();

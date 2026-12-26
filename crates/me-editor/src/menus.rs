@@ -631,7 +631,7 @@ fn hierarchy_marker(state: &EditorState) -> Option<String> {
 }
 
 fn hierarchy_target_command(name: &str) -> bool {
-    crate::scene_ops::multi_selection::single_target(name) || matches!(name,
+    crate::scene_ops::create::menu_kind(name).is_some() || crate::scene_ops::multi_selection::single_target(name) || matches!(name,
         "HierDupBtn" | "HierCopyBtn" | "HierCutBtn" | "HierDelBtn"
         | "HierPasteBtn" | "HierPasteChildBtn" | "UnparentBtn" | "CreateParentBtn"
     )
@@ -642,14 +642,16 @@ pub(crate) fn hierarchy_item_current(tree: &UiTree, point: [f32; 2], state: &Edi
     let rendered = tree.iter().find_map(|(_, node)| {
         node.name.starts_with("HierarchyTarget::").then_some(node.name.as_str())
     });
-    let Some(rendered) = rendered else { return !name.starts_with("Hier"); };
-    // Commands such as Unparent are shared with GameObject. Check the popup
-    // that supplied the hit even when another menu is already live.
-    if !name.starts_with("Hier") && crate::controls_ctx::region_at(tree, point[0], point[1],
+    // Shared commands are also available outside these popups.
+    let hierarchy_only = name.starts_with("Hier");
+    if !hierarchy_only && crate::controls_ctx::region_at(tree, point[0], point[1],
         &["ActivePopoverMenu", "ActiveSubPopoverMenu", "ActiveNestedPopoverMenu"]).is_none() {
         return true;
     }
-    hierarchy_marker(state).as_deref() == Some(rendered)
+    match rendered {
+        Some(rendered) => hierarchy_marker(state).as_deref() == Some(rendered),
+        None => !hierarchy_only && !(state.open_menu == OpenMenu::HierContext && crate::scene_ops::create::menu_kind(name).is_some()),
+    }
 }
 
 pub(crate) fn add_component_entries(state: &EditorState, app: &App) -> Vec<MenuEntry> {
