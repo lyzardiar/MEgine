@@ -665,7 +665,7 @@ impl NativeEditorRunner {
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 self.sync_game_host_dpi();
-                if self.editor_state.profiler_start_pending {
+                if !play_wake && self.editor_state.profiler_start_pending {
                     let drawable = self.profiler_output_drawable();
                     self.editor_state.start_pending_profiler(drawable);
                 }
