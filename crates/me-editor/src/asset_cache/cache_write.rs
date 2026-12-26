@@ -2,16 +2,29 @@ use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::Path;
 
+mod budget;
+
 pub(super) fn write(path: &Path, chunks: &[&[u8]]) -> Option<()> {
+    write_with_limit(path, chunks, budget::limit())
+}
+
+fn write_with_limit(path: &Path, chunks: &[&[u8]], limit: u64) -> Option<()> {
+    let size = chunks.iter().try_fold(0u64, |total, chunk| total.checked_add(chunk.len() as u64))?;
+    if size == 0 || size > limit { return None; }
     let parent = path.parent()?;
     fs::create_dir_all(parent).ok()?;
+    let parent = parent.canonicalize().ok()?;
     #[cfg(windows)]
-    let _reservation = windows::reserve(parent, chunks)?;
+    let _reservation = windows::reserve(&parent, size)?;
+    let name = path.file_name()?;
+    let mut reservation = budget::reserve(&parent, name, size, limit)?;
     let temporary = parent.join(format!(".cache-{}.tmp", me_project::unique_id().ok()?));
-    write_then_publish(&temporary, path, |file| {
+    write_then_publish(&temporary, &parent.join(name), |file| {
         for chunk in chunks { file.write_all(chunk)?; }
         Ok(())
-    }).ok()
+    }).ok()?;
+    reservation.published = true;
+    Some(())
 }
 
 fn write_then_publish(temporary: &Path, target: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
@@ -57,8 +70,7 @@ mod windows {
         fn drop(&mut self) { self.reserved.fetch_sub(self.size, Ordering::Relaxed); }
     }
 
-    pub(super) fn reserve(parent: &Path, chunks: &[&[u8]]) -> Option<Reservation<'static>> {
-        let size = chunks.iter().try_fold(0u64, |total, chunk| total.checked_add(chunk.len() as u64))?;
+    pub(super) fn reserve(parent: &Path, size: u64) -> Option<Reservation<'static>> {
         reserve_bytes(&RESERVED_BYTES, size, || available_bytes(parent))
     }
 
@@ -74,8 +86,7 @@ mod windows {
     fn available_bytes(parent: &Path) -> Option<u64> {
         #[cfg(test)]
         if let Some(bytes) = super::TEST_AVAILABLE_BYTES.get() { return Some(bytes); }
-        let directory = parent.canonicalize().ok()?;
-        let mut wide: Vec<u16> = directory.as_os_str().encode_wide().collect();
+        let mut wide: Vec<u16> = parent.as_os_str().encode_wide().collect();
         if wide.last() != Some(&(b'\\' as u16)) { wide.push(b'\\' as u16); }
         wide.push(0);
         let mut available = 0;
@@ -111,6 +122,30 @@ mod windows {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn budget_preserves_entries_and_counts_successful_replacements() {
+        #[cfg(windows)]
+        let _space = test_available_bytes(u64::MAX);
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let target = stage.path().join("entry.bin");
+        let second = stage.path().join("second.bin");
+        let disabled = stage.path().join("disabled/new.bin");
+        fs::write(&target, b"old").unwrap();
+
+        assert!(write_with_limit(&disabled, &[b"x"], 0).is_none());
+        assert!(!disabled.parent().unwrap().exists());
+        assert!(write_with_limit(&second, &[b"12345"], 7).is_none());
+        assert!(!second.exists());
+        assert_eq!(write_with_limit(&target, &[b"data"], 7), Some(()));
+        assert_eq!(write_with_limit(&second, &[b"new"], 7), Some(()));
+        assert!(write_with_limit(&second, &[b"x"], 7).is_none());
+        assert_eq!(fs::read(target).unwrap(), b"data");
+        assert_eq!(fs::read(second).unwrap(), b"new");
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 2);
+    }
 
     #[test]
     fn partial_write_failure_preserves_the_target_and_removes_its_temp() {
