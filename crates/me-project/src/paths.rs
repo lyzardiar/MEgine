@@ -179,6 +179,13 @@ impl Project {
         })
     }
 
+    /// Resolve a renderer-backed Player launch, including offscreen capture.
+    pub fn player_scene(&self, override_path: Option<&Path>) -> Result<SceneLocation> {
+        let startup = self.manifest.scenes.is_none().then(|| Path::new(&self.manifest.startup_scene));
+        let legacy = override_path.or(startup).and_then(Path::extension).is_some_and(|extension| extension == "mscene");
+        self.scene(override_path, if legacy { Role::Editor } else { Role::Player }, false)
+    }
+
     pub(crate) fn scene_path(&self, path: &Path, allow_flat: bool) -> Result<(PathBuf, bool)> {
         let mut relative = relative_path(path)?;
         let fallback = allow_flat && self.assets == self.root

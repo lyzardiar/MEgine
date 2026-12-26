@@ -18,6 +18,10 @@ pub struct Request {
     pub headless: bool,
 }
 
+pub(super) fn resolve_scene(project: &Project, override_path: Option<&Path>, role: Role, headless: bool) -> Result<SceneLocation> {
+    if role == Role::Player { project.player_scene(override_path) } else { project.scene(override_path, role, headless) }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Failure {
     #[serde(flatten)]
@@ -72,7 +76,7 @@ fn usable_child_working_dir(path: &Path) -> bool {
 impl Attempt {
     pub fn start(store: Store, request: Request, timeout: Duration) -> std::result::Result<Self, Failure> {
         let project = Project::open(&request.root)?;
-        let scene = project.scene(request.scene.as_deref(), request.role, request.headless)?;
+        let scene = resolve_scene(&project, request.scene.as_deref(), request.role, request.headless)?;
         let lock = project_lock(&store, &project.root)?;
         let (install, executable) = select(&store, &project, request.engine.as_deref(), request.role)?;
         let cache_lock = SharedProjectLock::acquire(&project.root, ActiveRole::Hub, "Launch")
@@ -196,4 +200,53 @@ fn project_lock(store: &Store, root: &Path) -> Result<File> {
         .map_err(|err| ProjectError::at("LaunchLogFailed", &path, err))?;
     file.try_lock().map_err(|err| ProjectError::at("LaunchInProgress", root, err))?;
     Ok(file)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_project::{PROJECT_FILE, StagingDir};
+
+    fn legacy_scene_fixture() -> (StagingDir, Project) {
+        let directory = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = directory.path();
+        fs::write(root.join(PROJECT_FILE), r#"(name: "Legacy scenes", engine_version: "2.0.0-alpha.0", startup_scene: "Main.mscene")"#).unwrap();
+        for name in ["Main.mscene", "Alternate.mscene", "Unsupported.json"] {
+            fs::write(root.join(name), r#"{"world":{"entities":[]}}"#).unwrap();
+        }
+        fs::write(root.join("Main.mscene.meta"), "(schema_version: 2, guid: ((1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16)), importer: Scene)").unwrap();
+        let project = Project::open(root).unwrap();
+        (directory, project)
+    }
+
+    #[test]
+    fn graphics_launch_resolves_legacy_startup_and_override() {
+        let (_directory, mut project) = legacy_scene_fixture();
+        let alternate = Path::new("Alternate.mscene");
+        for (role, headless) in [(Role::Editor, false), (Role::Player, false), (Role::Player, true)] {
+            assert_eq!(resolve_scene(&project, None, role, headless).unwrap().relative, Path::new("Main.mscene"));
+            assert_eq!(resolve_scene(&project, Some(alternate), role, headless).unwrap().absolute, project.root.join(alternate));
+        }
+        let list = project.scene_list().unwrap();
+        let entry = list.catalog.startup().unwrap();
+        project.manifest.scenes = Some(vec![me_project::ProjectSceneEntry { guid: entry.guid, path: entry.path.clone(), enabled: true }]);
+        for headless in [false, true] {
+            assert_eq!(resolve_scene(&project, None, Role::Player, headless).unwrap_err().code, "SceneCorruptOrUnsupported");
+            assert!(resolve_scene(&project, Some(alternate), Role::Player, headless).is_ok());
+        }
+    }
+
+    #[test]
+    fn legacy_launch_preserves_editor_nographics_and_path_rejections() {
+        let (_directory, project) = legacy_scene_fixture();
+        for scene in [None, Some(Path::new("Alternate.mscene"))] {
+            assert_eq!(resolve_scene(&project, scene, Role::Editor, true).unwrap_err().code, "RendererRequired");
+            assert_eq!(project.scene(scene, Role::Player, false).unwrap_err().code, "UnsupportedSceneForTarget");
+        }
+        fs::create_dir(project.root.join("Directory.mscene")).unwrap();
+        for (path, code) in [("../Outside.mscene", "InvalidRelativePath"), ("Missing.mscene", "StartupSceneMissing"), ("Directory.mscene", "StartupSceneMissing"), ("Unsupported.json", "UnsupportedSceneForTarget")] {
+            assert_eq!(resolve_scene(&project, Some(Path::new(path)), Role::Player, true).unwrap_err().code, code);
+        }
+        assert_eq!(resolve_scene(&project, Some(&project.root.join("Main.mscene")), Role::Player, false).unwrap_err().code, "InvalidRelativePath");
+    }
 }

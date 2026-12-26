@@ -107,6 +107,25 @@ fn wait_for_ready(state: &mut State, project: &Project, role: Role) {
 }
 
 #[test]
+fn retry_offscreen_player_accepts_legacy_scene_override() {
+    let project = Project::open(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pbr-showcase")).unwrap();
+    let root = &project.root;
+    let store = Store::new(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts").join(format!("legacy-retry-{}", unique_id().unwrap())));
+    let mut state = State::new(store, true);
+    let alternate = Path::new("scenes/Calibration.mscene");
+    state.set_override(root, alternate).unwrap();
+    assert_eq!(state.scene_overrides.remove(root).as_deref(), Some(alternate));
+    state.requests.insert(root.clone(), Request { root: root.clone(), role: Role::Editor, engine: None, scene: None, headless: true });
+    state.diagnostics.insert(root.clone(), ProjectError::at("StartupSceneMissing", root, "fixture failure").into());
+    assert_eq!(state.set_override(root, alternate).unwrap_err().code, "RendererRequired");
+    assert!(state.requests[root].scene.is_none() && !state.scene_overrides.contains_key(root));
+    state.requests.get_mut(root).unwrap().role = Role::Player;
+    state.set_override(root, alternate).unwrap();
+    assert_eq!(state.requests[root].scene.as_deref(), Some(alternate));
+    assert_eq!(state.scene_overrides[root], alternate);
+}
+
+#[test]
 fn retry_cli_only_rebind_selects_the_persisted_engine() {
     let fixture = Fixture::new();
     let project = fixture.project("Create & Open", "ready");

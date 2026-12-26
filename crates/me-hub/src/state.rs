@@ -1,4 +1,4 @@
-use crate::{catalog::{Catalog, Entry, Store, import_project}, cli::{add_engine, add_scan}, install::{Install, ROLES, roots}, launch_runner::{Attempt, Failure, Poll, Request}};
+use crate::{catalog::{Catalog, Entry, Store, import_project}, cli::{add_engine, add_scan}, install::{Install, ROLES, roots}, launch_runner::{Attempt, Failure, Poll, Request, resolve_scene}};
 use me_platform::ImeState;
 use me_project::{Project, ProjectError, Result, Role};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::mpsc, thread};
@@ -488,9 +488,9 @@ impl State {
             actual.strip_prefix(&project.root).map_err(|_| ProjectError::at("PathOutsideRoot", path, "choose a scene inside the project"))?.to_owned()
         } else { path.to_owned() };
         let scene = if let Some(request) = self.requests.get(root).filter(|_| !self.active.contains(root) && self.diagnostics.contains_key(root)) {
-            project.scene(Some(&relative), request.role, request.headless)?
+            resolve_scene(&project, Some(&relative), request.role, request.headless)?
         } else {
-            project.scene(Some(&relative), Role::Editor, self.headless).or_else(|_| project.scene(Some(&relative), Role::Player, self.headless))?
+            project.scene(Some(&relative), Role::Editor, self.headless).or_else(|_| project.player_scene(Some(&relative)))?
         };
         if let Some(request) = self.requests.get_mut(root) { request.scene = Some(scene.relative.clone()); }
         self.scene_overrides.insert(root.to_owned(), scene.relative);

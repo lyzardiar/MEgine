@@ -833,11 +833,8 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
         let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
         let selected = options.scene.as_deref().or(bundled);
-        // Project::scene validates path containment for both scene formats. Its legacy format is currently marked Editor-only.
-        let legacy_start = selected.is_none() && project.manifest.scenes.is_none() && legacy_scene::is_legacy(Path::new(&project.manifest.startup_scene));
-        let role = if legacy_start || selected.is_some_and(legacy_scene::is_legacy) { Role::Editor } else { Role::Player };
         let scene = if options.audio_capture.is_some() { audio_capture::resolve_scene(&project, selected)? }
-            else { project.scene(selected, role, false)? };
+            else { project.player_scene(selected)? };
         if let Some(flag) = cooked_report && !scene.relative.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".mscene.bin")) {
             return Err(ProjectError::at("CookedSceneRequired", &scene.absolute, format!("{flag} uses a cooked .mscene.bin startup scene")));
         }
