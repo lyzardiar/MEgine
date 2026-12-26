@@ -263,8 +263,8 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         }
         let (items, kept, template) = project_instance_apply(&before, root_id, selected_id, &scope, original)?;
         let (replacement, next) = if let Some(variant) = variant {
-            let document = write_variant_fields(&variant.document, &variant.base_template, &items)?;
-            let replacement = document.to_ron()?.into_bytes();
+            let mut document = write_variant_fields(&variant.document, &variant.base_template, &items)?;
+            let replacement = document.to_ron_for_save()?.into_bytes();
             let next = materialized_entry(variant, document, &variant.base_template, Some(&replacement), None)?;
             validate_scope(original, next.template.as_ref().expect("prepared variant template"), &items)?;
             (replacement, next)
@@ -300,8 +300,8 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         (items, kept, replacement, next)
     } else {
         let variant = variant.ok_or_else(|| PrefabApplyError::Unsupported("Select a Prefab variant asset to revert".into()))?;
-        let (items, document) = revert_variant_fields(variant, original, revert_member, &scope)?;
-        let replacement = document.to_ron()?.into_bytes();
+        let (items, mut document) = revert_variant_fields(variant, original, revert_member, &scope)?;
+        let replacement = document.to_ron_for_save()?.into_bytes();
         let next = materialized_entry(variant, document, &variant.base_template, Some(&replacement), None)?;
         (items, Vec::new(), replacement, next)
     };

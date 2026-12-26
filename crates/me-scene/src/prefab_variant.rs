@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 pub const PREFAB_VARIANT_SCHEMA_VERSION: u32 = SCENE_SCHEMA_VERSION;
+const DIRECTIONAL_SHADOW_SCHEMA_VERSION: u32 = 96;
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,9 +82,16 @@ impl PrefabVariantDocument {
     }
 
     pub fn to_ron(&self) -> Result<String, PrefabVariantError> {
-        let mut document = self.clone();
-        document.sort_and_validate()?;
-        Ok(ron::ser::to_string_pretty(&document, ron::ser::PrettyConfig::default())?)
+        self.clone().to_ron_for_save()
+    }
+
+    pub(crate) fn to_ron_for_save(&mut self) -> Result<String, PrefabVariantError> {
+        self.sort_and_validate()?;
+        if self.schema_version < DIRECTIONAL_SHADOW_SCHEMA_VERSION
+            && self.patches.iter().flat_map(|patch| &patch.fields).any(has_directional_shadow_override) {
+            self.schema_version = DIRECTIONAL_SHADOW_SCHEMA_VERSION;
+        }
+        Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
     }
 
     /// Replace one authored operation, or remove the key so it inherits the base again.
@@ -174,6 +182,14 @@ impl PrefabVariantDocument {
         }
         Ok(())
     }
+}
+
+fn has_directional_shadow_override(field: &PrefabVariantField) -> bool {
+    let PrefabVariantOp::Set(raw) = &field.op else { return false; };
+    field.key.starts_with("dir_light.shadow_") || field.key == "dir_light"
+        && ron::from_str::<me_render::DirectionalLight>(raw.get_ron()).is_ok_and(|light| {
+            light.shadow_strength.is_some() || light.shadow_distance.is_some() || light.shadow_bias.is_some() || light.shadow_normal_bias.is_some()
+        })
 }
 
 fn parse_key(field: &PrefabVariantField) -> Result<PrefabFieldId, PrefabVariantError> {

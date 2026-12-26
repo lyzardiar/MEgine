@@ -13,6 +13,8 @@ const LEGACY_DIRECTIONAL_LIGHT_RON: &str = r#"(
 #[test]
 fn directional_shadow_values_roundtrip_and_restore_play_snapshot() {
     let mut scene = decode_scene_ron(LEGACY_DIRECTIONAL_LIGHT_RON).unwrap();
+    let named = LEGACY_DIRECTIONAL_LIGHT_RON.replace("dir_light: Some((", "dir_light: Some(SerializedDirLight(");
+    assert_eq!(decode_scene_ron(&named).unwrap(), scene);
     let old = scene.entities[0].dir_light.unwrap();
     assert_eq!(old, DirectionalLight { color: [0.75, 0.5, 0.25], intensity: 2.0, cast_shadows: false, ..Default::default() });
     assert_eq!(scene.schema_version, 96);

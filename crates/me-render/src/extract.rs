@@ -112,6 +112,7 @@ impl Default for Camera3D {
 }
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+#[serde(rename = "SerializedDirLight")]
 pub struct DirectionalLight {
     pub color: [f32; 3],
     pub intensity: f32,
