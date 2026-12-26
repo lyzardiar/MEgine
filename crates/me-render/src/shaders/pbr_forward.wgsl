@@ -14,7 +14,7 @@ struct FrameGlobals {
     params: vec4<u32>,    // x=local_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
     urp_params: vec4<f32>,// x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
     urp_extra: vec4<f32>, // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
-    local_shadow_vp: array<mat4x4<f32>, 8>,
+    local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
     clear_srgb: vec4<f32>,
     csm_vp: array<mat4x4<f32>, 3>,
     csm_splits: vec4<f32>,
@@ -378,20 +378,7 @@ fn local_cone_attenuation(light: GpuLocalLight, l_dir: vec3<f32>) -> f32 {
     return t * t;
 }
 
-fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, bias_or_scale: f32, is_point: bool) -> f32 {
-    let ndl = max(dot(n, l_dir), 0.0);
-    let normal_bias = select(0.0, mix(0.012, 0.003, ndl), is_point);
-    let lp = globals.local_shadow_vp[slot] * vec4<f32>(world_pos + n * normal_bias, 1.0);
-    if (lp.w <= select(0.0, 0.05, is_point)) {
-        return 1.0;
-    }
-    let ndc = lp.xyz / lp.w;
-    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (uv.x <= 0.005 || uv.x >= 0.995 || uv.y <= 0.005 || uv.y >= 0.995 || ndc.z <= 0.0 || ndc.z >= 1.0) {
-        return 1.0;
-    }
-    let texel = 1.0 / f32(textureDimensions(local_shadow_array).x) * 0.90;
-    let depth_bias = select(bias_or_scale, mix(0.00018, 0.00004, ndl) * bias_or_scale, is_point);
+fn local_shadow_pcf(slot: i32, uv: vec2<f32>, depth: f32, texel: f32) -> f32 {
     let offs = array<vec2<f32>, 9>(
         vec2<f32>(-1.0, -1.0), vec2<f32>(0.0, -1.0), vec2<f32>(1.0, -1.0),
         vec2<f32>(-1.0,  0.0), vec2<f32>(0.0,  0.0), vec2<f32>(1.0,  0.0),
@@ -399,11 +386,52 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     );
     var sum = 0.0;
     for (var i = 0; i < 9; i++) {
-        sum += textureSampleCompareLevel(local_shadow_array, shadow_sampler, uv + offs[i] * texel, slot, ndc.z - depth_bias);
+        sum += textureSampleCompareLevel(local_shadow_array, shadow_sampler, uv + offs[i] * texel, slot, depth);
     }
-    let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
-    let fade = smoothstep(0.005, 0.06, edge);
-    return mix(1.0, sum * (1.0 / 9.0), fade);
+    return sum * (1.0 / 9.0);
+}
+
+fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, light: GpuLocalLight) -> f32 {
+    let width = f32(textureDimensions(local_shadow_array).x);
+    let texel = 0.90 / width;
+    if (light.dir_scale.w != 0.0) {
+        let lp = globals.local_shadow_vp[slot][0] * vec4<f32>(world_pos, 1.0);
+        if (lp.z <= 0.0 || lp.z >= lp.w) { return 1.0; }
+        let ndc = lp.xyz / lp.w;
+        let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+        let edge = min(min(uv.x, 1.0 - uv.x), min(uv.y, 1.0 - uv.y));
+        if (edge <= 0.005) { return 1.0; }
+        let shadow = local_shadow_pcf(slot, uv, ndc.z - light.offset_shadow.z, texel);
+        return mix(1.0, shadow, smoothstep(0.005, 0.06, edge));
+    }
+
+    let ndl = max(dot(n, l_dir), 0.0);
+    let biased = world_pos + n * mix(0.012, 0.003, ndl);
+    let ray = biased - light.pos_range.xyz;
+    let axes = abs(ray);
+    let major = max(max(axes.x, axes.y), axes.z);
+    if (major <= 0.05) { return 1.0; }
+    let depth_bias = mix(0.00018, 0.00004, ndl) * light.offset_shadow.z;
+    let side = floor(width / 3.0);
+    // The six 92-degree views overlap. Blend only at seams and keep the PCF footprint inside its tile.
+    let weights = smoothstep(vec3<f32>(0.986 * major), vec3<f32>(major), axes);
+    var sum = 0.0;
+    var total = 0.0;
+    for (var axis = 0; axis < 3; axis++) {
+        let weight = weights[axis];
+        if (weight <= 0.0) { continue; }
+        let face = 2 * axis + select(0, 1, ray[axis] < 0.0);
+        let lp = globals.local_shadow_vp[slot][face] * vec4<f32>(biased, 1.0);
+        if (lp.z <= 0.0 || lp.z >= lp.w) { continue; }
+        let ndc = lp.xyz / lp.w;
+        let pixel = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * side;
+        let origin = vec2<f32>(vec2<i32>(face % 3, face / 3)) * side;
+        let uv = (origin + clamp(pixel, vec2<f32>(1.5), vec2<f32>(side - 1.5))) / width;
+        sum += weight * local_shadow_pcf(slot, uv, ndc.z - depth_bias, texel);
+        total += weight;
+    }
+    if (total == 0.0) { return 1.0; }
+    return sum / total;
 }
 
 // Count the same rasterized coverage as the forward pass, including fragments hidden by depth.
@@ -580,7 +608,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
             var pt_shadow = 1.0;
             let slot = i32(pt.offset_shadow.y);
             if (recv_sh && slot >= 0) {
-                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt.offset_shadow.z, pt.dir_scale.w == 0.0);
+                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt);
             }
             if (model_id == 3u) {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)

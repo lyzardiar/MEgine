@@ -296,7 +296,14 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     assert_eq!(bent.skin_matrices[4].cols, tip.cols);
     for (label, stage) in [("forward_pbr_pass", "pbr_opaque"), ("shadow_csm_pass", "shadow_caster"), ("shadow_local_pass[0]", "shadow_caster")] {
         let draws: Vec<_> = events.iter().filter(|(pass, event)| pass == label && event.stage == stage && event.mesh.is_some_and(|mesh| mesh.mesh_id == mesh_id)).collect();
-        assert_eq!(draws.len(), 2, "{label}");
+        let local_shadow = label == "shadow_local_pass[0]";
+        assert_eq!(draws.len(), if local_shadow { 12 } else { 2 }, "{label}");
+        if local_shadow {
+            // Animated bounds are unknown, so each skinned caster submits to all six faces.
+            for entity in [a, b] {
+                assert_eq!(draws.iter().filter(|(_, event)| event.mesh.unwrap().entity == entity).count(), 6, "{label} {entity:?}");
+            }
+        }
         for (_, event) in draws {
             let mesh = event.mesh.unwrap();
             assert_eq!(mesh.skin_stream_offset_bytes, Some(0));

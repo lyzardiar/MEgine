@@ -2,9 +2,8 @@
 //! to the graph pool, so identical inputs alone do not imply that the pixels survived.
 use super::csm::CsmPlan;
 use crate::passes::DrawPacket;
-use crate::pbr_resources::{GpuDrawObject, MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
+use crate::pbr_resources::{GpuDrawObject, LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES};
 use crate::pipeline_asset::AnisotropicMode;
-use me_base::Mat4;
 use me_gpu::{wgpu, CompiledGraph, GraphResourceId, TransientTexturePool};
 use std::sync::{Arc, Weak};
 
@@ -17,7 +16,7 @@ pub(crate) struct ShadowReuse {
 struct Lights {
     cascades: usize,
     sun: [[[f32; 4]; 4]; MAX_CSM_CASCADES],
-    local: [Option<Mat4>; MAX_LOCAL_SHADOWS],
+    local: LocalShadowMatrices,
     layers: Weak<()>,
     albedo_count: u32,
     sampler: AnisotropicMode,
@@ -47,8 +46,8 @@ impl Caster {
 #[derive(Default)]
 pub(super) struct ShadowCache {
     lights: Option<Lights>,
-    casters: Vec<(u16, Caster)>,
-    scratch_casters: Vec<(u16, Caster)>,
+    casters: Vec<(u64, Caster)>,
+    scratch_casters: Vec<(u64, Caster)>,
     sun: Option<wgpu::TextureView>,
 }
 
@@ -60,7 +59,7 @@ impl ShadowCache {
         self.sun = None;
     }
 
-    fn changed_views(&mut self, draws: &[DrawPacket], objects: &[GpuDrawObject], previous_albedo_count: Option<u32>) -> u16 {
+    fn changed_views(&mut self, draws: &[DrawPacket], objects: &[GpuDrawObject], previous_albedo_count: Option<u32>) -> u64 {
         let mut incoming = draws.iter().filter(|p| p.shadow_mask != 0).map(|p| {
             let obj = &objects[p.obj_idx as usize];
             let caster = Caster {
@@ -107,7 +106,7 @@ impl ShadowCache {
         } else {
             affected &= !dirty;
             while affected != 0 {
-                let bit = 1 << affected.trailing_zeros();
+                let bit = 1u64 << affected.trailing_zeros();
                 affected &= !bit;
                 let previous = previous.iter().filter(|(mask, _)| *mask & bit != 0).map(|(_, caster)| caster);
                 let incoming = incoming.iter().filter(|(mask, _)| *mask & bit != 0).map(|(_, caster)| caster);
@@ -120,7 +119,7 @@ impl ShadowCache {
     }
 
     pub(super) fn prepare(&mut self, draws: &[DrawPacket], objects: &[GpuDrawObject], csm: &CsmPlan,
-        local: &[Option<Mat4>; MAX_LOCAL_SHADOWS], layers: &Arc<()>, albedo_count: u32, sampler: AnisotropicMode,
+        local: &LocalShadowMatrices, layers: &Arc<()>, albedo_count: u32, sampler: AnisotropicMode,
     ) -> ShadowReuse {
         let old_sun = self.sun.take();
         let layers = Arc::downgrade(layers);
@@ -136,10 +135,11 @@ impl ShadowCache {
         }
 
         let sun = old_sun.filter(|_| csm.cascade_count > 0 && prev.cascades == csm.cascade_count
-            && prev.sun == csm.light_vps && dirty & ((1 << MAX_CSM_CASCADES) - 1) == 0);
+            && prev.sun == csm.light_vps && dirty & ((1u64 << MAX_CSM_CASCADES) - 1) == 0);
         let mut locals = 0;
-        for (slot, vp) in local.iter().enumerate() {
-            if vp.is_some() && *vp == prev.local[slot] && dirty & (1 << (slot + MAX_CSM_CASCADES)) == 0 {
+        for (slot, faces) in local.iter().enumerate() {
+            let mask = ((1u64 << LOCAL_SHADOW_FACES) - 1) << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES);
+            if dirty & mask == 0 && *faces == prev.local[slot] && faces.iter().any(Option::is_some) {
                 locals |= 1 << slot;
             }
         }
@@ -159,21 +159,23 @@ impl ShadowCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::pbr_resources::MAX_LOCAL_SHADOWS;
     use bytemuck::Zeroable;
+    use me_base::{Mat4, Vec3};
     use me_gpu::MeshAllocation;
 
     fn packet(obj_idx: u32, slot: usize) -> DrawPacket {
         let mesh = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 3, index_offset_bytes: 0, index_count: 3 };
         DrawPacket {
             obj_idx, entity: me_ecs::Entity::PLACEHOLDER, mesh_id: obj_idx, texture_layers: [0; 4], mesh, wire: mesh,
-            skin_mesh: None, skin_info: [0; 4], cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot),
+            skin_mesh: None, skin_info: [0; 4], cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
             double_sided: false, alpha_cutout: false, transparent: false, instanceable: true, color_visible: true,
             lod_source: None, geometry_source: None,
         }
     }
 
     fn prepare_locals(cache: &mut ShadowCache, draws: &[DrawPacket], objects: &[GpuDrawObject], layers: &Arc<()>, count: u32) -> u16 {
-        let local = std::array::from_fn(|slot| (slot < 2).then_some(Mat4::IDENTITY));
+        let local = std::array::from_fn(|slot| std::array::from_fn(|face| (slot < 2 && face == 0).then_some(Mat4::IDENTITY)));
         cache.prepare(draws, objects, &CsmPlan::default(), &local, layers, count, AnisotropicMode::Disabled).locals
     }
 
@@ -193,6 +195,50 @@ mod tests {
         assert_eq!(prepare_locals(&mut cache, &draws, &objects, &layers, 1), 0b10);
         draws[0].shadow_mask = draws[1].shadow_mask;
         assert_eq!(prepare_locals(&mut cache, &draws, &objects, &layers, 1), 0);
+    }
+
+    #[test]
+    fn last_cube_face_invalidates_only_its_slot() {
+        let mut cache = ShadowCache::default();
+        let layers = Arc::new(());
+        let slot = MAX_LOCAL_SHADOWS - 1;
+        let face = LOCAL_SHADOW_FACES - 1;
+        let mut objects = [GpuDrawObject::zeroed(); 2];
+        let mut draws = [packet(0, slot), packet(1, 0)];
+        draws[0].shadow_mask <<= face;
+        let last_face = draws[0].shadow_mask;
+        let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        local[0][0] = Some(Mat4::IDENTITY);
+        local[slot] = [Some(Mat4::IDENTITY); LOCAL_SHADOW_FACES];
+        let csm = CsmPlan::default();
+        let mut prepare = |draws: &[DrawPacket], objects: &[GpuDrawObject], local: &LocalShadowMatrices| {
+            cache.prepare(draws, objects, &csm, local, &layers, 1, AnisotropicMode::Disabled).locals
+        };
+        let reuse_both = 1 | (1 << slot);
+        assert_eq!(prepare(&draws, &objects, &local), 0);
+        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+
+        objects[0].model[3][0] = 1.0;
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        draws[0].shadow_mask = 0;
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        draws[0].shadow_mask = last_face;
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+
+        local[slot][face] = Some(Mat4::from_scale(Vec3::splat(2.0)));
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        draws[0].shadow_mask = 0;
+        local[slot][1..].fill(None);
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
+        local[slot][0] = None;
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        local[slot][0] = Some(Mat4::IDENTITY);
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        local[slot] = [Some(Mat4::IDENTITY); LOCAL_SHADOW_FACES];
+        assert_eq!(prepare(&draws, &objects, &local), 1);
+        assert_eq!(prepare(&draws, &objects, &local), reuse_both);
     }
 
     #[test]

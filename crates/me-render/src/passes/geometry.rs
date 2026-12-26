@@ -1,4 +1,5 @@
 use super::*;
+use crate::pbr_resources::{LOCAL_SHADOW_FACES, MAX_CSM_CASCADES};
 
 const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
 const FORWARD_BINDINGS: &[&str] = &[
@@ -66,6 +67,7 @@ pub(crate) struct ShadowPassNode {
     pub(crate) cascade_count: usize,
     pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
+    pub(crate) local_face_counts: [usize; MAX_LOCAL_SHADOWS],
 }
 
 impl ShadowPassNode {
@@ -74,7 +76,7 @@ impl ShadowPassNode {
         ctx: &mut PassContext<'_, '_>,
         target_view: &wgpu::TextureView,
         vp_bufs: &[wgpu::Buffer],
-        atlas_2x2: bool,
+        atlas: Option<(u32, u32)>,
         label: &str,
         name: &'static str,
         layer: Option<u32>,
@@ -97,21 +99,21 @@ impl ShadowPassNode {
         let mut pass = begin_pass(ctx.encoder, ctx.data, desc, info.as_ref());
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
-        let sub = (self.shadow_size / 2).max(1);
-        'cascades: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
+        let view_base = layer.map_or(0, |slot| MAX_CSM_CASCADES + slot as usize * LOCAL_SHADOW_FACES);
+        'views: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
                 &self.bind_group_cache, ctx.gpu, &self.pipelines.shadow_bgl, vp_buf, &self.pipelines.objects_buf,
                 &self.views.albedo, &self.views.material_sampler, &self.skin_palette, label,
             );
-            if atlas_2x2 {
-                let qx = ((ci & 1) as u32) * sub;
-                let qy = ((ci >> 1) as u32) * sub;
-                pass.set_viewport(qx as f32, qy as f32, sub as f32, sub as f32, 0.0, 1.0);
-                pass.set_scissor_rect(qx, qy, sub, sub);
+            if let Some((columns, side)) = atlas {
+                let x = ci as u32 % columns * side;
+                let y = ci as u32 / columns * side;
+                pass.set_viewport(x as f32, y as f32, side as f32, side as f32, 0.0, 1.0);
+                pass.set_scissor_rect(x, y, side, side);
             }
             let mut current = None;
             pass.set_bind_group(0, &bg, &[]);
-            let view_bit = 1 << layer.map_or(ci, |layer| crate::pbr_resources::MAX_CSM_CASCADES + layer as usize);
+            let view_bit = 1u64 << (view_base + ci);
             let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then_some(p.cast_shadows == 2 || p.double_sided);
             for (pkt, count, want_two_sided) in mesh_runs(&self.draws, variant) {
                 let skinned = pkt.skin_mesh.is_some();
@@ -126,7 +128,7 @@ impl ShadowPassNode {
                 drew = true;
                 totals.record(count, alloc.index_count);
                 if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc, count) {
-                    break 'cascades;
+                    break 'views;
                 }
             }
         }
@@ -151,7 +153,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
             reused = self.cascade_count;
         } else {
             self.render_shadow_target(
-                ctx, shadow_view, &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count], self.cascade_count == 4,
+                ctx, shadow_view, &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count],
+                (self.cascade_count == 4).then_some((2, (self.shadow_size / 2).max(1))),
                 "shadow_csm_pass", "shadow_csm_depth", None, &mut totals,
             );
         }
@@ -163,9 +166,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
             if ctx.is_stopped() {
                 break;
             }
-            if let Some(id) = id {
+            let face_count = self.local_face_counts[slot];
+            if let Some(id) = id.filter(|_| face_count != 0) {
                 if self.reuse.locals & (1 << slot) != 0 {
-                    reused += 1;
+                    reused += face_count;
                     continue;
                 }
                 let view = ctx.view(id).expect("local shadow view");
@@ -173,8 +177,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
                 self.render_shadow_target(
                     ctx,
                     view,
-                    std::slice::from_ref(&self.pipelines.local_shadow_vp_bufs[slot]),
-                    false,
+                    &self.pipelines.local_shadow_vp_bufs[slot][..face_count],
+                    (face_count == LOCAL_SHADOW_FACES).then_some((3, self.pipelines._local_shadow_tex.width() / 3)),
                     LOCAL_PASS_LABELS[slot],
                     name,
                     Some(slot as u32),

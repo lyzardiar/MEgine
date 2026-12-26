@@ -1,6 +1,6 @@
 //! Shared URP upload and shadow slot selection for PBR local lights.
 
-use crate::pbr_resources::{GpuLocalLight, MAX_LIGHTS, MAX_LOCAL_SHADOWS};
+use crate::pbr_resources::{GpuLocalLight, LOCAL_SHADOW_FACES, LocalShadowMatrices, MAX_LIGHTS, MAX_LOCAL_SHADOWS};
 use crate::{ExtractedCamera, ExtractedPointLight, ExtractedScene, ExtractedSpotLight, PointLightSource, SpotLight};
 use me_base::{Mat4, Vec3};
 use me_ecs::Entity;
@@ -83,7 +83,7 @@ impl ExtractedScene {
             return UploadBudget;
         };
         if let Some(slot) = entry.slot {
-            return if plan.shadow_matrices[slot].is_some_and(|matrix| matrix.is_finite()) {
+            return if plan.shadow_matrices[slot].iter().all(|matrix| matrix.is_some_and(|matrix| matrix.is_finite())) {
                 Assigned(slot)
             } else { InvalidProjection };
         }
@@ -173,23 +173,30 @@ impl LocalLight<'_> {
         }
     }
 
-    fn shadow_view_projection(self) -> Mat4 {
+    fn shadow_view_projections(self) -> [Option<Mat4>; LOCAL_SHADOW_FACES] {
         match self {
             Self::Point(light, _) => {
-                let view = glam::camera::rh::view::look_to_mat4(light.position, Vec3::NEG_Y, Vec3::Z);
                 let (near, far) = point_shadow_planes(light.range);
-                let fov_degrees = 149.0 - (far - 8.0) * 0.5;
-                let proj = glam::camera::rh::proj::directx::perspective(fov_degrees.to_radians(), 1.0, near, far);
-                proj * view
+                // Leave room for PCF taps at the 90° face boundaries.
+                let proj = glam::camera::rh::proj::directx::perspective(92.0f32.to_radians(), 1.0, near, far);
+                [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z].map(|direction| {
+                    let up = if direction.y == 0.0 { Vec3::Y } else { Vec3::Z };
+                    let view = glam::camera::rh::view::look_to_mat4(light.position, direction, up);
+                    Some(proj * view)
+                })
             }
-            Self::Spot(spot) => spot_shadow_view_projection(*spot),
+            Self::Spot(spot) => {
+                let mut matrices = [None; LOCAL_SHADOW_FACES];
+                matrices[0] = Some(spot_shadow_view_projection(*spot));
+                matrices
+            }
         }
     }
 }
 
 fn point_shadow_planes(range: f32) -> (f32, f32) {
-    let far = range.clamp(8.0, 22.0);
-    (far * 0.025, far)
+    let far = range.max(8.0);
+    (far.min(22.0) * 0.025, far)
 }
 
 fn cone_parameters(light: SpotLight) -> (f32, f32) {
@@ -260,7 +267,7 @@ struct SelectedLight<'a> {
 
 pub(crate) struct LocalLightPlan<'a> {
     lights: Vec<SelectedLight<'a>>,
-    pub(crate) shadow_matrices: [Option<Mat4>; MAX_LOCAL_SHADOWS],
+    pub(crate) shadow_matrices: LocalShadowMatrices,
 }
 
 impl<'a> LocalLightPlan<'a> {
@@ -286,7 +293,7 @@ impl<'a> LocalLightPlan<'a> {
 
         let mut plan = Self {
             lights: lights.into_iter().map(|light| SelectedLight { light, slot: None }).collect(),
-            shadow_matrices: [None; MAX_LOCAL_SHADOWS],
+            shadow_matrices: [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
         };
         if !additional_shadows { return plan; }
 
@@ -315,7 +322,7 @@ impl<'a> LocalLightPlan<'a> {
                 chosen_points.push(light.position());
             }
             entry.slot = Some(slot);
-            plan.shadow_matrices[slot] = Some(light.shadow_view_projection());
+            plan.shadow_matrices[slot] = light.shadow_view_projections();
             slot += 1;
             if slot == MAX_LOCAL_SHADOWS { break; }
         }

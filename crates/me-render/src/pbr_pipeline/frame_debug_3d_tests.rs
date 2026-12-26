@@ -8,6 +8,14 @@ mod particles_3d;
 
 const SIZE: [u32; 2] = [96, 64];
 
+fn downward_test_spot() -> crate::ExtractedSpotLight {
+    crate::ExtractedSpotLight {
+        entity: me_ecs::Entity::PLACEHOLDER, hierarchy_order: 0, position: Vec3::Y * 3.0, direction: Vec3::NEG_Y,
+        light: crate::SpotLight { color: [1.0; 3], intensity: 6.0, range: 10.0, inner_angle_deg: 148.0, outer_angle_deg: 148.0,
+            shadow_near: 0.25, ..Default::default() },
+    }
+}
+
 #[derive(Default)]
 struct Trace<'a> {
     passes_only: bool,
@@ -183,9 +191,9 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     scene.pipeline.additional_light_shadows = true;
     scene.env.bloom_enabled = true;
     scene.dir_light = Some(ExtractedDirLight { source: None, cast_shadows: true, direction: Vec3::new(-0.5, -1.0, -0.5).normalize(), color: Vec3::ONE, intensity: 3.0 });
-    // The material preview has two fill lights. This trace needs exactly one local shadow.
+    // Keep the local trace to one depth view so its draw steps are independent of cube-face ordering.
     scene.point_lights.clear();
-    scene.point_lights.push(ExtractedPointLight { position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0 });
+    scene.spot_lights.push(downward_test_spot());
     let mut transparent = scene.draws[0];
     transparent.render_flags[3] = 1.0;
     transparent.base_color[3] = 0.5;
@@ -266,7 +274,7 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     assert!(!capture_editor_overlay(1, 1, true));
 
     scene.draws.clear();
-    scene.point_lights.clear();
+    scene.spot_lights.clear();
     let mut empty = Trace { limit: Some(1), ..Default::default() };
     renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut empty));
     assert_eq!(empty.passes.last().unwrap().0, "forward_pbr_pass");
@@ -284,9 +292,7 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
     let mut scene = ExtractedScene::material_preview(None, SIZE[0] as f32 / SIZE[1] as f32);
     scene.pipeline.additional_light_shadows = true;
     scene.point_lights.clear();
-    scene.point_lights.push(ExtractedPointLight {
-        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0,
-    });
+    scene.spot_lights.push(downward_test_spot());
 
     for cast_shadows in [true, false, true] {
         scene.dir_light.as_mut().unwrap().cast_shadows = cast_shadows;
@@ -318,7 +324,7 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
     assert_eq!((stats.shadow_draws, stats.shadow_instances, stats.culled_shadow_instances), (2, 3, 3));
     assert_eq!(stats.culled_meshes, 0, "shadow-only draws are not camera candidates");
     let ids: Vec<_> = trace.events.iter().filter(|e| e.stage == "shadow_caster").map(|e| e.mesh.unwrap().obj_idx).collect();
-    assert_eq!(ids, [0, 1, 0], "the sun sees two casters, the local light only sees the first");
+    assert_eq!(ids, [0, 1, 0], "the sun sees two casters, the downward spotlight only sees the first");
 }
 
 #[test]
@@ -448,6 +454,67 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
 }
 
 #[test]
+fn point_shadow_six_faces_darkens_only_occluded_receiver_pixels() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.pipeline.additional_light_shadows = true;
+    scene.pipeline.fallback_directional_light = false;
+    scene.pipeline.anti_aliasing = crate::pipeline_asset::AntiAliasingMode::Disabled;
+    scene.env.ssao_enabled = false;
+    scene.env.ibl_intensity = 0.0;
+    scene.dir_light = None;
+    let mut world = me_ecs::World::new();
+    scene.point_lights = vec![ExtractedPointLight { position: Vec3::ZERO, range: 10.0, color: Vec3::ONE, intensity: 24.0 }];
+    scene.point_light_sources = vec![crate::PointLightSource { entity: world.spawn_empty().id(), hierarchy_order: 0, cast_shadows: true }];
+
+    let mut receiver = scene.draws[0];
+    receiver.entity = world.spawn_empty().id();
+    receiver.mesh_id = 0;
+    receiver.dynamic_occlusion = false;
+    receiver.render_flags[0] = 1.0;
+    receiver.render_flags[2] = crate::ShadowCastingMode::Off as u8 as f32;
+    let mut caster = receiver;
+    caster.entity = world.spawn_empty().id();
+    caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
+
+    let mean_green = |pixels: &[u8], x: u32| {
+        let mut sum = 0u32;
+        for y in (SIZE[1] / 2 - 2)..=(SIZE[1] / 2 + 2) {
+            for x in (x - 2)..=(x + 2) {
+                sum += u32::from(pixels[((y * SIZE[0] + x) * 4 + 1) as usize]);
+            }
+        }
+        sum as f32 / 25.0
+    };
+
+    for (direction, up) in [(Vec3::X, Vec3::Y), (Vec3::NEG_X, Vec3::Y), (Vec3::Y, Vec3::Z),
+        (Vec3::NEG_Y, Vec3::Z), (Vec3::Z, Vec3::Y), (Vec3::NEG_Z, Vec3::Y)] {
+        scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, direction, up, 1.3, 1.5);
+        // The caster covers the center ray. The offset patch still sees the light.
+        receiver.model = Mat4::from_translation(direction * 4.0) * Mat4::from_scale(Vec3::splat(4.0) - direction.abs() * 3.8);
+        caster.model = Mat4::from_translation(direction * 2.0) * Mat4::from_scale(Vec3::splat(0.75));
+        scene.draws = vec![receiver, caster];
+        scene.point_light_sources[0].cast_shadows = true;
+        let shadowed = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+        assert_eq!((shadowed.local_lights_uploaded, shadowed.shadow_instances), (1, 1), "{direction:?} caster must be submitted to only one face");
+        let shadowed = output.readback_rgba8(&gpu).unwrap();
+
+        scene.point_light_sources[0].cast_shadows = false;
+        let lit = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+        assert_eq!((lit.local_lights_uploaded, lit.shadow_draws), (1, 0));
+        let lit = output.readback_rgba8(&gpu).unwrap();
+        let center = SIZE[0] / 2;
+        let control = center + 30;
+        assert!(mean_green(&lit, center) - mean_green(&shadowed, center) > 12.0, "{direction:?} receiver center must show a cast shadow");
+        assert!(mean_green(&lit, control) > 20.0, "{direction:?} control must receive the light");
+        assert!((mean_green(&lit, control) - mean_green(&shadowed, control)).abs() < 3.0, "{direction:?} unoccluded control must stay lit");
+    }
+}
+
+#[test]
 fn static_shadows_reuse_only_live_unchanged_depth_views() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
@@ -466,16 +533,16 @@ fn static_shadows_reuse_only_live_unchanged_depth_views() {
     let baseline = output.readback_rgba8(&gpu).unwrap();
     let mut timing = Trace { passes_only: true, ..Default::default() };
     let stats = renderer.render_urp_frame(&scene, target(), None, Some(&mut timing)).unwrap().unwrap();
-    assert_eq!((stats.shadow_draws, stats.shadow_instances, stats.reused_shadow_views), (0, 0, 2));
+    assert_eq!((stats.shadow_draws, stats.shadow_instances, stats.reused_shadow_views), (0, 0, 7));
     assert!(!timing.passes.iter().any(|(label, _)| label.starts_with("shadow_")));
     assert!(baseline == output.readback_rgba8(&gpu).unwrap());
 
     scene.point_lights[0].position.x += 0.5;
     assert_eq!(render(&mut renderer, &scene), (1, 1));
     scene.dir_light.as_mut().unwrap().direction = Vec3::new(0.8, -1.0, -0.5).normalize();
-    assert_eq!(render(&mut renderer, &scene), (1, 1));
+    assert_eq!(render(&mut renderer, &scene), (1, 6));
     scene.draws[0].base_color[0] *= 0.5;
-    assert_eq!(render(&mut renderer, &scene), (0, 2), "opaque color changes cannot affect shadow depth");
+    assert_eq!(render(&mut renderer, &scene), (0, 7), "opaque color changes cannot affect shadow depth");
     scene.draws[0].model = Mat4::from_translation(Vec3::X * 0.1) * scene.draws[0].model;
     assert_eq!(render(&mut renderer, &scene), (2, 0));
     scene.draws[0].tex_extra[2] = 0.5;
@@ -484,10 +551,10 @@ fn static_shadows_reuse_only_live_unchanged_depth_views() {
     assert_eq!(render(&mut renderer, &scene), (2, 0));
     scene.draws[0].base_color[3] = 0.25;
     assert_eq!(render(&mut renderer, &scene), (2, 0));
-    assert_eq!(render(&mut renderer, &scene), (0, 2));
+    assert_eq!(render(&mut renderer, &scene), (0, 7));
 
     renderer.pool.clear();
-    assert_eq!(render(&mut renderer, &scene), (1, 1), "only the transient atlas was replaced");
+    assert_eq!(render(&mut renderer, &scene), (1, 6), "only the transient atlas was replaced");
     renderer.release_frame_targets();
     assert_eq!(render(&mut renderer, &scene), (2, 0));
     renderer.clear_custom_assets();
@@ -497,8 +564,8 @@ fn static_shadows_reuse_only_live_unchanged_depth_views() {
     assert_eq!(replay.events[0].stage, "shadow_caster");
     assert_eq!(render(&mut renderer, &scene), (2, 0), "never cache an interrupted debug replay");
     scene.set_preview_skin_palette(&[]);
-    assert_eq!(render(&mut renderer, &scene), (2, 0));
-    assert_eq!(render(&mut renderer, &scene), (2, 0), "skin fallback is not a static caster");
+    assert_eq!(render(&mut renderer, &scene), (7, 0));
+    assert_eq!(render(&mut renderer, &scene), (7, 0), "skin fallback is not a static caster");
 }
 
 #[test]

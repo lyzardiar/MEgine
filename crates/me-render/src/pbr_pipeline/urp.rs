@@ -7,7 +7,7 @@ use crate::passes::{
 };
 use crate::pbr_resources::{
     FrameGlobals, GpuDrawObject, ShadowPassUniform, MAX_DRAWS,
-    MAX_LOCAL_SHADOWS, SHADOW_SIZE_SW,
+    LocalShadowMatrices, SHADOW_SIZE_SW,
 };
 use crate::pipeline_asset::{AnisotropicMode, AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
@@ -224,13 +224,18 @@ impl SceneRenderer {
 
         let local_lights = (!overdraw).then(|| crate::local_lights::LocalLightPlan::for_camera(scene, camera));
         let gpu_lights = local_lights.as_ref().map(|lights| lights.gpu_lights()).unwrap_or_default();
-        let local_shadow_matrices = local_lights.as_ref().map_or(&[None; MAX_LOCAL_SHADOWS], |lights| &lights.shadow_matrices);
-        let mut local_vps = [me_base::Mat4::IDENTITY.to_cols_array_2d(); MAX_LOCAL_SHADOWS];
-        for (slot, vp) in local_shadow_matrices.iter().enumerate() {
-            let Some(vp) = vp else { continue };
-            local_vps[slot] = vp.to_cols_array_2d();
-            self.gpu.queue.write_buffer(&pipelines.local_shadow_vp_bufs[slot], 0, bytemuck::bytes_of(&ShadowPassUniform { light_vp: local_vps[slot] }));
-        }
+        const NO_LOCAL_SHADOWS: LocalShadowMatrices = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        let local_shadow_matrices = local_lights.as_ref().map_or(&NO_LOCAL_SHADOWS, |lights| &lights.shadow_matrices);
+        let mut local_vps = [[[[0.0; 4]; 4]; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        let local_face_counts = std::array::from_fn(|slot| {
+            let faces = &local_shadow_matrices[slot];
+            let mut count = 0;
+            for vp in faces.iter().map_while(Option::as_ref) {
+                local_vps[slot][count] = vp.to_cols_array_2d();
+                count += 1;
+            }
+            count
+        });
 
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
         let particles = if unfiltered_debug { None } else {
@@ -436,6 +441,14 @@ impl SceneRenderer {
             self.shadow_cache.prepare(&packets, &gpu_objs, &csm, local_shadow_matrices, &self.material_layers,
                 self.textures.albedo_count(), urp.anisotropic_filtering)
         };
+        // Each local layer is cleared as a unit. Reused layers need no per-face buffer writes.
+        for (slot, &count) in local_face_counts.iter().enumerate() {
+            if reuse.locals & (1 << slot) != 0 { continue; }
+            for face in 0..count {
+                let vp = ShadowPassUniform { light_vp: local_vps[slot][face] };
+                self.gpu.queue.write_buffer(&pipelines.local_shadow_vp_bufs[slot][face], 0, bytemuck::bytes_of(&vp));
+            }
+        }
         let packets_arc = Arc::new(packets);
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
@@ -520,7 +533,7 @@ impl SceneRenderer {
             "shadow_local_depth[4]", "shadow_local_depth[5]", "shadow_local_depth[6]", "shadow_local_depth[7]",
         ];
         let local_shadow_ids = std::array::from_fn(|slot| {
-            local_shadow_matrices[slot]?;
+            if local_face_counts[slot] == 0 { return None; }
             let view = &pipelines.local_shadow_layer_views[slot];
             let id = import_view(view, LOCAL_DEPTH_LABELS[slot]);
             ext.insert(id, view);
@@ -558,6 +571,7 @@ impl SceneRenderer {
                 cascade_count: csm.cascade_count,
                 shadow_size,
                 local_shadow_ids,
+                local_face_counts,
             }),
             &shadow_access,
         );

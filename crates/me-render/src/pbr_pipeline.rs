@@ -4,7 +4,7 @@
 
 use crate::extract::ExtractedScene;
 use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
-use crate::pbr_resources::SharedPipelines;
+use crate::pbr_resources::{SharedPipelines, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
 use crate::skinning_3d::SkinPaletteBuffer;
 use crate::primitives::{builtin_meshes, extract_wireframe_indices, MeshMetadata};
 use crate::textures::MaterialTextureBank;
@@ -36,7 +36,7 @@ pub(crate) struct BloomMipPyramid {
     views: [wgpu::TextureView; 4],
 }
 
-const MAX_SHADOW_BG_CACHE: usize = 16;
+const MAX_SHADOW_BG_CACHE: usize = MAX_CSM_CASCADES + MAX_LOCAL_SHADOWS * LOCAL_SHADOW_FACES;
 const MAX_FORWARD_BG_CACHE: usize = 2;
 const MAX_SSAO_BG_CACHE: usize = 2;
 const MAX_POST_BG_CACHE: usize = 2;

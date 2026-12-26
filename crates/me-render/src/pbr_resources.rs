@@ -14,6 +14,8 @@ use me_gpu::{wgpu, GpuDevice};
 pub(crate) const MAX_LIGHTS: usize = 256;
 pub(crate) const MAX_DRAWS: usize = 16_384;
 pub(crate) const MAX_LOCAL_SHADOWS: usize = 8;
+pub(crate) const LOCAL_SHADOW_FACES: usize = 6;
+pub(crate) type LocalShadowMatrices = [[Option<me_base::Mat4>; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
 pub(crate) const MAX_CSM_CASCADES: usize = 4;
 pub(crate) const SHADOW_SIZE_SW: u32 = 1024;
 pub(crate) const LOCAL_SHADOW_SIZE_HW: u32 = 1024;
@@ -40,7 +42,7 @@ pub(crate) struct FrameGlobals {
     pub(crate) params: [u32; 4],
     pub(crate) urp_params: [f32; 4],
     pub(crate) urp_extra: [f32; 4],
-    pub(crate) local_shadow_vp: [[[f32; 4]; 4]; MAX_LOCAL_SHADOWS],
+    pub(crate) local_shadow_vp: [[[[f32; 4]; 4]; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
     pub(crate) clear_srgb: [f32; 4],
     pub(crate) csm_vp: [[[f32; 4]; 4]; 3],
     pub(crate) csm_splits: [f32; 4],
@@ -138,7 +140,7 @@ pub(crate) struct SharedPipelines {
     pub(crate) objects_buf: wgpu::Buffer,
     pub(crate) lights_buf: wgpu::Buffer,
     pub(crate) dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES],
-    pub(crate) local_shadow_vp_bufs: [wgpu::Buffer; MAX_LOCAL_SHADOWS],
+    pub(crate) local_shadow_vp_bufs: [[wgpu::Buffer; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
     pub(crate) _local_shadow_tex: wgpu::Texture,
     pub(crate) local_shadow_array_view: wgpu::TextureView,
     pub(crate) local_shadow_layer_views: [wgpu::TextureView; MAX_LOCAL_SHADOWS],
@@ -256,8 +258,9 @@ impl SharedPipelines {
         };
         let dir_shadow_vp_bufs: [wgpu::Buffer; MAX_CSM_CASCADES] =
             std::array::from_fn(|i| make_vp_buf(&format!("me-render-dir-shadow-vp{i}")));
-        let local_shadow_vp_bufs: [wgpu::Buffer; MAX_LOCAL_SHADOWS] =
-            std::array::from_fn(|i| make_vp_buf(&format!("me-render-local-shadow-vp{i}")));
+        let local_shadow_vp_bufs = std::array::from_fn(|slot| {
+            std::array::from_fn(|face| make_vp_buf(&format!("me-render-local-shadow-vp{slot}-{face}")))
+        });
         let local_sh_size = if gpu.caps.is_software { LOCAL_SHADOW_SIZE_SW } else { LOCAL_SHADOW_SIZE_HW };
         let local_shadow_tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-render-local-shadow-array"),
