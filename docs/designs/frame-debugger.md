@@ -51,7 +51,7 @@
 
 2. **路径 B —— 3D URP 及 3D+2D 混合路径（`!pure_ortho`）**：
    - **`submit_index = 0`（编码器 `"me-render-frame-encoder"`，由 `RenderGraph::compile` 拓扑序驱动）**：
-     1) 节点 `"shadow_csm"`：依次包含主光 `"shadow_csm_pass"` 与各激活局部光源 `"shadow_local_pass[slot]"`。若某阴影 Pass 无投影网格，记录 1 条 `ClearPass`（深度清 `1.0`）；否则按 `self.draws` 顺序对每个投射阴影的不透明网格在 `pass.draw_indexed(0..index_count, 0, obj_idx..obj_idx+1)` 处记录 1 条 `DrawIndexed` 事件（记录单／双面阴影管线切换）。
+     1) 节点 `"shadow_csm"` 包含主光 `"shadow_csm_pass"` 和各局部阴影槽的 `"shadow_local_pass[slot]"`。点光的六面共用该槽的一层深度附件和一个 Pass。每次实际的 `draw_indexed` 提交各记录一条 `DrawIndexed`，同一投影网格可在多个面各提交一次。没有网格提交的清深度 Pass 记录一条 `ClearPass`。
      2) 节点 `"forward_pbr"`（Pass `"forward_pbr_pass"`）：若场景无可见网格则记 1 条 `ClearPass`；否则严格按代码执行顺序依次记录：① 全部**不透明／Alpha Cutout 网格**的 `DrawIndexed`（`stage_tag = "pbr_opaque"`）→ ② 全部**半透明网格**的 `DrawIndexed`（`stage_tag = "pbr_transparent"`）→ ③ 调试线框模式下的线框 `DrawIndexed`（`stage_tag = "wireframe"`）。
      3) 节点 `"ssao_half"`（Pass `"ssao_half_pass"`）：记录 1 条全屏三角形 `Draw(0..3, 0..1)`。
      4) 节点 `"ssao_blur"`（Pass `"ssao_blur_pass"`）：记录 1 条全屏三角形 `Draw(0..3, 0..1)`。
@@ -206,8 +206,15 @@ if ($LASTEXITCODE -ne 0) { throw "player 2d step0 failed" }
     Tee-Object -FilePath "$proof/player-2d-sprites.log"
 if ($LASTEXITCODE -ne 0) { throw "player 2d sprites step failed" }
 
-# 4) Player 夹具二（内置 3D URP 场景：0..=2 主光阴影 + 3..=5 点光局部阴影 -> Step 6 为 forward_pbr 首网格 + 无硬件计时标志）
-& $player --width 1280 --height 720 --frame-debug-capture "$proof/player-3d-no-ts" --replay-step 6 --no-gpu-timestamps |
+# 4) Player 内置 3D URP 夹具。先捕获完整帧，再重放 Forward Pass 的首个网格事件。
+& $player --width 1280 --height 720 --frame-debug-capture "$proof/player-3d-no-ts-full" --no-gpu-timestamps
+if ($LASTEXITCODE -ne 0) { throw "player 3d no-ts capture failed" }
+$report = Get-Content -LiteralPath "$proof/player-3d-no-ts-full/report.ron" -Encoding UTF8 -Raw
+if ($report -notmatch '(?s)pass_label:\s*"forward_pbr_pass",(?:(?!pass_label:).)*?event_range:\s*\(\s*(\d+)\s*,') {
+    throw "forward_pbr_pass event range missing"
+}
+$forwardStep = [uint32]$Matches[1]
+& $player --width 1280 --height 720 --frame-debug-capture "$proof/player-3d-no-ts" --replay-step $forwardStep --no-gpu-timestamps |
     Tee-Object -FilePath "$proof/player-3d-no-ts.log"
 if ($LASTEXITCODE -ne 0) { throw "player 3d no-ts failed" }
 ```

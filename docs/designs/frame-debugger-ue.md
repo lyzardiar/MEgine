@@ -224,8 +224,16 @@ $canvasScene = 'assets/canvas-2d-mvp/scenes/Main.mscene.ron'
 & $player --project . --scene $canvasScene --width 1280 --height 720 --frame-debug-capture "$proof/player-2d-step0" --replay-step 0
 & $player --project . --scene $canvasScene --width 1280 --height 720 --frame-debug-capture "$proof/player-2d-sprites" --replay-step 1
 
-# 5. Player 3D URP 截断 + 无硬件计时组合核验
-& $player --width 1280 --height 720 --frame-debug-capture "$proof/player-3d-no-ts" --replay-step 6 --no-gpu-timestamps
+# 5. Player 3D URP 截断与无硬件计时核验。先捕获完整帧，再重放 Forward Pass 的首个网格事件。
+& $player --width 1280 --height 720 --frame-debug-capture "$proof/player-3d-no-ts-full" --no-gpu-timestamps
+if ($LASTEXITCODE -ne 0) { throw "player 3d no-ts capture failed" }
+$report = Get-Content -LiteralPath "$proof/player-3d-no-ts-full/report.ron" -Encoding UTF8 -Raw
+if ($report -notmatch '(?s)pass_label:\s*"forward_pbr_pass",(?:(?!pass_label:).)*?event_range:\s*\(\s*(\d+)\s*,') {
+    throw "forward_pbr_pass event range missing"
+}
+$forwardStep = [uint32]$Matches[1]
+& $player --width 1280 --height 720 --frame-debug-capture "$proof/player-3d-no-ts" --replay-step $forwardStep --no-gpu-timestamps
+if ($LASTEXITCODE -ne 0) { throw "player 3d no-ts replay failed" }
 ```
 
 ### 5.2 实现后界面审核逐项检查表 (`FD-01 ~ FD-12`)

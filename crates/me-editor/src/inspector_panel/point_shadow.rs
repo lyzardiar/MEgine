@@ -44,7 +44,7 @@ pub(super) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &App, state: &Edito
     for (id, label, color, font) in [
         ("PointShadowHeading", "Scene shadow plan", pk::MUTED, FontKind::SansSemibold),
         ("PointShadowStatus", &status, if assigned { pk::OK } else { pk::HI }, FontKind::Sans),
-        ("PointShadowProjection", "Downward projection", pk::MUTED, FontKind::Sans),
+        ("PointShadowProjection", "Six-face projection", pk::MUTED, FontKind::Sans),
     ] {
         let row = kit::row(tree, format!("{id}Row"), 16.0, 0.0, [0.0, 0.0]);
         let text = kit::text_grow(tree, id, label, 11.0, color, font);
@@ -100,6 +100,7 @@ mod tests {
         let root = tree.spawn("Fixture", WidgetKind::Panel, UiStyle { direction: FlexDir::Column, width: Some(200.0), height: Some(160.0), ..Default::default() });
         tree.set_root(root);
         draw(&mut tree, root, &app, &state, entity);
+        assert!(tree.iter().any(|(_, node)| node.name == "PointShadowProjection" && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "Six-face projection")));
         tree.compute_layout(200.0, 160.0);
         let btn = find_named_rect(&tree, SETTINGS).unwrap();
         let [x, y] = [btn.x + btn.width * 0.5, btn.y + btn.height * 0.5];
