@@ -38,7 +38,7 @@ input,select,textarea { min-width:0; width:100%; padding-inline:9px; color:var(-
 textarea { display:block; resize:vertical; margin:0 0 10px; line-height:1.6 }
 input::placeholder,textarea::placeholder { color:#9fb1b8 }
 #editor { padding-block:16px; border-bottom:1px solid var(--line) }
-#error { margin-top:12px; color:var(--warn); overflow-wrap:anywhere }
+#error,#baseWarning { margin-top:12px; color:var(--warn); overflow-wrap:anywhere }
 #pin { margin-left:auto }
 #importBar { padding:16px 0; border-bottom:1px solid var(--line) }
 .hint { padding-left:5px }
@@ -83,13 +83,16 @@ dd { text-align:right; font-weight:600 }
 ul { list-style:none; padding:4px 0 0; color:#b4c8f3; font-size:13px }
 li { margin-block:5px; overflow-wrap:anywhere }
 .grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px }
+@media(min-width:780px) {
+  .grid { grid-template-columns:1.3fr 1.1fr .8fr .9fr }
+}
 label input,label select { display:block; margin-top:5px; font-size:14px }
 #tradeHint,#manual p { margin-block:12px }
-#statList { display:flex; flex-wrap:wrap; gap:8px 16px }
-#statList:not(:empty) { margin-top:14px }
-#statList label { display:flex; align-items:center; gap:7px; color:var(--text) }
-#statList input { width:68px; min-height:28px; margin:0; padding:2px 5px }
-#statList [type=checkbox] { width:16px; accent-color:var(--teal) }
+.limits { display:flex; flex-wrap:wrap; gap:8px 16px }
+.limits:not(:empty) { margin-top:14px }
+.limits label { display:flex; align-items:center; gap:7px; color:var(--text) }
+.limits input { width:68px; min-height:28px; margin:0; padding:2px 5px }
+.limits [type=checkbox] { width:16px; accent-color:var(--teal) }
 #results,#manualResults { margin-top:14px; overflow-wrap:anywhere }
 summary { color:var(--mute); padding-block:12px; border-top:1px solid var(--line) }
 details { margin-top:18px }

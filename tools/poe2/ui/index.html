@@ -57,8 +57,11 @@
           <label>价格通货<select id="currency"><option value="">全部通货</option></select></label>
           <label>伤害筛选<select id="metric"><option value="dps">总 DPS</option><option value="pdps">物理 DPS</option><option value="edps">元素 DPS</option></select></label>
           <label>最低 DPS<input type="number" min="0.01" step="any" id="min" placeholder="不限"></label>
+          <label>腐化状态<select id="corrupted"><option value="">不限</option><option value="true">已腐化</option><option value="false">未腐化</option></select></label>
         </div>
-        <div id="statList"></div>
+        <p id="baseWarning" hidden>国服目录没有匹配的底材，请从下拉列表选择国服名称。</p>
+        <div id="panelList" class="limits"></div>
+        <div id="statList" class="limits"></div>
         <p id="tradeHint"></p>
         <div class="line"><button id="search" class="primary">查询挂单</button><button id="external" type="button">网页市集</button><button class="flat" id="restore" type="button">重填装备条件</button></div>
       </form>

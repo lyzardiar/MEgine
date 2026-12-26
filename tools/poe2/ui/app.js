@@ -111,7 +111,7 @@ $('compare').onclick = () => { baseline = current; drawGear(); };
 $('forget').onclick = () => { baseline = null; drawGear(); };
 
 const damageNames = {physical:'物理',elemental:'元素',chaos:'混沌'};
-const propNames = {aps:'每秒攻击次数',crit:'暴击几率',ar:'护甲',ev:'闪避值',es:'能量护盾',spirit:'精魂',ilvl:'物品等级'};
+const propNames = {...panelNames,ilvl:'物品等级'};
 function row(table, cells, heading=false, cls='') {
   const tr = element('tr',null,cls);
   for (const cell of cells) tr.append(element(heading?'th':'td',cell));
@@ -154,7 +154,7 @@ function drawGear() {
         bar.style.flex = d.mean;
         track.append(bar);
       }
-      row(table,[damageNames[d.key], d.low + ' – ' + d.high, formatNumber(d.mean), d.dps == null ? '—' : formatNumber(d.dps)],false,d.key);
+      row(table,[damageNames[d.key], formatNumber(d.low) + ' – ' + formatNumber(d.high), formatNumber(d.mean), d.dps == null ? '—' : formatNumber(d.dps)],false,d.key);
     }
     panel.append(track,table);
   }
@@ -162,7 +162,7 @@ function drawGear() {
     damage.length ? '缺少有效的每秒攻击次数，无法计算 DPS。请检查装备文本。' : '这件物品没有攻击伤害面板，可直接按底材、稀有度和词缀查价。';
   $('properties').replaceChildren();
   for (const [key,label] of Object.entries(propNames)) {
-    if (stats[key] != null) $('properties').append(element('dt',label),element('dd',formatNumber(stats[key]) + (key === 'crit' ? '%' : '')));
+    if (stats[key] != null) $('properties').append(element('dt',label),element('dd',formatNumber(stats[key]) + (units[key] || '')));
   }
   if (!$('properties').children.length) $('properties').append(element('dt','未识别到面板属性'));
   $('mods').replaceChildren(...mods.map(mod => element('li',mod)));
@@ -210,8 +210,10 @@ function applyData(cmd, data) {
       $('base').value = tradeIdentity(current,bases).type;
       resetPrices();
     }
+    checkBase();
   } else if (cmd === 'stats') {
     statMap = statIndex(groups);
+    if ($('statList').querySelector(':checked')) resetPrices();
     drawStats();
   }
 }
@@ -224,9 +226,13 @@ function setSeasons(ids) {
     if (val('league') !== league) { $('league').value = league; resetPrices(); }
   }
 }
-function drawStats() {
-  $('statList').replaceChildren();
-  for (const {id,text,min} of matchStats(current.mods,statMap,current.damage.length > 0)) {
+function checkBase() {
+  $('baseWarning').hidden = !bases.length || !val('base') || bases.includes(val('base'));
+}
+function drawLimits(container, rows) {
+  $(container).replaceChildren();
+  for (const {id,text,min} of rows) {
+    const upper = id === 'reload_time';
     const label = element('label');
     const check = element('input');
     check.type = 'checkbox';
@@ -237,11 +243,15 @@ function drawStats() {
     value.step = 'any';
     value.disabled = true;
     value.value = min;
-    value.setAttribute('aria-label',text + ' 下限');
+    value.setAttribute('aria-label',text + (upper ? ' 上限' : ' 下限'));
     check.onchange = () => { value.disabled = !check.checked; };
-    label.append(check,element('span',text + ' ≥'),value);
-    $('statList').append(label);
+    label.append(check,element('span',text + (upper ? ' ≤' : ' ≥')),value);
+    if (units[id]) label.append(units[id]);
+    $(container).append(label);
   }
+}
+function drawStats() {
+  drawLimits('statList',matchStats(current.mods,statMap,current.damage.length > 0));
 }
 
 function resetPrices() {
@@ -259,18 +269,22 @@ function fillTrade() {
   $('base').value = identity.type;
   $('unique').value = identity.name;
   $('rarity').value = identity.rarity;
+  $('corrupted').value = current.corrupted ? 'true' : '';
   $('uniqueField').hidden = identity.rarity !== 'unique';
   $('metric').value = 'dps';
+  checkBase();
   suggestMin();
+  drawLimits('panelList',Object.entries(panelNames).filter(([id]) => current.stats[id] > 0).map(([id,text]) => ({id,text,min:current.stats[id]})));
   drawStats();
   $('prices').value = '';
   resetPrices();
-  $('tradeHint').textContent = (isSample ? '当前为示例装备。' : '') + (val('min') ? '默认下限取武器 DPS 的 90%，可改或清空。' : '') + '仅查即时购买挂单。勾选词缀可缩小范围。';
+  $('tradeHint').textContent = (isSample ? '当前为示例装备。' : '') + (val('min') ? '默认下限取武器 DPS 的 90%，可改或清空。' : '') + '仅查立即购买挂单。勾选属性或词缀后可调整数值。';
 }
 function conditions() {
   const league = val('league');
-  const stats = [...$('statList').querySelectorAll(':checked')].map(input => ({id:input.value,min:input.parentElement.lastElementChild.value}));
-  const body = tradeQuery({type:val('base'), name:val('rarity') === 'unique' ? val('unique') : '', rarity:val('rarity'), metric:val('metric'), min:val('min'), currency:val('currency'),stats});
+  const limits = (id,key) => [...$(id).querySelectorAll(':checked')].map(input => ({id:input.value,[key]:input.parentElement.querySelector('input[type=number]').value}));
+  const body = tradeQuery({type:val('base'), name:val('rarity') === 'unique' ? val('unique') : '', rarity:val('rarity'), metric:val('metric'), min:val('min'), currency:val('currency'),
+    corrupted:val('corrupted'),panel:limits('panelList','value'),stats:limits('statList','min')});
   const url = tradeUrl(league,body);
   save('league',league);
   return {league,body,url};
@@ -294,15 +308,18 @@ function showQuote(result) {
     showPrices(box,result.prices);
     box.append(link('查看本次市集结果',tradeUrl(val('league'),null,result.id)));
   }
+  if (view === 'trade') box.scrollIntoView({block:'nearest'});
 }
 for (const [key,text] of Object.entries(rarityNames)) option('rarity',text,key);
 for (const [key,text] of Object.entries(currencies)) option('currency',text,key);
 $('league').oninput = () => { leagueChanged = true; $('prices').value = ''; };
+$('base').oninput = checkBase;
 $('filters').oninput = resetPrices;
 $('rarity').onchange = () => { $('uniqueField').hidden = val('rarity') !== 'unique'; };
 $('unique').onchange = () => {
   const item = uniques.find(u => u.name === val('unique'));
   if (item && !uniques.some(u => u.name === item.name && u.type === val('base'))) $('base').value = item.type;
+  checkBase();
 };
 $('metric').onchange = suggestMin;
 $('restore').onclick = fillTrade;
@@ -330,6 +347,7 @@ $('aggregate').onclick = () => {
   const box = $('manualResults');
   box.replaceChildren(element('p','手动报价 · ' + val('league')));
   showPrices(box,parsePrices(val('prices')));
+  box.scrollIntoView({block:'nearest'});
 };
 
 function drawGuides() {

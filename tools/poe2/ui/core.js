@@ -12,24 +12,29 @@ const fields = {
   chaos: ['混沌伤害', '混沌傷害', 'chaos damage'],
   aps: ['每秒攻击次数', '每秒攻击速度', '每秒攻擊次數', '每秒攻击', '每秒攻擊', 'attacks per second'],
   crit: ['暴击几率', '暴击率', '暴擊率', '暴擊機率', 'critical strike chance', 'critical hit chance'],
+  reload_time: ['装填时间', '裝填時間', 'reload time'],
   ilvl: ['物品等级', '物品等級', 'item level'],
   ar: ['护甲', '护甲值', '護甲', 'armour'],
   ev: ['闪避', '闪避值', '閃避值', 'evasion rating'],
   es: ['能量护盾', '能量護盾', 'energy shield'],
+  ward: ['符文结界', '符文結界', 'ward'],
+  block: ['格挡几率', '格挡率', '格擋率', '格擋機率', 'chance to block', 'block chance'],
   spirit: ['精魂', 'spirit']
 };
+const panelNames = {aps:'每秒攻击次数',crit:'暴击几率',reload_time:'装填时间',ar:'护甲',ev:'闪避值',es:'能量护盾',ward:'符文结界',block:'格挡几率',spirit:'精魂'};
+const units = {crit:'%',block:'%',reload_time:'秒'};
 const labels = new Map(Object.entries(fields).flatMap(([key, names]) => names.map(n => [n, key])));
 const rangeKeys = ['physical','elemental','fire','cold','lightning','chaos'];
 const formatNumber = n => Number(n.toFixed(2)).toString();
 
 function parseItem(raw) {
   if (!raw || raw.length > 24000) throw Error('请粘贴一件装备的完整说明。');
-  const text = raw.normalize('NFKC').replace(/\r/g,'').replace(/<<[^>\n]+>>/g,'').trim();
+  const text = raw.normalize('NFKC').replace(/\r\n?/g,'\n').replace(/<<[^>\n]+>>/g,'').trim();
   const blocks = text.split(/^\s*-{3,}\s*$/m).map(b => b.split('\n').map(s => s.trim()).filter(Boolean)).filter(b => b.length);
   const header = blocks[0] || [];
-  const rarityLine = /^(?:稀有度|物品稀有度|稀有程度|rarity)\s*:\s*(.+)/i;
+  const rarityLine = /^(?:物品)?(?:稀\s*有\s*度|稀有程度|rarity)\s*:\s*(.+)/i;
   if (blocks.flat().filter(s => rarityLine.test(s)).length > 1) throw Error('一次只能分析一件装备。');
-  const kind = header.find(s => rarityLine.test(s))?.match(rarityLine)[1].trim().toLowerCase();
+  const kind = header.find(s => rarityLine.test(s))?.match(rarityLine)[1].replace(/\s/g,'').toLowerCase();
   const rarity = Object.keys(rarityNames).find(k => kind === k || kind === rarityNames[k]) ||
     ({普通:'normal',稀有物品:'rare',傳奇:'unique',独特:'unique',暗金:'unique'})[kind] || '';
   const names = header.filter(line => !line.includes(':') && !line.startsWith('{'));
@@ -54,8 +59,8 @@ function parseItem(raw) {
         });
         ranges[key] = hits.reduce(([a,b],[x,y]) => [a+x,b+y], [0,0]);
       } else {
-        const m = value.match(/^\+?(\d+(?:\.\d+)?)\s*%?$/);
-      if (m && +m[1] <= 1e8 && (key === 'crit' || !value.includes('%'))) stats[key] = +m[1];
+        const m = value.match(/^\+?(\d+(?:\.\d+)?)\s*(%|秒|s|seconds?)?$/i);
+        if (m && +m[1] <= 1e8 && (!m[2] || units[key] === (m[2] === '%' ? '%' : '秒'))) stats[key] = +m[1];
       }
     }
   }
@@ -107,14 +112,21 @@ function matchStats(mods, index, weapon=false) {
   return [...result.values()];
 }
 
-function tradeQuery({type, name, rarity, metric, min, currency, stats=[]}) {
+function tradeQuery({type, name, rarity, metric, min, currency, stats=[], panel=[], corrupted}) {
   if (!type.trim() && !name.trim()) throw Error('请填写底材或传奇名称。');
   const filters = {};
   if (rarity) filters.type_filters = {filters:{rarity:{option:rarity}}};
+  if (corrupted === 'true' || corrupted === 'false') filters.misc_filters = {filters:{corrupted:{option:corrupted}}};
+  const equipment = {};
   if (min !== '' && min != null) {
     if (!(+min > 0 && Number.isFinite(+min))) throw Error('DPS 下限应大于零。');
-    filters.equipment_filters = {filters:{[metric]:{min:+min}}};
+    equipment[metric] = {min:+min};
   }
+  for (const {id,value} of panel) {
+    if (!Object.hasOwn(panelNames,id) || !(+value > 0 && Number.isFinite(+value))) throw Error('请填写有效的面板筛选值。');
+    equipment[id] = id === 'reload_time' ? {max:+value} : {min:+value};
+  }
+  if (Object.keys(equipment).length) filters.equipment_filters = {filters:equipment};
   if (currency) filters.trade_filters = {filters:{price:{option:currency}}};
   const mods = stats.map(({id,min}) => {
     if (!(+min > 0 && Number.isFinite(+min))) throw Error('请填写有效的词缀下限。');

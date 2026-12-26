@@ -26,6 +26,30 @@ test('分别列出的火冰电和混沌伤害，保留小数攻速',() => {
   assert.equal(parseItem('Fire Damage: 4-8\nElemental Damage: 10-30\nAttacks per Second: 2').total,40);
 });
 
+test('黯焰战弩小数面板按物理和火焰合计，装填时间仅用于上限筛选',() => {
+  const item = parseItem('稀 有 度：一 般\r黯焰战弩\r--------\r物理伤害: 11.7-66.95\r火焰伤害: 6.3-36.05\r暴击率: 5%\r每秒攻击次数: 1.5\r装填时间: 0.85 秒');
+  assert.equal(item.total,90.75);
+  assert.equal(item.rarity,'normal');
+  assert.deepEqual(item.stats,{crit:5,aps:1.5,reload_time:0.85});
+  const panel = Object.entries(item.stats).map(([id,value])=>({id,value}));
+  const {query} = tradeQuery({...tradeIdentity(item,[]),metric:'dps',min:'80',panel});
+  assert.deepEqual(query.filters.equipment_filters.filters,{dps:{min:80},crit:{min:5},aps:{min:1.5},reload_time:{max:0.85}});
+  assert.equal(query.filters.misc_filters,undefined);
+});
+
+test('防具按勾选的护甲、格挡、结界和腐化查询，空值不会变成有效价格条件',() => {
+  const item = parseItem('稀有度: 稀有\n核验重盾\n朽木塔盾\n--------\n格挡几率: 26%\n护甲: 18\n符文结界: 19\n--------\n已腐化');
+  assert.equal(item.total,null);
+  assert.deepEqual(item.stats,{block:26,ar:18,ward:19});
+  const opts = {...tradeIdentity(item,[]),corrupted:String(item.corrupted)};
+  const {filters} = tradeQuery({...opts,panel:[{id:'block',value:25},{id:'ward',value:'17'}]}).query;
+  assert.deepEqual(filters.equipment_filters.filters,{block:{min:25},ward:{min:17}});
+  assert.equal(filters.misc_filters.filters.corrupted.option,'true');
+  assert.equal(tradeQuery({...opts,corrupted:'false'}).query.filters.misc_filters.filters.corrupted.option,'false');
+  assert.equal(tradeQuery(opts).query.filters.equipment_filters,undefined);
+  for (const entry of [{id:'ar',value:''},{id:'block',value:-1},{id:'other',value:40}]) assert.throws(()=>tradeQuery({...opts,panel:[entry]}));
+});
+
 test('缺少攻速、零攻速与非武器不会显示虚构的 DPS',() => {
   for (const rate of ['','0','10%']) assert.equal(parseItem('物理伤害: 1-10\n每秒攻击次数: '+rate).total,null);
   const armour = parseItem('稀有度: 魔法\n防御之皮革背心\n--------\n护甲值: 180\n能量护盾: 25\n--------\n+80 生命上限');
