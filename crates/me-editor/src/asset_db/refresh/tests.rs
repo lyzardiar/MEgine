@@ -63,6 +63,92 @@ fn drain(state: &mut EditorState, app: &mut App) -> Duration {
 }
 
 #[test]
+fn explicit_asset_refresh_reloads_current_environment_hdr_once() {
+    use crate::{compositor::EditorCompositor, controls::EditorInputController, keyboard::EditorKeyInput, preview_lighting::{hdr_override, viewport_environment}};
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    let dir = stage();
+    let mut state = editor(&dir);
+    let mut app = crate::build_editor_app(true);
+    let assets = state.assets_root.clone();
+    let native = assets.join("Native.mscene.ron");
+    let legacy = assets.join("Legacy.mscene");
+    let sky = assets.join("sky.hdr");
+    let manual = assets.join("manual.hdr");
+    let settings = dir.path().join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    let cache = dir.path().join("Library/Cache/fast_v4");
+    let write_hdr = |path: &Path, red| fs::write(path, [b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".as_slice(), &[red, 0x40, 0x20, 0x81]].concat()).unwrap();
+    let hdr_entries = || fs::read_dir(&cache).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with("h_"))).count();
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    crate::scene_document::save_scene_document(&native, "assets/Native.mscene.ron", &crate::canvas_ops::new_2d_template()).unwrap();
+    fs::write(&legacy, r#"{"world":{"entities":[{"name":"Environment","components":{"EnvironmentLight":{"texture":"sky.hdr","hdr_tint":[0.5,0.75,1.0]}}}]}}"#).unwrap();
+
+    let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
+    let mut compositor = EditorCompositor::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let paint = me_ui::PaintOutput::default();
+    let revision = |compositor: &EditorCompositor| compositor.scene_renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+    let refresh = |state: &mut EditorState, app: &mut App, compositor: &mut EditorCompositor, expected_uploads: u64| {
+        let before = revision(compositor);
+        let mut controls = EditorInputController::default();
+        controls.modifiers = ModifiersState::CONTROL;
+        for pressed in [true, false] {
+            controls.route_key(EditorKeyInput { code: Some(KeyCode::KeyR), pressed, repeat: false, text: None }, state, app, None);
+        }
+        assert!(state.asset_refresh.running(), "Ctrl+R did not start native asset refresh");
+        drain(state, app);
+        assert_eq!(revision(compositor), before);
+        compositor.prepare_views(app, state, &paint);
+        assert_eq!(revision(compositor), before + expected_uploads);
+        compositor.prepare_viewports(app, state, &paint);
+        assert_eq!(revision(compositor), before + expected_uploads, "the second viewport preparation repeated the HDR upload");
+    };
+
+    fs::write(&settings, r#"(hdr_texture: Some("  "), ambient_intensity: 0.375)"#).unwrap();
+    state.try_load_mscene_path_into_viewport(&native, &mut app, Some(&mut compositor.scene_renderer)).unwrap();
+    refresh(&mut state, &mut app, &mut compositor, 0);
+    fs::write(&settings, r#"(hdr_texture: Some("assets/sky.hdr"), ambient_intensity: 0.375)"#).unwrap();
+
+    for (scene, warning) in [(&native, "Failed to decode project environment HDR"), (&legacy, "Legacy environment HDR failed")] {
+        write_hdr(&sky, 0x80);
+        state.try_load_mscene_path_into_viewport(scene, &mut app, Some(&mut compositor.scene_renderer)).unwrap();
+        let authored = viewport_environment(&state);
+        let cached = hdr_entries();
+        write_hdr(&sky, 0x90);
+        let before = revision(&compositor);
+        state.refresh_assets();
+        compositor.prepare_views(&mut app, &mut state, &paint);
+        assert_eq!(revision(&compositor), before, "ordinary index refresh reloaded the HDR");
+        refresh(&mut state, &mut app, &mut compositor, 1);
+        assert_eq!(hdr_entries(), cached + 1, "changed scene HDR was not decoded");
+
+        fs::write(&sky, b"corrupt HDR").unwrap();
+        refresh(&mut state, &mut app, &mut compositor, 1);
+        assert_eq!(state.console_logs.iter().filter(|entry| entry.message.contains(warning)).count(), 1);
+        assert_eq!(viewport_environment(&state), authored, "fallback changed the authored environment");
+        write_hdr(&sky, 0xa0);
+        refresh(&mut state, &mut app, &mut compositor, 1);
+        assert_eq!(hdr_entries(), cached + 2, "repaired scene HDR was not decoded");
+    }
+
+    write_hdr(&manual, 0xb0);
+    state.open_asset(&manual, &mut app, Some(&mut compositor.scene_renderer));
+    assert_eq!(hdr_override(&state), Some(manual.as_path()));
+    write_hdr(&manual, 0xc0);
+    write_hdr(&sky, 0xd0);
+    let cached = hdr_entries();
+    refresh(&mut state, &mut app, &mut compositor, 1);
+    assert_eq!(hdr_override(&state), Some(manual.as_path()));
+    assert_eq!(hdr_entries(), cached + 1, "only the current manual HDR should be decoded");
+
+    fs::remove_file(&manual).unwrap();
+    refresh(&mut state, &mut app, &mut compositor, 1);
+    assert_eq!(hdr_override(&state), None);
+    assert_eq!(hdr_entries(), cached + 2, "the authored HDR was not decoded as fallback");
+    assert!(state.console_logs.iter().any(|entry| entry.message.contains("Failed to decode preview environment HDR")));
+    assert!(!state.scene_dirty);
+}
+
+#[test]
 fn native_refresh_checks_only_visible_files_and_forgets_the_page_on_sync_rescan() {
     let dir = stage();
     let assets = dir.path().join("assets");

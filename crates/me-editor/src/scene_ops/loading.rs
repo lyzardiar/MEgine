@@ -24,6 +24,15 @@ impl EditorState {
         self.set_environment_hdr(EnvironmentHdr::Studio, renderer);
     }
 
+    pub(crate) fn queue_environment_hdr_refresh(&mut self) {
+        let has_authored_hdr = match &self.scene_environment_hdr {
+            EnvironmentHdr::Studio => false,
+            EnvironmentHdr::Project { settings, .. } => settings.hdr_texture.as_deref().is_some_and(|path| !path.trim().is_empty()),
+            EnvironmentHdr::Legacy { .. } => true,
+        };
+        self.environment_hdr_pending |= has_authored_hdr || crate::preview_lighting::hdr_override(self).is_some();
+    }
+
     pub(crate) fn sync_environment_hdr(&mut self, renderer: &mut SceneRenderer) {
         if !std::mem::take(&mut self.environment_hdr_pending) { return; }
         let cache_root = self.project_root.join("Library/Cache");
@@ -209,16 +218,16 @@ impl EditorState {
             self.sync_opened_scene_document(scene_path, app, renderer);
             return Ok(());
         }
-        crate::scene_leave::check_replacement(self, app)?;
-        let r = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
-        self.replace_legacy_mscene(scene_path, app, |root, scene, app| asset_import::load_prepared_mscene(root, scene, app, r))
+        self.load_legacy_scene(scene_path, None, app, renderer)
     }
 
-    fn replace_legacy_mscene(&mut self, scene_path: &std::path::Path, app: &mut App, load: impl FnOnce(&std::path::Path, asset_import::PreparedOrcaScene, &mut App) -> asset_import::LoadedOrcaScene) -> Result<(), String> {
-        let prepared = asset_import::prepare_mscene(&self.project_root, scene_path)?;
+    pub(crate) fn load_legacy_scene(&mut self, path: &std::path::Path, checked_bytes: Option<&[u8]>, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        crate::scene_leave::check_replacement(self, app)?;
+        let prepared = asset_import::prepare_mscene(&self.project_root, path, checked_bytes)?;
+        let renderer = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
         if self.is_playing { self.exit_play_mode(app); }
         self.close_scene_audio(app);
-        let loaded = load(&self.project_root, prepared, app);
+        let loaded = asset_import::load_prepared_mscene(&self.project_root, prepared, app, renderer);
         self.apply_loaded_orca_scene(app, loaded);
         Ok(())
     }
@@ -280,7 +289,7 @@ fn corrupt_mscene_preserves_play_session_and_mixer() {
     state.mixer.asset.scene_load_policy = SceneLoadMixerPolicy::ResetToStartupSnapshot;
     state.mixer.solo.insert(MixerGroupId::MUSIC);
 
-    let error = state.replace_legacy_mscene(&relative, &mut app, |_, _, _| panic!("invalid manifest reached scene loading")).unwrap_err();
+    let error = state.try_load_mscene_path_into_viewport(&relative, &mut app, None).unwrap_err();
     assert!(error.starts_with(&format!("Invalid scene JSON {}:", path.display())), "{error}");
     assert!(state.is_playing);
     assert!(app.world.get::<me_scene::SceneName>(play_entity).is_some());

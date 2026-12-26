@@ -255,6 +255,7 @@ impl EditorState {
             audio::input::index_project(self, app);
         }
         crate::physics_material_2d::refresh_pending(self, app);
+        self.queue_environment_hdr_refresh();
         self.log("INFO", format!("Asset database refreshed ({} entries)", self.asset_index.len()));
     }
 

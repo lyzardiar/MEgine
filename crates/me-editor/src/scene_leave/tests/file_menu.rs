@@ -53,6 +53,101 @@ fn choose_sample(editor: &mut Editor, id: &str, mut renderer: Option<&mut SceneR
     assert!(editor.app.world.get_entity(draft.unwrap()).is_err(), "{id}");
 }
 
+fn open_scene_picker(editor: &mut Editor, query: &str) {
+    editor.click("Menu_File");
+    editor.click("OpenSceneBtn");
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneOpen);
+    editor.input.handle_ime_commit(query, &mut editor.state);
+}
+
+#[test]
+fn file_open_distinguishes_imported_sun_temple_from_same_named_documents() {
+    let mut editor = Editor::dirty();
+    let gpu = me_gpu::GpuDevice::new_headless(Default::default()).expect("importing ORCA scenes requires a GPU device");
+    let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
+    let imported = copy_sample_file(&editor, "assets/orca-suntemple/scenes/Main.mscene");
+    let editable = copy_sample_file(&editor, "assets/orca-suntemple/scenes/Main.mscene.ron");
+    let binary = imported.with_extension("mscene.bin");
+    me_scene::format::save_scene_bin(&binary, &crate::canvas_ops::new_2d_template()).unwrap();
+    copy_sample_file(&editor, "assets/orca-suntemple/scenes/Exterior.mscene");
+    copy_sample_file(&editor, "assets/orca-suntemple/Models/suntemple_m41.glb");
+    copy_sample_file(&editor, "assets/orca-suntemple/Textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr");
+    let root = imported.parent().unwrap().parent().unwrap().to_owned();
+    editor.state = crate::state::EditorState::for_project(root.clone(), root);
+    editor.app = crate::build_editor_app(true);
+    editor.state.new_2d_scene(&mut editor.app);
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let original = fs::read(&imported).unwrap();
+    let draft = (editor.state.selected, editor.history());
+    editor.state.refresh_assets();
+
+    open_scene_picker(&mut editor, "scenes/Main.mscene");
+    let theme = crate::theme_ext::build_ide_theme();
+    let tree = crate::workspace::build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 880.0, 640.0);
+    for (row, suffix) in [" [Imported]", ".bin", ".ron"].into_iter().enumerate() {
+        let id = format!("SceneOpenRow{row}::lbl");
+        let node = tree.iter().find(|(_, node)| node.name == id).unwrap().1;
+        assert!(matches!(&node.kind, me_ui::WidgetKind::Label { text, .. } if text == &format!("scenes/Main.mscene{suffix}")));
+    }
+    editor.click_with_renderer("SceneOpenRow0", Some(&mut renderer));
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    editor.click("SceneLeaveCancel");
+    assert!(editor.state.scene_dirty);
+    assert_eq!((editor.state.selected, editor.history()), draft);
+
+    open_scene_picker(&mut editor, "scenes/Main.mscene.bin");
+    editor.click_with_renderer("SceneOpenConfirm", Some(&mut renderer));
+    editor.click_with_renderer("SceneLeaveDiscard", Some(&mut renderer));
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&binary));
+
+    open_scene_picker(&mut editor, "scenes/Main.mscene.ron");
+    editor.click_with_renderer("SceneOpenConfirm", Some(&mut renderer));
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&editable));
+    let sun = named_entity(&mut editor, "MediterraneanSun");
+    assert_eq!(editor.app.world.get::<DirectionalLight>(sun).unwrap().intensity, 3.5);
+
+    open_scene_picker(&mut editor, "scenes/Main.mscene");
+    editor.click_with_renderer("SceneOpenRow0", Some(&mut renderer));
+    assert_eq!(editor.state.active_scene_name, "UE4 Sun Temple (Rotunda Interior)");
+    assert!(editor.state.active_scene_path.is_none() && !editor.state.scene_dirty);
+    let sun = named_entity(&mut editor, "Temple Sun");
+    assert_eq!(editor.app.world.get::<DirectionalLight>(sun).unwrap().intensity, 5.5);
+    assert_eq!((editor.state.tools.ambient_intensity, editor.state.tools.ibl_intensity), (0.5, 0.85));
+    assert!(matches!(&editor.state.scene_environment_hdr, crate::scene_ops::EnvironmentHdr::Legacy { .. }));
+    assert_eq!(editor.state.recent_scenes.paths, vec![editable, binary]);
+
+    open_scene_picker(&mut editor, "scenes/Exterior.mscene");
+    editor.click_with_renderer("SceneOpenConfirm", Some(&mut renderer));
+    assert_eq!(editor.state.active_scene_name, "UE4 Sun Temple (Exterior)");
+    assert_eq!(editor.state.tools.exposure_ev, -0.22);
+    assert!(matches!(&editor.state.scene_environment_hdr, crate::scene_ops::EnvironmentHdr::Legacy { .. }));
+    assert_eq!(fs::read(&imported).unwrap(), original);
+}
+
+#[test]
+fn file_open_rechecks_imported_scene_after_leave_without_stopping_play_on_failure() {
+    let mut editor = Editor::dirty();
+    let path = editor.state.assets_root.join("scenes/Main.mscene");
+    fs::write(&path, br#"{"world":{"entities":[]}}"#).unwrap();
+    editor.state.refresh_assets();
+    editor.state.enter_play_mode_with(&mut editor.app, |_, _, _| Ok(()));
+    let runtime = editor.app.world.spawn((SceneName("Play-only entity".into()),)).id();
+    let history = editor.history();
+    for (replacement, error) in [(Some(b"{".as_slice()), "Invalid scene JSON"), (None, "Open ")] {
+        open_scene_picker(&mut editor, "scenes/Main.mscene");
+        editor.click("SceneOpenRow0");
+        assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+        if let Some(bytes) = replacement { fs::write(&path, bytes).unwrap(); }
+        else { fs::remove_file(&path).unwrap(); }
+        editor.click("SceneLeaveDiscard");
+        assert!(editor.state.is_playing && editor.state.pre_play_dirty);
+        assert!(editor.app.world.get::<SceneName>(runtime).is_some());
+        assert_eq!(editor.history(), history);
+        assert!(editor.state.recent_scenes.paths.is_empty());
+        assert!(editor.state.console_logs.iter().any(|entry| entry.level == "ERR" && entry.message.contains(error)));
+    }
+}
+
 #[test]
 fn file_new_2d_scene_creates_an_unsaved_orthographic_scene_and_saves_in_assets_scenes() {
     let mut editor = Editor::dirty();

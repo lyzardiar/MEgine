@@ -305,11 +305,11 @@ pub fn load_mscene_file(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    let prepared = prepare_mscene(project_root, scene_path)?;
+    let prepared = prepare_mscene(project_root, scene_path, None)?;
     Ok(load_prepared_mscene(project_root, prepared, app, renderer))
 }
 
-pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path) -> Result<PreparedOrcaScene, String> {
+pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
     let scene_path = project_root.join(scene_path);
     let parent = scene_path.parent().ok_or_else(|| format!("No parent for {}", scene_path.display()))?;
     let pack_root = if parent
@@ -322,7 +322,7 @@ pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path) -> Result<P
         parent
     };
     let sample_rel = pack_root.strip_prefix(project_root).unwrap_or(pack_root).to_string_lossy().replace('\\', "/");
-    prepare_orca_scene(sample_rel, orca_assets_dir(pack_root), scene_path)
+    prepare_orca_scene(sample_rel, orca_assets_dir(pack_root), scene_path, checked_bytes)
 }
 
 fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Option<PathBuf> {
@@ -346,22 +346,29 @@ fn orca_assets_dir(pack_root: &Path) -> PathBuf {
 fn load_orca_preset(project_root: &Path, sample_rel: &str, scene_file: &str, app: &mut App, renderer: &mut SceneRenderer) -> Result<LoadedOrcaScene, String> {
     let assets_dir = orca_assets_dir(&project_root.join(sample_rel));
     let scene_path = assets_dir.join("scenes").join(scene_file);
-    let prepared = prepare_orca_scene(sample_rel.to_owned(), assets_dir, scene_path)?;
+    let prepared = prepare_orca_scene(sample_rel.to_owned(), assets_dir, scene_path, None)?;
     Ok(load_prepared_mscene(project_root, prepared, app, renderer))
 }
 
 fn read_orca_manifest(scene_path: &Path) -> Result<V1SceneFile, String> {
-    let scene_text = std::fs::read_to_string(scene_path).map_err(|e| {
+    let bytes = std::fs::read(scene_path).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound { format!("Scene manifest not found: {}", scene_path.display()) }
         else { format!("Failed reading {}: {e}", scene_path.display()) }
     })?;
-    serde_json::from_str(&scene_text).map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))
+    parse_orca_manifest(scene_path, &bytes)
 }
 
-fn prepare_orca_scene(sample_rel: String, assets_dir: PathBuf, scene_path: PathBuf) -> Result<PreparedOrcaScene, String> {
+fn parse_orca_manifest(scene_path: &Path, bytes: &[u8]) -> Result<V1SceneFile, String> {
+    serde_json::from_slice(bytes).map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))
+}
+
+fn prepare_orca_scene(sample_rel: String, assets_dir: PathBuf, scene_path: PathBuf, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
     let start = Instant::now();
     let scene_file = scene_path.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid scene filename: {}", scene_path.display()))?.to_owned();
-    let parsed = read_orca_manifest(&scene_path)?;
+    let parsed = match checked_bytes {
+        Some(bytes) => parse_orca_manifest(&scene_path, bytes)?,
+        None => read_orca_manifest(&scene_path)?,
+    };
     Ok(PreparedOrcaScene { scene_path, scene_file, sample_rel, assets_dir, parsed, read_time: start.elapsed() })
 }
 

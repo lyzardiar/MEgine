@@ -1,4 +1,4 @@
-//! Native editable scenes only. The picker stores paths, never volatile Project row indices.
+//! Project scene picker and recent editable scenes. Entries use stable project paths.
 use super::{EditorState, is_scene_document};
 use crate::{keyboard::EditorKeyInput, kit, scene_leave, state::ActiveModal, theme_ext::pk};
 use me_app::App;
@@ -18,8 +18,12 @@ pub(crate) struct History {
     persistent: bool,
 }
 
+fn is_legacy_scene(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("mscene"))
+}
+
 fn checked_file(state: &EditorState, path: &Path) -> io::Result<File> {
-    if !is_scene_document(path) || !path.starts_with(&state.assets_root)
+    if !(is_scene_document(path) || is_legacy_scene(path)) || !path.starts_with(&state.assets_root)
         || path.file_name().is_none_or(|s| s.to_str().is_none_or(|s| s.starts_with('.') || s.contains(['/', '\\', ':'])))
     { return Err(io::Error::other("Invalid project scene")); }
     let _pins = crate::asset_db::creation::pin_folder(state, path.parent().ok_or_else(|| io::Error::other("Missing parent"))?)?;
@@ -50,7 +54,7 @@ pub(crate) fn enable_history(state: &mut EditorState) {
     for entry in entries.into_iter().take(MAX_RECENT) {
         let Ok(relative) = me_project::relative_path(&entry) else { continue; };
         let path = state.project_root.join(relative);
-        if checked_file(state, &path).is_ok() && !history.paths.contains(&path) { history.paths.push(path); }
+        if is_scene_document(&path) && checked_file(state, &path).is_ok() && !history.paths.contains(&path) { history.paths.push(path); }
     }
     state.recent_scenes = history;
 }
@@ -65,7 +69,7 @@ fn persist(state: &mut EditorState) {
 
 pub(super) fn remember(state: &mut EditorState) {
     let Some(path) = state.active_scene_path.clone() else { return; };
-    if state.external_projects.routed() || checked_file(state, &path).is_err() { return; }
+    if state.external_projects.routed() || !is_scene_document(&path) || checked_file(state, &path).is_err() { return; }
     let history = &mut state.recent_scenes.paths;
     if history.first() == Some(&path) { return; }
     history.retain(|entry| *entry != path);
@@ -105,12 +109,17 @@ pub(crate) fn load(state: &mut EditorState, app: &mut App, renderer: Option<&mut
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)?;
         Ok(bytes)
-    }).map_err(|err| format!("Open {} failed: {err}", path.display()))
-        .and_then(|bytes| state.restore_document(app, path.to_owned(), bytes));
-    match result {
-        Ok(()) => state.sync_opened_scene_document(path, app, renderer),
-        Err(error) => state.log("ERR", error),
-    }
+    }).map_err(|err| format!("Open {} failed: {err}", path.display()));
+    let result = result.and_then(|bytes| {
+        if is_legacy_scene(path) {
+            state.load_legacy_scene(path, Some(&bytes), app, renderer)
+        } else {
+            state.restore_document(app, path.to_owned(), bytes)?;
+            state.sync_opened_scene_document(path, app, renderer);
+            Ok(())
+        }
+    });
+    if let Err(error) = result { state.log("ERR", error); }
 }
 
 #[derive(Default)]
@@ -130,14 +139,15 @@ impl Picker {
             state.recent_scenes.paths.clone()
         } else {
             let mut all: Vec<_> = state.asset_index.iter()
-                .filter(|entry| !entry.is_dir && is_scene_document(&entry.path))
+                .filter(|entry| !entry.is_dir && (is_scene_document(&entry.path) || is_legacy_scene(&entry.path)))
                 .map(|entry| entry.path.clone()).collect();
             all.sort();
             all
         };
         paths.retain(|path| checked_file(state, path).is_ok());
         self.entries = paths.into_iter().map(|path| {
-            let label = state.rel_path(&path);
+            let mut label = state.rel_path(&path);
+            if is_legacy_scene(&path) { label.push_str(" [Imported]"); }
             (path, label)
         }).collect();
         self.filter();
