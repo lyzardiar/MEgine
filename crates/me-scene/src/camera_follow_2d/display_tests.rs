@@ -133,3 +133,62 @@ fn runtime_display_discards_history_on_a_zero_step_mode_change() {
         expect_xy(displayed(&app, camera).translation(), [5.0, -1.0]);
     }
 }
+
+#[test]
+fn runtime_display_follows_2d_components_without_freezing_3d_edit_refresh() {
+    use me_render::{AuthoritativeScene, ExtractedScene, RenderPlugin};
+
+    let mut app = App::new();
+    app.add_plugin(RenderPlugin).add_plugin(PhysicsPlugin).add_plugin(CameraFollow2DPlugin);
+    app.world.init_resource::<AuthoritativeScene>();
+    app.world.resource_mut::<Time>().fixed_dt = H;
+    set_physics_settings_2d(&mut app.world, PhysicsSettings2D { gravity: [0.0; 2] });
+    let rig = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let camera = app.world.spawn((Camera3D::default(), ParentEntity(rig), LocalTransform::from_translation(Vec3::Z * 3.0), WorldTransform::IDENTITY)).id();
+    app.add_systems(Stage::FixedUpdate, move |mut transforms: Query<&mut LocalTransform>| {
+        transforms.get_mut(rig).unwrap().translation[2] += 1.0;
+    });
+
+    let check_camera = |app: &App, depth: f32, uses_display: bool| {
+        let game = app.world.resource::<ExtractedScene>();
+        let scene = AuthoritativeScene::get(&app.world);
+        assert_eq!(app.world.contains_resource::<RuntimeDisplayTransforms>(), uses_display);
+        assert_eq!(game.uses_runtime_display, uses_display);
+        assert!(!scene.uses_runtime_display);
+        for view in [game, scene] {
+            assert_eq!(view.active_camera, Some(camera));
+            assert_eq!(view.camera.position, Vec3::Z * depth);
+        }
+    };
+
+    begin_play_camera_follow_2d_with_propagate(&mut app.world, false);
+    app.tick_edit_only();
+    check_camera(&app, 3.0, false);
+    app.tick_fixed_once();
+    assert_eq!(app.world.resource::<Time>().fixed_steps_this_frame, 1);
+    check_camera(&app, 4.0, false);
+
+    let step_time = *app.world.resource::<Time>();
+    app.world.get_mut::<LocalTransform>(rig).unwrap().translation[2] = 4.0;
+    app.tick_edit_only();
+    check_camera(&app, 7.0, false);
+    let after_edit = app.world.resource::<Time>();
+    assert_eq!((after_edit.frame_count, after_edit.elapsed_seconds), (step_time.frame_count, step_time.elapsed_seconds));
+
+    let body = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, RigidBody2D { interpolation: Mode::Interpolate, ..Default::default() })).id();
+    app.tick(1.5 * H);
+    check_camera(&app, 8.0, true);
+    assert!(app.world.resource::<RuntimeDisplayTransforms>().get(body).is_some());
+
+    app.world.entity_mut(body).remove::<RigidBody2D>();
+    app.world.get_mut::<LocalTransform>(rig).unwrap().translation[2] = 6.0;
+    app.tick_edit_only();
+    check_camera(&app, 9.0, false);
+
+    app.world.entity_mut(camera).insert(me_render::VirtualCameraRig2D::default());
+    app.tick(0.0);
+    check_camera(&app, 9.0, true);
+    app.world.entity_mut(camera).remove::<me_render::VirtualCameraRig2D>();
+    app.tick(0.0);
+    check_camera(&app, 9.0, false);
+}

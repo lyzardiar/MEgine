@@ -39,6 +39,12 @@ fn has_live_component<T: Component>(world: &World) -> bool {
     world.archetypes().iter().any(|arch| !arch.is_empty() && arch.contains(id))
 }
 
+fn has_physics_2d(world: &World) -> bool {
+    has_live_component::<me_physics::RigidBody2D>(world)
+        || has_live_component::<me_physics::Collider2D>(world)
+        || has_live_component::<me_physics::TilemapCollider2D>(world)
+}
+
 /// Call after script session startup and before the first render. Pending script requests from startup are retained.
 pub fn begin_play_camera_follow_2d(world: &mut World) {
     begin_play_camera_follow_2d_with_propagate(world, true);
@@ -53,10 +59,9 @@ pub fn begin_play_camera_follow_2d_with_propagate(world: &mut World, always_prop
     clear_center_history(world);
     let has_follow = has_live_component::<CameraFollow2D>(world);
     let has_virtual = has_live_component::<me_render::VirtualCameraRig2D>(world);
-    let has_physics_2d = has_live_component::<me_physics::RigidBody2D>(world)
-        || has_live_component::<me_physics::Collider2D>(world)
-        || has_live_component::<me_physics::TilemapCollider2D>(world);
-    if (has_follow || has_physics_2d) && world.contains_resource::<me_physics::PhysicsWorld2D>() {
+    let has_physics = has_physics_2d(world);
+    let needs_display = has_follow || has_virtual || has_physics;
+    if (has_follow || has_physics) && world.contains_resource::<me_physics::PhysicsWorld2D>() {
         me_physics::sync_bodies_and_colliders_2d(world);
         world.resource_mut::<me_physics::PhysicsWorld2D>().settle_display_samples();
     }
@@ -64,11 +69,13 @@ pub fn begin_play_camera_follow_2d_with_propagate(world: &mut World, always_prop
         advance(world, None, true);
     }
     world.init_resource::<HierarchyBuckets>();
-    if always_propagate || has_follow || has_virtual || has_physics_2d {
+    if always_propagate || needs_display {
         world.run_system_once(propagate_transforms_system).expect("runtime display startup transform propagation");
     }
-    if has_follow || has_physics_2d {
+    if needs_display {
         publish_display(world, 0.0, false);
+    } else {
+        world.remove_resource::<RuntimeDisplayTransforms>();
     }
     crate::virtual_camera_2d::clear(world);
     if has_virtual {
@@ -115,10 +122,23 @@ fn camera_follow_2d_post_update_snap_system(world: &mut World) {
 }
 
 fn camera_follow_2d_publish_display_system(world: &mut World) {
-    if !world.resource::<CameraFollowSession>().sim_tick_active { return; }
+    let session = world.resource::<CameraFollowSession>();
+    let active = session.sim_tick_active;
+    if !session.playing || (!active && !world.contains_resource::<RuntimeDisplayTransforms>()) { return; }
+    // Drop the last 2D snapshot even on paused edits. Otherwise it masks fresh world transforms during extraction.
+    let needs_display = has_live_component::<CameraFollow2D>(world) || has_live_component::<me_render::VirtualCameraRig2D>(world) || has_physics_2d(world);
+    if !needs_display && world.remove_resource::<RuntimeDisplayTransforms>().is_some() {
+        crate::virtual_camera_2d::clear(world);
+    }
+    if !active { return; }
     let time = *world.resource::<Time>();
-    let alpha = if time.single_fixed_step { 1.0 } else { time.fixed_interpolation_alpha() };
-    publish_display(world, alpha, time.single_fixed_step);
+    if needs_display {
+        let alpha = if time.single_fixed_step { 1.0 } else { time.fixed_interpolation_alpha() };
+        publish_display(world, alpha, time.single_fixed_step);
+    } else {
+        let viewport = *world.resource::<CameraFollowViewport2D>();
+        crate::virtual_camera_2d::follow_viewport(world, viewport);
+    }
     crate::virtual_camera_2d::publish(world, time.fixed_steps_this_frame);
 }
 
