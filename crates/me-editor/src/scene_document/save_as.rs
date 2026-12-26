@@ -7,6 +7,11 @@ use std::{fs, io, path::{Path, PathBuf}};
 use winit::keyboard::{KeyCode, ModifiersState};
 
 const PAGE: usize = 3;
+pub(crate) const LEGACY_NOTICE: [&str; 3] = [
+    "The original .mscene file is kept.",
+    "The native copy cannot restore legacy environment settings",
+    "or runtime mesh and texture bindings.",
+];
 
 pub(crate) struct Draft {
     folder: PathBuf,
@@ -43,6 +48,14 @@ fn folders(state: &EditorState, folder: &Path) -> io::Result<Vec<PathBuf>> {
 }
 
 pub(crate) fn open(state: &mut EditorState, app: &mut App) {
+    open_draft(state, app, false);
+}
+
+pub(super) fn open_imported(state: &mut EditorState, app: &mut App) {
+    open_draft(state, app, true);
+}
+
+fn open_draft(state: &mut EditorState, app: &mut App, pick_available_name: bool) {
     if !available(state) { return; }
     crate::scene_leave::finish_scene_text(state, app);
     crate::scene_leave::close_transient_menus(state);
@@ -53,13 +66,20 @@ pub(crate) fn open(state: &mut EditorState, app: &mut App) {
     let current = state.active_scene_path.as_deref();
     let extension = if current.is_some_and(is_binary_scene) { ".mscene.bin" } else { ".mscene.ron" };
     let stem = state.active_scene_name.trim_end_matches(extension).trim_end_matches(".mscene");
-    let name = if current.is_some() { format!("{stem} Copy") } else { stem.to_owned() };
+    let mut name = if current.is_some() { format!("{stem} Copy") } else if state.legacy_scene_source.is_some() {
+        imported_copy_stem(state, stem).to_owned()
+    } else { stem.to_owned() };
     let fallback = state.assets_root.join("scenes");
     let mut folder = current.and_then(Path::parent).unwrap_or(&fallback);
     let children = folders(state, folder).or_else(|_| {
         folder = &state.assets_root;
         folders(state, folder)
     });
+    if pick_available_name && let Ok(path) = creation::available(folder, &name, "mscene.ron")
+        && let Some(file) = path.file_name().and_then(|file| file.to_str())
+    {
+        name = file.trim_end_matches(extension).to_owned();
+    }
     let error = children.is_err().then_some("Cannot read the project assets folder.");
     let mut edit = TextEdit::default();
     edit.select_all(&name);
@@ -70,9 +90,13 @@ pub(crate) fn open(state: &mut EditorState, app: &mut App) {
     state.active_modal = ActiveModal::SceneSaveAs;
 }
 
-fn save(state: &mut EditorState, app: &mut App, draft: &Draft) -> Result<(), &'static str> {
-    if !editable(state) { return Err("Return to Edit Mode to save."); }
-    let name = draft.name.as_str();
+pub(super) fn imported_copy_stem<'a>(state: &'a EditorState, title: &'a str) -> &'a str {
+    if validate_name(title).is_ok() { return title; }
+    state.legacy_scene_source.as_deref().and_then(Path::file_stem).and_then(|stem| stem.to_str())
+        .filter(|stem| validate_name(stem).is_ok()).unwrap_or("Imported Scene")
+}
+
+fn validate_name(name: &str) -> Result<(), &'static str> {
     let lower = name.to_ascii_lowercase();
     let device = lower.split('.').next().unwrap_or_default().trim_end();
     if name.is_empty() || name != name.trim() || name.starts_with('.') || name.ends_with('.')
@@ -86,6 +110,13 @@ fn save(state: &mut EditorState, app: &mut App, draft: &Draft) -> Result<(), &'s
     if [".mscene.bin", ".mscene.ron", ".mscene"].iter().any(|suffix| lower.ends_with(suffix)) {
         return Err("Enter a name without the scene extension.");
     }
+    Ok(())
+}
+
+fn save(state: &mut EditorState, app: &mut App, draft: &Draft) -> Result<(), &'static str> {
+    if !editable(state) { return Err("Return to Edit Mode to save."); }
+    let name = draft.name.as_str();
+    validate_name(name)?;
     let path = draft.folder.join(format!("{name}{}", draft.extension));
     if state.active_scene_path.as_ref().is_some_and(|old| old.as_os_str().eq_ignore_ascii_case(path.as_os_str())) {
         return Err("Choose a different file from the current scene.");
@@ -96,7 +127,7 @@ fn save(state: &mut EditorState, app: &mut App, draft: &Draft) -> Result<(), &'s
         io::ErrorKind::AlreadyExists => "A file or .meta already exists. Choose another name.",
         _ => "Cannot access the destination. Check the folder and name.",
     })?;
-    state.try_save_scene_to(app, Some(path)).then_some(()).ok_or("Scene was not saved. Check the Console and try again.")
+    state.try_save_scene_to(app, Some(path), None).then_some(()).ok_or("Scene was not saved. Check the Console and try again.")
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) {
@@ -239,7 +270,15 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     let hint = draft.error.unwrap_or("Creates a new scene and .meta. Existing files stay unchanged.");
     let message = kit::text_grow(tree, "SceneSaveAsMessage", hint, 12.0, if draft.error.is_some() { pk::ERR } else { pk::TEXT }, FontKind::Sans);
     tree.add_child(info, message);
+    let imported = state.legacy_scene_source.is_some();
+    if imported {
+        for (index, notice) in LEGACY_NOTICE.into_iter().enumerate() {
+            let warning_row = row(tree, &format!("SceneSaveAsLegacy{index}Row"), 20.0);
+            let label = kit::text_grow(tree, &format!("SceneSaveAsLegacy{index}"), notice, 12.0, pk::HI, FontKind::Sans);
+            tree.add_child(warning_row, label);
+        }
+    }
     let actions = row(tree, "SceneSaveAsActions", 38.0);
-    button(tree, actions, "SceneSaveAsCreate", "Save");
+    button(tree, actions, "SceneSaveAsCreate", if imported { "Save Native Copy" } else { "Save" });
     button(tree, actions, "SceneSaveAsCancel", "Cancel");
 }

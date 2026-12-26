@@ -69,8 +69,8 @@ pub fn attach_active_modal(
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),
         ActiveModal::SceneOpen => ("Open Scene", ic::FOLDER_OPEN, 540.0f32, 278.0f32),
-        ActiveModal::SceneSaveAs => ("Save Scene As", ic::SAVE, 510.0f32, 282.0f32),
-        ActiveModal::SceneLeave => (crate::scene_leave::title(state), ic::SAVE, 460.0f32, 260.0f32),
+        ActiveModal::SceneSaveAs => ("Save Scene As", ic::SAVE, 510.0f32, if state.legacy_scene_source.is_some() { 342.0 } else { 282.0 }),
+        ActiveModal::SceneLeave => (crate::scene_leave::title(state), ic::SAVE, 460.0f32, if state.legacy_scene_source.is_some() { 347.0 } else { 260.0 }),
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
     };

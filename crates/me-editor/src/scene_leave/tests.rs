@@ -458,6 +458,76 @@ fn save_as_menu_rejects_invalid_names_and_preserves_both_halves_until_retry() {
 }
 
 #[test]
+fn legacy_save_shows_conversion_notice_and_protects_both_existing_files() {
+    let mut editor = Editor::dirty();
+    let folder = editor.state.assets_root.join("scenes");
+    let source = folder.join("Imported.mscene");
+    let occupied = folder.join("Imported.mscene.ron");
+    let reserved = folder.join("Imported_2.mscene.ron.meta");
+    let copy = folder.join("Imported_3.mscene.ron");
+    fs::write(&source, b"legacy").unwrap();
+    fs::write(&occupied, b"older native scene").unwrap();
+    fs::write(&reserved, b"reserved sidecar").unwrap();
+    editor.state.active_scene_name = "Imported".into();
+    editor.state.legacy_scene_source = Some(source.clone());
+
+    editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs);
+    let theme = crate::theme_ext::build_ide_theme();
+    let tree = crate::workspace::build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 880.0, 640.0);
+    for index in 0..crate::scene_document::save_as::LEGACY_NOTICE.len() {
+        assert!(crate::workspace::find_rect(&tree, &format!("SceneSaveAsLegacy{index}")).is_some());
+    }
+    assert!(!copy.exists());
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    assert!(editor.state.scene_dirty && editor.state.active_scene_path.is_none());
+
+    editor.action("SaveSceneAsBtn");
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs);
+    assert!(!copy.exists());
+    editor.key(KeyCode::Escape, ModifiersState::empty());
+    editor.action("SaveSceneBtn");
+    editor.click("SceneSaveAsCreate");
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
+    assert_eq!(editor.state.legacy_scene_source.as_ref(), Some(&source));
+    assert_eq!(fs::read(&source).unwrap(), b"legacy");
+    assert_eq!(fs::read(&occupied).unwrap(), b"older native scene");
+    assert_eq!(fs::read(&reserved).unwrap(), b"reserved sidecar");
+    assert!(me_asset::AssetMeta::sidecar_path(&copy).is_file());
+
+    editor.state.open_scene_document(&copy, &mut editor.app).unwrap();
+    assert!(editor.state.legacy_scene_source.is_none());
+}
+
+#[test]
+fn legacy_scene_leave_defaults_to_cancel_and_saves_only_after_confirmation() {
+    let mut editor = Editor::dirty();
+    let folder = editor.state.assets_root.join("scenes");
+    let source = folder.join("Imported.mscene");
+    let copy = source.with_extension("mscene.ron");
+    fs::write(&source, b"legacy").unwrap();
+    editor.state.active_scene_name = "Imported".into();
+    editor.state.legacy_scene_source = Some(source.clone());
+
+    editor.exit();
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    let theme = crate::theme_ext::build_ide_theme();
+    let tree = crate::workspace::build_editor_ui_tree(&theme, &mut editor.app, &editor.state, 880.0, 640.0);
+    assert!(crate::workspace::find_rect(&tree, "SceneLeaveLegacy2").is_some());
+    editor.key(KeyCode::Enter, ModifiersState::empty());
+    assert_eq!(editor.state.active_modal, ActiveModal::None);
+    assert!(editor.state.window_action.is_none());
+    assert!(!copy.exists());
+
+    editor.exit();
+    editor.click("SceneLeaveSave");
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
+    assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
+    assert_eq!(fs::read(&source).unwrap(), b"legacy");
+}
+
+#[test]
 fn deleted_binary_save_as_preserves_format_and_never_recreates_old_path() {
     let mut editor = Editor::dirty();
     let old = editor.state.assets_root.join("scenes/Tracked.mscene.bin");

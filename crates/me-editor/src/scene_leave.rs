@@ -196,7 +196,17 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     }
     // A deferred Prefab refresh can make a previously clean edit snapshot dirty at Stop.
     if animation.is_none() && state.is_playing && !state.pre_play_dirty && state.pending_prefab_reload {
-        state.exit_play_mode(app);
+        match &action {
+            Action::OpenProjectScene(_) if inspector.is_some() || audio => {}
+            Action::OpenProjectScene(path) => {
+                if let Err(error) = crate::scene_document::open_recent::validate_before_stop(state, path, renderer.is_some()) {
+                    state.log("ERR", error);
+                    return;
+                }
+                state.exit_play_mode(app);
+            }
+            _ => { state.exit_play_mode(app); }
+        }
     }
     let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
     if inspector.is_some() || audio || input_actions || animation.is_some() || dirty {
@@ -205,7 +215,8 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
         state.flush_game_pointer(app);
         let prompt = if let Some(name) = inspector { Prompt::Inspector(name) } else if audio { Prompt::Audio } else if input_actions { Prompt::InputActions }
             else if let Some(doc) = animation { Prompt::Animation(doc, doc.name(state)) } else { Prompt::Scene };
-        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions | Prompt::Animation(..)) { 2 } else { 0 };
+        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions | Prompt::Animation(..))
+            || prompt == Prompt::Scene && state.legacy_scene_source.is_some() { 2 } else { 0 };
         state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
@@ -327,7 +338,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         // Saving a Play world would serialize runtime-only edits. Stop restores the edit
         // document, selection and transaction log. Cancel, above, leaves Play untouched.
         if state.is_playing { state.exit_play_mode(app); }
-        if !state.try_save_current_scene(app) {
+        let saved = match &pending.action {
+            Action::OpenProjectScene(path) => state.try_save_scene_before_open(app, path),
+            _ => state.try_save_current_scene(app),
+        };
+        if !saved {
             pending.error = Some(state.scene_save_conflict.map_or("Scene was not saved. Check the Console and try again.",
                 |message| if message.contains("Reload Scene") { "Scene changed on disk. Cancel to Save As or Reload Scene." } else { message }).into());
             state.pending_scene_leave = Some(pending);
@@ -416,7 +431,10 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
             (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])
         }
         Prompt::InputActions => ("InputActions.ron".into(), format!("Save changes before {destination}?"), ["Save", "Discard", "Cancel"]),
-        Prompt::Scene => (state.active_scene_name.clone(), format!("Save changes before {destination}?"), ["Save", "Don't Save", "Cancel"]),
+        Prompt::Scene => {
+            let save = if state.legacy_scene_source.is_some() && state.active_scene_path.is_none() { "Save Native Copy" } else { "Save" };
+            (state.active_scene_name.clone(), format!("Save changes before {destination}?"), [save, "Don't Save", "Cancel"])
+        }
     };
     let mut line = |id, value: &str, color| {
         let row = kit::row(tree, format!("{id}Row"), 29.0, 0.0, [14.0, 14.0]);
@@ -440,6 +458,11 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         line("SceneLeavePlay", "Save stops Play and writes the authored asset.", pk::TEXT);
     }
     if state.is_playing && pending.prompt == Prompt::Scene { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
+    if pending.prompt == Prompt::Scene && state.legacy_scene_source.is_some() {
+        for (index, notice) in crate::scene_document::save_as::LEGACY_NOTICE.into_iter().enumerate() {
+            line(&format!("SceneLeaveLegacy{index}"), notice, pk::HI);
+        }
+    }
     if let Some(error) = &pending.error { line("SceneLeaveError", error, pk::ERR); }
     let row = kit::row(tree, "SceneLeaveChoices", 42.0, 8.0, [14.0, 14.0]);
     for (index, (id, label)) in CHOICES.into_iter().zip(labels).enumerate() {

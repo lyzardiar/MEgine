@@ -126,6 +126,57 @@ fn file_open_distinguishes_imported_sun_temple_from_same_named_documents() {
 }
 
 #[test]
+fn file_open_saves_imported_copy_without_reusing_the_selected_path() {
+    use winit::keyboard::{KeyCode, ModifiersState};
+
+    for remove_target in [false, true] {
+        let mut editor = Editor::dirty();
+        let folder = editor.state.assets_root.join("scenes");
+        let source = folder.join("Imported.mscene");
+        let target = folder.join("Imported.mscene.ron");
+        let copy = folder.join("Imported_2.mscene.ron");
+        fs::write(&source, b"legacy").unwrap();
+        me_scene::format::save_scene_ron(&target, &crate::canvas_ops::new_2d_template()).unwrap();
+        let target_bytes = fs::read(&target).unwrap();
+        editor.state.active_scene_name = "Imported: Lobby".into();
+        editor.state.legacy_scene_source = Some(source.clone());
+        editor.state.refresh_assets();
+
+        open_scene_picker(&mut editor, "Imported.mscene.ron");
+        editor.click("SceneOpenRow0");
+        assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+        assert!(!copy.exists());
+        if remove_target { fs::remove_file(&target).unwrap(); }
+        editor.click("SceneLeaveSave");
+        assert_eq!(editor.state.active_modal, ActiveModal::None);
+        assert!(!editor.state.scene_dirty);
+        assert_eq!(fs::read(&source).unwrap(), b"legacy");
+        let copy_meta = me_asset::AssetMeta::sidecar_path(&copy);
+        let meta_bytes = fs::read(&copy_meta).unwrap();
+        assert_eq!(me_scene::format::load_scene_ron(&copy).unwrap().name, "Imported: Lobby");
+
+        if remove_target {
+            assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
+            assert_eq!(editor.state.legacy_scene_source.as_ref(), Some(&source));
+            assert!(editor.state.console_logs.iter().any(|entry| entry.level == "ERR"
+                && entry.message.starts_with("Open ") && entry.message.contains("Imported.mscene.ron")));
+            let saved = me_scene::format::load_scene_ron(&copy).unwrap();
+            editor.state.spawn_gameobject("empty", None, &mut editor.app);
+            editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
+            assert_eq!(editor.state.active_modal, ActiveModal::None);
+            assert!(!editor.state.scene_dirty && !target.exists());
+            assert_eq!(fs::read(&source).unwrap(), b"legacy");
+            assert_eq!(fs::read(&copy_meta).unwrap(), meta_bytes);
+            assert_eq!(me_scene::format::load_scene_ron(&copy).unwrap().entities.len(), saved.entities.len() + 1);
+        } else {
+            assert_eq!(editor.state.active_scene_path.as_ref(), Some(&target));
+            assert!(editor.state.legacy_scene_source.is_none());
+            assert_eq!(fs::read(&target).unwrap(), target_bytes);
+        }
+    }
+}
+
+#[test]
 fn file_open_rechecks_imported_scene_after_leave_without_stopping_play_on_failure() {
     let mut editor = Editor::dirty();
     let path = editor.state.assets_root.join("scenes/Main.mscene");
@@ -147,6 +198,57 @@ fn file_open_rechecks_imported_scene_after_leave_without_stopping_play_on_failur
         assert!(editor.state.recent_scenes.paths.is_empty());
         assert!(editor.state.console_logs.iter().any(|entry| entry.level == "ERR" && entry.message.contains(error)));
     }
+}
+
+#[test]
+fn file_open_rejects_invalid_targets_before_stopping_play_or_resetting_mixer() {
+    use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
+    let mut editor = Editor::dirty();
+    let scenes = editor.state.assets_root.join("scenes");
+    let native = scenes.join("Duplicate.mscene.ron");
+    let legacy = scenes.join("Corrupt.mscene");
+    let mut document = crate::canvas_ops::new_2d_template();
+    document.entities.push(document.entities[0].clone());
+    fs::write(&native, ron::to_string(&document).unwrap()).unwrap();
+    fs::write(&legacy, b"{").unwrap();
+    editor.state.refresh_assets();
+    editor.state.scene_dirty = false;
+    editor.state.enter_play_mode_with(&mut editor.app, |_, _, _| Ok(()));
+    assert!(editor.state.is_playing && !editor.state.pre_play_dirty);
+    let runtime = editor.app.world.spawn((SceneName("Play-only entity".into()),)).id();
+    assert!(editor.state.mixer.add_snapshot().unwrap());
+    let snapshot = editor.state.mixer.selected;
+    editor.state.mixer.asset.scene_load_policy = SceneLoadMixerPolicy::ResetToStartupSnapshot;
+    editor.state.mixer.solo.insert(MixerGroupId::MUSIC);
+
+    for (path, pending_refresh, expected_error) in [
+        (&native, false, "duplicate scene entity ID"),
+        (&native, true, "duplicate scene entity ID"),
+        (&legacy, true, "Invalid scene JSON"),
+    ] {
+        if pending_refresh { editor.state.reload_prefab_sources(&mut editor.app); }
+        open_scene_picker(&mut editor, path.file_name().unwrap().to_str().unwrap());
+        let log_count = editor.state.console_logs.len();
+        editor.click("SceneOpenRow0");
+        assert_eq!(editor.state.active_modal, ActiveModal::None);
+        assert!(editor.state.is_playing);
+        assert_eq!(editor.state.pending_prefab_reload, pending_refresh);
+        assert!(editor.app.world.get::<SceneName>(runtime).is_some());
+        assert_eq!(editor.state.mixer.selected, snapshot);
+        assert!(editor.state.mixer.solo.contains(&MixerGroupId::MUSIC));
+        assert!(editor.state.recent_scenes.paths.is_empty());
+        assert!(editor.state.console_logs.iter().skip(log_count).any(|entry| {
+            entry.level == "ERR" && entry.message.contains(expected_error) && entry.message.contains(path.file_name().unwrap().to_str().unwrap())
+        }));
+    }
+
+    document.entities.pop();
+    fs::write(&native, ron::to_string(&document).unwrap()).unwrap();
+    open_scene_picker(&mut editor, "Duplicate.mscene.ron");
+    editor.click("SceneOpenRow0");
+    assert!(!editor.state.is_playing);
+    assert!(!editor.state.pending_prefab_reload);
+    assert_eq!(editor.state.active_scene_path.as_ref(), Some(&native));
 }
 
 #[test]

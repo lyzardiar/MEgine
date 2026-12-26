@@ -848,8 +848,23 @@ pub fn validate_scene_for_restore(scene: &SceneAsset) -> Result<(), SceneFormatE
 }
 
 pub fn try_restore_scene_snapshot(world: &mut World, scene: &SceneAsset) -> Result<HashMap<u64, Entity>, SceneFormatError> {
-    let tilemaps = prepare_scene_records(scene)?;
-    Ok(restore_prepared_scene(world, scene, tilemaps))
+    Ok(prepare_scene_restore(scene)?.restore(world))
+}
+
+/// A validated scene snapshot and its prepared tilemaps.
+pub struct PreparedSceneRestore<'a> {
+    scene: &'a SceneAsset,
+    tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>>,
+}
+
+impl PreparedSceneRestore<'_> {
+    pub fn restore(self, world: &mut World) -> HashMap<u64, Entity> {
+        restore_prepared_scene(world, self.scene, self.tilemaps)
+    }
+}
+
+pub fn prepare_scene_restore(scene: &SceneAsset) -> Result<PreparedSceneRestore<'_>, SceneFormatError> {
+    Ok(PreparedSceneRestore { scene, tilemaps: prepare_scene_records(scene)? })
 }
 
 pub(crate) fn restore_prepared_scene(world: &mut World, scene: &SceneAsset, tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>>) -> HashMap<u64, Entity> {

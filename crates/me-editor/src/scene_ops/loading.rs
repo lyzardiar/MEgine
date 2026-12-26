@@ -95,6 +95,7 @@ impl EditorState {
         self.warn_scene_replacement(app);
         reset_physics_worlds(app);
         self.reset_scene_editor_state(app);
+        self.legacy_scene_source = Some(loaded.source_path);
         self.scene_environment_hdr = loaded.environment_hdr;
         self.environment_hdr_pending = false;
         me_scene::skinning_3d::clear_skinning_document(&mut app.world);

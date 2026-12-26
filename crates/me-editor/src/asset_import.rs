@@ -19,6 +19,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 pub struct LoadedOrcaScene {
+    pub(crate) source_path: PathBuf,
     pub title: String,
     pub count: usize,
     pub total_tris: usize,
@@ -678,6 +679,7 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
     );
 
     LoadedOrcaScene {
+        source_path: scene_path,
         title: if parsed.name.is_empty() { scene_file } else { parsed.name },
         count,
         total_tris,

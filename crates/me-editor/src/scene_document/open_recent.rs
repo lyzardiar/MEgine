@@ -101,16 +101,28 @@ pub(crate) fn available(state: &EditorState) -> bool {
     state.active_modal == ActiveModal::None && allowed(state)
 }
 
+fn read_scene(state: &EditorState, path: &Path) -> Result<Vec<u8>, String> {
+    checked_file(state, path).and_then(|mut file| {
+        let mut bytes = Vec::new();
+        file.read_to_end(&mut bytes)?;
+        Ok(bytes)
+    }).map_err(|err| format!("Open {} failed: {err}", path.display()))
+}
+
+pub(crate) fn validate_before_stop(state: &mut EditorState, path: &Path, renderer_available: bool) -> Result<(), String> {
+    if !allowed(state) { return Err("Project scene open is unavailable".into()); }
+    let bytes = read_scene(state, path)?;
+    if !is_legacy_scene(path) { return state.validate_document(path, &bytes); }
+    crate::asset_import::prepare_mscene(&state.project_root, path, Some(&bytes))?;
+    if !renderer_available { return Err("legacy scene requires a renderer".into()); }
+    Ok(())
+}
+
 pub(crate) fn load(state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>, path: &Path) {
     if !allowed(state) { return; }
     // The target may have been deleted or exchanged for a link during a leave prompt.
     // Parse exactly the bytes from this handle, without reopening by name.
-    let result = checked_file(state, path).and_then(|mut file| {
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)?;
-        Ok(bytes)
-    }).map_err(|err| format!("Open {} failed: {err}", path.display()));
-    let result = result.and_then(|bytes| {
+    let result = read_scene(state, path).and_then(|bytes| {
         if is_legacy_scene(path) {
             state.load_legacy_scene(path, Some(&bytes), app, renderer)
         } else {

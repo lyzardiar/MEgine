@@ -69,15 +69,20 @@ pub(crate) fn check_vacant(state: &EditorState, path: &Path) -> Result<Vec<File>
 }
 
 pub(crate) fn available(folder: &Path, stem: &str, ext: &str) -> Result<PathBuf> {
-    let suffix = if ext.is_empty() { String::new() } else { format!(".{ext}") };
-    vacant(folder, |index| if index == 1 { format!("{stem}{suffix}") } else { format!("{stem}_{index}{suffix}") })
+    available_except(folder, stem, ext, None)
 }
 
-fn vacant(folder: &Path, name: impl Fn(u32) -> String) -> Result<PathBuf> {
+pub(crate) fn available_except(folder: &Path, stem: &str, ext: &str, excluded: Option<&Path>) -> Result<PathBuf> {
+    let suffix = if ext.is_empty() { String::new() } else { format!(".{ext}") };
+    vacant(folder, excluded, |index| if index == 1 { format!("{stem}{suffix}") } else { format!("{stem}_{index}{suffix}") })
+}
+
+fn vacant(folder: &Path, excluded: Option<&Path>, name: impl Fn(u32) -> String) -> Result<PathBuf> {
     for index in 1..=u32::MAX {
         let name = name(index);
         if name.contains(['/', '\\', ':']) { return Err(Error::other("Expected a single asset name")); }
         let path = folder.join(name);
+        if excluded.is_some_and(|other| path.as_os_str().eq_ignore_ascii_case(other.as_os_str())) { continue; }
         if !occupied(&path)? && !occupied(&AssetMeta::sidecar_path(&path))? { return Ok(path); }
     }
     Err(Error::other("No available asset name"))
@@ -209,7 +214,7 @@ pub(super) fn duplicate(state: &EditorState, source: &Path) -> Result<PathBuf> {
     let file = me_project::open_plain_file(source, false, false)?;
     let (stem, suffix, kind) = classify(source)?;
     let folder = source.parent().ok_or_else(|| Error::other("Missing source directory"))?;
-    let path = vacant(folder, |index| format!("{stem}_Copy{index}{suffix}"))?;
+    let path = vacant(folder, None, |index| format!("{stem}_Copy{index}{suffix}"))?;
     let meta = duplicate_meta(state, source, kind)?;
     publish(&path, file, meta.as_deref())?;
     Ok(path)

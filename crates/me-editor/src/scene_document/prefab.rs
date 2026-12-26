@@ -27,6 +27,7 @@ enum Host {
         dirty: bool,
         environment: (SceneEnvironment, f32),
         hdr: Box<EnvironmentHdr>,
+        legacy_source: Option<PathBuf>,
     },
 }
 
@@ -127,6 +128,7 @@ pub(crate) fn open(
                     dirty: state.scene_dirty,
                     environment: crate::preview_lighting::scene_environment(state),
                     hdr: Box::new(state.scene_environment_hdr.clone()),
+                    legacy_source: state.legacy_scene_source.clone(),
                 }
             }
         });
@@ -292,10 +294,12 @@ pub(crate) fn close(
             dirty,
             environment,
             hdr,
+            legacy_source,
         } => {
             let (scene, is_2d, dirty) = (scene.clone(), *is_2d, *dirty);
             let (environment, fog_alpha) = *environment;
             let hdr = hdr.as_ref().clone();
+            let legacy_source = legacy_source.clone();
             if state.is_playing {
                 state.exit_play_mode(app);
             }
@@ -306,6 +310,7 @@ pub(crate) fn close(
             crate::preview_lighting::set_scene_environment(state, environment, fog_alpha);
             state.set_environment_hdr(hdr, renderer.as_deref_mut());
             state.active_scene_name = scene.name;
+            state.legacy_scene_source = legacy_source;
             state.active_scene_path = None;
             state.scene_dirty = dirty;
             if is_2d {
@@ -377,6 +382,22 @@ mod tests {
         state.new_2d_scene(&mut app);
         assert!(state.try_save_current_scene(&mut app));
         (stage, state, app, location)
+    }
+
+    #[test]
+    fn prefab_mode_restores_legacy_provenance_without_hdr() {
+        let (_folder, mut state, mut app, location) = editor();
+        state.new_2d_scene(&mut app);
+        let source = state.assets_root.join("LegacyHost.mscene");
+        state.legacy_scene_source = Some(source.clone());
+        assert!(matches!(state.scene_environment_hdr, EnvironmentHdr::Studio));
+
+        open(&mut state, &mut app, &location.path, None, None).unwrap();
+        assert!(state.legacy_scene_source.is_none());
+        close(&mut state, &mut app, None).unwrap();
+        assert_eq!(state.legacy_scene_source.as_ref(), Some(&source));
+        assert!(state.active_scene_path.is_none());
+        assert!(matches!(state.scene_environment_hdr, EnvironmentHdr::Studio));
     }
 
     #[test]

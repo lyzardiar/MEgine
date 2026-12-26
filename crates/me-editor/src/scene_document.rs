@@ -16,8 +16,8 @@ use crate::state::{EditorState, SceneMetaIdentity};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
-use me_scene::format::{load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics};
-use me_scene::prefab_diff::reconcile_scene_prefabs;
+use me_scene::format::{SceneLoadDiagnostics, load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics, prepare_scene_restore};
+use me_scene::prefab_diff::{PrefabReconcileReport, reconcile_scene_prefabs};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +30,11 @@ pub(crate) fn is_scene_document(path: &Path) -> bool {
 
 fn is_binary_scene(path: &Path) -> bool {
     path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.ends_with(".mscene.bin"))
+}
+
+fn decode_document(path: &Path, bytes: &[u8]) -> Result<(SceneAsset, SceneLoadDiagnostics), String> {
+    let load = if is_binary_scene(path) { load_scene_bin_bytes_with_diagnostics } else { load_scene_ron_bytes_with_diagnostics };
+    load(path, bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))
 }
 
 impl EditorState {
@@ -195,17 +200,13 @@ impl EditorState {
         self.restore_document(app, path, bytes)
     }
 
-    fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
-        crate::scene_leave::check_replacement(self, app)?;
-        let load = if is_binary_scene(&path) { load_scene_bin_bytes_with_diagnostics } else { load_scene_ron_bytes_with_diagnostics };
-        let (mut scene, diagnostics) = load(&path, &bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
-        let revision = blake3::hash(&bytes);
-        drop(bytes);
-        if self.is_playing {
-            self.exit_play_mode(app);
-        }
-        self.close_scene_audio(app);
-        self.warn_scene_replacement(app);
+    fn validate_document(&mut self, path: &Path, bytes: &[u8]) -> Result<(), String> {
+        let (mut scene, _) = decode_document(path, bytes)?;
+        let _ = self.reconcile_document_prefabs(&mut scene);
+        me_scene::format::validate_scene_for_restore(&scene).map_err(|err| format!("Open {} failed: {err}", path.display()))
+    }
+
+    fn reconcile_document_prefabs(&mut self, scene: &mut SceneAsset) -> (PrefabSourceRegistry, Option<PrefabReconcileReport>) {
         let mut registry = PrefabSourceRegistry::default();
         if scene.entities.iter().any(|record| record.prefab_link.is_some()) {
             match PrefabSourceRegistry::scan(&self.project_root) {
@@ -213,18 +214,26 @@ impl EditorState {
                 Err(error) => self.log("WARN", format!("Prefab source scan failed: {error}")),
             }
         }
-        let reconciliation = match reconcile_scene_prefabs(&mut scene, &mut registry) {
+        let reconciliation = match reconcile_scene_prefabs(scene, &mut registry) {
             Ok(report) => Some(report),
             Err(error) => { self.log("WARN", format!("Prefab reconciliation failed: {error}")); None }
         };
+        (registry, reconciliation)
+    }
+
+    fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
+        crate::scene_leave::check_replacement(self, app)?;
+        let (mut scene, diagnostics) = decode_document(&path, &bytes)?;
+        let revision = blake3::hash(&bytes);
+        drop(bytes);
+        let (mut registry, reconciliation) = self.reconcile_document_prefabs(&mut scene);
+        let prepared = prepare_scene_restore(&scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         let warnings = registry.take_warnings();
-        let previous = app.world.remove_resource::<PrefabSourceRegistry>();
+        if self.is_playing { self.exit_play_mode(app); }
+        self.close_scene_audio(app);
+        self.warn_scene_replacement(app);
         app.world.insert_resource(registry);
-        if let Err(error) = me_scene::format::try_restore_scene_snapshot(&mut app.world, &scene) {
-            app.world.remove_resource::<PrefabSourceRegistry>();
-            if let Some(previous) = previous { app.world.insert_resource(previous); }
-            return Err(format!("Open {} failed: {error}", path.display()));
-        }
+        prepared.restore(&mut app.world);
         self.reset_scene_editor_state(app);
         self.project_textures.invalidate();
         self.physics_ui.archive_diagnostics = diagnostics;
@@ -291,6 +300,7 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         self.prefab_document = None;
+        self.legacy_scene_source = None;
         crate::preview_lighting::reset_scene_environment(self, app);
         self.audio.draft = None;
         self.audio.deferred = None;
@@ -430,7 +440,11 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
-        let _ = self.try_save_current_scene(app);
+        if !self.is_playing && self.active_scene_path.is_none() && self.legacy_scene_source.is_some() {
+            save_as::open_imported(self, app);
+        } else {
+            let _ = self.try_save_current_scene(app);
+        }
     }
 
     fn clear_scene_save_conflict(&mut self) {
@@ -449,11 +463,15 @@ impl EditorState {
 
     // A cancelled preview, a Play-mode save and an I/O failure must all veto navigation.
     pub(crate) fn try_save_current_scene(&mut self, app: &mut App) -> bool {
-        self.try_save_scene_to(app, None)
+        self.try_save_scene_to(app, None, None)
+    }
+
+    pub(crate) fn try_save_scene_before_open(&mut self, app: &mut App, target: &Path) -> bool {
+        self.try_save_scene_to(app, None, Some(target))
     }
 
     // Save As publishes a fresh asset. Only an in-place save may depend on the old file.
-    fn try_save_scene_to(&mut self, app: &mut App, save_as: Option<PathBuf>) -> bool {
+    fn try_save_scene_to(&mut self, app: &mut App, save_as: Option<PathBuf>, open_target: Option<&Path>) -> bool {
         if self.prefab_document.is_some() {
             return save_as.is_none() && prefab::save(self, app);
         }
@@ -486,7 +504,9 @@ impl EditorState {
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = if let Some(new_path) = save_as { new_path } else if let Some(path) = &self.active_scene_path { path.clone() } else {
-            match crate::asset_db::creation::available(&self.assets_root.join("scenes"), stem, "mscene.ron") {
+            let file_stem = if self.legacy_scene_source.is_some() { save_as::imported_copy_stem(self, stem) } else { stem };
+            // The selected scene may have disappeared while the confirmation was open.
+            match crate::asset_db::creation::available_except(&self.assets_root.join("scenes"), file_stem, "mscene.ron", open_target) {
                 Ok(path) => path,
                 Err(error) => { self.log("ERR", format!("Choose scene name failed: {error}")); return false; }
             }

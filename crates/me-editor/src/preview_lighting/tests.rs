@@ -239,6 +239,7 @@ fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &st
         ..Default::default()
     };
     state.apply_loaded_orca_scene(app, crate::asset_import::LoadedOrcaScene {
+        source_path: state.assets_root.join("scenes").join(format!("{title}.mscene")),
         title: title.into(),
         count: 0,
         total_tris: 0,
