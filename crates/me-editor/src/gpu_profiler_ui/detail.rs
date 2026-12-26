@@ -22,51 +22,89 @@ enum PassWindowKey<'a> { Exact(&'a str), Bloom }
 
 #[derive(Default)]
 struct WindowSamples {
-    sum: Option<f64>,
+    last_frame: Option<usize>,
     frames: Vec<f64>,
 }
 
 impl WindowSamples {
-    fn add(&mut self, ms: f64) { self.sum = Some(self.sum.map_or(ms, |sum| sum + ms)); }
+    fn add(&mut self, frame: usize, ms: f64) {
+        if self.last_frame == Some(frame) {
+            let last = self.frames.len() - 1;
+            self.frames[last] += ms;
+        } else {
+            if self.frames.is_empty() { self.frames.reserve_exact(me_render::gpu_profiler_stats::GPU_PROFILER_WINDOW); }
+            self.frames.push(ms);
+            self.last_frame = Some(frame);
+        }
+    }
+
+    fn percentiles(&mut self) -> [Option<f64>; 2] {
+        let count = self.frames.len();
+        if count == 0 { return [None; 2]; }
+        let i50 = (50 * count).div_ceil(100) - 1;
+        let i95 = (95 * count).div_ceil(100) - 1;
+        let (_, p50, upper) = self.frames.select_nth_unstable_by(i50, f64::total_cmp);
+        let p95 = if i50 == i95 { *p50 } else { *upper.select_nth_unstable_by(i95 - i50 - 1, f64::total_cmp).1 };
+        [Some(*p50), Some(p95)]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WindowSamples;
+
+    #[test]
+    fn pass_window_uses_nearest_rank_over_frame_totals() {
+        let mut samples = WindowSamples::default();
+        assert_eq!(samples.percentiles(), [None; 2]);
+        samples.add(0, 0.25);
+        samples.add(0, 0.75);
+        assert_eq!(samples.percentiles(), [Some(1.0); 2]);
+        for frame in 1..20 {
+            let ms = ((frame * 7) % 20 + 1) as f64;
+            samples.add(frame, ms);
+        }
+        assert_eq!(samples.percentiles(), [Some(10.0), Some(19.0)]);
+    }
 }
 
 #[derive(Default)]
 struct PassWindows<'a> {
-    exact: BTreeMap<&'a str, WindowSamples>,
-    bloom: Option<WindowSamples>,
+    exact: BTreeMap<&'a str, [Option<f64>; 2]>,
+    bloom: Option<[Option<f64>; 2]>,
 }
 
 impl<'a> PassWindows<'a> {
     fn collect(view: &View, target: Target, keys: impl Iterator<Item = PassWindowKey<'a>>) -> Self {
-        let mut windows = Self::default();
+        let mut exact = BTreeMap::<&str, WindowSamples>::new();
+        let mut bloom = None::<WindowSamples>;
         for key in keys {
             match key {
-                PassWindowKey::Exact(label) => { windows.exact.entry(label).or_default(); }
-                PassWindowKey::Bloom => { windows.bloom.get_or_insert_with(WindowSamples::default); }
+                PassWindowKey::Exact(label) => { exact.entry(label).or_default(); }
+                PassWindowKey::Bloom => { bloom.get_or_insert_with(WindowSamples::default); }
             }
         }
-        if windows.exact.is_empty() && windows.bloom.is_none() { return windows; }
-        for data in view.window(target) {
+        if exact.is_empty() && bloom.is_none() { return Self::default(); }
+        // Matching passes add in encoded order, with one accumulated value per frame.
+        for (index, data) in view.window(target).enumerate() {
             let Frame::Ready(frame) = data else { continue };
             for pass in &frame.passes {
                 let Some(ms) = pass.ms else { continue };
-                if let Some(samples) = windows.exact.get_mut(pass.label.as_str()) { samples.add(ms); }
-                if let Some(samples) = &mut windows.bloom && pass.label.starts_with("bloom_") { samples.add(ms); }
-            }
-            for samples in windows.exact.values_mut().chain(windows.bloom.iter_mut()) {
-                if let Some(sum) = samples.sum.take() { samples.frames.push(sum); }
+                if let Some(samples) = exact.get_mut(pass.label.as_str()) { samples.add(index, ms); }
+                if let Some(samples) = &mut bloom && pass.label.starts_with("bloom_") { samples.add(index, ms); }
             }
         }
-        for samples in windows.exact.values_mut().chain(windows.bloom.iter_mut()) { samples.frames.sort_unstable_by(f64::total_cmp); }
-        windows
+        Self {
+            exact: exact.into_iter().map(|(label, mut samples)| (label, samples.percentiles())).collect(),
+            bloom: bloom.map(|mut samples| samples.percentiles()),
+        }
     }
 
     fn percentiles(&self, key: PassWindowKey<'_>) -> [Option<f64>; 2] {
-        let samples = match key {
-            PassWindowKey::Exact(label) => self.exact.get(label),
-            PassWindowKey::Bloom => self.bloom.as_ref(),
-        };
-        samples.map_or([None; 2], |samples| percentiles(&samples.frames))
+        match key {
+            PassWindowKey::Exact(label) => self.exact.get(label).copied().unwrap_or([None; 2]),
+            PassWindowKey::Bloom => self.bloom.unwrap_or([None; 2]),
+        }
     }
 }
 

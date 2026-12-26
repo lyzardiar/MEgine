@@ -57,6 +57,8 @@ pub(crate) struct CpuStageTimes {
 }
 
 impl CpuStageTimes {
+    pub(crate) fn stage_ms(&self, stage: CpuStage) -> Option<f32> { self.stages[stage as usize] }
+
     pub(crate) fn stages(&self) -> impl Iterator<Item = (CpuStage, f32)> + '_ {
         CpuStage::ALL.into_iter().zip(self.stages).filter_map(|(stage, ms)| Some((stage, ms?)))
     }

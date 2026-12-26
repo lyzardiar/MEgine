@@ -505,6 +505,21 @@ pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wid
 
 pub(crate) fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, compact: bool) {
     detail::build(tree, parent, state, width, height, compact);
+    if tracing::enabled!(target: "me_editor::native_profiler", tracing::Level::TRACE) {
+        let tools = &state.tools;
+        let view = &tools.gpu_profiler;
+        let ready = view.selected_row(tools.prof_selected_frame_no).and_then(|(no, row)| {
+            let Frame::Ready(ready) = &row.data else { return None };
+            Some((no, target_name(row.target), ready.span_ms.unwrap_or(-1.0)))
+        });
+        let (ready_frame_no, ready_target, ready_gpu_ms) = ready.unwrap_or((0, "None", -1.0));
+        let cpu = tools.prof_frames.back().filter(|sample| !sample.demo);
+        tracing::trace!(target: "me_editor::native_profiler", host_frame_no = tools.prof_frame_counter,
+            recording = state.profiler_recording, mode = ?view.mode, ready_frame_no, ready_target, ready_gpu_ms,
+            gpu_history = view.frames.len(), cpu_history = tools.prof_frames.len(), visible_pass_rows = view.visible_rows.get().min(view.row_count.get()),
+            cpu_frame_no = cpu.map_or(0, |sample| sample.frame_no),
+            ui_ms = cpu.and_then(|sample| sample.times.stage_ms(crate::tool_state::CpuStage::Ui)).unwrap_or(-1.0), "editor gpu details");
+    }
 }
 
 pub(crate) fn rows(view: &View, ids: impl Iterator<Item = String>, visible: usize) {

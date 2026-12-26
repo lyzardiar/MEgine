@@ -8,6 +8,7 @@ pub(crate) struct Startup {
     pub reporter: StartupReporter,
     pub nographics: bool,
     pub profiler: bool,
+    pub profiler_gpu: bool,
     pub no_activate: bool,
     pub disable_timestamp_query: bool,
     pub dap_port: Option<u16>,
@@ -27,10 +28,11 @@ impl Startup {
         };
         let dap_port = value("--dap-port")?.map(|port| port.to_str().and_then(|port| port.parse::<u16>().ok()).ok_or_else(|| ProjectError::new("InvalidArgument", "--dap-port requires a port from 0 to 65535"))).transpose()?;
         let nographics = args.iter().any(|arg| arg == "--nographics" || arg == "-nographics");
-        let profiler = args.iter().any(|arg| arg == "--profiler");
+        let profiler_gpu = args.iter().any(|arg| arg == "--profiler-gpu");
+        let profiler = profiler_gpu || args.iter().any(|arg| arg == "--profiler");
         let no_activate = args.iter().any(|arg| arg == "--no-activate");
         if nographics && (profiler || no_activate) {
-            return Err(ProjectError::new("InvalidArgument", "--profiler and --no-activate require a native editor window and cannot be used with --nographics"));
+            return Err(ProjectError::new("InvalidArgument", "--profiler, --profiler-gpu and --no-activate require a native editor window and cannot be used with --nographics"));
         }
         let screen_reader = match (value("--canvas-screen-reader-script")?, value("--canvas-screen-reader-report")?) {
             (Some(script), Some(report)) if nographics => Some(crate::headless_screen_reader::Options::new(args, script, report)?),
@@ -66,7 +68,7 @@ impl Startup {
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, reporter, nographics, profiler, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
+        Ok(Self { project, scene, reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
     }
 }
 
@@ -99,9 +101,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn native_profiler_selects_cpu_or_gpu_details() {
+        for (flag, gpu) in [("--profiler", false), ("--profiler-gpu", true)] {
+            let startup = Startup::parse(&[OsString::from(flag)]).unwrap();
+            assert!(startup.profiler);
+            assert_eq!(startup.profiler_gpu, gpu);
+        }
+    }
+
+    #[test]
     fn native_window_flags_reject_both_nographics_spellings() {
         for headless in ["--nographics", "-nographics"] {
-            for native in ["--profiler", "--no-activate"] {
+            for native in ["--profiler", "--profiler-gpu", "--no-activate"] {
                 let args = [OsString::from(headless), OsString::from(native)];
                 let error = Startup::parse(&args).err().expect("native window flag was accepted with nographics");
                 assert_eq!(error.code, "InvalidArgument");

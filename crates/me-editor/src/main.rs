@@ -705,12 +705,12 @@ impl NativeEditorRunner {
                 self.apply_window_action(event_loop);
             }
             WindowEvent::RedrawRequested => {
+                frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 player_build::poll(&mut self.editor_state, self.window.as_deref());
                 menus::creator_import::poll(&mut self.editor_state);
                 external_project_ui::poll_window(self);
                 if external_project_ui::render_window(self) { self.last_present = None; return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
-                frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take());
                 self.sync_game_host_dpi();
                 let gamepads = self.gamepads.poll();
                 if self.window.as_ref().is_some_and(|window| {
@@ -878,18 +878,24 @@ impl NativeEditorRunner {
                             return self.fail_startup(event_loop, err);
                         }
                         me_base::new_profiler_frame();
+                        if let Some(timing) = &mut frame_timing { timing.begin_present_record(self.editor_state.tools.prof_frame_counter, self.last_present, primary_presented, floating_present_count); }
                         self.editor_state.record_present(&mut self.last_present, presented, submit_end - cpu_t0, acquired - acquire_started, primary_presented, floating_present_count);
+                        if let Some(timing) = &mut frame_timing { timing.tail.record_finished = Some(Instant::now()); }
                         let fno = self.editor_state.tools.prof_frame_counter;
                         self.editor_state.tools.prof_frame_counter += 1;
                         if let Some(profile) = cpu_profile {
                             let counters = ProfilerCounters::capture(&self.app, comp.scene_renderer.all_meshes());
                             self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, profile.finish(), counters));
+                            if let Some(timing) = &mut frame_timing { timing.tail.profile_finished = Some(Instant::now()); }
                         }
                     }
                     comp.recycle_paint(paint);
+                    if let Some(timing) = &mut frame_timing { timing.tail.paint_recycled = Some(Instant::now()); }
                     self.last_tree = Some(tree);
+                    if let Some(timing) = &mut frame_timing { timing.tail.tree_replaced = Some(Instant::now()); }
                 }
                 crate::inspector_panel::prefab::apply::finish_write(&mut self.editor_state, &mut self.app);
+                if let Some(timing) = &mut frame_timing { timing.tail.prefab_finished = Some(Instant::now()); }
                 let continuous = self.needs_continuous_redraw();
                 if continuous || self.idle_settle_frames > 0 {
                     if !continuous { self.idle_settle_frames = self.idle_settle_frames.saturating_sub(1); }
@@ -897,13 +903,13 @@ impl NativeEditorRunner {
                 } else {
                     self.last_present = None;
                 }
+                if let Some(timing) = &mut frame_timing { timing.tail.redraw_scheduled = Some(Instant::now()); }
             }
             _ => {}
         }
         self.sync_game_text_window();
         if let Some(timing) = frame_timing {
-            timing.report(Instant::now(), &self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height]));
-            self.last_traced_redraw_end = Some(Instant::now());
+            self.last_traced_redraw_end = Some(timing.finish(&self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height])));
         }
     }
 }
@@ -929,7 +935,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         }
         Some(options)
     } else { None };
-    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, profiler, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, mut reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let mut state = project.map_or_else(EditorState::default, |project| {
         let mut state = EditorState::for_project(project.root, project.assets);
         state.canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
@@ -943,6 +949,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
                 .map_err(|message| me_project::ProjectError::new("CreatorLinkFailed", message))?;
         }
     }
+    if profiler_gpu { state.audio.profiler_open = false; state.tools.gpu_profiler.gpu_tab = true; state.tools.gpu_profiler.compact_timeline = false; }
     script_debug_ui::open_startup(&mut state, dap_port);
     if nographics { return project_startup::run_headless(state, startup_scene, reporter, screen_reader); }
     let event_loop = me_platform::input::build_touch_event_loop::<EditorUserEvent>().map_err(|err| {
