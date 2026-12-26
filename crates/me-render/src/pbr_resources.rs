@@ -157,8 +157,14 @@ fn mesh_vertex_layouts(skinned: bool) -> &'static [Option<wgpu::VertexBufferLayo
     &VERTEX_LAYOUTS[..1 + usize::from(skinned)]
 }
 
+const DIRECTIONAL_SHADOW_SLOPE_SCALE: f32 = 1.25;
+
 fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::PipelineLayout, shadow_shader: &wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32) -> DebugPipeline {
-    DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+    DebugPipeline::new(gpu, label, shadow_pipeline_descriptor(shadow_pl, shadow_shader, cull_mode, skinned, slope_scale))
+}
+
+fn shadow_pipeline_descriptor<'a>(shadow_pl: &'a wgpu::PipelineLayout, shadow_shader: &'a wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32) -> wgpu::RenderPipelineDescriptor<'a> {
+    wgpu::RenderPipelineDescriptor {
         label: None,
         layout: Some(shadow_pl),
         vertex: wgpu::VertexState {
@@ -184,7 +190,7 @@ fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::
         }),
         multiview_mask: None,
         cache: None,
-    })
+    }
 }
 
 pub(crate) struct SharedPipelines {
@@ -194,6 +200,7 @@ pub(crate) struct SharedPipelines {
     point_shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
     shadow_pl: wgpu::PipelineLayout,
     shadow_shader: wgpu::ShaderModule,
+    directional_shadow_depth_pipeline: std::sync::OnceLock<DebugPipeline>,
     pub(crate) pbr_pipeline: [DebugPipeline; 2],
     pub(crate) pbr_double_sided_pipeline: [DebugPipeline; 2],
     pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
@@ -263,6 +270,19 @@ impl SharedPipelines {
         self.point_shadow_pipelines[side][skin].get_or_init(|| {
             make_shadow_pipeline(gpu, LABELS[side][skin], &self.shadow_pl, &self.shadow_shader, (!two_sided).then_some(wgpu::Face::Back), skinned, 0.0)
         })
+    }
+
+    pub(crate) fn directional_shadow_depth_pipeline(&self, gpu: &GpuDevice) -> &DebugPipeline {
+        self.directional_shadow_depth_pipeline.get_or_init(|| {
+            let mut descriptor = shadow_pipeline_descriptor(&self.shadow_pl, &self.shadow_shader, Some(wgpu::Face::Back), false, DIRECTIONAL_SHADOW_SLOPE_SCALE);
+            descriptor.fragment = None;
+            DebugPipeline::new(gpu, "me-render-shadow-depth-only-pipe", descriptor)
+        })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn directional_shadow_depth_pipeline_initialized(&self) -> bool {
+        self.directional_shadow_depth_pipeline.get().is_some()
     }
 
     pub(crate) fn msaa4x_pipelines(&self, gpu: &GpuDevice) -> &Msaa4xPipelines {
@@ -419,7 +439,7 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&shadow_bgl)],
             immediate_size: 0,
         });
-        let make_shadow_pipe = |label, cull_mode, skinned| make_shadow_pipeline(gpu, label, &shadow_pl, &shadow_shader, cull_mode, skinned, 1.25);
+        let make_shadow_pipe = |label, cull_mode, skinned| make_shadow_pipeline(gpu, label, &shadow_pl, &shadow_shader, cull_mode, skinned, DIRECTIONAL_SHADOW_SLOPE_SCALE);
         let shadow_pipeline = [
             make_shadow_pipe("me-render-shadow-pipe", Some(wgpu::Face::Back), false),
             make_shadow_pipe("me-render-shadow-skinned-pipe", Some(wgpu::Face::Back), true),
@@ -635,6 +655,7 @@ impl SharedPipelines {
             point_shadow_pipelines: Default::default(), shadow_pl, shadow_shader,
             pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
+            directional_shadow_depth_pipeline: std::sync::OnceLock::new(),
             overdraw_pipelines: std::sync::OnceLock::new(),
             msaa4x: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,

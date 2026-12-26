@@ -5,6 +5,8 @@ use me_gpu::{GpuDeviceConfig, OffscreenCaptureTarget};
 
 #[path = "particles_3d_gpu_tests.rs"]
 mod particles_3d;
+#[path = "directional_opaque_depth_tests.rs"]
+mod directional_opaque_depth;
 
 #[path = "point_shadow_depth_tests.rs"]
 mod point_shadow_depth;

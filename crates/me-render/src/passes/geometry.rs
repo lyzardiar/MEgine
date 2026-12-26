@@ -102,7 +102,8 @@ impl ShadowPassNode {
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
         let view_base = layer.map_or(0, |slot| MAX_CSM_CASCADES + slot as usize * LOCAL_SHADOW_FACES);
-        let point = layer.is_some() && vp_bufs.len() == LOCAL_SHADOW_FACES;
+        let directional = layer.is_none();
+        let point = !directional && vp_bufs.len() == LOCAL_SHADOW_FACES;
         'views: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
             if retained & (1 << ci) != 0 { continue; }
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
@@ -123,14 +124,20 @@ impl ShadowPassNode {
             let mut current = None;
             pass.set_bind_group(0, &bg, &[]);
             let view_bit = 1u64 << (view_base + ci);
-            let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then_some(p.cast_shadows == 2 || p.double_sided);
-            for (pkt, count, want_two_sided) in mesh_runs(&self.draws, variant) {
+            let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then(|| {
+                let two_sided = p.cast_shadows == 2 || p.double_sided;
+                let depth_only = directional && p.instanceable && !two_sided && !p.alpha_cutout;
+                (two_sided, depth_only)
+            });
+            for (pkt, count, (want_two_sided, depth_only)) in mesh_runs(&self.draws, variant) {
                 let skinned = pkt.skin_mesh.is_some();
-                let state = (want_two_sided, skinned);
+                let state = (want_two_sided, skinned, depth_only);
                 let pipeline = match current {
                     Some((previous, pipeline)) if previous == state => pipeline,
                     _ => {
-                        let pipeline = if point {
+                        let pipeline = if depth_only {
+                            self.pipelines.directional_shadow_depth_pipeline(ctx.gpu)
+                        } else if point {
                             self.pipelines.point_shadow_pipeline(ctx.gpu, want_two_sided, skinned)
                         } else {
                             let variants = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
