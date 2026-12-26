@@ -249,7 +249,13 @@ mod tests {
         std::fs::create_dir_all(&nested_assets).unwrap();
         let manifest = nested_pack.join(alias);
         std::fs::write(&manifest, br#"{"world":{"entities":[]}}"#).unwrap();
-        assert_eq!(resolve_scene_paths(&project, &manifest).unwrap(), (manifest, nested_assets));
+        let (scene, assets) = resolve_scene_paths(&project, &manifest).unwrap();
+        assert_eq!((scene, &assets), (manifest, &nested_assets));
+        assert!(resolve_scene_paths(&project, Path::new("../Nested/Main.mscene")).unwrap_err().contains("InvalidRelativePath"));
+        let model = nested_assets.join("Mesh.glb");
+        std::fs::write(&model, b"").unwrap();
+        assert_eq!(me_project::legacy_asset_file(&assets, "Assets/Mesh.glb").unwrap(), model);
+        assert_eq!(me_project::legacy_asset_file(&assets, "Assets/../../scenes/Main.mscene").unwrap_err().code, "InvalidRelativePath");
     }
 
     #[test]
@@ -271,8 +277,9 @@ mod tests {
     #[test]
     fn legacy_hdr_fallback_preserves_scene_lighting_and_resets_absent_environment() {
         let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
-        let scene = temp.path().join("Fallback.mscene");
-        std::fs::write(temp.path().join("invalid.hdr"), b"invalid HDR").unwrap();
+        let project = temp.path().canonicalize().unwrap();
+        let scene = Path::new("Fallback.mscene");
+        std::fs::write(project.join("invalid.hdr"), b"invalid HDR").unwrap();
         let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
         let mut renderer = SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
         let mut app = App::new();
@@ -280,14 +287,14 @@ mod tests {
         app.world.insert_resource(RenderPipelineAsset::default());
         let revision = |renderer: &SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
         for (i, texture) in ["missing.hdr", "invalid.hdr", " "].into_iter().enumerate() {
-            std::fs::write(&scene, format!(r#"{{"world":{{"entities":[{{"entity":1,"name":"Environment","components":{{"EnvironmentLight":{{"texture":"{texture}","ambient_intensity":0.25,"emissive_scale":0.375}}}}}}]}}}}"#)).unwrap();
-            load(&mut app, &mut renderer, &scene).unwrap();
+            std::fs::write(project.join(scene), format!(r#"{{"world":{{"entities":[{{"entity":1,"name":"Environment","components":{{"EnvironmentLight":{{"texture":"{texture}","ambient_intensity":0.25,"emissive_scale":0.375}}}}}}]}}}}"#)).unwrap();
+            load(&mut app, &mut renderer, &project, scene).unwrap();
             let env = app.world.resource::<ExtractedScene>().env;
             assert_eq!((env.ambient_intensity, env.emissive_scale), (0.25, 0.375));
             assert_eq!(revision(&renderer), i as u64 + 1);
         }
-        std::fs::write(&scene, r#"{"world":{"entities":[]}}"#).unwrap();
-        load(&mut app, &mut renderer, &scene).unwrap();
+        std::fs::write(project.join(scene), r#"{"world":{"entities":[]}}"#).unwrap();
+        load(&mut app, &mut renderer, &project, scene).unwrap();
         assert_eq!(app.world.resource::<ExtractedScene>().env, me_render::SceneEnvironment::default());
         assert_eq!(revision(&renderer), 4);
     }
@@ -324,16 +331,21 @@ mod tests {
         assert_eq!(main_meta.guid, list.catalog.startup().unwrap().guid);
         assert_ne!(main_meta.guid, alternate_meta.guid);
 
-        let scene: SceneFile = read_json(&startup.absolute).unwrap();
+        let (path, assets) = resolve_scene_paths(&project.root, &project_scene_path(startup.clone())).unwrap();
+        assert_eq!(path, startup.absolute);
+        let asset_path = |raw: &str| me_project::legacy_asset_file(&assets, raw);
+        let scene: SceneFile = read_json(&path).unwrap();
         let active = || scene.world.entities.iter().filter(|entity| entity.active).map(|entity| &entity.components);
         assert!(active().any(|components| components.camera.as_ref().is_some_and(|camera| camera.active)));
         assert!(active().any(|components| components.directional_light.as_ref().is_some_and(|light| light.intensity > 0.0 && light.cast_shadows)));
         assert!(active().any(|components| components.point_light.as_ref().is_some_and(|light| light.intensity > 0.0 && light.range > 0.0)));
         let environment = active().find_map(|components| components.environment_light.as_ref()).unwrap();
         assert_eq!(environment.texture, expected_hdr);
-        assert!(asset_path(&project.root, &environment.texture).is_ok());
+        assert!(environment.resolve_hdr_path(&assets).unwrap().is_some());
         if let Some(count) = expected_points {
-            let exterior = read_json(&alternate.absolute).unwrap();
+            let (path, alternate_assets) = resolve_scene_paths(&project.root, &project_scene_path(alternate.clone())).unwrap();
+            assert_eq!((&path, &alternate_assets), (&alternate.absolute, &assets));
+            let exterior = read_json(&path).unwrap();
             check_lights(&scene, &startup.relative, expected_hdr, count);
             check_lights(&exterior, &alternate.relative, expected_hdr, count);
         }
@@ -342,9 +354,9 @@ mod tests {
         let layers = std::array::from_fn(|_| BTreeMap::new());
         let mut surfaces = [0; 2];
         for mesh in meshes() {
-            assert!(asset_path(&project.root, &mesh.mesh).is_ok());
-            let material: Material = read_json(&asset_path(&project.root, &mesh.material).unwrap()).unwrap();
-            for texture in material.textures().into_iter().filter(|path| !path.is_empty()) { assert!(asset_path(&project.root, texture).is_ok()); }
+            assert!(asset_path(&mesh.mesh).is_ok());
+            let material: Material = read_json(&asset_path(&mesh.material).unwrap()).unwrap();
+            for texture in material.textures().into_iter().filter(|path| !path.is_empty()) { assert!(asset_path(texture).is_ok()); }
             surfaces[usize::from(material.mesh_renderer(0, &layers, mesh).transparent)] += 1;
         }
         surfaces
