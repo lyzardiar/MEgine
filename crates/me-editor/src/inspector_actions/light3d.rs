@@ -370,7 +370,7 @@ fn light3d_linked_instance_grabs_one_override_and_undo_restores_the_source() {
     assert_eq!(distance(&app), Some(90.0));
     assert!(distance_override(&app));
     assert!(overridden(&app));
-    assert!(handle_unity_command(control.clear, &mut state, &mut app, None));
+    assert!(crate::control_actions::handle_unity_command(control.clear, &mut state, &mut app, None));
     assert_eq!(distance(&app), None);
     assert!(!distance_override(&app));
     state.undo(&mut app).unwrap();
