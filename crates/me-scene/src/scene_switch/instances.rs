@@ -23,10 +23,10 @@ pub(super) fn next_generation(world: &mut World) -> u64 {
 
 pub(super) fn mark_main(world: &mut World, generation: u64) {
     crate::record_keys::assign_document_ids(world);
-    for entity in target_entities(world) {
-        let local_id = record_id(world, entity);
-        world.entity_mut(entity).insert(SceneInstance { generation, local_id });
-    }
+    // Preserve table row order when adding the ownership component moves entities.
+    let batch: Vec<_> = world.query_filtered::<Entity, With<LocalTransform>>().iter(world)
+        .map(|entity| (entity, SceneInstance { generation, local_id: record_id(world, entity) })).collect();
+    world.insert_batch(batch);
 }
 
 /// In the preflight world, these are the entities that will be present after commit.
@@ -116,4 +116,23 @@ pub(super) fn append_survivors(world: &mut World, scratch: &mut World, removed: 
     }
     PreparedScene::new(world, survivors, false)?.spawn(scratch);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_ecs::SceneRecordId;
+
+    #[test]
+    fn marking_main_preserves_table_order() {
+        let mut world = World::new();
+        let ids = [41, 8, 27, 3, 92, 12, 31, 7];
+        for id in ids { world.spawn((LocalTransform::IDENTITY, SceneRecordId(id))); }
+
+        for generation in [1, 2] {
+            mark_main(&mut world, generation);
+            let instances: Vec<_> = world.query_filtered::<&SceneInstance, With<LocalTransform>>().iter(&world).copied().collect();
+            assert_eq!(instances, ids.map(|local_id| SceneInstance { generation, local_id }));
+        }
+    }
 }
