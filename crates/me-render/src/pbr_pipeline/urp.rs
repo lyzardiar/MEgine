@@ -17,7 +17,6 @@ use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometryColorDecision, Ge
 use me_base::Vec3;
 use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
 use std::collections::HashMap;
-use std::sync::OnceLock;
 
 const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
 
@@ -334,8 +333,11 @@ impl SceneRenderer {
         let sun_shadows = !overdraw && dir_light.cast_shadows;
         let cascades = if sun_shadows { &csm.light_vps[..csm.cascade_count] } else { &[] };
         let shadow_frusta = ShadowFrusta::new(cascades, local_shadow_matrices);
+        let shadow_views = shadow_frusta.mask(None).count_ones();
+        let (mut culled_meshes, mut culled_shadow_instances) = (0, 0);
+        let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
-        let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && debug.is_none()).then(|| {
+        let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
             super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
         });
         for (draw_index, d) in draws.iter().enumerate() {
@@ -362,6 +364,12 @@ impl SceneRenderer {
                 let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
                     && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
                 let cast_shadows = d.render_flags[2].round() as u8;
+                let shadow_mask = if cast_shadows == 0 || d.is_transparent() { 0 } else {
+                    let mask = shadow_frusta.mask(bounds);
+                    culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
+                    mask
+                };
+                culled_meshes += usize::from(!color_visible && cast_shadows != 3);
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
                     renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
                     mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
@@ -384,10 +392,11 @@ impl SceneRenderer {
                     skin_mesh,
                     skin_info,
                     cast_shadows,
-                    shadow_mask: if cast_shadows == 0 || d.is_transparent() { 0 } else { shadow_frusta.mask(bounds) },
+                    shadow_mask,
                     double_sided: d.tex_extra[3] > 0.5,
                     alpha_cutout: d.tex_extra[2] > 0.001,
                     transparent: d.is_transparent(),
+                    instanceable: !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !d.is_transparent(),
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
                     geometry_source,
@@ -519,8 +528,10 @@ impl SceneRenderer {
             (ids, access)
         });
 
+        let counters = Arc::new(crate::passes::GeometryCounters::default());
         graph.add_pass(
             Box::new(ShadowPassNode {
+                counters: Arc::clone(&counters),
                 pipelines: Arc::clone(&pipelines),
                 bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
@@ -535,7 +546,6 @@ impl SceneRenderer {
             }),
             &shadow_access,
         );
-        let mesh_draws = Arc::new(OnceLock::new());
         graph.add_pass(
             Box::new(ForwardPbrPassNode {
                 pipelines: Arc::clone(&pipelines),
@@ -552,7 +562,7 @@ impl SceneRenderer {
                 depth_ms_id,
                 clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },
                 debug_mode: scene.debug_mode as u32,
-                mesh_draws: Arc::clone(&mesh_draws),
+                counters: Arc::clone(&counters),
             }),
             &forward_access,
         );
@@ -665,8 +675,15 @@ impl SceneRenderer {
             recovered.clear();
             self.scratch_packets = recovered;
         }
-        mesh_draws.get().map(|&mesh_draws| crate::GeometryFrameStats {
-            mesh_draws,
+        let shadow = counters.shadow.get()?;
+        counters.forward.get().map(|forward| crate::GeometryFrameStats {
+            mesh_draws: forward.draws,
+            mesh_instances: forward.instances,
+            mesh_triangles: forward.triangles,
+            culled_meshes,
+            shadow_draws: shadow.draws,
+            shadow_instances: shadow.instances,
+            culled_shadow_instances,
             local_lights_uploaded: gpu_lights.len(),
         })
     }

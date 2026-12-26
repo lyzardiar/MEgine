@@ -7,9 +7,27 @@ const FORWARD_BINDINGS: &[&str] = &[
     "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
 ];
 
+// Each shader indexes its object via instance_index. Never step across a filtered object,
+// a skin stream, a pipeline change or a different mesh, even if later draws match again.
+fn mesh_runs<'a, K: Eq + Copy + 'a>(draws: &'a [DrawPacket], variant: impl Fn(&DrawPacket) -> Option<K> + 'a)
+    -> impl Iterator<Item = (&'a DrawPacket, u32, K)> + 'a
+{
+    let mut visible = draws.iter().filter_map(move |p| variant(p).map(|key| (p, key))).peekable();
+    std::iter::from_fn(move || {
+        let (first, key) = visible.next()?;
+        let mut count = 1;
+        if first.instanceable {
+            while visible.next_if(|(p, k)| p.instanceable && *k == key && p.mesh_id == first.mesh_id && p.obj_idx == first.obj_idx + count).is_some() {
+                count += 1;
+            }
+        }
+        Some((first, count, key))
+    })
+}
+
 fn draw_mesh(
     debug: &mut Option<&mut dyn FrameDebug3d>, pass: &mut wgpu::RenderPass<'_>, pkt: &DrawPacket,
-    pipeline: &DebugPipeline, stage: &'static str, group: &'static [&'static str], indices: MeshAllocation,
+    pipeline: &DebugPipeline, stage: &'static str, group: &'static [&'static str], indices: MeshAllocation, instances: u32,
 ) -> bool {
     let mesh = debug.as_ref().is_some_and(|debug| debug.captures_draw_events()).then(|| DebugMeshDraw {
         mesh_id: pkt.mesh_id, entity: pkt.entity, obj_idx: pkt.obj_idx,
@@ -20,7 +38,7 @@ fn draw_mesh(
         transparent: pkt.transparent, texture_layers: pkt.texture_layers, lod_source: pkt.lod_source,
         geometry_source: pkt.geometry_source.filter(|_| stage != "wireframe"),
     });
-    let kind = DebugEventKind::DrawIndexed { indices: (0, indices.index_count), base_vertex: 0, instances: (pkt.obj_idx, pkt.obj_idx + 1) };
+    let kind = DebugEventKind::DrawIndexed { indices: (0, indices.index_count), base_vertex: 0, instances: (pkt.obj_idx, pkt.obj_idx + instances) };
     encode_draw(debug, pass, kind, stage, stage, Some(pipeline), group, mesh)
 }
 
@@ -44,6 +62,7 @@ pub(crate) struct ShadowPassNode {
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) sun_shadows: bool,
+    pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) cascade_count: usize,
     pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
@@ -60,6 +79,7 @@ impl ShadowPassNode {
         label: &str,
         name: &'static str,
         layer: Option<u32>,
+        totals: &mut MeshTotals,
     ) {
         let bgs: Vec<wgpu::BindGroup> = if draw_casters {
             vp_bufs
@@ -109,11 +129,8 @@ impl ShadowPassNode {
             let mut current = None;
             pass.set_bind_group(0, bg, &[]);
             let view_bit = 1 << layer.map_or(ci, |layer| crate::pbr_resources::MAX_CSM_CASCADES + layer as usize);
-            for pkt in self.draws.iter() {
-                if pkt.shadow_mask & view_bit == 0 {
-                    continue;
-                }
-                let want_two_sided = pkt.cast_shadows == 2 || pkt.double_sided;
+            let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then_some(p.cast_shadows == 2 || p.double_sided);
+            for (pkt, count, want_two_sided) in mesh_runs(&self.draws, variant) {
                 let skinned = pkt.skin_mesh.is_some();
                 let variants = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
                 let pipeline = &variants[usize::from(skinned)];
@@ -124,7 +141,8 @@ impl ShadowPassNode {
                 let alloc = pkt.mesh;
                 bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                 drew = true;
-                if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc) {
+                totals.record(count, alloc.index_count);
+                if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc, count) {
                     break 'cascades;
                 }
             }
@@ -144,6 +162,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
 
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
+        let mut totals = MeshTotals::default();
         let count = self.cascade_count.clamp(1, self.pipelines.dir_shadow_vp_bufs.len());
         let vp_refs: Vec<&wgpu::Buffer> = self.pipelines.dir_shadow_vp_bufs[..count].iter().collect();
         self.render_shadow_target(
@@ -155,6 +174,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
             "shadow_csm_pass",
             "shadow_csm_depth",
             None,
+            &mut totals,
         );
         const LOCAL_PASS_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
             "shadow_local_pass[0]", "shadow_local_pass[1]", "shadow_local_pass[2]", "shadow_local_pass[3]",
@@ -176,9 +196,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
                     LOCAL_PASS_LABELS[slot],
                     name,
                     Some(slot as u32),
+                    &mut totals,
                 );
             }
         }
+        let _ = self.counters.shadow.set(totals);
     }
 }
 
@@ -197,7 +219,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) depth_ms_id: Option<GraphResourceId>,
     pub(crate) clear: [f32; 4],
     pub(crate) debug_mode: u32,
-    pub(crate) mesh_draws: Arc<std::sync::OnceLock<usize>>,
+    pub(crate) counters: Arc<GeometryCounters>,
 }
 
 impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
@@ -279,7 +301,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let clear_encode_us = elapsed_us(clear_started);
 
         let mut drew = false;
-        let mut mesh_draws = 0;
+        let mut totals = MeshTotals::default();
         'geometry: {
             pass.set_bind_group(0, &bg, &[]);
             if overdraw {
@@ -295,7 +317,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                     bind_mesh_streams(&mut pass, &self.mega, packet, packet.mesh);
                     drew = true;
-                    if draw_mesh(ctx.data, &mut pass, packet, pipeline, "overdraw_fragment_count", FORWARD_BINDINGS, packet.mesh) {
+                    totals.record(1, packet.mesh.index_count);
+                    if draw_mesh(ctx.data, &mut pass, packet, pipeline, "overdraw_fragment_count", FORWARD_BINDINGS, packet.mesh, 1) {
                         break 'geometry;
                     }
                 }
@@ -304,40 +327,32 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             if self.debug_mode != 4 {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
                 let mut current = None;
-                for pkt in self.draws.iter() {
-                    if !pkt.color_visible || pkt.cast_shadows == 3 || pkt.transparent {
-                        continue;
-                    }
+                let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent)
+                    .then_some(u8::from(p.double_sided) | (u8::from(msaa_pipes.is_some() && p.alpha_cutout) << 1));
+                for (pkt, count, mode) in mesh_runs(&self.draws, variant) {
                     let skinned = pkt.skin_mesh.is_some();
-                    let variant_key = if let Some(msaa) = msaa_pipes {
-                        let mode = if pkt.alpha_cutout {
-                            if pkt.double_sided { 3u8 } else { 2u8 }
-                        } else if pkt.double_sided {
-                            1u8
-                        } else {
-                            0u8
-                        };
-                        let variants = match mode {
+                    let variants = if let Some(msaa) = msaa_pipes {
+                        match mode {
                             3 => &msaa.pbr_cutout_a2c_pipeline[1],
                             2 => &msaa.pbr_cutout_a2c_pipeline[0],
                             1 => &msaa.pbr_double_sided_pipeline,
                             _ => &msaa.pbr_pipeline,
-                        };
-                        (mode, skinned, &variants[usize::from(skinned)])
+                        }
+                    } else if mode == 1 {
+                        &self.pipelines.pbr_double_sided_pipeline
                     } else {
-                        let mode = u8::from(pkt.double_sided);
-                        let variants = if pkt.double_sided { &self.pipelines.pbr_double_sided_pipeline } else { &self.pipelines.pbr_pipeline };
-                        (mode, skinned, &variants[usize::from(skinned)])
+                        &self.pipelines.pbr_pipeline
                     };
-                    if current != Some((variant_key.0, variant_key.1)) {
-                        pass.set_pipeline(&variant_key.2.raw);
-                        current = Some((variant_key.0, variant_key.1));
+                    let pipeline = &variants[usize::from(skinned)];
+                    if current != Some((mode, skinned)) {
+                        pass.set_pipeline(&pipeline.raw);
+                        current = Some((mode, skinned));
                     }
                     let alloc = pkt.mesh;
                     bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
-                    mesh_draws += 1;
-                    if draw_mesh(ctx.data, &mut pass, pkt, variant_key.2, "pbr_opaque", FORWARD_BINDINGS, alloc) {
+                    totals.record(count, alloc.index_count);
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc, count) {
                         break 'geometry;
                     }
                 }
@@ -361,8 +376,8 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     let alloc = pkt.mesh;
                     bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                     drew = true;
-                    mesh_draws += 1;
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc) {
+                    totals.record(1, alloc.index_count);
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc, 1) {
                         break 'geometry;
                     }
                 }
@@ -389,14 +404,14 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                     bind_mesh_streams(&mut pass, &self.mega, pkt, pkt.wire);
                     drew = true;
-                    mesh_draws += 1;
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire) {
+                    totals.record(1, 0);
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire, 1) {
                         break 'geometry;
                     }
                 }
             }
         }
-        let _ = self.mesh_draws.set(mesh_draws);
+        let _ = self.counters.forward.set(totals);
         if !drew && info.is_some() {
             record_clear(ctx.data, "forward color and depth clear", clear_encode_us);
         }

@@ -10,6 +10,7 @@ const SIZE: [u32; 2] = [96, 64];
 
 #[derive(Default)]
 struct Trace<'a> {
+    passes_only: bool,
     limit: Option<usize>,
     expected_culled: usize,
     submits: Vec<&'static str>,
@@ -21,6 +22,8 @@ struct Trace<'a> {
 }
 
 impl FrameDebug3d for Trace<'_> {
+    fn captures_draw_events(&self) -> bool { !self.passes_only }
+
     fn stopped(&self) -> bool {
         self.limit.is_some_and(|limit| self.events.len() > limit)
     }
@@ -197,7 +200,9 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     let live = target.readback_rgba8(&gpu).unwrap();
     let mut full = Trace::default();
     renderer.render_urp_with_debug(&scene, frame_target(), Some(&mut full));
-    assert_eq!(geometry.mesh_draws, full.events.iter().filter(|event| {
+    assert_eq!((geometry.mesh_draws, geometry.mesh_instances, geometry.saved_mesh_draws()), (5, 6, 1));
+    assert_eq!((geometry.shadow_draws, geometry.shadow_instances, geometry.culled_shadow_instances), (2, 4, 0));
+    assert_eq!(geometry.mesh_instances, full.events.iter().filter(|event| {
         matches!(event.stage, "pbr_opaque" | "pbr_transparent" | "wireframe")
     }).count());
     assert_eq!(geometry.local_lights_uploaded, 1);
@@ -238,7 +243,9 @@ fn frame_debug_3d_truncates_live_gpu_passes_and_preserves_final_color() {
     }
     scene.draws[1].render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
     let shadow_only = renderer.render_urp_frame(&scene, frame_target(), None, None).unwrap().unwrap();
-    assert_eq!(shadow_only.mesh_draws + 2, geometry.mesh_draws);
+    assert_eq!(shadow_only.mesh_instances + 2, geometry.mesh_instances);
+    assert_eq!(shadow_only.mesh_draws, 4);
+    assert_eq!(shadow_only.shadow_instances, geometry.shadow_instances);
 
     let overlay = EditorOverlayRenderer::new(&gpu, target.format);
     let desc = OverlayDrawDesc { selection_model: Some(Mat4::IDENTITY), ..Default::default() };
@@ -300,6 +307,10 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
     let mut trace = Trace::default();
     let frame = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
     renderer.render_urp_with_debug(&scene, frame, Some(&mut trace));
+    let live = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
+    let stats = renderer.render_urp_frame(&scene, live, None, None).unwrap().unwrap();
+    assert_eq!((stats.shadow_draws, stats.shadow_instances, stats.culled_shadow_instances), (2, 3, 3));
+    assert_eq!(stats.culled_meshes, 0, "shadow-only draws are not camera candidates");
     let ids: Vec<_> = trace.events.iter().filter(|e| e.stage == "shadow_caster").map(|e| e.mesh.unwrap().obj_idx).collect();
     assert_eq!(ids, [0, 1, 0], "the sun sees two casters, the local light only sees the first");
 }
@@ -348,12 +359,81 @@ fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
     wall.render_flags[2] = 0.0;
     scene.draws = vec![draw(-5.0, -2.0), wall];
     let stats = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
-    assert_eq!(stats.mesh_draws, 1);
+    assert_eq!((stats.mesh_draws, stats.culled_meshes, stats.shadow_instances), (1, 1, 1));
     let shadowed = output.readback_rgba8(&gpu).unwrap();
     scene.draws.remove(0);
     renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
     let lit = output.readback_rgba8(&gpu).unwrap();
     assert!(shadowed.iter().zip(&lit).filter(|(a, b)| a.abs_diff(**b) > 4).count() > 12);
+}
+
+#[test]
+fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    let mut left = scene.draws[0];
+    left.mesh_id = 0;
+    left.base_color = [1.0, 0.02, 0.02, 1.0];
+    left.model = Mat4::from_translation(Vec3::new(-0.5, 0.0, 0.0)) * Mat4::from_scale(Vec3::splat(0.6));
+    let right = crate::ExtractedMeshDraw { base_color: [0.02, 0.02, 1.0, 1.0], model: Mat4::from_translation(Vec3::X) * left.model, ..left };
+    scene.draws = vec![left, right];
+    let render = |r: &mut SceneRenderer, scene: &ExtractedScene| r.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.mesh_triangles, stats.shadow_draws, stats.shadow_instances), (1, 2, 24, 1, 2));
+    let pixels = output.readback_rgba8(&gpu).unwrap();
+    for (x, channel) in [(24, 0), (72, 2)] {
+        let i = (32 * SIZE[0] as usize + x) * 4;
+        assert!(pixels[i + channel] > pixels[i + 2 - channel], "each instance must fetch its own material");
+    }
+    let mut trace = Trace::default();
+    let replay = renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap().unwrap();
+    assert_eq!((replay.mesh_draws, replay.shadow_draws, replay.saved_mesh_draws()), (2, 2, 0));
+    assert!(trace.events.iter().filter_map(|e| e.mesh).map(|mesh| mesh.obj_idx).eq([0, 1, 0, 1]));
+    assert!(pixels == output.readback_rgba8(&gpu).unwrap());
+    scene.draws[1].tex_extra[3] = 1.0;
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.shadow_draws), (2, 2));
+    scene.draws[1] = right;
+    scene.draws[1].tex_extra[2] = 0.5;
+    scene.pipeline.anti_aliasing = crate::AntiAliasingMode::Msaa4x;
+    let msaa = gpu.caps.supports_msaa_4x && !gpu.caps.is_software;
+    assert_eq!(render(&mut renderer, &scene).mesh_draws, 1 + usize::from(msaa));
+    scene.draws[1] = right;
+    let mut glass = left;
+    glass.render_flags[3] = 1.0;
+    glass.base_color[3] = 0.5;
+    scene.draws.insert(1, glass);
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.shadow_draws), (3, 2), "never include a transparent object in an opaque run");
+    scene.draws[1] = left;
+    scene.draws[1].model = Mat4::from_translation(Vec3::X * 5.0);
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (2, 2, 1), "a shadow caster between color draws occupies a buffer slot");
+    assert_eq!(stats.shadow_instances, 3);
+    scene.draws.remove(1);
+    scene.set_preview_skin_palette(&[]);
+    assert!(scene.draws[0].skin.is_some());
+    let stats = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.shadow_draws), (2, 2), "a skin fallback retains its own packet");
+}
+
+#[test]
+fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
+    let mut stack = crate::CameraStackFrameStats2D::default();
+    stack.members.resize(3, Default::default());
+    assert!(stack.frame_2d().geometry.is_none());
+    let stats = crate::GeometryFrameStats {
+        mesh_draws: 2, mesh_instances: 4, mesh_triangles: 80, culled_meshes: 5,
+        shadow_draws: 3, shadow_instances: 6, culled_shadow_instances: 7, local_lights_uploaded: 8,
+    };
+    stack.members[0].world.geometry = Some(stats);
+    stack.members[2].world.geometry = Some(stats);
+    let total = stack.frame_2d().geometry.unwrap();
+    assert_eq!((total.mesh_draws, total.saved_mesh_draws(), total.mesh_triangles, total.culled_meshes), (4, 4, 160, 10));
+    assert_eq!((total.shadow_draws, total.shadow_instances, total.culled_shadow_instances, total.local_lights_uploaded), (6, 12, 14, 16));
 }
 
 #[test]
@@ -385,13 +465,16 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     scene.draws = vec![subject, blocker, receiver];
     let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
-        (stats.mesh_draws, output.readback_rgba8(&gpu).unwrap())
+        (stats, output.readback_rgba8(&gpu).unwrap())
     };
-    let (count, baseline) = render(&mut renderer, &scene);
-    assert_eq!(count, 3);
+    let (stats, baseline) = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (1, 3, 0));
     scene.draws[0].dynamic_occlusion = true;
-    let (count, optimized) = render(&mut renderer, &scene);
-    assert_eq!(count, 2);
+    let (stats, optimized) = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (1, 2, 1));
+    let mut timing = Trace { passes_only: true, ..Default::default() };
+    assert_eq!(renderer.render_urp_frame(&scene, target(), None, Some(&mut timing)).unwrap(), Some(stats));
+    assert!(!timing.passes.is_empty() && timing.events.is_empty());
     assert!(optimized == baseline, "hidden color draw changed the final frame");
     // Truncated debug replays need to inspect both colors, including objects drawn
     // before the occluder. Check the actual indexed submissions and shadow pass.
@@ -404,8 +487,8 @@ fn dynamic_occlusion_lit_pixels_draw_count_and_visible_cast_shadow() {
     assert!(optimized.chunks_exact(4).zip(unshadowed.chunks_exact(4)).filter(|(a,b)| a[..3].iter().zip(&b[..3]).any(|(a,b)| a.abs_diff(*b) > 4)).count() > 4,
         "fixture must expose the hidden mesh's cast shadow on the wall");
     scene.draws[0].model = Mat4::from_translation(Vec3::new(1.1, 0.0, 0.0)) * subject.model;
-    let (count, exposed) = render(&mut renderer, &scene);
-    assert_eq!(count, 3);
+    let (stats, exposed) = render(&mut renderer, &scene);
+    assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.culled_meshes), (1, 3, 0));
     scene.draws.remove(0);
     let (_, removed) = render(&mut renderer, &scene);
     assert!(exposed != removed, "partially visible subject must contribute pixels");

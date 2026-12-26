@@ -42,9 +42,7 @@ impl crate::CameraStackFrameStats2D {
             let frame = member.world;
             total.gpu_particle_indirect |= frame.gpu_particle_indirect;
             if let Some(geometry) = frame.geometry {
-                let sum = total.geometry.get_or_insert_with(Default::default);
-                sum.mesh_draws += geometry.mesh_draws;
-                sum.local_lights_uploaded += geometry.local_lights_uploaded;
+                total.geometry.get_or_insert_with(Default::default).accumulate(geometry);
             }
             add_quads(&mut total.world, frame.world);
             total.tilemap.visible_chunks += frame.tilemap.visible_chunks;

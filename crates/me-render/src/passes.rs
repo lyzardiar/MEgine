@@ -23,12 +23,34 @@ pub(crate) struct DrawPacket {
     pub double_sided: bool,
     pub alpha_cutout: bool,
     pub transparent: bool,
+    pub instanceable: bool,
     pub color_visible: bool,
     pub lod_source: Option<crate::LodDrawSource>,
     pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
 
 type PassContext<'a, 'debug> = RenderPassContext<'a, Option<&'debug mut dyn FrameDebug3d>>;
+
+#[derive(Default)]
+pub(crate) struct GeometryCounters {
+    pub forward: std::sync::OnceLock<MeshTotals>,
+    pub shadow: std::sync::OnceLock<MeshTotals>,
+}
+
+#[derive(Default)]
+pub(crate) struct MeshTotals {
+    pub draws: usize,
+    pub instances: usize,
+    pub triangles: u64,
+}
+
+impl MeshTotals {
+    fn record(&mut self, instances: u32, indices: u32) {
+        self.draws += 1;
+        self.instances += instances as usize;
+        self.triangles += u64::from(indices / 3) * u64::from(instances);
+    }
+}
 
 fn finish_pass(ctx: &mut PassContext<'_, '_>, info: Option<DebugPass<'_>>) {
     if let (Some(debug), Some(info)) = (ctx.data.as_deref_mut(), info) {

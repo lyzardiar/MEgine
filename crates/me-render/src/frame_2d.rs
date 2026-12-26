@@ -80,8 +80,33 @@ impl<'a> World2dDraw<'a> {
 pub struct GeometryFrameStats {
     /// Encoded mesh draw commands in the forward color pass, including wireframe.
     pub mesh_draws: usize,
+    /// Instances submitted to the forward pass. Wire overlays count separately.
+    pub mesh_instances: usize,
+    /// Submitted indexed triangles across all forward instances, excluding lines.
+    pub mesh_triangles: u64,
+    /// Color candidates rejected by frustum or dynamic occlusion tests.
+    pub culled_meshes: usize,
+    /// Shadow work summed across active cascades and local lights.
+    pub shadow_draws: usize,
+    pub shadow_instances: usize,
+    pub culled_shadow_instances: usize,
     /// Point and spot lights uploaded to the camera's forward shader.
     pub local_lights_uploaded: usize,
+}
+
+impl GeometryFrameStats {
+    pub fn saved_mesh_draws(self) -> usize { self.mesh_instances.saturating_sub(self.mesh_draws) }
+
+    pub(crate) fn accumulate(&mut self, other: Self) {
+        self.mesh_draws += other.mesh_draws;
+        self.mesh_instances += other.mesh_instances;
+        self.mesh_triangles += other.mesh_triangles;
+        self.culled_meshes += other.culled_meshes;
+        self.shadow_draws += other.shadow_draws;
+        self.shadow_instances += other.shadow_instances;
+        self.culled_shadow_instances += other.culled_shadow_instances;
+        self.local_lights_uploaded += other.local_lights_uploaded;
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

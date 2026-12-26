@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn game_stats_report_3d_and_2d_in_the_same_frame() {
         let stats = Frame2dStats {
-            geometry: Some(GeometryFrameStats { mesh_draws: 2, local_lights_uploaded: 7 }),
+            geometry: Some(GeometryFrameStats { mesh_draws: 2, mesh_instances: 2, local_lights_uploaded: 7, ..Default::default() }),
             world: OrderedQuadStats { batches: 1, quads: 8 },
             overlay: OrderedQuadStats { batches: 3, quads: 11 },
             lighting: Lighting2DStats { lightmap_slices: 2, ..Default::default() },
