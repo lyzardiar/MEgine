@@ -162,7 +162,8 @@ pub fn load_or_prepare_tex_mips(
     is_normal: bool,
 ) -> Option<Vec<u8>> {
     let expected = prepared_mip_chain_byte_len(target_size);
-    let tag = format!("tex_v5_{target_size}_{}_{}", u8::from(srgb), u8::from(is_normal));
+    let version = if srgb && !is_normal { 6 } else { 5 };
+    let tag = format!("tex_v{version}_{target_size}_{}_{}", u8::from(srgb), u8::from(is_normal));
     let key = fast_meta_hash(tex_path, &tag);
     let cache_path = cache_root.join("fast_v4").join(format!("t_{key}.bin"));
     if let Ok(bytes) = std::fs::read(&cache_path)
@@ -272,6 +273,41 @@ where
 mod tests {
     use super::*;
     use std::fs::{self, FileTimes, OpenOptions};
+
+    #[test]
+    fn prepared_texture_cache_invalidates_only_previous_srgb_resizes() {
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let cache_root = stage.path().join("cache");
+        let cache = cache_root.join("fast_v4");
+        let texture = stage.path().join("color.png");
+        let pixels = [0, 0, 0, 255, 255, 255, 255, 255];
+        image::save_buffer(&texture, &pixels, 2, 1, image::ColorType::Rgba8).unwrap();
+
+        let stale = [19, 23, 29, 255];
+        let mut old_entry = b"METEX005".to_vec();
+        old_entry.extend_from_slice(&1u32.to_le_bytes());
+        old_entry.extend_from_slice(&4u32.to_le_bytes());
+        old_entry.extend_from_slice(&stale);
+        fs::create_dir_all(&cache).unwrap();
+        for tag in ["tex_v5_1_1_0", "tex_v5_1_0_0", "tex_v5_1_0_1"] {
+            let key = fast_meta_hash(&texture, tag);
+            fs::write(cache.join(format!("t_{key}.bin")), &old_entry).unwrap();
+        }
+
+        let expected = prepare_texture_mips_rgba(2, 1, &pixels, 1, true, false);
+        assert_ne!(expected.as_slice(), stale.as_slice());
+        assert_eq!(load_or_prepare_tex_mips(&cache_root, &texture, 1, true, false).unwrap(), expected);
+        let key = fast_meta_hash(&texture, "tex_v6_1_1_0");
+        let new_entry = fs::read(cache.join(format!("t_{key}.bin"))).unwrap();
+        assert_eq!(&new_entry[..16], &old_entry[..16]);
+        assert_eq!(&new_entry[16..], expected.as_slice());
+        for is_normal in [false, true] {
+            let hit = load_or_prepare_tex_mips(&cache_root, &texture, 1, false, is_normal).unwrap();
+            assert_eq!(hit.as_slice(), stale.as_slice());
+        }
+    }
 
     #[test]
     fn hdr_cache_invalidates_same_size_same_mtime_replacement() {

@@ -269,7 +269,7 @@ fn downsample_rgba_2x2(
     out
 }
 
-fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, weight_by_alpha: bool) -> Vec<u8> {
+fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, srgb: bool) -> Vec<u8> {
     let expected = (sw * sh * 4) as usize;
     if sw == dst && sh == dst && src.len() >= expected {
         return src[..expected].to_vec();
@@ -278,6 +278,7 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, weight_by_alph
     if src.len() < expected || sw == 0 || sh == 0 {
         return out;
     }
+    let transfer = srgb.then(|| (srgb_to_linear_lut(), linear_to_srgb_lut()));
     if dst != 0 && sw >= dst * 2 && sh >= dst * 2 && sw.is_multiple_of(dst) && sh.is_multiple_of(dst) {
         let bx = (sw / dst) as usize;
         let by = (sh / dst) as usize;
@@ -288,36 +289,27 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, weight_by_alph
         for y in 0..dstu {
             for x in 0..dstu {
                 let di = (y * dstu + x) * 4;
-                if weight_by_alpha {
-                    let mut rgb_w = [0u64; 3];
-                    let mut rgb_u = [0u64; 3];
+                if let Some((s2l, l2s)) = transfer {
+                    let mut rgb_w = [0.0f64; 3];
+                    let mut rgb_u = [0.0f64; 3];
                     let mut a_sum = 0u64;
                     for oy in 0..by {
                         let row = (y * by + oy) * swu;
                         for ox in 0..bx {
                             let si = (row + x * bx + ox) * 4;
-                            let r = u64::from(src[si]);
-                            let g = u64::from(src[si + 1]);
-                            let b = u64::from(src[si + 2]);
                             let a = u64::from(src[si + 3]);
-                            rgb_w[0] += r * a;
-                            rgb_w[1] += g * a;
-                            rgb_w[2] += b * a;
-                            rgb_u[0] += r;
-                            rgb_u[1] += g;
-                            rgb_u[2] += b;
+                            for c in 0..3 {
+                                let color = f64::from(s2l[src[si + c] as usize]);
+                                rgb_w[c] += color * a as f64;
+                                rgb_u[c] += color;
+                            }
                             a_sum += a;
                         }
                     }
-                    if a_sum > 0 {
-                        let half_a = a_sum / 2;
-                        out[di] = ((rgb_w[0] + half_a) / a_sum) as u8;
-                        out[di + 1] = ((rgb_w[1] + half_a) / a_sum) as u8;
-                        out[di + 2] = ((rgb_w[2] + half_a) / a_sum) as u8;
-                    } else {
-                        out[di] = ((rgb_u[0] + half) / count) as u8;
-                        out[di + 1] = ((rgb_u[1] + half) / count) as u8;
-                        out[di + 2] = ((rgb_u[2] + half) / count) as u8;
+                    let (rgb, weight) = if a_sum > 0 { (rgb_w, a_sum) } else { (rgb_u, count) };
+                    let encode_scale = 4096.0 / weight as f64;
+                    for c in 0..3 {
+                        out[di + c] = l2s[(rgb[c] * encode_scale + 0.5).clamp(0.0, 4096.0) as usize];
                     }
                     out[di + 3] = ((a_sum + half) / count) as u8;
                 } else {
@@ -364,35 +356,24 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, weight_by_alph
             let w10 = tx * (1.0 - ty);
             let w01 = (1.0 - tx) * ty;
             let w11 = tx * ty;
-            if weight_by_alpha {
-                let a00 = src[i00 + 3] as f32;
-                let a10 = src[i10 + 3] as f32;
-                let a01 = src[i01 + 3] as f32;
-                let a11 = src[i11 + 3] as f32;
-                let wa00 = w00 * a00;
-                let wa10 = w10 * a10;
-                let wa01 = w01 * a01;
-                let wa11 = w11 * a11;
-                let w_sum = wa00 + wa10 + wa01 + wa11;
-                if w_sum > 0.0 {
-                    let inv_w = 1.0 / w_sum;
-                    for c in 0..3 {
-                        let v = (src[i00 + c] as f32 * wa00
-                            + src[i10 + c] as f32 * wa10
-                            + src[i01 + c] as f32 * wa01
-                            + src[i11 + c] as f32 * wa11) * inv_w;
-                        out[di + c] = v.round().clamp(0.0, 255.0) as u8;
-                    }
+            if let Some((s2l, l2s)) = transfer {
+                let wa00 = w00 * src[i00 + 3] as f32;
+                let wa10 = w10 * src[i10 + 3] as f32;
+                let wa01 = w01 * src[i01 + 3] as f32;
+                let wa11 = w11 * src[i11 + 3] as f32;
+                let a = wa00 + wa10 + wa01 + wa11;
+                let (rw00, rw10, rw01, rw11, encode_scale) = if a > 0.0 {
+                    (wa00, wa10, wa01, wa11, 4096.0 / a)
                 } else {
-                    for c in 0..3 {
-                        let v = src[i00 + c] as f32 * w00
-                            + src[i10 + c] as f32 * w10
-                            + src[i01 + c] as f32 * w01
-                            + src[i11 + c] as f32 * w11;
-                        out[di + c] = v.round().clamp(0.0, 255.0) as u8;
-                    }
+                    (w00, w10, w01, w11, 4096.0)
+                };
+                for c in 0..3 {
+                    let v = s2l[src[i00 + c] as usize] * rw00
+                        + s2l[src[i10 + c] as usize] * rw10
+                        + s2l[src[i01 + c] as usize] * rw01
+                        + s2l[src[i11 + c] as usize] * rw11;
+                    out[di + c] = l2s[(v * encode_scale + 0.5).clamp(0.0, 4096.0) as usize];
                 }
-                let a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
                 out[di + 3] = a.round().clamp(0.0, 255.0) as u8;
             } else {
                 for c in 0..4 {

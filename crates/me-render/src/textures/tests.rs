@@ -47,6 +47,32 @@ fn sample_f16_rgb(blob: &[u8], off: usize, w: u32, x: u32, y: u32) -> [f32; 3] {
 }
 
 #[test]
+fn base_level_color_resize_filters_srgb_in_linear_light() {
+    let black = [0, 0, 0, 255];
+    let white = [255; 4];
+    let rgba = [black, white, black, white].concat();
+    let shrunk = prepare_texture_mips_rgba(2, 2, &rgba, 1, true, false);
+    assert_eq!(shrunk, [188, 188, 188, 255]);
+    let expanded = prepare_texture_mips_rgba(2, 2, &rgba, 4, true, false);
+    assert_eq!(&expanded[4..8], &[137, 137, 137, 255]);
+    let linear = prepare_texture_mips_rgba(2, 2, &rgba, 1, false, false);
+    assert_eq!(linear, [128, 128, 128, 255]);
+
+    // A large uniform block loses a code value if weighted sums accumulate in f32.
+    let uniform = [251, 251, 251, 255];
+    let reduced = prepare_texture_mips_rgba(1024, 1024, &uniform.repeat(1024 * 1024), 1, true, false);
+    assert_eq!(reduced, uniform);
+
+    let transparent = [255, 0, 0, 0];
+    let opaque = [0, 180, 0, 255];
+    let cutout = [transparent, opaque, transparent, opaque].concat();
+    let shrunk = prepare_texture_mips_rgba(2, 2, &cutout, 1, true, false);
+    assert_eq!(shrunk, [0, 180, 0, 128]);
+    let expanded = prepare_texture_mips_rgba(2, 2, &cutout, 4, true, false);
+    assert_eq!(&expanded[4..8], &[0, 180, 0, 64]);
+}
+
+#[test]
 fn alpha_dilation_and_weighted_srgb_mips_preserve_foliage_color() {
     const SIZE: u32 = 8;
     let mut rgba = vec![0u8; (SIZE * SIZE * 4) as usize];
