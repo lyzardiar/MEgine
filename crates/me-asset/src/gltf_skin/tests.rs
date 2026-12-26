@@ -528,3 +528,29 @@ fn unsupported_base_map_keeps_the_material_factors_and_never_opens_a_parent_uri(
     assert!(material.albedo.is_none());
     assert!(material.notes.iter().any(|text| text.contains("relative to the model directory")));
 }
+
+#[test]
+fn averages_metallic_roughness_texture_channels_and_falls_back_to_dielectric() {
+    let mut fixture = Fixture::new();
+    let uv = fixture.floats("VEC2", 3, &[0.0; 6]);
+    for primitive in fixture.document["meshes"][0]["primitives"].as_array_mut().unwrap() {
+        primitive["material"] = Value::from(0);
+        primitive["attributes"]["TEXCOORD_0"] = Value::from(uv);
+    }
+    fixture.document["materials"] = json(r#"[{"pbrMetallicRoughness":{"metallicRoughnessTexture":{"index":0}}}]"#);
+    fixture.document["images"] = json(r#"[{"uri":"orm.png"}]"#);
+    fixture.document["textures"] = json(r#"[{"source":0}]"#);
+    let image = fixture.directory.join("orm.png");
+    let save = |g: u8, b: u8| image::RgbaImage::from_pixel(4, 4, image::Rgba([255, g, b, 255])).save(&image).unwrap();
+    save(191, 0);
+    let dielectric = cook_gltf_model(&fixture.gltf(), 0).unwrap().material;
+    assert!(dielectric.metallic < 0.05, "metallic={}", dielectric.metallic);
+    assert!((dielectric.roughness - 0.75).abs() < 0.02, "roughness={}", dielectric.roughness);
+    save(64, 255);
+    let metal = cook_gltf_model(&fixture.gltf(), 0).unwrap().material;
+    assert!(metal.metallic > 0.95, "metallic={}", metal.metallic);
+    assert!((metal.roughness - 0.25).abs() < 0.02, "roughness={}", metal.roughness);
+    fixture.document["images"] = json(r#"[{"uri":"missing.png"}]"#);
+    let fallback = cook_gltf_model(&fixture.gltf(), 0).unwrap().material;
+    assert_eq!((fallback.metallic, fallback.roughness), (0.0, 1.0));
+}

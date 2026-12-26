@@ -128,8 +128,22 @@ impl Source {
         if !mat.base_color.iter().chain(&mat.emissive).chain([&mat.metallic, &mat.roughness, &mat.alpha_cutoff]).all(|v| (0.0..=1.0).contains(v)) {
             return ModelMaterial::fallback("Invalid PBR factors or unsupported alpha cutoff.");
         }
-        if source.normal_texture.is_some() || source.occlusion_texture.is_some() || source.emissive_texture.is_some() || pbr.metallic_roughness_texture.is_some() {
+        if source.normal_texture.is_some() || source.occlusion_texture.is_some() || source.emissive_texture.is_some() {
             mat.notes.push("Only the base-color texture is bound. Other slots use scalar factors.".into());
+        }
+        if let Some(info) = &pbr.metallic_roughness_texture {
+            match self.sample_metallic_roughness(info) {
+                Ok((mean_g, mean_b)) => {
+                    mat.roughness = (pbr.roughness_factor.0 * mean_g).clamp(0.04, 1.0);
+                    mat.metallic = (pbr.metallic_factor.0 * mean_b).clamp(0.0, 1.0);
+                    mat.notes.push("Metallic-roughness map averaged into scalar factors.".into());
+                }
+                Err(error) => {
+                    mat.metallic = 0.0;
+                    mat.roughness = pbr.roughness_factor.0.clamp(0.04, 1.0);
+                    mat.notes.push(format!("Metallic-roughness map unavailable: {error}. Falling back to dielectric metallic=0."));
+                }
+            }
         }
         if let Some(info) = &pbr.base_color_texture {
             match self.albedo(info, has_uv) {
@@ -138,6 +152,20 @@ impl Source {
             }
         }
         mat
+    }
+
+    fn sample_metallic_roughness(&self, info: &json::texture::Info) -> Result<(f32, f32), String> {
+        let bytes = self.image_bytes(info)?;
+        let format = image::guess_format(&bytes).map_err(|e| e.to_string())?;
+        if !matches!(format, image::ImageFormat::Png | image::ImageFormat::Jpeg) {
+            return Err("Only PNG and JPEG metallic-roughness maps are supported".into());
+        }
+        let (w, h) = bounded_reader(&bytes, format).into_dimensions().map_err(|e| e.to_string())?;
+        if w == 0 || h == 0 || w > MAX_EDGE || h > MAX_EDGE || u64::from(w) * u64::from(h) > MAX_PIXELS {
+            return Err("Metallic-roughness map exceeds the 4096-edge or 4-megapixel limit".into());
+        }
+        let img = bounded_reader(&bytes, format).decode().map_err(|e| e.to_string())?.into_rgba8();
+        Ok(mean_metallic_roughness(&img))
     }
 
     fn albedo(&self, info: &json::texture::Info, has_uv: bool) -> Result<ModelAlbedo, String> {
@@ -153,21 +181,43 @@ impl Source {
                 return Err("only repeat wrapping is supported".into());
             }
         }
+        ModelAlbedo::from_encoded(self.image_bytes(info)?)
+    }
+
+    fn image_bytes(&self, info: &json::texture::Info) -> Result<Vec<u8>, String> {
+        let root = self.document.as_json();
+        let tex = root.textures.get(info.index.value()).ok_or("missing texture")?;
         let image = root.images.get(tex.source.value()).ok_or("missing image")?;
-        let bytes = match (&image.uri, image.buffer_view) {
-            (Some(uri), None) => uri_bytes(&self.directory, uri)?,
+        match (&image.uri, image.buffer_view) {
+            (Some(uri), None) => uri_bytes(&self.directory, uri),
             (None, Some(index)) => {
                 let view = root.buffer_views.get(index.value()).ok_or("missing image buffer view")?;
                 let offset = usize::try_from(view.byte_offset.as_ref().map_or(0, |off| off.0)).map_err(|_| "image offset overflow")?;
                 let len = usize::try_from(view.byte_length.0).map_err(|_| "image length overflow")?;
                 if len > MAX_ENCODED { return Err("encoded image exceeds 8 MiB".into()); }
                 self.buffers.get(view.buffer.value()).and_then(|buf| buf.get(offset..offset.checked_add(len)?))
-                    .ok_or("image buffer view is out of bounds")?.to_vec()
+                    .ok_or_else(|| "image buffer view is out of bounds".to_string()).map(Vec::from)
             }
-            _ => return Err("invalid image source".into()),
-        };
-        ModelAlbedo::from_encoded(bytes)
+            _ => Err("invalid image source".into()),
+        }
     }
+}
+
+fn mean_metallic_roughness(img: &image::RgbaImage) -> (f32, f32) {
+    let (w, h) = img.dimensions();
+    let total = u64::from(w) * u64::from(h);
+    let step = ((total as f64 / 16_384.0).sqrt().ceil() as usize).max(1);
+    let (mut g_sum, mut b_sum, mut count) = (0u64, 0u64, 0u64);
+    for y in (0..h).step_by(step) {
+        for x in (0..w).step_by(step) {
+            let pixel = img.get_pixel(x, y);
+            g_sum += u64::from(pixel[1]);
+            b_sum += u64::from(pixel[2]);
+            count += 1;
+        }
+    }
+    let denom = (count.max(1) as f64) * 255.0;
+    ((g_sum as f64 / denom) as f32, (b_sum as f64 / denom) as f32)
 }
 
 fn uri_bytes(directory: &Path, uri: &str) -> Result<Vec<u8>, String> {
