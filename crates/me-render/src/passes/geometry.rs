@@ -281,9 +281,6 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
         let mut mesh_draws = 0;
         'geometry: {
             pass.set_bind_group(0, &bg, &[]);
-            if msaa_pipes.is_some() {
-                pass.set_blend_constant(wgpu::Color::WHITE);
-            }
             if overdraw {
                 let pipelines = self.pipelines.overdraw_pipelines(ctx.gpu);
                 let mut current = None;

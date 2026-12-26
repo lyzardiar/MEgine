@@ -409,8 +409,7 @@ fn fs_overdraw(in: VsOut) -> @location(0) vec4<f32> {
     return vec4<f32>(1.0, 0.0, 0.0, 0.0);
 }
 
-@fragment
-fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let bias_scale = exp2(globals.urp_params.x);
     let duv_dx = dpdx(in.uv) * bias_scale;
     let duv_dy = dpdy(in.uv) * bias_scale;
@@ -628,4 +627,36 @@ fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0)
     // Encode exact indirect diffuse ratio in `1.0 + indirect_ratio` (`Rgba16Float`) so URP SSAO
     // occludes ambient IBL cleanly without smearing dark soot over sunlit surfaces or highlights!
     return vec4<f32>(lit, 1.0 + indirect_ratio);
+}
+
+@fragment
+fn fs_main(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return fs_main_impl(in, front_facing);
+}
+
+struct CutoutMsaaOut {
+    @location(0) color: vec4<f32>,
+    @builtin(sample_mask) mask: u32,
+};
+
+@fragment
+fn fs_main_a2c(in: VsOut, @builtin(front_facing) front_facing: bool) -> CutoutMsaaOut {
+    let res = fs_main_impl(in, front_facing);
+    let cov = clamp(res.a, 0.0, 1.0);
+    let count = u32(clamp(floor(cov * 4.0 + 0.5), 0.0, 4.0));
+    if (count == 0u) {
+        discard;
+    }
+    var base_mask = 0xFu;
+    if (count == 1u) {
+        base_mask = 0x1u;
+    } else if (count == 2u) {
+        base_mask = 0x5u;
+    } else if (count == 3u) {
+        base_mask = 0x7u;
+    }
+    let px = vec2<u32>(in.clip_pos.xy);
+    let rot = ((px.x & 1u) + ((px.y & 1u) << 1u)) & 3u;
+    let mask = ((base_mask << rot) | (base_mask >> (4u - rot))) & 0xFu;
+    return CutoutMsaaOut(vec4<f32>(res.rgb, 1.0), mask);
 }

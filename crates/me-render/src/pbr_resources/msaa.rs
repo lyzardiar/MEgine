@@ -1,5 +1,5 @@
-//! Lazily created 4x MSAA forward PBR pipelines (with exact Alpha-to-Coverage via
-//! `BlendFactor::Constant`) and single-sample depth-resolve pipeline.
+//! Lazily created 4x MSAA forward PBR pipelines (with exact `@builtin(sample_mask)` coverage for
+//! alpha-cutout foliage) and single-sample depth-resolve pipeline.
 
 use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use super::mesh_vertex_layouts;
@@ -58,11 +58,11 @@ impl Msaa4xPipelines {
                 multisample: wgpu::MultisampleState {
                     count: 4,
                     mask: !0,
-                    alpha_to_coverage_enabled: a2c,
+                    alpha_to_coverage_enabled: false,
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &pbr_shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(if a2c { "fs_main_a2c" } else { "fs_main" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::Rgba16Float,
@@ -75,18 +75,6 @@ impl Msaa4xPipelines {
             })
         };
 
-        // Hardware A2C consumes fragment alpha to compute the 4-sample coverage mask, then
-        // BlendFactor::Constant (with Color::WHITE) writes 1.0 alpha to every covered subsample
-        // so MSAA resolve yields exact premultiplied coverage against the HDR skybox.
-        let a2c_blend = Some(wgpu::BlendState {
-            color: wgpu::BlendComponent::REPLACE,
-            alpha: wgpu::BlendComponent {
-                src_factor: wgpu::BlendFactor::Constant,
-                dst_factor: wgpu::BlendFactor::Zero,
-                operation: wgpu::BlendOperation::Add,
-            },
-        });
-
         let pbr_pipeline = [
             make_pbr("me-render-pbr-pipe", Some(wgpu::Face::Back), None, true, false, false),
             make_pbr("me-render-pbr-skinned-pipe", Some(wgpu::Face::Back), None, true, false, true),
@@ -95,9 +83,11 @@ impl Msaa4xPipelines {
             make_pbr("me-render-pbr-2s-pipe", None, None, true, false, false),
             make_pbr("me-render-pbr-skinned-2s-pipe", None, None, true, false, true),
         ];
+        // Cutout 4x MSAA uses `fs_main_a2c` (`@builtin(sample_mask)`) so covered subsamples always
+        // write exact 1.0 alpha (zero sky-bleed halos on overlapping leaf cards).
         let pbr_cutout_a2c_pipeline = [
-            make_pbr("me-render-pbr-a2c-pipe", None, a2c_blend, true, true, false),
-            make_pbr("me-render-pbr-skinned-a2c-pipe", None, a2c_blend, true, true, true),
+            make_pbr("me-render-pbr-a2c-pipe", None, None, true, true, false),
+            make_pbr("me-render-pbr-skinned-a2c-pipe", None, None, true, true, true),
         ];
         let pbr_transparent_pipeline = [
             make_pbr("me-render-pbr-trans-pipe", None, Some(wgpu::BlendState::ALPHA_BLENDING), false, false, false),
