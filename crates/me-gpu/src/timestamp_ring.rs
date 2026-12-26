@@ -222,4 +222,87 @@ mod tests {
         signal(new).complete(true);
         assert_eq!(state.load(Ordering::Acquire), (2 << 2) | FAILED);
     }
+
+    #[test]
+    fn live_timestamp_readback_matches_later_copy_on_first_use_and_reuse() {
+        use crate::{GpuDeviceConfig, GpuError, OffscreenCaptureTarget};
+        use std::{sync::mpsc, thread, time::{Duration, Instant}};
+
+        const PASSES: u32 = 6;
+        const BYTES: u64 = PASSES as u64 * BYTES_PER_PASS;
+        const TIMEOUT: Duration = Duration::from_secs(5);
+        let gpu = match GpuDevice::new_headless(GpuDeviceConfig::default()) {
+            Ok(gpu) => gpu,
+            Err(GpuError::NoAdapter) => { eprintln!("timestamp readback skipped: no GPU adapter"); return; }
+            Err(error) => panic!("timestamp adapter initialization: {error}"),
+        };
+        let Some(mut ring) = GpuTimestampRing::new(&gpu) else {
+            eprintln!("timestamp readback skipped on {} ({:?}): timestamp queries unavailable", gpu.caps.adapter_name, gpu.caps.backend);
+            return;
+        };
+        let buffer = |label, size, usage| gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label), size, usage, mapped_at_creation: false,
+        });
+        let sentinel = |tag: u64| std::array::from_fn::<_, { PASSES as usize }, _>(|i| [tag | (2 * i as u64), tag | (2 * i as u64 + 1)]);
+        let resolve_seed = sentinel(0x5100_0000_0000_0000);
+        let staging_seed = sentinel(0x5200_0000_0000_0000);
+        // COPY_DST lets the fixture seed the production resolve range before its first write.
+        ring.resolve = buffer("timestamp-test-resolve", RESOLVE_BYTES,
+            wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC | wgpu::BufferUsages::COPY_DST);
+        gpu.queue.write_buffer(&ring.resolve, 0, bytemuck::cast_slice(&resolve_seed));
+        gpu.queue.write_buffer(&ring.slots[0].readback, 0, bytemuck::cast_slice(&staging_seed));
+        let upload = gpu.queue.submit(std::iter::empty());
+        gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(upload), timeout: Some(TIMEOUT) }).expect("sentinel upload");
+
+        let target = OffscreenCaptureTarget::new(&gpu, 64, 64);
+        for generation in 0..3u64 {
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            for pass in 0..PASSES {
+                drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &target.view, depth_slice: None, resolve_target: None,
+                        ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::BLACK), store: wgpu::StoreOp::Store },
+                    })],
+                    timestamp_writes: Some(ring.render_writes(0, pass)),
+                    ..Default::default()
+                }));
+            }
+            ring.resolve_and_copy(&mut encoder, 0, 0, PASSES);
+            gpu.queue.submit([encoder.finish()]);
+            ring.request_readback(0, generation + 1, PASSES);
+            let deadline = Instant::now() + TIMEOUT;
+            let early = loop {
+                gpu.device.poll(wgpu::PollType::Poll).expect("primary readback poll");
+                if let Some(result) = ring.try_take(0) { break result.expect("primary timestamp readback"); }
+                assert!(Instant::now() < deadline, "primary timestamp readback timed out on generation {generation}");
+                thread::sleep(Duration::from_millis(1));
+            };
+
+            // Keep the same resolve bytes and take an independent copy after the primary map.
+            let late = buffer("timestamp-test-late", BYTES, wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ);
+            let late_seed = sentinel(0x5300_0000_0000_0000 | (generation << 8));
+            gpu.queue.write_buffer(&late, 0, bytemuck::cast_slice(&late_seed));
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            encoder.copy_buffer_to_buffer(&ring.resolve, 0, &late, 0, BYTES);
+            if gpu.caps.backend == wgpu::Backend::Vulkan {
+                encoder.transition_resources(std::iter::once(wgpu::BufferTransition { buffer: &late, state: wgpu::BufferUses::MAP_READ }), std::iter::empty());
+            }
+            let submission = gpu.queue.submit([encoder.finish()]);
+            let slice = late.slice(..BYTES);
+            let (sender, receiver) = mpsc::channel();
+            slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+            gpu.device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(TIMEOUT) }).expect("late timestamp copy");
+            receiver.recv_timeout(TIMEOUT).expect("late timestamp map callback").expect("late timestamp readback");
+            let mapped = slice.get_mapped_range().expect("late timestamp bytes");
+            let early = early.as_slice();
+            assert_eq!(early.len(), PASSES as usize);
+            assert_eq!(bytemuck::cast_slice::<[u64; 2], u8>(early), &mapped[..],
+                "copies differ on {} ({:?}), generation {generation}", gpu.caps.adapter_name, gpu.caps.backend);
+            for seed in [resolve_seed, staging_seed, late_seed] {
+                assert_ne!(early, seed.as_slice(), "staging or resolve sentinels survived generation {generation}");
+            }
+            drop(mapped);
+            late.unmap();
+        }
+    }
 }

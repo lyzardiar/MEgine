@@ -2909,6 +2909,11 @@ impl super::Adapter {
                 .map_err(super::map_host_device_oom_err)?
         };
 
+        let needs_timestamp_resolve_barrier = cfg!(target_os = "windows")
+            && self.phd_capabilities.properties.vendor_id == crate::auxil::db::amd::VENDOR
+            && unsafe { self.instance.raw.get_physical_device_queue_family_properties(self.raw) }
+                .get(family_index as usize)
+                .is_some_and(|family| family.queue_flags.contains(vk::QueueFlags::COMPUTE));
         let shared = Arc::new(super::DeviceShared {
             raw: raw_device,
             family_index,
@@ -2929,6 +2934,7 @@ impl super::Adapter {
             },
             pipeline_cache_validation_key,
             vendor_id: self.phd_capabilities.properties.vendor_id,
+            needs_timestamp_resolve_barrier,
             timestamp_period: self.phd_capabilities.properties.limits.timestamp_period,
             private_caps: self.private_caps.clone(),
             features,

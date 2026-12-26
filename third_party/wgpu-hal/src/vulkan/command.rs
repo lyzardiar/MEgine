@@ -582,17 +582,39 @@ impl crate::CommandEncoder for super::CommandEncoder {
         offset: wgt::BufferAddress,
         stride: wgt::BufferSize,
     ) {
+        let query_count = range.end - range.start;
         unsafe {
             self.device.raw.cmd_copy_query_pool_results(
                 self.active,
                 set.raw,
                 range.start,
-                range.end - range.start,
+                query_count,
                 buffer.raw,
                 offset,
                 stride.get(),
                 vk::QueryResultFlags::TYPE_64 | vk::QueryResultFlags::WAIT,
-            )
+            );
+            if self.device.needs_timestamp_resolve_barrier && set.ty == vk::QueryType::TIMESTAMP && query_count != 0 {
+                // AMD can return stale timestamp data without a compute source stage.
+                // https://github.com/GPUOpen-Drivers/AMD-Gfx-Drivers/issues/148
+                let barrier = vk::BufferMemoryBarrier::default()
+                    .buffer(buffer.raw)
+                    .offset(offset)
+                    .size(u64::from(query_count - 1) * stride.get() + u64::from(wgt::QUERY_SIZE))
+                    .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+                    .src_access_mask(vk::AccessFlags::TRANSFER_WRITE)
+                    .dst_access_mask(vk::AccessFlags::TRANSFER_READ);
+                self.device.raw.cmd_pipeline_barrier(
+                    self.active,
+                    vk::PipelineStageFlags::TRANSFER | vk::PipelineStageFlags::COMPUTE_SHADER,
+                    vk::PipelineStageFlags::TRANSFER,
+                    vk::DependencyFlags::empty(),
+                    &[],
+                    &[barrier],
+                    &[],
+                );
+            }
         };
     }
 

@@ -2536,7 +2536,7 @@ impl crate::Device for super::Device {
 
         self.counters.query_sets.add(1);
 
-        Ok(super::QuerySet { raw })
+        Ok(super::QuerySet { raw, ty: vk_type })
     }
 
     unsafe fn destroy_query_set(&self, set: super::QuerySet) {

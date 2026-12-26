@@ -514,6 +514,7 @@ struct DeviceShared {
     enabled_extensions: Vec<&'static CStr>,
     extension_fns: DeviceExtensionFunctions,
     vendor_id: u32,
+    needs_timestamp_resolve_barrier: bool,
     pipeline_cache_validation_key: [u8; 16],
     timestamp_period: f32,
     private_caps: PrivateCapabilities,
@@ -1207,6 +1208,7 @@ impl crate::DynPipelineCache for PipelineCache {}
 #[derive(Debug)]
 pub struct QuerySet {
     raw: vk::QueryPool,
+    ty: vk::QueryType,
 }
 
 impl crate::DynQuerySet for QuerySet {}
