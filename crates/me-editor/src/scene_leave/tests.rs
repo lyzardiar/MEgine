@@ -496,6 +496,11 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     me_scene::save_scene_ron(&path, &crate::canvas_ops::new_2d_template()).unwrap();
     let broken = folder.join("Broken.mscene.ron");
     fs::write(&broken, b"bad scene").unwrap();
+    let environment = editor.state.project_root.join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    fs::create_dir_all(environment.parent().unwrap()).unwrap();
+    fs::write(&environment, "(exposure_ev: 1.5)").unwrap();
+    let previous_exposure = crate::preview_lighting::viewport_environment(&editor.state).exposure_ev;
+    assert_ne!(previous_exposure, 1.5);
     editor.state.game_window_focus(&mut editor.app, true);
     editor.state.refresh_assets();
     let previous = (editor.state.selected, editor.history());
@@ -508,18 +513,21 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
     editor.click("SceneLeaveCancel");
     assert!(editor.state.recent_scenes.paths.is_empty());
+    assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, previous_exposure);
     editor.action("OpenSceneBtn");
     editor.input.handle_ime_commit("broken", &mut editor.state);
     editor.key(KeyCode::Enter, ModifiersState::empty());
     editor.action("SceneLeaveDiscard");
     assert!(editor.state.scene_dirty && editor.state.recent_scenes.paths.is_empty());
     assert_eq!((editor.state.selected, editor.history()), previous);
+    assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, previous_exposure);
     editor.action("OpenSceneBtn");
     editor.input.handle_ime_commit(r"scenes\森林", &mut editor.state);
     editor.click("SceneOpenConfirm");
     editor.action("SceneLeaveDiscard");
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
     assert_eq!(editor.state.recent_scenes.paths, vec![path.clone()]);
+    assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, 1.5);
     assert!(editor.state.mixer.dirty());
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
     editor.action("SaveSceneAsBtn");
@@ -530,12 +538,14 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     let mut reopened = EditorState::for_project(editor.state.project_root.clone(), editor.state.assets_root.clone());
     open_recent::enable_history(&mut reopened);
     assert_eq!(reopened.recent_scenes.paths, vec![other.clone(), path.clone()]);
+    fs::write(&environment, "(exposure_ev: -1.5)").unwrap();
     editor.state.open_menu = crate::state::OpenMenu::File;
     editor.click("OpenRecentBtn");
     editor.key(KeyCode::ArrowDown, ModifiersState::empty());
     editor.key(KeyCode::Enter, ModifiersState::empty());
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
     assert_eq!(editor.state.recent_scenes.paths, vec![path, other]);
+    assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, -1.5);
 }
 
 fn tracked_dirty_scene() -> (Editor, PathBuf) {

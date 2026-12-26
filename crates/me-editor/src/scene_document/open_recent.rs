@@ -108,7 +108,7 @@ pub(crate) fn load(state: &mut EditorState, app: &mut App, renderer: Option<&mut
     }).map_err(|err| format!("Open {} failed: {err}", path.display()))
         .and_then(|bytes| state.restore_document(app, path.to_owned(), bytes));
     match result {
-        Ok(()) => if state.sync_skinning_3d(app, renderer) { app.tick_edit_only(); },
+        Ok(()) => state.sync_opened_scene_document(path, app, renderer),
         Err(error) => state.log("ERR", error),
     }
 }

@@ -175,15 +175,12 @@ impl EditorState {
         &mut self,
         scene_path: &std::path::Path,
         app: &mut App,
-        mut renderer: Option<&mut SceneRenderer>,
+        renderer: Option<&mut SceneRenderer>,
     ) -> Result<(), String> {
         if audio::importer::guard(self, audio::importer::Deferred::Scene(scene_path.to_owned())) { return Ok(()); }
         if crate::scene_document::is_scene_document(scene_path) {
             self.open_scene_document(scene_path, app)?;
-            let abs_scene = self.active_scene_path.clone().unwrap_or_else(|| self.absolute_scene_path(scene_path));
-            self.apply_project_environment_for_scene(&abs_scene, renderer.as_deref_mut());
-            let skin_changed = self.sync_skinning_3d(app, renderer.as_deref_mut());
-            if renderer.is_some_and(|r| self.sync_project_textures(app, r)) || skin_changed { app.tick_edit_only(); }
+            self.sync_opened_scene_document(scene_path, app, renderer);
             return Ok(());
         }
         crate::scene_leave::check_replacement(self, app)?;
@@ -196,6 +193,13 @@ impl EditorState {
         let loaded = asset_import::load_mscene_file(&self.project_root, &scene_path, app, r)?;
         self.apply_loaded_orca_scene(app, loaded);
         Ok(())
+    }
+
+    pub(crate) fn sync_opened_scene_document(&mut self, scene_path: &std::path::Path, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
+        let abs_scene = self.active_scene_path.clone().unwrap_or_else(|| self.absolute_scene_path(scene_path));
+        self.apply_project_environment_for_scene(&abs_scene, renderer.as_deref_mut());
+        let skin_changed = self.sync_skinning_3d(app, renderer.as_deref_mut());
+        if renderer.is_some_and(|r| self.sync_project_textures(app, r)) || skin_changed { app.tick_edit_only(); }
     }
 
     pub fn load_sample_preset(&mut self, rel_scene: &str, app: &mut App, renderer: Option<&mut SceneRenderer>) {
