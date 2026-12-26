@@ -10,7 +10,7 @@ use me_asset::{CookedMesh, ModelSource};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_render::{
-    Camera3D, DirectionalLight, MeshRenderer, PointLight, SceneRenderer, ShadowCastingMode,
+    Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, SceneRenderer, ShadowCastingMode,
 };
 use me_scene::SceneName;
 use serde::Deserialize;
@@ -65,8 +65,8 @@ struct V1Entity {
 struct V1Components {
     #[serde(rename = "Transform")]
     transform: Option<V1Transform>,
-    #[serde(rename = "Camera3D")]
-    camera: Option<V1Camera3D>,
+    #[serde(rename = "Camera3D", default, deserialize_with = "me_scene::legacy_camera::deserialize")]
+    camera: Option<Camera3D>,
     #[serde(rename = "DirectionalLight")]
     dir_light: Option<V1DirLight>,
     #[serde(rename = "PointLight")]
@@ -85,16 +85,6 @@ struct V1Transform {
     rotation: [f32; 4],
     #[serde(default = "default_scale")]
     scale: [f32; 3],
-}
-
-#[derive(Deserialize)]
-struct V1Camera3D {
-    #[serde(default = "default_fov")]
-    fov_y_degrees: f32,
-    #[serde(default = "default_near")]
-    near: f32,
-    #[serde(default = "default_far")]
-    far: f32,
 }
 
 #[derive(Deserialize)]
@@ -182,9 +172,6 @@ fn default_true() -> bool { true }
 fn default_one() -> f32 { 1.0 }
 fn default_three() -> f32 { 3.0 }
 fn default_ten() -> f32 { 10.0 }
-fn default_fov() -> f32 { 60.0 }
-fn default_near() -> f32 { 0.15 }
-fn default_far() -> f32 { 600.0 }
 fn default_cutoff() -> f32 { 0.5 }
 fn default_quat() -> [f32; 4] { [0.0, 0.0, 0.0, 1.0] }
 fn default_scale() -> [f32; 3] { [1.0, 1.0, 1.0] }
@@ -555,9 +542,6 @@ fn load_orca_mscene(
 
     // 5. Spawn camera, sun, pre-convolved HDRI environment, point lights, and PBR mesh entities.
     let t_spawn = Instant::now();
-    let mut cam_pos = Vec3::new(0.0, 2.0, 10.0);
-    let mut cam_rot = Quat::IDENTITY;
-    let mut cam_fov = 55.0f32;
     let mut ambient_intensity = 0.25f32;
     let mut ibl_intensity = 0.85f32;
     let mut exposure_ev = 0.0f32;
@@ -612,23 +596,8 @@ fn load_orca_mscene(
             })
             .unwrap_or(LocalTransform::IDENTITY);
 
-        if let Some(ref cam) = ent.components.camera {
-            cam_pos = Vec3::from_array(tr.translation);
-            cam_rot = Quat::from_array(tr.rotation).normalize();
-            cam_fov = cam.fov_y_degrees;
-            app.world.spawn((
-                SceneName(ent.name.clone()),
-                Camera3D {
-                    fov_y_degrees: cam.fov_y_degrees,
-                    near: cam.near,
-                    far: cam.far,
-                    clear_color: [0.0, 0.0, 0.0, 0.0],
-                    active: true,
-                    ..Default::default()
-                },
-                tr,
-                WorldTransform::IDENTITY,
-            ));
+        if let Some(camera) = ent.components.camera {
+            app.world.spawn((SceneName(ent.name.clone()), camera, tr, WorldTransform::IDENTITY));
         }
 
         if let Some(ref dl) = ent.components.dir_light {
@@ -711,6 +680,14 @@ fn load_orca_mscene(
     }
 
     app.tick(0.0);
+    let (cam_pos, cam_rot, cam_fov) = app.world.get_resource::<ExtractedScene>()
+        .and_then(|scene| scene.active_camera)
+        .and_then(|entity| {
+            let camera = app.world.get::<Camera3D>(entity)?;
+            let tr = app.world.get::<LocalTransform>(entity)?;
+            Some((Vec3::from_array(tr.translation), Quat::from_array(tr.rotation).normalize(), camera.fov_y_degrees))
+        })
+        .unwrap_or((Vec3::new(0.0, 2.0, 10.0), Quat::IDENTITY, 55.0));
     let t_spawn_ms = t_spawn.elapsed().as_secs_f64() * 1000.0;
     let load_ms = t_total.elapsed().as_secs_f64() * 1000.0;
     tracing::info!(

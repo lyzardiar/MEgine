@@ -3,7 +3,7 @@
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SceneActive, WorldTransform};
-use me_render::{Camera3D, CameraClearFlags, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, SceneEnvironment, SceneRenderer, ShadowCastingMode};
+use me_render::{Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, SceneEnvironment, SceneRenderer, ShadowCastingMode};
 use me_scene::SceneName;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -29,8 +29,8 @@ struct SceneEntity {
 #[serde(rename_all = "PascalCase")]
 struct Components {
     transform: Option<Transform>,
-    #[serde(rename = "Camera3D")]
-    camera: Option<Camera>,
+    #[serde(rename = "Camera3D", default, deserialize_with = "me_scene::legacy_camera::deserialize")]
+    camera: Option<Camera3D>,
     directional_light: Option<Sun>,
     point_light: Option<LocalLight>,
     environment_light: Option<me_project::LegacyEnvironment>,
@@ -39,19 +39,6 @@ struct Components {
 
 #[derive(Deserialize)]
 struct Transform { position: [f32; 3], rotation: [f32; 4], scale: [f32; 3] }
-
-#[derive(Deserialize)]
-struct Camera {
-    fov_y_degrees: f32,
-    near: f32,
-    far: f32,
-    #[serde(default = "enabled")]
-    primary: bool,
-    #[serde(default)]
-    clear_flags: String,
-    #[serde(default = "clear_color")]
-    clear_color: [f32; 4],
-}
 
 #[derive(Deserialize)]
 struct Sun {
@@ -131,7 +118,6 @@ impl Material {
 }
 
 fn enabled() -> bool { true }
-fn clear_color() -> [f32; 4] { Camera3D::default().clear_color }
 fn rgb([r, g, b, _]: [f32; 4]) -> [f32; 3] { [r, g, b] }
 
 pub fn is_legacy(path: &Path) -> bool { path.extension().is_some_and(|extension| extension == "mscene") }
@@ -194,10 +180,7 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
             LocalTransform::from_trs(Vec3::from_array(tr.position), Quat::from_array(tr.rotation).normalize(), Vec3::from_array(tr.scale))
         });
         let mut child = app.world.spawn((SceneName(entity.name.clone()), SceneActive(entity.active), tr, WorldTransform::IDENTITY));
-        if let Some(camera) = &c.camera {
-            let clear_flags = if camera.clear_flags == "solid_color" { CameraClearFlags::SolidColor } else { CameraClearFlags::Skybox };
-            child.insert(Camera3D { fov_y_degrees: camera.fov_y_degrees, near: camera.near, far: camera.far, clear_flags, clear_color: camera.clear_color, active: camera.primary, ..Default::default() });
-        }
+        if let Some(camera) = c.camera { child.insert(camera); }
         if entity.active {
             if let Some(sun) = &c.directional_light { child.insert(DirectionalLight { color: rgb(sun.color), intensity: sun.intensity, cast_shadows: sun.cast_shadows }); }
             if let Some(light) = &c.point_light { child.insert(PointLight { color: rgb(light.color), intensity: light.intensity, range: light.range }); }
@@ -277,7 +260,7 @@ mod tests {
 
         let scene: SceneFile = read_json(&startup.absolute).unwrap();
         let active = || scene.world.entities.iter().filter(|entity| entity.active).map(|entity| &entity.components);
-        assert!(active().any(|components| components.camera.as_ref().is_some_and(|camera| camera.primary)));
+        assert!(active().any(|components| components.camera.as_ref().is_some_and(|camera| camera.active)));
         assert!(active().any(|components| components.directional_light.as_ref().is_some_and(|light| light.intensity > 0.0 && light.cast_shadows)));
         assert!(active().any(|components| components.point_light.as_ref().is_some_and(|light| light.intensity > 0.0 && light.range > 0.0)));
         let environment = active().find_map(|components| components.environment_light.as_ref()).unwrap();
