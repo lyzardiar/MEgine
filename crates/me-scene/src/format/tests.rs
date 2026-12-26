@@ -166,7 +166,7 @@ fn scene_roundtrip_and_play_restore_preserve_authored_components_and_order() {
 #[test]
 fn frozen_v2_v3_v4_archives_match_ron_migrations() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    for (version, ron_path) in [(2, "../../assets/pbr-showcase/scenes/Main.mscene.ron"), (3, "../../assets/canvas-2d-mvp/scenes/Main.mscene.ron"), (4, "tests/fixtures/legacy-v4.ron")] {
+    for (version, ron_path) in [(2, "tests/fixtures/legacy-v2.ron"), (3, "../../assets/canvas-2d-mvp/scenes/Main.mscene.ron"), (4, "tests/fixtures/legacy-v4.ron")] {
         let binary = load_scene_bin(&root.join(format!("tests/fixtures/legacy-v{version}.bin"))).unwrap();
         let ron = load_scene_ron(&root.join(ron_path)).unwrap();
         assert_eq!(binary, ron);
@@ -304,7 +304,7 @@ fn fixed_render_modes_fixture_has_exact_bindings_and_visible_toggle_markers() {
 
 #[test]
 fn v2_ron_preserves_the_legacy_camera_and_assigns_order_per_parent() {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/pbr-showcase/scenes/Main.mscene.ron");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/legacy-v2.ron");
     let original: SceneAsset = ron::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
     assert_eq!(original.schema_version, 2);
     let upgraded = load_scene_ron(&path).unwrap();

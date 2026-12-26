@@ -122,12 +122,50 @@ pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
     Ok(json!({"editor_ready": count, "editor_dropped": projected_drops, "frames_evidence": "gp-01-frames.json"}))
 }
 
+fn pbr_workload(editor: &mut Probe) -> Result<Value> {
+    use crate::scene_ops::EnvironmentHdr;
+
+    let EnvironmentHdr::Legacy { asset_root, environment } = &editor.state.scene_environment_hdr else {
+        return Err("GP-02 missing the authored environment HDR".into());
+    };
+    let expected_root = editor.state.project_root.join("assets/pbr-showcase");
+    require(asset_root == &expected_root && environment.texture == "Assets/Textures/royal_esplanade_2k.hdr",
+        format!("GP-02 unexpected HDR source: {} / {}", asset_root.display(), environment.texture))?;
+    if let Some(entry) = editor.state.console_logs.iter().rev().find(|entry| entry.message.starts_with("Legacy environment HDR failed")) {
+        return Err(format!("GP-02 {}", entry.message).into());
+    }
+    let hdr_texture = environment.texture.clone();
+    let slot = UiRect { x: 0.0, y: 0.0, width: GAME[0] as f32, height: GAME[1] as f32 };
+    let (scene, _, _) = editor.compositor.prepare_game_capture(&mut editor.app, &mut editor.state, slot)
+        .ok_or("GP-02 missing the prepared Game viewport")?;
+    require(scene.active_camera.is_some() && scene.camera.clear_flags == me_render::CameraClearFlags::Skybox
+        && scene.env.background_enabled && scene.env.ibl_intensity > 0.0, "GP-02 Game did not use the authored camera and HDR lighting")?;
+
+    let world = &editor.app.world;
+    let sun = scene.dir_light.ok_or("GP-02 missing the main light")?;
+    let sun_name = sun.source.and_then(|entity| world.get::<me_scene::SceneName>(entity)).map(|name| name.0.as_str());
+    require(sun_name == Some("Gallery Key Sun") && sun.intensity > 0.0 && sun.cast_shadows,
+        format!("GP-02 expected the Gallery Key Sun with shadows, got {sun_name:?}"))?;
+
+    let renderer = &editor.compositor.scene_renderer;
+    let meshes: std::collections::HashSet<_> = scene.draws.iter().filter_map(|draw| {
+        renderer.mesh_metadata(draw.mesh_id).filter(|mesh| !mesh.is_builtin && mesh.triangle_count > 0).map(|mesh| mesh.mesh_id)
+    }).collect();
+    let textured_draws = scene.draws.iter().filter(|draw| world.get::<me_render::MeshRenderer>(draw.entity)
+        .is_some_and(|mesh| mesh.albedo_tex > 0 && mesh.normal_tex > 0 && mesh.orm_tex > 0)).count();
+    require(scene.draws.len() >= 35 && meshes.len() >= 16 && textured_draws >= 12,
+        format!("GP-02 incomplete PBR Gallery: {} draws, {} imported meshes, {textured_draws} textured draws", scene.draws.len(), meshes.len()))?;
+    Ok(json!({"scene": PBR, "extracted_draws": scene.draws.len(), "imported_meshes": meshes.len(), "textured_draws": textured_draws,
+        "main_light": sun_name, "sun_intensity": sun.intensity, "hdr_texture": hdr_texture, "ibl_intensity": scene.env.ibl_intensity}))
+}
+
 pub(super) fn pbr(editor: &mut Probe) -> Result<Value> {
     setup(editor, PBR, false)?;
     // Isolate Game so a different Scene camera cannot replace the sun atlas between ticks.
     if let DockNode::Split { first, .. } = &mut editor.state.dock.main {
         **first = DockNode::Tabs { tabs: vec![DockTab::new("game_view", "Game", true)], active: 0 };
     }
+    let workload = pbr_workload(editor)?;
     let geometry = |editor: &Probe| editor.app.world.resource::<crate::compositor::GameFrameStats>().0
         .and_then(|stats| stats.geometry).ok_or("GP-02 missing Game geometry");
     let mut variants = Vec::new();
@@ -137,6 +175,7 @@ pub(super) fn pbr(editor: &mut Probe) -> Result<Value> {
         editor.pbr_effects = Some((enabled, fog, true));
         ticks(editor, 1)?;
         let first = geometry(editor)?;
+        require(first.mesh_instances > 0 && first.mesh_triangles > 0, "GP-02 did not submit PBR Gallery geometry")?;
         require(first.shadow_draws > 0 && first.reused_shadow_views == 0, "GP-02 cold shadow targets were not drawn")?;
         editor.pbr_effects = Some((enabled, fog, false));
         ticks(editor, 1)?;
@@ -167,10 +206,11 @@ pub(super) fn pbr(editor: &mut Probe) -> Result<Value> {
         let state = if enabled { "encoded" } else { "culled" };
         variants.push(json!({"ssao": enabled, "fog": fog, "ssao_graph_state": state, "culled_ssao_nodes": culled_ssao,
             "cold_shadow_draws": first.shadow_draws, "moved_shadow_draws": moved.shadow_draws,
-            "reused_shadow_views": cached.reused_shadow_views, "report": evidence(editor.profiler())}));
+            "reused_shadow_views": cached.reused_shadow_views, "mesh_instances": first.mesh_instances, "mesh_triangles": first.mesh_triangles,
+            "report": evidence(editor.profiler())}));
         editor.click("ProfCurrentBtn")?;
     }
-    Ok(json!({"variants": variants}))
+    Ok(json!({"variants": variants, "workload": workload}))
 }
 
 pub(super) fn isolation(editor: &mut Probe) -> Result<Value> {

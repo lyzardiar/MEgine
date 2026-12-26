@@ -206,7 +206,7 @@ stateDiagram-v2
 
 1. **固定负载与环境控制**：
    - 使用无窗口离屏目标 `OffscreenCaptureTarget`（固定 `1280×720`，彻底消除桌面交换链 VSync 阻塞与窗口合成器抖动）；
-   - 加载多 Pass 基准场景（默认 2D 光照+精灵+UI 场景 `assets/lighting-2d-mvp/scenes/Main.mscene.ron` 或 3D PBR 场景 `assets/pbr-showcase/scenes/Main.mscene.ron`），固定时间步长 `dt = 1.0 / 60.0 s`。
+   - 加载多 Pass 基准场景（默认 2D 光照+精灵+UI 场景 `assets/lighting-2d-mvp/scenes/Main.mscene.ron` 或 3D PBR 场景 `assets/pbr-showcase/scenes/Main.mscene`），固定时间步长 `dt = 1.0 / 60.0 s`。
 2. **三工况定义**：
    - **工况 A（`HardDisabled`）**：以 `disable_timestamp_query = true` 初始化设备，测量完全无时间戳特性的纯渲染基准；
    - **工况 B（`SupportedInactive`）**：以 `disable_timestamp_query = false` 初始化设备，但 `LiveGpuProfiler` 处于 `Inactive` 关闭态，验证“支持特性但未打开 Profiler”时的零退化保证；
@@ -241,7 +241,7 @@ stateDiagram-v2
 
 ### 4.2 双端真实无窗口 GPU 验收矩阵（`GP-01 .. GP-08`）
 
-复用仓库既有场景资产（`assets/lighting-2d-mvp/scenes/Main.mscene.ron` 与 `assets/pbr-showcase/scenes/Main.mscene.ron`），零新增大体积二进制资产：
+复用仓库既有场景资产（`assets/lighting-2d-mvp/scenes/Main.mscene.ron` 与 `assets/pbr-showcase/scenes/Main.mscene`），零新增大体积二进制资产：
 
 | 检查项 | 覆盖场景与执行入口 | 通过判据 |
 | :--- | :--- | :--- |

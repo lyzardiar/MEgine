@@ -77,8 +77,8 @@ pub(super) fn legacy(source: &Path, output: &Path, capture: bool) -> Result<Valu
         defaults(&scene)?;
         historical.push(format!("MSCENE{version:02}"));
     }
-    let path = source.join("assets/pbr-showcase/scenes/Main.mscene.ron");
-    let scene = load_scene_ron(&path).map_err(|err| format!("PBR showcase: {err}"))?;
+    let path = source.join("crates/me-scene/tests/fixtures/legacy-v2.ron");
+    let scene = load_scene_ron(&path).map_err(|err| format!("legacy v2 PBR fixture: {err}"))?;
     defaults(&scene)?;
     let mut app = crate::build_editor_app(true);
     let mut state = crate::state::EditorState::default();

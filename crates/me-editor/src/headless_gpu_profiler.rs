@@ -7,6 +7,7 @@ use crate::{compositor::EditorCompositor, controls::{EditorInputController, hove
     state::EditorState, tool_state::ProfilerFrameSample};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, wgpu};
+use me_project::StagingDir;
 use me_render::gpu_profiler::LiveGpuProfiler;
 use me_ui::{DockNode, DockTab, SplitAxis, UiRect, UiTree, WidgetKind};
 use serde_json::{Value, json};
@@ -15,7 +16,7 @@ use winit::{event::{ElementState, MouseButton}, keyboard::{KeyCode, ModifiersSta
 
 type Result<T = ()> = std::result::Result<T, Box<dyn std::error::Error>>;
 const LIGHTING: &str = "assets/lighting-2d-mvp/scenes/Main.mscene.ron";
-const PBR: &str = "assets/pbr-showcase/scenes/Main.mscene.ron";
+const PBR: &str = "assets/pbr-showcase/scenes/Main.mscene";
 const FULL: [u32; 2] = [1600, 900];
 const COMPACT: [u32; 2] = [880, 640];
 const GAME: [u32; 2] = [1280, 720];
@@ -37,10 +38,13 @@ pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
 
 fn verify(output: &Path, disabled: bool) -> Result {
     fs::create_dir_all(output)?;
-    let project = FixtureProject::new(output, &std::env::current_dir()?)?;
+    let source = std::env::current_dir()?;
+    let project = StagingDir::new(output)?;
+    let root = project.path().canonicalize()?;
+    stage_scene_pack(&source, &root, LIGHTING)?;
     let mut results = Vec::new();
     let gpu = device(disabled, false)?;
-    let mut editor = Probe::new(gpu, &project.0);
+    let mut editor = Probe::new(gpu, &root);
     let mut check = |id, result: Result<Value>| {
         results.push(match result {
             Ok(detail) => json!({"id": id, "status": "passed", "detail": detail}),
@@ -52,7 +56,7 @@ fn verify(output: &Path, disabled: bool) -> Result {
     } else {
         if editor.gpu.caps.supports_timestamp_query {
             check("GP-01", checks::lighting(&mut editor, output));
-            check("GP-02", checks::pbr(&mut editor));
+            check("GP-02", stage_scene_pack(&source, &root, PBR).and_then(|()| checks::pbr(&mut editor)));
             check("GP-03", checks::isolation(&mut editor));
             check("GP-04", checks::pause_and_freeze(&mut editor));
             check("GP-04-FD", checks::debugger(&mut editor));
@@ -64,7 +68,7 @@ fn verify(output: &Path, disabled: bool) -> Result {
                 results.push(json!({"id": id, "status": "not_executed", "point": reason}));
             }
         }
-        let mut unsupported = Probe::new(device(false, true)?, &project.0);
+        let mut unsupported = Probe::new(device(false, true)?, &root);
         let result = checks::unavailable(&mut unsupported, false);
         results.push(match result {
             Ok(detail) => json!({"id": "GP-06", "status": "passed", "detail": detail}),
@@ -102,27 +106,49 @@ fn device_report(gpu: &GpuDevice) -> Value {
         "disabled_by_flag": gpu.caps.timestamp_query_disabled_by_config })
 }
 
-struct FixtureProject(PathBuf);
-
-impl FixtureProject {
-    fn new(output: &Path, source: &Path) -> Result<Self> {
-        for scene in [LIGHTING, PBR] { require(source.join(scene).is_file(), format!("run from the repository root containing {scene}"))?; }
-        let path = output.join(format!(".profiler-fixtures-{}", std::process::id()));
-        fs::create_dir(&path)?;
-        let project = Self(path);
-        for pack in ["assets/lighting-2d-mvp", "assets/pbr-showcase"] {
-            crate::headless_canvas::copy_fixture(&source.join(pack), &project.0.join(pack))?;
+fn stage_scene_pack(source: &Path, project: &Path, scene: &str) -> Result {
+    require(source.join(scene).is_file(), format!("run from the repository root containing {scene}"))?;
+    let pack = Path::new(scene).parent().and_then(Path::parent).ok_or("expected a fixture pack with a scenes directory")?;
+    let target = project.join(pack);
+    fs::create_dir_all(&target)?;
+    for entry in fs::read_dir(source.join(pack))? {
+        let entry = entry?;
+        let name = entry.file_name();
+        if name.eq_ignore_ascii_case("Library") { continue; }
+        let target = target.join(name);
+        if entry.file_type()?.is_dir() {
+            crate::headless_canvas::copy_fixture(&entry.path(), &target)?;
+        } else {
+            fs::copy(entry.path(), target)?;
         }
-        Ok(project)
     }
+    Ok(())
 }
 
-impl Drop for FixtureProject {
-    fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.0) {
-            eprintln!("clean GPU Profiler fixture directory {}: {error}", self.0.display());
-        }
+#[cfg(test)]
+#[test]
+fn stages_only_requested_profiler_pack_and_discards_its_cache() {
+    let source = StagingDir::new(&std::env::temp_dir()).unwrap();
+    for relative in [LIGHTING, PBR, "assets/lighting-2d-mvp/Textures/tile.png.meta", "assets/lighting-2d-mvp/Library/source-cache"] {
+        let path = source.path().join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, relative).unwrap();
     }
+    let project = StagingDir::new(source.path()).unwrap();
+    let path = project.path().to_owned();
+    stage_scene_pack(source.path(), &path, LIGHTING).unwrap();
+    assert!(path.join(LIGHTING).is_file());
+    assert!(path.join("assets/lighting-2d-mvp/Textures/tile.png.meta").is_file());
+    assert!(!path.join("assets/lighting-2d-mvp/Library").exists());
+    assert!(!path.join("assets/pbr-showcase").exists());
+
+    stage_scene_pack(source.path(), &path, PBR).unwrap();
+    assert!(path.join(PBR).is_file());
+    fs::create_dir_all(path.join("assets/pbr-showcase/Library")).unwrap();
+    fs::write(path.join("assets/pbr-showcase/Library/generated-cache"), b"cache").unwrap();
+    drop(project);
+    assert!(!path.exists());
+    assert!(source.path().join("assets/lighting-2d-mvp/Library/source-cache").is_file());
 }
 
 struct Probe {
@@ -278,17 +304,19 @@ fn gpu_profiler_probe_smoke() {
         let run = || -> Result {
             fs::create_dir_all(&output)?;
             let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-            let project = FixtureProject::new(&output, &root)?;
+            let project = StagingDir::new(&output)?;
+            let project_root = project.path().canonicalize()?;
+            stage_scene_pack(&root, &project_root, LIGHTING)?;
             let mut rows = Vec::new();
             let check = |id, result: Result<Value>| match result {
                 Ok(detail) => json!({"id": id, "status": "passed", "detail": detail}),
                 Err(error) => json!({"id": id, "status": "failed", "point": error.to_string()}),
             };
             for (id, disabled) in [("GP-05", true), ("GP-06", false)] {
-                let mut probe = Probe::new(device(disabled, !disabled)?, &project.0);
+                let mut probe = Probe::new(device(disabled, !disabled)?, &project_root);
                 rows.push(check(id, checks::unavailable(&mut probe, disabled)));
             }
-            let mut probe = Probe::new(device(false, false)?, &project.0);
+            let mut probe = Probe::new(device(false, false)?, &project_root);
             if probe.gpu.caps.supports_timestamp_query {
                 rows.push(check("GP-04-FD", checks::debugger(&mut probe)));
                 rows.push(check("GPU-UE-08-Compute", compute::verify(&mut probe, &output)));
