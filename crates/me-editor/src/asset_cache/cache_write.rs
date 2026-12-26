@@ -212,9 +212,10 @@ mod tests {
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
-                let output = std::process::Command::new("cmd.exe").creation_flags(0x08000000)
-                    .args(["/d", "/c", "mklink", "/J"]).arg(&link).arg(&outside).output().unwrap();
+                let output = std::process::Command::new("cmd.exe").creation_flags(0x08000000).current_dir(stage.path())
+                    .args(["/d", "/c", "mklink", "/J"]).arg(component.replace('/', "\\")).arg("outside").output().unwrap();
                 assert!(output.status.success(), "{output:?}");
+                assert_eq!(link.canonicalize().unwrap(), outside.canonicalize().unwrap());
             }
             #[cfg(unix)]
             std::os::unix::fs::symlink(&outside, &link).unwrap();
