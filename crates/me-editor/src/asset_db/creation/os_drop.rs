@@ -94,21 +94,26 @@ pub(crate) fn dropped(runner: &mut crate::NativeEditorRunner, source: PathBuf) {
     if let Some(window) = &runner.window { window.request_redraw(); }
 }
 
-pub(crate) fn poll(state: &mut EditorState, app: &mut App) {
+pub(crate) fn poll(state: &mut EditorState, app: &mut App) -> Option<Duration> {
+    let mut published = None;
     if state.file_drops.worker.as_ref().is_some_and(|job| job.is_finished()) {
         let job = state.file_drops.worker.take().unwrap();
         match job.join() {
             Ok(Ok(prepared)) => {
                 if let Err(error) = editable(state) {
                     state.log("WARN", format!("File import cancelled before publication: {error}"));
-                } else { publish(state, app, prepared); }
+                } else {
+                    let started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
+                    publish(state, app, prepared);
+                    published = started.map(|start| start.elapsed());
+                }
             }
             Ok(Err(error)) => state.log("ERROR", format!("File import failed: {error}")),
             Err(_) => state.log("ERROR", "File import worker stopped before publication."),
         }
     }
     if state.file_drops.worker.is_some() || !state.file_drops.queue.front().is_some_and(|batch| batch.received.elapsed() >= Duration::from_millis(100)) {
-        return;
+        return published;
     }
     let batch = state.file_drops.queue.pop_front().unwrap();
     let launch = || -> Result<_, String> {
@@ -123,6 +128,7 @@ pub(crate) fn poll(state: &mut EditorState, app: &mut App) {
         Ok(worker) => { state.file_drops.worker = Some(worker); state.log("INFO", "Importing dropped files…"); }
         Err(error) => state.log("WARN", format!("Cannot import here: {error}")),
     }
+    published
 }
 
 fn publish(state: &mut EditorState, app: &mut App, mut prepared: files::Prepared) {

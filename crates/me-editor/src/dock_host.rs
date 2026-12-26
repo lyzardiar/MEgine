@@ -508,10 +508,14 @@ fn displaced_by_maximized_viewport(state: &EditorState, root: &DockNode) -> bool
 }
 
 pub(crate) fn panel_visible(state: &EditorState, id: &str) -> bool {
-    state.dock.maximized.as_ref().map_or_else(|| shows_viewport(&state.dock.main, id), |tab| tab.id == id)
+    panel_visible_on(state, id, true, |wid| state.native_docks.region(wid).is_some())
+}
+
+pub(crate) fn panel_visible_on(state: &EditorState, id: &str, main_visible: bool, native_visible: impl Fn(u64) -> bool) -> bool {
+    main_visible && state.dock.maximized.as_ref().map_or_else(|| shows_viewport(&state.dock.main, id), |tab| tab.id == id)
         || state.dock.floating.iter().any(|fl| {
-            (!state.native_docks.enabled() || state.native_docks.region(fl.window_id).is_some())
-                && !displaced_by_maximized_viewport(state, &fl.root) && shows_viewport(&fl.root, id)
+            let visible = if state.native_docks.enabled() { native_visible(fl.window_id) } else { main_visible };
+            visible && !displaced_by_maximized_viewport(state, &fl.root) && shows_viewport(&fl.root, id)
         })
 }
 

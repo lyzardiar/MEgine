@@ -47,11 +47,19 @@ impl EditorState {
         self.primary_fps_stale = last.is_some_and(|prev| now.saturating_duration_since(prev).as_secs_f32() >= grace_secs);
     }
 
+    #[cfg(test)]
     pub(crate) fn profiler_needs_redraw(&self) -> bool {
         self.profiler_recording && !self.external_projects.active() && crate::dock_host::panel_visible(self, "profiler")
     }
 
-    pub(crate) fn record_present(&mut self, last: &mut Option<Instant>, presented: Instant, cpu_to_submit: Duration, acquire: Duration, primary_presented: bool, floating_present_count: usize) {
+    pub(crate) fn presented_profiler_page(&self, primary: bool, floating: impl Fn(u64) -> bool) -> &'static str {
+        if !crate::dock_host::panel_visible_on(self, "profiler", primary, floating) { "none" }
+        else if self.audio.profiler_open { "audio" }
+        else if self.tools.gpu_profiler.gpu_tab { "gpu" }
+        else { "cpu" }
+    }
+
+    pub(crate) fn record_present(&mut self, last: &mut Option<Instant>, presented: Instant, cpu_to_submit: Duration, acquire: Duration, primary_presented: bool) -> (f32, f32) {
         let cpu_ms = cpu_to_submit.saturating_sub(acquire).as_secs_f32() * 1000.0;
         let interval_ms = if primary_presented {
             // Keep failed acquire attempts in the interval while the primary window is active.
@@ -68,10 +76,7 @@ impl EditorState {
             self.record_cpu_sample(cpu_ms);
             0.0
         };
-        tracing::trace!(target: "me_editor::slow_frame", frame_no = self.tools.prof_frame_counter, interval_ms, cpu_ms,
-            acquire_ms = acquire.as_secs_f32() * 1000.0, fps = self.fps_ewma, recording = self.profiler_recording,
-            visible = crate::dock_host::panel_visible(self, "profiler"), gpu_tab = self.tools.gpu_profiler.gpu_tab,
-            primary_presented, floating_present_count, "editor present");
+        (interval_ms, cpu_ms)
     }
 
     pub fn record_frame_timing(&mut self, cpu_ms: f32, frame_dt_ms: f32) {
@@ -99,6 +104,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn presented_page_tracks_the_output_and_audio_overrides_the_last_tab() {
+        let mut state = EditorState::default();
+        state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
+        assert_eq!(state.presented_profiler_page(true, |_| false), "cpu");
+        state.tools.gpu_profiler.gpu_tab = true;
+        assert_eq!(state.presented_profiler_page(true, |_| false), "gpu");
+        state.audio.profiler_open = true;
+        assert_eq!(state.presented_profiler_page(true, |_| false), "audio");
+        assert_eq!(state.presented_profiler_page(false, |_| true), "none");
+        let (path, index) = state.dock.tab_location("profiler").unwrap();
+        let wid = state.dock.float_existing_tab(&path, index, [10.0; 2], [500.0; 2]).unwrap();
+        state.native_docks.enabled = true;
+        assert_eq!(state.presented_profiler_page(true, |_| false), "none");
+        assert_eq!(state.presented_profiler_page(false, |id| id == wid.0), "audio");
+    }
+
+    #[test]
     fn profiler_redraw_requires_visible_recording_tab() {
         let mut state = EditorState::default();
         state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
@@ -111,13 +133,17 @@ mod tests {
         assert!(state.dock.is_tab_present("profiler"));
         assert!(!state.profiler_needs_redraw());
 
-        let wid = state.dock.detach_to_floating(me_ui::DockTab::new("profiler", "Profiler", true), [10.0; 2], [500.0; 2]);
+        let (path, index) = state.dock.tab_location("profiler").unwrap();
+        let wid = state.dock.float_existing_tab(&path, index, [10.0; 2], [500.0; 2]).unwrap();
         state.dock.maximized = Some(me_ui::DockTab::new("scene_view", "Scene", true));
         assert!(state.profiler_needs_redraw());
+        assert!(!crate::dock_host::panel_visible_on(&state, "profiler", false, |_| true));
         state.native_docks.enabled = true;
         assert!(!state.profiler_needs_redraw());
+        assert!(crate::dock_host::panel_visible_on(&state, "profiler", false, |id| id == wid.0));
         state.native_docks.test_region(wid.0, me_ui::UiRect { x: 10.0, y: 10.0, width: 500.0, height: 500.0 });
         assert!(state.profiler_needs_redraw());
+        assert!(!crate::dock_host::panel_visible_on(&state, "profiler", true, |_| false));
     }
 
     #[test]
@@ -127,21 +153,21 @@ mod tests {
         let mut last = None;
         let start = Instant::now();
         let ms = Duration::from_millis;
-        state.record_present(&mut last, start, ms(701), ms(640), true, 0);
+        state.record_present(&mut last, start, ms(701), ms(640), true);
         assert_eq!(state.fps_ewma, 0.0);
         // A floating window can present while the primary swapchain retries.
-        state.record_present(&mut last, start + ms(250), ms(20), ms(12), false, 1);
+        state.record_present(&mut last, start + ms(250), ms(20), ms(12), false);
         assert_eq!((last, state.fps_ewma), (Some(start), 0.0));
-        state.record_present(&mut last, start + ms(500), ms(20), ms(12), true, 0);
+        state.record_present(&mut last, start + ms(500), ms(20), ms(12), true);
         assert_eq!((state.fps_ewma, state.render_cpu_ms), (2.0, 8.0));
 
         state.suspend_present_timing(&mut last);
         assert_eq!((last, state.fps_ewma, state.frame_ms_history.len()), (None, 0.0, 3));
-        state.record_present(&mut last, start + ms(60_500), ms(9), ms(1), false, 2);
+        state.record_present(&mut last, start + ms(60_500), ms(9), ms(1), false);
         assert_eq!(last, None);
-        state.record_present(&mut last, start + ms(60_520), ms(10), ms(2), true, 0);
+        state.record_present(&mut last, start + ms(60_520), ms(10), ms(2), true);
         assert_eq!(state.fps_ewma, 0.0);
-        state.record_present(&mut last, start + ms(60_540), ms(10), ms(2), true, 0);
+        state.record_present(&mut last, start + ms(60_540), ms(10), ms(2), true);
         assert_eq!((state.fps_ewma, state.render_cpu_ms, state.last_frame_ms), (50.0, 8.0, 8.0));
     }
 
@@ -157,8 +183,8 @@ mod tests {
             text
         };
         assert_eq!(label(&state, start), None);
-        state.record_present(&mut last, start, ms(11), ms(0), true, 0);
-        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start, ms(11), ms(0), true);
+        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true);
         assert_eq!(label(&state, start + ms(50)).as_deref(), Some("20 FPS  11.00 ms CPU"));
         state.record_frame_timing(11.0, 10.0);
         state.with_editor_fps_label(start + ms(52), |fps| assert_eq!(fps, Some("20 FPS")));
@@ -172,9 +198,9 @@ mod tests {
         state.script_debug.paused = None;
         state.suspend_present_timing(&mut last);
         assert_eq!(label(&state, start + ms(60)), None);
-        state.record_present(&mut last, start + ms(100), ms(90), ms(5), true, 0);
+        state.record_present(&mut last, start + ms(100), ms(90), ms(5), true);
         assert_eq!(label(&state, start + ms(100)), None);
-        state.record_present(&mut last, start + ms(110), ms(3), ms(1), true, 0);
+        state.record_present(&mut last, start + ms(110), ms(3), ms(1), true);
         state.with_editor_fps_label(start + ms(110), |fps| assert_eq!(fps, Some("100 FPS")));
         assert_eq!(label(&state, start + ms(110)).as_deref(), Some("100 FPS  2.00 ms CPU"));
     }
@@ -186,18 +212,18 @@ mod tests {
         let mut last = None;
         let start = Instant::now();
         let ms = Duration::from_millis;
-        state.record_present(&mut last, start, ms(11), ms(0), true, 0);
-        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true, 0);
-        state.record_present(&mut last, start + ms(100), ms(11), ms(0), false, 1);
+        state.record_present(&mut last, start, ms(11), ms(0), true);
+        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true);
+        state.record_present(&mut last, start + ms(100), ms(11), ms(0), false);
         state.with_editor_fps_label(start + ms(100), |fps| assert_eq!(fps, Some("20 FPS")));
         state.with_frame_status_label(start + ms(1000), |label| assert_eq!(label, Some("20 FPS  11.00 ms CPU")));
 
-        state.record_present(&mut last, start + ms(1050), ms(11), ms(0), false, 1);
+        state.record_present(&mut last, start + ms(1050), ms(11), ms(0), false);
         state.with_frame_status_label(start + ms(1050), |label| assert!(label.is_none()));
         state.with_editor_fps_label(start + ms(1050), |fps| assert!(fps.is_none()));
         assert_eq!((last, state.fps_ewma, state.frame_ms_history.len()), (Some(start + ms(50)), 20.0, 4));
 
-        state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true);
         assert!((state.fps_ewma - 1000.0 / 170.0).abs() < 0.001);
         state.with_editor_fps_label(start + ms(1100), |fps| assert_eq!(fps, Some("6 FPS")));
     }
@@ -209,14 +235,14 @@ mod tests {
             let mut state = EditorState::default();
             let mut last = None;
             let start = Instant::now();
-            state.record_present(&mut last, start, ms(11), ms(0), true, 0);
-            state.record_present(&mut last, start + interval, ms(11), ms(0), true, 0);
+            state.record_present(&mut last, start, ms(11), ms(0), true);
+            state.record_present(&mut last, start + interval, ms(11), ms(0), true);
 
             let retry = start + interval * 3 - ms(1);
             state.record_primary_present_miss(last, retry);
             state.with_editor_fps_label(retry, |fps| assert_eq!(fps, Some(label)));
             let recovered = retry + ms(1);
-            state.record_present(&mut last, recovered, ms(11), ms(0), true, 0);
+            state.record_present(&mut last, recovered, ms(11), ms(0), true);
             state.with_editor_fps_label(recovered + ms(250), |fps| assert!(fps.is_some()));
         }
     }

@@ -882,14 +882,14 @@ pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {
             let paint = compositor.collect_ui_paint(&tree);
             compositor.prepare_color_wheel(&runner.app, &runner.editor_state, &paint);
             compositor.set_external_frame(runner.editor_state.external_projects.frame().map(|(_, pixels)| pixels));
-            let presented = if let (Some(frame), _) = crate::native_dock::acquire_frame(gpu, window, surface, config, None) {
+            let presented = if let (Some(frame), _) = crate::native_dock::acquire_frame(gpu, window, surface, config, &mut runner.primary_acquire_retry, None) {
                 let target = frame.texture.create_view(&Default::default());
                 compositor.render_frame(&[], Default::default(), false, &paint, &target, [config.width, config.height]);
                 gpu.queue.present(frame);
                 true
             } else { false };
             runner.last_tree = Some(tree);
-            if runner.editor_state.external_projects.pending_redraw(presented) || runner.editor_state.player_build.running() {
+            if (runner.editor_state.external_projects.pending_redraw(presented) || runner.editor_state.player_build.running()) && runner.primary_acquire_retry.can_acquire(std::time::Instant::now()) {
                 window.request_redraw();
             }
         }

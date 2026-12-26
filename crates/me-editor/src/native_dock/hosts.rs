@@ -1,4 +1,4 @@
-use super::{LANE_WIDTH, MIN_SIZE, reachable_position};
+use super::{AcquireRetry, LANE_WIDTH, MIN_SIZE, reachable_position};
 use crate::{EditorState, NativeEditorRunner, profiler_cpu::{Scope, measure_with_timestamps}, slow_frame::{AcquireSample, PresentSample, Timing}};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{FloatingDockWindow, UiRect};
@@ -22,6 +22,7 @@ pub(crate) struct Host {
     #[cfg(windows)]
     pub(crate) reader: crate::screen_reader::windows::WindowScreenReader,
     surface: wgpu::Surface<'static>,
+    acquire_retry: AcquireRetry,
     pub(crate) window: Arc<Window>,
     config: wgpu::SurfaceConfiguration,
     lane: u32,
@@ -30,6 +31,8 @@ pub(crate) struct Host {
     last_desktop: Option<[i32; 2]>,
     last_size: [f32; 2],
     hidden: bool,
+    #[cfg(windows)]
+    no_activate: bool,
     pub(super) occluded: bool,
     pub(super) cursor: Option<PhysicalPosition<f64>>,
 }
@@ -90,9 +93,10 @@ fn update_surface_size(config: &mut wgpu::SurfaceConfiguration, size: PhysicalSi
     true
 }
 
-pub(crate) fn resize_surface(gpu: &GpuDevice, surface: &wgpu::Surface<'static>, config: &mut wgpu::SurfaceConfiguration, size: PhysicalSize<u32>, window: Option<&Window>, dock_window_id: Option<u64>) {
+pub(crate) fn resize_surface(gpu: &GpuDevice, surface: &wgpu::Surface<'static>, config: &mut wgpu::SurfaceConfiguration, size: PhysicalSize<u32>, window: Option<&Window>, dock_window_id: Option<u64>, retry: &mut AcquireRetry) {
     let previous_size = [config.width, config.height];
     if !update_surface_size(config, size) { return; }
+    cancel_acquire_retry(surface, retry);
     let started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
     surface.configure(&gpu.device, config);
     if let Some(elapsed) = started.map(|start| start.elapsed()).filter(|elapsed| *elapsed >= Duration::from_millis(100)) {
@@ -140,26 +144,62 @@ pub(crate) fn acquire_frame(
     window: &Arc<Window>,
     surface: &mut wgpu::Surface<'static>,
     config: &wgpu::SurfaceConfiguration,
+    retry: &mut AcquireRetry,
     timing: Option<&mut Timing>,
 ) -> (Option<wgpu::SurfaceTexture>, bool) {
-    acquire_window_frame(gpu, window, surface, config, None, timing)
+    acquire_window_frame(gpu, window, surface, config, None, retry, timing)
+}
+
+fn set_acquire_budget(surface: &wgpu::Surface<'static>, budget: Option<Duration>) {
+    #[cfg(windows)]
+    // This guard is scoped to the setter and released before public wgpu operations.
+    if let Some(surface) = unsafe { surface.as_hal::<wgpu::hal::api::Vulkan>() } {
+        surface.set_pre_acquire_timeout(budget);
+    }
+    #[cfg(not(windows))]
+    let _ = (surface, budget);
+}
+
+pub(crate) fn cancel_acquire_retry(surface: &wgpu::Surface<'static>, retry: &mut AcquireRetry) {
+    if retry.reset() { set_acquire_budget(surface, None); }
 }
 
 fn surface_is_occluded(current: &wgpu::CurrentSurfaceTexture) -> bool { matches!(current, wgpu::CurrentSurfaceTexture::Occluded) }
 
 fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgpu::Surface<'static>,
-    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>, timing: Option<&mut Timing>) -> (Option<wgpu::SurfaceTexture>, bool) {
+    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>, retry: &mut AcquireRetry, timing: Option<&mut Timing>) -> (Option<wgpu::SurfaceTexture>, bool) {
     use wgpu::CurrentSurfaceTexture::*;
+    if !retry.can_acquire(Instant::now()) { return (None, false); }
+    let adaptive = cfg!(windows) && gpu.caps.backend == wgpu::Backend::Vulkan;
+    if adaptive && let Some(budget) = retry.changed_budget() { set_acquire_budget(surface, Some(budget)); }
     let debug = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG);
-    let trace = debug || timing.is_some();
+    let trace = adaptive || debug || timing.is_some();
     let scope = if dock_window_id.is_some() { Scope::FloatingSurfaceWait } else { Scope::PrimarySurfaceWait };
+    #[cfg(windows)]
+    let vk_surface = debug.then(|| unsafe {
+        // Read the handle for log correlation without operating on the surface.
+        surface.as_hal::<wgpu::hal::api::Vulkan>()?.raw_native_handle()
+    }).flatten();
+    #[cfg(not(windows))]
+    let vk_surface: Option<u64> = None;
     let (current, acquire_timestamps) = measure_with_timestamps(scope, trace, || surface.get_current_texture());
+    let timed_out = retry.timed_out();
+    if adaptive {
+        match &current {
+            Timeout => retry.timeout(Instant::now()),
+            Success(_) | Suboptimal(_) => {
+                if let Some((start, end)) = acquire_timestamps { retry.success(end.duration_since(start)); }
+            }
+            _ => cancel_acquire_retry(surface, retry),
+        }
+    }
     let occluded = surface_is_occluded(&current);
     let (frame, result, recovery) = match current {
         Success(frame) => (Some(frame), "Success", None),
         Suboptimal(frame) => (Some(frame), "Suboptimal", None),
         Outdated => {
             surface.configure(&gpu.device, config);
+            if timed_out { retry.reconfigured(Instant::now()); }
             (None, "Outdated", Some("Reconfigured"))
         }
         Lost => {
@@ -167,6 +207,7 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
                 Ok(replacement) if replacement.get_capabilities(&gpu.adapter).formats.contains(&config.format) => {
                     *surface = replacement;
                     surface.configure(&gpu.device, config);
+                    if timed_out { retry.reconfigured(Instant::now()); }
                     "Replaced"
                 }
                 Ok(_) => "UnsupportedFormat",
@@ -178,6 +219,8 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
         Occluded => (None, "Occluded", None),
         Validation => (None, "Validation", None),
     };
+    #[cfg(windows)]
+    tracing::trace!(target: "me_editor::slow_frame", hwnd = u64::from(window.id()), ?dock_window_id, ?vk_surface, result, ?recovery, "surface acquire");
     if let Some((started, finished)) = acquire_timestamps {
         let acquire = finished.duration_since(started);
         let recovery_time = recovery.map(|_| finished.elapsed());
@@ -187,7 +230,7 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
         if debug && acquire + recovery_time.unwrap_or_default() >= Duration::from_millis(100) {
             tracing::debug!(target: "me_editor::slow_frame",
                 window_id = ?window.id(), window_role = if dock_window_id.is_some() { "floating" } else { "primary" },
-                ?dock_window_id, ?result, ?recovery, backend = ?gpu.caps.backend,
+                ?dock_window_id, ?vk_surface, ?result, ?recovery, backend = ?gpu.caps.backend,
                 surface_size = ?[config.width, config.height], present_mode = ?config.present_mode,
                 focused = window.has_focus(), minimized = ?window.is_minimized(),
                 acquire_ms = acquire.as_secs_f64() * 1000.0, recovery_ms = ?recovery_time.map(|d| d.as_secs_f64() * 1000.0),
@@ -210,11 +253,13 @@ impl Host {
         model: &FloatingDockWindow,
         main: [f32; 2],
         lane: u32,
+        no_activate: bool,
         #[cfg(windows)] proxy: winit::event_loop::EventLoopProxy<crate::EditorUserEvent>,
     ) -> Result<Self, String> {
         let size = client_size(model, gpu);
         let attributes = Window::default_attributes()
             .with_title(format!("{} — MEngine", model.title))
+            .with_active(!no_activate)
             .with_visible(false)
             .with_resizable(true)
             .with_inner_size(PhysicalSize::new(size[0], size[1]))
@@ -250,15 +295,24 @@ impl Host {
         } else {
             wgpu::PresentMode::AutoNoVsync
         };
+        let started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
         surface.configure(&gpu.device, &config);
+        if let Some(elapsed) = started.map(|start| start.elapsed()).filter(|elapsed| *elapsed >= Duration::from_millis(100)) {
+            tracing::debug!(target: "me_editor::slow_frame", window_id = ?window.id(), window_role = "floating",
+                dock_window_id = model.window_id, backend = ?gpu.caps.backend, surface_size = ?[config.width, config.height],
+                present_mode = ?config.present_mode, configure_ms = elapsed.as_secs_f64() * 1000.0, "slow surface create configure");
+        }
         Ok(Self {
             #[cfg(windows)]
             reader,
             window,
             surface,
+            acquire_retry: AcquireRetry::default(),
             config,
             lane,
             hidden: true,
+            #[cfg(windows)]
+            no_activate,
             occluded: false,
             title: model.title.clone(),
             last_position: model.position,
@@ -270,9 +324,24 @@ impl Host {
 
     fn can_acquire(&self) -> bool { !self.hidden && !self.occluded && window_can_acquire(&self.window) }
 
+    #[cfg(windows)]
+    fn restore_without_activating(&self) -> bool {
+        if !self.no_activate || !self.window.is_maximized() { return true; }
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SW_SHOWNOACTIVATE, ShowWindow};
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        let Ok(handle) = self.window.window_handle() else { return false; };
+        let RawWindowHandle::Win32(raw) = handle.as_raw() else { return false; };
+        // Winit may issue SW_MAXIMIZE or SW_RESTORE when changing a zoomed window.
+        unsafe { ShowWindow(raw.hwnd.get() as _, SW_SHOWNOACTIVATE); }
+        !self.window.is_maximized()
+    }
+
     fn show(&mut self, show: bool) {
         if self.hidden == show {
+            #[cfg(windows)]
+            if !self.restore_without_activating() { return; }
             self.hidden = !show;
+            if !show { cancel_acquire_retry(&self.surface, &mut self.acquire_retry); }
             self.window.set_visible(show);
         }
     }
@@ -290,7 +359,11 @@ impl Host {
         }
         // A model edit comes from a tab drag or loading a workspace. An OS move/resize
         // instead updates the model. Do not drag the tool along when the main window moves.
-        if model.position != self.last_position || model.desktop_position != self.last_desktop {
+        let moved = model.position != self.last_position || model.desktop_position != self.last_desktop;
+        let resized = model.size != self.last_size;
+        #[cfg(windows)]
+        if (moved || resized) && !self.restore_without_activating() { return None; }
+        if moved {
             if self.window.is_maximized() {
                 self.window.set_maximized(false);
             }
@@ -301,13 +374,13 @@ impl Host {
                 client_size(model, gpu),
             ));
         }
-        if model.size != self.last_size {
+        if resized {
             let [w, h] = client_size(model, gpu);
             let _ = self.window.request_inner_size(PhysicalSize::new(w, h));
         }
         self.show(true);
         let size = self.window.inner_size();
-        if self.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+        if self.hidden || self.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
             return None;
         }
         let size = surface_size(gpu, size);
@@ -321,7 +394,7 @@ impl Host {
         self.last_position = model.position;
         self.last_desktop = model.desktop_position;
         self.last_size = model.size;
-        resize_surface(gpu, &self.surface, &mut self.config, size, Some(self.window.as_ref()), Some(model.window_id));
+        resize_surface(gpu, &self.surface, &mut self.config, size, Some(self.window.as_ref()), Some(model.window_id), &mut self.acquire_retry);
         Some(UiRect {
             x: self.lane as f32 * LANE_WIDTH,
             y: 0.0,
@@ -332,8 +405,13 @@ impl Host {
 }
 
 impl Hosts {
+    pub(crate) fn window_drawable(&self, id: u64) -> bool {
+        self.windows.get(&id).is_some_and(Host::can_acquire)
+    }
+
     pub(crate) fn has_drawable_output(&self, state: &EditorState) -> bool {
-        !state.external_projects.routed() && state.native_docks.regions().iter().any(|(id, _)| self.windows.get(id).is_some_and(Host::can_acquire))
+        state.native_docks.enabled() && !state.external_projects.routed()
+            && state.dock.floating.iter().any(|model| self.window_drawable(model.window_id))
     }
 
     pub(crate) fn by_id(&self, id: WindowId) -> Option<u64> {
@@ -344,6 +422,27 @@ impl Hosts {
 
     pub(crate) fn window(&self, wid: Option<u64>) -> Option<&Window> {
         self.windows.get(&wid?).map(|h| h.window.as_ref())
+    }
+
+    pub(super) fn has_acquirable_output(&self, state: &EditorState, now: Instant) -> bool {
+        !state.external_projects.routed() && state.native_docks.regions().iter().any(|(id, _)| {
+            self.windows.get(id).is_some_and(|host| host.acquire_retry.can_acquire(now) && host.can_acquire())
+        })
+    }
+
+    pub(super) fn acquire_retry_wake(&mut self, now: Instant, state: &EditorState, drawable: bool) -> (Option<Instant>, bool) {
+        let (mut deadline, mut redraw) = (None, false);
+        for (&id, host) in &mut self.windows {
+            if !host.acquire_retry.active() { continue; }
+            if drawable && state.native_docks.region(id).is_some() && host.can_acquire() {
+                let (next, due) = host.acquire_retry.wake(now);
+                deadline = deadline.into_iter().chain(next).min();
+                redraw |= due;
+            } else {
+                cancel_acquire_retry(&host.surface, &mut host.acquire_retry);
+            }
+        }
+        (deadline, redraw)
     }
 
     pub(crate) fn acquire(
@@ -359,7 +458,7 @@ impl Hosts {
                 continue;
             };
             if !host.can_acquire() { continue; }
-            let (Some(frame), _) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid), timing.as_deref_mut())
+            let (Some(frame), _) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid), &mut host.acquire_retry, timing.as_deref_mut())
             else {
                 continue;
             };
@@ -473,6 +572,7 @@ impl NativeEditorRunner {
                     model,
                     main_pos,
                     lane,
+                    self.no_activate,
                     #[cfg(windows)]
                     self.event_proxy.clone(),
                 );

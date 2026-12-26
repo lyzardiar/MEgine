@@ -73,7 +73,7 @@ struct SlowRecord {
 
 impl SlowRecord {
     fn score(&self) -> Duration {
-        (self.ended.duration_since(self.timing.redraw_started) + self.timing.idle.unwrap_or_default())
+        self.timing.redraw_cycle(self.ended)
             .max(self.timing.tail.present_interval.unwrap_or_default())
     }
 
@@ -87,6 +87,10 @@ impl SlowRecord {
             primary_presented = timing.tail.primary_presented, floating_present_count = timing.tail.floating_present_count,
             redraw_ms = ms(self.ended.duration_since(timing.redraw_started)), redraw_gap_ms = ?timing.idle.map(ms),
             update_ms = ?between(Some(timing.redraw_started), timing.ui_started),
+            input_poll_ms = ?timing.input_poll.map(ms), font_watch_ms = ?timing.font_watch.map(ms),
+            pre_redraw_reconcile_ms = ?timing.pre_redraw_reconcile.map(ms),
+            pre_redraw_os_drop_publish_ms = ?timing.pre_redraw_os_drop_publish.map(ms),
+            uia_gate_refresh_ms = ?timing.uia_gate_refresh.map(ms), uia_publish_ms = ?timing.uia_publish.map(ms),
             ui_ms = ?between(timing.ui_started, timing.views_started),
             prepare_views_ms = ?between(timing.views_started, timing.acquire_started),
             acquire_ms = ?between(timing.acquire_started, timing.acquire_finished),
@@ -105,6 +109,9 @@ impl SlowRecord {
 
 #[derive(Default)]
 pub(super) struct SlowLog {
+    pub(super) pre_redraw_reconcile: Option<Duration>,
+    pub(super) pre_redraw_os_drop_publish: Option<Duration>,
+    uia_gate_refresh: Option<Duration>,
     deadline: Option<Instant>,
     worst: Option<SlowRecord>,
     slow_frames: u32,
@@ -112,6 +119,11 @@ pub(super) struct SlowLog {
 }
 
 impl SlowLog {
+    #[cfg(windows)]
+    pub(super) fn record_uia_gate_refresh(&mut self, elapsed: Duration) {
+        self.uia_gate_refresh = Some(self.uia_gate_refresh.unwrap_or_default().saturating_add(elapsed));
+    }
+
     fn record(&mut self, record: SlowRecord) {
         self.flush_at(record.ended, false);
         if self.deadline.is_none() {
@@ -176,6 +188,12 @@ pub(super) struct Timing {
     redraw_started: Instant,
     pub(super) debug_detail: bool,
     idle: Option<Duration>,
+    pre_redraw_reconcile: Option<Duration>,
+    pre_redraw_os_drop_publish: Option<Duration>,
+    uia_gate_refresh: Option<Duration>,
+    pub(super) uia_publish: Option<Duration>,
+    pub(super) input_poll: Option<Duration>,
+    pub(super) font_watch: Option<Duration>,
     pub(super) ui_started: Option<Instant>,
     pub(super) views_started: Option<Instant>,
     pub(super) acquire_started: Option<Instant>,
@@ -189,9 +207,14 @@ pub(super) struct Timing {
 }
 
 impl Timing {
-    pub(super) fn start(previous_redraw_end: Option<Instant>) -> Option<Self> {
+    pub(super) fn start(previous_redraw_end: Option<Instant>, pre_redraw: Option<&mut SlowLog>) -> Option<Self> {
         tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::INFO).then(|| {
             let mut timing = Self::start_at(Instant::now(), previous_redraw_end);
+            if let Some(log) = pre_redraw {
+                timing.pre_redraw_reconcile = log.pre_redraw_reconcile.take();
+                timing.pre_redraw_os_drop_publish = log.pre_redraw_os_drop_publish.take();
+                timing.uia_gate_refresh = log.uia_gate_refresh.take();
+            }
             timing.debug_detail = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG);
             timing
         })
@@ -202,6 +225,12 @@ impl Timing {
             redraw_started,
             debug_detail: false,
             idle: previous_redraw_end.map(|end| redraw_started.duration_since(end)),
+            pre_redraw_reconcile: None,
+            pre_redraw_os_drop_publish: None,
+            uia_gate_refresh: None,
+            uia_publish: None,
+            input_poll: None,
+            font_watch: None,
             ui_started: None,
             views_started: None,
             acquire_started: None,
@@ -233,9 +262,15 @@ impl Timing {
         self.tail.floating_present_count = floating_present_count;
     }
 
+    fn redraw_cycle(&self, redraw_end: Instant) -> Duration {
+        // The gap already includes pre-redraw work when a previous redraw was tracked.
+        redraw_end.duration_since(self.redraw_started) + self.idle.unwrap_or_else(|| {
+            self.pre_redraw_reconcile.unwrap_or_default() + self.pre_redraw_os_drop_publish.unwrap_or_default()
+        })
+    }
+
     fn slow_reasons(&self, redraw_end: Instant) -> (bool, bool) {
-        let redraw = redraw_end.duration_since(self.redraw_started);
-        (redraw + self.idle.unwrap_or_default() >= SLOW_FRAME, self.tail.present_interval.is_some_and(|interval| interval >= SLOW_FRAME))
+        (self.redraw_cycle(redraw_end) >= SLOW_FRAME, self.tail.present_interval.is_some_and(|interval| interval >= SLOW_FRAME))
     }
 
     fn hud<'a>(&self, tree: Option<&'a UiTree>) -> Hud<'a> {
@@ -293,6 +328,10 @@ impl Timing {
             primary_presented = tail.primary_presented, floating_present_count = tail.floating_present_count,
             slow_redraw_cycle, slow_present_interval, redraw_ms = ms(redraw), redraw_gap_ms = ?self.idle.map(ms),
             update_ms = ?between(Some(self.redraw_started), self.ui_started),
+            input_poll_ms = ?self.input_poll.map(ms), font_watch_ms = ?self.font_watch.map(ms),
+            pre_redraw_reconcile_ms = ?self.pre_redraw_reconcile.map(ms),
+            pre_redraw_os_drop_publish_ms = ?self.pre_redraw_os_drop_publish.map(ms),
+            uia_gate_refresh_ms = ?self.uia_gate_refresh.map(ms), uia_publish_ms = ?self.uia_publish.map(ms),
             ui_ms = ?between(self.ui_started, self.views_started),
             prepare_views_ms = ?between(self.views_started, self.acquire_started),
             acquire_ms = ?between(self.acquire_started, self.acquire_finished),
@@ -417,6 +456,22 @@ mod tests {
         log.record(record(5500, 140));
         assert!(log.expire(start + ms(10500), false).is_none());
         assert!(log.deadline.is_none());
+    }
+
+    #[test]
+    fn pre_redraw_reconcile_counts_once_with_or_without_a_previous_redraw() {
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        for (previous, expected) in [(None, ms(100)), (Some(start), ms(110))] {
+            let mut timing = Timing::start_at(start + ms(100), previous);
+            timing.pre_redraw_reconcile = Some(ms(65));
+            timing.pre_redraw_os_drop_publish = Some(ms(25));
+            timing.uia_gate_refresh = Some(ms(12));
+            timing.uia_publish = Some(ms(4));
+            let end = start + ms(110);
+            assert_eq!(timing.redraw_cycle(end), expected);
+            assert_eq!(timing.slow_reasons(end), (true, false));
+        }
     }
 
     #[test]

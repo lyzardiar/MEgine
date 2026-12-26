@@ -2,6 +2,7 @@
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, DeactivationHandler, TreeUpdate};
 use accesskit_winit::Adapter;
+use std::time::{Duration, Instant};
 use me_app::App;
 use me_ui::UiTree;
 use me_ui_bridge::{CanvasA11yGate, CanvasNavOutput, CanvasRuntime};
@@ -144,11 +145,13 @@ impl WindowScreenReader {
         self.adapter.update_if_active(|| tree);
     }
 
-    pub(crate) fn refresh_gate(&mut self, window: &Window, state: &EditorState, app: &App, tree: Option<&UiTree>) {
-        if !self.ingress.lock().active { return; }
+    pub(crate) fn refresh_gate(&mut self, window: &Window, state: &EditorState, app: &App, tree: Option<&UiTree>) -> Option<Duration> {
+        let started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
+        if !self.ingress.lock().active { return started.map(|start| start.elapsed()); }
         if self.reader.host_changed(state, app, tree, self.foreground(window)) {
             self.publish(window, state, app, tree);
         }
+        started.map(|start| start.elapsed())
     }
 
     pub(crate) fn queue(&mut self, activation: u64, queued: Queued) {

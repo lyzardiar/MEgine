@@ -1,10 +1,14 @@
 //! Desktop dock windows share one editor, one frame clock and one retained set of resources.
 //! UI coordinates are packed into disjoint horizontal lanes. OS coordinates stay signed,
 //! so a window to the left of the primary monitor is never mistaken for the main dock.
+mod acquire_retry;
 mod events;
 mod hosts;
+mod wake;
 
-pub(crate) use hosts::{Hosts, acquire_frame, present_frames, resize_surface, surface_limit, surface_size, window_can_acquire};
+pub(crate) use acquire_retry::AcquireRetry;
+
+pub(crate) use hosts::{Hosts, acquire_frame, cancel_acquire_retry, present_frames, resize_surface, surface_limit, surface_size, window_can_acquire};
 use me_ui::UiRect;
 
 const LANE_WIDTH: f32 = 32768.0;

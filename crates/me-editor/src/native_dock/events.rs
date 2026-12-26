@@ -226,19 +226,20 @@ impl NativeEditorRunner {
                 reader.process_event(&main, &event);
             }
             if matches!(event, WindowEvent::RedrawRequested) {
-                let reconcile_started = (tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG)
-                    && (!self.docks.windows.is_empty() || !self.editor_state.dock.floating.is_empty()))
+                let reconcile_started = ((!self.docks.windows.is_empty() || !self.editor_state.dock.floating.is_empty())
+                    && tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::INFO))
                     .then(|| (Instant::now(), self.docks.windows.len()));
                 self.reconcile_docks(event_loop);
                 if let Some((started, previous_windows)) = reconcile_started {
                     let elapsed = started.elapsed();
+                    self.slow_log.pre_redraw_reconcile = Some(elapsed);
                     if elapsed >= Duration::from_millis(100) {
                         tracing::debug!(target: "me_editor::slow_frame", window_id = ?id, previous_windows,
                             floating_windows = self.docks.windows.len(), floating_models = self.editor_state.dock.floating.len(),
                             reconcile_ms = elapsed.as_secs_f64() * 1000.0, "slow native dock reconcile");
                     }
                 }
-                crate::asset_db::creation::os_drop::poll(&mut self.editor_state, &mut self.app);
+                self.slow_log.pre_redraw_os_drop_publish = crate::asset_db::creation::os_drop::poll(&mut self.editor_state, &mut self.app);
             }
             None
         } else {
@@ -254,7 +255,7 @@ impl NativeEditorRunner {
                     if matches!(event, WindowEvent::CloseRequested)
                         && crate::modal_windows::blocks_workspace(&self.editor_state)
                     {
-                        main.focus_window();
+                        if !self.no_activate { main.focus_window(); }
                         return;
                     }
                     if self.docks.focused == Some(wid) && self.controls.active_drag.is_some() {
@@ -368,25 +369,20 @@ impl NativeEditorRunner {
             self.controls.cursor_px = [(mapped.x / scale) as f32, (mapped.y / scale) as f32];
         }
         crate::script_debug_ui::route_window_event(self, event_loop, event);
+        self.slow_log.pre_redraw_reconcile = None;
+        self.slow_log.pre_redraw_os_drop_publish = None;
         if let Some(previous) = previous {
             previous.update(&mut self.editor_state, source);
         }
         self.docks.source = None;
         #[cfg(windows)]
-        if let Some(host) = source.and_then(|wid| self.docks.windows.get_mut(&wid)) {
-            host.reader.refresh_gate(
-                &host.window,
-                &self.editor_state,
-                &self.app,
-                self.last_tree.as_ref(),
-            );
-        } else if let Some(reader) = &mut self.screen_reader {
-            reader.refresh_gate(
-                &main,
-                &self.editor_state,
-                &self.app,
-                self.last_tree.as_ref(),
-            );
+        {
+            let elapsed = if let Some(host) = source.and_then(|wid| self.docks.windows.get_mut(&wid)) {
+                host.reader.refresh_gate(&host.window, &self.editor_state, &self.app, self.last_tree.as_ref())
+            } else {
+                self.screen_reader.as_mut().and_then(|reader| reader.refresh_gate(&main, &self.editor_state, &self.app, self.last_tree.as_ref()))
+            };
+            if let Some(elapsed) = elapsed { self.slow_log.record_uia_gate_refresh(elapsed); }
         }
     }
 }

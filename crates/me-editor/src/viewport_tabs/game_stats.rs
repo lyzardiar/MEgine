@@ -284,8 +284,8 @@ mod tests {
         let start = Instant::now();
         let ms = Duration::from_millis;
         let mut last = None;
-        state.record_present(&mut last, start, ms(11), ms(0), true, 0);
-        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start, ms(11), ms(0), true);
+        state.record_present(&mut last, start + ms(50), ms(11), ms(0), true);
 
         let readout = |app: &mut me_app::App, state: &EditorState| {
             let mut tree = UiTree::new();
@@ -298,7 +298,7 @@ mod tests {
         assert_eq!(readout(&mut app, &state), "20 FPS  11.00 ms CPU");
         state.record_primary_present_miss(last, start + ms(1050));
         assert_eq!(readout(&mut app, &state), UNAVAILABLE);
-        state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true, 0);
+        state.record_present(&mut last, start + ms(1100), ms(11), ms(0), true);
         assert_eq!(readout(&mut app, &state), "6 FPS  11.00 ms CPU");
     }
 

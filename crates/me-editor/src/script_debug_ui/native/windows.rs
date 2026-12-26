@@ -1,5 +1,5 @@
 use super::{DebugAction, NativePauseFrame, with_pause_callback};
-use crate::{controls::hover_name, script_debug_ui::{console, keep_alive_with, paused_click, paused_key}, state::EditorState};
+use crate::{controls::hover_name, native_dock, script_debug_ui::{console, keep_alive_with, paused_click, paused_key}, state::EditorState};
 use me_app::App;
 use me_ui::UiTree;
 use std::{cell::RefCell, collections::HashMap, ptr, sync::Arc, time::{Duration, Instant}};
@@ -8,7 +8,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{ScreenToClient, ValidateRect},
     UI::{Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture}, WindowsAndMessaging::*},
 };
-use winit::{keyboard::KeyCode, raw_window_handle::{HasWindowHandle, RawWindowHandle}, window::{CursorGrabMode, Window}};
+use winit::{dpi::PhysicalSize, keyboard::KeyCode, raw_window_handle::{HasWindowHandle, RawWindowHandle}, window::{CursorGrabMode, Window}};
 
 thread_local! { static FALLBACK: RefCell<Option<Fallback>> = const { RefCell::new(None) }; }
 
@@ -144,7 +144,7 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
         }
         let size = window.inner_size();
         let size = if size.width == 0 || size.height == 0 { [0; 2] } else {
-            let size = crate::native_dock::surface_size(frame.gpu, size);
+            let size = native_dock::surface_size(frame.gpu, size);
             [size.width, size.height]
         };
         redraw |= entered || size != [frame.config.width, frame.config.height];
@@ -156,17 +156,12 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
             if entered || reload_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));
             redraw |= changed;
-            if state.script_debug.action.is_some() || size.contains(&0) || window.is_minimized() == Some(true) { return; }
+            if state.script_debug.action.is_some() || size.contains(&0) || !native_dock::window_can_acquire(window) { return; }
             if redraw {
                 if changed { shell.rebuild(&mut tree, state, size); }
-                if size != [frame.config.width, frame.config.height] {
-                    frame.config.width = size[0];
-                    frame.config.height = size[1];
-                    frame.surface.configure(&frame.gpu.device, frame.config);
-                }
-                use me_gpu::wgpu;
+                native_dock::resize_surface(frame.gpu, frame.surface, frame.config, PhysicalSize::new(size[0], size[1]), Some(window), None, frame.acquire_retry);
                 if let Some(tree) = &tree
-                    && let wgpu::CurrentSurfaceTexture::Success(texture) | wgpu::CurrentSurfaceTexture::Suboptimal(texture) = frame.surface.get_current_texture() {
+                    && let (Some(texture), _) = native_dock::acquire_frame(frame.gpu, window, frame.surface, frame.config, frame.acquire_retry, None) {
                     let paint = frame.compositor.collect_ui_paint(tree);
                     let target = texture.texture.create_view(&Default::default());
                     frame.compositor.render_frame(&[], crate::overlay_cfg(&shell.app, state), false, &paint, &target, size);

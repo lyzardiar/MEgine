@@ -4,7 +4,7 @@ use me_app::App;
 use me_gpu::{GpuDevice, wgpu};
 use me_script::{ScriptReloadGate, ScriptReloadWatch};
 use std::{cell::{Cell, RefCell}, ptr, sync::Arc, time::Instant};
-use winit::{event::WindowEvent, event_loop::ActiveEventLoop, window::Window};
+use winit::{event::WindowEvent, event_loop::ActiveEventLoop};
 
 #[cfg(windows)]
 mod windows;
@@ -71,9 +71,11 @@ fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &Ac
 }
 
 pub(crate) struct NativePauseFrame<'a> {
-    pub window: Option<&'a Window>,
+    #[cfg(windows)]
+    pub(crate) acquire_retry: &'a mut crate::native_dock::AcquireRetry,
+    pub window: Option<&'a Arc<winit::window::Window>>,
     pub gpu: &'a GpuDevice,
-    pub surface: &'a wgpu::Surface<'static>,
+    pub surface: &'a mut wgpu::Surface<'static>,
     pub config: &'a mut wgpu::SurfaceConfiguration,
     pub compositor: &'a mut EditorCompositor,
     pub close: &'a mut bool,
