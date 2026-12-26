@@ -24,7 +24,7 @@ mod startup;
 
 pub use environment_settings::{MAX_BACKGROUND_INTENSITY, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
 pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};
-pub use legacy_environment::{LegacyEnvironment, legacy_asset_file, legacy_pack_assets, legacy_scene_assets};
+pub use legacy_environment::{LegacyEnvironment, LegacyHdrSunExclusion, legacy_asset_file, legacy_pack_assets, legacy_scene_assets};
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};
 pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, RuntimeSceneCatalog, SceneAddress, SceneEntry, scene_short_name};
 #[cfg(any(windows, unix))]

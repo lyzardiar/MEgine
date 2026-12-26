@@ -173,6 +173,46 @@ fn sample_env_hdr(dir: vec3<f32>, mip: f32) -> vec3<f32> {
     return textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(dir), mip).rgb;
 }
 
+// Only marked mip-0 texels use the disk-free mip-1 radiance.
+fn sample_env_specular_texel(coord: vec2<i32>, inv_extent: vec2<f32>) -> vec3<f32> {
+    let texel = textureLoad(env_hdr_tex, coord, 0);
+    if texel.a < 1.0 {
+        let uv = (vec2<f32>(coord) + vec2<f32>(0.5)) * inv_extent;
+        return textureSampleLevel(env_hdr_tex, env_sampler, uv, 1.0).rgb;
+    }
+    return texel.rgb;
+}
+
+fn sample_env_specular(dir: vec3<f32>, mip: f32) -> vec3<f32> {
+    let uv = dir_to_equirect_uv(dir);
+    let filtered = textureSampleLevel(env_hdr_tex, env_sampler, uv, mip);
+    if mip >= 1.0 || filtered.a >= 1.0 {
+        return filtered.rgb;
+    }
+
+    // Use the mip-0 texel centers, with the environment sampler's Repeat U and ClampToEdge V.
+    let extent = vec2<i32>(textureDimensions(env_hdr_tex, 0));
+    let inv_extent = vec2<f32>(1.0) / vec2<f32>(extent);
+    let pixel = uv * vec2<f32>(extent) - vec2<f32>(0.5);
+    let base = vec2<i32>(floor(pixel));
+    let weight = fract(pixel);
+    let x0 = (base.x + extent.x) % extent.x;
+    let x1 = (x0 + 1) % extent.x;
+    let y0 = clamp(base.y, 0, extent.y - 1);
+    let y1 = clamp(base.y + 1, 0, extent.y - 1);
+    let top = mix(sample_env_specular_texel(vec2<i32>(x0, y0), inv_extent), sample_env_specular_texel(vec2<i32>(x1, y0), inv_extent), weight.x);
+    var mip0 = top;
+    if y1 != y0 && weight.y > 0.0 {
+        let bottom = mix(sample_env_specular_texel(vec2<i32>(x0, y1), inv_extent), sample_env_specular_texel(vec2<i32>(x1, y1), inv_extent), weight.x);
+        mip0 = mix(top, bottom, weight.y);
+    }
+    if mip == 0.0 {
+        return mip0;
+    }
+    let mip1 = textureSampleLevel(env_hdr_tex, env_sampler, uv, 1.0).rgb;
+    return mix(mip0, mip1, mip);
+}
+
 fn environment_mips(roughness: f32, mip_count: u32) -> vec2<f32> {
     let max_mip = f32(mip_count - 1u);
     let spec_max = min(6.0, max_mip);
@@ -705,7 +745,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
 
     let r_dir = reflect(-v, n);
-    let env_spec = sample_env_hdr(r_dir, env_mips.x);
+    let env_spec = sample_env_specular(r_dir, env_mips.x);
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
 
     var lit = radiance + ibl_diffuse + ibl_spec + emissive;

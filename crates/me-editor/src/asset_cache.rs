@@ -7,7 +7,7 @@
 
 use me_asset::{cook_gltf_mesh_uncached, CookedMesh, CookedVertex};
 use me_render::{
-    prepare_environment_hdr_f16, prepare_texture_mips_rgba, prepared_env_hdr_byte_len,
+    prepare_environment_hdr_f16_with_sun_exclusion, prepare_texture_mips_rgba, prepared_env_hdr_byte_len,
     prepared_mip_chain_byte_len,
 };
 use std::collections::HashMap;
@@ -189,11 +189,15 @@ pub fn load_or_prepare_tex_mips(
     Some(mip_blob)
 }
 
-fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str) -> PathBuf {
+fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str, sun_exclusion: Option<([f32; 2], f32)>) -> PathBuf {
     let mut hash = blake3::Hasher::new();
     hash.update(b"hdr_2k_v7");
     hash.update(blake3::hash(raw).as_bytes());
     hash.update(mode_tag.as_bytes());
+    if let Some(([u, v], radius)) = sun_exclusion {
+        hash.update(b"\0hdr_sun_exclusion_v1\0");
+        for value in [u, v, radius] { hash.update(&value.to_bits().to_le_bytes()); }
+    }
     let hex = hash.finalize().to_hex();
     cache_root.join("fast_v4").join(format!("h_{}.bin", &hex.as_str()[..24]))
 }
@@ -224,8 +228,21 @@ pub fn load_or_prepare_hdr_f16<F>(
 where
     F: FnOnce(u32, u32, &mut [f32]),
 {
+    load_or_prepare_hdr_f16_with_sun_exclusion(cache_root, hdr_path, mode_tag, None, transform)
+}
+
+pub(crate) fn load_or_prepare_hdr_f16_with_sun_exclusion<F>(
+    cache_root: &Path,
+    hdr_path: &Path,
+    mode_tag: &str,
+    sun_exclusion: Option<([f32; 2], f32)>,
+    transform: F,
+) -> Option<Vec<u8>>
+where
+    F: FnOnce(u32, u32, &mut [f32]),
+{
     let raw = std::fs::read(hdr_path).ok()?;
-    let cache_path = hdr_cache_path(cache_root, &raw, mode_tag);
+    let cache_path = hdr_cache_path(cache_root, &raw, mode_tag, sun_exclusion);
     let expected = prepared_env_hdr_byte_len();
     use std::io::Read;
     let mut header = [0; 12];
@@ -246,7 +263,7 @@ where
         }
     };
     transform(w, h, &mut rgba32f);
-    let blob = prepare_environment_hdr_f16(w, h, &rgba32f)?;
+    let blob = prepare_environment_hdr_f16_with_sun_exclusion(w, h, &rgba32f, sun_exclusion)?;
     if blob.len() == expected { let _ = write_hdr_cache(&cache_path, &blob); }
     Some(blob)
 }
@@ -295,10 +312,26 @@ mod tests {
     }
 
     #[test]
-    fn hdr_cache_key_separates_effective_tints() {
+    fn hdr_cache_key_preserves_v7_and_separates_sun_parameters() {
         let tag = |tint: [f32; 3]| format!("hdr_v5_{:x?}", tint.map(f32::to_bits));
         let cache = Path::new("cache");
         let source = b"same HDR content";
-        assert_ne!(hdr_cache_path(cache, source, &tag([1.0; 3])), hdr_cache_path(cache, source, &tag([1.0, 0.5, 1.0])));
+        let mode = tag([1.0; 3]);
+        let mut v7 = blake3::Hasher::new();
+        v7.update(b"hdr_2k_v7");
+        v7.update(blake3::hash(source).as_bytes());
+        v7.update(mode.as_bytes());
+        let v7_hex = v7.finalize().to_hex();
+        let old = cache.join("fast_v4").join(format!("h_{}.bin", &v7_hex.as_str()[..24]));
+        assert_eq!(hdr_cache_path(cache, source, &mode, None), old);
+
+        let sun = Some(([0.5, 0.25], 0.75));
+        let selected = hdr_cache_path(cache, source, &mode, sun);
+        assert_ne!(selected, old);
+        assert_ne!(selected, hdr_cache_path(cache, b"other HDR content", &mode, sun));
+        assert_ne!(selected, hdr_cache_path(cache, source, &tag([1.0, 0.5, 1.0]), sun));
+        for other in [Some(([0.625, 0.25], 0.75)), Some(([0.5, 0.5], 0.75)), Some(([0.5, 0.25], 1.0))] {
+            assert_ne!(selected, hdr_cache_path(cache, source, &mode, other));
+        }
     }
 }

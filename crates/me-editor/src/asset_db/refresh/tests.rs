@@ -81,7 +81,7 @@ fn explicit_asset_refresh_reloads_current_environment_hdr_once() {
     let hdr_entries = || fs::read_dir(&cache).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with("h_"))).count();
     fs::create_dir_all(settings.parent().unwrap()).unwrap();
     crate::scene_document::save_scene_document(&native, "assets/Native.mscene.ron", &crate::canvas_ops::new_2d_template()).unwrap();
-    fs::write(&legacy, r#"{"world":{"entities":[{"name":"Environment","components":{"EnvironmentLight":{"texture":"sky.hdr","hdr_tint":[0.5,0.75,1.0]}}}]}}"#).unwrap();
+    fs::write(&legacy, r#"{"world":{"entities":[{"name":"Environment","components":{"EnvironmentLight":{"texture":"sky.hdr","hdr_tint":[0.5,0.75,1.0],"hdr_sun_exclusion":{"center_uv":[0.5,0.5],"radius_deg":0.75}}}}]}}"#).unwrap();
 
     let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
     let mut compositor = EditorCompositor::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
@@ -113,6 +113,12 @@ fn explicit_asset_refresh_reloads_current_environment_hdr_once() {
         state.try_load_mscene_path_into_viewport(scene, &mut app, Some(&mut compositor.scene_renderer)).unwrap();
         let authored = viewport_environment(&state);
         let cached = hdr_entries();
+        if scene == &legacy {
+            let crate::scene_ops::EnvironmentHdr::Legacy { environment, .. } = &state.scene_environment_hdr else { panic!("legacy HDR descriptor missing"); };
+            assert_eq!(environment.validated_hdr_sun_exclusion(), Ok(Some(([0.5, 0.5], 0.75))));
+            refresh(&mut state, &mut app, &mut compositor, 1);
+            assert_eq!(hdr_entries(), cached, "unchanged authored exclusion missed its warm cache");
+        }
         write_hdr(&sky, 0x90);
         let before = revision(&compositor);
         state.refresh_assets();

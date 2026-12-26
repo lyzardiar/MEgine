@@ -121,11 +121,26 @@ fn evaluate_sh9_equirect(sh: &[[f32; 3]; 9], w: u32, h: u32) -> Vec<f32> {
 /// CPU-parallel-safe helper: resamples and spherically convolves an equirectangular RGBA32F HDRI
 /// into a contiguous 11-mip `Rgba16Float` pyramid ready for GPU upload or disk cache.
 pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Vec<u8>> {
+    prepare_environment_hdr_f16_with_sun_exclusion(w, h, rgba32f, None)
+}
+
+/// Prepares the HDR pyramid with an optional solar cap specified by equirectangular UV and radius in degrees.
+/// The sharp sky retains its RGB and marks covered texels with zero alpha. The lighting mips use an annular sky fill.
+/// Invalid positions or radii outside 0.25 to 5 degrees leave the HDR unmodified.
+pub fn prepare_environment_hdr_f16_with_sun_exclusion(w: u32, h: u32, rgba32f: &[f32], sun_exclusion: Option<([f32; 2], f32)>) -> Option<Vec<u8>> {
     let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
     if len == 0 || rgba32f.len() < len { return None; }
+    if len == 4 && sun_exclusion.is_none() {
+        // A constant radiance field is unchanged by every normalized convolution.
+        let [r, g, b, _] = rgba32f.first_chunk::<4>()?.map(clean_hdr_channel);
+        let mut texel = Vec::with_capacity(8);
+        pack_rgba32f_to_f16_into(&[r, g, b, 1.0], &mut texel);
+        return Some(texel.repeat(prepared_env_hdr_byte_len() / 8));
+    }
     let mut out = Vec::with_capacity(prepared_env_hdr_byte_len());
-    let level = resample_environment_hdr(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
+    let mut level = resample_environment_hdr(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
     pack_rgba32f_to_f16_into(&level, &mut out);
+    if let Some((uv, radius_deg)) = sun_exclusion { exclude_hdr_sun_disk(&mut level, &mut out, ENV_HDR_WIDTH, ENV_HDR_HEIGHT, uv, radius_deg); }
 
     // Keep the source pyramid independent of the filtered levels. A sharp emitter
     // must contribute its full solid angle to each lobe, even above the f16 limit.
@@ -152,6 +167,64 @@ pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Ve
         pack_rgba32f_to_f16_into(&pixels, &mut out);
     }
     Some(out)
+}
+
+fn exclude_hdr_sun_disk(level: &mut [f32], sky: &mut [u8], w: u32, h: u32, [u, v]: [f32; 2], radius_deg: f32) {
+    use std::f64::consts::{PI, TAU};
+
+    if !u.is_finite() || !(0.0..=1.0).contains(&v) || !(0.25..=5.0).contains(&radius_deg) { return; }
+    let u = u.rem_euclid(1.0);
+    let u = if u >= 1.0 { 0.0 } else { f64::from(u) };
+    let theta = f64::from(v) * PI;
+    let (sin_center, cos_center) = theta.sin_cos();
+    let sin_center = if v == 0.0 || v == 1.0 { 0.0 } else { sin_center };
+    let (w, h) = (w as usize, h as usize);
+    let step = PI / h as f64;
+    let radius = f64::from(radius_deg).to_radians();
+    let longitude: Vec<_> = (0..w).map(|x| (TAU * ((x as f64 + 0.5) / w as f64 - u)).cos()).collect();
+    let rows = |angle: f64| {
+        let start = ((theta - angle) / step).floor().max(0.0) as usize;
+        let end = (((theta + angle) / step).ceil() as usize).min(h);
+        (start..end).map(move |y| {
+            let (sin, cos) = ((y as f64 + 0.5) * step).sin_cos();
+            (y, sin, cos * cos_center, sin * sin_center)
+        })
+    };
+
+    let inner_ring = (1.25 * radius).cos();
+    let outer_ring = (2.0 * radius).cos();
+    let mut ring = [0.0; 3];
+    let mut area = 0.0;
+    let pixels = level.as_chunks_mut::<4>().0;
+    for (y, weight, base, scale) in rows(2.0 * radius) {
+        // All texels in a row have solid angle proportional to sin(theta).
+        for (pixel, &cos) in pixels[y * w..(y + 1) * w].iter().zip(&longitude) {
+            let dot = base + scale * cos;
+            if (outer_ring..=inner_ring).contains(&dot) {
+                area += weight;
+                for c in 0..3 { ring[c] += f64::from(pixel[c]) * weight; }
+            }
+        }
+    }
+    if area == 0.0 { return; }
+    let ring = ring.map(|sum| sum / area);
+    let cap = radius.cos();
+    let core = (0.75 * radius).cos();
+    for (y, _, base, scale) in rows(radius) {
+        for (x, &cos) in longitude.iter().enumerate() {
+            let dot = base + scale * cos;
+            if dot <= cap { continue; }
+            let t = if dot >= core { 1.0 } else { ((radius - dot.clamp(-1.0, 1.0).acos()) / (0.25 * radius)).clamp(0.0, 1.0) };
+            let fill = t * t * (3.0 - 2.0 * t);
+            if fill == 0.0 { continue; }
+            let i = y * w + x;
+            sky[i * 8 + 6..i * 8 + 8].fill(0);
+            for c in 0..3 {
+                let value = f64::from(pixels[i][c]) * (1.0 - fill) + ring[c] * fill;
+                pixels[i][c] = value.min(f64::from(f32::MAX)) as f32;
+            }
+        }
+    }
 }
 
 fn resample_environment_hdr(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec<f32> {
@@ -423,6 +496,20 @@ mod environment_resampling_tests {
     use std::f64::consts::{PI, TAU};
 
     #[test]
+    fn hdr_single_texel_is_constant_at_all_levels() {
+        for (input, expected) in [
+            ([2.0, 1.0, 0.5, 0.0], [0x4000u16, 0x3c00, 0x3800, 0x3c00]),
+            ([f32::MAX, f32::NAN, f32::INFINITY, -1.0], [0x7bff, 0, 0, 0x3c00]),
+        ] {
+            let bytes = super::prepare_environment_hdr_f16(1, 1, &input).unwrap();
+            let pixel = expected.map(u16::to_le_bytes);
+            assert_eq!(bytes.len(), super::prepared_env_hdr_byte_len());
+            assert!(bytes.chunks_exact(8).all(|p| p == pixel.as_flattened()));
+        }
+        assert!(super::prepare_environment_hdr_f16(1, 1, &[1.0; 3]).is_none());
+    }
+
+    #[test]
     fn hdr_f16_pack_preserves_existing_bits_and_prefix() {
         let cases = [
             (0.0, 0x0000u16), (-0.0, 0x8000),
@@ -475,6 +562,89 @@ mod environment_resampling_tests {
             let src = [f32::MAX, -1.0, f32::NAN, 0.0].repeat((sw * sh) as usize);
             let dst = resample_environment_hdr(sw, sh, &src, 3, 3);
             assert!(dst.chunks_exact(4).all(|pixel| pixel == [f32::MAX, 0.0, 0.0, 1.0]), "{sw}x{sh} to 3x3");
+        }
+    }
+}
+
+#[cfg(test)]
+mod hdr_sun_exclusion_tests {
+    use super::{ENV_HDR_HEIGHT, ENV_HDR_WIDTH, exclude_hdr_sun_disk, f32_to_f16_bits, pack_rgba32f_to_f16_into, prepare_environment_hdr_f16_with_sun_exclusion, prepared_env_hdr_byte_len};
+
+    #[test]
+    fn hdr_sun_exclusion_preserves_sky_and_cleans_the_lighting_mips() {
+        let (w, h) = (ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
+        let n = (w * h) as usize;
+        let background = [0.00390625, 0.0078125, 0.015625, 1.0];
+        let sun = [60_000.0, 18_000.0, 7_000.0, 1.0];
+        let mut hdr = background.repeat(n);
+        let first = (w * (h / 2)) as usize;
+        let last = first + w as usize - 1;
+        for i in [first, last] { hdr[i * 4..i * 4 + 4].copy_from_slice(&sun); }
+        let payload = prepare_environment_hdr_f16_with_sun_exclusion(w, h, &hdr, Some(([1.0, 0.5], 0.75))).expect("valid HDR");
+        assert_eq!(payload.len(), prepared_env_hdr_byte_len());
+        let (sky, lighting) = payload.split_at(n * 8);
+        let half = |bytes: &[u8], c: usize| u16::from_le_bytes([bytes[2 * c], bytes[2 * c + 1]]);
+        let one = f32_to_f16_bits(1.0);
+        for (i, pixel) in sky.chunks_exact(8).enumerate() {
+            for c in 0..3 { assert_eq!(half(pixel, c), f32_to_f16_bits(hdr[i * 4 + c])); }
+        }
+        for i in [first, last] { assert_eq!(half(&sky[i * 8..], 3), 0); }
+        assert_eq!(half(sky, 3), one);
+        let reference = background.map(f32_to_f16_bits);
+        for pixel in lighting.chunks_exact(8) {
+            for c in 0..3 { assert!(half(pixel, c).abs_diff(reference[c]) <= 1); }
+            assert_eq!(half(pixel, 3), one);
+        }
+    }
+
+    #[test]
+    fn hdr_sun_exclusion_feathers_to_a_near_black_annulus() {
+        let (w, h) = (720, 360);
+        let background = [1e-15, 2e-12, 1e-8, 1.0];
+        let sun = [f32::MAX, 8.0, 2.0, 1.0];
+        let y = h / 2;
+        let at = |x| (y * w + x) as usize;
+        let mut hdr = background.repeat((w * h) as usize);
+        for x in [0, 1, w - 2, w - 1] { hdr[at(x) * 4..at(x) * 4 + 4].copy_from_slice(&sun); }
+        let mut sky = Vec::new();
+        pack_rgba32f_to_f16_into(&hdr, &mut sky);
+        exclude_hdr_sun_disk(&mut hdr, &mut sky, w, h, [-1.0, 0.5], 1.0);
+
+        for x in [0, w - 1] { assert_eq!(&hdr[at(x) * 4..at(x) * 4 + 4], &background); }
+        let angle = (0.25f64.to_radians().cos() * 0.75f64.to_radians().cos()).acos().to_degrees();
+        let t = (1.0 - angle) / 0.25;
+        let remain = 1.0 - t * t * (3.0 - 2.0 * t);
+        for x in [1, w - 2] {
+            assert!((f64::from(hdr[at(x) * 4]) / f64::from(f32::MAX) - remain).abs() < 1e-7);
+            assert_eq!(&sky[at(x) * 8 + 6..at(x) * 8 + 8], &[0, 0]);
+        }
+        assert_eq!(&sky[at(2) * 8 + 6..at(2) * 8 + 8], &f32_to_f16_bits(1.0).to_le_bytes());
+    }
+
+    #[test]
+    fn hdr_sun_exclusion_handles_poles_and_invalid_parameters() {
+        let (w, h) = (180, 90);
+        for (v, reverse) in [(0.0, false), (1.0, true)] {
+            let row = |y| (if reverse { h - 1 - y } else { y }) as usize * w as usize;
+            let mut hdr = [0.0, 0.0, 0.0, 1.0].repeat((w * h) as usize);
+            for (y, red) in [(0, 255.0), (1, 255.0), (3, 2.0), (4, 6.0)] {
+                for i in row(y)..row(y) + w as usize { hdr[i * 4] = red; }
+            }
+            let mut sky = Vec::new();
+            pack_rgba32f_to_f16_into(&hdr, &mut sky);
+            for (uv, radius) in [([f32::INFINITY, v], 4.9), ([0.0, f32::NAN], 4.9), ([0.0, 1.1], 4.9), ([0.0, v], 5.1), ([0.0, v], f32::NAN)] {
+                exclude_hdr_sun_disk(&mut hdr, &mut sky, w, h, uv, radius);
+            }
+            assert_eq!(hdr[row(0) * 4], 255.0);
+            assert_eq!(&sky[row(0) * 8 + 6..row(0) * 8 + 8], &f32_to_f16_bits(1.0).to_le_bytes());
+            exclude_hdr_sun_disk(&mut hdr, &mut sky, w, h, [0.37, v], 4.9);
+            let (a, b) = (7.0f64.to_radians().sin(), 9.0f64.to_radians().sin());
+            let expected = ((2.0 * a + 6.0 * b) / (a + b)) as f32;
+            for i in row(0)..row(0) + w as usize {
+                assert!((hdr[i * 4] - expected).abs() < 1e-6);
+                assert_eq!(hdr[i * 4 + 3], 1.0);
+                assert_eq!(&sky[i * 8 + 6..i * 8 + 8], &[0, 0]);
+            }
         }
     }
 }

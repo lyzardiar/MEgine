@@ -30,6 +30,13 @@ pub fn legacy_asset_file(root: &Path, raw: &str) -> crate::Result<PathBuf> {
     crate::contained_file(root, Path::new(relative), "LegacyAssetMissing")
 }
 
+/// Author-selected solar disk in the HDR texture's equirectangular coordinates.
+#[derive(Clone, Copy, serde::Deserialize)]
+pub struct LegacyHdrSunExclusion {
+    pub center_uv: [f32; 2],
+    pub radius_deg: f32,
+}
+
 /// EnvironmentLight data shared by the legacy scene importers.
 #[derive(Clone, Default, serde::Deserialize)]
 #[serde(default)]
@@ -49,6 +56,7 @@ pub struct LegacyEnvironment {
     pub fog_color: Option<[f32; 4]>,
     pub fog_density: Option<f32>,
     pub hdr_tint: Option<[f32; 3]>,
+    pub hdr_sun_exclusion: Option<LegacyHdrSunExclusion>,
     pub emissive_scale: Option<f32>,
     pub hdr_mode: String,
 }
@@ -73,6 +81,22 @@ impl LegacyEnvironment {
         self.hdr_tint.unwrap_or_else(|| if self.hdr_mode == "forest_misty" { [0.042, 0.095, 0.165] } else { [1.0; 3] })
     }
 
+    /// Returns the normalized center and angular radius for HDR preparation and cache keys.
+    pub fn validated_hdr_sun_exclusion(&self) -> Result<Option<([f32; 2], f32)>, &'static str> {
+        let Some(exclusion) = self.hdr_sun_exclusion else { return Ok(None); };
+        let [u, v] = exclusion.center_uv;
+        if !u.is_finite() || !(0.0..=1.0).contains(&v) {
+            return Err("center_uv requires finite U and finite V within 0..=1");
+        }
+        if !(0.25..=5.0).contains(&exclusion.radius_deg) {
+            return Err("radius_deg must be within 0.25..=5.0 degrees");
+        }
+        let u = u.rem_euclid(1.0);
+        let u = if u == 0.0 || u == 1.0 { 0.0 } else { u };
+        let v = if v == 0.0 { 0.0 } else { v };
+        Ok(Some(([u, v], exclusion.radius_deg)))
+    }
+
     pub fn apply_hdr_tint(&self, rgba: &mut [f32]) {
         let [r, g, b] = self.tint();
         if [r, g, b] == [1.0; 3] { return; }
@@ -86,7 +110,37 @@ impl LegacyEnvironment {
 
 #[cfg(test)]
 mod tests {
-    use super::LegacyEnvironment;
+    use super::{LegacyEnvironment, LegacyHdrSunExclusion};
+
+    #[test]
+    fn hdr_sun_exclusion_is_optional_and_normalizes_longitude() {
+        let old: LegacyEnvironment = ron::from_str(r#"(texture: "sky.hdr", hdr_mode: "forest_misty")"#).unwrap();
+        assert_eq!(old.validated_hdr_sun_exclusion(), Ok(None));
+        assert_eq!(old.tint(), [0.042, 0.095, 0.165]);
+        let authored: LegacyEnvironment = ron::from_str("(hdr_sun_exclusion: Some((center_uv: (-0.25, -0.0), radius_deg: 0.25)))").unwrap();
+        let (center, radius) = authored.validated_hdr_sun_exclusion().unwrap().unwrap();
+        assert_eq!((center.map(f32::to_bits), radius), ([0.75f32.to_bits(), 0], 0.25));
+        for u in [-0.0, 1.0, -f32::MIN_POSITIVE] {
+            let env = LegacyEnvironment { hdr_sun_exclusion: Some(LegacyHdrSunExclusion { center_uv: [u, 1.0], radius_deg: 5.0 }), ..Default::default() };
+            assert_eq!(env.validated_hdr_sun_exclusion().unwrap().unwrap().0[0].to_bits(), 0);
+        }
+    }
+
+    #[test]
+    fn hdr_sun_exclusion_rejects_invalid_parameters_with_field_names() {
+        for (center_uv, radius_deg, field) in [
+            ([f32::INFINITY, 0.25], 1.0, "center_uv"),
+            ([0.5, f32::NAN], 1.0, "center_uv"),
+            ([0.5, -0.01], 1.0, "center_uv"),
+            ([0.5, 1.01], 1.0, "center_uv"),
+            ([0.5, 0.25], f32::NAN, "radius_deg"),
+            ([0.5, 0.25], 0.24, "radius_deg"),
+            ([0.5, 0.25], 5.01, "radius_deg"),
+        ] {
+            let env = LegacyEnvironment { hdr_sun_exclusion: Some(LegacyHdrSunExclusion { center_uv, radius_deg }), ..Default::default() };
+            assert!(env.validated_hdr_sun_exclusion().unwrap_err().starts_with(field));
+        }
+    }
 
     #[test]
     fn legacy_hdr_paths_use_the_asset_pack_root() {

@@ -104,7 +104,7 @@ pub use primitives::{
     MeshMetadata,
 };
 pub use textures::{
-    decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_texture_mips_rgba,
+    decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion, prepare_texture_mips_rgba,
     prepared_env_hdr_byte_len, prepared_mip_chain_byte_len, MaterialTextureBank,
 };
 

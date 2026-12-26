@@ -2,7 +2,7 @@
 //! importing directly into the live `me-editor` World with multi-core parallel decoding.
 
 use crate::asset_cache::{
-    get_gpu_sample_reuse, load_or_cook_mesh_fast, load_or_prepare_hdr_f16, load_or_prepare_tex_mips,
+    get_gpu_sample_reuse, load_or_cook_mesh_fast, load_or_prepare_hdr_f16_with_sun_exclusion, load_or_prepare_tex_mips,
     set_gpu_sample_reuse, GpuSampleReuse,
 };
 use me_app::App;
@@ -494,7 +494,9 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
     // Match Player even if the environment follows its meshes or the pack has moved.
     let environment = parsed.world.entities.iter().filter(|e| e.active).find_map(|e| e.components.env_light.as_ref());
     let environment_hdr = environment.filter(|env| !env.texture.trim().is_empty()).map_or(crate::scene_ops::EnvironmentHdr::Studio, |env| {
-        let environment = me_project::LegacyEnvironment { texture: env.texture.clone(), hdr_tint: Some(env.tint()), ..Default::default() };
+        let environment = me_project::LegacyEnvironment {
+            texture: env.texture.clone(), hdr_tint: Some(env.tint()), hdr_sun_exclusion: env.hdr_sun_exclusion, ..Default::default()
+        };
         crate::scene_ops::EnvironmentHdr::Legacy { asset_root: assets_dir.clone(), environment }
     });
     let hdr = environment.map_or(Ok(None), |env| prepare_legacy_environment_hdr(&cache_root, &assets_dir, env));
@@ -640,7 +642,11 @@ pub(crate) fn prepare_legacy_environment_hdr(cache_root: &Path, asset_root: &Pat
     if env.texture.trim().is_empty() { return Ok(None); }
     let hdr_path = me_project::legacy_asset_file(asset_root, &env.texture).map_err(|error| format!("'{}': {error}", env.texture.trim()))?;
     let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
-    load_or_prepare_hdr_f16(cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba))
+    let sun_exclusion = env.validated_hdr_sun_exclusion().unwrap_or_else(|reason| {
+        tracing::warn!(hdr = %hdr_path.display(), reason, "Ignoring invalid EnvironmentLight.hdr_sun_exclusion");
+        None
+    });
+    load_or_prepare_hdr_f16_with_sun_exclusion(cache_root, &hdr_path, &mode_tag, sun_exclusion, |_, _, rgba| env.apply_hdr_tint(rgba))
         .map(Some).ok_or_else(|| format!("could not read or prepare '{}'", hdr_path.display()))
 }
 

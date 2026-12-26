@@ -125,7 +125,12 @@ fn prepare_legacy_hdr(root: &Path, env: &me_project::LegacyEnvironment) -> Resul
     let bytes = std::fs::read(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
     let (w, h, mut rgba32f) = me_render::decode_radiance_hdr_rgba32f(&bytes).map_err(|err| format!("decode {}: {err}", path.display()))?;
     env.apply_hdr_tint(&mut rgba32f);
-    me_render::prepare_environment_hdr_f16(w, h, &rgba32f).map(Some).ok_or_else(|| format!("prepare {}: invalid HDR dimensions", path.display()))
+    let sun_exclusion = env.validated_hdr_sun_exclusion().unwrap_or_else(|reason| {
+        tracing::warn!(hdr = %path.display(), reason, "Ignoring invalid EnvironmentLight.hdr_sun_exclusion");
+        None
+    });
+    let prepared = me_render::prepare_environment_hdr_f16_with_sun_exclusion(w, h, &rgba32f, sun_exclusion);
+    prepared.map(Some).ok_or_else(|| format!("prepare {}: invalid HDR input", path.display()))
 }
 
 pub(crate) fn project_scene_path(scene: me_project::SceneLocation) -> PathBuf {
@@ -272,6 +277,25 @@ mod tests {
         let light = app.world.resource::<ExtractedScene>().dir_light.unwrap();
         assert_eq!((light.color.to_array(), light.intensity, light.cast_shadows), ([0.25, 0.5, 0.75], 4.0, true));
         assert_eq!((light.shadow_strength, light.shadow_distance, light.shadow_bias, light.shadow_normal_bias), (Some(0.0), Some(115.0), Some(0.01), Some(0.02)));
+    }
+
+    #[test]
+    fn legacy_player_prepares_only_valid_sun_exclusion() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        std::fs::write(stage.path().join("sky.hdr"), b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x40\x20\x81").unwrap();
+        let prepare = |source: &str| {
+            let env: me_project::LegacyEnvironment = serde_json::from_str(source).unwrap();
+            prepare_legacy_hdr(stage.path(), &env).unwrap().unwrap()
+        };
+        assert!(serde_json::from_str::<me_project::LegacyEnvironment>(r#"{"texture":"sky.hdr","hdr_sun_exclusion":{"center_uv":[0.5,0.5]}}"#).is_err());
+        let baseline = prepare(r#"{"texture":"sky.hdr","hdr_sun_exclusion":null}"#);
+        let invalid = prepare(r#"{"texture":"sky.hdr","hdr_sun_exclusion":{"center_uv":[0.5,0.5],"radius_deg":0}}"#);
+        assert!(baseline == invalid, "invalid exclusion changed the authored HDR");
+        let selected = prepare(r#"{"texture":"sky.hdr","hdr_sun_exclusion":{"center_uv":[0.5,0.5],"radius_deg":0.75}}"#);
+        let center = (512 * 2048 + 1024) * 8;
+        assert_eq!(&selected[center..center + 6], &baseline[center..center + 6]);
+        assert_ne!(&selected[center + 6..center + 8], &baseline[center + 6..center + 8]);
+        assert_eq!(&selected[..8], &baseline[..8]);
     }
 
     #[test]
