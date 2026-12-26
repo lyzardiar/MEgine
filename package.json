@@ -4,6 +4,7 @@
   "version": "2.0.0-alpha.0",
   "description": "MEngine v2 — Pure Rust game engine, dogfooded native editor (me-ui), and AI-Native control plane",
   "scripts": {
+    "cache:build": "python scripts/prune-cargo-debug-hashes.py",
     "check:arch": "python scripts/check-arch.py",
     "check:asset-meta": "python scripts/check-frost-asset-meta.py",
     "setup:git-hooks": "node scripts/install-git-hooks.mjs"
