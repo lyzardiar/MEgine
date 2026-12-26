@@ -239,7 +239,8 @@ fn corrupt_mscene_preserves_play_session_and_mixer() {
     let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
     let assets = project.path().join("assets");
     std::fs::create_dir(&assets).unwrap();
-    let path = assets.join("Corrupt.mscene");
+    let relative = std::path::Path::new("assets").join("Corrupt.mscene");
+    let path = project.path().join(&relative);
     std::fs::write(&path, b"{").unwrap();
     let mut state = EditorState::for_project(project.path().to_owned(), assets);
     let mut app = crate::build_editor_app(true);
@@ -253,8 +254,8 @@ fn corrupt_mscene_preserves_play_session_and_mixer() {
     state.mixer.asset.scene_load_policy = SceneLoadMixerPolicy::ResetToStartupSnapshot;
     state.mixer.solo.insert(MixerGroupId::MUSIC);
 
-    let error = state.replace_legacy_mscene(std::path::Path::new("assets/Corrupt.mscene"), &mut app, |_, _, _| panic!("invalid manifest reached scene loading")).unwrap_err();
-    assert!(error.starts_with(&format!("Invalid scene JSON {}:", path.display())));
+    let error = state.replace_legacy_mscene(&relative, &mut app, |_, _, _| panic!("invalid manifest reached scene loading")).unwrap_err();
+    assert!(error.starts_with(&format!("Invalid scene JSON {}:", path.display())), "{error}");
     assert!(state.is_playing);
     assert!(app.world.get::<me_scene::SceneName>(play_entity).is_some());
     assert_eq!(state.mixer.selected, snapshot);
