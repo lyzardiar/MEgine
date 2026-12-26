@@ -166,28 +166,51 @@ pub fn load_or_prepare_tex_mips(
     let tag = format!("tex_v{version}_{target_size}_{}_{}", u8::from(srgb), u8::from(is_normal));
     let key = fast_meta_hash(tex_path, &tag);
     let cache_path = cache_root.join("fast_v4").join(format!("t_{key}.bin"));
-    if let Ok(bytes) = std::fs::read(&cache_path)
-        && bytes.len() == 16 + expected
-        && &bytes[0..8] == TEX_MAGIC
-        && bytes[8..12] == target_size.to_le_bytes()
-        && bytes[12..16] == (expected as u32).to_le_bytes()
-    {
-        return Some(bytes[16..].to_vec());
-    }
+    if let Some(bytes) = read_fast_texture(&cache_path, target_size, expected) { return Some(bytes); }
 
     let img = image::open(tex_path).ok()?;
     let rgba = img.to_rgba8();
     let (w, h) = rgba.dimensions();
     let mip_blob = prepare_texture_mips_rgba(w, h, rgba.as_raw(), target_size, srgb, is_normal);
-    if mip_blob.len() == expected {
-        let mut file_buf = Vec::with_capacity(16 + expected);
-        file_buf.extend_from_slice(TEX_MAGIC);
-        file_buf.extend_from_slice(&target_size.to_le_bytes());
-        file_buf.extend_from_slice(&(expected as u32).to_le_bytes());
-        file_buf.extend_from_slice(&mip_blob);
-        write_atomic(&cache_path, &file_buf);
-    }
+    if mip_blob.len() == expected { let _ = write_fast_texture(&cache_path, target_size, &mip_blob); }
     Some(mip_blob)
+}
+
+fn fast_texture_header(target_size: u32, len: usize) -> Option<[u8; 16]> {
+    let mut header = [0; 16];
+    header[..8].copy_from_slice(TEX_MAGIC);
+    header[8..12].copy_from_slice(&target_size.to_le_bytes());
+    header[12..].copy_from_slice(&u32::try_from(len).ok()?.to_le_bytes());
+    Some(header)
+}
+
+fn read_fast_texture(path: &Path, target_size: u32, expected: usize) -> Option<Vec<u8>> {
+    use std::io::Read;
+
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut header = [0; 16];
+    file.read_exact(&mut header).ok()?;
+    if header != fast_texture_header(target_size, expected)? || file.metadata().ok()?.len() != header.len() as u64 + expected as u64 {
+        return None;
+    }
+    let mut blob = vec![0; expected];
+    file.read_exact(&mut blob).ok()?;
+    Some(blob)
+}
+
+fn write_fast_texture(path: &Path, target_size: u32, blob: &[u8]) -> Option<()> {
+    use std::io::Write;
+
+    let header = fast_texture_header(target_size, blob.len())?;
+    let parent = path.parent()?;
+    std::fs::create_dir_all(parent).ok()?;
+    let temporary = parent.join(format!(".texture-{}.tmp", me_project::unique_id().ok()?));
+    let mut file = std::fs::File::create_new(&temporary).ok()?;
+    let written = file.write_all(&header).and_then(|()| file.write_all(blob));
+    drop(file);
+    let published = written.and_then(|()| std::fs::rename(&temporary, path));
+    if published.is_err() { let _ = std::fs::remove_file(temporary); }
+    published.ok()
 }
 
 fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str, sun_exclusion: Option<([f32; 2], f32)>) -> PathBuf {
