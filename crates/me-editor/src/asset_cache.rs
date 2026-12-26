@@ -12,18 +12,29 @@ use me_render::{
 };
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, OnceLock};
-use std::time::UNIX_EPOCH;
+use std::sync::{Arc, Mutex, OnceLock, Weak};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MESH_MAGIC: &[u8; 8] = b"MEMSH004";
 const TEX_MAGIC: &[u8; 8] = b"METEX005";
 const HDR_MAGIC: &[u8; 8] = b"MEHDR005";
 
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct GpuSampleSource {
+    pub path: PathBuf,
+    pub size: u64,
+    pub modified: SystemTime,
+}
+
+pub(crate) type GpuSampleSources = [HashMap<String, GpuSampleSource>; 5];
+
 #[derive(Clone)]
-pub struct GpuSampleReuse {
-    pub sample_rel: String,
-    pub expected_mesh_count: usize,
-    pub first_mesh_source: Option<String>,
+pub(crate) struct GpuSampleReuse {
+    pub project_root: PathBuf,
+    pub asset_root: PathBuf,
+    pub mesh_count: usize,
+    pub layer_lifetime: Weak<()>,
+    pub sources: Arc<GpuSampleSources>,
     pub mesh_ids: HashMap<String, u32>,
     pub mesh_tris: HashMap<String, usize>,
     pub albedo_layers: HashMap<String, u32>,
@@ -32,31 +43,77 @@ pub struct GpuSampleReuse {
     pub emissive_layers: HashMap<String, u32>,
 }
 
+impl GpuSampleReuse {
+    fn matches(&self, project_root: &Path, asset_root: &Path, mesh_count: usize, layer_lifetime: &Weak<()>, sources: &GpuSampleSources) -> bool {
+        self.project_root.as_path() == project_root
+            && self.asset_root.as_path() == asset_root
+            && self.mesh_count == mesh_count
+            && layer_lifetime.strong_count() != 0
+            && Weak::ptr_eq(&self.layer_lifetime, layer_lifetime)
+            && self.sources.as_ref() == sources
+    }
+}
+
 fn gpu_reuse_slot() -> &'static Mutex<Option<GpuSampleReuse>> {
     static SLOT: OnceLock<Mutex<Option<GpuSampleReuse>>> = OnceLock::new();
     SLOT.get_or_init(|| Mutex::new(None))
 }
 
-pub fn get_gpu_sample_reuse(
-    sample_rel: &str,
-    renderer_mesh_count: usize,
-    first_custom_source: Option<&str>,
-) -> Option<GpuSampleReuse> {
+pub(crate) fn get_gpu_sample_reuse(project_root: &Path, asset_root: &Path, mesh_count: usize, layer_lifetime: &Weak<()>, sources: &GpuSampleSources) -> Option<GpuSampleReuse> {
     let guard = gpu_reuse_slot().lock().ok()?;
     let cached = guard.as_ref()?;
-    if cached.sample_rel == sample_rel
-        && cached.expected_mesh_count == renderer_mesh_count
-        && cached.first_mesh_source.as_deref() == first_custom_source
-    {
-        Some(cached.clone())
-    } else {
-        None
+    cached.matches(project_root, asset_root, mesh_count, layer_lifetime, sources).then(|| cached.clone())
+}
+
+pub(crate) fn set_gpu_sample_reuse(entry: GpuSampleReuse) {
+    if let Ok(mut guard) = gpu_reuse_slot().lock() {
+        *guard = Some(entry);
     }
 }
 
-pub fn set_gpu_sample_reuse(entry: GpuSampleReuse) {
-    if let Ok(mut guard) = gpu_reuse_slot().lock() {
-        *guard = Some(entry);
+#[cfg(test)]
+mod gpu_sample_reuse_tests {
+    use super::*;
+
+    #[test]
+    fn gpu_sample_requires_the_current_context_layer_lifetime_and_exact_sources() {
+        let bank = Arc::new(());
+        let lifetime = Arc::downgrade(&bank);
+        let project_root = Path::new("workspace/project");
+        let asset_root = Path::new("workspace/project/pack");
+        let mesh_count = 8;
+        let mut sources = GpuSampleSources::default();
+        sources[0].insert("model".into(), GpuSampleSource { path: asset_root.join("mesh.glb"), size: 256, modified: UNIX_EPOCH });
+        sources[1].insert("color".into(), GpuSampleSource { path: asset_root.join("color.jpg"), size: 128, modified: UNIX_EPOCH });
+        let cached = GpuSampleReuse {
+            project_root: project_root.into(), asset_root: asset_root.into(), mesh_count, layer_lifetime: lifetime.clone(), sources: Arc::new(sources.clone()),
+            mesh_ids: Default::default(), mesh_tris: Default::default(), albedo_layers: Default::default(),
+            normal_layers: Default::default(), orm_layers: Default::default(), emissive_layers: Default::default(),
+        };
+
+        assert!(cached.matches(project_root, asset_root, mesh_count, &lifetime, &sources));
+        assert!(!cached.matches(project_root, asset_root, mesh_count + 1, &lifetime, &sources));
+        assert!(!cached.matches(Path::new("workspace"), asset_root, mesh_count, &lifetime, &sources));
+        assert!(!cached.matches(project_root, Path::new("another-pack"), mesh_count, &lifetime, &sources));
+        let replacement_bank = Arc::new(());
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &Arc::downgrade(&replacement_bank), &sources));
+
+        let mut changed = sources.clone();
+        changed[0].get_mut("model").unwrap().size = 257;
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &lifetime, &changed));
+        changed[0] = sources[0].clone();
+        changed[1].get_mut("color").unwrap().modified += std::time::Duration::from_secs(1);
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &lifetime, &changed));
+        changed[1].get_mut("color").unwrap().modified = UNIX_EPOCH;
+        changed[1].get_mut("color").unwrap().path = asset_root.join("other-color.jpg");
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &lifetime, &changed));
+        let color = changed[1].remove("color").unwrap();
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &lifetime, &changed));
+        changed[2].insert("color".into(), GpuSampleSource { path: asset_root.join("color.jpg"), ..color });
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &lifetime, &changed));
+
+        drop(bank);
+        assert!(!cached.matches(project_root, asset_root, mesh_count, &lifetime, &sources));
     }
 }
 

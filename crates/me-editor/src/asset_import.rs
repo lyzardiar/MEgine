@@ -3,7 +3,7 @@
 
 use crate::asset_cache::{
     get_gpu_sample_reuse, load_or_cook_mesh_fast, load_or_prepare_hdr_f16_with_sun_exclusion, load_or_prepare_tex_mips,
-    set_gpu_sample_reuse, GpuSampleReuse,
+    set_gpu_sample_reuse, GpuSampleReuse, GpuSampleSource, GpuSampleSources,
 };
 use me_app::App;
 use me_asset::{CookedMesh, ModelSource};
@@ -260,6 +260,18 @@ pub fn import_single_glb(
 
 type AssetFiles = Vec<(String, PathBuf)>;
 
+fn gpu_sample_sources(files: [&AssetFiles; 5]) -> Option<GpuSampleSources> {
+    let mut sources = GpuSampleSources::default();
+    for (role, files) in sources.iter_mut().zip(files) {
+        for (key, path) in files {
+            let metadata = path.metadata().ok()?;
+            if !metadata.is_file() { return None; }
+            role.insert(key.clone(), GpuSampleSource { path: path.clone(), size: metadata.len(), modified: metadata.modified().ok()? });
+        }
+    }
+    Some(sources)
+}
+
 pub(crate) struct PreparedOrcaScene {
     scene_path: PathBuf,
     scene_file: String,
@@ -369,24 +381,17 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
     let t_total = Instant::now();
     let cache_root = project_root.join("Library/Cache");
     let t_manifest_ms = manifest_time.as_secs_f64() * 1000.0;
-    let sample_rel = assets_dir.to_string_lossy().into_owned();
+    let sources = gpu_sample_sources([&unique_meshes, &unique_albedos, &unique_normals, &unique_orms, &unique_emissives]);
     let texture_counts = [unique_albedos.len() as u32, unique_normals.len() as u32, unique_orms.len() as u32, unique_emissives.len() as u32];
     let max_texture_size = app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
     let texture_sizes = renderer.texture_target_sizes(texture_counts, max_texture_size);
 
     // Fast path: switching Day <-> Night or Interior <-> Exterior within the same sample reuses
     // already-uploaded GPU MegaBuffer meshes and texture arrays without re-decoding or re-uploading.
-    let first_custom_source = renderer
-        .mesh_metadata(6)
-        .and_then(|m| m.source_path.as_deref());
     let (mesh_ids, mesh_tris, albedo_layers, normal_layers, orm_layers, emissive_layers, t_mesh_ms, t_tex_ms, t_gpu_ms) =
         if renderer.material_texture_sizes() == texture_sizes
-            && let Some(reused) = get_gpu_sample_reuse(&sample_rel, renderer.all_meshes().len(), first_custom_source)
-            && unique_meshes.iter().all(|(k, _)| reused.mesh_ids.contains_key(k))
-            && unique_albedos.iter().all(|(k, _)| reused.albedo_layers.contains_key(k))
-            && unique_normals.iter().all(|(k, _)| reused.normal_layers.contains_key(k))
-            && unique_orms.iter().all(|(k, _)| reused.orm_layers.contains_key(k))
-            && unique_emissives.iter().all(|(k, _)| reused.emissive_layers.contains_key(k))
+            && let Some(sources) = sources.as_ref()
+            && let Some(reused) = get_gpu_sample_reuse(project_root, &assets_dir, renderer.all_meshes().len(), &renderer.material_layer_lifetime(), sources)
         {
             (
                 reused.mesh_ids,
@@ -461,17 +466,25 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
             }
             let t_gpu_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
 
-            set_gpu_sample_reuse(GpuSampleReuse {
-                sample_rel,
-                expected_mesh_count: renderer.all_meshes().len(),
-                first_mesh_source: renderer.mesh_metadata(6).and_then(|m| m.source_path.clone()),
-                mesh_ids: mesh_ids.clone(),
-                mesh_tris: mesh_tris.clone(),
-                albedo_layers: albedo_layers.clone(),
-                normal_layers: normal_layers.clone(),
-                orm_layers: orm_layers.clone(),
-                emissive_layers: emissive_layers.clone(),
-            });
+            if let Some(sources) = sources
+                && mesh_ids.len() == unique_meshes.len()
+                && [&albedo_layers, &normal_layers, &orm_layers, &emissive_layers].into_iter().zip(texture_counts)
+                    .all(|(layers, count)| layers.len() == count as usize && layers.values().all(|layer| *layer != 0))
+            {
+                set_gpu_sample_reuse(GpuSampleReuse {
+                    project_root: project_root.to_owned(),
+                    asset_root: assets_dir.clone(),
+                    mesh_count: renderer.all_meshes().len(),
+                    layer_lifetime: renderer.material_layer_lifetime(),
+                    sources: std::sync::Arc::new(sources),
+                    mesh_ids: mesh_ids.clone(),
+                    mesh_tris: mesh_tris.clone(),
+                    albedo_layers: albedo_layers.clone(),
+                    normal_layers: normal_layers.clone(),
+                    orm_layers: orm_layers.clone(),
+                    emissive_layers: emissive_layers.clone(),
+                });
+            }
             (mesh_ids, mesh_tris, albedo_layers, normal_layers, orm_layers, emissive_layers, t_mesh_ms, t_tex_ms, t_gpu_ms)
         };
 
@@ -685,6 +698,9 @@ fn explicit_orca_manifest_does_not_fall_back_to_the_scenes_directory() {
     assert_eq!(read_orca_manifest(&requested).unwrap().name, "Root");
     assert_eq!(read_orca_manifest(&nested).unwrap().name, "Nested");
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod gpu_reuse_capture;
 
 fn parallel_map<T: Sync, R: Send, F: Fn(&T) -> Option<R> + Sync>(
     items: &[T],
