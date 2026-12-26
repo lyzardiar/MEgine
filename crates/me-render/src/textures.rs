@@ -11,7 +11,7 @@ mod prepare;
 #[cfg(test)]
 mod tests;
 
-pub use env_ibl::{prepare_environment_hdr_f16, prepared_env_hdr_byte_len};
+pub use env_ibl::{decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepared_env_hdr_byte_len};
 pub use prepare::{prepare_texture_mips_rgba, prepared_mip_chain_byte_len};
 
 use me_gpu::{wgpu, GpuDevice};

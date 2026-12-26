@@ -494,9 +494,10 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
         }
     }
 
-    if (debug_mode == 1u) { return vec4<f32>(albedo, 1.0); }
-    if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, 1.0); }
-    if (model_id == 2u) { return vec4<f32>(albedo + emissive, alpha); }
+    let out_cutout_a = select(1.0, a2c_alpha, msaa_active && alpha_cutoff > 0.001);
+    if (debug_mode == 1u) { return vec4<f32>(albedo, out_cutout_a); }
+    if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, out_cutout_a); }
+    if (model_id == 2u) { return vec4<f32>(albedo + emissive, select(out_cutout_a, alpha, obj.flags.w > 0.5)); }
 
     let v = normalize(globals.camera_pos.xyz - in.world_pos);
     let n_dot_v = max(dot(n, v), 1e-4);

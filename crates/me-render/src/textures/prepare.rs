@@ -179,7 +179,7 @@ pub fn prepare_texture_mips_rgba(
     srgb: bool,
     is_normal: bool,
 ) -> Vec<u8> {
-    let mut cur = resample_rgba_bilinear(w, h, rgba, target_size);
+    let mut cur = resample_rgba_bilinear(w, h, rgba, target_size, srgb && !is_normal);
     if is_normal {
         renormalize_normals(&mut cur);
     } else if srgb {
@@ -269,7 +269,7 @@ fn downsample_rgba_2x2(
     out
 }
 
-fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32) -> Vec<u8> {
+fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, weight_by_alpha: bool) -> Vec<u8> {
     let expected = (sw * sh * 4) as usize;
     if sw == dst && sh == dst && src.len() >= expected {
         return src[..expected].to_vec();
@@ -287,22 +287,56 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32) -> Vec<u8> {
         let dstu = dst as usize;
         for y in 0..dstu {
             for x in 0..dstu {
-                let mut acc = [0u64; 4];
-                for oy in 0..by {
-                    let row = (y * by + oy) * swu;
-                    for ox in 0..bx {
-                        let si = (row + x * bx + ox) * 4;
-                        acc[0] += u64::from(src[si]);
-                        acc[1] += u64::from(src[si + 1]);
-                        acc[2] += u64::from(src[si + 2]);
-                        acc[3] += u64::from(src[si + 3]);
-                    }
-                }
                 let di = (y * dstu + x) * 4;
-                out[di] = ((acc[0] + half) / count) as u8;
-                out[di + 1] = ((acc[1] + half) / count) as u8;
-                out[di + 2] = ((acc[2] + half) / count) as u8;
-                out[di + 3] = ((acc[3] + half) / count) as u8;
+                if weight_by_alpha {
+                    let mut rgb_w = [0u64; 3];
+                    let mut rgb_u = [0u64; 3];
+                    let mut a_sum = 0u64;
+                    for oy in 0..by {
+                        let row = (y * by + oy) * swu;
+                        for ox in 0..bx {
+                            let si = (row + x * bx + ox) * 4;
+                            let r = u64::from(src[si]);
+                            let g = u64::from(src[si + 1]);
+                            let b = u64::from(src[si + 2]);
+                            let a = u64::from(src[si + 3]);
+                            rgb_w[0] += r * a;
+                            rgb_w[1] += g * a;
+                            rgb_w[2] += b * a;
+                            rgb_u[0] += r;
+                            rgb_u[1] += g;
+                            rgb_u[2] += b;
+                            a_sum += a;
+                        }
+                    }
+                    if a_sum > 0 {
+                        let half_a = a_sum / 2;
+                        out[di] = ((rgb_w[0] + half_a) / a_sum) as u8;
+                        out[di + 1] = ((rgb_w[1] + half_a) / a_sum) as u8;
+                        out[di + 2] = ((rgb_w[2] + half_a) / a_sum) as u8;
+                    } else {
+                        out[di] = ((rgb_u[0] + half) / count) as u8;
+                        out[di + 1] = ((rgb_u[1] + half) / count) as u8;
+                        out[di + 2] = ((rgb_u[2] + half) / count) as u8;
+                    }
+                    out[di + 3] = ((a_sum + half) / count) as u8;
+                } else {
+                    let mut acc = [0u64; 4];
+                    for oy in 0..by {
+                        let row = (y * by + oy) * swu;
+                        for ox in 0..bx {
+                            let si = (row + x * bx + ox) * 4;
+                            acc[0] += u64::from(src[si]);
+                            acc[1] += u64::from(src[si + 1]);
+                            acc[2] += u64::from(src[si + 2]);
+                            acc[3] += u64::from(src[si + 3]);
+                        }
+                    }
+                    out[di] = ((acc[0] + half) / count) as u8;
+                    out[di + 1] = ((acc[1] + half) / count) as u8;
+                    out[di + 2] = ((acc[2] + half) / count) as u8;
+                    out[di + 3] = ((acc[3] + half) / count) as u8;
+                }
             }
         }
         return out;
@@ -330,12 +364,44 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32) -> Vec<u8> {
             let w10 = tx * (1.0 - ty);
             let w01 = (1.0 - tx) * ty;
             let w11 = tx * ty;
-            for c in 0..4 {
-                let v = src[i00 + c] as f32 * w00
-                    + src[i10 + c] as f32 * w10
-                    + src[i01 + c] as f32 * w01
-                    + src[i11 + c] as f32 * w11;
-                out[di + c] = v.round().clamp(0.0, 255.0) as u8;
+            if weight_by_alpha {
+                let a00 = src[i00 + 3] as f32;
+                let a10 = src[i10 + 3] as f32;
+                let a01 = src[i01 + 3] as f32;
+                let a11 = src[i11 + 3] as f32;
+                let wa00 = w00 * a00;
+                let wa10 = w10 * a10;
+                let wa01 = w01 * a01;
+                let wa11 = w11 * a11;
+                let w_sum = wa00 + wa10 + wa01 + wa11;
+                if w_sum > 0.0 {
+                    let inv_w = 1.0 / w_sum;
+                    for c in 0..3 {
+                        let v = (src[i00 + c] as f32 * wa00
+                            + src[i10 + c] as f32 * wa10
+                            + src[i01 + c] as f32 * wa01
+                            + src[i11 + c] as f32 * wa11) * inv_w;
+                        out[di + c] = v.round().clamp(0.0, 255.0) as u8;
+                    }
+                } else {
+                    for c in 0..3 {
+                        let v = src[i00 + c] as f32 * w00
+                            + src[i10 + c] as f32 * w10
+                            + src[i01 + c] as f32 * w01
+                            + src[i11 + c] as f32 * w11;
+                        out[di + c] = v.round().clamp(0.0, 255.0) as u8;
+                    }
+                }
+                let a = a00 * w00 + a10 * w10 + a01 * w01 + a11 * w11;
+                out[di + 3] = a.round().clamp(0.0, 255.0) as u8;
+            } else {
+                for c in 0..4 {
+                    let v = src[i00 + c] as f32 * w00
+                        + src[i10 + c] as f32 * w10
+                        + src[i01 + c] as f32 * w01
+                        + src[i11 + c] as f32 * w11;
+                    out[di + c] = v.round().clamp(0.0, 255.0) as u8;
+                }
             }
         }
     }

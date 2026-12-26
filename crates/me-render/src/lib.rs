@@ -104,8 +104,8 @@ pub use primitives::{
     MeshMetadata,
 };
 pub use textures::{
-    prepare_environment_hdr_f16, prepare_texture_mips_rgba, prepared_env_hdr_byte_len,
-    prepared_mip_chain_byte_len, MaterialTextureBank,
+    decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_texture_mips_rgba,
+    prepared_env_hdr_byte_len, prepared_mip_chain_byte_len, MaterialTextureBank,
 };
 
 use me_app::{App, Plugin, Stage};

@@ -237,19 +237,26 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
     let du = textureLoad(depth_tex, px_u, 0);
     let dd = textureLoad(depth_tex, px_d, 0);
 
+    let use_r = (px.x == 0) || (px.x < max_px.x && abs(dr - center_d) < abs(center_d - dl));
     var dpdx: vec3<f32>;
-    if (abs(dr - center_d) < abs(center_d - dl)) {
+    if (use_r) {
         dpdx = reconstruct_world_pos((vec2<f32>(px_r) + 0.5) * inv_dims, dr, ivp0, ivp1, ivp2, ivp3) - center_pos;
     } else {
         dpdx = center_pos - reconstruct_world_pos((vec2<f32>(px_l) + 0.5) * inv_dims, dl, ivp0, ivp1, ivp2, ivp3);
     }
+    let use_d = (px.y == 0) || (px.y < max_px.y && abs(dd - center_d) < abs(center_d - du));
     var dpdy: vec3<f32>;
-    if (abs(dd - center_d) < abs(center_d - du)) {
+    if (use_d) {
         dpdy = reconstruct_world_pos((vec2<f32>(px_d) + 0.5) * inv_dims, dd, ivp0, ivp1, ivp2, ivp3) - center_pos;
     } else {
         dpdy = center_pos - reconstruct_world_pos((vec2<f32>(px_u) + 0.5) * inv_dims, du, ivp0, ivp1, ivp2, ivp3);
     }
-    let n = normalize(cross(dpdy, dpdx));
+    let cn = cross(dpdy, dpdx);
+    let len2 = dot(cn, cn);
+    if (len2 < 1e-12) {
+        return vec4<f32>(1.0, view_dist, 0.0, 1.0);
+    }
+    let n = cn * inverseSqrt(len2);
 
     let aspect = dims.x / max(dims.y, 1.0);
     let base_r = clamp((radius * 0.34) / max(view_dist, 0.55), 0.002, 0.024);
@@ -277,7 +284,7 @@ fn fs_ssao(in: VsOut) -> @location(0) vec4<f32> {
         let spx = clamp(vec2<i32>(suv * dims), vec2<i32>(0), max_px);
         let sd = textureLoad(depth_tex, spx, 0);
         if (sd >= 0.99995) { continue; }
-        let spos = reconstruct_world_pos(suv, sd, ivp0, ivp1, ivp2, ivp3);
+        let spos = reconstruct_world_pos((vec2<f32>(spx) + vec2<f32>(0.5)) * inv_dims, sd, ivp0, ivp1, ivp2, ivp3);
         let diff = spos - center_pos;
         let dist2 = dot(diff, diff);
         if (dist2 > 0.0004 && dist2 < max_r2) {

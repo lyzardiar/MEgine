@@ -263,6 +263,13 @@ impl SceneRenderer {
         } else {
             (env.ibl_intensity * 1.05).clamp(0.35, 4.0)
         };
+        let clear_color = if solid_clear {
+            camera.clear_color.map(|channel| channel.clamp(0.0, 1.0))
+        } else if camera.clear_color[3] <= 0.0 {
+            [0.0, 0.0, 0.0, 0.0]
+        } else {
+            camera.clear_color
+        };
         let globals = FrameGlobals {
             view_proj: view_proj_mat.to_cols_array_2d(),
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
@@ -306,7 +313,7 @@ impl SceneRenderer {
                 f32::from(particles.as_ref().is_some_and(ParticleSubmission3D::has_additive)),
             ],
             local_shadow_vp: local_vps,
-            clear_srgb: if solid_clear { camera.clear_color.map(|channel| channel.clamp(0.0, 1.0)) } else { camera.clear_color },
+            clear_srgb: clear_color,
             csm_vp: [csm.light_vps[1], csm.light_vps[2], csm.light_vps[3]],
             csm_splits: csm.splits,
             cam_forward: csm.cam_forward,
@@ -537,7 +544,7 @@ impl SceneRenderer {
                 hdr_id,
                 hdr_ms_id,
                 depth_ms_id,
-                clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { camera.clear_color },
+                clear: if depth_view { [1.0; 4] } else if solid_clear || overdraw { [0.0; 4] } else { clear_color },
                 debug_mode: scene.debug_mode as u32,
                 mesh_draws: Arc::clone(&mesh_draws),
             }),

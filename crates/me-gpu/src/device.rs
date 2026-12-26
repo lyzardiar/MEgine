@@ -245,7 +245,7 @@ impl GpuDevice {
         let color_msaa = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float).flags;
         let depth_msaa = adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float).flags;
         let supports_msaa_4x = info.device_type != wgpu::DeviceType::Cpu
-            && !mobile_gl
+            && info.backend != wgpu::Backend::Gl
             && color_msaa.contains(
                 wgpu::TextureFormatFeatureFlags::MULTISAMPLE_X4
                     | wgpu::TextureFormatFeatureFlags::MULTISAMPLE_RESOLVE,
@@ -276,6 +276,7 @@ impl GpuDevice {
             bindless = caps.supports_bindless_textures,
             non_uniform = caps.supports_non_uniform_indexing,
             bc = caps.supports_bc_compression,
+            msaa_4x = caps.supports_msaa_4x,
             "initialized single GpuDevice"
         );
 

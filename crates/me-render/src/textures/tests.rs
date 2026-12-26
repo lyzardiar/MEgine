@@ -122,3 +122,52 @@ fn sh9_energy_conservation_uniform_and_upper_hemisphere() {
     assert!((0.46..=0.54).contains(&eq_avg), "equator avg = {}", eq_avg);
     assert!(nadir[0] <= 0.04, "nadir = {}", nadir[0]);
 }
+
+#[test]
+fn alpha_weighted_resampling_preserves_cutout_edge_color() {
+    const SRC: u32 = 16;
+    const DST: u32 = 8;
+    let mut rgba = vec![0u8; (SRC * SRC * 4) as usize];
+    for y in 0..SRC {
+        for x in 0..SRC {
+            // Left column of each 2x2 block is opaque green, rest transparent black.
+            if x % 2 == 0 {
+                let i = ((y * SRC + x) * 4) as usize;
+                rgba[i] = 20;
+                rgba[i + 1] = 220;
+                rgba[i + 2] = 30;
+                rgba[i + 3] = 255;
+            }
+        }
+    }
+    let mips_box = prepare_texture_mips_rgba(SRC, SRC, &rgba, DST, true, false);
+    assert!(mips_box[1] >= 215, "box downsample darkened green to {}", mips_box[1]);
+    assert!(mips_box[0] <= 25 && mips_box[2] <= 35, "box downsample shifted hue: {:?}", &mips_box[0..3]);
+    assert_eq!(mips_box[3], 128);
+
+    // Non-multiple target exercises bilinear path.
+    let mips_bilin = prepare_texture_mips_rgba(SRC, SRC, &rgba, 12, true, false);
+    assert!(mips_bilin[1] >= 215, "bilinear resample darkened green to {}", mips_bilin[1]);
+    assert!(mips_bilin[0] <= 25 && mips_bilin[2] <= 35, "bilinear resample shifted hue: {:?}", &mips_bilin[0..3]);
+}
+
+#[test]
+fn decode_radiance_hdr_accepts_rgbe_header_and_rejects_invalid() {
+    let mut hdr = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
+    hdr.extend_from_slice(&[128, 64, 32, 129]);
+    let (w, h, px) = decode_radiance_hdr_rgba32f(&hdr).expect("valid #?RGBE hdr");
+    assert_eq!((w, h), (1, 1));
+    assert_eq!(px.len(), 4);
+    assert!((px[0] - 1.0).abs() < 0.02, "r = {}", px[0]);
+    assert!((px[1] - 0.5).abs() < 0.02, "g = {}", px[1]);
+    assert!((px[2] - 0.25).abs() < 0.02, "b = {}", px[2]);
+    assert_eq!(px[3], 1.0);
+
+    let mut hdr_crlf = b"#?RGBE\r\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
+    hdr_crlf.extend_from_slice(&[128, 64, 32, 129]);
+    let (cw, ch, cpx) = decode_radiance_hdr_rgba32f(&hdr_crlf).expect("valid #?RGBE CRLF hdr");
+    assert_eq!((cw, ch), (1, 1));
+    assert!((cpx[0] - 1.0).abs() < 0.02, "crlf r = {}", cpx[0]);
+
+    assert!(decode_radiance_hdr_rgba32f(b"not an hdr file").is_err());
+}

@@ -309,9 +309,16 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                     }
                     let skinned = pkt.skin_mesh.is_some();
                     let variant_key = if let Some(msaa) = msaa_pipes {
-                        let mode = if pkt.alpha_cutout { 2u8 } else if pkt.double_sided { 1u8 } else { 0u8 };
+                        let mode = if pkt.alpha_cutout {
+                            if pkt.double_sided { 3u8 } else { 2u8 }
+                        } else if pkt.double_sided {
+                            1u8
+                        } else {
+                            0u8
+                        };
                         let variants = match mode {
-                            2 => &msaa.pbr_cutout_a2c_pipeline,
+                            3 => &msaa.pbr_cutout_a2c_pipeline[1],
+                            2 => &msaa.pbr_cutout_a2c_pipeline[0],
                             1 => &msaa.pbr_double_sided_pipeline,
                             _ => &msaa.pbr_pipeline,
                         };

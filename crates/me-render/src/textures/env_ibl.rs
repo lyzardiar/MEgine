@@ -1,7 +1,25 @@
 //! Spherical solid-angle HDRI environment prefiltering (mip 0 sharp, mips 1..6 pole-wrapped
 //! specular convolution, mips 7..10 exact Ramamoorthi-Hanrahan L2 SH9 cosine irradiance).
 
+use std::borrow::Cow;
 use super::{ENV_HDR_HEIGHT, ENV_HDR_MIPS, ENV_HDR_WIDTH};
+
+/// Decode Radiance `.hdr` bytes (supporting both `#?RADIANCE` and Blender/Godot `#?RGBE` headers)
+/// into linear `RGBA32F` pixels `(width, height, rgba32f)`.
+pub fn decode_radiance_hdr_rgba32f(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>), String> {
+    let normalized: Cow<'_, [u8]> = if bytes.starts_with(b"#?RGBE\n") || bytes.starts_with(b"#?RGBE\r\n") {
+        let mut out = Vec::with_capacity(bytes.len() + 4);
+        out.extend_from_slice(b"#?RADIANCE");
+        out.extend_from_slice(&bytes[b"#?RGBE".len()..]);
+        Cow::Owned(out)
+    } else {
+        Cow::Borrowed(bytes)
+    };
+    let img = image::load_from_memory_with_format(&normalized, image::ImageFormat::Hdr)
+        .map_err(|e| e.to_string())?
+        .into_rgba32f();
+    Ok((img.width(), img.height(), img.into_raw()))
+}
 
 /// Total byte length of a pre-convolved `Rgba16Float` 11-mip equirectangular HDRI pyramid.
 pub fn prepared_env_hdr_byte_len() -> usize {

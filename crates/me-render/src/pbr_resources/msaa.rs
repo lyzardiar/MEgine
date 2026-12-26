@@ -10,7 +10,7 @@ const DEPTH_RESOLVE_WGSL: &str = include_str!("../shaders/depth_resolve.wgsl");
 pub(crate) struct Msaa4xPipelines {
     pub(crate) pbr_pipeline: [DebugPipeline; 2],
     pub(crate) pbr_double_sided_pipeline: [DebugPipeline; 2],
-    pub(crate) pbr_cutout_a2c_pipeline: [DebugPipeline; 2],
+    pub(crate) pbr_cutout_a2c_pipeline: [[DebugPipeline; 2]; 2],
     pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
     pub(crate) wire_pipeline: [DebugPipeline; 2],
     pub(crate) depth_resolve_bgl: wgpu::BindGroupLayout,
@@ -85,9 +85,17 @@ impl Msaa4xPipelines {
         ];
         // Cutout 4x MSAA uses `fs_main_a2c` (`@builtin(sample_mask)`) so covered subsamples always
         // write exact 1.0 alpha (zero sky-bleed halos on overlapping leaf cards).
+        // Outer index: 0 = single-sided (`Some(Back)`), 1 = double-sided (`None`).
+        // Inner index: 0 = static, 1 = skinned.
         let pbr_cutout_a2c_pipeline = [
-            make_pbr("me-render-pbr-a2c-pipe", None, None, true, true, false),
-            make_pbr("me-render-pbr-skinned-a2c-pipe", None, None, true, true, true),
+            [
+                make_pbr("me-render-pbr-a2c-pipe", Some(wgpu::Face::Back), None, true, true, false),
+                make_pbr("me-render-pbr-skinned-a2c-pipe", Some(wgpu::Face::Back), None, true, true, true),
+            ],
+            [
+                make_pbr("me-render-pbr-2s-a2c-pipe", None, None, true, true, false),
+                make_pbr("me-render-pbr-skinned-2s-a2c-pipe", None, None, true, true, true),
+            ],
         ];
         let pbr_transparent_pipeline = [
             make_pbr("me-render-pbr-trans-pipe", None, Some(wgpu::BlendState::ALPHA_BLENDING), false, false, false),
