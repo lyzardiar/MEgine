@@ -58,6 +58,7 @@ pub(crate) struct CanvasPreview {
     play_scene_revision: Option<u64>,
     play_scene_changed: bool,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    render_texture_index: render_texture::IndexRefresh,
     render_texture_edit_frame: u64,
     render_texture_logged: Option<(Option<u64>, bool)>,
     pub(crate) render_texture_preview: Option<AssetGuid>,

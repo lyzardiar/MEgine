@@ -19,6 +19,7 @@ pub(crate) const PLAY_NOTICE: &str = "Read-only while playing";
 #[derive(Default)]
 pub(crate) struct Authoring {
     pub index: RenderTextureAssetIndex,
+    pub index_revision: u64,
     pub draft: Option<Draft>,
     picker: Option<picker::Picker>,
     pub hover: Option<(&'static str, bool)>,
@@ -64,6 +65,7 @@ pub(crate) fn is_asset(path: &Path) -> bool { path.to_str().is_some_and(|path| p
 
 pub(crate) fn refresh(state: &mut EditorState) {
     state.render_texture.index = RenderTextureAssetIndex::scan(&state.project_root).unwrap_or_default();
+    state.render_texture.index_revision = state.render_texture.index_revision.wrapping_add(1);
 }
 
 pub(crate) fn inspect(state: &mut EditorState, path: &Path) {
