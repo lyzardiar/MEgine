@@ -19,6 +19,7 @@ pub(crate) struct DrawPacket {
     pub skin_mesh: Option<SkinMeshAllocation>,
     pub skin_info: [u32; 4],
     pub cast_shadows: u8, // 0=Off, 1=On, 2=TwoSided, 3=ShadowsOnly
+    pub shadow_mask: u16, // Directional cascades, then local shadow layers.
     pub double_sided: bool,
     pub alpha_cutout: bool,
     pub transparent: bool,

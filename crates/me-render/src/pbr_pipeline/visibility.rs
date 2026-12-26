@@ -1,5 +1,6 @@
 //! Conservative WebGPU clip tests for static meshes. Keep animated or invalid bounds visible.
 use crate::gizmo::PickMeshData;
+use crate::pbr_resources::{MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
 use me_base::{Mat4, Vec3, Vec4};
 
 #[derive(Clone, Copy)]
@@ -61,9 +62,57 @@ impl Frustum {
     }
 }
 
+const SHADOW_VIEWS: usize = MAX_CSM_CASCADES + MAX_LOCAL_SHADOWS;
+const _: () = assert!(SHADOW_VIEWS <= u16::BITS as usize);
+
+pub(super) struct ShadowFrusta {
+    views: [Option<Frustum>; SHADOW_VIEWS],
+    active: u16,
+}
+
+impl ShadowFrusta {
+    pub(super) fn new(cascades: &[[[f32; 4]; 4]], local: &[Option<Mat4>; MAX_LOCAL_SHADOWS]) -> Self {
+        let mut active = 0;
+        let views = std::array::from_fn(|i| {
+            let vp = if i < MAX_CSM_CASCADES { Mat4::from_cols_array_2d(cascades.get(i)?) } else { local[i - MAX_CSM_CASCADES]? };
+            active |= 1 << i;
+            Some(Frustum::new(vp))
+        });
+        Self { views, active }
+    }
+
+    #[inline]
+    pub(super) fn mask(&self, bounds: Option<Bounds>) -> u16 {
+        if bounds.is_none() { return self.active; }
+        let mut mask = self.active;
+        let mut remaining = mask;
+        while remaining != 0 {
+            let i = remaining.trailing_zeros() as usize;
+            remaining &= remaining - 1;
+            if !self.views[i].as_ref().unwrap().intersects(bounds) { mask &= !(1 << i); }
+        }
+        mask
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shadow_mask_distinguishes_cascades_local_layers_and_unknown_bounds() {
+        let shifted = Mat4::from_translation(Vec3::X * -4.0);
+        let mut local = [None; MAX_LOCAL_SHADOWS];
+        local[0] = Some(shifted);
+        local[7] = Some(Mat4::IDENTITY);
+        let shadows = ShadowFrusta::new(&[Mat4::IDENTITY.to_cols_array_2d(), shifted.to_cols_array_2d()], &local);
+        let bounds = |x| Bounds::transform(Vec3::splat(-0.5), Vec3::splat(0.5), Mat4::from_translation(Vec3::X * x));
+        assert_eq!(shadows.mask(bounds(0.0)), 1 | (1 << 11));
+        assert_eq!(shadows.mask(bounds(4.0)), 2 | (1 << 4));
+        assert_eq!(shadows.mask(bounds(20.0)), 0);
+        assert_eq!(shadows.mask(None), 3 | (1 << 4) | (1 << 11));
+        assert_eq!(ShadowFrusta::new(&[], &[None; MAX_LOCAL_SHADOWS]).mask(None), 0);
+    }
 
     #[test]
     fn clip_planes_preserve_intersections_and_wire_depth_bias() {

@@ -2,9 +2,8 @@
 //! bounding spheres and per-cascade light-space texel snapping.
 
 use crate::extract::{CameraProjection, ExtractedCamera};
+use crate::pbr_resources::MAX_CSM_CASCADES;
 use me_base::{Mat4, Vec3};
-
-pub(crate) const MAX_CSM_CASCADES: usize = 4;
 
 pub(crate) struct CsmPlan {
     pub cascade_count: usize,

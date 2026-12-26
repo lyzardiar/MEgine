@@ -1,6 +1,6 @@
 use super::*;
 use super::frame_debug_3d::{FrameDebug3d, begin_graph_submit};
-use super::visibility::{Bounds, Frustum};
+use super::visibility::{Bounds, Frustum, ShadowFrusta};
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
@@ -331,6 +331,9 @@ impl SceneRenderer {
         self.skin_palette.begin_view();
         let preview = self.skin_meshes.begin_view(draws);
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
+        let sun_shadows = !overdraw && dir_light.cast_shadows;
+        let cascades = if sun_shadows { &csm.light_vps[..csm.cascade_count] } else { &[] };
+        let shadow_frusta = ShadowFrusta::new(cascades, local_shadow_matrices);
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
         let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && debug.is_none()).then(|| {
             super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
@@ -381,6 +384,7 @@ impl SceneRenderer {
                     skin_mesh,
                     skin_info,
                     cast_shadows,
+                    shadow_mask: if cast_shadows == 0 || d.is_transparent() { 0 } else { shadow_frusta.mask(bounds) },
                     double_sided: d.tex_extra[3] > 0.5,
                     alpha_cutout: d.tex_extra[2] > 0.001,
                     transparent: d.is_transparent(),
@@ -409,7 +413,6 @@ impl SceneRenderer {
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         let packets_arc = Arc::new(packets);
-        let shadow_packets = if overdraw { Arc::new(Vec::new()) } else { Arc::clone(&packets_arc) };
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
         let half_w = (width / 2).max(16);
@@ -523,9 +526,9 @@ impl SceneRenderer {
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
                 skin_palette: self.skin_palette.buffer.clone(),
-                draws: shadow_packets,
+                draws: Arc::clone(&packets_arc),
                 shadow_id,
-                sun_shadows: dir_light.cast_shadows,
+                sun_shadows,
                 cascade_count: csm.cascade_count,
                 shadow_size,
                 local_shadow_ids,

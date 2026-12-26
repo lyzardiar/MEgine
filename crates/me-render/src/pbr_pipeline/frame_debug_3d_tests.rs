@@ -291,6 +291,17 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
         let pixels = depth.readback_rgba8(&gpu).unwrap();
         assert_eq!(pixels.chunks_exact(4).any(|pixel| pixel[0] < 255), cast_shadows);
     }
+
+    let mut above_light = scene.draws[0];
+    above_light.model = Mat4::from_translation(Vec3::Y * 6.0);
+    above_light.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
+    let distant = crate::ExtractedMeshDraw { model: Mat4::from_translation(Vec3::X * 1000.0), ..above_light };
+    scene.draws.extend([above_light, distant]);
+    let mut trace = Trace::default();
+    let frame = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
+    renderer.render_urp_with_debug(&scene, frame, Some(&mut trace));
+    let ids: Vec<_> = trace.events.iter().filter(|e| e.stage == "shadow_caster").map(|e| e.mesh.unwrap().obj_idx).collect();
+    assert_eq!(ids, [0, 1, 0], "the sun sees two casters, the local light only sees the first");
 }
 
 #[test]
@@ -329,6 +340,20 @@ fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
         let visible: Vec<_> = trace.events.iter().filter(|e| e.stage != "shadow_caster").filter_map(|e| e.mesh.map(|m| m.obj_idx)).collect();
         assert_eq!(visible, [0], "{mode:?}");
     }
+
+    // The cube is wholly left of the camera. Its diagonal shadow reaches the visible wall.
+    scene.debug_mode = crate::DebugViewMode::Lit;
+    let mut wall = draw(0.0, -7.0);
+    wall.model *= Mat4::from_scale(Vec3::new(8.0, 5.0, 0.2));
+    wall.render_flags[2] = 0.0;
+    scene.draws = vec![draw(-5.0, -2.0), wall];
+    let stats = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+    assert_eq!(stats.mesh_draws, 1);
+    let shadowed = output.readback_rgba8(&gpu).unwrap();
+    scene.draws.remove(0);
+    renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+    let lit = output.readback_rgba8(&gpu).unwrap();
+    assert!(shadowed.iter().zip(&lit).filter(|(a, b)| a.abs_diff(**b) > 4).count() > 12);
 }
 
 #[test]

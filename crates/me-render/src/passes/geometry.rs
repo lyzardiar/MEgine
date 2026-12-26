@@ -108,8 +108,9 @@ impl ShadowPassNode {
             }
             let mut current = None;
             pass.set_bind_group(0, bg, &[]);
+            let view_bit = 1 << layer.map_or(ci, |layer| crate::pbr_resources::MAX_CSM_CASCADES + layer as usize);
             for pkt in self.draws.iter() {
-                if pkt.cast_shadows == 0 || pkt.transparent {
+                if pkt.shadow_mask & view_bit == 0 {
                     continue;
                 }
                 let want_two_sided = pkt.cast_shadows == 2 || pkt.double_sided;
