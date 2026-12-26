@@ -50,21 +50,8 @@ impl EditorState {
             }
         }
         self.selected_asset = None;
-        let [r, g, b, fog_alpha] = loaded.fog_color;
-        crate::preview_lighting::set_scene_environment(self, SceneEnvironment {
-            ambient_intensity: loaded.ambient_intensity,
-            ibl_intensity: loaded.ibl_intensity,
-            emissive_scale: loaded.emissive_scale,
-            exposure_ev: loaded.exposure_ev,
-            bloom_enabled: true,
-            bloom_intensity: loaded.bloom_intensity,
-            bloom_threshold: loaded.bloom_threshold,
-            ssao_enabled: true,
-            ssao_radius: loaded.ssao_radius,
-            fog_enabled: loaded.fog_enabled,
-            fog_color: [r, g, b],
-            fog_density: loaded.fog_density,
-        }, fog_alpha);
+        crate::preview_lighting::set_scene_environment(self, loaded.environment, loaded.fog_alpha);
+        if let Some(warning) = loaded.hdr_warning { self.log("WARN", warning); }
         self.scene_is_2d = false;
         self.set_rect_tool(false);
         self.scene_is_iso = false;

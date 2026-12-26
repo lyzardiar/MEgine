@@ -3,7 +3,7 @@
 use me_app::App;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SceneActive, WorldTransform};
-use me_render::{Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, SceneEnvironment, SceneRenderer, ShadowCastingMode};
+use me_render::{Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, SceneRenderer, ShadowCastingMode};
 use me_scene::SceneName;
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap};
@@ -133,6 +133,14 @@ fn asset_path(root: &Path, raw: &str) -> Result<PathBuf, String> {
     me_project::contained_file(root, Path::new(relative), "LegacyAssetMissing").map_err(|err| err.to_string())
 }
 
+fn prepare_legacy_hdr(root: &Path, env: &me_project::LegacyEnvironment) -> Result<Option<Vec<u8>>, String> {
+    let Some(path) = env.resolve_hdr_path(root).map_err(|err| err.to_string())? else { return Ok(None); };
+    let bytes = std::fs::read(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
+    let (w, h, mut rgba32f) = me_render::decode_radiance_hdr_rgba32f(&bytes).map_err(|err| format!("decode {}: {err}", path.display()))?;
+    env.apply_hdr_tint(&mut rgba32f);
+    me_render::prepare_environment_hdr_f16(w, h, &rgba32f).map(Some).ok_or_else(|| format!("prepare {}: invalid HDR dimensions", path.display()))
+}
+
 pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<(), String> {
     let path = path.canonicalize().map_err(|err| format!("resolve {}: {err}", path.display()))?;
     let parent = path.parent().ok_or_else(|| format!("no scene directory for {}", path.display()))?;
@@ -197,26 +205,18 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
             app.world.entity_mut(spawned[&entity.entity]).insert(ParentEntity(*parent));
         }
     }
-    if let Some(env) = environment {
-        if !env.texture.trim().is_empty() {
-            let path = asset_path(root, &env.texture)?;
-            let bytes = std::fs::read(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
-            let (w, h, mut rgba32f) = me_render::decode_radiance_hdr_rgba32f(&bytes)
-                .map_err(|err| format!("decode {}: {err}", path.display()))?;
-            env.apply_hdr_tint(&mut rgba32f);
-            renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
+    match environment.map_or(Ok(None), |env| prepare_legacy_hdr(root, env)) {
+        Ok(Some(blob)) => renderer.upload_environment_hdr_f16(&blob),
+        fallback => {
+            renderer.reset_default_environment();
+            if let Err(error) = fallback {
+                let hdr = environment.map_or("", |env| env.texture.trim());
+                tracing::warn!(scene = %path.display(), hdr, %error, "Legacy environment HDR failed, using the studio environment");
+            }
         }
-        let density = env.fog_density.unwrap_or(0.0).max(0.0);
-        app.world.resource_mut::<ExtractedScene>().env = SceneEnvironment {
-            ambient_intensity: env.ambient(), ibl_intensity: env.ibl(),
-            emissive_scale: env.emissive_scale.unwrap_or(1.0),
-            exposure_ev: env.exposure, bloom_intensity: env.bloom_intensity.unwrap_or(0.16), bloom_threshold: env.bloom_threshold.unwrap_or(1.45),
-            ssao_radius: env.ssao_radius.unwrap_or(0.42), fog_enabled: density > 0.0001, fog_density: density,
-            fog_color: rgb(env.fog_color.unwrap_or([0.46, 0.56, 0.72, 1.0])), ..Default::default()
-        };
-    } else {
-        app.world.resource_mut::<ExtractedScene>().env.emissive_scale = 1.0;
     }
+    let (settings, _) = me_scene::legacy_environment::scene_environment(environment);
+    app.world.resource_mut::<ExtractedScene>().env = settings;
     Ok(())
 }
 
@@ -225,6 +225,30 @@ mod tests {
     use super::*;
     use me_asset::{AssetMeta, ImporterKind};
     use me_project::{Project, Role};
+
+    #[test]
+    fn legacy_hdr_fallback_preserves_scene_lighting_and_resets_absent_environment() {
+        let temp = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let scene = temp.path().join("Fallback.mscene");
+        std::fs::write(temp.path().join("invalid.hdr"), b"invalid HDR").unwrap();
+        let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
+        let mut renderer = SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+        let mut app = App::new();
+        app.world.insert_resource(ExtractedScene::default());
+        app.world.insert_resource(RenderPipelineAsset::default());
+        let revision = |renderer: &SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+        for (i, texture) in ["missing.hdr", "invalid.hdr", " "].into_iter().enumerate() {
+            std::fs::write(&scene, format!(r#"{{"world":{{"entities":[{{"entity":1,"name":"Environment","components":{{"EnvironmentLight":{{"texture":"{texture}","ambient_intensity":0.25,"emissive_scale":0.375}}}}}}]}}}}"#)).unwrap();
+            load(&mut app, &mut renderer, &scene).unwrap();
+            let env = app.world.resource::<ExtractedScene>().env;
+            assert_eq!((env.ambient_intensity, env.emissive_scale), (0.25, 0.375));
+            assert_eq!(revision(&renderer), i as u64 + 1);
+        }
+        std::fs::write(&scene, r#"{"world":{"entities":[]}}"#).unwrap();
+        load(&mut app, &mut renderer, &scene).unwrap();
+        assert_eq!(app.world.resource::<ExtractedScene>().env, me_render::SceneEnvironment::default());
+        assert_eq!(revision(&renderer), 4);
+    }
 
     #[test]
     fn pbr_showcase_resolves_legacy_draw_assets() {

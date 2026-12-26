@@ -1,3 +1,5 @@
+use std::path::{Path, PathBuf};
+
 /// EnvironmentLight data shared by the legacy scene importers.
 #[derive(Default, serde::Deserialize)]
 #[serde(default)]
@@ -19,6 +21,14 @@ pub struct LegacyEnvironment {
 }
 
 impl LegacyEnvironment {
+    pub fn resolve_hdr_path(&self, asset_root: &Path) -> crate::Result<Option<PathBuf>> {
+        let path = self.texture.trim().replace('\\', "/");
+        if path.is_empty() { return Ok(None); }
+        let relative = path.strip_prefix("Assets/").or_else(|| path.strip_prefix("assets/")).unwrap_or(&path);
+        let root = asset_root.canonicalize().map_err(|err| crate::ProjectError::at("LegacyAssetMissing", asset_root, err))?;
+        crate::contained_file(&root, Path::new(relative), "LegacyAssetMissing").map(Some)
+    }
+
     pub fn ambient(&self) -> f32 {
         self.ambient_intensity.unwrap_or_else(|| (self.diffuse_intensity.unwrap_or(0.2) * 0.65).clamp(0.0, 0.45))
     }
@@ -45,6 +55,24 @@ impl LegacyEnvironment {
 #[cfg(test)]
 mod tests {
     use super::LegacyEnvironment;
+
+    #[test]
+    fn legacy_hdr_paths_use_the_asset_pack_root() {
+        let temp = crate::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = temp.path();
+        std::fs::create_dir(root.join("Textures")).unwrap();
+        let hdr = root.join("Textures/studio.hdr");
+        std::fs::write(&hdr, b"").unwrap();
+
+        let mut environment = LegacyEnvironment { texture: r" Assets\Textures\studio.hdr ".to_owned(), ..Default::default() };
+        assert_eq!(environment.resolve_hdr_path(root).unwrap(), Some(hdr.canonicalize().unwrap()));
+        environment.texture = "assets/Textures/missing.hdr".to_owned();
+        assert_eq!(environment.resolve_hdr_path(root).unwrap_err().code, "LegacyAssetMissing");
+        environment.texture = "Assets/../studio.hdr".to_owned();
+        assert_eq!(environment.resolve_hdr_path(root).unwrap_err().code, "InvalidRelativePath");
+        environment.texture = "  ".to_owned();
+        assert_eq!(environment.resolve_hdr_path(root).unwrap(), None);
+    }
 
     #[test]
     fn derives_gains_from_legacy_intensities_without_a_positive_floor() {

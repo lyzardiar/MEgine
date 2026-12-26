@@ -10,7 +10,7 @@ use me_asset::{CookedMesh, ModelSource};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_render::{
-    Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, SceneRenderer, ShadowCastingMode,
+    Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, SceneEnvironment, SceneRenderer, ShadowCastingMode,
 };
 use me_scene::SceneName;
 use serde::Deserialize;
@@ -26,16 +26,9 @@ pub struct LoadedOrcaScene {
     pub cam_pos: Vec3,
     pub cam_rot: Quat,
     pub cam_fov: f32,
-    pub ambient_intensity: f32,
-    pub ibl_intensity: f32,
-    pub emissive_scale: f32,
-    pub exposure_ev: f32,
-    pub bloom_intensity: f32,
-    pub bloom_threshold: f32,
-    pub ssao_radius: f32,
-    pub fog_enabled: bool,
-    pub fog_color: [f32; 4],
-    pub fog_density: f32,
+    pub environment: SceneEnvironment,
+    pub fog_alpha: f32,
+    pub hdr_warning: Option<String>,
     pub load_ms: f64,
     pub first_mesh_name: Option<String>,
     pub assets_dir: PathBuf,
@@ -542,16 +535,6 @@ fn load_orca_mscene(
 
     // 5. Spawn camera, sun, pre-convolved HDRI environment, point lights, and PBR mesh entities.
     let t_spawn = Instant::now();
-    let mut ambient_intensity = 0.25f32;
-    let mut ibl_intensity = 0.85f32;
-    let mut exposure_ev = 0.0f32;
-    let mut bloom_intensity = 0.16f32;
-    let mut bloom_threshold = 1.25f32;
-    let mut ssao_radius = 0.42f32;
-    let mut fog_enabled = false;
-    let mut fog_color = [0.46, 0.56, 0.72, 1.0];
-    let mut fog_density = 0.0f32;
-    let mut uploaded_hdr = false;
     let mut total_tris = 0usize;
     let mut count = 0usize;
     let mut point_light_count = 0usize;
@@ -559,25 +542,27 @@ fn load_orca_mscene(
 
     // Match Player even if the environment follows its meshes or the pack has moved.
     let environment = parsed.world.entities.iter().filter(|e| e.active).find_map(|e| e.components.env_light.as_ref());
-    let emissive_scale = environment.and_then(|env| env.emissive_scale).unwrap_or(1.0);
-    if let Some(env) = environment {
-        if let Some(hdr_path) = resolve_asset_rel(&assets_dir, &env.texture) {
-            let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
-            if let Some(hdr_f16) = load_or_prepare_hdr_f16(&cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba)) {
-                renderer.upload_environment_hdr_f16(&hdr_f16);
-                uploaded_hdr = true;
-            }
+    let hdr = environment.map_or(Ok(None), |env| {
+        let Some(hdr_path) = env.resolve_hdr_path(&assets_dir).map_err(|err| format!("'{}': {err}", env.texture.trim()))? else { return Ok(None); };
+        let mode_tag = format!("hdr_v5_{:x?}", env.tint().map(f32::to_bits));
+        load_or_prepare_hdr_f16(&cache_root, &hdr_path, &mode_tag, |_, _, rgba| env.apply_hdr_tint(rgba))
+            .map(Some).ok_or_else(|| format!("could not read or prepare '{}'", hdr_path.display()))
+    });
+    let hdr_warning = match hdr {
+        Ok(Some(blob)) => {
+            renderer.upload_environment_hdr_f16(&blob);
+            None
         }
-        ambient_intensity = env.ambient();
-        ibl_intensity = env.ibl();
-        exposure_ev = env.exposure;
-        bloom_intensity = env.bloom_intensity.unwrap_or(0.16);
-        bloom_threshold = env.bloom_threshold.unwrap_or(1.45);
-        ssao_radius = env.ssao_radius.unwrap_or(0.42);
-        if let Some(fc) = env.fog_color { fog_color = fc; }
-        fog_density = env.fog_density.unwrap_or(0.0).max(0.0);
-        fog_enabled = fog_density > 0.0001;
-    }
+        fallback => {
+            renderer.reset_default_environment();
+            fallback.err().map(|error| {
+                let warning = format!("Legacy environment HDR failed, using the studio environment ({error})");
+                tracing::warn!(scene = %scene_path.display(), %warning);
+                warning
+            })
+        }
+    };
+    let (environment, fog_alpha) = me_scene::legacy_environment::scene_environment(environment);
 
     for ent in &parsed.world.entities {
         if !ent.active {
@@ -675,10 +660,6 @@ fn load_orca_mscene(
         }
     }
 
-    if !uploaded_hdr {
-        renderer.reset_default_environment();
-    }
-
     app.tick(0.0);
     let (cam_pos, cam_rot, cam_fov) = app.world.get_resource::<ExtractedScene>()
         .and_then(|scene| scene.active_camera)
@@ -707,16 +688,9 @@ fn load_orca_mscene(
         cam_pos,
         cam_rot,
         cam_fov,
-        ambient_intensity,
-        ibl_intensity,
-        emissive_scale,
-        exposure_ev,
-        bloom_intensity,
-        bloom_threshold,
-        ssao_radius,
-        fog_enabled,
-        fog_color,
-        fog_density,
+        environment,
+        fog_alpha,
+        hdr_warning,
         load_ms,
         first_mesh_name,
         assets_dir,

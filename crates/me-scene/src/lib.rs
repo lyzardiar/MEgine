@@ -37,6 +37,7 @@ mod control_bindings;
 mod scrollbar_tests;
 pub mod format;
 pub mod legacy_camera;
+pub mod legacy_environment;
 pub mod play_snapshot;
 pub use play_snapshot::{BaseEntityRecord, PlayWorldSnapshot};
 pub mod mesh_textures;

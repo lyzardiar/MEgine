@@ -236,7 +236,6 @@ fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &st
         fog_density: 0.045,
         ..Default::default()
     };
-    let [r, g, b] = environment.fog_color;
     state.apply_loaded_orca_scene(app, crate::asset_import::LoadedOrcaScene {
         title: title.into(),
         count: 0,
@@ -245,22 +244,40 @@ fn switch_example_environment(state: &mut EditorState, app: &mut App, title: &st
         cam_pos: me_base::Vec3::new(0.6, 2.2, 5.2),
         cam_rot: me_base::Quat::IDENTITY,
         cam_fov: 55.0,
-        ambient_intensity: environment.ambient_intensity,
-        ibl_intensity: environment.ibl_intensity,
-        emissive_scale: environment.emissive_scale,
-        exposure_ev,
-        bloom_intensity: environment.bloom_intensity,
-        bloom_threshold: environment.bloom_threshold,
-        ssao_radius: environment.ssao_radius,
-        fog_enabled: environment.fog_enabled,
-        fog_color: [r, g, b, 1.0],
-        fog_density: environment.fog_density,
+        environment,
+        fog_alpha: 1.0,
+        hdr_warning: None,
         load_ms: 0.0,
         first_mesh_name: None,
         assets_dir: state.assets_root.clone(),
     });
     app.tick_edit_only();
     environment
+}
+
+#[test]
+fn legacy_hdr_fallback_warns_and_preserves_scene_lighting() {
+    let project = project();
+    let (mut state, mut app) = editor(project.path());
+    let scenes = project.path().join("scenes");
+    fs::create_dir(&scenes).unwrap();
+    let scene = scenes.join("Fallback.mscene");
+    let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
+    let mut renderer = me_render::SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+    let revision = |renderer: &me_render::SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+    fs::write(project.path().join("invalid.hdr"), b"invalid HDR").unwrap();
+    for (i, texture) in ["missing.hdr", "invalid.hdr"].into_iter().enumerate() {
+        fs::write(&scene, format!(r#"{{"world":{{"entities":[{{"name":"Environment","components":{{"EnvironmentLight":{{"texture":"{texture}","ambient_intensity":0.25,"emissive_scale":0.375}}}}}}]}}}}"#)).unwrap();
+        state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
+        let settings = viewport_environment(&state);
+        assert_eq!((settings.ambient_intensity, settings.emissive_scale), (0.25, 0.375));
+        assert!(state.console_logs.iter().any(|entry| entry.level == "WARN" && entry.message.contains(texture)));
+        assert_eq!(revision(&renderer), i as u64 + 1);
+    }
+    fs::write(&scene, r#"{"world":{"entities":[]}}"#).unwrap();
+    state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
+    assert_eq!(viewport_environment(&state), SceneEnvironment::default());
+    assert_eq!(revision(&renderer), 3);
 }
 
 #[test]
