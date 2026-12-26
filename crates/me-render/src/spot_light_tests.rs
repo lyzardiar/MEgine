@@ -270,6 +270,53 @@ fn point_shadow_status_uses_live_camera_thresholds_and_shared_slots() {
 }
 
 #[test]
+fn point_shadow_rejects_range_at_or_below_near_plane_without_using_a_slot() {
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let point = world.spawn_empty().id();
+    let position = Vec3::new(0.0, -2.0, -9.0);
+    let near = point_shadow_planes(0.1).0;
+    scene.point_lights.push(ExtractedPointLight { position, intensity: 100.0, color: Vec3::ONE, range: 0.1 });
+    scene.point_light_sources.push(PointLightSource { entity: point, hierarchy_order: 0, cast_shadows: true });
+    let status = |scene: &ExtractedScene| scene.point_shadow_status(point, &scene.camera, true);
+    let empty = LocalLightPlan::new(&scene);
+    assert!(empty.shadow_matrices.iter().all(Option::is_none));
+    assert_eq!(empty.gpu_lights()[0].pos_range[3], 0.1);
+    assert_eq!(empty.gpu_lights()[0].offset_shadow[1], -1.0);
+    assert_eq!(status(&scene), PointShadowStatus::RangeTooShort);
+
+    scene.point_lights[0].range = near.next_up();
+    assert_eq!(status(&scene), PointShadowStatus::Assigned(0));
+
+    scene.point_lights[0].range = near;
+    for _ in 0..MAX_LOCAL_SHADOWS {
+        scene.spot_lights.push(spot(world.spawn_empty().id(), SpotLight::default(), position, Vec3::NEG_Z));
+    }
+    let plan = LocalLightPlan::new(&scene);
+    assert_eq!(plan.shadow_matrices.iter().flatten().count(), MAX_LOCAL_SHADOWS);
+    assert!(plan.lights[1..].iter().all(|entry| entry.slot.is_some()));
+    assert_eq!(status(&scene), PointShadowStatus::RangeTooShort);
+}
+
+#[test]
+fn point_shadow_projection_is_finite_when_position_cannot_represent_target_offset() {
+    let mut scene = local_scene();
+    let mut world = World::new();
+    let point = world.spawn_empty().id();
+    let offset = Vec3::new(0.0, -67_108_864.0, 0.0);
+    scene.camera.position = offset;
+    scene.camera.view = Mat4::from_translation(-offset);
+    let position = offset + Vec3::NEG_Z * 9.0;
+    assert_eq!(position, position - Vec3::Y * 4.0);
+    scene.point_lights.push(ExtractedPointLight { position, intensity: 12.0, color: Vec3::ONE, range: 20.0 });
+    scene.point_light_sources.push(PointLightSource { entity: point, hierarchy_order: 0, cast_shadows: true });
+    let matrix = LocalLightPlan::new(&scene).shadow_matrices[0].unwrap();
+    assert!(matrix.is_finite());
+    assert_eq!(matrix.y_axis.w, -1.0);
+    assert_eq!(scene.point_shadow_status(point, &scene.camera, true), PointShadowStatus::Assigned(0));
+}
+
+#[test]
 fn spot_light_mixed_budget_uses_score_hierarchy_and_entity() {
     let mut scene = local_scene();
     let mut world = World::new();

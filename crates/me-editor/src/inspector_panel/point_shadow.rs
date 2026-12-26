@@ -28,6 +28,7 @@ fn status_text(app: &App, state: &EditorState, entity: Entity) -> (String, bool)
             NotExtracted => "Light absent from Scene",
             UploadBudget => "Local light budget",
             LowIntensity => "Intensity below 6",
+            RangeTooShort => "Range too short for shadows",
             OutsideDistance => "Outside shadow distance",
             BehindCamera => "Behind Scene camera",
             NearbyPointAssigned => "Nearby point has a slot",
@@ -81,6 +82,11 @@ mod tests {
         state.cam_target.x += 70.0;
         assert_eq!(status_text(&app, &state, entity).0, "Outside shadow distance");
         state.cam_target.x = 0.0;
+
+        app.world.get_mut::<PointLight>(entity).unwrap().range = 0.1;
+        app.tick_edit_only();
+        assert_eq!(status_text(&app, &state, entity), ("Range too short for shadows".into(), false));
+        app.world.get_mut::<PointLight>(entity).unwrap().range = PointLight::default().range;
 
         app.world.entity_mut(entity).insert(PointLightShadows(false));
         app.tick_edit_only();

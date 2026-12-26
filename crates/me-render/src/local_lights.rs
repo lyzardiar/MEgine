@@ -37,6 +37,7 @@ pub enum PointShadowStatus {
     NotExtracted,
     UploadBudget,
     LowIntensity,
+    RangeTooShort,
     OutsideDistance,
     BehindCamera,
     NearbyPointAssigned,
@@ -175,8 +176,7 @@ impl LocalLight<'_> {
     fn shadow_view_projection(self) -> Mat4 {
         match self {
             Self::Point(light, _) => {
-                let target = Vec3::new(light.position.x, light.position.y - 4.0, light.position.z);
-                let view = glam::camera::rh::view::look_at_mat4(light.position, target, Vec3::Z);
+                let view = glam::camera::rh::view::look_to_mat4(light.position, Vec3::NEG_Y, Vec3::Z);
                 let (near, far) = point_shadow_planes(light.range);
                 let fov_degrees = 149.0 - (far - 8.0) * 0.5;
                 let proj = glam::camera::rh::proj::directx::perspective(fov_degrees.to_radians(), 1.0, near, far);
@@ -243,6 +243,7 @@ impl CameraLightMetrics {
 fn point_rejection(light: LocalLight<'_>, distance: f32, in_front: f32) -> Option<PointShadowStatus> {
     use PointShadowStatus::*;
     if light.intensity() < 6.0 { Some(LowIntensity) }
+    else if matches!(light, LocalLight::Point(point, _) if point.range <= point_shadow_planes(point.range).0) { Some(RangeTooShort) }
     else if distance > 40.0 { Some(OutsideDistance) }
     else if in_front < -0.35 && distance > 16.0 { Some(BehindCamera) }
     else { None }
