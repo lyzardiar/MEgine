@@ -177,7 +177,6 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if crate::inspector_anim2d::blend::layout(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
     if crate::physics_2d::reveal_focus(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
     if crate::inspector_particle_3d::reveal(&mut tree, state) { compute_workspace_layout(&mut tree, width, height); }
-    if crate::insp_widgets::finalize_sliders(&mut tree) { compute_workspace_layout(&mut tree, width, height); }
     if let Some(rect) = find_rect(&tree, "scene_view") {
         state.lighting_view_origin.set([rect.x, rect.y]);
         if rect.width > 0.0 && rect.height > 0.0 { state.scene_view_aspect.set(rect.width / rect.height); }

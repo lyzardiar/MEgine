@@ -49,7 +49,7 @@ pub(crate) fn slider_grab(tree: &UiTree, hit: UiNodeId, [x, y]: [f32; 2]) -> Opt
     let first = tree.get(*node.children.first()?)?;
     let owner = Some(node.name.as_str());
     // Flex rails nest the thumb in Track, image fill uses Content. Absolute
-    // marks (including those added after layout) are siblings of the track.
+    // marks are siblings of the track.
     let thumb = if first.name.strip_suffix("::Track") == owner && first.children.len() == 3 {
         tree.get(first.children[1])?
     } else if first.name.strip_suffix("::Content") == owner {

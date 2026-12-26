@@ -360,13 +360,11 @@ pub(crate) fn slider_track(tree: &mut UiTree, parent: UiNodeId, id: &str, label:
 }
 
 pub(crate) fn slider_bar(tree: &mut UiTree, r: UiNodeId, id: &str, value: f32, min: f32, max: f32) {
-    slider_rail(tree, r, id);
-    let t = ((value - min) / (max - min).max(1e-4)).clamp(0.0, 1.0);
-    let t = if t.is_finite() { t } else { 0.0 };
-    SLIDER_FRACTIONS.with(|s| s.borrow_mut().push((id.to_owned(), t)));
+    let rail = slider_rail(tree, r, id);
+    slider_marks(tree, rail, (value - min) / (max - min).max(1e-4));
 }
 
-pub(crate) fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
+pub(crate) fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) -> UiNodeId {
     let hit = tree.spawn(
         id,
         WidgetKind::Panel,
@@ -379,6 +377,7 @@ pub(crate) fn slider_rail(tree: &mut UiTree, r: UiNodeId, id: &str) {
     );
     tree.add_child(hit, track);
     tree.add_child(r, hit);
+    hit
 }
 
 pub fn slider_row(tree: &mut UiTree, parent: UiNodeId, id: &str, label: &str, value: f32, min: f32, max: f32) {
@@ -491,37 +490,15 @@ pub(crate) fn number_text(tree: &mut UiTree, state: &EditorState, row: UiNodeId,
     invalid
 }
 
-thread_local! {
-    pub static SLIDER_FRACTIONS: std::cell::RefCell<Vec<(String, f32)>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-pub fn finalize_sliders(tree: &mut UiTree) -> bool {
-    let list: Vec<(String, f32)> = SLIDER_FRACTIONS.with(|s| std::mem::take(&mut *s.borrow_mut()));
-    if list.is_empty() { return false; }
-    let ids: Vec<_> = list
-        .iter()
-        .filter_map(|(name, t)| tree.iter().find(|(_, n)| &n.name == name).map(|(id, n)| (id, n.computed_rect.width, n.computed_rect.height, *t)))
-        .collect();
-    if ids.is_empty() { return false; }
-    for (id, w, h, t) in ids {
-        slider_marks(tree, id, w, h, t);
-    }
-    true
-}
-
-pub(crate) fn slider_marks(tree: &mut UiTree, id: UiNodeId, w: f32, h: f32, t: f32) {
-    let fill = tree.spawn(
-        "SliderFill::fill",
-        WidgetKind::Panel,
-        UiStyle { width: Some(w * t), height: Some(3.0), corner_radius: 1.5, fill_color: pk::PINK, hit_test_transparent: true, absolute_pos: Some([0.0, h * 0.5 - 1.5]), ..Default::default() },
-    );
-    let thumb = tree.spawn(
-        "SliderFill::thumb",
-        WidgetKind::Panel,
-        UiStyle { width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, hit_test_transparent: true, absolute_pos: Some([(w * t - 6.0).clamp(0.0, (w - 12.0).max(0.0)), h * 0.5 - 6.0]), ..Default::default() },
-    );
-    tree.add_child(id, fill);
-    tree.add_child(id, thumb);
+pub(crate) fn slider_marks(tree: &mut UiTree, id: UiNodeId, fraction: f32) {
+    let mark = UiStyle { absolute_pos: Some([0.0; 2]), hit_test_transparent: true, ..Default::default() };
+    let fill = tree.spawn("SliderFill::fill", WidgetKind::Panel, UiStyle {
+        width: Some(0.0), height: Some(3.0), corner_radius: 1.5, fill_color: pk::PINK, ..mark
+    });
+    let thumb = tree.spawn("SliderFill::thumb", WidgetKind::Panel, UiStyle {
+        width: Some(12.0), height: Some(12.0), corner_radius: 6.0, fill_color: pk::HI, ..mark
+    });
+    tree.add_slider_marks(id, fill, thumb, fraction);
 }
 
 pub(crate) fn is_transform_axis(field: &str) -> bool {

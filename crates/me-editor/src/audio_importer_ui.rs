@@ -170,7 +170,7 @@ pub(crate) fn seek(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id:
         }
     } else if scalar {
         thin(tree, bar, format!("{id}::track"), 0.0, 9.0, w, 3.0, crate::inspector_style::EDGE);
-        crate::insp_widgets::slider_marks(tree, bar, w, h, fraction);
+        crate::insp_widgets::slider_marks(tree, bar, fraction);
     } else {
         thin(tree, bar, format!("{id}::track"), 0.0, 9.0, w, 3.0, pk::INPUT_BORDER);
         if fraction > 0.0 { thin(tree, bar, format!("{id}::fill"), 0.0, 9.0, w * fraction, 3.0, pk::IC_AUDIO); }

@@ -134,7 +134,7 @@ fn stretch(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, entity: Ent
     let line = tree.spawn("SpriteStretchTrack::line", WidgetKind::Panel, UiStyle { flex_grow: 1.0, height: Some(3.0), corner_radius: 1.5, fill_color: pk::INPUT_BORDER, hit_test_transparent: true, ..Default::default() });
     tree.add_child(rail, line);
     tree.add_child(rail_parent, rail);
-    crate::insp_widgets::SLIDER_FRACTIONS.with(|items| items.borrow_mut().push((TRACK.into(), value)));
+    crate::insp_widgets::slider_marks(tree, rail, value);
     let input = field_box(tree, VALUE, state.hovered == VALUE);
     let style = tree.get(input).unwrap().style;
     let error = state.sprite_adaptive.error == Some(entity);

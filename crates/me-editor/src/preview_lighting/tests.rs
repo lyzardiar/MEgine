@@ -161,7 +161,6 @@ fn click_settings(input: &mut EditorInputController, id: &str, fraction: f32, st
     tree.set_root(root);
     crate::modal_windows::attach_active_modal(&mut tree, root, app, state, 1000.0, 700.0);
     tree.compute_layout(1000.0, 700.0);
-    crate::insp_widgets::finalize_sliders(&mut tree);
     click_in(input, &tree, id, fraction, state, app);
 }
 

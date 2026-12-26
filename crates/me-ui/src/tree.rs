@@ -166,6 +166,7 @@ pub struct UiTree {
     layout: LayoutEngine,
     sync_stack: Vec<(UiNodeId, f32, f32)>,
     pending_style_checks: Vec<(UiNodeId, LayoutStyle)>,
+    slider_marks: Vec<(UiNodeId, UiNodeId, UiNodeId, f32)>,
     #[cfg(test)]
     solver_style_updates: usize,
     root: Option<UiNodeId>,
@@ -204,6 +205,7 @@ impl UiTree {
             layout,
             sync_stack: Vec::new(),
             pending_style_checks: Vec::new(),
+            slider_marks: Vec::new(),
             #[cfg(test)]
             solver_style_updates: 0,
             root: None,
@@ -444,6 +446,34 @@ impl UiTree {
                 inputs.compute(root_id, viewport, &mut self.nodes, &mut self.sync_stack)
             }
         }
+        // Only the decoration depends on the final width. It cannot change the flex layout.
+        for &(rail, fill, thumb, t) in &self.slider_marks {
+            let Some(rect) = self.nodes.get(rail).map(|n| n.computed_rect) else { continue };
+            let x = rect.width * t;
+            for id in [fill, thumb] {
+                let Some(mark) = self.nodes.get_mut(id).filter(|n| n.parent == Some(rail)) else { continue };
+                let r = &mut mark.computed_rect;
+                if id == fill {
+                    r.width = x.round();
+                    r.x = rect.x;
+                } else {
+                    r.x = rect.x + (x - r.width * 0.5).clamp(0.0, (rect.width - r.width).max(0.0)).round();
+                }
+                r.y = rect.y + ((rect.height - r.height) * 0.5).round();
+            }
+        }
+    }
+
+    /// Attach two absolutely positioned leaves to a horizontal rail. Resolve their rectangles
+    /// after each layout, including resizes, without a second solve or a global name lookup.
+    pub fn add_slider_marks(&mut self, rail: UiNodeId, fill: UiNodeId, thumb: UiNodeId, fraction: f32) {
+        debug_assert!(fill != thumb && [fill, thumb].into_iter().all(|id| self.get(id).is_some_and(|n| {
+            n.parent.is_none() && n.children.is_empty() && n.style.absolute_pos.is_some() && n.style.hit_test_transparent
+        })));
+        self.add_child(rail, fill);
+        self.add_child(rail, thumb);
+        let t = if fraction.is_finite() { fraction.clamp(0.0, 1.0) } else { 0.0 };
+        self.slider_marks.push((rail, fill, thumb, t));
     }
 
     /// Register a separate native client area laid out outside the primary root.

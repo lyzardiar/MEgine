@@ -13,6 +13,39 @@ fn panel(tree: &mut UiTree, name: &str, style: UiStyle) -> UiNodeId {
     tree.spawn(name, WidgetKind::Panel, style)
 }
 
+#[test]
+fn horizontal_slider_marks_follow_their_own_rail_after_resize() {
+    for recorded in [false, true] {
+        let mut tree = new(recorded);
+        let root = panel(&mut tree, "Panel", UiStyle { gap: 0.0, ..Default::default() });
+        tree.set_root(root);
+        let mut sliders = Vec::new();
+        for t in [0.0, 0.25, 1.0, f32::NAN] {
+            let rail = panel(&mut tree, "Volume", UiStyle { height: Some(24.0), ..Default::default() });
+            tree.add_child(root, rail);
+            let mark = UiStyle { absolute_pos: Some([0.0; 2]), hit_test_transparent: true, ..Default::default() };
+            let fill = panel(&mut tree, "Fill", UiStyle { width: Some(0.0), height: Some(3.0), ..mark });
+            let thumb = panel(&mut tree, "Thumb", UiStyle { width: Some(12.0), height: Some(12.0), ..mark });
+            tree.add_slider_marks(rail, fill, thumb, t);
+            sliders.push((rail, fill, thumb, if t.is_finite() { t } else { 0.0 }));
+        }
+        for width in [120.0_f32, 235.0, 12.0, 8.0] {
+            tree.set_style(root, UiStyle { width: Some(width), height: Some(96.0), gap: 0.0, ..Default::default() });
+            tree.compute_layout(width, 96.0);
+            for &(rail, fill, thumb, t) in &sliders {
+                let rect = tree.get(rail).unwrap().computed_rect;
+                let f = tree.get(fill).unwrap().computed_rect;
+                let h = tree.get(thumb).unwrap().computed_rect;
+                assert_eq!(rect.width, width);
+                assert_eq!((f.x, f.width, f.height), (rect.x, (width * t).round(), 3.0));
+                assert_eq!(h.x - rect.x, (width * t - 6.0).clamp(0.0, (width - 12.0).max(0.0)).round());
+                assert_eq!((h.y - rect.y, h.width, h.height), (6.0, 12.0, 12.0));
+                assert_eq!(tree.hit_test(h.x + 6.0, h.y + 6.0), Some(rail));
+            }
+        }
+    }
+}
+
 fn workspace(
     recorded: bool,
     tile_count: usize,

@@ -4,7 +4,7 @@ use super::form::Form;
 use super::one_way::{ARC_SLIDER, FOLD, PEN_SCRUB, PRESETS, sensor, valid_up};
 use super::one_way_gizmo::{anchor, runtime_status, world_up};
 use super::{Field, SOLID, collider_issue};
-use crate::insp_widgets::{SLIDER_FRACTIONS, component_header_checkable, field_box, fmt_num};
+use crate::insp_widgets::{component_header_checkable, field_box, fmt_num, slider_marks};
 use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::pk;
@@ -125,7 +125,7 @@ fn arc(tree: &mut UiTree, form: &Form<'_>, section: UiNodeId, angle: f32, editab
     });
     tree.add_child(hit, track);
     tree.add_child(row, hit);
-    if editable { SLIDER_FRACTIONS.with(|sliders| sliders.borrow_mut().push((id, (angle - 1.0) / 179.0))); }
+    if editable { slider_marks(tree, hit, (angle - 1.0) / 179.0); }
     let number = if form.width < 260.0 {
         let number = kit::row(tree, "P2OneWayArcNumberRow", 24.0, 0.0, [0.0; 2]);
         tree.add_child(section, number);

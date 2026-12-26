@@ -127,7 +127,7 @@ fn cutoff(tree: &mut UiTree, state: &EditorState, body: UiNodeId, owner: Entity,
     tree.add_child(slider, track);
     gate(tree, slider, editable);
     tree.add_child(row, slider);
-    widgets::SLIDER_FRACTIONS.with(|values| values.borrow_mut().push((CUTOFF.into(), fraction)));
+    widgets::slider_marks(tree, slider, fraction);
     let cutoff = drag.map_or_else(|| mask.alpha_cutoff.to_string(), |drag| format!("{:.4}", drag.value));
     let input = number(tree, state, row, owner, CUTOFF_VALUE, &cutoff, editable);
     let style = &mut tree.get_mut(input).unwrap().style;
