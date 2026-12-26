@@ -33,8 +33,13 @@ def sha256(path):
 def verify_report(report):
     require(report["status"] == "passed" and report["gpu_timing_mode"] == "Hardware",
             "Player must pass on hardware timestamps")
-    require(report["slot_exhaustion_budget"] == MAX_DROPS and report["live_ring_slots"] == 4,
-            "Unexpected slot budget or ring size")
+    require(report["slot_exhaustion_budget"] == MAX_DROPS, "Unexpected slot exhaustion budget")
+    slots = report["live_ring_slots"]
+    require(type(slots) is int and slots > 0, "Invalid live timestamp ring size")
+    warmup = report["initialization_and_warmup"][2]
+    # Each slot has one query set and readback buffer. The ring shares one resolve buffer.
+    require(warmup["query_set_creations"] == slots and warmup["buffer_creations"] == slots + 1,
+            "Live timestamp ring size does not match warmup allocations")
     require(report["samples_per_mode"] == [SAMPLES] * 3 and report["schedule"] == SCHEDULE
             and report["warmup_frames_per_mode"] == WARMUP and report["rounds"] == 5
             and report["frames_per_segment"] == 150, "Unexpected frame count or schedule")
@@ -100,7 +105,7 @@ def main():
                                              stderr=subprocess.STDOUT, check=False).returncode
             row["sha256"] = sha256(report_path)
             report = json.loads(report_path.read_bytes())
-            for field in ("samples_per_mode", "live_mode_c", "slot_exhausted_frames", "direct_profiler_cpu_us",
+            for field in ("samples_per_mode", "live_ring_slots", "live_mode_c", "slot_exhausted_frames", "direct_profiler_cpu_us",
                           "inactive_delta_us", "active_vs_inactive_cpu_delta_us", "checks", "final_mode_counters"):
                 row[field] = report.get(field)
             require(row["exit"] == 0, f"Player exited {row['exit']}")

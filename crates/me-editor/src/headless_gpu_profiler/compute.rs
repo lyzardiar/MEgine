@@ -25,12 +25,13 @@ pub(super) fn verify(editor: &mut Probe, output: &Path) -> Result<Value> {
     let mut profiler = LiveGpuProfiler::new();
     profiler.set_compute_timestamps_supported(false);
     profiler.set_recording(true);
+    let generation = 1;
     let mut tick = editor.state.tools.prof_frame_counter;
     let mut draws = Vec::new();
     for _ in 0..ATTEMPTS {
         let no = tick;
         tick += 1;
-        let mut sink = profiler.begin_frame(gpu, no, 1, TargetViewport::Game, GpuFrameDisposition::Draw)
+        let mut sink = profiler.begin_frame(gpu, no, generation, TargetViewport::Game, GpuFrameDisposition::Draw)
             .ok_or("GPU-UE-08 no Render-capable profiler sink")?;
         let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("probe-compute-restriction") });
         sink.begin_submit("probe-compute-restriction");
@@ -53,7 +54,7 @@ pub(super) fn verify(editor: &mut Probe, output: &Path) -> Result<Value> {
         require(stats.world.quads > 0 && stats.overlay.quads > 0, format!("GPU-UE-08 frame {no}: no world or Canvas draw work"))?;
         let started = Instant::now();
         while profiler.in_flight_count() != 0 && started.elapsed() < Duration::from_secs(5) {
-            profiler.tick(gpu, tick, 1);
+            profiler.tick(gpu, tick, generation);
             tick += 1;
             if profiler.in_flight_count() != 0 { std::thread::sleep(Duration::from_millis(1)); }
         }
@@ -85,7 +86,10 @@ pub(super) fn verify(editor: &mut Probe, output: &Path) -> Result<Value> {
         "in_flight": profiler.in_flight_count(), "draws": draws, "report": report});
     let path = output.join("gpu-ue-08-compute.json");
     fs::write(&path, serde_json::to_vec_pretty(&detail)?)?;
-    require(profiler.in_flight_count() == 0 && ready >= 2, format!("GPU-UE-08 expected ≥2 Render Ready frames; got {ready}; gpu-ue-08-compute.json"))?;
+    require(profiler.in_flight_count() == 0 && ready as u64 == ATTEMPTS && view.frames.len() as u64 == ATTEMPTS
+        && profiler.frames().count() as u64 == ATTEMPTS,
+        format!("GPU-UE-08 expected {ATTEMPTS} drained Render Ready frames; got {ready}; gpu-ue-08-compute.json"))?;
+    require(profiler.counters().late_discarded_frames == 0, "GPU-UE-08 discarded a readback after its frame identity expired; gpu-ue-08-compute.json")?;
     require(matches!(profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { supports_compute_timestamps: false, .. })),
         "GPU-UE-08 Render hardware mode was lost")?;
     require(draws.len() as u64 == ATTEMPTS && draws.iter().all(|draw| draw["render_pixels_nonuniform"] == true),
@@ -93,12 +97,15 @@ pub(super) fn verify(editor: &mut Probe, output: &Path) -> Result<Value> {
     let mut render_passes = 0;
     let mut render_ticks = std::collections::HashSet::new();
     for row in profiler.frames() {
-        let no = row.identity.frame_no;
+        let id = row.identity;
+        let no = id.frame_no;
+        require(id.session_epoch == profiler.epoch() && id.device_generation == generation && id.target == TargetViewport::Game
+            && draws.iter().any(|draw| draw["frame_no"].as_u64() == Some(no)) && matches!(view.frame(no), Some(Frame::Ready(_))),
+            format!("GPU-UE-08 frame {no}: raw Ready identity did not match the current draw and Editor row; gpu-ue-08-compute.json"))?;
         let computes = row.passes.iter().filter(|pass| pass.label.as_str() == COMPUTE_PASS).collect::<Vec<_>>();
         require(computes.len() == 1 && computes[0].timing == GpuPassTiming::UnsupportedOnBackend && computes[0].gpu_ms().is_none(),
             format!("GPU-UE-08 frame {no}: Compute was not N/A"))?;
         render_passes += row.passes.len() as u64 - 1;
-        if !matches!(view.frame(no), Some(Frame::Ready(_))) { continue; }
         require(matches!(row.gpu_state, FrameGpuState::Ready(timing) if timing.gpu_frame_span_ms.is_some_and(|ms| ms.is_finite() && ms > 0.0)),
             format!("GPU-UE-08 frame {no}: Ready Render span is not positive"))?;
         let ticks = row.passes.iter().find_map(|pass| match pass.timing {

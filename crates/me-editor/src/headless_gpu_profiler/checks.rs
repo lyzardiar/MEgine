@@ -69,17 +69,19 @@ pub(super) fn evidence(profiler: &LiveGpuProfiler) -> Value {
 
 pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
     setup(editor, LIGHTING, false)?;
+    let before = editor.profiler().counters();
     ticks(editor, 180)?;
     editor.click("ProfRecordBtn")?;
     ticks(editor, 3)?;
     let profiler = editor.profiler();
     let editor_frames = &editor.state.tools.gpu_profiler;
     let ready = profiler.frames().filter_map(|frame| match frame.gpu_state {
-        FrameGpuState::Ready(report) if matches!(editor_frames.frame(frame.identity.frame_no), Some(crate::gpu_profiler_ui::Frame::Ready(_))) => Some((frame, report)),
+        FrameGpuState::Ready(report) => Some((frame, report)),
         _ => None,
     }).collect::<Vec<_>>();
     let cpu_frames = &editor.state.tools.prof_frames;
     let detail = evidence(profiler);
+    let anomalous = profiler.counters().anomalous_counter_frames - before.anomalous_counter_frames;
     let mut timestamps = std::collections::HashSet::new();
     let checks = ready.iter().map(|(frame, report)| {
         let passes = labels(frame);
@@ -106,10 +108,17 @@ pub(super) fn lighting(editor: &mut Probe, output: &Path) -> Result<Value> {
     fs::write(output.join("gp-01-frames.json"), serde_json::to_vec_pretty(&json!({
         "expected_frames": 180, "editor_ready": count, "shared_ready": profiler.counters().completed_gpu_frames,
         "cpu_frames": cpu_frames.iter().map(|row| row.frame_no).collect::<Vec<_>>(),
-        "editor_dropped": projected_drops, "assertions": checks, "report": detail,
+        "editor_dropped": projected_drops, "anomalous_frames_in_check": anomalous, "assertions": checks, "report": detail,
     }))?)?;
     require(editor_frames.frames.len() == 180 && cpu_frames.len() == 180, "GP-01 must retain all 180 sampled frames and CPU rows")?;
-    require(count == ready.len(), "GP-01 an Editor Ready row has no corresponding raw Ready sample")?;
+    require(profiler.frames().count() == cpu_frames.len() && profiler.frames().all(|row| {
+        let id = row.identity;
+        id.session_epoch == profiler.epoch() && Some(id.device_generation) == editor_frames.device_generation
+            && cpu_frames.iter().any(|cpu| cpu.frame_no == id.frame_no) && editor_frames.frame(id.frame_no).is_some()
+    }), "GP-01 raw frame identity differs from the current CPU, Editor, epoch or device window; gp-01-frames.json")?;
+    require(count == ready.len() && ready.iter().all(|(row, _)| matches!(editor_frames.frame(row.identity.frame_no), Some(crate::gpu_profiler_ui::Frame::Ready(_)))),
+        "GP-01 raw and Editor Ready sets differ; gp-01-frames.json")?;
+    require(anomalous == 0, format!("GP-01 rejected {anomalous} anomalous timestamp samples; gp-01-frames.json"))?;
     require(ready.len() >= 176, format!("GP-01 only {} of 180 GPU frames completed", ready.len()))?;
     for frame in &checks {
         for (field, description) in [("target_game", "target is not Game"), ("same_frame_cpu", "CPU row missing"),
