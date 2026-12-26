@@ -27,7 +27,8 @@ fn render_texture_v57_player_offscreen() {
     fs::write(project.join("assets/legacy.png.meta"), meta.replace("next_slice_id: 3", "next_slice_id: 8").replace("id: 2, name: \"OriginalNineSlice\"", "id: 7, name: \"OriginalNineSlice\"")).unwrap();
 
     let probes = [
-        ([4, 4], [58, 71, 92, 255]),
+        // ACES Filmic at EV 0 maps the linear clear color below to this sRGB background.
+        ([4, 4], [59, 73, 96, 255]),
         ([25, 19], [236, 88, 136, 255]),
         ([64, 19], [101, 64, 230, 255]),
         ([102, 19], [120, 228, 108, 255]),
@@ -50,6 +51,8 @@ fn render_texture_v57_player_offscreen() {
         fs::copy(fixtures.join(fixture), project.join(&scene)).unwrap();
         let mut app = load_app(project, Some(Path::new(&scene)), true).unwrap();
         let camera = app.world.query::<(Entity, &Camera3D)>().single(&app.world).unwrap().0;
+        assert_eq!(app.world.get::<Camera3D>(camera).unwrap().clear_color, [0.06, 0.08, 0.12, 1.0], "{format}");
+        app.world.resource_mut::<me_render::RenderPipelineAsset>().tonemap_mode = me_render::TonemapMode::AcesFilmic;
         let old_id = scene_record_id(&app.world, camera);
         assert_eq!(old_id, Some(1), "{format}");
         let sprite = app.world.get::<UiImage>(camera).unwrap().clone();
