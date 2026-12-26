@@ -121,7 +121,7 @@ pub fn measure(text: &str, size: f32, font: FontKind) -> f32 {
     if text.is_empty() {
         return 0.0;
     }
-    let key = MeasureKey(Cow::Borrowed(text), (size * 10.0) as u32, font as u8);
+    let key = MeasureKey(Cow::Borrowed(text), size.to_bits(), font as u8);
     MEASURE.with(|m| {
         let mut m = m.borrow_mut();
         if let Some(w) = m.1.get(&key) {
@@ -131,6 +131,16 @@ pub fn measure(text: &str, size: f32, font: FontKind) -> f32 {
         m.1.insert(key, w);
         w
     })
+}
+
+#[test]
+fn kit_measure_distinguishes_fractional_font_sizes() {
+    let text = "0123456789".repeat(12);
+    let mut engine = TextEngine::new();
+    for size in [11.02, 11.08, 11.02] {
+        let expected = engine.measure_with(&text, size, FontKind::Mono, 4096.0).width.ceil();
+        assert_eq!(measure(&text, size, FontKind::Mono), expected);
+    }
 }
 
 /// Use the shell's font database and the same line spacing as editor widgets.
