@@ -255,8 +255,10 @@ fn subemitter_report_accepts_zero_step_and_rejects_other_replay_modes() {
 #[test]
 fn gpu_profile_accepts_offscreen_frames_and_explicit_disable() {
     let options = parse(&["--gpu-profile-report", "live.json"]).unwrap().unwrap();
-    assert!(options.is_headless() && !options.benchmark_overhead);
+    assert!(options.is_headless() && !options.benchmark_overhead && !options.gpu_profile_sync);
     assert_eq!(options.frames, 180);
+    let sync = parse(&["--gpu-profile-report", "paced.json", "--gpu-profile-sync", "--frames", "12"]).unwrap().unwrap();
+    assert!(sync.is_headless() && sync.gpu_profile_sync && sync.frames == 12);
     let options = parse(&["--gpu-profile-report", "disabled.json", "--nographics", "--no-gpu-timestamps", "--frames", "3"]).unwrap().unwrap();
     assert_eq!(options.frames, 3);
     assert!(options.no_gpu_timestamps && options.capture.is_none());
@@ -268,6 +270,8 @@ fn gpu_profile_accepts_offscreen_frames_and_explicit_disable() {
 fn gpu_profile_rejects_ambiguous_or_empty_measurements() {
     for (args, expected) in [
         (&["--benchmark-overhead"][..], "requires --gpu-profile-report"),
+        (&["--gpu-profile-sync"][..], "requires --gpu-profile-report"),
+        (&["--gpu-profile-report", "paced.json", "--benchmark-overhead", "--gpu-profile-sync"][..], "without --benchmark-overhead"),
         (&["--gpu-profile-report", ""][..], "requires a JSON output path"),
         (&["--gpu-profile-report", "live.json", "--frames", "0"][..], "requires at least one frame"),
         (&["--gpu-profile-report", "live.json", "--frame-debug-capture", "out"][..], "requires a standalone fixed-frame run"),

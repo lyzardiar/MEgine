@@ -9,7 +9,7 @@ mod animator_trace;
 pub const USAGE: &str = "\
 Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXELS]
                  [--headless-capture [PNG]] [--frame-debug-capture DIR [--replay-step N]]
-                 [--gpu-profile-report JSON [--benchmark-overhead]] [--no-gpu-timestamps]
+                 [--gpu-profile-report JSON [--gpu-profile-sync | --benchmark-overhead]] [--no-gpu-timestamps]
                  [--animator-step-events JSON]
                  [--nographics --scene FIXTURE --animator-blend-tree-1d-trace DIR]
                  [--nographics --animator-override-layer-trace DIR (cooked startup)]
@@ -100,6 +100,7 @@ pub struct Options {
     pub canvas_sprite_swap_report: Option<PathBuf>,
     pub frame_debug_capture: Option<PathBuf>,
     pub gpu_profile_report: Option<PathBuf>,
+    pub gpu_profile_sync: bool,
     pub benchmark_overhead: bool,
     pub static_mesh_lod_plan: Option<PathBuf>,
     pub replay_step: Option<u32>,
@@ -176,6 +177,7 @@ impl Options {
             canvas_sprite_swap_report: None,
             frame_debug_capture: None,
             gpu_profile_report: None,
+            gpu_profile_sync: false,
             benchmark_overhead: false,
             static_mesh_lod_plan: None,
             replay_step: None,
@@ -335,6 +337,7 @@ impl Options {
                     options.gpu_profile_report = Some(path.into());
                 }
                 "--benchmark-overhead" => options.benchmark_overhead = true,
+                "--gpu-profile-sync" => options.gpu_profile_sync = true,
                 "--dark-room" => options.dark_room = true,
                 "--no-gpu-timestamps" => options.no_gpu_timestamps = true,
                 "--nographics" => options.nographics = true,
@@ -725,6 +728,9 @@ impl Options {
     fn has_replay_output(&self) -> bool { self.physics_2d_one_way_report.is_some() || self.capture.is_some() || self.animator_blend_tree_1d_trace.is_some() || self.particle_2d_collision_report.is_some() || self.particle_2d_subemitters_report.is_some() || self.frame_debug_capture.is_some() || self.platformer_state_report.is_some() || self.camera_follow_report.is_some() || self.physics_3d_joints_replay.is_some() || self.animated_tiles_report.is_some() || self.audio_report.is_some() || self.screen_reader_replay.is_some() || self.localization_replay.is_some() || self.cooked_physics_report_flag().is_some() }
 
     fn validate_gpu_profile(&self, frames: Option<u32>) -> Result<(), String> {
+        if self.gpu_profile_sync && (self.gpu_profile_report.is_none() || self.benchmark_overhead) {
+            return Err("--gpu-profile-sync requires --gpu-profile-report without --benchmark-overhead".into());
+        }
         if self.gpu_profile_report.is_none() {
             return if self.benchmark_overhead { Err("--benchmark-overhead requires --gpu-profile-report".into()) } else { Ok(()) };
         }

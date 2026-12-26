@@ -29,13 +29,25 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     let mut run = Run::new(app, device(options.no_gpu_timestamps)?, project, legacy, script, size, true)?;
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);
+    let mut sync_wait = Duration::ZERO;
     for _ in 0..options.frames {
         let sample = run.frame()?;
+        if options.gpu_profile_sync {
+            // Headless A/B runs only. Keep pacing outside CPU frame and submit measurements.
+            let start = Instant::now();
+            run.gpu.device.poll(me_gpu::wgpu::PollType::Wait {
+                submission_index: None, timeout: Some(Duration::from_secs(30)),
+            }).map_err(|e| format!("GPU synchronization failed at frame {}: {e}", run.frame_no))?;
+            sync_wait += start.elapsed();
+        }
         if cpu_frames.len() == limit { cpu_frames.pop_front(); }
         cpu_frames.push_back((run.frame_no, sample));
     }
     run.drain();
-    let report = report::continuous(&run, &cpu_frames);
+    let mut report = report::continuous(&run, &cpu_frames);
+    if options.gpu_profile_sync {
+        report["pacing"] = json!({ "mode": "synchronous", "waits": run.frame_no, "wait_ms": sync_wait.as_secs_f64() * 1000.0 });
+    }
     crate::platformer_capture::write_json(path, &report)?;
     let hardware = matches!(run.profiler.timing_mode(), Some(LiveGpuTimingMode::Hardware { .. }));
     let counters = run.profiler.counters();
