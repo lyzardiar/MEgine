@@ -31,6 +31,7 @@ pub(super) struct Reservation<'a> {
     name: &'a OsStr,
     bytes: u64,
     pub(super) published: bool,
+    pub(super) retained_temporary: bool,
 }
 
 impl Drop for Reservation<'_> {
@@ -42,11 +43,15 @@ impl Drop for Reservation<'_> {
         if self.published {
             let previous = usage.entries.insert(self.name.to_owned(), self.bytes).unwrap_or(0);
             usage.used = usage.used - previous + self.bytes;
+        } else if self.retained_temporary {
+            // The reservation bounds the retained bytes. A rescan can recover unused space.
+            usage.used += self.bytes;
         }
     }
 }
 
 pub(super) fn reserve<'a>(directory: &Path, name: &'a OsStr, bytes: u64, limit: u64) -> Option<Reservation<'a>> {
+    if limit == 0 { return None; }
     static ROOTS: OnceLock<Mutex<HashMap<PathBuf, RootUsage>>> = OnceLock::new();
     let roots = ROOTS.get_or_init(|| Mutex::new(HashMap::new()));
     let root = {
@@ -69,11 +74,21 @@ pub(super) fn reserve<'a>(directory: &Path, name: &'a OsStr, bytes: u64, limit: 
         state.retry_after = state.usage.is_none().then(|| Instant::now() + RETRY_INTERVAL);
     }
     let usage = state.usage.as_mut()?;
-    if usage.pending.contains(name) || !usage.fits(bytes, limit) { return None; }
+    if usage.pending.contains(name) { return None; }
+    if !usage.fits(bytes, limit) {
+        if !usage.warned_full {
+            usage.warned_full = true;
+            let (used_bytes, reserved_bytes) = (usage.used, usage.reserved);
+            drop(state);
+            tracing::warn!(directory = %directory.display(), used_bytes, reserved_bytes, write_bytes = bytes, limit_bytes = limit,
+                "Editor fast cache write would exceed the directory budget. Existing entries remain readable. Configure the limit with MENGINE_EDITOR_FAST_CACHE_MAX_MIB.");
+        }
+        return None;
+    }
     usage.reserved += bytes;
     usage.pending.insert(name.to_owned());
     drop(state);
-    Some(Reservation { root, name, bytes, published: false })
+    Some(Reservation { root, name, bytes, published: false, retained_temporary: false })
 }
 
 struct Usage {
@@ -83,6 +98,7 @@ struct Usage {
     used: u64,
     reserved: u64,
     measured: Instant,
+    warned_full: bool,
 }
 
 impl Usage {
@@ -96,7 +112,7 @@ impl Usage {
             used = used.checked_add(meta.len())?;
             entries.insert(entry.file_name(), meta.len());
         }
-        Some(Self { _writer: writer, entries, pending: HashSet::new(), used, reserved: 0, measured: Instant::now() })
+        Some(Self { _writer: writer, entries, pending: HashSet::new(), used, reserved: 0, measured: Instant::now(), warned_full: false })
     }
 
     fn fits(&self, bytes: u64, limit: u64) -> bool {
@@ -215,6 +231,60 @@ mod tests {
         assert!(reserve(&directory, name, 1, 4).is_none());
         root.lock().unwrap().retry_after = None;
         assert!(reserve(&directory, name, 1, 4).is_some());
+    }
+
+    #[test]
+    fn budget_warning_resets_after_a_successful_rescan() {
+        let stage = stage();
+        let directory = stage.path().canonicalize().unwrap();
+        fs::write(directory.join("cached.bin"), b"12").unwrap();
+        let first = OsStr::new("first.bin");
+        let second = OsStr::new("second.bin");
+        assert!(reserve(&directory, first, 1, 0).is_none());
+
+        let pending = reserve(&directory, first, 2, 4).unwrap();
+        let root = Arc::clone(&pending.root);
+        let warned = || root.lock().unwrap().usage.as_ref().unwrap().warned_full;
+        assert!(!warned());
+        assert!(reserve(&directory, first, 2, 4).is_none());
+        assert!(!warned());
+        assert!(reserve(&directory, second, 1, 4).is_none());
+        assert!(warned());
+        assert!(reserve(&directory, second, 1, 4).is_none());
+        drop(pending);
+
+        assert!(reserve(&directory, second, 1, 4).is_some());
+        assert!(warned());
+        root.lock().unwrap().usage.as_mut().unwrap().measured -= RECHECK_INTERVAL;
+        assert!(reserve(&directory, second, 1, 4).is_some());
+        assert!(!warned());
+        assert!(reserve(&directory, second, 3, 4).is_none());
+        assert!(warned());
+    }
+
+    #[test]
+    fn retained_temporary_remains_charged_until_rescan() {
+        let stage = stage();
+        let directory = stage.path().canonicalize().unwrap();
+        let first = OsStr::new("first.bin");
+        let second = OsStr::new("second.bin");
+        let third = OsStr::new("third.bin");
+        fs::write(directory.join(first), b"x").unwrap();
+
+        let mut stranded = reserve(&directory, first, 4, 8).unwrap();
+        let pending = reserve(&directory, second, 3, 8).unwrap();
+        let root = Arc::clone(&stranded.root);
+        fs::write(directory.join(".cache-failed.tmp"), b"xx").unwrap();
+        stranded.retained_temporary = true;
+        drop(stranded);
+        assert!(reserve(&directory, third, 1, 8).is_none());
+        drop(pending);
+
+        assert!(reserve(&directory, first, 3, 8).is_some());
+        assert!(reserve(&directory, first, 4, 8).is_none());
+        root.lock().unwrap().usage.as_mut().unwrap().measured -= RECHECK_INTERVAL;
+        assert!(reserve(&directory, first, 5, 8).is_some());
+        assert_eq!(fs::read(directory.join(first)).unwrap(), b"x");
     }
 
     #[test]

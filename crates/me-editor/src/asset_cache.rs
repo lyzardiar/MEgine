@@ -323,7 +323,7 @@ mod tests {
         let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
         fs::create_dir_all(&artifacts).unwrap();
         let stage = me_project::StagingDir::new(&artifacts).unwrap();
-        let cache_root = stage.path().join("cache");
+        let cache_root = stage.path().join("Library/Cache");
         let cache = cache_root.join("fast_v4");
         let texture = stage.path().join("color.png");
         let pixels = [0, 0, 0, 255, 255, 255, 255, 255];
@@ -360,7 +360,7 @@ mod tests {
         let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
         fs::create_dir_all(&artifacts).unwrap();
         let stage = me_project::StagingDir::new(&artifacts).unwrap();
-        let cache = stage.path().join("cache");
+        let cache = stage.path().join("Library/Cache");
         let hdr = stage.path().join("sky.hdr");
         let mode = "hdr_project_env";
         let mut source = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
@@ -401,7 +401,7 @@ mod tests {
         fs::create_dir_all(&artifacts).unwrap();
         let stage = me_project::StagingDir::new(&artifacts).unwrap();
         let texture = stage.path().join("source.png");
-        let cache_root = stage.path().join("cache");
+        let cache_root = stage.path().join("Library/Cache");
         let cache = cache_root.join("fast_v4");
         let pixels = [10, 20, 30, 255];
         image::save_buffer(&texture, &pixels, 1, 1, image::ColorType::Rgba8).unwrap();
