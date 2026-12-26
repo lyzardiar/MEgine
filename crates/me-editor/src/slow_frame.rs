@@ -2,6 +2,8 @@
 
 use std::time::{Duration, Instant};
 
+use me_ui::{UiTree, WidgetKind};
+
 use crate::state::EditorState;
 
 const SLOW_FRAME: Duration = Duration::from_millis(100);
@@ -26,6 +28,14 @@ pub(super) struct TailTiming {
     pub(super) tree_replaced: Option<Instant>,
     pub(super) prefab_finished: Option<Instant>,
     pub(super) redraw_scheduled: Option<Instant>,
+}
+
+#[derive(Default)]
+struct Hud<'a> {
+    main_fps: &'a str,
+    game_fps: &'a str,
+    cpu_frame: &'a str,
+    profiler_status: &'a str,
 }
 
 pub(super) struct Timing {
@@ -74,12 +84,30 @@ impl Timing {
         (redraw + self.idle.unwrap_or_default() >= SLOW_FRAME, self.tail.present_interval.is_some_and(|interval| interval >= SLOW_FRAME))
     }
 
-    pub(super) fn finish(&self, state: &EditorState, surface_size: Option<[u32; 2]>, redraw_requested: bool) -> Option<Instant> {
+    fn hud<'a>(&self, tree: Option<&'a UiTree>) -> Hud<'a> {
+        let mut hud = Hud::default();
+        let Some(tree) = tree.filter(|_| self.tail.tree_replaced.is_some() && self.present_finished.is_some()) else { return hud };
+        for (_, node) in tree.iter() {
+            let WidgetKind::Label { text, .. } = &node.kind else { continue };
+            match node.name.as_str() {
+                "StatusPerf" if self.tail.primary_presented => hud.main_fps = text,
+                "GameStats::editor::value" => hud.game_fps = text,
+                "ProfDetailBar::cpu_frame" => hud.cpu_frame = text,
+                "ProfilerBar::status" => hud.profiler_status = text,
+                _ => {}
+            }
+        }
+        hud
+    }
+
+    pub(super) fn finish(&self, state: &EditorState, tree: Option<&UiTree>, surface_size: Option<[u32; 2]>, redraw_requested: bool) -> Option<Instant> {
         // Track synchronous diagnostics in the next gap only if another frame was requested.
         let redraw_end = Instant::now();
         let next_redraw_seed = redraw_requested.then_some(redraw_end);
         let (slow_redraw_cycle, slow_present_interval) = self.slow_reasons(redraw_end);
         if !slow_redraw_cycle && !slow_present_interval { return next_redraw_seed; }
+        // UI text was built before this redraw recorded its samples.
+        let hud = self.hud(tree);
         let redraw = redraw_end.duration_since(self.redraw_started);
         let tail = &self.tail;
         let ms = |duration: Duration| duration.as_secs_f64() * 1000.0;
@@ -107,6 +135,10 @@ impl Timing {
             prefab_finish_ms = ?between(tail.tree_replaced, tail.prefab_finished),
             redraw_request_ms = ?between(tail.prefab_finished, tail.redraw_scheduled),
             ime_sync_ms = ?between(tail.redraw_scheduled, Some(redraw_end)),
+            hud_main_fps = ?hud.main_fps, hud_game_fps = ?hud.game_fps,
+            hud_cpu_frame = ?hud.cpu_frame, hud_profiler_status = ?hud.profiler_status,
+            profiler_recording = state.profiler_recording, profiler_selected_frame_no = ?state.tools.prof_selected_frame_no,
+            profiler_latest_cpu_frame_no = ?state.tools.prof_frames.back().map(|frame| frame.frame_no),
             "slow editor frame");
         next_redraw_seed
     }
@@ -135,11 +167,42 @@ mod tests {
         let start = Instant::now();
         let timing = Timing::start_at(start, None);
         for (scheduled, expected) in [(false, (false, false)), (true, (true, false))] {
-            let previous = timing.finish(&state, None, scheduled);
+            let previous = timing.finish(&state, None, None, scheduled);
             let resumed = Instant::now() + Duration::from_millis(500);
             let timing = Timing::start_at(resumed, previous);
             assert_eq!(timing.slow_reasons(resumed + Duration::from_millis(10)), expected);
         }
+    }
+
+    #[test]
+    fn hud_reads_only_labels_built_for_this_completed_redraw() {
+        let start = Instant::now();
+        let mut timing = Timing::start_at(start, None);
+        let mut tree = UiTree::new();
+        for (name, text) in [
+            ("StatusPerf", "32 FPS  8.00 ms CPU"),
+            ("GameStats::editor::value", "32.0 FPS · 8.00 ms CPU"),
+            ("ProfDetailBar::cpu_frame", "Frame #4 · 500.00 ms (2.0 FPS)"),
+            ("ProfilerBar::status", "FROZEN CPU #4 (500.00 ms) · GPU N/A"),
+        ] {
+            tree.spawn(name, WidgetKind::Label { text: text.into(), font_size: 11.0 }, Default::default());
+        }
+        timing.present_finished = Some(start);
+        assert_eq!(timing.hud(Some(&tree)).cpu_frame, "");
+        timing.present_finished = None;
+        timing.tail.tree_replaced = Some(start);
+        assert_eq!(timing.hud(Some(&tree)).cpu_frame, "");
+
+        timing.present_finished = Some(start);
+        let hud = timing.hud(Some(&tree));
+        assert_eq!(hud.main_fps, "");
+        assert_eq!(hud.game_fps, "32.0 FPS · 8.00 ms CPU");
+        assert_eq!(hud.cpu_frame, "Frame #4 · 500.00 ms (2.0 FPS)");
+        assert_eq!(hud.profiler_status, "FROZEN CPU #4 (500.00 ms) · GPU N/A");
+
+        timing.tail.primary_presented = true;
+        assert_eq!(timing.hud(Some(&tree)).main_fps, "32 FPS  8.00 ms CPU");
+        assert_eq!(timing.hud(Some(&UiTree::new())).cpu_frame, "");
     }
 
     #[test]

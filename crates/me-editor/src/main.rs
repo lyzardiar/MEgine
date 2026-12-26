@@ -909,7 +909,7 @@ impl NativeEditorRunner {
         }
         self.sync_game_text_window();
         if let Some(timing) = frame_timing {
-            self.last_traced_redraw_end = timing.finish(&self.editor_state, self.config.as_ref().map(|cfg| [cfg.width, cfg.height]), redraw_requested);
+            self.last_traced_redraw_end = timing.finish(&self.editor_state, self.last_tree.as_ref(), self.config.as_ref().map(|cfg| [cfg.width, cfg.height]), redraw_requested);
         }
     }
 }
