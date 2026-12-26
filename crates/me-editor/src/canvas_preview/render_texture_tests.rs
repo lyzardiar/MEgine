@@ -1,9 +1,10 @@
 use super::*;
 use me_gpu::{GlyphAtlas, GpuDevice, GpuDeviceConfig, wgpu};
-use me_render::SceneRenderer;
+use me_render::{CameraTargetTexture, SceneRenderer};
+use me_scene::UiImage;
 use me_script::RenderTextureIdentifier;
 use me_ui::{TextEngine, UiRect, ViewportSlotRect};
-use me_ui_bridge::render_texture::{RT_PREVIEW_VIEW_ID, RenderTexturePreview};
+use me_ui_bridge::render_texture::{RT_PREVIEW_VIEW_ID, RenderTexturePreview, has_bindings};
 use std::{fs, path::Path};
 
 fn index_fixture() -> (me_project::StagingDir, std::path::PathBuf, &'static str) {
@@ -75,6 +76,46 @@ fn render_texture_idle_releases_and_reopens_in_same_play_frame() {
     state.is_playing = true;
     frame(&mut canvas, &mut app, &mut state, &mut resources, &visible);
     assert_eq!(size(&app), Some([128, 256]));
+}
+
+#[test]
+fn render_texture_bindings_ignore_standby_camera_and_source_image() {
+    let mut world = me_ecs::World::new();
+    let camera = world.spawn(CameraTargetTexture::default()).id();
+    let image = world.spawn(UiImage::default()).id();
+    let target = me_asset::RenderTextureRef { guid: None, path: "assets/missing.rendertexture.ron".into() };
+    assert!(!has_bindings(&mut world));
+
+    world.get_mut::<CameraTargetTexture>(camera).unwrap().set_target(target.clone());
+    assert!(has_bindings(&mut world));
+    world.get_mut::<CameraTargetTexture>(camera).unwrap().set_target(Default::default());
+    assert!(!has_bindings(&mut world));
+    assert!(world.get::<CameraTargetTexture>(camera).is_some());
+
+    world.get_mut::<UiImage>(image).unwrap().set_render_texture(target);
+    assert!(has_bindings(&mut world));
+    world.get_mut::<UiImage>(image).unwrap().set_render_texture(Default::default());
+    assert!(!has_bindings(&mut world));
+}
+
+#[test]
+fn idle_render_texture_index_publishes_once() {
+    let (project, path, descriptor) = index_fixture();
+    let mut state = EditorState::for_project(project.path().to_path_buf(), project.path().join("assets"));
+    let mut canvas = CanvasPreview::default();
+    canvas.render_texture_index.update(&mut state, true, Instant::now());
+    fs::write(&path, descriptor.replace("width: 256", "width: 128")).unwrap();
+
+    let (send, receive) = mpsc::channel();
+    canvas.render_texture_index.pending = Some(IndexScan::new(&state, receive));
+    let now = canvas.render_texture_index.completed.unwrap() + INDEX_REFRESH_INTERVAL * 2;
+    assert!(!canvas.poll_render_texture_index(&mut state, now));
+    send.send(Some(RenderTextureAssetIndex::scan(project.path()).unwrap())).unwrap();
+    assert!(canvas.poll_render_texture_index(&mut state, now));
+    assert!(!canvas.poll_render_texture_index(&mut state, now));
+    assert!(canvas.render_texture_index.pending.is_none());
+    assert_eq!(canvas.render_texture_index.completed, Some(now));
+    assert_eq!(state.render_texture.index.resolve_identifier("MiniMap256").unwrap().descriptor.width, 128);
 }
 
 #[test]

@@ -509,13 +509,14 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             self.editor_state.poll_asset_refresh(&mut self.app);
             script_hot_reload::poll(&mut self.editor_state, &mut self.app);
             let profile_changed = self.gpu.as_ref().is_some_and(|gpu| gpu_profiler_host::poll_idle(&mut self.editor_state, gpu));
+            let render_texture_changed = !self.editor_state.external_projects.active() && self.compositor.as_mut().is_some_and(|comp| comp.canvas.poll_render_texture_index(&mut self.editor_state, Instant::now()));
             if rev != self.editor_state.asset_index_revision
                 || build != self.editor_state.player_build.running()
                 || refresh != self.editor_state.asset_refresh.running()
                 || self.needs_continuous_redraw()
             {
                 self.idle_settle_frames = 4;
-            } else if !profile_changed || !dock_host::panel_visible(&self.editor_state, "profiler") {
+            } else if !render_texture_changed && (!profile_changed || !dock_host::panel_visible(&self.editor_state, "profiler")) {
                 return;
             }
             if let Some(w) = &self.window { w.request_redraw(); }
@@ -736,6 +737,7 @@ impl NativeEditorRunner {
                     use profiler_cpu::{Scope, measure};
 
                     let cpu_t0 = Instant::now();
+                    comp.canvas.poll_render_texture_index(&mut self.editor_state, now);
                     comp.canvas.native_previews.tick(&mut self.editor_state, now);
                     sprite_slice_editor::removal::poll(&mut self.editor_state, &mut self.app, Some(&mut comp.scene_renderer));
                     let mut cpu_profile = (self.editor_state.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))

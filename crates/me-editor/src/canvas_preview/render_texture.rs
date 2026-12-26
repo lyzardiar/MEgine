@@ -35,19 +35,26 @@ impl IndexScan {
 }
 
 impl IndexRefresh {
+    fn poll(&mut self, state: &mut EditorState, now: Instant) -> bool {
+        let Some(scan) = &mut self.pending else { return false };
+        scan.valid = scan.valid && self.completed.is_some() && scan.matches(state);
+        let result = match scan.result.try_recv() {
+            Err(TryRecvError::Empty) => return false,
+            result => result,
+        };
+        let valid = scan.valid;
+        self.pending = None;
+        if self.completed.is_some() { self.completed = Some(now); }
+        if valid && let Ok(Some(index)) = result {
+            state.render_texture.index = index;
+            return true;
+        }
+        false
+    }
+
     fn update(&mut self, state: &mut EditorState, active: bool, now: Instant) {
         if !active { self.completed = None; }
-        if let Some(scan) = &mut self.pending {
-            scan.valid = scan.valid && active && scan.matches(state);
-            match scan.result.try_recv() {
-                Err(TryRecvError::Empty) => {}
-                result => {
-                    if self.completed.is_some() { self.completed = Some(now); }
-                    if scan.valid && let Ok(Some(index)) = result { state.render_texture.index = index; }
-                    self.pending = None;
-                }
-            }
-        }
+        self.poll(state, now);
         if !active { return; }
         let Some(completed) = self.completed else {
             if let Ok(index) = RenderTextureAssetIndex::scan(&state.project_root) { state.render_texture.index = index; }
@@ -73,6 +80,10 @@ impl IndexRefresh {
 mod tests;
 
 impl CanvasPreview {
+    pub(crate) fn poll_render_texture_index(&mut self, state: &mut EditorState, now: Instant) -> bool {
+        self.render_texture_index.poll(state, now)
+    }
+
     pub(super) fn prepare_render_textures(&mut self, app: &mut App, state: &mut EditorState, paint: &PaintOutput, resources: &mut CanvasResources<'_>,
         playing_particles: &ParticleDrawFrame2D, scene_particles_3d: &ParticleDrawFrame3D) {
         use me_ui_bridge::render_texture::{RenderTexturePreview, RT_PREVIEW_VIEW_ID, has_bindings};

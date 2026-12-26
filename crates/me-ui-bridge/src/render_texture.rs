@@ -50,7 +50,7 @@ pub(crate) fn auxiliary_presented(world: &World, entity: Entity) -> bool {
 }
 
 pub fn has_bindings(world: &mut World) -> bool {
-    world.query::<&CameraTargetTexture>().iter(world).next().is_some()
+    world.query::<&CameraTargetTexture>().iter(world).any(|target| target.target_guid.is_some_and(|guid| !guid.is_zero()) || !target.target_path.trim().is_empty())
         || world.query::<&UiImage>().iter(world).any(UiImage::has_render_texture)
 }
 
