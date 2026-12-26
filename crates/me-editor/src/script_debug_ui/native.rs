@@ -32,9 +32,9 @@ pub(crate) fn with_pause_callback<F: FnMut(&PausedSite) -> Option<DebugAction>, 
     tick()
 }
 
-pub(crate) fn route_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent) {
+pub(crate) fn route_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent, play_wake: bool) {
     let watch = runner.editor_state.script_reload.pause_watch();
-    with_reload_watch(watch, || dispatch_window_event(runner, event_loop, event));
+    with_reload_watch(watch, || dispatch_window_event(runner, event_loop, event, play_wake));
 }
 
 fn with_reload_watch<T>(watch: Option<Arc<ScriptReloadWatch>>, dispatch: impl FnOnce() -> T) -> T {
@@ -48,12 +48,12 @@ fn reload_gate(gate: ScriptReloadGate) {
     RELOAD_WATCH.with_borrow(|watch| { if let Some(watch) = watch { watch.set_gate(gate); } });
 }
 
-fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent) {
+fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent, play_wake: bool) {
     #[cfg(windows)]
     if runner.editor_state.script_debug.port().is_some()
         && let Some(window) = runner.window.clone()
         && let Some(fallback) = windows::Fallback::new(window, runner.last_tree.as_ref()) {
-        let outcome = fallback.run(|| runner.handle_window_event(event_loop, event));
+        let outcome = fallback.run(|| runner.handle_window_event_with_play_wake(event_loop, event, play_wake));
         if outcome.waited || runner.editor_state.script_debug.reload_gate() == Some(me_script::ScriptReloadGate::DebuggerPaused) {
             runner.editor_state.release_game_input();
             runner.controls.finish_gizmo_drag(&mut runner.editor_state, &mut runner.app, false);
@@ -67,7 +67,7 @@ fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &Ac
         }
         return;
     }
-    runner.handle_window_event(event_loop, event);
+    runner.handle_window_event_with_play_wake(event_loop, event, play_wake);
 }
 
 pub(crate) struct NativePauseFrame<'a> {

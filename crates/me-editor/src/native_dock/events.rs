@@ -368,7 +368,7 @@ impl NativeEditorRunner {
             self.cursor_phys = (mapped.x, mapped.y);
             self.controls.cursor_px = [(mapped.x / scale) as f32, (mapped.y / scale) as f32];
         }
-        crate::script_debug_ui::route_window_event(self, event_loop, event);
+        crate::script_debug_ui::route_window_event(self, event_loop, event, false);
         self.slow_log.pre_redraw_reconcile = None;
         self.slow_log.pre_redraw_os_drop_publish = None;
         if let Some(previous) = previous {

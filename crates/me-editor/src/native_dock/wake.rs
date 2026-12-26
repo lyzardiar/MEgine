@@ -55,7 +55,7 @@ impl NativeEditorRunner {
                 // Keep Play ticking during cooldown and avoid an extra step after a real redraw.
                 if !play_advanced {
                     if let Some(gpu) = &self.gpu { gpu_profiler_host::poll_idle(&mut self.editor_state, gpu); }
-                    self.handle_window_event_with_play_wake(event_loop, WindowEvent::RedrawRequested, true);
+                    crate::script_debug_ui::route_window_event(self, event_loop, WindowEvent::RedrawRequested, true);
                 }
                 return;
             }
