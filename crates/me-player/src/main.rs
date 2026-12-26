@@ -93,9 +93,7 @@ use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
-use winit::event_loop::ActiveEventLoop;
-#[cfg(windows)]
-use winit::event_loop::EventLoopProxy;
+use winit::event_loop::{ActiveEventLoop, EventLoopProxy};
 use winit::window::{Window, WindowId};
 
 fn new_player_app(headless: bool) -> App {
@@ -327,7 +325,6 @@ struct PlayerWindowApp {
     canvas_input: NativeCanvasInput,
     #[cfg(windows)]
     screen_reader: Option<native_screen_reader::WindowScreenReader>,
-    #[cfg(windows)]
     event_proxy: EventLoopProxy<PlayerUserEvent>,
     window: Option<Arc<Window>>,
     gpu: Option<Arc<GpuDevice>>,
@@ -336,21 +333,28 @@ struct PlayerWindowApp {
     window_capture: Option<me_gpu::NativeWindowCapture>,
     presentation: Option<Presentation>,
     last_frame: Option<Instant>,
-    error: Option<String>,
+    error: Option<ProjectError>,
     reporter: StartupReporter,
 }
 
 enum PlayerUserEvent {
+    StartupFailed,
     #[cfg(windows)]
     ScreenReader(native_screen_reader::Event),
+}
+
+impl PlayerWindowApp {
+    fn fail_graphics(&mut self, event_loop: &ActiveEventLoop, error: impl Into<String>) {
+        self.error.get_or_insert_with(|| ProjectError::new("GraphicsInitFailed", error));
+        event_loop.exit();
+    }
 }
 
 impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
             if let Err(error) = self.canvas_input.handle(window, canvas, &mut self.app, WindowEvent::Focused(window.has_focus())) {
-                self.error = Some(error);
-                event_loop.exit();
+                self.fail_graphics(event_loop, error);
             }
             return;
         }
@@ -365,27 +369,21 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             .with_inner_size(winit::dpi::PhysicalSize::new(size[0], size[1]));
         let window = match event_loop.create_window(attrs) {
             Ok(window) => Arc::new(window),
-            Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
+            Err(err) => return self.fail_graphics(event_loop, err.to_string()),
         };
         let size = window.inner_size();
         let config = GpuDeviceConfig { disable_timestamp_query: self.no_gpu_timestamps, ..Default::default() };
         let (gpu, surface) = match GpuDevice::new_for_surface(config, Arc::clone(&window)) {
             Ok(gpu) => gpu,
-            Err(err) => { self.error = Some(err.to_string()); event_loop.exit(); return; }
+            Err(err) => return self.fail_graphics(event_loop, err.to_string()),
         };
         let mut canvas = match PlayerCanvas::new(&mut self.app, size.width, size.height, window.scale_factor() as f32, gpu.device.limits().max_texture_dimension_2d) {
             Ok(canvas) => canvas,
-            Err(err) => {
-                self.error = Some(err);
-                event_loop.exit();
-                return;
-            }
+            Err(err) => return self.fail_graphics(event_loop, err),
         };
         let text = Presentation::prepare_canvas_fonts(&mut self.app, &gpu, &self.project);
         if let Err(err) = begin_player_session(&mut self.app, &self.project, self.script_entry.take()) {
-            self.error = Some(err);
-            event_loop.exit();
-            return;
+            return self.fail_graphics(event_loop, err);
         }
         let caps = surface.get_capabilities(&gpu.adapter);
         let format = caps
@@ -405,11 +403,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         surface.configure(&gpu.device, &config);
         let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
             Ok(presentation) => presentation,
-            Err(err) => {
-                self.error = Some(err);
-                event_loop.exit();
-                return;
-            }
+            Err(err) => return self.fail_graphics(event_loop, err),
         };
 
         me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut self.app.world);
@@ -434,14 +428,14 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
     fn suspended(&mut self, event_loop: &ActiveEventLoop) {
         if let (Some(window), Some(canvas)) = (&self.window, &mut self.canvas) {
             if let Err(error) = self.canvas_input.handle(window, canvas, &mut self.app, WindowEvent::Focused(false)) {
-                self.error = Some(error);
-                event_loop.exit();
+                self.fail_graphics(event_loop, error);
             }
         }
     }
 
-    fn user_event(&mut self, _event_loop: &ActiveEventLoop, event: PlayerUserEvent) {
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: PlayerUserEvent) {
         match event {
+            PlayerUserEvent::StartupFailed => event_loop.exit(),
             #[cfg(windows)]
             PlayerUserEvent::ScreenReader(event) => {
                 if let (Some(window), Some(reader)) = (&self.window, &mut self.screen_reader) {
@@ -485,11 +479,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     match presentation.advance_scene(&mut self.app) {
                         Ok(true) => canvas.refresh(&mut self.app),
                         Ok(false) => {}
-                        Err(error) => {
-                            self.error = Some(error);
-                            event_loop.exit();
-                            return;
-                        }
+                        Err(error) => return self.fail_graphics(event_loop, error),
                     }
                     #[cfg(windows)]
                     let reader = &mut self.screen_reader;
@@ -497,9 +487,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                         #[cfg(windows)]
                         if let Some(reader) = reader { reader.dispatch_pending(window, _runtime, _world); }
                     }) {
-                        self.error = Some(err);
-                        event_loop.exit();
-                        return;
+                        return self.fail_graphics(event_loop, err);
                     }
                     if window.is_minimized() == Some(true) {
                         #[cfg(windows)]
@@ -529,15 +517,17 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                         let view = frame.texture.create_view(&Default::default());
                         let target = FrameTarget { color: &view, depth: None, size: [cfg.width, cfg.height], format: cfg.format };
                         if let Err(err) = presentation.render(&mut self.app, gpu, target) {
-                            self.error = Some(err);
-                            event_loop.exit();
-                            return;
+                            return self.fail_graphics(event_loop, err);
                         }
                         if let Some(capture) = &mut self.window_capture { capture.capture_if_requested(gpu, &frame.texture); }
                         gpu.queue.present(frame);
-                        if let Err(err) = self.reporter.ready() {
-                            self.error = Some(err.to_string());
-                            event_loop.exit();
+                        if self.reporter.requested() {
+                            let proxy = self.event_proxy.clone();
+                            if let Err(err) = self.reporter.window_ready(move || { let _ = proxy.send_event(PlayerUserEvent::StartupFailed); }) {
+                                self.error.get_or_insert(err);
+                                event_loop.exit();
+                                return;
+                            }
                         }
                     }
                 }
@@ -553,9 +543,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     #[cfg(windows)]
                     let focus_lost = matches!(event, WindowEvent::Focused(false));
                     if let Err(err) = self.canvas_input.handle(window, canvas, &mut self.app, event) {
-                        self.error = Some(err);
-                        event_loop.exit();
-                        return;
+                        return self.fail_graphics(event_loop, err);
                     }
                     #[cfg(windows)]
                     if focus_lost && let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
@@ -782,16 +770,12 @@ fn run() -> me_project::Result<()> {
         canvas: None, canvas_input: NativeCanvasInput::default(), window: None, gpu: None,
         #[cfg(windows)]
         screen_reader: None,
-        #[cfg(windows)]
         event_proxy: event_loop.create_proxy(),
         surface: None, surface_config: None, window_capture: None, presentation: None, last_frame: None, error: None,
     };
-    let result = event_loop.run_app(&mut runner).map_err(|err| err.to_string());
+    let result = event_loop.run_app(&mut runner).map_err(|err| ProjectError::new("GraphicsInitFailed", err.to_string()));
     end_player_session(&mut runner.app);
-    match result.err().or(runner.error) {
-        Some(err) => publish_failure(&mut runner.reporter, ProjectError::new("GraphicsInitFailed", err)),
-        None => Ok(()),
-    }
+    runner.reporter.finish_window(runner.error.map_or(result, Err))
 }
 
 // Keep the title bar and taskbar accessible on laptop displays. An explicit

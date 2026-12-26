@@ -10,12 +10,28 @@ use parking_lot::Mutex;
 use std::{collections::VecDeque, sync::Arc};
 use winit::{event::WindowEvent, event_loop::{ActiveEventLoop, EventLoopProxy}, window::{Window, WindowId}};
 
-use crate::{EditorState, EditorUserEvent};
+use crate::{EditorState, EditorUserEvent, NativeEditorRunner};
 use super::{EditorScreenReader, Queued, host::Host};
 
 pub(crate) enum Event {
     Lifecycle(WindowId),
     Request(WindowId, u64, Queued),
+}
+
+impl NativeEditorRunner {
+    pub(crate) fn handle_screen_reader_event(&mut self, event: Event) {
+        let Some(window) = &self.window else { return; };
+        let id = match &event { Event::Lifecycle(id) | Event::Request(id, ..) => *id };
+        let Some(reader) = (if id == window.id() { self.screen_reader.as_mut() } else {
+            self.docks.by_id(id).and_then(|wid| self.docks.windows.get_mut(&wid)).map(|h| &mut h.reader)
+        }) else { return };
+        match event {
+            Event::Lifecycle(_) => reader.lifecycle(),
+            Event::Request(_, activation, request) => reader.queue(activation, request),
+        }
+        self.idle_settle_frames = 4;
+        window.request_redraw();
+    }
 }
 
 #[derive(Default)]

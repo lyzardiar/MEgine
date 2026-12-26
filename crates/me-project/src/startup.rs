@@ -119,6 +119,7 @@ pub struct StartupReporter {
     path: Option<PathBuf>,
     report: LaunchReport,
     activity: Option<SharedProjectLock>,
+    pending: Option<std::thread::JoinHandle<(Option<PathBuf>, Result<()>)>>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -131,6 +132,7 @@ impl StartupReporter {
         Ok(Self {
             path,
             activity: None,
+            pending: None,
             report: LaunchReport {
                 schema_version: SCHEMA_VERSION, pid: std::process::id(), role,
                 engine_version: ENGINE_VERSION.into(), build_id: BUILD_ID.into(),
@@ -158,16 +160,84 @@ impl StartupReporter {
         Ok(())
     }
 
-    pub fn ready(&mut self) -> Result<()> {
+    fn check_activity(&self) -> Result<()> {
         if self.requested() && self.activity.is_none() {
             return Err(ProjectError::new("InvalidLaunchReceipt", "Ready requires a project activity lock"));
         }
-        let ack = self.path.as_ref().filter(|_| std::env::var_os(HUB_READY_ACK).is_some_and(|value| value == "1"))
-            .map(|receipt| receipt.with_extension(HUB_READY_ACK_EXTENSION));
-        self.publish(None)?;
-        if let Some(ack) = ack {
-            // Keep the activity lock alive until Hub observes Ready, even for a one-shot headless run.
-            let deadline = Instant::now() + Duration::from_secs(30);
+        Ok(())
+    }
+
+    fn ack_timeout() -> Option<Duration> {
+        std::env::var_os(HUB_READY_ACK).is_some_and(|value| value == "1").then_some(Duration::from_secs(30))
+    }
+
+    /// One-shot commands must keep the project lock until Hub has observed the receipt.
+    pub fn ready(&mut self) -> Result<()> {
+        if !self.requested() { return Ok(()); }
+        self.check_activity()?;
+        Self::publish_ready(&mut self.path, &mut self.report, Self::ack_timeout())
+    }
+
+    /// Publish once after Present. Only a failed handshake needs to wake the event loop.
+    pub fn window_ready(&mut self, on_error: impl FnOnce() + Send + 'static) -> Result<()> {
+        self.start_window_ready(Self::ack_timeout(), on_error)
+    }
+
+    fn start_window_ready(&mut self, timeout: Option<Duration>, on_error: impl FnOnce() + Send + 'static) -> Result<()> {
+        let Some(destination) = &self.path else { return Ok(()); };
+        self.check_activity()?;
+        let mut path = self.path.clone();
+        let mut report = self.report.clone();
+        let worker = std::thread::Builder::new().name("hub-ready".into()).spawn(move || {
+            let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| Self::publish_ready(&mut path, &mut report, timeout)))
+                .unwrap_or_else(|_| Err(ProjectError::new("WriteFailed", "Hub Ready worker panicked")));
+            if result.is_err() { on_error(); }
+            (path, result)
+        }).map_err(|err| ProjectError::at("WriteFailed", destination, err))?;
+        self.pending = Some(worker);
+        self.path = None;
+        Ok(())
+    }
+
+    /// Call after run_app, including a close immediately after the first Present.
+    pub fn finish_window(&mut self, window: Result<()>) -> Result<()> {
+        let ready = self.pending.take().map_or(Ok(()), |worker| {
+            let (path, result) = worker.join().map_err(|_| ProjectError::new("WriteFailed", "Hub Ready worker stopped unexpectedly"))?;
+            self.path = path;
+            result
+        });
+        let result = window.and(ready);
+        if let Err(error) = &result && let Err(report_error) = self.failed(error) { eprintln!("{report_error}"); }
+        result
+    }
+
+    pub fn failed(&mut self, error: &ProjectError) -> Result<()> {
+        let Some(path) = &self.path else { return Ok(()); };
+        self.report.status = LaunchStatus::Failed;
+        self.report.error_code = Some(error.code.clone());
+        self.report.message = Some(error.message.clone());
+        atomic_ron(path, &self.report, false)?;
+        self.path = None;
+        Ok(())
+    }
+
+    fn publish_ready(path: &mut Option<PathBuf>, report: &mut LaunchReport, timeout: Option<Duration>) -> Result<()> {
+        let Some(destination) = path.as_ref() else { return Ok(()); };
+        report.status = LaunchStatus::Ready;
+        report.error_code = None;
+        report.message = None;
+        let parent = destination.parent().ok_or_else(|| ProjectError::at("WriteFailed", destination, "missing receipt directory"))?;
+        let stage = crate::StagingDir::new(parent)?;
+        let temporary = stage.path().join("data.ron");
+        let text = ron::ser::to_string_pretty(report, ron::ser::PrettyConfig::default())
+            .map_err(|err| ProjectError::at("WriteFailed", destination, err))?;
+        std::fs::write(&temporary, text).and_then(|()| crate::rename_exclusive(&temporary, destination))
+            .map_err(|err| ProjectError::at("WriteFailed", destination, err))?;
+        let ack = timeout.map(|limit| (destination.with_extension(HUB_READY_ACK_EXTENSION), limit));
+        *path = None;
+        drop(stage);
+        if let Some((ack, limit)) = ack {
+            let deadline = Instant::now() + limit;
             while !ack.is_file() {
                 if Instant::now() >= deadline {
                     return Err(ProjectError::at("StartupTimeout", &ack, "Hub did not acknowledge Ready"));
@@ -177,32 +247,6 @@ impl StartupReporter {
         }
         Ok(())
     }
-
-    pub fn failed(&mut self, error: &ProjectError) -> Result<()> { self.publish(Some(error)) }
-
-    fn publish(&mut self, error: Option<&ProjectError>) -> Result<()> {
-        let Some(path) = &self.path else { return Ok(()); };
-        if let Some(error) = error {
-            self.report.status = LaunchStatus::Failed;
-            self.report.error_code = Some(error.code.clone());
-            self.report.message = Some(error.message.clone());
-            atomic_ron(path, &self.report, false)?;
-        } else {
-            self.report.status = LaunchStatus::Ready;
-            self.report.error_code = None;
-            self.report.message = None;
-            // Ready is a live handshake. Publish the complete file without making the first frame wait for a disk flush.
-            let parent = path.parent().ok_or_else(|| ProjectError::at("WriteFailed", path, "missing receipt directory"))?;
-            let stage = crate::StagingDir::new(parent)?;
-            let temporary = stage.path().join("data.ron");
-            let text = ron::ser::to_string_pretty(&self.report, ron::ser::PrettyConfig::default())
-                .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
-            std::fs::write(&temporary, text).and_then(|()| crate::rename_exclusive(&temporary, path))
-                .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
-        }
-        self.path = None;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -210,6 +254,89 @@ mod tests {
     use super::*;
     use crate::{StagingDir, active_lock::{CacheLockState, ExclusiveProjectLock, probe_active_sessions}};
     use std::fs;
+
+    #[test]
+    fn window_ready_needs_a_receipt_and_activity_before_spawning() {
+        let unused = || panic!("no handshake should have started");
+        let mut direct = StartupReporter::new(None, Role::Editor, Path::new("."), None).unwrap();
+        direct.window_ready(unused).unwrap();
+        assert!(direct.pending.is_none());
+        direct.finish_window(Ok(())).unwrap();
+
+        let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let receipt = fixture.path().join("result.ron");
+        let mut hub = StartupReporter::new(Some(receipt.clone()), Role::Player, fixture.path(), None).unwrap();
+        let err = hub.window_ready(unused).unwrap_err();
+        assert_eq!(err.code, "InvalidLaunchReceipt");
+        assert!(hub.requested() && hub.pending.is_none());
+        assert_eq!(hub.finish_window(Err(err)).unwrap_err().code, "InvalidLaunchReceipt");
+        let report: LaunchReport = ron::from_str(&fs::read_to_string(receipt).unwrap()).unwrap();
+        assert_eq!(report.status, LaunchStatus::Failed);
+        assert_eq!(report.error_code.as_deref(), Some("InvalidLaunchReceipt"));
+    }
+
+    #[test]
+    fn window_ready_returns_before_ack_and_waits_on_early_close() {
+        for role in [Role::Editor, Role::Player] {
+            let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+            let root = fixture.path().canonicalize().unwrap();
+            let receipt = root.join("result.ron");
+            let mut reporter = StartupReporter::new(Some(receipt.clone()), role, &root, None).unwrap();
+            reporter.acquire_project_activity(&root).unwrap();
+            reporter.start_window_ready(Some(Duration::from_secs(5)), || panic!("unexpected failure")).unwrap();
+            assert!(!reporter.requested());
+            reporter.window_ready(|| panic!("duplicate worker")).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(3);
+            while !receipt.is_file() && Instant::now() < deadline { std::thread::sleep(Duration::from_millis(1)); }
+            let report: LaunchReport = ron::from_str(&fs::read_to_string(&receipt).unwrap()).unwrap();
+            assert_eq!((report.role, report.status), (role, LaunchStatus::Ready));
+            assert!(!reporter.pending.as_ref().unwrap().is_finished());
+            let close = std::thread::spawn(move || reporter.finish_window(Ok(())));
+            let maintenance = || ExclusiveProjectLock::acquire(&root, ActiveRole::Hub, "Clean", None);
+            assert_eq!(maintenance().err().unwrap().code, "CacheInUse");
+            fs::write(receipt.with_extension(HUB_READY_ACK_EXTENSION), []).unwrap();
+            close.join().unwrap().unwrap();
+            assert!(maintenance().is_ok());
+        }
+    }
+
+    #[test]
+    fn window_ack_timeout_notifies_once_without_overwriting_ready() {
+        let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let receipt = root.join("result.ron");
+        let mut reporter = StartupReporter::new(Some(receipt.clone()), Role::Editor, &root, None).unwrap();
+        reporter.acquire_project_activity(&root).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        reporter.start_window_ready(Some(Duration::ZERO), move || tx.send(()).unwrap()).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        let ready = fs::read_to_string(&receipt).unwrap();
+        assert_eq!(reporter.finish_window(Ok(())).unwrap_err().code, "StartupTimeout");
+        assert!(!reporter.requested());
+        assert_eq!(ron::from_str::<LaunchReport>(&ready).unwrap().status, LaunchStatus::Ready);
+        assert_eq!(fs::read_to_string(receipt).unwrap(), ready);
+        assert!(rx.try_recv().is_err());
+    }
+
+    #[test]
+    fn window_publication_failure_restores_path_and_preserves_first_error() {
+        let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let receipt = root.join("result.ron");
+        let mut reporter = StartupReporter::new(Some(receipt.clone()), Role::Player, &root, None).unwrap();
+        reporter.acquire_project_activity(&root).unwrap();
+        fs::write(&receipt, "previous").unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        reporter.start_window_ready(None, move || tx.send(()).unwrap()).unwrap();
+        rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(fs::read_to_string(&receipt).unwrap(), "previous");
+        fs::remove_file(&receipt).unwrap();
+        let window_error = ProjectError::new("GraphicsInitFailed", "window closed");
+        assert_eq!(reporter.finish_window(Err(window_error)).unwrap_err().code, "GraphicsInitFailed");
+        let failed: LaunchReport = ron::from_str(&fs::read_to_string(receipt).unwrap()).unwrap();
+        assert_eq!(failed.status, LaunchStatus::Failed);
+        assert_eq!(failed.error_code.as_deref(), Some("GraphicsInitFailed"));
+    }
 
     #[cfg(windows)]
     #[test]

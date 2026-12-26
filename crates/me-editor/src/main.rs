@@ -312,6 +312,7 @@ pub(crate) fn gpu_label(gpu: &GpuDevice) -> String {
 }
 
 enum EditorUserEvent {
+    StartupFailed,
     #[cfg(windows)]
     ScreenReader(screen_reader::windows::Event),
 }
@@ -320,7 +321,6 @@ struct NativeEditorRunner {
     docks: native_dock::Hosts,
     #[cfg(windows)]
     screen_reader: Option<screen_reader::windows::WindowScreenReader>,
-    #[cfg(windows)]
     event_proxy: winit::event_loop::EventLoopProxy<EditorUserEvent>,
     disable_timestamp_query: bool,
     app: App,
@@ -375,8 +375,7 @@ impl NativeEditorRunner {
             || s.tools.frame_dbg.status == tool_state::frame_debugger_actions::Status::Armed
     }
     fn fail_startup(&mut self, event_loop: &ActiveEventLoop, error: me_project::ProjectError) {
-        if let Err(report_error) = self.startup_reporter.failed(&error) { eprintln!("{report_error}"); }
-        self.startup_error = Some(error);
+        self.startup_error.get_or_insert(error);
         event_loop.exit();
     }
 }
@@ -501,21 +500,12 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         }
         self.dispatch_native_window(event_loop, id, event);
     }
-    #[cfg(windows)]
-    fn user_event(&mut self, _: &ActiveEventLoop, event: EditorUserEvent) {
-        use screen_reader::windows::Event;
-        let EditorUserEvent::ScreenReader(event) = event;
-        let Some(window) = &self.window else { return; };
-        let id = match &event { Event::Lifecycle(id) | Event::Request(id, ..) => *id };
-        let Some(reader) = (if id == window.id() { self.screen_reader.as_mut() } else {
-            self.docks.by_id(id).and_then(|wid| self.docks.windows.get_mut(&wid)).map(|h| &mut h.reader)
-        }) else { return };
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: EditorUserEvent) {
         match event {
-            Event::Lifecycle(_) => reader.lifecycle(),
-            Event::Request(_, activation, request) => reader.queue(activation, request),
+            EditorUserEvent::StartupFailed => event_loop.exit(),
+            #[cfg(windows)]
+            EditorUserEvent::ScreenReader(event) => self.handle_screen_reader_event(event),
         }
-        self.idle_settle_frames = 4;
-        window.request_redraw();
     }
 }
 
@@ -855,8 +845,11 @@ impl NativeEditorRunner {
                         let (primary_time, presented) = native_dock::present_frames(gpu, primary, self.window.as_ref().map(|window| window.id()), dock_frames, self.window_capture.as_mut(), frame_timing.as_mut());
                         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Present, presented); }
                         if let Some(timing) = &mut frame_timing { timing.present_finished = Some(presented); }
-                        if let Err(err) = self.startup_reporter.ready() {
-                            return self.fail_startup(event_loop, err);
+                        if self.startup_reporter.requested() {
+                            let proxy = self.event_proxy.clone();
+                            if let Err(err) = self.startup_reporter.window_ready(move || { let _ = proxy.send_event(EditorUserEvent::StartupFailed); }) {
+                                return self.fail_startup(event_loop, err);
+                            }
                         }
                         if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.startup_finished = Some(Instant::now()); }
                         me_base::new_profiler_frame();
@@ -963,7 +956,6 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         docks: Default::default(),
         #[cfg(windows)]
         screen_reader: None,
-        #[cfg(windows)]
         event_proxy: event_loop.create_proxy(),
         app,
         startup_scene,
@@ -995,6 +987,6 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         wake_deadline: None,
         play_advanced_this_batch: false,
     };
-    event_loop.run_app(&mut runner).map_err(|err| me_project::ProjectError::new("GraphicsInitFailed", err.to_string()))?;
-    runner.startup_error.map_or(Ok(()), Err)
+    let result = event_loop.run_app(&mut runner).map_err(|err| me_project::ProjectError::new("GraphicsInitFailed", err.to_string()));
+    runner.startup_reporter.finish_window(runner.startup_error.take().map_or(result, Err))
 }
