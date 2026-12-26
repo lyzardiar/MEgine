@@ -84,15 +84,23 @@ fn hierarchy_navigation_pointer_folds_and_frames_selected_descendant() {
 
 #[test]
 fn hierarchy_navigation_arrows_use_new_expansion_before_redraw() {
+    use me_ecs::SiblingOrdinal;
+
     let mut editor = Editor::new();
-    let root = editor.node("Root", None, 0);
+    let last = editor.node("Last root", None, 3);
     let tail = editor.node("Next root", None, 3);
-    let late = editor.node("Later child", Some(root), 1);
+    let root = editor.node("Root", None, 0);
+    let late = editor.node("Later child", Some(root), 0);
     let early = editor.node("First child", Some(root), 0);
+    let peer = editor.node("Equal-order child", Some(root), 0);
     let grandchild = editor.node("Grandchild", Some(early), 0);
+    for (entity, ordinal) in [(last, 2), (tail, 1), (late, 1), (early, 0), (peer, 1)] {
+        editor.app.world.entity_mut(entity).insert(SiblingOrdinal(ordinal));
+    }
+    let expanded = [root, early, grandchild, late, peer, tail, last];
     let tree = pane(&mut editor, 8);
     editor.click(&tree, &row(root), MouseButton::Left);
-    assert_order(&editor, &[root, early, grandchild, late, tail]);
+    assert_order(&editor, &expanded);
 
     editor.key(KeyCode::ArrowLeft, Mods::empty());
     editor.key(KeyCode::ArrowDown, Mods::empty());
@@ -100,20 +108,22 @@ fn hierarchy_navigation_arrows_use_new_expansion_before_redraw() {
     editor.key(KeyCode::ArrowUp, Mods::empty());
     assert_eq!(editor.state.selected, Some(root));
     pane(&mut editor, 8);
-    assert_order(&editor, &[root, tail]);
+    assert_order(&editor, &[root, tail, last]);
 
     editor.key(KeyCode::ArrowRight, Mods::empty());
     editor.key(KeyCode::ArrowDown, Mods::SHIFT);
     assert_eq!(editor.state.selected_entities(), &[root, early]);
     editor.key(KeyCode::ArrowDown, Mods::empty());
     assert_eq!(editor.state.selected, Some(grandchild));
-    editor.key(KeyCode::ArrowUp, Mods::empty());
-    assert_eq!(editor.state.selected, Some(early));
-    editor.key(KeyCode::ArrowUp, Mods::empty());
-    editor.key(KeyCode::ArrowUp, Mods::empty());
-    assert_eq!(editor.state.selected, Some(root));
+    for (key, expected) in [
+        (KeyCode::ArrowDown, late), (KeyCode::ArrowDown, peer), (KeyCode::ArrowUp, late),
+        (KeyCode::ArrowUp, grandchild), (KeyCode::ArrowUp, early), (KeyCode::ArrowUp, root), (KeyCode::ArrowUp, root),
+    ] {
+        editor.key(key, Mods::empty());
+        assert_eq!(editor.state.selected, Some(expected));
+    }
     let tree = pane(&mut editor, 8);
-    assert_order(&editor, &[root, early, grandchild, late, tail]);
+    assert_order(&editor, &expanded);
 
     editor.click(&tree, "Fold_SceneRoot", MouseButton::Left);
     editor.key(KeyCode::ArrowDown, Mods::empty());
