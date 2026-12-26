@@ -109,6 +109,9 @@ wgpu-core = { path = "third_party/wgpu-core" }
 lto = "thin"
 codegen-units = 16
 
+[profile.dev]
+debug = "line-tables-only"
+
 # Keep debug builds snappy when decoding large ORCA GLB/JPEG/PNG/HDR assets.
 [profile.dev.package.me-asset]
 opt-level = 2
