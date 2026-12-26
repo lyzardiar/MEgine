@@ -1,0 +1,135 @@
+use std::fs::{self, File};
+use std::io::{self, Write};
+use std::path::Path;
+
+pub(super) fn write(path: &Path, chunks: &[&[u8]]) -> Option<()> {
+    let parent = path.parent()?;
+    fs::create_dir_all(parent).ok()?;
+    #[cfg(windows)]
+    let _reservation = windows::reserve(parent, chunks)?;
+    let temporary = parent.join(format!(".cache-{}.tmp", me_project::unique_id().ok()?));
+    write_then_publish(&temporary, path, |file| {
+        for chunk in chunks { file.write_all(chunk)?; }
+        Ok(())
+    }).ok()
+}
+
+fn write_then_publish(temporary: &Path, target: &Path, write: impl FnOnce(&mut File) -> io::Result<()>) -> io::Result<()> {
+    let mut file = File::create_new(temporary)?;
+    let written = write(&mut file);
+    drop(file);
+    let published = written.and_then(|()| fs::rename(temporary, target));
+    if published.is_err() { let _ = fs::remove_file(temporary); }
+    published
+}
+
+#[cfg(all(test, windows))]
+std::thread_local! {
+    static TEST_AVAILABLE_BYTES: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(all(test, windows))]
+pub(super) fn test_available_bytes(bytes: u64) -> impl Drop {
+    struct Restore(Option<u64>);
+    impl Drop for Restore {
+        fn drop(&mut self) { TEST_AVAILABLE_BYTES.set(self.0); }
+    }
+    Restore(TEST_AVAILABLE_BYTES.replace(Some(bytes)))
+}
+
+#[cfg(windows)]
+mod windows {
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+    use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    const MIN_FREE_BYTES: u64 = 256 * 1024 * 1024;
+    static RESERVED_BYTES: AtomicU64 = AtomicU64::new(0);
+
+    pub(super) struct Reservation<'a> {
+        reserved: &'a AtomicU64,
+        size: u64,
+    }
+
+    impl Drop for Reservation<'_> {
+        fn drop(&mut self) { self.reserved.fetch_sub(self.size, Ordering::Relaxed); }
+    }
+
+    pub(super) fn reserve(parent: &Path, chunks: &[&[u8]]) -> Option<Reservation<'static>> {
+        let size = chunks.iter().try_fold(0u64, |total, chunk| total.checked_add(chunk.len() as u64))?;
+        reserve_bytes(&RESERVED_BYTES, size, || available_bytes(parent))
+    }
+
+    fn reserve_bytes(reserved: &AtomicU64, size: u64, available: impl FnOnce() -> Option<u64>) -> Option<Reservation<'_>> {
+        // Count in-flight writes before checking free space. A process-wide counter also covers volume aliases.
+        let previous = reserved.try_update(Ordering::Relaxed, Ordering::Relaxed, |total| total.checked_add(size)).ok()?;
+        let reservation = Reservation { reserved, size };
+        let required = MIN_FREE_BYTES.checked_add(previous)?.checked_add(size)?;
+        if available()? < required { return None; }
+        Some(reservation)
+    }
+
+    fn available_bytes(parent: &Path) -> Option<u64> {
+        #[cfg(test)]
+        if let Some(bytes) = super::TEST_AVAILABLE_BYTES.get() { return Some(bytes); }
+        let directory = parent.canonicalize().ok()?;
+        let mut wide: Vec<u16> = directory.as_os_str().encode_wide().collect();
+        if wide.last() != Some(&(b'\\' as u16)) { wide.push(b'\\' as u16); }
+        wide.push(0);
+        let mut available = 0;
+        // SAFETY: wide is NUL-terminated and available is valid for the API's u64 output.
+        let result = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, null_mut(), null_mut()) };
+        (result != 0).then_some(available)
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn reservation_rejects_low_space_and_accounts_for_in_flight_writes() {
+        let reserved = AtomicU64::new(0);
+        let enough = MIN_FREE_BYTES + 128;
+        assert!(reserve_bytes(&reserved, 128, || Some(enough - 1)).is_none());
+        assert!(reserve_bytes(&reserved, 128, || None).is_none());
+        assert!(reserve_bytes(&reserved, u64::MAX, || unreachable!()).is_none());
+        let first = reserve_bytes(&reserved, 128, || Some(enough)).unwrap();
+        assert!(reserve_bytes(&reserved, u64::MAX, || unreachable!()).is_none());
+        std::thread::scope(|scope| {
+            let second = scope.spawn(|| {
+                assert!(reserve_bytes(&reserved, 1, || Some(enough)).is_none());
+                reserve_bytes(&reserved, 1, || Some(enough + 1)).unwrap()
+            }).join().unwrap();
+            drop(first);
+            assert!(reserve_bytes(&reserved, 128, || Some(enough)).is_none());
+            drop(second);
+        });
+        assert!(reserve_bytes(&reserved, 128, || Some(enough)).is_some());
+        assert_eq!(reserved.load(Ordering::Relaxed), 0);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn partial_write_failure_preserves_the_target_and_removes_its_temp() {
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let target = stage.path().join("entry.bin");
+        let temporary = stage.path().join(".our.tmp");
+        let unrelated = stage.path().join(".other.tmp");
+        fs::write(&target, b"existing cache").unwrap();
+        fs::write(&unrelated, b"other writer").unwrap();
+
+        let result = write_then_publish(&temporary, &target, |file| {
+            file.write_all(b"incomplete")?;
+            Err(io::Error::other("injected write failure"))
+        });
+        assert!(result.is_err());
+        assert!(!temporary.exists());
+        assert_eq!(fs::read(target).unwrap(), b"existing cache");
+        assert_eq!(fs::read(unrelated).unwrap(), b"other writer");
+    }
+}

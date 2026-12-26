@@ -15,6 +15,8 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock, Weak};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+mod cache_write;
+
 const MESH_MAGIC: &[u8; 8] = b"MEMSH004";
 const TEX_MAGIC: &[u8; 8] = b"METEX005";
 const HDR_MAGIC: &[u8; 8] = b"MEHDR005";
@@ -136,16 +138,6 @@ fn fast_meta_hash(path: &Path, tag: &str) -> String {
     hex.as_str()[..24].to_owned()
 }
 
-fn write_atomic(target: &Path, bytes: &[u8]) {
-    if let Some(parent) = target.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let tmp = target.with_extension("tmp");
-    if std::fs::write(&tmp, bytes).is_ok() {
-        let _ = std::fs::rename(&tmp, target);
-    }
-}
-
 /// Load a cooked mesh from the fast uncompressed binary cache, or cook & cache it on miss.
 pub fn load_or_cook_mesh_fast(cache_root: &Path, glb_path: &Path) -> Option<CookedMesh> {
     let key = fast_meta_hash(glb_path, "mesh_v5_welded_ogl");
@@ -154,7 +146,7 @@ pub fn load_or_cook_mesh_fast(cache_root: &Path, glb_path: &Path) -> Option<Cook
         return Some(mesh);
     }
     let mesh = cook_gltf_mesh_uncached(glb_path).ok()?;
-    write_fast_mesh(&cache_path, &mesh);
+    let _ = write_fast_mesh(&cache_path, &mesh);
     Some(mesh)
 }
 
@@ -187,26 +179,14 @@ fn read_fast_mesh(path: &Path) -> Option<CookedMesh> {
     })
 }
 
-fn write_fast_mesh(path: &Path, mesh: &CookedMesh) {
-    let vb = bytemuck::cast_slice(&mesh.vertices);
-    let ib = bytemuck::cast_slice(&mesh.indices);
-    let mut out = Vec::with_capacity(56 + vb.len() + ib.len());
-    out.extend_from_slice(MESH_MAGIC);
-    out.extend_from_slice(&(mesh.vertices.len() as u32).to_le_bytes());
-    out.extend_from_slice(&(mesh.indices.len() as u32).to_le_bytes());
-    for f in mesh.aabb_min {
-        out.extend_from_slice(&f.to_le_bytes());
-    }
-    for f in mesh.aabb_max {
-        out.extend_from_slice(&f.to_le_bytes());
-    }
-    for f in mesh.sphere_center {
-        out.extend_from_slice(&f.to_le_bytes());
-    }
-    out.extend_from_slice(&mesh.sphere_radius.to_le_bytes());
-    out.extend_from_slice(vb);
-    out.extend_from_slice(ib);
-    write_atomic(path, &out);
+fn write_fast_mesh(path: &Path, mesh: &CookedMesh) -> Option<()> {
+    let mut header = [0u8; 56];
+    header[..8].copy_from_slice(MESH_MAGIC);
+    header[8..12].copy_from_slice(&u32::try_from(mesh.vertices.len()).ok()?.to_le_bytes());
+    header[12..16].copy_from_slice(&u32::try_from(mesh.indices.len()).ok()?.to_le_bytes());
+    let bounds = mesh.aabb_min.into_iter().chain(mesh.aabb_max).chain(mesh.sphere_center).chain([mesh.sphere_radius]);
+    for (out, value) in header[16..].chunks_exact_mut(4).zip(bounds) { out.copy_from_slice(&value.to_le_bytes()); }
+    cache_write::write(path, &[&header, bytemuck::cast_slice(&mesh.vertices), bytemuck::cast_slice(&mesh.indices)])
 }
 
 /// Load a pre-resized & pre-mipmapped RGBA8 texture blob from fast disk cache, or decode,
@@ -256,18 +236,8 @@ fn read_fast_texture(path: &Path, target_size: u32, expected: usize) -> Option<V
 }
 
 fn write_fast_texture(path: &Path, target_size: u32, blob: &[u8]) -> Option<()> {
-    use std::io::Write;
-
     let header = fast_texture_header(target_size, blob.len())?;
-    let parent = path.parent()?;
-    std::fs::create_dir_all(parent).ok()?;
-    let temporary = parent.join(format!(".texture-{}.tmp", me_project::unique_id().ok()?));
-    let mut file = std::fs::File::create_new(&temporary).ok()?;
-    let written = file.write_all(&header).and_then(|()| file.write_all(blob));
-    drop(file);
-    let published = written.and_then(|()| std::fs::rename(&temporary, path));
-    if published.is_err() { let _ = std::fs::remove_file(temporary); }
-    published.ok()
+    cache_write::write(path, &[&header, blob])
 }
 
 fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str, sun_exclusion: Option<([f32; 2], f32)>) -> PathBuf {
@@ -284,18 +254,10 @@ fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str, sun_exclusion: 
 }
 
 fn write_hdr_cache(path: &Path, blob: &[u8]) -> Option<()> {
-    use std::io::Write;
-
-    let parent = path.parent()?;
-    std::fs::create_dir_all(parent).ok()?;
-    let scratch = me_project::StagingDir::new(parent).ok()?;
-    let temporary = scratch.path().join("hdr.bin");
-    let mut file = std::fs::File::create_new(&temporary).ok()?;
-    file.write_all(HDR_MAGIC).ok()?;
-    file.write_all(&(blob.len() as u32).to_le_bytes()).ok()?;
-    file.write_all(blob).ok()?;
-    drop(file);
-    std::fs::rename(temporary, path).ok()
+    let mut header = [0u8; 12];
+    header[..8].copy_from_slice(HDR_MAGIC);
+    header[8..].copy_from_slice(&u32::try_from(blob.len()).ok()?.to_le_bytes());
+    cache_write::write(path, &[&header, blob])
 }
 
 /// Load a pre-convolved `Rgba16Float` HDRI pyramid from disk cache, or decode and prepare it.
@@ -356,6 +318,8 @@ mod tests {
 
     #[test]
     fn prepared_texture_cache_invalidates_only_previous_srgb_resizes() {
+        #[cfg(windows)]
+        let _space = cache_write::test_available_bytes(u64::MAX);
         let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
         fs::create_dir_all(&artifacts).unwrap();
         let stage = me_project::StagingDir::new(&artifacts).unwrap();
@@ -391,6 +355,8 @@ mod tests {
 
     #[test]
     fn hdr_cache_invalidates_same_size_same_mtime_replacement() {
+        #[cfg(windows)]
+        let _space = cache_write::test_available_bytes(u64::MAX);
         let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
         fs::create_dir_all(&artifacts).unwrap();
         let stage = me_project::StagingDir::new(&artifacts).unwrap();
@@ -425,6 +391,28 @@ mod tests {
         assert_eq!(replaced.len(), original.len());
         assert_eq!(replaced.modified().unwrap(), original.modified().unwrap());
         assert!(load_or_prepare_hdr_f16(&cache, &hdr, mode, |_, _, _| {}).is_none(), "invalid replacement reused the old HDR");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn low_disk_space_returns_prepared_texture_and_preserves_cache_file() {
+        let _space = cache_write::test_available_bytes(0);
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let texture = stage.path().join("source.png");
+        let cache_root = stage.path().join("cache");
+        let cache = cache_root.join("fast_v4");
+        let pixels = [10, 20, 30, 255];
+        image::save_buffer(&texture, &pixels, 1, 1, image::ColorType::Rgba8).unwrap();
+        let key = fast_meta_hash(&texture, "tex_v5_1_0_0");
+        let path = cache.join(format!("t_{key}.bin"));
+        fs::create_dir_all(&cache).unwrap();
+        fs::write(&path, b"existing cache").unwrap();
+
+        assert_eq!(load_or_prepare_tex_mips(&cache_root, &texture, 1, false, false).unwrap(), pixels);
+        assert_eq!(fs::read(path).unwrap(), b"existing cache");
+        assert_eq!(fs::read_dir(cache).unwrap().count(), 1);
     }
 
     #[test]
