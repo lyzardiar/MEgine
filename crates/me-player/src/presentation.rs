@@ -314,6 +314,7 @@ impl Presentation {
     }
 
     pub(crate) fn advance_scene_with(&mut self, app: &mut App, after_warmup: impl FnOnce() -> Result<(), String>) -> Result<bool, String> {
+        let main_environment = app.world.resource::<ExtractedScene>().env;
         let mut prepared = None;
         let change = crate::scene_switch::advance_with(&mut app.world, |scratch, project| {
             let staged = self.stage_scene(scratch, project)?;
@@ -327,6 +328,8 @@ impl Presentation {
             self.restore_project_environment(app);
             me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
         } else {
+            // Additive unload clears the extracted snapshot along with the removed draws.
+            app.world.resource_mut::<ExtractedScene>().env = main_environment;
             me_scene::skinning_3d::sync_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer));
         }
         self.mesh_textures.apply(&mut app.world);
