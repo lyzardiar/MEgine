@@ -255,7 +255,7 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
     )).id();
     let mut rest = extracted(&mut app);
     rest.pipeline.additional_light_shadows = true;
-    rest.point_lights = vec![ExtractedPointLight { position: Vec3::new(1.0, 5.0, 2.5), color: Vec3::ONE, intensity: 6.0, range: 9.0 }];
+    rest.point_lights = vec![ExtractedPointLight { position: Vec3::new(1.0, 5.0, 2.5), color: Vec3::ONE, intensity: 7.0, range: 9.0 }];
     let (f0, d0, _) = capture(&rest, &mut renderer, "f0");
     let pick = |app: &mut App, renderer: &SceneRenderer, x, y| {
         let ray = me_ecs::Ray3 { origin: Vec3::new(x, y, 3.0), direction: Vec3::NEG_Z };
@@ -406,7 +406,7 @@ fn gpu_skinning_3d_shared_geometry_followed_by_forward_depth_wire_and_shadows() 
 
     debug_scene = bent.clone();
     debug_scene.point_lights = (0..8).map(|i| ExtractedPointLight {
-        position: Vec3::new(i as f32 - 3.0, 5.0, 2.5), color: Vec3::ONE, intensity: 6.0, range: 9.0,
+        position: Vec3::new(i as f32 - 3.0, 5.0, 2.5), color: Vec3::ONE, intensity: 7.0, range: 9.0,
     }).collect();
     let (_, _, events) = capture(&debug_scene, &mut renderer, "f30-eight-local-lights");
     for i in 0..8 {

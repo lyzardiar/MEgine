@@ -702,7 +702,7 @@ fn sun_only_viewports_preserve_untouched_scene_shadow_depth() {
     scene.pipeline.main_light_shadow_resolution = ShadowResolution::Res2048;
     scene.pipeline.additional_light_shadows = true;
     scene.point_lights = vec![ExtractedPointLight {
-        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0,
+        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 7.0,
     }];
     let mut preview = ExtractedScene::material_preview(None, 1.5);
     let preview_model = preview.draws[0].model;
@@ -757,7 +757,7 @@ fn static_shadows_reuse_only_live_unchanged_depth_views() {
     let mut scene = ExtractedScene::material_preview(None, 1.5);
     scene.pipeline.additional_light_shadows = true;
     scene.point_lights = vec![ExtractedPointLight {
-        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0,
+        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 7.0,
     }];
     let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
         let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
