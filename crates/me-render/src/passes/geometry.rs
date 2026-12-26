@@ -100,6 +100,7 @@ impl ShadowPassNode {
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
         let view_base = layer.map_or(0, |slot| MAX_CSM_CASCADES + slot as usize * LOCAL_SHADOW_FACES);
+        let point = layer.is_some() && vp_bufs.len() == LOCAL_SHADOW_FACES;
         'views: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
                 &self.bind_group_cache, ctx.gpu, &self.pipelines.shadow_bgl, vp_buf, &self.pipelines.objects_buf,
@@ -117,12 +118,21 @@ impl ShadowPassNode {
             let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then_some(p.cast_shadows == 2 || p.double_sided);
             for (pkt, count, want_two_sided) in mesh_runs(&self.draws, variant) {
                 let skinned = pkt.skin_mesh.is_some();
-                let variants = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
-                let pipeline = &variants[usize::from(skinned)];
-                if current != Some((want_two_sided, skinned)) {
-                    pass.set_pipeline(&pipeline.raw);
-                    current = Some((want_two_sided, skinned));
-                }
+                let state = (want_two_sided, skinned);
+                let pipeline = match current {
+                    Some((previous, pipeline)) if previous == state => pipeline,
+                    _ => {
+                        let pipeline = if point {
+                            self.pipelines.point_shadow_pipeline(ctx.gpu, want_two_sided, skinned)
+                        } else {
+                            let variants = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
+                            &variants[usize::from(skinned)]
+                        };
+                        pass.set_pipeline(&pipeline.raw);
+                        current = Some((state, pipeline));
+                        pipeline
+                    }
+                };
                 let alloc = pkt.mesh;
                 bind_mesh_streams(&mut pass, &self.mega, pkt, alloc);
                 drew = true;

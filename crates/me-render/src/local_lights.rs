@@ -157,7 +157,7 @@ impl LocalLight<'_> {
                     pos_range: light.position.extend(light.range).to_array(),
                     color_intensity: light.color.extend(light.intensity).to_array(),
                     dir_scale: [0.0, -1.0, 0.0, 0.0],
-                    offset_shadow: [1.0, slot, bias_scale, 0.0],
+                    offset_shadow: [1.0, slot, bias_scale, near * (far / (far - near))],
                 }
             }
             Self::Spot(spot) => {

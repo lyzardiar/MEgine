@@ -235,6 +235,7 @@ fn point_shadow_projection_scales_with_range_and_preserves_depth_offset() {
         let legacy = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, far) * view;
         let depth_delta = |matrix| depth(matrix, 1.0) - depth(matrix, 0.75);
         assert_eq!(packed.pos_range[3], range);
+        assert!((packed.offset_shadow[3] - near * far / (far - near)).abs() < 1e-6);
         assert!((packed.offset_shadow[2] - depth_delta(vp) / depth_delta(legacy)).abs() < 2e-5);
         if far >= 22.0 { assert_eq!(packed.offset_shadow[2], 1.0); }
     }

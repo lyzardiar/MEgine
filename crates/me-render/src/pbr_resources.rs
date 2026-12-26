@@ -109,9 +109,42 @@ fn mesh_vertex_layouts(skinned: bool) -> &'static [Option<wgpu::VertexBufferLayo
     &VERTEX_LAYOUTS[..1 + usize::from(skinned)]
 }
 
+fn make_shadow_pipeline(gpu: &GpuDevice, label: &'static str, shadow_pl: &wgpu::PipelineLayout, shadow_shader: &wgpu::ShaderModule, cull_mode: Option<wgpu::Face>, skinned: bool, slope_scale: f32) -> DebugPipeline {
+    DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(shadow_pl),
+        vertex: wgpu::VertexState {
+            module: shadow_shader,
+            entry_point: Some(if skinned { "vs_shadow_skinned" } else { "vs_shadow" }),
+            compilation_options: Default::default(),
+            buffers: mesh_vertex_layouts(skinned),
+        },
+        primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
+        depth_stencil: Some(wgpu::DepthStencilState {
+            format: wgpu::TextureFormat::Depth32Float,
+            depth_write_enabled: Some(true),
+            depth_compare: Some(wgpu::CompareFunction::Less),
+            stencil: Default::default(),
+            bias: wgpu::DepthBiasState { constant: 1, slope_scale, clamp: 0.0 },
+        }),
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shadow_shader,
+            entry_point: Some("fs_shadow"),
+            compilation_options: Default::default(),
+            targets: &[],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
 pub(crate) struct SharedPipelines {
     pub(crate) shadow_pipeline: [DebugPipeline; 2],
     pub(crate) shadow_double_sided_pipeline: [DebugPipeline; 2],
+    point_shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
+    shadow_pl: wgpu::PipelineLayout,
+    shadow_shader: wgpu::ShaderModule,
     pub(crate) pbr_pipeline: [DebugPipeline; 2],
     pub(crate) pbr_double_sided_pipeline: [DebugPipeline; 2],
     pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
@@ -147,6 +180,17 @@ pub(crate) struct SharedPipelines {
 }
 
 impl SharedPipelines {
+    pub(crate) fn point_shadow_pipeline(&self, gpu: &GpuDevice, two_sided: bool, skinned: bool) -> &DebugPipeline {
+        const LABELS: [[&str; 2]; 2] = [
+            ["me-render-point-shadow-pipe", "me-render-point-shadow-skinned-pipe"],
+            ["me-render-point-shadow-2s-pipe", "me-render-point-shadow-skinned-2s-pipe"],
+        ];
+        let (side, skin) = (usize::from(two_sided), usize::from(skinned));
+        self.point_shadow_pipelines[side][skin].get_or_init(|| {
+            make_shadow_pipeline(gpu, LABELS[side][skin], &self.shadow_pl, &self.shadow_shader, (!two_sided).then_some(wgpu::Face::Back), skinned, 0.0)
+        })
+    }
+
     pub(crate) fn msaa4x_pipelines(&self, gpu: &GpuDevice) -> &Msaa4xPipelines {
         self.msaa4x.get_or_init(|| Msaa4xPipelines::new(gpu, &self.pbr_bgl, PBR_FORWARD_WGSL))
     }
@@ -301,35 +345,7 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&shadow_bgl)],
             immediate_size: 0,
         });
-        let make_shadow_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>, skinned: bool| {
-            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: Some(&shadow_pl),
-                vertex: wgpu::VertexState {
-                    module: &shadow_shader,
-                    entry_point: Some(if skinned { "vs_shadow_skinned" } else { "vs_shadow" }),
-                    compilation_options: Default::default(),
-                    buffers: mesh_vertex_layouts(skinned),
-                },
-                primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(true),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: Default::default(),
-                    bias: wgpu::DepthBiasState { constant: 1, slope_scale: 1.25, clamp: 0.0 },
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &shadow_shader,
-                    entry_point: Some("fs_shadow"),
-                    compilation_options: Default::default(),
-                    targets: &[],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let make_shadow_pipe = |label, cull_mode, skinned| make_shadow_pipeline(gpu, label, &shadow_pl, &shadow_shader, cull_mode, skinned, 1.25);
         let shadow_pipeline = [
             make_shadow_pipe("me-render-shadow-pipe", Some(wgpu::Face::Back), false),
             make_shadow_pipe("me-render-shadow-skinned-pipe", Some(wgpu::Face::Back), true),
@@ -541,6 +557,7 @@ impl SharedPipelines {
 
         Self {
             shadow_pipeline, shadow_double_sided_pipeline,
+            point_shadow_pipelines: Default::default(), shadow_pl, shadow_shader,
             pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
             wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
             overdraw_pipelines: std::sync::OnceLock::new(),

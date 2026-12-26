@@ -1,5 +1,6 @@
 const INV_PI: f32 = 0.31830988618;
 const INV_TAU: f32 = 0.15915494309;
+const LOCAL_SHADOW_PLANE_EPSILON: f32 = 1.2e-7;
 
 struct FrameGlobals {
     view_proj: mat4x4<f32>,
@@ -391,9 +392,44 @@ fn local_shadow_pcf(slot: i32, uv: vec2<f32>, depth: f32, texel: f32) -> f32 {
     return sum * (1.0 / 9.0);
 }
 
-fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, light: GpuLocalLight) -> f32 {
+fn local_shadow_plane_weights(center: f32) -> vec4<f32> {
+    let d = vec4<f32>(0.0, 1.0, 2.0, 3.0) - center;
+    let zero = vec4<f32>(0.0);
+    return (max(1.0 - abs(d + 0.90), zero) + max(1.0 - abs(d), zero) + max(1.0 - abs(d - 0.90), zero)) * (1.0 / 3.0);
+}
+
+fn local_shadow_plane_gradient(vp_x: vec3<f32>, vp_y: vec3<f32>, normal: vec3<f32>, scale: f32) -> vec2<f32> {
+    return vec2<f32>(dot(vp_x, normal), -dot(vp_y, normal)) * (scale / dot(vp_x, vp_x));
+}
+
+fn local_shadow_plane_pcf(slot: i32, pixel: vec2<f32>, center: vec2<f32>, origin: vec2<f32>, side: f32, inv_width: f32, depth: f32, gradient: vec2<f32>) -> f32 {
+    // Merge the overlapping bilinear footprints. Center coordinates are exact at the atlas sizes.
+    let base = clamp(floor(center - 1.5) + 0.5, vec2<f32>(0.5), vec2<f32>(side - 3.5));
+    let wx = local_shadow_plane_weights(center.x - base.x);
+    let wy = local_shadow_plane_weights(center.y - base.y);
+    let offsets = vec4<f32>(0.0, 1.0, 2.0, 3.0);
+    let uv_x = (origin.x + base.x + offsets) * inv_width;
+    let uv_y = (origin.y + base.y + offsets) * inv_width;
+    let refs = vec4<f32>(depth + dot(gradient, base - pixel) - LOCAL_SHADOW_PLANE_EPSILON) + gradient.x * offsets;
+    var result = 0.0;
+    for (var y = 0; y < 4; y++) {
+        let weight = wy[y];
+        if (weight == 0.0) { continue; }
+        let ref_row = refs + gradient.y * f32(y);
+        let sampled = vec4<f32>(
+            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.x, uv_y[y]), slot, ref_row.x),
+            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.y, uv_y[y]), slot, ref_row.y),
+            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.z, uv_y[y]), slot, ref_row.z),
+            textureSampleCompareLevel(local_shadow_array, shadow_sampler, vec2<f32>(uv_x.w, uv_y[y]), slot, ref_row.w));
+        result += weight * dot(wx, sampled);
+    }
+    return result;
+}
+
+fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec3<f32>, light: GpuLocalLight, plane: vec4<f32>) -> f32 {
     let width = f32(textureDimensions(local_shadow_array).x);
-    let texel = 0.90 / width;
+    let inv_width = 1.0 / width;
+    let texel = 0.90 * inv_width;
     if (light.dir_scale.w != 0.0) {
         let lp = globals.local_shadow_vp[slot][0] * vec4<f32>(world_pos, 1.0);
         if (lp.z <= 0.0 || lp.z >= lp.w) { return 1.0; }
@@ -413,6 +449,9 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
     if (major <= 0.05) { return 1.0; }
     let depth_bias = mix(0.00018, 0.00004, ndl) * light.offset_shadow.z;
     let side = floor(width / 3.0);
+    let plane_distance = dot(plane.xyz, ray);
+    let use_plane = light.offset_shadow.w > 0.0 && abs(plane_distance) > max(1e-9, major * plane.w);
+    let plane_scale = -2.0 * light.offset_shadow.w / (side * select(1.0, plane_distance, use_plane));
     // The six 92-degree views overlap. Blend only at seams and keep the PCF footprint inside its tile.
     let weights = smoothstep(vec3<f32>(0.986 * major), vec3<f32>(major), axes);
     var sum = 0.0;
@@ -421,13 +460,30 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
         let weight = weights[axis];
         if (weight <= 0.0) { continue; }
         let face = 2 * axis + select(0, 1, ray[axis] < 0.0);
-        let lp = globals.local_shadow_vp[slot][face] * vec4<f32>(biased, 1.0);
+        let vp = globals.local_shadow_vp[slot][face];
+        let lp = vp * vec4<f32>(biased, 1.0);
         if (lp.z <= 0.0 || lp.z >= lp.w) { continue; }
         let ndc = lp.xyz / lp.w;
         let pixel = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5) * side;
         let origin = vec2<f32>(vec2<i32>(face % 3, face / 3)) * side;
-        let uv = (origin + clamp(pixel, vec2<f32>(1.5), vec2<f32>(side - 1.5))) / width;
-        sum += weight * local_shadow_pcf(slot, uv, ndc.z - depth_bias, texel);
+        let center = clamp(pixel, vec2<f32>(1.5), vec2<f32>(side - 1.5));
+        let uv = (origin + center) * inv_width;
+        var gradient = vec2<f32>(0.0);
+        var span = -1.0;
+        if (use_plane) {
+            let vp_x = vec3<f32>(vp[0].x, vp[1].x, vp[2].x);
+            let vp_y = vec3<f32>(vp[0].y, vp[1].y, vp[2].y);
+            gradient = local_shadow_plane_gradient(vp_x, vp_y, plane.xyz, plane_scale);
+            span = dot(abs(gradient), abs(center - pixel) + 1.9);
+        }
+        var shadow: f32;
+        if (span > 0.0 && span < min(ndc.z, 1.0 - ndc.z)) {
+            shadow = local_shadow_plane_pcf(slot, pixel, center, origin, side, inv_width, ndc.z, gradient);
+        } else {
+            let bias = select(depth_bias, LOCAL_SHADOW_PLANE_EPSILON, span == 0.0);
+            shadow = local_shadow_pcf(slot, uv, ndc.z - bias, texel);
+        }
+        sum += weight * shadow;
         total += weight;
     }
     if (total == 0.0) { return 1.0; }
@@ -462,6 +518,8 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let bias_scale = exp2(globals.urp_params.x);
     let duv_dx = dpdx(in.uv) * bias_scale;
     let duv_dy = dpdy(in.uv) * bias_scale;
+    let plane_normal = cross(dpdx(in.world_pos), dpdy(in.world_pos));
+    let receiver_plane = vec4<f32>(plane_normal, 0.001 * length(plane_normal));
     let world_normal = normalize(in.world_normal);
     let v = normalize(globals.camera_pos.xyz - in.world_pos);
     let min_alpha = min_direct_ggx_alpha(dpdx(world_normal), dpdy(world_normal), dpdx(v), dpdy(v));
@@ -602,13 +660,15 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
             let ratio = dist / max(range, 1e-4);
             let window = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
             let l_pt = to_l / dist;
+            // Both direct-light BRDFs vanish on the back side. Reject before any shadow fetches.
+            if (dot(n, l_pt) <= 0.0) { continue; }
             let cone = local_cone_attenuation(pt, l_pt);
             if (cone <= 0.0) { continue; }
             let atten = ((window * window) / (dist2 + 0.35)) * cone;
             var pt_shadow = 1.0;
             let slot = i32(pt.offset_shadow.y);
             if (recv_sh && slot >= 0) {
-                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt);
+                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt, receiver_plane);
             }
             if (model_id == 3u) {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)

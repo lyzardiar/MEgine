@@ -87,3 +87,51 @@ fn pbr_radiance_fits_the_half_float_target() {
     assert_eq!(evaluate("clamp_hdr_output", inputs, "result.y"), -65504.0);
     assert_eq!(evaluate("clamp_hdr_output", inputs, "result.z"), 120.0);
 }
+
+#[test]
+fn point_receiver_plane_weights_match_original_bilinear_taps() {
+    for center in [1.0_f32, 1.01, 1.1, 1.45, 1.9, 1.99, 2.0] {
+        let mut total = 0.0;
+        for texel in 0..4 {
+            let actual = evaluate("local_shadow_plane_weights", &format!("const center: f32 = {center:?};"), &format!("result[{texel}]"));
+            let expected = [-0.9, 0.0, 0.9].into_iter().map(|tap| (1.0 - (texel as f32 - (center + tap)).abs()).max(0.0)).sum::<f32>() / 3.0;
+            assert!((actual - expected).abs() < 1e-6, "center {center}, texel {texel}");
+            total += actual;
+        }
+        assert!((total - 1.0).abs() < 1e-6, "center {center}");
+    }
+}
+
+#[test]
+fn point_receiver_plane_gradient_matches_reprojected_depth_on_all_faces() {
+    use me_base::Vec3;
+
+    let near = 0.55;
+    let far = 22.0;
+    let light = Vec3::new(3.0, -1.0, 5.0);
+    let projection = glam::camera::rh::proj::directx::perspective(92.0_f32.to_radians(), 1.0, near, far);
+    let wgsl_vec = |v: Vec3| format!("vec3<f32>({:?}, {:?}, {:?})", v.x, v.y, v.z);
+    for direction in [Vec3::X, Vec3::NEG_X, Vec3::Y, Vec3::NEG_Y, Vec3::Z, Vec3::NEG_Z] {
+        let up = if direction.y == 0.0 { Vec3::Y } else { Vec3::Z };
+        let right = direction.cross(up);
+        let vp = projection * glam::camera::rh::view::look_to_mat4(light, direction, up);
+        let inv_vp = vp.inverse();
+        let receiver = light + direction * 8.0 + right * 3.0 - up * 1.0;
+        let normal = direction + 0.7 * right - 0.3 * up;
+        let distance = normal.dot(receiver - light);
+        let ndc = vp.project_point3(receiver);
+        for side in [170.0, 341.0] {
+            let scale = -2.0 * near * (far / (far - near)) / (side * distance);
+            let inputs = format!("const vp_x = {}; const vp_y = {}; const normal = {}; const scale: f32 = {scale:?};",
+                wgsl_vec(vp.row(0).truncate()), wgsl_vec(vp.row(1).truncate()), wgsl_vec(normal));
+            let grad_x = evaluate("local_shadow_plane_gradient", &inputs, "result.x");
+            let grad_y = evaluate("local_shadow_plane_gradient", &inputs, "result.y");
+            for (x, y) in [(-1.9, -1.1), (1.4, 0.9), (0.0, -1.7)] {
+                let ray = inv_vp.project_point3(Vec3::new(ndc.x + 2.0 * x / side, ndc.y - 2.0 * y / side, 0.9)) - light;
+                let depth = vp.project_point3(light + ray * (distance / normal.dot(ray))).z;
+                let estimated = ndc.z + grad_x * x + grad_y * y;
+                assert!((estimated - depth).abs() < 2e-6, "face {direction:?}, offset ({x}, {y})");
+            }
+        }
+    }
+}

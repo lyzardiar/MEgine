@@ -453,6 +453,16 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     assert_eq!((stats.mesh_draws, stats.shadow_draws), (2, 2), "a skin fallback retains its own packet");
 }
 
+fn mean_green(pixels: &[u8], x: u32) -> f32 {
+    let mut sum = 0u32;
+    for y in (SIZE[1] / 2 - 2)..=(SIZE[1] / 2 + 2) {
+        for x in (x - 2)..=(x + 2) {
+            sum += u32::from(pixels[((y * SIZE[0] + x) * 4 + 1) as usize]);
+        }
+    }
+    sum as f32 / 25.0
+}
+
 #[test]
 fn point_shadow_six_faces_darkens_only_occluded_receiver_pixels() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
@@ -480,16 +490,6 @@ fn point_shadow_six_faces_darkens_only_occluded_receiver_pixels() {
     caster.entity = world.spawn_empty().id();
     caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
 
-    let mean_green = |pixels: &[u8], x: u32| {
-        let mut sum = 0u32;
-        for y in (SIZE[1] / 2 - 2)..=(SIZE[1] / 2 + 2) {
-            for x in (x - 2)..=(x + 2) {
-                sum += u32::from(pixels[((y * SIZE[0] + x) * 4 + 1) as usize]);
-            }
-        }
-        sum as f32 / 25.0
-    };
-
     for (direction, up) in [(Vec3::X, Vec3::Y), (Vec3::NEG_X, Vec3::Y), (Vec3::Y, Vec3::Z),
         (Vec3::NEG_Y, Vec3::Z), (Vec3::Z, Vec3::Y), (Vec3::NEG_Z, Vec3::Y)] {
         scene.camera = crate::ExtractedCamera::from_pose_ortho(Vec3::ZERO, direction, up, 1.3, 1.5);
@@ -511,6 +511,83 @@ fn point_shadow_six_faces_darkens_only_occluded_receiver_pixels() {
         assert!(mean_green(&lit, center) - mean_green(&shadowed, center) > 12.0, "{direction:?} receiver center must show a cast shadow");
         assert!(mean_green(&lit, control) > 20.0, "{direction:?} control must receive the light");
         assert!((mean_green(&lit, control) - mean_green(&shadowed, control)).abs() < 3.0, "{direction:?} unoccluded control must stay lit");
+    }
+}
+
+
+#[test]
+fn point_shadow_keeps_flat_receivers_lit_and_captures_thin_nearby_casters() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.pipeline.additional_light_shadows = true;
+    scene.pipeline.fallback_directional_light = false;
+    scene.pipeline.anti_aliasing = crate::AntiAliasingMode::Disabled;
+    scene.env.ambient_intensity = 0.0;
+    scene.env.ibl_intensity = 0.0;
+    scene.env.ssao_enabled = false;
+    scene.dir_light = None;
+
+    let mut world = me_ecs::World::new();
+    scene.point_light_sources = vec![crate::PointLightSource { entity: world.spawn_empty().id(), hierarchy_order: 0, cast_shadows: false }];
+    let mut receiver = scene.draws[0];
+    receiver.entity = world.spawn_empty().id();
+    receiver.mesh_id = 2; // Plane extends 10 units on each side with a +Y normal.
+    receiver.dynamic_occlusion = false;
+    receiver.base_color = [0.8, 0.8, 0.8, 1.0];
+    receiver.metallic_roughness_model[0] = 0.0;
+    receiver.metallic_roughness_model[1] = 0.85;
+    receiver.render_flags[0] = 1.0;
+    receiver.render_flags[2] = crate::ShadowCastingMode::On as u8 as f32;
+    let mut caster = receiver;
+    caster.entity = world.spawn_empty().id();
+    caster.render_flags[2] = crate::ShadowCastingMode::ShadowsOnly as u8 as f32;
+
+    for (range, surface, gap) in [(22.0, Vec3::new(12.0, -6.0, 0.0), 0.022), (60.0, Vec3::new(36.0, -18.0, 0.0), 0.5)] {
+        scene.camera = crate::ExtractedCamera::from_pose_ortho(surface + Vec3::Y * 18.0, Vec3::NEG_Y, Vec3::Z, 3.0, 1.5);
+        scene.camera.clear_flags = crate::CameraClearFlags::SolidColor;
+        receiver.model = Mat4::from_translation(surface) * Mat4::from_scale(Vec3::new(0.5, 1.0, 0.5));
+        // Put the blocker on the center light ray and leave room for the full +X PCF footprint.
+        let blocker = surface * (1.0 + gap / surface.y);
+        caster.model = Mat4::from_translation(blocker) * Mat4::from_scale(Vec3::new(0.195, 1.0, 0.195));
+        let point = ExtractedPointLight { position: Vec3::ZERO, range, color: Vec3::ONE, intensity: 2.0 * surface.length_squared() };
+        let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene, lights, casters| {
+            let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+            assert_eq!((stats.local_lights_uploaded, stats.shadow_instances, stats.mesh_instances), (lights, casters, 1), "range {range}, gap {gap}");
+            let pixels = output.readback_rgba8(&gpu).unwrap();
+            [SIZE[0] / 2, SIZE[0] / 2 + 40].map(|x| mean_green(&pixels, x))
+        };
+
+        scene.draws = vec![receiver, caster];
+        scene.point_light_sources[0].cast_shadows = false;
+        scene.point_lights.clear();
+        let no_light = render(&mut renderer, &scene, 0, 0);
+        scene.point_lights.push(ExtractedPointLight { range: range * 0.25, ..point });
+        let short_range = render(&mut renderer, &scene, 1, 0);
+        scene.point_lights[0] = point;
+        let shadows_disabled = render(&mut renderer, &scene, 1, 0);
+
+        scene.point_light_sources[0].cast_shadows = true;
+        scene.draws.truncate(1);
+        let unobstructed = render(&mut renderer, &scene, 1, 1);
+        scene.draws.push(caster);
+        let obstructed = render(&mut renderer, &scene, 1, 2);
+
+        for patch in 0..2 {
+            let dark = no_light[patch];
+            assert!(dark <= 3.0, "range {range}, patch {patch}: no-light green level {dark}");
+            assert!((short_range[patch] - dark).abs() <= 3.0, "range {range}, patch {patch}: short-range green level {}", short_range[patch]);
+            assert!(shadows_disabled[patch] - dark > 30.0, "range {range}, patch {patch}: lit green level {}", shadows_disabled[patch]);
+        }
+        let retained = |sample: [f32; 2], patch: usize| (sample[patch] - no_light[patch]) / (shadows_disabled[patch] - no_light[patch]);
+        let clear = [retained(unobstructed, 0), retained(unobstructed, 1)];
+        let blocked = [retained(obstructed, 0), retained(obstructed, 1)];
+        eprintln!("range {range}, gap {gap}: no light {no_light:?}, short range {short_range:?}, shadows disabled {shadows_disabled:?}, clear {unobstructed:?}, blocked {obstructed:?}");
+        assert!(clear.iter().all(|green| (green - 1.0).abs() <= 0.06), "range {range}, gap {gap}: unoccluded plane retained {clear:?}");
+        assert!(blocked[0] <= 0.60, "range {range}, gap {gap}: center retained {}", blocked[0]);
+        assert!((blocked[1] - 1.0).abs() <= 0.06, "range {range}, gap {gap}: side retained {}", blocked[1]);
     }
 }
 
