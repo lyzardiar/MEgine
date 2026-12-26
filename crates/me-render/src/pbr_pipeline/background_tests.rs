@@ -332,6 +332,82 @@ fn orthographic_ibl_rays_keep_parallel_sky_and_reflections() {
 }
 
 #[test]
+fn bloom_spreads_past_solid_clear_without_changing_alpha() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.camera = ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.0, 1.5);
+    scene.pipeline.anti_aliasing = AntiAliasingMode::Disabled;
+    scene.pipeline.cas_sharpness = 0.0;
+    scene.pipeline.fallback_directional_light = false;
+    scene.dir_light = None;
+    scene.point_lights.clear();
+    scene.env.background_enabled = false;
+    scene.env.tone_mapping = false;
+    scene.env.fog_enabled = false;
+    scene.env.ssao_enabled = false;
+    scene.env.exposure_ev = 1.0;
+    scene.env.bloom_intensity = 1.0;
+    scene.env.bloom_threshold = 0.2;
+
+    let mut emitter = scene.draws[0];
+    emitter.mesh_id = 5;
+    emitter.model = Mat4::from_translation(Vec3::NEG_Z * 3.0);
+    emitter.base_color = [0.0, 0.0, 0.0, 0.5];
+    emitter.emissive = [12.0, 0.0, 0.0, 0.0];
+    emitter.metallic_roughness_model = [0.0, 0.5, 2.0, 0.0];
+    emitter.render_flags[2] = ShadowCastingMode::Off as u8 as f32;
+    emitter.render_flags[3] = 1.0;
+    emitter.tex_extra = [0.0; 4];
+    emitter.dynamic_occlusion = false;
+
+    let mut render = |scene: &ExtractedScene| {
+        let target = FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+        renderer.render_urp_frame(scene, target, None, None).unwrap().unwrap();
+        output.readback_rgba8(&gpu).unwrap()
+    };
+    let outside = [58, 32]; // The quad's right edge is at x=56.
+    for (alpha, alpha_byte) in [(0.0, 0), (0.25, 64), (1.0, 255)] {
+        scene.camera.clear_color = [32.0 / 255.0, 64.0 / 255.0, 128.0 / 255.0, alpha];
+        let clear = [32, 64, 128, alpha_byte];
+        scene.draws.clear();
+        scene.env.bloom_enabled = true;
+        let empty = render(&scene);
+        assert_rgba_near(pixel(&empty, outside), clear, 1);
+
+        scene.draws.push(emitter);
+        scene.env.bloom_enabled = false;
+        let plain = render(&scene);
+        assert_rgba_near(pixel(&plain, outside), clear, 1);
+        assert!(pixel(&plain, METAL)[0] > 170, "emitter must cover its center");
+
+        scene.env.bloom_enabled = true;
+        let bloom = render(&scene);
+        let glow = pixel(&bloom, outside);
+        assert!(glow[0] > clear[0] + 12, "the halo must reach a zero-coverage pixel: {clear:?} → {glow:?}");
+        assert_rgba_near(glow, [glow[0], clear[1], clear[2], clear[3]], 1);
+        assert!(bloom.chunks_exact(4).zip(plain.chunks_exact(4)).all(|(a, b)| a[3] == b[3]), "Bloom must preserve scene alpha");
+
+        scene.camera.clear_flags = CameraClearFlags::SolidColor;
+        scene.env.background_enabled = true;
+        assert!(render(&scene) == bloom, "disabling the sky must match explicit SolidColor");
+        if alpha == 1.0 {
+            // A neighboring black half-alpha quad adds coverage without changing Bloom.
+            let mut glass = emitter;
+            glass.model = Mat4::from_translation(Vec3::new(1.0, 0.0, -3.0));
+            glass.emissive = [0.0; 4];
+            scene.draws.push(glass);
+            let through = pixel(&render(&scene), outside);
+            assert!(through[0].abs_diff(glow[0]) <= 8, "partial coverage must keep the halo: {glow:?} → {through:?}");
+            scene.draws.truncate(1);
+        }
+        scene.camera.clear_flags = CameraClearFlags::Skybox;
+        scene.env.background_enabled = false;
+    }
+}
+
+#[test]
 fn near_opaque_unlit_transparency_retains_hdr_background() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);

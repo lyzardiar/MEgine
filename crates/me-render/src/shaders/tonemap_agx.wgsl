@@ -129,6 +129,19 @@ fn linear_to_srgb(c: vec3<f32>) -> vec3<f32> {
     return select(c * 12.92, 1.055 * pow(c, vec3<f32>(1.0 / 2.4)) - 0.055, c > vec3<f32>(0.0031308));
 }
 
+fn display_srgb(col: vec3<f32>) -> vec3<f32> {
+    if ((globals.params.w & 4u) != 0u) { return linear_to_srgb(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0))); }
+    let mode = globals.params.z;
+    if (mode == 0u) { return tonemap_urp_neutral(col); }
+    if (mode == 1u) { return tonemap_agx_base(col); }
+    if (mode == 2u) { return tonemap_agx_punchy(col); }
+    return tonemap_aces_filmic(col);
+}
+
+fn clear_linear_with_glow(glow_srgb: vec3<f32>) -> vec3<f32> {
+    return min(srgb_to_linear(globals.clear_srgb.rgb) + srgb_to_linear(glow_srgb), vec3<f32>(1.0));
+}
+
 @fragment
 fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     let hdr = textureSample(hdr_tex, hdr_sampler, in.uv);
@@ -205,40 +218,34 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let bloom_i = globals.env_post.y;
+    var bloom = vec3<f32>(0.0);
     if (bloom_i > 0.001) {
-        let bloom = textureSample(bloom_tex, hdr_sampler, in.uv).rgb;
-        col += bloom * bloom_i * 0.85;
+        bloom = textureSample(bloom_tex, hdr_sampler, in.uv).rgb * bloom_i * 0.85;
+    }
+    let has_bloom = any(bloom > vec3<f32>(0.0));
+    let exposure = exp2(globals.env_post.x);
+    if solid && coverage <= 0.0 && !additive_only {
+        if !has_bloom { return globals.clear_srgb; }
+        // Bloom adds display light without adding geometric coverage.
+        let clear = clear_linear_with_glow(display_srgb(bloom * exposure));
+        return vec4<f32>(linear_to_srgb(clear), globals.clear_srgb.a);
     }
 
-    col *= exp2(globals.env_post.x);
-    let tm_mode = globals.params.z;
-    var out_srgb: vec3<f32>;
-    if ((globals.params.w & 4u) != 0u) {
-        out_srgb = linear_to_srgb(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)));
-    } else if (tm_mode == 0u) {
-        out_srgb = tonemap_urp_neutral(col);
-    } else if (tm_mode == 1u) {
-        out_srgb = tonemap_agx_base(col);
-    } else if (tm_mode == 2u) {
-        out_srgb = tonemap_agx_punchy(col);
-    } else {
-        out_srgb = tonemap_aces_filmic(col);
-    }
+    let out_srgb = display_srgb((col + bloom) * exposure);
     if solid {
         if additive_only {
-            let display = linear_to_srgb(min(srgb_to_linear(globals.clear_srgb.rgb) + srgb_to_linear(out_srgb), vec3<f32>(1.0)));
-            return vec4<f32>(display, globals.clear_srgb.a);
+            return vec4<f32>(linear_to_srgb(clear_linear_with_glow(out_srgb)), globals.clear_srgb.a);
         }
-        if coverage <= 0.0 { return globals.clear_srgb; }
         let background = globals.clear_srgb.a * (1.0 - coverage);
         let alpha = coverage + background;
         if background <= 0.0 {
             return vec4<f32>(out_srgb * coverage / max(alpha, 1e-5), alpha);
         }
-        // Blend in linear display space while retaining the authored sRGB clear.
+        // Give the uncovered part of the pixel the same Bloom as the clear background.
+        var clear = srgb_to_linear(globals.clear_srgb.rgb);
+        if has_bloom { clear = clear_linear_with_glow(display_srgb(bloom * exposure)); }
         let foreground = srgb_to_linear(out_srgb) * coverage;
-        let clear = srgb_to_linear(globals.clear_srgb.rgb) * background;
-        return vec4<f32>(linear_to_srgb((foreground + clear) / alpha), alpha);
+        return vec4<f32>(linear_to_srgb((foreground + clear * background) / alpha), alpha);
     }
     return vec4<f32>(out_srgb, 1.0);
 }
