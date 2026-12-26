@@ -156,20 +156,7 @@ impl Presentation {
         } else if reset_hdr_on_fallback {
             renderer.reset_default_environment();
         }
-        config.map(|cfg| me_render::SceneEnvironment {
-            ambient_intensity: cfg.ambient_intensity,
-            ibl_intensity: cfg.ibl_intensity,
-            exposure_ev: cfg.exposure_ev,
-            bloom_enabled: cfg.bloom_enabled,
-            bloom_intensity: cfg.bloom_intensity,
-            bloom_threshold: cfg.bloom_threshold,
-            ssao_enabled: cfg.ssao_enabled,
-            ssao_radius: cfg.ssao_radius,
-            fog_enabled: cfg.fog_enabled,
-            fog_color: cfg.fog_color,
-            fog_density: cfg.fog_density,
-            ..Default::default()
-        })
+        config.as_ref().map(me_scene::project_scene_environment)
     }
 
     pub(crate) fn clear_project_env(&mut self) {

@@ -4,7 +4,9 @@ use serde::{Deserialize, Serialize};
 use std::{fs, io::ErrorKind, path::{Path, PathBuf}};
 
 pub const PROJECT_ENVIRONMENT_SETTINGS_REL_PATH: &str = "ProjectSettings/EnvironmentSettings.ron";
+pub const MAX_BACKGROUND_INTENSITY: f32 = 16.0;
 
+fn default_true() -> bool { true }
 fn default_ambient_intensity() -> f32 { 1.0 }
 fn default_ibl_intensity() -> f32 { 0.85 }
 fn default_exposure_ev() -> f32 { 0.0 }
@@ -21,6 +23,12 @@ fn default_fog_density() -> f32 { 0.012 }
 pub struct ProjectEnvironmentSettings {
     #[serde(default)]
     pub hdr_texture: Option<String>,
+    #[serde(default = "default_true")]
+    pub background_enabled: bool,
+    #[serde(default)]
+    pub background_intensity: Option<f32>,
+    #[serde(default = "default_true")]
+    pub tone_mapping: bool,
     #[serde(default = "default_ambient_intensity")]
     pub ambient_intensity: f32,
     #[serde(default = "default_ibl_intensity")]
@@ -49,6 +57,9 @@ impl Default for ProjectEnvironmentSettings {
     fn default() -> Self {
         Self {
             hdr_texture: None,
+            background_enabled: true,
+            background_intensity: None,
+            tone_mapping: true,
             ambient_intensity: default_ambient_intensity(),
             ibl_intensity: default_ibl_intensity(),
             exposure_ev: default_exposure_ev(),
@@ -77,13 +88,14 @@ impl ProjectEnvironmentSettings {
                 return None;
             }
         };
-        let settings: Self = match ron::from_str(text.trim_start_matches('\u{feff}')) {
+        let mut settings: Self = match ron::from_str(text.trim_start_matches('\u{feff}')) {
             Ok(settings) => settings,
             Err(error) => {
                 eprintln!("ProjectEnvironmentSettings: failed to parse {}: {error}", path.display());
                 return None;
             }
         };
+        settings.background_intensity = settings.background_intensity.filter(|value| value.is_finite());
         if !settings.is_valid() {
             eprintln!("ProjectEnvironmentSettings: ignored out-of-range values in {}", path.display());
             return None;
@@ -100,6 +112,7 @@ impl ProjectEnvironmentSettings {
 
     fn is_valid(&self) -> bool {
         let ranges = [
+            (self.background_intensity.unwrap_or(0.0), 0.0, MAX_BACKGROUND_INTENSITY),
             (self.ambient_intensity, 0.0, 8.0),
             (self.ibl_intensity, 0.0, 8.0),
             (self.exposure_ev, -12.0, 12.0),
@@ -158,6 +171,21 @@ mod tests {
     }
 
     #[test]
+    fn environment_settings_validates_background_gain_and_ignores_nonfinite_gain() {
+        let temp = crate::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = temp.path();
+        for value in ["-0.25", "16.25"] {
+            write_settings(project, &format!("(background_intensity: Some({value}))"));
+            assert_eq!(ProjectEnvironmentSettings::load(project), None);
+        }
+        for value in ["NaN", "inf", "-inf"] {
+            write_settings(project, &format!("(background_intensity: Some({value}), ibl_intensity: 0.25)"));
+            let settings = ProjectEnvironmentSettings::load(project).unwrap();
+            assert_eq!((settings.background_intensity, settings.ibl_intensity), (None, 0.25));
+        }
+    }
+
+    #[test]
     fn environment_settings_parses_full_ron_and_resolves_hdr() {
         let temp = crate::StagingDir::new(&std::env::temp_dir()).unwrap();
         let project = temp.path().join("project");
@@ -171,6 +199,9 @@ mod tests {
             &project,
             r#"(
                 hdr_texture: Some("assets/Textures/experiment.hdr"),
+                background_enabled: false,
+                background_intensity: Some(0.0),
+                tone_mapping: false,
                 ambient_intensity: 0.4,
                 ibl_intensity: 1.25,
                 exposure_ev: -0.5,
@@ -190,6 +221,9 @@ mod tests {
             loaded,
             ProjectEnvironmentSettings {
                 hdr_texture: Some("assets/Textures/experiment.hdr".into()),
+                background_enabled: false,
+                background_intensity: Some(0.0),
+                tone_mapping: false,
                 ambient_intensity: 0.4,
                 ibl_intensity: 1.25,
                 exposure_ev: -0.5,

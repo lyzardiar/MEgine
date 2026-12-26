@@ -35,6 +35,8 @@ mod canvas_navigation;
 mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
+mod environment_settings;
+pub use environment_settings::project_scene_environment;
 pub mod format;
 pub mod legacy_camera;
 pub mod legacy_directional_light;

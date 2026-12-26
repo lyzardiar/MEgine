@@ -1,10 +1,13 @@
 use std::path::{Path, PathBuf};
 
 /// EnvironmentLight data shared by the legacy scene importers.
-#[derive(Default, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 #[serde(default)]
 pub struct LegacyEnvironment {
     pub texture: String,
+    pub background_enabled: Option<bool>,
+    pub background_intensity: Option<f32>,
+    pub tone_mapping: Option<bool>,
     pub diffuse_intensity: Option<f32>,
     pub specular_intensity: Option<f32>,
     pub exposure: f32,
