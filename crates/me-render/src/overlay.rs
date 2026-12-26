@@ -386,7 +386,8 @@ impl EditorOverlayRenderer {
         let total_solids = solids.len().min(self.max_solid_verts);
         let u = OverlayUniforms {
             view_proj: view_proj.to_cols_array_2d(),
-            inv_view_proj: view_proj.inverse().to_cols_array_2d(),
+            // Preserve precision when recovering the grid plane from a small near clip.
+            inv_view_proj: view_proj.as_dmat4().inverse().as_mat4().to_cols_array_2d(),
             camera_pos: [
                 desc.camera_pos.x,
                 desc.camera_pos.y,

@@ -124,25 +124,21 @@ fn eval_infinite_grid(ndc: vec2<f32>) -> vec4<f32> {
 
 @fragment
 fn fs_grid(in: GridVsOut) -> GridDepthOut {
+    let pixel_ndc = fwidth(in.ndc);
     let grid_col = eval_infinite_grid(in.ndc);
-    if (grid_col.a < 0.004) {
+    // The inverse projection's Y row is the equation of world Y=0 in NDC.
+    let plane = vec4<f32>(u.inv_view_proj[0].y, u.inv_view_proj[1].y, u.inv_view_proj[2].y, u.inv_view_proj[3].y);
+    if (grid_col.a < 0.004 || plane.z == 0.0) {
         discard;
     }
-    let near_h = u.inv_view_proj * vec4<f32>(in.ndc, 0.0, 1.0);
-    let far_h  = u.inv_view_proj * vec4<f32>(in.ndc, 1.0, 1.0);
-    let near_p = near_h.xyz / near_h.w;
-    let far_p  = far_h.xyz / far_h.w;
-    let ray_dir = far_p - near_p;
-    let t = -near_p.y / ray_dir.y;
-    let wp = near_p + ray_dir * t;
-    let clip_p = u.view_proj * vec4<f32>(wp, 1.0);
-    if (clip_p.w <= 0.0) {
-        discard;
-    }
+    let center_depth = -dot(plane.xyw, vec3<f32>(in.ndc, 1.0)) / plane.z;
+    let pixel_depth = abs(plane.xy / plane.z) * pixel_ndc;
+    // Resolved 4x depth uses the nearest subsample, within 3/8 pixel on each axis.
+    // Allow that footprint and four Depth32Float rounding steps near depth 1.
+    let depth_margin = 0.375 * (pixel_depth.x + pixel_depth.y) + 4.0 / 16777216.0;
     var out: GridDepthOut;
     out.color = encode_color(grid_col);
-    // Tiny depth lift keeps grid crisp on top of y=0 ground planes while still occluding behind 3D geometry
-    out.depth = clamp(clip_p.z / clip_p.w - 0.00018, 0.0, 1.0);
+    out.depth = clamp(center_depth - depth_margin, 0.0, 1.0);
     return out;
 }
 
