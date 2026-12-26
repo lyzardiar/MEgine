@@ -34,7 +34,7 @@ type PassContext<'a, 'debug> = RenderPassContext<'a, Option<&'debug mut dyn Fram
 #[derive(Default)]
 pub(crate) struct GeometryCounters {
     pub forward: std::sync::OnceLock<MeshTotals>,
-    pub shadow: std::sync::OnceLock<MeshTotals>,
+    pub shadow: std::sync::OnceLock<(MeshTotals, usize)>,
 }
 
 #[derive(Default)]

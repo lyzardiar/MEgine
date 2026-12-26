@@ -204,7 +204,7 @@ mod tests {
         let stats = Frame2dStats {
             geometry: Some(GeometryFrameStats {
                 mesh_draws: 2, mesh_instances: 5, mesh_triangles: 1524, culled_meshes: 13,
-                shadow_draws: 3, shadow_instances: 9, culled_shadow_instances: 17, local_lights_uploaded: 7,
+                shadow_draws: 3, shadow_instances: 9, culled_shadow_instances: 17, reused_shadow_views: 0, local_lights_uploaded: 7,
             }),
             world: OrderedQuadStats { batches: 1, quads: 8 },
             overlay: OrderedQuadStats { batches: 3, quads: 11 },

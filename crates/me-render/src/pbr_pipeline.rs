@@ -24,6 +24,7 @@ mod csm;
 mod urp;
 mod dynamic_occlusion;
 mod visibility;
+pub(crate) mod shadow_cache;
 mod pick_view;
 pub use pick_view::pick_scene_view;
 
@@ -495,6 +496,7 @@ pub struct SceneRenderer {
     scratch_gpu_objs: Vec<crate::pbr_resources::GpuDrawObject>,
     scratch_packets: Vec<crate::passes::DrawPacket>,
     pool: TransientTexturePool,
+    shadow_cache: shadow_cache::ShadowCache,
     bind_group_cache: Arc<Mutex<PbrBindGroupCache>>,
     probe_bloom_allocations: u64,
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
@@ -507,6 +509,7 @@ impl SceneRenderer {
     /// Drop surface-size attachments while retaining pipelines and uploaded assets.
     pub fn release_frame_targets(&mut self) {
         self.pool.clear();
+        self.shadow_cache.invalidate();
         self.bind_group_cache.lock().unwrap().clear();
         self.bloom_pyramid = None;
         self.idle_bloom_pyramid = None;
@@ -581,6 +584,7 @@ impl SceneRenderer {
             scratch_gpu_objs: Vec::new(),
             scratch_packets: Vec::new(),
             pool: TransientTexturePool::new(),
+            shadow_cache: shadow_cache::ShadowCache::default(),
             bind_group_cache: Arc::new(Mutex::new(PbrBindGroupCache::default())),
             probe_bloom_allocations: 0,
             bloom_pyramid: None,

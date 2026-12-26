@@ -367,8 +367,12 @@ fn camera_frustum_skips_static_color_only_and_keeps_offscreen_casters() {
     let stats = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
     assert_eq!((stats.mesh_draws, stats.culled_meshes, stats.shadow_instances), (1, 1, 1));
     let shadowed = output.readback_rgba8(&gpu).unwrap();
+    let cached = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+    assert_eq!((cached.shadow_draws, cached.reused_shadow_views), (0, 1));
+    assert!(shadowed == output.readback_rgba8(&gpu).unwrap(), "the offscreen caster must still shade the wall");
     scene.draws.remove(0);
-    renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+    let cleared = renderer.render_urp_frame(&scene, target(), None, None).unwrap().unwrap();
+    assert_eq!(cleared.reused_shadow_views, 0, "removing the last caster must clear its shadow");
     let lit = output.readback_rgba8(&gpu).unwrap();
     assert!(shadowed.iter().zip(&lit).filter(|(a, b)| a.abs_diff(**b) > 4).count() > 12);
 }
@@ -444,19 +448,74 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
 }
 
 #[test]
+fn static_shadows_reuse_only_live_unchanged_depth_views() {
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.pipeline.additional_light_shadows = true;
+    scene.point_lights = vec![ExtractedPointLight {
+        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0,
+    }];
+    let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
+        let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+        (stats.shadow_draws, stats.reused_shadow_views)
+    };
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    let baseline = output.readback_rgba8(&gpu).unwrap();
+    let mut timing = Trace { passes_only: true, ..Default::default() };
+    let stats = renderer.render_urp_frame(&scene, target(), None, Some(&mut timing)).unwrap().unwrap();
+    assert_eq!((stats.shadow_draws, stats.shadow_instances, stats.reused_shadow_views), (0, 0, 2));
+    assert!(!timing.passes.iter().any(|(label, _)| label.starts_with("shadow_")));
+    assert!(baseline == output.readback_rgba8(&gpu).unwrap());
+
+    scene.point_lights[0].position.x += 0.5;
+    assert_eq!(render(&mut renderer, &scene), (1, 1));
+    scene.dir_light.as_mut().unwrap().direction = Vec3::new(0.8, -1.0, -0.5).normalize();
+    assert_eq!(render(&mut renderer, &scene), (1, 1));
+    scene.draws[0].base_color[0] *= 0.5;
+    assert_eq!(render(&mut renderer, &scene), (0, 2), "opaque color changes cannot affect shadow depth");
+    scene.draws[0].model = Mat4::from_translation(Vec3::X * 0.1) * scene.draws[0].model;
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    scene.draws[0].tex_extra[2] = 0.5;
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    scene.draws[0].uv_scale_offset[2] += 0.25;
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    scene.draws[0].base_color[3] = 0.25;
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (0, 2));
+
+    renderer.pool.clear();
+    assert_eq!(render(&mut renderer, &scene), (1, 1), "only the transient atlas was replaced");
+    renderer.release_frame_targets();
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    renderer.clear_custom_assets();
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    let mut replay = Trace { limit: Some(0), ..Default::default() };
+    renderer.render_urp_with_debug(&scene, target(), Some(&mut replay));
+    assert_eq!(replay.events[0].stage, "shadow_caster");
+    assert_eq!(render(&mut renderer, &scene), (2, 0), "never cache an interrupted debug replay");
+    scene.set_preview_skin_palette(&[]);
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (2, 0), "skin fallback is not a static caster");
+}
+
+#[test]
 fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
     let mut stack = crate::CameraStackFrameStats2D::default();
     stack.members.resize(3, Default::default());
     assert!(stack.frame_2d().geometry.is_none());
     let stats = crate::GeometryFrameStats {
         mesh_draws: 2, mesh_instances: 4, mesh_triangles: 80, culled_meshes: 5,
-        shadow_draws: 3, shadow_instances: 6, culled_shadow_instances: 7, local_lights_uploaded: 8,
+        shadow_draws: 3, shadow_instances: 6, culled_shadow_instances: 7, reused_shadow_views: 2, local_lights_uploaded: 8,
     };
     stack.members[0].world.geometry = Some(stats);
     stack.members[2].world.geometry = Some(stats);
     let total = stack.frame_2d().geometry.unwrap();
     assert_eq!((total.mesh_draws, total.saved_mesh_draws(), total.mesh_triangles, total.culled_meshes), (4, 4, 160, 10));
     assert_eq!((total.shadow_draws, total.shadow_instances, total.culled_shadow_instances, total.local_lights_uploaded), (6, 12, 14, 16));
+    assert_eq!(total.reused_shadow_views, 4);
 }
 
 #[test]

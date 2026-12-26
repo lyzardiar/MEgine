@@ -62,6 +62,7 @@ pub(crate) struct ShadowPassNode {
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) counters: Arc<GeometryCounters>,
+    pub(crate) reuse: crate::pbr_pipeline::shadow_cache::ShadowReuse,
     pub(crate) cascade_count: usize,
     pub(crate) shadow_size: u32,
     pub(crate) local_shadow_ids: [Option<GraphResourceId>; MAX_LOCAL_SHADOWS],
@@ -145,16 +146,15 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
         let mut totals = MeshTotals::default();
-        self.render_shadow_target(
-            ctx,
-            shadow_view,
-            &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count],
-            self.cascade_count == 4,
-            "shadow_csm_pass",
-            "shadow_csm_depth",
-            None,
-            &mut totals,
-        );
+        let mut reused = 0;
+        if ctx.node.exec_step == 0 && self.reuse.sun.as_ref() == Some(shadow_view) {
+            reused = self.cascade_count;
+        } else {
+            self.render_shadow_target(
+                ctx, shadow_view, &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count], self.cascade_count == 4,
+                "shadow_csm_pass", "shadow_csm_depth", None, &mut totals,
+            );
+        }
         const LOCAL_PASS_LABELS: [&str; MAX_LOCAL_SHADOWS] = [
             "shadow_local_pass[0]", "shadow_local_pass[1]", "shadow_local_pass[2]", "shadow_local_pass[3]",
             "shadow_local_pass[4]", "shadow_local_pass[5]", "shadow_local_pass[6]", "shadow_local_pass[7]",
@@ -164,6 +164,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
                 break;
             }
             if let Some(id) = id {
+                if self.reuse.locals & (1 << slot) != 0 {
+                    reused += 1;
+                    continue;
+                }
                 let view = ctx.view(id).expect("local shadow view");
                 let name = ctx.node.resource(id).and_then(|resource| resource.label).expect("local shadow label");
                 self.render_shadow_target(
@@ -178,7 +182,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
                 );
             }
         }
-        let _ = self.counters.shadow.set(totals);
+        let _ = self.counters.shadow.set((totals, reused));
     }
 }
 

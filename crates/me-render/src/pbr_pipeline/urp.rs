@@ -429,6 +429,13 @@ impl SceneRenderer {
             env_hdr: self.textures.env_hdr_view.clone(),
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
+        let reuse = if individual_draws || shadow_views == 0 {
+            self.shadow_cache.invalidate();
+            Default::default()
+        } else {
+            self.shadow_cache.prepare(&packets, &gpu_objs, &csm, local_shadow_matrices, &self.material_layers,
+                self.textures.albedo_count(), urp.anisotropic_filtering)
+        };
         let packets_arc = Arc::new(packets);
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
@@ -547,6 +554,7 @@ impl SceneRenderer {
                 skin_palette: self.skin_palette.buffer.clone(),
                 draws: Arc::clone(&packets_arc),
                 shadow_id,
+                reuse,
                 cascade_count: csm.cascade_count,
                 shadow_size,
                 local_shadow_ids,
@@ -672,17 +680,22 @@ impl SceneRenderer {
         });
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);
-        if let Some(capture) = debug {
+        if let Some(capture) = debug.as_deref_mut() {
             capture.end_submit(&mut encoder);
         }
         me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
+        if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
+            self.shadow_cache.invalidate();
+        } else {
+            self.shadow_cache.finish(&compiled, &self.pool, shadow_id);
+        }
         drop(graph);
         self.scratch_gpu_objs = gpu_objs;
         if let Ok(mut recovered) = Arc::try_unwrap(packets_arc) {
             recovered.clear();
             self.scratch_packets = recovered;
         }
-        let shadow = counters.shadow.get()?;
+        let (shadow, reused) = counters.shadow.get()?;
         counters.forward.get().map(|forward| crate::GeometryFrameStats {
             mesh_draws: forward.draws,
             mesh_instances: forward.instances,
@@ -691,6 +704,7 @@ impl SceneRenderer {
             shadow_draws: shadow.draws,
             shadow_instances: shadow.instances,
             culled_shadow_instances,
+            reused_shadow_views: *reused,
             local_lights_uploaded: gpu_lights.len(),
         })
     }
