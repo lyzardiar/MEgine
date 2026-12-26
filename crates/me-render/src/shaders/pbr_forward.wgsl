@@ -561,7 +561,18 @@ fn clamp_hdr_output(lit: vec3<f32>) -> vec3<f32> {
     return clamp(lit, vec3<f32>(-65504.0), vec3<f32>(65504.0));
 }
 
-fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
+// Compute gradients before alpha clipping so every path uses the original fragment quad.
+struct ForwardSurface {
+    duv_dx: vec2<f32>,
+    duv_dy: vec2<f32>,
+    receiver_plane: vec4<f32>,
+    world_normal: vec3<f32>,
+    view: vec3<f32>,
+    min_alpha: f32,
+    albedo: vec4<f32>,
+};
+
+fn prepare_surface(in: VsOut) -> ForwardSurface {
     let bias_scale = exp2(globals.urp_params.x);
     let duv_dx = dpdx(in.uv) * bias_scale;
     let duv_dy = dpdy(in.uv) * bias_scale;
@@ -576,31 +587,18 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
 
     let obj = objects[in.obj_idx];
     let albedo_layer = i32(obj.mr_model.w + 0.5);
-    let normal_layer = i32(obj.emissive.w + 0.5);
-    let orm_layer = i32(obj.tex_extra.x + 0.5);
-    let emissive_layer = i32(obj.tex_extra.y + 0.5);
-    let alpha_cutoff = obj.tex_extra.z;
-
     var tex_albedo = vec4<f32>(1.0);
     if (albedo_layer > 0) {
         tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
     }
+    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, obj.base_color * tex_albedo);
+}
 
-    let msaa_active = (globals.params.w & 2u) != 0u;
-    let alpha = obj.base_color.a * tex_albedo.a;
-    var a2c_alpha = 1.0;
-    if (alpha_cutoff > 0.001) {
-        if (msaa_active && obj.flags.w <= 0.5) {
-            // Derivative-sharpened alpha for crisp hardware 4x Alpha-to-Coverage on foliage edges.
-            let fw = max(fwidth(alpha), 1e-4);
-            a2c_alpha = clamp((alpha - alpha_cutoff) / fw + 0.5, 0.0, 1.0);
-            if (a2c_alpha <= 0.01) {
-                discard;
-            }
-        } else if (alpha < alpha_cutoff) {
-            discard;
-        }
-    }
+fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverage: f32, opaque_msaa: bool) -> vec4<f32> {
+    let obj = objects[in.obj_idx];
+    let normal_layer = i32(obj.emissive.w + 0.5);
+    let orm_layer = i32(obj.tex_extra.x + 0.5);
+    let emissive_layer = i32(obj.tex_extra.y + 0.5);
 
     if (globals.params.y == 3u) {
         // For both forward-Z projections the xyz of row 2 points into the view.
@@ -617,12 +615,12 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
 
     var orm = vec3<f32>(1.0);
     if (orm_layer > 0) {
-        orm = textureSampleGrad(orm_array, mat_sampler, in.uv, orm_layer, duv_dx, duv_dy).rgb;
+        orm = textureSampleGrad(orm_array, mat_sampler, in.uv, orm_layer, surface.duv_dx, surface.duv_dy).rgb;
     }
     var emissive = vec3<f32>(0.0);
     if (any(obj.emissive.rgb != vec3<f32>(0.0))) {
         if (emissive_layer > 0) {
-            emissive = obj.emissive.rgb * textureSampleGrad(emissive_array, mat_sampler, in.uv, emissive_layer, duv_dx, duv_dy).rgb;
+            emissive = obj.emissive.rgb * textureSampleGrad(emissive_array, mat_sampler, in.uv, emissive_layer, surface.duv_dx, surface.duv_dy).rgb;
         } else {
             emissive = obj.emissive.rgb;
         }
@@ -632,17 +630,17 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let roughness = clamp(obj.mr_model.y * orm.g, 0.045, 1.0);
     let metallic = clamp(obj.mr_model.x * orm.b, 0.0, 1.0);
 
-    let albedo = obj.base_color.rgb * tex_albedo.rgb;
+    let albedo = surface.albedo.rgb;
     let model_id = u32(obj.mr_model.z + 0.5);
     let debug_mode = globals.params.y;
 
-    let ng = select(-world_normal, world_normal, front_facing);
+    let ng = select(-surface.world_normal, surface.world_normal, front_facing);
     var n = ng;
     if (normal_layer > 0) {
         let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
         let t_len = length(t_raw);
         if (t_len > 1e-4) {
-            let raw_normal = textureSampleGrad(normal_array, mat_sampler, in.uv, normal_layer, duv_dx, duv_dy).xyz * 2.0 - vec3<f32>(1.0);
+            let raw_normal = textureSampleGrad(normal_array, mat_sampler, in.uv, normal_layer, surface.duv_dx, surface.duv_dy).xyz * 2.0 - vec3<f32>(1.0);
             let n_scale = obj.flags.y;
             let tex_normal = vec3<f32>(raw_normal.x * n_scale, raw_normal.y * n_scale, raw_normal.z);
             let t = t_raw / t_len;
@@ -651,17 +649,18 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
         }
     }
 
-    let out_cutout_a = select(1.0, a2c_alpha, msaa_active && alpha_cutoff > 0.001);
-    if (debug_mode == 1u) { return vec4<f32>(albedo, out_cutout_a); }
-    if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, out_cutout_a); }
-    if (model_id == 2u) { return vec4<f32>(albedo + emissive, select(out_cutout_a, alpha, obj.flags.w > 0.5)); }
+    let is_transparent = !opaque_msaa && obj.flags.w > 0.5;
+    if (debug_mode == 1u) { return vec4<f32>(albedo, coverage); }
+    if (debug_mode == 2u) { return vec4<f32>(n * 0.5 + 0.5, coverage); }
+    if (model_id == 2u) { return vec4<f32>(albedo + emissive, select(coverage, surface.albedo.a, is_transparent)); }
 
+    let v = surface.view;
     let n_dot_v = max(dot(n, v), 1e-4);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
     let dfg = env_brdf_approx(roughness, n_dot_v);
     let energy_comp = vec3<f32>(1.0) + f0 * (1.0 / max(dfg.x + dfg.y, 0.05) - 1.0);
 
-    let is_foliage = alpha_cutoff > 0.001 && obj.tex_extra.w > 0.5 && metallic < 0.15;
+    let is_foliage = !opaque_msaa && obj.tex_extra.z > 0.001 && obj.tex_extra.w > 0.5 && metallic < 0.15;
     let l_dir = normalize(-globals.dir_light_dir.xyz);
     var shadow = 1.0;
     if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5) {
@@ -685,7 +684,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
             * globals.dir_light_color.rgb * globals.dir_light_color.w * shadow;
     } else {
         let sun_rad = globals.dir_light_color.rgb * globals.dir_light_color.w;
-        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, min_alpha, energy_comp) * sun_rad * shadow;
+        radiance += eval_pbr(n, v, l_dir, albedo, metallic, roughness, surface.min_alpha, energy_comp) * sun_rad * shadow;
         if (is_foliage) {
             // Wrapped diffuse + view-dependent backlit subsurface transmission for crisp, vibrant foliage.
             let raw_ndl = dot(n, l_dir);
@@ -719,13 +718,13 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
             var pt_shadow = 1.0;
             let slot = i32(pt.offset_shadow.y);
             if (recv_sh && slot >= 0) {
-                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt, receiver_plane);
+                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt, surface.receiver_plane);
             }
             if (model_id == 3u) {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)
                     * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             } else {
-                radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, min_alpha, energy_comp)
+                radiance += eval_pbr(n, v, l_pt, albedo, metallic, roughness, surface.min_alpha, energy_comp)
                     * pt.color_intensity.rgb * pt.color_intensity.w * atten * pt_shadow;
             }
         }
@@ -758,7 +757,7 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
         let view_vec = in.world_pos - globals.camera_pos.xyz;
         var view_dist: f32;
         var view_dir: vec3<f32>;
-        if orthographic {
+        if (globals.inv_view_proj[2].w == 0.0) {
             view_dir = -v;
             view_dist = max(dot(view_vec, view_dir), 0.0);
         } else {
@@ -773,20 +772,44 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
         lit = mix(lit, globals.fog_color.rgb + sun_scatter, fog_f);
     }
     lit = clamp_hdr_output(lit);
-    let is_transparent = obj.flags.w > 0.5;
     if (is_transparent) {
         let fresnel_a = pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 4.0);
-        let out_a = clamp(mix(alpha, max(alpha, 0.68), fresnel_a * 0.65), 0.04, 0.96);
+        let out_a = clamp(mix(surface.albedo.a, max(surface.albedo.a, 0.68), fresnel_a * 0.65), 0.04, 0.96);
         return vec4<f32>(lit, out_a);
     }
-    if (msaa_active) {
-        // Under 4x MSAA: opaque surfaces write exact 1.0 coverage (zero sky-edge dark halo),
-        // while cutout surfaces pass derivative-sharpened alpha to hardware A2C (BlendFactor::Constant writes 1.0).
-        return vec4<f32>(lit, select(1.0, a2c_alpha, alpha_cutoff > 0.001));
-    }
+    if (opaque_msaa || (globals.params.w & 2u) != 0u) { return vec4<f32>(lit, coverage); }
     // Encode exact indirect diffuse ratio in `1.0 + indirect_ratio` (`Rgba16Float`) so URP SSAO
     // occludes ambient IBL cleanly without smearing dark soot over sunlit surfaces or highlights!
     return vec4<f32>(lit, 1.0 + indirect_ratio);
+}
+
+// The 4x pipeline selects this entry only for depth-writing draws without alpha cutout.
+// Keep discard out of its entire call graph so drivers can reject hidden fragments early.
+@fragment
+fn fs_opaque_msaa(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
+    return shade_surface(in, front_facing, prepare_surface(in), 1.0, true);
+}
+
+fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
+    let surface = prepare_surface(in);
+    let obj = objects[in.obj_idx];
+    let alpha_cutoff = obj.tex_extra.z;
+    let msaa_active = (globals.params.w & 2u) != 0u;
+    let alpha = surface.albedo.a;
+    var a2c_alpha = 1.0;
+    if (alpha_cutoff > 0.001) {
+        if (msaa_active && obj.flags.w <= 0.5) {
+            // Derivative-sharpened alpha for crisp hardware 4x Alpha-to-Coverage on foliage edges.
+            let fw = max(fwidth(alpha), 1e-4);
+            a2c_alpha = clamp((alpha - alpha_cutoff) / fw + 0.5, 0.0, 1.0);
+            if (a2c_alpha <= 0.01) {
+                discard;
+            }
+        } else if (alpha < alpha_cutoff) {
+            discard;
+        }
+    }
+    return shade_surface(in, front_facing, surface, a2c_alpha, false);
 }
 
 @fragment

@@ -98,6 +98,39 @@ fn pbr_forward_wgsl(backend: wgpu::Backend) -> &'static str {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{pbr_forward_wgsl, wgpu};
+    use wgpu::naga::{Block, Module, ShaderStage, Statement, front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
+
+    fn can_discard(module: &Module, block: &Block) -> bool {
+        block.iter().any(|stmt| match stmt {
+            Statement::Kill => true,
+            Statement::Block(block) => can_discard(module, block),
+            Statement::If { accept, reject, .. } => can_discard(module, accept) || can_discard(module, reject),
+            Statement::Switch { cases, .. } => cases.iter().any(|case| can_discard(module, &case.body)),
+            Statement::Loop { body, continuing, .. } => can_discard(module, body) || can_discard(module, continuing),
+            Statement::Call { function, .. } => can_discard(module, &module.functions[*function].body),
+            _ => false,
+        })
+    }
+
+    #[test]
+    fn pbr_fragment_discard_is_unreachable_from_opaque_msaa() {
+        for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+            let source = pbr_forward_wgsl(backend);
+            let module = wgsl::parse_str(source).unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(source)));
+            Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+                .unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(source)));
+            for (name, expected) in [("fs_opaque_msaa", false), ("fs_main", true), ("fs_main_a2c", true)] {
+                let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name)
+                    .unwrap_or_else(|| panic!("{backend:?}: missing fragment entry {name}"));
+                assert_eq!(can_discard(&module, &fragment.function.body), expected, "{backend:?}: discard reachability from {name}");
+            }
+        }
+    }
+}
+
 fn mesh_vertex_layouts(skinned: bool) -> &'static [Option<wgpu::VertexBufferLayout<'static>>] {
     const MESH_ATTRIBUTES: [wgpu::VertexAttribute; 4] = [
         wgpu::VertexAttribute { format: wgpu::VertexFormat::Float32x3, offset: 0, shader_location: 0 },

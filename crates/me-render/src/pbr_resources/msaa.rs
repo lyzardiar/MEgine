@@ -62,7 +62,7 @@ impl Msaa4xPipelines {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &pbr_shader,
-                    entry_point: Some(if a2c { "fs_main_a2c" } else { "fs_main" }),
+                    entry_point: Some(if a2c { "fs_main_a2c" } else if depth_write { "fs_opaque_msaa" } else { "fs_main" }),
                     compilation_options: Default::default(),
                     targets: &[Some(wgpu::ColorTargetState {
                         format: wgpu::TextureFormat::Rgba16Float,
