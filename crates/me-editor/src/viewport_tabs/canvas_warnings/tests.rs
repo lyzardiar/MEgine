@@ -158,3 +158,36 @@ fn game_canvas_warnings_reject_deleted_rows_and_runtime_scene_changes() {
     assert_eq!(state.open_menu, OpenMenu::None);
     assert!(state.status_message.contains("scene changed"));
 }
+
+#[test]
+fn game_stats_and_badge_use_current_canvas_warning_count() {
+    use crate::tool_state::frame_debugger_actions::Status;
+    use me_scene::SceneActive;
+    use me_ui::WidgetKind;
+
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::default();
+    state.game_show_stats = true;
+    let parent = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let warned = canvas(&mut app, "Missing camera", Some(parent));
+    layout(&mut app);
+    assert_eq!(count(&app), 1);
+
+    for (frozen, active, expected) in [(false, true, 1), (true, false, 0), (true, true, 1)] {
+        state.tools.frame_dbg.status = if frozen { Status::Frozen } else { Status::Disabled };
+        // Keep the same CanvasRuntime diagnostics. The live parent state must still win on each build.
+        app.world.entity_mut(parent).insert(SceneActive(active));
+        let mut tree = UiTree::new();
+        let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut app, &state, 640.0, 520.0);
+        tree.set_root(pane);
+        tree.compute_layout(640.0, 520.0);
+        assert_eq!(find_named_rect(&tree, BADGE).is_some(), active);
+        let stats = tree.iter().find_map(|(_, node)| match &node.kind {
+            WidgetKind::Label { text, .. } if node.name == "GameStats::roots::value" => Some(text.as_str()),
+            _ => None,
+        }).expect("Canvas roots row");
+        assert_eq!(stats, format!("O0 / C0 / W0 · {expected} hidden"));
+    }
+    assert!(command(BADGE, &mut state, &app));
+    assert_eq!(state.selected, Some(warned));
+}

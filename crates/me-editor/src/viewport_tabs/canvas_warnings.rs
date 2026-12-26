@@ -47,6 +47,7 @@ fn diagnostics(app: &App) -> impl Iterator<Item = &CanvasDiagnostic> {
     })
 }
 
+#[cfg(test)]
 pub(super) fn count(app: &App) -> usize { diagnostics(app).count() }
 
 pub(super) fn present_badge(app: &App, state: &EditorState) -> usize {

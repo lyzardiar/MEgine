@@ -14,11 +14,12 @@ type Row = (&'static str, &'static str, String);
 pub(super) fn build(
     tree: &mut UiTree,
     stage: UiNodeId,
-    app: &mut me_app::App,
+    app: &me_app::App,
     state: &EditorState,
     stage_w: f32,
     [gw, gh]: [u32; 2],
     pixel: GamePixelStatus,
+    hidden: usize,
 ) {
     let stage_h = tree.get(stage).and_then(|node| node.style.height).unwrap_or(f32::INFINITY);
     let box_w = (stage_w - 16.0).clamp(0.0, 276.0);
@@ -86,9 +87,15 @@ pub(super) fn build(
         rows.push(("layout", "First Canvas", format!("{:.0}×{:.0}  {:.2}×", layout.logical_size[0], layout.logical_size[1], layout.scale_factor)));
     }
     if !frame.roots.is_empty() || !frame.diagnostics().is_empty() {
-        let count = |mode| frame.roots.iter().filter(|root| root.mode == mode).count();
-        let hidden = super::canvas_warnings::count(app);
-        rows.push(("roots", "Canvas roots", format!("O{} / C{} / W{} · {hidden} hidden", count(CanvasRenderMode::ScreenSpaceOverlay), count(CanvasRenderMode::ScreenSpaceCamera), count(CanvasRenderMode::WorldSpace))));
+        let (mut overlay, mut camera, mut world) = (0, 0, 0);
+        for root in &frame.roots {
+            match root.mode {
+                CanvasRenderMode::ScreenSpaceOverlay => overlay += 1,
+                CanvasRenderMode::ScreenSpaceCamera => camera += 1,
+                CanvasRenderMode::WorldSpace => world += 1,
+            }
+        }
+        rows.push(("roots", "Canvas roots", format!("O{overlay} / C{camera} / W{world} · {hidden} hidden")));
     }
     if state.is_playing {
         let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());

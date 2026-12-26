@@ -189,7 +189,7 @@ pub fn build_game_pane(
     tree.add_child(stage, vp);
     if state.tools.frame_dbg.frozen(2) {
         crate::tool_state::frame_debugger_panel::frozen_banner(tree, vp, state, gw);
-        if state.game_show_stats { game_stats::build(tree, stage, app, state, w, display, pixel); }
+        if state.game_show_stats { game_stats::build(tree, stage, app, state, w, display, pixel, hidden); }
         tree.add_child(wrap, stage);
         return wrap;
     }
@@ -205,7 +205,7 @@ pub fn build_game_pane(
         tree.add_child(vp, border);
     }
     if state.game_show_stats {
-        game_stats::build(tree, stage, app, state, w, display, pixel);
+        game_stats::build(tree, stage, app, state, w, display, pixel, hidden);
     }
     tree.add_child(wrap, stage);
     wrap
