@@ -95,6 +95,11 @@ impl CpuStageTimer {
         if let Some(capture) = &self.capture { capture.next_stage(stage); }
     }
 
+    #[cfg(test)]
+    pub(crate) fn skip_scope_stage(&self, stage: CpuStage) {
+        if let Some(capture) = &self.capture { capture.next_stage(stage); }
+    }
+
     pub(crate) fn finish(mut self) -> CpuStageTimes {
         if let Some(capture) = self.capture.take() { self.times.details = capture.finish(); }
         self.times

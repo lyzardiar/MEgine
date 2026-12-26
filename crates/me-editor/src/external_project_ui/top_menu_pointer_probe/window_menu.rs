@@ -120,6 +120,78 @@ fn top_probe_window_every_panel_and_toggle_is_reachable_at_narrow_width() {
 }
 
 #[test]
+fn top_probe_profiler_menu_and_rolling_history_follow_pointer_input() {
+    use crate::{
+        gpu_profiler_ui::Frame, tool_state::{CpuStageTimes, MAX_PROFILER_FRAMES, ProfilerFrameSample, frame_debugger_actions::Target},
+    };
+    use winit::event::MouseScrollDelta;
+
+    let mut editor = Workspace::new(1280.0);
+    editor.state.dock.set_split_ratio("r01", 0.52);
+    assert!(editor.state.dock.is_tab_active("project"));
+    assert!(!editor.state.profiler_needs_redraw());
+    let open = |editor: &mut Workspace| {
+        editor.menu("Menu_Window", OpenMenu::Window);
+        editor.branch("win-analysis");
+        editor.row(FLYOUT, "Win_Profiler");
+        assert_eq!(editor.state.open_menu, OpenMenu::None);
+        assert!(editor.state.dock.is_tab_active("profiler"));
+        assert_eq!(editor.state.focus_panel, FocusPanel::Profiler);
+    };
+    open(&mut editor);
+    assert!(editor.state.profiler_needs_redraw());
+
+    let total = MAX_PROFILER_FRAMES + 6;
+    let frame = |index| 10_000 + 2 * index as u64;
+    let latest = frame(total - 1);
+    let wheel_frame = frame(total - 4);
+    let tools = &mut editor.state.tools;
+    for index in 0..total {
+        let no = frame(index);
+        if index == 0 || no == wheel_frame {
+            tools.gpu_profiler.record(no, Target::Scene, Frame::Pending);
+        }
+        tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(1.0), Default::default()));
+    }
+    assert_eq!(tools.prof_frames.len(), MAX_PROFILER_FRAMES);
+    assert_eq!(tools.prof_frames.front().unwrap().frame_no, frame(6));
+    assert_eq!(tools.prof_frames.back().unwrap().frame_no, latest);
+    let gpu = &mut tools.gpu_profiler;
+    assert!(gpu.frame(frame(0)).is_none(), "CPU eviction must prune sparse GPU history");
+    assert_eq!(gpu.frame_target(wheel_frame), Some(Target::Scene));
+    assert!(!gpu.complete(gpu.epoch, frame(0), Frame::Ready(Default::default())));
+    assert!(gpu.complete(gpu.epoch, wheel_frame, Frame::Ready(Default::default())));
+
+    let click_frame = frame(total - 7);
+    editor.click(&format!("ProfCpuBar_{click_frame}"));
+    assert_eq!(editor.state.tools.prof_selected_frame_no, Some(click_frame));
+    assert!(!editor.state.profiler_recording && !editor.state.profiler_needs_redraw());
+    editor.click("ProfCurrentBtn");
+    assert_eq!(editor.state.tools.prof_selected_frame_no, None);
+    assert!(editor.state.profiler_needs_redraw());
+
+    let tree = editor.tree();
+    let bar = format!("ProfGpuBar_{wheel_frame}");
+    let bounds = crate::workspace::find_rect(&tree, &bar).expect("retained GPU timeline bar");
+    let [x, y] = editor.point(&tree, bounds, &bar, Some("ProfGpuChartPlot"));
+    editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    editor.input.handle_wheel(MouseScrollDelta::LineDelta(3.0, 0.0), Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(editor.state.tools.prof_selected_frame_no, Some(wheel_frame));
+    assert!(!editor.state.profiler_recording && !editor.state.profiler_needs_redraw());
+    editor.click("ProfRecordBtn");
+    assert_eq!(editor.state.tools.prof_selected_frame_no, None);
+    assert!(editor.state.profiler_needs_redraw());
+
+    editor.menu("Menu_Window", OpenMenu::Window);
+    editor.branch("win-panels");
+    editor.row(FLYOUT, "Win_Project");
+    assert!(editor.state.dock.is_tab_active("project"));
+    assert!(editor.state.profiler_recording && !editor.state.profiler_needs_redraw());
+    open(&mut editor);
+    assert!(editor.state.profiler_needs_redraw());
+}
+
+#[test]
 fn top_probe_window_maximize_shortcut_and_three_distinct_modal_entries() {
     let mut editor = Workspace::new(760.0);
     editor.menu("Menu_Window", OpenMenu::Window);

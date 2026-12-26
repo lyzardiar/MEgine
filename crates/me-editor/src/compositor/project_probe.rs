@@ -1,9 +1,13 @@
 //! End-to-end Project probe, including native asynchronous previews, Scene, Inspector and text.
 //! Run alone with project_full_editor_scroll --ignored --nocapture. This is not presentation FPS.
+mod profiler_full_stage;
+
 use super::{EditorCompositor, thumbnails};
 use crate::{
     controls::EditorInputController,
+    profiler_cpu::{self, Scope},
     state::{EditorLayout, EditorState},
+    tool_state::{CpuStage, CpuStageTimer, ProfilerCounters, ProfilerFrameSample},
 };
 use image::{Rgba, RgbaImage};
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, wgpu};
@@ -99,6 +103,7 @@ struct Frame {
     ui: Duration,
     submit: Duration,
     complete: Duration,
+    gpu_wait: Duration,
 }
 
 struct Probe {
@@ -165,6 +170,10 @@ impl Probe {
     }
 
     fn render_frame(&mut self, wheel: Option<(&UiTree, f32)>) -> Frame {
+        self.render_frame_impl(wheel, false)
+    }
+
+    fn render_frame_impl(&mut self, wheel: Option<(&UiTree, f32)>, profile_cpu: bool) -> Frame {
         let start = Instant::now();
         let Self {
             compositor,
@@ -174,11 +183,13 @@ impl Probe {
             input,
             force_inspector_redraw,
         } = self;
+        let mut cpu = (profile_cpu && state.profiler_needs_redraw()).then(|| CpuStageTimer::new_native(start));
         if let Some((tree, lines)) = wheel {
             input.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(tree), state, app);
         }
         app.tick_edit_only();
         let input_and_tick = start.elapsed();
+        if let Some(timer) = &mut cpu { timer.finish_stage(CpuStage::Update, start + input_and_tick); }
         crate::workspace::WORKSPACE_TIMES.with(|t| t.take());
         let mut paint_time = Duration::ZERO;
         let mut paints = 0;
@@ -190,10 +201,12 @@ impl Probe {
             paint
         });
         let ui = start.elapsed();
+        if let Some(timer) = &mut cpu { timer.finish_stage(CpuStage::Ui, start + ui); }
         let ([create, layout, finalize], builds) = crate::workspace::WORKSPACE_TIMES.with(|t| t.take());
         RENDER_SAMPLES.with(|samples| samples.set(Some(RenderSamples::default())));
         let (s0, s1, s2) = {
             let _probe = render_scope(RenderStep::Viewports);
+            let _scope = cpu.as_ref().and_then(|_| profiler_cpu::scope(Scope::PrepareViewportScenes));
             compositor.prepare_views(app, state, &paint)
         };
         let lod_probe = render_scope(RenderStep::OverlayAndLod);
@@ -207,19 +220,28 @@ impl Probe {
         if let Some(updated) = compositor.refresh_lod_inspector(state, &lod, |s| {
             crate::workspace::build_live_editor_ui_tree(app, s, SIZE[0] as f32, SIZE[1] as f32)
         }) {
+            if profile_cpu { compositor.recycle_paint(paint); }
             (tree, paint) = updated;
         }
         compositor.prepare_font_specimen(state, &tree);
         drop(lod_probe);
+        if let Some(timer) = &mut cpu { timer.finish_stage(CpuStage::PrepareViews, Instant::now()); timer.skip_scope_stage(CpuStage::Acquire); }
         if *force_inspector_redraw {
             compositor.render_frame_with_view_plans(&views, ov, state, &paint, &target.view, SIZE, &lod);
         } else {
             compositor.render_live_frame_with_view_plans(app, &views, ov, state, &paint, &target.view, SIZE, &lod);
         }
         let submit = start.elapsed();
+        if let Some(mut timer) = cpu {
+            timer.finish_stage(CpuStage::EncodeSubmit, start + submit);
+            let counters = ProfilerCounters::capture(app, compositor.scene_renderer.all_meshes());
+            state.tools.push_profiler_frame(ProfilerFrameSample::new(state.tools.prof_frame_counter, timer.finish(), counters));
+        }
         let render = RENDER_SAMPLES.with(|samples| samples.take().unwrap());
+        let wait_started = Instant::now();
         compositor.gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
         let complete = start.elapsed();
+        let gpu_wait = (start + complete).duration_since(wait_started);
         state.tools.prof_frame_counter += 1;
         assert!(views.iter().any(|v| v.0 == 0), "Scene must be rendered");
         let text_quads = paint.text_quads.len() + paint.overlay_text_quads.len() + paint.popup_text_quads.len();
@@ -233,6 +255,7 @@ impl Probe {
         };
         assert!(visible < 80 && ready <= visible && uploads <= 16);
         assert!(cached <= 48 * 1024 * 1024);
+        if profile_cpu { compositor.recycle_paint(paint); }
         Frame {
             tree,
             visible,
@@ -247,6 +270,7 @@ impl Probe {
             ui,
             submit,
             complete,
+            gpu_wait,
         }
     }
 
