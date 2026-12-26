@@ -1,5 +1,5 @@
-//! Fast metadata-keyed binary caches for cooked meshes (`fast_v4`), pre-resized/pre-mipmapped
-//! PBR textures, pre-convolved `Rgba16Float` HDRIs, and in-memory same-sample GPU reuse.
+//! Fast disk caches for cooked meshes and mipmapped PBR textures keyed by file metadata,
+//! content-keyed pre-convolved HDRIs, and in-memory same-sample GPU reuse.
 //!
 //! Eliminates redundant GLB re-hashing, zstd decompression, JPEG/PNG re-decoding, and
 //! single-threaded CPU mipmap generation so ORCA Sun Temple & Bistro load in ~1s warm and switch
@@ -189,8 +189,32 @@ pub fn load_or_prepare_tex_mips(
     Some(mip_blob)
 }
 
-/// Load a pre-convolved 9-mip `Rgba16Float` equirectangular HDRI pyramid from disk cache, or
-/// decode, run `transform` calibration, GGX-convolve, and cache it on miss.
+fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str) -> PathBuf {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"hdr_2k_v6");
+    hash.update(blake3::hash(raw).as_bytes());
+    hash.update(mode_tag.as_bytes());
+    let hex = hash.finalize().to_hex();
+    cache_root.join("fast_v4").join(format!("h_{}.bin", &hex.as_str()[..24]))
+}
+
+fn write_hdr_cache(path: &Path, blob: &[u8]) -> Option<()> {
+    use std::io::Write;
+
+    let parent = path.parent()?;
+    std::fs::create_dir_all(parent).ok()?;
+    let scratch = me_project::StagingDir::new(parent).ok()?;
+    let temporary = scratch.path().join("hdr.bin");
+    let mut file = std::fs::File::create_new(&temporary).ok()?;
+    file.write_all(HDR_MAGIC).ok()?;
+    file.write_all(&(blob.len() as u32).to_le_bytes()).ok()?;
+    file.write_all(blob).ok()?;
+    drop(file);
+    std::fs::rename(temporary, path).ok()
+}
+
+/// Load a pre-convolved `Rgba16Float` HDRI pyramid from disk cache, or decode and prepare it.
+/// The mode tag must identify the transform and all parameters that affect its output.
 pub fn load_or_prepare_hdr_f16<F>(
     cache_root: &Path,
     hdr_path: &Path,
@@ -200,17 +224,20 @@ pub fn load_or_prepare_hdr_f16<F>(
 where
     F: FnOnce(u32, u32, &mut [f32]),
 {
+    let raw = std::fs::read(hdr_path).ok()?;
+    let cache_path = hdr_cache_path(cache_root, &raw, mode_tag);
     let expected = prepared_env_hdr_byte_len();
-    let key = fast_meta_hash(hdr_path, &format!("{mode_tag}_2k_v6"));
-    let cache_path: PathBuf = cache_root.join("fast_v4").join(format!("h_{key}.bin"));
-    if let Ok(bytes) = std::fs::read(&cache_path)
-        && bytes.len() == 12 + expected
-        && &bytes[0..8] == HDR_MAGIC
+    use std::io::Read;
+    let mut header = [0; 12];
+    if let Ok(mut file) = std::fs::File::open(&cache_path)
+        && file.metadata().is_ok_and(|meta| meta.len() == (12 + expected) as u64)
+        && file.read_exact(&mut header).is_ok()
+        && &header[..8] == HDR_MAGIC && header[8..] == (expected as u32).to_le_bytes()
     {
-        return Some(bytes[12..].to_vec());
+        let mut bytes = Vec::with_capacity(expected);
+        if file.take(expected as u64).read_to_end(&mut bytes).ok() == Some(expected) { return Some(bytes); }
     }
 
-    let raw = std::fs::read(hdr_path).ok()?;
     let (w, h, mut rgba32f) = match me_render::decode_radiance_hdr_rgba32f(&raw) {
         Ok(decoded) => decoded,
         Err(err) => {
@@ -220,12 +247,47 @@ where
     };
     transform(w, h, &mut rgba32f);
     let blob = prepare_environment_hdr_f16(w, h, &rgba32f)?;
-    if blob.len() == expected {
-        let mut file_buf = Vec::with_capacity(12 + expected);
-        file_buf.extend_from_slice(HDR_MAGIC);
-        file_buf.extend_from_slice(&(expected as u32).to_le_bytes());
-        file_buf.extend_from_slice(&blob);
-        write_atomic(&cache_path, &file_buf);
-    }
+    if blob.len() == expected { let _ = write_hdr_cache(&cache_path, &blob); }
     Some(blob)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, FileTimes, OpenOptions};
+
+    #[test]
+    fn hdr_cache_invalidates_same_size_same_mtime_replacement() {
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
+        let cache = stage.path().join("cache");
+        let hdr = stage.path().join("sky.hdr");
+        let mode = "hdr_project_env";
+        let mut source = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n".to_vec();
+        source.extend_from_slice(&[128, 64, 32, 129]);
+        fs::write(&hdr, &source).unwrap();
+        let original = fs::metadata(&hdr).unwrap();
+
+        let cold = load_or_prepare_hdr_f16(&cache, &hdr, mode, |_, _, _| {}).expect("valid source HDR");
+        assert_eq!(cold.len(), prepared_env_hdr_byte_len());
+        let warm = load_or_prepare_hdr_f16(&cache, &hdr, mode, |_, _, _| panic!("warm cache ran the transform")).unwrap();
+        assert!(warm == cold, "warm cache changed the prepared HDR");
+
+        fs::write(&hdr, vec![0; source.len()]).unwrap();
+        OpenOptions::new().write(true).open(&hdr).unwrap()
+            .set_times(FileTimes::new().set_modified(original.modified().unwrap())).unwrap();
+        let replaced = fs::metadata(&hdr).unwrap();
+        assert_eq!(replaced.len(), original.len());
+        assert_eq!(replaced.modified().unwrap(), original.modified().unwrap());
+        assert!(load_or_prepare_hdr_f16(&cache, &hdr, mode, |_, _, _| {}).is_none(), "invalid replacement reused the old HDR");
+    }
+
+    #[test]
+    fn hdr_cache_key_separates_effective_tints() {
+        let tag = |tint: [f32; 3]| format!("hdr_v5_{:x?}", tint.map(f32::to_bits));
+        let cache = Path::new("cache");
+        let source = b"same HDR content";
+        assert_ne!(hdr_cache_path(cache, source, &tag([1.0; 3])), hdr_cache_path(cache, source, &tag([1.0, 0.5, 1.0])));
+    }
 }
