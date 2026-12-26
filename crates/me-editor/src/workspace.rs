@@ -262,8 +262,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let sprite_mask = live && crate::scene_sprite_mask_overlay::attach(&mut tree, app, state);
     if canvas_mask || sprite_mask { compute_workspace_layout(&mut tree, width, height); }
     crate::state::audio::input::remember_geometry(state, &tree);
-    crate::rect_tool_layout::finalize_strokes(&mut tree);
-    let controls = final_controls::FinalControls::collect(&tree);
+    let controls = final_controls::FinalControls::collect_and_finalize_strokes(&mut tree);
     crate::inspector_particle_2d::register_published_focus(&mut tree, state, &controls);
     crate::inspector_particle_3d::register_focus(&mut tree, state, &controls);
     crate::nav_panel::register_focus(&tree, state, &controls);

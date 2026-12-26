@@ -131,7 +131,7 @@ fn workspace_finalize_focus_includes_popup_and_floating_controls_and_clears_hidd
             true,
         );
     }
-    let controls = FinalControls::collect(&tree);
+    let controls = FinalControls::collect_and_finalize_strokes(&mut tree);
     assert_eq!(controls.root, Some(rect(0.0, 500.0)));
     assert_eq!(controls.inspector, Some(rect(18.0, 400.0)));
     assert_eq!(
@@ -177,6 +177,28 @@ fn workspace_finalize_focus_includes_popup_and_floating_controls_and_clears_hidd
     assert_eq!(state.nav.scroll_max.get(), 0.0);
     assert!(state.nav.link.order.borrow().is_empty());
     assert_eq!(state.nav.link.viewport.get(), None);
+}
+
+#[test]
+fn workspace_finalize_strokes_keep_pre_update_parent_rects() {
+    let mut tree = UiTree::new();
+    let root = tree.spawn("EditorRoot", WidgetKind::Panel, UiStyle::default());
+    tree.set_root(root);
+    tree.get_mut(root).unwrap().computed_rect = rect(0.0, 500.0);
+    let floating = add(&mut tree, root, "FloatingWindow", rect(40.0, 200.0), false);
+    let outer = add(&mut tree, floating, "scene_view::nav_stroke", rect(10.0, 20.0), false);
+    let nested = add(&mut tree, outer, "scene_view::polygon_edge", rect(12.0, 20.0), false);
+    let label = add(&mut tree, outer, "scene_view::polygon_label", rect(15.0, 20.0), false);
+    for id in [outer, nested, label] {
+        tree.set_style(id, UiStyle { absolute_pos: Some([0.25, 0.5]), width: Some(3.75), height: Some(1.25), ..Default::default() });
+    }
+
+    let controls = FinalControls::collect_and_finalize_strokes(&mut tree);
+    assert_eq!(controls.root, Some(rect(0.0, 500.0)));
+    let expected = |y| UiRect { x: 4.25, y, width: 3.75, height: 1.25 };
+    assert_eq!(tree.get(outer).unwrap().computed_rect, expected(40.5));
+    assert_eq!(tree.get(nested).unwrap().computed_rect, expected(10.5));
+    assert_eq!(tree.get(label).unwrap().computed_rect, rect(15.0, 20.0));
 }
 
 #[test]

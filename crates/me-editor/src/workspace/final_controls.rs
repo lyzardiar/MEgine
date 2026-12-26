@@ -37,9 +37,24 @@ pub(crate) struct FinalControls {
 }
 
 impl FinalControls {
+    #[cfg(test)]
     pub(crate) fn collect(tree: &UiTree) -> Self {
+        Self::collect_nodes(tree.iter())
+    }
+
+    pub(crate) fn collect_and_finalize_strokes(tree: &mut UiTree) -> Self {
+        let mut strokes = Vec::new();
+        // Snapshot stroke parent rects before writing any updates, including nested strokes.
+        let controls = Self::collect_nodes(tree.iter().inspect(|&(id, node)| {
+            if let Some(rect) = crate::rect_tool_layout::stroke_rect(tree, node) { strokes.push((id, rect)); }
+        }));
+        crate::rect_tool_layout::apply_stroke_rects(tree, strokes);
+        controls
+    }
+
+    fn collect_nodes<'a>(nodes: impl Iterator<Item = (UiNodeId, &'a UiNode)>) -> Self {
         let mut controls = Self::default();
-        for (id, node) in tree.iter() {
+        for (id, node) in nodes {
             let name = node.name.as_str();
             match name {
                 "EditorRoot" => {

@@ -1,6 +1,7 @@
 //! Shared pixel-precise Scene guide strokes.
 
 use super::{UiNodeId, UiRect, UiStyle, UiTree, Vec2, WidgetKind};
+use me_ui::UiNode;
 
 pub(crate) fn outline(tree: &mut UiTree, parent: UiNodeId, viewport: UiRect, quad: [Option<Vec2>; 4], color: [f32; 4], dashed: bool) {
     stroke_quad(tree, parent, viewport, quad, color, if dashed { 1.0 } else { 1.5 }, dashed);
@@ -90,19 +91,26 @@ pub(crate) fn phased_stroke_segment(tree: &mut UiTree, parent: UiNodeId, viewpor
 
 const STROKE: &str = "scene_view::layout_stroke";
 
-pub(crate) fn finalize_strokes(tree: &mut UiTree) {
+pub(crate) fn stroke_rect(tree: &UiTree, node: &UiNode) -> Option<UiRect> {
     // Keep projected strokes at subpixel precision after Taffy rounds the dock layout.
-    let strokes: Vec<_> = tree.iter().filter_map(|(id, node)| {
-        if !node.name.starts_with("scene_view::") { return None; }
-        let polygon = node.name.starts_with("scene_view::polygon_") && node.name != "scene_view::polygon_label";
-        if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::aspect_parent_stroke" | crate::scene_sprite_mask_overlay::STROKE | crate::scene_ik2d_overlay::STROKE) && !node.name.starts_with(crate::camera_follow_gizmos::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_")
-            && !node.name.starts_with(crate::composite_scene::STROKE_PREFIX) && !node.name.starts_with(crate::canvas_clip_gizmos::STROKE_PREFIX)
-            && !node.name.starts_with(crate::sprite_shape_gizmo::STROKE_PREFIX) { return None; }
-        let bounds = tree.get(node.parent?)?.computed_rect;
-        let [x, y] = node.style.absolute_pos?;
-        Some((id, UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? }))
-    }).collect();
+    if !node.name.starts_with("scene_view::") { return None; }
+    let polygon = node.name.starts_with("scene_view::polygon_") && node.name != "scene_view::polygon_label";
+    if !polygon && !matches!(node.name.as_str(), STROKE | "scene_view::nav_stroke" | "scene_view::aspect_parent_stroke" | crate::scene_sprite_mask_overlay::STROKE | crate::scene_ik2d_overlay::STROKE) && !node.name.starts_with(crate::camera_follow_gizmos::STROKE) && !node.name.starts_with("scene_view::skin_") && !node.name.starts_with("scene_view::fill_guide::") && !node.name.starts_with("scene_view::cge::") && !node.name.starts_with("scene_view::im_")
+        && !node.name.starts_with(crate::composite_scene::STROKE_PREFIX) && !node.name.starts_with(crate::canvas_clip_gizmos::STROKE_PREFIX)
+        && !node.name.starts_with(crate::sprite_shape_gizmo::STROKE_PREFIX) { return None; }
+    let bounds = tree.get(node.parent?)?.computed_rect;
+    let [x, y] = node.style.absolute_pos?;
+    Some(UiRect { x: bounds.x + x, y: bounds.y + y, width: node.style.width?, height: node.style.height? })
+}
+
+pub(crate) fn apply_stroke_rects(tree: &mut UiTree, strokes: Vec<(UiNodeId, UiRect)>) {
     for (id, rect) in strokes {
         if let Some(node) = tree.get_mut(id) { node.computed_rect = rect; }
     }
+}
+
+#[cfg(test)]
+pub(crate) fn finalize_strokes(tree: &mut UiTree) {
+    let strokes = tree.iter().filter_map(|(id, node)| stroke_rect(tree, node).map(|rect| (id, rect))).collect();
+    apply_stroke_rects(tree, strokes);
 }
