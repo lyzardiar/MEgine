@@ -3,7 +3,7 @@
 
 import argparse
 from collections import Counter
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager
 import ctypes as ct
 from ctypes import wintypes as w
 import json
@@ -240,6 +240,22 @@ def remove(snapshot):
         raise RemovalError(error, marked) from error
 
 
+def profile_locks(profile):
+    legacy = profile / ".cargo-lock"
+    build = profile / ".cargo-build-lock"
+    artifacts = profile / ".cargo-artifact-lock"
+    present = []
+    for path in (legacy, build, artifacts):
+        try:
+            path.lstat()
+        except FileNotFoundError:
+            continue
+        present.append(path)
+    if not present or (build in present) != (artifacts in present):
+        raise ValueError(f"missing or incomplete Cargo profile locks: {profile}")
+    return present
+
+
 def assert_idle(target):
     buffer = ct.create_unicode_buffer(260)
     length = system_directory(buffer, len(buffer))
@@ -322,9 +338,13 @@ def main():
             for directory in (*reversed(build.parents), build):
                 guard.enter_context(plain(directory, True))
             if args.apply:
+                locks = profile_locks(build.parent)
+                for path in locks:
+                    guard.enter_context(plain(path, False, cargo_lock=True))
+                if profile_locks(build.parent) != locks:
+                    raise ValueError(f"Cargo profile locks changed during acquisition: {build.parent}")
                 assert_idle(target)
-            with plain(build.parent / ".cargo-lock", False, cargo_lock=True) if args.apply else nullcontext():
-                return scan(build, args.apply, report)
+            return scan(build, args.apply, report)
     except (OSError, ValueError, subprocess.SubprocessError) as error:
         report.add("blocked", build, str(error))
         return 1

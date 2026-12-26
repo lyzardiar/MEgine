@@ -286,6 +286,67 @@ class HashTests(unittest.TestCase):
         self.assertEqual(report[huge], "report-only")
         self.assertEqual(report[deep], "report-only")
 
+    def test_modern_profile_locks_block_apply(self):
+        old = self.old_and_new_hashes()
+        self.lock.unlink()
+        locks = (self.build.parent / ".cargo-build-lock", self.build.parent / ".cargo-artifact-lock")
+        for path in locks:
+            path.touch()
+        for path in locks:
+            with self.subTest(lock=path.name), path.open("r+b") as active:
+                msvcrt.locking(active.fileno(), msvcrt.LK_NBLCK, 1)
+                self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+                self.assertTrue(old.exists())
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 0)
+        self.assertFalse(old.exists())
+
+    def test_mixed_lock_conflict_releases_any_locks_already_acquired(self):
+        old = self.old_and_new_hashes()
+        build_lock = self.build.parent / ".cargo-build-lock"
+        artifact_lock = self.build.parent / ".cargo-artifact-lock"
+        build_lock.touch()
+        artifact_lock.touch()
+        locks = (self.lock, build_lock, artifact_lock)
+        for path in locks:
+            with self.subTest(lock=path.name), path.open("r+b") as active:
+                msvcrt.locking(active.fileno(), msvcrt.LK_NBLCK, 1)
+                self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+                self.assertTrue(old.exists())
+                for other in locks:
+                    if other != path:
+                        with prune.plain(other, False, cargo_lock=True):
+                            pass
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 0)
+        self.assertFalse(old.exists())
+
+    def test_missing_partial_or_linked_profile_locks_block_apply(self):
+        old = self.old_and_new_hashes()
+        build_lock = self.build.parent / ".cargo-build-lock"
+        artifact_lock = self.build.parent / ".cargo-artifact-lock"
+        self.lock.unlink()
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+        self.lock.touch()
+        artifact_lock.touch()
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+        artifact_lock.unlink()
+        build_lock.touch()
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+        os.link(build_lock, artifact_lock)
+        self.assertEqual(self.run_tool("--apply", "--confirm-idle")[0], 1)
+        self.assertTrue(old.exists())
+
+    def test_preview_ignores_missing_and_busy_profile_locks(self):
+        old = self.old_and_new_hashes()
+        self.lock.unlink()
+        self.assertEqual(self.run_tool(busy=True)[1][old], "would-remove")
+        build_lock = self.build.parent / ".cargo-build-lock"
+        build_lock.touch()
+        (self.build.parent / ".cargo-artifact-lock").touch()
+        with build_lock.open("r+b") as active:
+            msvcrt.locking(active.fileno(), msvcrt.LK_NBLCK, 1)
+            self.assertEqual(self.run_tool(busy=True)[1][old], "would-remove")
+        self.assertTrue(old.exists())
+
     def test_process_guard_cargo_lock_and_confirmation(self):
         old = self.artifact(1, 100)
         self.artifact(2, 2)
