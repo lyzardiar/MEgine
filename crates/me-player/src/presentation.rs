@@ -99,6 +99,31 @@ impl Presentation {
         if let Some(path) = legacy {
             crate::legacy_scene::load(app, &mut renderer, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
+        } else if let Some(cfg) = me_project::ProjectEnvironmentSettings::load(project) {
+            if let Some(hdr_path) = cfg.resolve_hdr_path(project) {
+                match image::open(&hdr_path) {
+                    Ok(img) => {
+                        let hdr = img.into_rgba32f();
+                        renderer.upload_environment_hdr_rgba32f(hdr.width(), hdr.height(), hdr.as_raw());
+                    }
+                    Err(err) => tracing::warn!(path = %hdr_path.display(), %err, "Failed to decode project environment HDR"),
+                }
+            } else if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                tracing::warn!(hdr = raw, "Project environment HDR not found or outside project root");
+            }
+            app.world.resource_mut::<ExtractedScene>().env = me_render::SceneEnvironment {
+                ambient_intensity: cfg.ambient_intensity,
+                ibl_intensity: cfg.ibl_intensity,
+                exposure_ev: cfg.exposure_ev,
+                bloom_enabled: cfg.bloom_enabled,
+                bloom_intensity: cfg.bloom_intensity,
+                bloom_threshold: cfg.bloom_threshold,
+                ssao_enabled: cfg.ssao_enabled,
+                ssao_radius: cfg.ssao_radius,
+                fog_enabled: cfg.fog_enabled,
+                fog_color: cfg.fog_color,
+                fog_density: cfg.fog_density,
+            };
         }
         let scan_rt = needs_render_textures(&mut app.world)
             || app.world.contains_resource::<me_script::SceneSwitchQueue>();

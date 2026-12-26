@@ -12,6 +12,7 @@ pub mod cache_verify;
 pub mod creator_scripts;
 #[cfg(test)]
 mod cache_tests;
+pub mod environment_settings;
 pub mod font_settings;
 pub mod localization_settings;
 mod paths;
@@ -20,6 +21,7 @@ mod publish;
 mod scene_list;
 mod startup;
 
+pub use environment_settings::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
 pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};
 pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, RuntimeSceneCatalog, SceneAddress, SceneEntry, scene_short_name};
