@@ -124,6 +124,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
             .filter(|n| (1..=MAX_CAPTURE_PROFILER_FRAMES).contains(n))
             .unwrap_or_else(|| panic!("--profiler-frames expects 1..={MAX_CAPTURE_PROFILER_FRAMES}"))
     } else { 0 };
+    let explicit_scene = args.iter().any(|a| a == "--mscene").then(|| arg_value(args, "--mscene").filter(|p| !p.trim().is_empty() && !p.starts_with("--")).expect("--mscene requires a scene path"));
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("gpu");
     let mut app = build_editor_app(true);
     let ui_scale = args.iter().any(|a| a == "--ui-scale").then(|| {
@@ -502,7 +503,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let height = arg_value(args, "--height").and_then(|v| v.parse().ok()).unwrap_or(900u32);
     let target = OffscreenCaptureTarget::new(&gpu, width, height);
     let mut compositor = EditorCompositor::new(Arc::clone(&gpu), target.format);
-    if args.iter().any(|a| a == "--suntemple") {
+    if let Some(scene) = explicit_scene {
+        editor_state.try_load_mscene_path_into_viewport(Path::new(scene), &mut app, Some(&mut compositor.scene_renderer))
+            .unwrap_or_else(|error| panic!("--mscene '{scene}': {error}"));
+    } else if args.iter().any(|a| a == "--suntemple") {
         editor_state.load_suntemple_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
     } else if args.iter().any(|a| a == "--suntemple-ext") {
         editor_state.load_suntemple_exterior_into_viewport(&mut app, Some(&mut compositor.scene_renderer));
@@ -518,8 +522,6 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         editor_state.load_sample_preset("assets/pine-forest/scenes/Main.mscene", &mut app, Some(&mut compositor.scene_renderer));
     } else if args.iter().any(|a| a == "--forest-misty") {
         editor_state.load_sample_preset("assets/pine-forest/scenes/Misty.mscene", &mut app, Some(&mut compositor.scene_renderer));
-    } else if let Some(sc_rel) = arg_value(args, "--mscene") {
-        editor_state.load_sample_preset(sc_rel, &mut app, Some(&mut compositor.scene_renderer));
     }
     // Loading a scene reveals its own folder. Apply an explicit Project override last.
     if let Some(dir) = arg_value(args, "--project-dir") {
@@ -602,9 +604,7 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
     let overdraw = args.iter().any(|a| a == "--overdraw");
     if args.iter().any(|a| a == "--viewport-only") {
         compositor.prepare_capture_maps(&mut app, &mut editor_state);
-        app.tick_edit_only();
-        if overdraw { crate::control_actions::set_view_mode(&mut app, DebugViewMode::Overdraw); }
-        let scene = crate::build_viewport_scene(&app, &editor_state, use_editor_cam, width as f32 / height as f32);
+        let scene = capture_viewport_scene(&mut app, &editor_state, use_editor_cam, width as f32 / height as f32, overdraw);
         let (rgba, stats) = compositor
             .scene_renderer
             .render_headless_capture(&scene, width, height)
@@ -741,6 +741,13 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         println!("Game GPU submissions: 2D {} batches / {} quads, UI {} batches / {} primitives",
             stats.world.batches, stats.world.quads, stats.overlay.batches, stats.overlay.quads);
     }
+}
+
+fn capture_viewport_scene(app: &mut me_app::App, state: &EditorState, use_editor_cam: bool, aspect: f32, overdraw: bool) -> ExtractedScene {
+    if !use_editor_cam { app.world.resource_mut::<ExtractedScene>().aspect = aspect; }
+    app.tick_edit_only();
+    if overdraw { crate::control_actions::set_view_mode(app, DebugViewMode::Overdraw); }
+    build_viewport_scene(app, state, use_editor_cam, aspect)
 }
 
 fn capture_profiler_percentiles(samples: &mut [f32]) -> [f32; 2] {
@@ -890,6 +897,31 @@ pub fn run_m3_verification() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn viewport_only_uses_target_aspect_and_preserves_custom_projection() {
+        use me_ecs::bevy_ecs::{prelude::ResMut, schedule::IntoScheduleConfigs};
+        use me_render::{Camera3D, CameraProjection, ExtractedCamera};
+        let mut app = me_app::App::new();
+        app.add_plugin(me_render::RenderPlugin);
+        let state = EditorState::default();
+        let transform = WorldTransform { matrix: glam::Mat4::from_translation(Vec3::new(1.0, 2.0, 3.0)).to_cols_array() };
+        let camera = Camera3D { fov_y_degrees: 45.0, near: 0.3, far: 120.0, ..Default::default() };
+        app.world.spawn((Camera3D { active: false, ..camera }, WorldTransform::IDENTITY));
+        let entity = app.world.spawn((camera, transform)).id();
+        for (aspect, projection) in [(4.0 / 3.0, CameraProjection::Orthographic), (16.0 / 9.0, CameraProjection::Perspective), (4.0 / 3.0, CameraProjection::Perspective)] {
+            let camera = Camera3D { projection, ..camera };
+            *app.world.get_mut::<Camera3D>(entity).unwrap() = camera;
+            let scene = capture_viewport_scene(&mut app, &state, false, aspect, false);
+            let expected = ExtractedCamera::from_component(&camera, &transform, aspect, None);
+            assert_eq!((scene.aspect, scene.active_camera, scene.camera.projection), (aspect, Some(entity), projection));
+            assert_eq!((scene.camera.view, scene.camera.proj), (expected.view, expected.proj));
+        }
+        let override_projection = |mut scene: ResMut<ExtractedScene>| scene.camera.proj.z_axis.x = 0.125;
+        app.add_systems(me_app::Stage::RenderExtract, override_projection.after(me_render::extract_scene_system));
+        let scene = capture_viewport_scene(&mut app, &state, false, 4.0 / 3.0, false);
+        assert_eq!((scene.active_camera, scene.camera.proj.z_axis.x), (Some(entity), 0.125));
+    }
 
     #[test]
     fn capture_profiler_percentiles_use_median_and_nearest_rank() {
