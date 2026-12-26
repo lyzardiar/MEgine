@@ -49,6 +49,7 @@ impl EditorState {
         }
     }
 
+    #[cfg(test)]
     pub fn reset_default_scene(&mut self, app: &mut App) {
         self.reset_default_scene_with_renderer(app, None);
     }
