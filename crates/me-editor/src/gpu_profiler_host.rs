@@ -1,6 +1,6 @@
 //! Selection of the live Editor submission and projection of shared readbacks.
 
-use crate::{gpu_profiler_ui::{Frame, Mode, Pass, Ready}, state::EditorState,
+use crate::{gpu_profiler_ui::{Frame, Mode, Pass, Ready, View}, state::EditorState,
     tool_state::{ToolWindowState, frame_debugger_actions::Target}, theme_ext::pk};
 use me_gpu::GpuDevice;
 use me_render::{ExtractedScene, frame_debugger::TimestampUnavailable, gpu_profiler::{
@@ -73,31 +73,89 @@ pub(crate) fn begin<'a>(live: &'a mut LiveGpuProfiler, gpu: &GpuDevice, generati
     (id, sink)
 }
 
-pub(crate) fn sync(tools: &mut ToolWindowState, gpu: &GpuDevice) {
+pub(crate) fn poll_idle(state: &mut EditorState, gpu: &GpuDevice) -> bool {
+    let tools = &mut state.tools;
+    let live = &mut tools.live_gpu_profiler;
+    if !state.dock.is_tab_present("profiler") {
+        if !live.has_gpu_pool() && !live.is_recording() { return false; }
+        live.close(gpu);
+    } else {
+        let Some(generation) = tools.gpu_profiler.device_generation else { return false };
+        live.set_recording(state.profiler_recording);
+        if live.in_flight_count() == 0 { return false; }
+        // Readbacks are harvested at most once per host frame. Idle ticks submit no samples.
+        let frame_no = tools.prof_frame_counter;
+        tools.prof_frame_counter += 1;
+        live.tick(gpu, frame_no, generation);
+    }
+    sync(tools, gpu)
+}
+
+pub(crate) fn sync(tools: &mut ToolWindowState, gpu: &GpuDevice) -> bool {
     let live = &tools.live_gpu_profiler;
     let view = &mut tools.gpu_profiler;
+    let before = (view.mode, view.late, view.overhead_us);
+    let mut changed = false;
     match live.timing_mode() {
-        Some(LiveGpuTimingMode::Hardware { .. }) => {
-            view.mode = Mode::Hardware;
-        }
+        Some(LiveGpuTimingMode::Hardware { .. }) => { view.mode = Mode::Hardware; }
         Some(LiveGpuTimingMode::Unsupported { reason }) => {
             view.mode = if reason == TimestampUnavailable::DisabledByFlag { Mode::Disabled } else { Mode::Unsupported };
-            if view.adapter.is_empty() { view.adapter = format!("{} ({:?})", gpu.caps.adapter_name, gpu.caps.backend); }
+            if view.adapter.is_empty() {
+                view.adapter = format!("{} ({:?})", gpu.caps.adapter_name, gpu.caps.backend);
+                changed = true;
+            }
         }
         None => {}
     }
     view.late = live.counters().late_discarded_frames;
     view.overhead_us = live.cpu_overhead_us().unwrap_or(0.0).round() as u64;
     let oldest = tools.prof_frames.front().map_or(0, |sample| sample.frame_no);
-    for sample in live.frames().filter(|sample| sample.identity.frame_no >= oldest) {
+    let frames_changed = sync_frames(view, oldest, live.epoch(), live.frames(), |frame| live.frame(frame));
+    frames_changed || changed || before != (view.mode, view.late, view.overhead_us)
+}
+
+#[derive(Default)]
+pub(crate) struct FrameSync {
+    epoch: Option<u64>,
+    newest: Option<u64>,
+    pending: Vec<u64>,
+}
+
+fn sync_frames<'a>(view: &mut View, oldest: u64, epoch: u64, frames: impl DoubleEndedIterator<Item = &'a ProfilerFrameSample>, lookup: impl Fn(u64) -> Option<&'a ProfilerFrameSample>) -> bool {
+    let mut progress = std::mem::take(&mut view.live_sync);
+    if progress.epoch != Some(epoch) {
+        progress.epoch = Some(epoch);
+        progress.newest = None;
+        progress.pending.clear();
+    }
+
+    let mut changed = false;
+    // The history is appended by frame number. Only in-flight rows can change after insertion.
+    progress.pending.retain(|&frame| {
+        if frame < oldest { return false; }
+        let Some(sample) = lookup(frame) else { return false };
+        if sample.gpu_state == FrameGpuState::Pending { return true; }
+        if matches!(view.frame(frame), Some(Frame::Pending)) { changed |= view.complete(view.epoch, frame, project(sample)); }
+        false
+    });
+    let newest = progress.newest;
+    for sample in frames.rev().take_while(|sample| sample.identity.frame_no >= oldest && newest.is_none_or(|seen| sample.identity.frame_no > seen)) {
         let frame = sample.identity.frame_no;
-        let target = if sample.identity.target == TargetViewport::Scene { Target::Scene } else { Target::Game };
+        progress.newest = progress.newest.max(Some(frame));
+        let pending = sample.gpu_state == FrameGpuState::Pending;
         match view.frame(frame) {
-            None => view.record(frame, target, project(sample)),
-            Some(Frame::Pending) if sample.gpu_state != FrameGpuState::Pending => { view.complete(view.epoch, frame, project(sample)); }
+            None => {
+                let target = if sample.identity.target == TargetViewport::Scene { Target::Scene } else { Target::Game };
+                view.record(frame, target, project(sample));
+                changed |= view.frame(frame).is_some();
+            }
+            Some(Frame::Pending) if !pending => { changed |= view.complete(view.epoch, frame, project(sample)); }
             _ => {}
         }
+        if pending && matches!(view.frame(frame), Some(Frame::Pending)) { progress.pending.push(frame); }
     }
+    view.live_sync = progress;
+    changed
 }
 
 fn project(sample: &ProfilerFrameSample) -> Frame {
@@ -170,6 +228,62 @@ mod tests {
         assert_eq!(disposition(true, false, true), GpuFrameDisposition::FrozenReplay);
         assert_eq!(disposition(false, false, false), GpuFrameDisposition::NoTargetDraw);
         assert_eq!(disposition(true, false, false), GpuFrameDisposition::Draw);
+    }
+
+    fn sample(frame_no: u64, session_epoch: u64, device_generation: u64, gpu_state: FrameGpuState) -> ProfilerFrameSample {
+        ProfilerFrameSample { identity: me_render::gpu_profiler::GpuFrameIdentity { frame_no, session_epoch, device_generation, target: TargetViewport::Game },
+            gpu_state, passes: Vec::new(), culled_passes: 0, culled_nodes: Vec::new() }
+    }
+
+    #[test]
+    fn gpu_profiler_sync_handles_out_of_order_readbacks_without_rescanning_history() {
+        let mut view = View::default();
+        let skipped = FrameGpuState::NotSampled(GpuNotSampled::NoTargetDraw);
+        let mut frames = (1..=300).map(|frame| sample(frame, 0, 1, skipped)).collect::<Vec<_>>();
+        frames[0].gpu_state = FrameGpuState::Pending;
+        frames[298].gpu_state = FrameGpuState::Pending;
+        frames[298].identity.target = TargetViewport::Scene;
+        let inspected = std::cell::Cell::new(0);
+        let sync = |view: &mut View, frames: &[ProfilerFrameSample]| {
+            inspected.set(0);
+            let changed = sync_frames(view, 1, 0, frames.iter().inspect(|_| inspected.set(inspected.get() + 1)), |frame| frames.get(frame as usize - 1));
+            (changed, inspected.get())
+        };
+
+        assert_eq!(sync(&mut view, &frames), (true, 300));
+        assert_eq!(sync(&mut view, &frames), (false, 1));
+        frames[298].gpu_state = FrameGpuState::Ready(Default::default());
+        assert_eq!(sync(&mut view, &frames), (true, 1));
+        assert!(matches!(view.frame(1), Some(Frame::Pending)));
+        assert!(matches!(view.frame(299), Some(Frame::Ready(_))));
+        assert_eq!(view.frame_target(299), Some(Target::Scene));
+
+        frames[0].gpu_state = FrameGpuState::Dropped(GpuDropReason::ReadbackAborted);
+        assert_eq!(sync(&mut view, &frames), (true, 1));
+        assert!(matches!(view.frame(1), Some(Frame::Dropped("ReadbackAborted"))));
+        frames.push(sample(301, 0, 1, skipped));
+        assert_eq!(sync(&mut view, &frames), (true, 2));
+        assert!(matches!(view.frame(301), Some(Frame::NotSampled("NoTargetDraw"))));
+    }
+
+    #[test]
+    fn gpu_profiler_sync_resets_on_device_epoch_and_view_clear() {
+        let mut view = View::default();
+        let old = sample(20, 0, 1, FrameGpuState::Pending);
+        assert!(sync_frames(&mut view, 0, 0, std::iter::once(&old), |_| None));
+        assert!(matches!(view.frame(20), Some(Frame::Pending)));
+
+        view.discard_pending();
+        let new = sample(1, 1, 2, FrameGpuState::Ready(Default::default()));
+        assert!(sync_frames(&mut view, 0, 1, std::iter::once(&new), |_| None));
+        assert!(matches!(view.frame(20), Some(Frame::Dropped("ReadbackAborted"))));
+        assert!(matches!(view.frame(1), Some(Frame::Ready(_))));
+        assert!(!sync_frames(&mut view, 0, 1, std::iter::once(&new), |_| None));
+
+        view.clear();
+        assert!(sync_frames(&mut view, 0, 1, std::iter::once(&new), |_| None));
+        assert!(view.frame(20).is_none());
+        assert!(matches!(view.frame(1), Some(Frame::Ready(_))));
     }
 
     use crate::compositor::{EditorCompositor, ViewportOverlayConfig};
@@ -264,6 +378,24 @@ mod tests {
         assert_eq!(host.live().in_flight_count(), 0);
         assert_eq!(host.live().counters().io.query_writes_encoded, writes);
         println!("GPU-UE-05/06 compositor 880x640 / 1600x900 (Game 1280x720): {before:?}; Frame #4 NotSampled; replay omitted; #6 resumed; history retained across target switch; paused writes=0");
+    }
+
+    #[test]
+    fn gpu_profiler_idle_poll_finishes_paused_frame_without_an_extra_submission() {
+        let mut host = Offscreen::new(false, false);
+        host.frame(1, true, 880);
+        host.frame(2, true, 880);
+        host.state.tools.prof_frame_counter = 3;
+        host.state.profiler_recording = false;
+        let writes = host.live().counters().io.query_writes_encoded;
+        assert!(matches!(host.state.tools.gpu_profiler.frame(2), Some(Frame::Pending)));
+        assert!(poll_idle(&mut host.state, &host.gpu));
+        assert!(matches!(host.state.tools.gpu_profiler.frame(2), Some(Frame::Ready(_))));
+        assert_eq!(host.live().in_flight_count(), 0);
+        assert!(!poll_idle(&mut host.state, &host.gpu));
+        assert_eq!(host.state.tools.prof_frame_counter, 4);
+        assert!(host.live().frame(3).is_none());
+        assert_eq!(host.live().counters().io.query_writes_encoded, writes);
     }
 
     #[test]

@@ -2,7 +2,7 @@ use super::{LANE_WIDTH, MIN_SIZE, reachable_position};
 use crate::{EditorState, NativeEditorRunner};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{FloatingDockWindow, UiRect};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{collections::BTreeMap, sync::Arc, time::{Duration, Instant}};
 use winit::{
     dpi::{PhysicalPosition, PhysicalSize},
     event_loop::ActiveEventLoop,
@@ -85,27 +85,52 @@ pub(crate) fn acquire_frame(
     surface: &mut wgpu::Surface<'static>,
     config: &wgpu::SurfaceConfiguration,
 ) -> Option<wgpu::SurfaceTexture> {
+    acquire_window_frame(gpu, window, surface, config, None)
+}
+
+fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgpu::Surface<'static>,
+    config: &wgpu::SurfaceConfiguration, dock_window_id: Option<u64>) -> Option<wgpu::SurfaceTexture> {
     use wgpu::CurrentSurfaceTexture::*;
-    match surface.get_current_texture() {
-        Success(frame) | Suboptimal(frame) => Some(frame),
+    let acquire_started = tracing::enabled!(target: "me_editor::slow_frame", tracing::Level::DEBUG).then(Instant::now);
+    let current = surface.get_current_texture();
+    let acquire_finished = acquire_started.map(|_| Instant::now());
+    let (frame, result, recovery) = match current {
+        Success(frame) => (Some(frame), "Success", None),
+        Suboptimal(frame) => (Some(frame), "Suboptimal", None),
         Outdated => {
             surface.configure(&gpu.device, config);
-            None
+            (None, "Outdated", Some("Reconfigured"))
         }
         Lost => {
-            let replacement = gpu.create_surface(Arc::clone(window)).ok()?;
-            if replacement
-                .get_capabilities(&gpu.adapter)
-                .formats
-                .contains(&config.format)
-            {
-                *surface = replacement;
-                surface.configure(&gpu.device, config);
-            }
-            None
+            let recovery = match gpu.create_surface(Arc::clone(window)) {
+                Ok(replacement) if replacement.get_capabilities(&gpu.adapter).formats.contains(&config.format) => {
+                    *surface = replacement;
+                    surface.configure(&gpu.device, config);
+                    "Replaced"
+                }
+                Ok(_) => "UnsupportedFormat",
+                Err(_) => "CreateFailed",
+            };
+            (None, "Lost", Some(recovery))
         }
-        Timeout | Occluded | Validation => None,
+        Timeout => (None, "Timeout", None),
+        Occluded => (None, "Occluded", None),
+        Validation => (None, "Validation", None),
+    };
+    if let Some((started, finished)) = acquire_started.zip(acquire_finished) {
+        let acquire = finished.duration_since(started);
+        let recovery_time = recovery.map(|_| finished.elapsed());
+        if acquire + recovery_time.unwrap_or_default() >= Duration::from_millis(100) {
+            tracing::debug!(target: "me_editor::slow_frame",
+                window_id = ?window.id(), window_role = if dock_window_id.is_some() { "floating" } else { "primary" },
+                ?dock_window_id, ?result, ?recovery, backend = ?gpu.caps.backend,
+                surface_size = ?[config.width, config.height], present_mode = ?config.present_mode,
+                focused = window.has_focus(), minimized = ?window.is_minimized(),
+                acquire_ms = acquire.as_secs_f64() * 1000.0, recovery_ms = ?recovery_time.map(|d| d.as_secs_f64() * 1000.0),
+                "slow surface acquire");
+        }
     }
+    frame
 }
 
 fn client_size(model: &FloatingDockWindow, gpu: &GpuDevice) -> [u32; 2] {
@@ -265,7 +290,7 @@ impl Hosts {
             let Some(host) = self.windows.get_mut(&wid) else {
                 continue;
             };
-            let Some(frame) = acquire_frame(gpu, &host.window, &mut host.surface, &host.config)
+            let Some(frame) = acquire_window_frame(gpu, &host.window, &mut host.surface, &host.config, Some(wid))
             else {
                 continue;
             };

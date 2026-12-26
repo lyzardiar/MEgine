@@ -67,6 +67,7 @@ pub(crate) struct View {
     pub fallback: bool,
     pub epoch: u64,
     pub device_generation: Option<u64>,
+    pub(crate) live_sync: crate::gpu_profiler_host::FrameSync,
     pub frames: BTreeMap<u64, CapturedFrame>,
     pub latest_ready: Option<u64>,
     pub late: u64,
@@ -96,7 +97,7 @@ pub(crate) struct View {
 impl Default for View {
     fn default() -> Self {
         Self { mode: Mode::Unknown, adapter: String::new(), requested: Target::Game, actual: Target::Game,
-            fallback: false, epoch: 0, device_generation: None, frames: BTreeMap::new(), latest_ready: None, late: 0, overhead_us: 0, gpu_tab: false, compact_timeline: true, sort: Sort::Share, descending: true,
+            fallback: false, epoch: 0, device_generation: None, live_sync: Default::default(), frames: BTreeMap::new(), latest_ready: None, late: 0, overhead_us: 0, gpu_tab: false, compact_timeline: true, sort: Sort::Share, descending: true,
             intervals: false, group_mips: true, show_culled: false, expanded: HashSet::new(), table_scroll: 0, row_count: Cell::new(0),
             visible_rows: Cell::new(0), cpu_scroll: 0, module_scroll: 0, module_limit: Cell::new(0), row_ids: RefCell::new(Vec::new()), popup: None, focus: String::new(), focus_order: RefCell::new(Vec::new()),
             timeline_pointer: None, hover_plots: Cell::new([None; 2]) }
@@ -147,6 +148,7 @@ impl View {
     pub(crate) fn clear(&mut self) {
         self.epoch += 1;
         self.frames.clear();
+        self.live_sync = Default::default();
         self.latest_ready = None;
         self.table_scroll = 0;
         self.cpu_scroll = 0;
