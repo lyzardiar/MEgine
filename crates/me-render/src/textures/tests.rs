@@ -171,3 +171,11 @@ fn decode_radiance_hdr_accepts_rgbe_header_and_rejects_invalid() {
 
     assert!(decode_radiance_hdr_rgba32f(b"not an hdr file").is_err());
 }
+
+#[test]
+fn decode_radiance_hdr_rejects_zero_dimensions() {
+    let zero_height = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 0 +X 1\n";
+    let zero_width = b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 0\n";
+    assert!(decode_radiance_hdr_rgba32f(zero_height).is_err());
+    assert!(decode_radiance_hdr_rgba32f(zero_width).is_err());
+}

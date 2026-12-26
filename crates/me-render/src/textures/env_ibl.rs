@@ -15,10 +15,12 @@ pub fn decode_radiance_hdr_rgba32f(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>),
     } else {
         Cow::Borrowed(bytes)
     };
-    let img = image::load_from_memory_with_format(&normalized, image::ImageFormat::Hdr)
-        .map_err(|e| e.to_string())?
-        .into_rgba32f();
-    Ok((img.width(), img.height(), img.into_raw()))
+    let img = image::load_from_memory_with_format(&normalized, image::ImageFormat::Hdr).map_err(|e| e.to_string())?;
+    let (width, height) = (img.width(), img.height());
+    if width == 0 || height == 0 {
+        return Err(format!("invalid HDR dimensions: {width}x{height}"));
+    }
+    Ok((width, height, img.into_rgba32f().into_raw()))
 }
 
 /// Total byte length of a pre-convolved `Rgba16Float` 11-mip equirectangular HDRI pyramid.
