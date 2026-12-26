@@ -186,12 +186,20 @@ impl StartupReporter {
             self.report.status = LaunchStatus::Failed;
             self.report.error_code = Some(error.code.clone());
             self.report.message = Some(error.message.clone());
+            atomic_ron(path, &self.report, false)?;
         } else {
             self.report.status = LaunchStatus::Ready;
             self.report.error_code = None;
             self.report.message = None;
+            // Ready is a live handshake. Publish the complete file without making the first frame wait for a disk flush.
+            let parent = path.parent().ok_or_else(|| ProjectError::at("WriteFailed", path, "missing receipt directory"))?;
+            let stage = crate::StagingDir::new(parent)?;
+            let temporary = stage.path().join("data.ron");
+            let text = ron::ser::to_string_pretty(&self.report, ron::ser::PrettyConfig::default())
+                .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
+            std::fs::write(&temporary, text).and_then(|()| crate::rename_exclusive(&temporary, path))
+                .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
         }
-        atomic_ron(path, &self.report, false)?;
         self.path = None;
         Ok(())
     }
@@ -220,6 +228,31 @@ mod tests {
         assert!(report.matches_paths(canonical, scene));
         assert!(!decoded.matches_paths(Path::new(r"\\?\UNC\srv\其他 共享\项目 (甲)"), scene));
         assert!(!decoded.matches_paths(canonical, Path::new(r"assets\scenes\其他 场景.mscene.ron")));
+    }
+
+    #[test]
+    fn ready_keeps_existing_receipt_and_cleans_staging_before_retry() {
+        let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let parent = root.join("launch attempt ".repeat(10) + "data").join("状态".repeat(40));
+        fs::create_dir_all(&parent).unwrap();
+        let receipt = parent.join("result.ron");
+        let mut reporter = StartupReporter::new(Some(receipt.clone()), Role::Editor, &root, None).unwrap();
+        reporter.acquire_project_activity(&root).unwrap();
+        fs::write(&receipt, "previous attempt").unwrap();
+        assert_eq!(reporter.ready().unwrap_err().code, "WriteFailed");
+        assert!(reporter.requested());
+        assert_eq!(fs::read_to_string(&receipt).unwrap(), "previous attempt");
+        assert_eq!(fs::read_dir(&parent).unwrap().count(), 1);
+        fs::remove_file(&receipt).unwrap();
+        reporter.ready().unwrap();
+        assert!(!reporter.requested());
+        let ready = fs::read_to_string(&receipt).unwrap();
+        let report: LaunchReport = ron::from_str(&ready).unwrap();
+        assert_eq!((report.pid, report.role, report.status), (std::process::id(), Role::Editor, LaunchStatus::Ready));
+        reporter.failed(&ProjectError::new("Late", "already running")).unwrap();
+        assert_eq!(fs::read_to_string(receipt).unwrap(), ready);
+        assert_eq!(fs::read_dir(parent).unwrap().count(), 1);
     }
 
     #[test]
