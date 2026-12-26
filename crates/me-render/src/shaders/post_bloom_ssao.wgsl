@@ -58,7 +58,8 @@ fn dir_to_equirect_uv(dir: vec3<f32>) -> vec2<f32> {
 fn eval_sky_radiance(uv: vec2<f32>) -> vec3<f32> {
     let ndc = vec2<f32>(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
     let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
-    let ray_dir = normalize(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz);
+    let inverse_depth_axis = globals.inv_view_proj[2];
+    let ray_dir = normalize(select(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz, inverse_depth_axis.xyz, inverse_depth_axis.w == 0.0));
     var sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * globals.amb_ibl.w;
     let fog_d = globals.fog_color.w;
     if (fog_d > 0.0001) {
@@ -76,7 +77,7 @@ fn eval_sky_radiance(uv: vec2<f32>) -> vec3<f32> {
 
 fn sample_bloom_hdr(uv: vec2<f32>) -> vec3<f32> {
     let hdr = textureSample(src_tex, src_sampler, uv);
-    if (hdr.a < 0.995 && globals.urp_extra.z < 0.5) {
+    if (hdr.a < 1.0 && globals.urp_extra.z < 0.5) {
         let sky = eval_sky_radiance(uv);
         let cov = clamp(hdr.a, 0.0, 1.0);
         var additive = vec3<f32>(0.0);

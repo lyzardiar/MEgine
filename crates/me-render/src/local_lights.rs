@@ -146,7 +146,7 @@ impl LocalLight<'_> {
 
     fn is_point(self) -> bool { matches!(self, Self::Point(..)) }
 
-    fn gpu(self, slot: Option<usize>) -> GpuLocalLight {
+    fn gpu(self, slot: Option<usize>, point_shadow_weight: f32) -> GpuLocalLight {
         let slot = slot.map_or(-1.0, |slot| slot as f32);
         match self {
             Self::Point(light, _) => {
@@ -156,7 +156,7 @@ impl LocalLight<'_> {
                 GpuLocalLight {
                     pos_range: light.position.extend(light.range).to_array(),
                     color_intensity: light.color.extend(light.intensity).to_array(),
-                    dir_scale: [0.0, -1.0, 0.0, 0.0],
+                    dir_scale: [point_shadow_weight, -1.0, 0.0, 0.0],
                     offset_shadow: [1.0, slot, bias_scale, near * (far / (far - near))],
                 }
             }
@@ -247,11 +247,25 @@ impl CameraLightMetrics {
     }
 }
 
+const POINT_SHADOW_MIN_INTENSITY: f32 = 6.0;
+const POINT_SHADOW_FULL_INTENSITY: f32 = 7.0;
+const POINT_SHADOW_MAX_DISTANCE: f32 = 40.0;
+const POINT_SHADOW_FULL_DISTANCE: f32 = 36.0;
+
+fn point_shadow_weight(intensity: f32, distance: f32) -> f32 {
+    let smooth = |t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    smooth((intensity - POINT_SHADOW_MIN_INTENSITY) / (POINT_SHADOW_FULL_INTENSITY - POINT_SHADOW_MIN_INTENSITY))
+        * smooth((POINT_SHADOW_MAX_DISTANCE - distance) / (POINT_SHADOW_MAX_DISTANCE - POINT_SHADOW_FULL_DISTANCE))
+}
+
 fn point_rejection(light: LocalLight<'_>, distance: f32, in_front: f32) -> Option<PointShadowStatus> {
     use PointShadowStatus::*;
-    if light.intensity() < 6.0 { Some(LowIntensity) }
+    if light.intensity() < POINT_SHADOW_MIN_INTENSITY { Some(LowIntensity) }
     else if matches!(light, LocalLight::Point(point, _) if point.range <= point_shadow_planes(point.range).0) { Some(RangeTooShort) }
-    else if distance > 40.0 { Some(OutsideDistance) }
+    else if distance > POINT_SHADOW_MAX_DISTANCE { Some(OutsideDistance) }
     else if in_front < -0.35 && distance > 16.0 { Some(BehindCamera) }
     else { None }
 }
@@ -263,6 +277,7 @@ fn nearby_point(a: Vec3, b: Vec3) -> bool {
 struct SelectedLight<'a> {
     light: LocalLight<'a>,
     slot: Option<usize>,
+    point_shadow_weight: f32,
 }
 
 pub(crate) struct LocalLightPlan<'a> {
@@ -292,7 +307,7 @@ impl<'a> LocalLightPlan<'a> {
         };
 
         let mut plan = Self {
-            lights: lights.into_iter().map(|light| SelectedLight { light, slot: None }).collect(),
+            lights: lights.into_iter().map(|light| SelectedLight { light, slot: None, point_shadow_weight: 0.0 }).collect(),
             shadow_matrices: [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS],
         };
         if !additional_shadows { return plan; }
@@ -307,19 +322,20 @@ impl<'a> LocalLightPlan<'a> {
             } else if light.intensity() <= 0.0 {
                 continue;
             }
-            candidates.push((score, index));
+            candidates.push((score, index, distance));
         }
         // Stable sorting preserves legacy point-light tie order and the mixed upload ordering.
         candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
         let mut chosen_points = Vec::<Vec3>::with_capacity(MAX_LOCAL_SHADOWS);
         let mut slot = 0;
-        for (_, index) in candidates {
+        for (_, index, distance) in candidates {
             let entry = &mut plan.lights[index];
             let light = entry.light;
             if light.is_point() {
                 // Coincident spotlights can aim in distinct directions. Deduplicate legacy bulbs.
                 if chosen_points.iter().any(|pos| nearby_point(*pos, light.position())) { continue; }
                 chosen_points.push(light.position());
+                entry.point_shadow_weight = point_shadow_weight(light.intensity(), distance);
             }
             entry.slot = Some(slot);
             plan.shadow_matrices[slot] = light.shadow_view_projections();
@@ -330,7 +346,7 @@ impl<'a> LocalLightPlan<'a> {
     }
 
     pub(crate) fn gpu_lights(&self) -> Vec<GpuLocalLight> {
-        self.lights.iter().map(|entry| entry.light.gpu(entry.slot)).collect()
+        self.lights.iter().map(|entry| entry.light.gpu(entry.slot, entry.point_shadow_weight)).collect()
     }
 }
 

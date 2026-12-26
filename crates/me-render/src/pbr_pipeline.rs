@@ -20,11 +20,15 @@ mod model_material;
 pub use model_material::MODEL_SOURCE_ALBEDO;
 #[cfg(test)]
 mod project_texture_tests;
+#[cfg(test)]
+mod background_tests;
 mod csm;
 mod urp;
 mod dynamic_occlusion;
 mod visibility;
 pub(crate) mod shadow_cache;
+#[cfg(test)]
+mod point_shadow_fade_tests;
 mod pick_view;
 pub use pick_view::pick_scene_view;
 

@@ -45,6 +45,7 @@ pub struct MaterialTextureBank {
     pub emissive_view: wgpu::TextureView,
     pub env_hdr_texture: wgpu::Texture,
     pub env_hdr_view: wgpu::TextureView,
+    pub(crate) has_custom_environment_hdr: bool,
     pub sampler: wgpu::Sampler,
     pub env_sampler: wgpu::Sampler,
     next_albedo_layer: u32,
@@ -131,6 +132,7 @@ impl MaterialTextureBank {
             emissive_view,
             env_hdr_texture,
             env_hdr_view,
+            has_custom_environment_hdr: false,
             sampler,
             env_sampler,
             next_albedo_layer: 1,
@@ -413,6 +415,7 @@ impl MaterialTextureBank {
             lw = (lw / 2).max(1);
             lh = (lh / 2).max(1);
         }
+        self.has_custom_environment_hdr = true;
     }
 
     pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
@@ -460,6 +463,7 @@ impl MaterialTextureBank {
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         let blob = build();
         self.upload_environment_hdr_f16(gpu, &blob);
+        self.has_custom_environment_hdr = false;
     }
 
     pub fn albedo_count(&self) -> u32 {

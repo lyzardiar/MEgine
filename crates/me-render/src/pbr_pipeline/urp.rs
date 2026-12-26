@@ -195,7 +195,7 @@ impl SceneRenderer {
         let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
-        let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor;
+        let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor || !scene.env.background_enabled;
         let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let depth_view = scene.debug_mode == crate::DebugViewMode::Depth;
         let unfiltered_debug = overdraw || depth_view;
@@ -269,15 +269,10 @@ impl SceneRenderer {
             srgb_to_lin(env.fog_color[2]),
             if env.fog_enabled { env.fog_density.clamp(0.0, 0.5) } else { 0.0 },
         ];
-        // Keep night skies dark while preserving clean daytime HDRI sky luminance under ACES Filmic.
-        let sky_exp = if env.ibl_intensity <= 0.25 {
-            env.ibl_intensity.clamp(0.04, 4.0)
-        } else {
-            (env.ibl_intensity * 1.05).clamp(0.35, 4.0)
-        };
         let clear_color = if solid_clear {
             camera.clear_color.map(|channel| channel.clamp(0.0, 1.0))
-        } else if camera.clear_color[3] <= 0.0 {
+        } else if camera.clear_color[3] <= 0.0 || self.textures.has_custom_environment_hdr {
+            // A loaded HDRI uses empty sky coverage. The studio fallback retains the camera clear.
             [0.0, 0.0, 0.0, 0.0]
         } else {
             camera.clear_color
@@ -300,13 +295,13 @@ impl SceneRenderer {
                 env.ambient_intensity.clamp(0.0, 6.0),
                 env.ibl_intensity.clamp(0.0, 6.0),
                 1.0 / shadow_size as f32,
-                sky_exp,
+                env.sky_gain(),
             ],
             params: [
                 gpu_lights.len() as u32,
                 scene.debug_mode as u32,
                 urp.tonemap_mode as u32,
-                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1),
+                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1) | (u32::from(!env.tone_mapping) << 2),
             ],
             urp_params: [
                 urp.texture_mip_bias.clamp(-1.5, 1.0),

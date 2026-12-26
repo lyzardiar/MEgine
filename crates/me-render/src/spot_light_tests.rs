@@ -192,7 +192,7 @@ fn spot_light_plan_preserves_legacy_point_order_and_shadows() {
     assert_eq!(gpu.len(), MAX_LIGHTS);
     for (packed, source) in gpu.iter().zip(&scene.point_lights) {
         assert_eq!(packed.pos_range, source.position.extend(100.0).to_array());
-        assert_eq!(packed.dir_scale, [0.0, -1.0, 0.0, 0.0]);
+        assert_eq!(packed.dir_scale, [if packed.offset_shadow[1] >= 0.0 { 1.0 } else { 0.0 }, -1.0, 0.0, 0.0]);
         assert_eq!(packed.offset_shadow[0], 1.0);
     }
     let statuses: HashMap<_, _> = scene.local_light_shadow_states().into_iter().map(|s| (s.entity, s.status)).collect();
@@ -244,6 +244,47 @@ fn point_shadow_projection_covers_six_faces_with_pcf_guard_at_edges_and_corners(
 }
 
 #[test]
+fn point_shadow_fades_at_allocation_thresholds() {
+    use PointShadowStatus::*;
+    let mut scene = local_scene();
+    let entity = World::new().spawn_empty().id();
+    let position = Vec3::NEG_Z * 48.0;
+    scene.point_lights.push(ExtractedPointLight { position, intensity: 7.0, range: 100.0, color: Vec3::ONE });
+    scene.point_light_sources.push(PointLightSource { entity, hierarchy_order: u32::MAX, cast_shadows: true });
+    let matrices = LocalLightPlan::new(&scene).shadow_matrices[0];
+    assert!(matrices.iter().all(|matrix| matrix.is_some_and(|matrix| matrix.is_finite())));
+
+    for (intensity, distance, enabled, status, weight) in [
+        (7.0, 36.0, true, Assigned(0), 1.0),
+        (6.5, 36.0, true, Assigned(0), 0.5),
+        (7.0, 38.0, true, Assigned(0), 0.5),
+        (6.5, 38.0, true, Assigned(0), 0.25),
+        (6.01, 36.0, true, Assigned(0), 0.000298),
+        (7.0, 39.99, true, Assigned(0), 0.00001872),
+        (6.0, 36.0, true, Assigned(0), 0.0),
+        (7.0, 40.0, true, Assigned(0), 0.0),
+        (5.99, 36.0, true, LowIntensity, 0.0),
+        (7.0, 40.01, true, OutsideDistance, 0.0),
+        (7.0, 36.0, false, PipelineDisabled, 0.0),
+    ] {
+        scene.camera.position = Vec3::Z * (distance - 39.0);
+        scene.point_lights[0].intensity = intensity;
+        scene.pipeline.additional_light_shadows = enabled;
+        let plan = LocalLightPlan::new(&scene);
+        let packed = plan.gpu_lights();
+        let assigned = matches!(status, Assigned(0));
+        assert_eq!(scene.point_shadow_status(entity, &scene.camera, enabled), status);
+        assert_eq!(packed.len(), 1);
+        assert_eq!(packed[0].pos_range, position.extend(100.0).to_array());
+        assert_eq!(packed[0].color_intensity, Vec3::ONE.extend(intensity).to_array());
+        assert_eq!(packed[0].offset_shadow[0], 1.0);
+        assert_eq!(packed[0].offset_shadow[1], if assigned { 0.0 } else { -1.0 });
+        assert!((packed[0].dir_scale[0] - weight).abs() < 1e-6, "intensity {intensity}, distance {distance}, weight {}", packed[0].dir_scale[0]);
+        assert_eq!(plan.shadow_matrices[0], if assigned { matrices } else { [None; LOCAL_SHADOW_FACES] });
+    }
+}
+
+#[test]
 fn point_shadow_projection_scales_with_range_and_preserves_depth_offset() {
     let position = Vec3::new(2.05, -0.802, -10.1);
     let view = glam::camera::rh::view::look_to_mat4(position, Vec3::NEG_Y, Vec3::Z);
@@ -256,7 +297,7 @@ fn point_shadow_projection_scales_with_range_and_preserves_depth_offset() {
         assert!((depth(vp, far) - 1.0).abs() < 2e-5);
         assert!(depth(vp, near * 0.95) < 0.0);
 
-        let packed = light.gpu(Some(0));
+        let packed = light.gpu(Some(0), 1.0);
         let legacy = glam::camera::rh::proj::directx::perspective(142.0f32.to_radians(), 1.0, 0.55, far) * view;
         let depth_delta = |matrix| depth(matrix, 1.0) - depth(matrix, 0.75);
         assert_eq!(packed.pos_range[3], range);

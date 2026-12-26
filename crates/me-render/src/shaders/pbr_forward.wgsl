@@ -25,7 +25,7 @@ struct FrameGlobals {
 struct GpuLocalLight {
     pos_range: vec4<f32>,
     color_intensity: vec4<f32>,
-    dir_scale: vec4<f32>,
+    dir_scale: vec4<f32>, // spot direction and cone scale, or point shadow weight in x with zero scale
     offset_shadow: vec4<f32>,
 };
 struct GpuDrawObject {
@@ -434,6 +434,7 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
         let shadow = local_shadow_pcf(slot, uv, ndc.z - light.offset_shadow.z, texel);
         return mix(1.0, shadow, smoothstep(0.005, 0.06, edge));
     }
+    if (light.dir_scale.x == 0.0) { return 1.0; }
 
     let ndl = max(dot(n, l_dir), 0.0);
     let biased = world_pos + n * mix(0.012, 0.003, ndl);
@@ -493,7 +494,7 @@ fn sample_local_shadow(slot: i32, world_pos: vec3<f32>, n: vec3<f32>, l_dir: vec
         weight = smoothstep(seam, major, axes[axis]);
     }
     if (total == 0.0) { return 1.0; }
-    return sum / total;
+    return mix(1.0, sum / total, light.dir_scale.x);
 }
 
 // Count the same rasterized coverage as the forward pass, including fragments hidden by depth.
@@ -527,7 +528,10 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let plane_normal = cross(dpdx(in.world_pos), dpdy(in.world_pos));
     let receiver_plane = vec4<f32>(plane_normal, 0.001 * length(plane_normal));
     let world_normal = normalize(in.world_normal);
-    let v = normalize(globals.camera_pos.xyz - in.world_pos);
+    // Affine inverse projection has a parallel view direction along clip-space depth.
+    let inverse_depth_axis = globals.inv_view_proj[2];
+    let orthographic = inverse_depth_axis.w == 0.0;
+    let v = normalize(select(globals.camera_pos.xyz - in.world_pos, -inverse_depth_axis.xyz, orthographic));
     let min_alpha = min_direct_ggx_alpha(dpdx(world_normal), dpdy(world_normal), dpdx(v), dpdy(v));
 
     let obj = objects[in.obj_idx];
@@ -719,8 +723,15 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let fog_d = globals.fog_color.w;
     if (fog_d > 0.0001) {
         let view_vec = in.world_pos - globals.camera_pos.xyz;
-        let view_dist = length(view_vec);
-        let view_dir = view_vec / max(view_dist, 1e-4);
+        var view_dist: f32;
+        var view_dir: vec3<f32>;
+        if orthographic {
+            view_dir = -v;
+            view_dist = max(dot(view_vec, view_dir), 0.0);
+        } else {
+            view_dist = length(view_vec);
+            view_dir = view_vec / max(view_dist, 1e-4);
+        }
         let height_falloff = exp(-max(in.world_pos.y - globals.camera_pos.y + 4.0, 0.0) * 0.018);
         let fog_eff = fog_d * mix(0.55, 1.15, height_falloff);
         let fog_f = clamp(1.0 - exp(-pow(view_dist * fog_eff, 2.0)), 0.0, 1.0);

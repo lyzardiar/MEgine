@@ -352,6 +352,13 @@ pub struct ExtractedPointLight {
 
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SceneEnvironment {
+    #[serde(default = "default_enabled")]
+    pub background_enabled: bool,
+    /// None follows the legacy IBL-dependent sky brightness. Zero is a black HDR backdrop.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_intensity: Option<f32>,
+    #[serde(default = "default_enabled")]
+    pub tone_mapping: bool,
     pub ambient_intensity: f32,
     pub ibl_intensity: f32,
     #[serde(default = "default_emissive_scale", skip_serializing_if = "is_default_emissive_scale")]
@@ -367,10 +374,22 @@ pub struct SceneEnvironment {
     pub ssao_radius: f32,
 }
 
+fn default_enabled() -> bool { true }
 fn default_emissive_scale() -> f32 { 1.0 }
 fn is_default_emissive_scale(scale: &f32) -> bool { *scale == default_emissive_scale() }
 
 impl SceneEnvironment {
+    /// Visible HDR radiance multiplier, independent of material reflections when authored.
+    pub fn sky_gain(&self) -> f32 {
+        if let Some(gain) = self.background_intensity.filter(|gain| gain.is_finite()) {
+            gain.clamp(0.0, 16.0)
+        } else if self.ibl_intensity <= 0.25 {
+            self.ibl_intensity.clamp(0.04, 4.0)
+        } else {
+            (self.ibl_intensity * 1.05).clamp(0.35, 4.0)
+        }
+    }
+
     pub(crate) fn draw_emissive(&self, [r, g, b, normal_layer]: [f32; 4]) -> [f32; 4] {
         let scale = self.emissive_scale;
         [r * scale, g * scale, b * scale, normal_layer]
@@ -380,6 +399,9 @@ impl SceneEnvironment {
 impl Default for SceneEnvironment {
     fn default() -> Self {
         Self {
+            background_enabled: true,
+            background_intensity: None,
+            tone_mapping: true,
             ambient_intensity: 1.0,
             ibl_intensity: 0.85,
             emissive_scale: default_emissive_scale(),
@@ -399,6 +421,25 @@ impl Default for SceneEnvironment {
 #[cfg(test)]
 mod environment_tests {
     use super::SceneEnvironment;
+
+    #[test]
+    fn legacy_sky_gain_is_used_only_for_absent_or_nonfinite_values() {
+        let legacy = ron::to_string(&SceneEnvironment::default()).unwrap()
+            .replace("background_enabled:true,", "").replace("tone_mapping:true,", "");
+        let mut env: SceneEnvironment = ron::from_str(&legacy).unwrap();
+        assert_eq!(env, SceneEnvironment::default());
+        for (ibl, expected) in [(0.0, 0.04), (0.25, 0.25), (0.26, 0.35), (1.0, 1.05), (5.0, 4.0)] {
+            env.ibl_intensity = ibl;
+            for gain in [None, Some(f32::NAN), Some(f32::INFINITY)] {
+                env.background_intensity = gain;
+                assert_eq!(env.sky_gain(), expected);
+            }
+        }
+        for (gain, expected) in [(-1.0, 0.0), (0.0, 0.0), (0.9, 0.9), (17.0, 16.0)] {
+            env.background_intensity = Some(gain);
+            assert_eq!(env.sky_gain(), expected);
+        }
+    }
 
     #[test]
     fn scene_emissive_scale_defaults_to_one_and_preserves_normal_texture_layer() {

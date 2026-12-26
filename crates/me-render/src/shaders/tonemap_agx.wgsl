@@ -11,7 +11,7 @@ struct FrameGlobals {
     fog_color: vec4<f32>,
     env_post: vec4<f32>,   // x=exposure_ev, y=bloom_intensity, z=bloom_threshold, w=ssao_radius
     amb_ibl: vec4<f32>,    // x=ambient_intensity, y=ibl_intensity, z=shadow_texel_size, w=sky_exposure
-    params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=output_is_srgb
+    params: vec4<u32>,     // x=point_light_count, y=debug_mode, z=tonemap_mode, w=flags (1 sRGB, 2 MSAA, 4 skip tone curve)
     urp_params: vec4<f32>, // x=mip_lod_bias, y=ssao_intensity, z=ssao_direct_strength, w=cas_sharpness
     urp_extra: vec4<f32>,  // x=shadow_softness, y=aa_enabled, z=solid_clear, w=additive_particles
     local_shadow_vp: array<array<mat4x4<f32>, 6>, 8>,
@@ -158,7 +158,7 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
 
     // Unity URP SSAO: occlude Indirect/IBL diffuse cleanly; protect direct sunlight & specular!
     let msaa_active = (globals.params.w & 2u) != 0u;
-    if (hdr.a >= 0.995 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
+    if (hdr.a >= 1.0 && ssao_s.a > 0.2 && globals.env_post.w > 0.001) {
         let ao = ssao_s.r;
         let luma = dot(col, vec3<f32>(0.2126, 0.7152, 0.0722));
         let indirect_ratio = select(
@@ -174,13 +174,14 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     }
 
     let fog_d = globals.fog_color.w;
-    if (hdr.a < 0.995 && solid) {
+    if (hdr.a < 1.0 && solid) {
         coverage = clamp(hdr.a, 0.0, 1.0);
         col = select(col / max(coverage, 1e-5), additive, additive_only);
-    } else if (hdr.a < 0.995) {
+    } else if (hdr.a < 1.0) {
         let ndc = vec2<f32>(in.uv.x * 2.0 - 1.0, 1.0 - in.uv.y * 2.0);
         let wp = globals.inv_view_proj * vec4<f32>(ndc, 1.0, 1.0);
-        let ray_dir = normalize(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz);
+        let inverse_depth_axis = globals.inv_view_proj[2];
+        let ray_dir = normalize(select(wp.xyz / max(abs(wp.w), 1e-5) - globals.camera_pos.xyz, inverse_depth_axis.xyz, inverse_depth_axis.w == 0.0));
         let sky_exp = globals.amb_ibl.w;
         var sky = textureSampleLevel(env_hdr_tex, env_sampler, dir_to_equirect_uv(ray_dir), 0.0).rgb * sky_exp;
         if (fog_d > 0.0001) {
@@ -212,7 +213,9 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
     col *= exp2(globals.env_post.x);
     let tm_mode = globals.params.z;
     var out_srgb: vec3<f32>;
-    if (tm_mode == 0u) {
+    if ((globals.params.w & 4u) != 0u) {
+        out_srgb = linear_to_srgb(clamp(col, vec3<f32>(0.0), vec3<f32>(1.0)));
+    } else if (tm_mode == 0u) {
         out_srgb = tonemap_urp_neutral(col);
     } else if (tm_mode == 1u) {
         out_srgb = tonemap_agx_base(col);
@@ -226,10 +229,16 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
             let display = linear_to_srgb(min(srgb_to_linear(globals.clear_srgb.rgb) + srgb_to_linear(out_srgb), vec3<f32>(1.0)));
             return vec4<f32>(display, globals.clear_srgb.a);
         }
+        if coverage <= 0.0 { return globals.clear_srgb; }
         let background = globals.clear_srgb.a * (1.0 - coverage);
         let alpha = coverage + background;
-        let rgb = select(globals.clear_srgb.rgb, (out_srgb * coverage + globals.clear_srgb.rgb * background) / max(alpha, 1e-5), alpha > 0.0);
-        return vec4<f32>(rgb, alpha);
+        if background <= 0.0 {
+            return vec4<f32>(out_srgb * coverage / max(alpha, 1e-5), alpha);
+        }
+        // Blend in linear display space while retaining the authored sRGB clear.
+        let foreground = srgb_to_linear(out_srgb) * coverage;
+        let clear = srgb_to_linear(globals.clear_srgb.rgb) * background;
+        return vec4<f32>(linear_to_srgb((foreground + clear) / alpha), alpha);
     }
     return vec4<f32>(out_srgb, 1.0);
 }
