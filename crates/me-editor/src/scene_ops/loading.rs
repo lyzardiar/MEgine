@@ -185,12 +185,14 @@ impl EditorState {
         }
         crate::scene_leave::check_replacement(self, app)?;
         let r = renderer.ok_or_else(|| "legacy scene requires a renderer".to_owned())?;
-        if self.is_playing {
-            self.exit_play_mode(app);
-        }
-        let scene_path = self.absolute_scene_path(scene_path);
+        self.replace_legacy_mscene(scene_path, app, |root, scene, app| asset_import::load_prepared_mscene(root, scene, app, r))
+    }
+
+    fn replace_legacy_mscene(&mut self, scene_path: &std::path::Path, app: &mut App, load: impl FnOnce(&std::path::Path, asset_import::PreparedOrcaScene, &mut App) -> asset_import::LoadedOrcaScene) -> Result<(), String> {
+        let prepared = asset_import::prepare_mscene(&self.project_root, scene_path)?;
+        if self.is_playing { self.exit_play_mode(app); }
         self.close_scene_audio(app);
-        let loaded = asset_import::load_mscene_file(&self.project_root, &scene_path, app, r)?;
+        let loaded = load(&self.project_root, prepared, app);
         self.apply_loaded_orca_scene(app, loaded);
         Ok(())
     }
@@ -228,4 +230,33 @@ fn resolve_environment_root(project_root: &std::path::Path, scene_path: &std::pa
         }
     }
     project_root.to_path_buf()
+}
+
+#[cfg(test)]
+#[test]
+fn corrupt_mscene_preserves_play_session_and_mixer() {
+    use me_project::audio_mixer::{MixerGroupId, SceneLoadMixerPolicy};
+    let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let assets = project.path().join("assets");
+    std::fs::create_dir(&assets).unwrap();
+    let path = assets.join("Corrupt.mscene");
+    std::fs::write(&path, b"{").unwrap();
+    let mut state = EditorState::for_project(project.path().to_owned(), assets);
+    let mut app = crate::build_editor_app(true);
+    state.new_2d_scene(&mut app);
+    state.enter_play_mode_with(&mut app, |_, _, _| Ok(()));
+    assert!(state.is_playing);
+    let play_entity = app.world.spawn((me_scene::SceneName("Play-only entity".into()),));
+    assert!(state.mixer.add_snapshot().unwrap());
+    let snapshot = state.mixer.selected;
+    assert_ne!(snapshot, state.mixer.asset.default_snapshot);
+    state.mixer.asset.scene_load_policy = SceneLoadMixerPolicy::ResetToStartupSnapshot;
+    state.mixer.solo.insert(MixerGroupId::MUSIC);
+
+    let error = state.replace_legacy_mscene(std::path::Path::new("assets/Corrupt.mscene"), &mut app, |_, _, _| panic!("invalid manifest reached scene loading")).unwrap_err();
+    assert!(error.starts_with(&format!("Invalid scene JSON {}:", path.display())));
+    assert!(state.is_playing);
+    assert!(app.world.get::<me_scene::SceneName>(play_entity).is_some());
+    assert_eq!(state.mixer.selected, snapshot);
+    assert!(state.mixer.solo.contains(&MixerGroupId::MUSIC));
 }

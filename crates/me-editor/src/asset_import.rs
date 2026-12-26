@@ -16,7 +16,7 @@ use me_scene::SceneName;
 use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub struct LoadedOrcaScene {
     pub title: String,
@@ -271,7 +271,7 @@ pub fn load_suntemple_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "assets/orca-suntemple", "Main.mscene", app, renderer)
+    load_orca_preset(project_root, "assets/orca-suntemple", "Main.mscene", app, renderer)
 }
 
 pub fn load_suntemple_exterior_scene(
@@ -279,7 +279,7 @@ pub fn load_suntemple_exterior_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "assets/orca-suntemple", "Exterior.mscene", app, renderer)
+    load_orca_preset(project_root, "assets/orca-suntemple", "Exterior.mscene", app, renderer)
 }
 
 pub fn load_bistro_day_scene(
@@ -287,7 +287,7 @@ pub fn load_bistro_day_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "assets/orca-bistro", "Main.mscene", app, renderer)
+    load_orca_preset(project_root, "assets/orca-bistro", "Main.mscene", app, renderer)
 }
 
 pub fn load_bistro_night_scene(
@@ -295,20 +295,31 @@ pub fn load_bistro_night_scene(
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    load_orca_mscene(project_root, "assets/orca-bistro", "Night.mscene", app, renderer)
+    load_orca_preset(project_root, "assets/orca-bistro", "Night.mscene", app, renderer)
 }
 
-/// Load any `.mscene` file on disk by auto-discovering its enclosing asset pack root (`.../scenes/<file>`).
+pub(crate) struct PreparedOrcaScene {
+    scene_path: PathBuf,
+    scene_file: String,
+    sample_rel: String,
+    assets_dir: PathBuf,
+    parsed: V1SceneFile,
+    read_time: Duration,
+}
+
+/// Load the requested `.mscene` file, resolving its asset pack from the scene directory.
 pub fn load_mscene_file(
     project_root: &Path,
     scene_path: &Path,
     app: &mut App,
     renderer: &mut SceneRenderer,
 ) -> Result<LoadedOrcaScene, String> {
-    let scene_file = scene_path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .ok_or_else(|| format!("Invalid scene filename: {}", scene_path.display()))?;
+    let prepared = prepare_mscene(project_root, scene_path)?;
+    Ok(load_prepared_mscene(project_root, prepared, app, renderer))
+}
+
+pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path) -> Result<PreparedOrcaScene, String> {
+    let scene_path = project_root.join(scene_path);
     let parent = scene_path.parent().ok_or_else(|| format!("No parent for {}", scene_path.display()))?;
     let pack_root = if parent
         .file_name()
@@ -319,12 +330,8 @@ pub fn load_mscene_file(
     } else {
         parent
     };
-    let pack_rel = pack_root
-        .strip_prefix(project_root)
-        .unwrap_or(pack_root)
-        .to_string_lossy()
-        .replace('\\', "/");
-    load_orca_mscene(project_root, &pack_rel, scene_file, app, renderer)
+    let sample_rel = pack_root.strip_prefix(project_root).unwrap_or(pack_root).to_string_lossy().replace('\\', "/");
+    prepare_orca_scene(sample_rel, orca_assets_dir(pack_root), scene_path)
 }
 
 fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Option<PathBuf> {
@@ -340,32 +347,38 @@ fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Option<PathBuf> {
     candidate.is_file().then_some(candidate)
 }
 
-fn load_orca_mscene(
-    project_root: &Path,
-    sample_rel: &str,
-    scene_file: &str,
-    app: &mut App,
-    renderer: &mut SceneRenderer,
-) -> Result<LoadedOrcaScene, String> {
+fn orca_assets_dir(pack_root: &Path) -> PathBuf {
+    let nested = pack_root.join("assets");
+    if !pack_root.join("scenes").is_dir() && nested.is_dir() { nested } else { pack_root.to_owned() }
+}
+
+fn load_orca_preset(project_root: &Path, sample_rel: &str, scene_file: &str, app: &mut App, renderer: &mut SceneRenderer) -> Result<LoadedOrcaScene, String> {
+    let assets_dir = orca_assets_dir(&project_root.join(sample_rel));
+    let scene_path = assets_dir.join("scenes").join(scene_file);
+    let prepared = prepare_orca_scene(sample_rel.to_owned(), assets_dir, scene_path)?;
+    Ok(load_prepared_mscene(project_root, prepared, app, renderer))
+}
+
+fn read_orca_manifest(scene_path: &Path) -> Result<V1SceneFile, String> {
+    let scene_text = std::fs::read_to_string(scene_path).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound { format!("Scene manifest not found: {}", scene_path.display()) }
+        else { format!("Failed reading {}: {e}", scene_path.display()) }
+    })?;
+    serde_json::from_str(&scene_text).map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))
+}
+
+fn prepare_orca_scene(sample_rel: String, assets_dir: PathBuf, scene_path: PathBuf) -> Result<PreparedOrcaScene, String> {
+    let start = Instant::now();
+    let scene_file = scene_path.file_name().and_then(|s| s.to_str()).ok_or_else(|| format!("Invalid scene filename: {}", scene_path.display()))?.to_owned();
+    let parsed = read_orca_manifest(&scene_path)?;
+    Ok(PreparedOrcaScene { scene_path, scene_file, sample_rel, assets_dir, parsed, read_time: start.elapsed() })
+}
+
+pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaScene, app: &mut App, renderer: &mut SceneRenderer) -> LoadedOrcaScene {
+    let PreparedOrcaScene { scene_path, scene_file, sample_rel, assets_dir, parsed, read_time } = prepared;
     let t_total = Instant::now();
-    let sample_root = project_root.join(sample_rel);
-    let assets_dir = if sample_root.join("scenes").is_dir() {
-        sample_root.clone()
-    } else if sample_root.join("assets").is_dir() {
-        sample_root.join("assets")
-    } else {
-        sample_root.clone()
-    };
     // Unity-style root Library/Cache holds all cooked meshes, pre-baked texture mips, and HDRI pyramids.
     let cache_root = project_root.join("Library/Cache");
-    let scene_path = assets_dir.join("scenes").join(scene_file);
-    if !scene_path.is_file() {
-        return Err(format!("Scene manifest not found: {}", scene_path.display()));
-    }
-    let scene_text = std::fs::read_to_string(&scene_path)
-        .map_err(|e| format!("Failed reading {}: {e}", scene_path.display()))?;
-    let parsed: V1SceneFile = serde_json::from_str(&scene_text)
-        .map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))?;
 
     // 1. Parse all referenced `.mmat` files and deduplicate mesh & texture paths.
     let mut parsed_mats: HashMap<String, V1MaterialFile> = HashMap::new();
@@ -418,7 +431,7 @@ fn load_orca_mscene(
             parsed_mats.insert(mr.material.clone(), mat);
         }
     }
-    let t_manifest_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+    let t_manifest_ms = (read_time + t_total.elapsed()).as_secs_f64() * 1000.0;
     let texture_counts = [unique_albedos.len() as u32, unique_normals.len() as u32, unique_orms.len() as u32, unique_emissives.len() as u32];
     let max_texture_size = app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
     let texture_sizes = renderer.texture_target_sizes(texture_counts, max_texture_size);
@@ -430,7 +443,7 @@ fn load_orca_mscene(
         .and_then(|m| m.source_path.as_deref());
     let (mesh_ids, mesh_tris, albedo_layers, normal_layers, orm_layers, emissive_layers, t_mesh_ms, t_tex_ms, t_gpu_ms) =
         if renderer.material_texture_sizes() == texture_sizes
-            && let Some(reused) = get_gpu_sample_reuse(sample_rel, renderer.all_meshes().len(), first_custom_source)
+            && let Some(reused) = get_gpu_sample_reuse(&sample_rel, renderer.all_meshes().len(), first_custom_source)
             && unique_meshes.iter().all(|(k, _)| reused.mesh_ids.contains_key(k))
             && unique_albedos.iter().all(|(k, _)| reused.albedo_layers.contains_key(k))
             && unique_normals.iter().all(|(k, _)| reused.normal_layers.contains_key(k))
@@ -511,7 +524,7 @@ fn load_orca_mscene(
             let t_gpu_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
 
             set_gpu_sample_reuse(GpuSampleReuse {
-                sample_rel: sample_rel.to_owned(),
+                sample_rel,
                 expected_mesh_count: renderer.all_meshes().len(),
                 first_mesh_source: renderer.mesh_metadata(6).and_then(|m| m.source_path.clone()),
                 mesh_ids: mesh_ids.clone(),
@@ -670,18 +683,14 @@ fn load_orca_mscene(
         })
         .unwrap_or((Vec3::new(0.0, 2.0, 10.0), Quat::IDENTITY, 55.0));
     let t_spawn_ms = t_spawn.elapsed().as_secs_f64() * 1000.0;
-    let load_ms = t_total.elapsed().as_secs_f64() * 1000.0;
+    let load_ms = (read_time + t_total.elapsed()).as_secs_f64() * 1000.0;
     tracing::info!(
         target: "me_editor::load",
-        "Loaded {sample_rel}/{scene_file} in {load_ms:.0}ms (manifest={t_manifest_ms:.0}ms, meshes={t_mesh_ms:.0}ms, textures={t_tex_ms:.0}ms, gpu={t_gpu_ms:.0}ms, spawn+hdr={t_spawn_ms:.0}ms)"
+        "Loaded {} in {load_ms:.0}ms (manifest={t_manifest_ms:.0}ms, meshes={t_mesh_ms:.0}ms, textures={t_tex_ms:.0}ms, gpu={t_gpu_ms:.0}ms, spawn+hdr={t_spawn_ms:.0}ms)", scene_path.display()
     );
 
-    Ok(LoadedOrcaScene {
-        title: if parsed.name.is_empty() {
-            scene_file.to_owned()
-        } else {
-            parsed.name
-        },
+    LoadedOrcaScene {
+        title: if parsed.name.is_empty() { scene_file } else { parsed.name },
         count,
         total_tris,
         point_light_count,
@@ -694,7 +703,26 @@ fn load_orca_mscene(
         load_ms,
         first_mesh_name,
         assets_dir,
-    })
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn explicit_orca_manifest_does_not_fall_back_to_the_scenes_directory() {
+    let fixture = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let requested = fixture.path().join("Main.mscene");
+    let nested = fixture.path().join("scenes/Main.mscene");
+    std::fs::create_dir(nested.parent().unwrap()).unwrap();
+    std::fs::write(&nested, r#"{"name":"Nested","world":{"entities":[]}}"#).unwrap();
+
+    let Err(missing) = read_orca_manifest(&requested) else { panic!("missing root scene opened the nested scene") };
+    assert_eq!(missing, format!("Scene manifest not found: {}", requested.display()));
+    std::fs::write(&requested, b"invalid JSON").unwrap();
+    let Err(corrupt) = read_orca_manifest(&requested) else { panic!("corrupt root scene opened the nested scene") };
+    assert!(corrupt.starts_with(&format!("Invalid scene JSON {}:", requested.display())));
+    std::fs::write(&requested, r#"{"name":"Root","world":{"entities":[]}}"#).unwrap();
+    assert_eq!(read_orca_manifest(&requested).unwrap().name, "Root");
+    assert_eq!(read_orca_manifest(&nested).unwrap().name, "Nested");
 }
 
 fn parallel_map<T: Sync, R: Send, F: Fn(&T) -> Option<R> + Sync>(
