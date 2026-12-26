@@ -191,7 +191,7 @@ pub fn load_or_prepare_tex_mips(
 
 fn hdr_cache_path(cache_root: &Path, raw: &[u8], mode_tag: &str, sun_exclusion: Option<([f32; 2], f32)>) -> PathBuf {
     let mut hash = blake3::Hasher::new();
-    hash.update(b"hdr_2k_v7");
+    hash.update(b"hdr_2k_v8");
     hash.update(blake3::hash(raw).as_bytes());
     hash.update(mode_tag.as_bytes());
     if let Some(([u, v], radius)) = sun_exclusion {
@@ -287,7 +287,7 @@ mod tests {
         let original = fs::metadata(&hdr).unwrap();
 
         let mut legacy_key = blake3::Hasher::new();
-        legacy_key.update(b"hdr_2k_v6");
+        legacy_key.update(b"hdr_2k_v7");
         legacy_key.update(blake3::hash(&source).as_bytes());
         legacy_key.update(mode.as_bytes());
         let legacy_hex = legacy_key.finalize().to_hex();
@@ -312,22 +312,22 @@ mod tests {
     }
 
     #[test]
-    fn hdr_cache_key_preserves_v7_and_separates_sun_parameters() {
+    fn hdr_cache_key_preserves_v8_and_separates_sun_parameters() {
         let tag = |tint: [f32; 3]| format!("hdr_v5_{:x?}", tint.map(f32::to_bits));
         let cache = Path::new("cache");
         let source = b"same HDR content";
         let mode = tag([1.0; 3]);
-        let mut v7 = blake3::Hasher::new();
-        v7.update(b"hdr_2k_v7");
-        v7.update(blake3::hash(source).as_bytes());
-        v7.update(mode.as_bytes());
-        let v7_hex = v7.finalize().to_hex();
-        let old = cache.join("fast_v4").join(format!("h_{}.bin", &v7_hex.as_str()[..24]));
-        assert_eq!(hdr_cache_path(cache, source, &mode, None), old);
+        let mut v8 = blake3::Hasher::new();
+        v8.update(b"hdr_2k_v8");
+        v8.update(blake3::hash(source).as_bytes());
+        v8.update(mode.as_bytes());
+        let v8_hex = v8.finalize().to_hex();
+        let unmasked = cache.join("fast_v4").join(format!("h_{}.bin", &v8_hex.as_str()[..24]));
+        assert_eq!(hdr_cache_path(cache, source, &mode, None), unmasked);
 
         let sun = Some(([0.5, 0.25], 0.75));
         let selected = hdr_cache_path(cache, source, &mode, sun);
-        assert_ne!(selected, old);
+        assert_ne!(selected, unmasked);
         assert_ne!(selected, hdr_cache_path(cache, b"other HDR content", &mode, sun));
         assert_ne!(selected, hdr_cache_path(cache, source, &tag([1.0, 0.5, 1.0]), sun));
         for other in [Some(([0.625, 0.25], 0.75)), Some(([0.5, 0.5], 0.75)), Some(([0.5, 0.25], 1.0))] {

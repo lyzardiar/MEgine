@@ -348,6 +348,19 @@ fn resample_hdr_equirect(sw: u32, sh: u32, src: &[f32], dw: u32, dh: u32) -> Vec
             }
         }
     }
+    if dh == sh * 2 {
+        // Across a pole the missing quarter-tap is on the same row, half a turn away.
+        // A half turn commutes with horizontal interpolation on the even-sized GGX levels.
+        let width = dw as usize;
+        for y in [0, dh as usize - 1] {
+            let (west, east) = out[y * width..][..width].split_at_mut(width / 2);
+            for (a, b) in west.iter_mut().zip(east) {
+                for c in 0..4 {
+                    (a[c], b[c]) = (a[c] * 0.75 + b[c] * 0.25, b[c] * 0.75 + a[c] * 0.25);
+                }
+            }
+        }
+    }
     out.into_flattened()
 }
 
@@ -494,6 +507,17 @@ fn pack_rgba32f_to_f16_into(rgba32f: &[f32], out: &mut Vec<u8>) {
 mod environment_resampling_tests {
     use super::resample_environment_hdr;
     use std::f64::consts::{PI, TAU};
+
+    #[test]
+    fn hdr_ggx_polar_taps_cross_at_opposite_longitude() {
+        let input: Vec<_> = [0.0, 0.0, 4.0, 4.0, 8.0, 8.0, 0.0, 0.0].into_iter().flat_map(|r| [r, 0.0, 0.0, 1.0]).collect();
+        let output = super::resample_hdr_equirect(4, 2, &input, 8, 4);
+        let red = |x: usize, y: usize| output[(y * 8 + x) * 4];
+        assert_eq!((red(1, 0), red(5, 0)), (1.0, 3.0));
+        assert_eq!((red(1, 3), red(5, 3)), (6.0, 2.0));
+        assert_eq!((red(1, 1), red(5, 1)), (2.0, 3.0));
+        assert!(output.chunks_exact(4).all(|p| p[3] == 1.0));
+    }
 
     #[test]
     fn hdr_single_texel_is_constant_at_all_levels() {
