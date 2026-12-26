@@ -1,6 +1,6 @@
 //! Conservative WebGPU clip tests for static meshes. Keep animated or invalid bounds visible.
 use crate::gizmo::PickMeshData;
-use crate::pbr_resources::{LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
+use crate::pbr_resources::{LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_DRAWS, MAX_LOCAL_SHADOWS};
 use me_base::{Mat4, Vec3, Vec4};
 
 #[derive(Clone, Copy)]
@@ -65,37 +65,98 @@ impl Frustum {
 const SHADOW_VIEWS: usize = MAX_CSM_CASCADES + MAX_LOCAL_SHADOWS * LOCAL_SHADOW_FACES;
 const _: () = assert!(SHADOW_VIEWS <= u64::BITS as usize);
 
-pub(super) struct ShadowFrusta {
-    views: [Option<Frustum>; SHADOW_VIEWS],
-    active: u64,
+struct ShadowView {
+    vp: [u32; 16],
+    frustum: Frustum,
 }
 
-impl ShadowFrusta {
-    pub(super) fn new(cascades: &[[[f32; 4]; 4]], local: &LocalShadowMatrices) -> Self {
-        let mut active = 0;
-        let views = std::array::from_fn(|i| {
+#[derive(Clone, Copy, Default)]
+struct ShadowMaskEntry {
+    bounds: [[u32; 3]; 2],
+    mask: u64,
+    generation: u64,
+}
+
+pub(super) struct ShadowMaskCache {
+    views: [Option<ShadowView>; SHADOW_VIEWS],
+    active: u64,
+    unchanged: u64,
+    generation: u64,
+    draw_count: usize,
+    entries: Vec<ShadowMaskEntry>,
+}
+
+impl Default for ShadowMaskCache {
+    fn default() -> Self {
+        Self { views: std::array::from_fn(|_| None), active: 0, unchanged: 0, generation: 0, draw_count: 0, entries: Vec::new() }
+    }
+}
+
+impl ShadowMaskCache {
+    pub(super) fn begin_view(&mut self, cascades: &[[[f32; 4]; 4]], local: &LocalShadowMatrices, draw_count: usize) -> u32 {
+        self.generation = self.generation.wrapping_add(1);
+        if self.generation == 0 {
+            self.entries.clear();
+            self.generation = 1;
+        }
+        self.active = 0;
+        self.unchanged = 0;
+        for (i, view) in self.views.iter_mut().enumerate() {
             let vp = if i < MAX_CSM_CASCADES {
-                Mat4::from_cols_array_2d(cascades.get(i)?)
+                cascades.get(i).map(Mat4::from_cols_array_2d)
             } else {
-                let face_index = i - MAX_CSM_CASCADES;
-                local[face_index / LOCAL_SHADOW_FACES][face_index % LOCAL_SHADOW_FACES]?
+                let face = i - MAX_CSM_CASCADES;
+                local[face / LOCAL_SHADOW_FACES][face % LOCAL_SHADOW_FACES]
             };
-            active |= 1 << i;
-            Some(Frustum::new(vp))
-        });
-        Self { views, active }
+            let Some(vp) = vp else { *view = None; continue; };
+            let bit = 1u64 << i;
+            self.active |= bit;
+            let key = vp.to_cols_array().map(f32::to_bits);
+            if view.as_ref().is_some_and(|previous| previous.vp == key) {
+                self.unchanged |= bit;
+            } else {
+                *view = Some(ShadowView { vp: key, frustum: Frustum::new(vp) });
+            }
+        }
+        self.draw_count = if self.active == 0 { 0 } else { draw_count.min(MAX_DRAWS) };
+        self.entries.truncate(self.draw_count);
+        self.active.count_ones()
     }
 
     #[inline]
-    pub(super) fn mask(&self, bounds: Option<Bounds>) -> u64 {
-        if bounds.is_none() { return self.active; }
-        let mut mask = self.active;
-        let mut remaining = mask;
+    pub(super) fn mask(&mut self, draw_index: usize, bounds: Option<Bounds>) -> u64 {
+        if self.active == 0 { return 0; }
+        let Some(bounds) = bounds else { return self.active; };
+        if draw_index < self.draw_count && self.entries.len() < self.draw_count {
+            let capacity = self.entries.capacity();
+            if self.draw_count > capacity {
+                self.entries.reserve_exact((capacity * 2).max(self.draw_count).min(MAX_DRAWS) - self.entries.len());
+            }
+            self.entries.resize(self.draw_count, ShadowMaskEntry::default());
+        }
+        let key = [bounds.center, bounds.extent].map(|v| v.to_array().map(f32::to_bits));
+        let mut entry = self.entries.get_mut(draw_index);
+        let mut remaining = self.active;
+        let mut mask = remaining;
+        // Only the preceding view supplies the VP comparison. A skipped entry can be older.
+        if let Some(previous) = entry.as_deref_mut().filter(|previous| previous.generation != 0 && previous.bounds == key) {
+            if previous.generation == self.generation { return previous.mask; }
+            if previous.generation == self.generation - 1 {
+                remaining &= !self.unchanged;
+                mask = remaining | (previous.mask & self.unchanged);
+                if remaining == 0 {
+                    previous.mask = mask;
+                    previous.generation = self.generation;
+                    return mask;
+                }
+            }
+        }
         while remaining != 0 {
             let i = remaining.trailing_zeros() as usize;
             remaining &= remaining - 1;
-            if !self.views[i].as_ref().unwrap().intersects(bounds) { mask &= !(1 << i); }
+            if !self.views[i].as_ref().unwrap().frustum.intersects(Some(bounds)) { mask &= !(1 << i); }
         }
+        if let Some(entry) = entry { *entry = ShadowMaskEntry { bounds: key, mask, generation: self.generation }; }
         mask
     }
 }
@@ -104,23 +165,213 @@ impl ShadowFrusta {
 mod tests {
     use super::*;
 
+    fn full_shadow_mask(cascades: &[[[f32; 4]; 4]], local: &LocalShadowMatrices, bounds: Option<Bounds>) -> u64 {
+        let mut mask = 0;
+        for (i, vp) in cascades.iter().take(MAX_CSM_CASCADES).enumerate() {
+            if Frustum::new(Mat4::from_cols_array_2d(vp)).intersects(bounds) { mask |= 1 << i; }
+        }
+        for (slot, faces) in local.iter().enumerate() {
+            for (face, vp) in faces.iter().enumerate() {
+                if vp.is_some_and(|vp| Frustum::new(vp).intersects(bounds)) { mask |= 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES + face); }
+            }
+        }
+        mask
+    }
+
+    fn box_at(x: f32) -> Option<Bounds> {
+        Bounds::transform(Vec3::splat(-0.5), Vec3::splat(0.5), Mat4::from_translation(Vec3::X * x))
+    }
+
     #[test]
     fn shadow_mask_distinguishes_cascades_local_faces_and_unknown_bounds() {
         let shifted = Mat4::from_translation(Vec3::X * -4.0);
         let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
         local[0][0] = Some(shifted);
         local[MAX_LOCAL_SHADOWS - 1][LOCAL_SHADOW_FACES - 1] = Some(Mat4::IDENTITY);
-        let shadows = ShadowFrusta::new(&[Mat4::IDENTITY.to_cols_array_2d(), shifted.to_cols_array_2d()], &local);
-        let bounds = |x| Bounds::transform(Vec3::splat(-0.5), Vec3::splat(0.5), Mat4::from_translation(Vec3::X * x));
+        let mut cache = ShadowMaskCache::default();
+        let sun = [Mat4::IDENTITY.to_cols_array_2d(), shifted.to_cols_array_2d()];
         let spot = 1u64 << MAX_CSM_CASCADES;
         let last_face = 1u64 << (SHADOW_VIEWS - 1);
-        assert_eq!(shadows.mask(bounds(0.0)), 1 | last_face);
-        assert_eq!(shadows.mask(bounds(4.0)), 2 | spot);
-        assert_eq!(shadows.mask(bounds(20.0)), 0);
-        assert_eq!(shadows.mask(None), 3 | spot | last_face);
-        let empty = ShadowFrusta::new(&[], &[[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS]);
-        assert_eq!(empty.mask(None), 0);
-        assert_eq!(empty.mask(bounds(0.0)), 0);
+        for _ in 0..2 {
+            assert_eq!(cache.begin_view(&sun, &local, 4), 4);
+            assert_eq!(cache.mask(0, box_at(0.0)), 1 | last_face);
+            assert_eq!(cache.mask(1, box_at(4.0)), 2 | spot);
+            assert_eq!(cache.mask(2, box_at(20.0)), 0);
+            assert_eq!(cache.mask(3, None), 3 | spot | last_face);
+        }
+        assert_eq!(cache.unchanged, 3 | spot | last_face);
+        assert_eq!(cache.begin_view(&[], &[[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS], 4), 0);
+        assert_eq!(cache.mask(0, box_at(0.0)), 0);
+        assert_eq!(cache.mask(1, None), 0);
+    }
+
+    #[test]
+    fn shadow_mask_reuse_checks_changed_views_and_draw_ordinal_lifecycle() {
+        let identity = Mat4::IDENTITY;
+        let shifted = Mat4::from_translation(Vec3::X * -4.0);
+        let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        let mut sun = [identity.to_cols_array_2d()];
+        let spot = 1u64 << MAX_CSM_CASCADES;
+        local[0][0] = Some(identity);
+        let mut cache = ShadowMaskCache::default();
+        assert_eq!(cache.entries.capacity(), 0);
+        let a = box_at(0.0);
+        let b = box_at(4.0);
+        cache.begin_view(&sun, &local, 4);
+        assert_eq!(cache.mask(0, a), 1 | spot);
+        assert_eq!(cache.mask(1, a), 1 | spot);
+        assert_eq!(cache.mask(2, a), 1 | spot);
+        assert_eq!(cache.mask(3, a), 1 | spot);
+
+        sun[0] = shifted.to_cols_array_2d();
+        cache.begin_view(&sun, &local, 3);
+        assert_eq!(cache.unchanged, spot);
+        assert_eq!(cache.mask(0, a), spot);
+        assert_eq!(cache.mask(2, None), 1 | spot);
+
+        cache.begin_view(&sun, &local, 4);
+        assert_eq!(cache.unchanged, 1 | spot);
+        for (index, bounds) in [b, a, a, a].into_iter().enumerate() {
+            assert_eq!(cache.mask(index, bounds), full_shadow_mask(&sun, &local, bounds));
+        }
+
+        assert_eq!(cache.mask(1, a), spot);
+        local[0][0] = None;
+        cache.begin_view(&sun, &local, 2);
+        assert_eq!(cache.mask(0, b), 1);
+        assert_eq!(cache.mask(1, a), 0);
+        local[0][0] = Some(shifted);
+        cache.begin_view(&sun, &local, MAX_DRAWS + 1);
+        assert_eq!(cache.unchanged, 1);
+        assert_eq!(cache.mask(0, b), 1 | spot);
+        assert_eq!(cache.mask(MAX_DRAWS, b), 1 | spot);
+        assert_eq!(cache.entries.len(), MAX_DRAWS);
+        let capacity = cache.entries.capacity();
+        assert_eq!(capacity, MAX_DRAWS);
+        cache.begin_view(&sun, &local, 1);
+        cache.begin_view(&sun, &local, MAX_DRAWS);
+        assert_eq!(cache.entries.capacity(), capacity);
+    }
+
+    #[test]
+    fn shadow_mask_reuse_recomputes_entries_after_interrupted_view() {
+        for completed in 0..=1 {
+            let mut cache = ShadowMaskCache::default();
+            let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+            let bounds = box_at(0.0);
+            let spot = 1u64 << MAX_CSM_CASCADES;
+            local[0][0] = Some(Mat4::IDENTITY);
+            cache.begin_view(&[], &local, 3);
+            for index in 0..3 { assert_eq!(cache.mask(index, bounds), spot); }
+
+            local[0][0] = Some(Mat4::from_translation(Vec3::X * -4.0));
+            cache.begin_view(&[], &local, 3);
+            // An interrupted view can leave any suffix without mask evaluations.
+            for index in 0..completed { assert_eq!(cache.mask(index, bounds), 0); }
+            cache.begin_view(&[], &local, 3);
+            assert_eq!(cache.unchanged, spot);
+            let expected = full_shadow_mask(&[], &local, bounds);
+            for index in 0..3 {
+                assert_eq!(cache.mask(index, bounds), expected);
+                assert_eq!(cache.entries[index].generation, cache.generation);
+                assert_eq!(cache.mask(index, bounds), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_mask_reuse_handles_empty_views_lazy_storage_and_generation_wrap() {
+        let mut cache = ShadowMaskCache::default();
+        let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        let bounds = Some(Bounds { center: Vec3::ZERO, extent: Vec3::ZERO });
+        let spot = 1u64 << MAX_CSM_CASCADES;
+        cache.begin_view(&[], &local, MAX_DRAWS);
+        assert_eq!(cache.mask(0, bounds), 0);
+        assert_eq!(cache.entries.capacity(), 0);
+
+        local[0][0] = Some(Mat4::IDENTITY);
+        cache.begin_view(&[], &local, MAX_DRAWS);
+        assert_eq!(cache.mask(0, None), spot);
+        assert_eq!(cache.entries.capacity(), 0);
+        assert_eq!(cache.mask(0, bounds), spot);
+
+        cache.begin_view(&[], &[[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS], 1);
+        assert_eq!(cache.mask(0, bounds), 0);
+        local[0][0] = Some(Mat4::from_translation(Vec3::X * -4.0));
+        cache.begin_view(&[], &local, 1);
+        assert_eq!(cache.mask(0, bounds), full_shadow_mask(&[], &local, bounds));
+
+        local[0][0] = Some(Mat4::IDENTITY);
+        cache.generation = u64::MAX - 1;
+        cache.begin_view(&[], &local, 1);
+        assert_eq!(cache.mask(0, bounds), spot);
+        cache.begin_view(&[], &local, 1);
+        assert_eq!(cache.generation, 1);
+        assert_eq!(cache.unchanged, spot);
+        assert!(cache.entries.is_empty());
+        assert_eq!(cache.mask(0, bounds), spot);
+    }
+
+    #[test]
+    fn shadow_mask_reuse_matches_full_mask_for_randomized_frames() {
+        let mut state = 0x7029_caba_u32;
+        let mut rand = || { state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223); state >> 8 };
+        let mut cache = ShadowMaskCache::default();
+        let mut local = [[Some(Mat4::IDENTITY); LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        let mut sun = [Mat4::IDENTITY.to_cols_array_2d(); MAX_CSM_CASCADES];
+        let mut draws = [box_at(0.0); 32];
+        let mut cascade_count = MAX_CSM_CASCADES;
+        let mut draw_count = draws.len();
+        for frame in 0..128 {
+            if frame % 3 != 0 {
+                let index = rand() as usize % SHADOW_VIEWS;
+                let x = (rand() as i32 % 41 - 20) as f32 * 0.25;
+                let vp = Mat4::from_translation(Vec3::new(x, x * -0.5, x * 0.25));
+                if index < MAX_CSM_CASCADES {
+                    sun[index] = vp.to_cols_array_2d();
+                } else {
+                    let face = index - MAX_CSM_CASCADES;
+                    local[face / LOCAL_SHADOW_FACES][face % LOCAL_SHADOW_FACES] = if frame % 5 == 0 { None } else { Some(vp) };
+                }
+                if frame % 7 == 0 { cascade_count = rand() as usize % (MAX_CSM_CASCADES + 1); }
+                if frame % 11 == 0 { draw_count = rand() as usize % (draws.len() + 1); }
+            }
+            if frame % 13 == 0 { draws.rotate_left(1); }
+            let cascades = &sun[..cascade_count];
+            let active = cache.begin_view(cascades, &local, draw_count);
+            assert_eq!(active, full_shadow_mask(cascades, &local, None).count_ones());
+            for (index, bounds) in draws[..draw_count].iter_mut().enumerate() {
+                match rand() % 13 {
+                    0 => continue,
+                    1 => *bounds = None,
+                    2 => *bounds = box_at((rand() as i32 % 257 - 128) as f32 * 0.125),
+                    3 => *bounds = Bounds::transform(Vec3::splat(-0.5), Vec3::splat(0.5), Mat4::from_translation(Vec3::new(1.5, -1.5, 0.5))),
+                    _ => {}
+                }
+                assert_eq!(cache.mask(index, *bounds), full_shadow_mask(cascades, &local, *bounds), "frame {frame}, draw {index}");
+            }
+        }
+    }
+
+    #[test]
+    fn shadow_mask_reuse_matches_full_mask_for_invalid_view_and_bounds() {
+        let mut cache = ShadowMaskCache::default();
+        let mut local = [[None; LOCAL_SHADOW_FACES]; MAX_LOCAL_SHADOWS];
+        let mut invalid_vp = Mat4::IDENTITY.to_cols_array_2d();
+        invalid_vp[0][0] = f32::NAN;
+        local[0][0] = Some(Mat4::from_cols_array_2d(&invalid_vp));
+        let mut signed_vp = Mat4::IDENTITY.to_cols_array_2d();
+        let invalid_bounds = Bounds::transform(Vec3::NAN, Vec3::ZERO, Mat4::IDENTITY);
+        for (frame, sign) in [0.0, -0.0, -0.0].into_iter().enumerate() {
+            signed_vp[0][1] = sign;
+            let sun = [signed_vp];
+            cache.begin_view(&sun, &local, 4);
+            let spot = 1 << MAX_CSM_CASCADES;
+            assert_eq!(cache.unchanged, [0, spot, 1 | spot][frame]);
+            for (index, bounds) in [box_at(1.5), box_at(1.50001), box_at(20.0), invalid_bounds].into_iter().enumerate() {
+                assert_eq!(cache.mask(index, bounds), full_shadow_mask(&sun, &local, bounds));
+            }
+        }
     }
 
     #[test]

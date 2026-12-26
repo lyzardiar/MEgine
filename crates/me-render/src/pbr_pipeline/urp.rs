@@ -1,6 +1,6 @@
 use super::*;
 use super::frame_debug_3d::{FrameDebug3d, begin_graph_submit};
-use super::visibility::{Bounds, Frustum, ShadowFrusta};
+use super::visibility::{Bounds, Frustum};
 use crate::passes::{
     BloomPyramidPassNode, DrawPacket, ForwardPbrPassNode, PostResolvePassNode, SceneTextureViews,
     ShadowPassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode,
@@ -338,8 +338,7 @@ impl SceneRenderer {
         self.skin_palette.begin_view();
         let preview = self.skin_meshes.begin_view(draws);
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
-        let shadow_frusta = ShadowFrusta::new(&csm.light_vps[..csm.cascade_count], local_shadow_matrices);
-        let shadow_views = shadow_frusta.mask(None).count_ones();
+        let shadow_views = self.shadow_masks.begin_view(&csm.light_vps[..csm.cascade_count], local_shadow_matrices, draw_count);
         let (mut culled_meshes, mut culled_shadow_instances) = (0, 0);
         let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
         // Truncated frame-debugger replays must also be able to inspect the geometry behind an occluder.
@@ -356,7 +355,7 @@ impl SceneRenderer {
                 let cast_shadows = d.render_flags[2].round() as u8;
                 let transparent = d.is_transparent();
                 let shadow_mask = if cast_shadows == 0 || transparent { 0 } else {
-                    let mask = shadow_frusta.mask(bounds);
+                    let mask = self.shadow_masks.mask(draw_index, bounds);
                     culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
                     mask
                 };
