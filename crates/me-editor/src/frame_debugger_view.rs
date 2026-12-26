@@ -130,7 +130,13 @@ pub(crate) fn viewport_overlay(id: u32, scene: &ExtractedScene, size: [u32; 2], 
             return Some((overlay, projection, false));
         }
     }
-    let projection = lod.and_then(LodViewPlan::frame_camera).map_or_else(|| scene.camera.proj * scene.camera.view, |camera| {
+    let projection = lod.and_then(LodViewPlan::frame_camera).map_or_else(|| {
+        if id == 0 && scene.camera.projection == me_render::CameraProjection::Orthographic
+            && let Some(camera) = scene.frame_camera(size, texture_limit) {
+            return camera.target_view_proj();
+        }
+        scene.camera.proj * scene.camera.view
+    }, |camera| {
         overlay.clip_pixels = Some(camera.visible_rect);
         camera.target_view_proj()
     });
@@ -332,6 +338,21 @@ mod tests {
         assert!(game.physics_outlines.is_empty() && game.other_selections.is_empty() && game.selection_model.is_none());
         assert_eq!(viewport(0).unwrap().0.other_selections.len(), 1);
         assert!(viewport(1).is_none());
+    }
+
+    #[test]
+    fn scene_grid_uses_target_projection_at_fractional_render_scale() {
+        let panel = [301.25, 173.5];
+        let mut state = EditorState::default();
+        state.scene_is_iso = true;
+        let scene = ExtractedScene { camera: state.build_scene_camera(panel[0] / panel[1]), ..Default::default() };
+        let size = crate::game_input::viewport_dimensions(&me_ecs::World::new(), panel);
+        assert_eq!(size, [376, 218]);
+        let desc = ViewportOverlayConfig { show_grid: true, show_gizmos: false, ..Default::default() };
+        let (overlay, projection, depth) = viewport_overlay(0, &scene, size, 4096, desc, false, None, None).unwrap();
+        assert!(overlay.show_grid && depth);
+        assert_ne!(projection, scene.camera.proj * scene.camera.view);
+        assert_eq!(projection, scene.frame_camera(size, 4096).unwrap().target_view_proj());
     }
 
     #[test]
