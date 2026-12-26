@@ -227,12 +227,11 @@ pub fn icon(tree: &mut UiTree, name: impl Into<String>, glyph: char, size: f32, 
 
 /// Single-line text (left aligned, ellipsis). `w = None` sizes to the measured text width.
 pub fn text(tree: &mut UiTree, name: impl Into<String>, s: &str, size: f32, color: [f32; 4], font: FontKind, w: Option<f32>) -> UiNodeId {
-    let auto_w = measure(s, size, font) + 2.0;
     tree.spawn(
         name,
         WidgetKind::Label { text: s.to_owned(), font_size: size },
         UiStyle {
-            width: Some(w.unwrap_or(auto_w)),
+            width: Some(w.unwrap_or_else(|| measure(s, size, font) + 2.0)),
             height: Some((size * 1.5).ceil()),
             text_color: color,
             text_align: TextAlign::Left,

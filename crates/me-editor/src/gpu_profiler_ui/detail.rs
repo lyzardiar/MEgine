@@ -51,7 +51,45 @@ impl WindowSamples {
 
 #[cfg(test)]
 mod tests {
-    use super::WindowSamples;
+    use super::*;
+
+    #[test]
+    fn pass_cells_match_fixed_width_kit_labels() {
+        for new_tree in [UiTree::new as fn() -> UiTree, UiTree::new_reusing_layout] {
+            let build = |fixed_width: bool| {
+                let mut tree = new_tree();
+                let parent = tree.spawn("row", WidgetKind::Panel, UiStyle { direction: FlexDir::Row, ..Default::default() });
+                tree.set_root(parent);
+                for (id, text, width, color, align) in [
+                    ("name", "▾ bloom_pyramid", 130.0, pk::INFO, TextAlign::Left),
+                    ("type", "Compute", 60.0, pk::WHITE, TextAlign::Left),
+                    ("window", "1.000 ms / N/A", 105.0, pk::MUTED, TextAlign::Right),
+                    ("calls", "2", 46.0, pk::TEXT, TextAlign::Right),
+                ] {
+                    if fixed_width {
+                        pass_cell(&mut tree, parent, id, text, width, color, align);
+                    } else {
+                        let cell = kit::text(&mut tree, id, text, 10.0, color, FontKind::Mono, Some(width));
+                        let style = tree.get(cell).unwrap().style;
+                        let pad = (align == TextAlign::Right).then_some([0.0, 0.0, 4.0, 0.0]);
+                        tree.set_style(cell, UiStyle { height: Some(ROW_H), text_align: align, pad, ellipsis: true, flex_shrink: 0.0, ..style });
+                        tree.add_child(parent, cell);
+                    }
+                }
+                tree.compute_layout(600.0, 40.0);
+                tree
+            };
+            let original = build(false);
+            let fixed_width = build(true);
+            assert_eq!(fixed_width.len(), original.len());
+            for ((_, actual), (_, expected)) in fixed_width.iter().zip(original.iter()) {
+                assert_eq!(actual.name, expected.name);
+                assert_eq!(actual.kind, expected.kind);
+                assert_eq!(actual.style, expected.style);
+                assert_eq!(actual.computed_rect, expected.computed_rect);
+            }
+        }
+    }
 
     #[test]
     fn pass_window_uses_nearest_rank_over_frame_totals() {
@@ -192,6 +230,14 @@ fn hdr_label(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f
     node
 }
 
+fn pass_cell(tree: &mut UiTree, parent: UiNodeId, id: impl Into<String>, text: impl Into<String>, width: f32, color: [f32; 4], align: TextAlign) {
+    let cell = tree.spawn(id, WidgetKind::Label { text: text.into(), font_size: 10.0 }, UiStyle {
+        width: Some(width), height: Some(ROW_H), font: FontKind::Mono, text_color: color, text_align: align,
+        pad: (align == TextAlign::Right).then_some([0.0, 0.0, 4.0, 0.0]), ellipsis: true, flex_shrink: 0.0, ..Default::default()
+    });
+    tree.add_child(parent, cell);
+}
+
 fn unavailable(view: &View, selected: Option<(u64, &Frame)>) -> (&'static str, String, [f32; 4]) {
     match selected {
         Some((no, Frame::Pending)) => ("ProfGpuPendingCard", format!("Waiting for GPU readback (Frame #{no})"), pk::INFO),
@@ -263,10 +309,8 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     for (i, row) in visible_rows {
         let id = &row.id;
         let pass = row.pass;
-        let reason = pass.reason;
         let window_key = row.window_key();
         let group = matches!(window_key, PassWindowKey::Bloom);
-        let name = if group { format!("{} bloom_pyramid", if view.expanded.contains("bloom_pyramid") { "▾" } else { "▸" }) } else { pass.label.clone() };
         let focused = state.focus_panel == crate::state::FocusPanel::Profiler && view.focus == *id;
         let fill = if focused { pk::SEL } else if state.hovered == *id { pk::HOVER } else if i % 2 == 1 { pk::ZEBRA } else { pk::CLEAR };
         let node = tree.spawn(id, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle { direction: FlexDir::Row, align_items: Some(Align::Center),
@@ -282,23 +326,23 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         });
         tree.add_child(swatch_wrap, swatch);
         tree.add_child(node, swatch_wrap);
-        let title = if row.elapsed.is_none() && !group { format!("{name} · {}", reason.unwrap_or("N/A")) } else { name };
-        label(tree, node, &format!("{id}::name"), &title, (name_w - 10.0).max(10.0), ROW_H, if focused { pk::WHITE } else { pass.tint });
-        label(tree, node, &format!("{id}::type"), if pass.compute { "Compute" } else { "Render" }, 60.0, ROW_H, if focused { pk::WHITE } else { pk::MUTED });
-        let rlabel = |tree: &mut UiTree, lid: String, txt: &str, cw: f32, col: [f32; 4]| {
-            let cell = kit::text(tree, lid, txt, 10.0, col, FontKind::Mono, Some(cw));
-            tree.set_style(cell, UiStyle { height: Some(ROW_H), text_align: TextAlign::Right, pad: Some([0.0, 0.0, 4.0, 0.0]), ellipsis: true, flex_shrink: 0.0, ..tree.get(cell).unwrap().style });
-            tree.add_child(node, cell);
+        let title = if group {
+            format!("{} bloom_pyramid", if view.expanded.contains("bloom_pyramid") { "▾" } else { "▸" })
+        } else if row.elapsed.is_none() { format!("{} · {}", pass.label, pass.reason.unwrap_or("N/A")) } else { pass.label.clone() };
+        pass_cell(tree, node, format!("{id}::name"), title, (name_w - 10.0).max(10.0), if focused { pk::WHITE } else { pass.tint }, TextAlign::Left);
+        pass_cell(tree, node, format!("{id}::type"), if pass.compute { "Compute" } else { "Render" }, 60.0, if focused { pk::WHITE } else { pk::MUTED }, TextAlign::Left);
+        let rlabel = |tree: &mut UiTree, lid: String, txt: String, cw: f32, col: [f32; 4]| {
+            pass_cell(tree, node, lid, txt, cw, if focused { pk::WHITE } else { col }, TextAlign::Right);
         };
-        if full { rlabel(tree, format!("{id}::calls"), &row.calls.to_string(), 46.0, if focused { pk::WHITE } else { pk::TEXT }); }
+        if full { rlabel(tree, format!("{id}::calls"), row.calls.to_string(), 46.0, pk::TEXT); }
         if !view.intervals {
             let share = row.elapsed.zip(ready.sum_ms.filter(|&sum| sum > 0.0)).map_or_else(|| "N/A".into(), |(x, sum)| format!("{:.1}%", x * 100.0 / sum));
-            rlabel(tree, format!("{id}::share"), &share, 58.0, if focused { pk::WHITE } else { pk::TEXT });
+            rlabel(tree, format!("{id}::share"), share, 58.0, pk::TEXT);
         }
-        rlabel(tree, format!("{id}::ms"), &ms(row.elapsed), 78.0, if focused { pk::WHITE } else { pk::HI });
+        rlabel(tree, format!("{id}::ms"), ms(row.elapsed), 78.0, pk::HI);
         if let Some(windows) = &windows {
             let [p50, p95] = windows.percentiles(window_key);
-            rlabel(tree, format!("{id}::window"), &format!("{} / {}", ms(p50), ms(p95)), 105.0, if focused { pk::WHITE } else { pk::MUTED });
+            rlabel(tree, format!("{id}::window"), format!("{} / {}", ms(p50), ms(p95)), 105.0, pk::MUTED);
         }
         if view.intervals {
             let track_x = name_w + 142.0;
