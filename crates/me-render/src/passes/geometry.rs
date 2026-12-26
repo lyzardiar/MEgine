@@ -61,7 +61,6 @@ pub(crate) struct ShadowPassNode {
     pub(crate) skin_palette: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
     pub(crate) shadow_id: GraphResourceId,
-    pub(crate) sun_shadows: bool,
     pub(crate) counters: Arc<GeometryCounters>,
     pub(crate) cascade_count: usize,
     pub(crate) shadow_size: u32,
@@ -73,34 +72,13 @@ impl ShadowPassNode {
         &self,
         ctx: &mut PassContext<'_, '_>,
         target_view: &wgpu::TextureView,
-        vp_bufs: &[&wgpu::Buffer],
-        draw_casters: bool,
+        vp_bufs: &[wgpu::Buffer],
         atlas_2x2: bool,
         label: &str,
         name: &'static str,
         layer: Option<u32>,
         totals: &mut MeshTotals,
     ) {
-        let bgs: Vec<wgpu::BindGroup> = if draw_casters {
-            vp_bufs
-                .iter()
-                .map(|vp_buf| {
-                    crate::pbr_pipeline::PbrBindGroupCache::shadow(
-                        &self.bind_group_cache,
-                        ctx.gpu,
-                        &self.pipelines.shadow_bgl,
-                        vp_buf,
-                        &self.pipelines.objects_buf,
-                        &self.views.albedo,
-                        &self.views.material_sampler,
-                        &self.skin_palette,
-                        label,
-                    )
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
         let desc = wgpu::RenderPassDescriptor {
             label: Some(label),
             color_attachments: &[],
@@ -119,7 +97,11 @@ impl ShadowPassNode {
         let clear_encode_us = elapsed_us(clear_started);
         let mut drew = false;
         let sub = (self.shadow_size / 2).max(1);
-        'cascades: for (ci, bg) in bgs.iter().enumerate() {
+        'cascades: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
+            let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
+                &self.bind_group_cache, ctx.gpu, &self.pipelines.shadow_bgl, vp_buf, &self.pipelines.objects_buf,
+                &self.views.albedo, &self.views.material_sampler, &self.skin_palette, label,
+            );
             if atlas_2x2 {
                 let qx = ((ci & 1) as u32) * sub;
                 let qy = ((ci >> 1) as u32) * sub;
@@ -127,7 +109,7 @@ impl ShadowPassNode {
                 pass.set_scissor_rect(qx, qy, sub, sub);
             }
             let mut current = None;
-            pass.set_bind_group(0, bg, &[]);
+            pass.set_bind_group(0, &bg, &[]);
             let view_bit = 1 << layer.map_or(ci, |layer| crate::pbr_resources::MAX_CSM_CASCADES + layer as usize);
             let variant = |p: &DrawPacket| (p.shadow_mask & view_bit != 0).then_some(p.cast_shadows == 2 || p.double_sided);
             for (pkt, count, want_two_sided) in mesh_runs(&self.draws, variant) {
@@ -163,14 +145,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
     fn execute(&self, ctx: &mut PassContext<'_, '_>) {
         let shadow_view = ctx.view(self.shadow_id).expect("shadow view");
         let mut totals = MeshTotals::default();
-        let count = self.cascade_count.clamp(1, self.pipelines.dir_shadow_vp_bufs.len());
-        let vp_refs: Vec<&wgpu::Buffer> = self.pipelines.dir_shadow_vp_bufs[..count].iter().collect();
         self.render_shadow_target(
             ctx,
             shadow_view,
-            &vp_refs,
-            self.sun_shadows,
-            count == 4,
+            &self.pipelines.dir_shadow_vp_bufs[..self.cascade_count],
+            self.cascade_count == 4,
             "shadow_csm_pass",
             "shadow_csm_depth",
             None,
@@ -190,8 +169,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
                 self.render_shadow_target(
                     ctx,
                     view,
-                    &[&self.pipelines.local_shadow_vp_bufs[slot]],
-                    true,
+                    std::slice::from_ref(&self.pipelines.local_shadow_vp_bufs[slot]),
                     false,
                     LOCAL_PASS_LABELS[slot],
                     name,

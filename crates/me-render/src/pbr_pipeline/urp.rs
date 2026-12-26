@@ -23,6 +23,13 @@ const MAX_IDLE_BLOOM_BYTES: u64 = 8 << 20;
 #[cfg(test)]
 mod tests;
 
+fn directional_shadow_size(scene: &ExtractedScene, software: bool) -> Option<u32> {
+    if scene.debug_mode == crate::DebugViewMode::Overdraw || !scene.dir_light.is_some_and(|light| light.cast_shadows) {
+        return None;
+    }
+    Some(if software { SHADOW_SIZE_SW } else { scene.pipeline.main_light_shadow_resolution.size() })
+}
+
 fn shadow_attachment(size: u32) -> ResourceDesc {
     ResourceDesc {
         width: size, height: size, format: wgpu::TextureFormat::Depth32Float,
@@ -38,8 +45,8 @@ impl SceneRenderer {
     pub fn prepare_viewport_shadows<'a>(&mut self, views: impl Iterator<Item = &'a ExtractedScene>) {
         if !self.reuse_viewport_attachments { return; }
         let size = views
-            .filter(|view| view.has_3d_draws() && view.debug_mode != crate::DebugViewMode::Overdraw)
-            .map(|view| view.pipeline.main_light_shadow_resolution.size())
+            .filter(|view| view.has_3d_draws())
+            .filter_map(|view| directional_shadow_size(view, self.gpu.caps.is_software))
             .max()
             .filter(|&size| size == 4096);
         self.pool.set_frame_attachment(size.map(shadow_attachment));
@@ -191,13 +198,9 @@ impl SceneRenderer {
         let unfiltered_debug = overdraw || depth_view;
         let draws = plan.map_or_else(|| &scene.draws[..scene.draws.len().min(MAX_DRAWS)], LodViewPlan::draws);
         let draw_count = draws.len();
-        let shadow_size = if overdraw {
-            1
-        } else if self.gpu.caps.is_software {
-            SHADOW_SIZE_SW
-        } else {
-            urp.main_light_shadow_resolution.size()
-        };
+        // Keep a sampleable clear depth for the shared bindings and Frame Debugger.
+        let sun_resolution = directional_shadow_size(scene, self.gpu.caps.is_software);
+        let shadow_size = sun_resolution.unwrap_or(1);
         let dir_light = scene.dir_light.unwrap_or(crate::extract::ExtractedDirLight {
             source: None,
             cast_shadows: false,
@@ -210,7 +213,7 @@ impl SceneRenderer {
             && self.gpu.caps.supports_msaa_4x
             && !self.gpu.caps.is_software;
         let msaa_samples = if msaa_4x { 4 } else { 1 };
-        let csm = super::csm::CsmPlan::build(camera, dir_light.direction, urp.shadow_distance, shadow_size, draw_count);
+        let csm = sun_resolution.map(|size| super::csm::CsmPlan::build(camera, dir_light.direction, urp.shadow_distance, size, draw_count)).unwrap_or_default();
         for c in 0..csm.cascade_count {
             self.gpu.queue.write_buffer(
                 &pipelines.dir_shadow_vp_bufs[c],
@@ -275,7 +278,7 @@ impl SceneRenderer {
             inv_view_proj: inv_view_proj_mat.to_cols_array_2d(),
             light_vp: csm.light_vps[0],
             camera_pos: camera.position.extend(1.0).to_array(),
-            dir_light_dir: dir_light.direction.extend(f32::from(dir_light.cast_shadows)).to_array(),
+            dir_light_dir: dir_light.direction.extend(f32::from(sun_resolution.is_some())).to_array(),
             dir_light_color: dir_light.color.extend(dir_light.intensity).to_array(),
             fog_color: fog_lin,
             env_post: [
@@ -330,9 +333,7 @@ impl SceneRenderer {
         self.skin_palette.begin_view();
         let preview = self.skin_meshes.begin_view(draws);
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
-        let sun_shadows = !overdraw && dir_light.cast_shadows;
-        let cascades = if sun_shadows { &csm.light_vps[..csm.cascade_count] } else { &[] };
-        let shadow_frusta = ShadowFrusta::new(cascades, local_shadow_matrices);
+        let shadow_frusta = ShadowFrusta::new(&csm.light_vps[..csm.cascade_count], local_shadow_matrices);
         let shadow_views = shadow_frusta.mask(None).count_ones();
         let (mut culled_meshes, mut culled_shadow_instances) = (0, 0);
         let individual_draws = geometry_evidence || debug.as_ref().is_some_and(|trace| trace.captures_draw_events());
@@ -546,7 +547,6 @@ impl SceneRenderer {
                 skin_palette: self.skin_palette.buffer.clone(),
                 draws: Arc::clone(&packets_arc),
                 shadow_id,
-                sun_shadows,
                 cascade_count: csm.cascade_count,
                 shadow_size,
                 local_shadow_ids,

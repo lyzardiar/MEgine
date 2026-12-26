@@ -5,6 +5,7 @@ use crate::extract::{CameraProjection, ExtractedCamera};
 use crate::pbr_resources::MAX_CSM_CASCADES;
 use me_base::{Mat4, Vec3};
 
+#[derive(Default)]
 pub(crate) struct CsmPlan {
     pub cascade_count: usize,
     pub light_vps: [[[f32; 4]; 4]; MAX_CSM_CASCADES],

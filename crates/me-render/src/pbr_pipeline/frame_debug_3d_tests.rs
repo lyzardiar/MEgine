@@ -18,6 +18,7 @@ struct Trace<'a> {
     events: Vec<DebugEvent>,
     preview: Option<&'a OffscreenCaptureTarget>,
     directional_depth: Option<&'a OffscreenCaptureTarget>,
+    directional_size: Option<[u32; 2]>,
     forward_preview: Option<(&'a OffscreenCaptureTarget, &'a OffscreenCaptureTarget)>,
 }
 
@@ -62,7 +63,9 @@ impl FrameDebug3d for Trace<'_> {
 
     fn end_pass(&mut self, gpu: &GpuDevice, encoder: &mut wgpu::CommandEncoder, pass: &DebugPass<'_>) {
         if let Some(target) = self.directional_depth.filter(|_| pass.label == "shadow_csm_pass") {
-            sample_attachment(gpu, encoder, pass.depth.as_ref().unwrap().view, &target.view, true);
+            let view = pass.depth.as_ref().unwrap().view;
+            self.directional_size = Some([view.texture().width(), view.texture().height()]);
+            sample_attachment(gpu, encoder, view, &target.view, true);
         }
         if let Some((color, depth)) = self.forward_preview.filter(|_| pass.label == "forward_pbr_pass") {
             sample_attachment(gpu, encoder, pass.color.as_ref().unwrap().view, &color.view, false);
@@ -290,6 +293,9 @@ fn directional_cast_shadows_disables_only_the_sun_depth_draws() {
         let mut trace = Trace { directional_depth: Some(&depth), ..Default::default() };
         let frame = FrameTarget { color: &target.view, depth: None, size: SIZE, format: target.format };
         renderer.render_urp_with_debug(&scene, frame, Some(&mut trace));
+        let resolution = if !cast_shadows { 1 } else if gpu.caps.is_software { crate::pbr_resources::SHADOW_SIZE_SW }
+            else { scene.pipeline.main_light_shadow_resolution.size() };
+        assert_eq!(trace.directional_size, Some([resolution; 2]));
         assert!(trace.passes.iter().any(|(label, _)| label == "shadow_local_pass[0]"));
         let caster_count = trace.events.iter().filter(|event| event.stage == "shadow_caster").count();
         assert_eq!(caster_count, 1 + usize::from(cast_shadows), "one mesh, one local shadow plus optional sun shadow");
