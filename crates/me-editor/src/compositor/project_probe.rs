@@ -498,12 +498,6 @@ fn project_inspector_preview_gpu_reuse() {
     run.state.reset_default_scene(&mut run.app);
     run.state.select_by_name(&mut run.app, "HeroSphere");
     redraw_and_reuse(&mut run);
-    run.state.open_dock_panel("profiler", "Profiler", &["project"]);
-    assert!(run.state.dock.is_tab_active("profiler"));
-    check(&mut run, false);
-    check(&mut run, false);
-    run.state.open_dock_panel("project", "Project", &["profiler"]);
-    redraw_and_reuse(&mut run);
     run.state.tools.frame_dbg.target = Target::Scene;
     run.state.arm_frame_debugger();
     check(&mut run, false);
@@ -512,7 +506,62 @@ fn project_inspector_preview_gpu_reuse() {
     check(&mut run, false);
     run.state.close_frame_debugger(None);
     redraw_and_reuse(&mut run);
-    eprintln!("Inspector GPU reuse: live/capture pixels identical, viewport, scene, material, mesh, HDR, Profiler and Frame Debugger invalidations passed");
+    eprintln!("Inspector GPU reuse: live/capture pixels identical, viewport, scene, material, mesh, HDR and Frame Debugger invalidations passed");
+}
+
+#[test]
+#[ignore = "explicit GPU Inspector reuse and Scene timestamp readback"]
+fn project_inspector_preview_reuses_during_scene_gpu_profiling() {
+    use crate::tool_state::frame_debugger_actions::Target;
+    use me_render::MeshRenderer;
+    use me_render::gpu_profiler::{FrameGpuState, GpuPassTiming, TargetViewport};
+
+    fn render(run: &mut Probe, reused: bool) -> (u64, Vec<u8>) {
+        let frame_no = run.state.tools.prof_frame_counter;
+        let frame = run.render_frame(None);
+        assert!(frame.render.views[0].is_some(), "Scene did not draw on frame {frame_no}");
+        assert_eq!(frame.render.inspector_reuse.is_some(), reused, "Inspector reuse on frame {frame_no}");
+        assert_eq!(frame.render.views[1].is_some(), !reused, "Inspector draw on frame {frame_no}");
+        (frame_no, run.inspector_pixels(&frame))
+    }
+
+    let work = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/inspector");
+    fs::create_dir_all(&work).unwrap();
+    let scratch = me_project::StagingDir::new(&work.canonicalize().unwrap()).unwrap();
+    fs::create_dir(scratch.path().join("assets")).unwrap();
+    let mut run = Probe::new(scratch.path());
+    let caps = &run.compositor.gpu.caps;
+    assert!(caps.supports_timestamp_query && !caps.timestamp_query_disabled_by_config, "this test requires enabled GPU timestamps");
+
+    run.state.open_dock_panel("profiler", "Profiler", &["project"]);
+    assert!(run.state.dock.is_tab_active("profiler"));
+    run.state.tools.gpu_profiler.requested = Target::Scene;
+    run.state.profiler_recording = true;
+
+    let (_, first) = render(&mut run, false);
+    let (first_reuse, cached) = render(&mut run, true);
+    assert!(first == cached, "Inspector reuse changed composited pixels");
+
+    let owner = run.state.inspected_entity().unwrap();
+    run.app.world.get_mut::<MeshRenderer>(owner).unwrap().base_color = [0.12, 0.32, 0.78, 1.0];
+    let (_, material) = render(&mut run, false);
+    let (material_reuse, cached) = render(&mut run, true);
+    assert!(material != first && material == cached, "changed material did not redraw once and then reuse");
+
+    run.state.preview_zoom *= 1.3;
+    let (_, camera) = render(&mut run, false);
+    let (camera_reuse, cached) = render(&mut run, true);
+    assert!(camera != material && camera == cached, "changed preview camera did not redraw once and then reuse");
+
+    crate::gpu_profiler_host::poll_idle(&mut run.state, &run.compositor.gpu);
+    for frame_no in [first_reuse, material_reuse, camera_reuse] {
+        let sample = run.state.tools.live_gpu_profiler.frame(frame_no)
+            .unwrap_or_else(|| panic!("missing Scene GPU sample for Inspector reuse frame {frame_no}"));
+        assert_eq!(sample.identity.target, TargetViewport::Scene);
+        assert!(matches!(sample.gpu_state, FrameGpuState::Ready(_)), "Scene GPU frame {frame_no}: {:?}", sample.gpu_state);
+        assert!(sample.passes.iter().any(|pass| pass.label.as_str() == "forward_pbr_pass" && matches!(pass.timing, GpuPassTiming::Measured { .. })),
+            "missing measured Scene forward pass on Inspector reuse frame {frame_no}");
+    }
 }
 
 #[test]

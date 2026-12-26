@@ -79,7 +79,7 @@ impl EditorCompositor {
             || paint.viewports.iter().filter(|slot| slot.view_id == 1).count() != 1
             || !state.show_material_preview || state.is_playing || state.is_paused
             || state.tools.frame_dbg.status != Status::Disabled || state.tools.frame_dbg.session.is_some()
-            || state.dock.is_tab_active("profiler") || self.lod_draws.is_some()
+            || self.lod_draws.is_some()
             || !self.canvas.primitives(1).is_empty() || self.animation_preview_active
             || crate::legacy_animation::has_sampled_pose(state, app)
             || crate::inspector_skinned_3d::preview_model(state).is_some()

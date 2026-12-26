@@ -507,8 +507,8 @@ impl EditorCompositor {
         inspector: Option<inspector_preview::Key>,
     ) -> Option<Frame2dStats> {
         me_base::profile_function!();
-        // Background profiling targets Scene or Game. Never skip the sampled
-        // viewport, consume its timing sink or synthesize any samples.
+        // Profiling Scene or Game must not force a static Inspector submission:
+        // it would evict the sampled scene's shadow history every frame.
         let mut inspector = inspector.filter(|_| debug.is_none() && !(profile_id == 1 && timing.is_some()));
         if inspector.is_none() { self.inspector_preview = None; }
         let mut overlay = overlay;
@@ -580,6 +580,10 @@ impl EditorCompositor {
                 #[cfg(test)]
                 if let Some(probe) = view_probe {
                     probe.record(view_id, [width, height], self.scene_renderer.probe_urp_allocations());
+                }
+                if sink.is_some() && let Some(geometry) = stats.geometry {
+                    tracing::trace!(target: "me_editor::native_profiler", view_id, mesh_draws = geometry.mesh_draws,
+                        shadow_draws = geometry.shadow_draws, reused_shadow_views = geometry.reused_shadow_views, "profiled viewport geometry");
                 }
                 if view_id == 1 {
                     self.inspector_preview = inspector.take().filter(|_| stats.geometry.is_some_and(|g| g.mesh_draws > 0));
