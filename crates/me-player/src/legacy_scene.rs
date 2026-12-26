@@ -232,8 +232,10 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<
     if let Some(env) = entities.iter().filter(|entity| entity.active).find_map(|entity| entity.components.environment_light.as_ref()) {
         if !env.texture.is_empty() {
             let path = asset_path(root, &env.texture)?;
-            let hdr = image::open(&path).map_err(|err| format!("decode {}: {err}", path.display()))?.into_rgba32f();
-            renderer.upload_environment_hdr_rgba32f(hdr.width(), hdr.height(), hdr.as_raw());
+            let bytes = std::fs::read(&path).map_err(|err| format!("read {}: {err}", path.display()))?;
+            let (w, h, rgba32f) = me_render::decode_radiance_hdr_rgba32f(&bytes)
+                .map_err(|err| format!("decode {}: {err}", path.display()))?;
+            renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
         }
         let density = env.fog_density.unwrap_or(0.0).max(0.0);
         app.world.resource_mut::<ExtractedScene>().env = SceneEnvironment {

@@ -136,6 +136,52 @@ impl EditorState {
         }
     }
 
+    pub(crate) fn apply_project_environment_for_scene(
+        &mut self,
+        scene_path: &std::path::Path,
+        mut renderer: Option<&mut SceneRenderer>,
+    ) {
+        let abs_scene = if scene_path.is_absolute() {
+            scene_path.to_path_buf()
+        } else {
+            self.absolute_scene_path(scene_path)
+        };
+        let env_root = resolve_environment_root(&self.project_root, &abs_scene);
+        if let Some(cfg) = me_project::ProjectEnvironmentSettings::load(&env_root) {
+            crate::preview_lighting::set_scene_environment(self, SceneEnvironment {
+                ambient_intensity: cfg.ambient_intensity,
+                ibl_intensity: cfg.ibl_intensity,
+                exposure_ev: cfg.exposure_ev,
+                bloom_enabled: cfg.bloom_enabled,
+                bloom_intensity: cfg.bloom_intensity,
+                bloom_threshold: cfg.bloom_threshold,
+                ssao_enabled: cfg.ssao_enabled,
+                ssao_radius: cfg.ssao_radius,
+                fog_enabled: cfg.fog_enabled,
+                fog_color: cfg.fog_color,
+                fog_density: cfg.fog_density,
+            }, 1.0);
+            if let Some(r) = renderer.as_deref_mut() {
+                if let Some(hdr_path) = cfg.resolve_hdr_path(&env_root) {
+                    let cache_root = self.project_root.join("Library/Cache");
+                    if let Some(blob) = crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, &hdr_path, "hdr_project_env", |_, _, _| {}) {
+                        r.upload_environment_hdr_f16(&blob);
+                    } else {
+                        self.log("WARN", format!("Failed to decode project environment HDR '{}'", hdr_path.display()));
+                        r.reset_default_environment();
+                    }
+                } else {
+                    if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+                        self.log("WARN", format!("Project environment HDR not found or outside project root: '{raw}'"));
+                    }
+                    r.reset_default_environment();
+                }
+            }
+        } else if let Some(r) = renderer.as_deref_mut() {
+            r.reset_default_environment();
+        }
+    }
+
     pub(crate) fn try_load_mscene_path_into_viewport(
         &mut self,
         scene_path: &std::path::Path,
@@ -146,38 +192,7 @@ impl EditorState {
         if crate::scene_document::is_scene_document(scene_path) {
             self.open_scene_document(scene_path, app)?;
             let abs_scene = self.active_scene_path.clone().unwrap_or_else(|| self.absolute_scene_path(scene_path));
-            let env_root = resolve_environment_root(&self.project_root, &abs_scene);
-            if let Some(cfg) = me_project::ProjectEnvironmentSettings::load(&env_root) {
-                crate::preview_lighting::set_scene_environment(self, SceneEnvironment {
-                    ambient_intensity: cfg.ambient_intensity,
-                    ibl_intensity: cfg.ibl_intensity,
-                    exposure_ev: cfg.exposure_ev,
-                    bloom_enabled: cfg.bloom_enabled,
-                    bloom_intensity: cfg.bloom_intensity,
-                    bloom_threshold: cfg.bloom_threshold,
-                    ssao_enabled: cfg.ssao_enabled,
-                    ssao_radius: cfg.ssao_radius,
-                    fog_enabled: cfg.fog_enabled,
-                    fog_color: cfg.fog_color,
-                    fog_density: cfg.fog_density,
-                }, 1.0);
-                if let Some(r) = renderer.as_deref_mut() {
-                    if let Some(hdr_path) = cfg.resolve_hdr_path(&env_root) {
-                        let cache_root = self.project_root.join("Library/Cache");
-                        if let Some(blob) = crate::asset_cache::load_or_prepare_hdr_f16(&cache_root, &hdr_path, "hdr_project_env", |_, _, _| {}) {
-                            r.upload_environment_hdr_f16(&blob);
-                        } else {
-                            self.log("WARN", format!("Failed to decode project environment HDR '{}'", hdr_path.display()));
-                            r.reset_default_environment();
-                        }
-                    } else {
-                        if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                            self.log("WARN", format!("Project environment HDR not found or outside project root: '{raw}'"));
-                        }
-                        r.reset_default_environment();
-                    }
-                }
-            }
+            self.apply_project_environment_for_scene(&abs_scene, renderer.as_deref_mut());
             let skin_changed = self.sync_skinning_3d(app, renderer.as_deref_mut());
             if renderer.is_some_and(|r| self.sync_project_textures(app, r)) || skin_changed { app.tick_edit_only(); }
             return Ok(());

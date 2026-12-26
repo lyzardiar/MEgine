@@ -66,13 +66,14 @@ fn fast_meta_hash(path: &Path, tag: &str) -> String {
     h.update(path.to_string_lossy().as_bytes());
     if let Ok(meta) = std::fs::metadata(path) {
         h.update(&meta.len().to_le_bytes());
-        let mtime = meta
+        let (secs, nanos) = meta
             .modified()
             .ok()
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
-        h.update(&mtime.to_le_bytes());
+            .map(|d| (d.as_secs(), d.subsec_nanos()))
+            .unwrap_or((0, 0));
+        h.update(&secs.to_le_bytes());
+        h.update(&nanos.to_le_bytes());
     }
     let hex = h.finalize().to_hex();
     hex.as_str()[..24].to_owned()
@@ -209,16 +210,14 @@ where
         return Some(bytes[12..].to_vec());
     }
 
-    let img = image::open(hdr_path).ok()?;
-    let rgb = img.into_rgb32f();
-    let (w, h) = rgb.dimensions();
-    let mut rgba32f = Vec::with_capacity((w * h * 4) as usize);
-    for px in rgb.pixels() {
-        rgba32f.push(px[0]);
-        rgba32f.push(px[1]);
-        rgba32f.push(px[2]);
-        rgba32f.push(1.0);
-    }
+    let raw = std::fs::read(hdr_path).ok()?;
+    let (w, h, mut rgba32f) = match me_render::decode_radiance_hdr_rgba32f(&raw) {
+        Ok(decoded) => decoded,
+        Err(err) => {
+            tracing::warn!(path = %hdr_path.display(), %err, "Failed to decode HDR environment");
+            return None;
+        }
+    };
     transform(w, h, &mut rgba32f);
     let blob = prepare_environment_hdr_f16(w, h, &rgba32f)?;
     if blob.len() == expected {

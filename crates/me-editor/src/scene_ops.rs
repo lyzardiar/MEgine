@@ -50,6 +50,14 @@ impl EditorState {
     }
 
     pub fn reset_default_scene(&mut self, app: &mut App) {
+        self.reset_default_scene_with_renderer(app, None);
+    }
+
+    pub(crate) fn reset_default_scene_with_renderer(
+        &mut self,
+        app: &mut App,
+        renderer: Option<&mut me_render::SceneRenderer>,
+    ) {
         if let Err(message) = crate::scene_leave::check_replacement(self, app) { self.log("WARN", message); return; }
         if audio::importer::guard(self, audio::importer::Deferred::Command("ResetDefaultSceneBtn".into())) { return; }
         self.close_scene_audio(app);
@@ -68,6 +76,9 @@ impl EditorState {
         reset_physics_worlds(app);
         asset_import::populate_default_scene(app);
         self.reset_scene_editor_state(app);
+        if let Some(r) = renderer {
+            r.reset_default_environment();
+        }
         self.active_scene_name = "Main.mscene.ron".into();
         self.active_scene_path = None;
         self.scene_dirty = false;

@@ -224,9 +224,14 @@ fn button(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: Opti
     tree.add_child(parent, node);
 }
 
-pub(crate) fn play_startup(state: &mut EditorState, app: &mut App, path: &Path) {
+pub(crate) fn play_startup(state: &mut EditorState, app: &mut App, path: &Path, renderer: Option<&mut me_render::SceneRenderer>) {
     match state.open_scene_document(path, app) {
-        Ok(()) => { state.active_modal = ActiveModal::None; state.enter_play_mode(app); }
+        Ok(()) => {
+            let abs_scene = state.active_scene_path.clone().unwrap_or_else(|| path.to_path_buf());
+            state.apply_project_environment_for_scene(&abs_scene, renderer);
+            state.active_modal = ActiveModal::None;
+            state.enter_play_mode(app);
+        }
         Err(error) => state.build_scenes.notice = error,
     }
 }

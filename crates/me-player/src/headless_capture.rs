@@ -131,11 +131,14 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
             pipeline.fallback_directional_light = false;
             pipeline.render_scale = 1.0;
             pipeline.additional_light_shadows = true;
+        }
+        let (canvas, mut presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
+        if options.dark_room {
             app.world.resource_mut::<me_render::ExtractedScene>().env = me_render::SceneEnvironment {
                 ambient_intensity: 0.0, ibl_intensity: 0.0, bloom_enabled: false, ssao_enabled: false, ..Default::default()
             };
+            presentation.clear_project_env();
         }
-        let (canvas, presentation) = begin_offscreen_session(app, project, legacy, script_entry, options, &gpu)?;
         if options.frames == 0 || probe_animator || options.camera_follow_report.is_some() || options.animated_tiles_report.is_some()
             || options.particles_3d_report.is_some() || options.particle_2d_trail_evidence { canvas.refresh(app); }
         Ok((canvas, presentation))

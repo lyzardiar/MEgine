@@ -220,7 +220,7 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
     state.audio.scene_replacement_confirmed = choices.audio_discard && replacing;
     state.inspector_discard_confirmed = choices.inspector_discard && replacing;
     match action {
-        Action::New => state.reset_default_scene(app),
+        Action::New => state.reset_default_scene_with_renderer(app, renderer),
         Action::New2d => state.new_2d_scene(app),
         Action::OpenProjectScene(path) => crate::scene_document::open_recent::load(state, app, renderer, &path),
         Action::EditPrefab(path, guid) => {
@@ -231,7 +231,7 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
         }
         Action::Open(path) => state.load_mscene_path_into_viewport(&path, app, renderer),
         Action::PhysicsSample => crate::physics_2d::open_sample(state, app),
-        Action::Startup(path) => crate::build_scenes::play_startup(state, app, &path),
+        Action::Startup(path) => crate::build_scenes::play_startup(state, app, &path, renderer),
         Action::Project(root) => crate::external_project_ui::schedule_native(state, root),
         Action::Exit => state.window_action = Some(WindowAction::CloseConfirmed),
     }
