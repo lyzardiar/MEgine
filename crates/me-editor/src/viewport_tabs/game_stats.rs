@@ -7,6 +7,7 @@ use me_scene::CanvasRenderMode;
 use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const UNAVAILABLE: &str = "Unavailable";
+type Row = (&'static str, &'static str, String);
 
 pub(super) fn build(
     tree: &mut UiTree,
@@ -18,9 +19,8 @@ pub(super) fn build(
     pixel: GamePixelStatus,
 ) {
     let stage_h = tree.get(stage).and_then(|node| node.style.height).unwrap_or(f32::INFINITY);
-    let compact = stage_h < 270.0;
-    let row_h = if compact { 12.0 } else { 16.0 };
-    let box_w = (stage_w - 16.0).clamp(80.0, 276.0);
+    let box_w = (stage_w - 16.0).clamp(0.0, 276.0);
+    if box_w < 76.0 || stage_h < 56.0 { return; }
     let panel = tree.spawn(
         "GameStatsOverlay",
         WidgetKind::Panel,
@@ -49,12 +49,13 @@ pub(super) fn build(
     let frame = app.world.get_resource::<crate::compositor::GameFrameStats>().filter(|_| !frozen);
     let stats = frame.and_then(|frame| frame.0);
     let aspect = if state.game_aspect.ratio().is_none() { "Free" } else { state.game_aspect.label() };
-    let mut rows = vec![("slot", "Game Slot", format!("{gw}×{gh} px · {aspect}"))];
+    let mut rows = Vec::with_capacity(20);
+    rows.push(("slot", "Game Slot", format!("{gw}×{gh} px · {aspect}")));
     if matches!(state.game_aspect, crate::state::GameAspect::Fixed(_)) {
         let size = frame.and_then(|frame| frame.1);
         rows.push(("target", "Last Game target", size.map_or_else(|| UNAVAILABLE.to_owned(), |[w, h]| format!("{w}×{h} px"))));
     }
-    rows.extend(render_rows(stats));
+    push_render_rows(&mut rows, stats);
     let audio = audio::host(app).filter(|host| host.device_status(app).is_some()).map(|host| host.bus(app, audio::Bus::Master));
     rows.push(("audio", "Scene audio", audio_value(audio, state.game_mute_audio)));
     rows.push(("gpu", "Game GPU sample", game_gpu(state, stats.is_some())));
@@ -92,13 +93,16 @@ pub(super) fn build(
         let hit = state.game_input.last_hit.and_then(|entity| app.world.get::<me_scene::SceneName>(entity)).map_or("—", |name| name.0.as_str());
         rows.push(("hit", "Last hit", hit.into()));
     }
+    let reserve = if matches!(pixel, GamePixelStatus::Unavailable(_)) { 54.0 } else { 0.0 };
+    let compact = stage_h < 270.0 || 56.0 + reserve + 18.0 * rows.len() as f32 > stage_h;
+    let row_h = if compact { 12.0 } else { 16.0 };
     if compact { compact_rows(&mut rows, stage_h, row_h); }
     let narrow = box_w < 260.0;
+    let label_w = if narrow { (box_w * 0.41).min(75.0) } else { 94.0 };
     for (id, key, value) in rows {
         let r = kit::row(tree, format!("GameStats::{id}"), row_h, 4.0, [0.0, 0.0]);
-        let kl = kit::text(tree, format!("GameStats::{id}::name"), key, if compact { 9.0 } else { 10.5 }, pk::MUTED, FontKind::Sans, Some(if narrow { 75.0 } else { 94.0 }));
+        let kl = kit::text(tree, format!("GameStats::{id}::name"), key, if compact { 9.0 } else { 10.5 }, pk::MUTED, FontKind::Sans, Some(label_w));
         let vl = kit::text_grow(tree, format!("GameStats::{id}::value"), &value, if compact { 9.0 } else if narrow { 10.0 } else { 11.0 }, pk::HI, FontKind::Mono);
-        tree.set_style(vl, UiStyle { ellipsis: true, ..tree.get(vl).unwrap().style });
         tree.add_child(r, kl);
         tree.add_child(r, vl);
         tree.add_child(panel, r);
@@ -113,7 +117,7 @@ pub(super) fn build(
 
 // Keep the active camera status and its diagnostic values discoverable in a short Game view.
 // Preserve the normal ordering among all other rows; enlarging the view restores them.
-fn compact_rows(rows: &mut Vec<(&'static str, &'static str, String)>, stage_h: f32, row_h: f32) {
+fn compact_rows(rows: &mut Vec<Row>, stage_h: f32, row_h: f32) {
     rows.sort_by_key(|(id, _, _)| match *id {
         "slot" => 0,
         "pixel" | "camera" => 1,
@@ -125,15 +129,26 @@ fn compact_rows(rows: &mut Vec<(&'static str, &'static str, String)>, stage_h: f
     rows.truncate(((stage_h - 56.0) / (row_h + 2.0)).max(0.0) as usize);
 }
 
-fn render_rows(stats: Option<Frame2dStats>) -> [(&'static str, &'static str, String); 5] {
+fn push_render_rows(rows: &mut Vec<Row>, stats: Option<Frame2dStats>) {
     let geometry = stats.and_then(|stats| stats.geometry);
     let missing_3d = if stats.is_some() { "No 3D pass" } else { UNAVAILABLE };
     let counts = |stats: Option<me_gpu::OrderedQuadStats>| stats.map_or_else(|| UNAVAILABLE.into(), |stats| {
         let unit = if stats.batches == 1 { "draw" } else { "draws" };
         format!("{} {unit} · {} prim", stats.batches, stats.quads)
     });
-    [
-        ("mesh", "3D mesh draws", geometry.map_or_else(|| missing_3d.into(), |stats| stats.mesh_draws.to_string())),
+    rows.push(("mesh", "3D mesh draws", geometry.map_or_else(|| missing_3d.into(), |stats| stats.mesh_draws.to_string())));
+    if let Some(g) = geometry {
+        let saved = g.saved_mesh_draws();
+        let draw = if saved == 1 { "draw" } else { "draws" };
+        let instance = if g.shadow_instances == 1 { "instance" } else { "instances" };
+        rows.extend([
+            ("instances", "3D instances", format!("{} · {saved} {draw} saved", g.mesh_instances)),
+            ("triangles", "3D triangles", g.mesh_triangles.to_string()),
+            ("shadow", "Shadow draws", format!("{} · {} {instance}", g.shadow_draws, g.shadow_instances)),
+            ("culled", "Culled", format!("{} view · {} shadow", g.culled_meshes, g.culled_shadow_instances)),
+        ]);
+    }
+    rows.extend([
         ("world2d", "2D world", stats.filter(|stats| stats.gpu_particle_indirect).map_or_else(
             || counts(stats.map(|stats| stats.world)),
             |stats| format!("{} draws · {} CPU prim + GPU", stats.world.batches, stats.world.quads),
@@ -143,7 +158,7 @@ fn render_rows(stats: Option<Frame2dStats>) -> [(&'static str, &'static str, Str
         ("lights2d", "2D light map", stats.map_or_else(|| UNAVAILABLE.into(), |stats| {
             format!("{} classes", stats.lighting.lightmap_slices)
         })),
-    ]
+    ]);
 }
 
 fn audio_value(bus: Option<audio::BusView>, editor_muted: bool) -> String {
@@ -187,16 +202,62 @@ mod tests {
     #[test]
     fn game_stats_report_3d_and_2d_in_the_same_frame() {
         let stats = Frame2dStats {
-            geometry: Some(GeometryFrameStats { mesh_draws: 2, mesh_instances: 2, local_lights_uploaded: 7, ..Default::default() }),
+            geometry: Some(GeometryFrameStats {
+                mesh_draws: 2, mesh_instances: 5, mesh_triangles: 1524, culled_meshes: 13,
+                shadow_draws: 3, shadow_instances: 9, culled_shadow_instances: 17, local_lights_uploaded: 7,
+            }),
             world: OrderedQuadStats { batches: 1, quads: 8 },
             overlay: OrderedQuadStats { batches: 3, quads: 11 },
             lighting: Lighting2DStats { lightmap_slices: 2, ..Default::default() },
             ..Default::default()
         };
-        let values = render_rows(Some(stats)).map(|(_, _, value)| value);
-        assert_eq!(values, ["2", "1 draw · 8 prim", "3 draws · 11 prim", "7 uploaded", "2 classes"]);
-        assert!(render_rows(None).iter().all(|(_, _, value)| value == UNAVAILABLE));
-        assert_eq!(render_rows(Some(Frame2dStats::default()))[0].2, "No 3D pass");
+        let mut rows = Vec::new();
+        push_render_rows(&mut rows, Some(stats));
+        let values: Vec<_> = rows.iter().map(|(_, _, value)| value.as_str()).collect();
+        assert_eq!(values, ["2", "5 · 3 draws saved", "1524", "3 · 9 instances", "13 view · 17 shadow",
+            "1 draw · 8 prim", "3 draws · 11 prim", "7 uploaded", "2 classes"]);
+        rows.clear();
+        push_render_rows(&mut rows, None);
+        assert_eq!(rows.len(), 5);
+        assert!(rows.iter().all(|(_, _, value)| value == UNAVAILABLE));
+        rows.clear();
+        push_render_rows(&mut rows, Some(Frame2dStats::default()));
+        assert_eq!(rows[0].2, "No 3D pass");
+        assert_eq!(rows.len(), 5);
+    }
+
+    #[test]
+    fn game_stats_fit_the_stage_and_hide_live_geometry_while_frozen() {
+        use crate::{compositor::GameFrameStats, tool_state::frame_debugger_actions::Status, workspace::find_rect};
+        let mut app = crate::build_editor_shell_app(true);
+        let mut state = EditorState::default();
+        state.game_show_stats = true;
+        state.game_aspect = crate::state::GameAspect::Fixed([1280, 720]);
+        let geometry = GeometryFrameStats { mesh_draws: 612, mesh_instances: 613, mesh_triangles: 123456, ..Default::default() };
+        app.world.insert_resource(GameFrameStats(Some(Frame2dStats { geometry: Some(geometry), ..Default::default() }), Some([1280, 720])));
+        for (width, height, frozen) in [(640.0, 480.0, false), (260.0, 300.0, false), (190.0, 180.0, false), (640.0, 480.0, true)] {
+            state.tools.frame_dbg.status = if frozen { Status::Frozen } else { Status::Disabled };
+            let mut tree = UiTree::new();
+            let pane = crate::viewport_tabs::build_game_pane(&mut tree, &mut app, &state, width, height);
+            tree.set_root(pane);
+            tree.compute_layout(width, height);
+            let stage = find_rect(&tree, "GameViewportStage").unwrap();
+            let panel = find_rect(&tree, "GameStatsOverlay").unwrap();
+            assert!(panel.x >= stage.x && panel.x + panel.width <= stage.x + stage.width + 0.1);
+            assert!(panel.y >= stage.y && panel.y + panel.height <= stage.y + stage.height + 0.1);
+            let text = |name: &str| tree.iter().find_map(|(_, node)| match &node.kind {
+                WidgetKind::Label { text, .. } if node.name == name => Some(text.as_str()),
+                _ => None,
+            });
+            assert_eq!(text("GameStats::mesh::value"), Some(if frozen { UNAVAILABLE } else { "612" }));
+            if frozen {
+                assert_eq!(text("GameStats::hdr"), Some("Statistics · Frozen"));
+                assert_eq!(text("GameStats::instances::value"), None);
+            } else if height >= 300.0 {
+                assert_eq!(text("GameStats::instances::value"), Some("613 · 1 draw saved"));
+                assert_eq!(text("GameStats::triangles::value"), Some("123456"));
+            }
+        }
     }
 
     #[test]

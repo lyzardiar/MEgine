@@ -720,6 +720,10 @@ pub fn run_capture_editor(out_path: &Path, args: &[String]) {
         if let Some(geometry) = stats.geometry {
             println!("Game forward submissions: {} mesh draws / {} local lights uploaded",
                 geometry.mesh_draws, geometry.local_lights_uploaded);
+            println!("Game geometry: {} instances / {} triangles / {} draws saved / {} culled",
+                geometry.mesh_instances, geometry.mesh_triangles, geometry.saved_mesh_draws(), geometry.culled_meshes);
+            println!("Game shadows: {} draws / {} instances / {} culled",
+                geometry.shadow_draws, geometry.shadow_instances, geometry.culled_shadow_instances);
         }
         println!("Game GPU submissions: 2D {} batches / {} quads, UI {} batches / {} primitives",
             stats.world.batches, stats.world.quads, stats.overlay.batches, stats.overlay.quads);
