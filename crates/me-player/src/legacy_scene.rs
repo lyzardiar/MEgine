@@ -324,6 +324,7 @@ mod tests {
         let environment = active().find_map(|entity| entity.components.environment_light.as_ref()).unwrap();
         assert_eq!(environment.texture, expected_hdr, "{}", path.display());
         assert_eq!((sun.intensity, environment.ambient(), environment.ibl()), (5.5, 0.5, 0.85));
+        assert_eq!((sun.shadow_strength, sun.shadow_distance, sun.shadow_bias, sun.shadow_normal_bias), (Some(0.96), Some(130.0), Some(0.0005), Some(0.018)));
         assert_eq!(environment.tint(), [1.0; 3]);
         let mut positions = Vec::new();
         for entity in active() {
@@ -336,8 +337,8 @@ mod tests {
         assert_eq!(positions.len(), expected_points, "{}: active point lights", path.display());
     }
 
-    fn emits_light(color: [f32; 4], intensity: f32) -> bool {
-        let peak = rgb(color).into_iter().fold(0.0_f32, f32::max) * intensity;
+    fn emits_light<const N: usize>(color: [f32; N], intensity: f32) -> bool {
+        let peak = color.into_iter().take(3).fold(0.0_f32, f32::max) * intensity;
         intensity.is_finite() && intensity > 0.0 && color.into_iter().all(|value| value.is_finite() && value >= 0.0) && peak.is_finite() && peak > 0.0
     }
 }
