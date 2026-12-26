@@ -1,0 +1,163 @@
+'use strict';
+
+const rarityNames = {normal: '一般', magic: '魔法', rare: '稀有', unique: '传奇'};
+const currencies = {exalted:'崇高石', divine:'神圣石', chaos:'混沌石', regal:'富豪石', vaal:'瓦尔宝珠', alch:'点金石', annul:'剥离石', aug:'增幅石', transmute:'蜕变石', mirror:'卡兰德的魔镜'};
+const market = 'https://poe.game.qq.com/trade2';
+const fields = {
+  physical: ['物理伤害', '物理傷害', 'physical damage'],
+  elemental: ['元素伤害', '元素傷害', 'elemental damage'],
+  fire: ['火焰伤害', '火焰傷害', 'fire damage'],
+  cold: ['冰霜伤害', '冰冷伤害', '冰冷傷害', 'cold damage'],
+  lightning: ['闪电伤害', '閃電傷害', 'lightning damage'],
+  chaos: ['混沌伤害', '混沌傷害', 'chaos damage'],
+  aps: ['每秒攻击次数', '每秒攻击速度', '每秒攻擊次數', '每秒攻击', '每秒攻擊', 'attacks per second'],
+  crit: ['暴击几率', '暴击率', '暴擊率', '暴擊機率', 'critical strike chance', 'critical hit chance'],
+  ilvl: ['物品等级', '物品等級', 'item level'],
+  ar: ['护甲', '护甲值', '護甲', 'armour'],
+  ev: ['闪避', '闪避值', '閃避值', 'evasion rating'],
+  es: ['能量护盾', '能量護盾', 'energy shield'],
+  spirit: ['精魂', 'spirit']
+};
+const labels = new Map(Object.entries(fields).flatMap(([key, names]) => names.map(n => [n, key])));
+const rangeKeys = ['physical','elemental','fire','cold','lightning','chaos'];
+const formatNumber = n => Number(n.toFixed(2)).toString();
+
+function parseItem(raw) {
+  if (!raw || raw.length > 24000) throw Error('请粘贴一件装备的完整说明。');
+  const text = raw.normalize('NFKC').replace(/\r/g,'').replace(/<<[^>\n]+>>/g,'').trim();
+  const blocks = text.split(/^\s*-{3,}\s*$/m).map(b => b.split('\n').map(s => s.trim()).filter(Boolean)).filter(b => b.length);
+  const header = blocks[0] || [];
+  const rarityLine = /^(?:稀有度|物品稀有度|稀有程度|rarity)\s*:\s*(.+)/i;
+  if (blocks.flat().filter(s => rarityLine.test(s)).length > 1) throw Error('一次只能分析一件装备。');
+  const kind = header.find(s => rarityLine.test(s))?.match(rarityLine)[1].trim().toLowerCase();
+  const rarity = Object.keys(rarityNames).find(k => kind === k || kind === rarityNames[k]) ||
+    ({普通:'normal',稀有物品:'rare',傳奇:'unique',独特:'unique',暗金:'unique'})[kind] || '';
+  const names = header.filter(line => !line.includes(':') && !line.startsWith('{'));
+  const type = names.at(-1) || '';
+  const name = names.length > 1 ? names[0] : '';
+  const stats = {}, ranges = {}, mods = [];
+  for (const [i, block] of blocks.entries()) {
+    for (const line of block) {
+      const pair = line.match(/^([^:]+?)\s*:\s*(.+)$/);
+      const key = pair && labels.get(pair[1].toLowerCase());
+      if (!key) {
+        if (i && !pair && !line.startsWith('{') && !/^(需求|需要|requirements|未鉴定|已腐化|corrupted|unidentified)$/i.test(line)) mods.push(line);
+        continue;
+      }
+      if (key in stats || key in ranges) throw Error('发现重复面板属性，请重新复制单件装备。');
+      const value = pair[2].replace(/\([^)]*\)/g,'').trim();
+      if (rangeKeys.includes(key)) {
+        const hits = value.split(/[,、;]/).map(part => {
+          const m = part.trim().match(/^(\d+(?:\.\d+)?)\s*(?:[-–—~至到]|to)\s*(\d+(?:\.\d+)?)$/i);
+          if (!m || +m[1] > +m[2] || +m[2] > 1e8) throw Error('无法识别伤害区间，请核对「' + line + '」。');
+          return [+m[1], +m[2]];
+        });
+        ranges[key] = hits.reduce(([a,b],[x,y]) => [a+x,b+y], [0,0]);
+      } else {
+        const m = value.match(/^\+?(\d+(?:\.\d+)?)\s*%?$/);
+      if (m && +m[1] <= 1e8 && (key === 'crit' || !value.includes('%'))) stats[key] = +m[1];
+      }
+    }
+  }
+  if (!Object.keys(ranges).length && !(kind && type && blocks.length > 1)) throw Error('未识别装备。将鼠标指向游戏物品，按 Ctrl+C 后重试。');
+  // 地区客户端可能同时提供元素合计和各属性行。合计优先，面板已包含品质和本地词缀。
+  const parts = {physical:ranges.physical, elemental:ranges.elemental, chaos:ranges.chaos};
+  if (!parts.elemental) {
+    const elements = [ranges.fire,ranges.cold,ranges.lightning].filter(Boolean);
+    if (elements.length) parts.elemental = elements.reduce(([a,b],[x,y]) => [a+x,b+y], [0,0]);
+  }
+  const damage = Object.entries(parts).filter(([,range]) => range).map(([key,[low,high]]) => {
+    const mean = (low + high) / 2;
+    return {key, low, high, mean, dps:stats.aps ? mean * stats.aps : null};
+  });
+  const total = damage.length && stats.aps ? damage.reduce((n,d) => n+d.dps,0) : null;
+  return {name, type, rarity, stats, damage, total, mods, corrupted: /^(已腐化|已腐化的|corrupted)$/im.test(text)};
+}
+
+function tradeIdentity(item, catalog) {
+  let {name,type,rarity} = item;
+  if (rarity === 'magic') type = catalog.find(b => type.includes(b)) || type;
+  return {name:rarity === 'unique' ? name : '', type, rarity};
+}
+
+function statIndex(groups) {
+  const result = new Map();
+  for (const group of groups) {
+    for (const {id,text,option} of group.entries) {
+      if (option || !/^(explicit|implicit|rune|fractured|enchant|crafted|desecrated)\.stat_\d+$/.test(id) || text.split('#').length !== 2) continue;
+      const key = group.id + ':' + text.replace(/[\s+]/g,'');
+      result.set(key, result.has(key) ? null : id);
+    }
+  }
+  return result;
+}
+
+function matchStats(mods, index, weapon=false) {
+  const result = new Map();
+  for (const mod of mods) {
+    const [plain,suffix] = mod.split('(');
+    const group = ({implicit:'implicit',基底:'implicit',固定:'implicit',rune:'rune',符文:'rune',fractured:'fractured',enchant:'enchant',crafted:'crafted',desecrated:'desecrated'})[suffix?.split(')')[0]] || 'explicit';
+    const value = plain.match(/[+-]?\d+(?:\.\d+)?/);
+    if (!value || +value[0] <= 0) continue;
+    const key = group + ':' + plain.replace(value[0],'#').replace(/[\s+]/g,'');
+    const local = key + '(区域)';
+    const id = index.get(weapon && index.has(local) ? local : key);
+    if (id) result.set(id, {id, text:mod, min:+value[0]});
+  }
+  return [...result.values()];
+}
+
+function tradeQuery({type, name, rarity, metric, min, currency, stats=[]}) {
+  if (!type.trim() && !name.trim()) throw Error('请填写底材或传奇名称。');
+  const filters = {};
+  if (rarity) filters.type_filters = {filters:{rarity:{option:rarity}}};
+  if (min !== '' && min != null) {
+    if (!(+min > 0 && Number.isFinite(+min))) throw Error('DPS 下限应大于零。');
+    filters.equipment_filters = {filters:{[metric]:{min:+min}}};
+  }
+  if (currency) filters.trade_filters = {filters:{price:{option:currency}}};
+  const mods = stats.map(({id,min}) => {
+    if (!(+min > 0 && Number.isFinite(+min))) throw Error('请填写有效的词缀下限。');
+    return {id,value:{min:+min}};
+  });
+  const query = {status:{option:'securable'},stats:[{type:'and', filters:mods}],filters};
+  if (type.trim()) query.type = type.trim();
+  if (name.trim()) query.name = name.trim();
+  return {query,sort:{price:'asc'}};
+}
+
+function tradeUrl(league, body, id) {
+  if (!league.trim()) throw Error('请填写或选择国服赛季。');
+  const suffix = id ? '/' + encodeURIComponent(id) : '?q=' + encodeURIComponent(JSON.stringify(body));
+  return market + '/search/poe2/' + encodeURIComponent(league.trim()) + suffix;
+}
+
+function summarize(prices) {
+  const groups = new Map();
+  for (const {amount,currency} of prices) {
+    if (!Number.isFinite(amount) || amount <= 0 || !currency) continue;
+    if (!groups.has(currency)) groups.set(currency,[]);
+    groups.get(currency).push(amount);
+  }
+  return [...groups].map(([currency, values]) => {
+    values.sort((a,b) => a-b);
+    const half = values.length >> 1;
+    const median = values.length % 2 ? values[half] : (values[half-1] + values[half]) / 2;
+    return {currency,values,median};
+  });
+}
+
+function parsePrices(text) {
+  const aliases = {ex:'exalted', div:'divine', c:'chaos', d:'divine', e:'exalted'};
+  for (const [k,v] of Object.entries(currencies)) aliases[v] = k;
+  const prices = [];
+  for (const line of text.normalize('NFKC').toLowerCase().split('\n')) {
+    const m = line.trim().match(/^(?:(?:一口价|标价|价格|售价|直接购买价格|price|buyout price|备注)\s*:?\s*)?(?:~(?:b\/o|price)\s*)?(\d+(?:\.\d+)?)(?:\s*\/\s*(\d+))?\s*([a-z]+|[\u4e00-\u9fff]+)$/);
+    if (!m) continue;
+    const currency = aliases[m[3]] || m[3];
+    if (Object.hasOwn(currencies,currency)) prices.push({amount:+m[1]/+(m[2]||1), currency});
+  }
+  return prices;
+}
+
+if (typeof module !== 'undefined') module.exports = {parseItem, tradeIdentity, statIndex, matchStats, tradeQuery, tradeUrl, summarize, parsePrices};
