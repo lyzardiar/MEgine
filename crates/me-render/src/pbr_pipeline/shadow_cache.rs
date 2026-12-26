@@ -1,10 +1,10 @@
-//! Reuse only the immediately preceding, completed shadow targets. The atlas still belongs
-//! to the graph pool, so identical inputs alone do not imply that the pixels survived.
+//! Reuse completed shadow targets while their physical storage still holds their depth.
 use super::csm::CsmPlan;
 use crate::passes::DrawPacket;
 use crate::pbr_resources::{GpuDrawObject, LocalShadowMatrices, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES};
 use crate::pipeline_asset::AnisotropicMode;
 use me_gpu::{wgpu, CompiledGraph, GraphResourceId, TransientTexturePool};
+use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
 #[derive(Default)]
@@ -40,6 +40,44 @@ impl Caster {
             let layer = (layer + 0.5).trunc();
             !(0.0..count as f32).contains(&layer)
         })
+    }
+}
+
+#[derive(Default)]
+pub(super) struct ShadowCaches {
+    main: ShadowCache,
+    sun_only: ShadowCache,
+}
+
+impl ShadowCaches {
+    pub(super) fn invalidate(&mut self) {
+        self.main.invalidate();
+        self.sun_only.invalidate();
+    }
+
+    pub(super) fn history(&mut self, sun_only: bool) -> &mut ShadowCache {
+        if sun_only { &mut self.sun_only } else { &mut self.main }
+    }
+
+    pub(super) fn release_retired_sun_views(&mut self, pool: &TransientTexturePool) {
+        for history in [&mut self.main, &mut self.sun_only] {
+            if history.sun.as_ref().is_some_and(|view| !pool.retains_unused_view(view, 0)) {
+                history.sun = None;
+            }
+        }
+    }
+
+    pub(super) fn finish(&mut self, sun_only: bool, graph: &CompiledGraph, pool: &TransientTexturePool,
+        id: GraphResourceId, external: &HashMap<GraphResourceId, &wgpu::TextureView>,
+    ) {
+        let (current, other) = if sun_only { (&mut self.sun_only, &mut self.main) } else { (&mut self.main, &mut self.sun_only) };
+        // A retained view must stay owned by the pool and outside every active attachment.
+        if other.sun.as_ref().is_some_and(|sun| !pool.retains_unused_view(sun, graph.physical_slot_count)
+            || external.values().any(|view| view.texture() == sun.texture()))
+        {
+            other.sun = None;
+        }
+        current.finish(graph, pool, id);
     }
 }
 
@@ -177,6 +215,44 @@ mod tests {
     fn prepare_locals(cache: &mut ShadowCache, draws: &[DrawPacket], objects: &[GpuDrawObject], layers: &Arc<()>, count: u32) -> u16 {
         let local = std::array::from_fn(|slot| std::array::from_fn(|face| (slot < 2 && face == 0).then_some(Mat4::IDENTITY)));
         cache.prepare(draws, objects, &CsmPlan::default(), &local, layers, count, AnisotropicMode::Disabled).locals
+    }
+
+    #[test]
+    fn inactive_sun_history_drops_evicted_and_cleared_pool_views() {
+        let gpu = me_gpu::GpuDevice::new_headless(Default::default()).expect("headless device");
+        let desc = |size| me_gpu::ResourceDesc { width: size, height: size, format: wgpu::TextureFormat::Depth32Float,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING, sample_count: 1 };
+        let id = GraphResourceId(0);
+        let graph = CompiledGraph {
+            pass_order: Vec::new(), resource_to_slot: HashMap::from([(id, (0, desc(8)))]),
+            physical_slot_count: 1, culled_pass_count: 0,
+        };
+        let mut pool = TransientTexturePool::new();
+        let mut caches = ShadowCaches::default();
+        pool.set_idle_byte_budget(1 << 10);
+        pool.ensure_slot(&gpu, 0, desc(4));
+        caches.main.sun = Some(pool.view(0).clone());
+        pool.ensure_slot(&gpu, 0, desc(8));
+        caches.finish(true, &graph, &pool, id, &HashMap::new());
+        assert!(caches.main.sun.is_some(), "the idle pool still owns the unused texture");
+        pool.set_idle_byte_budget(0);
+        caches.finish(true, &graph, &pool, id, &HashMap::new());
+        assert!(caches.main.sun.is_none(), "evicting the idle texture drops the cache reference");
+
+        pool.set_idle_byte_budget(1 << 10);
+        pool.ensure_slot(&gpu, 0, desc(4));
+        caches.main.sun = Some(pool.view(0).clone());
+        let alias = pool.view(0).texture().create_view(&Default::default());
+        pool.ensure_slot(&gpu, 0, desc(8));
+        caches.finish(true, &graph, &pool, id, &HashMap::from([(GraphResourceId(1), &alias)]));
+        assert!(caches.main.sun.is_none(), "an external view of the same texture also invalidates the depth");
+
+        pool.ensure_slot(&gpu, 1, desc(4));
+        caches.main.sun = Some(pool.view(0).clone());
+        caches.sun_only.sun = Some(pool.view(1).clone());
+        pool.clear();
+        caches.release_retired_sun_views(&pool);
+        assert!(caches.main.sun.is_none() && caches.sun_only.sun.is_none());
     }
 
     #[test]

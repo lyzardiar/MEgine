@@ -683,6 +683,66 @@ fn point_shadow_seams_keep_sloped_receivers_and_atlas_slots_consistent() {
 }
 
 #[test]
+fn sun_only_viewports_preserve_untouched_scene_shadow_depth() {
+    use crate::pipeline_asset::ShadowResolution;
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
+    let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);
+    let mut renderer = SceneRenderer::new(gpu.clone(), output.format);
+    // Exercise the editor policy even on a software adapter, which uses one shadow resolution.
+    renderer.reuse_viewport_attachments = true;
+    renderer.pool.set_idle_byte_budget(32 << 20);
+    let target = || FrameTarget { color: &output.view, depth: None, size: SIZE, format: output.format };
+    let mut scene = ExtractedScene::material_preview(None, 1.5);
+    scene.pipeline.main_light_shadow_resolution = ShadowResolution::Res2048;
+    scene.pipeline.additional_light_shadows = true;
+    scene.point_lights = vec![ExtractedPointLight {
+        position: Vec3::new(0.0, 3.0, 0.0), range: 10.0, color: Vec3::ONE, intensity: 6.0,
+    }];
+    let mut preview = ExtractedScene::material_preview(None, 1.5);
+    let preview_model = preview.draws[0].model;
+    let render = |renderer: &mut SceneRenderer, scene: &ExtractedScene| {
+        let stats = renderer.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+        (stats.shadow_draws, stats.reused_shadow_views)
+    };
+    assert_eq!(render(&mut renderer, &scene), (2, 0));
+    let baseline = output.readback_rgba8(&gpu).unwrap();
+    let scene_after_preview = if gpu.caps.is_software { (1, 6) } else { (0, 7) };
+    for yaw in [0.3, 0.6] {
+        preview.draws[0].model = Mat4::from_rotation_y(yaw) * preview_model;
+        assert_eq!(render(&mut renderer, &preview), (1, 0));
+        assert_eq!(render(&mut renderer, &scene), scene_after_preview);
+        assert_eq!(output.readback_rgba8(&gpu).unwrap(), baseline);
+    }
+
+    preview.pipeline.main_light_shadow_resolution = scene.pipeline.main_light_shadow_resolution;
+    assert_eq!(render(&mut renderer, &preview), (1, 0));
+    assert_eq!(render(&mut renderer, &scene), (1, 6), "a reused physical CSM target was overwritten");
+    assert_eq!(output.readback_rgba8(&gpu).unwrap(), baseline);
+
+    preview.pipeline.additional_light_shadows = true;
+    preview.point_lights = scene.point_lights.clone();
+    preview.point_lights[0].position.x = 0.5;
+    assert_eq!(render(&mut renderer, &preview), (2, 0));
+    assert_eq!(render(&mut renderer, &scene), (2, 0), "an intervening local shadow write replaces the layer");
+    assert_eq!(output.readback_rgba8(&gpu).unwrap(), baseline);
+
+    preview.pipeline.additional_light_shadows = false;
+    renderer.pool.clear();
+    render(&mut renderer, &preview);
+    assert_eq!(render(&mut renderer, &scene), (1, 6), "recreated transient storage cannot reuse the old sun depth");
+
+    renderer.clear_custom_assets();
+    render(&mut renderer, &preview);
+    assert_eq!(render(&mut renderer, &scene), (2, 0), "an old material generation invalidates both depths");
+    assert_eq!(render(&mut renderer, &scene), (0, 7));
+
+    let mut replay = Trace { limit: Some(0), ..Default::default() };
+    renderer.render_urp_with_debug(&preview, target(), Some(&mut replay));
+    assert_eq!(replay.events[0].stage, "shadow_caster");
+    assert_eq!(render(&mut renderer, &scene), (2, 0), "a partial debug submit clears both histories");
+}
+
+#[test]
 fn static_shadows_reuse_only_live_unchanged_depth_views() {
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).expect("headless device");
     let output = OffscreenCaptureTarget::new(&gpu, SIZE[0], SIZE[1]);

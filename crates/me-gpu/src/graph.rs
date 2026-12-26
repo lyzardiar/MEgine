@@ -249,6 +249,12 @@ impl TransientTexturePool {
         &self.slots[slot_idx].view
     }
 
+    /// Check whether this view is still owned by the pool outside the current graph's slot prefix.
+    pub fn retains_unused_view(&self, view: &wgpu::TextureView, active_slots: usize) -> bool {
+        self.slots.iter().skip(active_slots).chain(self.frame_texture.iter())
+            .chain(self.idle.iter().map(|(texture, _)| texture)).any(|texture| &texture.view == view)
+    }
+
     pub fn probe_allocations(&self) -> u64 { self.allocations }
 
     pub fn physical_slot_count(&self) -> usize {
@@ -610,7 +616,11 @@ mod tests {
         pool.ensure_slot(&gpu, 0, desc(32));
         pool.ensure_slot(&gpu, 1, desc(32));
         let scene = pool.view(0).clone();
-        assert_ne!(&scene, pool.view(1));
+        let tail = pool.view(1).clone();
+        assert_ne!(scene, tail);
+        assert!(!pool.retains_unused_view(&scene, 1));
+        assert!(pool.retains_unused_view(&tail, 1));
+        assert!(!pool.retains_unused_view(&tail, 2));
         pool.ensure_slot(&gpu, 0, desc(64));
         let inspector = pool.view(0).clone();
         pool.ensure_slot(&gpu, 0, desc(32));
@@ -626,6 +636,8 @@ mod tests {
         // The old 64×64 target fills the entire idle budget by itself.
         assert_eq!(pool.idle_bytes, budget);
         assert_eq!(pool.idle.len(), 1);
+        assert!(pool.retains_unused_view(&inspector, 2));
+        assert!(!pool.retains_unused_view(&scene, 2), "the idle budget evicted the previous view");
         pool.ensure_slot(&gpu, 0, desc(128));
         pool.ensure_slot(&gpu, 0, desc(8));
         assert!(pool.idle.iter().all(|(texture, _)| texture.desc != desc(128)));
@@ -637,6 +649,8 @@ mod tests {
         assert_eq!(pool.physical_slot_count(), 0);
         assert!(pool.idle.is_empty());
         assert_eq!(pool.idle_bytes, 0);
+        assert!(!pool.retains_unused_view(&tail, 0));
+        assert!(!pool.retains_unused_view(&inspector, 0));
 
         // Keep one active primary attachment larger than the spare budget.
         pool.set_frame_attachment(Some(desc(128)));
@@ -647,6 +661,7 @@ mod tests {
         pool.ensure_slot(&gpu, 0, desc(32));
         pool.ensure_slot(&gpu, 1, desc(32));
         assert_ne!(pool.view(0), pool.view(1));
+        assert!(pool.retains_unused_view(&primary, 2), "the reserved attachment is outside both active slots");
         let warmed = pool.probe_allocations();
         for _ in 0..5 {
             pool.set_frame_attachment(Some(desc(128)));
@@ -659,6 +674,7 @@ mod tests {
         assert!(pool.idle_bytes <= budget);
         pool.set_frame_attachment(None);
         assert!(pool.frame_texture.is_none());
+        assert!(!pool.retains_unused_view(&primary, 0), "releasing the reservation drops the old view");
         pool.ensure_slot(&gpu, 0, desc(128));
         assert_ne!(pool.view(0), &primary);
         pool.set_frame_attachment(Some(desc(128)));

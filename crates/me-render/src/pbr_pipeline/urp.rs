@@ -50,6 +50,7 @@ impl SceneRenderer {
             .max()
             .filter(|&size| size == 4096);
         self.pool.set_frame_attachment(size.map(shadow_attachment));
+        self.shadow_cache.release_retired_sun_views(&self.pool);
     }
 
     fn material_sampler(&self, mode: AnisotropicMode) -> &wgpu::Sampler {
@@ -433,11 +434,13 @@ impl SceneRenderer {
             env_hdr: self.textures.env_hdr_view.clone(),
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
+        // A sun-only viewport does not import or write any persistent local layer.
+        let sun_only_history = self.reuse_viewport_attachments && local_face_counts.iter().all(|&count| count == 0);
         let reuse = if individual_draws || shadow_views == 0 {
             self.shadow_cache.invalidate();
             Default::default()
         } else {
-            self.shadow_cache.prepare(&packets, &gpu_objs, &csm, local_shadow_matrices, &self.material_layers,
+            self.shadow_cache.history(sun_only_history).prepare(&packets, &gpu_objs, &csm, local_shadow_matrices, &self.material_layers,
                 self.textures.albedo_count(), urp.anisotropic_filtering)
         };
         // Each local layer is cleared as a unit. Reused layers need no per-face buffer writes.
@@ -700,7 +703,7 @@ impl SceneRenderer {
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();
         } else {
-            self.shadow_cache.finish(&compiled, &self.pool, shadow_id);
+            self.shadow_cache.finish(sun_only_history, &compiled, &self.pool, shadow_id, &ext);
         }
         drop(graph);
         self.scratch_gpu_objs = gpu_objs;
