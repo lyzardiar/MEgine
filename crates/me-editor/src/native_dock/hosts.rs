@@ -34,6 +34,8 @@ pub(crate) struct Host {
     last_position: [f32; 2],
     last_desktop: Option<[i32; 2]>,
     last_size: [f32; 2],
+    applied_minimum: ([u32; 2], f64),
+    min_resize_requested: bool,
     hidden: bool,
     #[cfg(windows)]
     no_activate: bool,
@@ -263,9 +265,22 @@ fn acquire_window_frame(gpu: &GpuDevice, window: &Arc<Window>, surface: &mut wgp
     (frame, occluded)
 }
 
-fn client_size(model: &FloatingDockWindow, gpu: &GpuDevice) -> [u32; 2] {
-    let max = surface_limit(gpu);
-    std::array::from_fn(|i| (model.size[i].round() as u32).clamp(MIN_SIZE[i], max))
+fn client_minimum(scale: f32, max: u32) -> [u32; 2] {
+    let scale = scale.clamp(0.5, 4.0);
+    MIN_SIZE.map(|axis| ((axis as f32 * scale).ceil() as u32).min(max))
+}
+
+fn client_size(saved: [f32; 2], minimum: [u32; 2], max: u32) -> [u32; 2] {
+    std::array::from_fn(|i| (saved[i].round() as u32).clamp(minimum[i], max))
+}
+
+fn grow_to_minimum(size: PhysicalSize<u32>, minimum: [u32; 2], requested: &mut bool) -> Option<PhysicalSize<u32>> {
+    let target = PhysicalSize::new(size.width.max(minimum[0]), size.height.max(minimum[1]));
+    if size == target {
+        *requested = false;
+        return None;
+    }
+    (!std::mem::replace(requested, true)).then_some(target)
 }
 
 impl Host {
@@ -276,18 +291,21 @@ impl Host {
         model: &FloatingDockWindow,
         main: [f32; 2],
         lane: u32,
+        scale: f32,
         no_activate: bool,
         #[cfg(windows)] proxy: winit::event_loop::EventLoopProxy<crate::EditorUserEvent>,
     ) -> Result<Self, String> {
-        let size = client_size(model, gpu);
+        let max = surface_limit(gpu);
+        let minimum = client_minimum(scale, max);
+        let size = client_size(model.size, minimum, max);
         let attributes = Window::default_attributes()
             .with_title(format!("{} — MEngine", model.title))
             .with_active(!no_activate)
             .with_visible(false)
             .with_resizable(true)
             .with_inner_size(PhysicalSize::new(size[0], size[1]))
-            .with_min_inner_size(PhysicalSize::new(MIN_SIZE[0], MIN_SIZE[1]))
-            .with_max_inner_size(PhysicalSize::new(surface_limit(gpu), surface_limit(gpu)))
+            .with_min_inner_size(PhysicalSize::new(minimum[0], minimum[1]))
+            .with_max_inner_size(PhysicalSize::new(max, max))
             .with_position(placement(event_loop, main, model, size));
         let window = Arc::new(
             event_loop
@@ -325,6 +343,7 @@ impl Host {
                 dock_window_id = model.window_id, backend = ?gpu.caps.backend, surface_size = ?[config.width, config.height],
                 present_mode = ?config.present_mode, configure_ms = elapsed.as_secs_f64() * 1000.0, "slow surface create configure");
         }
+        let window_scale = window.scale_factor();
         Ok(Self {
             #[cfg(windows)]
             reader,
@@ -341,6 +360,8 @@ impl Host {
             last_position: model.position,
             last_desktop: model.desktop_position,
             last_size: model.size,
+            applied_minimum: (minimum, window_scale),
+            min_resize_requested: false,
             cursor: None,
         })
     }
@@ -387,27 +408,44 @@ impl Host {
         let resized = model.size != self.last_size;
         #[cfg(windows)]
         if (moved || resized) && !self.restore_without_activating() { return None; }
+        let max = surface_limit(gpu);
+        let minimum = client_minimum(scale, max);
         if moved {
             if self.window.is_maximized() {
                 self.window.set_maximized(false);
             }
-            self.window.set_outer_position(placement(
-                event_loop,
-                main,
-                model,
-                client_size(model, gpu),
-            ));
-        }
-        if resized {
-            let [w, h] = client_size(model, gpu);
-            let _ = self.window.request_inner_size(PhysicalSize::new(w, h));
+            self.window.set_outer_position(placement(event_loop, main, model, client_size(model.size, minimum, max)));
         }
         self.show(true);
-        let size = self.window.inner_size();
+        let mut size = self.window.inner_size();
         if self.hidden || self.window.is_minimized() == Some(true) || size.width == 0 || size.height == 0 {
+            self.min_resize_requested = false;
             return None;
         }
-        let size = surface_size(gpu, size);
+        let maximized = self.window.is_maximized();
+        // Some platforms convert physical constraints using the host window's DPI.
+        let constraint = (minimum, self.window.scale_factor());
+        if (resized || !maximized) && self.applied_minimum != constraint {
+            self.applied_minimum = constraint;
+            self.min_resize_requested = false;
+            self.window.set_min_inner_size(Some(PhysicalSize::new(minimum[0], minimum[1])));
+            size = self.window.inner_size();
+        }
+        let requested = if resized {
+            self.min_resize_requested = true;
+            let [w, h] = client_size(model.size, minimum, max);
+            Some(PhysicalSize::new(w, h))
+        } else if maximized {
+            self.min_resize_requested = false;
+            None
+        } else {
+            grow_to_minimum(size, minimum, &mut self.min_resize_requested)
+        };
+        if let Some(requested) = requested.filter(|requested| *requested != size) {
+            let _ = self.window.request_inner_size(requested);
+            size = self.window.inner_size();
+        }
+        let size = clamp_surface_size(size, max);
         if !self.window.is_maximized() {
             if let Ok(p) = self.window.outer_position() {
                 model.position = [p.x as f32 - main[0], p.y as f32 - main[1]];
@@ -596,6 +634,7 @@ impl NativeEditorRunner {
                     model,
                     main_pos,
                     lane,
+                    state.ui_scale_factor,
                     self.no_activate,
                     #[cfg(windows)]
                     self.event_proxy.clone(),
@@ -631,6 +670,36 @@ impl NativeEditorRunner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn floating_client_minimum_follows_workspace_scale_when_restoring_sizes() {
+        let max = 4096;
+        for (scale, expected) in [(1.25, [325, 225]), (1.5, [390, 270]), (1.75, [455, 315]), (2.0, [520, 360])] {
+            let minimum = client_minimum(scale, max);
+            assert_eq!(minimum, expected);
+            assert_eq!(client_size([260.0, 180.0], minimum, max), expected);
+            assert_eq!(client_size([900.0, 180.0], minimum, max), [900, expected[1]]);
+            assert_eq!(client_size([900.0, 720.0], minimum, max), [900, 720]);
+        }
+        assert_eq!(client_minimum(1.3, max), [338, 234]);
+        assert_eq!(client_minimum(1.3125, max), [342, 237]);
+        let limited = client_minimum(2.0, 300);
+        assert_eq!(limited, [300, 300]);
+        assert_eq!(client_size([220.0, 520.0], limited, 300), [300, 300]);
+    }
+
+    #[test]
+    fn undersized_floating_client_requests_growth_once_until_it_recovers() {
+        let mut requested = false;
+        let min = client_minimum(2.0, 4096);
+        let small = PhysicalSize::new(420, 600);
+        let grown = PhysicalSize::new(520, 600);
+        assert_eq!(grow_to_minimum(small, min, &mut requested), Some(grown));
+        assert_eq!(grow_to_minimum(small, min, &mut requested), None);
+        assert_eq!(grow_to_minimum(grown, min, &mut requested), None);
+        assert_eq!(grow_to_minimum(small, min, &mut requested), Some(grown));
+        assert_eq!(grow_to_minimum(grown, client_minimum(1.25, 4096), &mut requested), None);
+    }
 
     #[test]
     fn acquire_requires_a_nonempty_window_without_an_unavailable_state() {
