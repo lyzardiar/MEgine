@@ -402,6 +402,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(ScriptBodyMotion2D { velocity, grounded: physics.body_grounded(entity) })
     }
 
+    fn snapshot_may_have_body_mass_properties_2d(&self, world: &World) -> bool {
+        world.get_resource::<PhysicsWorld2D>().is_some_and(PhysicsWorld2D::has_published_body_mass_properties)
+    }
+
     fn get_body_mass_properties_2d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptBodyMassProperties2D> {
         world.get_entity(entity).ok()?;
         let properties = world.get_resource::<PhysicsWorld2D>()?.body_mass_properties(entity)?;

@@ -142,6 +142,9 @@ fn mp2_invalid_values_reject_the_entire_record() {
 }
 
 impl PhysicsWorld2D {
+    /// Check whether the last physics publication contains any mass records.
+    pub fn has_published_body_mass_properties(&self) -> bool { !self.body_mass_properties.is_empty() }
+
     /// Read the last published record for this binding. The caller checks ECS liveness.
     pub fn body_mass_properties(&self, entity: Entity) -> Option<BodyMassProperties2D> {
         self.body_mass_properties.get(&entity).copied()

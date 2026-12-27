@@ -158,6 +158,8 @@ pub trait ScriptHostAdapter {
 
     fn get_body_motion_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMotion2D> { None }
     fn one_way_support_2d(&self, _world: &World, _entity: Entity) -> ScriptOneWaySupport2D { ScriptOneWaySupport2D::Unsupported }
+    /// Return false only if every mass properties read would return None in this capture.
+    fn snapshot_may_have_body_mass_properties_2d(&self, _world: &World) -> bool { true }
     fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> { None }
     fn get_body_point_velocity_2d(&self, _world: &World, _entity: Entity, _point: [f32; 2], _local: bool) -> Option<[f32; 2]> { None }
     fn box_cast_2d(&self, _world: &World, _query: crate::ScriptBoxCastQuery2D) -> Option<crate::ScriptBoxCastHit2D> { None }

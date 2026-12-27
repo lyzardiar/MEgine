@@ -57,6 +57,7 @@ impl ScriptSnapshotAccess {
 mod tests {
     use super::super::{ScriptHostAdapter, staging::{HostBridge, Snapshot, StagedOp}};
     use super::ScriptSnapshotAccess;
+    use crate::ScriptBodyMassProperties2D;
     use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, World, bevy_ecs::archetype::Archetype};
     use std::{cell::Cell, rc::Rc};
 
@@ -86,6 +87,28 @@ mod tests {
     }
 
     struct Synthetic;
+    const MASS_SAMPLE: ScriptBodyMassProperties2D = ScriptBodyMassProperties2D {
+        mass: 2.0, local_center_of_mass: [0.0; 2], world_center_of_mass: [1.0, 2.0], inertia: 3.0,
+    };
+
+    #[derive(Default)]
+    struct MassReadProbe {
+        available: Cell<bool>,
+        checks: Cell<usize>,
+        reads: Cell<usize>,
+    }
+
+    impl ScriptHostAdapter for MassReadProbe {
+        fn snapshot_may_have_body_mass_properties_2d(&self, _world: &World) -> bool {
+            self.checks.set(self.checks.get() + 1);
+            self.available.get()
+        }
+
+        fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> {
+            self.reads.set(self.reads.get() + 1);
+            self.available.get().then_some(MASS_SAMPLE)
+        }
+    }
 
     struct Names;
     impl ScriptHostAdapter for Names {
@@ -97,6 +120,30 @@ mod tests {
         fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> {
             Some("virtual")
         }
+
+        fn get_body_mass_properties_2d(&self, _world: &World, _entity: Entity) -> Option<ScriptBodyMassProperties2D> {
+            Some(MASS_SAMPLE)
+        }
+    }
+
+    #[test]
+    fn snapshot_mass_properties_skips_empty_publication_and_refreshes_on_capture() {
+        let mut world = World::new();
+        let body = world.spawn_empty().id();
+        for _ in 0..127 { world.spawn(LocalTransform::IDENTITY); }
+        let probe = MassReadProbe::default();
+        let mut host = HostBridge::default();
+        for (index, available) in [false, true, false].into_iter().enumerate() {
+            probe.available.set(available);
+            host.begin(&mut world, &probe, Some(body));
+            let capture = host.finish();
+            assert!(capture.snapshot.entities[&body].body_mass_properties == available.then_some(MASS_SAMPLE));
+            assert_eq!(probe.checks.get(), index + 1);
+            assert_eq!(probe.reads.get(), if index == 0 { 0 } else { 128 });
+            drop(capture);
+            host.invalidate_snapshot();
+        }
+        assert!(Snapshot::capture(&mut world, &Synthetic).entities[&body].body_mass_properties == Some(MASS_SAMPLE));
     }
 
     #[test]

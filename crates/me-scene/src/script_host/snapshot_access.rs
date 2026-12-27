@@ -1,5 +1,5 @@
 //! Scene-backed adapter reads that require a specific ECS component.
-//! In particular, mass properties come from the solver and remain unconditional.
+//! Solver mass properties use a separate capture-wide hint.
 use bevy_ecs::{
     archetype::Archetype,
     prelude::{Component, World},

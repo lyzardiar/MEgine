@@ -207,6 +207,7 @@ impl Snapshot {
             if arch.is_empty() { super::ScriptSnapshotAccess::ALL }
             else { adapter.snapshot_access(world, arch) }
         }));
+        let read_body_mass = adapter.snapshot_may_have_body_mass_properties_2d(world);
         for (row, order, parent, active, transform, index, ordinal, canvas) in &query {
             let entity = row.id();
             let fields = scratch.access[row.archetype().id().index()];
@@ -276,7 +277,7 @@ impl Snapshot {
                 dropdown_value: if fields.dropdown { adapter.get_dropdown_value(world, entity) } else { None },
                 body_motion: if fields.body_motion { adapter.get_body_motion_2d(world, entity) } else { None },
                 one_way_support: if fields.one_way { adapter.one_way_support_2d(world, entity) } else { super::ScriptOneWaySupport2D::Unsupported },
-                body_mass_properties: adapter.get_body_mass_properties_2d(world, entity),
+                body_mass_properties: if read_body_mass { adapter.get_body_mass_properties_2d(world, entity) } else { None },
                 collision_mask_3d: if fields.collision_mask { adapter.get_collision_mask_3d(world, entity) } else { None },
                 fixed_joint: (if fields.fixed_joint { adapter.get_fixed_joint_2d(world, entity) } else { None }).map(Box::new),
                 hinge_joint: (if fields.hinge_joint { adapter.get_hinge_joint_2d(world, entity) } else { None }).map(Box::new),

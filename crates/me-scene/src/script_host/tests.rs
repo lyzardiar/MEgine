@@ -8,6 +8,25 @@ use me_script::{CanvasGroupState, CanvasGroupWrite};
 #[path = "animator_tests.rs"]
 mod animator_tests;
 
+#[test]
+fn snapshot_mass_properties_tracks_the_last_publication() {
+    let mut app = me_app::App::new();
+    let host = SceneScriptHost;
+    assert!(!host.snapshot_may_have_body_mass_properties_2d(&app.world));
+    app.add_plugin(me_physics::PhysicsPlugin);
+    let body = app.world.spawn((LocalTransform::IDENTITY, RigidBody2D::default(), Collider2D::default())).id();
+    assert!(!host.snapshot_may_have_body_mass_properties_2d(&app.world));
+    me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(host.snapshot_may_have_body_mass_properties_2d(&app.world));
+    let published = host.get_body_mass_properties_2d(&app.world, body).unwrap();
+    app.world.entity_mut(body).remove::<RigidBody2D>();
+    assert!(host.snapshot_may_have_body_mass_properties_2d(&app.world));
+    assert!(host.get_body_mass_properties_2d(&app.world, body) == Some(published));
+    me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+    assert!(!host.snapshot_may_have_body_mass_properties_2d(&app.world));
+    assert!(host.get_body_mass_properties_2d(&app.world, body).is_none());
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn one_shot_2d_checks_source_and_parent_again_at_commit() {
