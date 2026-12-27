@@ -426,6 +426,14 @@ fn static_sync_retains_rows_after_a_pending_upload_of_the_same_model() {
         };
         assert_eq!(assets.collect_sync_entities(world, Some(slot)), (vec![first, second], false));
 
+        // The repair phase can check the resident slot after processing the earlier row.
+        let assembly = world.get::<Assembly>(second).unwrap();
+        let mesh = world.get::<MeshRenderer>(second).unwrap();
+        assert!(assets.static_mesh_is_current(assembly, mesh, |key| {
+            assert_eq!(key, &shared_key);
+            Some(7)
+        }));
+
         world.get_mut::<MeshRenderer>(first).unwrap().albedo_tex = 0;
         assets.advance_static_pass();
         let slot = |key: &SkinMeshKey| Some(if key == &shared_key { 7 } else { 8 });
@@ -469,9 +477,12 @@ fn static_mesh_residency_checks_slots_again_and_preserves_source_albedo_binding(
         assert!(assets.static_mesh_is_current(assembly, &mesh, available));
 
         assets.static_pass = u64::MAX;
-        assets.models.get_mut(&key).unwrap().checked_static_pass = 1;
+        let model = assets.models.get_mut(&key).unwrap();
+        model.checked_static_pass = 1;
+        model.deferred_static_pass = 1;
         assets.advance_static_pass();
         assert_eq!(assets.static_pass, 1);
+        assert_eq!(assets.models[&key].deferred_static_pass, 0);
         assert!(!assets.static_mesh_is_current(assembly, &mesh, |_| None));
 
         assets.models.get_mut(&key).unwrap().gpu = Some((7, true));

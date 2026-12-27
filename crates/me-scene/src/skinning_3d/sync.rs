@@ -1,6 +1,6 @@
 //! Synchronize scene model bindings and their renderer slots.
 
-use super::{Assembly, Assets, IssueKey, SkinningIssue, StaticMesh3D, UNRESOLVED_MESH, same_binding, skinning_issues};
+use super::{Assembly, Assets, IssueKey, Model, SkinningIssue, StaticMesh3D, UNRESOLVED_MESH, same_binding, skinning_issues};
 use bevy_ecs::prelude::*;
 use me_anim::AnimatorController;
 use me_ecs::SceneRecordId;
@@ -58,7 +58,6 @@ impl Assets {
 
     pub(super) fn collect_sync_entities(&mut self, world: &mut World, slot: Option<impl Fn(&SkinMeshKey) -> Option<u32>>) -> (Vec<Entity>, bool) {
         let mut needs_record_ids = false;
-        let mut deferred_models = HashSet::new();
         let mut defer_remaining = false;
         let entities = world.query_filtered::<(
             Entity, Has<SceneRecordId>, Option<&Assembly>, Option<&SkinnedMesh3D>, Option<&StaticMesh3D>, Option<&MeshRenderer>, Has<AnimatorController>,
@@ -76,33 +75,34 @@ impl Assets {
                     defer_remaining = true;
                     return Some(entity);
                 };
-                if assembly.static_model && assembly.issues.is_empty() && slot.as_ref().is_none_or(|slot| {
-                    assembly.key.as_ref().is_some_and(|key| !deferred_models.contains(key))
-                        && mesh.is_some_and(|mesh| self.static_mesh_is_current(assembly, mesh, slot))
-                }) { return None; }
-                // A pending upload can change residency for later entities sharing its key.
-                if let Some(key) = &assembly.key { deferred_models.insert(key.clone()); }
+                let clean_static = assembly.static_model && assembly.issues.is_empty();
+                if let Some(slot) = &slot {
+                    if let Some(key) = &assembly.key && let Some(model) = self.models.get_mut(key) {
+                        if clean_static && model.deferred_static_pass != self.static_pass
+                            && mesh.is_some_and(|mesh| model.static_mesh_is_current(self.static_pass, mesh, || slot(key))) { return None; }
+                        // A pending upload can change residency for later entities sharing this model.
+                        model.deferred_static_pass = self.static_pass;
+                    }
+                } else if clean_static {
+                    return None;
+                }
                 Some(entity)
             }).collect();
         (entities, needs_record_ids)
     }
 
-    /// Reuse the renderer slot check until the next sync or upload for this model.
     pub(super) fn static_mesh_is_current(&mut self, assembly: &Assembly, mesh: &MeshRenderer, slot: impl FnOnce(&SkinMeshKey) -> Option<u32>) -> bool {
-        if mesh.mesh_id == UNRESOLVED_MESH || mesh.albedo_tex == MODEL_SOURCE_ALBEDO { return false; }
         let Some(key) = assembly.key.as_ref() else { return false };
-        let Some(model) = self.models.get_mut(key) else { return false };
-        if model.cooked.is_err() || model.gpu != Some((mesh.mesh_id, false)) { return false; }
-        if model.checked_static_pass == self.static_pass { return true; }
-        if slot(key) != Some(mesh.mesh_id) { return false; }
-        model.checked_static_pass = self.static_pass;
-        true
+        self.models.get_mut(key).is_some_and(|model| model.static_mesh_is_current(self.static_pass, mesh, || slot(key)))
     }
 
     pub(super) fn advance_static_pass(&mut self) {
         self.static_pass = self.static_pass.wrapping_add(1);
         if self.static_pass != 0 { return; }
-        for model in self.models.values_mut() { model.checked_static_pass = 0; }
+        for model in self.models.values_mut() {
+            model.checked_static_pass = 0;
+            model.deferred_static_pass = 0;
+        }
         self.static_pass = 1;
     }
 
@@ -111,6 +111,18 @@ impl Assets {
             let key = (issue.stable_id, issue.model_guid, issue.code.clone());
             if current.insert(key.clone()) && !self.reported.contains(&key) { self.pending.push(issue.clone()); }
         }
+    }
+}
+
+impl Model {
+    /// Reuse the renderer slot check until the next sync or upload for this model.
+    fn static_mesh_is_current(&mut self, pass: u64, mesh: &MeshRenderer, slot: impl FnOnce() -> Option<u32>) -> bool {
+        if mesh.mesh_id == UNRESOLVED_MESH || mesh.albedo_tex == MODEL_SOURCE_ALBEDO { return false; }
+        if self.cooked.is_err() || self.gpu != Some((mesh.mesh_id, false)) { return false; }
+        if self.checked_static_pass == pass { return true; }
+        if slot() != Some(mesh.mesh_id) { return false; }
+        self.checked_static_pass = pass;
+        true
     }
 }
 

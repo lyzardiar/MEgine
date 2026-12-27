@@ -4,7 +4,7 @@ use me_asset::mesh_texture::Index;
 use me_ecs::World;
 use me_platform::Vfs;
 use me_render::SceneRenderer;
-use me_scene::mesh_textures::runtime::{Bindings, refresh_extracted_mesh_textures, visit};
+use me_scene::mesh_textures::runtime::{Bindings, has_references, refresh_extracted_mesh_textures};
 
 pub(super) struct MountedMeshTextures {
     vfs: Arc<Vfs>,
@@ -35,9 +35,7 @@ impl MountedMeshTextures {
     }
 
     fn ensure_index(&mut self, world: &World) -> Result<bool, String> {
-        let mut referenced = false;
-        visit(world, |_, refs, _| { referenced |= !refs.is_empty(); });
-        if !referenced { return Ok(false); }
+        if !has_references(world) { return Ok(false); }
         if self.index.is_none() { self.index = Some(Index::from_vfs(&self.vfs, &self.paths)?); }
         Ok(true)
     }

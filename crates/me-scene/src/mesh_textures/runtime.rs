@@ -7,16 +7,24 @@ use me_ecs::{Entity, World};
 use me_render::{MeshRenderer, SceneRenderer};
 use std::{collections::HashMap, path::{Path, PathBuf}};
 
+fn rows(world: &World) -> Option<impl Iterator<Item = (Entity, &MeshTextureRefs, &MeshRenderer)>> {
+    let refs_id = world.component_id::<MeshTextureRefs>()?;
+    let mesh_id = world.component_id::<MeshRenderer>()?;
+    Some(world.archetypes().iter().filter(move |a| a.contains(refs_id) && a.contains(mesh_id)).flat_map(|a| a.entities()).filter_map(move |row| {
+        let entity = world.get_entity(row.id()).ok()?;
+        Some((row.id(), entity.get::<MeshTextureRefs>()?, entity.get::<MeshRenderer>()?))
+    }))
+}
+
 /// Visit only archetypes with authored project maps. No GPU layer lookup or
 /// filesystem traversal is necessary in scenes containing only built-in materials.
 pub fn visit(world: &World, mut f: impl FnMut(Entity, &MeshTextureRefs, &MeshRenderer)) {
-    let Some(component) = world.component_id::<MeshTextureRefs>() else { return };
-    for row in world.archetypes().iter().filter(|a| a.contains(component)).flat_map(|a| a.entities()) {
-        let entity = row.id();
-        if let (Some(refs), Some(mesh)) = (world.get::<MeshTextureRefs>(entity), world.get::<MeshRenderer>(entity)) {
-            f(entity, refs, mesh);
-        }
-    }
+    for (entity, refs, mesh) in rows(world).into_iter().flatten() { f(entity, refs, mesh); }
+}
+
+/// Whether any mesh needs the project texture index.
+pub fn has_references(world: &World) -> bool {
+    rows(world).is_some_and(|mut rows| rows.any(|(_, refs, _)| !refs.is_empty()))
 }
 
 /// Extraction can precede a texture upload or a runtime Prefab spawn. Update only
@@ -25,8 +33,9 @@ pub fn refresh_extracted_mesh_textures(world: &mut World) {
     if world.component_id::<MeshTextureRefs>().is_none() || !world.contains_resource::<me_render::ExtractedScene>() { return; }
     world.resource_scope(|world, mut scene: me_ecs::Mut<me_render::ExtractedScene>| {
         for draw in &mut scene.draws {
-            let Some(refs) = world.get::<MeshTextureRefs>(draw.entity) else { continue };
-            let Some(mesh) = world.get::<MeshRenderer>(draw.entity) else { continue };
+            let Ok(entity) = world.get_entity(draw.entity) else { continue; };
+            let Some(refs) = entity.get::<MeshTextureRefs>() else { continue };
+            let Some(mesh) = entity.get::<MeshRenderer>() else { continue };
             if refs.base.is_some() { draw.metallic_roughness_model[3] = mesh.albedo_tex as f32; }
             if refs.normal.is_some() { draw.emissive[3] = mesh.normal_tex as f32; }
             if refs.orm.is_some() { draw.tex_extra[0] = mesh.orm_tex as f32; }
@@ -57,9 +66,13 @@ pub struct Bindings {
 }
 
 impl Bindings {
+    fn is_current(&self, project: &Path, generation: u64) -> bool {
+        self.generation == Some(generation) && self.project == project
+    }
+
     fn prepare(&mut self, world: &World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>) -> Result<(), String> {
         let generation = renderer.project_texture_generation();
-        let reuse = self.generation == Some(generation) && self.project == project;
+        let reuse = self.is_current(project, generation);
         let mut missing = HashMap::<MeshTextureRef, ([bool; 4], Entity)>::new();
         visit(world, |entity, refs, _| {
             for map in MaterialMap::ALL {
@@ -105,17 +118,25 @@ impl Bindings {
     /// Called only after a successful stage. Entity IDs can differ in a scratch
     /// and a committed world, so the table is keyed by reference and channel.
     pub fn apply(&self, world: &mut World) {
+        self.apply_layers(world, false);
+    }
+
+    fn apply_layers(&self, world: &mut World, require_resident: bool) -> bool {
         let mut edits = Vec::new();
-        visit(world, |entity, refs, mesh| {
+        for (entity, refs, mesh) in rows(world).into_iter().flatten() {
             let current = MaterialMap::ALL.map(|map| map.layer(mesh));
             let mut next = current;
             for map in MaterialMap::ALL {
                 if let Some(key) = refs.get_map(map) {
-                    next[map.slot()] = self.layers.get(key).map_or(0, |slots| slots[map.slot()]);
+                    let slot = map.slot();
+                    let layer = self.layers.get(key).map_or(0, |slots| slots[slot]);
+                    // A cold slot can fail to load. Publish no edits until it resolves.
+                    if layer == 0 && require_resident { return false; }
+                    next[slot] = layer;
                 }
             }
             if current != next { edits.push((entity, next)); }
-        });
+        }
         for (entity, next) in edits {
             if let Some(mut mesh) = world.get_mut::<MeshRenderer>(entity) {
                 for map in MaterialMap::ALL {
@@ -123,25 +144,74 @@ impl Bindings {
                 }
             }
         }
+        true
+    }
+
+    fn sync_with(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>) -> Result<(), String> {
+        if self.is_current(project, renderer.project_texture_generation()) && self.apply_layers(world, true) { return Ok(()); }
+        self.prepare(world, renderer, project, index)?;
+        self.apply(world);
+        Ok(())
     }
 
     pub fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path) -> Result<(), String> {
-        self.stage(world, renderer, project)?;
-        self.apply(world);
-        Ok(())
+        self.sync_with(world, renderer, project, None)
     }
 
     /// Mounted packages must never fall back to the developer's source directory.
     pub fn sync_index(&mut self, world: &mut World, renderer: &mut SceneRenderer, index: &Index) -> Result<(), String> {
-        self.prepare(world, renderer, Path::new(""), Some(index))?;
-        self.apply(world);
-        Ok(())
+        self.sync_with(world, renderer, Path::new(""), Some(index))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn texture_index_requires_authored_map_on_mesh() {
+        let mut world = World::new();
+        let source = MeshTextureRef { guid: None, path: "assets/example.png".into() };
+        let refs = MeshTextureRefs { base: Some(source), ..Default::default() };
+        let entity = world.spawn(refs.clone()).id();
+        assert!(!has_references(&world));
+        world.entity_mut(entity).insert(MeshRenderer::default());
+        assert!(has_references(&world));
+        world.entity_mut(entity).insert(MeshTextureRefs::default());
+        assert!(!has_references(&world));
+        world.entity_mut(entity).insert(refs);
+        assert!(has_references(&world));
+        assert!(world.despawn(entity));
+        assert!(!has_references(&world));
+    }
+
+    #[test]
+    fn resident_mesh_textures_do_not_publish_partial_edits() {
+        let mut world = World::new();
+        let source = MeshTextureRef { guid: None, path: "assets/both.png".into() };
+        let mut bindings = Bindings::default();
+        bindings.layers.insert(source.clone(), [13, 0, 0, 0]);
+        let first = world.spawn((MeshRenderer::default(), MeshTextureRefs { base: Some(source.clone()), ..Default::default() })).id();
+        let second = world.spawn((MeshRenderer::default(), MeshTextureRefs { normal: Some(source.clone()), ..Default::default() })).id();
+        let layers = |world: &World, entity| {
+            let mesh = world.get::<MeshRenderer>(entity).unwrap();
+            [mesh.albedo_tex, mesh.normal_tex]
+        };
+        let old = layers(&world, first);
+        assert!(!bindings.apply_layers(&mut world, true));
+        assert_eq!(layers(&world, first), old);
+        assert_eq!(layers(&world, second), old);
+
+        bindings.layers.insert(source.clone(), [13, 7, 0, 0]);
+        assert!(bindings.apply_layers(&mut world, true));
+        assert_eq!(layers(&world, first), [13, old[1]]);
+        assert_eq!(layers(&world, second), [old[0], 7]);
+
+        assert!(world.despawn(first));
+        world.entity_mut(second).insert(MeshTextureRefs { base: Some(source), ..Default::default() });
+        assert!(bindings.apply_layers(&mut world, true));
+        assert_eq!(layers(&world, second), [13, 7]);
+    }
 
     #[test]
     fn mesh_texture_bindings_use_identity_and_channel_not_scratch_entity_or_old_layer() {

@@ -2,7 +2,7 @@
 use crate::{MaterialMap, MaterialMaps, SceneAsset, TextureReference};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
-use me_ecs::World;
+use me_ecs::{QueryState, World, bevy_ecs::{archetype::ArchetypeGeneration, entity_disabling::{DefaultQueryFilters, Disabled}, world::WorldId}};
 use me_render::{MeshRenderer, SceneRenderer};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Weak, time::SystemTime};
 
@@ -10,6 +10,7 @@ use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Weak, time::Sys
 mod cold;
 
 type GuidIndex = HashMap<AssetGuid, Option<PathBuf>>;
+type MaterialQuery = QueryState<(&'static MaterialMaps, &'static mut MeshRenderer)>;
 
 #[derive(PartialEq, Eq, Clone, Copy, Hash)]
 struct Stamp { guid: Option<AssetGuid>, bytes: u64, modified: Option<SystemTime> }
@@ -28,6 +29,7 @@ pub struct ProjectTextures {
     sources: HashMap<TextureReference, Result<Source, String>>,
     layers: [HashMap<PathBuf, (Stamp, u32)>; 4],
     bindings: [HashMap<TextureReference, u32>; 4],
+    material_query: Option<((WorldId, ArchetypeGeneration), MaterialQuery)>,
 }
 
 pub fn texture_extension(ext: &str) -> bool { matches!(ext, "png" | "jpg" | "jpeg" | "webp" | "tga") }
@@ -198,7 +200,13 @@ impl ProjectTextures {
         if _prepare && self.sources.is_empty() && self.layers.iter().all(HashMap::is_empty) && self.bindings.iter().all(HashMap::is_empty) {
             cold::prepare(self, world, project, renderer, &mut warnings);
         }
-        for (maps, mut mesh) in world.query::<(&MaterialMaps, &mut MeshRenderer)>().iter_mut(world) {
+        // Keep fresh-query order when new archetypes can change cold layer assignment.
+        let query_key = (world.id(), world.archetypes().generation());
+        let cacheable = world.get_resource::<DefaultQueryFilters>()
+            .is_some_and(|filters| filters.disabling_ids().eq(world.component_id::<Disabled>()));
+        let mut query = self.material_query.take().filter(|(key, _)| cacheable && *key == query_key)
+            .map_or_else(|| world.query(), |(_, query)| query);
+        for (maps, mut mesh) in query.iter_mut(world) {
             for map in MaterialMap::ALL {
                 let Some(reference) = maps.get_map(map).filter(|reference| select(map, reference)) else { continue; };
                 let layer = if let Some(&layer) = self.bindings[map as usize].get(reference) { layer } else {
@@ -207,6 +215,7 @@ impl ProjectTextures {
                 if map.layer(&mesh) != layer { map.set(&mut mesh, layer); changed = true; }
             }
         }
+        if cacheable { self.material_query = Some((query_key, query)); }
         (changed, warnings)
     }
 }

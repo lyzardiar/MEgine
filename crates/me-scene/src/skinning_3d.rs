@@ -95,6 +95,7 @@ struct Model {
     cooked: Result<Arc<CookedGltfModel>, String>,
     gpu: Option<(u32, bool)>,
     checked_static_pass: u64,
+    deferred_static_pass: u64,
 }
 
 type IssueKey = (u64, Option<AssetGuid>, String);
@@ -164,7 +165,7 @@ pub fn stage_gltf_import(world: &mut World, project: &Path, source: &ModelSource
     let key = mesh_key(source, skin_index);
     if assets.models.get(&key).is_some_and(|entry| entry.source.path == source.path && entry.cooked.as_ref().is_ok_and(|model| Arc::ptr_eq(model, &cooked))) { return; }
     assets.index = None;
-    assets.models.insert(key, Model { source: source.clone(), cooked: Ok(cooked), gpu: None, checked_static_pass: 0 });
+    assets.models.insert(key, Model { source: source.clone(), cooked: Ok(cooked), gpu: None, checked_static_pass: 0, deferred_static_pass: 0 });
 }
 
 pub fn imported_skin_binding(source: &ModelSource, skin_index: u32, model: &CookedGltfModel) -> Option<SerializedSkinnedMesh3D> {
@@ -225,7 +226,7 @@ pub fn reimport_skinning_model(world: &mut World, project: &Path, renderer: &mut
     let name = source.path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("Model");
     let meshes = renderer.reimport_model_geometry(&models, name, &source.relative)?;
     let models = models.into_iter().zip(meshes).map(|((key, cooked), id)| {
-        (key, Model { source: source.clone(), cooked: Ok(cooked), gpu: Some((id, false)), checked_static_pass: 0 })
+        (key, Model { source: source.clone(), cooked: Ok(cooked), gpu: Some((id, false)), checked_static_pass: 0, deferred_static_pass: 0 })
     });
     let mut assets = world.resource_mut::<Assets>();
     assets.index = None;
@@ -277,7 +278,7 @@ impl Assets {
                 let key = mesh_key(&source, 0);
                 let model = self.models.entry(key.clone()).or_insert_with(|| {
                     let cooked = cook(&source, &self.project, 0, false);
-                    Model { source: source.clone(), cooked, gpu: None, checked_static_pass: 0 }
+                    Model { source: source.clone(), cooked, gpu: None, checked_static_pass: 0, deferred_static_pass: 0 }
                 });
                 let resolved = StaticMesh3D { model_guid: source.guid.or(binding.model_guid), model_path: source.relative };
                 assembly.binding.model_guid = resolved.model_guid;
@@ -313,7 +314,7 @@ impl Assets {
                 let key = mesh_key(&source, binding.skin_index);
                 let model = self.models.entry(key.clone()).or_insert_with(|| {
                     let cooked = cook(&source, &self.project, binding.skin_index, false);
-                    Model { source: source.clone(), cooked, gpu: None, checked_static_pass: 0 }
+                    Model { source: source.clone(), cooked, gpu: None, checked_static_pass: 0, deferred_static_pass: 0 }
                 });
                 binding.model_guid = source.guid.or(binding.model_guid);
                 binding.model_path = source.relative;
