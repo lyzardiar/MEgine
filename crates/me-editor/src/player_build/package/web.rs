@@ -2,7 +2,7 @@
 use super::{ProjectSceneEntry, SINGLE_JS_FILE, WEB_BINDINGS, WEB_WASM, artifact};
 use base64::{engine::general_purpose::STANDARD, read::DecoderReader};
 use me_project::{contained_file, web_bundle::{self, hdr, host, manifest::{WebFileEntry, WebManifest}}};
-use std::{fs::{self, File}, io::{self, BufRead, BufReader, Read}, path::{Path, PathBuf}};
+use std::{borrow::Cow, collections::HashMap, fs::{self, File}, io::{self, BufRead, BufReader, Read}, path::{Path, PathBuf}};
 
 pub(super) fn verify(root: &Path, single: bool, profile: &str, expected: &[ProjectSceneEntry]) -> Result<PathBuf, String> {
     let path = root.join(SINGLE_JS_FILE);
@@ -50,6 +50,9 @@ pub(super) fn verify(root: &Path, single: bool, profile: &str, expected: &[Proje
 #[serde(untagged)]
 enum Codec<'a> { Gzip(bool), Transform(&'a str) }
 
+#[derive(serde::Deserialize)]
+struct Encoded<'a>(#[serde(borrow)] Codec<'a>, #[serde(borrow)] Cow<'a, str>);
+
 fn verify_module(path: &Path, manifest: &WebManifest) -> Result<(), String> {
     let mut rows = Rows { source: BufReader::new(File::open(path).map_err(|e| e.to_string())?), line: String::new() };
     rows.next(256)?;
@@ -57,12 +60,21 @@ fn verify_module(path: &Path, manifest: &WebManifest) -> Result<(), String> {
     for expected in host::single_preamble(serde_json::to_string).map_err(|e| e.to_string())?.split_inclusive('\n') {
         if rows.next(expected.len() as u64)? != expected { return Err("Incorrect Single JS host.".into()); }
     }
+    let mut entities: HashMap<&str, &WebFileEntry> = HashMap::new();
     for file in &manifest.files {
         // Compressed entries are always smaller. Borrow the base64 text, then stream decoded bytes into the digest.
         let limit = file.bytes.saturating_mul(2).saturating_add(6 * file.path.len() as u64 + 64);
         let row = rows.next(limit)?.strip_suffix(",\n").ok_or("Missing Single JS file entry.")?;
-        let (path, (codec, data)): (String, (Codec, &str)) = serde_json::from_str(row).map_err(|e| format!("{}: {e}", file.path))?;
+        let (path, Encoded(codec, data)): (String, Encoded<'_>) = serde_json::from_str(row).map_err(|e| format!("{}: {e}", file.path))?;
         if path != file.path { return Err(format!("Expected Web module file: {}", file.path)); }
+        let kind = web_bundle::single_ref_kind(file);
+        if let Codec::Transform(web_bundle::SINGLE_REF_CODEC) = codec {
+            let valid = kind.is_some() && entities.get(&*data).is_some_and(|source| {
+                web_bundle::single_ref_kind(source) == kind && source.bytes == file.bytes && source.blake3 == file.blake3
+            });
+            if !valid { return Err(format!("Invalid Single JS file reference: {path}")); }
+            continue;
+        }
         let decoded = DecoderReader::new(data.as_bytes(), &STANDARD);
         match codec {
             Codec::Gzip(false) => verify_bytes(file, decoded)?,
@@ -75,6 +87,7 @@ fn verify_module(path: &Path, manifest: &WebManifest) -> Result<(), String> {
             }
             _ => return Err(format!("Unsupported Single JS encoding: {path}")),
         }
+        if kind.is_some() { entities.insert(&file.path, file); }
     }
     if rows.next(64)? != "]);\n" { return Err("Unexpected Single JS file entry.".into()); }
     let mut loader = String::new();
@@ -116,5 +129,63 @@ impl Rows {
         self.source.by_ref().take(limit).read_line(&mut self.line).map_err(|e| e.to_string())?;
         if !self.line.ends_with('\n') { return Err("Incomplete Single JS package.".into()); }
         Ok(&self.line)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use base64::Engine;
+    use serde_json::{Value, json};
+
+    fn verify_rows(entries: &[(&str, &[u8], Value)]) -> Result<(), String> {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let path = stage.path().join("package.js");
+        let mut module = web_bundle::begin("\"{}\"");
+        module.push_str(&host::single_preamble(serde_json::to_string).unwrap());
+        let files: Vec<_> = entries.iter().enumerate().map(|(index, &(name, bytes, ref payload))| {
+            module.push_str(&format!("{},\n", json!([name, payload])));
+            WebFileEntry { path: name.into(), bytes: bytes.len() as u64, blake3: blake3::hash(bytes).to_hex().to_string(),
+                required: index != 0, vfs: !name.starts_with("pkg/") }
+        }).collect();
+        module.push_str("]);\n");
+        module.push_str(host::LOADER);
+        fs::write(&path, module).unwrap();
+        let manifest = WebManifest {
+            schema_version: 1, project_name: String::new(), engine_version: String::new(), build_id: String::new(),
+            target: "web-wasm".into(), graphics_api: "webgpu".into(), startup_scene: String::new(), startup_build_index: None, script_entry: None,
+            total_bytes: files.iter().map(|file| file.bytes).sum(), required_bytes: files.iter().filter(|file| file.required).map(|file| file.bytes).sum(),
+            scenes: Vec::new(), files, font_payload: Default::default(),
+        };
+        verify_module(&path, &manifest)
+    }
+
+    #[test]
+    fn single_js_references_require_a_matching_verified_entity() {
+        let bytes = [42; 1024];
+        let different = [43; 1024];
+        let first = "assets/a\"quoted.albedo";
+        let second = "assets/b.albedo";
+        let third = "assets/c.albedo";
+        let entity = json!([false, STANDARD.encode(bytes)]);
+        let reference = |path| json!([web_bundle::SINGLE_REF_CODEC, path]);
+        let verified = (first, bytes.as_slice(), entity.clone());
+        let alias = (second, bytes.as_slice(), reference(first));
+        assert!(verify_rows(&[verified.clone(), alias.clone()]).is_ok());
+
+        for (name, contents, source) in [
+            (second, different.as_slice(), first), (second, &bytes[..512], first), (second, bytes.as_slice(), "assets/missing.albedo"),
+            (second, bytes.as_slice(), second), ("assets/b.environment.rgba16f", bytes.as_slice(), first),
+            ("assets/b.mscene.bin", bytes.as_slice(), first), ("pkg/b.js", bytes.as_slice(), first),
+        ] {
+            let result = verify_rows(&[verified.clone(), (name, contents, reference(source))]);
+            assert_eq!(result.unwrap_err(), format!("Invalid Single JS file reference: {name}"));
+        }
+        let chain = verify_rows(&[verified.clone(), alias.clone(), (third, &bytes, reference(second))]);
+        assert_eq!(chain.unwrap_err(), format!("Invalid Single JS file reference: {third}"));
+        let forward = verify_rows(&[(first, &bytes, reference(second)), (second, &bytes, entity)]);
+        assert_eq!(forward.unwrap_err(), format!("Invalid Single JS file reference: {first}"));
+        let corrupt = verify_rows(&[(first, &bytes, json!([false, STANDARD.encode(different)])), alias]);
+        assert_eq!(corrupt.unwrap_err(), format!("Invalid Web asset: {first}"));
     }
 }

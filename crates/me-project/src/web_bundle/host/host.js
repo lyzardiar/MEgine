@@ -73,9 +73,10 @@ async function fetchFile(file, signal) {
     const detail = { asset_path: file.path, url };
     let type;
     let bytes;
+    let actualBytes;
     try {
         if (embedded) {
-            bytes = await embedded.read(file.path, signal);
+            bytes = await embedded.read(file.path, signal, file.bytes);
             if (file.path === wasmPath) type = 'application/wasm';
         } else {
             const response = await fetch(url, { signal, cache: 'no-cache', redirect: 'error' });
@@ -85,12 +86,14 @@ async function fetchFile(file, signal) {
             type = response.headers.get('Content-Type');
         }
     } catch (error) {
-        throw problem('AssetMissing', 'asset_preload', String(error), detail);
+        if (!embedded || !byteCount(error?.actualBytes)) throw problem('AssetMissing', 'asset_preload', String(error), detail);
+        actualBytes = error.actualBytes;
     }
-    if (bytes.length !== file.bytes) {
+    actualBytes ??= bytes.length;
+    if (actualBytes !== file.bytes) {
         throw problem('AssetIntegrityMismatch', 'asset_preload', 'Byte length differs for ' + file.path, {
-            ...detail, expected_hash: file.blake3, actual_hash: 'length:' + bytes.length,
-            expected_bytes: file.bytes, actual_bytes: bytes.length,
+            ...detail, expected_hash: file.blake3, actual_hash: 'length:' + actualBytes,
+            expected_bytes: file.bytes, actual_bytes: actualBytes,
         });
     }
     return { bytes, type };

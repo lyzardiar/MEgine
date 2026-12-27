@@ -4,7 +4,7 @@ use crate::toolchain_check::BINDINGS_WASM;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::GzEncoder};
 use me_project::{ProjectError, StagingDir, web_bundle};
-use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
+use std::{collections::HashMap, fs, io::{self, Write}, path::{Path, PathBuf}};
 
 pub(super) fn revision(path: &Path) -> io::Result<Option<blake3::Hash>> {
     match web_bundle::inspect(path) {
@@ -35,12 +35,22 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
     let quote = |s: &str| serde_json::to_string(s).map_err(WebBuildError::io);
     let mut js = web_bundle::begin(&quote(manifest)?);
     js.push_str(&web_bundle::host::single_preamble(quote)?);
-    for file in index.files {
+    let mut entities: HashMap<_, (&str, usize)> = HashMap::new();
+    for file in &index.files {
         let relative = me_project::relative_path(Path::new(&file.path)).map_err(WebBuildError::io)?;
         let path = crate::font_pack::regular_source(stage, &relative)?.ok_or_else(|| WebBuildError::io(format!("missing staged asset {}", file.path)))?;
         let raw = fs::read(path).map_err(WebBuildError::io)?;
         if raw.len() as u64 != file.bytes || blake3::hash(&raw).to_hex().as_str() != file.blake3 {
             return Err(WebBuildError::io(format!("staged asset changed: {}", file.path)));
+        }
+        let key = web_bundle::single_ref_kind(file).map(|kind| (file.blake3.as_str(), file.bytes, kind));
+        let path = quote(&file.path)?;
+        if let Some(&(source, inline_len)) = key.and_then(|key| entities.get(&key)) {
+            let reference = format!(r#"["{}",{}]"#, web_bundle::SINGLE_REF_CODEC, quote(source)?);
+            if reference.len() + 64 <= inline_len {
+                js.push_str(&format!("[{path},{reference}],\n"));
+                continue;
+            }
         }
         // Independent streams keep deferred scenes compressed until the player asks for them.
         let gzip = if raw.len() >= 512 {
@@ -57,7 +67,11 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
                 (quote(web_bundle::hdr::CODEC)?, encoded),
             _ => (codec.to_owned(), bytes),
         };
-        js.push_str(&format!("[{},[{},\"", quote(&file.path)?, codec));
+        if let Some(key) = key {
+            let inline_len = codec.len() + bytes.len().div_ceil(3) * 4 + 5;
+            entities.entry(key).or_insert((file.path.as_str(), inline_len));
+        }
+        js.push_str(&format!("[{path},[{codec},\""));
         STANDARD.encode_string(bytes, &mut js);
         js.push_str("\"]],\n");
     }
@@ -71,4 +85,42 @@ fn gzip_bytes(bytes: &[u8], compression: Compression) -> Result<Vec<u8>, WebBuil
     let mut encoder = GzEncoder::new(Vec::new(), compression);
     encoder.write_all(bytes).map_err(WebBuildError::io)?;
     encoder.finish().map_err(WebBuildError::io)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn single_js_reuses_large_entities_and_checks_every_staged_copy() {
+        let stage = StagingDir::new(&std::env::temp_dir()).unwrap();
+        fs::create_dir(stage.path().join("assets")).unwrap();
+        let paths = [
+            "assets/a.albedo", "assets/b.albedo", "assets/c.environment.rgba16f", "assets/d.environment.rgba16f",
+            "assets/e.albedo", "assets/f.albedo",
+        ];
+        let large: Vec<u8> = (0..=255).cycle().take(4096).collect();
+        let small = [0; 512];
+        let mut files = Vec::new();
+        let mut total = 0;
+        for (index, path) in paths.iter().enumerate() {
+            let bytes = if index < 4 { &large[..] } else { &small[..] };
+            fs::write(stage.path().join(path), bytes).unwrap();
+            files.push(json!({"path": path, "bytes": bytes.len(), "blake3": blake3::hash(bytes).to_hex().as_str(), "required": index != 0, "vfs": true}));
+            total += bytes.len();
+        }
+        let manifest = json!({
+            "schema_version": 1, "project_name": "Duplicate assets", "engine_version": "test", "build_id": "test",
+            "target": "web-wasm", "graphics_api": "webgpu", "startup_scene": paths[1],
+            "total_bytes": total, "required_bytes": total - large.len(), "scenes": [], "files": files,
+        }).to_string();
+        let js = encode(stage.path(), &manifest, Profile::Debug).unwrap();
+        assert!(js.contains(r#"["assets/b.albedo",["ref","assets/a.albedo"]],"#));
+        assert!(js.contains(r#"["assets/d.environment.rgba16f",["ref","assets/c.environment.rgba16f"]],"#));
+        assert_eq!(js.lines().filter(|line| line.contains(r#",["ref","#)).count(), 2);
+
+        fs::write(stage.path().join(paths[1]), vec![0; large.len()]).unwrap();
+        assert!(encode(stage.path(), &manifest, Profile::Debug).is_err());
+    }
 }

@@ -22,7 +22,7 @@ const toUrl = (path) => new URL(path.split('/').map(encodeURIComponent).join('/'
 const encoder = new TextEncoder();
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function rig(embedded, rejected) {
+function rig(embedded, rejected, wrongLength) {
     const quote = (path, relative) => JSON.stringify(embedded ? '@mengine/' + path : relative);
     const sources = new Map([
         [main, [
@@ -112,7 +112,12 @@ function rig(embedded, rejected) {
         },
         __MENGINE_LAUNCH_REPORT__: { session_id: 'session' },
         __MENGINE_WEB_HOST__: {
-            embedded: embedded ? { params: '', manifest, read, signal: lifecycle.signal } : undefined,
+            embedded: embedded ? { params: '', manifest, async read(path, signal, expectedBytes) {
+                assert(signal instanceof AbortSignal);
+                assert.equal(expectedBytes, payloads.get(path).length);
+                if (path === wrongLength) throw Object.assign(new RangeError(), { actualBytes: expectedBytes + 1 });
+                return read(path);
+            }, signal: lifecycle.signal } : undefined,
             publish(value) { capture.push(value); if (value.status) finish(value); },
             progress() {},
             deferred() {},
@@ -194,6 +199,18 @@ test('verification failure frees the staged mount and every module Blob', { time
     assert.equal(run.revoked.size, 4);
 });
 
+test('embedded decoded length mismatch reports integrity details', { timeout: 2000 }, async () => {
+    const run = rig(true, undefined, wasm);
+    const result = await run.done;
+    assert.equal(result.status, 'Failed');
+    assert.equal(result.error_code, 'AssetIntegrityMismatch');
+    assert.equal(result.failed_asset, wasm);
+    assert.equal(result.error_detail.expected_bytes, 4);
+    assert.equal(result.error_detail.actual_bytes, 5);
+    assert.equal(result.error_detail.actual_hash, 'length:5');
+    assert.equal(run.urls.size, 0);
+});
+
 test('embedded pool retains 8-file and 64 MiB caps and permits one oversized read', { timeout: 2000 }, async () => {
     const run = rig(true);
     await run.done;
@@ -251,7 +268,11 @@ test('single JS mounts a classic host and aborts its payload before removing the
     const ctx = vm.createContext({
         AbortController, DOMException, URL: TestURL, URLSearchParams, Blob, location: new URL(base), Uint8Array, atob,
         ReadableStream, DecompressionStream, Response, container, html: '<canvas/>', runtime: 'fixture', manifest: '{}',
-        files: new Map([['file', [true, gzipSync(raw).toString('base64')]]]),
+        files: new Map([
+            ['file', [true, gzipSync(raw).toString('base64')]], ['copy', ['ref', 'file']],
+            ['chain', ['ref', 'copy']], ['missing', ['ref', 'absent']], ['loop', ['ref', 'loop']],
+            ['scene.mscene.bin', ['ref', 'file']], ['sky.environment.rgba16f', ['ref', 'file']],
+        ]),
     });
     const mod = new vm.SourceTextModule(single, { context: ctx });
     await mod.link(() => { throw new Error('unexpected dependency'); });
@@ -262,10 +283,18 @@ test('single JS mounts a classic host and aborts its payload before removing the
     assert.notEqual(inside[0].type, 'module');
     const { signal, read } = child.__MENGINE_SINGLE__;
     signal.addEventListener('abort', () => order.push('abort'));
-    assert.deepEqual(await read('file', signal), raw);
+    const [original, copy] = await Promise.all(['file', 'copy'].map(path => read(path, signal, raw.length)));
+    assert.deepEqual(original, raw);
+    assert.deepEqual(copy, raw);
+    assert.notEqual(original.buffer, copy.buffer);
+    for (const path of ['chain', 'missing', 'loop', 'scene.mscene.bin', 'sky.environment.rgba16f']) {
+        await assert.rejects(read(path, signal, raw.length), /Invalid embedded file reference/);
+    }
+    await assert.rejects(read('file', signal, raw.length - 1), { actualBytes: raw.length });
+    await assert.rejects(read('file', signal, raw.length + 1), { actualBytes: raw.length });
     mounted.destroy();
     await ready;
-    await assert.rejects(read('file', signal), { name: 'AbortError' });
+    await assert.rejects(read('file', signal, raw.length), { name: 'AbortError' });
     assert.deepEqual(order, ['abort', 'remove']);
     assert.deepEqual(release, ['blob:https://example.test/bootstrap']);
 });

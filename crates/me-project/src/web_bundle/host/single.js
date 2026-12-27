@@ -19,10 +19,18 @@ function decodeHdr(bytes) {
     }
 }
 
-async function read(path, signal) {
+async function read(path, signal, expectedBytes) {
     signal?.throwIfAborted();
-    const entry = files.get(path);
+    let entry = files.get(path);
     if (!entry) throw new Error('Missing embedded file ' + path);
+    if (entry[0] === 'ref') {
+        const source = entry[1];
+        entry = typeof source === 'string' && files.get(source);
+        if (!entry || entry[0] === 'ref' || [path, source].some(name => name.startsWith('pkg/') || name.endsWith('.mscene.bin'))
+            || source.endsWith('.environment.rgba16f') !== path.endsWith('.environment.rgba16f')) {
+            throw new Error('Invalid embedded file reference ' + path);
+        }
+    }
     const [codec, data] = entry;
     const hdr = codec === 'hdr-rgba16f-delta';
     if (hdr ? !path.endsWith('.environment.rgba16f') : codec !== true && codec !== false) throw new Error('Invalid embedded file codec ' + path);
@@ -36,15 +44,42 @@ async function read(path, signal) {
     if (codec === false) return bytes;
     // Stream views of the decoded buffer without copying it into a Blob.
     let offset = 0;
-    const stream = new ReadableStream({
+    const source = new ReadableStream({
         pull(controller) {
             const end = Math.min(offset + 64 * 1024, bytes.length);
             controller.enqueue(bytes.subarray(offset, end));
             offset = end;
             if (offset === bytes.length) controller.close();
         },
-    }).pipeThrough(new DecompressionStream('gzip'), { signal });
-    const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+    });
+    const inflater = new DecompressionStream('gzip');
+    // Read errors are reported by the inflater. Retain the pipe promise for cleanup.
+    const piping = source.pipeTo(inflater.writable, { signal }).catch(() => {});
+    const reader = inflater.readable.getReader();
+    const invalidLength = (actualBytes) => Object.assign(new RangeError('Embedded file length differs from the manifest'), { actualBytes });
+    let raw;
+    let written = 0;
+    let done = false;
+    try {
+        while (true) {
+            const entry = await reader.read();
+            signal?.throwIfAborted();
+            if (entry.done) { done = true; break; }
+            const end = written + entry.value.length;
+            if (end > expectedBytes) throw invalidLength(end);
+            raw ??= new Uint8Array(expectedBytes);
+            raw.set(entry.value, written);
+            written = end;
+        }
+        if (written !== expectedBytes) throw invalidLength(written);
+    } finally {
+        if (!done) await reader.cancel(signal?.reason).catch(() => {});
+        reader.releaseLock();
+        await piping;
+        // Cancelling the inflater can settle the pipe before the source closes.
+        if (!done) await source.cancel(signal?.reason).catch(() => {});
+    }
+    raw ??= new Uint8Array(0);
     if (hdr) decodeHdr(raw);
     return raw;
 }

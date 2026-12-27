@@ -9,6 +9,15 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, unix))]
 use std::io::{self, BufRead, BufReader, Read};
 
+/// A Single JS row can reuse an earlier entity's encoded payload by its manifest path.
+pub const SINGLE_REF_CODEC: &str = "ref";
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn single_ref_kind(file: &manifest::WebFileEntry) -> Option<bool> {
+    // The editor validates Wasm modules, their bindings, and binary scenes by path.
+    (file.bytes >= 512 && file.vfs && !file.path.ends_with(".mscene.bin")).then(|| hdr::is_entry(&file.path))
+}
+
 const MAGIC: &str = "// MEngine Web bundle v1 ";
 const HEADER: usize = MAGIC.len() + 64 + 1;
 const PREFIX: &str = "const manifest = ";
