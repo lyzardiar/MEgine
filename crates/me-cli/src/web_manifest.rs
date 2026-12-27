@@ -4,10 +4,12 @@ use crate::{font_pack::FontPack, package_scenes::{is_scene, read_scene}, toolcha
 use me_asset::{AssetMeta, ImporterKind};
 use crate::navmesh_pack::NavMeshPack;
 use me_base::AssetGuid;
-use me_project::web_bundle::scene_archive as bundle_path;
-use me_project::{ENGINE_VERSION, PROJECT_FILE, Project, ProjectManifest, SCHEMA_VERSION, contained_file, relative_path};
+use me_project::web_bundle::{PROJECT_ENVIRONMENT_KEY, STATIC_MESH_DIR, scene_archive as bundle_path, static_mesh_key};
+use me_project::{ENGINE_VERSION, PROJECT_FILE, Project, ProjectEnvironmentSettings, ProjectManifest, SCHEMA_VERSION, contained_file, relative_path};
 use serde::Serialize;
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
+
+type EnvironmentPayload = (me_render::SceneEnvironment, Option<Vec<u8>>);
 
 struct SelectedScene {
     path: PathBuf,
@@ -15,8 +17,28 @@ struct SelectedScene {
     build_index: Option<u32>,
     asset: me_scene::SceneAsset,
     sidecar: Vec<u8>,
-    environment: Option<(me_render::SceneEnvironment, Option<Vec<u8>>)>,
+    environment: Option<EnvironmentPayload>,
     rewritten: bool,
+}
+
+impl SelectedScene {
+    // Only cooked geometry, its embedded Base map and the project environment are scene-local.
+    // Script-addressable textures and other global assets keep their original startup policy.
+    fn web_payloads(&self) -> Result<BTreeSet<String>, WebBuildError> {
+        let mut paths = BTreeSet::new();
+        if self.environment.is_none() {
+            paths.extend(["json", "rgba16f"].map(|ext| format!("{PROJECT_ENVIRONMENT_KEY}.environment.{ext}")));
+        }
+        for row in &self.asset.entities {
+            let Some(model) = &row.static_mesh_3d else { continue };
+            let Some(key) = static_mesh_key(&model.model_path, model.model_guid).map_err(path_error)? else { continue };
+            paths.insert(format!("{STATIC_MESH_DIR}/{key}.mcook"));
+            if row.mesh.as_ref().is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
+                paths.insert(format!("{STATIC_MESH_DIR}/{key}.albedo"));
+            }
+        }
+        Ok(paths)
+    }
 }
 
 pub(crate) struct ScenePlan {
@@ -24,6 +46,7 @@ pub(crate) struct ScenePlan {
     project: ProjectManifest,
     scenes: Vec<SelectedScene>,
     startup: PathBuf,
+    project_environment: Option<EnvironmentPayload>,
     navigation: NavMeshPack,
     pub(crate) materials: crate::physics_material_pack::PhysicsMaterialPack,
 }
@@ -108,7 +131,8 @@ impl ScenePlan {
                 .map_err(path_error)? && is_scene(&scene.path, ".mscene.bin");
             scene.rewritten |= materials.bind_scene(root, &scene.path, &mut scene.asset, &mut material_index).map_err(path_error)?;
         }
-        Ok(Self { inputs: inputs.to_owned(), project, scenes, startup, navigation, materials })
+        let project_environment = if !android && scenes.iter().any(|scene| scene.environment.is_none()) { load_project_environment(inputs) } else { None };
+        Ok(Self { inputs: inputs.to_owned(), project, scenes, startup, project_environment, navigation, materials })
     }
 
     pub(crate) fn records(&self) -> impl Iterator<Item = (&Path, &me_scene::SceneAsset)> { self.scenes.iter().map(|scene| (scene.path.as_path(), &scene.asset)) }
@@ -165,14 +189,7 @@ impl ScenePlan {
                 me_scene::save_scene_bin(&target, &scene.asset).map_err(scene_error)?;
             }
             fs::write(AssetMeta::sidecar_path(&target), &scene.sidecar).map_err(WebBuildError::io)?;
-            if let Some((settings, hdr)) = &scene.environment {
-                let archive = slash(&archived);
-                let data = serde_json::to_vec(settings).map_err(WebBuildError::io)?;
-                fs::write(stage.join(format!("{archive}.environment.json")), data).map_err(WebBuildError::io)?;
-                if let Some(hdr) = hdr {
-                    fs::write(stage.join(format!("{archive}.environment.rgba16f")), hdr).map_err(WebBuildError::io)?;
-                }
-            }
+            if let Some(environment) = &scene.environment { write_environment(stage, &slash(&archived), environment)?; }
             if profile == Profile::Debug && archived != scene.path {
                 let debug_source = stage.join(&scene.path);
                 if scene.rewritten && is_scene(&scene.path, ".mscene.ron") { me_scene::save_scene_ron(&debug_source, &scene.asset).map_err(scene_error)?; }
@@ -180,6 +197,7 @@ impl ScenePlan {
                 fs::write(AssetMeta::sidecar_path(&debug_source), &scene.sidecar).map_err(WebBuildError::io)?;
             }
         }
+        if let Some(environment) = &self.project_environment { write_environment(stage, PROJECT_ENVIRONMENT_KEY, environment)?; }
         self.materials.publish(&stage.join("Library/Cache")).map_err(WebBuildError::io)?;
         self.navigation.stage(stage).map_err(WebBuildError::io)?;
         self.project.startup_scene = slash(&bundle_path(&self.startup));
@@ -203,6 +221,21 @@ impl ScenePlan {
         }
         let mut files = BTreeMap::new();
         collect_files(stage, stage, fonts, &deferred, &mut files).map_err(WebBuildError::io)?;
+        let mut preload = BTreeMap::new();
+        if self.scenes.len() > 1 {
+            let startup = self.scenes.iter().find(|scene| scene.path == self.startup).expect("validated startup scene").web_payloads()?;
+            for scene in self.scenes.iter().filter(|scene| scene.path != self.startup) {
+                let mut extra = Vec::new();
+                for path in scene.web_payloads()? {
+                    // Optional maps may not be present. A shared startup file must remain required.
+                    if !startup.contains(&path) && let Some(file) = files.get_mut(&path) {
+                        file.required = false;
+                        extra.push(path);
+                    }
+                }
+                if !extra.is_empty() { preload.insert(&scene.path, extra); }
+            }
+        }
         let file = |path: &str| files.get(path).ok_or_else(|| WebBuildError::io(format!("missing staged manifest file {path}")));
         for source in animation_sources {
             for path in [source.clone(), slash(&AssetMeta::sidecar_path(Path::new(source)))] {
@@ -214,12 +247,14 @@ impl ScenePlan {
         for scene in self.scenes.iter().filter(|scene| scene.build_index.is_some()) {
             let source_path = slash(&scene.path);
             let bundle_path = slash(&bundle_path(&scene.path));
-            let entry = file(&bundle_path)?;
-            scenes.push(serde_json::json!({
+            let archive = file(&bundle_path)?;
+            let mut entry = serde_json::json!({
                 "build_index": scene.build_index, "guid": scene.guid.to_string(),
                 "short_name": scene.path.file_name().and_then(|name| name.to_str()).unwrap_or_default().split(".mscene").next().unwrap_or_default(),
-                "source_path": source_path, "bundle_path": bundle_path, "bytes": entry.bytes, "blake3": entry.blake3,
-            }));
+                "source_path": source_path, "bundle_path": bundle_path, "bytes": archive.bytes, "blake3": archive.blake3,
+            });
+            if let Some(paths) = preload.remove(&scene.path) { entry["preload"] = serde_json::json!(paths); }
+            scenes.push(entry);
         }
         let wasm = file(BINDINGS_WASM)?;
         file(BINDINGS_JS)?;
@@ -247,6 +282,23 @@ impl ScenePlan {
         fs::write(&path, serde_json::to_vec_pretty(&index).map_err(WebBuildError::io)?).map_err(WebBuildError::io)?;
         Ok(path)
     }
+}
+
+fn write_environment(stage: &Path, key: &str, (settings, hdr): &EnvironmentPayload) -> Result<(), WebBuildError> {
+    let target = stage.join(format!("{key}.environment.json"));
+    fs::create_dir_all(target.parent().expect("environment parent")).map_err(WebBuildError::io)?;
+    fs::write(target, serde_json::to_vec(settings).map_err(WebBuildError::io)?).map_err(WebBuildError::io)?;
+    if let Some(hdr) = hdr { fs::write(stage.join(format!("{key}.environment.rgba16f")), hdr).map_err(WebBuildError::io)?; }
+    Ok(())
+}
+
+fn load_project_environment(inputs: &Path) -> Option<EnvironmentPayload> {
+    let settings = ProjectEnvironmentSettings::load(inputs)?;
+    let hdr = settings.resolve_hdr_path(inputs)
+        .and_then(|path| fs::read(path).ok())
+        .and_then(|bytes| me_render::decode_radiance_hdr_rgba32f(&bytes).ok())
+        .and_then(|(w, h, pixels)| me_render::prepare_environment_hdr_f16(w, h, &pixels));
+    Some((me_scene::project_scene_environment(&settings), hdr))
 }
 
 fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<AssetGuid>, build_index: Option<u32>, registry: &mut Option<me_scene::PrefabSourceRegistry>, web: bool) -> Result<SelectedScene, WebBuildError> {
@@ -315,3 +367,158 @@ fn scene_short_name(path: &Path) -> String { path.file_name().unwrap_or_default(
 pub(crate) fn slash(path: &Path) -> String { path.to_string_lossy().replace('\\', "/") }
 fn scene_error(error: impl std::fmt::Display) -> WebBuildError { WebBuildError::scene("SceneCorruptOrUnsupported", error.to_string()) }
 fn path_error(error: me_project::ProjectError) -> WebBuildError { WebBuildError::scene(error.code.as_str(), error.message.clone()) }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectSceneEntry, StagingDir};
+
+    const HDR: &[u8] = b"#?RADIANCE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\xc0\x24\x08\x81";
+    const HDR_PATH: &str = "Environment/Probe.hdr";
+
+    fn write(root: &Path, relative: &str, bytes: &[u8]) {
+        let path = root.join(relative);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    }
+
+    fn add_scenes(root: &Path, paths: &[&str]) {
+        fs::create_dir_all(root.join("assets/scenes")).unwrap();
+        let scene = me_scene::capture_scene_document(&mut me_ecs::World::new(), "Modern");
+        let mut rows = Vec::new();
+        for path in paths {
+            let dest = root.join(path);
+            if path.ends_with(".bin") { me_scene::save_scene_bin(&dest, &scene).unwrap(); }
+            else if path.ends_with(".ron") { me_scene::save_scene_ron(&dest, &scene).unwrap(); }
+            else { fs::write(&dest, br#"{"version":2,"world":{"entities":[{"entity":1,"name":"Environment","components":{"EnvironmentLight":{"ambient_intensity":0.25}}}]}}"#).unwrap(); }
+            let meta = AssetMeta::for_path(path, ImporterKind::Scene);
+            meta.write(&dest).unwrap();
+            rows.push(ProjectSceneEntry { path: (*path).into(), guid: meta.guid, enabled: true });
+        }
+        let manifest = format!(r#"(name:"Environment",engine_version:"2.0.0-alpha.0",startup_scene:"{}",scenes:Some({}))"#, paths[0], ron::to_string(&rows).unwrap());
+        write(root, PROJECT_FILE, manifest.as_bytes());
+    }
+
+    fn name(path: &str, suffix: &str) -> String { format!("{}{}", slash(&bundle_path(Path::new(path))), suffix) }
+
+    fn project_file(suffix: &str) -> String { format!("{PROJECT_ENVIRONMENT_KEY}.environment.{suffix}") }
+
+    fn index(plan: &ScenePlan, stage: &Path) -> me_project::web_bundle::manifest::WebManifest {
+        write(stage, BINDINGS_WASM, b"wasm");
+        write(stage, BINDINGS_JS, b"js");
+        let path = plan.manifest(stage, &FontPack::default(), Default::default(), &BTreeSet::new(), Profile::Release).unwrap();
+        me_project::web_bundle::manifest::WebManifest::checked(serde_json::from_slice(&fs::read(path).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn web_archives_frozen_project_environment_for_modern_scenes() {
+        let work = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = work.path().join("project");
+        let captured = work.path().join("captured");
+        let stage = work.path().join("web");
+        let modern = ["assets/scenes/First.mscene.ron", "assets/scenes/Second.mscene.bin"];
+        let orca = "assets/scenes/Orca.mscene";
+        add_scenes(&captured, &[modern[0], modern[1], orca]);
+        fs::create_dir_all(project.join("assets/scenes")).unwrap();
+        write(&captured, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, br#"(ambient_intensity: 0.75, hdr_texture: Some("Environment/Probe.hdr"))"#);
+        write(&captured, HDR_PATH, HDR);
+        write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, br#"(ambient_intensity: 0.5, hdr_texture: Some("Environment/Probe.hdr"))"#);
+        let mut changed = HDR.to_vec();
+        *changed.last_mut().unwrap() = 0x82;
+        write(&project, HDR_PATH, &changed);
+
+        let project = project.canonicalize().unwrap();
+        let captured = captured.canonicalize().unwrap();
+        let mut plan = ScenePlan::read_from(&project, &captured, None, false).unwrap();
+        plan.archive(&project, &stage, Profile::Release).unwrap();
+        let (w, h, pixels) = me_render::decode_radiance_hdr_rgba32f(HDR).unwrap();
+        let expected_hdr = me_render::prepare_environment_hdr_f16(w, h, &pixels).unwrap();
+        let data = fs::read(stage.join(project_file("json"))).unwrap();
+        let settings: me_render::SceneEnvironment = serde_json::from_slice(&data).unwrap();
+        assert_eq!(settings.ambient_intensity, 0.75);
+        assert_eq!(fs::read(stage.join(project_file("rgba16f"))).unwrap(), expected_hdr);
+        for scene in modern {
+            assert!(!stage.join(name(scene, ".environment.json")).exists());
+            assert!(!stage.join(name(scene, ".environment.rgba16f")).exists());
+        }
+        let data = fs::read(stage.join(name(orca, ".environment.json"))).unwrap();
+        let settings: me_render::SceneEnvironment = serde_json::from_slice(&data).unwrap();
+        assert_eq!(settings.ambient_intensity, 0.25);
+        assert!(!stage.join(name(orca, ".environment.rgba16f")).exists());
+
+        let shared = [project_file("json"), project_file("rgba16f")];
+        let modern_start = index(&plan, &stage);
+        assert!(shared.iter().all(|path| modern_start.file(path).is_some_and(|f| f.required && f.vfs)));
+        assert!(modern_start.scenes.iter().all(|scene| scene.preload.is_empty()));
+        plan.startup = orca.into();
+        let orca_start = index(&plan, &stage);
+        assert!(shared.iter().all(|path| orca_start.file(path).is_some_and(|f| !f.required && f.vfs)));
+        assert_eq!(orca_start.scenes[0].preload, shared);
+        assert_eq!(orca_start.scenes[1].preload, shared);
+        assert!(orca_start.scenes[2].preload.is_empty());
+    }
+
+    #[test]
+    fn web_delays_only_static_payloads_exclusive_to_other_scenes() {
+        let work = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = work.path().join("project");
+        add_scenes(&project, &["assets/scenes/A.mscene.ron", "assets/scenes/B.mscene.ron"]);
+        let project = project.canonicalize().unwrap();
+        let stage = work.path().join("web");
+        let mut plan = ScenePlan::read_from(&project, &project, None, false).unwrap();
+        for (scene, models) in plan.scenes.iter_mut().zip([&["shared.glb"][..], &["shared.glb", "tree.glb"][..]]) {
+            let mut world = me_ecs::World::new();
+            for (id, &model) in (1..).zip(models) {
+                world.spawn((me_scene::skinning_3d::StaticMesh3D { model_path: model.into(), model_guid: None },
+                    me_render::MeshRenderer { albedo_tex: me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO, ..Default::default() },
+                    me_ecs::SceneRecordId(id), me_scene::SceneName(model.into()), me_ecs::LocalTransform::default()));
+            }
+            scene.asset = me_scene::capture_scene_document(&mut world, "Static");
+        }
+        plan.archive(&project, &stage, Profile::Release).unwrap();
+        let geometry = format!("{STATIC_MESH_DIR}/shared.glb.mcook");
+        let extra = [format!("{STATIC_MESH_DIR}/tree.glb.albedo"), format!("{STATIC_MESH_DIR}/tree.glb.mcook")];
+        write(&stage, &geometry, b"shared");
+        for path in &extra { write(&stage, path, b"tree"); }
+        let result = index(&plan, &stage);
+        assert!(result.file(&geometry).unwrap().required);
+        assert!(extra.iter().all(|path| !result.file(path).unwrap().required));
+        assert!(result.scenes[0].preload.is_empty());
+        assert_eq!(result.scenes[1].preload, extra);
+    }
+
+    #[test]
+    fn web_settings_fall_back_without_hdr_and_android_skips_project_environment() {
+        let work = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = work.path().join("project");
+        let scene = "assets/scenes/Main.mscene.ron";
+        add_scenes(&project, &[scene]);
+        let project = project.canonicalize().unwrap();
+        let missing = work.path().join("missing");
+        let mut plan = ScenePlan::read_from(&project, &project, None, false).unwrap();
+        plan.archive(&project, &missing, Profile::Release).unwrap();
+        assert!(!missing.join(project_file("json")).exists());
+        assert!(!missing.join(project_file("rgba16f")).exists());
+
+        write(work.path(), "Outside.hdr", HDR);
+        write(&project, HDR_PATH, b"corrupt");
+        for (index, hdr) in ["Environment/Missing.hdr", "../Outside.hdr", HDR_PATH].into_iter().enumerate() {
+            let settings = format!(r#"(ambient_intensity: 0.75, hdr_texture: Some("{hdr}"))"#);
+            write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, settings.as_bytes());
+            let stage = work.path().join(format!("fallback-{index}"));
+            let mut plan = ScenePlan::read_from(&project, &project, None, false).unwrap();
+            plan.archive(&project, &stage, Profile::Release).unwrap();
+            let data = fs::read(stage.join(project_file("json"))).unwrap();
+            let settings: me_render::SceneEnvironment = serde_json::from_slice(&data).unwrap();
+            assert_eq!(settings.ambient_intensity, 0.75);
+            assert!(!stage.join(project_file("rgba16f")).exists());
+        }
+        write(&project, HDR_PATH, HDR);
+        let stage = work.path().join("android");
+        let mut plan = ScenePlan::read_from(&project, &project, None, true).unwrap();
+        assert!(plan.project_environment.is_none());
+        plan.archive_android(&project, &stage, BTreeMap::new()).unwrap();
+        assert!(!stage.join(project_file("json")).exists());
+        assert!(!stage.join(project_file("rgba16f")).exists());
+    }
+}

@@ -2,7 +2,7 @@
 use super::Snapshot;
 use me_asset::{AssetMeta, ModelAssetIndex};
 use me_platform::action_model::INPUT_ACTIONS_PATH;
-use me_project::ProjectSceneEntry;
+use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings, ProjectSceneEntry};
 use me_scene::PrefabSourceRegistry;
 use std::{collections::BTreeSet, fs, io, path::{Path, PathBuf}};
 
@@ -11,12 +11,14 @@ pub(super) fn capture(snapshot: &mut Snapshot, root: &Path, rows: &[ProjectScene
     let mut registry = None;
     let mut index = None;
     let mut models = BTreeSet::new();
+    let mut project_environment = false;
     for row in rows {
         let scene_path = Path::new(&row.path);
         let name = row.path.to_ascii_lowercase();
         let binary = name.ends_with(".mscene.bin");
         // The legacy Orca Web importer creates static model bindings only.
         if !binary && !name.ends_with(".mscene.ron") { continue; }
+        project_environment = true;
         let source = snapshot.path().join(scene_path);
         let failure = |detail: String| format!("{}: {detail}", scene_path.display());
         let mut scene = if binary { me_scene::load_scene_bin(&source) } else { me_scene::load_scene_ron(&source) }
@@ -58,7 +60,19 @@ pub(super) fn capture(snapshot: &mut Snapshot, root: &Path, rows: &[ProjectScene
         capture_dependency(snapshot, root, &path, false)?;
         capture_dependency(snapshot, root, &AssetMeta::sidecar_path(&path), true)?;
     }
-    capture_dependency(snapshot, root, Path::new(INPUT_ACTIONS_PATH), true)
+    capture_dependency(snapshot, root, Path::new(INPUT_ACTIONS_PATH), true)?;
+    if !project_environment { return Ok(()); }
+
+    // An HDR path is relative to the project, even when it is outside the asset mount.
+    capture_dependency(snapshot, root, Path::new(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH), true)?;
+    if let Some(settings) = ProjectEnvironmentSettings::load(snapshot.path())
+        && let Some(raw) = settings.hdr_texture.as_deref()
+        && settings.resolve_hdr_path(root).is_some()
+    {
+        let path = me_project::relative_path(Path::new(raw.trim())).map_err(|e| e.to_string())?;
+        if !snapshot.path().join(&path).is_file() { capture_dependency(snapshot, root, &path, false)?; }
+    }
+    Ok(())
 }
 
 fn checked_path(value: &str) -> Result<PathBuf, String> {
@@ -106,6 +120,11 @@ mod tests {
         meta.write(&root.join(moved)).unwrap();
         fs::write(root.join(me_project::PROJECT_FILE), b"manifest").unwrap();
         fs::write(root.join(INPUT_ACTIONS_PATH), b"input actions").unwrap();
+        let settings = br#"(hdr_texture: Some(" Lighting/./Sky.hdr "), exposure_ev: 1.5)"#;
+        fs::write(root.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH), settings).unwrap();
+        let sky = "Lighting/Sky.hdr";
+        fs::create_dir(root.join("Lighting")).unwrap();
+        fs::write(root.join(sky), b"custom HDR").unwrap();
 
         let mut rows = Vec::new();
         for (path, model, guid, binary) in [
@@ -134,6 +153,8 @@ mod tests {
             (Path::new(path_only), path_only.as_bytes()),
             (moved_meta.as_path(), meta_bytes.as_slice()),
             (Path::new(INPUT_ACTIONS_PATH), b"input actions".as_slice()),
+            (Path::new(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH), settings.as_slice()),
+            (Path::new(sky), b"custom HDR".as_slice()),
         ] {
             fs::write(root.join(path), b"live replacement").unwrap();
             assert_eq!(fs::read(frozen.join(path)).unwrap(), original);
@@ -144,9 +165,12 @@ mod tests {
         assert!(!frozen.join(unused).exists());
         assert!(!frozen.join(AssetMeta::sidecar_path(Path::new(path_only))).exists());
 
+        fs::remove_file(root.join(sky)).unwrap();
         fs::remove_file(root.join(INPUT_ACTIONS_PATH)).unwrap();
         let absent = Snapshot::capture_web(&root, work.path(), b"manifest", &rows).unwrap();
         assert!(!absent.path().join(INPUT_ACTIONS_PATH).exists());
+        assert!(!absent.path().join(sky).exists());
+        assert_eq!(ProjectEnvironmentSettings::load(absent.path()).unwrap().exposure_ev, 1.5);
         fs::write(root.join(INPUT_ACTIONS_PATH), b"new settings").unwrap();
         assert!(absent.verify(&root).unwrap_err().contains("added"));
     }
