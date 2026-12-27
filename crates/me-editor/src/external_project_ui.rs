@@ -832,7 +832,7 @@ fn poll_effect(state: &mut EditorState, window: Option<&Window>) -> Option<nativ
     None
 }
 
-pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
+pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &winit::event_loop::ActiveEventLoop) {
     // Creator may take minutes to import a large project. Its worker wakes
     // the event loop on completion, with no continuous drawing while idle.
     if let (Some(link),Some(window)) = (&mut runner.editor_state.external_projects.link,&runner.window) {
@@ -862,7 +862,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
     if let (Some(window), Some(gpu)) = (&runner.window, &runner.gpu) {
         next.state.font_watcher.enable_background(crate::NativeEditorRunner::background_redraw(window));
         next.app.world.insert_resource(crate::game_input::GameViewportMetrics {
-            texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
+            texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: next.state.ui_scale_factor,
         });
         next.state.sync_game_layout(&mut next.app);
         next.state.game_window_focus(&mut next.app, window.has_focus());
@@ -872,6 +872,10 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
     runner.startup_reporter = next.reporter;
     runner.last_tree = None;
     runner.controls = crate::controls::EditorInputController::default();
+    runner.editor_touch = None;
+    runner.cursor_phys = (0.0, 0.0);
+    runner.docks = Default::default();
+    runner.reconcile_docks(event_loop);
 }
 
 pub(crate) fn render_window(runner: &mut crate::NativeEditorRunner) -> bool {

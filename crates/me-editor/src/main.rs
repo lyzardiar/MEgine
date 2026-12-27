@@ -566,14 +566,7 @@ impl NativeEditorRunner {
                 }
                 self.sync_game_layout([new_size.width, new_size.height]);
             }
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                self.editor_state.ui_scale_factor = (scale_factor as f32).clamp(0.5, 4.0);
-                self.sync_game_host_dpi();
-                if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
-                    self.sync_game_layout([size.width, size.height]);
-                }
-                if let Some(window) = &self.window { window.request_redraw(); }
-            }
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.handle_primary_scale_change(event_loop, scale_factor),
             WindowEvent::ModifiersChanged(mods) => {
                 self.editor_state.sorting_group.modifiers = [mods.state().shift_key(), mods.state().alt_key()];
                 self.controls.update_gizmo_modifiers(mods.state(), &mut self.editor_state, &mut self.app);
@@ -659,7 +652,7 @@ impl NativeEditorRunner {
                 if !play_wake { frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take(), Some(&mut self.slow_log)); }
                 player_build::poll(&mut self.editor_state, self.window.as_deref());
                 menus::creator_import::poll(&mut self.editor_state);
-                external_project_ui::poll_window(self);
+                external_project_ui::poll_window(self, event_loop);
                 if play_wake && !self.editor_state.game_live() { return; }
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);

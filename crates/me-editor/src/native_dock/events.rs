@@ -114,7 +114,30 @@ fn client_cursor(window: &Window) -> Option<PhysicalPosition<f64>> {
 
 const RESIZE_BAND: f64 = 5.0;
 
+fn update_primary_scale(state: &mut EditorState, scale_factor: f64) {
+    let scale = (scale_factor as f32).clamp(0.5, 4.0);
+    if scale == state.ui_scale_factor { return; }
+    state.ui_scale_factor = scale;
+    if state.native_docks.popup_owner.is_none() || crate::modal_windows::blocks_workspace(state) { return; }
+    if state.open_menu != OpenMenu::None { state.close_menus(); }
+    if state.open_menu == OpenMenu::None {
+        state.native_docks.popup_owner = None;
+        state.context_pos = [0.0; 2];
+        state.context_anchor_id.clear();
+    }
+}
+
 impl NativeEditorRunner {
+    pub(crate) fn handle_primary_scale_change(&mut self, event_loop: &ActiveEventLoop, scale_factor: f64) {
+        update_primary_scale(&mut self.editor_state, scale_factor);
+        self.reconcile_docks(event_loop);
+        self.sync_game_host_dpi();
+        if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
+            self.sync_game_layout([size.width, size.height]);
+        }
+        if let Some(window) = &self.window { window.request_redraw(); }
+    }
+
     pub(crate) fn resize_direction(&self) -> Option<ResizeDirection> {
         if self.docks.source.is_some() || self.controls.dock_tab_captured() { return None; }
         let w = self.window.as_ref()?;
@@ -452,6 +475,26 @@ mod tests {
     use super::*;
     use crate::controls::EditorInputController;
     use me_ui::UiTree;
+
+    #[test]
+    fn primary_scale_change_dismisses_stale_native_popup() {
+        let mut state = EditorState::default();
+        state.native_docks.test_region(1, region(1));
+        state.open_menu = OpenMenu::HierContext;
+        state.context_pos = [32808.0, 25.0];
+        state.context_anchor_id = "HierarchyRow".into();
+        update_primary_scale(&mut state, 1.0);
+        assert_eq!(state.open_menu, OpenMenu::HierContext);
+        assert_eq!(state.native_docks.popup_owner, Some(1));
+
+        update_primary_scale(&mut state, 1.5);
+        assert_eq!(state.ui_scale_factor, 1.5);
+        assert_eq!(state.open_menu, OpenMenu::None);
+        assert_eq!(state.native_docks.popup_owner, None);
+        assert_eq!(state.native_docks.region(1), Some(region(1)));
+        assert_eq!(state.context_pos, [0.0; 2]);
+        assert!(state.context_anchor_id.is_empty());
+    }
 
     fn region(lane: u32) -> UiRect {
         UiRect {

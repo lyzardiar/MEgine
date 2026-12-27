@@ -249,7 +249,20 @@ fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Resu
 fn native_picker_publishes_the_initial_asset_index_once() -> Result<(), String> {
     let (fixture, destination) = native_picker_fixture();
     let mut state = EditorState::for_project(fixture.path().to_path_buf(), fixture.path().join("assets"));
+    let region = me_ui::UiRect { x: 32769.0, y: 0.0, width: 600.0, height: 450.0 };
+    state.native_docks.test_region(1, region);
+    state.ui_scale_factor = 1.5;
+    state.open_menu = crate::state::OpenMenu::HierContext;
+    assert!(native::prepare(&mut state, &fixture.path().join("missing"), false).is_none());
+    assert!(state.external_projects.error.is_some());
+    assert_eq!(state.native_docks.region(1), Some(region));
+
     let mut next = native::prepare(&mut state, &destination, false).ok_or("native project switch could not be prepared")?;
+    assert!(next.state.native_docks.enabled());
+    assert_eq!(next.state.ui_scale_factor, 1.5);
+    assert!(next.state.native_docks.regions().is_empty());
+    assert_eq!(next.state.native_docks.popup_rect(1.5), None);
+    assert_eq!(next.state.open_menu, crate::state::OpenMenu::None);
     assert_eq!(next.state.asset_index_revision, 0);
     assert!(next.state.asset_index.is_empty());
     assert_eq!(next.scene, Some(destination.join(NATIVE_PICKER_SCENE)));
