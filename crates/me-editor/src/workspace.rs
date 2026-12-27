@@ -838,9 +838,11 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
     tree.add_child(bar, debug);
     if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }
+    // Reserve the same space for the placeholder and for live frame data.
+    let perf_w = kit::measure("0000 FPS  0000.00 ms CPU", 11.0, FontKind::Mono) + 2.0;
     state.with_frame_status_label(std::time::Instant::now(), |label| {
         let color = if label.is_some() { pk::HI } else { pk::MUTED };
-        let p = kit::text(tree, "StatusPerf", label.unwrap_or("— FPS"), 11.0, color, FontKind::Mono, None);
+        let p = kit::text(tree, "StatusPerf", label.unwrap_or("— FPS"), 11.0, color, FontKind::Mono, Some(perf_w));
         tree.add_child(bar, p);
     });
     if w >= 1100.0 && !state.gpu_label.is_empty() {

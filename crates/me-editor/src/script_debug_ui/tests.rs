@@ -38,6 +38,31 @@ fn text(tree: &UiTree, id: &str) -> String {
     tree.iter().find_map(|(_, node)| match &node.kind { WidgetKind::Label { text, .. } if node.name == id => Some(text.clone()), _ => None }).unwrap()
 }
 
+#[test]
+fn debug_status_pill_stays_in_place_as_frame_stats_change() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.gpu_label = "Vulkan · Test".into();
+    for (w, scale) in [(360.0, 2.0), (880.0, 1.5), (1280.0, 1.0)] {
+        let mut position = None;
+        for (fps, cpu, expected) in [
+            (0.0, 0.0, "— FPS"), (125.0, 6.75, "125 FPS  6.75 ms CPU"),
+            (0.5, 115.0, "0.50 FPS  115.00 ms CPU"), (0.0, 0.0, "— FPS"),
+        ] {
+            state.suspend_present_timing(&mut None);
+            if fps > 0.0 { state.record_frame_timing(cpu, 1000.0 / fps); }
+            let mut tree = build_editor_ui_tree(&Theme::default(), &mut app, &state, w, 640.0);
+            tree.set_scale_factor(scale);
+            let debug = bound(&tree, "StatusDebugPill");
+            let perf = rect(&tree, "StatusPerf");
+            assert_eq!(text(&tree, "StatusDebugPill::lbl"), "Debug: Off");
+            assert_eq!(text(&tree, "StatusPerf"), expected);
+            assert!(contains(rect(&tree, "StatusBar"), perf) && perf.x >= debug.x + debug.width);
+            assert_eq!(*position.get_or_insert([debug.x, perf.x, perf.width]), [debug.x, perf.x, perf.width], "width {w}, scale {scale}");
+        }
+    }
+}
+
 struct MockService { port: u16, attached: Cell<bool>, lifecycle: Cell<Option<bool>>, event: Cell<Option<Disconnect>> }
 impl DebugService for Rc<MockService> {
     fn port(&self) -> u16 { self.port }

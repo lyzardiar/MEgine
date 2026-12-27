@@ -71,10 +71,15 @@ impl EditorState {
         draw(Some(&cache));
     }
 
-    pub(crate) fn suspend_present_timing(&mut self, last: &mut Option<Instant>) {
+    // Event-driven redraws exclude the sleep interval but keep the last reading on screen.
+    pub(crate) fn idle_present_timing(&mut self, last: &mut Option<Instant>) {
         *last = None;
-        self.frame_rate_fps = 0.0;
         self.frame_rate_window.clear();
+    }
+
+    pub(crate) fn suspend_present_timing(&mut self, last: &mut Option<Instant>) {
+        self.idle_present_timing(last);
+        self.frame_rate_fps = 0.0;
         self.primary_fps_stale = false;
         self.render_cpu_ms = 0.0;
         self.frame_status_label.get_mut().updated_at = None;
@@ -103,7 +108,6 @@ impl EditorState {
         let cpu_ms = cpu_to_submit.saturating_sub(acquire).as_secs_f32() * 1000.0;
         let interval_ms = if primary_presented {
             // Keep failed acquire attempts in the interval while the primary window is active.
-            if last.is_none() { self.suspend_present_timing(last); }
             let anchor = last.get_or_insert(presented);
             let interval = presented.saturating_duration_since(*anchor);
             *anchor = presented.max(*anchor);
@@ -249,6 +253,28 @@ mod tests {
         assert_eq!(state.frame_rate_fps, 0.0);
         state.record_present(&mut last, start + ms(60_540), ms(10), ms(2), true);
         assert_eq!((state.frame_rate_fps, state.render_cpu_ms, state.last_frame_ms), (50.0, 8.0, 8.0));
+    }
+
+    #[test]
+    fn idle_redraws_keep_the_last_rate_without_counting_sleep() {
+        let mut state = EditorState::default();
+        let mut last = None;
+        let start = Instant::now();
+        let ms = Duration::from_millis;
+        state.record_present(&mut last, start, ms(5), ms(0), true);
+        state.record_present(&mut last, start + ms(20), ms(5), ms(0), true);
+        for sec in 1..=3 {
+            let now = start + Duration::from_secs(sec);
+            state.idle_present_timing(&mut last);
+            state.with_frame_status_label(now, |label| assert_eq!(label, Some("50 FPS  5.00 ms CPU")));
+            assert_eq!(state.record_present(&mut last, now, ms(5), ms(0), true).0, 0.0);
+            state.with_editor_fps_label(now, |fps| assert_eq!(fps, Some("50 FPS")));
+        }
+        let now = last.unwrap() + ms(10);
+        assert_eq!(state.record_present(&mut last, now, ms(5), ms(0), true).0, 10.0);
+        state.with_editor_fps_label(now + ms(250), |fps| assert_eq!(fps, Some("100 FPS")));
+        state.suspend_present_timing(&mut last);
+        state.with_frame_status_label(now + ms(251), |label| assert!(label.is_none()));
     }
 
     #[test]

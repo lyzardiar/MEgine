@@ -659,10 +659,6 @@ impl NativeEditorRunner {
                     let drawable = self.profiler_output_drawable();
                     self.editor_state.start_pending_profiler(drawable);
                 }
-                // Clear the displayed sample on the final idle repaint, before building the UI.
-                if self.idle_settle_frames == 0 && self.last_present.is_some() && !self.needs_continuous_redraw() {
-                    self.editor_state.suspend_present_timing(&mut self.last_present);
-                }
                 let layout_suspended = self.primary_layout_suspended();
                 let drawable = self.workspace_drawable(layout_suspended);
                 if layout_suspended {
@@ -887,7 +883,7 @@ impl NativeEditorRunner {
                     if !continuous { self.idle_settle_frames = self.idle_settle_frames.saturating_sub(1); }
                     if self.workspace_acquire_ready(self.primary_layout_suspended()) && let Some(w) = &self.window { w.request_redraw(); redraw_requested = true; }
                 } else {
-                    self.editor_state.suspend_present_timing(&mut self.last_present);
+                    self.editor_state.idle_present_timing(&mut self.last_present);
                 }
                 if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.redraw_scheduled = Some(Instant::now()); }
             }
