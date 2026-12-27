@@ -2345,6 +2345,7 @@ dependencies = [
  "me-audio",
  "me-base",
  "me-ecs",
+ "me-jobs",
  "me-nav",
  "me-physics",
  "me-platform",

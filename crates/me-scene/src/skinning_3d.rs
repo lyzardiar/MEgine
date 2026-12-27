@@ -299,7 +299,7 @@ fn validate_skinning(world: &mut World) -> Result<(), SkinningIssue> {
 }
 
 impl Assets {
-    fn assemble_static(&mut self, world: &mut World, entity: Entity, binding: StaticMesh3D) {
+    fn assemble_static(&mut self, world: &mut World, entity: Entity, binding: StaticMesh3D, prepared: impl FnOnce(&SkinMeshKey, &ModelSource) -> Option<CookedGltfModel>) {
         let stable_id = crate::record_keys::record_id(world, entity);
         let mut assembly = Assembly {
             static_model: true, key: None, controller_bound: false, issues: Vec::new(),
@@ -310,7 +310,7 @@ impl Assets {
             Ok(source) => {
                 let key = mesh_key(&source, 0);
                 let model = self.models.entry(key.clone()).or_insert_with(|| {
-                    let cooked = cook(&source, &self.project, 0, false);
+                    let cooked = prepared(&key, &source).map_or_else(|| cook(&source, &self.project, 0, false), |model| Ok(Arc::new(model)));
                     Model { source: source.clone(), cooked, gpu: None, checked_static_pass: 0, deferred_static_pass: 0 }
                 });
                 let resolved = StaticMesh3D { model_guid: source.guid.or(binding.model_guid), model_path: source.relative };
@@ -396,12 +396,16 @@ impl Assets {
     }
 
     fn resolve(&mut self, binding: &SkinnedMesh3D) -> Result<ModelSource, String> {
-        if let Some(mounted) = &self.mounted { return mounted.index.resolve(binding.model_guid, &binding.model_path).cloned(); }
+        self.resolve_model(binding.model_guid, &binding.model_path, binding.skin_index)
+    }
+
+    fn resolve_model(&mut self, guid: Option<AssetGuid>, hint: &str, skin_index: u32) -> Result<ModelSource, String> {
+        if let Some(mounted) = &self.mounted { return mounted.index.resolve(guid, hint).cloned(); }
         // Fresh imports already know their exact source. Missing or relocated ones use the index.
-        if let Some(model) = self.models.get(&SkinMeshKey::new(binding.model_guid, &binding.model_path, binding.skin_index))
-            && model.source.relative == binding.model_path && model.source.path.is_file() { return Ok(model.source.clone()); }
+        if let Some(model) = self.models.get(&SkinMeshKey::new(guid, hint, skin_index))
+            && model.source.relative == hint && model.source.path.is_file() { return Ok(model.source.clone()); }
         self.index.get_or_insert_with(|| ModelAssetIndex::scan(&self.project).map_err(|error| error.to_string()))
-            .as_ref().map_err(Clone::clone)?.resolve(binding.model_guid, &binding.model_path).cloned()
+            .as_ref().map_err(Clone::clone)?.resolve(guid, hint).cloned()
     }
 
     fn upload(&mut self, world: &mut World, entity: Entity, renderer: &mut SceneRenderer) -> bool {

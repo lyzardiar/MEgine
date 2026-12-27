@@ -1,16 +1,21 @@
 //! Synchronize scene model bindings and their renderer slots.
 
-use super::{Assembly, Assets, IssueKey, Model, SkinningIssue, StaticMesh3D, UNRESOLVED_MESH, same_binding, skinning_issues};
+use super::{Assembly, Assets, CookedGltfModel, IssueKey, Model, ModelSource, SkinningIssue, StaticMesh3D, UNRESOLVED_MESH, same_binding, skinning_issues};
 use bevy_ecs::prelude::*;
 use me_anim::AnimatorController;
 use me_ecs::SceneRecordId;
 use me_render::{MeshRenderer, SceneRenderer, SkinMeshKey, SkinnedMesh3D, pbr_pipeline::MODEL_SOURCE_ALBEDO};
 use std::collections::HashSet;
 
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+mod cold;
+
 type ModelSyncFilter = Or<(With<SkinnedMesh3D>, (With<StaticMesh3D>, With<MeshRenderer>))>;
 
 impl Assets {
     pub(super) fn sync(&mut self, world: &mut World, mut renderer: Option<&mut SceneRenderer>) -> bool {
+        #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        let first_local_cpu_pass = self.static_pass == 0 && self.mounted.is_none() && self.models.is_empty() && self.index.is_none() && renderer.is_none();
         self.advance_static_pass();
         if let Some(renderer) = renderer.as_deref_mut() && std::mem::take(&mut self.clear_renderer) {
             renderer.clear_custom_assets();
@@ -32,9 +37,21 @@ impl Assets {
             self.advance_static_pass();
             crate::record_keys::assign_document_ids(world);
         }
-        let mut changed = false;
         let mut current_issues = HashSet::new();
-        for entity in entities {
+        #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        if first_local_cpu_pass && let Some(cache) = cold::cache_for(&self.project, entities.len()) {
+            let changed = self.sync_cold(world, &entities, &mut current_issues, &cache);
+            self.reported = current_issues;
+            return changed;
+        }
+        let changed = self.sync_entities(world, &entities, &mut renderer, &mut current_issues, |_, _| None);
+        self.reported = current_issues;
+        changed
+    }
+
+    fn sync_entities(&mut self, world: &mut World, entities: &[Entity], renderer: &mut Option<&mut SceneRenderer>, current_issues: &mut HashSet<IssueKey>, mut prepared: impl FnMut(&SkinMeshKey, &ModelSource) -> Option<CookedGltfModel>) -> bool {
+        let mut changed = false;
+        for &entity in entities {
             let Ok(row) = world.get_entity(entity) else { continue };
             let assembly = row.get::<Assembly>();
             if let Some(binding) = row.get::<SkinnedMesh3D>() {
@@ -49,19 +66,18 @@ impl Assets {
                     if renderer.as_deref().is_none_or(|renderer| row.get::<MeshRenderer>().is_some_and(|mesh| {
                         self.static_mesh_is_current(assembly, mesh, |key| renderer.static_model_id(key))
                     })) {
-                        self.report_issues(&mut current_issues, &assembly.issues);
+                        self.report_issues(current_issues, &assembly.issues);
                         continue;
                     }
                 } else {
                     let binding = binding.clone();
-                    self.assemble_static(world, entity, binding);
+                    self.assemble_static(world, entity, binding, &mut prepared);
                     changed = true;
                 }
             }
             if let Some(renderer) = renderer.as_deref_mut() { changed |= self.upload(world, entity, renderer); }
-            self.report_issues(&mut current_issues, skinning_issues(world, entity));
+            self.report_issues(current_issues, skinning_issues(world, entity));
         }
-        self.reported = current_issues;
         changed
     }
 
