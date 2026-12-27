@@ -96,11 +96,18 @@ impl Startup {
 }
 
 pub(crate) fn editor_state(project: Option<Project>) -> EditorState {
-    project.map_or_else(EditorState::default, |project| {
-        let mut state = EditorState::for_project(project.root, project.assets);
-        state.canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
-        state
-    })
+    editor_state_with(project, false)
+}
+
+pub(crate) fn native_editor_state(project: Option<Project>) -> EditorState {
+    editor_state_with(project, true)
+}
+
+fn editor_state_with(project: Option<Project>, windowed: bool) -> EditorState {
+    let canvas = project.as_ref().is_some_and(|project| project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D));
+    let mut state = EditorState::for_startup(project.map(|project| (project.root, project.assets)), windowed);
+    state.canvas_project = canvas;
+    state
 }
 
 fn project_path(scene: &me_project::SceneLocation) -> PathBuf {

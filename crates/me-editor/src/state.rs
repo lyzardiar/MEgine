@@ -451,12 +451,7 @@ pub struct EditorState {
 }
 
 impl Default for EditorState {
-    fn default() -> Self {
-        let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let assets_root = root.join("assets");
-        let _ = std::fs::create_dir_all(&assets_root);
-        Self::for_project(root, assets_root)
-    }
+    fn default() -> Self { Self::for_startup(None, false) }
 }
 
 impl EditorState {
@@ -473,6 +468,20 @@ impl EditorState {
     }
 
     pub(crate) fn for_project(root: PathBuf, assets_root: PathBuf) -> Self {
+        Self::for_project_inner(root, assets_root, false)
+    }
+
+    pub(crate) fn for_startup(mount: Option<(PathBuf, PathBuf)>, windowed: bool) -> Self {
+        let (root, assets_root) = mount.unwrap_or_else(|| {
+            let root = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+            let assets_root = root.join("assets");
+            let _ = std::fs::create_dir_all(&assets_root);
+            (root, assets_root)
+        });
+        Self::for_project_inner(root, assets_root, windowed)
+    }
+
+    fn for_project_inner(root: PathBuf, assets_root: PathBuf, windowed: bool) -> Self {
         let snap_increment = snap_step::load(&root);
         let console_clears = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
@@ -846,24 +855,36 @@ impl EditorState {
             s.expanded_dirs.insert(scenes_sub);
         }
         s.font_settings.reload(&s.project_root);
-        s.refresh_assets();
+        if windowed {
+            s.start_initial_asset_scan();
+        } else {
+            s.refresh_assets();
+            s.finish_initial_asset_mount();
+        }
+        s
+    }
+
+    pub(crate) fn finish_native_startup_assets(&mut self) {
+        if self.finish_initial_asset_scan() { self.finish_initial_asset_mount(); }
+    }
+
+    fn finish_initial_asset_mount(&mut self) {
         // Auto-expand top-level asset folders (e.g. orca-bistro / orca-suntemple) and their `scenes`
         // subfolder so all scenes are immediately visible in the left `assets` tree on launch.
-        if let Some(top_kids) = s.asset_children.get(&root_dir).cloned() {
+        if let Some(top_kids) = self.asset_children.get(&self.assets_root) {
             for idx in top_kids {
-                let p = s.asset_index[idx].path.clone();
-                if s.asset_index[idx].is_dir {
-                    s.expanded_dirs.insert(p.clone());
-                    let sc = p.join("scenes");
+                let entry = &self.asset_index[*idx];
+                if entry.is_dir {
+                    self.expanded_dirs.insert(entry.path.clone());
+                    let sc = entry.path.join("scenes");
                     if sc.is_dir() {
-                        s.expanded_dirs.insert(sc);
+                        self.expanded_dirs.insert(sc);
                     }
                 }
             }
         }
-        s.log("INFO", "MEngine v2 Unity-aligned native editor ready");
-        s.log("INFO", format!("Asset database mounted at {}", s.rel_path(&s.assets_root.clone())));
-        s
+        self.log("INFO", "MEngine v2 Unity-aligned native editor ready");
+        self.log("INFO", format!("Asset database mounted at {}", self.rel_path(&self.assets_root)));
     }
     pub fn apply_layout(&mut self, layout: EditorLayout) {
         self.layout = layout;

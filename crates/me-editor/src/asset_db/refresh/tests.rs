@@ -49,6 +49,47 @@ fn editor(stage: &me_project::StagingDir) -> EditorState {
     state
 }
 
+#[test]
+fn native_startup_publishes_the_same_index_as_synchronous_startup() {
+    let dir = stage();
+    let mount = dir.path().join("assets");
+    let scenes = mount.join("pack/scenes");
+    fs::create_dir_all(&scenes).unwrap();
+    fs::write(scenes.join("Main.mscene.ron"), "()").unwrap();
+    let mut native = EditorState::for_startup(Some((dir.path().into(), mount.clone())), true);
+    assert_eq!(native.asset_index_revision, 0);
+    assert!(native.asset_index.is_empty());
+    assert!(!native.expanded_dirs.contains(&scenes));
+    assert!(!native.console_logs.iter().any(|entry| entry.message.starts_with("Asset database mounted")));
+
+    native.finish_native_startup_assets();
+    let mut synchronous = EditorState::for_project(dir.path().into(), mount);
+    let paths = |state: &EditorState| state.asset_index.iter().map(|entry| entry.path.clone()).collect::<Vec<_>>();
+    assert_eq!(paths(&native), paths(&synchronous));
+    assert_eq!(native.asset_index_revision, synchronous.asset_index_revision);
+    for path in [dir.path().join("assets"), scenes.parent().unwrap().to_path_buf(), scenes.clone()] {
+        assert_eq!(native.expanded_dirs.contains(&path), synchronous.expanded_dirs.contains(&path));
+    }
+    assert!(native.expanded_dirs.contains(&scenes));
+    assert!(native.asset_refresh.startup.is_none());
+    let revision = synchronous.asset_index_revision;
+    let logs = synchronous.console_logs.len();
+    synchronous.finish_native_startup_assets();
+    assert_eq!(synchronous.asset_index_revision, revision);
+    assert_eq!(synchronous.console_logs.len(), logs);
+}
+
+#[test]
+fn native_startup_preserves_failed_mount_diagnostics() {
+    let dir = stage();
+    let missing = dir.path().join("missing-mount");
+    let mut state = EditorState::for_startup(Some((dir.path().into(), missing)), true);
+    state.finish_native_startup_assets();
+    assert!(state.asset_index.is_empty());
+    assert!(state.console_logs.iter().any(|entry| entry.level == "ERR" && entry.message.starts_with("Project refresh failed:")));
+    assert!(state.asset_refresh.startup.is_none());
+}
+
 fn drain(state: &mut EditorState, app: &mut App) -> Duration {
     let start = Instant::now();
     let mut last = Duration::ZERO;

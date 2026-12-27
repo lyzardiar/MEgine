@@ -440,6 +440,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
+        self.editor_state.finish_native_startup_assets();
         self.editor_state.set_mask_checks(&mut self.app, true);
         scene_document::open_recent::enable_history(&mut self.editor_state);
         if let Some(path) = self.startup_scene.take() {
@@ -924,7 +925,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
     } else { None };
     let project_startup::Startup { project, scene: startup_scene, sample: startup_sample, mut reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let standalone_startup_scene = project.is_none() && !startup_sample;
-    let mut state = project_startup::editor_state(project);
+    let mut state = if nographics || external.is_some() { project_startup::editor_state(project) } else { project_startup::native_editor_state(project) };
     if let Some(options) = external {
         external_project_ui::open_cli(&mut state, &options.root, options.scenes.first().map(String::as_str), options.engine.as_deref())
             .map_err(|message| me_project::ProjectError::new("ExternalProjectFailed", message))?;

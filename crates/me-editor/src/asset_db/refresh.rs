@@ -125,8 +125,26 @@ struct Job {
     result: mpsc::Receiver<io::Result<Snapshot>>,
 }
 
+impl Job {
+    fn spawn(revision: Revision, identities: bool, visible: HashSet<PathBuf>) -> io::Result<Self> {
+        let cancel = Arc::new(AtomicBool::new(false));
+        let stop = cancel.clone();
+        let request = revision.clone();
+        let (send, result) = mpsc::channel();
+        let _ = std::thread::Builder::new().name("project-index".into()).spawn(move || {
+            let _ = send.send(request.scan_page(identities, &stop, visible));
+        })?;
+        Ok(Self { revision, cancel, result })
+    }
+}
+
 impl Drop for Job {
     fn drop(&mut self) { self.cancel.store(true, Ordering::Relaxed); }
+}
+
+enum StartupScan {
+    Background(Job),
+    Synchronous,
 }
 
 #[derive(Default)]
@@ -138,6 +156,7 @@ pub(crate) struct Refresh {
     normals: NormalReferences,
     pub(crate) native: bool,
     job: Option<Job>,
+    startup: Option<StartupScan>,
     mounted: Option<(PathBuf, PathBuf)>,
 }
 
@@ -186,7 +205,27 @@ impl EditorState {
 
     pub(super) fn refresh_asset_index_now(&mut self) -> bool {
         self.asset_refresh.job = None;
-        match Revision::capture(self).scan(false, &AtomicBool::new(false)) {
+        let result = Revision::capture(self).scan(false, &AtomicBool::new(false));
+        self.publish_asset_index(result)
+    }
+
+    pub(crate) fn start_initial_asset_scan(&mut self) {
+        self.asset_refresh.startup = Some(Job::spawn(Revision::capture(self), false, HashSet::new()).map_or(StartupScan::Synchronous, StartupScan::Background));
+    }
+
+    pub(crate) fn finish_initial_asset_scan(&mut self) -> bool {
+        let Some(scan) = self.asset_refresh.startup.take() else { return false };
+        if let StartupScan::Background(job) = scan && job.revision.current(self) {
+            let result = job.result.recv().unwrap_or_else(|_| Err(io::Error::other("project index worker stopped")));
+            self.publish_asset_index(result);
+        } else if self.asset_refresh.mounted.as_ref().is_none_or(|(project, mount)| project != &self.project_root || mount != &self.assets_root) {
+            self.refresh_assets();
+        }
+        true
+    }
+
+    fn publish_asset_index(&mut self, result: io::Result<Snapshot>) -> bool {
+        match result {
             Ok(snapshot) => { self.install_catalog(snapshot); true }
             Err(error) => { self.asset_refresh_failed(error); false }
         }
@@ -200,16 +239,10 @@ impl EditorState {
             self.complete_asset_refresh(app, revision.scan(true, &AtomicBool::new(false)));
             return;
         }
-        let cancel = Arc::new(AtomicBool::new(false));
-        let stop = cancel.clone();
-        let request = revision.clone();
         let visible = crate::project_panel::rows::visible_image_paths(self);
-        let (send, result) = mpsc::channel();
-        match std::thread::Builder::new().name("project-index".into()).spawn(move || {
-            let _ = send.send(request.scan_page(true, &stop, visible));
-        }) {
-            Ok(_) => {
-                self.asset_refresh.job = Some(Job { revision, cancel, result });
+        match Job::spawn(revision, true, visible) {
+            Ok(job) => {
+                self.asset_refresh.job = Some(job);
                 self.log("INFO", "Refreshing Project assets…");
             }
             Err(error) => self.asset_refresh_failed(error),
