@@ -103,6 +103,7 @@ fn reload_host_overlay_is_ordered_and_logs_publish_after_slot_swap() {
     let (mut world, entity, mut vm) = setup();
     let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
     stage(&mut batch, &mut vm, entity, 1, "
+        if (ME.getNodeInfo(target)?.name !== 'subject' || !ME.isActive(target)) throw Error('hierarchy baseline');
         ME.setTransform(target, { position: [2, 3, 4], rotation: [0, 0, 1, 0], scale: [3, 4, 5] });
         ME.setPosition(target, [5, 6, 7]);
         ME.setText(target, 'A'); ME.setSpriteOrder(target, 18); ME.setSpriteColor(target, [1, 0.25, 0, 1]);
@@ -138,7 +139,7 @@ fn reload_host_later_exception_discards_every_write_and_log() {
     let (mut world, entity, mut vm) = setup();
     let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
     stage(&mut batch, &mut vm, entity, 1, "ME.setPosition(target, [9, 0, 0]); ME.log.info('first');").unwrap();
-    let error = stage(&mut batch, &mut vm, entity, 2, "ME.setText(target, 'second'); ME.log.error('second'); throw Error('later slot');").unwrap_err();
+    let error = stage(&mut batch, &mut vm, entity, 2, "ME.getNodeInfo(target); ME.isActive(target); ME.setText(target, 'second'); ME.log.error('second'); throw Error('later slot');").unwrap_err();
     assert!(error.message.contains("later slot"));
     assert!(matches!(batch.prepare(&mut world, &Adapter, PATH), Err(fault) if fault == error));
     assert_no_writes(&world, entity, &mut vm, &mut ScriptDiagnostics::default());

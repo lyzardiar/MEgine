@@ -40,10 +40,9 @@ pub(crate) struct Snapshot {
     pub(super) language: crate::localization_api::LanguageSnapshot,
     pub(super) localization_available: bool,
     names: HashMap<Rc<str>, Cell<NamedEntity>>,
-    pub(super) children: HashMap<Entity, Vec<Entity>>,
+    hierarchy: hierarchy::Hierarchy,
     pub(super) input: ScriptInputSample,
     pub(crate) entities: HashMap<Entity, EntitySnapshot>,
-    pub(super) siblings: HashMap<Entity, SiblingPosition>,
     sibling_revision: u64,
     pub(super) scene: Option<crate::ActiveRuntimeScene>,
     pub(super) additive_scene: Option<crate::ActiveRuntimeScene>,
@@ -70,7 +69,6 @@ pub(crate) struct EntitySnapshot {
     image_color: Option<[f32; 4]>,
     text_color: Option<[f32; 4]>,
     animation: Option<crate::ScriptAnimationRun>,
-    pub(super) active: bool,
     pub(super) transform: Option<LocalTransform>,
     pub(super) text: Option<String>,
     pub(super) localizable: bool,
@@ -109,17 +107,37 @@ impl Snapshot {
 
     pub(super) fn node_info(&self, target: Entity) -> Option<NodeInfo<'_>> {
         let state = self.entities.get(&target)?;
+        let hierarchy = self.hierarchy.index();
         Some(NodeInfo {
             name: state.name.as_deref().unwrap_or_default(),
             parent: state.parent.filter(|parent| self.entities.contains_key(parent)),
-            children: self.children.get(&target).map_or(&[], Vec::as_slice),
+            children: hierarchy.children.get(&target).map_or(&[], Vec::as_slice),
             active: state.active_self,
             has_text: state.text.is_some(),
             has_image: state.image_fill.is_some(),
             image_color: state.image_color,
             text_color: state.text_color,
-            animation: state.animation.filter(|_| state.active),
+            animation: state.animation.filter(|_| self.is_active(target)),
         })
+    }
+
+    pub(super) fn sibling_position(&self, target: Entity) -> Option<SiblingPosition> {
+        self.hierarchy.index().siblings.get(&target).copied()
+    }
+
+    pub(super) fn is_active(&self, target: Entity) -> bool {
+        let mut current = Some(target);
+        let mut hare = current;
+        let parent = |entity| self.entities.get(&entity)?.parent;
+        while let Some(entity) = current {
+            // A missing starting entity is inactive. A missing ancestor ends the branch.
+            let Some(state) = self.entities.get(&entity) else { return entity != target; };
+            if !state.active_self { return false; }
+            current = state.parent;
+            hare = hare.and_then(parent).and_then(parent);
+            if current.is_some() && current == hare { return false; }
+        }
+        true
     }
 }
 
@@ -137,26 +155,19 @@ type CaptureQuery<'w, 's> = me_ecs::Query<'w, 's, (
 #[derive(Default)]
 struct SnapshotScratch {
     query: Option<(me_ecs::bevy_ecs::world::WorldId, SystemState<CaptureQuery<'static, 'static>>)>,
-    keys: HashMap<Entity, hierarchy::Order>,
     access: Vec<super::ScriptSnapshotAccess>,
-    child_vecs: Vec<Vec<Entity>>,
-    pending: Vec<(Entity, bool, bool, bool)>,
 }
 
 impl Snapshot {
-    fn clear_for_reuse(&mut self, child_vecs: &mut Vec<Vec<Entity>>) {
+    fn clear_for_reuse(&mut self) {
         self.canvas_coordinates = None;
         self.nav_mesh = Default::default();
         self.render_texture_sizes = Default::default();
         self.language = Default::default();
         self.localization_available = false;
-        for (_, mut list) in self.children.drain() {
-            list.clear();
-            if child_vecs.len() < 4096 { child_vecs.push(list); }
-        }
+        self.hierarchy.clear();
         self.input = Default::default();
         self.entities.clear();
-        self.siblings.clear();
         self.sibling_revision = 0;
         self.scene = None;
         self.additive_scene = None;
@@ -196,8 +207,7 @@ impl Snapshot {
             self.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
         let count = query.iter().len();
-        scratch.keys.clear();
-        scratch.keys.reserve(count);
+        self.hierarchy.reserve(count);
         self.entities.reserve(count);
         // Archetype ids are dense indices in this world. Derive hints anew
         // each capture so component additions, removals and scene swaps take
@@ -212,11 +222,9 @@ impl Snapshot {
             let entity = row.id();
             let fields = scratch.access[row.archetype().id().index()];
             let is_canvas = fields.canvas && adapter.is_canvas(world, entity);
-            scratch.keys.insert(entity, hierarchy::Order {
-                key: sibling_sort_key(entity, index, ordinal),
-                canvas: is_canvas,
-            });
-            let name = adapter.entity_name(world, entity).map(|name| {
+            let parent = parent.map(|parent| parent.0);
+            self.hierarchy.record(entity, parent, sibling_sort_key(entity, index, ordinal), is_canvas, transform.is_some());
+            let name = adapter.snapshot_entity_name(world, row).map(|name| {
                 let order = order.map_or(u32::MAX, |order| order.0);
                 let captured = NamedEntity { entity, capture_order: Some(order) };
                 if let Some((shared, selected)) = self.names.get_key_value(name) {
@@ -230,11 +238,6 @@ impl Snapshot {
                 self.names.insert(Rc::clone(&shared), Cell::new(captured));
                 shared
             });
-            let parent = parent.map(|parent| parent.0);
-            if let Some(parent) = parent {
-                let pool = &mut scratch.child_vecs;
-                self.children.entry(parent).or_insert_with(|| pool.pop().unwrap_or_default()).push(entity);
-            }
             let image_fill = if fields.image { adapter.get_image_fill(world, entity) } else { None };
             let text = if fields.text { adapter.get_text(world, entity) } else { None };
             let fixed_rect = if fields.rect { adapter.get_fixed_rect(world, entity) } else { None };
@@ -257,7 +260,7 @@ impl Snapshot {
                 fixed_rect,
                 rect_rotation: if fields.rect { adapter.get_rect_rotation(world, entity) } else { None },
                 nav_agent: if fields.navigation { adapter.navigation_agent(world, entity) } else { None },
-                stable_id: adapter.entity_stable_id(world, entity),
+                stable_id: adapter.snapshot_entity_stable_id(world, row),
                 drag_source: if fields.drag_source { adapter.get_drag_source(world, entity) } else { None },
                 drop_zone: if fields.drop_zone { adapter.get_drop_zone(world, entity) } else { None },
                 sorting_group: if fields.sorting_group { adapter.get_sorting_group(world, entity) } else { None },
@@ -265,7 +268,6 @@ impl Snapshot {
                 image_fill,
                 image_color: image_fill.and_then(|_| adapter.get_image_color(world, entity)),
                 animation: if fields.animation { adapter.get_animation_run(world, entity) } else { None },
-                active: false, // Resolved from the captured parent links below.
                 transform: transform.copied(),
                 text: text.map(str::to_owned),
                 text_color: text.and_then(|_| adapter.get_text_color(world, entity)),
@@ -288,7 +290,6 @@ impl Snapshot {
         }
         // Keep the shared strings for the next capture and drop names no longer present.
         self.names.retain(|_, entry| entry.get_mut().capture_order.take().is_some());
-        self.resolve_hierarchy(&scratch.keys, &mut scratch.pending);
         self.sibling_revision = canvas_sibling_order_revision(world);
     }
 }
@@ -743,7 +744,7 @@ impl HostBridge {
         if let Some(snapshot) = self.snapshot.take()
             && let Ok(mut recycled) = Rc::try_unwrap(snapshot)
         {
-            recycled.clear_for_reuse(&mut self.scratch.child_vecs);
+            recycled.clear_for_reuse();
             self.recycled_snapshot = Some(recycled);
         }
     }

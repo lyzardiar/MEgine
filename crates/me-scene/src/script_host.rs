@@ -6,7 +6,7 @@ use me_base::Vec2;
 use me_audio::{AudioEngine, AudioSource, MixerCurve, MixerGroupId, MixerGroupRef};
 #[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
-use me_ecs::{Entity, World};
+use me_ecs::{Entity, SceneRecordId, World, bevy_ecs::world::EntityRef};
 use me_physics::{FixedJoint2D, HingeJoint2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
 use me_render::SpriteRenderer;
 use me_script::localization_api::{BindingWrite, Param};
@@ -219,6 +219,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         if let Err(error) = result { tracing::warn!(%error, "validated script audio command failed to commit"); }
     }
 
+    fn snapshot_entity_name<'w>(&self, _world: &'w World, row: EntityRef<'w>) -> Option<&'w str> {
+        row.get::<SceneName>().map(|name| name.0.as_str())
+    }
+
     fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
         world.get::<SceneName>(entity).map(|name| name.0.as_str())
     }
@@ -262,6 +266,10 @@ impl ScriptHostAdapter for SceneScriptHost {
         if rect.anchored_position == position { return false; }
         rect.anchored_position = position;
         true
+    }
+
+    fn snapshot_entity_stable_id(&self, _world: &World, row: EntityRef<'_>) -> Option<u64> {
+        Some(row.get::<SceneRecordId>().map_or_else(|| row.id().to_bits(), |id| id.0))
     }
 
     fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> {

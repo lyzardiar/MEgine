@@ -127,6 +127,33 @@ mod tests {
     }
 
     #[test]
+    fn captured_identity_forwards_adapter_resource_reads() {
+        #[derive(me_ecs::Resource)]
+        struct Identity(Entity, String, u64);
+        struct Adapter;
+        impl ScriptHostAdapter for Adapter {
+            fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
+                let identity = world.resource::<Identity>();
+                (entity == identity.0).then_some(identity.1.as_str())
+            }
+
+            fn entity_stable_id(&self, world: &World, entity: Entity) -> Option<u64> {
+                let identity = world.resource::<Identity>();
+                (entity == identity.0).then_some(identity.2)
+            }
+        }
+
+        let mut world = World::new();
+        let target = world.spawn_empty().id();
+        let other = world.spawn_empty().id();
+        world.insert_resource(Identity(target, "external".into(), 45));
+        let snapshot = Snapshot::capture(&mut world, &Adapter);
+        assert_eq!(snapshot.find_entity_by_name("external"), Some(target));
+        assert_eq!(snapshot.entities[&target].stable_id, Some(45));
+        assert_eq!(snapshot.entities[&other].stable_id, None);
+    }
+
+    #[test]
     fn snapshot_mass_properties_skips_empty_publication_and_refreshes_on_capture() {
         let mut world = World::new();
         let body = world.spawn_empty().id();
@@ -184,7 +211,7 @@ mod tests {
         host.begin(&mut world, &Names, Some(a));
         let mut first = host.finish();
         assert_eq!(first.snapshot.find_entity_by_name("shared"), Some(b));
-        assert!(!first.snapshot.entities[&b].active);
+        assert!(!first.snapshot.is_active(b));
         let shared = Rc::clone(first.snapshot.entities[&a].name.as_ref().unwrap());
         assert!(Rc::ptr_eq(&shared, first.snapshot.entities[&b].name.as_ref().unwrap()));
         first.ops.push(StagedOp::Position(a, [1.0, 2.0, 3.0]));

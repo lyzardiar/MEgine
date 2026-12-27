@@ -2,7 +2,7 @@ use crate::{CanvasControlCommand, CanvasGroupState, CanvasGroupWrite, SortingGro
 use crate::runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptRuntimeCommand};
 
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
-use me_ecs::{Entity, World};
+use me_ecs::{Entity, World, bevy_ecs::world::EntityRef};
 #[cfg(not(target_arch = "wasm32"))]
 use crate::{ScriptAudioCommand, ScriptAudioGroup};
 #[cfg(not(target_arch = "wasm32"))]
@@ -82,6 +82,14 @@ pub trait ScriptHostAdapter {
     /// Opt out of provably empty component lookups for this capture only.
     fn snapshot_access(&self, _world: &World, _archetype: &me_ecs::bevy_ecs::archetype::Archetype) -> ScriptSnapshotAccess {
         ScriptSnapshotAccess::ALL
+    }
+    /// Read the name for a live entity in the snapshot query.
+    fn snapshot_entity_name<'w>(&self, world: &'w World, row: EntityRef<'w>) -> Option<&'w str> {
+        self.entity_name(world, row.id())
+    }
+    /// Read the stable ID for a live entity in the snapshot query.
+    fn snapshot_entity_stable_id(&self, world: &World, row: EntityRef<'_>) -> Option<u64> {
+        self.entity_stable_id(world, row.id())
     }
     fn check_particle_emit_2d(&self, _world: &World, _target: Entity, _staged: usize) -> Result<me_vfx::ParticleScriptEmitTarget2D, me_vfx::ParticleScriptEmitResult2D> {
         Err(me_vfx::ParticleScriptEmitResult2D::Unavailable)

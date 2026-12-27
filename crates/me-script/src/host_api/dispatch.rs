@@ -81,7 +81,7 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
                 None
             }
         };
-        let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+        let position = target.and_then(|target| snapshot.sibling_position(target));
         if op == "getSiblingIndex" {
             return position.map_or_else(|| Ok(Value::new_null(ctx.clone())), |position| position.index.into_js(ctx));
         }
@@ -280,10 +280,10 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         return match run { Some(run) => run.to_string().into_js(ctx), None => Ok(Value::new_undefined(ctx.clone())) };
     }
     let target = parse_target(ctx, a, entity)?;
+    if op == "isActive" { return target.is_some_and(|target| snapshot.is_active(target)).into_js(ctx); }
     let state = target.and_then(|entity| snapshot.entities.get(&entity));
     let pending = overlay.zip(target);
     match op {
-        "isActive" => state.is_some_and(|entry| entry.active).into_js(ctx),
         "getFixedRect" => state.and_then(|entry| entry.fixed_rect)
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |rect| array(ctx, rect.components()).map(Array::into_value)),
         "getRectRotation" => or_null(ctx, state.and_then(|entry| entry.rect_rotation)),

@@ -137,7 +137,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if matches!(op.as_str(), "getSiblingIndex" | "setSiblingIndex") {
             let target = parse_entity(&target, None).ok().flatten();
-            let position = target.and_then(|target| snapshot.siblings.get(&target).copied());
+            let position = target.and_then(|target| snapshot.sibling_position(target));
             if op == "getSiblingIndex" { return Ok(position.map_or(JsValue::NULL, |position| position.index.into())); }
             let write = target.zip(position).zip(value.as_f64())
                 .and_then(|((target, position), index)| crate::canvas_sibling_order::MoveSibling::new(target, position, index));
@@ -211,7 +211,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             }
         };
         if !writing {
-            return read(&op, parsed?.and_then(|entity| snapshot.entities.get(&entity)));
+            let target = parsed?;
+            if op == "isActive" { return Ok(target.is_some_and(|target| snapshot.is_active(target)).into()); }
+            return read(&op, target.and_then(|entity| snapshot.entities.get(&entity)));
         }
         let run = (op == "replayAnimationTracked").then(crate::runtime_api::next_animation_run);
         let result = if let Some(run) = run {
@@ -278,7 +280,6 @@ fn scene_api(op: &str, value: &JsValue, session_value: &JsValue, snapshot: &Snap
 
 fn read(op: &str, state: Option<&EntitySnapshot>) -> JsResult<JsValue> {
     Ok(match op {
-        "isActive" => state.is_some_and(|entry| entry.active).into(),
         "getAnchoredPosition" => or_null(state.and_then(|entry| entry.anchored_position).map(array)),
         "getFixedRect" => or_null(state.and_then(|entry| entry.fixed_rect).map(|rect| array(rect.components()))),
         "getRectRotation" => or_null(state.and_then(|entry| entry.rect_rotation)),

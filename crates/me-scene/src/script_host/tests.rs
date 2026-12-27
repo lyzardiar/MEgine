@@ -9,6 +9,31 @@ use me_script::{CanvasGroupState, CanvasGroupWrite};
 mod animator_tests;
 
 #[test]
+fn captured_identity_tracks_scene_components_and_generation() {
+    let host = SceneScriptHost;
+    let mut world = World::new();
+    let entity = world.spawn((SceneName("authored".into()), SceneRecordId(77))).id();
+    let check = |world: &World, entity: Entity, name: Option<&str>, stable_id: u64| {
+        let row = world.get_entity(entity).unwrap();
+        assert_eq!(host.snapshot_entity_name(world, row), name);
+        assert_eq!(host.snapshot_entity_stable_id(world, row), Some(stable_id));
+    };
+
+    check(&world, entity, Some("authored"), 77);
+    world.entity_mut(entity).insert(SceneName("renamed".into())).remove::<SceneRecordId>();
+    check(&world, entity, Some("renamed"), entity.to_bits());
+    world.entity_mut(entity).insert(SceneRecordId(88)).remove::<SceneName>();
+    check(&world, entity, None, 88);
+
+    let replacement = world.try_despawn_no_free(entity).unwrap();
+    world.spawn_at(replacement, SceneName("replacement".into())).unwrap();
+    assert_eq!(entity.index(), replacement.index());
+    assert_ne!(entity.to_bits(), replacement.to_bits());
+    assert_eq!(host.entity_stable_id(&world, entity), None);
+    check(&world, replacement, Some("replacement"), replacement.to_bits());
+}
+
+#[test]
 fn snapshot_mass_properties_tracks_the_last_publication() {
     let mut app = me_app::App::new();
     let host = SceneScriptHost;
