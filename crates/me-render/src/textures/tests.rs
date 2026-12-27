@@ -334,6 +334,49 @@ fn assert_layer_zero_mips(gpu: &GpuDevice, pipeline: &wgpu::ComputePipeline, tex
 }
 
 #[test]
+fn initial_material_plan_matches_scene_layout_and_default_capacity() {
+    let counts = [7, 8, 7, 1];
+    for (software, cap, sizes, layers) in [
+        (false, 1024, [1024; 4], [16, 16, 16, 8]),
+        (false, 2048, [2048, 2048, 2048, 1024], [16, 16, 16, 8]),
+        (false, 512, [512; 4], [64, 64, 64, 8]),
+        (true, 2048, [256, 256, 256, 128], [64, 64, 64, 32]),
+        (true, 64, [64; 4], [16, 16, 16, 8]),
+    ] {
+        let defaults = TextureLayout::defaults(software, 256);
+        let initial = MaterialTexturePlan::new(counts, cap).layout(software, 256).keep_same_size_capacity(defaults);
+        assert_eq!(initial, TextureLayout { sizes, layers });
+    }
+}
+
+#[test]
+fn first_configuration_reuses_planned_arrays_and_resets_project_layers() {
+    let gpu = GpuDevice::new_headless(Default::default()).expect("headless adapter");
+    let plan = MaterialTexturePlan::new([7, 8, 7, 1], 8);
+    let mut bank = MaterialTextureBank::with_initial_plan(&gpu, Some(plan));
+    let original = [bank.albedo_texture.clone(), bank.normal_texture.clone(), bank.orm_texture.clone(), bank.emissive_texture.clone()];
+    assert_eq!(original.each_ref().map(wgpu::Texture::width), [8; 4]);
+    assert_eq!(original.each_ref().map(wgpu::Texture::depth_or_array_layers), [16, 16, 16, 8]);
+    let digest = [1; 32];
+    assert_eq!(bank.upload_project_texture_slot(&gpu, 0, digest, 1, 1, &[255; 4]), Ok(1));
+    let generation = bank.project_texture_generation();
+
+    bank.configure_for_scene(&gpu, 7, 8, 7, 1, plan.target_sizes(&gpu));
+    assert_eq!([&bank.albedo_texture, &bank.normal_texture, &bank.orm_texture, &bank.emissive_texture], original.each_ref());
+    assert_ne!(bank.project_texture_generation(), generation);
+    assert_eq!(bank.project_texture_layer_slot(0, digest), None);
+    assert_eq!(bank.upload_project_texture_slot(&gpu, 0, digest, 1, 1, &[255; 4]), Ok(1));
+
+    let defaults = TextureLayout::defaults(gpu.caps.is_software, gpu.device.limits().max_texture_array_layers);
+    let [a, n, o, e] = defaults.sizes;
+    let mut stale_bank = MaterialTextureBank::with_initial_plan(&gpu, Some(plan));
+    stale_bank.configure_for_scene(&gpu, 1, 1, 1, 1, (a, n, o, e));
+    let fallback = [&stale_bank.albedo_texture, &stale_bank.normal_texture, &stale_bank.orm_texture, &stale_bank.emissive_texture];
+    assert_eq!(fallback.map(wgpu::Texture::width), defaults.sizes);
+    assert_eq!(fallback.map(wgpu::Texture::depth_or_array_layers), defaults.layers);
+}
+
+#[test]
 fn material_fallback_mips_initialize_on_create_and_survive_reuse() {
     let gpu = GpuDevice::new_headless(Default::default()).expect("headless adapter");
     let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {

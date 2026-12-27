@@ -7,13 +7,16 @@
 //! scenes like Bistro run 1024x1024 Albedo + 512x512 Normal/ORM cleanly within VRAM budgets.
 
 mod env_ibl;
+mod layout;
 mod prepare;
 #[cfg(test)]
 mod tests;
 
 pub use env_ibl::{decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion, prepared_env_hdr_byte_len};
+pub use layout::MaterialTexturePlan;
 pub use prepare::{prepare_texture_mips_rgba, prepared_mip_chain_byte_len};
 
+use layout::{TextureLayout, layers_for_scene};
 use me_gpu::{wgpu, GpuDevice};
 use std::{collections::HashMap, sync::{OnceLock, atomic::{AtomicU64, Ordering}}};
 
@@ -59,6 +62,7 @@ pub struct MaterialTextureBank {
     next_normal_layer: u32,
     next_orm_layer: u32,
     next_emissive_layer: u32,
+    planned_startup: bool,
     project_generation: u64,
     // Base, Normal, ORM, and Emissive can read the same bytes, but require different storage and mips.
     project_layers: [HashMap<[u8; 32], u32>; 4],
@@ -66,17 +70,21 @@ pub struct MaterialTextureBank {
 
 impl MaterialTextureBank {
     pub fn new(gpu: &GpuDevice) -> Self {
-        let device_max = gpu.device.limits().max_texture_array_layers;
-        let (albedo_size, normal_size, orm_size, emissive_size, max_l, em_l) = if gpu.caps.is_software {
-            (256u32, 256u32, 256u32, 128u32, device_max.clamp(16, 64), device_max.clamp(8, 32))
-        } else {
-            (512u32, 512u32, 512u32, 256u32, device_max.clamp(32, 64), device_max.clamp(16, 32))
-        };
+        Self::with_initial_plan(gpu, None)
+    }
 
-        let (albedo_texture, albedo_view) = create_array_tex(gpu, "me-render-albedo-array", albedo_size, max_l, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
-        let (normal_texture, normal_view) = create_array_tex(gpu, "me-render-normal-array", normal_size, max_l, wgpu::TextureFormat::Rgba8Unorm, FLAT_NORMAL_MAP);
-        let (orm_texture, orm_view) = create_array_tex(gpu, "me-render-orm-array", orm_size, max_l, wgpu::TextureFormat::Rgba8Unorm, WHITE_MAP);
-        let (emissive_texture, emissive_view) = create_array_tex(gpu, "me-render-emissive-array", emissive_size, em_l, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
+    pub(crate) fn with_initial_plan(gpu: &GpuDevice, plan: Option<MaterialTexturePlan>) -> Self {
+        let device_max = gpu.device.limits().max_texture_array_layers;
+        let software = gpu.caps.is_software;
+        let defaults = TextureLayout::defaults(software, device_max);
+        let layout = plan.map_or(defaults, |plan| plan.layout(software, device_max).keep_same_size_capacity(defaults));
+        let [albedo_size, normal_size, orm_size, emissive_size] = layout.sizes;
+        let [albedo_max_layers, normal_max_layers, orm_max_layers, emissive_max_layers] = layout.layers;
+
+        let (albedo_texture, albedo_view) = create_array_tex(gpu, "me-render-albedo-array", albedo_size, albedo_max_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
+        let (normal_texture, normal_view) = create_array_tex(gpu, "me-render-normal-array", normal_size, normal_max_layers, wgpu::TextureFormat::Rgba8Unorm, FLAT_NORMAL_MAP);
+        let (orm_texture, orm_view) = create_array_tex(gpu, "me-render-orm-array", orm_size, orm_max_layers, wgpu::TextureFormat::Rgba8Unorm, WHITE_MAP);
+        let (emissive_texture, emissive_view) = create_array_tex(gpu, "me-render-emissive-array", emissive_size, emissive_max_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
 
         let env_hdr_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-render-env-hdr-equirect"),
@@ -121,10 +129,10 @@ impl MaterialTextureBank {
             normal_size,
             orm_size,
             emissive_size,
-            albedo_max_layers: max_l,
-            normal_max_layers: max_l,
-            orm_max_layers: max_l,
-            emissive_max_layers: em_l,
+            albedo_max_layers,
+            normal_max_layers,
+            orm_max_layers,
+            emissive_max_layers,
             albedo_texture,
             albedo_view,
             normal_texture,
@@ -144,6 +152,7 @@ impl MaterialTextureBank {
             next_normal_layer: 1,
             next_orm_layer: 1,
             next_emissive_layer: 1,
+            planned_startup: plan.is_some(),
             project_generation: next_project_texture_generation(),
             project_layers: Default::default(),
         };
@@ -159,21 +168,7 @@ impl MaterialTextureBank {
         need_emissive: u32,
         max_cap: u32,
     ) -> (u32, u32, u32, u32) {
-        let cap = max_cap.clamp(1, 2048);
-        let device_max = gpu.device.limits().max_texture_array_layers;
-        let a_layers = (need_albedo + 4).clamp(16, device_max.min(320));
-        let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
-        let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
-        let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
-        if gpu.caps.is_software {
-            (256.min(cap), 256.min(cap), 256.min(cap), 128.min(cap))
-        } else {
-            let a_sz = if a_layers <= 40 { 2048 } else if a_layers <= 260 { 1024 } else { 512 };
-            let n_sz = if n_layers <= 40 { 2048 } else if n_layers <= 180 { 1024 } else { 512 };
-            let o_sz = if o_layers <= 40 { 2048 } else if o_layers <= 180 { 1024 } else { 512 };
-            let e_sz = if e_layers <= 24 { 1024 } else if e_layers <= 64 { 512 } else { 256 };
-            (a_sz.min(cap), n_sz.min(cap), o_sz.min(cap), e_sz.min(cap))
-        }
+        MaterialTexturePlan::new([need_albedo, need_normal, need_orm, need_emissive], max_cap).target_sizes(gpu)
     }
 
     /// Allocate the same dimensions used by the baker, even when a source failed to decode.
@@ -187,10 +182,12 @@ impl MaterialTextureBank {
         (a_size, n_size, o_size, e_size): (u32, u32, u32, u32),
     ) {
         let device_max = gpu.device.limits().max_texture_array_layers;
-        let a_layers = (need_albedo + 4).clamp(16, device_max.min(320));
-        let n_layers = (need_normal + 4).clamp(16, device_max.min(320));
-        let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
-        let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
+        let mut layout = TextureLayout { sizes: [a_size, n_size, o_size, e_size], layers: layers_for_scene(device_max, [need_albedo, need_normal, need_orm, need_emissive]) };
+        if std::mem::take(&mut self.planned_startup) {
+            // Reconcile a changed startup scene with the reserve of the default bank.
+            layout = layout.keep_same_size_capacity(TextureLayout::defaults(gpu.caps.is_software, device_max));
+        }
+        let [a_layers, n_layers, o_layers, e_layers] = layout.layers;
         if a_size != self.albedo_size || a_layers > self.albedo_max_layers {
             let (tex, view) = create_array_tex(gpu, "me-render-albedo-array", a_size, a_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
             self.albedo_texture = tex;

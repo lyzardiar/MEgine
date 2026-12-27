@@ -446,7 +446,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         tracing::debug!(target: "me_editor::slow_frame", ?present_mode, uncap_fps, width = config.width, height = config.height, "editor primary surface");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
-        let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
+        let mut compositor = EditorCompositor::with_initial_material_plan(Arc::clone(&gpu), format, preparation.as_ref().map(asset_import::LegacyStartupPreparation::texture_plan));
         compositor.set_map_wake(Self::background_redraw(&window));
         self.editor_state.finish_native_startup_assets();
         self.editor_state.set_mask_checks(&mut self.app, true);

@@ -7,7 +7,7 @@ use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
 use crate::pbr_resources::{SharedPipelines, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
 use crate::skinning_3d::SkinPaletteBuffer;
 use crate::primitives::{builtin_meshes, extract_wireframe_indices, MeshMetadata};
-use crate::textures::MaterialTextureBank;
+use crate::textures::{MaterialTextureBank, MaterialTexturePlan};
 use me_asset::{CookedMesh, CookedVertex};
 use me_gpu::{
     wgpu, GpuDevice, MegaBuffer, MeshAllocation, TransientTexturePool,
@@ -529,6 +529,10 @@ impl SceneRenderer {
     }
 
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
+        Self::with_initial_material_plan(gpu, output_format, None)
+    }
+
+    pub fn with_initial_material_plan(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, plan: Option<MaterialTexturePlan>) -> Self {
         let (vb_cap, ib_cap) = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
             let limit = gpu.device.limits().max_buffer_size;
             ((64 * 1024 * 1024).min(limit), (32 * 1024 * 1024).min(limit))
@@ -561,7 +565,7 @@ impl SceneRenderer {
         let builtin_mesh_count = meshes.len();
         let builtin_mega_cursors = mega.cursors();
 
-        let textures = MaterialTextureBank::new(&gpu);
+        let textures = MaterialTextureBank::with_initial_plan(&gpu, plan);
         let skin_palette = SkinPaletteBuffer::new(&gpu);
         let mut renderer = Self {
             gpu,

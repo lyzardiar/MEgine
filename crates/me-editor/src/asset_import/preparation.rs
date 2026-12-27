@@ -2,7 +2,7 @@ use super::{AssetFiles, PreparedOrcaScene, gpu_sample_sources, prepare_orca_scen
 use crate::asset_cache::{GpuSampleSource, GpuSampleSources, load_or_cook_mesh_fast, load_or_prepare_tex_mips};
 use me_asset::CookedMesh;
 use me_gpu::GpuDevice;
-use me_render::textures::MaterialTextureBank;
+use me_render::textures::MaterialTexturePlan;
 use std::{collections::HashMap, path::{Path, PathBuf}, sync::{Arc, atomic::{AtomicBool, Ordering}}, thread::{self, JoinHandle}, time::Instant};
 
 pub(super) type TextureSizes = (u32, u32, u32, u32);
@@ -53,6 +53,7 @@ pub(crate) struct LegacyStartupPreparation {
     requested: PathBuf,
     scene: PreparedOrcaScene,
     inputs: SceneInputs,
+    texture_plan: MaterialTexturePlan,
 }
 
 impl LegacyStartupPreparation {
@@ -61,11 +62,12 @@ impl LegacyStartupPreparation {
         let (root, resolved) = resolve_project_mscene(project, path).ok()?;
         let mut inputs = SceneInputs { scene: file_stamp(&resolved)?, assets: HashMap::new() };
         let mut scene = prepare_orca_scene(path, resolved, Some(&root), None, Some(&mut inputs)).ok()?;
-        let [a, n, o, e] = scene.textures.each_ref().map(|files| files.len() as u32);
-        let sizes = MaterialTextureBank::target_sizes_for_scene_with_cap(gpu, a, n, o, e, max_texture_size);
-        scene.startup = Some(CpuJob::start(project.join("Library/Cache"), &scene.meshes, &scene.textures, sizes)?);
-        Some(Self { project: project.to_owned(), requested: path.to_owned(), scene, inputs })
+        let texture_plan = MaterialTexturePlan::new(scene.textures.each_ref().map(|files| files.len() as u32), max_texture_size);
+        scene.startup = Some(CpuJob::start(project.join("Library/Cache"), &scene.meshes, &scene.textures, texture_plan.target_sizes(gpu))?);
+        Some(Self { project: project.to_owned(), requested: path.to_owned(), scene, inputs, texture_plan })
     }
+
+    pub(crate) fn texture_plan(&self) -> MaterialTexturePlan { self.texture_plan }
 
     pub(crate) fn into_scene(self, project: &Path, path: &Path) -> Option<PreparedOrcaScene> {
         if self.project != project || self.requested != path || !self.inputs.current(project, path, &self.scene.assets_dir) { return None; }
@@ -158,7 +160,7 @@ fn startup_preflight_rejects_missing_or_changed_assets() {
     let capture = || {
         let mut inputs = SceneInputs { scene: file_stamp(&scene_path).unwrap(), assets: HashMap::new() };
         let scene = prepare_orca_scene(&scene_path, scene_path.clone(), Some(&root), None, Some(&mut inputs)).ok()?;
-        Some(LegacyStartupPreparation { project: root.clone(), requested: scene_path.clone(), scene, inputs })
+        Some(LegacyStartupPreparation { project: root.clone(), requested: scene_path.clone(), scene, inputs, texture_plan: MaterialTexturePlan::new([0; 4], 1024) })
     };
     assert!(capture().is_none());
     assert!(super::prepare_mscene(&root, &scene_path, None).unwrap().meshes.is_empty());
