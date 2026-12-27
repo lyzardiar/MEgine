@@ -5,10 +5,15 @@ use std::{cell::RefCell, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Scope {
+    FontWatch,
     GameInput,
+    Pointer,
+    PublishInput,
     AdvanceEditor,
     CanvasReference,
     Workspace,
+    HierarchyPanel,
+    InspectorPanel,
     ProjectPanel,
     ProfilerBuild,
     WorkspaceLayout,
@@ -18,6 +23,12 @@ pub(crate) enum Scope {
     SurfaceCollect,
     GameSlot,
     PrepareViewportScenes,
+    ModelSync,
+    TextureSync,
+    ProjectMaps,
+    Navigation,
+    CollectViews,
+    CanvasPrepare,
     LodRefresh,
     LodProfilerBuild,
     PrimarySurfaceWait,
@@ -38,23 +49,30 @@ impl ScopeInfo {
     }
 }
 
-pub(crate) const SCOPE_COUNT: usize = 18;
+pub(crate) const SCOPE_COUNT: usize = 29;
 
 impl Scope {
     pub(crate) const ALL: [Self; SCOPE_COUNT] = [
-        Self::GameInput, Self::AdvanceEditor, Self::CanvasReference, Self::Workspace, Self::ProjectPanel,
+        Self::FontWatch, Self::GameInput, Self::Pointer, Self::PublishInput, Self::AdvanceEditor, Self::CanvasReference,
+        Self::Workspace, Self::HierarchyPanel, Self::InspectorPanel, Self::ProjectPanel,
         Self::ProfilerBuild, Self::WorkspaceLayout, Self::Paint, Self::WidgetPaint, Self::ThumbnailCollect,
-        Self::SurfaceCollect, Self::GameSlot, Self::PrepareViewportScenes, Self::LodRefresh, Self::LodProfilerBuild,
+        Self::SurfaceCollect, Self::GameSlot, Self::PrepareViewportScenes, Self::ModelSync, Self::TextureSync,
+        Self::ProjectMaps, Self::Navigation, Self::CollectViews, Self::CanvasPrepare, Self::LodRefresh, Self::LodProfilerBuild,
         Self::PrimarySurfaceWait, Self::FloatingSurfaceWait, Self::ThumbnailPrepare,
     ];
 
     pub(crate) fn info(self) -> ScopeInfo {
         use Scope::*;
         let (id, name, stage, parent) = match self {
+            FontWatch => ("FontWatch", "Refresh font assets", CpuStage::Update, None),
             GameInput => ("GameInput", "Game input dispatch", CpuStage::Update, None),
+            Pointer => ("Pointer", "Route pointer events", CpuStage::Update, Some(GameInput)),
+            PublishInput => ("PublishInput", "Publish Game input", CpuStage::Update, Some(GameInput)),
             AdvanceEditor => ("AdvanceEditor", "Editor / Play advance", CpuStage::Update, None),
             CanvasReference => ("CanvasReference", "Refresh Canvas reference", CpuStage::Ui, None),
             Workspace => ("Workspace", "Workspace build", CpuStage::Ui, None),
+            HierarchyPanel => ("HierarchyPanel", "Hierarchy panel build", CpuStage::Ui, Some(Workspace)),
+            InspectorPanel => ("InspectorPanel", "Inspector panel build", CpuStage::Ui, Some(Workspace)),
             ProjectPanel => ("ProjectPanel", "Project panel build", CpuStage::Ui, Some(Workspace)),
             ProfilerBuild => ("ProfilerBuild", "Profiler panel build", CpuStage::Ui, Some(Workspace)),
             WorkspaceLayout => ("WorkspaceLayout", "Workspace layout", CpuStage::Ui, Some(Workspace)),
@@ -64,6 +82,12 @@ impl Scope {
             SurfaceCollect => ("SurfaceCollect", "Collect Inspector previews", CpuStage::Ui, Some(Paint)),
             GameSlot => ("GameSlot", "Sync Game viewport", CpuStage::Ui, None),
             PrepareViewportScenes => ("PrepareViewportScenes", "Prepare viewport scenes", CpuStage::PrepareViews, None),
+            ModelSync => ("ModelSync", "Sync model bindings", CpuStage::PrepareViews, Some(PrepareViewportScenes)),
+            TextureSync => ("TextureSync", "Sync material textures", CpuStage::PrepareViews, Some(PrepareViewportScenes)),
+            ProjectMaps => ("ProjectMaps", "Sync project maps", CpuStage::PrepareViews, Some(PrepareViewportScenes)),
+            Navigation => ("Navigation", "Refresh navigation", CpuStage::PrepareViews, Some(PrepareViewportScenes)),
+            CollectViews => ("CollectViews", "Collect active views", CpuStage::PrepareViews, Some(PrepareViewportScenes)),
+            CanvasPrepare => ("CanvasPrepare", "Prepare Canvas", CpuStage::PrepareViews, Some(PrepareViewportScenes)),
             LodRefresh => ("LodRefresh", "Rebuild LOD Inspector", CpuStage::PrepareViews, None),
             LodProfilerBuild => ("LodProfilerBuild", "Profiler panel build", CpuStage::PrepareViews, Some(LodRefresh)),
             PrimarySurfaceWait => ("PrimarySurfaceWait", "Primary surface wait", CpuStage::Acquire, None),
@@ -71,6 +95,16 @@ impl Scope {
             ThumbnailPrepare => ("ThumbnailPrepare", "Prepare thumbnails", CpuStage::EncodeSubmit, None),
         };
         ScopeInfo { id, name, stage, parent }
+    }
+}
+
+impl std::fmt::Display for crate::tool_state::CpuStageTimes {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (stage, ms) in self.stages() { write!(f, "{}={ms:.4} ", stage.id())?; }
+        for scope in Scope::ALL {
+            if let Some(Sample { ms, calls }) = self.details.get(scope) { write!(f, "{}={ms:.4}/{calls} ", scope.info().id)?; }
+        }
+        Ok(())
     }
 }
 
@@ -203,6 +237,29 @@ impl Drop for ScopeTimer {
 mod tests {
     use super::*;
     use crate::tool_state::{CpuStageTimer, ProfilerFrameSample};
+
+    #[test]
+    fn profiler_cpu_scope_indices_and_trace_follow_the_recorded_tree() {
+        let mut ids = std::collections::HashSet::new();
+        for (index, scope) in Scope::ALL.into_iter().enumerate() {
+            assert_eq!(index, scope as usize);
+            let info = scope.info();
+            if let Some(parent) = info.parent {
+                assert_eq!(parent.info().stage, info.stage);
+                assert!(ids.contains(info.parent_id()));
+            }
+            assert!(ids.insert(info.id));
+        }
+        let start = Instant::now();
+        let mut frame = CpuStageTimer::new_native(start);
+        let mut input = enter(Scope::GameInput, || start).unwrap();
+        enter(Scope::PublishInput, || start).unwrap().finish_at(start + Duration::from_millis(2));
+        input.finish_at(start + Duration::from_millis(3));
+        frame.finish_stage(CpuStage::Update, start + Duration::from_millis(4));
+        let trace = frame.finish().to_string();
+        assert!(trace.contains("Update=4.0000 ") && trace.contains("GameInput=3.0000/1 ") && trace.contains("PublishInput=2.0000/1 "));
+        assert!(!trace.contains("Pointer="));
+    }
 
     #[test]
     fn profiler_cpu_scopes_accumulate_observed_calls_without_double_counting_redraw() {

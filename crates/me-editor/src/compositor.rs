@@ -236,12 +236,15 @@ impl EditorCompositor {
         self.prepare_color_wheel(app, state, paint);
         self.prepare_virtual_camera_preview(app, state, paint);
         state.sync_lod_scene_preview(app);
-        let skin_changed = state.sync_skinning_3d(app, Some(&mut self.scene_renderer));
-        let textures_changed = state.sync_project_textures(app, &mut self.scene_renderer);
+        use crate::profiler_cpu::{Scope, measure};
+        let skin_changed = measure(Scope::ModelSync, || state.sync_skinning_3d(app, Some(&mut self.scene_renderer)));
+        let textures_changed = measure(Scope::TextureSync, || state.sync_project_textures(app, &mut self.scene_renderer));
         if skin_changed || textures_changed { app.tick_edit_only(); }
-        self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, false);
-        if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
-        crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
+        measure(Scope::ProjectMaps, || self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, false));
+        measure(Scope::Navigation, || {
+            if !state.is_playing { me_scene::refresh_navmesh_editor_3d(&mut app.world, &state.project_root, |id| self.scene_renderer.cpu_mesh(id)); }
+            crate::nav_actions::refresh_estimates(app, state, &self.scene_renderer);
+        });
         if paint.viewports.iter().any(|slot| slot.view_id == 1) { crate::inspector_skinned_3d::sync_preview(state, &mut self.scene_renderer); }
         self.scene_lighting_preview = crate::lighting_2d_panel::preview(state);
         let masks = crate::canvas_preview::SpriteMaskAuthoringSamples::references(app, state);
@@ -306,8 +309,9 @@ impl EditorCompositor {
         if !particles.is_empty() {
             app.world.insert_resource(crate::game_input::GameParticleDrawFrame3D(particles.clone()));
         } else { app.world.remove_resource::<crate::game_input::GameParticleDrawFrame3D>(); }
-        let (mut scene, mesh, mut game) = crate::collect_active_views(app, state, paint);
-        canvas.prepare(app, state, paint, [Some(&mut scene), Some(&mut game)], resources, masks, particles);
+        use crate::profiler_cpu::{Scope, measure};
+        let (mut scene, mesh, mut game) = measure(Scope::CollectViews, || crate::collect_active_views(app, state, paint));
+        measure(Scope::CanvasPrepare, || canvas.prepare(app, state, paint, [Some(&mut scene), Some(&mut game)], resources, masks, particles));
         crate::lighting_2d_geometry::sync_textures(state, &mut app.world, canvas);
         (scene, mesh, game)
     }

@@ -183,8 +183,9 @@ impl EditorState {
     ) {
         self.game_input.gamepads.clear();
         self.game_input.gamepads.extend_from_slice(pads);
-        self.flush_game_pointer(app);
-        self.publish_game_input(app, dt, self.game_captured(), window, dispatch);
+        use crate::profiler_cpu::{Scope, measure};
+        measure(Scope::Pointer, || self.flush_game_pointer(app));
+        measure(Scope::PublishInput, || self.publish_game_input(app, dt, self.game_captured(), window, dispatch));
         self.game_input.actions.finish();
     }
 

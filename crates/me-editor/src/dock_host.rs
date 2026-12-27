@@ -469,7 +469,7 @@ pub fn build_panel_content(
         "game_view" => {
             build_game_pane(tree, app, state, w, h)
         }
-        "hierarchy" => build_hierarchy_pane(tree, app, state, w, h),
+        "hierarchy" => profiler_cpu::measure(Scope::HierarchyPanel, || build_hierarchy_pane(tree, app, state, w, h)),
         "project" => build_project_body(tree, state, w, h),
         crate::tile_palette::ID => crate::tile_palette::build(tree, app, state, w, h),
         "console" => build_console_body(tree, app, state, w, h),
@@ -481,7 +481,7 @@ pub fn build_panel_content(
         "frame_debugger" => crate::tool_state::frame_debugger_panel::build(tree, app, state, w, h),
         "timeline" => build_timeline_body(tree, app, state, w, h),
         "animator" => build_animator_body(tree, app, state, w, h),
-        "inspector" => build_inspector(tree, app, state, w, h),
+        "inspector" => profiler_cpu::measure(Scope::InspectorPanel, || build_inspector(tree, app, state, w, h)),
         crate::state::input_actions_editor::ID => crate::state::input_actions_editor::build(tree, app, state, crate::state::input_actions_editor::Surface::Dock, w, h),
         "sprite_editor" => crate::sprite_importer::build_editor(tree, app, state, w, h),
         "lighting" => build_lighting_panel(tree, app, state, w, h),

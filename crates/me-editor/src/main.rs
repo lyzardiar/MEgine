@@ -698,9 +698,8 @@ impl NativeEditorRunner {
                     if self.editor_state.game_live() {
                         comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
                     }
-                    let font_watch_started = frame_timing.is_some().then(Instant::now);
-                    font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now);
-                    if let (Some(timing), Some(started)) = (&mut frame_timing, font_watch_started) { timing.font_watch = Some(started.elapsed()); }
+                    let (_, font_watch) = profiler_cpu::measure_with_timestamps(Scope::FontWatch, frame_timing.is_some(), || font_watcher::frame_start(&mut self.editor_state, &mut self.app, comp, now));
+                    if let (Some(timing), Some((start, end))) = (&mut frame_timing, font_watch) { timing.font_watch = Some(end - start); }
                     self.controls.apply_camera_fly(&mut self.editor_state, &mut self.app, dt_sec);
                     let focused = self.docks.focused.and_then(|wid| self.docks.windows.get(&wid)).map(|host| Arc::clone(&host.window));
                     let window = focused.as_deref().or(self.window.as_deref());
@@ -866,7 +865,9 @@ impl NativeEditorRunner {
                         self.editor_state.tools.prof_frame_counter += 1;
                         if let Some(profile) = cpu_profile {
                             let counters = ProfilerCounters::capture(&self.app, comp.scene_renderer.all_meshes());
-                            self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, profile.finish(), counters));
+                            let times = profile.finish();
+                            tracing::trace!(target: "me_editor::native_profiler", frame_no = fno, playing = self.editor_state.is_playing, ms = %times, "editor CPU stages");
+                            self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, times, counters));
                             if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.profile_finished = Some(Instant::now()); }
                         }
                     } else {
