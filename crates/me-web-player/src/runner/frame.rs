@@ -64,19 +64,20 @@ impl GameFrame {
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
         let (environment, hdr) = static_meshes::read_environment(&vfs, scene_path).map_err(scene_error)?;
         let material_layers = if gpu.caps.is_software { None } else {
-            material_budget::non_default_layers(manifest_files, &vfs, gpu.device.limits().max_texture_array_layers)
+            material_budget::startup_layers(&mut app.world, manifest_files, &vfs, gpu.device.limits().max_texture_array_layers)
         };
         let mut renderer = SceneRenderer::with_web_startup(Arc::clone(&gpu), format, material_layers, hdr.as_deref()).map_err(scene_error)?;
         let initial_material_capacity = renderer.remaining_material_texture_layers();
         static_meshes::mount(&mut app.world, &mut renderer, &vfs, scene_path).map_err(scene_error)?;
         if let Some(env) = environment { app.world.resource_mut::<ExtractedScene>().env = env; }
         skinned::install(&mut app.world, Arc::clone(&vfs), mounted_paths).map_err(scene_error)?;
-        skinned::preflight(&mut app.world, &mut renderer, scene_path)?;
         let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
         let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
         mesh_textures.sync(&mut app.world, &mut renderer)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
 
+        // A model may fall back to its base color, but project maps are required.
+        skinned::preflight(&mut app.world, &mut renderer, scene_path)?;
         let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
         app.world.insert_non_send(modules);
         let max_texture_side = gpu.device.limits().max_texture_dimension_2d;

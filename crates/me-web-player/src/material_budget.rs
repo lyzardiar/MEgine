@@ -1,6 +1,9 @@
 //! Bound Web material uploads by the verified package, including deferred files.
 use crate::bundle::WebFileEntry;
+use me_ecs::{World, bevy_ecs::{entity_disabling::Disabled, query::Allow}};
 use me_platform::Vfs;
+use me_render::{MeshRenderer, pbr_pipeline::MODEL_SOURCE_ALBEDO};
+use me_scene::{MaterialMap, MeshTextureRefs};
 use serde::{Deserialize, de::IgnoredAny};
 use std::collections::{HashMap, HashSet};
 
@@ -11,8 +14,28 @@ pub(crate) fn is_material_image(path: &str) -> bool {
         ["png", "jpg", "jpeg", "webp"].iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
 }
 
-pub(crate) fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Option<[u32; 4]> {
-    let defaults = [device_max.min(64), device_max.min(64), device_max.min(64), device_max.min(32)];
+fn default_layers(device_max: u32) -> [u32; 4] { [64, 64, 64, 32].map(|n| device_max.min(n)) }
+
+pub(crate) fn startup_layers(world: &mut World, files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Option<[u32; 4]> {
+    let mut budget = non_default_layers(files, vfs, device_max)?;
+    // Older scenes store literal GPU layers in slots without a project reference.
+    // Preserve their valid range even when an object starts disabled.
+    let defaults = default_layers(device_max);
+    for (mesh, refs) in world.query_filtered::<(&MeshRenderer, Option<&MeshTextureRefs>), Allow<Disabled>>().iter(world) {
+        for map in MaterialMap::ALL {
+            let slot = map.slot();
+            let layer = map.layer(mesh);
+            if layer <= budget[slot] || (map == MaterialMap::Base && layer == MODEL_SOURCE_ALBEDO) { continue; }
+            if refs.and_then(|refs| refs.get_map(map)).is_none() {
+                budget[slot] = budget[slot].max(layer.min(defaults[slot].saturating_sub(1)));
+            }
+        }
+    }
+    Some(budget)
+}
+
+fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Option<[u32; 4]> {
+    let defaults = default_layers(device_max);
     let mut images = HashSet::new();
     let mut models = HashMap::new();
     for file in files.iter().filter(|file| file.vfs) {
@@ -34,8 +57,17 @@ pub(crate) fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: 
     let base = embedded.and_then(|count| external.checked_add(count)).unwrap_or_else(|| external.max(defaults[0].saturating_sub(1)));
     let budget = [base, external, external, external];
     let layers = budget.map(|count| count.saturating_add(1));
-    (budget.into_iter().all(|count| count < device_max)
-        && nominal_array_bytes(WEB_ARRAY_SIZES, layers) < nominal_array_bytes(WEB_ARRAY_SIZES, defaults)).then_some(budget)
+    if budget.into_iter().all(|count| count < device_max)
+        && nominal_array_bytes(WEB_ARRAY_SIZES, layers) < nominal_array_bytes(WEB_ARRAY_SIZES, defaults) {
+        return Some(budget);
+    }
+
+    // Keep the original capacity for project textures even when embedded albedos
+    // share their array. Bound the extra allocation to one default Base bank.
+    let model_maps = embedded?;
+    let [a, n, o, e] = defaults.map(|layers| layers.saturating_sub(1));
+    let base = base.min(a + model_maps.min(a)).min(device_max.saturating_sub(1));
+    (base > a).then_some([base, external.min(n), external.min(o), external.min(e)])
 }
 
 fn model_images(bytes: &[u8]) -> Option<u32> {
@@ -114,6 +146,33 @@ mod tests {
             file("Library/Cache/web_mesh/static.glb.mcook", b"geometry", true, true),
         ];
         assert_eq!(non_default_layers(&files, &vfs, 256), Some([3, 1, 1, 1]));
+    }
+
+    #[test]
+    fn compact_arrays_preserve_literal_layers_but_ignore_project_slots_and_model_sentinels() {
+        let mut world = World::new();
+        let vfs = Vfs::new();
+        let files = [file("assets/base.png", b"base", true, true)];
+        world.spawn((Disabled, MeshRenderer { albedo_tex: 9, normal_tex: 41, orm_tex: 5, emissive_tex: 6, ..Default::default() }));
+        let source = me_scene::MeshTextureRef { guid: None, path: files[0].path.clone() };
+        world.spawn((MeshRenderer { albedo_tex: 48, ..Default::default() }, MeshTextureRefs { base: Some(source), ..Default::default() }));
+        world.spawn(MeshRenderer { albedo_tex: MODEL_SOURCE_ALBEDO, ..Default::default() });
+        assert_eq!(startup_layers(&mut world, &files, &vfs, 256), Some([9, 41, 5, 6]));
+        assert_eq!(startup_layers(&mut world, &files, &vfs, 32), Some([9, 31, 5, 6]));
+    }
+
+    #[test]
+    fn skin_albedo_does_not_take_the_last_project_texture_layer() {
+        let mount = Arc::new(MemoryMount::new());
+        let mut vfs = Vfs::new();
+        vfs.mount(0, mount.clone());
+        let model = glb(br#"{"images":[{}]}"#);
+        mount.insert("assets/player.glb", model.clone()).unwrap();
+        let mut files: Vec<_> = (0..63u8).map(|i| file(&format!("assets/{i}.png"), &[i], true, true)).collect();
+        files.push(file("assets/player.glb", &model, true, true));
+        assert_eq!(non_default_layers(&files, &vfs, 256), Some([64, 63, 63, 31]));
+        assert_eq!(non_default_layers(&files, &vfs, 65), Some([64, 63, 63, 31]));
+        assert_eq!(non_default_layers(&files, &vfs, 64), None);
     }
 
     #[test]
