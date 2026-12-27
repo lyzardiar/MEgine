@@ -7,8 +7,8 @@ use std::sync::OnceLock;
 pub(crate) enum ForwardMode { Opaque, OpaqueDouble, Cutout, CutoutDouble, Transparent, Wire }
 
 impl ForwardMode {
-    pub(crate) fn opaque(double_sided: bool, coverage: bool) -> Self {
-        match (double_sided, coverage) {
+    pub(crate) fn opaque(double_sided: bool, cutout: bool) -> Self {
+        match (double_sided, cutout) {
             (false, false) => Self::Opaque,
             (true, false) => Self::OpaqueDouble,
             (false, true) => Self::Cutout,
@@ -16,14 +16,14 @@ impl ForwardMode {
         }
     }
 
-    fn label(self, skinned: bool) -> &'static str {
-        let labels = match self {
-            Self::Opaque => ["me-render-pbr-pipe", "me-render-pbr-skinned-pipe"],
-            Self::OpaqueDouble => ["me-render-pbr-2s-pipe", "me-render-pbr-skinned-2s-pipe"],
-            Self::Cutout => ["me-render-pbr-a2c-pipe", "me-render-pbr-skinned-a2c-pipe"],
-            Self::CutoutDouble => ["me-render-pbr-2s-a2c-pipe", "me-render-pbr-skinned-2s-a2c-pipe"],
-            Self::Transparent => ["me-render-pbr-trans-pipe", "me-render-pbr-skinned-trans-pipe"],
-            Self::Wire => ["me-render-wire-pipe", "me-render-wire-skinned-pipe"],
+    fn label(self, msaa: bool, skinned: bool) -> &'static str {
+        let labels = match (self, msaa) {
+            (Self::Opaque, _) | (Self::Cutout, false) => ["me-render-pbr-pipe", "me-render-pbr-skinned-pipe"],
+            (Self::OpaqueDouble, _) | (Self::CutoutDouble, false) => ["me-render-pbr-2s-pipe", "me-render-pbr-skinned-2s-pipe"],
+            (Self::Cutout, true) => ["me-render-pbr-a2c-pipe", "me-render-pbr-skinned-a2c-pipe"],
+            (Self::CutoutDouble, true) => ["me-render-pbr-2s-a2c-pipe", "me-render-pbr-skinned-2s-a2c-pipe"],
+            (Self::Transparent, _) => ["me-render-pbr-trans-pipe", "me-render-pbr-skinned-trans-pipe"],
+            (Self::Wire, _) => ["me-render-wire-pipe", "me-render-wire-skinned-pipe"],
         };
         labels[usize::from(skinned)]
     }
@@ -68,14 +68,15 @@ impl ForwardPipelines {
             (true, false) => "vs_wire",
             (true, true) => "vs_wire_skinned",
         };
-        // Cutouts write a sample mask and exact alpha 1.0 on covered samples to prevent sky halos.
-        let fragment = match mode {
-            Wire => "fs_wire",
-            Cutout | CutoutDouble => "fs_main_a2c",
-            Opaque | OpaqueDouble if msaa => "fs_opaque_msaa",
-            _ => "fs_main",
+        // Multisampled cutouts write a sample mask and exact alpha 1.0 on covered samples.
+        let fragment = match (mode, msaa) {
+            (Wire, _) => "fs_wire",
+            (Cutout | CutoutDouble, true) => "fs_main_a2c",
+            (Opaque | OpaqueDouble, true) => "fs_opaque_msaa",
+            (Opaque | OpaqueDouble, false) => "fs_opaque",
+            (Cutout | CutoutDouble | Transparent, _) => "fs_main",
         };
-        DebugPipeline::new(gpu, mode.label(skinned), wgpu::RenderPipelineDescriptor {
+        DebugPipeline::new(gpu, mode.label(msaa, skinned), wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&self.layout),
             vertex: wgpu::VertexState {
@@ -123,7 +124,6 @@ fn forward_variants_compile_once_per_visible_mode_and_vertex_stream() {
     for msaa in [false, true] {
         if msaa && (!gpu.caps.supports_msaa_4x || gpu.caps.is_software) { continue; }
         for mode in [Opaque, OpaqueDouble, Cutout, CutoutDouble, Transparent, Wire] {
-            if !msaa && matches!(mode, Cutout | CutoutDouble) { continue; }
             for skinned in [false, true] {
                 let first = bank.get(&gpu, msaa, mode, skinned);
                 created += 1;

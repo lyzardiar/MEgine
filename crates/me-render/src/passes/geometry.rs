@@ -10,15 +10,20 @@ const FORWARD_BINDINGS: &[&str] = &[
 
 // Each shader indexes its object via instance_index. Never step across a filtered object,
 // a skin stream, a pipeline change or a different mesh, even if later draws match again.
-fn mesh_runs<'a, K: Eq + Copy + 'a>(draws: &'a [DrawPacket], variant: impl Fn(&DrawPacket) -> Option<K> + 'a)
+fn mesh_runs<'a, K: Copy + 'a>(draws: &'a [DrawPacket], variant: impl Fn(&DrawPacket) -> Option<K> + 'a, merge: impl Fn(K, K) -> Option<K> + 'a)
     -> impl Iterator<Item = (&'a DrawPacket, u32, K)> + 'a
 {
     let mut visible = draws.iter().filter_map(move |p| variant(p).map(|key| (p, key))).peekable();
     std::iter::from_fn(move || {
-        let (first, key) = visible.next()?;
+        let (first, mut key) = visible.next()?;
         let mut count = 1;
         if first.instanceable {
-            while visible.next_if(|(p, k)| p.instanceable && *k == key && p.mesh_id == first.mesh_id && p.obj_idx == first.obj_idx + count).is_some() {
+            while visible.next_if(|(p, next)| {
+                if !p.instanceable || p.mesh_id != first.mesh_id || p.obj_idx != first.obj_idx + count { return false; }
+                let Some(merged) = merge(key, *next) else { return false; };
+                key = merged;
+                true
+            }).is_some() {
                 count += 1;
             }
         }
@@ -162,7 +167,7 @@ impl ShadowPassNode {
                 let depth_only = directional && p.instanceable && !two_sided && !p.alpha_cutout;
                 (two_sided, depth_only)
             });
-            for (pkt, count, (want_two_sided, depth_only)) in mesh_runs(&self.draws, variant) {
+            for (pkt, count, (want_two_sided, depth_only)) in mesh_runs(&self.draws, variant, |a, b| (a == b).then_some(a)) {
                 let skinned = pkt.skin_mesh.is_some();
                 let state = (want_two_sided, skinned, depth_only);
                 let pipeline = match current {
@@ -376,15 +381,24 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
                 let mut index_prefix = PassIndexPrefix::for_pass(&self.mega, ctx.data);
                 let mut current = None;
-                let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent)
-                    .then_some(ForwardMode::opaque(p.double_sided, msaa && p.alpha_cutout));
-                for (pkt, count, mode) in mesh_runs(&self.draws, variant) {
+                let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent).then_some((p.double_sided, p.alpha_cutout));
+                // Single-sample runs may mix materials. Any cutout requires the coverage shader for the whole run.
+                let merge = |(double_sided, cutout), (next_double_sided, next_cutout)| {
+                    (double_sided == next_double_sided && (!msaa || cutout == next_cutout)).then_some((double_sided, cutout || next_cutout))
+                };
+                for (pkt, count, (double_sided, cutout)) in mesh_runs(&self.draws, variant, merge) {
+                    let mode = ForwardMode::opaque(double_sided, cutout);
                     let skinned = pkt.skin_mesh.is_some();
-                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned);
-                    if current != Some((mode, skinned)) {
-                        pass.set_pipeline(&pipeline.raw);
-                        current = Some((mode, skinned));
-                    }
+                    let state = (mode, skinned);
+                    let pipeline = match current {
+                        Some((previous, pipeline)) if previous == state => pipeline,
+                        _ => {
+                            let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned);
+                            pass.set_pipeline(&pipeline.raw);
+                            current = Some((state, pipeline));
+                            pipeline
+                        }
+                    };
                     let alloc = pkt.mesh;
                     let first_index = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, index_prefix.as_mut());
                     drew = true;
