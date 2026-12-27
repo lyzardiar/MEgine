@@ -540,8 +540,8 @@ pub(crate) fn rows(view: &View, ids: impl Iterator<Item = String>, visible: usiz
     view.visible_rows.set(visible);
 }
 
-pub(crate) fn finish(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h: f32) {
-    detail::popup(tree, root, state, w, h);
+pub(crate) fn finish(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &EditorState, w: f32, h: f32) {
+    detail::popup(tree, root, bar, state, w, h);
     input::remember_focus(tree, root, state);
 }
 

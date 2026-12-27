@@ -37,6 +37,42 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
     assert_eq!(hover_name(tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
 }
 
+#[test]
+fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
+    let app = crate::build_editor_app(true);
+    for (w, h, x, y, scale, fallback) in [(350.0, 130.0, 121.0, 43.0, 1.5, true), (480.0, 180.0, 0.0, 0.0, 1.0, false), (880.0, 260.0, 32.0, 70.0, 2.0, false)] {
+        let mut state = fixture();
+        state.tools.gpu_profiler.actual = Target::Scene;
+        state.tools.gpu_profiler.fallback = fallback;
+        assert!(command("ProfTargetViewportBtn", &mut state));
+        let mut tree = UiTree::new();
+        tree.set_scale_factor(scale);
+        let root = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(w + x), height: Some(h + y), ..Default::default() });
+        tree.set_root(root);
+        let host = tree.spawn("DockedOrFloating", WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(h), ..Default::default() });
+        tree.add_child(root, host);
+        let panel = crate::profiler_panel::build_profiler_body(&mut tree, &app, &state, w, h);
+        tree.add_child(host, panel);
+        tree.compute_layout(w + x, h + y);
+
+        let trigger = rect_for(&tree, "ProfTargetViewportBtn");
+        let menu = rect_for(&tree, "ProfPopup");
+        let toolbar = rect_for(&tree, "ProfilerBar");
+        assert_eq!(menu.width, if fallback { 206.0 } else { trigger.width });
+        assert_eq!(menu.x, trigger.x.min(x + w - menu.width - 4.0), "width {w}, scale {scale}");
+        assert_eq!(menu.y, toolbar.y + toolbar.height + 1.0);
+        for id in ["ProfTargetVp_Game", "ProfTargetVp_Scene"] {
+            let option = rect_for(&tree, id);
+            assert!(option.x >= menu.x && option.x + option.width <= x + w && option.y + option.height <= y + h);
+            assert_eq!(hover_name(&tree, option.x + option.width * 0.5, option.y + option.height * 0.5), id);
+        }
+        assert_eq!(hover_name(&tree, x + 8.0, y + h - 8.0), "ProfPopupBackdrop");
+        assert!(command("ProfTargetVp_Scene", &mut state));
+        assert_eq!(state.tools.gpu_profiler.requested, Target::Scene);
+        assert_eq!(state.tools.gpu_profiler.popup, None);
+    }
+}
+
 mod cpu_scope;
 mod timeline;
 mod ui_equivalence;

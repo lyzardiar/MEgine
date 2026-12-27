@@ -457,14 +457,32 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     }
 }
 
-pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h: f32) {
+pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &EditorState, w: f32, h: f32) {
     let view = &state.tools.gpu_profiler;
     let Some(popup) = view.popup else { tooltip(tree, root, state, w); return };
+    let (at, width) = match popup {
+        Popup::Target => {
+            let edge = 4.0;
+            let bar = tree.get(bar).unwrap();
+            // The toolbar items before the target are fixed-width. Their order varies with the panel size.
+            let mut x = bar.style.padding_sides()[0];
+            let mut width = 206.0;
+            for item in bar.children.iter().filter_map(|&id| tree.get(id)) {
+                if item.name == "ProfTargetViewportBtn" {
+                    if !view.fallback { width = item.style.width.unwrap_or(width); }
+                    break;
+                }
+                x += item.style.width.unwrap_or_default() + bar.style.gap;
+            }
+            width = width.min((w - edge * 2.0).max(8.0));
+            ([x.min(w - width - edge).max(0.0), bar.style.height.unwrap_or_default() + 1.0], width)
+        }
+        Popup::Details => ([4.0, 29.0], (w - 8.0).min(620.0)),
+    };
     let backdrop = tree.spawn("ProfPopupBackdrop", WidgetKind::Button { label: String::new(), hovered: false, pressed: false },
         UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(w), height: Some(h), popup: true, ..Default::default() });
     tree.add_child(root, backdrop);
-    let width = if popup == Popup::Target { 206.0 } else { (w - 8.0).min(620.0) };
-    let panel = tree.spawn("ProfPopup", WidgetKind::Panel, UiStyle { absolute_pos: Some([4.0, 29.0]), width: Some(width),
+    let panel = tree.spawn("ProfPopup", WidgetKind::Panel, UiStyle { absolute_pos: Some(at), width: Some(width),
         direction: FlexDir::Column, pad: Some([4.0, 3.0, 4.0, 3.0]), gap: 2.0, fill_color: pk::POPOVER, popup: true,
         border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 3.0, shadow_blur: 6.0, ..Default::default() });
     tree.add_child(root, panel);

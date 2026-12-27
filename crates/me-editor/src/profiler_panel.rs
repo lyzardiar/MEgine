@@ -117,7 +117,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     }
     tree.add_child(split, right);
     tree.add_child(root, split);
-    gpu_ui::finish(tree, root, state, w, h);
+    gpu_ui::finish(tree, root, bar, state, w, h);
     root
 }
 
