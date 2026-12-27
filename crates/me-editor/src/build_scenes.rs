@@ -22,6 +22,7 @@ pub(crate) struct Draft {
     selected: usize,
     focused: bool,
     legacy: bool,
+    web_startup_issue: Option<String>,
     picker: Option<usize>,
     scene_probe: std::cell::RefCell<Option<availability::SceneProbe>>,
     notice: String,
@@ -46,12 +47,19 @@ impl Draft {
                 else { continue };
             draft.issues.push((row.path.clone(), issue));
         }
+        if draft.legacy && let Some(row) = draft.first() && Path::new(&row.path).extension().is_some_and(|ext| ext == "mscene") {
+            draft.web_startup_issue = availability::validate_web_startup(root, row).err();
+        }
         Ok(draft)
     }
 
     pub(crate) fn first(&self) -> Option<&Entry> { self.rows.iter().find(|r| r.enabled) }
     pub(crate) fn saved_build_inputs(&self) -> (Vec<u8>, Vec<Entry>) {
         (self.source.clone(), self.rows.iter().filter(|row| row.enabled).cloned().collect())
+    }
+
+    pub(crate) fn web_startup_issue(&self) -> Option<&str> {
+        if self.legacy { self.web_startup_issue.as_deref() } else { None }
     }
 
     fn valid(&self) -> bool { self.first().is_some() && self.rows.iter().all(|r| !r.enabled || self.issue(r).is_none()) }

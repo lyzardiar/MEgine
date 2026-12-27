@@ -120,3 +120,42 @@ fn relink_can_fix_a_changed_guid_without_adding_another_row() {
     assert_eq!(state.build_scenes.rows[0].guid, guid);
     assert_eq!(state.build_scenes.undo.len(), 1);
 }
+
+#[test]
+fn implicit_orca_startups_pass_web_preflight_with_original_manifest_and_guid() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    for (project, startup) in [
+        ("assets/pbr-showcase", "scenes/Main.mscene"),
+        ("demos/quaternius-stylized-nature", "assets/scenes/Main.mscene"),
+    ] {
+        let root = workspace.join(project).canonicalize().unwrap();
+        let manifest = fs::read(root.join(me_project::PROJECT_FILE)).unwrap();
+        let mut state = EditorState::for_project(root.clone(), me_project::asset_mount(&root));
+        state.active_modal = ActiveModal::BuildSettings;
+        state.build_target = crate::state::BuildTarget::WebWasm;
+        state.build_scenes = Draft::load(&root).unwrap();
+        assert!(state.build_scenes.legacy);
+        assert_eq!(crate::player_build::blocked(&state), None, "{project}");
+        let (source, rows) = state.build_scenes.saved_build_inputs();
+        assert_eq!(source, manifest);
+        let [row] = rows.as_slice() else { panic!("expected an implicit startup row for {project}"); };
+        assert_eq!(row.path, startup);
+        assert_eq!(row.guid, AssetMeta::read(&root.join(startup), startup, ImporterKind::Scene).unwrap().guid);
+    }
+}
+
+#[test]
+fn unreadable_implicit_orca_startup_blocks_web_preflight() {
+    let (_dir, mut state, _) = project();
+    let relative = "assets/Orca.mscene";
+    let path = state.project_root.join(relative);
+    fs::write(&path, b"{").unwrap();
+    AssetMeta::for_path(relative, ImporterKind::Scene).write(&path).unwrap();
+    fs::write(state.project_root.join(me_project::PROJECT_FILE),
+        format!(r#"(schema_version:1,name:"Test",engine_version:"2.0.0",startup_scene:{relative:?})"#)).unwrap();
+    state.build_scenes = Draft::load(&state.project_root).unwrap();
+    state.build_target = crate::state::BuildTarget::WebWasm;
+    assert!(crate::player_build::blocked(&state).unwrap().contains(relative));
+    state.build_target = crate::state::BuildTarget::AndroidApk;
+    assert_eq!(crate::player_build::blocked(&state), None);
+}

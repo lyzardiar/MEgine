@@ -69,7 +69,7 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, sing
     }
     for (index, (scene, row)) in manifest.scenes.iter().zip(expected).enumerate() {
         if scene.build_index != index || scene.guid != row.guid.to_string() || Path::new(&scene.source_path) != Path::new(&row.path)
-            || Path::new(&scene.bundle_path) != Path::new(&row.path).with_extension("bin")
+            || Path::new(&scene.bundle_path) != me_project::web_bundle::scene_archive(Path::new(&row.path))
         { return Err(format!("Packaged scene {index} differs from the saved build list.")); }
     }
     if manifest.scenes[0].bundle_path != manifest.startup_scene { return Err("Packaged startup scene differs from build index 0.".into()); }

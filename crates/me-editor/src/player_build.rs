@@ -110,6 +110,7 @@ pub(crate) fn blocked(state: &EditorState) -> Option<&str> {
         return Some("Finish imports and apply or revert asset edits before building.");
     }
     if let Some(reason) = state.build_scenes.blocked() { return Some(reason); }
+    if state.build_target == BuildTarget::WebWasm && let Some(reason) = state.build_scenes.web_startup_issue() { return Some(reason); }
     if state.build_target == BuildTarget::WindowsX64 && !cfg!(all(windows, target_arch = "x86_64")) {
         return Some("Windows x64 packaging requires a Windows x64 editor.");
     }

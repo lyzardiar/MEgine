@@ -147,7 +147,7 @@ fn collect_tree(root: &Path, directory: &Path, asset_tree: bool, paths: &mut BTr
                 if asset_tree {
                     let name = entry.file_name().to_string_lossy().to_ascii_lowercase();
                     let name = name.strip_suffix(".meta").unwrap_or(&name);
-                    if name.ends_with(".mscene.ron") || name.ends_with(".mscene.bin") { continue; }
+                    if [".mscene", ".mscene.ron", ".mscene.bin"].into_iter().any(|suffix| name.ends_with(suffix)) { continue; }
                 }
                 let relative = path.strip_prefix(root).map_err(|error| error.to_string())?;
                 paths.insert(me_project::relative_path(relative).map_err(|error| error.to_string())?);

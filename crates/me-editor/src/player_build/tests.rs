@@ -581,9 +581,15 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
     meta.write(&scene_path).unwrap();
     let sidecar = fs::read(&sidecar_path).unwrap();
     fs::write(root.join("scenes/Unused.mscene.ron"), b"excluded").unwrap();
+    let unused_orca = root.join("scenes/Unused.mscene");
+    let unused_orca_meta = me_asset::AssetMeta::sidecar_path(&unused_orca);
+    fs::write(&unused_orca, b"excluded Orca").unwrap();
+    fs::write(&unused_orca_meta, b"excluded Orca meta").unwrap();
     let snapshot = inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", std::slice::from_ref(&row)).unwrap();
     assert!(!snapshot.path().join("scenes/Unused.mscene.ron").exists());
     fs::write(root.join("scenes/Unused.mscene.ron"), b"new excluded authoring edit").unwrap();
+    fs::write(&unused_orca, b"new excluded Orca edit").unwrap();
+    fs::remove_file(&unused_orca_meta).unwrap();
     fs::create_dir(root.join("Library")).unwrap();
     fs::write(root.join("Library/changed.cache"), b"derived").unwrap();
     snapshot.verify(&root).unwrap();

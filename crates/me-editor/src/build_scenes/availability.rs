@@ -50,7 +50,7 @@ pub(super) fn readable(path: &Path) -> bool {
     }
 }
 
-fn check_files(root: &Path, row: &Entry) -> Result<(), &'static str> {
+fn scene_source(root: &Path, row: &Entry) -> Result<PathBuf, &'static str> {
     let relative = me_project::relative_path(Path::new(&row.path)).map_err(|_| "Outside project")?;
     let path = root.join(relative);
     let actual = path.canonicalize().map_err(|_| "Scene missing")?;
@@ -66,7 +66,18 @@ fn check_files(root: &Path, row: &Entry) -> Result<(), &'static str> {
     if source.guid != row.guid || source.importer != me_asset::ImporterKind::Scene || row.guid.is_zero() {
         return Err("Scene identity changed");
     }
-    readable(&path).then_some(()).ok_or("Unreadable scene")
+    Ok(path)
+}
+
+fn check_files(root: &Path, row: &Entry) -> Result<(), &'static str> {
+    readable(&scene_source(root, row)?).then_some(()).ok_or("Unreadable scene")
+}
+
+pub(super) fn validate_web_startup(root: &Path, row: &Entry) -> Result<(), String> {
+    let path = scene_source(root, row).map_err(|error| format!("{}: {error}", row.path))?;
+    let bytes = fs::read(path).map_err(|error| format!("{}: {error}", row.path))?;
+    let scene: me_scene::legacy_pbr::SceneFile = serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", row.path))?;
+    scene.validate_web().map_err(|error| format!("{}: {error}", row.path))
 }
 
 // Verify uniqueness on invocation only. A second scene can acquire the same
