@@ -189,7 +189,7 @@ impl Source {
         let tex = root.textures.get(info.index.value()).ok_or("missing texture")?;
         let image = root.images.get(tex.source.value()).ok_or("missing image")?;
         match (&image.uri, image.buffer_view) {
-            (Some(uri), None) => uri_bytes(&self.directory, uri),
+            (Some(uri), None) => uri_bytes(self.directory.as_deref(), uri),
             (None, Some(index)) => {
                 let view = root.buffer_views.get(index.value()).ok_or("missing image buffer view")?;
                 let offset = usize::try_from(view.byte_offset.as_ref().map_or(0, |off| off.0)).map_err(|_| "image offset overflow")?;
@@ -220,12 +220,12 @@ fn mean_metallic_roughness(img: &image::RgbaImage) -> (f32, f32) {
     ((g_sum as f64 / denom) as f32, (b_sum as f64 / denom) as f32)
 }
 
-fn uri_bytes(directory: &Path, uri: &str) -> Result<Vec<u8>, String> {
+fn uri_bytes(directory: Option<&Path>, uri: &str) -> Result<Vec<u8>, String> {
     if uri.starts_with("data:") {
         let (prefix, encoded) = uri.split_once(',').ok_or("invalid image data URI")?;
         if !matches!(prefix, "data:image/png;base64" | "data:image/jpeg;base64") { return Err("unsupported data URI format".into()); }
         if encoded.len() > MAX_ENCODED.div_ceil(3) * 4 { return Err("encoded image exceeds 8 MiB".into()); }
-        let mut data = gltf::buffer::Data::from_source_and_blob(gltf::buffer::Source::Uri(uri), Some(directory), &mut None).map_err(|e| e.to_string())?;
+        let mut data = gltf::buffer::Data::from_source_and_blob(gltf::buffer::Source::Uri(uri), directory, &mut None).map_err(|e| e.to_string())?;
         data.0.truncate(encoded.trim_end_matches('=').len() * 6 / 8);
         if data.0.len() > MAX_ENCODED { return Err("encoded image exceeds 8 MiB".into()); }
         return Ok(data.0);
@@ -235,7 +235,7 @@ fn uri_bytes(directory: &Path, uri: &str) -> Result<Vec<u8>, String> {
     if uri.contains([':', '\\', '?', '#']) || relative.components().any(|p| !matches!(p, Component::Normal(_) | Component::CurDir)) {
         return Err("expected an image relative to the model directory".into());
     }
-    let directory = directory.canonicalize().map_err(|e| e.to_string())?;
+    let directory = directory.ok_or("expected an embedded GLB image")?.canonicalize().map_err(|e| e.to_string())?;
     let path = directory.join(relative).canonicalize().map_err(|e| e.to_string())?;
     if !path.starts_with(&directory) { return Err("image resolves outside the model directory".into()); }
     if !path.is_file() { return Err("expected a regular image file".into()); }

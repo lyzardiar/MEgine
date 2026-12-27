@@ -521,3 +521,73 @@ fn static_mesh_sync_rechecks_binding_and_reports_issues_after_removal() {
     assert!(sync_skinning_3d(&mut world, &fixture.0, None));
     assert_eq!(take_skinning_issues(&mut world)[0].code, "StaticMeshMissing");
 }
+
+#[test]
+fn mounted_skinning_avoids_per_frame_sync_for_static_packages() {
+    let mut world = World::new();
+    install_mounted_skinning_3d(&mut world, Arc::new(Vfs::new()), &["meshes/tree.mcook".into()]).unwrap();
+    assert!(!world.contains_resource::<Assets>());
+    assert!(!preflight_mounted_skinning_3d(&mut world, None).unwrap());
+    assert!(!sync_mounted_skinning_3d(&mut world, None));
+}
+
+#[test]
+fn mounted_skinning_keeps_static_slots_and_runs_controller_transitions() {
+    use me_anim::{AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition, ConditionOp, ParamCondition};
+    use me_platform::MemoryMount;
+
+    let fixture = Fixture::new();
+    let model = fixture.model("Arm", 1.0);
+    let source = std::fs::read_to_string(&model.path).unwrap();
+    let mut document: serde_json::Value = serde_json::from_str(&source).unwrap();
+    document["buffers"][0].as_object_mut().unwrap().remove("uri");
+    let mut alternate = document["animations"][0].clone();
+    alternate["name"] = serde_json::json!("Alternate");
+    document["animations"].as_array_mut().unwrap().push(alternate);
+    let mut json = serde_json::to_vec(&document).unwrap();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let bin = std::fs::read(model.path.with_extension("bin")).unwrap();
+    let mut bytes = b"glTF".to_vec();
+    for value in [2, (28 + json.len() + bin.len()) as u32, json.len() as u32] { bytes.extend(value.to_le_bytes()); }
+    bytes.extend(b"JSON");
+    bytes.extend(json);
+    bytes.extend((bin.len() as u32).to_le_bytes());
+    bytes.extend([b'B', b'I', b'N', 0]);
+    bytes.extend(bin);
+    let mount = Arc::new(MemoryMount::new());
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount.clone());
+    let path = "assets/Renamed.glb";
+    mount.insert(path, bytes).unwrap();
+    mount.insert(&format!("{path}.meta"), std::fs::read(AssetMeta::sidecar_path(&model.path)).unwrap()).unwrap();
+
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    let mut controller = AnimatorController::idle();
+    controller.states[0].motion = "Move".into();
+    let state = AnimatorStateNode { motion: "Alternate".into(), ..AnimatorStateNode::empty("Run".into(), [0.0; 2]) };
+    controller.states.push(state);
+    controller.parameters.push(AnimatorParam { name: "Motion".into(), value: AnimatorParamValue::Int(0) });
+    controller.transitions.push(AnimatorTransition {
+        from_state: "Any State".into(), to_state: "Run".into(), duration: 0.0, blend_2d: Default::default(),
+        has_exit_time: false, exit_time: 0.0, condition: Some(ParamCondition { param: "Motion".into(), op: ConditionOp::Equals, threshold: 1.0 }),
+    });
+    let binding = SkinnedMesh3D { model_path: String::new(), ..binding(&model, 0.25) };
+    let owner = app.world.spawn((LocalTransform::IDENTITY, binding.clone(), controller)).id();
+    let second = app.world.spawn((LocalTransform::IDENTITY, binding)).id();
+    let static_entity = app.world.spawn((MeshRenderer { mesh_id: 73, ..Default::default() },
+        StaticMesh3D { model_guid: None, model_path: "assets/static.glb".into() })).id();
+    install_mounted_skinning_3d(&mut app.world, Arc::new(vfs), &[path.into()]).unwrap();
+    assert!(preflight_mounted_skinning_3d(&mut app.world, None).unwrap());
+    assert_eq!(app.world.resource::<Assets>().models.len(), 1);
+    assert_eq!(app.world.get::<SkinnedMesh3D>(owner).unwrap().model_path, path);
+    assert_eq!(app.world.get::<MeshRenderer>(static_entity).unwrap().mesh_id, 73);
+    assert!(app.world.get::<Assembly>(static_entity).is_none());
+    assert_eq!(pose(&app.world, owner), 0.25);
+    assert_eq!(pose(&app.world, second), 0.25);
+    crate::animation_2d::AnimationRuntime2D::apply_animator_parameter(&mut app.world, owner, "Motion".into(), AnimatorParamValue::Int(1));
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<AnimatorController>(owner).unwrap().current_state, "Run");
+    assert!(pose(&app.world, second) > 0.25);
+    assert!(!sync_mounted_skinning_3d(&mut app.world, None));
+}

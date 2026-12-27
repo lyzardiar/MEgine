@@ -1,5 +1,6 @@
 //! Decode browser values into the same staged operations as QuickJS.
 
+mod actions;
 mod components;
 
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
@@ -61,6 +62,12 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
             return Ok(JsValue::from_str(stage_emit(&raycast_scope, invocation, entity, count)));
         }
+        if let Some(action) = op.strip_prefix("input.") {
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token)
+                .ok_or_else(|| type_error("script host API requires an active callback"))?;
+            return actions::dispatch(invocation, action, &target);
+        }
         let (entity, snapshot) = {
             let active = current.borrow();
             let Some(invocation) = active.as_ref().filter(|invocation| token == 0 || invocation.token == token) else {
@@ -69,6 +76,25 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             };
             (invocation.entity, invocation.snapshot.clone())
         };
+        if op == "audio.playOneShot2D" {
+            let source = (|| {
+                if target.is_object() {
+                    let world = get(&target, "__meWorld").ok()?;
+                    if !world.is_undefined() && world.as_string()?.parse::<usize>().ok()? != crate::physics_3d::SCRIPT_ENTITY_WORLD.get()? { return None; }
+                }
+                parse_entity(&target, entity).ok().flatten()
+            })();
+            let gain = if value.is_undefined() { Some(1.0) } else { value.as_f64() };
+            let (Some(source), Some(gain)) = (source, gain.filter(|gain| (0.0..=1.0).contains(gain))) else { return Ok(false.into()); };
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().expect("active script invocation");
+            if raycast_scope.read(|world, adapter| adapter.can_stage_web_one_shot_2d(world, source, invocation.staged_web_one_shots)) != Some(true) {
+                return Ok(false.into());
+            }
+            invocation.staged_web_one_shots += 1;
+            invocation.ops.push(StagedOp::WebOneShot2D(source, gain as f32));
+            return Ok(true.into());
+        }
         if matches!(op.as_str(), "allowOneWayPassThrough" | "clearOneWayPassThrough") {
             let actor = parse_entity(&target, None).ok().flatten();
             let platform = if value.is_null() { Some(None) } else { parse_entity(&value, None).ok().flatten().map(Some) };
@@ -90,6 +116,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             }
             return Ok(hits.into());
         }
+        if op == "raycast3D" { return raycast_scope.dispatch_web(&target, entity); }
         if op == "getContacts2D" {
             return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
         }

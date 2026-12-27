@@ -5,6 +5,7 @@ use me_anim::{AnimationClip, AnimatorController, AnimatorStateMachine, CurveInte
 use me_asset::{CookCache, ModelAssetIndex, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedSkin, cached_cook_gltf_model, reimport_gltf_model}};
 use me_base::{AssetGuid, Mat4, Quat, Vec3};
 use me_ecs::SceneHierarchy;
+use me_platform::Vfs;
 use me_render::{MeshRenderer, SceneRenderer, SkinMeshKey, SkinnedMesh3D};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -100,10 +101,16 @@ struct Model {
 
 type IssueKey = (u64, Option<AssetGuid>, String);
 
+struct MountedModels {
+    vfs: Arc<Vfs>,
+    index: ModelAssetIndex,
+}
+
 #[derive(Resource, Default)]
 struct Assets {
     project: PathBuf,
     index: Option<Result<ModelAssetIndex, String>>,
+    mounted: Option<MountedModels>,
     models: HashMap<SkinMeshKey, Model>,
     reported: HashSet<IssueKey>,
     pending: Vec<SkinningIssue>,
@@ -113,7 +120,7 @@ struct Assets {
 
 fn use_project(world: &mut World, project: &Path) {
     let mut assets = world.get_resource_or_init::<Assets>();
-    if assets.project == project { return; }
+    if assets.mounted.is_none() && assets.project == project { return; }
     let clear_renderer = assets.clear_renderer || assets.models.values().any(|model| model.gpu.is_some());
     *assets = Assets { project: project.to_owned(), clear_renderer, ..Default::default() };
     let instances: Vec<_> = world.query_filtered::<Entity, With<Assembly>>().iter(world).collect();
@@ -131,7 +138,7 @@ pub fn replace_skinning_document(world: &mut World, project: &Path) {
 pub fn clear_skinning_document(world: &mut World) { world.remove_resource::<Assets>(); }
 
 pub fn skinning_project(world: &World) -> Option<&Path> {
-    world.get_resource::<Assets>().map(|assets| assets.project.as_path())
+    world.get_resource::<Assets>().filter(|assets| assets.mounted.is_none()).map(|assets| assets.project.as_path())
 }
 
 pub fn gltf_cook_cache(path: &Path) -> Result<CookCache, String> {
@@ -247,9 +254,35 @@ pub fn sync_skinning_3d(world: &mut World, project: &Path, renderer: Option<&mut
     world.resource_scope(|world, mut assets: Mut<Assets>| assets.sync(world, renderer))
 }
 
+/// Initialize the packaged model source for a newly restored Web scene.
+pub fn install_mounted_skinning_3d(world: &mut World, vfs: Arc<Vfs>, mounted_paths: &[String]) -> Result<(), String> {
+    if world.contains_resource::<Assets>() { return Err("scene model sources already initialized".into()); }
+    let has_models = mounted_paths.iter().any(|path| Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb")));
+    if !has_models && world.query::<&SkinnedMesh3D>().iter(world).next().is_none() { return Ok(()); }
+    let index = ModelAssetIndex::from_vfs(&vfs, mounted_paths).map_err(|error| error.to_string())?;
+    world.insert_resource(Assets { mounted: Some(MountedModels { vfs, index }), ..Default::default() });
+    Ok(())
+}
+
+pub fn sync_mounted_skinning_3d(world: &mut World, renderer: Option<&mut SceneRenderer>) -> bool {
+    if !world.get_resource::<Assets>().is_some_and(|assets| assets.mounted.is_some()) { return false; }
+    world.resource_scope(|world, mut assets: Mut<Assets>| assets.sync(world, renderer))
+}
+
+/// Prepare packaged skins and apply the same active-instance validation as the native Player.
+pub fn preflight_mounted_skinning_3d(world: &mut World, renderer: Option<&mut SceneRenderer>) -> Result<bool, SkinningIssue> {
+    let changed = sync_mounted_skinning_3d(world, renderer);
+    validate_skinning(world)?;
+    Ok(changed)
+}
+
 /// Validate effective activation before starting scripts or creating the Player's GPU.
 pub fn preflight_skinning_3d(world: &mut World, project: &Path, renderer: Option<&mut SceneRenderer>) -> Result<(), SkinningIssue> {
     sync_skinning_3d(world, project, renderer);
+    validate_skinning(world)
+}
+
+fn validate_skinning(world: &mut World) -> Result<(), SkinningIssue> {
     let mut hierarchy = SystemState::<SceneHierarchy>::new(world);
     let mut instances = world.query::<(Entity, &SkinnedMesh3D, &Assembly)>();
     let active = hierarchy.get(world).expect("scene hierarchy has no resource requirements");
@@ -313,7 +346,13 @@ impl Assets {
             Ok(source) => {
                 let key = mesh_key(&source, binding.skin_index);
                 let model = self.models.entry(key.clone()).or_insert_with(|| {
-                    let cooked = cook(&source, &self.project, binding.skin_index, false);
+                    let cooked = if let Some(mounted) = &self.mounted {
+                        mounted.vfs.read_shared_bytes(&source.relative).map_err(|error| error.to_string()).and_then(|bytes| {
+                            me_asset::gltf_skin::cook_glb_model_bytes(&bytes, binding.skin_index).map(Arc::new).map_err(|error| error.to_string())
+                        })
+                    } else {
+                        cook(&source, &self.project, binding.skin_index, false)
+                    };
                     Model { source: source.clone(), cooked, gpu: None, checked_static_pass: 0, deferred_static_pass: 0 }
                 });
                 binding.model_guid = source.guid.or(binding.model_guid);
@@ -357,6 +396,7 @@ impl Assets {
     }
 
     fn resolve(&mut self, binding: &SkinnedMesh3D) -> Result<ModelSource, String> {
+        if let Some(mounted) = &self.mounted { return mounted.index.resolve(binding.model_guid, &binding.model_path).cloned(); }
         // Fresh imports already know their exact source. Missing or relocated ones use the index.
         if let Some(model) = self.models.get(&SkinMeshKey::new(binding.model_guid, &binding.model_path, binding.skin_index))
             && model.source.relative == binding.model_path && model.source.path.is_file() { return Ok(model.source.clone()); }

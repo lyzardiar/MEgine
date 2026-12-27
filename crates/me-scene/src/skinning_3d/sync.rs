@@ -16,10 +16,19 @@ impl Assets {
             renderer.clear_custom_assets();
             for model in self.models.values_mut() { model.gpu = None; }
         }
-        let (mut entities, needs_record_ids) = self.collect_sync_entities(world, renderer.as_deref().map(|renderer| move |key: &SkinMeshKey| renderer.static_model_id(key)));
+        let (mut entities, needs_record_ids) = if self.mounted.is_some() {
+            let mut needs_record_ids = false;
+            let entities = world.query_filtered::<(Entity, Has<SceneRecordId>), With<SkinnedMesh3D>>().iter(world).map(|(entity, has_id)| {
+                needs_record_ids |= !has_id;
+                entity
+            }).collect();
+            (entities, needs_record_ids)
+        } else {
+            self.collect_sync_entities(world, renderer.as_deref().map(|renderer| move |key: &SkinMeshKey| renderer.static_model_id(key)))
+        };
         if needs_record_ids {
             // Assign IDs before committing any residency checks or rebuilding models.
-            entities = world.query_filtered::<Entity, ModelSyncFilter>().iter(world).collect();
+            if self.mounted.is_none() { entities = world.query_filtered::<Entity, ModelSyncFilter>().iter(world).collect(); }
             self.advance_static_pass();
             crate::record_keys::assign_document_ids(world);
         }

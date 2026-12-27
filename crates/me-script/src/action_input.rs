@@ -32,10 +32,8 @@ impl ScriptActionState {
         Ok(())
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn snapshot(&self) -> Arc<ActionEvaluator> { self.evaluator.clone() }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn commit(&mut self, evaluator: Option<Arc<ActionEvaluator>>, save_requested: bool) {
         if let Some(evaluator) = evaluator { self.evaluator = evaluator; }
         self.save_requested |= save_requested;

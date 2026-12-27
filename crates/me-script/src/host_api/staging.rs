@@ -322,6 +322,8 @@ pub(crate) enum StagedOp {
     Runtime(Entity, ScriptRuntimeCommand),
     #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
+    #[cfg(target_arch = "wasm32")]
+    WebOneShot2D(Entity, f32),
     RequestSceneSwitch(crate::SceneSwitchTarget),
     SceneSession(SceneSessionValues),
 }
@@ -339,6 +341,8 @@ impl StagedOp {
             | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(_) => None,
+            #[cfg(target_arch = "wasm32")]
+            Self::WebOneShot2D(..) => None,
             Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
         }
     }
@@ -358,6 +362,8 @@ impl StagedOp {
             }
             #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(command) => adapter.apply_audio_command(world, command),
+            #[cfg(target_arch = "wasm32")]
+            Self::WebOneShot2D(entity, volume_scale) => adapter.apply_web_one_shot_2d(world, entity, volume_scale),
             Self::RequestSceneSwitch(address) => {
                 if let Some(mut queue) = world.get_resource_mut::<crate::SceneSwitchQueue>() { queue.request(address); }
             }
@@ -508,6 +514,8 @@ pub(crate) struct Invocation {
     pub(super) audio_owner: std::sync::Weak<()>,
     staged_session: Option<usize>,
     pub(super) staged_particle_emits: usize,
+    #[cfg(target_arch = "wasm32")]
+    pub(super) staged_web_one_shots: usize,
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
     pub(crate) snapshot: Rc<Snapshot>,
@@ -516,7 +524,6 @@ pub(crate) struct Invocation {
     pub(crate) invalid: Option<String>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) virtual_list_keys: HashMap<Entity, HashSet<String>>,
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) actions: super::actions::ActionTransaction,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) reload: Option<super::reload::ReloadAccess>,
@@ -779,7 +786,6 @@ impl HostBridge {
             }
         };
         let token = self.begin_snapshot(snapshot, entity);
-        #[cfg(not(target_arch = "wasm32"))]
         self.capture_actions(world);
         token
     }
@@ -791,10 +797,11 @@ impl HostBridge {
             #[cfg(not(target_arch = "wasm32"))]
             audio_owner: std::sync::Arc::downgrade(&self.audio_owner),
             staged_session: None,
+            #[cfg(target_arch = "wasm32")]
+            staged_web_one_shots: 0,
             token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
             #[cfg(not(target_arch = "wasm32"))]
             virtual_list_keys: HashMap::new(),
-            #[cfg(not(target_arch = "wasm32"))]
             actions: super::actions::ActionTransaction::default(),
             #[cfg(not(target_arch = "wasm32"))]
             reload: None,
@@ -805,7 +812,6 @@ impl HostBridge {
     }
 
     pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter, slot_key: Option<(u64, u32)>) -> CommitOutcome {
-        #[cfg(not(target_arch = "wasm32"))]
         invocation.actions.commit(world);
         let Invocation { snapshot, ops, .. } = invocation;
         drop(snapshot);
@@ -888,7 +894,6 @@ impl HostBridge {
         self.current.borrow_mut().take().expect("script invocation was started")
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(super) fn capture_actions(&self, world: &World) {
         if let Some(state) = world.get_resource::<crate::ScriptActionState>() {
             self.current.borrow_mut().as_mut().expect("active invocation").actions.capture(state);

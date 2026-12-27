@@ -5,8 +5,8 @@ use std::path::Path;
 
 /// Read the content-addressed entry or replace a missing or invalid entry.
 pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
-    let source = Source::read(path)?;
-    let key = key_for(&source, skin_index);
+    let (bytes, source) = Source::read(path)?;
+    let key = key_for(&bytes, &source, skin_index);
     if let Ok(mut model) = load(cache, key, skin_index) {
         model.material = source.material(skin_index);
         return Ok(model);
@@ -17,12 +17,12 @@ pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -
 /// Revalidate the source and atomically replace the current content key's entry.
 /// Older content keys can age out through the regular cache GC.
 pub fn reimport_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
-    let source = Source::read(path)?;
-    let key = key_for(&source, skin_index);
+    let (bytes, source) = Source::read(path)?;
+    let key = key_for(&bytes, &source, skin_index);
     cook_and_write(cache, source, key, skin_index)
 }
 
-fn key_for(source: &Source, skin_index: u32) -> CookKey {
+fn key_for(bytes: &[u8], source: &Source, skin_index: u32) -> CookKey {
     let mut settings = *b"gltf_mesh_v7\0\0\0\0";
     settings[12..].copy_from_slice(&skin_index.to_le_bytes());
     let dependencies: Vec<_> = source.buffers.iter().enumerate().map(|(index, data)| {
@@ -33,7 +33,7 @@ fn key_for(source: &Source, skin_index: u32) -> CookKey {
         hasher.update(data);
         *hasher.finalize().as_bytes()
     }).collect();
-    CookKey::compute(&source.bytes, &dependencies, &settings)
+    CookKey::compute(bytes, &dependencies, &settings)
 }
 
 fn cook_and_write(cache: &CookCache, source: Source, key: CookKey, skin_index: u32) -> Result<CookedGltfModel, AssetError> {

@@ -170,8 +170,8 @@
                     : call(token, "uiText.setLocalizationParam", args[0], args[1], args[2]),
                 clearLocalizationParams: (target = entity) => call(token, "uiText.clearLocalizationParams", target),
             }),
-            ...(nativeHost ? { input: actionInput(token) } : {}),
-            ...(nativeHost ? { audio: freeze({
+            input: actionInput(token),
+            audio: nativeHost ? freeze({
                 getGroupVolume: (group) => call(token, "audio.getGroupVolume", group),
                 isGroupMuted: (group) => call(token, "audio.isGroupMuted", group),
                 setGroupVolume: (group, volume, fadeSeconds) => call(token, "audio.setGroupVolume", group, volume, fadeSeconds),
@@ -195,7 +195,7 @@
                     if (args.length === 2) return call(token, "audio.setSourceOutputGroup", args[0], args[1]);
                     return false;
                 },
-            }) } : {}),
+            }) : freeze({ playOneShot2D: (target, volumeScale) => call(token, "audio.playOneShot2D", target, volumeScale) }),
             storage: freeze({
                 getItem: key => call(token, "scene.storageGet", key),
                 setItem: (key, value) => call(token, "scene.storageSet", key, value),

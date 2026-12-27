@@ -1,8 +1,8 @@
 use std::{path::Path, sync::Arc};
 
-use me_app::{App, CorePlugin};
+use me_app::{App, CorePlugin, Stage, Time};
 use me_asset::FontAssetIndex;
-use me_ecs::{Entity, With, World, bevy_ecs::{query::Or, system::RunSystemOnce}};
+use me_ecs::{Entity, With, World, bevy_ecs::{query::Or, schedule::IntoScheduleConfigs, system::RunSystemOnce}};
 use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
 use me_platform::Vfs;
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings};
@@ -13,9 +13,10 @@ use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin
 use me_vfx::{ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D};
 use wasm_bindgen::JsValue;
 
-use super::{BootFailure, evidence};
+use super::{BootFailure, evidence, input_actions};
 use crate::{bundle::WebFileEntry, material_budget};
 
+mod skinned;
 mod static_meshes;
 
 pub(super) struct GameFrame {
@@ -69,6 +70,8 @@ impl GameFrame {
         let initial_material_capacity = renderer.remaining_material_texture_layers();
         static_meshes::mount(&mut app.world, &mut renderer, &vfs, scene_path).map_err(scene_error)?;
         if let Some(env) = environment { app.world.resource_mut::<ExtractedScene>().env = env; }
+        skinned::install(&mut app.world, Arc::clone(&vfs), mounted_paths).map_err(scene_error)?;
+        skinned::preflight(&mut app.world, &mut renderer, scene_path)?;
         let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
         let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
         mesh_textures.sync(&mut app.world, &mut renderer)
@@ -85,6 +88,9 @@ impl GameFrame {
         let replay_error = |error| BootFailure::new("PhysicsReadReplayFailed", "scene_restore", error);
         if physics_read_replay { me_scene::physics_read_2d_replay::prepare_startup(&mut app).map_err(replay_error)?; }
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+        input_actions::begin(&mut app.world, &vfs).map_err(|error| {
+            BootFailure::new("ScriptInitFailed", "scene_restore", error).asset(me_platform::action_model::INPUT_ACTIONS_PATH)
+        })?;
         let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
         let startup = (|| {
             start_scripts(&mut app, options).map_err(|error| {
@@ -98,7 +104,9 @@ impl GameFrame {
             AnimationRuntime2D::dispatch_initial_events(&mut app.world);
             me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
             me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+            me_physics::sync_bodies_and_colliders_3d(&mut app.world);
             initialize_particles(&mut app.world).map_err(scene_error)?;
+            if skinned::sync(&mut app.world, &mut renderer) { app.tick_edit_only(); }
             mesh_textures.sync(&mut app.world, &mut renderer).map_err(scene_error)
         })();
         if let Err(error) = startup {
@@ -106,6 +114,9 @@ impl GameFrame {
             return Err(error);
         }
 
+        if !manifest_files.iter().any(|file| file.path == me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH) {
+            me_scene::WebOneShotAudio::install_if_present(&mut app.world);
+        }
         Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, initial_material_capacity, sprites, atlas, primitives: Vec::new(), gpu,
             render_textures: Default::default(), render_texture_index, mesh_textures })
     }
@@ -114,19 +125,30 @@ impl GameFrame {
         stop_play(&mut self.app.world);
     }
 
-    pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32) -> Result<(), String> {
+    pub fn refresh(&mut self, size: [u32; 2], dpr: f32, steps: u32, mut prepare_input: impl FnMut(&mut Self)) -> Result<(), String> {
         let max_texture_side = self.configure_view(size);
-        if steps == 0 { self.app.tick_edit_only(); }
-        for _ in 0..steps { self.app.tick_fixed_once(); }
-        self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)?;
+        if steps == 0 {
+            prepare_input(self);
+            self.app.tick_edit_only();
+        }
+        for _ in 0..steps {
+            prepare_input(self);
+            self.app.tick_fixed_once();
+        }
+        self.sync_models()?;
         self.layout(size, dpr, max_texture_side)
     }
 
     pub fn tick(&mut self, size: [u32; 2], dpr: f32, seconds: f32) -> Result<(), String> {
         let max_texture_side = self.configure_view(size);
         self.app.tick(seconds);
-        self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)?;
+        self.sync_models()?;
         self.layout(size, dpr, max_texture_side)
+    }
+
+    fn sync_models(&mut self) -> Result<(), String> {
+        if skinned::sync(&mut self.app.world, &mut self.renderer) { self.app.tick_edit_only(); }
+        self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)
     }
 
     pub fn mounted_mesh_file(&mut self, path: &str) { self.mesh_textures.mounted_file(path); }
@@ -205,7 +227,12 @@ fn new_game_app() -> App {
         .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
         .add_plugin(me_scene::NavigationPlugin3D)
         .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_scene::SceneParticlePlugin3D);
+    app.add_systems(Stage::ScriptUpdate, sync_idle_physics_3d.before(me_script::script_update_system));
     app
+}
+
+fn sync_idle_physics_3d(world: &mut World) {
+    if world.resource::<Time>().fixed_steps_this_frame == 0 { me_physics::sync_bodies_and_colliders_3d(world); }
 }
 
 fn start_scripts(app: &mut App, options: me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError> {
@@ -228,6 +255,7 @@ fn stop_play(world: &mut World) {
     me_vfx::reset_particle_simulation_2d(world);
     me_vfx::reset_particle_simulation_3d(world);
     me_script::end_play_session(world);
+    input_actions::end(world);
 }
 
 fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {

@@ -1,5 +1,5 @@
 use crate::{
-    AudioBus, AudioClipRef, AudioError, AudioSessionMode, AudioSource,
+    AudioBus, AudioClipRef, AudioError, AudioSessionMode, AudioSource, BuiltInAudioClip,
     MixerGroupId, MixerGroupRef, PlaybackState, VoiceId, VoiceLimitPolicy, VoiceParams, VoiceTelemetry, sanitize_pitch,
     mixer_graph::Mixer, voice_routing::ActiveRoute, render_sound::{Input, Shared, VoiceSound},
     residency::{Clip, Residency, StaticKey}, streaming::{STREAM_VOICE_LIMIT, StreamLease, StreamPool, unpack},
@@ -96,7 +96,7 @@ impl AudioEngine {
 
     fn resolve_named(&mut self, id: &str, built_in_only: bool) -> Result<Clip, AudioError> {
         let named = if built_in_only { None } else { self.residency.static_pcm.get(&StaticKey::Name(id.to_string())) };
-        let clip = named.or_else(|| match id { "chime" => Some(self.built_ins[0].clone()), "beep" => Some(self.built_ins[1].clone()), _ => None });
+        let clip = named.or_else(|| BuiltInAudioClip::from_name(id).map(|clip| self.built_ins[clip as usize].clone()));
         clip.map(Clip::Static).ok_or_else(|| AudioError::ClipNotFound(id.into()))
     }
 
@@ -149,11 +149,7 @@ impl AudioEngine {
     /// Raw clip duration in seconds. Reading the registered header needs no
     /// file access, stream reservation or change to the PCM eviction order.
     pub fn source_clip_duration(&self, source: &AudioSource) -> Option<f64> {
-        let builtin = |name: &str| match name {
-            "chime" => Some(&self.built_ins[0]),
-            "beep" => Some(&self.built_ins[1]),
-            _ => None,
-        };
+        let builtin = |name: &str| BuiltInAudioClip::from_name(name).map(|clip| &self.built_ins[clip as usize]);
         let pcm = match &source.clip {
             AudioClipRef::Asset { guid, .. } => {
                 let header = &self.residency.assets.get(guid)?.header;
@@ -170,7 +166,7 @@ impl AudioEngine {
     /// route. This must not stop the source's main voice or older one-shots.
     pub fn play_one_shot_2d(&mut self, source: &AudioSource, volume_scale: f32) -> Result<VoiceId, AudioError> {
         let clip = self.resolve(&source.clip, &source.clip_id)?;
-        let gain = crate::sanitize_gain(source.volume) * volume_scale.clamp(0.0, 1.0);
+        let gain = source.one_shot_2d_gain(volume_scale);
         let params = VoiceParams {
             looping: false, loop_region: None, ..VoiceParams::from_source(source, gain, 0.0)
         };

@@ -345,7 +345,8 @@ impl Request {
         })?;
         let log_path = directory.join("build.log");
         let output = directory.join("Player");
-        let inputs = inputs::Snapshot::capture(&root, &directory, &self.manifest, &self.scenes)
+        let capture = if self.target == BuildTarget::WebWasm { inputs::Snapshot::capture_web } else { inputs::Snapshot::capture };
+        let inputs = capture(&root, &directory, &self.manifest, &self.scenes)
             .map_err(|error| BuildFailure::at_stage("[BuildInputsUnavailable] Could not capture the saved build inputs.",
                 "Check the scene list, save any edits, and reopen Build Settings before retrying.", error))?;
         if self.target == BuildTarget::WindowsX64

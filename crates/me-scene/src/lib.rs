@@ -12,6 +12,10 @@ pub mod sprite_parts_2d;
 pub mod sprite_shape_references;
 mod audio;
 pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSource};
+#[cfg(any(target_arch = "wasm32", test))]
+mod web_audio;
+#[cfg(target_arch = "wasm32")]
+pub use web_audio::{BuiltInAudioClip, WebOneShot, WebOneShotAudio};
 mod canvas;
 mod canvas_image_gradient;
 mod canvas_group;

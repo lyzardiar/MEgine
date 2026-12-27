@@ -1,6 +1,6 @@
 use crate::{
     AudioDeviceStatus, AudioEngine, AudioError, AudioFileClip, AudioLoadType, AudioSessionMode, AudioStats,
-    MOCK_SAMPLE_RATE, generate_sine_clip, mixer_graph::Mixer,
+    BuiltInAudioClip, mixer_graph::Mixer,
     residency::{Clip, StaticKey},
 };
 use kira::sound::static_sound::StaticSoundData;
@@ -51,7 +51,7 @@ impl AudioEngine {
         Self {
             mixer, mixer_diagnostics: Default::default(), mixer_backup: None, editor_mute: false, residency: Default::default(), streams: Default::default(),
             voices: HashMap::new(), entities: HashMap::new(), recent: VecDeque::new(), preview_slot: None,
-            built_ins: [generate_sine_clip(523.25, 0.25, MOCK_SAMPLE_RATE), generate_sine_clip(440.0, 0.15, MOCK_SAMPLE_RATE)],
+            built_ins: BuiltInAudioClip::ALL.map(BuiltInAudioClip::pcm),
             ordinal: 0, totals: Default::default(), carry: 0.0, policy: Default::default(),
             session: AudioSessionMode::Edit, session_paused: false, session_stepping: false, awake: HashSet::new(),
             listener: Default::default(), warned_listeners: HashSet::new(), warned_no_listener: false, record_ids: HashMap::new(), device_loss: false, commands: HashMap::new(), inactive_scratch: Vec::new(), last_app_frame: 0, mock_capture_limit: 0,

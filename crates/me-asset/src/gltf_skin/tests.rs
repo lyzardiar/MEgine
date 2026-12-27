@@ -108,6 +108,12 @@ impl Fixture {
 
     fn glb(&mut self) -> PathBuf {
         self.document["buffers"] = json(&format!(r#"[{{"byteLength":{}}}]"#, self.bytes.len()));
+        let model = self.directory.join("model.glb");
+        fs::write(&model, self.glb_bytes()).unwrap();
+        model
+    }
+
+    fn glb_bytes(&self) -> Vec<u8> {
         let mut json = gltf::json::serialize::to_vec(&self.document).unwrap();
         json.resize(json.len().next_multiple_of(4), b' ');
         let mut bytes = b"glTF".to_vec();
@@ -119,9 +125,7 @@ impl Fixture {
         bytes.extend_from_slice(&(self.bytes.len() as u32).to_le_bytes());
         bytes.extend_from_slice(b"BIN\0");
         bytes.extend_from_slice(&self.bytes);
-        let model = self.directory.join("model.glb");
-        fs::write(&model, bytes).unwrap();
-        model
+        bytes
     }
 }
 
@@ -501,9 +505,13 @@ fn resolves_only_the_material_of_the_cooked_primitives_and_reopens_external_base
     views.push(serde_json::json!({"buffer":0,"byteOffset":offset,"byteLength":data.len()}));
     fixture.document["images"] = serde_json::json!([{"bufferView":index,"mimeType":"image/png"}]);
     assert_eq!(cook_gltf_model(&fixture.glb(), 0).unwrap().material.albedo.unwrap().digest, replacement.digest);
+    let mounted = cook_glb_model_bytes(&fixture.glb_bytes(), 0).unwrap();
+    assert_eq!(mounted.material.albedo.unwrap().digest, replacement.digest);
+    assert_eq!(mounted.skin.unwrap().unwrap().joints.len(), 2);
     fixture.document["images"] = serde_json::json!([{"uri":"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNYpWT8HwAEeAH/4nXheQAAAABJRU5ErkJggg=="}]);
-    let embedded = cook_gltf_model(&fixture.gltf(), 0).unwrap().material.albedo.unwrap();
+    let embedded = cook_glb_model_bytes(&fixture.glb_bytes(), 0).unwrap().material.albedo.unwrap();
     assert_eq!(embedded.decode().unwrap().get_pixel(0, 0).0, [170, 34, 51, 255]);
+    assert_eq!(cook_gltf_model(&fixture.gltf(), 0).unwrap().material.albedo.unwrap().digest, embedded.digest);
     // An implicit default on one primitive counts as a distinct material.
     fixture.document["meshes"][0]["primitives"][1].as_object_mut().unwrap().remove("material");
     let merged = cook_gltf_model(&fixture.glb(), 0).unwrap().material;
@@ -553,4 +561,15 @@ fn averages_metallic_roughness_texture_channels_and_falls_back_to_dielectric() {
     fixture.document["images"] = json(r#"[{"uri":"missing.png"}]"#);
     let fallback = cook_gltf_model(&fixture.gltf(), 0).unwrap().material;
     assert_eq!((fallback.metallic, fallback.roughness), (0.0, 1.0));
+}
+
+#[test]
+fn mounted_glb_rejects_external_dependencies_and_text_containers() {
+    let mut fixture = Fixture::new();
+    fixture.document["buffers"] = json(r#"[{"uri":"mesh%20data.bin","byteLength":140}]"#);
+    assert!(validate_glb_model_bytes(&fixture.glb_bytes()).unwrap_err().to_string().contains("external buffer URI"));
+    fixture.document["buffers"] = json(&format!(r#"[{{"byteLength":{}}}]"#, fixture.bytes.len()));
+    fixture.document["images"] = json(r#"[{"uri":"https://example.invalid/paint.png"}]"#);
+    assert!(cook_glb_model_bytes(&fixture.glb_bytes(), 0).unwrap_err().to_string().contains("external image URI"));
+    assert!(validate_glb_model_bytes(b"{}").unwrap_err().to_string().contains("binary .glb"));
 }

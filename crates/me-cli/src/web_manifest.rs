@@ -268,9 +268,6 @@ fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<Asset
     } else {
         (read_scene(root, &path, &source, registry).map_err(scene_error)?, None)
     };
-    if web && let Some(row) = asset.entities.iter().find(|row| row.skinned_mesh_3d.is_some()) {
-        return Err(WebBuildError::scene("SkinnedMeshPreflightFailed", format!("{}: entity {} ({}) requires Web skinned mesh support", path.display(), row.stable_id, row.name)));
-    }
     me_scene::format::try_restore_scene_snapshot(&mut me_ecs::World::new(), &asset)
         .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;
     Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar, environment, rewritten: false })

@@ -4,9 +4,11 @@ use me_platform::{
     KeyCode, MouseButton,
     action_eval::ActionEvaluator,
     action_model::{BindingError, ConflictPolicy, InputBinding, InputTrigger, ModifierMask},
-    action_rebind::RebindStatus,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Array, Ctx, Exception, IntoJs, Object, Value, object::Property};
+#[cfg(not(target_arch = "wasm32"))]
+use me_platform::action_rebind::RebindStatus;
 use serde::{Deserialize, de::value::{Error, StrDeserializer}};
 use std::sync::Arc;
 
@@ -14,7 +16,7 @@ use std::sync::Arc;
 pub(super) struct ActionTransaction {
     // A callback shares the live snapshot until its first mutation. Dropping
     // the private evaluator also drops any staged edges and listener changes.
-    evaluator: Option<Arc<ActionEvaluator>>,
+    pub(super) evaluator: Option<Arc<ActionEvaluator>>,
     changed: bool,
     save_requested: bool,
 }
@@ -28,33 +30,34 @@ impl ActionTransaction {
         }
     }
 
-    fn update(&mut self, ctx: &Ctx<'_>, f: impl FnOnce(&mut ActionEvaluator) -> Result<(), BindingError>) -> rquickjs::Result<bool> {
-        let evaluator = self.evaluator.as_mut().ok_or_else(|| Exception::throw_range(ctx, "input actions are unavailable"))?;
+    pub(super) fn apply(&mut self, f: impl FnOnce(&mut ActionEvaluator) -> Result<(), BindingError>) -> Result<bool, String> {
+        let evaluator = self.evaluator.as_mut().ok_or_else(|| "input actions are unavailable".to_owned())?;
         match f(Arc::make_mut(evaluator)) {
             Ok(()) => { self.changed = true; Ok(true) }
             Err(BindingError::SameMapExactConflict { .. }) => Ok(false),
-            Err(error) => Err(Exception::throw_range(ctx, &error.to_string())),
+            Err(error) => Err(error.to_string()),
         }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn update(&mut self, ctx: &Ctx<'_>, f: impl FnOnce(&mut ActionEvaluator) -> Result<(), BindingError>) -> rquickjs::Result<bool> {
+        self.apply(f).map_err(|error| Exception::throw_range(ctx, &error))
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn is_write(op: &str) -> bool {
     matches!(op, "input.setActionMapEnabled" | "input.startInteractiveRebind" | "input.cancelInteractiveRebind" | "input.resolveRebindConflict" | "input.bindAction" | "input.resetActionBindings" | "input.resetActionMapBindings" | "input.saveInputOverrides")
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, op: &str, args: Array<'js>) -> rquickjs::Result<Value<'js>> {
     let transaction = &mut invocation.actions;
     let evaluator = transaction.evaluator.as_deref();
     match op {
         "isActionPressed" | "wasActionJustPressed" | "wasActionJustReleased" | "wasActionJustCanceled" => {
             let id = string(ctx, &args, 0)?;
-            let state = evaluator.and_then(|evaluator| evaluator.state(&id)).unwrap_or_default();
-            return match op {
-                "isActionPressed" => state.is_pressed,
-                "wasActionJustPressed" => state.just_pressed,
-                "wasActionJustReleased" => state.just_released,
-                _ => state.just_canceled,
-            }.into_js(ctx);
+            return action_edge(evaluator, &id, op).into_js(ctx);
         }
         "isActionMapEnabled" => {
             let map = string(ctx, &args, 0)?;
@@ -138,22 +141,27 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, invocation: &mut super::Invocation, 
     Ok(Value::new_undefined(ctx.clone()))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn argument<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<Value<'js>> {
     if i < args.len() { args.get(i) } else { Ok(Value::new_undefined(ctx.clone())) }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn required_string(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<String> {
     value.as_string().ok_or_else(|| Exception::throw_type(ctx, "expected a string"))?.to_string()
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn string<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<String> {
     required_string(ctx, argument(ctx, args, i)?)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn slot<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<usize> {
     checked_slot(ctx, argument(ctx, args, i)?)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn checked_slot(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<usize> {
     match value.as_number() {
         Some(0.0) => Ok(0),
@@ -163,18 +171,33 @@ fn checked_slot(ctx: &Ctx<'_>, value: Value<'_>) -> rquickjs::Result<usize> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn policy<'js>(ctx: &Ctx<'js>, args: &Array<'js>, i: usize) -> rquickjs::Result<ConflictPolicy> {
     let value = argument(ctx, args, i)?;
     if value.is_undefined() { return Ok(ConflictPolicy::Reject); }
-    match required_string(ctx, value)?.as_str() {
-        "Reject" => Ok(ConflictPolicy::Reject),
-        "Swap" => Ok(ConflictPolicy::Swap),
-        "UnbindExisting" => Ok(ConflictPolicy::UnbindExisting),
-        _ => Err(Exception::throw_range(ctx, "invalid rebind conflict policy")),
+    conflict_policy(&required_string(ctx, value)?).ok_or_else(|| Exception::throw_range(ctx, "invalid rebind conflict policy"))
+}
+
+pub(super) fn action_edge(evaluator: Option<&ActionEvaluator>, id: &str, op: &str) -> bool {
+    let state = evaluator.and_then(|evaluator| evaluator.state(id)).unwrap_or_default();
+    match op {
+        "isActionPressed" => state.is_pressed,
+        "wasActionJustPressed" => state.just_pressed,
+        "wasActionJustReleased" => state.just_released,
+        _ => state.just_canceled,
     }
 }
 
-fn parse_binding(spec: &str) -> Option<InputBinding> {
+pub(super) fn conflict_policy(spec: &str) -> Option<ConflictPolicy> {
+    match spec {
+        "Reject" => Some(ConflictPolicy::Reject),
+        "Swap" => Some(ConflictPolicy::Swap),
+        "UnbindExisting" => Some(ConflictPolicy::UnbindExisting),
+        _ => None,
+    }
+}
+
+pub(super) fn parse_binding(spec: &str) -> Option<InputBinding> {
     let mut parts = spec.rsplit('+').map(str::trim);
     let name = parts.next()?;
     let trigger = if name == "Unbound" {
@@ -199,6 +222,7 @@ fn parse_binding(spec: &str) -> Option<InputBinding> {
     Some(InputBinding { trigger, modifiers }.normalized())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn rebind_state<'js>(ctx: &Ctx<'js>, evaluator: Option<&ActionEvaluator>) -> rquickjs::Result<Value<'js>> {
     let state = Object::new(ctx.clone())?;
     let name = match evaluator.map_or(&RebindStatus::Idle, ActionEvaluator::rebind_status) {

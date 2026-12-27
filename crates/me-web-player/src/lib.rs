@@ -16,4 +16,4 @@ mod static_meshes;
 mod runner;
 
 #[cfg(target_arch = "wasm32")]
-pub use runner::{boot_web_player, verify_and_mount_deferred_file};
+pub use runner::{boot_web_player, stop_web_player, verify_and_mount_deferred_file};

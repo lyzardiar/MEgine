@@ -177,29 +177,57 @@ impl SkinDiagnosticLocation {
 /// Cook the given skin and its bound meshes. A static document uses skin index 0.
 /// Invalid skins still return the available static geometry in mesh bind space.
 pub fn cook_gltf_model(path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
-    Source::read(path)?.cook(skin_index)
+    Source::read(path)?.1.cook(skin_index)
+}
+
+/// Check the container and its dependency boundaries before packaging a browser model.
+pub fn validate_glb_model_bytes(bytes: &[u8]) -> Result<(), AssetError> {
+    standalone_glb(bytes).map(|_| ())
+}
+
+/// Cook a self-contained binary model from a mounted package.
+pub fn cook_glb_model_bytes(bytes: &[u8], skin_index: u32) -> Result<CookedGltfModel, AssetError> {
+    Source::from_gltf(standalone_glb(bytes)?, None)?.cook(skin_index)
+}
+
+fn parse_gltf(bytes: &[u8]) -> Result<gltf::Gltf, AssetError> {
+    // Validate references where consumed so a malformed skin can still return a static mesh.
+    gltf::Gltf::from_slice_without_validation(bytes).map_err(|error| AssetError::Gltf(error.to_string()))
+}
+
+fn standalone_glb(bytes: &[u8]) -> Result<gltf::Gltf, AssetError> {
+    if !bytes.starts_with(b"glTF") { return Err(AssetError::Gltf("expected a self-contained binary .glb model".into())); }
+    let gltf = parse_gltf(bytes)?;
+    let document = gltf.document.as_json();
+    let buffers = document.buffers.iter().filter_map(|buffer| buffer.uri.as_deref().map(|uri| ("buffer", uri)));
+    let images = document.images.iter().filter_map(|image| image.uri.as_deref().map(|uri| ("image", uri)));
+    if let Some((kind, uri)) = buffers.chain(images).find(|(_, uri)| !uri.starts_with("data:")) {
+        return Err(AssetError::Gltf(format!("self-contained GLB required: external {kind} URI {uri:?}")));
+    }
+    Ok(gltf)
 }
 
 struct Source {
-    bytes: Vec<u8>,
-    directory: std::path::PathBuf,
+    directory: Option<std::path::PathBuf>,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
 }
 
 impl Source {
-    fn read(path: &Path) -> Result<Self, AssetError> {
+    fn read(path: &Path) -> Result<(Vec<u8>, Self), AssetError> {
         let bytes = std::fs::read(path)?;
-        // Geometry and skin references are validated where consumed so a malformed
-        // skin or animation can still return a static mesh.
-        let gltf::Gltf { document, mut blob } = gltf::Gltf::from_slice_without_validation(&bytes)
-            .map_err(|error| AssetError::Gltf(error.to_string()))?;
-        let base = path.parent().unwrap_or_else(|| Path::new(""));
+        let directory = path.parent().unwrap_or_else(|| Path::new(""));
+        let source = Self::from_gltf(parse_gltf(&bytes)?, Some(directory))?;
+        Ok((bytes, source))
+    }
+
+    fn from_gltf(gltf::Gltf { document, mut blob }: gltf::Gltf, directory: Option<&Path>) -> Result<Self, AssetError> {
         let mut buffers = Vec::new();
         for buffer in document.buffers() {
             let source = buffer.source();
             let data = match source {
                 gltf::buffer::Source::Uri(uri) if !uri.starts_with("data:") => {
+                    let base = directory.ok_or_else(|| AssetError::Gltf(format!("external buffer URI: {uri}")))?;
                     let path = if let Some(file) = uri.strip_prefix("file://").or_else(|| uri.strip_prefix("file:")) {
                         Path::new(file).to_path_buf()
                     } else {
@@ -211,7 +239,7 @@ impl Source {
                     };
                     gltf::buffer::Data(std::fs::read(path)?)
                 }
-                _ => gltf::buffer::Data::from_source_and_blob(source, Some(base), &mut blob)
+                _ => gltf::buffer::Data::from_source_and_blob(source, directory, &mut blob)
                     .map_err(|error| AssetError::Gltf(error.to_string()))?,
             };
             if data.len() < buffer.length() {
@@ -219,7 +247,7 @@ impl Source {
             }
             buffers.push(data);
         }
-        Ok(Self { directory: base.to_owned(), bytes, document, buffers })
+        Ok(Self { directory: directory.map(Path::to_owned), document, buffers })
     }
 
     fn bound_meshes(&self, skin_index: u32) -> (Vec<bool>, Option<usize>) {

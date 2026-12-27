@@ -6,6 +6,7 @@ use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
 mod modules;
 mod single;
+mod skinned_meshes;
 mod static_meshes;
 
 #[cfg(test)]
@@ -141,6 +142,9 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
     let meshes = static_meshes::StaticMeshes::collect(&root, plan.records())
         .map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
+    let inputs = crate::editor_scenes::root(&root);
+    let skinned = skinned_meshes::SkinnedMeshes::collect(inputs, plan.records())
+        .map_err(|error| WebBuildError::scene("SkinnedMeshPreflightFailed", error))?;
     let scripts = scripts(&root, plan.script_entry())?;
     let fonts = FontPack::collect(&root, true, plan.records()).map_err(asset_error)?;
     let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
@@ -158,6 +162,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
                 "Use relative ES module imports with literal paths to packaged scripts."))?;
         }
         meshes.stage(&root, stage).map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
+        skinned.stage(inputs, stage).map_err(|error| WebBuildError::scene("SkinnedMeshPreflightFailed", error))?;
         let bindings = compile(options.profile)?;
         bindings(stage)?;
         plan.archive(&root, stage, options.profile)?;
@@ -165,7 +170,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
         fonts.stage(stage).map_err(WebBuildError::io)?;
         mixer.stage(stage).map_err(WebBuildError::io)?;
-        crate::build_cmd::stage_input_actions(&root, stage).map_err(WebBuildError::io)?;
+        crate::build_cmd::stage_input_actions(inputs, stage).map_err(WebBuildError::io)?;
         if !options.single_js {
             let html = me_project::web_bundle::host::directory_html();
             fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;

@@ -156,6 +156,16 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some(world.get::<AudioSource>(entity)?.output_group.as_ref().map(|group| group.id.0))
     }
 
+    #[cfg(target_arch = "wasm32")]
+    fn can_stage_web_one_shot_2d(&self, world: &World, entity: Entity, staged: usize) -> bool {
+        crate::web_audio::can_stage(world, entity, staged)
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn apply_web_one_shot_2d(&self, world: &mut World, entity: Entity, volume_scale: f32) {
+        crate::web_audio::enqueue(world, entity, volume_scale);
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> {
         let source = world.get::<AudioSource>(entity)?;

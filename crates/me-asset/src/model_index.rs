@@ -1,7 +1,8 @@
 use crate::sprite_index::{project_asset_files, regular_file};
 use crate::{AssetError, AssetMeta, ImporterKind};
 use me_base::AssetGuid;
-use std::{collections::HashMap, path::{Path, PathBuf}};
+use me_platform::{Vfs, VfsError, vfs::normalize_virtual_path};
+use std::{collections::{BTreeSet, HashMap}, path::{Path, PathBuf}};
 
 #[derive(Clone, Debug)]
 pub struct ModelSource {
@@ -26,40 +27,107 @@ impl ModelSource {
     }
 }
 
+#[derive(Default)]
 pub struct ModelAssetIndex {
     paths: HashMap<String, ModelSource>,
     guids: HashMap<AssetGuid, Vec<String>>,
+    mounted: bool,
+    flat: bool,
 }
 
 impl ModelAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
         let project = project.canonicalize()?;
         let (_, files) = project_asset_files(&project)?;
-        let mut index = Self { paths: HashMap::new(), guids: HashMap::new() };
+        let mut index = Self::default();
         for (relative, path) in files.into_iter().filter(|(_, path)| is_model(path)) {
-            let source = ModelSource::read(relative, path);
-            if let Some(guid) = source.guid { index.guids.entry(guid).or_default().push(source.relative.clone()); }
-            index.paths.insert(source.relative.clone(), source);
+            index.insert(ModelSource::read(relative, path));
         }
         Ok(index)
     }
 
+    /// Index verified, pre-mounted GLB files and their optional adjacent metadata.
+    pub fn from_vfs(vfs: &Vfs, paths: &[String]) -> Result<Self, AssetError> {
+        let mut index = Self { mounted: true, flat: true, ..Default::default() };
+        let mut models = BTreeSet::new();
+        for path in paths {
+            if Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb")) {
+                models.insert(normalize_virtual_path(path)?);
+            }
+        }
+        for relative in models {
+            if !vfs.exists(&relative) { return Err(VfsError::NotFound(relative).into()); }
+            let sidecar = format!("{relative}.meta");
+            let guid = match vfs.read_shared_bytes(&sidecar) {
+                Ok(bytes) => std::str::from_utf8(&bytes).ok().and_then(|text| AssetMeta::parse(text, &relative, ImporterKind::GltfMesh).ok()).map(|meta| meta.guid),
+                Err(VfsError::NotFound(_)) => None,
+                Err(error) => return Err(error.into()),
+            }.filter(|guid| !guid.is_zero());
+            index.flat &= !relative.split_once('/').is_some_and(|(mount, _)| mount.eq_ignore_ascii_case("assets"));
+            index.insert(ModelSource { guid, path: PathBuf::from(relative.as_str()), relative });
+        }
+        Ok(index)
+    }
+
+    fn insert(&mut self, source: ModelSource) {
+        if let Some(guid) = source.guid { self.guids.entry(guid).or_default().push(source.relative.clone()); }
+        self.paths.insert(source.relative.clone(), source);
+    }
+
     pub fn resolve(&self, guid: Option<AssetGuid>, hint: &str) -> Result<&ModelSource, String> {
+        let guid = guid.filter(|guid| !self.mounted || !guid.is_zero());
         if let Some(paths) = guid.and_then(|guid| self.guids.get(&guid)) {
             return match paths.as_slice() {
-                [path] if self.paths[path].path.is_file() => Ok(&self.paths[path]),
+                [path] if self.mounted || self.paths[path].path.is_file() => Ok(&self.paths[path]),
                 [_] => Err(format!("missing model {guid:?} ({hint})")),
                 _ => Err(format!("duplicate model {guid:?}: {}", paths.join(", "))),
             };
         }
-        let relative = me_project::relative_path(Path::new(hint)).map_err(|error| error.to_string())?;
-        let hint = relative.to_string_lossy().replace('\\', "/");
-        self.paths.get(hint.as_str()).filter(|source| {
-            source.path.is_file() && (guid.is_none() || source.guid.is_none() || source.guid == guid)
+        let hint = if self.mounted {
+            normalize_virtual_path(hint).map_err(|error| error.to_string())?
+        } else {
+            let relative = me_project::relative_path(Path::new(hint)).map_err(|error| error.to_string())?;
+            relative.to_string_lossy().replace('\\', "/")
+        };
+        let path = match hint.split_once('/') {
+            Some((mount, tail)) if self.flat && mount.eq_ignore_ascii_case("assets") => tail,
+            _ => &hint,
+        };
+        self.paths.get(path).filter(|source| {
+            (self.mounted || source.path.is_file()) && (guid.is_none() || source.guid.is_none() || source.guid == guid)
         }).ok_or_else(|| format!("cannot resolve model {guid:?} ({hint})"))
     }
 }
 
 fn is_model(path: &Path) -> bool {
     path.extension().and_then(|value| value.to_str()).is_some_and(|value| value.eq_ignore_ascii_case("glb") || value.eq_ignore_ascii_case("gltf"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_platform::MemoryMount;
+    use std::sync::Arc;
+
+    #[test]
+    fn mounted_models_resolve_guid_before_flat_path_and_report_duplicates() {
+        let mount = Arc::new(MemoryMount::new());
+        let mut vfs = Vfs::new();
+        vfs.mount(0, mount.clone());
+        let guid: AssetGuid = "12345678-1234-1234-1234-123456789abc".parse().unwrap();
+        let sidecar = format!("guid: {guid}").into_bytes();
+        mount.insert("Models/Hero.GLB", vec![1]).unwrap();
+        mount.insert("Models/Hero.GLB.meta", sidecar.clone()).unwrap();
+        let mut paths = vec!["Models/Hero.GLB".into(), "Models/Hero.GLB.meta".into()];
+        let index = ModelAssetIndex::from_vfs(&vfs, &paths).unwrap();
+        assert_eq!(index.resolve(Some(guid), "").unwrap().relative, "Models/Hero.GLB");
+        assert_eq!(index.resolve(Some(guid), "old.glb").unwrap().relative, "Models/Hero.GLB");
+        assert_eq!(index.resolve(None, r"assets\Models\Hero.GLB").unwrap().guid, Some(guid));
+        assert!(index.resolve(Some(AssetGuid::from_bytes([1; 16])), "Models/Hero.GLB").is_err());
+        mount.insert("Models/Other.glb", vec![2]).unwrap();
+        mount.insert("Models/Other.glb.meta", sidecar).unwrap();
+        paths.push("Models/Other.glb".into());
+        let duplicate = ModelAssetIndex::from_vfs(&vfs, &paths).unwrap().resolve(Some(guid), "").unwrap_err();
+        assert!(duplicate.contains("duplicate model"));
+    }
 }

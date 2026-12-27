@@ -8,11 +8,13 @@ use web_sys::{HtmlCanvasElement, Window};
 
 use crate::bundle::{WebBundle, WebBundleBuilder};
 
+mod audio;
 mod capture;
 mod evidence;
 mod frame;
 mod gpu;
 mod hooks;
+mod input_actions;
 mod mesh_textures;
 mod script_loader;
 mod sprites;
@@ -23,6 +25,7 @@ use gpu::BrowserSurface;
 thread_local! {
     static ACTIVE: RefCell<Option<Rc<RefCell<Runner>>>> = const { RefCell::new(None) };
     static BOOTING: Cell<bool> = const { Cell::new(false) };
+    static BOOT_CANCELLED: Cell<bool> = const { Cell::new(false) };
 }
 
 #[derive(Default, Deserialize)]
@@ -97,6 +100,8 @@ struct Runner {
     rendered: u64,
     steps: u64,
     input: Rc<RefCell<crate::pointer_input::PointerQueue>>,
+    input_listeners: Option<hooks::InputListeners>,
+    audio: Option<audio::WebAudio>,
     last_ms: Option<f64>,
     busy: bool,
     stopped: bool,
@@ -115,25 +120,44 @@ impl Runner {
         self.browser.configure(&self.window, &self.canvas, &self.options);
         let (script_size, [input_width, input_height]) = viewport_sizes(&self.canvas, &self.browser, &self.options);
         let viewport = me_ui_bridge::CanvasViewport::from_target(input_width, input_height, self.browser.dpr as f32);
-        hooks::drain_pointer_queue(&self.input, &mut self.frame.app.world, viewport, self.browser.gpu.device.limits().max_texture_dimension_2d);
-        self.frame.prepare_canvas_viewport(script_size, self.browser.dpr as f32);
+        let input = &self.input;
+        let max_texture_side = self.browser.gpu.device.limits().max_texture_dimension_2d;
+        let dpr = self.browser.dpr as f32;
+        let prepare_input = |frame: &mut GameFrame| {
+            hooks::drain_pointer_queue(input, &mut frame.app.world, viewport, max_texture_side);
+            frame.prepare_canvas_viewport(script_size, dpr);
+        };
         let [width, height] = self.browser.size;
+        if let Some(audio) = &mut self.audio { audio.prepare(&mut self.frame.app.world); }
         let stage = if self.rendered == 0 { "first_frame" } else { "running" };
         match mode {
             Tick::Fixed(steps) => {
-                self.frame.refresh([width, height], self.browser.dpr as f32, steps)
+                self.frame.refresh([width, height], dpr, steps, prepare_input)
                     .map_err(|error| BootFailure::new("SceneLoadFailed", stage, error))?;
                 self.steps += u64::from(steps);
             }
             Tick::Realtime(seconds) => {
-                self.frame.tick([width, height], self.browser.dpr as f32, seconds)
+                prepare_input(&mut self.frame);
+                self.frame.tick([width, height], dpr, seconds)
                     .map_err(|error| BootFailure::new("SceneLoadFailed", stage, error))?;
                 self.steps += u64::from(self.frame.app.world.resource::<me_app::Time>().fixed_steps_this_frame);
             }
         }
         self.browser.present(|target| self.frame.draw(target))?;
+        if let Some(audio) = &mut self.audio { audio.play_pending(&mut self.frame.app.world); }
         self.rendered += 1;
         Ok(())
+    }
+
+    fn stop(&mut self) {
+        if std::mem::replace(&mut self.stopped, true) { return; }
+        drop(self.input_listeners.take());
+        if let Some(audio) = self.audio.take() {
+            self.frame.app.world.remove_resource::<me_scene::WebOneShotAudio>();
+            drop(audio);
+        }
+        hooks::stop_input(&self.input, &mut self.frame.app.world, &self.canvas);
+        self.frame.stop();
     }
 
     fn check_device(&self) -> Result<(), BootFailure> {
@@ -167,6 +191,10 @@ impl Runner {
     }
 }
 
+impl Drop for Runner {
+    fn drop(&mut self) { self.stop(); }
+}
+
 enum Tick { Fixed(u32), Realtime(f32) }
 
 /// The host validates/fetches entries and prelinks script modules before handing over verified bytes.
@@ -175,6 +203,7 @@ pub async fn boot_web_player(builder: WebBundleBuilder, prelinked_scripts: JsVal
     if ACTIVE.with(|active| active.borrow().is_some()) || BOOTING.with(|booting| booting.replace(true)) {
         return Err(BootFailure::new("DeviceRequestFailed", "preflight", "A Web Player is already running or booting").into_js());
     }
+    BOOT_CANCELLED.with(|cancelled| cancelled.set(false));
     let _boot_guard = BootGuard;
     std::panic::set_hook(Box::new(|panic| {
         let error = js_sys::Error::new(&panic.to_string());
@@ -183,6 +212,25 @@ pub async fn boot_web_player(builder: WebBundleBuilder, prelinked_scripts: JsVal
     let options = BootOptions::decode(&boot_options).map_err(BootFailure::into_js)?;
     let bundle = builder.finish().map_err(JsValue::from)?;
     boot(bundle, prelinked_scripts, canvas, options).await.map_err(BootFailure::into_js)
+}
+
+/// Stops the current player or cancels a boot that is waiting for WebGPU.
+#[wasm_bindgen]
+pub fn stop_web_player() {
+    if BOOTING.with(Cell::get) { BOOT_CANCELLED.with(|cancelled| cancelled.set(true)); }
+    let Some(runner) = ACTIVE.with(|active| active.take()) else { return; };
+    if let Ok(mut player) = runner.try_borrow_mut() {
+        player.stop();
+        return;
+    }
+    wasm_bindgen_futures::spawn_local(async move { runner.borrow_mut().stop(); });
+}
+
+fn check_boot_cancelled() -> Result<(), BootFailure> {
+    if BOOT_CANCELLED.with(Cell::get) {
+        return Err(BootFailure::new("DeviceRequestFailed", "preflight", "Web Player startup was cancelled"));
+    }
+    Ok(())
 }
 
 struct BootGuard;
@@ -211,6 +259,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let mut sequence = 1;
     let mount_seq = sequence;
     let mut browser = BrowserSurface::request(&canvas, &options).await?;
+    check_boot_cancelled()?;
     let gpu = Arc::clone(&browser.gpu);
     let memory_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::OutOfMemory);
     let validation_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::Validation);
@@ -234,16 +283,19 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
         "error_code": null, "message": null, "failed_asset": null, "error_detail": null,
     });
     let initial_steps = options.frames.unwrap_or(0);
+    let audio = frame.app.world.contains_resource::<me_scene::WebOneShotAudio>().then(audio::WebAudio::default);
     let mut runner = Runner { browser, frame, bundle, canvas, window, options, report, rendered: 0, steps: 0,
-        input: Default::default(), last_ms: None, busy: false, stopped: false };
+        input: Default::default(), input_listeners: None, audio, last_ms: None, busy: false, stopped: false };
     let first = runner.tick(Tick::Fixed(initial_steps));
     let validation = validation_scope.pop().await;
     let memory = memory_scope.pop().await;
+    check_boot_cancelled()?;
     if let Some(error) = validation.or(memory) {
         return Err(BootFailure::gpu("DeviceRequestFailed", "first_frame", error.to_string()));
     }
     first?;
     gpu::submitted(&gpu).await?;
+    check_boot_cancelled()?;
     runner.check_device()?;
     runner.sync_report();
     sequence += 1;
@@ -256,6 +308,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let result = hooks::freeze(&js(&runner.report));
     let runner = Rc::new(RefCell::new(runner));
     hooks::install(&runner).map_err(|error| BootFailure::gpu("DeviceRequestFailed", "first_frame", format!("Install runtime hooks: {error:?}")))?;
+    check_boot_cancelled()?;
     ACTIVE.with(|active| active.replace(Some(runner)));
     Ok(result)
 }

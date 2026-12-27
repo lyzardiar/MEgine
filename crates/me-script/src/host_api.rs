@@ -20,7 +20,6 @@ pub use snapshot_access::ScriptSnapshotAccess;
 mod physics2d;
 pub use physics2d::ScriptOneWaySupport2D;
 mod particle_emit;
-#[cfg(not(target_arch = "wasm32"))]
 mod actions;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
@@ -117,6 +116,10 @@ pub trait ScriptHostAdapter {
     /// Validate the active 2D source before staging an independent voice.
     #[cfg(not(target_arch = "wasm32"))]
     fn audio_clip_duration_2d(&self, _world: &World, _entity: Entity) -> Option<f64> { None }
+    #[cfg(target_arch = "wasm32")]
+    fn can_stage_web_one_shot_2d(&self, _world: &World, _entity: Entity, _staged: usize) -> bool { false }
+    #[cfg(target_arch = "wasm32")]
+    fn apply_web_one_shot_2d(&self, _world: &mut World, _entity: Entity, _volume_scale: f32) {}
 
     fn entity_name<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> { None }
     fn get_anchored_position(&self, _world: &World, _entity: Entity) -> Option<[f32; 2]> { None }

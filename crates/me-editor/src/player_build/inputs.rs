@@ -4,6 +4,8 @@ use me_asset::{AssetMeta, ImporterKind};
 use me_project::{PROJECT_FILE, ProjectSceneEntry, StagingDir};
 use std::{collections::{BTreeMap, BTreeSet}, fs::{self, File}, io::{self, Read, Write}, path::{Path, PathBuf}};
 
+mod web;
+
 pub(super) struct Snapshot {
     stage: StagingDir,
     files: Vec<(PathBuf, blake3::Hash)>,
@@ -34,6 +36,12 @@ impl Snapshot {
         }
         snapshot.dependencies = capture_dependencies(root)?;
         snapshot.verify_saved_scenes(root)?;
+        Ok(snapshot)
+    }
+
+    pub(super) fn capture_web(root: &Path, parent: &Path, manifest: &[u8], rows: &[ProjectSceneEntry]) -> Result<Self, String> {
+        let mut snapshot = Self::capture(root, parent, manifest, rows)?;
+        web::capture(&mut snapshot, root, rows)?;
         Ok(snapshot)
     }
 

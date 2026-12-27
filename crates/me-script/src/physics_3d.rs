@@ -110,7 +110,6 @@ impl RaycastScope {
         Some(read(view.world, view.adapter))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn query<T>(&self, read: impl FnOnce(&World, &dyn ScriptHostAdapter) -> Option<(Entity, T)>) -> Option<T> {
         self.read(|world, adapter| {
             let (entity, hit) = read(world, adapter)?;
@@ -118,10 +117,24 @@ impl RaycastScope {
         }).flatten()
     }
 
+    fn raycast(&self, query: ScriptRayQuery3D) -> Option<ScriptRayHit3D> {
+        self.query(|world, adapter| adapter.raycast_3d(world, query).map(|hit| (hit.entity, hit)))
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn dispatch_web(&self, value: &wasm_bindgen::JsValue, owner: Option<Entity>) -> crate::web_value::JsResult<wasm_bindgen::JsValue> {
+        use crate::web_value::{array, entity, object};
+        let Some(hit) = self.raycast(parse_ray_web(value, owner)?) else { return Ok(wasm_bindgen::JsValue::NULL); };
+        object([
+            ("entity", entity(hit.entity)), ("toi", hit.toi.into()), ("point", array(hit.point)),
+            ("normal", array(hit.normal)), ("isSensor", hit.is_sensor.into()),
+        ])
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn dispatch<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<Value<'js>> {
         let query = parse_ray(ctx, value, owner)?;
-        let Some(hit) = self.query(|world, adapter| adapter.raycast_3d(world, query).map(|hit| (hit.entity, hit)))
+        let Some(hit) = self.raycast(query)
             else { return Ok(Value::new_null(ctx.clone())); };
         let object = Object::new(ctx.clone())?;
         object.set("entity", entity_object(ctx, hit.entity)?)?;
@@ -136,20 +149,15 @@ impl RaycastScope {
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn unsigned_mask<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<u32> {
     let number = value.as_number().ok_or_else(|| Exception::throw_type(ctx, "expected an unsigned 32-bit mask"))?;
-    if !((0.0..=f64::from(u32::MAX)).contains(&number) && number.fract() == 0.0) {
-        return Err(Exception::throw_range(ctx, "mask must be an integer from 0 to 4294967295"));
-    }
-    Ok(number as u32)
+    checked_mask(number).ok_or_else(|| Exception::throw_range(ctx, "mask must be an integer from 0 to 4294967295"))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_ray<'js>(ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> rquickjs::Result<ScriptRayQuery3D> {
     let request = Object::from_js(ctx, value)?;
     let origin = finite_vector(ctx, request.get("origin")?, "non-finite ray origin")?;
-    let direction = finite_vector::<3>(ctx, request.get("direction")?, "non-finite ray direction")?.map(f64::from);
-    let length = direction.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
-    if length == 0.0 { return Err(Exception::throw_range(ctx, "ray direction must be nonzero")); }
-    let direction = direction.map(|axis| (axis / length) as f32);
+    let direction = normalize_ray_direction(finite_vector(ctx, request.get("direction")?, "non-finite ray direction")?)
+        .ok_or_else(|| Exception::throw_range(ctx, "ray direction must be nonzero"))?;
     let distance = request.get::<_, f64>("maxDistance")?;
     let max_distance = distance as f32;
     if !max_distance.is_finite() || distance < 0.0 {
@@ -183,8 +191,57 @@ pub(crate) fn parse_query_filter<'js>(ctx: &Ctx<'js>, options: &Object<'js>, own
     let requested = parse_target(ctx, exclude_entity, None)?;
     if strict_entity && has_entity && requested.is_none() { return Err(Exception::throw_type(ctx, "invalid entity reference")); }
     let exclude_self = if get_bool("excludeSelf", false)? { owner } else { None };
-    if requested.zip(exclude_self).is_some_and(|(a, b)| a != b) {
-        return Err(Exception::throw_type(ctx, "excludeSelf and excludeEntity must reference the same entity"));
+    let exclude_entity = entity_exclusion(requested, exclude_self).map_err(|message| Exception::throw_type(ctx, message))?;
+    Ok((include_sensors, include_solids, layer_mask, exclude_entity))
+}
+
+fn checked_mask(value: f64) -> Option<u32> {
+    ((0.0..=f64::from(u32::MAX)).contains(&value) && value.fract() == 0.0).then_some(value as u32)
+}
+
+fn normalize_ray_direction(value: [f32; 3]) -> Option<[f32; 3]> {
+    let direction = value.map(f64::from);
+    let length = direction.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
+    (length > 0.0).then(|| direction.map(|axis| (axis / length) as f32))
+}
+
+fn entity_exclusion(requested: Option<Entity>, owner: Option<Entity>) -> Result<Option<Entity>, &'static str> {
+    if requested.zip(owner).is_some_and(|(a, b)| a != b) {
+        return Err("excludeSelf and excludeEntity must reference the same entity");
     }
-    Ok((include_sensors, include_solids, layer_mask, requested.or(exclude_self)))
+    Ok(requested.or(owner))
+}
+
+#[cfg(target_arch = "wasm32")]
+fn parse_ray_web(value: &wasm_bindgen::JsValue, owner: Option<Entity>) -> crate::web_value::JsResult<ScriptRayQuery3D> {
+    use crate::web_value::{boolean, get, parse_entity, range_error, type_error, vector};
+    if !value.is_object() { return Err(type_error("expected a ray request")); }
+    let origin = vector(&get(value, "origin")?)?;
+    let direction = normalize_ray_direction(vector(&get(value, "direction")?)?)
+        .ok_or_else(|| range_error("ray direction must be nonzero"))?;
+    let distance = get(value, "maxDistance")?.as_f64().ok_or_else(|| type_error("expected a number"))?;
+    let max_distance = distance as f32;
+    if !max_distance.is_finite() || distance < 0.0 {
+        return Err(range_error("ray distance must be finite and nonnegative"));
+    }
+    let options = get(value, "options")?;
+    let mut query = ScriptRayQuery3D { origin, direction, max_distance, solid: true, layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None };
+    if options.is_undefined() { return Ok(query); }
+    if !options.is_object() { return Err(type_error("expected ray options")); }
+    let get_bool = |key, default| {
+        let value = get(&options, key)?;
+        if value.is_undefined() { Ok(default) } else { boolean(&value) }
+    };
+    query.solid = get_bool("solid", true)?;
+    query.include_sensors = get_bool("includeSensors", false)?;
+    query.include_solids = get_bool("includeSolids", true)?;
+    let mask = get(&options, "layerMask")?;
+    if !mask.is_undefined() {
+        let mask = mask.as_f64().ok_or_else(|| type_error("expected an unsigned 32-bit mask"))?;
+        query.layer_mask = checked_mask(mask).ok_or_else(|| range_error("mask must be an integer from 0 to 4294967295"))?;
+    }
+    let requested = parse_entity(&get(&options, "excludeEntity")?, None)?;
+    let exclude_self = get_bool("excludeSelf", false)?.then_some(owner).flatten();
+    query.exclude_entity = entity_exclusion(requested, exclude_self).map_err(type_error)?;
+    Ok(query)
 }

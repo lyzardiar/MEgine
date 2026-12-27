@@ -1,5 +1,6 @@
 //! Kira audio mixer, clip residency, and scene-audio transport shared by Editor and Player.
 
+mod built_in;
 mod decoder;
 mod engine;
 mod headless_backend;
@@ -21,6 +22,7 @@ mod voice;
 mod voice_routing;
 mod vorbis;
 
+pub use built_in::BuiltInAudioClip;
 pub use kira::Frame;
 pub use me_asset::AudioLoadType;
 pub use headless_backend::{HeadlessAudioBackend, MOCK_SAMPLE_RATE};
@@ -221,6 +223,8 @@ impl Default for AudioSource {
 }
 
 impl AudioSource {
+    pub fn one_shot_2d_gain(&self, volume_scale: f32) -> f32 { sanitize_gain(self.volume) * volume_scale.clamp(0.0, 1.0) }
+
     pub fn effective_gain_pan(&self, listener: &ListenerTelemetry, position: Vec3) -> (f32, f32) {
         let volume = sanitize_gain(self.volume);
         if !self.spatial { return (volume, 0.0); }
