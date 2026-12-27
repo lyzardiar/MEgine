@@ -8,9 +8,7 @@ use crate::canvas_sibling_order::{MoveSibling, SiblingPosition, canvas_sibling_o
 use me_app::Time;
 use me_ecs::{HierarchyOrder, LocalTransform, ParentEntity, SceneActive, SiblingIndex, SiblingOrdinal, sibling_sort_key, bevy_ecs::system::SystemState};
 mod hierarchy;
-#[cfg(not(target_arch = "wasm32"))]
-use std::cell::Cell;
-use std::{cell::RefCell, collections::{HashMap, HashSet}, rc::Rc};
+use std::{cell::{Cell, RefCell}, collections::{HashMap, HashSet}, rc::Rc};
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct ScriptTime {
     pub dt: f32,
@@ -27,6 +25,12 @@ impl ScriptTime {
     }
 }
 
+#[derive(Clone, Copy, PartialEq)]
+struct NamedEntity {
+    entity: Entity,
+    capture_order: Option<u32>,
+}
+
 #[derive(Default)]
 #[cfg_attr(not(target_arch = "wasm32"), derive(PartialEq))]
 pub(crate) struct Snapshot {
@@ -35,7 +39,7 @@ pub(crate) struct Snapshot {
     pub(super) render_texture_sizes: crate::RenderTextureSizes,
     pub(super) language: crate::localization_api::LanguageSnapshot,
     pub(super) localization_available: bool,
-    pub(super) names: HashMap<Rc<str>, Entity>,
+    names: HashMap<Rc<str>, Cell<NamedEntity>>,
     pub(super) children: HashMap<Entity, Vec<Entity>>,
     pub(super) input: ScriptInputSample,
     pub(crate) entities: HashMap<Entity, EntitySnapshot>,
@@ -99,6 +103,10 @@ pub(super) struct NodeInfo<'a> {
 }
 
 impl Snapshot {
+    pub(super) fn find_entity_by_name(&self, name: &str) -> Option<Entity> {
+        self.names.get(name).map(|entry| entry.get().entity)
+    }
+
     pub(super) fn node_info(&self, target: Entity) -> Option<NodeInfo<'_>> {
         let state = self.entities.get(&target)?;
         Some(NodeInfo {
@@ -142,7 +150,6 @@ impl Snapshot {
         self.render_texture_sizes = Default::default();
         self.language = Default::default();
         self.localization_available = false;
-        self.names.clear();
         for (_, mut list) in self.children.drain() {
             list.clear();
             if child_vecs.len() < 4096 { child_vecs.push(list); }
@@ -188,7 +195,6 @@ impl Snapshot {
             self.session_values = Some(queue.session_values.clone());
             self.scene_error = queue.last_error.as_ref().map(|error| (error.code.clone(), error.message.clone()));
         }
-        let mut ordered_names = HashMap::new();
         let count = query.iter().len();
         scratch.keys.clear();
         scratch.keys.reserve(count);
@@ -209,11 +215,19 @@ impl Snapshot {
                 key: sibling_sort_key(entity, index, ordinal),
                 canvas: is_canvas,
             });
-            let key = (order.map_or(u32::MAX, |order| order.0), entity.to_bits());
             let name = adapter.entity_name(world, entity).map(|name| {
-                let (first, shared) = ordered_names.entry(name).or_insert_with(|| ((key, entity), Rc::<str>::from(name)));
-                if key < first.0 { *first = (key, entity); }
-                Rc::clone(shared)
+                let order = order.map_or(u32::MAX, |order| order.0);
+                let captured = NamedEntity { entity, capture_order: Some(order) };
+                if let Some((shared, selected)) = self.names.get_key_value(name) {
+                    let previous = selected.get();
+                    if previous.capture_order.is_none_or(|previous_order| (order, entity.to_bits()) < (previous_order, previous.entity.to_bits())) {
+                        selected.set(captured);
+                    }
+                    return Rc::clone(shared);
+                }
+                let shared = Rc::<str>::from(name);
+                self.names.insert(Rc::clone(&shared), Cell::new(captured));
+                shared
             });
             let parent = parent.map(|parent| parent.0);
             if let Some(parent) = parent {
@@ -271,7 +285,8 @@ impl Snapshot {
                 canvas_size,
             });
         }
-        self.names.extend(ordered_names.into_values().map(|((_, entity), name)| (name, entity)));
+        // Keep the shared strings for the next capture and drop names no longer present.
+        self.names.retain(|_, entry| entry.get_mut().capture_order.take().is_some());
         self.resolve_hierarchy(&scratch.keys, &mut scratch.pending);
         self.sibling_revision = canvas_sibling_order_revision(world);
     }

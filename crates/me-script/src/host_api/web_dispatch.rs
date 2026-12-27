@@ -180,7 +180,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
         }
         if op == "getInput" { return crate::vm_runtime::input_value(&snapshot.input); }
         if op == "findEntityByName" {
-            return Ok(optional_entity(snapshot.names.get(string(&target)?.as_str()).copied()));
+            return Ok(optional_entity(snapshot.find_entity_by_name(&string(&target)?)));
         }
         if op == "getNodeInfo" {
             let Some(info) = parse_entity(&target, entity).ok().flatten().and_then(|target| snapshot.node_info(target)) else {

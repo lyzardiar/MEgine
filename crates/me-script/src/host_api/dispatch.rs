@@ -140,8 +140,8 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     if op == "getInput" { return snapshot.input.to_js(ctx).map(Object::into_value); }
     if op == "findEntityByName" {
         let name = String::from_js(ctx, a)?;
-        return match snapshot.names.get(name.as_str()) {
-            Some(entity) => entity_object(ctx, *entity).map(Object::into_value),
+        return match snapshot.find_entity_by_name(&name) {
+            Some(entity) => entity_object(ctx, entity).map(Object::into_value),
             None => Ok(Value::new_null(ctx.clone())),
         };
     }

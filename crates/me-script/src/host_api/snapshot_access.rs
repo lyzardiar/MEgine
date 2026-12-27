@@ -55,10 +55,10 @@ impl ScriptSnapshotAccess {
 
 #[cfg(test)]
 mod tests {
-    use super::super::{ScriptHostAdapter, staging::Snapshot};
+    use super::super::{ScriptHostAdapter, staging::{HostBridge, Snapshot, StagedOp}};
     use super::ScriptSnapshotAccess;
-    use me_ecs::{Entity, World, bevy_ecs::archetype::Archetype};
-    use std::cell::Cell;
+    use me_ecs::{Entity, HierarchyOrder, LocalTransform, SceneActive, World, bevy_ecs::archetype::Archetype};
+    use std::{cell::Cell, rc::Rc};
 
     #[derive(me_ecs::Component)]
     struct Caption(String);
@@ -86,6 +86,13 @@ mod tests {
     }
 
     struct Synthetic;
+
+    struct Names;
+    impl ScriptHostAdapter for Names {
+        fn entity_name<'w>(&self, world: &'w World, entity: Entity) -> Option<&'w str> {
+            world.get::<Caption>(entity).map(|caption| caption.0.as_str())
+        }
+    }
     impl ScriptHostAdapter for Synthetic {
         fn get_text<'w>(&self, _world: &'w World, _entity: Entity) -> Option<&'w str> {
             Some("virtual")
@@ -114,5 +121,52 @@ mod tests {
         assert_eq!(read(&mut world, &probe), None);
         assert_eq!(probe.0.get(), 2);
         assert_eq!(read(&mut world, &Synthetic).as_deref(), Some("virtual"));
+    }
+
+    #[test]
+    fn recycled_name_index_updates_winners_and_shares_committed_state() {
+        let mut world = World::new();
+        let a = world.spawn((Caption("shared".into()), HierarchyOrder(2), LocalTransform::default())).id();
+        let b = world.spawn((Caption("shared".into()), HierarchyOrder(1), SceneActive(false))).id();
+        let removed = world.spawn(Caption("removed".into())).id();
+        let retained = world.spawn(Caption("retained".into())).id();
+        let mut host = HostBridge::default();
+
+        host.begin(&mut world, &Names, Some(a));
+        let mut first = host.finish();
+        assert_eq!(first.snapshot.find_entity_by_name("shared"), Some(b));
+        assert!(!first.snapshot.entities[&b].active);
+        let shared = Rc::clone(first.snapshot.entities[&a].name.as_ref().unwrap());
+        assert!(Rc::ptr_eq(&shared, first.snapshot.entities[&b].name.as_ref().unwrap()));
+        first.ops.push(StagedOp::Position(a, [1.0, 2.0, 3.0]));
+        host.commit(first, &mut world, &Names, None);
+
+        host.begin(&mut world, &Names, Some(b));
+        let second = host.finish();
+        assert_eq!(second.snapshot.find_entity_by_name("shared"), Some(b));
+        assert_eq!(second.snapshot.entities[&a].transform.unwrap().translation, [1.0, 2.0, 3.0]);
+        drop(second);
+        host.invalidate_snapshot();
+
+        world.entity_mut(a).insert(HierarchyOrder(1));
+        assert!(world.despawn(removed));
+        host.begin(&mut world, &Names, Some(b));
+        let third = host.finish();
+        let expected = [a, b].into_iter().min_by_key(|entity| entity.to_bits());
+        assert_eq!(third.snapshot.find_entity_by_name("shared"), expected);
+        assert_eq!(third.snapshot.find_entity_by_name("removed"), None);
+        assert!(Rc::ptr_eq(&shared, third.snapshot.entities[&a].name.as_ref().unwrap()));
+        drop(third);
+        host.invalidate_snapshot();
+
+        world.get_mut::<Caption>(a).unwrap().0 = "renamed".into();
+        assert!(world.despawn(b));
+        host.begin(&mut world, &Names, Some(a));
+        let last = host.finish();
+        assert_eq!(last.snapshot.find_entity_by_name("shared"), None);
+        assert_eq!(last.snapshot.find_entity_by_name("renamed"), Some(a));
+        assert_eq!(last.snapshot.find_entity_by_name("retained"), Some(retained));
+        assert_eq!(last.snapshot.node_info(a).unwrap().name, "renamed");
+        assert!(!last.snapshot.entities.contains_key(&b));
     }
 }
