@@ -7,7 +7,7 @@ use crate::state::{EditorState, PreviewMode};
 use crate::{gizmo_drag, viewport_tabs};
 use me_app::App;
 use me_base::{Quat, Vec3, Vec4};
-use me_ecs::WorldTransform;
+use me_ecs::{Entity, ParentEntity, SceneActive, WorldTransform};
 use me_render::{AuthoritativeScene, DirectionalLight, ExtractedScene, ExtractedSpotLight, MeshRenderer, PointLight, RenderPipelineAsset, SpotLight};
 use me_ui::PaintOutput;
 
@@ -107,6 +107,16 @@ fn apply_preview_shadow_distance(state: &EditorState, scene: &mut ExtractedScene
     }
 }
 
+fn draw_is_active(app: &App, entity: Entity, last_parent: &mut Option<(Entity, bool)>) -> bool {
+    let Ok(node) = app.world.get_entity(entity) else { return false };
+    if node.get::<SceneActive>().is_some_and(|active| !active.0) { return false; }
+    let Some(&ParentEntity(parent)) = node.get::<ParentEntity>() else { return true };
+    if let Some((previous, active)) = *last_parent && previous == parent { return active; }
+    let active = EditorState::is_entity_active(app, parent);
+    *last_parent = Some((parent, active));
+    active
+}
+
 /// Build `ExtractedScene` for `Scene` (`view_id: 0`, independent editor camera + scene visibility)
 /// vs `Game` (`view_id: 2`, `MainCamera`).
 pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view: bool, aspect: f32) -> ExtractedScene {
@@ -131,15 +141,9 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
     }
     scene.env = crate::preview_lighting::viewport_environment(state);
     apply_preview_shadow_distance(state, &mut scene);
-    scene.draws.retain(|d| {
-        if !EditorState::is_entity_active(app, d.entity) {
-            return false;
-        }
-        if is_scene_view && state.hidden_entities.contains(&d.entity.to_bits()) {
-            return false;
-        }
-        true
-    });
+    // Both viewports can reuse an ancestor check for adjacent siblings within this snapshot.
+    let mut last_parent = None;
+    scene.draws.retain(|draw| draw_is_active(app, draw.entity, &mut last_parent) && (!is_scene_view || !state.hidden_entities.contains(&draw.entity.to_bits())));
     if is_scene_view {
         scene.debug_mode = app.world.resource::<ExtractedScene>().debug_mode;
         scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
@@ -250,4 +254,32 @@ fn collect_views(app: &mut App, state: &EditorState, paint: &PaintOutput) -> (Vi
         (preview, (width as u32).max(64), (height as u32).max(64))
     });
     (s0, s1, s2)
+}
+
+#[cfg(test)]
+#[test]
+fn draw_activity_matches_editor_hierarchy() {
+    use me_ecs::bevy_ecs::entity_disabling::Disabled;
+
+    let mut app = App::new();
+    let root = app.world.spawn(Disabled).id();
+    let active = app.world.spawn(ParentEntity(root)).id();
+    let inactive = app.world.spawn((ParentEntity(root), SceneActive(false))).id();
+    let sibling = app.world.spawn(ParentEntity(root)).id();
+    let missing = app.world.spawn_empty().id();
+    let missing_child = app.world.spawn(ParentEntity(missing)).id();
+    let _ = app.world.despawn(missing);
+    let loop_a = app.world.spawn_empty().id();
+    let loop_b = app.world.spawn(ParentEntity(loop_a)).id();
+    app.world.entity_mut(loop_a).insert(ParentEntity(loop_b));
+
+    let verify = |app: &App, expected: [bool; 8]| {
+        let mut last_parent = None;
+        let draws = [active, inactive, sibling, missing_child, missing, loop_a, loop_b, active];
+        assert_eq!(draws.map(|entity| EditorState::is_entity_active(app, entity)), expected);
+        assert_eq!(draws.map(|entity| draw_is_active(app, entity, &mut last_parent)), expected);
+    };
+    verify(&app, [true, false, true, false, false, false, false, true]);
+    app.world.entity_mut(root).insert(SceneActive(false));
+    verify(&app, [false; 8]);
 }

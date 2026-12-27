@@ -152,7 +152,7 @@ pub(crate) fn text_input(state: &mut EditorState, text: &str) -> bool {
 }
 
 pub(crate) fn remember_geometry(state: &EditorState, tree: &UiTree) {
-    let importer = find_named_rect(tree, "AudioImporter");
+    let importer = importer::has_surface(state).then(|| find_named_rect(tree, "AudioImporter")).flatten();
     if let Some(panel) = importer && let Some(body) = find_named_rect(tree, "AudioImporterBody") {
         crate::panels::set_scroll_max(state, 3, (body.height - panel.height).max(0.0));
     }
@@ -489,4 +489,40 @@ impl AssetPointer {
             crate::control_actions::click_asset(state, self.path, false, self.double, app, renderer);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn audio_geometry_preserves_importer_scroll_and_source_focus() {
+    use me_ui::{UiStyle, WidgetKind};
+
+    fn panel(tree: &mut UiTree, name: &str, y: f32, height: f32) {
+        let id = tree.spawn(name, WidgetKind::Panel, UiStyle::default());
+        if let Some(root) = tree.root() { tree.add_child(root, id); } else { tree.set_root(id); }
+        tree.get_mut(id).unwrap().computed_rect = UiRect { x: 0.0, y, width: 200.0, height };
+    }
+
+    let mut state = EditorState::default();
+    state.focus_panel = FocusPanel::Project;
+    state.selected_asset = Some(PathBuf::from("sound.mp3"));
+    let mut tree = UiTree::new();
+    panel(&mut tree, "AudioImporter", 10.0, 80.0);
+    panel(&mut tree, "AudioImporterBody", 10.0, 128.0);
+    assert!(state.audio.focus_order.borrow().is_empty());
+    remember_geometry(&state, &tree);
+    assert_eq!(state.scroll_max.get()[3], 48.0);
+
+    state.focus_panel = FocusPanel::Inspector;
+    state.selected_asset = None;
+    state.insp_scroll = 12.0;
+    let mut tree = UiTree::new();
+    panel(&mut tree, "InspectorBody", 20.0, 100.0);
+    panel(&mut tree, "AudioEdit_Volume", 42.0, 18.0);
+    state.audio.focus_order.borrow_mut().push("AudioEdit_Volume".into());
+    remember_geometry(&state, &tree);
+    assert_eq!(state.audio.focus_spans.borrow().as_slice(), &[("AudioEdit_Volume".to_owned(), 34.0, 82.0)]);
+
+    state.audio.focus_order.borrow_mut().clear();
+    remember_geometry(&state, &tree);
+    assert!(state.audio.focus_spans.borrow().is_empty());
 }

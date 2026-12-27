@@ -143,15 +143,22 @@ impl ProjectMaps {
         initial_layer: impl Fn(&Path, &MeshTextureRef, MaterialMap, u32) -> Option<u32>) -> (bool, Option<Request>) {
         let mut changed = false;
         let mut request = None;
+        // Reuse an exact source/layer match only within this scan. Published bindings cannot change here.
+        let mut checked_layers = [[None::<&MeshTextureRef>; 64]; MAPS.len()];
         for (refs, mut mesh) in self.query.as_mut().unwrap().1.iter_mut(world) {
             for map in MAPS {
                 let Some(key) = refs.get_map(map) else { continue };
-                let binding = self.resident.get(key).and_then(|slots| slots[map.slot()]);
+                let slot = map.slot();
                 let current = map.layer(&mesh);
+                let checked = checked_layers[slot].get_mut(current as usize);
+                if checked.as_ref().is_some_and(|checked| **checked == Some(key)) { continue; }
+                let binding = self.resident.get(key).and_then(|slots| slots[slot].as_ref());
                 if let Some(binding) = binding && binding.epoch == self.epoch {
                     if binding.layer != current {
                         map.set(&mut mesh, binding.layer);
                         changed = true;
+                    } else if let Some(checked) = checked {
+                        *checked = Some(key);
                     }
                     continue;
                 }
@@ -250,4 +257,39 @@ impl ProjectMaps {
         }
         if changed { runtime::refresh_extracted_mesh_textures(world); }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn checked_map_layers_keep_source_slot_and_epoch_identity() {
+    let old = MeshTextureRef { guid: None, path: "assets/shared.png".into() };
+    let new = MeshTextureRef { guid: Some(me_base::AssetGuid([1; 16])), ..old.clone() };
+    let refs = |base: &MeshTextureRef| MeshTextureRefs { base: Some(base.clone()), normal: Some(old.clone()), ..Default::default() };
+    let mut maps = ProjectMaps::default();
+    let binding = |layer| Some(Binding { epoch: 0, layer, digest: None });
+    maps.resident.insert(old.clone(), [binding(7), binding(9)]);
+    maps.resident.insert(new.clone(), [binding(11), None]);
+
+    let mut world = World::new();
+    let mesh = MeshRenderer { albedo_tex: 7, normal_tex: 7, ..Default::default() };
+    let source = world.spawn((mesh, refs(&old))).id();
+    let reassigned = world.spawn((mesh, refs(&new))).id();
+    let matching = world.spawn((mesh, refs(&old))).id();
+    maps.prepare_query(&mut world);
+    assert_eq!(maps.bind(&mut world, true, |_, _, _, _| None), (true, None));
+    for (entity, base) in [(source, 7), (reassigned, 11), (matching, 7)] {
+        let mesh = world.get::<MeshRenderer>(entity).unwrap();
+        assert_eq!((mesh.albedo_tex, mesh.normal_tex), (base, 9));
+    }
+    assert_eq!(maps.bind(&mut world, true, |_, _, _, _| None), (false, None));
+
+    maps.epoch = 1;
+    let (changed, request) = maps.bind(&mut world, true, |_, _, _, _| None);
+    assert!(!changed);
+    assert!(matches!(request, Some((ref key, MaterialMap::Base, 7)) if key == &old));
+    maps.resident.get_mut(&old).unwrap()[0] = Some(Binding { epoch: 1, layer: 13, digest: None });
+    assert!(maps.bind(&mut world, true, |_, _, _, _| None).0);
+    assert_eq!(world.get::<MeshRenderer>(source).unwrap().albedo_tex, 13);
+    assert_eq!(world.get::<MeshRenderer>(matching).unwrap().albedo_tex, 13);
+    assert_eq!(world.get::<MeshRenderer>(reassigned).unwrap().albedo_tex, 11);
 }

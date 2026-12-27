@@ -284,6 +284,19 @@ fn interactive_map_sync_reuses_startup_layers_and_keeps_legacy_slots() {
     maps.sync(&mut app.world, &mut state, &mut renderer, false);
     assert_eq!(layers(&app.world, new), after);
     assert_eq!(layers(&app.world, entity)[0], after[0]);
+
+    let mut replacement = World::new();
+    let entity = replacement.spawn((MeshRenderer::default(), app.world.get::<MeshTextureRefs>(new).unwrap().clone())).id();
+    assert_eq!(state.project_textures.sync_selected(&mut replacement, root, &mut renderer, legacy), (true, Vec::new()));
+    assert_eq!(layers(&replacement, entity), [0, 0, after[2], after[3]]);
+
+    use me_ecs::bevy_ecs::entity_disabling::{DefaultQueryFilters, Disabled};
+    replacement.entity_mut(entity).insert(Disabled);
+    replacement.get_mut::<MeshRenderer>(entity).unwrap().orm_tex = 0;
+    assert_eq!(state.project_textures.sync_selected(&mut replacement, root, &mut renderer, legacy), (false, Vec::new()));
+    replacement.insert_resource(DefaultQueryFilters::empty());
+    assert_eq!(state.project_textures.sync_selected(&mut replacement, root, &mut renderer, legacy), (true, Vec::new()));
+    assert_eq!(layers(&replacement, entity), [0, 0, after[2], after[3]]);
 }
 
 /// Reimporting an unrelated asset must not produce even one frame with both

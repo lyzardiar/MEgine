@@ -867,7 +867,9 @@ impl NativeEditorRunner {
                         if let Some(profile) = cpu_profile {
                             let counters = ProfilerCounters::capture(&self.app, comp.scene_renderer.all_meshes());
                             let times = profile.finish();
+                            if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.counters_finished = Some(Instant::now()); }
                             tracing::trace!(target: "me_editor::native_profiler", frame_no = fno, playing = self.editor_state.is_playing, ms = %times, "editor CPU stages");
+                            if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.trace_finished = Some(Instant::now()); }
                             self.editor_state.tools.push_profiler_frame(ProfilerFrameSample::new(fno, times, counters));
                             if let Some(timing) = &mut frame_timing && timing.debug_detail { timing.tail.profile_finished = Some(Instant::now()); }
                         }
