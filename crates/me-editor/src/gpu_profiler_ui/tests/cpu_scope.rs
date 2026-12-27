@@ -75,6 +75,7 @@ fn audit_route_profiler_nested_scope_reopens_and_scrolls_in_short_dock() {
     const WORKSPACE: &str = "ProfScope_Workspace";
     const PROJECT: &str = "ProfScope_ProjectPanel";
     const LAYOUT: &str = "ProfScope_WorkspaceLayout";
+    const INSPECTOR_FOCUS: &str = "ProfScope_InspectorFocus";
     const COMPACT_TOGGLE: &str = "ProfCompactTimeline";
 
     let mut app = crate::build_editor_app(true);
@@ -96,12 +97,13 @@ fn audit_route_profiler_nested_scope_reopens_and_scrolls_in_short_dock() {
     assert!(command("ProfCpuBar_15", &mut state));
 
     let full = audit_profiler_layout(&state, &app, 880.0, 500.0);
-    let original = [REDRAW, UI, WORKSPACE, PROJECT, LAYOUT].map(|id| rect_for(&full, id));
+    let original = [REDRAW, UI, WORKSPACE, PROJECT, LAYOUT, INSPECTOR_FOCUS].map(|id| rect_for(&full, id));
     assert!(original.windows(2).all(|rows| rows[0].y < rows[1].y));
     audit_profiler_click(&full, WORKSPACE, &mut input, &mut state, &mut app);
     let folded = audit_profiler_layout(&state, &app, 880.0, 500.0);
     assert!(find_named_rect(&folded, PROJECT).is_none());
     assert!(find_named_rect(&folded, LAYOUT).is_none());
+    assert!(find_named_rect(&folded, INSPECTOR_FOCUS).is_none());
 
     audit_profiler_click(&folded, UI, &mut input, &mut state, &mut app);
     let ancestor_folded = audit_profiler_layout(&state, &app, 880.0, 500.0);
@@ -109,10 +111,12 @@ fn audit_route_profiler_nested_scope_reopens_and_scrolls_in_short_dock() {
     audit_profiler_click(&ancestor_folded, UI, &mut input, &mut state, &mut app);
     let ancestor_open = audit_profiler_layout(&state, &app, 880.0, 500.0);
     assert!(find_named_rect(&ancestor_open, PROJECT).is_none());
+    assert!(find_named_rect(&ancestor_open, LAYOUT).is_none());
+    assert!(find_named_rect(&ancestor_open, INSPECTOR_FOCUS).is_none());
     audit_profiler_click(&ancestor_open, WORKSPACE, &mut input, &mut state, &mut app);
 
     let restored = audit_profiler_layout(&state, &app, 880.0, 500.0);
-    for (id, previous) in [REDRAW, UI, WORKSPACE, PROJECT, LAYOUT].into_iter().zip(original) {
+    for (id, previous) in [REDRAW, UI, WORKSPACE, PROJECT, LAYOUT, INSPECTOR_FOCUS].into_iter().zip(original) {
         let rect = rect_for(&restored, id);
         assert_eq!((rect.x, rect.y, rect.width, rect.height), (previous.x, previous.y, previous.width, previous.height));
     }
@@ -135,7 +139,7 @@ fn audit_route_profiler_nested_scope_reopens_and_scrolls_in_short_dock() {
         (880.0, 176.0, false),
         (880.0, 180.0, false),
     ] {
-        let tree = audit_profiler_layout(&state, &app, width, height);
+        let mut tree = audit_profiler_layout(&state, &app, width, height);
         assert_eq!(find_named_rect(&tree, COMPACT_TOGGLE).is_some(), single_pane, "{width}×{height}");
         assert!(find_named_rect(&tree, PROJECT).is_none(), "{width}×{height}");
         let root = rect_for(&tree, REDRAW);
@@ -144,12 +148,38 @@ fn audit_route_profiler_nested_scope_reopens_and_scrolls_in_short_dock() {
         assert_eq!(hover_name(&tree, x, y), REDRAW, "{width}×{height}");
 
         let at = audit_profiler_center(&tree, "ProfilerCallTree");
-        assert!(scroll(&mut state, &tree, at, [0.0, -100.0]));
-        let bottom = audit_profiler_layout(&state, &app, width, height);
-        assert!(find_named_rect(&bottom, REDRAW).is_none());
-        let last = rect_for(&bottom, LAYOUT);
-        assert!(last.y + last.height <= height, "{width}×{height}: {last:?}");
-        assert!(scroll(&mut state, &bottom, at, [0.0, 100.0]));
+        for _ in 0..state.tools.gpu_profiler.row_count.get() {
+            if find_named_rect(&tree, WORKSPACE).is_some() { break; }
+            assert!(scroll(&mut state, &tree, at, [0.0, -1.0]));
+            tree = audit_profiler_layout(&state, &app, width, height);
+        }
+        audit_profiler_click(&tree, WORKSPACE, &mut input, &mut state, &mut app);
+        assert!(state.tools.prof_collapsed.contains("Workspace"));
+        let folded = audit_profiler_layout(&state, &app, width, height);
+        audit_profiler_click(&folded, WORKSPACE, &mut input, &mut state, &mut app);
+        let reopened = audit_profiler_layout(&state, &app, width, height);
+
+        assert!(scroll(&mut state, &reopened, at, [0.0, -100.0]));
+        let mut scrolled = audit_profiler_layout(&state, &app, width, height);
+        assert!(find_named_rect(&scrolled, REDRAW).is_none());
+        let mut reached = [false; 2];
+        for _ in 0..=state.tools.gpu_profiler.cpu_scroll {
+            for (id, reached) in [LAYOUT, INSPECTOR_FOCUS].into_iter().zip(&mut reached) {
+                if let Some(rect) = find_named_rect(&scrolled, id) {
+                    assert!(rect.y + rect.height <= height, "{width}×{height}: {id} {rect:?}");
+                    let [x, y] = audit_profiler_center(&scrolled, id);
+                    assert_eq!(hover_name(&scrolled, x, y), id, "{width}×{height}");
+                    *reached = true;
+                }
+            }
+            if reached == [true; 2] { break; }
+            assert!(scroll(&mut state, &scrolled, at, [0.0, 1.0]));
+            scrolled = audit_profiler_layout(&state, &app, width, height);
+        }
+        assert_eq!(reached, [true; 2], "{width}×{height}: Layout, Inspector focus");
+        assert!(scroll(&mut state, &scrolled, at, [0.0, 100.0]));
+        let top = audit_profiler_layout(&state, &app, width, height);
+        assert!(find_named_rect(&top, REDRAW).is_some(), "{width}×{height}");
     }
     assert_eq!(state.tools.prof_selected_frame_no, Some(15));
     assert_eq!(state.focus_panel, FocusPanel::Profiler);

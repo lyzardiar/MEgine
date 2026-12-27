@@ -56,8 +56,8 @@ fn gpu_profiler_full_timeline_batches_bands_and_preserves_frame_input() {
     let mut tree = UiTree::new_reusing_layout();
     tree.set_scale_factor(1.5);
     let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, clip_children: true, ..Default::default() });
-    timeline(&mut tree, root, &state, width, height, 16.67);
-    input::remember_focus(&mut tree, root, &state);
+    let focus_plots = timeline(&mut tree, root, &state, width, height, 16.67);
+    input::remember_focus(&mut tree, root, &state, focus_plots);
     tree.set_root(root);
     tree.compute_layout(width, height);
     let hover_rect = rect_for(&tree, &hover_name_id);
@@ -106,6 +106,47 @@ fn gpu_profiler_full_timeline_batches_bands_and_preserves_frame_input() {
     assert!(key(KeyCode::ArrowRight, &mut state, &mut app, false));
     assert_eq!(state.tools.prof_selected_frame_no, Some(frame_no(1)));
     assert_eq!(state.tools.gpu_profiler.focus(), format!("ProfCpuBar_{}", frame_no(1)));
+}
+
+#[test]
+fn gpu_profiler_narrow_timeline_keeps_current_focus_between_toolbar_and_details() {
+    let mut state = fixture();
+    let app = crate::build_editor_app(true);
+    for no in 15..=300 {
+        state.tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(4.0), Default::default()));
+    }
+    state.focus_panel = FocusPanel::Profiler;
+    state.tools.gpu_profiler.focus = "ProfGpuBar_300".into();
+
+    let check = |state: &EditorState, expected: &[&str]| {
+        let tree = layout(state, &app, 128.0);
+        let order = state.tools.gpu_profiler.focus_order.borrow();
+        let bars = order.iter().filter(|name| input::is_timeline(name)).map(String::as_str).collect::<Vec<_>>();
+        assert_eq!(bars, expected);
+        if let [cpu, gpu] = expected {
+            let index = order.iter().position(|name| name.as_str() == *cpu).unwrap();
+            assert!(order.iter().position(|name| name == "ProfTargetViewportBtn").unwrap() < index);
+            assert_eq!(order[index + 1], *gpu);
+            assert!(index + 1 < order.iter().position(|name| name == "ProfDetailTab_Cpu").unwrap());
+            let node = tree.iter().find(|(_, node)| node.name == *gpu).unwrap().1;
+            assert_eq!(node.style.border_color, pk::PINK);
+        }
+        tree
+    };
+    let live = check(&state, &["ProfCpuBar_300", "ProfGpuBar_300"]);
+    assert!(!live.iter().any(|(_, node)| node.name == "ProfCpuBar_1"));
+
+    state.tools.prof_selected_frame_no = Some(42);
+    state.tools.gpu_profiler.focus = "ProfGpuBar_42".into();
+    check(&state, &["ProfCpuBar_42", "ProfGpuBar_42"]);
+
+    state.tools.prof_selected_frame_no = Some(0);
+    check(&state, &[]);
+
+    state.tools.prof_selected_frame_no = None;
+    assert!(command("ProfTargetViewportBtn", &mut state));
+    check(&state, &[]);
+    assert_eq!(state.tools.gpu_profiler.focus_order.borrow().as_slice(), &["ProfTargetVp_Game", "ProfTargetVp_Scene"]);
 }
 
 #[test]

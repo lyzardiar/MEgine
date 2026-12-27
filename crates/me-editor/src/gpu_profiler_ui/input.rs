@@ -114,19 +114,18 @@ pub(super) fn enabled(state: &EditorState, name: &str) -> bool {
     }
 }
 
-pub(super) fn is_timeline(name: &str) -> bool { name.starts_with("ProfCpuBar_") || name.starts_with("ProfGpuBar_") }
+pub(crate) fn is_timeline(name: &str) -> bool { name.starts_with("ProfCpuBar_") || name.starts_with("ProfGpuBar_") }
 
 fn is_control(name: &str) -> bool {
     name.starts_with("Prof") && !name.starts_with("ProfCol_") && !matches!(name, "ProfPopupBackdrop")
 }
 
-pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorState) {
+pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorState, focus_plots: [Option<TimelineFocus>; 2]) {
     let view = &state.tools.gpu_profiler;
     let mut pending = vec![root];
     let mut order = view.focus_order.borrow_mut();
     order.clear();
     let mut focus_nodes = Vec::new();
-    let frame_suffix = state.tools.prof_selected_frame_no.or_else(|| state.tools.prof_frames.back().map(|f| f.frame_no)).map(|frame| format!("_{frame}"));
     while let Some(id) = pending.pop() {
         let node = tree.get(id).unwrap();
         let name = node.name.as_str();
@@ -134,9 +133,13 @@ pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
             pending.extend(node.children.iter().rev().copied().filter(|&child| tree.get(child).unwrap().name == "ProfPopup"));
             continue;
         }
+        if let Some(plot) = focus_plots.iter().flatten().find(|plot| plot.plot == id) {
+            pending.extend(plot.button);
+            continue;
+        }
         if matches!(node.kind, WidgetKind::Button { .. }) && !name.contains("::") && is_control(name) && enabled(state, name) {
-            let include = !is_timeline(name) || frame_suffix.as_ref().is_some_and(|suffix| name.ends_with(suffix));
-            if include { order.push(name.to_owned()); focus_nodes.push(id); }
+            order.push(name.to_owned());
+            focus_nodes.push(id);
         }
         pending.extend(node.children.iter().rev().copied());
     }

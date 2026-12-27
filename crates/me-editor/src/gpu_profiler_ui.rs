@@ -4,7 +4,7 @@ mod detail;
 mod input;
 #[cfg(test)]
 mod tests;
-pub(crate) use input::{command, key, press, scroll};
+pub(crate) use input::{command, is_timeline, key, press, scroll};
 
 use crate::{kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, tool_state::{ProfilerFrameSample, frame_debugger_actions::Target}};
 use me_ui::tree::UiPaintBand;
@@ -58,6 +58,12 @@ struct HoverPlot {
     first: usize,
     count: usize,
     selected: Option<UiNodeId>,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) struct TimelineFocus {
+    plot: UiNodeId,
+    button: Option<UiNodeId>,
 }
 
 pub(crate) struct View {
@@ -279,7 +285,7 @@ pub(crate) fn toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, com
     button(tree, bar, state, "ProfInspectFrameDbgBtn", "Capture Next", if compact { 77.0 } else { 92.0 }, 22.0, false);
 }
 
-pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, budget: f32) {
+pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, budget: f32) -> [Option<TimelineFocus>; 2] {
     let view = &state.tools.gpu_profiler;
     let gpu_on = !view.frames.is_empty() || matches!(view.mode, Mode::Hardware | Mode::Unknown);
     let banner = if gpu_on { 0.0 } else { 22.0_f32.min((height - 24.0).max(0.0)) };
@@ -297,6 +303,7 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
         .map_or(max_start, |index| index.saturating_sub(visible / 2).min(max_start));
     let mut bands = Vec::new();
     let mut hover_plots = [None; 2];
+    let mut focus_plots = [None; 2];
     for lane in 0..if gpu_on { 2 } else { 1 } {
         let (id, label, bar) = if lane == 0 { ("ProfCpuChartPlot", "CPU Usage · Main Thread (ms)", "ProfCpuBar") }
             else { ("ProfGpuChartPlot", "GPU Usage · Game / Scene (ms)", "ProfGpuBar") };
@@ -409,6 +416,9 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
                 rect(tree, node, head, [(slot - 7.0) * 0.5, 0.0], [7.0, 4.0], pk::WHITE);
             }
         }
+        let button = if state.tools.prof_selected_frame_no.is_some() { selected_bar }
+            else if visible > 0 { Some(tree.get(plot).unwrap().children[first + visible - 1]) } else { None };
+        focus_plots[lane] = Some(TimelineFocus { plot, button });
         if visible > 0 {
             let marker = rect(tree, plot, format!("{id}::hover"), [0.0; 2], [0.0; 2], pk::CLEAR);
             hover_plots[lane] = Some(HoverPlot { plot, marker, first, count: visible, selected: selected_bar });
@@ -432,6 +442,7 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
     tree.set_style(axis_node, UiStyle { height: Some(12.0), pad: Some([6.0, 0.0, 6.0, 0.0]), fill_color: hex(0x2B2B2B),
         corner_radius: 0.0, ellipsis: true, flex_shrink: 0.0, ..tree.get(axis_node).unwrap().style });
     tree.add_child(parent, axis_node);
+    focus_plots
 }
 
 pub(crate) fn finalize_timeline_hover(tree: &mut UiTree, state: &EditorState) {
@@ -540,9 +551,9 @@ pub(crate) fn rows(view: &View, ids: impl Iterator<Item = String>, visible: usiz
     view.visible_rows.set(visible);
 }
 
-pub(crate) fn finish(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &EditorState, w: f32, h: f32) {
+pub(crate) fn finish(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &EditorState, w: f32, h: f32, focus_plots: [Option<TimelineFocus>; 2]) {
     detail::popup(tree, root, bar, state, w, h);
-    input::remember_focus(tree, root, state);
+    input::remember_focus(tree, root, state, focus_plots);
 }
 
 pub(crate) fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, text: &str, w: f32, h: f32, active: bool) {

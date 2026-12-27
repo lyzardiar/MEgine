@@ -96,6 +96,7 @@ fn profiler_cpu_project_scope_is_measured_and_folds_with_workspace() {
     assert_eq!(sample.times.details.get(Scope::Workspace).unwrap().calls, 2);
     assert_eq!(sample.times.details.get(Scope::ProjectPanel).unwrap().calls, 2);
     assert!(sample.times.details.get(Scope::WorkspaceLayout).unwrap().calls >= 2);
+    assert_eq!(sample.times.details.get(Scope::InspectorFocus).unwrap().calls, sample.times.details.get(Scope::Workspace).unwrap().calls);
     assert!(sample.times.details.get(Scope::Paint).is_none());
     state.tools.push_profiler_frame(sample);
 

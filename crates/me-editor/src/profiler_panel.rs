@@ -102,11 +102,12 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     });
     let chart_h = if single_pane { if state.tools.gpu_profiler.compact_timeline { content_h } else { 0.0 } }
         else if compact { COMPACT_CHART_H } else { (content_h * 0.40).clamp(84.0, 195.0) };
+    let mut focus_plots = [None; 2];
     if state.audio.profiler_open {
         crate::state::audio::ui::profiler(tree, app, state, right, right_w);
         gpu_ui::rows(&state.tools.gpu_profiler, std::iter::empty(), 0);
     } else {
-        if chart_h > 0.0 { gpu_ui::timeline(tree, right, state, right_w, chart_h, budget_ms); }
+        if chart_h > 0.0 { focus_plots = gpu_ui::timeline(tree, right, state, right_w, chart_h, budget_ms); }
         if !single_pane { let midline = kit::hline(tree, "ProfilerRight::midline"); tree.add_child(right, midline); }
         if !single_pane || chart_h == 0.0 {
             gpu_ui::tabs(tree, right, state, sample, right_w, left_w == 0.0);
@@ -117,7 +118,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     }
     tree.add_child(split, right);
     tree.add_child(root, split);
-    gpu_ui::finish(tree, root, bar, state, w, h);
+    gpu_ui::finish(tree, root, bar, state, w, h, focus_plots);
     root
 }
 

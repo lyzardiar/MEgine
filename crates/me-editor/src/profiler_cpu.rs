@@ -35,6 +35,7 @@ pub(crate) enum Scope {
     PrimarySurfaceWait,
     FloatingSurfaceWait,
     ThumbnailPrepare,
+    InspectorFocus,
     AppFirst,
     AppInput,
     AppFixedUpdate,
@@ -59,7 +60,7 @@ impl ScopeInfo {
     }
 }
 
-pub(crate) const SCOPE_COUNT: usize = 38;
+pub(crate) const SCOPE_COUNT: usize = 39;
 
 impl Scope {
     pub(crate) const ALL: [Self; SCOPE_COUNT] = [
@@ -68,7 +69,7 @@ impl Scope {
         Self::ProfilerBuild, Self::WorkspaceLayout, Self::Paint, Self::WidgetPaint, Self::ThumbnailCollect,
         Self::SurfaceCollect, Self::GameSlot, Self::PrepareViewportScenes, Self::ModelSync, Self::TextureSync,
         Self::ProjectMaps, Self::Navigation, Self::CollectViews, Self::CanvasPrepare, Self::LodRefresh, Self::LodProfilerBuild,
-        Self::PrimarySurfaceWait, Self::FloatingSurfaceWait, Self::ThumbnailPrepare,
+        Self::PrimarySurfaceWait, Self::FloatingSurfaceWait, Self::ThumbnailPrepare, Self::InspectorFocus,
         Self::AppFirst, Self::AppInput, Self::AppFixedUpdate, Self::AppScriptUpdate, Self::AppPhysics,
         Self::AppAnimation, Self::AppPostUpdate, Self::AppRenderExtract, Self::AppLast,
     ];
@@ -102,6 +103,7 @@ impl Scope {
             ProjectPanel => ("ProjectPanel", "Project panel build", CpuStage::Ui, Some(Workspace)),
             ProfilerBuild => ("ProfilerBuild", "Profiler panel build", CpuStage::Ui, Some(Workspace)),
             WorkspaceLayout => ("WorkspaceLayout", "Workspace layout", CpuStage::Ui, Some(Workspace)),
+            InspectorFocus => ("InspectorFocus", "Inspector focus and tab order", CpuStage::Ui, Some(Workspace)),
             Paint => ("Paint", "Collect UI paint", CpuStage::Ui, None),
             WidgetPaint => ("WidgetPaint", "Widget paint and text", CpuStage::Ui, Some(Paint)),
             ThumbnailCollect => ("ThumbnailCollect", "Collect thumbnails", CpuStage::Ui, Some(Paint)),

@@ -181,6 +181,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         state.lighting_view_origin.set([rect.x, rect.y]);
         if rect.width > 0.0 && rect.height > 0.0 { state.scene_view_aspect.set(rect.width / rect.height); }
     }
+    let focus = crate::profiler_cpu::scope(crate::profiler_cpu::Scope::InspectorFocus);
     crate::inspector_components::physics_3d::register_focus(&mut tree, state);
     crate::physics_2d::register_focus(&mut tree, app, state);
     crate::inspector_skin2d::register_focus(&tree, state);
@@ -194,6 +195,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         *viewport = body;
         fields.extend(tree.iter().filter_map(|(_, node)| {
             use crate::inspector_canvas_control_actions as canvas;
+            if !settings && crate::gpu_profiler_ui::is_timeline(&node.name) { return None; }
             if !settings && !node.style.hit_test_transparent && matches!(node.kind, WidgetKind::Button { .. }) && node.name != "CanvasEdit_OrderInLayer" && crate::insp_widgets::shared_tab_control(&node.name) {
                 return Some((node.name.clone(), node.computed_rect));
             }
@@ -235,6 +237,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
         crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
     }
+    drop(focus);
     crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
     crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);
     if state.anim2d.slice_picker_anchor.is_some() && state.open_menu != OpenMenu::None { compute_workspace_layout(&mut tree, width, height); }
