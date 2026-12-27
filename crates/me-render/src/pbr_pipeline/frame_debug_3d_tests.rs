@@ -10,6 +10,9 @@ mod directional_opaque_depth;
 
 #[path = "point_shadow_depth_tests.rs"]
 mod point_shadow_depth;
+#[cfg(windows)]
+#[path = "indexed_mdi_tests.rs"]
+mod indexed_mdi;
 
 const SIZE: [u32; 2] = [96, 64];
 
