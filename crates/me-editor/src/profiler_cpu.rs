@@ -1,6 +1,7 @@
 //! Opt-in native main-thread scopes within the Profiler's measured redraw phases.
 
 use crate::tool_state::CpuStage;
+use me_app::Stage;
 use std::{cell::RefCell, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -34,6 +35,15 @@ pub(crate) enum Scope {
     PrimarySurfaceWait,
     FloatingSurfaceWait,
     ThumbnailPrepare,
+    AppFirst,
+    AppInput,
+    AppFixedUpdate,
+    AppScriptUpdate,
+    AppPhysics,
+    AppAnimation,
+    AppPostUpdate,
+    AppRenderExtract,
+    AppLast,
 }
 
 pub(crate) struct ScopeInfo {
@@ -49,7 +59,7 @@ impl ScopeInfo {
     }
 }
 
-pub(crate) const SCOPE_COUNT: usize = 29;
+pub(crate) const SCOPE_COUNT: usize = 38;
 
 impl Scope {
     pub(crate) const ALL: [Self; SCOPE_COUNT] = [
@@ -59,7 +69,23 @@ impl Scope {
         Self::SurfaceCollect, Self::GameSlot, Self::PrepareViewportScenes, Self::ModelSync, Self::TextureSync,
         Self::ProjectMaps, Self::Navigation, Self::CollectViews, Self::CanvasPrepare, Self::LodRefresh, Self::LodProfilerBuild,
         Self::PrimarySurfaceWait, Self::FloatingSurfaceWait, Self::ThumbnailPrepare,
+        Self::AppFirst, Self::AppInput, Self::AppFixedUpdate, Self::AppScriptUpdate, Self::AppPhysics,
+        Self::AppAnimation, Self::AppPostUpdate, Self::AppRenderExtract, Self::AppLast,
     ];
+
+    fn for_app_stage(stage: Stage) -> Self {
+        match stage {
+            Stage::First => Self::AppFirst,
+            Stage::Input => Self::AppInput,
+            Stage::FixedUpdate => Self::AppFixedUpdate,
+            Stage::ScriptUpdate => Self::AppScriptUpdate,
+            Stage::Physics => Self::AppPhysics,
+            Stage::Animation => Self::AppAnimation,
+            Stage::PostUpdate => Self::AppPostUpdate,
+            Stage::RenderExtract => Self::AppRenderExtract,
+            Stage::Last => Self::AppLast,
+        }
+    }
 
     pub(crate) fn info(self) -> ScopeInfo {
         use Scope::*;
@@ -93,6 +119,15 @@ impl Scope {
             PrimarySurfaceWait => ("PrimarySurfaceWait", "Primary surface wait", CpuStage::Acquire, None),
             FloatingSurfaceWait => ("FloatingSurfaceWait", "Floating surface wait", CpuStage::Acquire, None),
             ThumbnailPrepare => ("ThumbnailPrepare", "Prepare thumbnails", CpuStage::EncodeSubmit, None),
+            AppFirst => ("AppFirst", "First", CpuStage::Update, Some(AdvanceEditor)),
+            AppInput => ("AppInput", "Input", CpuStage::Update, Some(AdvanceEditor)),
+            AppFixedUpdate => ("AppFixedUpdate", "FixedUpdate", CpuStage::Update, Some(AdvanceEditor)),
+            AppScriptUpdate => ("AppScriptUpdate", "ScriptUpdate", CpuStage::Update, Some(AdvanceEditor)),
+            AppPhysics => ("AppPhysics", "Physics", CpuStage::Update, Some(AdvanceEditor)),
+            AppAnimation => ("AppAnimation", "Animation", CpuStage::Update, Some(AdvanceEditor)),
+            AppPostUpdate => ("AppPostUpdate", "PostUpdate", CpuStage::Update, Some(AdvanceEditor)),
+            AppRenderExtract => ("AppRenderExtract", "RenderExtract", CpuStage::Update, Some(AdvanceEditor)),
+            AppLast => ("AppLast", "Last", CpuStage::Update, Some(AdvanceEditor)),
         };
         ScopeInfo { id, name, stage, parent }
     }
@@ -114,8 +149,12 @@ pub(crate) struct Sample {
     pub(crate) calls: u32,
 }
 
-#[derive(Default, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub(crate) struct Details([Option<Sample>; SCOPE_COUNT]);
+
+impl Default for Details {
+    fn default() -> Self { Self([None; SCOPE_COUNT]) }
+}
 
 impl Details {
     pub(crate) fn get(&self, scope: Scope) -> Option<Sample> { self.0[scope as usize] }
@@ -143,7 +182,7 @@ impl Capture {
         ACTIVE.with(|current| {
             let mut current = current.borrow_mut();
             if current.is_some() { return None; }
-            *current = Some(State { stage: Some(CpuStage::Update), scope: None, spans: Default::default() });
+            *current = Some(State { stage: Some(CpuStage::Update), scope: None, spans: [(Duration::ZERO, 0); SCOPE_COUNT] });
             Some(Self(true))
         })
     }
@@ -182,6 +221,8 @@ pub(crate) struct ScopeTimer {
 }
 
 pub(crate) fn scope(scope: Scope) -> Option<ScopeTimer> { enter(scope, Instant::now) }
+
+pub(crate) fn app_stage_scope(stage: Stage) -> Option<ScopeTimer> { scope(Scope::for_app_stage(stage)) }
 
 pub(crate) fn measure<T>(scope_id: Scope, work: impl FnOnce() -> T) -> T {
     let _scope = scope(scope_id);
@@ -240,6 +281,7 @@ mod tests {
 
     #[test]
     fn profiler_cpu_scope_indices_and_trace_follow_the_recorded_tree() {
+        assert_eq!((Scope::AdvanceEditor as usize, Scope::ThumbnailPrepare as usize), (4, 28));
         let mut ids = std::collections::HashSet::new();
         for (index, scope) in Scope::ALL.into_iter().enumerate() {
             assert_eq!(index, scope as usize);
@@ -259,6 +301,33 @@ mod tests {
         let trace = frame.finish().to_string();
         assert!(trace.contains("Update=4.0000 ") && trace.contains("GameInput=3.0000/1 ") && trace.contains("PublishInput=2.0000/1 "));
         assert!(!trace.contains("Pointer="));
+    }
+
+    #[test]
+    fn profiler_cpu_app_stages_record_play_and_edit_under_advance_editor() {
+        let mut app = me_app::App::new();
+        app.world.resource_mut::<me_app::Time>().fixed_dt = 0.0625;
+        assert!(enter(Scope::AppFirst, || panic!("disabled scope read the clock")).is_none());
+        for edit in [false, true] {
+            let capture = Capture::begin().unwrap();
+            assert!(enter(Scope::AppFirst, || panic!("app scope requires AdvanceEditor")).is_none());
+            measure(Scope::AdvanceEditor, || {
+                if edit { app.tick_edit_only_with_scopes(app_stage_scope); }
+                else { app.tick_with_scopes(0.125, app_stage_scope); }
+            });
+            let details = capture.finish();
+            assert_eq!(details.get(Scope::AdvanceEditor).unwrap().calls, 1);
+            for scope in &Scope::ALL[Scope::AppFirst as usize..] {
+                assert_eq!(scope.info().parent_id(), "AdvanceEditor");
+                let expected = match (edit, scope) {
+                    (_, Scope::AppPostUpdate | Scope::AppRenderExtract) => Some(1),
+                    (false, Scope::AppFixedUpdate) => Some(2),
+                    (false, _) => Some(1),
+                    (true, _) => None,
+                };
+                assert_eq!(details.get(*scope).map(|sample| sample.calls), expected, "{scope:?}");
+            }
+        }
     }
 
     #[test]

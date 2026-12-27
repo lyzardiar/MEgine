@@ -238,10 +238,15 @@ impl App {
 
     /// Execute one complete deterministic engine frame tick.
     pub fn tick(&mut self, delta_seconds: f32) {
+        self.tick_with_scopes(delta_seconds, |_| ());
+    }
+
+    /// Keep the returned guard alive for each schedule run, including every fixed substep.
+    pub fn tick_with_scopes<G>(&mut self, delta_seconds: f32, scope: impl FnMut(Stage) -> G) {
         me_base::new_profiler_frame();
         me_base::profile_scope!("me_app::tick");
         let fixed_steps = self.world.resource_mut::<Time>().advance(delta_seconds);
-        self.run_frame(fixed_steps);
+        self.run_frame(fixed_steps, scope);
     }
 
     /// Execute a complete application frame with one fixed update, leaving accrued realtime lag untouched.
@@ -249,30 +254,42 @@ impl App {
         me_base::new_profiler_frame();
         me_base::profile_scope!("me_app::tick_fixed_once");
         self.world.resource_mut::<Time>().advance_fixed_once();
-        self.run_frame(1);
+        self.run_frame(1, |_| ());
     }
 
-    fn run_frame(&mut self, fixed_steps: u32) {
-        self.schedules[Self::stage_index(Stage::First)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::Input)].run(&mut self.world);
+    fn run_frame<G>(&mut self, fixed_steps: u32, mut scope: impl FnMut(Stage) -> G) {
+        let mut run = |stage| self.run_stage(stage, &mut scope);
+        run(Stage::First);
+        run(Stage::Input);
         for _ in 0..fixed_steps {
-            self.schedules[Self::stage_index(Stage::FixedUpdate)].run(&mut self.world);
+            run(Stage::FixedUpdate);
         }
-        self.schedules[Self::stage_index(Stage::ScriptUpdate)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::Physics)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::Animation)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::PostUpdate)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::RenderExtract)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::Last)].run(&mut self.world);
+        run(Stage::ScriptUpdate);
+        run(Stage::Physics);
+        run(Stage::Animation);
+        run(Stage::PostUpdate);
+        run(Stage::RenderExtract);
+        run(Stage::Last);
+    }
+
+    #[inline]
+    fn run_stage<G>(&mut self, stage: Stage, scope: &mut impl FnMut(Stage) -> G) {
+        let _guard = scope(stage);
+        self.schedules[Self::stage_index(stage)].run(&mut self.world);
     }
 
     /// Editor-only presentation refresh: propagates transforms and extracts the render scene
     /// without advancing `Time`, `FixedUpdate` physics, `ScriptUpdate`, or `Animation`.
     pub fn tick_edit_only(&mut self) {
+        self.tick_edit_only_with_scopes(|_| ());
+    }
+
+    /// Keep the returned guard alive for each editor presentation schedule run.
+    pub fn tick_edit_only_with_scopes<G>(&mut self, mut scope: impl FnMut(Stage) -> G) {
         me_base::new_profiler_frame();
         me_base::profile_scope!("me_app::tick_edit_only");
-        self.schedules[Self::stage_index(Stage::PostUpdate)].run(&mut self.world);
-        self.schedules[Self::stage_index(Stage::RenderExtract)].run(&mut self.world);
+        self.run_stage(Stage::PostUpdate, &mut scope);
+        self.run_stage(Stage::RenderExtract, &mut scope);
     }
 }
 
@@ -355,6 +372,49 @@ mod tests {
         assert_eq!((time.frame_count, time.fixed_steps_this_frame), (1, 1));
         assert_eq!(Time::default().fixed_step_seconds(), 1.0 / 60.0);
         assert_eq!(Time { fixed_dt: 1e-4, ..Time::default() }.fixed_step_seconds(), 1e-4);
+    }
+
+    #[test]
+    fn scoped_ticks_wrap_each_schedule_without_changing_time() {
+        use std::sync::{Arc, Mutex};
+
+        struct Guard<'a>(&'a Mutex<Vec<(Stage, &'static str)>>, Stage);
+        impl Drop for Guard<'_> {
+            fn drop(&mut self) { self.0.lock().unwrap().push((self.1, "end")); }
+        }
+
+        let mut app = App::new();
+        app.insert_resource(Time { fixed_dt: 0.0625, max_fixed_substeps: 2, ..Time::default() });
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let stages = [Stage::First, Stage::Input, Stage::FixedUpdate, Stage::ScriptUpdate, Stage::Physics, Stage::Animation, Stage::PostUpdate, Stage::RenderExtract, Stage::Last];
+        for stage in stages {
+            let events = Arc::clone(&events);
+            app.add_systems(stage, move || events.lock().unwrap().push((stage, "run")));
+        }
+        let scope = |stage| {
+            events.lock().unwrap().push((stage, "begin"));
+            Guard(events.as_ref(), stage)
+        };
+        let expected = |stages: &[Stage]| stages.iter().flat_map(|&stage| [(stage, "begin"), (stage, "run"), (stage, "end")]).collect::<Vec<_>>();
+
+        app.tick_with_scopes(0.15625, scope);
+        let mut play = stages.to_vec();
+        play.insert(2, Stage::FixedUpdate);
+        assert_eq!(std::mem::take(&mut *events.lock().unwrap()), expected(&play));
+        let time = |app: &App| {
+            let time = app.world.resource::<Time>();
+            (time.frame_count, time.fixed_steps_this_frame, time.delta_seconds, time.elapsed_seconds, time.fixed_accumulator)
+        };
+        assert_eq!(time(&app), (1, 2, 0.15625, 0.15625, 0.03125));
+
+        app.tick_edit_only_with_scopes(scope);
+        assert_eq!(std::mem::take(&mut *events.lock().unwrap()), expected(&[Stage::PostUpdate, Stage::RenderExtract]));
+        assert_eq!(time(&app), (1, 2, 0.15625, 0.15625, 0.03125));
+
+        app.tick_with_scopes(0.0, scope);
+        play.retain(|stage| *stage != Stage::FixedUpdate);
+        assert_eq!(*events.lock().unwrap(), expected(&play));
+        assert_eq!(time(&app), (2, 0, 0.0, 0.15625, 0.03125));
     }
 
     #[derive(Default, Resource)]

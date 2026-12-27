@@ -1,5 +1,5 @@
 use super::{DebugAction, PausedSite, PlayRequest};
-use crate::{EditorCompositor, script_hot_reload, state::EditorState};
+use crate::{EditorCompositor, profiler_cpu::app_stage_scope, script_hot_reload, state::EditorState};
 use me_app::App;
 use me_gpu::{GpuDevice, wgpu};
 use me_script::{ScriptReloadGate, ScriptReloadWatch};
@@ -126,10 +126,10 @@ impl NativePauseFrame<'_> {
                 });
             }
         } else {
-            advance_clock_frame(state, app, now, |state, app, dt| {
-                if state.script_debug.port().is_some() { self.run(state, || app.tick(dt)); }
-                else { app.tick(dt); }
-            });
+            advance_clock_frame_with_edit(state, app, now, |state, app, dt| {
+                if state.script_debug.port().is_some() { self.run(state, || app.tick_with_scopes(dt, app_stage_scope)); }
+                else { app.tick_with_scopes(dt, app_stage_scope); }
+            }, |app| app.tick_edit_only_with_scopes(app_stage_scope));
         }
         let waited = super::frame_unwound(state, app);
         if waited { script_hot_reload::poll(state, app); }
@@ -149,6 +149,10 @@ impl NativePauseFrame<'_> {
 }
 
 pub(crate) fn advance_clock_frame(state: &mut EditorState, app: &mut App, now: Instant, tick: impl FnOnce(&mut EditorState, &mut App, f32)) {
+    advance_clock_frame_with_edit(state, app, now, tick, App::tick_edit_only);
+}
+
+fn advance_clock_frame_with_edit(state: &mut EditorState, app: &mut App, now: Instant, tick: impl FnOnce(&mut EditorState, &mut App, f32), tick_edit: impl FnOnce(&mut App)) {
     if state.game_live() {
         if let Some(last) = state.play_clock.replace(now) {
             tick(state, app, now.duration_since(last).as_secs_f32() * state.time_scale.clamp(0.0, 4.0));
@@ -157,5 +161,5 @@ pub(crate) fn advance_clock_frame(state: &mut EditorState, app: &mut App, now: I
     } else {
         state.play_clock = None;
     }
-    app.tick_edit_only();
+    tick_edit(app);
 }
