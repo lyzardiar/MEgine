@@ -21,6 +21,9 @@ pub const ENV_HDR_WIDTH: u32 = 2048;
 pub const ENV_HDR_HEIGHT: u32 = 1024;
 pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..6 = GGX specular, mip 7..10 = SH9 diffuse irradiance
 
+const WHITE_MAP: [u8; 4] = [255; 4];
+const FLAT_NORMAL_MAP: [u8; 4] = [128, 128, 255, 255];
+
 fn next_project_texture_generation() -> u64 {
     static NEXT: AtomicU64 = AtomicU64::new(1);
     NEXT.fetch_add(1, Ordering::Relaxed)
@@ -70,10 +73,10 @@ impl MaterialTextureBank {
             (512u32, 512u32, 512u32, 256u32, device_max.clamp(32, 64), device_max.clamp(16, 32))
         };
 
-        let (albedo_texture, albedo_view) = create_array_tex(gpu, "me-render-albedo-array", albedo_size, max_l, wgpu::TextureFormat::Rgba8UnormSrgb);
-        let (normal_texture, normal_view) = create_array_tex(gpu, "me-render-normal-array", normal_size, max_l, wgpu::TextureFormat::Rgba8Unorm);
-        let (orm_texture, orm_view) = create_array_tex(gpu, "me-render-orm-array", orm_size, max_l, wgpu::TextureFormat::Rgba8Unorm);
-        let (emissive_texture, emissive_view) = create_array_tex(gpu, "me-render-emissive-array", emissive_size, em_l, wgpu::TextureFormat::Rgba8UnormSrgb);
+        let (albedo_texture, albedo_view) = create_array_tex(gpu, "me-render-albedo-array", albedo_size, max_l, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
+        let (normal_texture, normal_view) = create_array_tex(gpu, "me-render-normal-array", normal_size, max_l, wgpu::TextureFormat::Rgba8Unorm, FLAT_NORMAL_MAP);
+        let (orm_texture, orm_view) = create_array_tex(gpu, "me-render-orm-array", orm_size, max_l, wgpu::TextureFormat::Rgba8Unorm, WHITE_MAP);
+        let (emissive_texture, emissive_view) = create_array_tex(gpu, "me-render-emissive-array", emissive_size, em_l, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
 
         let env_hdr_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-render-env-hdr-equirect"),
@@ -144,16 +147,8 @@ impl MaterialTextureBank {
             project_generation: next_project_texture_generation(),
             project_layers: Default::default(),
         };
-        bank.init_layer_zero_fallbacks(gpu);
         bank.upload_default_studio_environment(gpu);
         bank
-    }
-
-    fn init_layer_zero_fallbacks(&self, gpu: &GpuDevice) {
-        upload_solid_layer_with_mips(gpu, &self.albedo_texture, 0, self.albedo_size, [255, 255, 255, 255]);
-        upload_solid_layer_with_mips(gpu, &self.orm_texture, 0, self.orm_size, [255, 255, 255, 255]);
-        upload_solid_layer_with_mips(gpu, &self.emissive_texture, 0, self.emissive_size, [255, 255, 255, 255]);
-        upload_solid_layer_with_mips(gpu, &self.normal_texture, 0, self.normal_size, [128, 128, 255, 255]);
     }
 
     pub fn target_sizes_for_scene_with_cap(
@@ -197,35 +192,34 @@ impl MaterialTextureBank {
         let o_layers = (need_orm + 4).clamp(16, device_max.min(320));
         let e_layers = (need_emissive + 4).clamp(8, device_max.min(128));
         if a_size != self.albedo_size || a_layers > self.albedo_max_layers {
-            let (tex, view) = create_array_tex(gpu, "me-render-albedo-array", a_size, a_layers, wgpu::TextureFormat::Rgba8UnormSrgb);
+            let (tex, view) = create_array_tex(gpu, "me-render-albedo-array", a_size, a_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
             self.albedo_texture = tex;
             self.albedo_view = view;
             self.albedo_size = a_size;
             self.albedo_max_layers = a_layers;
         }
         if n_size != self.normal_size || n_layers > self.normal_max_layers {
-            let (tex, view) = create_array_tex(gpu, "me-render-normal-array", n_size, n_layers, wgpu::TextureFormat::Rgba8Unorm);
+            let (tex, view) = create_array_tex(gpu, "me-render-normal-array", n_size, n_layers, wgpu::TextureFormat::Rgba8Unorm, FLAT_NORMAL_MAP);
             self.normal_texture = tex;
             self.normal_view = view;
             self.normal_size = n_size;
             self.normal_max_layers = n_layers;
         }
         if o_size != self.orm_size || o_layers > self.orm_max_layers {
-            let (tex, view) = create_array_tex(gpu, "me-render-orm-array", o_size, o_layers, wgpu::TextureFormat::Rgba8Unorm);
+            let (tex, view) = create_array_tex(gpu, "me-render-orm-array", o_size, o_layers, wgpu::TextureFormat::Rgba8Unorm, WHITE_MAP);
             self.orm_texture = tex;
             self.orm_view = view;
             self.orm_size = o_size;
             self.orm_max_layers = o_layers;
         }
         if e_size != self.emissive_size || e_layers > self.emissive_max_layers {
-            let (tex, view) = create_array_tex(gpu, "me-render-emissive-array", e_size, e_layers, wgpu::TextureFormat::Rgba8UnormSrgb);
+            let (tex, view) = create_array_tex(gpu, "me-render-emissive-array", e_size, e_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
             self.emissive_texture = tex;
             self.emissive_view = view;
             self.emissive_size = e_size;
             self.emissive_max_layers = e_layers;
         }
         self.reset_custom_layers();
-        self.init_layer_zero_fallbacks(gpu);
     }
 
     pub fn reset_custom_layers(&mut self) {
@@ -435,7 +429,13 @@ impl MaterialTextureBank {
         self.has_custom_environment_hdr = true;
     }
 
-    pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
+    /// Warm the same CPU mip chain used by a new renderer while native graphics initializes.
+    pub fn prewarm_studio_environment() {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        let _ = std::thread::Builder::new().name("studio-environment".into()).spawn(Self::studio_environment);
+    }
+
+    fn studio_environment() -> std::borrow::Cow<'static, [u8]> {
         let build = || {
             const DEF_W: u32 = 256;
             const DEF_H: u32 = 128;
@@ -473,13 +473,16 @@ impl MaterialTextureBank {
             prepare_environment_hdr_f16(DEF_W, DEF_H, &pixels).expect("valid default studio HDR")
         };
         #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        let blob = {
+        {
             static CACHED: OnceLock<Vec<u8>> = OnceLock::new();
-            CACHED.get_or_init(build)
-        };
+            std::borrow::Cow::Borrowed(CACHED.get_or_init(build))
+        }
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-        let blob = build();
-        self.upload_environment_hdr_f16(gpu, &blob);
+        { std::borrow::Cow::Owned(build()) }
+    }
+
+    pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
+        self.upload_environment_hdr_f16(gpu, &Self::studio_environment());
         self.has_custom_environment_hdr = false;
     }
 
@@ -506,6 +509,7 @@ fn create_array_tex(
     size: u32,
     layers: u32,
     format: wgpu::TextureFormat,
+    fallback: [u8; 4],
 ) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some(label),
@@ -525,6 +529,7 @@ fn create_array_tex(
         dimension: Some(wgpu::TextureViewDimension::D2Array),
         ..Default::default()
     });
+    upload_solid_layer_with_mips(gpu, &tex, 0, size, fallback);
     (tex, view)
 }
 
@@ -568,7 +573,7 @@ fn upload_prepared_mips(
 }
 
 fn upload_solid_layer_with_mips(gpu: &GpuDevice, texture: &wgpu::Texture, layer: u32, base_size: u32, pixel: [u8; 4]) {
-    let pixels: Vec<u8> = pixel.into_iter().cycle().take((base_size * base_size * 4) as usize).collect();
+    let pixels = pixel.repeat((base_size * base_size) as usize);
     let mip_count = base_size.ilog2() + 1;
     let mut cur_size = base_size;
     for mip in 0..mip_count {

@@ -372,6 +372,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             Err(err) => return self.fail_graphics(event_loop, err.to_string()),
         };
         let size = window.inner_size();
+        me_render::MaterialTextureBank::prewarm_studio_environment();
         let config = GpuDeviceConfig { disable_timestamp_query: self.no_gpu_timestamps, ..Default::default() };
         let (gpu, surface) = match GpuDevice::new_for_surface(config, Arc::clone(&window)) {
             Ok(gpu) => gpu,

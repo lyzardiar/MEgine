@@ -288,3 +288,108 @@ fn decode_radiance_hdr_rejects_zero_dimensions() {
     assert!(decode_radiance_hdr_rgba32f(zero_height).is_err());
     assert!(decode_radiance_hdr_rgba32f(zero_width).is_err());
 }
+
+fn assert_layer_zero_mips(gpu: &GpuDevice, pipeline: &wgpu::ComputePipeline, texture: &wgpu::Texture, expected: [u8; 4]) {
+    let device = &gpu.device;
+    let mip_count = texture.mip_level_count();
+    assert_eq!(mip_count, texture.width().ilog2() + 1);
+    let view = texture.create_view(&wgpu::TextureViewDescriptor {
+        dimension: Some(wgpu::TextureViewDimension::D2Array), array_layer_count: Some(1), ..Default::default()
+    });
+    let size = u64::from(mip_count) * std::mem::size_of::<[f32; 4]>() as u64;
+    let output = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Material fallback samples"), size, usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_SRC, mapped_at_creation: false,
+    });
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Material fallback readback"), size, usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
+    });
+    let bindings = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: None, layout: &pipeline.get_bind_group_layout(0), entries: &[
+            wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+            wgpu::BindGroupEntry { binding: 1, resource: output.as_entire_binding() },
+        ],
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    {
+        let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+        pass.set_pipeline(pipeline);
+        pass.set_bind_group(0, &bindings, &[]);
+        pass.dispatch_workgroups(mip_count, 1, 1);
+    }
+    encoder.copy_buffer_to_buffer(&output, 0, &readback, 0, size);
+    let submission = gpu.queue.submit([encoder.finish()]);
+    let slice = readback.slice(..);
+    let (sender, receiver) = std::sync::mpsc::channel();
+    slice.map_async(wgpu::MapMode::Read, move |result| { let _ = sender.send(result); });
+    let timeout = std::time::Duration::from_secs(30);
+    device.poll(wgpu::PollType::Wait { submission_index: Some(submission), timeout: Some(timeout) }).expect("submit material fallback probe");
+    receiver.recv_timeout(timeout).expect("material fallback probe map callback").expect("map material fallback samples");
+    let mapped = slice.get_mapped_range().expect("read material fallback samples");
+    let samples: &[[f32; 4]] = bytemuck::cast_slice(&mapped);
+    assert_eq!(samples.len(), mip_count as usize);
+    let expected = expected.map(|channel| f32::from(channel) / 255.0);
+    for (mip, sample) in samples.iter().enumerate() {
+        assert!(sample.iter().zip(expected).all(|(&actual, expected)| (actual - expected).abs() <= 0.001), "layer zero mip {mip} = {sample:?}, expected {expected:?}");
+    }
+}
+
+#[test]
+fn material_fallback_mips_initialize_on_create_and_survive_reuse() {
+    let gpu = GpuDevice::new_headless(Default::default()).expect("headless adapter");
+    let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("Material fallback probe"), source: wgpu::ShaderSource::Wgsl(r#"
+@group(0) @binding(0) var source_tex: texture_2d_array<f32>;
+@group(0) @binding(1) var<storage, read_write> samples: array<vec4<f32>>;
+
+@compute @workgroup_size(1)
+fn probe(@builtin(global_invocation_id) id: vec3<u32>) {
+    let mip = i32(id.x);
+    let last_texel = vec2<i32>(textureDimensions(source_tex, mip)) - vec2<i32>(1);
+    samples[id.x] = textureLoad(source_tex, last_texel, 0, mip);
+}
+"#.into()),
+    });
+    let pipeline = gpu.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+        label: Some("Material fallback probe"), layout: None, module: &shader, entry_point: Some("probe"),
+        compilation_options: Default::default(), cache: None,
+    });
+    let mut bank = MaterialTextureBank::new(&gpu);
+    let white = [255; 4];
+    let normal = [128, 128, 255, 255];
+    let defaults = [white, normal, white, white];
+    let sentinel = [0; 4];
+    let read = |texture: &wgpu::Texture, expected| assert_layer_zero_mips(&gpu, &pipeline, texture, expected);
+    let assert_defaults = |bank: &MaterialTextureBank| {
+        let textures = [&bank.albedo_texture, &bank.normal_texture, &bank.orm_texture, &bank.emissive_texture];
+        for (texture, expected) in textures.into_iter().zip(defaults) { read(texture, expected); }
+    };
+    assert_defaults(&bank);
+
+    let sizes = (8, 8, 4, 4);
+    bank.configure_for_scene(&gpu, 0, 0, 0, 0, sizes);
+    assert_defaults(&bank);
+    let digest = [1; 32];
+    for slot in 0..4 { assert_eq!(bank.upload_project_texture_slot(&gpu, slot, digest, 1, 1, &white).unwrap(), 1); }
+    let generation = bank.project_texture_generation();
+
+    for texture in [&bank.albedo_texture, &bank.normal_texture, &bank.orm_texture, &bank.emissive_texture] {
+        upload_solid_layer_with_mips(&gpu, texture, 0, texture.width(), sentinel);
+    }
+    bank.configure_for_scene(&gpu, 0, 0, 0, 0, sizes);
+    for texture in [&bank.albedo_texture, &bank.normal_texture, &bank.orm_texture, &bank.emissive_texture] { read(texture, sentinel); }
+    assert_ne!(bank.project_texture_generation(), generation);
+    assert_eq!(bank.albedo_max_alpha, [255]);
+    assert_eq!(bank.albedo_pick_alpha, [None]);
+    for slot in 0..4 {
+        assert_eq!(bank.project_texture_layer_slot(slot, digest), None);
+        assert_eq!(bank.upload_project_texture_slot(&gpu, slot, digest, 1, 1, &white).unwrap(), 1);
+    }
+
+    bank.configure_for_scene(&gpu, 0, 16, 0, 0, (16, 8, 4, 4));
+    assert_eq!(bank.albedo_texture.width(), 16);
+    assert_eq!(bank.normal_texture.depth_or_array_layers(), 20);
+    read(&bank.albedo_texture, white);
+    read(&bank.normal_texture, normal);
+    read(&bank.orm_texture, sentinel);
+    read(&bank.emissive_texture, sentinel);
+}
