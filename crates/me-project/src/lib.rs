@@ -21,7 +21,6 @@ mod manifest_edit;
 mod publish;
 mod scene_list;
 mod startup;
-#[cfg(any(windows, unix))]
 pub mod web_bundle;
 
 pub use environment_settings::{MAX_BACKGROUND_INTENSITY, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};

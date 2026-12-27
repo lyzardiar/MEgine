@@ -1,5 +1,7 @@
 //! Shared header for the single-file Web export. The editor can inspect it without running project JavaScript.
-use std::{io::{self, BufRead, BufReader, Read}, path::{Path, PathBuf}};
+use std::path::{Path, PathBuf};
+#[cfg(any(windows, unix))]
+use std::io::{self, BufRead, BufReader, Read};
 
 const MAGIC: &str = "// MEngine Web bundle v1 ";
 const HEADER: usize = MAGIC.len() + 64 + 1;
@@ -34,6 +36,7 @@ pub fn seal(source: &mut String) {
     source.replace_range(MAGIC.len()..HEADER - 1, digest.as_str());
 }
 
+#[cfg(any(windows, unix))]
 pub fn inspect(path: &Path) -> io::Result<BundleHeader> {
     let invalid = || io::Error::new(io::ErrorKind::InvalidData, "expected an unmodified MEngine Web module");
     let mut reader = BufReader::new(crate::open_plain_file(path, false, false)?);
