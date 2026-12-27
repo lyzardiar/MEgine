@@ -131,7 +131,7 @@ mod tests {
         let id = world.spawn((MeshRenderer::default(), StaticMesh3D { model_guid: Some(guid), model_path: String::new() }, Disabled)).id();
         assert_eq!(model_entities(&mut world, SCENE).unwrap()[&format!("by-guid/{guid}")].entities, vec![id]);
         world.spawn((MeshRenderer::default(), StaticMesh3D { model_guid: None, model_path: "../file.glb".into() }));
-        let error = model_entities(&mut world, SCENE).unwrap_err();
+        let Err(error) = model_entities(&mut world, SCENE) else { panic!("path traversal must fail"); };
         assert!(error.contains(SCENE) && error.contains("../file.glb"));
     }
 
