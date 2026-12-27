@@ -62,21 +62,16 @@ fn dilate_alpha_edges(rgba: &mut [u8], size: usize, max_steps: u8) {
     const UNVISITED: u8 = u8::MAX;
     const QUEUED: u8 = u8::MAX - 1;
     let total = size * size;
-    let mut dist = vec![UNVISITED; total];
-    let mut frontier = Vec::new();
-    let mut has_transparent = false;
-    let mut has_opaque = false;
-    for i in 0..total {
-        if rgba[i * 4 + 3] >= 16 {
-            dist[i] = 0;
-            has_opaque = true;
-        } else {
-            has_transparent = true;
-        }
-    }
-    if !has_transparent || !has_opaque {
+    let pixels = rgba[..total * 4].as_chunks::<4>().0;
+    let transparent_first = pixels[0][3] < 16;
+    let Some(mixed_at) = pixels.iter().position(|px| (px[3] < 16) != transparent_first) else {
         return;
+    };
+    let mut dist = vec![if transparent_first { UNVISITED } else { 0 }; total];
+    for (distance, pixel) in dist[mixed_at..].iter_mut().zip(&pixels[mixed_at..]) {
+        *distance = if pixel[3] < 16 { UNVISITED } else { 0 };
     }
+    let mut frontier = Vec::new();
     for y in 0..size {
         let y0 = y.saturating_sub(1);
         let y1 = (y + 1).min(size - 1);
@@ -179,27 +174,29 @@ pub fn prepare_texture_mips_rgba(
     srgb: bool,
     is_normal: bool,
 ) -> Vec<u8> {
-    let mut cur = resample_rgba_bilinear(w, h, rgba, target_size, srgb && !is_normal);
-    if is_normal {
-        renormalize_normals(&mut cur);
-    } else if srgb {
-        dilate_alpha_edges(&mut cur, target_size as usize, 12);
-    }
     let mut out = Vec::with_capacity(prepared_mip_chain_byte_len(target_size));
+    resample_rgba_bilinear(w, h, rgba, target_size, srgb && !is_normal, &mut out);
+    if is_normal {
+        renormalize_normals(&mut out);
+    } else if srgb {
+        dilate_alpha_edges(&mut out, target_size as usize, 12);
+    }
     let s2l = if srgb { Some(srgb_to_linear_lut()) } else { None };
     let l2s = if srgb { Some(linear_to_srgb_lut()) } else { None };
-    let mut cur_size = target_size;
-    loop {
-        out.extend_from_slice(&cur);
-        if cur_size <= 1 {
-            break;
-        }
-        let next_size = (cur_size / 2).max(1);
-        cur = downsample_rgba_2x2(&cur, cur_size as usize, next_size as usize, s2l, l2s);
+    let mut cur_size = target_size as usize;
+    let mut cur_len = out.len();
+    while cur_size > 1 {
+        let next_size = cur_size / 2;
+        let next_len = next_size * next_size * 4;
+        let offset = out.len();
+        out.resize(offset + next_len, 0);
+        let (previous, next) = out.split_at_mut(offset);
+        downsample_rgba_2x2(&previous[offset - cur_len..], cur_size, next_size, s2l, l2s, next);
         if is_normal {
-            renormalize_normals(&mut cur);
+            renormalize_normals(next);
         }
         cur_size = next_size;
+        cur_len = next_len;
     }
     out
 }
@@ -210,8 +207,8 @@ fn downsample_rgba_2x2(
     nw: usize,
     s2l: Option<&[f32; 256]>,
     l2s: Option<&[u8; 4097]>,
-) -> Vec<u8> {
-    let mut out = vec![0u8; nw * nw * 4];
+    out: &mut [u8],
+) {
     let row_stride = sw * 4;
     if let (Some(s2l), Some(l2s)) = (s2l, l2s) {
         for y in 0..nw {
@@ -266,17 +263,17 @@ fn downsample_rgba_2x2(
             }
         }
     }
-    out
 }
 
-fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, srgb: bool) -> Vec<u8> {
+fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, srgb: bool, out: &mut Vec<u8>) {
     let expected = (sw * sh * 4) as usize;
     if sw == dst && sh == dst && src.len() >= expected {
-        return src[..expected].to_vec();
+        out.extend_from_slice(&src[..expected]);
+        return;
     }
-    let mut out = vec![255u8; (dst * dst * 4) as usize];
+    out.resize((dst * dst * 4) as usize, 255);
     if src.len() < expected || sw == 0 || sh == 0 {
-        return out;
+        return;
     }
     let transfer = srgb.then(|| (srgb_to_linear_lut(), linear_to_srgb_lut()));
     if dst != 0 && sw >= dst * 2 && sh >= dst * 2 && sw.is_multiple_of(dst) && sh.is_multiple_of(dst) {
@@ -331,30 +328,34 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, srgb: bool) ->
                 }
             }
         }
-        return out;
+        return;
     }
     let scale_x = sw as f32 / dst as f32;
     let scale_y = sh as f32 / dst as f32;
     let swi = (sw - 1) as f32;
     let shi = (sh - 1) as f32;
+    let horizontal: Vec<_> = (0..dst).map(|x| {
+        let fx = ((x as f32 + 0.5) * scale_x - 0.5).clamp(0.0, swi);
+        let x0 = fx.floor() as u32;
+        let x1 = (x0 + 1).min(sw - 1);
+        let tx = fx - x0 as f32;
+        (x0, x1, tx, 1.0 - tx)
+    }).collect();
     for y in 0..dst {
         let fy = ((y as f32 + 0.5) * scale_y - 0.5).clamp(0.0, shi);
         let y0 = fy.floor() as u32;
         let y1 = (y0 + 1).min(sh - 1);
         let ty = fy - y0 as f32;
-        for x in 0..dst {
-            let fx = ((x as f32 + 0.5) * scale_x - 0.5).clamp(0.0, swi);
-            let x0 = fx.floor() as u32;
-            let x1 = (x0 + 1).min(sw - 1);
-            let tx = fx - x0 as f32;
+        let inv_ty = 1.0 - ty;
+        for (x, &(x0, x1, tx, inv_tx)) in horizontal.iter().enumerate() {
             let i00 = ((y0 * sw + x0) * 4) as usize;
             let i10 = ((y0 * sw + x1) * 4) as usize;
             let i01 = ((y1 * sw + x0) * 4) as usize;
             let i11 = ((y1 * sw + x1) * 4) as usize;
-            let di = ((y * dst + x) * 4) as usize;
-            let w00 = (1.0 - tx) * (1.0 - ty);
-            let w10 = tx * (1.0 - ty);
-            let w01 = (1.0 - tx) * ty;
+            let di = ((y * dst + x as u32) * 4) as usize;
+            let w00 = inv_tx * inv_ty;
+            let w10 = tx * inv_ty;
+            let w01 = inv_tx * ty;
             let w11 = tx * ty;
             if let Some((s2l, l2s)) = transfer {
                 let wa00 = w00 * src[i00 + 3] as f32;
@@ -386,5 +387,4 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, srgb: bool) ->
             }
         }
     }
-    out
 }

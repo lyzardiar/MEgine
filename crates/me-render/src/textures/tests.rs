@@ -47,6 +47,25 @@ fn sample_f16_rgb(blob: &[u8], off: usize, w: u32, x: u32, y: u32) -> [f32; 3] {
 }
 
 #[test]
+fn prepared_chains_keep_odd_strides_and_alpha_thresholds() {
+    let pixels: Vec<u8> = (0..25).flat_map(|i| [4 * i; 4]).collect();
+    let linear = prepare_texture_mips_rgba(5, 5, &pixels, 5, false, false);
+    assert_eq!(linear.len(), prepared_mip_chain_byte_len(5));
+    assert_eq!(&linear[..100], pixels);
+    assert_eq!(&linear[100..], [[12; 4], [20; 4], [52; 4], [60; 4], [36; 4]].concat());
+
+    let red = [255, 0, 0, 15];
+    let green = [0, 255, 0, 16];
+    let edge = [0, 255, 0, 15];
+    let cutout = prepare_texture_mips_rgba(2, 2, &[red, green, red, green].concat(), 2, true, false);
+    assert_eq!(cutout, [edge, green, edge, green, green].concat());
+    let transparent = prepare_texture_mips_rgba(1, 2, &[red, red].concat(), 2, true, false);
+    assert_eq!(transparent, red.repeat(5));
+    let normals = prepare_texture_mips_rgba(2, 1, &[128, 128, 255, 0].repeat(2), 4, false, true);
+    assert_eq!(normals, [128, 128, 255, 255].repeat(21));
+}
+
+#[test]
 fn base_level_color_resize_filters_srgb_in_linear_light() {
     let black = [0, 0, 0, 255];
     let white = [255; 4];
