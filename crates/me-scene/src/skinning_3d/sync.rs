@@ -7,6 +7,8 @@ use me_ecs::SceneRecordId;
 use me_render::{MeshRenderer, SceneRenderer, SkinMeshKey, SkinnedMesh3D, pbr_pipeline::MODEL_SOURCE_ALBEDO};
 use std::collections::HashSet;
 
+type ModelSyncFilter = Or<(With<SkinnedMesh3D>, (With<StaticMesh3D>, With<MeshRenderer>))>;
+
 impl Assets {
     pub(super) fn sync(&mut self, world: &mut World, mut renderer: Option<&mut SceneRenderer>) -> bool {
         self.advance_static_pass();
@@ -14,10 +16,13 @@ impl Assets {
             renderer.clear_custom_assets();
             for model in self.models.values_mut() { model.gpu = None; }
         }
-        let mut needs_record_ids = false;
-        let entities: Vec<_> = world.query_filtered::<(Entity, Has<SceneRecordId>), Or<(With<SkinnedMesh3D>, (With<StaticMesh3D>, With<MeshRenderer>))>>()
-            .iter(world).map(|(entity, has_id)| { needs_record_ids |= !has_id; entity }).collect();
-        if needs_record_ids { crate::record_keys::assign_document_ids(world); }
+        let (mut entities, needs_record_ids) = self.collect_sync_entities(world, renderer.as_deref().map(|renderer| move |key: &SkinMeshKey| renderer.static_model_id(key)));
+        if needs_record_ids {
+            // Assign IDs before committing any residency checks or rebuilding models.
+            entities = world.query_filtered::<Entity, ModelSyncFilter>().iter(world).collect();
+            self.advance_static_pass();
+            crate::record_keys::assign_document_ids(world);
+        }
         let mut changed = false;
         let mut current_issues = HashSet::new();
         for entity in entities {
@@ -25,13 +30,13 @@ impl Assets {
             let assembly = row.get::<Assembly>();
             if let Some(binding) = row.get::<SkinnedMesh3D>() {
                 let controller_bound = row.contains::<AnimatorController>();
-                if assembly.is_none_or(|a| a.static_model || !same_binding(&a.binding, binding) || a.controller_bound != controller_bound) {
+                if assembly.is_none_or(|a| !a.matches_skinned(binding, controller_bound)) {
                     let binding = binding.clone();
                     self.assemble(world, entity, binding);
                     changed = true;
                 }
             } else if let Some(binding) = row.get::<StaticMesh3D>() {
-                if let Some(assembly) = assembly.filter(|a| a.static_model && a.binding.model_guid == binding.model_guid && a.binding.model_path == binding.model_path) {
+                if let Some(assembly) = assembly.filter(|a| a.matches_static(binding)) {
                     if renderer.as_deref().is_none_or(|renderer| row.get::<MeshRenderer>().is_some_and(|mesh| {
                         self.static_mesh_is_current(assembly, mesh, |key| renderer.static_model_id(key))
                     })) {
@@ -49,6 +54,37 @@ impl Assets {
         }
         self.reported = current_issues;
         changed
+    }
+
+    pub(super) fn collect_sync_entities(&mut self, world: &mut World, slot: Option<impl Fn(&SkinMeshKey) -> Option<u32>>) -> (Vec<Entity>, bool) {
+        let mut needs_record_ids = false;
+        let mut deferred_models = HashSet::new();
+        let mut defer_remaining = false;
+        let entities = world.query_filtered::<(
+            Entity, Has<SceneRecordId>, Option<&Assembly>, Option<&SkinnedMesh3D>, Option<&StaticMesh3D>, Option<&MeshRenderer>, Has<AnimatorController>,
+        ), ModelSyncFilter>().iter(world)
+            .filter_map(|(entity, has_id, assembly, skinned, static_mesh, mesh, controller_bound)| {
+                needs_record_ids |= !has_id;
+                if defer_remaining { return Some(entity); }
+                let assembly = if let Some(binding) = skinned {
+                    assembly.filter(|a| a.matches_skinned(binding, controller_bound))
+                } else {
+                    assembly.filter(|a| static_mesh.is_some_and(|binding| a.matches_static(binding)))
+                };
+                let Some(assembly) = assembly else {
+                    // Reassembly can resolve a different key. Recheck later rows after it runs.
+                    defer_remaining = true;
+                    return Some(entity);
+                };
+                if assembly.static_model && assembly.issues.is_empty() && slot.as_ref().is_none_or(|slot| {
+                    assembly.key.as_ref().is_some_and(|key| !deferred_models.contains(key))
+                        && mesh.is_some_and(|mesh| self.static_mesh_is_current(assembly, mesh, slot))
+                }) { return None; }
+                // A pending upload can change residency for later entities sharing its key.
+                if let Some(key) = &assembly.key { deferred_models.insert(key.clone()); }
+                Some(entity)
+            }).collect();
+        (entities, needs_record_ids)
     }
 
     /// Reuse the renderer slot check until the next sync or upload for this model.
@@ -75,5 +111,15 @@ impl Assets {
             let key = (issue.stable_id, issue.model_guid, issue.code.clone());
             if current.insert(key.clone()) && !self.reported.contains(&key) { self.pending.push(issue.clone()); }
         }
+    }
+}
+
+impl Assembly {
+    fn matches_static(&self, binding: &StaticMesh3D) -> bool {
+        self.static_model && self.binding.model_guid == binding.model_guid && self.binding.model_path == binding.model_path
+    }
+
+    fn matches_skinned(&self, binding: &SkinnedMesh3D, controller_bound: bool) -> bool {
+        !self.static_model && same_binding(&self.binding, binding) && self.controller_bound == controller_bound
     }
 }

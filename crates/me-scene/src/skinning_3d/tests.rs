@@ -393,6 +393,54 @@ fn skinning_3d_prefab_animator_override_revert_undo_redo_resamples() {
 }
 
 #[test]
+fn static_sync_retains_rows_after_a_pending_upload_of_the_same_model() {
+    use bevy_ecs::entity_disabling::Disabled;
+    let fixture = Fixture::new();
+    let shared = fixture.static_model("Shared");
+    let other = fixture.static_model("Other");
+    let shared_key = mesh_key(&shared, 0);
+    let other_key = mesh_key(&other, 0);
+    let mut world = World::new();
+    for (source, id) in [(&shared, 7), (&other, 8)] {
+        let cooked = load_gltf_import(&mut world, &fixture.0, source, 0).unwrap();
+        stage_gltf_import(&mut world, &fixture.0, source, 0, cooked);
+        world.resource_mut::<Assets>().models.get_mut(&mesh_key(source, 0)).unwrap().gpu = Some((id, false));
+    }
+    for source in [&shared, &shared, &other] {
+        world.spawn((LocalTransform::IDENTITY, StaticMesh3D::from(source), MeshRenderer::default()));
+    }
+    let disabled = world.spawn((LocalTransform::IDENTITY, StaticMesh3D::from(&shared), MeshRenderer::default(), Disabled)).id();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(world.get::<Assembly>(disabled).is_none());
+    let shared_rows: Vec<_> = world.query::<(Entity, &StaticMesh3D)>().iter(&world)
+        .filter_map(|(entity, binding)| (binding.model_guid == shared.guid).then_some(entity)).collect();
+    let [first, second] = shared_rows[..] else { panic!("expected two enabled ECS rows") };
+    world.get_mut::<MeshRenderer>(first).unwrap().albedo_tex = me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO;
+    world.get_mut::<MeshRenderer>(second).unwrap().enabled = false;
+
+    world.resource_scope(|world, mut assets: Mut<Assets>| {
+        assets.advance_static_pass();
+        let slot = |key: &SkinMeshKey| {
+            assert_eq!(key, &other_key, "the pending upload must defer the shared model rows");
+            Some(8)
+        };
+        assert_eq!(assets.collect_sync_entities(world, Some(slot)), (vec![first, second], false));
+
+        world.get_mut::<MeshRenderer>(first).unwrap().albedo_tex = 0;
+        assets.advance_static_pass();
+        let slot = |key: &SkinMeshKey| Some(if key == &shared_key { 7 } else { 8 });
+        assert_eq!(assets.collect_sync_entities(world, Some(slot)), (Vec::new(), false));
+
+        *world.get_mut::<StaticMesh3D>(first).unwrap() = StaticMesh3D::from(&other);
+        assets.advance_static_pass();
+        let (pending, needs_ids) = assets.collect_sync_entities(world, Some(slot));
+        assert!(!needs_ids);
+        assert_eq!(pending.first(), Some(&first));
+        assert!(pending.contains(&second));
+    });
+}
+
+#[test]
 fn static_mesh_residency_checks_slots_again_and_preserves_source_albedo_binding() {
     let fixture = Fixture::new();
     let source = fixture.static_model("Resident");
