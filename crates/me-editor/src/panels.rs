@@ -123,15 +123,16 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
 
     let mut nodes: HashMap<Entity, HierNode> = HashMap::new();
     let raw_filter = state.hierarchy_search.trim();
-    let entities = hierarchy_search::entities(app, state);
-    let flat = hierarchy_order::rows(&app.world, state, &entities);
+    let hierarchy = hierarchy_order::rows(app, state);
+    let entities = &hierarchy.entities;
+    let flat = &hierarchy.flat;
     let body_h = (h - hdr_h - TOOLBAR_H - refs_h).max(0.0);
-    let viewport = hierarchy_scroll::Viewport::new(state, &flat, w, body_h);
+    let viewport = hierarchy_scroll::Viewport::new(state, flat, w, body_h);
     let visible_rows = flat.iter().enumerate().skip(viewport.start).take(viewport.visible);
     let visible_entities = visible_rows.clone().filter_map(|(_, row)| row.entity);
     let has_entity_rows = visible_entities.clone().next().is_some();
     let next = flat.get(viewport.start.saturating_add(viewport.visible)).and_then(|row| row.entity);
-    let groups = GroupRows::collect(app, state, &entities, visible_entities.clone(), next);
+    let groups = GroupRows::collect(app, state, entities, visible_entities.clone(), next);
     let layout = RowLayout::new(viewport.row_width);
     let row_templates = has_entity_rows.then(|| crate::inspector_virtual_list::templates(&app.world)).unwrap_or_default();
     for e in visible_entities {

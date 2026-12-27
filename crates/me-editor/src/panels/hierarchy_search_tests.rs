@@ -217,6 +217,41 @@ fn hierarchy_search_flat_results_do_not_fold_or_jump_visible_rows() {
 }
 
 #[test]
+fn hierarchy_order_reuses_rows_and_refreshes_live_edits_before_redraw() {
+    use super::hierarchy_order::{rows, selectable};
+    use me_ecs::{SiblingIndex, SiblingOrdinal};
+    use std::sync::Arc;
+
+    let mut app = App::new();
+    let mut state = EditorState::default();
+    let root = app.world.spawn((LocalTransform::IDENTITY, SiblingIndex(0))).id();
+    let front = app.world.spawn((LocalTransform::IDENTITY, ParentEntity(root), SiblingIndex(1), SiblingOrdinal(1), SceneName("Before".into()))).id();
+    let back = app.world.spawn((LocalTransform::IDENTITY, ParentEntity(root), SiblingIndex(1), SiblingOrdinal(2))).id();
+    let original = rows(&mut app, &state);
+    assert!(Arc::ptr_eq(&original, &rows(&mut app, &state)));
+    assert_eq!(selectable(&mut app, &state), [root, front, back]);
+
+    app.world.get_mut::<SiblingOrdinal>(back).unwrap().0 = 0;
+    assert_eq!(selectable(&mut app, &state), [root, back, front]);
+    app.world.get_mut::<SiblingIndex>(front).unwrap().0 = 0;
+    assert_eq!(selectable(&mut app, &state), [root, front, back]);
+    state.collapsed_nodes.insert(root.to_bits());
+    assert_eq!(selectable(&mut app, &state), [root]);
+    app.world.entity_mut(front).remove::<ParentEntity>();
+    assert_eq!(selectable(&mut app, &state), [front, root]);
+
+    app.world.get_mut::<SceneName>(front).unwrap().0 = "After".into();
+    state.hierarchy_search = "After".into();
+    assert_eq!(selectable(&mut app, &state), [front]);
+    state.hierarchy_search.clear();
+    let created = app.world.spawn((LocalTransform::IDENTITY, SiblingIndex(2))).id();
+    app.world.despawn(front);
+    assert_eq!(selectable(&mut app, &state), [root, created]);
+    app.world.entity_mut(created).insert(TransientSceneEntity);
+    assert_eq!(selectable(&mut app, &state), [root]);
+}
+
+#[test]
 fn hierarchy_viewport_keeps_a_folded_sort_peer_and_the_next_rail() {
     use me_ecs::{HierarchyOrder, SiblingIndex};
     use me_ui::WidgetKind;

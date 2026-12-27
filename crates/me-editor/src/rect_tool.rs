@@ -11,7 +11,7 @@ use crate::viewport_tabs::canvas_image_mask_gizmos::raster::{author_mask_pick, m
 use me_app::App;
 use me_base::{Mat3, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, WorldTransform};
-use me_render::SpriteRenderer;
+use me_render::{ExtractedScene, SpriteRenderer};
 use me_scene::transaction::CanvasComponentEdit as Edit;
 use me_scene::{CanvasRenderMode, RectTransform, SceneOp, TransactionBatch, UiCanvas};
 use me_ui::rect_layout::{CanvasRect, contains_pixel};
@@ -51,7 +51,7 @@ impl RectHandle {
 
 pub(crate) fn viewport_frame(app: &mut App, viewport: UiRect, state: &EditorState) -> CanvasFrame {
     let target = crate::viewport_dimensions(&app.world, [viewport.width, viewport.height]);
-    let scene = crate::build_viewport_scene(app, state, true, viewport.width / viewport.height.max(1.0));
+    let scene = ExtractedScene { camera: state.build_scene_camera(viewport.width / viewport.height.max(1.0)), ..Default::default() };
     let view = scene_view(&mut app.world, state, viewport, target, &scene);
     me_ui_bridge::layout_frame(&mut app.world, view)
 }
@@ -570,9 +570,12 @@ pub(crate) fn draw(tree: &mut UiTree, parent: UiNodeId, app: &mut App, state: &E
     let [w, h] = size;
     let viewport = UiRect { x: 0.0, y: 0.0, width: w, height: h };
     if !state.show_gizmos { return; }
-    let frame = viewport_frame(app, viewport, state);
-    crate::canvas_virtual_list_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
-    let selected_root = state.selected.and_then(|entity| crate::canvas_ops::canvas_ancestor(&app.world, entity));
+    let has_canvas = app.world.try_query::<&UiCanvas>().is_some_and(|mut query| query.iter(&app.world).next().is_some());
+    let frame = if has_canvas { viewport_frame(app, viewport, state) } else { CanvasFrame::default() };
+    let selected_root = if has_canvas {
+        crate::canvas_virtual_list_gizmos::draw(tree, parent, &frame, &app.world, state, viewport);
+        state.selected.and_then(|entity| crate::canvas_ops::canvas_ancestor(&app.world, entity))
+    } else { None };
     let mut occupied = Vec::new();
     let selected = state.selected.filter(|&entity| visible(state, entity));
     let driver = selected.and_then(|entity| frame.layout_driver(entity));
@@ -775,6 +778,22 @@ mod layout_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn draws_sprite_handles_without_a_canvas() {
+        let mut app = App::new();
+        let entity = app.world.spawn((WorldTransform::IDENTITY, SpriteRenderer::default())).id();
+        let mut state = EditorState::default();
+        state.selected = Some(entity);
+        state.scene_is_2d = true;
+        state.show_gizmos = true;
+        state.rect_tool = true;
+        let mut tree = UiTree::new();
+        let parent = tree.spawn("Scene", WidgetKind::Panel, UiStyle::default());
+        draw(&mut tree, parent, &mut app, &state, [320.0, 180.0]);
+        assert!(tree.iter().any(|(_, node)| node.name == "scene_view::rect_guide"));
+        assert_eq!(tree.iter().filter(|(_, node)| node.name == "scene_view::rect_resize").count(), HANDLES.len());
+    }
 
     #[test]
     fn recovers_stretched_negative_width_in_either_direction() {

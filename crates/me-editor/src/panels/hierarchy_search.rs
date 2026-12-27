@@ -7,6 +7,8 @@ use me_ecs::tilemap::{Grid2D, Tilemap};
 use me_scene::{SceneName, TransientSceneEntity};
 use winit::keyboard::KeyCode;
 
+pub(super) type SceneEntities = (Or<(With<LocalTransform>, With<Tilemap>)>, Without<TransientSceneEntity>);
+
 pub(super) fn entity_name(world: &World, e: Entity) -> String {
     world.get::<SceneName>(e).map(|n| n.0.clone()).unwrap_or_else(|| format!("Entity#{}", e.index()))
 }
@@ -14,7 +16,7 @@ pub(super) fn entity_name(world: &World, e: Entity) -> String {
 pub(super) fn entities(app: &mut App, state: &EditorState) -> Vec<Entity> {
     if let Some(hits) = crate::asset_db::scene_refs::entities(app, state) { return hits; }
     let raw = state.hierarchy_search.trim();
-    let mut query = app.world.query_filtered::<Entity, (Or<(With<LocalTransform>, With<Tilemap>)>, Without<TransientSceneEntity>)>();
+    let mut query = app.world.query_filtered::<Entity, SceneEntities>();
     if raw.is_empty() { return query.iter(&app.world).collect(); }
 
     let (name, types) = parse_filter(&app.world, raw);
