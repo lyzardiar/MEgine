@@ -92,7 +92,11 @@ fn orthogonal_frame(columns: [Vec3; 3], mut signs: Vec3) -> Option<(Quat, Vec3)>
 }
 
 pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut HashMap<Entity, TransformFrame3D>) -> TransformFrame3D {
-    let mut path = Vec::new();
+    hierarchy_transform_with_path(world, entity, cache, &mut Vec::new())
+}
+
+pub(crate) fn hierarchy_transform_with_path(world: &World, entity: Entity, cache: &mut HashMap<Entity, TransformFrame3D>, path: &mut Vec<Entity>) -> TransformFrame3D {
+    debug_assert!(path.is_empty());
     let mut node = entity;
     let mut frame = loop {
         if let Some(&frame) = cache.get(&node) { break frame; }
@@ -102,7 +106,7 @@ pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut Has
         let Some(parent) = world.get::<ParentEntity>(node) else { break TransformFrame3D::default(); };
         node = parent.0;
     };
-    for node in path.into_iter().rev() {
+    while let Some(node) = path.pop() {
         if let Some(local) = world.get::<LocalTransform>(node) {
             frame.matrix *= Mat4::from(local.to_affine());
             let signs = Vec3::from_array(local.scale.map(|scale| if scale < 0.0 { -1.0 } else { 1.0 }));

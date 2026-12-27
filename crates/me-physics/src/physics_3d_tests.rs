@@ -241,6 +241,45 @@ fn physics_3d_f0_ray_filters_point_query_and_stable_ties() {
 }
 
 #[test]
+fn physics_3d_snapshot_refreshes_order_membership_and_collider_inputs() {
+    let mut app = app();
+    let disabled = Collider3D { enabled: false, ..Default::default() };
+    let first = app.world.spawn((disabled, HierarchyOrder(1), SceneLayer(2), ColliderMaterial3D::default())).id();
+    let second = app.world.spawn((disabled, HierarchyOrder(2), SceneLayer(2), ColliderMaterial3D::default())).id();
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).collider_count(), 0);
+
+    app.world.get_mut::<HierarchyOrder>(first).unwrap().0 = 3;
+    for entity in [first, second] { app.world.get_mut::<Collider3D>(entity).unwrap().enabled = true; }
+    app.tick_fixed_once();
+    let first_handle = physics(&app).collider_handle(first).unwrap();
+    let second_handle = physics(&app).collider_handle(second).unwrap();
+    assert!(second_handle.into_raw_parts() < first_handle.into_raw_parts());
+
+    app.world.get_mut::<SceneLayer>(first).unwrap().0 = 31;
+    app.world.get_mut::<Collider3D>(first).unwrap().collision_mask = 1 << 4;
+    app.world.get_mut::<ColliderMaterial3D>(first).unwrap().resolved =
+        Some(PhysicsMaterial3D { dynamic_friction: 0.25, static_friction: 0.5, bounciness: 0.75 });
+    app.tick_fixed_once();
+    {
+        let phys = physics(&app);
+        assert_eq!(phys.collider_handle(first), Some(first_handle));
+        let collider = &phys.collider_set[first_handle];
+        assert_eq!(collider.collision_groups(), super::colliders3d::collision_groups(31, 1 << 4));
+        assert_eq!((collider.friction(), collider.restitution()), (0.25, 0.75));
+    }
+
+    app.world.entity_mut(second).remove::<Collider3D>();
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).collider_entity(second_handle), None);
+    app.world.entity_mut(second).insert(Collider3D::default());
+    app.tick_fixed_once();
+    assert_eq!(physics(&app).collider_count(), 2);
+    assert_eq!(physics(&app).collider_handle(first), Some(first_handle));
+    assert_ne!(physics(&app).collider_handle(second), Some(second_handle));
+}
+
+#[test]
 fn physics_3d_hierarchy_scale_offset_and_degenerate_recovery() {
     let mut app = app();
     let parent = app.world.spawn(LocalTransform::from_trs(Vec3::Y, Quat::from_rotation_z(std::f32::consts::FRAC_PI_2), Vec3::new(-2.0, 3.0, 4.0))).id();
@@ -291,6 +330,27 @@ fn physics_3d_nested_dynamic_writeback_uses_updated_parent_and_keeps_scale() {
     assert!((position(&app, parent).x - 0.1).abs() < 1e-6);
     assert!(position(&app, child).distance(child_local.translation_vec()) < 1e-6);
     assert_eq!(app.world.get::<LocalTransform>(child).unwrap().scale, child_local.scale);
+}
+
+#[test]
+fn physics_3d_writeback_updates_depth_after_reparenting_a_non_physics_ancestor() {
+    let mut app = app();
+    set_physics_settings_3d(&mut app.world, PhysicsSettings3D { gravity: [0.0; 3] });
+    let moving = RigidBody3D { linear_velocity: [6.0, 0.0, 0.0], ..Default::default() };
+    let root = app.world.spawn(LocalTransform::IDENTITY).id();
+    let anchor = app.world.spawn((LocalTransform::IDENTITY, ParentEntity(root))).id();
+    let parent = app.world.spawn((moving, LocalTransform::IDENTITY, ParentEntity(anchor))).id();
+    let bridge = app.world.spawn(LocalTransform::IDENTITY).id();
+    let child = app.world.spawn((moving, LocalTransform::from_translation(Vec3::X * 2.0), ParentEntity(bridge))).id();
+    app.tick_fixed_once();
+    assert!((position(&app, child).x - 2.1).abs() < 1e-5);
+
+    app.world.entity_mut(bridge).insert(ParentEntity(parent));
+    app.tick_fixed_once();
+    assert!((position(&app, parent).x - 0.2).abs() < 1e-5);
+    assert!((position(&app, child).x - 2.1).abs() < 1e-5);
+    let phys = physics(&app);
+    assert!((phys.rigid_body_set[phys.body_handle(child).unwrap()].position().translation.x - 2.3).abs() < 1e-5);
 }
 
 #[test]
