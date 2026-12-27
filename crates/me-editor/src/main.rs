@@ -582,8 +582,7 @@ impl NativeEditorRunner {
             WindowEvent::Touch(touch) => self.handle_touch(event_loop, touch),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor_phys = (position.x, position.y);
-                let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0);
-                let (lx, ly) = (position.x as f32 / scale, position.y as f32 / scale);
+                let [lx, ly] = native_dock::logical_point([position.x, position.y], self.editor_state.ui_scale_factor);
                 let over = self.last_tree.as_ref().map(|t| hover_name(t, lx, ly)).unwrap_or_default();
                 let icon = match self.resize_direction() {
                     Some(ResizeDirection::East | ResizeDirection::West) => CursorIcon::EwResize,

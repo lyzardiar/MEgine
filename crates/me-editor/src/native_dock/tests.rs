@@ -1,5 +1,5 @@
 use super::*;
-use crate::{controls_ctx::hover_name, state::EditorState, workspace};
+use crate::{controls_ctx::hover_name, state::{EditorState, OpenMenu}, workspace};
 use me_ui::{DockNode, DockTab};
 
 #[test]
@@ -162,45 +162,63 @@ fn native_host_keeps_primary_size_and_real_tab_hit_targets() {
         .float_existing_tab("r", 1, [-900., 160.], [510., 630.])
         .unwrap()
         .0;
-    let r = UiRect {
-        x: LANE_WIDTH,
-        y: 0.0,
-        width: 510.0,
-        height: 630.0,
-    };
-    state.native_docks.test_region(wid, r);
     let mut app = crate::build_editor_app(true);
-    for _ in 0..2 {
-        let tree = workspace::build_live_editor_ui_tree(&mut app, &state, 1200.0, 720.0);
-        assert_eq!(
-            workspace::find_rect(&tree, "EditorRoot").unwrap().width,
-            1200.0
-        );
-        assert_eq!(
-            workspace::find_rect(&tree, &format!("FloatWin_{wid}")),
-            Some(r)
-        );
-        assert_eq!(
-            workspace::find_rect(&tree, &format!("FloatBar_{wid}")),
-            None
-        );
+    for scale in [1.0, 1.5, 2.0] {
+        let r = UiRect { x: physical_lane(1, scale), y: 0.0, width: 511.0, height: 631.0 };
+        assert!(r.x >= LANE_WIDTH && physical_lane(2, scale) - r.x >= LANE_WIDTH);
+        state.ui_scale_factor = scale;
+        state.open_menu = OpenMenu::None;
+        state.native_docks.regions.clear();
+        state.native_docks.test_region(wid, r);
+        let mut tree = workspace::build_live_editor_ui_tree(&mut app, &state, 1200.0, 720.0);
+        tree.set_scale_factor(scale);
+        assert_eq!(workspace::find_rect(&tree, "EditorRoot").unwrap().width, 1200.0);
+        let host = workspace::find_rect(&tree, &format!("FloatWin_{wid}")).unwrap();
+        assert!((host.x * scale - r.x).abs() < 0.01);
+        assert_eq!(workspace::find_rect(&tree, &format!("FloatBar_{wid}")), None);
+        let paint = me_ui::UiPainter::collect(&tree);
+        assert!(paint.sdf_rects.iter().any(|item| {
+            let [x, y, w, h] = item.bounds;
+            (x - r.x).abs() < 0.01 && y == 0.0 && w >= r.width && h >= r.height
+        }), "missing detached surface background at {scale}x");
+        let base = [-900.0, 160.0];
+        let pointer = |local: [f32; 2]| {
+            let physical = events::in_client([base[0] + local[0], base[1] + local[1]], base, r).unwrap();
+            logical_point(physical.map(f64::from), scale)
+        };
         let tab = format!("DockTab_f{wid}_r_0");
         let rect = workspace::find_rect(&tree, &tab).unwrap();
-        assert!(r.contains(rect.x, rect.y));
-        assert_eq!(hover_name(&tree, rect.x + 10., rect.y + 11.), tab);
+        let [x, y] = pointer([(rect.x + 10.0 - host.x) * scale, (rect.y + 11.0) * scale]);
+        assert_eq!(hover_name(&tree, x, y), tab);
         let primary_tab = workspace::find_rect(&tree, "DockTab_r_0").unwrap();
         assert_eq!(hover_name(&tree, primary_tab.x + 10., primary_tab.y + 11.), "DockTab_r_0");
         assert!(tree.hit_test(12000., 100.).is_none());
-        assert_eq!(
-            crate::controls_ctx::compute_dock_drop(&state, r.x + 100., 80.)
-                .0
-                .unwrap()
-                .0,
-            format!("f{wid}_r")
-        );
+        let [x, y] = pointer([100.0, 120.0]);
+        let (target, float_drop) = crate::controls_ctx::compute_dock_drop(&state, x, y);
+        assert_eq!(target.unwrap().0, format!("f{wid}_r"));
+        assert!(!float_drop);
+
+        state.context_pos = pointer([r.width - 15.0, r.height - 15.0]);
+        state.open_menu = OpenMenu::HierContext;
+        let mut tree = workspace::build_live_editor_ui_tree(&mut app, &state, 1200.0, 720.0);
+        tree.set_scale_factor(scale);
+        let popup = workspace::find_rect(&tree, "ActivePopoverMenu").unwrap();
+        let [x, y] = pointer([(popup.x + 10.0 - host.x) * scale, (popup.y + 10.0) * scale]);
+        assert!(crate::controls_ctx::region_at(&tree, x, y, &["ActivePopoverMenu"]).is_some());
+        let paint = me_ui::UiPainter::collect(&tree);
+        assert!(paint.popup_sdf_rects.iter().any(|item| {
+            let [x, y, w, h] = item.bounds;
+            (x - popup.x * scale).abs() < 0.01 && (y - popup.y * scale).abs() < 0.01
+                && (w - popup.width * scale).abs() < 0.01 && (h - popup.height * scale).abs() < 0.01
+                && x >= r.x && x + w <= r.x + r.width && y >= r.y && y + h <= r.y + r.height
+        }), "detached popup exceeded its physical surface at {scale}x");
+        assert_eq!(state.dock.floating[0].position, base);
     }
+
+    state.open_menu = OpenMenu::None;
+    let host = state.native_docks.logical_region(wid, state.ui_scale_factor).unwrap();
     assert!(state.dock.redock_native_window(wid));
     let tree = workspace::build_live_editor_ui_tree(&mut app, &state, 1200.0, 720.0);
-    assert!(tree.hit_test(r.x + 18., 18.).is_none());
+    assert!(tree.hit_test(host.x + 18., 18.).is_none());
     assert_eq!(state.dock.tab_location("hierarchy"), Some(("r".into(), 1)));
 }

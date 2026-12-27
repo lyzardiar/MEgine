@@ -13,7 +13,7 @@ use winit::{
     window::{ResizeDirection, Window, WindowId},
 };
 
-fn in_client(screen: [f32; 2], base: [f32; 2], region: UiRect) -> Option<[f32; 2]> {
+pub(super) fn in_client(screen: [f32; 2], base: [f32; 2], region: UiRect) -> Option<[f32; 2]> {
     let local = [screen[0] - base[0], screen[1] - base[1]];
     (local[0] >= 0.0 && local[1] >= 0.0 && local[0] < region.width && local[1] < region.height)
         .then_some([region.x + local[0], region.y + local[1]])
@@ -403,9 +403,8 @@ impl NativeEditorRunner {
         // Wheel/button messages don't include a cursor, and the last move may be on another HWND.
         if let Some(p) = pointer {
             let mapped = self.map_cursor(p);
-            let scale = self.editor_state.ui_scale_factor.clamp(0.5, 4.0) as f64;
             self.cursor_phys = (mapped.x, mapped.y);
-            self.controls.cursor_px = [(mapped.x / scale) as f32, (mapped.y / scale) as f32];
+            self.controls.cursor_px = super::logical_point([mapped.x, mapped.y], self.editor_state.ui_scale_factor);
         }
         crate::script_debug_ui::route_window_event(self, event_loop, event, false);
         #[cfg(windows)]
@@ -493,7 +492,7 @@ mod tests {
         PreviousPopup::capture(&state, Some(2))
             .unwrap()
             .update(&mut state, Some(2));
-        assert_eq!(state.native_docks.popup_rect(), Some(region(1)));
+        assert_eq!(state.native_docks.popup_rect(state.ui_scale_factor), Some(region(1)));
         let before = PreviousPopup::capture(&state, Some(2)).unwrap();
         crate::controls_ctx::dispatch_right_click(
             [region(2).x + 30., 16.],
@@ -504,7 +503,7 @@ mod tests {
         );
         before.update(&mut state, Some(2));
         assert_eq!(state.open_menu, OpenMenu::DockTabContext);
-        assert_eq!(state.native_docks.popup_rect(), Some(region(2)));
+        assert_eq!(state.native_docks.popup_rect(state.ui_scale_factor), Some(region(2)));
         state.active_modal = crate::state::ActiveModal::SceneSaveAs;
         assert!(PreviousPopup::capture(&state, Some(1)).is_none());
     }

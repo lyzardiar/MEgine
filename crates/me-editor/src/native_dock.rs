@@ -16,9 +16,27 @@ use me_ui::UiRect;
 const LANE_WIDTH: f32 = 32768.0;
 const MIN_SIZE: [u32; 2] = [260, 180];
 
+fn physical_lane(lane: u32, scale: f32) -> f32 {
+    let scale = scale.clamp(0.5, 4.0);
+    // Taffy rounds logical positions. Give each surface an integer logical origin.
+    (LANE_WIDTH / scale).ceil() * lane as f32 * scale
+}
+
+pub(crate) fn logical_point([x, y]: [f64; 2], scale: f32) -> [f32; 2] {
+    let scale = f64::from(scale.clamp(0.5, 4.0));
+    [(x / scale) as f32, (y / scale) as f32]
+}
+
+pub(crate) fn logical_rect(rect: UiRect, scale: f32) -> UiRect {
+    let [x, y] = logical_point([rect.x.into(), rect.y.into()], scale);
+    let [width, height] = logical_point([rect.width.into(), rect.height.into()], scale);
+    UiRect { x, y, width, height }
+}
+
 #[derive(Default)]
 pub(crate) struct Layout {
     pub(crate) enabled: bool,
+    /// Physical rectangles in the compositor's coordinate space.
     regions: Vec<(u64, UiRect)>,
     popup_owner: Option<u64>,
     /// Physical cursor in main-client coordinates, including positions outside every client.
@@ -41,8 +59,12 @@ impl Layout {
             .find_map(|(id, rect)| (*id == wid).then_some(*rect))
     }
 
-    pub(crate) fn popup_rect(&self) -> Option<UiRect> {
-        self.region(self.popup_owner?)
+    pub(crate) fn logical_region(&self, wid: u64, scale: f32) -> Option<UiRect> {
+        self.region(wid).map(|rect| logical_rect(rect, scale))
+    }
+
+    pub(crate) fn popup_rect(&self, scale: f32) -> Option<UiRect> {
+        self.logical_region(self.popup_owner?, scale)
     }
 
     pub(crate) fn desktop_drag_preview(&self) -> bool { self.desktop_drag_preview }

@@ -1,4 +1,4 @@
-use super::{AcquireRetry, LANE_WIDTH, MIN_SIZE, reachable_position};
+use super::{AcquireRetry, LANE_WIDTH, MIN_SIZE, physical_lane, reachable_position};
 use crate::{EditorState, NativeEditorRunner, profiler_cpu::{Scope, measure_with_timestamps}, slow_frame::{AcquireSample, PresentSample, Timing}};
 use me_gpu::{GpuDevice, wgpu};
 use me_ui::{FloatingDockWindow, UiRect};
@@ -375,6 +375,7 @@ impl Host {
         gpu: &GpuDevice,
         model: &mut FloatingDockWindow,
         main: [f32; 2],
+        scale: f32,
     ) -> Option<UiRect> {
         if model.title != self.title {
             self.window.set_title(&format!("{} — MEngine", model.title));
@@ -419,7 +420,7 @@ impl Host {
         self.last_size = model.size;
         resize_surface(gpu, &self.surface, &mut self.config, size, Some(self.window.as_ref()), Some(model.window_id), &mut self.acquire_retry);
         Some(UiRect {
-            x: self.lane as f32 * LANE_WIDTH,
+            x: physical_lane(self.lane, scale),
             y: 0.0,
             width: size.width as f32,
             height: size.height as f32,
@@ -612,7 +613,7 @@ impl NativeEditorRunner {
             if let Some(rect) = hosts
                 .windows
                 .get_mut(&wid)
-                .and_then(|host| host.sync(event_loop, gpu, model, main_pos))
+                .and_then(|host| host.sync(event_loop, gpu, model, main_pos, state.ui_scale_factor))
             {
                 state.native_docks.regions.push((wid, rect));
             }

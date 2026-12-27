@@ -126,6 +126,31 @@ fn native_shell_filters_windows_and_restores_in_window_focus() {
 }
 
 #[test]
+fn scaled_native_popup_uses_physical_client_bounds() {
+    let physical = rect(32769.0, 0.0, 511.0, 631.0);
+    let logical = crate::native_dock::logical_rect(physical, 1.5);
+    let regions = [(2, physical)];
+    let mut tree = UiTree::new();
+    tree.set_scale_factor(1.5);
+    let root = panel(&mut tree, "EditorRoot", rect(0.0, 0.0, 1200.0, 720.0), UiStyle::default());
+    let host = panel(&mut tree, "FloatWin_2", logical, UiStyle::default());
+    let popup = panel(&mut tree, "Popup", rect(logical.x + 20.0, 40.0, 100.0, 80.0),
+        UiStyle { popup: true, ..Default::default() });
+    tree.set_root(root);
+    tree.add_child(root, host);
+    tree.add_child(root, popup);
+
+    let scope = Scope::for_tree(&tree, &regions, Host::Native(2)).unwrap();
+    assert!(scope.contains(&tree, popup));
+    assert!(!Scope::for_tree(&tree, &regions, Host::Main).unwrap().contains(&tree, popup));
+    let mut shell = UiPainter::build_accesskit_update(&tree, Some(popup));
+    scope.apply(&mut shell);
+    assert_eq!(shell.focus, node_id(popup));
+    assert_eq!(node(&shell, node_id(root)).bounds(), Some(Rect::new(0.0, 0.0, 511.0, 631.0)));
+    assert_eq!(node(&shell, node_id(popup)).bounds(), Some(Rect::new(30.0, 60.0, 180.0, 180.0)));
+}
+
+#[test]
 fn only_game_owner_keeps_canvas_graft_and_translates_canvas_bounds() {
     let host_region = rect(32768.0, 0.0, 640.0, 480.0);
     let regions = [(2, host_region)];

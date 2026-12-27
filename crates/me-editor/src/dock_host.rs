@@ -534,14 +534,14 @@ pub fn attach_floating_windows(
         if displaced_by_maximized_viewport(state, &fl.root) { continue; }
         if state.native_docks.enabled() {
             let wid = fl.window_id;
-            let Some(rect) = state.native_docks.region(wid) else { continue };
+            let Some(rect) = state.native_docks.logical_region(wid, state.ui_scale_factor) else { continue };
             let card = tree.spawn(
                 format!("FloatWin_{wid}"),
                 WidgetKind::Panel,
                 UiStyle {
                     direction: me_ui::FlexDir::Column,
-                    width: Some(rect.width),
-                    height: Some(rect.height),
+                    width: Some(rect.width.ceil()),
+                    height: Some(rect.height.ceil()),
                     absolute_pos: Some([rect.x, rect.y]),
                     fill_color: pk::SIDE,
                     clip_children: true,

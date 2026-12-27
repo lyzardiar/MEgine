@@ -109,7 +109,7 @@ pub fn menu_popover(
     // Computed anchors are already client-local during native menu construction.
     // Context clicks and saved popup positions still use workspace coordinates.
     let mut anchor = anchor;
-    let host = state.native_docks.popup_rect();
+    let host = state.native_docks.popup_rect(state.ui_scale_factor);
     if let Some(host) = host && anchor[0] >= host.x {
         anchor[0] -= host.x;
         anchor[1] -= host.y;
@@ -350,7 +350,7 @@ fn spawn_menu_card<'a>(
             }
         }
     }
-    if state.native_docks.popup_rect().is_some() && ring_scroll.is_none() {
+    if state.native_docks.popup_rect(state.ui_scale_factor).is_some() && ring_scroll.is_none() {
         let offset = native::fit_rows(tree, state, menu, depth, w, h, cur_y - y + 4.0);
         if let Some((row_y, _)) = &mut open_sub { *row_y -= offset; }
     }

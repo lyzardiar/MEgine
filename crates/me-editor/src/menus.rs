@@ -48,7 +48,7 @@ pub fn attach_active_popover(
     win_w: f32,
     win_h: f32,
 ) {
-    if let Some(host) = state.native_docks.popup_rect() {
+    if let Some(host) = state.native_docks.popup_rect(state.ui_scale_factor) {
         crate::menu_engine::native::attach(tree, root, host, |tree| {
             attach_local_popover(tree, root, app, state, host.width, host.height);
         });

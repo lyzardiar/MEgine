@@ -61,7 +61,8 @@ impl Scope {
             let owner = native_host.or_else(|| {
                 if node.style.popup || node.style.overlay {
                     regions.iter().find_map(|(wid, rect)| {
-                        contains_rect(*rect, node.computed_rect).then_some(*wid)
+                        let logical = crate::native_dock::logical_rect(*rect, tree.scale_factor);
+                        contains_rect(logical, node.computed_rect).then_some(*wid)
                     })
                 } else {
                     None

@@ -59,7 +59,7 @@ pub(super) fn fit_rows(
 }
 
 pub(crate) fn wheel(tree: &UiTree, state: &mut EditorState, [x, y]: [f32; 2], lines: f32) -> bool {
-    if state.native_docks.popup_rect().is_none()
+    if state.native_docks.popup_rect(tree.scale_factor).is_none()
         || crate::inspector_particle_2d::ring_menu_open(state)
     {
         return false;
