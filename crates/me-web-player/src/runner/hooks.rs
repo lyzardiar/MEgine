@@ -1,7 +1,7 @@
 use std::{cell::RefCell, rc::{Rc, Weak}, sync::{Arc, Mutex}, time::Duration};
 
 use js_sys::{Object, Promise, Reflect};
-use me_ecs::{Mut, World};
+use me_ecs::{bevy_ecs, Mut, Resource, World};
 use me_platform::{InputState, KeyCode, Modifiers, MouseButton, input::InputEdge};
 use me_script::ScriptGameInput;
 use me_ui_bridge::{CanvasNavInput, CanvasPointerSample, CanvasRuntime, CanvasTouchPhase, CanvasView, CanvasViewport, PointerAction, begin_game_touches, cancel_game_touches, publish_game_touch};
@@ -178,15 +178,13 @@ fn publish_failure(window: &Window, snapshot: &JsValue) {
     }
 }
 
-#[derive(Default)]
+#[derive(Resource, Default)]
 struct WebInputRuntime {
     actions: GameActionRuntime,
     keys: InputState,
     frame: u64,
     last_ms: Option<f64>,
 }
-
-impl me_ecs::Resource for WebInputRuntime {}
 
 pub(super) fn stop_input(input: &RefCell<PointerQueue>, world: &mut World, canvas: &HtmlCanvasElement) {
     release_captures(canvas, input.borrow_mut().stop());
