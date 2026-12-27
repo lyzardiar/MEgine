@@ -391,3 +391,74 @@ fn skinning_3d_prefab_animator_override_revert_undo_redo_resamples() {
     assert!(!has_clip_missing(&world));
     assert_eq!(pose(&world, entity), 0.25);
 }
+
+#[test]
+fn static_mesh_residency_checks_slots_again_and_preserves_source_albedo_binding() {
+    let fixture = Fixture::new();
+    let source = fixture.static_model("Resident");
+    let key = mesh_key(&source, 0);
+    let mut world = World::new();
+    let cooked = load_gltf_import(&mut world, &fixture.0, &source, 0).unwrap();
+    stage_gltf_import(&mut world, &fixture.0, &source, 0, cooked);
+    world.resource_mut::<Assets>().models.get_mut(&key).unwrap().gpu = Some((7, false));
+    let entity = world.spawn((MeshRenderer::default(), StaticMesh3D::from(&source))).id();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    world.resource_scope(|world, mut assets: Mut<Assets>| {
+        let assembly = world.get::<Assembly>(entity).unwrap();
+        let mesh = *world.get::<MeshRenderer>(entity).unwrap();
+        let available = |key_to_check: &SkinMeshKey| { assert_eq!(key_to_check, &key); Some(7) };
+        assert_eq!(mesh.mesh_id, 7);
+        assert!(assets.static_mesh_is_current(assembly, &mesh, available));
+        assert!(assets.static_mesh_is_current(assembly, &mesh, |_| panic!("same-pass model slot must be reused")));
+        let marked = MeshRenderer { albedo_tex: me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO, ..mesh };
+        assert!(!assets.static_mesh_is_current(assembly, &marked, |_| panic!("model albedo requires binding")));
+        let edited = MeshRenderer { mesh_id: 8, ..mesh };
+        assert!(!assets.static_mesh_is_current(assembly, &edited, |_| panic!("changed mesh requires repair")));
+
+        assets.advance_static_pass();
+        assert!(!assets.static_mesh_is_current(assembly, &mesh, |_| None));
+        assert!(!assets.static_mesh_is_current(assembly, &mesh, |_| Some(8)));
+        assert!(assets.static_mesh_is_current(assembly, &mesh, available));
+
+        assets.static_pass = u64::MAX;
+        assets.models.get_mut(&key).unwrap().checked_static_pass = 1;
+        assets.advance_static_pass();
+        assert_eq!(assets.static_pass, 1);
+        assert!(!assets.static_mesh_is_current(assembly, &mesh, |_| None));
+
+        assets.models.get_mut(&key).unwrap().gpu = Some((7, true));
+        assert!(!assets.static_mesh_is_current(assembly, &mesh, available));
+        assets.models.remove(&key);
+        assert!(!assets.static_mesh_is_current(assembly, &mesh, available));
+    });
+}
+
+#[test]
+fn static_mesh_sync_rechecks_binding_and_reports_issues_after_removal() {
+    let fixture = Fixture::new();
+    let source = fixture.static_model("Replacement");
+    let mut world = World::new();
+    let missing = StaticMesh3D { model_guid: None, model_path: "assets/lost.gltf".into() };
+    let entity = world.spawn((MeshRenderer::default(), missing.clone())).id();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert_eq!(take_skinning_issues(&mut world)[0].code, "StaticMeshMissing");
+    assert!(!sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(take_skinning_issues(&mut world).is_empty());
+
+    world.entity_mut(entity).remove::<MeshRenderer>();
+    assert!(!sync_skinning_3d(&mut world, &fixture.0, None));
+    world.entity_mut(entity).insert(MeshRenderer::default());
+    assert!(!sync_skinning_3d(&mut world, &fixture.0, None));
+    assert_eq!(take_skinning_issues(&mut world)[0].code, "StaticMeshMissing");
+
+    world.entity_mut(entity).insert(StaticMesh3D::from(&source));
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(skinning_issues(&world, entity).is_empty());
+    assert!(take_skinning_issues(&mut world).is_empty());
+
+    world.despawn(entity);
+    let new_incarnation = world.spawn((MeshRenderer::default(), missing)).id();
+    assert_ne!(entity, new_incarnation);
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert_eq!(take_skinning_issues(&mut world)[0].code, "StaticMeshMissing");
+}
