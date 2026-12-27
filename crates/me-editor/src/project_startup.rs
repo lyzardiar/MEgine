@@ -11,6 +11,7 @@ pub(crate) struct Startup {
     pub nographics: bool,
     pub profiler: bool,
     pub profiler_gpu: bool,
+    pub play: bool,
     pub no_activate: bool,
     pub disable_timestamp_query: bool,
     pub dap_port: Option<u16>,
@@ -42,6 +43,10 @@ impl Startup {
         let nographics = !capture && args.iter().any(|arg| arg == "--nographics" || arg == "-nographics");
         let profiler_gpu = args.iter().any(|arg| arg == "--profiler-gpu");
         let profiler = profiler_gpu || args.iter().any(|arg| arg == "--profiler");
+        let play = args.iter().any(|arg| arg == "--play");
+        if play && (capture || nographics) {
+            return Err(ProjectError::new("InvalidArgument", "--play requires a native editor window. For --capture-editor use --playing."));
+        }
         let no_activate = args.iter().any(|arg| arg == "--no-activate");
         if nographics && (profiler || no_activate) {
             return Err(ProjectError::new("InvalidArgument", "--profiler, --profiler-gpu and --no-activate require a native editor window and cannot be used with --nographics"));
@@ -91,7 +96,7 @@ impl Startup {
                 return Err(err);
             }
         };
-        Ok(Self { project, scene, sample: sample.is_some(), reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
+        Ok(Self { project, scene, sample: sample.is_some(), reporter, nographics, profiler, profiler_gpu, play, no_activate, dap_port, screen_reader, disable_timestamp_query: args.iter().any(|arg| arg == "--no-gpu-timestamps") })
     }
 }
 
@@ -140,6 +145,15 @@ pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<P
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn native_play_requires_a_window_and_preserves_profiler_options() {
+        let args = ["--play", "--profiler-gpu", "--no-activate"].map(OsString::from);
+        assert_eq!(Startup::parse_capture(&args).err().unwrap().code, "InvalidArgument");
+        assert_eq!(Startup::parse(&["--play".into(), "--nographics".into()]).err().unwrap().code, "InvalidArgument");
+        let startup = Startup::parse(&args).unwrap();
+        assert!(startup.play && startup.profiler && startup.profiler_gpu && startup.no_activate);
+    }
 
     #[test]
     fn capture_preserves_default_and_standalone_scene_priority() {

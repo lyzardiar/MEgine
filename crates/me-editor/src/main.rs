@@ -334,6 +334,7 @@ struct NativeEditorRunner {
     last_frame_instant: Instant,
     last_present: Option<Instant>,
     startup_profiler: bool,
+    startup_play: bool,
     no_activate: bool,
     last_traced_redraw_end: Option<Instant>,
     slow_log: slow_frame::SlowLog,
@@ -450,6 +451,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         } else {
             self.editor_state.select_by_name(&mut self.app, "HeroSphere");
         }
+        if std::mem::take(&mut self.startup_play) { control_actions::handle_unity_command("PlayButton", &mut self.editor_state, &mut self.app, Some(&mut compositor.scene_renderer)); }
         if self.startup_profiler {
             control_actions::handle_unity_command("Win_Profiler", &mut self.editor_state, &mut self.app, Some(&mut compositor.scene_renderer));
         }
@@ -924,7 +926,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         }
         Some(options)
     } else { None };
-    let project_startup::Startup { project, scene: startup_scene, sample: startup_sample, mut reporter, nographics, profiler, profiler_gpu, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
+    let project_startup::Startup { project, scene: startup_scene, sample: startup_sample, mut reporter, nographics, profiler, profiler_gpu, play, no_activate, dap_port, screen_reader, disable_timestamp_query } = project_startup::Startup::parse(args)?;
     let standalone_startup_scene = project.is_none() && !startup_sample;
     let mut state = if nographics || external.is_some() { project_startup::editor_state(project) } else { project_startup::native_editor_state(project) };
     if let Some(options) = external {
@@ -968,6 +970,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         last_frame_instant: Instant::now(),
         last_present: None,
         startup_profiler: profiler,
+        startup_play: play,
         no_activate,
         last_traced_redraw_end: None,
         slow_log: slow_frame::SlowLog::default(),
