@@ -341,7 +341,9 @@ async function boot() {
         host.publish(ready);
 
         let complete = 0;
-        const deferred = manifest.files.filter((file) => file.vfs && !file.required && !extraPaths.has(file.path));
+        // Scene-local caches can be large. Only the selected scene needs them, even after startup.
+        const sceneCaches = new Set(manifest.scenes.flatMap(scene => scene.preload ?? []));
+        const deferred = manifest.files.filter((file) => file.vfs && !file.required && !extraPaths.has(file.path) && !sceneCaches.has(file.path));
         if (deferred.length) host.deferred(complete, deferred.length);
         void pool(deferred, 2, async (file, signal) => {
             try {

@@ -198,7 +198,7 @@ const optionalPaths = [meshCache, projectEnvironment, deferred + '.meta', deferr
 const appendScenePreload = ({ scenes }) => { scenes[1].preload = [meshCache, projectEnvironment]; };
 
 for (const embedded of [true, false]) {
-    test((embedded ? 'Single JS' : 'Directory') + ' stages only the selected scene preload before execution', { timeout: 2000 }, async () => {
+    test((embedded ? 'Single JS' : 'Directory') + ' reads scene-local caches only for the selected scene', { timeout: 2000 }, async () => {
         const sceneOverride = embedded ? deferred : deferred.replace(/bin$/, 'ron');
         for (const selected of [true, false]) {
             const run = rig(embedded, undefined, undefined, {
@@ -210,6 +210,12 @@ for (const embedded of [true, false]) {
                 const executed = run.events.indexOf('main-execute');
                 const stage = run.events.indexOf('stage:' + path);
                 const later = run.events.indexOf('deferred:' + path);
+                if (!selected && (path === meshCache || path === projectEnvironment)) {
+                    assert.equal(stage, -1, path);
+                    assert.equal(later, -1, path);
+                    assert(!run.reads.has(path), path);
+                    continue;
+                }
                 if (selected) {
                     assert(stage >= 0 && stage < executed, path);
                     assert.equal(later, -1, path);
