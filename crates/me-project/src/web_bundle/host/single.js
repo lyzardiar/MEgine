@@ -56,7 +56,7 @@ async function read(path, signal, expectedBytes) {
     // Read errors are reported by the inflater. Retain the pipe promise for cleanup.
     const piping = source.pipeTo(inflater.writable, { signal }).catch(() => {});
     const reader = inflater.readable.getReader();
-    const invalidLength = (actualBytes) => Object.assign(new RangeError('Embedded file length differs from the manifest'), { actualBytes });
+    const invalidLength = (detail) => Object.assign(new RangeError('Embedded file length differs from the manifest'), detail);
     let raw;
     let written = 0;
     let done = false;
@@ -66,12 +66,12 @@ async function read(path, signal, expectedBytes) {
             signal?.throwIfAborted();
             if (entry.done) { done = true; break; }
             const end = written + entry.value.length;
-            if (end > expectedBytes) throw invalidLength(end);
+            if (end > expectedBytes) throw invalidLength({ actualBytesAtLeast: end });
             raw ??= new Uint8Array(expectedBytes);
             raw.set(entry.value, written);
             written = end;
         }
-        if (written !== expectedBytes) throw invalidLength(written);
+        if (written !== expectedBytes) throw invalidLength({ actualBytes: written });
     } finally {
         if (!done) await reader.cancel(signal?.reason).catch(() => {});
         reader.releaseLock();

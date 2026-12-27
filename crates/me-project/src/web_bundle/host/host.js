@@ -99,6 +99,11 @@ async function fetchFile(file, signal) {
             type = response.headers.get('Content-Type');
         }
     } catch (error) {
+        if (embedded && byteCount(error?.actualBytesAtLeast)) {
+            throw problem('AssetIntegrityMismatch', 'asset_preload', 'Embedded data exceeds the declared length for ' + file.path, {
+                ...detail, expected_hash: file.blake3, expected_bytes: file.bytes, actual_bytes_at_least: error.actualBytesAtLeast,
+            });
+        }
         if (!embedded || !byteCount(error?.actualBytes)) throw problem('AssetMissing', 'asset_preload', String(error), detail);
         actualBytes = error.actualBytes;
     }

@@ -120,6 +120,7 @@ function rig(embedded, rejected, wrongLength, { sceneOverride, optionalPaths = [
             embedded: embedded ? { params: params.toString(), manifest, async read(path, signal, expectedBytes) {
                 assert(signal instanceof AbortSignal);
                 assert.equal(expectedBytes, payloads.get(path).length);
+                if (path === wrongLength?.overrun) throw Object.assign(new RangeError(), { actualBytesAtLeast: 16384 });
                 if (path === wrongLength) throw Object.assign(new RangeError(), { actualBytes: expectedBytes + 1 });
                 return read(path);
             }, signal: lifecycle.signal } : undefined,
@@ -295,6 +296,11 @@ test('embedded decoded length mismatch reports integrity details', { timeout: 20
     assert.equal(result.error_detail.expected_bytes, 4);
     assert.equal(result.error_detail.actual_bytes, 5);
     assert.equal(result.error_detail.actual_hash, 'length:5');
+    const overrun = await rig(true, undefined, { overrun: wasm }).done;
+    assert.equal(overrun.error_code, 'AssetIntegrityMismatch');
+    assert.equal(overrun.error_detail.expected_bytes, 4);
+    assert.equal(overrun.error_detail.actual_bytes_at_least, 16384);
+    assert(!('actual_bytes' in overrun.error_detail || 'actual_hash' in overrun.error_detail));
     assert.equal(run.urls.size, 0);
 });
 
@@ -377,7 +383,7 @@ test('single JS mounts a classic host and aborts its payload before removing the
     for (const path of ['chain', 'missing', 'loop', 'scene.mscene.bin', 'sky.environment.rgba16f']) {
         await assert.rejects(read(path, signal, raw.length), /Invalid embedded file reference/);
     }
-    await assert.rejects(read('file', signal, raw.length - 1), { actualBytes: raw.length });
+    await assert.rejects(read('file', signal, raw.length - 1), { actualBytesAtLeast: raw.length });
     await assert.rejects(read('file', signal, raw.length + 1), { actualBytes: raw.length });
     mounted.destroy();
     await ready;
