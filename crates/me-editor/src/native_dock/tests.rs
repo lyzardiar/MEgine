@@ -146,6 +146,37 @@ fn signed_position_is_saved_separately_from_hit_regions() {
 }
 
 #[test]
+fn primary_scale_change_keeps_tint_draft_and_apply_button_in_the_inspector_window() {
+    use crate::inspector_raw_image as raw;
+    use me_scene::{RectTransform, UiRawImage};
+
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_app(true);
+    let entity = app.world.spawn((RectTransform::default(), UiRawImage::default())).id();
+    state.select_entity(Some(entity), &app);
+    state.dock.main = DockNode::Tabs { tabs: vec![DockTab::new("scene_view", "Scene", false), DockTab::new("inspector", "Inspector", true)], active: 0 };
+    let wid = state.dock.float_existing_tab("r", 1, [-900., 160.], [600., 900.]).unwrap().0;
+    state.native_docks.test_region(wid, UiRect { x: physical_lane(1, 1.0), y: 0.0, width: 600.0, height: 900.0 });
+    assert!(raw::tint_command("OpenColor_UiRawImage", &mut state, &mut app));
+    let tint = [0.2, 0.4, 0.6, 1.0];
+    assert!(raw::stage_tint(&mut state, tint, [true; 4]));
+
+    events::update_primary_scale(&mut state, 1.5);
+    assert_eq!(state.open_menu, OpenMenu::ColorPicker);
+    assert_eq!(state.native_docks.popup_owner, Some(wid));
+    state.native_docks.regions[0].1.x = physical_lane(1, state.ui_scale_factor);
+    let host = state.native_docks.popup_rect(state.ui_scale_factor).unwrap();
+    let tree = workspace::build_live_editor_ui_tree(&mut app, &state, 1200.0, 720.0);
+    let apply = workspace::find_rect(&tree, "RawImageApplyTint").unwrap();
+    let (x, y) = (apply.x + apply.width / 2.0, apply.y + apply.height / 2.0);
+    assert!(host.contains(x, y));
+    assert_eq!(hover_name(&tree, x, y), "RawImageApplyTint");
+    assert_eq!(app.world.get::<UiRawImage>(entity).unwrap().tint, UiRawImage::default().tint);
+    assert!(raw::tint_command("RawImageApplyTint", &mut state, &mut app));
+    assert_eq!(app.world.get::<UiRawImage>(entity).unwrap().tint, tint);
+}
+
+#[test]
 fn native_host_keeps_primary_size_and_real_tab_hit_targets() {
     let mut state = EditorState::default();
     state.dock.main = DockNode::Tabs {

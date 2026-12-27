@@ -114,7 +114,7 @@ fn client_cursor(window: &Window) -> Option<PhysicalPosition<f64>> {
 
 const RESIZE_BAND: f64 = 5.0;
 
-fn update_primary_scale(state: &mut EditorState, scale_factor: f64) {
+pub(super) fn update_primary_scale(state: &mut EditorState, scale_factor: f64) {
     let scale = (scale_factor as f32).clamp(0.5, 4.0);
     if scale == state.ui_scale_factor { return; }
     state.ui_scale_factor = scale;
@@ -475,28 +475,6 @@ mod tests {
     use super::*;
     use crate::controls::EditorInputController;
     use me_ui::UiTree;
-
-    #[test]
-    fn primary_scale_change_preserves_pending_tint_in_its_dock() {
-        use crate::inspector_raw_image as raw;
-        use me_scene::{RectTransform, UiRawImage};
-
-        let mut state = EditorState::default();
-        let mut app = crate::build_editor_app(true);
-        let entity = app.world.spawn((RectTransform::default(), UiRawImage::default())).id();
-        state.select_entity(Some(entity), &app);
-        state.native_docks.test_region(1, region(1));
-        assert!(raw::tint_command("OpenColor_UiRawImage", &mut state, &mut app));
-        let tint = [0.2, 0.4, 0.6, 1.0];
-        assert!(raw::stage_tint(&mut state, tint, [true; 4]));
-
-        update_primary_scale(&mut state, 1.5);
-        assert_eq!(state.open_menu, OpenMenu::ColorPicker);
-        assert_eq!(state.native_docks.popup_owner, Some(1));
-        assert_eq!(app.world.get::<UiRawImage>(entity).unwrap().tint, UiRawImage::default().tint);
-        assert!(raw::finish_tint(&mut state, &mut app, true));
-        assert_eq!(app.world.get::<UiRawImage>(entity).unwrap().tint, tint);
-    }
 
     #[test]
     fn primary_scale_change_dismisses_stale_native_popup() {
