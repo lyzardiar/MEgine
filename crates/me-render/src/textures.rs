@@ -263,12 +263,22 @@ impl MaterialTextureBank {
     }
 
     pub(crate) fn upload_project_texture_prepared(&mut self, gpu: &GpuDevice, normal: bool, digest: [u8; 32], mips: &[u8]) -> Result<u32, String> {
-        let (slot, size, role) = if normal { (1, self.normal_size, "Normal") } else { (0, self.albedo_size, "Base") };
+        self.upload_project_texture_prepared_slot(gpu, usize::from(normal), digest, mips)
+    }
+
+    pub(crate) fn upload_project_texture_prepared_slot(&mut self, gpu: &GpuDevice, slot: usize, digest: [u8; 32], mips: &[u8]) -> Result<u32, String> {
+        let (size, role, upload): (u32, &str, fn(&mut Self, &GpuDevice, &[u8]) -> u32) = match slot {
+            0 => (self.albedo_size, "Base", Self::upload_albedo_prepared),
+            1 => (self.normal_size, "Normal", Self::upload_normal_prepared),
+            2 => (self.orm_size, "ORM", Self::upload_orm_prepared),
+            3 => (self.emissive_size, "Emissive", Self::upload_emissive_prepared),
+            _ => return Err("Invalid material texture slot".into()),
+        };
         if mips.len() != prepared_mip_chain_byte_len(size) {
             return Err(format!("Invalid {role} map mip chain ({size}×{size}, {} bytes)", mips.len()));
         }
         if let Some(layer) = self.project_texture_layer_slot(slot, digest) { return Ok(layer); }
-        let layer = if normal { self.upload_normal_prepared(gpu, mips) } else { self.upload_albedo_prepared(gpu, mips) };
+        let layer = upload(self, gpu, mips);
         if layer == 0 { return Err(format!("{role} map texture array is full")); }
         self.project_layers[slot].insert(digest, layer);
         Ok(layer)

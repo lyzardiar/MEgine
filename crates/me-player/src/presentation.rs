@@ -125,7 +125,7 @@ impl Presentation {
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
         let mut mesh_textures = MeshTextureBindings::default();
-        mesh_textures.sync(&mut app.world, &mut renderer, project)?;
+        mesh_textures.sync_startup(&mut app.world, &mut renderer, project)?;
         refresh_extracted_mesh_textures(&mut app.world);
         let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);

@@ -438,6 +438,53 @@ fn shared_sprite_player_startup_rejects_missing_root_before_presentation() {
 }
 
 #[test]
+fn player_mesh_textures_publish_a_complete_startup_batch_after_repair() {
+    use me_render::MeshRenderer;
+    use me_scene::{MeshTextureRef, MeshTextureRefs};
+
+    let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = project.path();
+    fs::create_dir_all(root.join("assets")).unwrap();
+    let mut world = me_ecs::World::new();
+    let mut entities = Vec::new();
+    for i in 0u8..10 {
+        let path = format!("assets/map-{i}.png");
+        let reference = MeshTextureRef { guid: None, path: path.clone() };
+        let refs = MeshTextureRefs { base: Some(reference.clone()), normal: Some(reference.clone()), orm: Some(reference.clone()), emission: Some(reference) };
+        let entity = world.spawn((MeshRenderer::default(), refs)).id();
+        // Two names resolve to the same pixels and content digest.
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([i % 9, 95, 128, 230])).save(root.join(&path)).unwrap();
+        entities.push((entity, path));
+    }
+    let broken = root.join(&entities[5].1);
+    let saved = fs::read(&broken).unwrap();
+    fs::write(&broken, &saved[..saved.len() / 2]).unwrap();
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::with_project_startup(gpu, HEADLESS_FORMAT, None);
+    renderer.configure_textures_for_scene([10; 4], (8, 4, 2, 1));
+    let capacity = renderer.remaining_material_texture_layers();
+    let mut bindings = MeshTextureBindings::default();
+    let layers = |world: &me_ecs::World, entity| {
+        let mesh = world.get::<MeshRenderer>(entity).unwrap();
+        [mesh.albedo_tex, mesh.normal_tex, mesh.orm_tex, mesh.emissive_tex]
+    };
+    let error = bindings.sync_startup(&mut world, &mut renderer, root).unwrap_err();
+    assert!(error.contains("Base Map 'assets/map-5.png'"), "{error}");
+    assert!(entities.iter().all(|&(entity, _)| layers(&world, entity) == [0; 4]));
+    fs::write(&broken, saved).unwrap();
+    bindings.sync_startup(&mut world, &mut renderer, root).unwrap();
+    assert_eq!(renderer.remaining_material_texture_layers(), capacity.map(|n| n - 9));
+    for (entity, path) in &entities {
+        let digest = *blake3::hash(&fs::read(root.join(path)).unwrap()).as_bytes();
+        for (slot, layer) in layers(&world, *entity).into_iter().enumerate() {
+            assert_ne!(layer, 0);
+            assert_eq!(renderer.project_texture_digest(slot, layer), Some(digest));
+        }
+    }
+    assert_eq!(layers(&world, entities[0].0), layers(&world, entities[9].0));
+}
+
+#[test]
 fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     use me_ecs::{LocalTransform, WorldTransform};
     use me_render::MeshRenderer;

@@ -7,6 +7,9 @@ use me_ecs::{Entity, World};
 use me_render::{MeshRenderer, SceneRenderer};
 use std::{collections::HashMap, path::{Path, PathBuf}};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+pub(crate) mod startup;
+
 fn rows(world: &World) -> Option<impl Iterator<Item = (Entity, &MeshTextureRefs, &MeshRenderer)>> {
     let refs_id = world.component_id::<MeshTextureRefs>()?;
     let mesh_id = world.component_id::<MeshRenderer>()?;
@@ -57,6 +60,49 @@ pub fn upload_slot(renderer: &mut SceneRenderer, source: &Source, map: MaterialM
 }
 
 type Layers = HashMap<MeshTextureRef, [u32; 4]>;
+type Request = (MeshTextureRef, ([bool; 4], Entity));
+type Missing = HashMap<MeshTextureRef, ([bool; 4], Entity)>;
+type Pending = Vec<(MeshTextureRef, [u32; 4])>;
+
+struct LoadedRequest {
+    reference: MeshTextureRef,
+    requested: [bool; 4],
+    entity: Entity,
+    source: Source,
+    slots: [u32; 4],
+}
+
+impl LoadedRequest {
+    fn load(index: &Index, previous: Option<&Layers>, (reference, (requested, entity)): Request) -> Result<Self, String> {
+        let source = index.resolve(reference.guid, &reference.path).map_err(|e|
+            format!("MeshRenderer {entity:?} texture '{}': {e}", reference.path))?;
+        let slots = previous.and_then(|layers| layers.get(&reference)).copied().unwrap_or_default();
+        Ok(Self { reference, requested, entity, source, slots })
+    }
+
+    fn upload(mut self, mut upload: impl FnMut(&Source, MaterialMap) -> Result<u32, String>) -> Result<(MeshTextureRef, [u32; 4]), String> {
+        let labels = ["Base Map", "Normal Map", "ORM Map", "Emission Map"];
+        for (channel, required) in self.requested.into_iter().enumerate() {
+            if !required { continue; }
+            let map = MaterialMap::ALL[channel];
+            self.slots[channel] = upload(&self.source, map).map_err(|e|
+                format!("MeshRenderer {:?} {} '{}': {e}", self.entity, labels[channel], self.source.path))?;
+        }
+        Ok((self.reference, self.slots))
+    }
+}
+
+fn load_requests(renderer: &mut SceneRenderer, index: &Index, previous: Option<&Layers>, missing: Missing, _startup: bool) -> Result<Pending, String> {
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+    if _startup && missing.len() >= startup::BATCH && let Some(workers) = startup::workers() {
+        return startup::prepare(renderer, index, previous, missing, workers);
+    }
+    let mut pending = Vec::with_capacity(missing.len());
+    for request in missing {
+        pending.push(LoadedRequest::load(index, previous, request)?.upload(|source, map| upload_slot(renderer, source, map))?);
+    }
+    Ok(pending)
+}
 
 #[derive(Default, Clone)]
 pub struct Bindings {
@@ -70,10 +116,10 @@ impl Bindings {
         self.generation == Some(generation) && self.project == project
     }
 
-    fn prepare(&mut self, world: &World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>) -> Result<(), String> {
+    fn prepare(&mut self, world: &World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>, startup: bool) -> Result<(), String> {
         let generation = renderer.project_texture_generation();
         let reuse = self.is_current(project, generation);
-        let mut missing = HashMap::<MeshTextureRef, ([bool; 4], Entity)>::new();
+        let mut missing = Missing::new();
         visit(world, |entity, refs, _| {
             for map in MaterialMap::ALL {
                 let Some(key) = refs.get_map(map) else { continue };
@@ -89,20 +135,7 @@ impl Bindings {
         }
         let disk;
         let index = if let Some(index) = index { index } else { disk = Index::scan(project)?; &disk };
-        let mut pending = Vec::with_capacity(missing.len());
-        let labels = ["Base Map", "Normal Map", "ORM Map", "Emission Map"];
-        for (reference, (requested, entity)) in missing {
-            let source = index.resolve(reference.guid, &reference.path).map_err(|e|
-                format!("MeshRenderer {entity:?} texture '{}': {e}", reference.path))?;
-            let mut slots = if reuse { self.layers.get(&reference).copied().unwrap_or_default() } else { [0; 4] };
-            for (channel, required) in requested.into_iter().enumerate() {
-                if !required { continue; }
-                let map = MaterialMap::ALL[channel];
-                slots[channel] = upload_slot(renderer, &source, map)
-                    .map_err(|e| format!("MeshRenderer {entity:?} {} '{}': {e}", labels[channel], source.path))?;
-            }
-            pending.push((reference, slots));
-        }
+        let pending = load_requests(renderer, index, reuse.then_some(&self.layers), missing, startup)?;
         // Don't publish only one channel of a material when a sibling failed to load.
         if !reuse { self.layers.clear(); }
         self.layers.extend(pending);
@@ -112,7 +145,7 @@ impl Bindings {
     }
 
     pub fn stage(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path) -> Result<(), String> {
-        self.prepare(world, renderer, project, None)
+        self.prepare(world, renderer, project, None, false)
     }
 
     /// Called only after a successful stage. Entity IDs can differ in a scratch
@@ -147,20 +180,25 @@ impl Bindings {
         true
     }
 
-    fn sync_with(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>) -> Result<(), String> {
+    fn sync_with(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path, index: Option<&Index>, startup: bool) -> Result<(), String> {
         if self.is_current(project, renderer.project_texture_generation()) && self.apply_layers(world, true) { return Ok(()); }
-        self.prepare(world, renderer, project, index)?;
+        self.prepare(world, renderer, project, index, startup)?;
         self.apply(world);
         Ok(())
     }
 
     pub fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path) -> Result<(), String> {
-        self.sync_with(world, renderer, project, None)
+        self.sync_with(world, renderer, project, None, false)
+    }
+
+    /// Bind the initial desktop scene with bounded CPU preparation before publishing layers.
+    pub fn sync_startup(&mut self, world: &mut World, renderer: &mut SceneRenderer, project: &Path) -> Result<(), String> {
+        self.sync_with(world, renderer, project, None, true)
     }
 
     /// Mounted packages must never fall back to the developer's source directory.
     pub fn sync_index(&mut self, world: &mut World, renderer: &mut SceneRenderer, index: &Index) -> Result<(), String> {
-        self.sync_with(world, renderer, Path::new(""), Some(index))
+        self.sync_with(world, renderer, Path::new(""), Some(index), false)
     }
 }
 

@@ -9,7 +9,7 @@ fn project_texture_layers_share_capacity_without_overwriting_legacy_or_gltf() {
     let mut renderer = SceneRenderer::new(gpu.clone(), format);
     let initial = renderer.project_texture_generation();
     // Keep the real array and upload path while making capacity tests inexpensive.
-    renderer.configure_textures_for_scene([0; 4], (4, 4, 4, 4));
+    renderer.configure_textures_for_scene([0; 4], (4, 8, 2, 1));
     let configured = renderer.project_texture_generation();
     assert_ne!(configured, initial);
 
@@ -43,28 +43,62 @@ fn project_texture_layers_share_capacity_without_overwriting_legacy_or_gltf() {
     assert_eq!(renderer.textures.albedo_max_alpha[model as usize], 255);
     assert_eq!(renderer.textures.albedo_max_alpha[albedo as usize], 23);
 
-    for (role, first, limit, resident) in [
-        (false, renderer.textures.albedo_count(), renderer.textures.albedo_max_layers, albedo),
-        (true, renderer.textures.normal_count(), renderer.textures.normal_max_layers, normal),
-    ] {
-        for layer in first..limit {
-            let mut next_digest = [0; 32];
-            next_digest[..4].copy_from_slice(&layer.to_le_bytes());
-            assert_eq!(renderer.upload_project_texture(role, next_digest, 1, 1, &rgba).unwrap(), layer);
+    let prepared_digest = [8; 32];
+    let rgba_digest = [9; 32];
+    let capacity = renderer.remaining_material_texture_layers();
+    assert_eq!(renderer.upload_project_texture_prepared_slot(4, prepared_digest, &mips).unwrap_err(), "Invalid material texture slot");
+    assert_eq!(renderer.remaining_material_texture_layers(), capacity);
+
+    let pixels = [128, 129, 255, 23, 211, 90, 188, 151];
+    for (slot, (size, srgb, is_normal, role)) in [(4, true, false, "Base"), (8, false, true, "Normal"), (2, false, false, "ORM"), (1, true, false, "Emissive")].into_iter().enumerate() {
+        let mips = crate::textures::prepare_texture_mips_rgba(2, 1, &pixels, size, srgb, is_normal);
+        let mut oversized = mips.clone();
+        oversized.extend_from_slice(&[0; 4]);
+        let capacity = renderer.remaining_material_texture_layers();
+        for invalid in [&mips[..mips.len() - 4], oversized.as_slice()] {
+            let error = renderer.upload_project_texture_prepared_slot(slot, prepared_digest, invalid).unwrap_err();
+            assert!(error.contains(&format!("Invalid {role} map mip chain")));
         }
-        let error = renderer.upload_project_texture(role, [255; 32], 1, 1, &rgba).unwrap_err();
-        assert!(error.contains("texture array is full"));
-        assert_eq!(renderer.project_texture_layer(role, [255; 32]), None);
-        assert_eq!(renderer.upload_project_texture(role, digest, 1, 1, &rgba).unwrap(), resident);
+        assert_eq!(renderer.project_texture_layer_slot(slot, prepared_digest), None);
+        assert_eq!(renderer.remaining_material_texture_layers(), capacity);
+
+        let prepared = renderer.upload_project_texture_prepared_slot(slot, prepared_digest, &mips).unwrap();
+        assert_eq!(renderer.upload_project_texture_slot(slot, prepared_digest, 2, 1, &pixels).unwrap(), prepared);
+        assert_eq!(renderer.project_texture_digest(slot, prepared), Some(prepared_digest));
+        let decoded = renderer.upload_project_texture_slot(slot, rgba_digest, 2, 1, &pixels).unwrap();
+        assert_eq!(decoded, prepared + 1);
+        assert_eq!(renderer.upload_project_texture_prepared_slot(slot, rgba_digest, &mips).unwrap(), decoded);
+        assert!(renderer.upload_project_texture_prepared_slot(slot, rgba_digest, &[]).is_err());
+        let mut expected = capacity;
+        expected[slot] -= 2;
+        assert_eq!(renderer.remaining_material_texture_layers(), expected);
+        if slot == 0 {
+            assert_eq!(renderer.textures.albedo_max_alpha[prepared as usize], renderer.textures.albedo_max_alpha[decoded as usize]);
+            let alpha = &renderer.textures.albedo_pick_alpha;
+            assert!(alpha[prepared as usize].is_some());
+            assert_eq!(alpha[prepared as usize], alpha[decoded as usize]);
+        }
+
+        for i in 0..expected[slot] {
+            let mut next_digest = [0; 32];
+            next_digest[..4].copy_from_slice(&i.to_le_bytes());
+            assert_eq!(renderer.upload_project_texture_prepared_slot(slot, next_digest, &mips).unwrap(), decoded + 1 + i);
+        }
+        let error = renderer.upload_project_texture_prepared_slot(slot, [255; 32], &mips).unwrap_err();
+        assert_eq!(error, format!("{role} map texture array is full"));
+        assert_eq!(renderer.upload_project_texture_slot(slot, [255; 32], 2, 1, &pixels).unwrap_err(), error);
+        assert_eq!(renderer.project_texture_layer_slot(slot, [255; 32]), None);
+        assert_eq!(renderer.upload_project_texture_prepared_slot(slot, prepared_digest, &mips).unwrap(), prepared);
     }
     assert_eq!(renderer.project_texture_generation(), configured);
     assert_eq!(renderer.model_materials.resolve(0, MODEL_SOURCE_ALBEDO as f32), model as f32);
     assert_eq!(renderer.textures.albedo_max_alpha[albedo as usize], 23);
 
     // A reset with identical dimensions can reuse every numeric layer for different content.
-    renderer.configure_textures_for_scene([0; 4], (4, 4, 4, 4));
+    renderer.configure_textures_for_scene([0; 4], (4, 8, 2, 1));
     let reconfigured = renderer.project_texture_generation();
     assert_ne!(reconfigured, configured);
+    for slot in 0..4 { assert_eq!(renderer.project_texture_layer_slot(slot, prepared_digest), None); }
     assert_eq!(renderer.project_texture_layer(false, digest), None);
     assert_eq!(renderer.project_texture_layer(true, digest), None);
     assert_eq!(renderer.model_materials.resolve(0, MODEL_SOURCE_ALBEDO as f32), 0.0);

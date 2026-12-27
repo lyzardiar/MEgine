@@ -1,16 +1,9 @@
 //! Prepare small PNG maps in bounded batches, then publish in world traversal order.
 use super::{MaterialMap, MaterialMaps, MeshRenderer, ProjectTextures, SceneRenderer, Source, TextureReference, World, locate_source, upload};
-use image::{ImageFormat, ImageReader};
+use crate::mesh_textures::runtime::startup::{BATCH, MAX_BYTES, MAX_MIP_SIZE, for_each_job, png_reader, small_png, workers};
 use me_asset::mesh_texture::{Source as Selected, read_selected};
 use me_render::prepare_texture_mips_rgba;
-use std::{collections::HashSet, fs::File, io::{Cursor, Read}, path::Path, thread};
-
-const BATCH: usize = 8;
-const MAX_WORKERS: usize = 4;
-const MAX_BYTES: u64 = 8 << 20;
-const MAX_EDGE: u32 = 4096;
-const MAX_PIXELS: u64 = 4 << 20;
-const MAX_MIP_SIZE: u32 = 1024;
+use std::{collections::HashSet, fs::File, io::Read, path::Path};
 
 type Digest = [u8; 32];
 type Request<'a> = (MaterialMap, &'a TextureReference);
@@ -75,23 +68,13 @@ fn stage_job(project: &Path, source: &Source, map: MaterialMap, size: u32, rende
 
 fn prepare_mips(encoded: Encoded, map: MaterialMap, size: u32) -> Option<Prepared> {
     let bytes = match &encoded { Encoded::Selected(source) => source.bytes.as_slice(), Encoded::Png(bytes) => bytes.as_slice() };
-    let reader = || {
-        let mut reader = ImageReader::with_format(Cursor::new(bytes), ImageFormat::Png);
-        let mut limits = image::Limits::default();
-        limits.max_image_width = Some(MAX_EDGE);
-        limits.max_image_height = Some(MAX_EDGE);
-        limits.max_alloc = Some(64 << 20);
-        reader.limits(limits);
-        reader
-    };
-    let (w, h) = reader().into_dimensions().ok()?;
-    if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS { return None; }
+    if !small_png(bytes) { return None; }
     let (digest, rgba) = match &encoded {
         Encoded::Selected(source) => match source.decode() {
             Ok(rgba) => (Some(source.digest), rgba),
             Err(error) => return Some(Prepared::DecodeError(source.digest, error)),
         },
-        Encoded::Png(_) => (None, reader().decode().ok()?.into_rgba8()),
+        Encoded::Png(_) => (None, png_reader(bytes).decode().ok()?.into_rgba8()),
     };
     let srgb = matches!(map, MaterialMap::Base | MaterialMap::Emission);
     let mips = prepare_texture_mips_rgba(rgba.width(), rgba.height(), rgba.as_raw(), size, srgb, map == MaterialMap::Normal);
@@ -100,20 +83,8 @@ fn prepare_mips(encoded: Encoded, map: MaterialMap, size: u32) -> Option<Prepare
 
 fn prepare_jobs(jobs: &mut [Option<Job>], sizes: [u32; 4], workers: usize) {
     let mut pending: Vec<_> = jobs.iter_mut().flatten().filter(|job| job.encoded.is_some()).collect();
-    if pending.is_empty() { return; }
-    let chunk_size = pending.len().div_ceil(workers);
-    let run = |chunk: &mut [&mut Job]| {
-        for job in chunk {
-            job.output = job.encoded.take().and_then(|encoded| prepare_mips(encoded, job.map, sizes[job.map.slot()]));
-        }
-    };
-    thread::scope(|scope| {
-        let (first, rest) = pending.split_at_mut(chunk_size);
-        for chunk in rest.chunks_mut(chunk_size) {
-            // An unstarted chunk keeps its original upload path.
-            let _ = thread::Builder::new().spawn_scoped(scope, move || run(chunk));
-        }
-        run(first);
+    for_each_job(&mut pending, workers, |job| {
+        job.output = job.encoded.take().and_then(|encoded| prepare_mips(encoded, job.map, sizes[job.map.slot()]));
     });
 }
 
@@ -135,8 +106,7 @@ fn publish(renderer: &mut SceneRenderer, project: &Path, source: &Source, map: M
 }
 
 pub(super) fn prepare(state: &mut ProjectTextures, world: &mut World, project: &Path, renderer: &mut SceneRenderer, warnings: &mut Vec<String>) {
-    let workers = thread::available_parallelism().map_or(1, |n| n.get().min(MAX_WORKERS));
-    if workers < 2 { return; }
+    let Some(workers) = workers() else { return; };
     let mut query = world.query::<(&MaterialMaps, &mut MeshRenderer)>();
     let requests = ordered_requests(query.iter(world).map(|(maps, _)| maps));
     if requests.len() < BATCH { return; }

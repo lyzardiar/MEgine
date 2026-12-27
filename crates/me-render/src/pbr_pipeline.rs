@@ -721,6 +721,12 @@ impl SceneRenderer {
         self.textures.upload_project_texture_slot(&self.gpu, slot, digest, width, height, rgba)
     }
 
+    /// Publish a full RGBA8 mip chain prepared for the slot's current dimensions and map role.
+    /// Slots are ordered Base, Normal, ORM and Emission.
+    pub fn upload_project_texture_prepared_slot(&mut self, slot: usize, digest: [u8; 32], mips: &[u8]) -> Result<u32, String> {
+        self.textures.upload_project_texture_prepared_slot(&self.gpu, slot, digest, mips)
+    }
+
     /// Identity of the resources used by one ordinary, non-skinned preview.
     /// Mesh IDs and material array layers are append-only until a bank reset,
     /// which also advances project_texture_generation. HDR uploads are in-place.
