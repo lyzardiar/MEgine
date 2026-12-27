@@ -119,8 +119,34 @@ opt-level = 2
 opt-level = 2
 [profile.dev.package.me-gpu]
 opt-level = 2
+# Shader validation, draw recording and surface submission are on the native frame path.
+[profile.dev.package.naga]
+opt-level = 2
+[profile.dev.package.wgpu-core]
+opt-level = 2
+[profile.dev.package.wgpu-hal]
+opt-level = 2
+[profile.dev.package.wgpu]
+opt-level = 2
+# Fixed-step simulation and scene snapshots also run in the editor's Play mode.
+[profile.dev.package.bevy_ecs]
+opt-level = 2
+[profile.dev.package.rapier3d]
+opt-level = 2
+[profile.dev.package.ron]
+opt-level = 2
+[profile.dev.package.me-ecs]
+opt-level = 1
+[profile.dev.package.me-anim]
+opt-level = 1
+[profile.dev.package.me-physics]
+opt-level = 1
+[profile.dev.package.me-script]
+opt-level = 1
+[profile.dev.package.me-scene]
+opt-level = 1
 # Keep the JS interpreter and its value conversions fast in native Play.
-# Application Rust code, debug checks and script watchdog limits stay unchanged.
+# Keep debug checks, source line tables and script watchdog limits.
 [profile.dev.package.rquickjs-sys]
 opt-level = 2
 [profile.dev.package.rquickjs-core]
@@ -128,6 +154,14 @@ opt-level = 2
 # Optimize hot UI layout and painting without optimizing the whole editor.
 [profile.dev.package.me-ui]
 opt-level = 1
+[profile.dev.package.me-ui-bridge]
+opt-level = 1
+[profile.dev.package.cosmic-text]
+opt-level = 2
+[profile.dev.package.swash]
+opt-level = 2
+[profile.dev.package.harfrust]
+opt-level = 2
 [profile.dev.package.taffy]
 opt-level = 2
 [profile.dev.package.image]
