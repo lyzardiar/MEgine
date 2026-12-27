@@ -1,5 +1,5 @@
 use super::*;
-use crate::pbr_resources::{LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, ShadowPassUniform};
+use crate::pbr_resources::{ForwardMode, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, ShadowPassUniform};
 
 const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
 const FORWARD_BINDINGS: &[&str] = &[
@@ -252,7 +252,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             (Some(hm), Some(dm)) => Some((ctx.view(hm).expect("hdr msaa view"), ctx.view(dm).expect("depth msaa view"))),
             _ => None,
         };
-        let msaa_pipes = msaa_views.is_some().then(|| self.pipelines.msaa4x_pipelines(ctx.gpu));
+        let msaa = msaa_views.is_some();
         let bg = crate::pbr_pipeline::PbrBindGroupCache::forward(
             &self.bind_group_cache,
             ctx.gpu,
@@ -344,22 +344,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
                 let mut current = None;
                 let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent)
-                    .then_some(u8::from(p.double_sided) | (u8::from(msaa_pipes.is_some() && p.alpha_cutout) << 1));
+                    .then_some(ForwardMode::opaque(p.double_sided, msaa && p.alpha_cutout));
                 for (pkt, count, mode) in mesh_runs(&self.draws, variant) {
                     let skinned = pkt.skin_mesh.is_some();
-                    let variants = if let Some(msaa) = msaa_pipes {
-                        match mode {
-                            3 => &msaa.pbr_cutout_a2c_pipeline[1],
-                            2 => &msaa.pbr_cutout_a2c_pipeline[0],
-                            1 => &msaa.pbr_double_sided_pipeline,
-                            _ => &msaa.pbr_pipeline,
-                        }
-                    } else if mode == 1 {
-                        &self.pipelines.pbr_double_sided_pipeline
-                    } else {
-                        &self.pipelines.pbr_pipeline
-                    };
-                    let pipeline = &variants[usize::from(skinned)];
+                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned);
                     if current != Some((mode, skinned)) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some((mode, skinned));
@@ -383,8 +371,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
-                    let variants = msaa_pipes.map_or(&self.pipelines.pbr_transparent_pipeline, |m| &m.pbr_transparent_pipeline);
-                    let pipeline = &variants[usize::from(skinned)];
+                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, ForwardMode::Transparent, skinned);
                     if current != Some(skinned) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(skinned);
@@ -412,8 +399,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
-                    let variants = msaa_pipes.map_or(&self.pipelines.wire_pipeline, |m| &m.wire_pipeline);
-                    let pipeline = &variants[usize::from(skinned)];
+                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, ForwardMode::Wire, skinned);
                     if current != Some(skinned) {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(skinned);
@@ -435,11 +421,12 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
 
         // Resolve 4x MSAA depth into single-sample main_depth before end_pass so SSAO, editor
         // overlays, and Frame Debugger depth previews all read resolved single-sample depth.
-        if let (Some((_, depth_ms_view)), Some(msaa)) = (msaa_views, msaa_pipes) {
+        if let Some((_, depth_ms_view)) = msaa_views {
+            let resolve = self.pipelines.depth_resolve(ctx.gpu);
             let resolve_bg = crate::pbr_pipeline::PbrBindGroupCache::depth_resolve(
                 &self.bind_group_cache,
                 ctx.gpu,
-                &msaa.depth_resolve_bgl,
+                &resolve.depth_resolve_bgl,
                 depth_ms_view,
             );
             let mut rpass = ctx.encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -454,7 +441,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            rpass.set_pipeline(&msaa.depth_resolve_pipeline.raw);
+            rpass.set_pipeline(&resolve.depth_resolve_pipeline.raw);
             rpass.set_bind_group(0, &resolve_bg, &[]);
             rpass.draw(0..3, 0..1);
         }

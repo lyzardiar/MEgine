@@ -1,8 +1,11 @@
 //! Shared GPU pipelines, uniform/storage buffers, samplers, and 8-layer local shadow depth array
 //! for `SceneRenderer`.
 
+mod forward;
 mod msaa;
-pub(crate) use msaa::Msaa4xPipelines;
+pub(crate) use forward::ForwardMode;
+use forward::ForwardPipelines;
+use msaa::DepthResolve;
 
 use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use crate::passes::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
@@ -201,12 +204,9 @@ pub(crate) struct SharedPipelines {
     shadow_pl: wgpu::PipelineLayout,
     shadow_shader: wgpu::ShaderModule,
     directional_shadow_depth_pipeline: std::sync::OnceLock<DebugPipeline>,
-    pub(crate) pbr_pipeline: [DebugPipeline; 2],
-    pub(crate) pbr_double_sided_pipeline: [DebugPipeline; 2],
-    pub(crate) pbr_transparent_pipeline: [DebugPipeline; 2],
-    pub(crate) wire_pipeline: [DebugPipeline; 2],
+    pub(crate) forward: ForwardPipelines,
     overdraw_pipelines: std::sync::OnceLock<[[DebugPipeline; 2]; 2]>,
-    msaa4x: std::sync::OnceLock<Msaa4xPipelines>,
+    depth_resolve: std::sync::OnceLock<DepthResolve>,
     pub(crate) ssao_pipeline: DebugPipeline,
     pub(crate) ssao_blur_pipeline: DebugPipeline,
     pub(crate) bloom_prefilter_pipeline: DebugPipeline,
@@ -285,8 +285,8 @@ impl SharedPipelines {
         self.directional_shadow_depth_pipeline.get().is_some()
     }
 
-    pub(crate) fn msaa4x_pipelines(&self, gpu: &GpuDevice) -> &Msaa4xPipelines {
-        self.msaa4x.get_or_init(|| Msaa4xPipelines::new(gpu, &self.pbr_bgl, pbr_forward_wgsl(gpu.caps.backend)))
+    pub(crate) fn depth_resolve(&self, gpu: &GpuDevice) -> &DepthResolve {
+        self.depth_resolve.get_or_init(|| DepthResolve::new(gpu))
     }
 
     pub(crate) fn overdraw_pipelines(&self, gpu: &GpuDevice) -> &[[DebugPipeline; 2]; 2] {
@@ -354,10 +354,6 @@ impl SharedPipelines {
         let shadow_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-shadow"),
             source: wgpu::ShaderSource::Wgsl(SHADOW_WGSL.into()),
-        });
-        let pbr_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
-            label: Some("me-render-pbr"),
-            source: wgpu::ShaderSource::Wgsl(pbr_forward_wgsl(gpu.caps.backend).into()),
         });
         let post_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-bloom-ssao"),
@@ -449,91 +445,7 @@ impl SharedPipelines {
             make_shadow_pipe("me-render-shadow-skinned-2s-pipe", None, true),
         ];
 
-        let pbr_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("me-render-pbr-pl"),
-            bind_group_layouts: &[Some(&pbr_bgl)],
-            immediate_size: 0,
-        });
-        let make_pbr_pipe = |label: &'static str, cull_mode: Option<wgpu::Face>, blend: Option<wgpu::BlendState>, depth_write: bool, skinned: bool| {
-            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: Some(&pbr_pl),
-                vertex: wgpu::VertexState {
-                    module: &pbr_shader,
-                    entry_point: Some(if skinned { "vs_main_skinned" } else { "vs_main" }),
-                    compilation_options: Default::default(),
-                    buffers: mesh_vertex_layouts(skinned),
-                },
-                primitive: wgpu::PrimitiveState { cull_mode, ..Default::default() },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: wgpu::TextureFormat::Depth32Float,
-                    depth_write_enabled: Some(depth_write),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &pbr_shader,
-                    entry_point: Some("fs_main"),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: wgpu::TextureFormat::Rgba16Float,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
-        let pbr_pipeline = [
-            make_pbr_pipe("me-render-pbr-pipe", Some(wgpu::Face::Back), None, true, false),
-            make_pbr_pipe("me-render-pbr-skinned-pipe", Some(wgpu::Face::Back), None, true, true),
-        ];
-        let pbr_double_sided_pipeline = [
-            make_pbr_pipe("me-render-pbr-2s-pipe", None, None, true, false),
-            make_pbr_pipe("me-render-pbr-skinned-2s-pipe", None, None, true, true),
-        ];
-        let blend = Some(wgpu::BlendState::ALPHA_BLENDING);
-        let pbr_transparent_pipeline = [
-            make_pbr_pipe("me-render-pbr-trans-pipe", None, blend, false, false),
-            make_pbr_pipe("me-render-pbr-skinned-trans-pipe", None, blend, false, true),
-        ];
-
-        let make_wire_pipe = |label, skinned| DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-            label: None,
-            layout: Some(&pbr_pl),
-            vertex: wgpu::VertexState {
-                module: &pbr_shader,
-                entry_point: Some(if skinned { "vs_wire_skinned" } else { "vs_wire" }),
-                compilation_options: Default::default(),
-                buffers: mesh_vertex_layouts(skinned),
-            },
-            primitive: wgpu::PrimitiveState { topology: wgpu::PrimitiveTopology::LineList, ..Default::default() },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: wgpu::TextureFormat::Depth32Float,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(wgpu::CompareFunction::LessEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: Default::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &pbr_shader,
-                entry_point: Some("fs_wire"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: wgpu::TextureFormat::Rgba16Float,
-                    blend: Some(wgpu::BlendState::ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
-        let wire_pipeline = [make_wire_pipe("me-render-wire-pipe", false), make_wire_pipe("me-render-wire-skinned-pipe", true)];
-
+        let forward = ForwardPipelines::new(gpu, &pbr_bgl);
         let post_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-post-pl"),
             bind_group_layouts: &[Some(&post_tex_bgl)],
@@ -653,11 +565,10 @@ impl SharedPipelines {
             shadow_pipeline, shadow_double_sided_pipeline,
             shadow_clear_pipeline: std::sync::OnceLock::new(),
             point_shadow_pipelines: Default::default(), shadow_pl, shadow_shader,
-            pbr_pipeline, pbr_double_sided_pipeline, pbr_transparent_pipeline,
-            wire_pipeline, ssao_pipeline, ssao_blur_pipeline,
+            forward, ssao_pipeline, ssao_blur_pipeline,
             directional_shadow_depth_pipeline: std::sync::OnceLock::new(),
             overdraw_pipelines: std::sync::OnceLock::new(),
-            msaa4x: std::sync::OnceLock::new(),
+            depth_resolve: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
             tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,

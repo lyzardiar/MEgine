@@ -28,8 +28,13 @@ impl DebugPipeline {
         desc.label = Some(label);
         let depth = desc.depth_stencil.as_ref();
         let blend = desc.fragment.as_ref().and_then(|fs| fs.targets.first()?.as_ref()?.blend);
+        let started = tracing::enabled!(target: "me_render::pipeline", tracing::Level::TRACE).then(Instant::now);
+        let raw = gpu.device.create_render_pipeline(&desc);
+        if let Some(started) = started {
+            tracing::trace!(target: "me_render::pipeline", label, samples = desc.multisample.count, elapsed_ms = started.elapsed().as_secs_f64() * 1000.0, "created render pipeline");
+        }
         Self {
-            raw: gpu.device.create_render_pipeline(&desc),
+            raw,
             state: DebugPipelineState {
                 label,
                 blend,

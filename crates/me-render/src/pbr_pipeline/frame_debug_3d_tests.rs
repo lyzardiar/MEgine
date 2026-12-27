@@ -416,7 +416,10 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     let right = crate::ExtractedMeshDraw { base_color: [0.02, 0.02, 1.0, 1.0], model: Mat4::from_translation(Vec3::X) * left.model, ..left };
     scene.draws = vec![left, right];
     let render = |r: &mut SceneRenderer, scene: &ExtractedScene| r.render_urp_frame(scene, target(), None, None).unwrap().unwrap();
+    let pipelines = renderer.shared_pipelines().clone();
+    assert_eq!(pipelines.forward.initialized_count(), 0);
     let stats = render(&mut renderer, &scene);
+    assert_eq!(pipelines.forward.initialized_count(), 1);
     assert_eq!((stats.mesh_draws, stats.mesh_instances, stats.mesh_triangles, stats.shadow_draws, stats.shadow_instances), (1, 2, 24, 1, 2));
     let pixels = output.readback_rgba8(&gpu).unwrap();
     for (x, channel) in [(24, 0), (72, 2)] {
@@ -427,15 +430,22 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     let replay = renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap().unwrap();
     assert_eq!((replay.mesh_draws, replay.shadow_draws, replay.saved_mesh_draws()), (2, 2, 0));
     assert!(trace.events.iter().filter_map(|e| e.mesh).map(|mesh| mesh.obj_idx).eq([0, 1, 0, 1]));
+    assert_eq!(pipelines.forward.initialized_count(), 1);
     assert!(pixels == output.readback_rgba8(&gpu).unwrap());
     scene.draws[1].tex_extra[3] = 1.0;
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.shadow_draws), (2, 2));
+    assert_eq!(pipelines.forward.initialized_count(), 2);
     scene.draws[1] = right;
     scene.draws[1].tex_extra[2] = 0.5;
     scene.pipeline.anti_aliasing = crate::AntiAliasingMode::Msaa4x;
     let msaa = gpu.caps.supports_msaa_4x && !gpu.caps.is_software;
     assert_eq!(render(&mut renderer, &scene).mesh_draws, 1 + usize::from(msaa));
+    assert_eq!(pipelines.forward.initialized_count(), if msaa { 4 } else { 2 });
+    let mut trace = Trace::default();
+    renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap();
+    let labels: Vec<_> = trace.events.iter().filter(|e| e.stage == "pbr_opaque").map(|e| e.pipeline.unwrap().label).collect();
+    assert_eq!(labels, ["me-render-pbr-pipe", if msaa { "me-render-pbr-a2c-pipe" } else { "me-render-pbr-pipe" }]);
     scene.draws[1] = right;
     let mut glass = left;
     glass.render_flags[3] = 1.0;
@@ -443,6 +453,12 @@ fn adjacent_static_instances_preserve_materials_and_respect_pipeline_boundaries(
     scene.draws.insert(1, glass);
     let stats = render(&mut renderer, &scene);
     assert_eq!((stats.mesh_draws, stats.shadow_draws), (3, 2), "never include a transparent object in an opaque run");
+    assert_eq!(pipelines.forward.initialized_count(), if msaa { 5 } else { 3 });
+    scene.draws.push(crate::ExtractedMeshDraw { model: right.model, ..glass });
+    let mut trace = Trace::default();
+    renderer.render_urp_frame(&scene, target(), None, Some(&mut trace)).unwrap();
+    assert!(trace.events.iter().filter(|e| e.stage == "pbr_transparent").map(|e| e.mesh.unwrap().obj_idx).eq([1, 3]));
+    scene.draws.pop();
     scene.draws[1] = left;
     scene.draws[1].model = Mat4::from_translation(Vec3::X * 5.0);
     let stats = render(&mut renderer, &scene);
