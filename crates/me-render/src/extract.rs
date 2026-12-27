@@ -551,7 +551,7 @@ pub struct SceneQueries<'w, 's> {
 }
 
 pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<RenderPipelineAsset>>, mut queries: SceneQueries,
-    display: Option<Res<RuntimeDisplayTransforms>>, authority: Option<ResMut<AuthoritativeScene>>, mut rigs: Option<ResMut<SpriteRigAssets2D>>,
+    display: Option<Res<RuntimeDisplayTransforms>>, mut authority: Option<ResMut<AuthoritativeScene>>, mut rigs: Option<ResMut<SpriteRigAssets2D>>,
 ) {
     me_base::profile_function!();
     if let Some(rigs) = &mut rigs { rigs.update_diagnostics(&queries.skins, true); }
@@ -559,23 +559,27 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
         out.pipeline = *p;
     }
     let display = display.as_deref();
-    extract_scene(&mut out, &mut queries, display, rigs.as_deref());
+    extract_view(&mut out, &mut queries, display, rigs.as_deref());
     queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
-    if let Some(mut authority) = authority {
-        if display.is_some() {
-            let scene = authority.0.get_or_insert_with(ExtractedScene::default);
-            scene.aspect = out.aspect;
-            scene.debug_mode = out.debug_mode;
-            scene.pipeline = out.pipeline;
-            extract_scene(scene, &mut queries, None, rigs.as_deref());
-            scene.tilemaps.clone_from(&out.tilemaps);
-            queries.tilemaps.restore_authoritative_geometry(&mut scene.tilemaps);
-        } else { authority.0 = None; }
-    }
+    let authority = authority.as_deref_mut().and_then(|authority| {
+        if display.is_none() {
+            authority.0 = None;
+            return None;
+        }
+        let scene = authority.0.get_or_insert_with(ExtractedScene::default);
+        scene.aspect = out.aspect;
+        scene.debug_mode = out.debug_mode;
+        scene.pipeline = out.pipeline;
+        extract_view(scene, &mut queries, None, rigs.as_deref());
+        scene.tilemaps.clone_from(&out.tilemaps);
+        queries.tilemaps.restore_authoritative_geometry(&mut scene.tilemaps);
+        Some(scene)
+    });
+    extract_meshes(&mut out, authority, &queries.meshes, &queries.hierarchy, display);
 }
 
-fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
-    let SceneQueries { hierarchy, cameras, lights_3d, meshes, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
+    let SceneQueries { hierarchy, cameras, lights_3d, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
@@ -587,7 +591,30 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
     });
 
     lights_3d.extract(out, hierarchy, display);
+    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs, adaptive_preview.as_deref());
+    crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
+    crate::sprite_shape_pass::extract_shapes(&mut out.sprite_shapes_2d, shapes, hierarchy, display);
+    crate::trail_2d::extract_trails(&mut out.trails_2d, trails, trail_runtime.as_deref(), hierarchy);
+    crate::line_renderer_2d::extract_lines(&mut out.lines_2d, &mut out.line_diagnostics_2d, lines, hierarchy, display);
+    sorting_groups.extract(&mut out.sorting_groups_2d, hierarchy);
+    let groups = &out.sorting_groups_2d;
+    if !groups.is_empty() {
+        use crate::{World2dDrawKind, World2dOrder};
+        out.sprites.retain(|sprite| groups.includes(sprite.entity));
+        let order = |sprite: &crate::ExtractedSprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite);
+        out.sprites.sort_by(|a, b| groups.compare(order(a), order(b)));
+    }
+    out.particle_draws_2d = Default::default();
+    out.particle_draws_3d = Default::default();
+    lighting.extract(&mut out.lighting_2d, hierarchy, display);
+}
+
+fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut ExtractedScene>, meshes: &MeshQueries, hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>) {
     out.lod_groups = meshes.lod.extract(hierarchy, display);
+    if let Some(scene) = authority.as_mut() {
+        scene.lod_groups = meshes.lod.extract(hierarchy, None);
+        scene.draws.clear();
+    }
     out.draws.clear();
     out.skin_matrices.clear();
     out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
@@ -602,7 +629,7 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
             extract_skin(&mut out.skin_matrices, asset, binding.enabled, palette, skeleton.map(|skeleton| skeleton.joints.len()))
         });
         ordinary_draws += usize::from(!out.lod_groups.owns(entity));
-        out.draws.push(ExtractedMeshDraw {
+        let draw = ExtractedMeshDraw {
             entity,
             stable_id: stable_id.map(|id| id.0),
             dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
@@ -630,22 +657,84 @@ fn extract_scene(out: &mut ExtractedScene, queries: &mut SceneQueries, display: 
                 mr.alpha_cutoff,
                 if mr.double_sided { 1.0 } else { 0.0 },
             ],
-        });
+        };
+        if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
+        out.draws.push(draw);
     }
-    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs, adaptive_preview.as_deref());
-    crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
-    crate::sprite_shape_pass::extract_shapes(&mut out.sprite_shapes_2d, shapes, hierarchy, display);
-    crate::trail_2d::extract_trails(&mut out.trails_2d, trails, trail_runtime.as_deref(), hierarchy);
-    crate::line_renderer_2d::extract_lines(&mut out.lines_2d, &mut out.line_diagnostics_2d, lines, hierarchy, display);
-    sorting_groups.extract(&mut out.sorting_groups_2d, hierarchy);
-    let groups = &out.sorting_groups_2d;
-    if !groups.is_empty() {
-        use crate::{World2dDrawKind, World2dOrder};
-        out.sprites.retain(|sprite| groups.includes(sprite.entity));
-        let order = |sprite: &crate::ExtractedSprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite);
-        out.sprites.sort_by(|a, b| groups.compare(order(a), order(b)));
+    // LOD ownership only depends on hierarchy and renderer membership, so both views use the same palette ranges.
+    if let Some(scene) = authority { scene.skin_matrices.clone_from(&out.skin_matrices); }
+}
+
+#[cfg(test)]
+#[test]
+fn mesh_extraction_keeps_runtime_and_authoritative_view_state() {
+    use crate::lod_group::{LodGroup, LodMeshIdentity, LodPlanResources, plan_view};
+    use me_base::Vec2;
+    use me_ecs::transform::RuntimeDisplayBody2D;
+    use me_ecs::{LocalTransform, ParentEntity, SceneActive, Schedule};
+    use std::{collections::HashMap, sync::Arc};
+
+    let mut world = World::new();
+    world.insert_resource(ExtractedScene::default());
+    world.insert_resource(AuthoritativeScene::default());
+    let group = world.spawn((LodGroup::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let inactive = world.spawn((SceneActive(false), LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let hidden = world.spawn((MeshRenderer::default(), ParentEntity(inactive), WorldTransform::IDENTITY)).id();
+    let palette = SkinMatrixGpu::from_mat4(Mat4::from_translation(Vec3::Z));
+    let actor = world.spawn((MeshRenderer::default(), LocalTransform::IDENTITY, WorldTransform::IDENTITY, ParentEntity(group),
+        SkinnedMesh3D::default(), SkinMatrices { palette: vec![palette], ..Default::default() })).id();
+    let static_mesh = world.spawn((MeshRenderer::default(), WorldTransform::IDENTITY)).id();
+    let camera = world.spawn((Camera3D { active: true, ..Default::default() }, LocalTransform::IDENTITY, WorldTransform::IDENTITY)).id();
+    let bodies = HashMap::from([(group, RuntimeDisplayBody2D { position: Vec2::new(3.0, 5.0), angle_delta: 0.0, interpolating: true })]);
+    let display = RuntimeDisplayTransforms::sample(&mut world, 0.5, &bodies, &HashMap::from([(camera, Vec2::new(1.0, 2.0))]));
+    world.insert_resource(display);
+    let mut schedule = Schedule::default();
+    schedule.add_systems(extract_scene_system);
+    schedule.run(&mut world);
+
+    let game = world.resource::<ExtractedScene>();
+    let scene = AuthoritativeScene::get(&world);
+    assert!(game.uses_runtime_display);
+    assert!(!scene.uses_runtime_display);
+    assert_eq!(game.camera.position, Vec3::new(1.0, 2.0, 0.0));
+    assert_eq!(scene.camera.position, Vec3::ZERO);
+    assert_eq!(game.draws.len(), 2);
+    assert!(game.draws.iter().all(|draw| draw.entity != hidden));
+    let lod_center = |scene: &ExtractedScene| {
+        let resources = LodPlanResources { generation: Arc::new(()), mesh_slots: 1 };
+        plan_view(scene, [640, 480], 4096, resources, None, |_| true, |mesh| LodMeshIdentity(u64::from(mesh))).selection(group).unwrap().world_sphere.unwrap().center
+    };
+    assert_eq!(lod_center(game), [3.0, 5.0, 0.0]);
+    assert_eq!(lod_center(scene), [0.0; 3]);
+    assert_eq!(scene.draws.len(), game.draws.len());
+    for (game_draw, scene_draw) in game.draws.iter().zip(&scene.draws) {
+        assert_eq!(game_draw.entity, scene_draw.entity);
+        assert_eq!(scene_draw.model, Mat4::IDENTITY);
+        if game_draw.entity == actor {
+            assert_eq!(game_draw.model.w_axis.truncate(), Vec3::new(3.0, 5.0, 0.0));
+            for (view, draw) in [(game, game_draw), (scene, scene_draw)] {
+                let skin = draw.skin.unwrap();
+                assert_eq!(skin.skin_info(), [1, 1, 0, 0]);
+                assert_eq!(skin.draw_palette(&view.skin_matrices, Some(1)).unwrap()[0].cols, palette.cols);
+            }
+        } else {
+            assert_eq!(game_draw.entity, static_mesh);
+            assert_eq!(game_draw.model, Mat4::IDENTITY);
+        }
     }
-    out.particle_draws_2d = Default::default();
-    out.particle_draws_3d = Default::default();
-    lighting.extract(&mut out.lighting_2d, hierarchy, display);
+
+    world.get_mut::<MeshRenderer>(actor).unwrap().albedo_tex = 19;
+    schedule.run(&mut world);
+    for view in [world.resource::<ExtractedScene>(), AuthoritativeScene::get(&world)] {
+        assert_eq!(view.draws.iter().find(|draw| draw.entity == actor).unwrap().metallic_roughness_model[3], 19.0);
+    }
+    world.remove_resource::<RuntimeDisplayTransforms>();
+    world.get_mut::<MeshRenderer>(actor).unwrap().enabled = false;
+    schedule.run(&mut world);
+    let game = world.resource::<ExtractedScene>();
+    assert!(!game.uses_runtime_display);
+    assert!(std::ptr::eq(game, AuthoritativeScene::get(&world)));
+    assert_eq!(game.draws.len(), 1);
+    assert_eq!(game.draws[0].entity, static_mesh);
+    assert_eq!(game.skin_matrices.len(), 1);
 }

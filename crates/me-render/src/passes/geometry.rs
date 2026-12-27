@@ -28,8 +28,9 @@ fn mesh_runs<'a, K: Eq + Copy + 'a>(draws: &'a [DrawPacket], variant: impl Fn(&D
 
 fn draw_mesh(
     debug: &mut Option<&mut dyn FrameDebug3d>, pass: &mut wgpu::RenderPass<'_>, pkt: &DrawPacket,
-    pipeline: &DebugPipeline, stage: &'static str, group: &'static [&'static str], indices: MeshAllocation, first_index: u32, instances: u32,
+    pipeline: &DebugPipeline, stage: &'static str, group: &'static [&'static str], indices: MeshAllocation, offsets: (u32, i32), instances: u32,
 ) -> bool {
+    let (first_index, base_vertex) = offsets;
     let mesh = debug.as_ref().is_some_and(|debug| debug.captures_draw_events()).then(|| DebugMeshDraw {
         mesh_id: pkt.mesh_id, entity: pkt.entity, obj_idx: pkt.obj_idx,
         vertex_count: pkt.mesh.vertex_count, triangle_count: pkt.mesh.index_count / 3,
@@ -39,50 +40,73 @@ fn draw_mesh(
         transparent: pkt.transparent, texture_layers: pkt.texture_layers, lod_source: pkt.lod_source,
         geometry_source: pkt.geometry_source.filter(|_| stage != "wireframe"),
     });
-    let kind = DebugEventKind::DrawIndexed { indices: (first_index, first_index + indices.index_count), base_vertex: 0, instances: (pkt.obj_idx, pkt.obj_idx + instances) };
+    let kind = DebugEventKind::DrawIndexed { indices: (first_index, first_index + indices.index_count), base_vertex, instances: (pkt.obj_idx, pkt.obj_idx + instances) };
     encode_draw(debug, pass, kind, stage, stage, Some(pipeline), group, mesh)
 }
 
-struct PassIndexPrefix {
-    bytes: u64,
-    bound: bool,
+#[derive(Default)]
+struct PassMeshPrefixes {
+    index_bytes: u64,
+    vertex_bytes: u64,
+    index_bound: bool,
+    vertex_bound: bool,
 }
 
-impl PassIndexPrefix {
+impl PassMeshPrefixes {
     fn for_pass(mega: &MegaBuffer, debug: &Option<&mut dyn FrameDebug3d>) -> Option<Self> {
-        let bytes = mega.initialized_index_prefix_bytes();
+        let index_bytes = mega.initialized_index_prefix_bytes();
         let local_ranges = debug.as_ref().is_some_and(|trace| trace.captures_draw_events() || trace.wants_geometry_evidence());
-        (bytes != 0 && !local_ranges).then_some(Self { bytes, bound: false })
+        (index_bytes != 0 && !local_ranges).then(|| Self {
+            index_bytes, vertex_bytes: mega.initialized_cooked_vertex_prefix_bytes(), ..Default::default()
+        })
     }
 
-    fn select(&mut self, indices: MeshAllocation) -> Option<(u32, bool)> {
-        let was_bound = std::mem::take(&mut self.bound);
+    fn select_indices(&mut self, indices: MeshAllocation) -> Option<(u32, bool)> {
+        let was_bound = std::mem::take(&mut self.index_bound);
         let stride = size_of::<u32>() as u64;
         if indices.index_count == 0 || !indices.index_offset_bytes.is_multiple_of(stride) { return None; }
         let first = u32::try_from(indices.index_offset_bytes / stride).ok()?;
         let end = first.checked_add(indices.index_count)?;
-        if u64::from(end) * stride > self.bytes { return None; }
-        self.bound = true;
+        if u64::from(end) * stride > self.index_bytes { return None; }
+        self.index_bound = true;
         Some((first, !was_bound))
+    }
+
+    fn select_vertices(&mut self, mesh: MeshAllocation, skinned: bool) -> Option<(i32, bool)> {
+        let was_bound = std::mem::take(&mut self.vertex_bound);
+        let stride = size_of::<CookedVertex>() as u64;
+        if self.vertex_bytes == 0 || skinned || mesh.vertex_count == 0 || !mesh.vertex_offset_bytes.is_multiple_of(stride) { return None; }
+        let end = mesh.vertex_offset_bytes.checked_add(u64::from(mesh.vertex_count) * stride)?;
+        if end > self.vertex_bytes || end / stride > i32::MAX as u64 + 1 { return None; }
+        self.vertex_bound = true;
+        Some(((mesh.vertex_offset_bytes / stride) as i32, !was_bound))
     }
 }
 
-fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, prefix: Option<&mut PassIndexPrefix>) -> u32 {
+fn bind_mesh_streams(pass: &mut wgpu::RenderPass<'_>, mega: &MegaBuffer, packet: &DrawPacket, indices: MeshAllocation, mut prefixes: Option<&mut PassMeshPrefixes>) -> (u32, i32) {
     let mesh = packet.mesh;
-    let vertex_bytes = u64::from(mesh.vertex_count) * std::mem::size_of::<CookedVertex>() as u64;
-    pass.set_vertex_buffer(0, mega.vertex_buffer.slice(mesh.vertex_offset_bytes..mesh.vertex_offset_bytes + vertex_bytes));
+    let base_vertex = if let Some(prefixes) = prefixes.as_deref_mut()
+        && let Some((base, bind)) = prefixes.select_vertices(mesh, packet.skin_mesh.is_some())
+    {
+        if bind { pass.set_vertex_buffer(0, mega.vertex_buffer.slice(..prefixes.vertex_bytes)); }
+        base
+    } else {
+        let vertex_bytes = u64::from(mesh.vertex_count) * size_of::<CookedVertex>() as u64;
+        pass.set_vertex_buffer(0, mega.vertex_buffer.slice(mesh.vertex_offset_bytes..mesh.vertex_offset_bytes + vertex_bytes));
+        0
+    };
     if let Some(skin) = packet.skin_mesh {
         pass.set_vertex_buffer(1, mega.skin_vertex_buffer().expect("resident skin stream").slice(skin.byte_range()));
     }
-    if let Some(prefix) = prefix
-        && let Some((first, bind)) = prefix.select(indices)
+    if let Some(prefixes) = prefixes
+        && let Some((first, bind)) = prefixes.select_indices(indices)
     {
-        if bind { pass.set_index_buffer(mega.index_buffer.slice(..prefix.bytes), wgpu::IndexFormat::Uint32); }
-        return first;
+        if bind { pass.set_index_buffer(mega.index_buffer.slice(..prefixes.index_bytes), wgpu::IndexFormat::Uint32); }
+        return (first, base_vertex);
     }
     let index_bytes = u64::from(indices.index_count) * std::mem::size_of::<u32>() as u64;
     pass.set_index_buffer(mega.index_buffer.slice(indices.index_offset_bytes..indices.index_offset_bytes + index_bytes), wgpu::IndexFormat::Uint32);
-    0
+    (0, base_vertex)
 }
 
 pub(crate) struct ShadowPassNode {
@@ -136,7 +160,7 @@ impl ShadowPassNode {
         let view_base = layer.map_or(0, |slot| MAX_CSM_CASCADES + slot as usize * LOCAL_SHADOW_FACES);
         let directional = layer.is_none();
         let point = !directional && vp_bufs.len() == LOCAL_SHADOW_FACES;
-        let mut index_prefix = PassIndexPrefix::for_pass(&self.mega, ctx.data);
+        let mut prefixes = PassMeshPrefixes::for_pass(&self.mega, ctx.data);
         'views: for (ci, vp_buf) in vp_bufs.iter().enumerate() {
             if retained & (1 << ci) != 0 { continue; }
             let bg = crate::pbr_pipeline::PbrBindGroupCache::shadow(
@@ -182,10 +206,10 @@ impl ShadowPassNode {
                     }
                 };
                 let alloc = pkt.mesh;
-                let first_index = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, index_prefix.as_mut());
+                let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, prefixes.as_mut());
                 drew = true;
                 totals.record(count, alloc.index_count);
-                if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc, first_index, count) {
+                if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "shadow_caster", SHADOW_BINDINGS, alloc, offsets, count) {
                     break 'views;
                 }
             }
@@ -363,10 +387,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some((faces, skinned));
                     }
-                    let first_index = bind_mesh_streams(&mut pass, &self.mega, packet, packet.mesh, None);
+                    let offsets = bind_mesh_streams(&mut pass, &self.mega, packet, packet.mesh, None);
                     drew = true;
                     totals.record(1, packet.mesh.index_count);
-                    if draw_mesh(ctx.data, &mut pass, packet, pipeline, "overdraw_fragment_count", FORWARD_BINDINGS, packet.mesh, first_index, 1) {
+                    if draw_mesh(ctx.data, &mut pass, packet, pipeline, "overdraw_fragment_count", FORWARD_BINDINGS, packet.mesh, offsets, 1) {
                         break 'geometry;
                     }
                 }
@@ -374,7 +398,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             }
             if self.debug_mode != 4 {
                 // 1. Opaque & alpha-cutout geometry first (writes depth)
-                let mut index_prefix = PassIndexPrefix::for_pass(&self.mega, ctx.data);
+                let mut prefixes = PassMeshPrefixes::for_pass(&self.mega, ctx.data);
                 let mut current = None;
                 let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent)
                     .then_some(ForwardMode::opaque(p.double_sided, msaa && p.alpha_cutout));
@@ -386,10 +410,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         current = Some((mode, skinned));
                     }
                     let alloc = pkt.mesh;
-                    let first_index = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, index_prefix.as_mut());
+                    let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, prefixes.as_mut());
                     drew = true;
                     totals.record(count, alloc.index_count);
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc, first_index, count) {
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_opaque", FORWARD_BINDINGS, alloc, offsets, count) {
                         break 'geometry;
                     }
                 }
@@ -410,10 +434,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         current = Some(skinned);
                     }
                     let alloc = pkt.mesh;
-                    let first_index = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, None);
+                    let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, None);
                     drew = true;
                     totals.record(1, alloc.index_count);
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc, first_index, 1) {
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "pbr_transparent", FORWARD_BINDINGS, alloc, offsets, 1) {
                         break 'geometry;
                     }
                 }
@@ -437,10 +461,10 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         pass.set_pipeline(&pipeline.raw);
                         current = Some(skinned);
                     }
-                    let first_index = bind_mesh_streams(&mut pass, &self.mega, pkt, pkt.wire, None);
+                    let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, pkt.wire, None);
                     drew = true;
                     totals.record(1, 0);
-                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire, first_index, 1) {
+                    if draw_mesh(ctx.data, &mut pass, pkt, pipeline, "wireframe", FORWARD_BINDINGS, pkt.wire, offsets, 1) {
                         break 'geometry;
                     }
                 }
@@ -494,25 +518,56 @@ mod index_prefix_tests {
     fn shares_one_index_binding_across_static_and_skinned_draws_and_atlas_views() {
         let static_mesh = allocation(0, 3);
         let skinned_mesh = allocation(12, 3);
-        let mut atlas = PassIndexPrefix { bytes: 24, bound: false };
-        assert_eq!(atlas.select(static_mesh), Some((0, true)));
-        assert_eq!(atlas.select(skinned_mesh), Some((3, false)));
+        let mut atlas = PassMeshPrefixes { index_bytes: 24, ..Default::default() };
+        assert_eq!(atlas.select_indices(static_mesh), Some((0, true)));
+        assert_eq!(atlas.select_indices(skinned_mesh), Some((3, false)));
         // The next atlas view still uses the same render pass.
-        assert_eq!(atlas.select(skinned_mesh), Some((3, false)));
-        assert_eq!(atlas.select(static_mesh), Some((0, false)));
-        let mut next_pass = PassIndexPrefix { bytes: 24, bound: false };
-        assert_eq!(next_pass.select(skinned_mesh), Some((3, true)));
+        assert_eq!(atlas.select_indices(skinned_mesh), Some((3, false)));
+        assert_eq!(atlas.select_indices(static_mesh), Some((0, false)));
+        let mut next_pass = PassMeshPrefixes { index_bytes: 24, ..Default::default() };
+        assert_eq!(next_pass.select_indices(skinned_mesh), Some((3, true)));
     }
 
     #[test]
     fn falls_back_to_local_ranges_and_rebinds_after_fallback() {
-        let mut prefix = PassIndexPrefix { bytes: 24, bound: false };
-        assert_eq!(prefix.select(allocation(0, 3)), Some((0, true)));
-        assert_eq!(prefix.select(allocation(12, 4)), None);
-        assert_eq!(prefix.select(allocation(12, 3)), Some((3, true)));
-        assert_eq!(prefix.select(allocation(12, 0)), None);
-        assert_eq!(prefix.select(allocation(2, 3)), None);
+        let mut prefix = PassMeshPrefixes { index_bytes: 24, ..Default::default() };
+        assert_eq!(prefix.select_indices(allocation(0, 3)), Some((0, true)));
+        assert_eq!(prefix.select_indices(allocation(12, 4)), None);
+        assert_eq!(prefix.select_indices(allocation(12, 3)), Some((3, true)));
+        assert_eq!(prefix.select_indices(allocation(12, 0)), None);
+        assert_eq!(prefix.select_indices(allocation(2, 3)), None);
         let offset = u64::from(u32::MAX) * 4;
-        assert_eq!(PassIndexPrefix { bytes: offset + 4, bound: false }.select(allocation(offset, 1)), None);
+        assert_eq!(PassMeshPrefixes { index_bytes: offset + 4, ..Default::default() }.select_indices(allocation(offset, 1)), None);
+    }
+
+    #[test]
+    fn shares_static_vertex_binding_and_rebinds_after_skinned_draw() {
+        let stride = size_of::<CookedVertex>() as u64;
+        let first = allocation(0, 3);
+        let second = MeshAllocation { vertex_offset_bytes: 3 * stride, ..allocation(12, 3) };
+        let mut prefixes = PassMeshPrefixes { index_bytes: 24, vertex_bytes: 6 * stride, ..Default::default() };
+        assert_eq!(prefixes.select_vertices(first, false), Some((0, true)));
+        assert_eq!(prefixes.select_indices(first), Some((0, true)));
+        assert_eq!(prefixes.select_vertices(second, false), Some((3, false)));
+        assert_eq!(prefixes.select_vertices(second, true), None);
+        assert_eq!(prefixes.select_indices(second), Some((3, false)));
+        assert_eq!(prefixes.select_vertices(second, false), Some((3, true)));
+    }
+
+    #[test]
+    fn rejects_vertex_ranges_outside_the_initialized_prefix_or_signed_index_limit() {
+        let stride = size_of::<CookedVertex>() as u64;
+        let mut prefixes = PassMeshPrefixes { vertex_bytes: 6 * stride, ..Default::default() };
+        let mesh = MeshAllocation { vertex_offset_bytes: 3 * stride, ..allocation(0, 3) };
+        assert_eq!(prefixes.select_vertices(mesh, false), Some((3, true)));
+        assert_eq!(prefixes.select_vertices(MeshAllocation { vertex_offset_bytes: stride + 16, ..mesh }, false), None);
+        assert_eq!(prefixes.select_vertices(mesh, false), Some((3, true)));
+        assert_eq!(prefixes.select_vertices(MeshAllocation { vertex_count: 4, ..mesh }, false), None);
+        assert_eq!(prefixes.select_vertices(MeshAllocation { vertex_count: 0, ..mesh }, false), None);
+        let offset = i32::MAX as u64 * stride;
+        prefixes.vertex_bytes = offset + 3 * stride;
+        assert_eq!(prefixes.select_vertices(MeshAllocation { vertex_offset_bytes: offset, vertex_count: 1, ..mesh }, false), Some((i32::MAX, true)));
+        assert_eq!(prefixes.select_vertices(MeshAllocation { vertex_offset_bytes: offset, ..mesh }, false), None);
+        assert_eq!(PassMeshPrefixes::default().select_vertices(mesh, false), None);
     }
 }

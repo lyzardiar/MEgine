@@ -33,6 +33,7 @@ pub struct MegaBuffer {
     pub vertex_buffer: wgpu::Buffer,
     pub index_buffer: wgpu::Buffer,
     vertex_cursor: u64,
+    initialized_cooked_vertex_end: Option<u64>,
     vertex_capacity: u64,
     index_cursor: u64,
     initialized_index_end: u64,
@@ -55,10 +56,13 @@ impl MegaBuffer {
             usage: wgpu::BufferUsages::INDEX | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let shared_vertices = !cfg!(any(target_arch = "wasm32", target_os = "android"))
+            && gpu.adapter.get_downlevel_capabilities().flags.contains(wgpu::DownlevelFlags::BASE_VERTEX);
         Self {
             vertex_buffer,
             index_buffer,
             vertex_cursor: 0,
+            initialized_cooked_vertex_end: shared_vertices.then_some(0),
             vertex_capacity: vertex_bytes,
             index_cursor: 0,
             initialized_index_end: 0,
@@ -94,11 +98,24 @@ impl MegaBuffer {
         gpu.queue
             .write_buffer(&self.index_buffer, self.index_cursor, i_bytes);
         self.vertex_cursor += v_len;
+        // A widened binding must keep every local index inside its original mesh.
+        if self.initialized_cooked_vertex_end == Some(alloc.vertex_offset_bytes) && v_len != 0
+            && vertex_stride == size_of::<CookedVertex>() && vertices.len() as u64 == v_len
+            && v_len == u64::from(alloc.vertex_count) * vertex_stride as u64
+            && indices.iter().all(|&index| index < alloc.vertex_count)
+        {
+            self.initialized_cooked_vertex_end = Some(self.vertex_cursor);
+        }
         if self.index_cursor <= self.initialized_index_end && self.index_cursor.is_multiple_of(size_of::<u32>() as u64) {
             self.initialized_index_end = self.initialized_index_end.max(index_end);
         }
         self.index_cursor = index_end;
         Some(alloc)
+    }
+
+    /// The contiguous CookedVertex range with mesh-local indices on backends using base vertex.
+    pub fn initialized_cooked_vertex_prefix_bytes(&self) -> u64 {
+        self.initialized_cooked_vertex_end.unwrap_or(0)
     }
 
     /// The contiguous uploaded index range inside the current allocation cursor.
@@ -166,12 +183,15 @@ impl MegaBuffer {
     pub fn reset_cursors(&mut self, vertex_cursor: u64, index_cursor: u64) {
         self.vertex_cursor = vertex_cursor.min(self.vertex_capacity);
         self.index_cursor = index_cursor.min(self.index_capacity);
+        if let Some(end) = &mut self.initialized_cooked_vertex_end {
+            let stride = size_of::<CookedVertex>() as u64;
+            *end = (*end).min(self.vertex_cursor / stride * stride);
+        }
     }
 
     /// Return the offsets reserved by an unpublished mesh upload batch.
     pub fn rewind_mesh_allocations(&mut self, cursors: (u64, u64), skin_cursor: u64) {
-        self.vertex_cursor = self.vertex_cursor.min(cursors.0);
-        self.index_cursor = self.index_cursor.min(cursors.1);
+        self.reset_cursors(self.vertex_cursor.min(cursors.0), self.index_cursor.min(cursors.1));
         self.skin_vertex_cursor = self.skin_vertex_cursor.min(skin_cursor);
     }
 }
