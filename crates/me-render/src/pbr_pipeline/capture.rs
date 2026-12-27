@@ -148,18 +148,75 @@ fn summarize(rgba: &[u8], [width, height]: [u32; 2], draw_count: usize, frame_2d
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::*;
+    use crate::{AntiAliasingMode, CameraClearFlags, CameraProjection};
     use me_gpu::{GpuDevice, OrderedPrimitive, OrderedQuad, wgpu};
 
     #[test]
     fn webgpu_bgra_renderer_can_capture_rgba_with_its_canvas() {
+        const SIZE: [u32; 2] = [67, 6];
+        const PROBE_X: [u32; 2] = [4, 62];
+        const BGRA: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
+        let [width, height] = SIZE;
         let gpu = GpuDevice::new_headless(Default::default()).unwrap();
-        let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Bgra8UnormSrgb);
+        let bgra_usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC;
+        if !gpu.adapter.get_texture_format_features(BGRA).allowed_usages.contains(bgra_usage) {
+            eprintln!("BGRA capture regression skipped: the adapter cannot render and copy BGRA sRGB");
+            return;
+        }
+        let make_target = |label, format, usage| gpu.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some(label), size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+            mip_level_count: 1, sample_count: 1, dimension: wgpu::TextureDimension::D2, format, usage, view_formats: &[],
+        });
+        let color = make_target("BGRA viewport", BGRA, bgra_usage);
+        let view = color.create_view(&Default::default());
+        let depth = make_target("BGRA viewport depth", wgpu::TextureFormat::Depth32Float,
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING).create_view(&Default::default());
+        let pixels = gpu.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("BGRA viewport pixels"), size: 8, usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ, mapped_at_creation: false,
+        });
+        let mut renderer = SceneRenderer::new(gpu.clone(), BGRA);
         let mut scene = ExtractedScene::default();
-        scene.camera.projection = crate::CameraProjection::Perspective;
-        let quad = OrderedPrimitive::Quad(OrderedQuad::solid([0.0, 0.0, 67.0, 6.0], [1.0, 0.0, 0.0, 1.0], 0.0, None));
-        let draws = CanvasDraw { primitives: &[quad], glyph_atlas: None };
-        let (rgba, stats) = renderer.render_headless_capture_with_draws(&scene, 67, 6, draws).unwrap();
-        assert_eq!((stats.width, stats.height, rgba.len()), (67, 6, 67 * 6 * 4));
-        assert_eq!(&rgba[(67 + 4) * 4..(67 + 4) * 4 + 4], &[255, 0, 0, 255]);
+        scene.camera.projection = CameraProjection::Perspective;
+        scene.camera.clear_flags = CameraClearFlags::SolidColor;
+        scene.camera.clear_color = [0.0, 1.0, 0.0, 1.0];
+        scene.env.bloom_enabled = false;
+        scene.pipeline.cas_sharpness = 0.0;
+        let quad = OrderedPrimitive::Quad(OrderedQuad::solid([0.0, 0.0, 32.0, height as f32], [1.0, 0.0, 0.0, 1.0], 0.0, None));
+        let draws = || CanvasDraw { primitives: std::slice::from_ref(&quad), glyph_atlas: None };
+
+        for (aa, msaa) in [(AntiAliasingMode::Disabled, false), (AntiAliasingMode::Msaa4x, true)] {
+            if msaa && (!gpu.caps.supports_msaa_4x || gpu.caps.is_software) { continue; }
+            scene.pipeline.anti_aliasing = aa;
+            let (rgba, stats) = renderer.render_headless_capture_with_draws(&scene, width, height, draws()).unwrap();
+            assert_eq!((stats.width, stats.height, rgba.len()), (width, height, (width * height * 4) as usize));
+            for (x, expected) in PROBE_X.into_iter().zip([[255, 0, 0, 255], [0, 255, 0, 255]]) {
+                let offset = ((width + x) * 4) as usize;
+                assert_eq!(&rgba[offset..offset + 4], &expected, "RGBA capture at x={x} with {aa:?}");
+            }
+
+            let viewport = FrameTarget { color: &view, depth: Some(&depth), size: SIZE, format: BGRA };
+            let frame = renderer.render_frame_with_draws(&scene, viewport, draws());
+            assert_eq!(frame.geometry.expect("BGRA viewport must render URP").resolved_msaa_depth, msaa);
+            let mut encoder = gpu.device.create_command_encoder(&Default::default());
+            for (index, x) in PROBE_X.into_iter().enumerate() {
+                encoder.copy_texture_to_buffer(wgpu::TexelCopyTextureInfo {
+                    origin: wgpu::Origin3d { x, y: 1, z: 0 }, ..color.as_image_copy()
+                }, wgpu::TexelCopyBufferInfo {
+                    buffer: &pixels, layout: wgpu::TexelCopyBufferLayout { offset: index as u64 * 4, bytes_per_row: None, rows_per_image: None },
+                }, wgpu::Extent3d { width: 1, height: 1, depth_or_array_layers: 1 });
+            }
+            gpu.queue.submit([encoder.finish()]);
+            let (send, receive) = std::sync::mpsc::channel();
+            pixels.slice(..).map_async(wgpu::MapMode::Read, move |result| { let _ = send.send(result); });
+            gpu.device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+            receive.recv().unwrap().unwrap();
+            let bgra = pixels.slice(..).get_mapped_range().unwrap();
+            assert_eq!(&*bgra, &[0, 0, 255, 255, 0, 255, 0, 255], "BGRA viewport with {aa:?}");
+            drop(bgra);
+            pixels.unmap();
+
+            let (again, _) = renderer.render_headless_capture_with_draws(&scene, width, height, draws()).unwrap();
+            assert!(rgba == again, "repeated RGBA capture after the BGRA viewport differs with {aa:?}");
+        }
     }
 }
