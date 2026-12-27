@@ -566,6 +566,18 @@ impl Instance {
             } else {
                 adapters.extend(backend_adapters);
             }
+
+            // Windows DX12 enumeration opens devices. After all filters a discrete GPU
+            // already wins the stable high-performance sort, including ties.
+            #[cfg(windows)]
+            if desc.compatible_surface.is_some()
+                && desc.power_preference == PowerPreference::HighPerformance
+                && !desc.force_fallback_adapter
+                && adapters.iter().any(|a| a.info.device_type == wgt::DeviceType::DiscreteGpu)
+            {
+                log::debug!("Found a compatible discrete GPU on {backend:?}, stopping backend enumeration");
+                break;
+            }
         }
 
         match desc.power_preference {
