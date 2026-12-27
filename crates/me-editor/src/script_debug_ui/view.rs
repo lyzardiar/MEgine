@@ -56,14 +56,20 @@ pub(crate) fn build_status_pill(tree: &mut UiTree, state: &EditorState, width: f
 }
 
 pub(crate) fn play_badge(tree: &mut UiTree, state: &EditorState, w: f32) -> Option<UiNodeId> {
+    const CAPTURED: &str = "PLAYING · Game Input (Esc to release)";
     let narrow = w < 900.0;
+    let input_hint = w >= 1100.0 && !state.is_paused && state.script_debug.paused.is_none();
     let (label, tint) = if let Some(site) = &state.script_debug.paused {
         (if narrow { "BP".into() } else { format!("BREAKPOINT · {}:{}", filename(site), site.location.line) }, pk::WARN)
     } else if state.is_playing {
-        (if state.is_paused { "PAUSED" } else if narrow { "PLAY" } else if state.game_input.captured && w >= 1100.0 { "PLAYING · Game Input (Esc to release)" } else { "PLAYING" }.into(), pk::PINK)
+        let label = if state.is_paused { "PAUSED" } else if narrow { "PLAY" } else if !input_hint { "PLAYING" }
+            else if state.game_input.captured { CAPTURED }
+            else if crate::dock_host::panel_visible(state, "game_view") { "PLAYING · Click Game for input" }
+            else { "PLAYING · Open Game for input" };
+        (label.into(), pk::PINK)
     } else { return None };
     let cap = if w < 1100.0 { 164.0 } else { 260.0 };
-    let width = kit::measure(&label, 11.0, FontKind::SansSemibold).min(cap) + if tint == pk::WARN { 18.0 } else { 1.0 };
+    let width = kit::measure(if input_hint { CAPTURED } else { &label }, 11.0, FontKind::SansSemibold).min(cap) + if tint == pk::WARN { 18.0 } else { 1.0 };
     let row = kit::row(tree, "StatusPlayBadge", 20.0, 3.0, [0.0; 2]);
     tree.set_style(row, UiStyle { width: Some(width), flex_shrink: 0.0, ..tree.get(row).unwrap().style });
     if tint == pk::WARN {

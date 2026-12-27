@@ -841,16 +841,32 @@ fn build_status_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -
     let debug = crate::script_debug_ui::build_status_pill(tree, state, w);
     tree.add_child(bar, debug);
     if let Some(badge) = crate::script_debug_ui::play_badge(tree, state, w) { tree.add_child(bar, badge); }
-    // Reserve the same space for the placeholder and for live frame data.
-    let perf_w = kit::measure("0000 FPS  0000.00 ms CPU", 11.0, FontKind::Mono) + 2.0;
-    state.with_frame_status_label(std::time::Instant::now(), |label| {
+    let gpu = (w >= 1100.0 && !state.gpu_label.is_empty()).then(|| kit::text(tree, "StatusGpu", &state.gpu_label, 11.0, pk::MUTED, FontKind::Sans, None));
+    let row = tree.get(bar).unwrap();
+    let [left, _, right, _] = row.style.padding_sides();
+    let occupied: f32 = row.children.iter().copied().chain(gpu).filter_map(|id| tree.get(id))
+        .filter(|node| node.style.absolute_pos.is_none()).map(|node| node.style.width.unwrap_or_default() + row.style.gap).sum();
+    let available = w - left - right - occupied;
+    // A missing sample and a live reading must reserve exactly the same space.
+    let full_w = kit::measure("0000 FPS  0000.00 ms CPU", 11.0, FontKind::Mono) + 2.0;
+    let compact = available < full_w;
+    let perf_w = if compact { kit::measure("0000 FPS", 11.0, FontKind::Mono) + 2.0 } else { full_w };
+    if available < perf_w {
+        for id in tree.get(bar).unwrap().children.clone().into_iter().chain(gpu) {
+            let style = &mut tree.get_mut(id).unwrap().style;
+            if id == debug || id == msg || style.absolute_pos.is_some() { continue; }
+            style.flex_shrink = 2.0;
+            style.clip_children = true;
+        }
+    }
+    let draw = |label: Option<&str>| {
         let color = if label.is_some() { pk::HI } else { pk::MUTED };
         let p = kit::text(tree, "StatusPerf", label.unwrap_or("— FPS"), 11.0, color, FontKind::Mono, Some(perf_w));
+        tree.get_mut(p).unwrap().style.flex_shrink = 0.0;
         tree.add_child(bar, p);
-    });
-    if w >= 1100.0 && !state.gpu_label.is_empty() {
-        let g = kit::text(tree, "StatusGpu", &state.gpu_label, 11.0, pk::MUTED, FontKind::Sans, None);
-        tree.add_child(bar, g);
-    }
+    };
+    let now = std::time::Instant::now();
+    if compact { state.with_editor_fps_label(now, draw); } else { state.with_frame_status_label(now, draw); }
+    if let Some(gpu) = gpu { tree.add_child(bar, gpu); }
     bar
 }

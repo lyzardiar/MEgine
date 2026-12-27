@@ -39,25 +39,55 @@ fn text(tree: &UiTree, id: &str) -> String {
 }
 
 #[test]
+fn play_badge_explains_game_input_without_moving_frame_readings() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    state.is_playing = true;
+    state.open_dock_panel("game_view", "Game", &["scene_view"]);
+    let mut position = None;
+    for (captured, label) in [(false, "PLAYING · Click Game for input"), (true, "PLAYING · Game Input (Esc to release)")] {
+        state.game_input.captured = captured;
+        let tree = build_editor_ui_tree(&Theme::default(), &mut app, &state, 1280.0, 720.0);
+        assert_eq!(text(&tree, "StatusPlayBadge::lbl"), label);
+        assert!(rect(&tree, "StatusPlayBadge").width >= crate::kit::measure(label, 11.0, me_ui::FontKind::SansSemibold));
+        let current = [rect(&tree, "StatusDebugPill").x, rect(&tree, "StatusPerf").x];
+        assert_eq!(*position.get_or_insert(current), current);
+    }
+    state.is_paused = true;
+    let tree = build_editor_ui_tree(&Theme::default(), &mut app, &state, 1280.0, 720.0);
+    assert_eq!(text(&tree, "StatusPlayBadge::lbl"), "PAUSED");
+}
+
+#[test]
 fn debug_status_pill_stays_in_place_as_frame_stats_change() {
     let mut app = crate::build_editor_app(true);
     let mut state = EditorState::default();
     state.gpu_label = "Vulkan · Test".into();
-    for (w, scale) in [(360.0, 2.0), (880.0, 1.5), (1280.0, 1.0)] {
+    let full_width = crate::kit::measure("0000 FPS  0000.00 ms CPU", 11.0, me_ui::FontKind::Mono) + 2.0;
+    let widths = [(260.0, 2.0, true), (260.0, 1.5, false), (320.0, 1.5, false), (359.0, 1.0, false),
+        (360.0, 2.0, false), (880.0, 1.5, false), (1280.0, 1.0, false)];
+    for (w, scale, playing) in widths {
+        state.is_playing = playing;
         let mut position = None;
-        for (fps, cpu, expected) in [
-            (0.0, 0.0, "— FPS"), (125.0, 6.75, "125 FPS  6.75 ms CPU"),
-            (0.5, 115.0, "0.50 FPS  115.00 ms CPU"), (0.0, 0.0, "— FPS"),
+        for (fps, cpu, short, full) in [
+            (0.0, 0.0, "— FPS", "— FPS"), (125.0, 6.75, "125 FPS", "125 FPS  6.75 ms CPU"),
+            (0.5, 115.0, "0.50 FPS", "0.50 FPS  115.00 ms CPU"), (0.0, 0.0, "— FPS", "— FPS"),
         ] {
+            state.status_message = if fps == 0.0 { String::new() } else { "Status with a long operation in progress. ".repeat(12) };
             state.suspend_present_timing(&mut None);
             if fps > 0.0 { state.record_frame_timing(cpu, 1000.0 / fps); }
             let mut tree = build_editor_ui_tree(&Theme::default(), &mut app, &state, w, 640.0);
             tree.set_scale_factor(scale);
             let debug = bound(&tree, "StatusDebugPill");
+            let message = rect(&tree, "StatusMsg");
             let perf = rect(&tree, "StatusPerf");
+            let compact = w <= 320.0 || w <= 360.0 && 120.0 + debug.width + full_width > w;
             assert_eq!(text(&tree, "StatusDebugPill::lbl"), "Debug: Off");
+            let expected = if compact { short } else { full };
             assert_eq!(text(&tree, "StatusPerf"), expected);
-            assert!(contains(rect(&tree, "StatusBar"), perf) && perf.x >= debug.x + debug.width);
+            assert!(perf.width >= crate::kit::measure(expected, 11.0, me_ui::FontKind::Mono));
+            assert!(message.x + message.width <= debug.x && contains(rect(&tree, "StatusBar"), perf) && perf.x >= debug.x + debug.width);
+            if playing { let badge = rect(&tree, "StatusPlayBadge"); assert!(badge.x >= debug.x + debug.width && badge.x + badge.width <= perf.x); }
             assert_eq!(*position.get_or_insert([debug.x, perf.x, perf.width]), [debug.x, perf.x, perf.width], "width {w}, scale {scale}");
         }
     }
