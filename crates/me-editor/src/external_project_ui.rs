@@ -842,18 +842,25 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
     crate::scene_document::open_recent::enable_history(&mut next.state);
     next.state.gpu_label = runner.editor_state.gpu_label.clone();
     if let (Some(gpu), Some(config)) = (&runner.gpu, &runner.config) {
+        let preparation = next.scene.as_deref().and_then(|path| {
+            let cap = next.app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
+            crate::asset_import::LegacyStartupPreparation::start(&next.state.project_root, path, gpu, cap)
+        });
         let mut compositor = crate::compositor::EditorCompositor::new(Arc::clone(gpu), config.format);
+        next.state.finish_native_startup_assets();
         next.state.set_mask_checks(&mut next.app, true);
-        if let Some(path) = next.scene && let Err(error) = next.state.try_load_mscene_path_into_viewport(&path, &mut next.app, Some(&mut compositor.scene_renderer)) {
+        if let Some(path) = next.scene && let Err(error) = next.state.load_launch_scene_with_preparation(&path, false, &mut next.app, Some(&mut compositor.scene_renderer), preparation) {
             native::reject_open(&mut runner.editor_state, &next.state.project_root, error);
             return;
         }
         next.state.apply_camera_to_world(&mut next.app);
         next.state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
+        if let Some(window) = &runner.window { compositor.set_map_wake(crate::NativeEditorRunner::background_redraw(window)); }
         runner.compositor = Some(compositor);
     }
     runner.editor_state.external_projects.close();
     if let (Some(window), Some(gpu)) = (&runner.window, &runner.gpu) {
+        next.state.font_watcher.enable_background(crate::NativeEditorRunner::background_redraw(window));
         next.app.world.insert_resource(crate::game_input::GameViewportMetrics {
             texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: window.scale_factor() as f32,
         });

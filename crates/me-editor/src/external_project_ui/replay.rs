@@ -240,7 +240,25 @@ fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Resu
     let next = poll_effect(&mut replay.state, None).ok_or("project switch was not resumed")?;
     assert!(me_project::same_directory(&next.state.project_root, &destination));
     assert_eq!(next.state.active_scene_path, Some(destination.join(NATIVE_PICKER_SCENE)));
+    assert!(next.state.asset_index.iter().any(|entry| entry.path.ends_with(NATIVE_PICKER_SCENE)));
     assert!(next.state.profiler_recording && !next.state.profiler_start_pending);
+    Ok(())
+}
+
+#[test]
+fn native_picker_publishes_the_initial_asset_index_once() -> Result<(), String> {
+    let (fixture, destination) = native_picker_fixture();
+    let mut state = EditorState::for_project(fixture.path().to_path_buf(), fixture.path().join("assets"));
+    let mut next = native::prepare(&mut state, &destination, false).ok_or("native project switch could not be prepared")?;
+    assert_eq!(next.state.asset_index_revision, 0);
+    assert!(next.state.asset_index.is_empty());
+    assert_eq!(next.scene, Some(destination.join(NATIVE_PICKER_SCENE)));
+    next.state.finish_native_startup_assets();
+    assert_eq!(next.state.asset_index_revision, 1);
+    assert!(next.state.asset_index.iter().any(|entry| entry.path.ends_with(NATIVE_PICKER_SCENE)));
+    next.state.finish_native_startup_assets();
+    assert_eq!(next.state.asset_index_revision, 1);
+    assert!(me_project::same_directory(&state.project_root, fixture.path()));
     Ok(())
 }
 
