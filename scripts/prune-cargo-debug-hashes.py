@@ -109,7 +109,12 @@ def generated_files(candidate):
     with plain(fingerprint, True, check_streams=True) as (_, fingerprint_id, fingerprint_time), \
          plain(output, True, check_streams=True) as (_, output_id, output_time):
         names = {p.name for p in fingerprint.iterdir()}
-        unit, = sorted(name for name in names if UNIT.fullmatch(name))
+        units = [name for name in names if UNIT.fullmatch(name)]
+        if not units:
+            raise ValueError("missing Cargo unit fingerprint")
+        if len(units) > 1:
+            raise ValueError("multiple Cargo unit fingerprints")
+        unit = units[0]
         kind, target = UNIT.fullmatch(unit).groups()
         normalized = target.replace("-", "_")
         required = {unit, f"{unit}.json", f"dep-{unit}", "invoked.timestamp"}

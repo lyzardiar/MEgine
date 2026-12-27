@@ -276,6 +276,24 @@ class HashTests(unittest.TestCase):
         self.assertEqual(report[dir_hash], "report-only")
         self.assertEqual([path.read_bytes() for path in streams], [b"user information"] * 2)
 
+    def test_missing_unit_fingerprint_is_report_only(self):
+        old = self.old_and_new_hashes()
+        (old / "fingerprint" / "lib-test-crate").unlink()
+        self.assertEqual(self.run_tool()[1][old], "report-only")
+        code, summary = self.run_tool("--apply", "--confirm-idle", jsonl=False)
+        self.assertEqual(code, 0)
+        self.assertIn("missing Cargo unit fingerprint", summary)
+        self.assertTrue(old.exists())
+
+    def test_multiple_unit_fingerprints_are_report_only(self):
+        old = self.old_and_new_hashes()
+        (old / "fingerprint" / "bin-test-crate").write_bytes(b"0" * 16)
+        self.assertEqual(self.run_tool()[1][old], "report-only")
+        code, summary = self.run_tool("--apply", "--confirm-idle", jsonl=False)
+        self.assertEqual(code, 0)
+        self.assertIn("multiple Cargo unit fingerprints", summary)
+        self.assertTrue(old.exists())
+
     def test_oversize_or_deep_fingerprint_json_is_report_only(self):
         huge = self.old_and_new_hashes()
         deep = self.artifact(4, 120)
