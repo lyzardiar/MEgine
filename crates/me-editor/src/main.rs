@@ -773,12 +773,12 @@ impl NativeEditorRunner {
                     }
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Update, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
-                    let (mut tree, mut paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
+                    let mut tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
                     if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) || ik_cancelled {
-                        comp.recycle_paint(paint);
-                        (tree, paint) = self.editor_state.build_live_viewport_tree(&mut self.app, [cfg.width, cfg.height], |tree| comp.collect_ui_paint(tree));
+                        tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);
                     }
+                    let mut paint = comp.collect_ui_paint(&tree);
                     self.controls.sync_tile_brush_hover(&tree, &mut self.editor_state, &self.app);
                     if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Ui, Instant::now()); }
                     if let Some(timing) = &mut frame_timing { timing.views_started = Some(Instant::now()); }

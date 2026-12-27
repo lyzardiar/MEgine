@@ -160,12 +160,14 @@ fn p2_1_game_slot_cold_start_and_actual_aspect() {
     app.world.insert_resource(GameViewportMetrics { texture_limit: 4096, dpi_scale: 1.25 });
     for aspect in [GameAspect::Ratio9x16, GameAspect::Ratio4x3] {
         state.game_aspect = aspect;
-        let (_, paint) = state.build_live_viewport_tree(&mut app, [1024, 720], UiPainter::collect);
-        let live = crate::game_input::physical_game_slot(paint.viewports.iter().find(|slot| slot.view_id == 2).unwrap().rect).unwrap();
+        let tree = state.layout_live_viewport_tree(&mut app, [1024, 720]);
+        let live = crate::game_input::physical_game_slot(UiPainter::find_viewport_rect(&tree, 2).unwrap()).unwrap();
         let [width, height] = [live.width, live.height];
         assert_eq!(state.last_valid_game_slot, Some(([width, height], [width.round() as u32, height.round() as u32], 1.25)));
         assert_eq!(game(&app).view().unwrap().viewport.window_slot, live);
         assert!((width / height - aspect.ratio().unwrap()).abs() < 0.01);
+        let paint = UiPainter::collect(&tree);
+        assert_eq!(crate::game_input::physical_game_slot(paint.viewports.iter().find(|slot| slot.view_id == 2).unwrap().rect), Some(live));
     }
     assert!(!state.scene_dirty);
     assert_eq!(app.world.resource::<TransactionLog>().undo_len(), 0);

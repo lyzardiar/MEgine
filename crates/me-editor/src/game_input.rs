@@ -201,8 +201,7 @@ impl crate::NativeEditorRunner {
             self.last_tree = None;
             self.editor_state.sync_game_slot(&mut self.app, UiRect::default());
         } else {
-            let (tree, _) = self.editor_state.build_live_viewport_tree(&mut self.app, size, me_ui::UiPainter::collect);
-            self.last_tree = Some(tree);
+            self.last_tree = Some(self.editor_state.layout_live_viewport_tree(&mut self.app, size));
         }
     }
 }
@@ -368,6 +367,12 @@ impl EditorState {
     }
 
     pub(crate) fn build_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2], mut collect: impl FnMut(&UiTree) -> PaintOutput) -> (UiTree, PaintOutput) {
+        let tree = self.layout_live_viewport_tree(app, size);
+        let paint = collect(&tree);
+        (tree, paint)
+    }
+
+    pub(crate) fn layout_live_viewport_tree(&mut self, app: &mut App, size: [u32; 2]) -> UiTree {
         resolution::sync(&mut app.world, self.game_aspect);
         use crate::profiler_cpu::{Scope, measure};
         let scale = self.ui_scale_factor.clamp(0.5, 4.0);
@@ -390,8 +395,7 @@ impl EditorState {
             tree = crate::workspace::build_live_editor_ui_tree(app, self, width, height);
             tree.set_scale_factor(scale);
         }
-        let paint = collect(&tree);
-        (tree, paint)
+        tree
     }
 
     pub(crate) fn route_game_pointer(&mut self, app: &mut App, slot: UiRect, position: Option<[f32; 2]>, action: PointerAction) -> CanvasPointerEvent {
