@@ -6,9 +6,10 @@ use me_base::FontFaceKey;
 pub(crate) use me_base::{FontAssetRef as FontRef, MAX_FALLBACK_FONTS as MAX_FALLBACKS};
 use me_ecs::{Entity, Resource, bevy_ecs};
 use me_scene::{CanvasComponentEdit, UiText};
-use std::{path::{Path, PathBuf}, sync::Arc, time::{Duration, Instant}};
+use std::{path::{Path, PathBuf}, sync::{Arc, atomic::AtomicBool}, time::{Duration, Instant}};
 
 mod assets;
+mod background;
 pub(crate) use assets::mount;
 #[cfg(test)]
 pub(crate) use assets::mount_test_index;
@@ -54,6 +55,7 @@ pub(crate) trait FontSnapshot: Send {
 pub(crate) enum Observation {
     Unchanged,
     PendingWrite,
+    NeedsImport,
     Ready { fingerprint: [u8; 32], snapshot: Box<dyn FontSnapshot> },
 }
 
@@ -61,6 +63,9 @@ pub(crate) enum Observation {
 /// use the published snapshot; draft inspection is explicitly isolated.
 pub(crate) trait FontBackend: Send + Sync {
     fn observe(&self, project: &Path, final_read: bool) -> Observation;
+    fn observe_requested(&self, project: &Path, final_read: bool) -> Observation { self.observe(project, final_read) }
+    /// Observe disk changes without creating assets, sidecars, or directories.
+    fn observe_background(&self, _: &Path, _: bool, _: &AtomicBool) -> Observation { Observation::Unchanged }
     fn inspect(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<ImportView, FontIssue>;
     fn apply(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<(), FontIssue>;
     fn choices(&self, app: &App) -> Vec<FontChoice>;
@@ -112,28 +117,81 @@ pub(crate) struct Watcher {
     retries: u8,
     fingerprint: Option<[u8; 32]>,
     epoch: u64,
+    background: Option<background::Background>,
 }
 
 impl Watcher {
     pub fn epoch(&self) -> u64 { self.epoch }
 
-    pub fn request(&mut self) { self.next_poll = None; }
+    pub fn request(&mut self) {
+        self.next_poll = None;
+        if let Some(background) = &mut self.background { background.cancel(); }
+    }
 
-    pub fn poll(&mut self, root: &Path, now: Instant, observe: impl FnOnce(bool) -> Observation) -> Option<(u64, Box<dyn FontSnapshot>)> {
+    pub(crate) fn enable_background(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        self.background = Some(background::Background::new(wake));
+    }
+
+    fn update_root(&mut self, root: &Path) {
         if self.root != root {
             self.root = root.to_owned();
-            self.next_poll = None;
+            self.request();
             self.fingerprint = None;
             self.retries = 0;
         }
+    }
+
+    pub fn poll(&mut self, root: &Path, now: Instant, observe: impl FnOnce(bool) -> Observation) -> Option<(u64, Box<dyn FontSnapshot>)> {
+        self.update_root(root);
         if self.next_poll.is_some_and(|time| now < time) { return None; }
         self.next_poll = Some(now + RETRY_DELAY);
-        match observe(self.retries >= MAX_RETRIES) {
+        self.finish(observe(self.retries >= MAX_RETRIES))
+    }
+
+    fn poll_frame(&mut self, root: &Path, now: Instant, bridge: Arc<dyn FontBackend>) -> Option<(u64, Box<dyn FontSnapshot>)> {
+        self.update_root(root);
+        if self.background.is_none() { return self.poll(root, now, |last| bridge.observe(root, last)); }
+        if root.as_os_str().is_empty() { return None; }
+        let background = self.background.as_mut().expect("font background enabled");
+        if self.next_poll.is_none() {
+            let snapshot = self.poll(root, now, |last| bridge.observe_requested(root, last));
+            if self.retries > 0 { self.schedule(now + RETRY_DELAY, bridge); }
+            return snapshot;
+        }
+        let snapshot = match background.poll() {
+            Ok(Some(Observation::NeedsImport)) => {
+                // The worker only reports missing sidecars. Rediscover the current project on the editor thread.
+                let snapshot = self.finish(bridge.observe_requested(root, self.retries >= MAX_RETRIES));
+                if self.retries > 0 { self.schedule(now + RETRY_DELAY, bridge.clone()); }
+                snapshot
+            }
+            Ok(observation) => observation.and_then(|observation| self.finish(observation)),
+            Err(()) => {
+                self.request();
+                return self.poll(root, now, |last| bridge.observe_requested(root, last));
+            }
+        };
+        if self.next_poll.is_some_and(|time| now < time) { return snapshot; }
+        let queued = self.schedule(now, bridge.clone());
+        if !queued && snapshot.is_none() { return self.poll(root, now, |last| bridge.observe_requested(root, last)); }
+        self.next_poll = Some(now + RETRY_DELAY);
+        snapshot
+    }
+
+    fn schedule(&mut self, start: Instant, bridge: Arc<dyn FontBackend>) -> bool {
+        let project = self.root.clone();
+        self.background.as_mut().expect("font background enabled").schedule(start, self.retries, move |last, cancelled| {
+            bridge.observe_background(&project, last, cancelled)
+        })
+    }
+
+    fn finish(&mut self, observation: Observation) -> Option<(u64, Box<dyn FontSnapshot>)> {
+        match observation {
             Observation::PendingWrite => {
                 self.retries = self.retries.saturating_add(1);
                 None
             }
-            Observation::Unchanged => { self.retries = 0; None }
+            Observation::Unchanged | Observation::NeedsImport => { self.retries = 0; None }
             Observation::Ready { fingerprint, snapshot } => {
                 self.retries = 0;
                 if self.fingerprint == Some(fingerprint) { return None; }
@@ -149,7 +207,7 @@ pub(crate) fn frame_start(state: &mut EditorState, app: &mut App, compositor: &m
     crate::font_importer::sync(state, app);
     if let Some(bridge) = backend(app) {
         let root = &state.project_root;
-        if let Some((epoch, snapshot)) = state.font_watcher.poll(root, now, |last| bridge.observe(root, last)) {
+        if let Some((epoch, snapshot)) = state.font_watcher.poll_frame(root, now, bridge) {
             snapshot.publish(app, compositor, epoch);
             state.refresh_canvas_reference(app);
             state.font_settings.reload(root);

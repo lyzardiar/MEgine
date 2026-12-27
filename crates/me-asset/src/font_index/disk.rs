@@ -14,8 +14,14 @@ impl FontAssetFile {
     pub fn editor_visible(&self) -> bool { self.editor_visible }
 
     /// Import with defaults when the sidecar is absent, preserving settings if another writer imported it first.
-    pub fn import_if_missing(&self) -> Result<(), crate::FontImportError> {
-        crate::sprite_index::normalize_asset_path(&self.relative).map_err(|_| crate::FontImportError::InvalidPath(self.relative.clone()))?;
+    pub fn import_if_missing(&self, project: &Path) -> Result<(), crate::FontImportError> {
+        let invalid_path = || crate::FontImportError::InvalidPath(self.relative.clone());
+        let relative = crate::sprite_index::normalize_asset_path(&self.relative).map_err(|_| invalid_path())?;
+        if !self.editor_visible || self.path != project.join(&relative) || !self.path.starts_with(me_project::asset_mount(project)) {
+            return Err(invalid_path());
+        }
+        let root = project.canonicalize()?;
+        me_project::contained_file(&root, Path::new(&relative), "FileMissing").map_err(|_| invalid_path())?;
         crate::font::import_path(&self.path, &self.relative, None).map(|_| ())
     }
 }
@@ -28,16 +34,26 @@ pub struct FontAssetFiles {
 
 impl FontAssetFiles {
     pub fn discover(&mut self, project: &Path) -> io::Result<Vec<FontAssetFile>> {
+        self.discover_cancellable(project, || false)
+    }
+
+    pub fn discover_cancellable(&mut self, project: &Path, cancelled: impl Fn() -> bool) -> io::Result<Vec<FontAssetFile>> {
+        check(&cancelled)?;
         let mount = me_project::asset_mount(project);
         if self.mount != mount {
             self.mount = mount;
             self.root = Directory::default();
         }
         let mut files = Vec::new();
-        self.root.discover(project, &self.mount, true, true, &mut files)?;
+        self.root.discover(project, &self.mount, true, true, &mut files, &cancelled)?;
         files.sort_unstable_by(|a, b| a.relative.cmp(&b.relative));
         Ok(files)
     }
+}
+
+fn check(cancelled: &impl Fn() -> bool) -> io::Result<()> {
+    if cancelled() { return Err(io::ErrorKind::Interrupted.into()); }
+    Ok(())
 }
 
 #[derive(Default)]
@@ -48,7 +64,8 @@ struct Directory {
 }
 
 impl Directory {
-    fn discover(&mut self, project: &Path, dir: &Path, root: bool, visible: bool, files: &mut Vec<FontAssetFile>) -> io::Result<()> {
+    fn discover(&mut self, project: &Path, dir: &Path, root: bool, visible: bool, files: &mut Vec<FontAssetFile>, cancelled: &impl Fn() -> bool) -> io::Result<()> {
+        check(cancelled)?;
         let meta = match fs::symlink_metadata(dir) {
             Ok(meta) => meta,
             Err(error) if error.kind() == io::ErrorKind::NotFound => { *self = Self::default(); return Ok(()); }
@@ -61,7 +78,7 @@ impl Directory {
         }
         let stamp = meta.modified().ok().map(|modified| (modified, meta.created().ok()));
         if stamp.is_none() || self.stamp != stamp {
-            self.read_entries(dir, root && dir == project)?;
+            self.read_entries(dir, root && dir == project, cancelled)?;
             self.stamp = stamp;
         }
         files.extend(self.fonts.iter().filter_map(|(path, shown)| {
@@ -73,15 +90,16 @@ impl Directory {
             Some(FontAssetFile { path: path.clone(), relative, editor_visible: visible && *shown })
         }));
         for (path, (shown, child)) in &mut self.dirs {
-            child.discover(project, path, false, visible && *shown, files)?;
+            child.discover(project, path, false, visible && *shown, files, cancelled)?;
         }
         Ok(())
     }
 
-    fn read_entries(&mut self, dir: &Path, flat_root: bool) -> io::Result<()> {
+    fn read_entries(&mut self, dir: &Path, flat_root: bool, cancelled: &impl Fn() -> bool) -> io::Result<()> {
         let mut dirs = Vec::new();
         let mut fonts = Vec::new();
         for entry in fs::read_dir(dir)? {
+            check(cancelled)?;
             let entry = entry?;
             let name = entry.file_name();
             if name.to_str().is_none_or(|name| name.starts_with('.')) { continue; }

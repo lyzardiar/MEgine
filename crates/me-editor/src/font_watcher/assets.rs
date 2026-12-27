@@ -8,11 +8,12 @@ use me_asset::font_index::FontAssetFiles;
 use me_ecs::{Entity, Resource, bevy_ecs};
 use me_project::{ProjectFontSettings, ProjectFontSettingsState};
 use me_ui::{CanvasFontFaceKey, MissingGlyphDiagnostic};
-use std::{collections::BTreeMap, fs, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::SystemTime};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}}, time::SystemTime};
 
 #[derive(Default)]
 struct FontAssets {
     observed: Mutex<Option<ObservedFonts>>,
+    invalidated: Mutex<BTreeSet<(PathBuf, String)>>,
 }
 
 #[derive(Default)]
@@ -29,7 +30,11 @@ struct ObservedFonts {
 struct CachedFont {
     stamps: Option<[Option<FileStamp>; 2]>,
     retry: bool,
+    needs_import: bool,
 }
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+enum ScanMode { Synchronous, Requested, Background }
 
 #[derive(Eq, PartialEq)]
 struct FileStamp(u64, SystemTime, Option<SystemTime>, bool);
@@ -103,33 +108,45 @@ fn choose(reference: FontRef, summary: &FontSummary) -> FontChoice {
 
 fn source_choice(source: &FontAssetSource) -> FontChoice { choose(source.reference(), &source.summary) }
 
-impl FontBackend for FontAssets {
-    fn observe(&self, project: &Path, final_read: bool) -> Observation {
+impl FontAssets {
+    fn observe_disk(&self, project: &Path, final_read: bool, mode: ScanMode, cancelled: impl Fn() -> bool) -> Observation {
         let mut observed = self.observed.lock().expect("font observer lock intact");
+        if cancelled() { return Observation::Unchanged; }
         if !observed.as_ref().is_some_and(|seen| seen.project == project) {
             *observed = Some(ObservedFonts { project: project.to_owned(), dirty: true, ..Default::default() });
         }
         let seen = observed.as_mut().expect("font observer initialized");
-        let Ok(files) = seen.directories.discover(project) else { return Observation::PendingWrite; };
+        let Ok(files) = seen.directories.discover_cancellable(project, &cancelled) else { return Observation::PendingWrite; };
+        for (root, path) in std::mem::take(&mut *self.invalidated.lock().expect("font invalidation lock intact")) {
+            if root == project && let Some(cached) = seen.fonts.get_mut(&path) { cached.stamps = None; }
+        }
         let settings_path = project.join(me_project::PROJECT_FONT_SETTINGS_REL_PATH);
         let settings_stamps = [stamp(&settings_path), settings_path.parent().and_then(stamp)];
         seen.dirty |= seen.settings != settings_stamps;
         seen.settings = settings_stamps;
         let mut previous = std::mem::take(&mut seen.fonts);
         let mut pending = false;
+        let mut needs_import = false;
         for file in files {
+            if cancelled() { break; }
             let path = file.relative();
             let sidecar = AssetMeta::sidecar_path(file.path());
             let mut stamps = [stamp(file.path()), stamp(&sidecar)];
             let cached = previous.remove_entry(path);
-            if let Some((path, cached)) = cached && cached.stamps.as_ref() == Some(&stamps) && !(seen.pending && cached.retry) {
+            if let Some((path, cached)) = cached && cached.stamps.as_ref() == Some(&stamps)
+                && !(seen.pending && cached.retry)
+                && !(cached.needs_import && mode != ScanMode::Background)
+            {
+                needs_import |= cached.needs_import;
                 seen.fonts.insert(path, cached);
                 continue;
             }
             seen.dirty = true;
             let mut issue = seen.index.read_disk_file(&file);
-            let retry_import = if file.editor_visible() && issue == Some(FontAssetIssue::SidecarMissing) {
-                match file.import_if_missing() {
+            let missing = file.editor_visible() && issue == Some(FontAssetIssue::SidecarMissing) && stamps[0].is_some();
+            let defer_import = missing && mode == ScanMode::Background;
+            let retry_import = if missing && !defer_import {
+                match file.import_if_missing(project) {
                     Ok(_) => {
                         stamps[1] = stamp(&sidecar);
                         issue = seen.index.read_disk_file(&file);
@@ -141,15 +158,22 @@ impl FontBackend for FontAssets {
             } else { false };
             let retry = retry_import || file.editor_visible() && matches!(issue, Some(FontAssetIssue::CorruptFontBinary | FontAssetIssue::SidecarInvalid));
             pending |= retry;
-            seen.fonts.insert(path.to_owned(), CachedFont { stamps: Some(stamps), retry });
+            needs_import |= defer_import;
+            seen.fonts.insert(path.to_owned(), CachedFont { stamps: (!cancelled()).then_some(stamps), retry, needs_import: defer_import });
+        }
+        if cancelled() {
+            seen.fonts.append(&mut previous);
+            seen.pending |= pending;
+            return Observation::Unchanged;
         }
         for path in previous.keys() {
             seen.dirty = true;
             seen.index.remove_path(path);
         }
         seen.pending = pending && !final_read;
+        if needs_import { return Observation::NeedsImport; }
         if seen.pending { return Observation::PendingWrite; }
-        if !std::mem::take(&mut seen.dirty) { return Observation::Unchanged; }
+        if !std::mem::take(&mut seen.dirty) && mode != ScanMode::Requested { return Observation::Unchanged; }
         let state = ProjectFontSettings::load_state(project);
         let mut hash = blake3::Hasher::new();
         hash.update(&seen.index.content_hash());
@@ -158,6 +182,16 @@ impl FontBackend for FontAssets {
         if let Some(issue) = issue { hash.update(issue.to_string().as_bytes()); }
         hash.update(ron::to_string(&settings).expect("font settings serialize").as_bytes());
         Observation::Ready { fingerprint: *hash.finalize().as_bytes(), snapshot: Box::new(Snapshot { index: Arc::new(seen.index.clone()), settings }) }
+    }
+}
+
+impl FontBackend for FontAssets {
+    fn observe(&self, project: &Path, final_read: bool) -> Observation { self.observe_disk(project, final_read, ScanMode::Synchronous, || false) }
+
+    fn observe_requested(&self, project: &Path, final_read: bool) -> Observation { self.observe_disk(project, final_read, ScanMode::Requested, || false) }
+
+    fn observe_background(&self, project: &Path, final_read: bool, cancelled: &AtomicBool) -> Observation {
+        self.observe_disk(project, final_read, ScanMode::Background, || cancelled.load(Ordering::Acquire))
     }
 
     fn inspect(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<ImportView, FontIssue> {
@@ -195,10 +229,7 @@ impl FontBackend for FontAssets {
         contained(project, &name)?;
         let face_index = if let Some(face) = face { face } else { self.inspect(project, path, None)?.selected_face };
         me_asset::import_font(project, &name, FontImportSettings { face_index }).map_err(issue)?;
-        let mut observed = self.observed.lock().expect("font observer lock intact");
-        if let Some(cached) = observed.as_mut().filter(|seen| seen.project == project).and_then(|seen| seen.fonts.get_mut(&name)) {
-            cached.stamps = None;
-        }
+        self.invalidated.lock().expect("font invalidation lock intact").insert((project.to_owned(), name));
         Ok(())
     }
 
@@ -303,6 +334,82 @@ mod tests {
         let (restored, index) = ready(&assets, project, false);
         assert_eq!(restored, valid);
         assert_eq!(index.resolve(&reference).unwrap().reference(), reference);
+    }
+
+    #[test]
+    fn a_requested_observation_recreates_an_unpublished_background_snapshot() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        fs::create_dir(project.join("assets")).unwrap();
+        fs::write(project.join("assets/Test.ttf"), FONT).unwrap();
+        me_asset::import_font(project, "assets/Test.ttf", FontImportSettings::default()).unwrap();
+        let assets = FontAssets::default();
+        let Observation::Ready { fingerprint: discarded, .. } = assets.observe_background(project, false, &AtomicBool::new(false)) else {
+            panic!("expected a background font snapshot");
+        };
+        assert!(matches!(assets.observe(project, false), Observation::Unchanged));
+        assert!(matches!(assets.observe_requested(project, false), Observation::Ready { fingerprint, .. } if fingerprint == discarded));
+    }
+
+    #[test]
+    fn background_import_rechecks_a_moved_font_on_the_editor_thread() {
+        use super::super::{RETRY_DELAY, Watcher};
+        use std::{sync::mpsc, time::{Duration, Instant}};
+
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        let dir = project.join("assets");
+        let mut watcher = Watcher::default();
+        let (wake, woke) = mpsc::channel();
+        watcher.enable_background(move || { let _ = wake.send(()); });
+        let assets = Arc::new(FontAssets::default());
+        let now = Instant::now();
+        assert!(matches!(assets.observe_background(project, false, &AtomicBool::new(false)), Observation::Ready { .. }));
+        assert!(!dir.exists());
+        assert!(watcher.poll_frame(project, now, assets.clone()).is_some());
+        fs::create_dir(&dir).unwrap();
+        let original = dir.join("Original.ttf");
+        fs::write(&original, FONT).unwrap();
+        let poll = now + RETRY_DELAY;
+        assert!(watcher.poll_frame(project, poll, assets.clone()).is_none());
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(!AssetMeta::sidecar_path(&original).exists());
+        let moved = dir.join("Moved.ttf");
+        fs::rename(&original, &moved).unwrap();
+
+        assert!(watcher.poll_frame(project, poll, assets.clone()).is_some());
+        assert!(!AssetMeta::sidecar_path(&original).exists());
+        assert!(AssetMeta::sidecar_path(&moved).is_file());
+        assert_eq!(assets.observed.lock().unwrap().as_ref().unwrap().index.sources().next().unwrap().path, "assets/Moved.ttf");
+    }
+
+    #[test]
+    fn changing_projects_discards_a_queued_import() {
+        use super::super::{RETRY_DELAY, Watcher};
+        use std::{sync::mpsc, time::{Duration, Instant}};
+
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let old = stage.path().join("old");
+        let new = stage.path().join("new");
+        fs::create_dir_all(old.join("assets")).unwrap();
+        fs::create_dir_all(new.join("assets")).unwrap();
+        let (wake, woke) = mpsc::channel();
+        let mut watcher = Watcher::default();
+        watcher.enable_background(move || { let _ = wake.send(()); });
+        let assets = Arc::new(FontAssets::default());
+        let now = Instant::now();
+        assert!(watcher.poll_frame(&old, now, assets.clone()).is_some());
+        let original = old.join("assets/Test.ttf");
+        let current = new.join("assets/Test.ttf");
+        fs::write(&original, FONT).unwrap();
+        fs::write(&current, FONT).unwrap();
+        let poll = now + RETRY_DELAY;
+        assert!(watcher.poll_frame(&old, poll, assets.clone()).is_none());
+        woke.recv_timeout(Duration::from_secs(2)).unwrap();
+
+        assert!(watcher.poll_frame(&new, poll, assets).is_some());
+        assert!(!AssetMeta::sidecar_path(&original).exists());
+        assert!(AssetMeta::sidecar_path(&current).is_file());
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use crate::{NativeEditorRunner, dock_host, gpu_profiler_host, menus, player_build, script_hot_reload};
-use std::time::{Duration, Instant};
-use winit::{event::WindowEvent, event_loop::{ActiveEventLoop, ControlFlow}};
+use std::{sync::Arc, time::{Duration, Instant}};
+use winit::{event::WindowEvent, event_loop::{ActiveEventLoop, ControlFlow}, window::Window};
 
 fn editor_wake_deadline(previous: Option<Instant>, now: Instant, drawable: bool, game_live: bool, redraw: bool) -> Option<Instant> {
     let delay = match (drawable, game_live, redraw) {
@@ -14,6 +14,11 @@ fn editor_wake_deadline(previous: Option<Instant>, now: Instant, drawable: bool,
 }
 
 impl NativeEditorRunner {
+    pub(crate) fn background_redraw(window: &Arc<Window>) -> impl Fn() + Send + Sync + 'static {
+        let window = Arc::downgrade(window);
+        move || { if let Some(window) = window.upgrade() { window.request_redraw(); } }
+    }
+
     pub(crate) fn primary_layout_suspended(&self) -> bool {
         self.window.as_ref().is_none_or(|window| {
             let size = window.inner_size();
