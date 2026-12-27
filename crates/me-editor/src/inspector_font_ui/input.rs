@@ -1,30 +1,45 @@
 use super::{command, picker};
-use crate::{font_importer, font_settings_ui, state::{ActiveModal, EditorState, FocusPanel, FocusedInput}, workspace::find_rect};
+use crate::{font_importer, font_settings_ui, state::{ActiveModal, EditorState, FocusPanel, FocusedInput}};
 use me_app::App;
-use me_ui::{UiTree, WidgetKind};
+use me_ui::{UiNode, UiRect, UiTree, WidgetKind};
+use std::cell::RefMut;
 use winit::keyboard::KeyCode;
 
-pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
-    let mut focus = state.font_ui.focus_order.borrow_mut();
-    focus.clear();
-    let project = font_settings_ui::active(state);
-    if project && let (Some(content), Some(pane)) = (find_rect(tree, "FontSettingsContent"), find_rect(tree, "SettingsPane")) {
-        state.font_settings.scroll_max.set((content.height - pane.height + 14.0 + 9.0).max(0.0));
+pub(crate) struct FocusRegistration<'a> {
+    focus: RefMut<'a, Vec<(String, UiRect)>>,
+    state: &'a EditorState,
+    project: bool,
+    picker: bool,
+    active: bool,
+}
+
+impl<'a> FocusRegistration<'a> {
+    pub(crate) fn new(state: &'a EditorState) -> Self {
+        let mut focus = state.font_ui.focus_order.borrow_mut();
+        focus.clear();
+        let project = font_settings_ui::active(state);
+        let picker = picker::active(state);
+        Self { focus, state, project, picker, active: !picker && (project || state.active_modal == ActiveModal::None) }
     }
-    if picker::active(state) { return; }
-    for (_, node) in tree.iter() {
+
+    pub(crate) fn visit(&mut self, node: &UiNode) {
+        if !self.active || !matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. }) { return; }
         let id = node.name.as_str();
-        let belongs = if project { id.starts_with("ProjFont") }
-            else if state.active_modal != ActiveModal::None { false }
+        let belongs = if self.project { id.starts_with("ProjFont") }
             else { id.starts_with("FontImport") || id.starts_with("FontSpecimen") || id.starts_with("FontFace") || id.starts_with("FontReset")
                 || id.starts_with("FontDraft") || id == "FontReimportBtn" || id.starts_with("UiTextFont") || id.starts_with("UiTextFb")
                 || id.starts_with("Btn_FontSourceSelect") || matches!(id, "Fold_UiTextFallbacks" | "UiTextOpenProjFontsBtn" | "UiTextMissingGlyphAddBtn") };
-        if belongs && !id.contains("::") && matches!(node.kind, WidgetKind::Button { .. } | WidgetKind::TextInput { .. }) {
-            focus.push((node.name.clone(), node.computed_rect));
-        }
+        if belongs && !id.contains("::") { self.focus.push((node.name.clone(), node.computed_rect)); }
     }
-    focus.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
-    state.font_ui.viewport.set(find_rect(tree, if project { "SettingsPane" } else { "InspectorBody" }));
+
+    pub(crate) fn finish(mut self, inspector: Option<UiRect>, settings_pane: Option<UiRect>, settings_content: Option<UiRect>) {
+        if self.project && let (Some(content), Some(pane)) = (settings_content, settings_pane) {
+            self.state.font_settings.scroll_max.set((content.height - pane.height + 14.0 + 9.0).max(0.0));
+        }
+        if self.picker { return; }
+        self.focus.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+        self.state.font_ui.viewport.set(if self.project { settings_pane } else { inspector });
+    }
 }
 
 pub(crate) fn text(state: &mut EditorState, value: &str) -> bool {

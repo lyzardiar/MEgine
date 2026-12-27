@@ -7,7 +7,7 @@ use crate::inspector_actions::transforms::MIXED;
 pub(crate) mod picker;
 pub(crate) mod widgets;
 
-pub(crate) use input::{key, register_focus, text, wheel};
+pub(crate) use input::{FocusRegistration, key, text, wheel};
 pub(crate) use picker::open as open_picker;
 use crate::{font_settings_ui, font_watcher::{self as bridge, FontRef, FontStack, MAX_FALLBACKS}, state::{EditorState, FocusPanel}, theme_ext::pk};
 use me_app::App;

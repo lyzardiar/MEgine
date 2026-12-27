@@ -65,16 +65,19 @@ impl ControlUi {
 pub(crate) fn highlight_check(tree: &mut UiTree, state: &EditorState, id: &str) {
     if state.canvas_controls.focus.as_deref() != Some(id) { return; }
     let widget = tree.iter().find(|(_, node)| node.name == id).map(|(widget, _)| widget);
-    if let Some(widget) = widget {
-        let style = tree.get(widget).unwrap().style;
-        let color = if crate::insp_widgets::shared_tab_control(id) && (style.border_color == pk::ERR || style.border_color == pk::PINK) { style.border_color } else { pk::HI };
-        let well_name = format!("{id}::well");
-        let target = tree.get(widget).unwrap().children.iter().copied()
-            .find(|&child| tree.get(child).is_some_and(|node| node.name == well_name))
-            .unwrap_or(widget);
-        let target_style = tree.get(target).unwrap().style;
-        tree.set_style(target, UiStyle { border_width: 2.0, border_color: color, ..target_style });
-    }
+    if let Some(widget) = widget { highlight_check_at(tree, widget); }
+}
+
+pub(crate) fn highlight_check_at(tree: &mut UiTree, widget: UiNodeId) {
+    let node = tree.get(widget).unwrap();
+    let style = node.style;
+    let color = if crate::insp_widgets::shared_tab_control(&node.name) && (style.border_color == pk::ERR || style.border_color == pk::PINK) { style.border_color } else { pk::HI };
+    let well_name = format!("{}::well", node.name);
+    let target = node.children.iter().copied()
+        .find(|&child| tree.get(child).is_some_and(|node| node.name == well_name))
+        .unwrap_or(widget);
+    let target_style = tree.get(target).unwrap().style;
+    tree.set_style(target, UiStyle { border_width: 2.0, border_color: color, ..target_style });
 }
 
 pub(crate) fn wrap_caption(text: &str, width: f32) -> String {

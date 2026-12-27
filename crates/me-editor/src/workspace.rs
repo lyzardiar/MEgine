@@ -6,6 +6,7 @@
 //! - `24px` status bar (errors / warnings / status / Play badge / FPS / GPU backend).
 
 pub(crate) mod final_controls;
+mod inspector_focus;
 #[cfg(test)]
 mod toolbar_tests;
 
@@ -182,61 +183,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         if rect.width > 0.0 && rect.height > 0.0 { state.scene_view_aspect.set(rect.width / rect.height); }
     }
     let focus = crate::profiler_cpu::scope(crate::profiler_cpu::Scope::InspectorFocus);
-    crate::inspector_components::physics_3d::register_focus(&mut tree, state);
-    crate::physics_2d::register_focus(&mut tree, app, state);
-    crate::inspector_skin2d::register_focus(&tree, state);
-    crate::inspector_font_ui::register_focus(&tree, state);
-    let mut tab_order = state.canvas_tab_order.borrow_mut();
-    let (viewport, fields) = &mut *tab_order;
-    fields.clear();
-    let settings = state.active_modal == ActiveModal::ProjectSettings;
-    let bounds = if settings { find_rect(&tree, "SettingsPane") } else { find_rect(&tree, "InspectorBody") };
-    if let Some(body) = bounds {
-        *viewport = body;
-        fields.extend(tree.iter().filter_map(|(_, node)| {
-            use crate::inspector_canvas_control_actions as canvas;
-            if !settings && crate::gpu_profiler_ui::is_timeline(&node.name) { return None; }
-            if !settings && !node.style.hit_test_transparent && matches!(node.kind, WidgetKind::Button { .. }) && node.name != "CanvasEdit_OrderInLayer" && crate::insp_widgets::shared_tab_control(&node.name) {
-                return Some((node.name.clone(), node.computed_rect));
-            }
-            if !settings && !state.is_playing && !node.style.hit_test_transparent && crate::inspector_raw_image::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && !state.is_playing && !node.style.hit_test_transparent && crate::inspector_image_fill::gradient::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_event_trigger::tab_control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && !node.style.hit_test_transparent && crate::inspector_virtual_list::input::is_field(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && (node.name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_tilemap::tab_control(&node.name) && !node.style.hit_test_transparent) && matches!(node.kind, WidgetKind::Button { .. }) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_2d::adaptive::control(&node.name) { return Some((node.name.clone(), node.computed_rect)); }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && (crate::canvas_binding_ui::tab_control(&node.name) || canvas::is_field(&node.name) || canvas::is_check(&node.name) || crate::inspector_2d::text_overflow::tab_control(&node.name) || crate::inspector_image_fill_actions::is_control(&node.name) || crate::inspector_graphic_effects::tab_control(state, &node.name) || crate::inspector_panel::trail::tab_control(state, &node.name) || crate::inspector_standard_control_actions::is_scrollbar_control(&node.name) || crate::inspector_canvas_sprite_swap::tab_control(&node.name)) {
-                return Some((node.name.clone(), node.computed_rect));
-            }
-            if !settings && matches!(node.kind, WidgetKind::Button { .. }) && crate::inspector_skin2d::swap::tab_control(&node.name) {
-                return Some((node.name.clone(), node.computed_rect));
-            }
-            let field = node.name.strip_prefix("CanvasEdit_").or_else(|| crate::lighting_2d_actions::input_id(&node.name)).filter(|name| !name.contains("::"))?;
-            use crate::inspector_image_fill_actions::{alpha, slicing};
-            if matches!(field, alpha::FIELD | slicing::FIELD) && !matches!(node.kind, WidgetKind::Button { .. }) { return None; }
-            if node.style.hit_test_transparent && (state.inspected_entities().len() > 1 || field == "UiText" || field.starts_with("InlineSprite")) { return None; }
-            if field.starts_with("Lighting2dIntensity@") { return None; }
-            if matches!(node.kind, WidgetKind::Panel) && (field.starts_with("Layout") || field.starts_with("Rect") || field.starts_with("Anchor") || field == crate::canvas_layout_actions::aspect::RATIO) { return None; }
-            if settings != field.starts_with("P2_Gravity_") { return None; }
-            Some((field.to_owned(), node.computed_rect))
-        }));
-        crate::insp_widgets::sort_tab_rows(fields);
-        crate::inspector_standard_control_actions::order_scrollbar_header(fields, |(id, _)| id);
-        use crate::inspector_image_fill_actions::{AMOUNT, SLIDER};
-        if let (Some(amount), Some(slider)) = (fields.iter().position(|(id, _)| id == AMOUNT), fields.iter().position(|(id, _)| id == SLIDER))
-            && amount < slider {
-            fields[amount..=slider].rotate_right(1);
-        }
-    }
-    drop(tab_order);
-    if state.focus_panel == crate::state::FocusPanel::Inspector
-        && let Some(id) = state.canvas_controls.focus.as_deref()
-        && (crate::insp_widgets::shared_tab_control(id) || crate::inspector_2d::adaptive::control(id) || crate::canvas_binding_ui::tab_control(id) || matches!(id, "Fold_UiScrollbar" | "Menu_UiScrollbar") || crate::inspector_2d::text_overflow::tab_control(id) || crate::inspector_event_trigger::tab_control(id) || crate::inspector_raw_image::tab_control(id)) {
-        crate::inspector_canvas_controls::highlight_check(&mut tree, state, id);
-    }
-    if let (Some(c), Some(b)) = (find_rect(&tree, "InspectorContent"), find_rect(&tree, "InspectorBody")) {
-        crate::panels::set_scroll_max(state, 3, c.height - b.height + 16.0);
-    }
+    inspector_focus::register(&mut tree, app, state);
     drop(focus);
     crate::timeline_2d_panel::attach_banner(&mut tree, root, state);
     crate::timeline_2d_panel::attach_picker(&mut tree, root, state, width, height);

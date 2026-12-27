@@ -1,10 +1,10 @@
-use std::cell::RefCell;
+use std::cell::{RefCell, RefMut};
 
 use me_app::App;
 use me_ecs::{Entity, World};
 use me_physics::{Collider3D, RigidBody3D};
 use me_scene::SceneLayer;
-use me_ui::{UiRect, UiTree, WidgetKind, UiStyle};
+use me_ui::{UiNode, UiNodeId, UiRect, UiTree, WidgetKind, UiStyle};
 use winit::keyboard::KeyCode;
 
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, SettingsCategory};
@@ -95,22 +95,48 @@ fn focusable_2d_settings(name: &str) -> bool {
     name.starts_with("CanvasEdit_P2_Gravity_") || matches!(name, "P2ResetEarth" | "P2ZeroGravity")
 }
 
-pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
-    let mut order = state.physics_3d_ui.tab_order.borrow_mut();
-    order.1.clear();
-    let settings = settings_focus(state);
-    if !settings && state.active_modal != ActiveModal::None { return; }
-    let Some(bounds) = find_rect(tree, if settings { "SettingsPane" } else { "InspectorBody" }) else { return; };
-    order.0 = bounds;
-    let mut highlight = None;
-    for (id, node) in tree.iter() {
-        let name = node.name.as_str();
-        if name.contains("::") || !matches!(node.kind, WidgetKind::Button { .. }) || !(actions::focusable(name, settings) || settings && focusable_2d_settings(name)) { continue; }
-        order.1.push((name.to_owned(), node.computed_rect));
-        if state.physics_3d_ui.keyboard_target.as_deref() == Some(name) { highlight = Some((id, node.style)); }
+pub(crate) struct FocusRegistration<'a> {
+    order: RefMut<'a, (UiRect, Vec<(String, UiRect)>)>,
+    state: &'a EditorState,
+    settings: bool,
+    active: bool,
+    highlight: Option<UiNodeId>,
+}
+
+impl<'a> FocusRegistration<'a> {
+    pub(crate) fn new(state: &'a EditorState) -> Self {
+        let mut order = state.physics_3d_ui.tab_order.borrow_mut();
+        order.1.clear();
+        let settings = settings_focus(state);
+        Self { order, state, settings, active: settings || state.active_modal == ActiveModal::None, highlight: None }
     }
-    order.1.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
-    if let Some((id, style)) = highlight { tree.set_style(id, UiStyle { border_color: if style.border_color == pk::ERR { pk::ERR } else { pk::PINK }, border_width: 1.0, ..style }); }
+
+    pub(crate) fn visit(&mut self, id: UiNodeId, node: &UiNode) {
+        let name = node.name.as_str();
+        if !self.active || !matches!(node.kind, WidgetKind::Button { .. }) || name.contains("::") || !(actions::focusable(name, self.settings) || self.settings && focusable_2d_settings(name)) { return; }
+        self.order.1.push((name.to_owned(), node.computed_rect));
+        if self.state.physics_3d_ui.keyboard_target.as_deref() == Some(name) { self.highlight = Some(id); }
+    }
+
+    pub(crate) fn finish(mut self, tree: &mut UiTree, inspector: Option<UiRect>, settings_pane: Option<UiRect>) {
+        let bounds = if self.settings { settings_pane } else { inspector };
+        let Some(bounds) = bounds.filter(|_| self.active) else { self.order.1.clear(); return; };
+        self.order.0 = bounds;
+        self.order.1.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+        if let Some(id) = self.highlight {
+            let style = tree.get(id).unwrap().style;
+            tree.set_style(id, UiStyle { border_color: if style.border_color == pk::ERR { pk::ERR } else { pk::PINK }, border_width: 1.0, ..style });
+        }
+    }
+}
+
+pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
+    let mut focus = FocusRegistration::new(state);
+    if !focus.active { return; }
+    let bounds = find_rect(tree, if focus.settings { "SettingsPane" } else { "InspectorBody" });
+    if bounds.is_none() { return; }
+    for (id, node) in tree.iter() { focus.visit(id, node); }
+    focus.finish(tree, bounds, bounds);
 }
 
 pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {

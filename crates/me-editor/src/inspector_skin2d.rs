@@ -11,7 +11,7 @@ use me_asset::{JointPose2D, SkinVertex2D, SpriteRig2DAsset, SpriteRigError};
 use me_base::{AssetGuid, SpriteDrawMode};
 use me_ecs::Entity;
 use me_render::{SpriteRenderer, sprite_skin::{SpriteRigAssets2D, SpriteSkin2D, SpriteSkinFaultCode}};
-use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, FlexDir, FontKind, UiNode, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{collections::{HashMap, HashSet}, path::Path, time::{Duration, Instant}};
 
 const PAGE_SIZE: usize = 32;
@@ -190,14 +190,35 @@ pub(crate) fn refresh_rigs(state: &mut EditorState, app: &mut App) {
     }
 }
 
+pub(crate) struct FocusRegistration<'a> {
+    fields: std::cell::RefMut<'a, Vec<(String, UiRect)>>,
+    state: &'a EditorState,
+}
+
+impl<'a> FocusRegistration<'a> {
+    pub(crate) fn new(state: &'a EditorState) -> Self {
+        let mut fields = state.skin2d.tab_fields.borrow_mut();
+        fields.clear();
+        Self { fields, state }
+    }
+
+    pub(crate) fn visit(&mut self, node: &UiNode) {
+        if brush::tab_stop(&node.name, &node.kind) || (["Input_Rig", "Input_Vtx", "Input_Tl2dBone"].iter().any(|p| node.name.starts_with(p)) && !node.name.contains("::")) {
+            self.fields.push((node.name.clone(), node.computed_rect));
+        }
+    }
+
+    pub(crate) fn finish(mut self, inspector: Option<UiRect>) {
+        self.state.skin2d.tab_body.set(inspector);
+        self.fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    }
+}
+
+#[cfg(test)]
 pub(crate) fn register_focus(tree: &UiTree, state: &EditorState) {
-    use crate::workspace::find_rect;
-    let mut fields = state.skin2d.tab_fields.borrow_mut();
-    fields.clear();
-    state.skin2d.tab_body.set(find_rect(tree, "InspectorBody"));
-    fields.extend(tree.iter().filter(|(_, n)| brush::tab_stop(&n.name, &n.kind) || (!n.name.contains("::") && ["Input_Rig", "Input_Vtx", "Input_Tl2dBone"].iter().any(|p| n.name.starts_with(p))))
-        .map(|(_, n)| (n.name.clone(), n.computed_rect)));
-    fields.sort_by(|a, b| a.1.y.total_cmp(&b.1.y).then(a.1.x.total_cmp(&b.1.x)));
+    let mut focus = FocusRegistration::new(state);
+    for (_, node) in tree.iter() { focus.visit(node); }
+    focus.finish(crate::workspace::find_rect(tree, "InspectorBody"));
 }
 
 pub(crate) fn focus_binding(state: &mut EditorState, app: &mut App, shared: bool) {

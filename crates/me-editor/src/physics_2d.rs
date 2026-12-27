@@ -45,7 +45,7 @@ mod wireframe;
 pub(crate) mod surface_effector;
 pub(crate) mod buoyancy_effector;
 
-pub(crate) use focus::{area_focus_active, navigate as navigate_focus, register as register_focus, reveal as reveal_focus};
+pub(crate) use focus::{FocusRegistration, area_focus_active, navigate as navigate_focus, register as register_focus, reveal as reveal_focus};
 pub(crate) use form::{build_inspector, build_settings};
 pub(crate) use joints_picker::dismiss_relative;
 pub(crate) use popup::{attach_popup, popup_key, popup_press, scroll};

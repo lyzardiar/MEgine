@@ -21,7 +21,7 @@ pub(crate) struct Form<'a> { pub tree: &'a mut UiTree, pub app: &'a App, pub sta
 mod appearance;
 #[cfg(test)]
 mod hover_tests;
-pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, wrap_caption};
+pub(crate) use appearance::{ControlUi, attach_tooltip, badge, badges, highlight_check, highlight_check_at, wrap_caption};
 
 pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, e: Entity) {
     for kind in state.canvas_controls.order(e) {

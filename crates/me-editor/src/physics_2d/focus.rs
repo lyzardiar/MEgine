@@ -5,31 +5,49 @@ use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu,
 use crate::theme_ext::pk;
 use crate::workspace::find_rect;
 use me_app::App;
-use me_ui::{UiRect, UiStyle, UiTree};
+use me_ui::{UiNode, UiNodeId, UiRect, UiStyle, UiTree};
+use std::cell::RefMut;
 use winit::keyboard::KeyCode;
 
 pub(super) type TabOrder = (UiRect, Vec<(String, UiRect)>);
 
-pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
-    let mut order = state.physics_ui.keyboard_order.borrow_mut();
-    order.1.clear();
-    let settings = settings_focus(state);
-    if !settings && (state.active_modal != ActiveModal::None
-        || !state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e) || area_focus_active(state))) { return; }
-    let Some(bounds) = find_rect(tree, if settings { "SettingsPane" } else { "InspectorBody" }) else { return };
-    order.0 = bounds;
-    let area_entry = !state.is_playing && (area_focus_active(state) || state.inspected_entity().is_some_and(|e| app.world.get::<me_physics::AreaDirectionalForce2D>(e).is_some() || surface::get(&app.world, e).is_some() || constant::get(&app.world, e).is_some() || buoyancy::get(&app.world, e).is_some()));
-    let mut highlight = None;
-    for (id, node) in tree.iter() {
+pub(crate) struct FocusRegistration<'a> {
+    order: RefMut<'a, TabOrder>,
+    state: &'a EditorState,
+    settings: bool,
+    active: bool,
+    area_entry: bool,
+    headers: [Option<f32>; 3],
+    highlight: Option<UiNodeId>,
+}
+
+impl<'a> FocusRegistration<'a> {
+    pub(crate) fn new(app: &App, state: &'a EditorState) -> Self {
+        let mut order = state.physics_ui.keyboard_order.borrow_mut();
+        order.1.clear();
+        let settings = settings_focus(state);
+        let active = settings || state.active_modal == ActiveModal::None && state.inspected_entity().is_some_and(|e| super::has_physics(&app.world, e) || area_focus_active(state));
+        let area_entry = active && !state.is_playing && (area_focus_active(state) || state.inspected_entity().is_some_and(|e| app.world.get::<me_physics::AreaDirectionalForce2D>(e).is_some() || surface::get(&app.world, e).is_some() || constant::get(&app.world, e).is_some() || buoyancy::get(&app.world, e).is_some()));
+        Self { order, state, settings, active, area_entry, headers: [None; 3], highlight: None }
+    }
+
+    pub(crate) fn visit(&mut self, id: UiNodeId, node: &UiNode) {
+        if !self.active { return; }
         let name = node.name.as_str();
-        if name.contains("::") { continue; }
-        let eligible = if settings {
+        if name.contains("::") { return; }
+        if let Some(index) = match name {
+            constant::FOLD => Some(0),
+            super::one_way::FOLD => Some(1),
+            relative::FOLD => Some(2),
+            _ => None,
+        } { self.headers[index].get_or_insert(node.computed_rect.y); }
+        let eligible = if self.settings {
             name.starts_with("CanvasEdit_P2_Gravity_") || matches!(name, "P2ResetEarth" | "P2ZeroGravity")
         } else {
             let button = matches!(node.kind, me_ui::WidgetKind::Button { .. });
-            if node.style.hit_test_transparent { continue; }
+            if node.style.hit_test_transparent { return; }
             let read_only = matches!(node.kind, me_ui::WidgetKind::Panel) && (name.starts_with("CanvasEdit_Rect") || name == crate::canvas_layout_actions::aspect::FIELD);
-            name == "InspLayerPick" || super::material::is_control(name) || name == "P2FoldTilemapSurface" || super::tile_collider::is_control(name) || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || buoyancy::is_control(name) || name == area::ADD_COMPONENT && area_entry
+            name == "InspLayerPick" || super::material::is_control(name) || name == "P2FoldTilemapSurface" || super::tile_collider::is_control(name) || area::is_control(name) || surface::is_control(name) || constant::is_control(name) || buoyancy::is_control(name) || name == area::ADD_COMPONENT && self.area_entry
                 || name.starts_with("CanvasEdit_") && !read_only || button && (super::composite::is_control(name) || super::relative::is_control(name)) || (button && super::joints::is_joint_control(name) && !name.starts_with("P2Fold") && !name.ends_with("Menu")) || button
                 && (name == crate::canvas_layout_actions::aspect::PICK || crate::inspector_canvas_control_actions::is_field(name) || crate::inspector_canvas_control_actions::is_check(name) || crate::inspector_standard_control_actions::is_scrollbar_control(name) || crate::inspector_canvas_sprite_swap::tab_control(name)) || matches!(name,
                 "P2FoldOneWay" | "P2OneWayEnabled" | "P2OneWayMenu" | "P2OneWayConvertSolidBtn" | "P2OneWayAddBoxColBtn"
@@ -37,33 +55,47 @@ pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
                 | "P2FoldBody" | "P2FoldCollider" | "P2FoldSurface" | "P2BodyEnabled" | "P2ColliderEnabled" | "P2BodyMenu" | "P2ColliderMenu"
                 | "P2BodyKind" | super::interpolation::PICK | "P2Shape" | "P2EditVertices" | "P2Direction" | "P2Lock" | "P2Ccd" | "P2Sleep" | "P2Trigger" | "P2Mask")
         };
-        if !eligible { continue; }
-        order.1.push((node.name.clone(), node.computed_rect));
-        if state.physics_ui.keyboard_target.as_deref() == Some(name) && !name.strip_prefix("CanvasEdit_").is_some_and(|field| state.numeric_field.as_deref() == Some(field)) {
-            highlight = Some((id, node.style));
+        if !eligible { return; }
+        self.order.1.push((node.name.clone(), node.computed_rect));
+        if self.state.physics_ui.keyboard_target.as_deref() == Some(name) && !name.strip_prefix("CanvasEdit_").is_some_and(|field| self.state.numeric_field.as_deref() == Some(field)) {
+            self.highlight = Some(id);
         }
     }
-    let constant_header = find_rect(tree, constant::FOLD);
-    let one_way_header = find_rect(tree, super::one_way::FOLD);
-    let relative_header = find_rect(tree, relative::FOLD);
-    let top = |name: &str, rect: UiRect| match name {
-        constant::ENABLE | constant::MENU => constant_header.map_or(rect.y, |header| header.y),
-        "P2OneWayEnabled" | "P2OneWayMenu" => one_way_header.map_or(rect.y, |header| header.y),
-        relative::ENABLE | relative::MENU => relative_header.map_or(rect.y, |header| header.y),
-        _ => rect.y,
-    };
-    order.1.sort_by(|a, b| top(&a.0, a.1).total_cmp(&top(&b.0, b.1)).then(a.1.x.total_cmp(&b.1.x)));
-    for (menu_name, mask, enable) in [(area::MENU, area::MASK, area::ENABLE), (buoyancy::MENU, buoyancy::MASK, buoyancy::ENABLE)] {
-        if let Some(menu) = order.1.iter().position(|(name, _)| name == menu_name)
-            && let Some(end) = order.1.iter().rposition(|(name, _)| name == mask || name == enable) {
-            let item = order.1.remove(menu);
-            order.1.insert(if menu < end { end } else { end + 1 }, item);
+
+    pub(crate) fn finish(mut self, tree: &mut UiTree, inspector: Option<UiRect>, settings_pane: Option<UiRect>) {
+        let bounds = if self.settings { settings_pane } else { inspector };
+        let Some(bounds) = bounds.filter(|_| self.active) else { self.order.1.clear(); return; };
+        self.order.0 = bounds;
+        let [constant_header, one_way_header, relative_header] = self.headers;
+        let top = |name: &str, rect: UiRect| match name {
+            constant::ENABLE | constant::MENU => constant_header.unwrap_or(rect.y),
+            "P2OneWayEnabled" | "P2OneWayMenu" => one_way_header.unwrap_or(rect.y),
+            relative::ENABLE | relative::MENU => relative_header.unwrap_or(rect.y),
+            _ => rect.y,
+        };
+        self.order.1.sort_by(|a, b| top(&a.0, a.1).total_cmp(&top(&b.0, b.1)).then(a.1.x.total_cmp(&b.1.x)));
+        for (menu_name, mask, enable) in [(area::MENU, area::MASK, area::ENABLE), (buoyancy::MENU, buoyancy::MASK, buoyancy::ENABLE)] {
+            if let Some(menu) = self.order.1.iter().position(|(name, _)| name == menu_name)
+                && let Some(end) = self.order.1.iter().rposition(|(name, _)| name == mask || name == enable) {
+                let item = self.order.1.remove(menu);
+                self.order.1.insert(if menu < end { end } else { end + 1 }, item);
+            }
+        }
+        crate::inspector_standard_control_actions::order_scrollbar_header(&mut self.order.1, |(id, _)| id);
+        if let Some(id) = self.highlight {
+            let style = tree.get(id).unwrap().style;
+            tree.set_style(id, UiStyle { border_color: pk::PINK, border_width: 1.0, ..style });
         }
     }
-    crate::inspector_standard_control_actions::order_scrollbar_header(&mut order.1, |(id, _)| id);
-    if let Some((id, style)) = highlight {
-        tree.set_style(id, UiStyle { border_color: pk::PINK, border_width: 1.0, ..style });
-    }
+}
+
+pub(crate) fn register(tree: &mut UiTree, app: &App, state: &EditorState) {
+    let mut focus = FocusRegistration::new(app, state);
+    if !focus.active { return; }
+    let bounds = find_rect(tree, if focus.settings { "SettingsPane" } else { "InspectorBody" });
+    if bounds.is_none() { return; }
+    for (id, node) in tree.iter() { focus.visit(id, node); }
+    focus.finish(tree, bounds, bounds);
 }
 
 pub(crate) fn area_focus_active(state: &EditorState) -> bool {
