@@ -139,7 +139,9 @@ mod tests {
             let capture = host.finish();
             assert!(capture.snapshot.entities[&body].body_mass_properties == available.then_some(MASS_SAMPLE));
             assert_eq!(probe.checks.get(), index + 1);
-            assert_eq!(probe.reads.get(), if index == 0 { 0 } else { 128 });
+            let captured = capture.snapshot.entities.len();
+            assert!(captured >= 128);
+            assert_eq!(probe.reads.replace(0), if available { captured } else { 0 });
             drop(capture);
             host.invalidate_snapshot();
         }
