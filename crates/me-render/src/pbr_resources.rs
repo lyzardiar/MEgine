@@ -119,13 +119,13 @@ mod tests {
     }
 
     #[test]
-    fn pbr_fragment_discard_is_unreachable_from_opaque() {
+    fn pbr_fragment_discard_is_unreachable_from_opaque_msaa() {
         for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
             let source = pbr_forward_wgsl(backend);
             let module = wgsl::parse_str(source).unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(source)));
             Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
                 .unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(source)));
-            for (name, expected) in [("fs_opaque", false), ("fs_opaque_msaa", false), ("fs_main", true), ("fs_main_a2c", true)] {
+            for (name, expected) in [("fs_opaque_msaa", false), ("fs_main", true), ("fs_main_a2c", true)] {
                 let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name)
                     .unwrap_or_else(|| panic!("{backend:?}: missing fragment entry {name}"));
                 assert_eq!(can_discard(&module, &fragment.function.body), expected, "{backend:?}: discard reachability from {name}");

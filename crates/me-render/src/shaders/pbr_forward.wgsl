@@ -789,12 +789,8 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     return vec4<f32>(lit, 1.0 + indirect_ratio);
 }
 
-// Keep discard out of the opaque call graphs so drivers can reject hidden fragments early.
-@fragment
-fn fs_opaque(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
-    return shade_surface(in, front_facing, prepare_surface(in), 1.0, false);
-}
-
+// The 4x pipeline selects this entry only for depth-writing draws without alpha cutout.
+// Keep discard out of its entire call graph so drivers can reject hidden fragments early.
 @fragment
 fn fs_opaque_msaa(in: VsOut, @builtin(front_facing) front_facing: bool) -> @location(0) vec4<f32> {
     return shade_surface(in, front_facing, prepare_surface(in), 1.0, true);
