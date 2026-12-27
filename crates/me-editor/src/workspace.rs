@@ -203,7 +203,8 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let camera_stack_feedback = crate::inspector_camera_stack_2d::decorate(&mut tree, root, app, state, [width, height]);
     let hierarchy_overlay = crate::hierarchy_reparent::overlay(&mut tree, root, state, app, [width, height]);
     let hierarchy_tooltip = !hierarchy_overlay && !lighting_tooltip && state.open_menu == OpenMenu::None && crate::hierarchy_reparent::attach_tooltip(&mut tree, root, app, state, [width, height]);
-    if hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
+    let debugger_menu = crate::tool_state::frame_debugger_panel::attach_target_menu(&mut tree, state);
+    if debugger_menu || hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
         || locale_tooltip || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
     {
         compute_workspace_layout(&mut tree, width, height);

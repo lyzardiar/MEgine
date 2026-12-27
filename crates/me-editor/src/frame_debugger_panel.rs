@@ -104,16 +104,55 @@ fn slider(tree: &mut UiTree, parent: UiNodeId, id: &str, width: f32, t: f32, ena
     }
 }
 
-fn dropdown(tree: &mut UiTree, anchor: UiNodeId, id: &str, options: &[(&str, &str)], state: &EditorState) {
-    let popup = node(tree, anchor, format!("{id}::Menu"), UiStyle { absolute_pos: Some([0.0, 23.0]), popup: true,
-        width: Some(130.0), gap: 2.0, padding: 3.0, fill_color: CARD, border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..Default::default() });
-    for &(id, label) in options { button(tree, popup, id, label, 122.0, Button::Normal, state); }
+fn dropdown(tree: &mut UiTree, anchor: UiNodeId, id: &str, options: &[(&str, &str)], state: &EditorState, [x, y, width]: [f32; 3], row: bool) {
+    let popup = node(tree, anchor, format!("{id}::Menu"), UiStyle { absolute_pos: Some([x, y]), popup: true,
+        width: Some(width), direction: if row { FlexDir::Row } else { FlexDir::Column }, gap: 2.0, padding: 3.0,
+        fill_color: CARD, border_color: pk::INPUT_BORDER, border_width: 1.0, corner_radius: 4.0, ..Default::default() });
+    let button_width = if row { (width - 8.0) * 0.5 } else { width - 8.0 };
+    for &(id, label) in options { button(tree, popup, id, label, button_width, Button::Normal, state); }
 }
 
-fn target_menu(tree: &mut UiTree, anchor: UiNodeId, state: &EditorState, menu: Menu) {
-    if state.tools.frame_dbg.menu == Some(menu) {
-        dropdown(tree, anchor, "FdTarget", &[("FdTargetGame", "Game View"), ("FdTargetScene", "Scene View")], state);
+pub(crate) fn attach_target_menu(tree: &mut UiTree, state: &EditorState) -> bool {
+    let trigger = match state.tools.frame_dbg.menu {
+        Some(Menu::Target) => "Drop_FdTargetViewport",
+        Some(Menu::EmptyTarget) => "Drop_FdEmptyTarget",
+        _ => return false,
+    };
+    let Some((anchor, button)) = tree.iter().find(|(_, n)| n.name == trigger) else { return false };
+    let rect = button.computed_rect;
+    // A short dock can clip the panel below its minimum layout height.
+    let mut parent = button.parent;
+    let (mut left, mut top, mut right, mut bottom) = (f32::NEG_INFINITY, f32::NEG_INFINITY, f32::INFINITY, f32::INFINITY);
+    while let Some(node) = parent.and_then(|id| tree.get(id)) {
+        parent = node.parent;
+        if !node.style.clip_children { continue; }
+        let r = node.computed_rect;
+        left = left.max(r.x);
+        top = top.max(r.y);
+        right = right.min(r.x + r.width);
+        bottom = bottom.min(r.y + r.height);
     }
+    if right - left < 8.0 || bottom - top < 28.0 { return false; }
+    let below = rect.y + rect.height + 1.0;
+    let above = rect.y - 1.0;
+    let space = (bottom - below).max(above - top);
+    let row = space < 52.0;
+    let height = if row { 28.0 } else { 52.0 };
+    let mut width = (right - left).min(130.0);
+    let (x, y) = if space >= height {
+        (rect.x.min(right - width).max(left), if below + height <= bottom { below } else { above - height })
+    } else {
+        // Keep a second click on the trigger from choosing the option under it.
+        let after = rect.x + rect.width + 1.0;
+        let before = rect.x - 1.0;
+        let room = (right - after).max(before - left);
+        if room < 8.0 { return false; }
+        width = width.min(room);
+        (if right - after >= width { after } else { before - width }, rect.y.min(bottom - height).max(top))
+    };
+    let options = if row { [("FdTargetGame", "Game"), ("FdTargetScene", "Scene")] } else { [("FdTargetGame", "Game View"), ("FdTargetScene", "Scene View")] };
+    dropdown(tree, anchor, "FdTarget", &options, state, [x - rect.x, y - rect.y, width], row);
+    true
 }
 
 fn badge(tree: &mut UiTree, parent: UiNodeId, id: &str, text: &str, width: f32, bg: [f32; 4], fg: [f32; 4]) -> UiNodeId {
@@ -140,8 +179,7 @@ fn toolbar(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) -> f3
     let [tw, th] = fd.live_size();
     let label = if wide { if tw > 0 { format!("{} View ({tw}×{th}) ▾", fd.target.name()) } else { format!("{} View ▾", fd.target.name()) } }
         else { format!("{} ▾", fd.target.name()) };
-    let target = button(tree, controls, "Drop_FdTargetViewport", &label, if wide { 151.0 } else if compact { 50.0 } else { 57.0 }, Button::Normal, state);
-    target_menu(tree, target, state, Menu::Target);
+    button(tree, controls, "Drop_FdTargetViewport", &label, if wide { 151.0 } else if compact { 50.0 } else { 57.0 }, Button::Normal, state);
     if !narrow { transport(tree, controls, state, wide); }
     else { let gap = kit::spacer(tree, "FdToolbar::Gap"); tree.add_child(controls, gap); }
     if fd.status == Status::Armed {
@@ -184,23 +222,27 @@ fn transport(tree: &mut UiTree, row: UiNodeId, state: &EditorState, wide: bool) 
 fn status_body(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h: f32) {
     let fd = &state.tools.frame_dbg;
     let warning = fd.status == Status::Unavailable;
+    if fd.status == Status::Disabled && h < 26.0 { return; }
+    let show_title = fd.status != Status::Disabled || h >= 68.0;
+    let pad_y = if show_title { 8.0 } else { ((h - 26.0) * 0.5).min(8.0) };
     let body = node(tree, root, "FdStatusBody", UiStyle { height: Some(h), align_items: Some(Align::Center), justify: Some(Align::Center), ..Default::default() });
-    let card = node(tree, body, "FdStatusCard", UiStyle { width: Some((w - 12.0).min(500.0).max(1.0)), padding: 8.0, gap: 4.0, corner_radius: 4.0,
+    let card = node(tree, body, "FdStatusCard", UiStyle { width: Some((w - 12.0).min(500.0).max(1.0)), pad: Some([8.0, pad_y, 8.0, pad_y]), gap: 4.0, corner_radius: 4.0,
         fill_color: if warning { AMBER } else if fd.status == Status::Armed { BLUE } else { CARD }, ..Default::default() });
-    let title = match fd.status {
-        Status::Armed => format!("◌ Capturing {} View…", fd.target.name()),
-        Status::Unavailable => if fd.error.is_some() { "⚠ Capture unavailable".into() } else { format!("⚠ {} View is closed or has zero size (0×0)", fd.target.name()) },
-        _ => "Frame Debugger is Disabled".into(),
-    };
-    let line = bar(tree, card, "FdStatusCard::Title", 22.0, pk::CLEAR);
-    caption(tree, line, "FdStatusCard::Title::Label", fd.error.as_deref().unwrap_or(&title), if warning { pk::WARN } else { pk::HI }, None, FontKind::SansSemibold);
+    if show_title {
+        let title = match fd.status {
+            Status::Armed => format!("◌ Capturing {} View…", fd.target.name()),
+            Status::Unavailable => if fd.error.is_some() { "⚠ Capture unavailable".into() } else { format!("⚠ {} View is closed or has zero size (0×0)", fd.target.name()) },
+            _ => "Frame Debugger is Disabled".into(),
+        };
+        let line = bar(tree, card, "FdStatusCard::Title", 22.0, pk::CLEAR);
+        caption(tree, line, "FdStatusCard::Title::Label", fd.error.as_deref().unwrap_or(&title), if warning { pk::WARN } else { pk::HI }, None, FontKind::SansSemibold);
+    }
     let row = bar(tree, card, "FdStatusCard::Actions", 26.0, pk::CLEAR);
     match fd.status {
         Status::Disabled => {
             let label = format!("Target: {} ▾", fd.target.name());
-            let target = button(tree, row, "Drop_FdEmptyTarget", &label, 99.0, Button::Normal, state);
-            target_menu(tree, target, state, Menu::EmptyTarget);
-            button(tree, row, "Btn_FdEmptyCapture", "● Enable & Capture", 125.0, Button::Pink, state);
+            button(tree, row, "Drop_FdEmptyTarget", &label, 99.0, Button::Normal, state);
+            button(tree, row, "Btn_FdEmptyCapture", "● Enable & Capture", (w - 141.0).clamp(1.0, 125.0), Button::Pink, state);
         }
         Status::Unavailable => {
             button(tree, row, "Btn_FdOpenTargetViewport", &format!("Open {} View & Capture", fd.target.name()), 153.0, Button::Blue, state);
@@ -212,7 +254,7 @@ fn status_body(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32, h
         }
         _ => caption(tree, row, "FdStatusCard::Capture::Hint", if fd.auto_paused { "Auto-Paused Play" } else { "Waiting for the target viewport" }, pk::INFO, None, FontKind::Sans),
     }
-    if fd.status == Status::Disabled {
+    if fd.status == Status::Disabled && h >= 92.0 {
         let line = bar(tree, card, "FdStatusCard::Hint", 20.0, pk::CLEAR);
         caption(tree, line, "FdStatusCard::Hint::Label", "Ctrl+8 Open panel · F5 Capture", pk::MUTED, None, FontKind::Sans);
     }
@@ -266,7 +308,7 @@ fn preview(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, report: &Re
             let anchor = button(tree, params, "Drop_FdChannel", &format!("Chan: {label} ▾"), 84.0, Button::Normal, state);
             if fd.menu == Some(Menu::Channel) {
                 dropdown(tree, anchor, "FdChannel", &[("Btn_FdChanRGBA", "RGBA"), ("Btn_FdChanRGB", "RGB"),
-                    ("Btn_FdChanR", "R"), ("Btn_FdChanG", "G"), ("Btn_FdChanB", "B"), ("Btn_FdChanA", "A")], state);
+                    ("Btn_FdChanR", "R"), ("Btn_FdChanG", "G"), ("Btn_FdChanB", "B"), ("Btn_FdChanA", "A")], state, [0.0, 23.0, 130.0], false);
             }
         } else {
             for (channel, label) in Channel::ALL {

@@ -157,3 +157,71 @@ fn frame_debugger_widget_layout_and_hit_targets_at_all_breakpoints() {
         assert!(!tree.iter().any(|(_, n)| n.name.ends_with("::TimingFill")));
     }
 }
+
+#[test]
+fn frame_debugger_target_options_follow_the_button_inside_short_and_offset_docks() {
+    use super::super::frame_debugger_panel;
+    use crate::{controls::EditorInputController, controls_ctx::{find_named_rect, hover_name}};
+    use me_ui::{UiStyle, UiTree};
+    use winit::event::{ElementState, MouseButton};
+
+    let mut app = crate::build_editor_app(true);
+    let (x, y) = (119.0, 41.0);
+    for (w, h, visible, scale, trigger) in [(448.0, 110.0, 110.0, 1.0, "Drop_FdEmptyTarget"), (880.0, 360.0, 360.0, 1.5, "Drop_FdEmptyTarget"),
+        (260.0, 138.0, 138.0, 2.0, "Drop_FdTargetViewport"), (198.0, 64.0, 64.0, 1.5, "Drop_FdTargetViewport"),
+        (260.0, 48.0, 39.0, 1.5, "Drop_FdTargetViewport"), (164.0, 48.0, 39.0, 1.0, "Drop_FdTargetViewport")] {
+        let mut state = EditorState::default();
+        let mut input = EditorInputController::default();
+        let build = |state: &EditorState, app: &App| {
+            let mut tree = UiTree::new();
+            tree.set_scale_factor(scale);
+            let root = tree.spawn("Window", WidgetKind::Panel, UiStyle { width: Some(x + w), height: Some(y + h), ..Default::default() });
+            tree.set_root(root);
+            let dock = tree.spawn("DockPane", WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(visible), clip_children: true, ..Default::default() });
+            tree.add_child(root, dock);
+            let panel = frame_debugger_panel::build(&mut tree, app, state, w, h);
+            tree.add_child(dock, panel);
+            tree.compute_layout(w + x, h + y);
+            if frame_debugger_panel::attach_target_menu(&mut tree, state) { tree.compute_layout(w + x, h + y); }
+            tree
+        };
+        let center = |tree: &UiTree, id: &str| {
+            let r = find_named_rect(tree, id).unwrap_or_else(|| panic!("missing {id} at {w}×{h}"));
+            assert!(r.x >= x && r.y >= y && r.x + r.width <= x + w && r.y + r.height <= y + visible, "{id} {w}×{visible}: {r:?}");
+            let point = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+            assert_eq!(hover_name(tree, point[0], point[1]), id, "{w}×{visible}");
+            point
+        };
+        let mut click = |tree: &UiTree, id: &str, state: &mut EditorState, app: &mut App| {
+            let [x, y] = center(tree, id);
+            input.handle_cursor_moved(x, y, Some(tree), state, app);
+            for edge in [ElementState::Pressed, ElementState::Released] {
+                input.handle_mouse_button(MouseButton::Left, edge, tree, state, app, None);
+            }
+        };
+        for (id, target) in [("FdTargetScene", Target::Scene), ("FdTargetGame", Target::Game)] {
+            let closed = build(&state, &app);
+            click(&closed, trigger, &mut state, &mut app);
+            let open = build(&state, &app);
+            let button = find_named_rect(&open, trigger).unwrap();
+            let menu = find_named_rect(&open, "FdTarget::Menu").unwrap();
+            if visible == 39.0 { assert!(menu.x > button.x + button.width || menu.x + menu.width < button.x); }
+            else { assert_eq!(menu.x, button.x.min(x + w - menu.width)); }
+            if h == 110.0 { assert!(menu.y + menu.height < button.y); }
+            if h >= 138.0 { assert!(menu.y > button.y + button.height); }
+            center(&open, "FdTargetGame");
+            center(&open, "FdTargetScene");
+            click(&open, id, &mut state, &mut app);
+            assert_eq!(state.tools.frame_dbg.target, target);
+            assert!(state.tools.frame_dbg.menu.is_none() && state.tools.frame_dbg.status == Status::Disabled);
+            click(&build(&state, &app), trigger, &mut state, &mut app);
+            assert!(state.tools.frame_dbg.menu.is_some());
+            click(&build(&state, &app), trigger, &mut state, &mut app);
+            assert!(state.tools.frame_dbg.menu.is_none() && state.tools.frame_dbg.target == target);
+        }
+        click(&build(&state, &app), trigger, &mut state, &mut app);
+        assert!(state.tools.frame_dbg.menu.is_some());
+        assert!(key(KeyCode::Escape, &mut state, false, false, false));
+        assert!(state.tools.frame_dbg.menu.is_none() && state.tools.frame_dbg.status == Status::Disabled);
+    }
+}
