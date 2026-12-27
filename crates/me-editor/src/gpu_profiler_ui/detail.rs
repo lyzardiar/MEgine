@@ -459,7 +459,10 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
 
 pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &EditorState, w: f32, h: f32) {
     let view = &state.tools.gpu_profiler;
-    let Some(popup) = view.popup else { tooltip(tree, root, state, w); return };
+    let Some(popup) = view.popup else {
+        if !toolbar_tooltip(tree, root, bar, state, w, h) { tooltip(tree, root, state, w); }
+        return;
+    };
     let (at, width) = match popup {
         Popup::Target => {
             let edge = 4.0;
@@ -504,6 +507,29 @@ pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &Ed
     }
 }
 
+fn toolbar_tooltip(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &EditorState, width: f32, height: f32) -> bool {
+    if height < 51.0 || state.hovered.starts_with("ProfGpuPassRow_") { return false; }
+    let bar = tree.get(bar).unwrap();
+    let mut x = bar.style.padding_sides()[0];
+    let mut focused = None;
+    let mut hovered = None;
+    for node in bar.children.iter().filter_map(|&id| tree.get(id)) {
+        if let WidgetKind::Button { label, .. } = &node.kind && label.is_empty()
+            && let Some(title) = &node.accessible_label {
+            if node.name == state.hovered { hovered = Some((title, x)); }
+            if state.focus_panel == crate::state::FocusPanel::Profiler && node.name == state.tools.gpu_profiler.focus {
+                focused = Some((title, x));
+            }
+        }
+        x += node.style.width.unwrap_or_default() + bar.style.gap;
+    }
+    let Some((title, x)) = hovered.or(focused) else { return false; };
+    let title = title.clone();
+    let w = (kit::measure(&title, 10.0, FontKind::Sans) + 12.0).min(width - 8.0);
+    draw_tooltip(tree, root, "ProfilerBody::toolbar-tooltip", &title, FontKind::Sans, x.min(width - w - 4.0), w);
+    true
+}
+
 fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, width: f32) {
     let focus = &state.tools.gpu_profiler.focus;
     let name = if state.hovered.starts_with("ProfGpuPassRow_") { &state.hovered } else if state.focus_panel == crate::state::FocusPanel::Profiler { focus } else { return };
@@ -515,8 +541,12 @@ fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, width: f32) {
     let needed = kit::measure(&title, 10.0, FontKind::Mono) + 12.0;
     if needed <= available { return; }
     let w = needed.min(width - 8.0);
-    let id = kit::text(tree, "ProfilerBody::pass-tooltip", &title, 10.0, pk::TEXT, FontKind::Mono, Some(w));
-    tree.set_style(id, UiStyle { absolute_pos: Some([width - w - 4.0, 29.0]), height: Some(22.0), pad: Some([4.0, 0.0, 4.0, 0.0]), ellipsis: true,
+    draw_tooltip(tree, root, "ProfilerBody::pass-tooltip", &title, FontKind::Mono, width - w - 4.0, w);
+}
+
+fn draw_tooltip(tree: &mut UiTree, root: UiNodeId, id: &str, title: &str, font: FontKind, x: f32, width: f32) {
+    let id = kit::text(tree, id, title, 10.0, pk::TEXT, font, Some(width));
+    tree.set_style(id, UiStyle { absolute_pos: Some([x, 29.0]), height: Some(22.0), pad: Some([4.0, 0.0, 4.0, 0.0]), ellipsis: true,
         popup: true, hit_test_transparent: true, fill_color: pk::POPOVER, border_color: pk::FLOAT_BORDER, border_width: 1.0, corner_radius: 3.0, shadow_blur: 6.0, ..tree.get(id).unwrap().style });
     tree.add_child(root, id);
 }

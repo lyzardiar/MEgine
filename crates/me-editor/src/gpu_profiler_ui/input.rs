@@ -160,7 +160,11 @@ pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
 
 fn active_focus_index(view: &View, order: &[String]) -> Option<usize> {
     order.iter().position(|name| name == &view.focus)
-        .or_else(|| if view.popup.is_some() { (!order.is_empty()).then_some(0) } else { order.iter().position(|name| name == tab_name(view)) })
+        .or_else(|| {
+            if view.popup.is_some() { return (!order.is_empty()).then_some(0); }
+            if view.focus.is_empty() { return None; }
+            order.iter().position(|name| name == tab_name(view))
+        })
 }
 
 pub(crate) fn focused_node(tree: &UiTree, state: &EditorState) -> Option<UiNodeId> {
@@ -190,8 +194,8 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: 
     if code == KeyCode::Tab {
         let order = view.focus_order.borrow();
         if order.is_empty() { return true; }
-        let index = order.iter().position(|id| id == &view.focus)
-            .map_or(if shift { order.len() - 1 } else { 0 }, |idx| (idx + if shift { order.len() - 1 } else { 1 }) % order.len());
+        let focused = if view.popup.is_some() { order.iter().position(|id| id == &view.focus) } else { active_focus_index(view, &order) };
+        let index = focused.map_or(if shift { order.len() - 1 } else { 0 }, |idx| (idx + if shift { order.len() - 1 } else { 1 }) % order.len());
         view.focus.clone_from(&order[index]);
         return true;
     }
@@ -199,17 +203,26 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: 
         if matches!(code, KeyCode::Enter | KeyCode::Space) {
             let name = {
                 let order = view.focus_order.borrow();
-                order.iter().find(|id| *id == &view.focus).or_else(|| order.first()).cloned()
+                active_focus_index(view, &order).map(|index| order[index].clone())
             };
             if let Some(name) = name { command(&name, state); }
         }
         return true;
     }
     match code {
-        KeyCode::Space if view.focus.is_empty() || is_timeline(&view.focus) => { command("ProfRecordBtn", state); }
-        KeyCode::Enter | KeyCode::Space if !view.focus.is_empty() => {
-            let name = view.focus.clone();
-            crate::tool_actions::handle_tool_command(&name, state, app);
+        KeyCode::Enter | KeyCode::Space => {
+            let name = {
+                let order = view.focus_order.borrow();
+                active_focus_index(view, &order).map(|index| order[index].clone())
+            };
+            match name {
+                Some(name) if code == KeyCode::Enter || !is_timeline(&name) => {
+                    view.focus.clone_from(&name);
+                    crate::tool_actions::handle_tool_command(&name, state, app);
+                }
+                _ if code == KeyCode::Space => { command("ProfRecordBtn", state); }
+                _ => return false,
+            }
         }
         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
             let step_size = if shift { 10 } else { 1 };

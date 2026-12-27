@@ -557,7 +557,6 @@ pub(crate) fn finish(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &E
 
 pub(crate) fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, id: &str, text: &str, w: f32, h: f32, active: bool) {
     let disabled = !input::enabled(state, id);
-    let focused = state.focus_panel == crate::state::FocusPanel::Profiler && state.tools.gpu_profiler.focus == id;
     let hovered = !active && !disabled && state.hovered == id;
     let fill = if active { if id == "ProfRecordBtn" { pk::PRESSED } else { pk::SEL } }
         else if hovered { pk::HOVER } else { pk::CLEAR };
@@ -565,9 +564,7 @@ pub(crate) fn button(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, i
         else if active && id == "ProfRecordBtn" { pk::ERR }
         else if active { pk::WHITE }
         else if hovered { pk::HI } else { pk::TEXT };
-    let (border_width, border_color) = if focused { (1.0, pk::ACCENT) }
-        else if active { (1.0, if id == "ProfRecordBtn" { pk::LINE } else { pk::SEL_BORDER }) }
-        else { (0.0, pk::CLEAR) };
+    let (border_width, border_color) = if active { (1.0, if id == "ProfRecordBtn" { pk::LINE } else { pk::SEL_BORDER }) } else { (0.0, pk::CLEAR) };
     let node = tree.spawn(id, WidgetKind::Button { label: text.into(), hovered: false, pressed: false }, UiStyle {
         width: Some(w), height: Some(h), flex_shrink: 0.0, text_color, text_align: TextAlign::Center,
         font_size: 10.5, font: FontKind::Sans, ellipsis: true, fill_color: fill, border_width, border_color,

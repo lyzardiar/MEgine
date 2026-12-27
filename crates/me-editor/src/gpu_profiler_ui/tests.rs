@@ -106,6 +106,71 @@ fn detached_profiler_toolbar_fits_the_minimum_client_and_selects_a_target() {
     }
 }
 
+#[test]
+fn compact_profiler_icons_show_the_action_on_hover_and_keyboard_focus() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = fixture();
+    state.focus_panel = FocusPanel::Profiler;
+    let check = |tree: &UiTree, action: &str| {
+        let tip = tree.iter().find_map(|(_, node)| (node.name == "ProfilerBody::toolbar-tooltip").then_some(node)).unwrap();
+        assert!(matches!(&tip.kind, WidgetKind::Label { text, .. } if text == action));
+        assert!(tip.style.hit_test_transparent);
+        assert!(tip.computed_rect.x >= 0.0 && tip.computed_rect.x + tip.computed_rect.width <= 260.0);
+    };
+    state.hovered = "ProfClearBtn".into();
+    check(&layout(&state, &app, 260.0), "Clear");
+    state.hovered.clear();
+    for expected in ["ProfTargetViewportBtn", "ProfRecordBtn", "ProfCurrentBtn", "ProfInspectFrameDbgBtn"] {
+        assert!(key(KeyCode::Tab, &mut state, &mut app, false));
+        assert_eq!(state.tools.gpu_profiler.focus, expected);
+    }
+    check(&layout(&state, &app, 260.0), "Capture Next");
+    state.hovered = "ProfClearBtn".into();
+    assert!(command("ProfTargetViewportBtn", &mut state));
+    let tree = layout(&state, &app, 260.0);
+    assert!(find_named_rect(&tree, "ProfilerBody::toolbar-tooltip").is_none());
+    assert!(find_named_rect(&tree, "ProfPopup").is_some());
+}
+
+#[test]
+fn profiler_keyboard_uses_the_visible_focus_after_resize() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = fixture();
+    state.open_dock_panel("profiler", "Profiler", &["project"]);
+    let hidden = "ProfTargetBtn";
+    let tree = layout(&state, &app, 880.0);
+    let r = rect_for(&tree, hidden);
+    assert!(press(&tree, [r.x + r.width * 0.5, r.y + r.height * 0.5], hidden, &mut state, &mut app));
+    assert_eq!(state.tools.gpu_profiler.focus, hidden);
+    let budget = state.profiler_target_fps;
+
+    let tree = layout(&state, &app, 480.0);
+    assert!(find_named_rect(&tree, hidden).is_none());
+    let active = tree.get(focused_node(&tree, &state).unwrap()).unwrap();
+    assert_eq!(active.name, "ProfDetailTab_Cpu");
+    assert_eq!(active.style.border_color, pk::PINK);
+    assert!(key(KeyCode::Enter, &mut state, &mut app, false));
+    assert_eq!(state.tools.gpu_profiler.focus, "ProfDetailTab_Cpu");
+    assert_eq!(state.profiler_target_fps, budget);
+
+    state.tools.gpu_profiler.focus = hidden.into();
+    let mut short = UiTree::new();
+    let root = crate::profiler_panel::build_profiler_body(&mut short, &app, &state, 260.0, 120.0);
+    short.set_root(root);
+    short.compute_layout(260.0, 120.0);
+    assert!(focused_node(&short, &state).is_none());
+    assert!(!key(KeyCode::Enter, &mut state, &mut app, false));
+    assert_eq!(state.profiler_target_fps, budget);
+    assert!(key(KeyCode::Space, &mut state, &mut app, false));
+    assert!(!state.profiler_recording);
+
+    state.tools.gpu_profiler.focus.clear();
+    let tree = layout(&state, &app, 480.0);
+    assert!(focused_node(&tree, &state).is_none());
+    assert!(key(KeyCode::Space, &mut state, &mut app, false));
+    assert!(state.profiler_recording);
+}
+
 mod cpu_scope;
 mod timeline;
 mod ui_equivalence;
