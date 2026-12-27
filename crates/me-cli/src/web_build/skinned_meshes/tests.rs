@@ -136,7 +136,7 @@ fn embeds_mounted_skin_clip_and_texture_once_without_disabling_static_mesh_cache
     let mut static_row = fixture.scene.entities[0].clone();
     static_row.stable_id = 3;
     static_row.skinned_mesh_3d = None;
-    static_row.static_mesh_3d = Some(StaticMesh3D { model_path: STATIC.into(), ..Default::default() });
+    static_row.static_mesh_3d = Some(StaticMesh3D { model_guid: None, model_path: STATIC.into() });
     fixture.scene.entities.push(static_row);
     let (mut doc, bin) = model();
     doc["nodes"][0].as_object_mut().unwrap().remove("skin");
