@@ -248,8 +248,7 @@ fn build_modules_sidebar(
         if compact {
             let nl = kit::text_grow(tree, format!("{id}::n"), name, 10.0, if enabled { pk::WHITE } else { pk::HI }, FontKind::SansSemibold);
             tree.set_style(nl, UiStyle { hit_test_transparent: true, ..tree.get(nl).unwrap().style });
-            let vl = kit::text(tree, format!("{id}::v"), &val, 9.5, if enabled { pk::HI } else { pk::TEXT }, FontKind::Mono, None);
-            tree.set_style(vl, UiStyle { hit_test_transparent: true, ..tree.get(vl).unwrap().style });
+            let vl = module_value(tree, id, name, &val, if enabled { pk::HI } else { pk::TEXT }, w, compact);
             tree.add_child(card, nl);
             tree.add_child(card, vl);
             tree.add_child(col, card);
@@ -259,8 +258,7 @@ fn build_modules_sidebar(
         tree.set_style(top, UiStyle { hit_test_transparent: true, ..tree.get(top).unwrap().style });
         let nl = kit::text_grow(tree, format!("{id}::n"), name, 11.0, if enabled { pk::WHITE } else { pk::HI }, FontKind::SansSemibold);
         tree.set_style(nl, UiStyle { hit_test_transparent: true, ..tree.get(nl).unwrap().style });
-        let vl = kit::text(tree, format!("{id}::v"), &val, 10.5, if enabled { pk::HI } else { pk::TEXT }, FontKind::Mono, None);
-        tree.set_style(vl, UiStyle { hit_test_transparent: true, ..tree.get(vl).unwrap().style });
+        let vl = module_value(tree, id, name, &val, if enabled { pk::HI } else { pk::TEXT }, w, compact);
         tree.add_child(top, nl);
         tree.add_child(top, vl);
         tree.add_child(card, top);
@@ -281,6 +279,35 @@ fn build_modules_sidebar(
         tree.add_child(col, card);
     }
     col
+}
+
+fn module_value(tree: &mut UiTree, id: &str, title: &str, text: &str, color: [f32; 4], sidebar_width: f32, compact: bool) -> UiNodeId {
+    let (size, title_size, row_padding) = if compact { (9.5, 10.0, 12.0) } else { (10.5, 11.0, 14.0) };
+    let width = module_time_exemplar(id, text).and_then(|exemplar| {
+        let value_width = kit::measure(exemplar, size, FontKind::Mono) + 2.0;
+        let title_width = kit::measure(title, title_size, FontKind::SansSemibold);
+        // The sidebar's 8 px padding and 4 px title gap are common to both rows.
+        (value_width + title_width <= sidebar_width - 8.0 - 4.0 - row_padding).then_some(value_width)
+    });
+    let node = kit::text(tree, format!("{id}::v"), text, size, color, FontKind::Mono, width);
+    tree.set_style(node, UiStyle { flex_shrink: 0.0, hit_test_transparent: true,
+        text_align: if width.is_some() { TextAlign::Right } else { TextAlign::Left },
+        pad: width.map(|_| [0.0, 0.0, 2.0, 0.0]), ..tree.get(node).unwrap().style });
+    node
+}
+
+fn module_time_exemplar(id: &str, text: &str) -> Option<&'static str> {
+    let (number, decimals, exemplar) = match id {
+        "ProfMod_Cpu" => (text, 2, "99.99 ms"),
+        "ProfMod_Gpu" => {
+            if let Some(number) = text.strip_prefix("Game ") { (number, 3, "Game 99.999 ms") }
+            else { (text.strip_prefix("Scene ")?, 3, "Scene 99.999 ms") }
+        }
+        _ => return None,
+    };
+    let (whole, fraction) = number.strip_suffix(" ms")?.split_once('.')?;
+    ((1..=2).contains(&whole.len()) && fraction.len() == decimals
+        && whole.bytes().chain(fraction.bytes()).all(|digit| digit.is_ascii_digit())).then_some(exemplar)
 }
 
 fn build_call_tree_section(
@@ -470,6 +497,68 @@ fn append_scope_rows(rows: &mut Vec<CpuRow>, details: &Details, collapsed: &std:
         });
         if foldable && !collapsed.contains(info.id) {
             append_scope_rows(rows, details, collapsed, info.id, color, depth + 1);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tool_state::{CpuStageTimes, frame_debugger_actions::Target};
+
+    #[test]
+    fn profiler_time_slots_keep_width_and_fit_the_sidebar() {
+        let app = crate::build_editor_app(true);
+        for w in [520.0, 700.0, 945.0] {
+            for (target, target_name) in [(Target::Game, "Game"), (Target::Scene, "Scene")] {
+                let slots = [6.36264, 17.16891].map(|ms| {
+                    let mut state = EditorState::default();
+                    state.tools.push_profiler_frame(ProfilerFrameSample::new(1, CpuStageTimes::first_stage(ms as f32), Default::default()));
+                    state.tools.gpu_profiler.record(1, target, gpu_ui::Frame::Ready(gpu_ui::Ready { span_ms: Some(ms), ..Default::default() }));
+                    let mut tree = UiTree::new();
+                    let root = build_profiler_body(&mut tree, &app, &state, w, 237.0);
+                    tree.set_root(root);
+                    tree.compute_layout(w, 237.0);
+                    [("ProfMod_Cpu", format!("{ms:.2} ms")), ("ProfMod_Gpu", format!("{target_name} {ms:.3} ms"))].map(|(id, expected)| {
+                        let node = |suffix: &str| {
+                            let name = format!("{id}::{suffix}");
+                            tree.iter().find(|(_, node)| node.name == name).unwrap().1
+                        };
+                        let title = node("n");
+                        let reading = node("v");
+                        let WidgetKind::Label { text: title_text, font_size: title_size } = &title.kind else { panic!("expected title") };
+                        let WidgetKind::Label { text, font_size } = &reading.kind else { panic!("expected reading") };
+                        assert_eq!(text, &expected);
+                        assert_eq!(reading.style.font, FontKind::Mono);
+                        assert_eq!(*font_size, if w < 720.0 { 9.5 } else { 10.5 });
+                        assert_eq!(reading.style.text_align, TextAlign::Right);
+                        assert_eq!(reading.style.flex_shrink, 0.0);
+                        assert_eq!(reading.style.padding_sides(), [0.0, 0.0, 2.0, 0.0]);
+                        assert!(title.computed_rect.width >= kit::measure(title_text, *title_size, title.style.font), "{id} title at {w}");
+                        assert!(reading.computed_rect.width - 2.0 >= kit::measure(text, *font_size, FontKind::Mono), "{expected} at {w}");
+                        reading.style.width
+                    })
+                });
+                assert_eq!(slots[0], slots[1], "{target_name} at {w}");
+            }
+        }
+    }
+
+    #[test]
+    fn profiler_time_slots_keep_natural_width_for_fallbacks() {
+        let mut tree = UiTree::new();
+        for (id, title, text, width) in [
+            ("ProfMod_Cpu", "CPU Usage", "100.00 ms", 168.0),
+            ("ProfMod_Gpu", "GPU Usage", "Scene 100.000 ms", 168.0),
+            ("ProfMod_Gpu", "GPU Usage", "Game Pending", 168.0),
+            ("ProfMod_Gpu", "GPU Usage", "Scene <0.001 ms", 168.0),
+            ("ProfMod_Gpu", "GPU Usage", "Scene 6.363 ms", 45.0),
+        ] {
+            let node = module_value(&mut tree, id, title, text, pk::TEXT, width, true);
+            let node = tree.get(node).unwrap();
+            assert_eq!(node.style.width, Some(kit::measure(text, 9.5, FontKind::Mono) + 2.0));
+            assert_eq!(node.style.text_align, TextAlign::Left);
+            assert_eq!(node.style.padding_sides(), [0.0; 4]);
         }
     }
 }
