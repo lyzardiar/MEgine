@@ -27,6 +27,7 @@ mod canvas_events;
 mod action_input;
 mod canvas_input;
 mod native_canvas;
+mod native_surface;
 #[cfg(windows)]
 mod native_screen_reader;
 mod screen_reader_tree;
@@ -401,7 +402,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         config.present_mode = native_present_mode(adapter.backend, adapter.vendor, &caps.present_modes);
         tracing::info!(mode = ?config.present_mode, "Player surface presentation");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
-        surface.configure(&gpu.device, &config);
+        native_surface::configure(&gpu, &surface, &config);
         let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
             Ok(presentation) => presentation,
             Err(err) => return self.fail_graphics(event_loop, err),
@@ -501,7 +502,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     if [cfg.width, cfg.height] != [width, height] {
                         cfg.width = width;
                         cfg.height = height;
-                        surface.configure(&gpu.device, cfg);
+                        native_surface::configure(gpu, surface, cfg);
                     }
                     canvas.tick(&mut self.app, delta, |app| { presentation.sync_canvas_mask_assets(app); });
                     if let Err(error) = action_input::flush(&mut self.app.world) { tracing::warn!("{error}"); }
@@ -509,7 +510,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
                     if let Some(reader) = &mut self.screen_reader { reader.publish(window, &self.app); }
                     canvas.report_focus(&self.app);
                     self.canvas_input.sync_window(window, &self.app);
-                    let frame_opt = match surface.get_current_texture() {
+                    let frame_opt = match native_surface::acquire(gpu, surface) {
                         wgpu::CurrentSurfaceTexture::Success(f)
                         | wgpu::CurrentSurfaceTexture::Suboptimal(f) => Some(f),
                         _ => None,
