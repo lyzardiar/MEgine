@@ -35,6 +35,7 @@ pub struct MegaBuffer {
     vertex_cursor: u64,
     vertex_capacity: u64,
     index_cursor: u64,
+    initialized_index_end: u64,
     index_capacity: u64,
     skin_vertex_buffer: Option<wgpu::Buffer>,
     skin_vertex_cursor: u64,
@@ -60,6 +61,7 @@ impl MegaBuffer {
             vertex_cursor: 0,
             vertex_capacity: vertex_bytes,
             index_cursor: 0,
+            initialized_index_end: 0,
             index_capacity: index_bytes,
             skin_vertex_buffer: None,
             skin_vertex_cursor: 0,
@@ -75,10 +77,9 @@ impl MegaBuffer {
     ) -> Option<MeshAllocation> {
         let v_len = (vertices.len() as u64).next_multiple_of(16);
         let i_bytes = bytemuck::cast_slice(indices);
-        let i_len = (i_bytes.len() as u64).next_multiple_of(16);
-
-        if self.vertex_cursor + v_len > self.vertex_capacity
-            || self.index_cursor + i_len > self.index_capacity
+        // Pack u32 indices without gaps that a prefix binding would need to clear.
+        let index_end = self.index_cursor.checked_add(i_bytes.len() as u64)?;
+        if self.vertex_cursor + v_len > self.vertex_capacity || index_end > self.index_capacity
         {
             return None;
         }
@@ -93,8 +94,16 @@ impl MegaBuffer {
         gpu.queue
             .write_buffer(&self.index_buffer, self.index_cursor, i_bytes);
         self.vertex_cursor += v_len;
-        self.index_cursor += i_len;
+        if self.index_cursor <= self.initialized_index_end && self.index_cursor.is_multiple_of(size_of::<u32>() as u64) {
+            self.initialized_index_end = self.initialized_index_end.max(index_end);
+        }
+        self.index_cursor = index_end;
         Some(alloc)
+    }
+
+    /// The contiguous uploaded index range inside the current allocation cursor.
+    pub fn initialized_index_prefix_bytes(&self) -> u64 {
+        self.index_cursor.min(self.initialized_index_end) & !3
     }
 
     pub fn cursors(&self) -> (u64, u64) {
@@ -113,9 +122,10 @@ impl MegaBuffer {
         let vertex_stride = std::mem::size_of::<CookedVertex>();
         let limit = (self.vertex_capacity / vertex_stride as u64 * SKIN_VERTEX_STRIDE).min(gpu.device.limits().max_buffer_size) & !3;
         let end = skin.byte_range().end;
-        let index_bytes = (std::mem::size_of_val(indices) as u64).next_multiple_of(16);
-        let wire_bytes = (std::mem::size_of_val(wire_indices) as u64).next_multiple_of(16);
-        if end > limit || self.index_cursor + index_bytes + wire_bytes > self.index_capacity {
+        let index_bytes = std::mem::size_of_val(indices) as u64;
+        let wire_bytes = std::mem::size_of_val(wire_indices) as u64;
+        let index_end = self.index_cursor.checked_add(index_bytes)?.checked_add(wire_bytes)?;
+        if end > limit || index_end > self.index_capacity {
             return None;
         }
         let mesh = self.allocate_mesh(gpu, bytemuck::cast_slice(vertices), vertex_stride, indices)?;
