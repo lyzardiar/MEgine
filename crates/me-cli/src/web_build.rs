@@ -173,7 +173,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         Ok((summary, manifest))
     };
     if options.single_js {
-        let (summary, bytes) = single::publish(&output, previous, assemble)?;
+        let (summary, bytes) = single::publish(&output, previous, options.profile, assemble)?;
         println!("Built WebGPU ES module at {} ({} bytes, {} fonts)", output.display(), bytes, summary.fonts_packaged);
     } else {
         let (summary, manifest) = stage_web_package(&output, assemble)?;

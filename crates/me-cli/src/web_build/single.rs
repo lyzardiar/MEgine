@@ -1,5 +1,6 @@
 //! Pack the same indexed assets as a directory build into an importable ES module.
-use super::WebBuildError;
+use super::{Profile, WebBuildError};
+use crate::toolchain_check::BINDINGS_WASM;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::GzEncoder};
 use me_project::{ProjectError, StagingDir, web_bundle};
@@ -20,14 +21,14 @@ pub(super) fn revision(path: &Path) -> io::Result<Option<blake3::Hash>> {
     }
 }
 
-pub(super) fn publish<T>(output: &Path, previous: Option<blake3::Hash>, assemble: impl FnOnce(&Path) -> Result<(T, PathBuf), WebBuildError>) -> Result<(T, usize), WebBuildError> {
+pub(super) fn publish<T>(output: &Path, previous: Option<blake3::Hash>, profile: Profile, assemble: impl FnOnce(&Path) -> Result<(T, PathBuf), WebBuildError>) -> Result<(T, usize), WebBuildError> {
     let parent = output.parent().ok_or_else(|| WebBuildError::io("missing output parent"))?;
     fs::create_dir_all(parent).map_err(WebBuildError::io)?;
     let stage = StagingDir::new(parent).map_err(WebBuildError::io)?;
     let (summary, manifest) = assemble(stage.path())?;
     crate::physics_material_pack::reject_loose_sources(stage.path())?;
     let text = fs::read_to_string(manifest).map_err(WebBuildError::io)?;
-    let module = encode(stage.path(), &text)?;
+    let module = encode(stage.path(), &text, profile)?;
     me_project::atomic_bytes_checked(output, stage.path(), module.as_bytes(), previous.is_some(), || {
         let changed = || ProjectError::at("OutputChanged", output, "Web module changed during export");
         if revision(output).map_err(|_| changed())? != previous { return Err(changed()); }
@@ -36,7 +37,7 @@ pub(super) fn publish<T>(output: &Path, previous: Option<blake3::Hash>, assemble
     Ok((summary, module.len()))
 }
 
-fn encode(stage: &Path, manifest: &str) -> Result<String, WebBuildError> {
+fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebBuildError> {
     let index: Index = serde_json::from_str(manifest).map_err(WebBuildError::io)?;
     let quote = |s: &str| serde_json::to_string(s).map_err(WebBuildError::io);
     let mut js = web_bundle::begin(&quote(manifest)?);
@@ -54,7 +55,8 @@ fn encode(stage: &Path, manifest: &str) -> Result<String, WebBuildError> {
         // Independent streams keep deferred scenes compressed until the player asks for them.
         let mut gzip = Vec::new();
         if raw.len() >= 512 {
-            let mut encoder = GzEncoder::new(&mut gzip, Compression::fast());
+            let compression = if profile == Profile::Release && file.path == BINDINGS_WASM { Compression::default() } else { Compression::fast() };
+            let mut encoder = GzEncoder::new(&mut gzip, compression);
             encoder.write_all(&raw).map_err(WebBuildError::io)?;
             encoder.finish().map_err(WebBuildError::io)?;
         }

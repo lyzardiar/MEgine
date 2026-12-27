@@ -10,7 +10,16 @@ async function read(path) {
         for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i);
     }
     if (!compressed) return bytes;
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    // Stream views of the decoded buffer without copying it into a Blob.
+    let offset = 0;
+    const stream = new ReadableStream({
+        pull(controller) {
+            const end = Math.min(offset + 64 * 1024, bytes.length);
+            controller.enqueue(bytes.subarray(offset, end));
+            offset = end;
+            if (offset === bytes.length) controller.close();
+        },
+    }).pipeThrough(new DecompressionStream('gzip'));
     return new Uint8Array(await new Response(stream).arrayBuffer());
 }
 

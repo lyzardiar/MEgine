@@ -56,6 +56,37 @@ fn single_js_embeds_the_verified_vfs_and_relinks_only_staged_scripts() {
 }
 
 #[test]
+fn single_js_uses_the_default_gzip_level_for_release_wasm() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    let fixture = Fixture::new();
+    // A valid Wasm header and a custom section with 1 KiB of payload.
+    let mut wasm = b"\0asm\x01\0\0\0\0\x82\x08\x01p".to_vec();
+    wasm.extend_from_slice(&[b'X'; 1024]);
+
+    for (profile, compression) in [("--release", Compression::default()), ("--debug", Compression::fast())] {
+        let output = fixture.stage.path().join(format!("{profile}.js"));
+        let mut flags = args(&fixture, &output);
+        *flags.last_mut().unwrap() = profile.into();
+        flags.push("--single-js".into());
+        run_with_bindings(&flags, |_| Ok(|stage: &Path| {
+            staged_bindings(stage)?;
+            fs::write(stage.join(BINDINGS_WASM), &wasm).map_err(WebBuildError::io)
+        })).unwrap();
+
+        let prefix = format!("[\"{BINDINGS_WASM}\",");
+        let source = fs::read_to_string(output).unwrap();
+        let entry = source.lines().find(|line| line.starts_with(&prefix)).unwrap();
+        let (_, (compressed, data)): (String, (bool, String)) = serde_json::from_str(entry.strip_suffix(',').unwrap()).unwrap();
+        let mut expected = GzEncoder::new(Vec::new(), compression);
+        expected.write_all(&wasm).unwrap();
+        assert!(compressed);
+        assert_eq!(STANDARD.decode(data).unwrap(), expected.finish().unwrap());
+    }
+}
+
+#[test]
 fn single_js_guards_output_paths_and_rechecks_before_publish() {
     let fixture = Fixture::new();
     let output = fixture.stage.path().join("game.js");
