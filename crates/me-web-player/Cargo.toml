@@ -43,6 +43,8 @@ wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
 
 [dev-dependencies]
+image.workspace = true
+me-asset.workspace = true
 me-ecs.workspace = true
 me-render.workspace = true
 me-scene.workspace = true

@@ -9,6 +9,10 @@ use std::path::{Path, PathBuf};
 #[cfg(any(windows, unix))]
 use std::io::{self, BufRead, BufReader, Read};
 
+/// Modern scenes share one prepared environment. Orca scenes keep their own sidecars.
+pub const PROJECT_ENVIRONMENT_KEY: &str = "Library/Cache/web_project";
+pub const STATIC_MESH_DIR: &str = "Library/Cache/web_mesh";
+
 /// A Single JS row can reuse an earlier entity's encoded payload by its manifest path.
 pub const SINGLE_REF_CODEC: &str = "ref";
 

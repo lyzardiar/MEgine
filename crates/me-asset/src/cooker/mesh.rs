@@ -32,6 +32,15 @@ pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetErro
 
 /// Cook triangle geometry from one self-contained GLB without decoding images or opening external files.
 pub fn cook_glb_mesh(bytes: &[u8]) -> Result<CookedMesh, AssetError> {
+    cook_glb_static(bytes, false).map(|(mesh, _)| mesh)
+}
+
+/// Cook a self-contained GLB with its original encoded base map when usable.
+pub fn cook_glb_mesh_with_albedo(bytes: &[u8]) -> Result<(CookedMesh, Option<Vec<u8>>), AssetError> {
+    cook_glb_static(bytes, true)
+}
+
+fn cook_glb_static(bytes: &[u8], include_albedo: bool) -> Result<(CookedMesh, Option<Vec<u8>>), AssetError> {
     use gltf::{accessor::{DataType, Dimensions}, mesh::{Mode, Semantic}};
 
     let invalid = |message: &str| AssetError::Gltf(message.into());
@@ -95,7 +104,8 @@ pub fn cook_glb_mesh(bytes: &[u8]) -> Result<CookedMesh, AssetError> {
     if mesh.vertices.len() != vertex_count as usize || mesh.indices.len() != index_count as usize || !finite_vertices || !finite_bounds {
         return Err(invalid("GLB contains unreadable or non-finite geometry"));
     }
-    Ok(mesh)
+    let albedo = include_albedo.then(|| crate::gltf_skin::static_albedo(document, buffers)).flatten();
+    Ok((mesh, albedo))
 }
 
 fn valid_glb_accessor(accessor: &gltf::Accessor<'_>) -> bool {

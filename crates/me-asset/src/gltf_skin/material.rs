@@ -41,6 +41,11 @@ impl ModelAlbedo {
         Ok(Self { digest, bytes, format })
     }
 
+    pub(super) fn into_validated_bytes(self) -> Option<Vec<u8>> {
+        self.decode().ok()?;
+        Some(Arc::unwrap_or_clone(self.bytes))
+    }
+
     pub fn decode(&self) -> Result<image::RgbaImage, String> {
         bounded_reader(self.bytes.as_slice(), self.format).decode().map(|img| img.into_rgba8()).map_err(|e| e.to_string())
     }

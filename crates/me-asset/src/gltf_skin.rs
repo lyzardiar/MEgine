@@ -213,6 +213,11 @@ struct Source {
     buffers: Vec<gltf::buffer::Data>,
 }
 
+pub(crate) fn static_albedo(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Option<Vec<u8>> {
+    let source = Source { directory: None, document, buffers };
+    source.material(0).albedo?.into_validated_bytes()
+}
+
 impl Source {
     fn read(path: &Path) -> Result<(Vec<u8>, Self), AssetError> {
         let bytes = std::fs::read(path)?;

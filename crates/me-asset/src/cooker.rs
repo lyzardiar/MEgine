@@ -14,7 +14,7 @@ mod web_tests;
 
 pub use cache::CookCache;
 pub(crate) use cache::{read_mcook_parts, write_mcook};
-pub use mesh::{cook_glb_mesh, cook_gltf_mesh, cook_gltf_mesh_uncached, decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, load_cooked_mesh};
+pub use mesh::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_gltf_mesh, cook_gltf_mesh_uncached, decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, load_cooked_mesh};
 pub(crate) use mesh::cook_gltf_geometry;
 pub use sprite::{cook_sprite, cook_sprite_with_key, cook_sprite_with_key_at, decode_sprite_texture, decode_sprite_texture_at, import_sprite, import_sprite_readonly};
 pub(crate) use sprite::write_atlas_page;

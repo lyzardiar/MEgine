@@ -16,8 +16,8 @@ pub(crate) fn is_material_image(path: &str) -> bool {
 
 fn default_layers(device_max: u32) -> [u32; 4] { [64, 64, 64, 32].map(|n| device_max.min(n)) }
 
-pub(crate) fn startup_layers(world: &mut World, files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Option<[u32; 4]> {
-    let mut budget = non_default_layers(files, vfs, device_max)?;
+pub(crate) fn startup_layers(world: &mut World, files: &[WebFileEntry], vfs: &Vfs, static_albedos: &HashSet<&str>, device_max: u32) -> Option<[u32; 4]> {
+    let mut budget = non_default_layers(files, vfs, static_albedos, device_max)?;
     // Older scenes store literal GPU layers in slots without a project reference.
     // Preserve their valid range even when an object starts disabled.
     let defaults = default_layers(device_max);
@@ -34,13 +34,15 @@ pub(crate) fn startup_layers(world: &mut World, files: &[WebFileEntry], vfs: &Vf
     Some(budget)
 }
 
-fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Option<[u32; 4]> {
-    let defaults = default_layers(device_max);
+fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, static_albedos: &HashSet<&str>, device_max: u32) -> Option<[u32; 4]> {
     let mut images = HashSet::new();
     let mut models = HashMap::new();
+    let mut static_maps = HashSet::new();
     for file in files.iter().filter(|file| file.vfs) {
         if is_material_image(&file.path) {
             images.insert(file.blake3.as_str());
+        } else if static_albedos.contains(file.path.as_str()) && vfs.exists(&file.path) {
+            static_maps.insert(file.blake3.as_str());
         } else if let Some((_, ext)) = file.path.rsplit_once('.') {
             if ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf") {
                 let images = models.entry(file.blake3.as_str()).or_insert(None);
@@ -54,13 +56,15 @@ fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Opt
     // Model albedo is cached separately and may use any image in the model's JSON.
     let external = u32::try_from(images.len()).ok()?;
     let embedded = models.into_values().try_fold(0u32, |total, images| total.checked_add(images?));
+    let priority = priority_layers(external, embedded, device_max);
+    reserve_static_layers(priority, u32::try_from(static_maps.len()).ok()?, device_max)
+}
+
+fn priority_layers(external: u32, embedded: Option<u32>, device_max: u32) -> Option<[u32; 4]> {
+    let defaults = default_layers(device_max);
     let base = embedded.and_then(|count| external.checked_add(count)).unwrap_or_else(|| external.max(defaults[0].saturating_sub(1)));
     let budget = [base, external, external, external];
-    let layers = budget.map(|count| count.saturating_add(1));
-    if budget.into_iter().all(|count| count < device_max)
-        && nominal_array_bytes(WEB_ARRAY_SIZES, layers) < nominal_array_bytes(WEB_ARRAY_SIZES, defaults) {
-        return Some(budget);
-    }
+    if is_compact(budget, defaults, device_max) { return Some(budget); }
 
     // Keep the original capacity for project textures even when embedded albedos
     // share their array. Bound the extra allocation to one default Base bank.
@@ -68,6 +72,23 @@ fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Opt
     let [a, n, o, e] = defaults.map(|layers| layers.saturating_sub(1));
     let base = base.min(a + model_maps.min(a)).min(device_max.saturating_sub(1));
     (base > a).then_some([base, external.min(n), external.min(o), external.min(e)])
+}
+
+fn reserve_static_layers(priority: Option<[u32; 4]>, count: u32, device_max: u32) -> Option<[u32; 4]> {
+    if count == 0 { return priority; }
+    let defaults = default_layers(device_max);
+    let mut budget = priority.unwrap_or_else(|| defaults.map(|layers| layers.saturating_sub(1)));
+    let base = budget[0];
+    budget[0] = base.saturating_add(count).min(device_max.saturating_sub(1));
+    if !is_compact(budget, defaults, device_max) {
+        budget[0] = budget[0].min(2 * defaults[0].saturating_sub(1)).max(base);
+    }
+    if budget[0] > base { Some(budget) } else { priority }
+}
+
+fn is_compact(budget: [u32; 4], defaults: [u32; 4], device_max: u32) -> bool {
+    budget.into_iter().all(|count| count < device_max)
+        && nominal_array_bytes(WEB_ARRAY_SIZES, budget.map(|count| count.saturating_add(1))) < nominal_array_bytes(WEB_ARRAY_SIZES, defaults)
 }
 
 fn model_images(bytes: &[u8]) -> Option<u32> {
@@ -100,6 +121,7 @@ pub(crate) fn nominal_array_bytes(sizes: [u32; 4], layers: [u32; 4]) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use me_project::web_bundle::STATIC_MESH_DIR;
     use me_platform::MemoryMount;
     use std::sync::Arc;
 
@@ -119,7 +141,7 @@ mod tests {
     #[test]
     fn material_budget_counts_verified_deferred_images_per_role_and_deduplicates_aliases() {
         let vfs = Vfs::new();
-        assert_eq!(non_default_layers(&[], &vfs, 256), Some([0; 4]));
+        assert_eq!(non_default_layers(&[], &vfs, &HashSet::new(), 256), Some([0; 4]));
         let files = [
             file("assets/a.PNG", b"a", true, true),
             file("assets/alias.webp", b"a", false, true),
@@ -129,7 +151,7 @@ mod tests {
             file("assets/unit.prefab.ron", b"prefab", false, true),
             file("assets/logic.js", b"script", true, true),
         ];
-        assert_eq!(non_default_layers(&files, &vfs, 256), Some([2; 4]));
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 256), Some([2; 4]));
     }
 
     #[test]
@@ -143,9 +165,41 @@ mod tests {
             file("assets/alias.glb", &model, false, true),
             file("assets/Model.GLB", &model, true, true),
             file("assets/a.png", b"a", true, true),
-            file("Library/Cache/web_mesh/static.glb.mcook", b"geometry", true, true),
+            file(&format!("{STATIC_MESH_DIR}/static.glb.mcook"), b"geometry", true, true),
         ];
-        assert_eq!(non_default_layers(&files, &vfs, 256), Some([3, 1, 1, 1]));
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 256), Some([3, 1, 1, 1]));
+    }
+
+    #[test]
+    fn mounted_scene_albedos_are_deduplicated_and_reserved_only_for_base() {
+        let mount = Arc::new(MemoryMount::new());
+        let mut vfs = Vfs::new();
+        vfs.mount(0, mount.clone());
+        let model = glb(br#"{"images":[{}]}"#);
+        mount.insert("assets/player.glb", model.clone()).unwrap();
+
+        let paths = ["Tree", "Alias", "Rock", "AnotherScene", "Unmounted", "OutsideVfs"]
+            .map(|key| format!("{STATIC_MESH_DIR}/{key}.albedo"));
+        let mut files = vec![file("assets/player.glb", &model, true, true), file("assets/base.png", b"base", true, true)];
+        for (i, path) in paths.iter().enumerate() {
+            let bytes = if i < 2 { vec![0] } else { vec![i as u8] };
+            if i != 4 { mount.insert(path, bytes.clone()).unwrap(); }
+            files.push(file(path, &bytes, true, i != 5));
+        }
+
+        let selected: HashSet<_> = [0, 1, 2, 4, 5].map(|i| paths[i].as_str()).into_iter().collect();
+        assert_eq!(non_default_layers(&files, &vfs, &selected, 256), Some([4, 1, 1, 1]));
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 256), Some([2, 1, 1, 1]));
+    }
+
+    #[test]
+    fn optional_static_maps_keep_the_priority_budget_and_device_limit() {
+        let priority = priority_layers(0, Some(100), 256);
+        assert_eq!(priority, Some([100, 0, 0, 0]));
+        assert_eq!(reserve_static_layers(priority, 100, 256), Some([126, 0, 0, 0]));
+        assert_eq!(reserve_static_layers(None, 8, 256), Some([71, 63, 63, 31]));
+        assert_eq!(reserve_static_layers(None, 8, 65), Some([64, 63, 63, 31]));
+        assert_eq!(reserve_static_layers(None, 8, 64), None);
     }
 
     #[test]
@@ -157,8 +211,8 @@ mod tests {
         let source = me_scene::MeshTextureRef { guid: None, path: files[0].path.clone() };
         world.spawn((MeshRenderer { albedo_tex: 48, ..Default::default() }, MeshTextureRefs { base: Some(source), ..Default::default() }));
         world.spawn(MeshRenderer { albedo_tex: MODEL_SOURCE_ALBEDO, ..Default::default() });
-        assert_eq!(startup_layers(&mut world, &files, &vfs, 256), Some([9, 41, 5, 6]));
-        assert_eq!(startup_layers(&mut world, &files, &vfs, 32), Some([9, 31, 5, 6]));
+        assert_eq!(startup_layers(&mut world, &files, &vfs, &HashSet::new(), 256), Some([9, 41, 5, 6]));
+        assert_eq!(startup_layers(&mut world, &files, &vfs, &HashSet::new(), 32), Some([9, 31, 5, 6]));
     }
 
     #[test]
@@ -170,20 +224,20 @@ mod tests {
         mount.insert("assets/player.glb", model.clone()).unwrap();
         let mut files: Vec<_> = (0..63u8).map(|i| file(&format!("assets/{i}.png"), &[i], true, true)).collect();
         files.push(file("assets/player.glb", &model, true, true));
-        assert_eq!(non_default_layers(&files, &vfs, 256), Some([64, 63, 63, 31]));
-        assert_eq!(non_default_layers(&files, &vfs, 65), Some([64, 63, 63, 31]));
-        assert_eq!(non_default_layers(&files, &vfs, 64), None);
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 256), Some([64, 63, 63, 31]));
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 65), Some([64, 63, 63, 31]));
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 64), None);
     }
 
     #[test]
     fn material_budget_keeps_default_base_for_unmounted_models_and_full_defaults_when_needed() {
         let vfs = Vfs::new();
         let files = [file("assets/m.glb", b"model", false, true), file("assets/a.png", b"a", true, true)];
-        assert_eq!(non_default_layers(&files, &vfs, 256), Some([63, 1, 1, 1]));
+        assert_eq!(non_default_layers(&files, &vfs, &HashSet::new(), 256), Some([63, 1, 1, 1]));
         let mut big = Vec::new();
         for idx in 0..62u8 { big.push(file(&format!("assets/{idx}.png"), &[idx], false, true)); }
-        assert_eq!(non_default_layers(&big, &vfs, 256), None);
-        assert_eq!(non_default_layers(&big, &vfs, 32), None);
+        assert_eq!(non_default_layers(&big, &vfs, &HashSet::new(), 256), None);
+        assert_eq!(non_default_layers(&big, &vfs, &HashSet::new(), 32), None);
         assert_eq!(model_images(&glb(b"invalid")), None);
         assert_eq!(model_images(b"glTF"), None);
     }
