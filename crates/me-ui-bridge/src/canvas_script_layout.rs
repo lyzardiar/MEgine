@@ -152,7 +152,7 @@ pub(crate) fn layout_source(frame: &CanvasFrame, view: CanvasView, screen: Optio
         if let Some(pending) = world.get_resource::<crate::canvas_script_scroll::PendingScriptScrolls>() {
             pending.seed_fitted(view.id, &mut candidate.fitted_scrolls);
         }
-        let hierarchy = candidate.prepare_geometry(world, view);
+        let hierarchy = candidate.prepare_geometry(world, view, None);
         let sliders = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &candidate.roots);
         candidate.fonts.begin(world);

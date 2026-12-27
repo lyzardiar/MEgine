@@ -22,6 +22,8 @@ use crate::canvas_script_layout::CanvasGeometryKey;
 
 #[path = "canvas_nodes.rs"]
 mod nodes;
+#[path = "canvas_hierarchy.rs"]
+mod hierarchy;
 
 #[cfg(test)]
 #[path = "canvas_scale_tests.rs"]
@@ -560,8 +562,9 @@ impl CanvasFrame {
         self.scrollbar_visual_subpass = false;
     }
 
-    fn rebuild_geometry(&mut self, world: &World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
-        let hierarchy = self.prepare_geometry(world, view);
+    fn rebuild_geometry(&mut self, world: &mut World, view: CanvasView, inputs: Option<&CanvasInputFields>, scrollbars: &ScrollbarBindings) -> Vec<Entity> {
+        let cached = view.viewport.is_valid().then(|| hierarchy::current(world)).flatten();
+        let hierarchy = self.prepare_geometry(world, view, cached);
         let slider_rects = crate::canvas_slider::slider_rects(world, &hierarchy);
         let entities = hierarchy.canvas_entities(world, &self.roots);
         self.fonts.resolve_nodes(world, &entities, true);
@@ -576,7 +579,7 @@ impl CanvasFrame {
         legacy
     }
 
-    pub(crate) fn prepare_geometry(&mut self, world: &World, view: CanvasView) -> CanvasHierarchy {
+    pub(crate) fn prepare_geometry(&mut self, world: &World, view: CanvasView, cached: Option<std::sync::Arc<CanvasHierarchy>>) -> std::sync::Arc<CanvasHierarchy> {
         self.nodes.clear();
         self.roots.clear();
         self.owners.clear();
@@ -592,21 +595,23 @@ impl CanvasFrame {
         self.input_text_owners.clear();
         self.script_geometry_key = None;
         self.view = Some(view);
-        if !view.viewport.is_valid() { self.text_links.clear(); return CanvasHierarchy::default(); }
-        if world.try_query::<&UiCanvas>().is_none_or(|mut query| query.iter(world).next().is_none()) {
+        if !view.viewport.is_valid() { self.text_links.clear(); return Default::default(); }
+        if cached.is_none() && world.try_query::<&UiCanvas>().is_none_or(|mut query| query.iter(world).next().is_none()) {
             self.fitted_scrolls.clear();
             self.text_links.clear();
-            return CanvasHierarchy::default();
+            return Default::default();
         }
-        let hierarchy = CanvasHierarchy::extract(world);
-        for &entity in &hierarchy.active_preorder {
-            let row = if world.get::<me_scene::VirtualListRowInstance>(entity).is_some_and(|row| row.bound_key.is_some()) { Some(entity) }
-                else { world.get::<ParentEntity>(entity).and_then(|parent| self.row_owners.get(&parent.0)).copied() };
-            if let Some(row) = row { self.row_owners.insert(entity, row); }
+        let hierarchy = cached.unwrap_or_else(|| CanvasHierarchy::extract(world).into());
+        if hierarchy::entities_with::<me_scene::VirtualListRowInstance>(world).next().is_some() {
+            for &entity in &hierarchy.active_preorder {
+                let row = if world.get::<me_scene::VirtualListRowInstance>(entity).is_some_and(|row| row.bound_key.is_some()) { Some(entity) }
+                    else { world.get::<ParentEntity>(entity).and_then(|parent| self.row_owners.get(&parent.0)).copied() };
+                if let Some(row) = row { self.row_owners.insert(entity, row); }
+            }
         }
         self.group_states = crate::canvas_group::resolve_groups(world, &hierarchy.active_preorder);
         let mut roots = Vec::new();
-        for &entity in &hierarchy.active_preorder {
+        for &entity in &hierarchy.canvases {
             let Some(canvas) = world.get::<UiCanvas>(entity) else { continue; };
             match prepare_root(world, &hierarchy, view, self.screen.as_deref(), entity, *canvas) {
                 Ok(Some(root)) => roots.push(root),
@@ -787,6 +792,7 @@ pub(crate) fn rect_is_finite(rect: &RectTransform) -> bool {
 pub(crate) struct CanvasHierarchy {
     children: HashMap<Entity, Vec<Child>>,
     pub(crate) active_preorder: Vec<Entity>,
+    canvases: Vec<Entity>,
     active: HashSet<Entity>,
 }
 
@@ -837,13 +843,14 @@ impl CanvasHierarchy {
             active_preorder.push(entity);
             if let Some(siblings) = children.get(&entity) { stack.extend(siblings.iter().rev().copied()); }
         }
-        Self { children, active_preorder, active }
+        let canvases = active_preorder.iter().copied().filter(|&entity| world.get::<UiCanvas>(entity).is_some()).collect();
+        Self { children, active_preorder, active, canvases }
     }
 }
 
 /// The first active Overlay in hierarchy order, including inherited activation.
 pub fn first_active_overlay(world: &mut World) -> Option<Entity> {
-    CanvasHierarchy::extract(world).active_preorder.into_iter().find(|entity| world.get::<UiCanvas>(*entity).is_some_and(|canvas| canvas.render_mode == CanvasRenderMode::ScreenSpaceOverlay))
+    hierarchy::first_overlay(world)
 }
 
 /// Resolve authored Canvas scaling for a viewport, independently of runtime activation.
