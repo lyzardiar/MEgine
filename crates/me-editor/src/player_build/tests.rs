@@ -398,6 +398,48 @@ fn active_job_survives_dismissal_and_blocks_duplicate_launch_or_exit_until_polle
 }
 
 /// Run after building me-editor, me-cli and me-player in the same Cargo profile.
+#[test]
+#[ignore = "requires a matching CLI and the release WebAssembly toolchain"]
+fn web_build_button_publishes_a_single_module() {
+    use std::time::{Duration, Instant};
+    let tmp = staging();
+    let project = tmp.path().join("Web 游戏");
+    fs::create_dir_all(project.join("assets/scenes")).unwrap();
+    let project = project.canonicalize().unwrap();
+    let mut app = crate::build_editor_app(true);
+    app.tick_edit_only();
+    let path = "assets/scenes/Main.mscene.ron";
+    let scene = me_scene::capture_scene_document(&mut app.world, "Main");
+    me_scene::save_scene_ron(&project.join(path), &scene).unwrap();
+    let meta = me_asset::AssetMeta::for_path(path, me_asset::ImporterKind::Scene);
+    meta.write(&project.join(path)).unwrap();
+    let entries = [ProjectSceneEntry { guid: meta.guid, path: path.into(), enabled: true }];
+    let manifest = format!(r#"(name:"Web example",engine_version:"2.0.0-alpha.0",startup_scene:"{path}",scenes:Some({}))"#, ron::to_string(&entries[..]).unwrap());
+    fs::write(project.join(me_project::PROJECT_FILE), &manifest).unwrap();
+    let mut state = EditorState::for_project(project.clone(), project.join("assets"));
+    state.build_dev = false;
+    for command in ["OpenBuildSettingsBtn", "Target_WebWasm", "BuildWebSingleJsToggle", "RunBuildBtn"] {
+        assert!(crate::control_actions::handle_unity_command(command, &mut state, &mut app, None), "{command}");
+    }
+    assert!(state.player_build.running(), "{}", state.player_build.status);
+    let started = Instant::now();
+    while state.player_build.running() {
+        assert!(started.elapsed() < Duration::from_secs(1800), "Web build failed to exit");
+        thread::sleep(Duration::from_millis(50));
+        poll(&mut state, None);
+    }
+    let path = state.player_build.status.strip_prefix("Built Player: ").unwrap_or_else(|| {
+        let log = state.player_build.log_path.as_ref().and_then(|path| fs::read_to_string(path).ok()).unwrap_or_default();
+        panic!("{}\n{log}", state.player_build.status)
+    });
+    let module = Path::new(path);
+    assert!(module.ends_with("Player/game.js"));
+    assert_eq!(fs::read_dir(module.parent().unwrap()).unwrap().count(), 1);
+    let header = me_project::web_bundle::inspect(module).unwrap();
+    assert_eq!(fs::read(project.join(me_project::PROJECT_FILE)).unwrap(), manifest.as_bytes());
+    eprintln!("Editor Web module: {} bytes, body BLAKE3 {}", module.metadata().unwrap().len(), header.digest);
+}
+
 /// Exercise command dispatch, the worker, publication and a frame from the installed package.
 #[cfg(all(windows, target_arch = "x86_64"))]
 #[test]

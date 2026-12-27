@@ -314,10 +314,9 @@ impl Request {
     fn run(self, started: mpsc::Sender<PathBuf>) -> Result<PathBuf, BuildFailure> {
         let root = self.project.canonicalize().map_err(|e| e.to_string())?;
         let editor = std::env::current_exe().map_err(|e| e.to_string())?;
-        // Cargo runs the integration probe from <profile>/deps. Exercise the same
-        // resolver against the actual editor in the parent profile directory.
+        // Cargo may put test binaries in <profile>/deps or <profile>/build/<package>/<hash>/out.
         #[cfg(test)]
-        let editor = match editor.parent().filter(|p| p.ends_with("deps")).and_then(Path::parent) {
+        let editor = match editor.ancestors().find(|p| p.ends_with("deps") || p.ends_with("build")).and_then(Path::parent) {
             Some(profile) => profile.join(format!("me-editor{}", std::env::consts::EXE_SUFFIX)),
             None => editor,
         };
