@@ -151,13 +151,57 @@ fn command_preserves_paths_and_only_sets_a_supported_profile() {
         (BuildTarget::WebWasm, false, Some("--release")), (BuildTarget::WebWasm, true, Some("--debug")),
         (BuildTarget::AndroidApk, true, Some("--debug")), (BuildTarget::AndroidApk, false, Some("--release")),
     ] {
-        let request = Request { project: root.into(), parent: out.into(), target, development, manifest: vec![], scenes: vec![] };
+        let request = Request { project: root.into(), parent: out.into(), target, development, single_js: false, manifest: vec![], scenes: vec![] };
         let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
         let mut expected = vec!["editor-build", "Scene Inputs", "My Project", "--target", target.cli_name(), "--out", "Player Package"];
         expected.extend(profile);
         assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(), expected);
         assert_eq!(cmd.get_current_dir(), Some(Path::new("Trusted Tools")));
     }
+    let request = Request { project: root.into(), parent: out.into(), target: BuildTarget::WebWasm, development: false,
+        single_js: true, manifest: vec![], scenes: vec![] };
+    let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
+    let path = out.join("game.js");
+    assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(),
+        ["editor-build", "Scene Inputs", "My Project", "--target", "web-wasm", "--single-js", "--out", path.to_str().unwrap(), "--release"]);
+}
+
+#[test]
+fn web_single_js_toggle_keeps_the_three_cards_and_locks_during_build() {
+    use crate::workspace::{build_editor_ui_tree, find_rect};
+    let mut state = EditorState::default();
+    let mut app = crate::build_editor_shell_app(true);
+    let theme = crate::theme_ext::build_ide_theme();
+    let toggle = "BuildWebSingleJsToggle";
+    let action = |id, state: &mut EditorState, app: &mut me_app::App| assert!(crate::tool_actions::handle_tool_command(id, state, app));
+    state.active_modal = ActiveModal::BuildSettings;
+    action(toggle, &mut state, &mut app);
+    assert!(!state.player_build.web_single_js());
+    let tree = build_editor_ui_tree(&theme, &mut app, &state, 360.0, 400.0);
+    assert!(find_rect(&tree, toggle).is_none());
+    action("BuildTarget_Wasm", &mut state, &mut app);
+    assert!(!state.player_build.web_single_js());
+    action(toggle, &mut state, &mut app);
+    assert!(state.player_build.web_single_js());
+    for width in [360.0, 800.0] {
+        let tree = build_editor_ui_tree(&theme, &mut app, &state, width, 400.0);
+        for card in ["BuildTarget_Win", "BuildTarget_Wasm", "BuildTarget_Android"] { assert!(find_rect(&tree, card).is_some()); }
+        let dev = find_rect(&tree, "BuildDevToggle").unwrap();
+        let rect = find_rect(&tree, toggle).unwrap();
+        let label = find_rect(&tree, "BuildWebSingleJsToggle::lbl").unwrap();
+        let dialog = find_rect(&tree, "ModalDialog").unwrap();
+        assert!(dev.x + dev.width <= rect.x && rect.x + rect.width <= label.x);
+        assert!(label.x + label.width <= dialog.x + dialog.width);
+    }
+    let (_notify, started) = mpsc::channel();
+    state.player_build.job = Some(Job { project: state.project_root.clone(), target: BuildTarget::WebWasm, started, clear_before: None,
+        worker: thread::spawn(|| Err("fixture".into())) });
+    action(toggle, &mut state, &mut app);
+    assert!(state.player_build.web_single_js());
+    let tree = build_editor_ui_tree(&theme, &mut app, &state, 360.0, 400.0);
+    let (_, node) = tree.iter().find(|(_, node)| node.name == toggle).unwrap();
+    assert!(node.style.hit_test_transparent);
+    assert!(matches!(node.kind, me_ui::WidgetKind::Panel));
 }
 
 #[test]
@@ -216,7 +260,7 @@ fn web_verification_requires_ordered_scenes_profile_and_real_player_files() {
     }).collect();
     let mut manifest = json!({"target":"web-wasm","build_id":"web-wasm-debug-abc","startup_scene":"scenes/B.mscene.bin","startup_build_index":0,"scenes":scenes});
     let write = |value: &serde_json::Value| fs::write(root.join("mengine-web-manifest.json"), value.to_string()).unwrap();
-    let verify = |dev| package::verify(root, BuildTarget::WebWasm, dev, &expected);
+    let verify = |dev| package::verify(root, BuildTarget::WebWasm, dev, false, &expected);
     write(&manifest);
     assert!(verify(true).is_err());
     for relative in ["index.html", "mengine-web-host.js", "pkg/me_web_player.js"] {
@@ -231,6 +275,54 @@ fn web_verification_requires_ordered_scenes_profile_and_real_player_files() {
 }
 
 #[test]
+fn web_single_js_verifies_digest_manifest_scenes_and_embedded_entries() {
+    let tmp = staging();
+    let root = tmp.path().canonicalize().unwrap();
+    let expected = [scene("scenes/开始.mscene.ron"), scene("scenes/Next.mscene.ron")];
+    let scenes: Vec<_> = expected.iter().enumerate().map(|(index, row)| json!({
+        "build_index": index, "guid": row.guid.to_string(), "source_path": row.path, "bundle_path": row.path.replace(".ron", ".bin"),
+    })).collect();
+    let files = ["pkg/me_web_player.js", "pkg/me_web_player_bg.wasm", "scenes/开始.mscene.bin", "scenes/Next.mscene.bin", "scripts/主.js"]
+        .map(|path| json!({"path":path,"bytes":16}));
+    let mut manifest = json!({"target":"web-wasm","build_id":"web-wasm-debug-abc","startup_scene":"scenes/开始.mscene.bin",
+        "startup_build_index":0,"scenes":scenes,"script_entry":"scripts\\主.js","files":files});
+    let path = root.join("game.js");
+    let write = |literal: &str| {
+        let mut source = me_project::web_bundle::begin(literal);
+        source.push_str("export {};\n");
+        me_project::web_bundle::seal(&mut source);
+        fs::write(&path, source).unwrap();
+    };
+    let write_manifest = |manifest: &serde_json::Value| write(&serde_json::to_string(&manifest.to_string()).unwrap());
+    let verify = |dev| package::verify(&root, BuildTarget::WebWasm, dev, true, &expected);
+    assert!(verify(true).is_err());
+    write(&manifest.to_string());
+    assert!(verify(true).unwrap_err().contains("manifest literal"));
+    write_manifest(&manifest);
+    assert_eq!(verify(true).unwrap(), path);
+    assert!(verify(false).unwrap_err().contains("profile"));
+    assert!(package::verify(&root, BuildTarget::WebWasm, true, false, &expected).is_err());
+    fs::write(root.join("unexpected.js"), b"extra").unwrap();
+    assert!(verify(true).unwrap_err().contains("extra artifact"));
+    fs::remove_file(root.join("unexpected.js")).unwrap();
+    manifest["scenes"].as_array_mut().unwrap().reverse();
+    write_manifest(&manifest);
+    assert!(verify(true).unwrap_err().contains("scene 0"));
+    manifest["scenes"].as_array_mut().unwrap().reverse();
+    manifest["startup_scene"] = "scenes/Next.mscene.bin".into();
+    write_manifest(&manifest);
+    assert!(verify(true).unwrap_err().contains("startup scene"));
+    manifest["startup_scene"] = "scenes/开始.mscene.bin".into();
+    manifest["files"].as_array_mut().unwrap().retain(|file| file["path"] != "pkg/me_web_player_bg.wasm");
+    write_manifest(&manifest);
+    assert!(verify(true).unwrap_err().contains("pkg/me_web_player_bg.wasm"));
+    let mut bytes = fs::read(&path).unwrap();
+    bytes.push(b' ');
+    fs::write(&path, bytes).unwrap();
+    assert!(verify(true).unwrap_err().contains("unmodified"));
+}
+
+#[test]
 fn android_requires_a_valid_package_entry_in_the_output_folder() {
     let tmp = staging();
     let row = scene("scenes/Start.mscene.ron");
@@ -241,7 +333,7 @@ fn android_requires_a_valid_package_entry_in_the_output_folder() {
     let root = tmp.path();
     let verify = |manifest: &serde_json::Value| {
         fs::write(root.join("mengine-android-manifest.json"), manifest.to_string()).unwrap();
-        package::verify(root, BuildTarget::AndroidApk, false, std::slice::from_ref(&row))
+        package::verify(root, BuildTarget::AndroidApk, false, false, std::slice::from_ref(&row))
     };
     assert!(verify(&manifest).is_err());
     let stub = b"PK\x03\x04test";
@@ -467,6 +559,7 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
     fs::remove_file(&sidecar_path).unwrap();
     let staged = tmp.path().join("staged-output");
     fs::create_dir(&staged).unwrap();
+    fs::write(staged.join("game.js"), b"fixture").unwrap();
     let output = tmp.path().join("Player");
     assert!(snapshot.publish(&root, &staged, &output).is_err());
     assert!(!output.exists());
@@ -475,6 +568,7 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
     fs::write(output.join("previous"), b"preserve").unwrap();
     assert!(snapshot.publish(&root, &staged, &output).is_err());
     assert_eq!(fs::read(output.join("previous")).unwrap(), b"preserve");
+    assert_eq!(fs::read(staged.join("game.js")).unwrap(), b"fixture");
     meta.guid = AssetGuid::from_hash(b"changed GUID");
     meta.write(&scene_path).unwrap();
     assert!(inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", &[row]).is_err());

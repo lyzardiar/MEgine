@@ -31,6 +31,7 @@ struct PublishedPlayer {
 pub(crate) struct BuildState {
     job: Option<Job>,
     output: Option<PathBuf>,
+    web_single_js: bool,
     browse_requested: bool,
     log_path: Option<PathBuf>,
     published: Option<PublishedPlayer>,
@@ -80,6 +81,7 @@ impl Drop for BuildState {
 
 impl BuildState {
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
+    pub(crate) fn web_single_js(&self) -> bool { self.web_single_js }
     pub(crate) fn request_folder(&mut self) { self.browse_requested = cfg!(windows) && !self.running(); }
     pub(crate) fn has_log(&self) -> bool { self.log_path.is_some() }
     pub(crate) fn hint(&self) -> Option<&str> { self.hint.as_deref() }
@@ -121,6 +123,14 @@ pub(crate) fn select_target(state: &mut EditorState, target: BuildTarget) {
             state.player_build.status.clear();
         }
     }
+}
+
+pub(crate) fn toggle_web_single_js(state: &mut EditorState) {
+    if state.active_modal != ActiveModal::BuildSettings || state.build_target != BuildTarget::WebWasm || state.player_build.running() { return; }
+    let build = &mut state.player_build;
+    build.web_single_js = !build.web_single_js;
+    build.status.clear();
+    build.hint = None;
 }
 
 pub(crate) fn published_player(state: &EditorState) -> Option<&Path> {
@@ -275,7 +285,7 @@ pub(crate) fn start(state: &mut EditorState) {
     };
     let (manifest, scenes) = state.build_scenes.saved_build_inputs();
     let request = Request { project: state.project_root.clone(), parent, manifest, scenes,
-        target: state.build_target, development: state.build_dev };
+        target: state.build_target, development: state.build_dev, single_js: state.build_target == BuildTarget::WebWasm && state.player_build.web_single_js };
     let project = request.project.clone();
     let target = request.target;
     let (sender, started) = mpsc::channel();
@@ -297,6 +307,7 @@ struct Request {
     scenes: Vec<ProjectSceneEntry>,
     target: BuildTarget,
     development: bool,
+    single_js: bool,
 }
 
 impl Request {
@@ -360,7 +371,7 @@ impl Request {
         if !status.success() {
             return Err(BuildFailure::cli_failed(&log_path, self.target, status));
         }
-        let artifact = package::verify(&staged, self.target, self.development, &self.scenes)
+        let artifact = package::verify(&staged, self.target, self.development, self.single_js, &self.scenes)
             .map_err(|error| BuildFailure::at_stage("[BuildArtifactInvalid] The CLI produced an incomplete or invalid Player package.",
                 "Check the package step in the build log and verify that the CLI matches the Editor version.", error))?;
         let staged_root = staged.canonicalize().map_err(|e| e.to_string())?;
@@ -375,7 +386,12 @@ impl Request {
         let mut command = Command::new(cli);
         // CLI toolchain probes inherit a trusted working directory, never the game project.
         command.current_dir(cli.parent().expect("absolute CLI path"))
-            .arg("editor-build").arg(inputs).arg(project).args(["--target", self.target.cli_name()]).arg("--out").arg(output);
+            .arg("editor-build").arg(inputs).arg(project).args(["--target", self.target.cli_name()]);
+        if self.single_js {
+            command.args(["--single-js", "--out"]).arg(output.join(package::SINGLE_JS_FILE));
+        } else {
+            command.arg("--out").arg(output);
+        }
         if self.target.supports_profile() {
             command.arg(if self.development { "--debug" } else { "--release" });
         }

@@ -1,9 +1,9 @@
 //! Unity-aligned centered modal windows rendered on the topmost `popup: true` layer:
 //! - `Project Settings` (`Edit > Project Settings...`): Physics gravity, Time fixed_dt/scale, Editor/Grid, Tags & Layers
-//! - `Build Settings` (`File > Build Settings...`): Scenes in Build, Platform target, Development toggle, Build action
+//! - `Build Settings` (`File > Build Settings...`): Scenes in Build, Platform target, Build options, Build action
 //! - `Undo History` (`Edit > Undo History`): live `TransactionLog` undo/redo stacks with action controls.
 
-use crate::insp_widgets::{checkbox_box, checkbox_row, slider_row};
+use crate::insp_widgets::{checkbox_box, checkbox_control, checkbox_row, slider_row};
 use crate::kit;
 use crate::state::{ActiveModal, BuildTarget, EditorState, SettingsCategory};
 use crate::theme_ext::pk;
@@ -400,6 +400,14 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     }
     let dev_lbl = kit::text_grow(tree, "BuildDevRow::lbl", profile, 12.0, pk::HI, FontKind::Sans);
     tree.add_child(dev_row, dev_lbl);
+    if state.build_target == BuildTarget::WebWasm {
+        let enabled = !state.player_build.running();
+        let toggle = checkbox_control(tree, "BuildWebSingleJsToggle", state.player_build.web_single_js(), enabled);
+        tree.get_mut(toggle).unwrap().accessible_label = Some("Export as one game.js module".into());
+        let label = kit::text(tree, "BuildWebSingleJsToggle::lbl", "Single JS", 12.0, if enabled { pk::HI } else { pk::MUTED }, FontKind::Sans, Some(56.0));
+        tree.add_child(dev_row, toggle);
+        tree.add_child(dev_row, label);
+    }
     tree.add_child(pane, dev_row);
 
     let output_row = kit::row(tree, "BuildOutputRow", 26.0, 6.0, [0.0, 0.0]);

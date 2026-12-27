@@ -4,7 +4,11 @@ mod apk;
 use crate::state::BuildTarget;
 use me_project::{Project, ProjectSceneEntry, RuntimeSceneCatalog, contained_file};
 use serde::Deserialize;
-use std::{fs::File, io::{self, Read, Seek, SeekFrom}, path::{Path, PathBuf}};
+use std::{fs::{self, File}, io::{self, Read, Seek, SeekFrom}, path::{Path, PathBuf}};
+
+pub(super) const SINGLE_JS_FILE: &str = "game.js";
+const WEB_BINDINGS: &str = "pkg/me_web_player.js";
+const WEB_WASM: &str = "pkg/me_web_player_bg.wasm";
 
 fn artifact(root: &Path, relative: &str) -> Result<PathBuf, String> {
     let path = contained_file(root, Path::new(relative), "BuildArtifactMissing").map_err(|e| e.to_string())?;
@@ -31,9 +35,10 @@ pub(super) fn require_x64_player(path: &Path) -> Result<(), String> {
     }
 }
 
-pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, expected: &[ProjectSceneEntry]) -> Result<PathBuf, String> {
+pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, single_js: bool, expected: &[ProjectSceneEntry]) -> Result<PathBuf, String> {
     let root = output.canonicalize().map_err(|e| format!("Missing package {}: {e}", output.display()))?;
     if expected.is_empty() { return Err("No enabled startup scene.".into()); }
+    if single_js && target != BuildTarget::WebWasm { return Err("Single JS requires the Web platform target.".into()); }
     if target == BuildTarget::WindowsX64 {
         artifact(&root, me_project::PROJECT_FILE)?;
         artifact(&root, "build-manifest.ron")?;
@@ -49,9 +54,16 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, expe
         return Ok(player);
     }
 
-    let filename = if target == BuildTarget::WebWasm { "mengine-web-manifest.json" } else { "mengine-android-manifest.json" };
-    let json = File::open(artifact(&root, filename)?).map_err(|e| e.to_string())?;
-    let manifest: Manifest = serde_json::from_reader(std::io::BufReader::new(json)).map_err(|e| format!("{filename}: {e}"))?;
+    let single = single_js.then(|| root.join(SINGLE_JS_FILE));
+    let manifest: Manifest = if let Some(path) = &single {
+        let header = me_project::web_bundle::inspect(path).map_err(|e| format!("{SINGLE_JS_FILE}: {e}"))?;
+        let json = serde_json::from_str::<String>(&header.manifest_literal).map_err(|e| format!("{SINGLE_JS_FILE} manifest literal: {e}"))?;
+        serde_json::from_str(&json).map_err(|e| format!("{SINGLE_JS_FILE} manifest: {e}"))?
+    } else {
+        let filename = if target == BuildTarget::WebWasm { "mengine-web-manifest.json" } else { "mengine-android-manifest.json" };
+        let json = File::open(artifact(&root, filename)?).map_err(|e| e.to_string())?;
+        serde_json::from_reader(std::io::BufReader::new(json)).map_err(|e| format!("{filename}: {e}"))?
+    };
     if manifest.target != target.cli_name() || manifest.startup_build_index != 0 || manifest.scenes.len() != expected.len() {
         return Err("Packaged target, startup index or scene count differs from Build Settings.".into());
     }
@@ -65,10 +77,19 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, expe
     let profile = if development { "debug" } else { "release" };
     if target == BuildTarget::WebWasm {
         if !manifest.build_id.starts_with(&format!("web-wasm-{profile}-")) { return Err("Incorrect Web build profile.".into()); }
+        if let Some(path) = single {
+            for entry in fs::read_dir(&root).map_err(|e| e.to_string())? {
+                if entry.map_err(|e| e.to_string())?.file_name() != SINGLE_JS_FILE {
+                    return Err("Unexpected extra artifact in the Single JS package.".into());
+                }
+            }
+            manifest.verify_web_module_files()?;
+            return Ok(path);
+        }
         for scene in &manifest.scenes { artifact(&root, &scene.bundle_path)?; }
         artifact(&root, "mengine-web-host.js")?;
-        artifact(&root, "pkg/me_web_player.js")?;
-        let wasm = artifact(&root, "pkg/me_web_player_bg.wasm")?;
+        artifact(&root, WEB_BINDINGS)?;
+        let wasm = artifact(&root, WEB_WASM)?;
         let mut header = [0; 8];
         File::open(wasm).and_then(|mut file| file.read_exact(&mut header)).map_err(|e| e.to_string())?;
         if &header != b"\0asm\x01\0\0\0" { return Err("Invalid WebAssembly Player.".into()); }
@@ -110,6 +131,33 @@ struct Manifest {
     apk_file: String,
     #[serde(default)]
     apk_bytes: u64,
+    #[serde(default)]
+    files: Vec<WebFile>,
+    script_entry: Option<String>,
+}
+
+impl Manifest {
+    fn verify_web_module_files(&self) -> Result<(), String> {
+        let require = |path: &str, minimum| {
+            if self.files.iter().any(|file| file.path == path && file.bytes >= minimum) { Ok(()) }
+            else { Err(format!("Missing Web module file: {path}")) }
+        };
+        require(WEB_BINDINGS, 1)?;
+        require(WEB_WASM, 8)?;
+        for scene in &self.scenes { require(&scene.bundle_path, 1)?; }
+        if let Some(entry) = &self.script_entry {
+            let path = me_project::relative_path(Path::new(entry)).map_err(|e| e.to_string())?;
+            if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) { return Err("Invalid Web script entry.".into()); }
+            require(&path.to_string_lossy().replace('\\', "/"), 0)?;
+        }
+        Ok(())
+    }
+}
+
+#[derive(Deserialize)]
+struct WebFile {
+    path: String,
+    bytes: u64,
 }
 
 #[derive(Deserialize)]
