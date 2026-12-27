@@ -6,9 +6,12 @@ use me_ecs::World;
 use me_render::{MeshRenderer, SceneRenderer};
 use std::{collections::HashMap, fs, path::{Path, PathBuf}, sync::Weak, time::SystemTime};
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+mod cold;
+
 type GuidIndex = HashMap<AssetGuid, Option<PathBuf>>;
 
-#[derive(PartialEq, Eq, Clone, Copy)]
+#[derive(PartialEq, Eq, Clone, Copy, Hash)]
 struct Stamp { guid: Option<AssetGuid>, bytes: u64, modified: Option<SystemTime> }
 
 struct Source {
@@ -82,6 +85,10 @@ fn locate(project: &Path, reference: &TextureReference, by_guid: &mut Option<Gui
     Some(Source { file, reference: TextureReference { path, guid: id }, stamp })
 }
 
+fn locate_source(project: &Path, reference: &TextureReference, by_guid: &mut Option<GuidIndex>) -> Result<Source, String> {
+    locate(project, reference, by_guid).ok_or_else(|| format!("Missing or ambiguous texture '{}'", reference.path))
+}
+
 fn upload(renderer: Option<&mut SceneRenderer>, project: &Path, source: &Source, map: MaterialMap) -> Result<u32, String> {
     let renderer = renderer.ok_or("Texture upload requires a renderer")?;
     let path = &source.file;
@@ -147,9 +154,7 @@ impl ProjectTextures {
     fn load_source_with(&mut self, reference: &TextureReference, map: MaterialMap, write: impl FnOnce(&Source) -> Result<u32, String>) -> Result<u32, String> {
         let source = match self.sources.get(reference) {
             Some(source) => source,
-            None => self.sources.entry(reference.clone()).or_insert_with(|| {
-                locate(&self.project, reference, &mut self.by_guid).ok_or_else(|| format!("Missing or ambiguous texture '{}'", reference.path))
-            }),
+            None => self.sources.entry(reference.clone()).or_insert_with(|| locate_source(&self.project, reference, &mut self.by_guid)),
         }.as_ref().map_err(Clone::clone)?;
         let layers = &mut self.layers[map as usize];
         if let Some(&(stamp, layer)) = layers.get(&source.file) && stamp == source.stamp { return Ok(layer); }
@@ -168,24 +173,36 @@ impl ProjectTextures {
 
     /// Only entities with project bindings participate. A failed channel stays unbound until refresh.
     pub fn sync(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer) -> (bool, Vec<String>) {
-        self.sync_selected(world, project, renderer, |_, _| true)
+        self.sync_with(world, project, renderer, |_, _| true, true)
     }
 
     pub fn sync_selected(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> (bool, Vec<String>) {
+        self.sync_with(world, project, renderer, select, false)
+    }
+
+    fn bind_source(&mut self, reference: &TextureReference, map: MaterialMap, warnings: &mut Vec<String>, write: impl FnOnce(&Source) -> Result<u32, String>) -> u32 {
+        let layer = self.load_source_with(reference, map, write).unwrap_or_else(|error| {
+            if !warnings.contains(&error) { warnings.push(error); }
+            0
+        });
+        self.bindings[map.slot()].insert(reference.clone(), layer);
+        layer
+    }
+
+    fn sync_with(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool, _prepare: bool) -> (bool, Vec<String>) {
         if world.component_id::<MaterialMaps>().is_none() { return (false, Vec::new()); }
         self.attach(project, Some(renderer));
         let mut changed = false;
         let mut warnings = Vec::new();
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))]
+        if _prepare && self.sources.is_empty() && self.layers.iter().all(HashMap::is_empty) && self.bindings.iter().all(HashMap::is_empty) {
+            cold::prepare(self, world, project, renderer, &mut warnings);
+        }
         for (maps, mut mesh) in world.query::<(&MaterialMaps, &mut MeshRenderer)>().iter_mut(world) {
             for map in MaterialMap::ALL {
                 let Some(reference) = maps.get_map(map).filter(|reference| select(map, reference)) else { continue; };
                 let layer = if let Some(&layer) = self.bindings[map as usize].get(reference) { layer } else {
-                    let layer = self.load_source_with(reference, map, |source| upload(Some(renderer), project, source, map)).unwrap_or_else(|error| {
-                        if !warnings.contains(&error) { warnings.push(error); }
-                        0
-                    });
-                    self.bindings[map as usize].insert(reference.clone(), layer);
-                    layer
+                    self.bind_source(reference, map, &mut warnings, |source| upload(Some(renderer), project, source, map))
                 };
                 if map.layer(&mesh) != layer { map.set(&mut mesh, layer); changed = true; }
             }
