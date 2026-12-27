@@ -101,8 +101,8 @@ fn valid_bytes(file: &WebFileEntry, mut input: impl Read) -> io::Result<bool> {
     if file.path == WEB_BINDINGS {
         let mut bindings = String::new();
         input.take(remaining + 1).read_to_string(&mut bindings)?;
-        return bindings.len() as u64 == remaining && bindings.contains("export function boot_web_player(")
-            && bindings.contains("export class WebBundleBuilder") && blake3::hash(bindings.as_bytes()).to_hex().as_str() == file.blake3;
+        return Ok(bindings.len() as u64 == remaining && bindings.contains("export function boot_web_player(")
+            && bindings.contains("export class WebBundleBuilder") && blake3::hash(bindings.as_bytes()).to_hex().as_str() == file.blake3);
     }
     let bytes = io::copy(&mut input.take(remaining + 1), &mut hash)?;
     Ok(bytes == remaining && hash.finalize().to_hex().as_str() == file.blake3)
