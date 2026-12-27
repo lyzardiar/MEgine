@@ -344,6 +344,10 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
             editor_state.tools.gpu_profiler.gpu_tab = true;
         }
     }
+    if arg_value(args, "--open-menu") == Some("profiler-target") {
+        editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
+        crate::gpu_profiler_ui::command("ProfTargetViewportBtn", &mut editor_state);
+    }
     if args.iter().any(|a| a == "--timeline-demo" || a == "--curves-demo") {
         editor_state.open_dock_panel("timeline", "Timeline", &["project", "console"]);
         editor_state.dock.set_split_ratio("r01", 0.52);
