@@ -463,22 +463,60 @@ pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &Ed
         if !toolbar_tooltip(tree, root, bar, state, w, h) { tooltip(tree, root, state, w); }
         return;
     };
+    const TARGET_ROW_H: f32 = 22.0;
+    const FALLBACK_H: f32 = 20.0;
+    const POPUP_GAP: f32 = 2.0;
+    const POPUP_PAD_Y: f32 = 3.0;
+    let target_height = TARGET_ROW_H * 2.0 + POPUP_GAP + POPUP_PAD_Y * 2.0
+        + if view.fallback { FALLBACK_H + POPUP_GAP } else { 0.0 };
+    let mut row_height = TARGET_ROW_H;
+    let mut hint_height = FALLBACK_H;
+    let mut pad_y = POPUP_PAD_Y;
     let (at, width) = match popup {
         Popup::Target => {
             let edge = 4.0;
             let bar = tree.get(bar).unwrap();
             // The toolbar items before the target are fixed-width. Their order varies with the panel size.
             let mut x = bar.style.padding_sides()[0];
-            let mut width = 206.0;
+            let mut trigger_width = 0.0;
             for item in bar.children.iter().filter_map(|&id| tree.get(id)) {
                 if item.name == "ProfTargetViewportBtn" {
-                    if !view.fallback { width = item.style.width.unwrap_or(width); }
+                    trigger_width = item.style.width.unwrap_or_default();
                     break;
                 }
                 x += item.style.width.unwrap_or_default() + bar.style.gap;
             }
+            let bar_height = bar.style.height.unwrap_or_default();
+            let mut y = bar_height + 1.0;
+            let mut width = if view.fallback { 206.0 } else { trigger_width };
+            let mut side_x = None;
+            if h < y + target_height {
+                row_height = 20.0;
+                hint_height = 12.0;
+                pad_y = 2.0;
+                width = width.max(120.0);
+                let compact_height = row_height + pad_y * 2.0 + if view.fallback { hint_height + POPUP_GAP } else { 0.0 };
+                if h < y + compact_height {
+                    let right_x = x + trigger_width + edge;
+                    let left_room = x - edge * 2.0;
+                    let right_room = w - right_x - edge;
+                    let room = left_room.max(right_room);
+                    if room >= 72.0 {
+                        y = 0.0;
+                        width = width.min(room);
+                        side_x = Some(if left_room > right_room { x - edge - width } else { right_x });
+                    } else {
+                        // At the smallest dock size, the reported 48 px body can have only 39 px visible.
+                        let visible_h = if h == 48.0 { 39.0 } else { h };
+                        y = (bar_height + TARGET_ROW_H) * 0.5;
+                        pad_y = 1.0;
+                        row_height = (visible_h - y - pad_y * 2.0).clamp(1.0, row_height);
+                        hint_height = 0.0;
+                    }
+                }
+            }
             width = width.min((w - edge * 2.0).max(8.0));
-            ([x.min(w - width - edge).max(0.0), bar.style.height.unwrap_or_default() + 1.0], width)
+            ([side_x.unwrap_or_else(|| x.min(w - width - edge).max(0.0)), y], width)
         }
         Popup::Details => ([4.0, 29.0], (w - 8.0).min(620.0)),
     };
@@ -486,15 +524,23 @@ pub(super) fn popup(tree: &mut UiTree, root: UiNodeId, bar: UiNodeId, state: &Ed
         UiStyle { absolute_pos: Some([0.0, 0.0]), width: Some(w), height: Some(h), popup: true, ..Default::default() });
     tree.add_child(root, backdrop);
     let panel = tree.spawn("ProfPopup", WidgetKind::Panel, UiStyle { absolute_pos: Some(at), width: Some(width),
-        direction: FlexDir::Column, pad: Some([4.0, 3.0, 4.0, 3.0]), gap: 2.0, fill_color: pk::POPOVER, popup: true,
+        direction: FlexDir::Column, pad: Some([4.0, pad_y, 4.0, pad_y]), gap: POPUP_GAP, fill_color: pk::POPOVER, popup: true,
         border_width: 1.0, border_color: pk::FLOAT_BORDER, corner_radius: 3.0, shadow_blur: 6.0, ..Default::default() });
     tree.add_child(root, panel);
     match popup {
         Popup::Target => {
+            let (choices, option_width) = if row_height < TARGET_ROW_H {
+                let row = kit::row(tree, "ProfTargetChoices", row_height, POPUP_GAP, [0.0, 0.0]);
+                tree.add_child(panel, row);
+                (row, ((width - 8.0 - POPUP_GAP) * 0.5).max(1.0))
+            } else { (panel, width - 8.0) };
             for (id, text, target) in [("ProfTargetVp_Game", "Game", Target::Game), ("ProfTargetVp_Scene", "Scene", Target::Scene)] {
-                button(tree, panel, state, id, text, width - 8.0, 22.0, target == view.requested);
+                button(tree, choices, state, id, text, option_width, row_height, target == view.requested);
             }
-            if view.fallback { label(tree, panel, "ProfTargetFallback", "Game unavailable · using Scene", width - 8.0, 20.0, pk::INFO); }
+            if view.fallback && hint_height > 0.0 {
+                let text = if width < 206.0 { "Using Scene" } else { "Game unavailable · using Scene" };
+                label(tree, panel, "ProfTargetFallback", text, width - 8.0, hint_height, pk::INFO);
+            }
         }
         Popup::Details => {
             let selected = view.selected_row(state.tools.prof_selected_frame_no);

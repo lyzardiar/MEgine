@@ -37,6 +37,19 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
     assert_eq!(hover_name(tree, r.x + r.width * 0.5, r.y + r.height * 0.5), id);
 }
 
+fn docked_profiler(app: &me_app::App, state: &EditorState, [x, y, w, h]: [f32; 4], visible_h: f32, scale: f32) -> UiTree {
+    let mut tree = UiTree::new();
+    tree.set_scale_factor(scale);
+    let root = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(w + x), height: Some(h + y), ..Default::default() });
+    tree.set_root(root);
+    let host = tree.spawn("DockedOrFloating", WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(visible_h), clip_children: true, ..Default::default() });
+    tree.add_child(root, host);
+    let panel = crate::profiler_panel::build_profiler_body(&mut tree, app, state, w, h);
+    tree.add_child(host, panel);
+    tree.compute_layout(w + x, h + y);
+    tree
+}
+
 #[test]
 fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
     let app = crate::build_editor_app(true);
@@ -45,16 +58,7 @@ fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
         state.tools.gpu_profiler.actual = Target::Scene;
         state.tools.gpu_profiler.fallback = fallback;
         assert!(command("ProfTargetViewportBtn", &mut state));
-        let mut tree = UiTree::new();
-        tree.set_scale_factor(scale);
-        let root = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(w + x), height: Some(h + y), ..Default::default() });
-        tree.set_root(root);
-        let host = tree.spawn("DockedOrFloating", WidgetKind::Panel, UiStyle { absolute_pos: Some([x, y]), width: Some(w), height: Some(h), ..Default::default() });
-        tree.add_child(root, host);
-        let panel = crate::profiler_panel::build_profiler_body(&mut tree, &app, &state, w, h);
-        tree.add_child(host, panel);
-        tree.compute_layout(w + x, h + y);
-
+        let tree = docked_profiler(&app, &state, [x, y, w, h], h, scale);
         let trigger = rect_for(&tree, "ProfTargetViewportBtn");
         let menu = rect_for(&tree, "ProfPopup");
         let toolbar = rect_for(&tree, "ProfilerBar");
@@ -71,6 +75,45 @@ fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
         assert!(command("ProfTargetVp_Scene", &mut state));
         assert_eq!(state.tools.gpu_profiler.requested, Target::Scene);
         assert_eq!(state.tools.gpu_profiler.popup, None);
+    }
+}
+
+#[test]
+fn short_profiler_target_popup_keeps_both_options_inside_the_dock_clip() {
+    let mut app = crate::build_editor_app(true);
+    let (x, y) = (121.0, 43.0);
+    let heights = [(48.0, 39.0), (48.0, 48.0), (52.0, 52.0), (64.0, 64.0), (74.0, 74.0), (80.0, 80.0), (81.0, 81.0), (102.0, 102.0), (103.0, 103.0)];
+    for (w, h, visible_h) in [120.0, 260.0, 420.0, 880.0].into_iter().flat_map(|w| heights.map(|(h, visible_h)| (w, h, visible_h))) {
+        for (fallback, requested) in [(false, Target::Scene), (true, Target::Game)] {
+            let mut state = fixture();
+            state.tools.gpu_profiler.fallback = fallback;
+            (state.tools.gpu_profiler.actual, state.tools.gpu_profiler.requested) = (Target::Scene, requested);
+            let center = |tree: &UiTree, id: &str| {
+                let r = rect_for(tree, id);
+                assert!(r.x >= x && r.x + r.width <= x + w && r.y >= y && r.y + r.height <= y + visible_h, "{h}/{visible_h} {fallback} {id}: {r:?}");
+                let p = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+                assert_eq!(hover_name(tree, p[0], p[1]), id);
+                p
+            };
+            let closed = docked_profiler(&app, &state, [x, y, w, h], visible_h, 1.5);
+            let trigger = "ProfTargetViewportBtn";
+            let point = center(&closed, trigger);
+            assert!(press(&closed, point, trigger, &mut state, &mut app));
+            let opened = docked_profiler(&app, &state, [x, y, w, h], visible_h, 1.5);
+            let close = hover_name(&opened, point[0], point[1]);
+            assert!(press(&opened, point, &close, &mut state, &mut app));
+            assert_eq!((close.as_str(), state.tools.gpu_profiler.requested, state.tools.gpu_profiler.popup), ("ProfPopupBackdrop", requested, None), "{w}×{h}/{visible_h} fallback {fallback}");
+            assert!(press(&closed, point, trigger, &mut state, &mut app));
+            center(&opened, "ProfTargetVp_Game");
+            let scene = "ProfTargetVp_Scene";
+            if fallback && (w >= 260.0 || h >= 67.0) {
+                let hint = rect_for(&opened, "ProfTargetFallback");
+                assert!(hint.y + hint.height <= y + visible_h, "{h}/{visible_h} {hint:?}");
+            }
+            assert!(press(&opened, center(&opened, scene), scene, &mut state, &mut app));
+            assert_eq!(state.tools.gpu_profiler.requested, Target::Scene);
+            assert_eq!(state.tools.gpu_profiler.popup, None);
+        }
     }
 }
 
