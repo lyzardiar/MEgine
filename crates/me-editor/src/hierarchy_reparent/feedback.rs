@@ -1,7 +1,7 @@
 use super::{Drop, nearest_group, parent_of};
 use crate::{kit, state::EditorState, theme_ext::{hex, pk}};
 use me_app::App;
-use me_ecs::{Entity, HierarchyOrder, ParentEntity, World, WorldTransform, tilemap::Tilemap};
+use me_ecs::{Entity, HierarchyOrder, ParentEntity, World, WorldTransform, bevy_ecs::{entity::EntityHash, world::EntityRef}, tilemap::Tilemap};
 use me_render::{SortingGroup, SpriteRenderer, sorting_layer_rank, world_sort_key};
 use me_scene::{SceneActive, SceneName, UiCanvas};
 use me_ui::{Align, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
@@ -61,7 +61,7 @@ pub(crate) struct GroupRow {
     owner: Option<String>,
 }
 
-pub(crate) struct GroupRows(HashMap<Entity, GroupRow>);
+pub(crate) struct GroupRows(HashMap<Entity, GroupRow, EntityHash>);
 
 type Cohort = (Option<Entity>, i32, i32, i32);
 type Ranked = (Entity, u32, bool);
@@ -69,7 +69,7 @@ type Ranked = (Entity, u32, bool);
 impl GroupRows {
     pub fn collect(app: &App, state: &EditorState, candidates: &[Entity], visible: impl Iterator<Item = Entity>, next: Option<Entity>) -> Self {
         let mut visible = visible.peekable();
-        let mut rows = HashMap::new();
+        let mut rows = HashMap::default();
         if visible.peek().is_none() { return Self(rows); }
 
         let world = &app.world;
@@ -79,9 +79,10 @@ impl GroupRows {
         let mut cohorts: HashMap<Cohort, Vec<Ranked>> = HashMap::new();
         let mut ancestry = RankAncestry::default();
         for e in visible {
-            let group = world.get::<SortingGroup>(e);
+            let Ok(node) = world.get_entity(e) else { continue };
+            let group = node.get::<SortingGroup>();
             let context = ancestry.get(world, e);
-            let drawable = drawable(world, e).filter(|_| context.map_or_else(|| crate::canvas_ops::canvas_ancestor(world, e).is_none(), |context| !context.in_canvas));
+            let drawable = drawable(node).filter(|_| context.map_or_else(|| crate::canvas_ops::canvas_ancestor(world, e).is_none(), |context| !context.in_canvas));
             let ancestors = if has_groups && !filtered { ancestors(world, e) } else { Vec::new() };
             let scope = if has_groups && filtered { ancestry.scope(world, e) }
                 else { ancestors.iter().rev().find(|(_, group)| group.is_some_and(|g| g.enabled)).map(|(e, _)| *e) };
@@ -94,7 +95,7 @@ impl GroupRows {
                 if filtered { row.owner = scope.map(|owner| name(world, owner)); }
             }
             if row.active {
-                for (key, member) in rank_entries(world, e, group, drawable, || scope).into_iter().flatten() {
+                for (key, member) in rank_entries(node, group, drawable, || scope).into_iter().flatten() {
                     cohorts.entry(key).or_default().push(member);
                 }
             }
@@ -104,12 +105,15 @@ impl GroupRows {
         if !cohorts.is_empty() {
             for &e in candidates {
                 if rows.contains_key(&e) { continue; }
-                let group = world.get::<SortingGroup>(e).filter(|g| g.enabled);
-                let drawable = drawable(world, e).filter(|(_, _, enabled)| *enabled);
+                let Ok(node) = world.get_entity(e) else { continue };
+                let group = node.get::<SortingGroup>().filter(|g| g.enabled);
+                let drawable = drawable(node).filter(|(_, _, enabled)| *enabled);
                 if group.is_none() && drawable.is_none() { continue; }
                 let Some(context) = ancestry.get(world, e).filter(|context| context.active) else { continue; };
                 let drawable = drawable.filter(|_| !context.in_canvas);
-                for (key, member) in rank_entries(world, e, group, drawable, || has_groups.then(|| ancestry.scope(world, e)).flatten()).into_iter().flatten() {
+                // The cached group includes the entity itself when it has an enabled group.
+                let scope = || if group.is_some() { ancestry.scope(world, e) } else { context.group };
+                for (key, member) in rank_entries(node, group, drawable, scope).into_iter().flatten() {
                     if let Some(members) = cohorts.get_mut(&key) { members.push(member); }
                 }
             }
@@ -142,7 +146,7 @@ struct RankContext {
 
 #[derive(Default)]
 struct RankAncestry {
-    resolved: HashMap<Entity, Option<RankContext>>,
+    resolved: HashMap<Entity, Option<RankContext>, EntityHash>,
     path: Vec<(Entity, RankContext)>,
 }
 
@@ -185,15 +189,17 @@ impl RankAncestry {
     }
 }
 
-fn rank_entries(world: &World, e: Entity, group: Option<&SortingGroup>, drawable: Option<(&str, i32, bool)>, scope: impl FnOnce() -> Option<Entity>) -> [Option<(Cohort, Ranked)>; 2] {
+fn rank_entries(node: EntityRef<'_>, group: Option<&SortingGroup>, drawable: Option<(&str, i32, bool)>, scope: impl FnOnce() -> Option<Entity>) -> [Option<(Cohort, Ranked)>; 2] {
     let group = group.filter(|g| g.enabled);
     let drawable = drawable.filter(|(_, _, enabled)| *enabled);
     if group.is_none() && drawable.is_none() { return [None, None]; }
-    let z = world.get::<WorldTransform>(e).map_or(0.0, |t| t.to_mat4().w_axis.z);
+    let e = node.id();
+    let z = node.get::<WorldTransform>().map_or(0.0, |t| t.to_mat4().w_axis.z);
     if !z.is_finite() { return [None, None]; }
     let scope = group.is_none_or(|g| !g.sort_at_root).then(scope).flatten();
+    let hierarchy_order = node.get::<HierarchyOrder>();
     let rank = |layer, order_in_layer, is_group, parent| {
-        let (layer, order, z, h) = world_sort_key(layer, order_in_layer, z, e, world.get::<HierarchyOrder>(e));
+        let (layer, order, z, h) = world_sort_key(layer, order_in_layer, z, e, hierarchy_order);
         ((parent, layer, order, z), (e, h, is_group))
     };
     let group_rank = group.map(|g| rank(g.sorting_layer.as_str(), g.order_in_layer, true, if g.sort_at_root { None } else { scope }));
@@ -215,14 +221,14 @@ fn ancestors(world: &World, entity: Entity) -> Vec<(Entity, Option<&SortingGroup
     result
 }
 
-fn drawable(world: &World, e: Entity) -> Option<(&str, i32, bool)> {
-    if let Some(s) = world.get::<SpriteRenderer>(e) { Some((s.sorting_layer.as_str(), s.order_in_layer, s.enabled)) }
-    else if let Some(t) = world.get::<Tilemap>(e) { Some((t.sorting_layer.as_str(), t.order_in_layer, t.enabled)) }
-    else { let p = world.get::<me_vfx::ParticleSystem2D>(e)?; Some((p.sorting_layer.as_str(), p.order_in_layer, p.enabled)) }
+fn drawable(node: EntityRef<'_>) -> Option<(&str, i32, bool)> {
+    if let Some(s) = node.get::<SpriteRenderer>() { Some((s.sorting_layer.as_str(), s.order_in_layer, s.enabled)) }
+    else if let Some(t) = node.get::<Tilemap>() { Some((t.sorting_layer.as_str(), t.order_in_layer, t.enabled)) }
+    else { let p = node.get::<me_vfx::ParticleSystem2D>()?; Some((p.sorting_layer.as_str(), p.order_in_layer, p.enabled)) }
 }
 
 fn draw_layer(world: &World, e: Entity) -> Option<(&str, i32, bool)> {
-    drawable(world, e).filter(|_| crate::canvas_ops::canvas_ancestor(world, e).is_none())
+    drawable(world.get_entity(e).ok()?).filter(|_| crate::canvas_ops::canvas_ancestor(world, e).is_none())
 }
 
 fn row_entity(hit: &str) -> Option<Entity> {
@@ -300,13 +306,14 @@ impl GroupRow {
         let prefix = if leaf && !state.hierarchy_search.trim().is_empty() { self.owner.as_ref().map(|s| format!("{}/", s.chars().take(6).collect::<String>())).unwrap_or_default() } else { role.prefix().into() };
         let label = format!("{prefix}{short}{}{}", if show_order { format!(":{order}") } else { String::new() }, if self.rank.is_some() { "=" } else { "" });
         let badge_limit = (layout.width - depth as f32 * layout.step - if layout.width >= 260.0 { 125.0 } else { 110.0 }).clamp(16.0, 104.0);
-        let icon_only = layout.width < 200.0 || kit::measure(&label, 10.0, FontKind::Mono) + 8.0 > badge_limit;
+        let label_width = if layout.width < 200.0 { 0.0 } else { kit::measure(&label, 10.0, FontKind::Mono) + 8.0 };
+        let icon_only = layout.width < 200.0 || label_width > badge_limit;
         if let Some((index, count, true)) = self.rank && layout.width >= 260.0 && badge_limit >= 48.0 {
             let (glyph, tint) = if index == count { ("↑", pk::PINK) } else if index == 1 { ("↓", pk::INFO) } else { ("↕", pk::MUTED) };
             let rank = kit::text(tree, format!("{id}::tie_rank"), &format!("#{index}/{count} {glyph}"), 10.0, tint, FontKind::Mono, Some(43.0));
             tree.add_child(parent, rank);
         }
-        let width = if icon_only { 16.0 } else { kit::measure(&label, 10.0, FontKind::Mono) + 8.0 };
+        let width = if icon_only { 16.0 } else { label_width };
         let badge_id = format!("{id}::sg_badge");
         let badge = tree.spawn(&badge_id, WidgetKind::Panel, UiStyle { width: Some(width), height: Some(15.0), flex_shrink: 0.0, fill_color: fill,
             align_items: Some(Align::Center), justify: Some(Align::Center), border_color: border, border_width: if leaf { 0.0 } else { 1.0 }, corner_radius: 3.0, ..Default::default() });
@@ -389,4 +396,33 @@ pub(crate) fn attach_tooltip(tree: &mut UiTree, root: UiNodeId, app: &App, state
     let statuses = overflow.map_or_else(String::new, |text| format!(" · {text}"));
     bubble(tree, root, "Hierarchy::GroupTooltip", &format!("{scope} · {layer}:{order}{rank}{statuses}"), [rect.x, rect.y + rect.height - 8.0], bounds, pk::DIM);
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hidden_group_and_drawable_keep_their_respective_hover_ranks() {
+        let mut app = App::new();
+        let parent = app.world.spawn(SortingGroup { order_in_layer: 9, ..Default::default() }).id();
+        let root_peer = app.world.spawn((SortingGroup::default(), HierarchyOrder(0))).id();
+        let local_peer = app.world.spawn((ParentEntity(parent), SpriteRenderer::default(), HierarchyOrder(0))).id();
+        let mixed = app.world.spawn((ParentEntity(parent), SortingGroup { sort_at_root: true, ..Default::default() }, SpriteRenderer::default(), HierarchyOrder(1))).id();
+        let child = app.world.spawn((ParentEntity(mixed), SpriteRenderer::default(), HierarchyOrder(2))).id();
+        let mut state = EditorState::default();
+        state.hovered = format!("HierLock_{}", mixed.to_bits());
+        let candidates = [parent, root_peer, local_peer, mixed, child];
+        let ranks = |app: &App| {
+            let visible = [root_peer, local_peer, child];
+            let rows = GroupRows::collect(app, &state, &candidates, visible.into_iter(), None);
+            visible.map(|entity| rows.row(entity).unwrap().rank)
+        };
+
+        assert_eq!(ranks(&app), [Some((1, 2, true)), None, Some((2, 2, true))]);
+        app.world.get_mut::<SortingGroup>(mixed).unwrap().sort_at_root = false;
+        assert_eq!(ranks(&app), [None, Some((1, 2, true)), Some((2, 2, true))]);
+        app.world.get_mut::<SortingGroup>(mixed).unwrap().enabled = false;
+        assert_eq!(ranks(&app), [None, Some((1, 3, true)), Some((3, 3, true))]);
+    }
 }
