@@ -54,8 +54,7 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
         }
         // Independent streams keep deferred scenes compressed until the player asks for them.
         let gzip = if raw.len() >= 512 {
-            let compression = if profile == Profile::Release && file.path == BINDINGS_WASM { Compression::default() } else { Compression::fast() };
-            gzip_bytes(&raw, compression)?
+            gzip_bytes(&raw, compression(profile, &file.path))?
         } else { Vec::new() };
         let (codec, bytes) = if !gzip.is_empty() && gzip.len() < raw.len() { ("true", gzip.as_slice()) } else { ("false", raw.as_slice()) };
         let hdr_gzip = if profile == Profile::Release && web_bundle::hdr::is_entry(&file.path) && raw.len() == me_render::prepared_env_hdr_byte_len()
@@ -81,6 +80,12 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
     Ok(js)
 }
 
+fn compression(profile: Profile, path: &str) -> Compression {
+    let code_or_geometry = path == BINDINGS_WASM || path.ends_with(".mcook") || path.ends_with(".mscene.bin")
+        || Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb"));
+    if profile == Profile::Release && code_or_geometry { Compression::default() } else { Compression::fast() }
+}
+
 fn gzip_bytes(bytes: &[u8], compression: Compression) -> Result<Vec<u8>, WebBuildError> {
     let mut encoder = GzEncoder::new(Vec::new(), compression);
     encoder.write_all(bytes).map_err(WebBuildError::io)?;
@@ -91,6 +96,17 @@ fn gzip_bytes(bytes: &[u8], compression: Compression) -> Result<Vec<u8>, WebBuil
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn single_js_compression_tracks_profile_and_payload_type() {
+        for path in [BINDINGS_WASM, "assets/level.mscene.bin", "cache/mesh.mcook", "assets/Robot.GLB"] {
+            assert_eq!(compression(Profile::Release, path), Compression::default());
+            assert_eq!(compression(Profile::Debug, path), Compression::fast());
+        }
+        for path in ["assets/body.glb.meta", "assets/map.bin", "cache/sky.environment.rgba16f", "cache/image.albedo"] {
+            assert_eq!(compression(Profile::Release, path), Compression::fast());
+        }
+    }
 
     #[test]
     fn single_js_reuses_large_entities_and_checks_every_staged_copy() {
