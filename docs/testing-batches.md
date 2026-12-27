@@ -2,6 +2,80 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+<a id="editor-demo-feedback"></a>
+
+## 2026-12-27　编辑器交互、帧耗、启动与示例
+
+`hub_32826711`，本节单独编号。主仓 `03593152..bdb87351`，示例为 `68c7acc2..b0eccb6`。本地证据根为 `tmp/docs-artifacts/hub_32826711/feedback/`。表中测试数为各候选执行的定向 Rust 用例，依次为通过／失败／未执行，批内按名称去重。不同批次存在交集。详见 `audit/batches-b1-b7.csv`、`audit/batches-b8-b11.csv` 及 `build/` 各批日志。
+
+| 批次 | 主仓提交范围（含两端） | 验证结果 |
+| --- | --- | --- |
+| B1 | `3ccd9e14…c3ae500d` | 11／0／0。状态栏、空闲重绘、Profiler Target 和拖出预览。测试程序编译修正后退出 0。B1 和 B3 早期原生采集由脚本终止进程（−1），仅使用终止前已记录的帧。 |
+| B2 | `0d1beeb3…03f5c580` | 22／0／0。工程索引、字体缓存与 UI 布局。Canvas 字体编辑契约另通过。未重跑 FA-01～08 跨平台包体对照。 |
+| B3 | `3c4eb5f6…582b7689` | 47／0／0。新增细分计时和原生 `--play`，检查 Canvas、层级行、RectTool、模型驻留和菜单锚点。首次构建依赖修正后退出 0。示例 `96a5779` 更新 TPS 控制器。 |
+| B4 | `574dd217…48265a46` | 46／0／1。调度、字体监听、场景预读、工程切换、双面树叶和示例 `589e288`。手工 Hierarchy 计时在 B11 补跑。Windows 私有桌面拖出、隐藏、复用与关闭通过。 |
+| B5 | `3f464c07` | 开发配置性能批，双端构建 450 s，四场原生进程退出 0。未安排独立单测。保留断言和行号。 |
+| B6 | `39ad293e…44512517` | 7／0／1。适配器选择、环境光预热、贴图上传。冷启动导出在 B11 补跑。 |
+| B7 | `85d949f0…dbc43995` | 79／1／2。物理排序、脚本名称、纹理同步、启动字体和示例 `bdcc092`。字体切换超时后单项复跑通过。窄 Dock 缺少 WorkspaceLayout，B8 修复并复跑。Profiler 像素检查和冷启动导出分别在 B8、B11 补跑。未激活私有窗口时未捕获 Game 输入。 |
+| B8 | `7bbf26dd…485fd97b` | 81／0／1。Profiler 时间线键盘焦点、物理输入、目录复验、材质容量和 PBR 变体。字体切换另复跑 5 次通过。私有窗口合成激活后 Game 输入通过。仍缺冷启动导出。 |
+| B9 | `cf0253f0…1428f946` | 124／0／1。文字栅格化、工程切换、静态模型同步、DPI、窄面板及底栏。仍缺冷启动导出。 |
+| B10 | `47f0f6ce…eba5cf2c` | 150／0／0。启动预检、浮窗最小尺寸、焦点和 Inspector 一次收集。B8→B9、B9→B10 各 10 张 Profiler 图分别对比 4,359,160 像素，均无差异。 |
+| 示例收尾 | `892b8ccc` | 示例 `4fda23f…b0eccb6`。TPS 动作离线检查与 Nature 两个法线脚本通过。Nature 1,124 实体、17 份材质，主相机 1600×900 双端像素一致，见 `nature/b10-live/capture-shared/report.json`。 |
+| B11 | `7f2aaa0d` | 28／0／0。索引范围、驻留回滚、阴影、蒙皮、MSAA 和帧调试。另补跑 Hierarchy 计时和贴图冷启动导出各 1 项，均通过。8 次独立离屏捕获和 10 项像素检查通过。6 组 1280×720 画面各抓取基线两次和新版一次，12 对、11,059,200 像素无差异。见 `bind-work/b10-b11-offscreen-01/report.json`、`build/final/` 与 `cold-probe/me-mesh-map-cold-d12e288e94b74e439e1340e6c0f36db4/receipt.json`。 |
+| B12 | `98d3c18e…767f4e9a` | 76／0／0。2 项缩放、71 项相关回归和 3 项 GPU 验证。主窗口从 100% 切到 150% 逻辑缩放，浮窗中未应用的 Raw Image Tint 得以保留，Apply 命中并提交。Windows 96 DPI 私有桌面以 1120×720 验证拖出预览、指针穿透、回到停靠区隐藏、再拖出复用、释放销毁和关闭。760×500 的状态栏同时显示 Debug 与 FPS，Frame Debugger 禁用卡片菜单裁切在 B14 修正。见 `build/b12/{regression.log,ui-hit/}`、`dock/b12-visual-review.txt`。 |
+| B13 | `4fc83bd8` | 19／0／0。含隐藏实体、排序组与可绘制对象同时存在、根级排序、禁用和悬停排名。B12 与 B13 各预热 1 轮，按 ABBA、BAAB 各测 4 轮，每轮每场景 41 次。见 `build/b13/regression.log`、`build/b13/cpu-timing/receipt.json`。 |
+| B14 | `57f023a9…bdb87351` | 40／0／0。两个定向用例和 38 项 Profiler、Frame Debugger 回归均退出 0，19 项未变的层级用例沿用 B13。Profiler 覆盖 120／260／420／880 px、9 种高度和两种回退状态。两面板最小可见高度均测到 39 px，重复点击触发器会关闭菜单并保留目标。正式双端构建退出 0。Windows 760×500、96 DPI 私有桌面回放退出 0，Frame Debugger 禁用卡片向上展开，按钮与菜单左边缘均在 x=155，Game→Scene→Game、Esc 保持选择通过。Profiler 选择器与菜单左边缘均在 x=349，回退说明完整。见 `build/b14/side/`、`dock/b14-final-review.txt` 和 `dock/MEgineDock_7936_a3129bf913/`。 |
+
+### Windows 原生窗口实测
+
+Windows Debug，RX 6800 XT，Vulkan FIFO，1600×900，开启 Profiler，`--no-activate`。启动从进程创建计至主窗口首次记录 `primary_presented=true`。工程缓存可读，系统与驱动缓存沿用现状。每个工程每版预热一次，按 ABBA、BAAB 各测 4 次，30 次进程均正常退出。初始版本至 B11 的中位数为默认场景 2494→755 ms、内置 PBR 3224→1252 ms、TPS 编辑 4534→2021 ms。见 `launch-final/run-final-01/{protocol.json,runs.csv,summary.json}`。
+
+B11 每场运行 20 s，剔除前 30 帧，表内为 P50／P95（ms）。只统计主窗成功呈现的帧。GPU 按帧号去重，内置 PBR 用 CPU 页。原生计时包含本次采集开启的 TRACE 开销。见 `profile-b11/native-01/metrics.json` 和 `profile-b11/capture-summary.json`。
+
+| 场景 | 稳态帧 | Editor Update | Build UI | CPU | GPU | 呈现间隔 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 默认 | 590 | 0.49／0.75 | 3.61／4.51 | 6.04／7.01 | 1.81／2.11 | 30.87／32.21 |
+| 内置 PBR | 573 | 0.52／0.83 | 4.04／5.19 | 6.51／7.66 | 未采集 | 30.91／32.20 |
+| TPS 编辑 | 547 | 0.67／0.90 | 4.42／5.62 | 16.21／17.50 | 13.55／14.47 | 30.77／32.13 |
+| TPS Play | 532 | 7.55／8.63 | 4.14／5.80 | 24.75／27.84 | 17.41／19.14 | 30.84／34.86 |
+
+- 2,242 个稳态帧中，Update、Build UI、CPU 和呈现间隔峰值分别为 10.91、8.03、33.08 和 46.79 ms。首帧 CPU 为 109.73–185.15 ms。图形管线首次使用仍会产生额外开销，B10 的 TPS Play 首帧 EncodeSubmit 为 740.16 ms。默认和内置 PBR 稳态 Acquire 中位数 23.72 和 23.26 ms。采样只反映应用呈现返回间隔，未测用户真实前台或物理显示器刷新率。
+- 阶段性结果分开看。TPS 编辑 B1→B11 的 UI 中位数 32.80→4.42 ms。TPS Play B4→B11 的 Update 45.87→7.55 ms、固定步 31.89→2.90 ms、脚本 10.94→3.68 ms、UI 7.44→4.14 ms、CPU 97.10→24.75 ms、间隔 103.22→30.84 ms。GPU 15.13→17.41 ms。版本和采样长度不同，见 `profile-b1/stages.json`、`profile-b4/play-01/metrics.json`。
+- 独立考察索引绑定复用。B10→B11 TPS Play 同机 ABBA，预热 2 次，正式 4 次，每轮取共同的 11.7 s。EncodeSubmit P50／P95 8.48／9.01→6.80／7.31 ms，CPU 25.54／27.14→23.98／25.95 ms，GPU 中位 17.59→17.53 ms，呈现间隔中位 30.84→30.95 ms。见 `bind-work/native-abba/{summary.json,extended.json}`。
+- TPS 的 B11 Player 通过 43 个回放检查点。Editor 以私有桌面合成输入执行 Ctrl+P、点击 Game、开火和松键、W、A、E、空格、Stop，退出码均为 0。见 `tps/player-b11-20261227-161655-291/player.log` 与 `tps/MEgineTPS_39508_aad11aac00/result.json`。
+
+### Hierarchy 的 CPU 对照
+
+下表为四轮对应分位数的中位数（ms）。宽树含 20,000 个实体，深层在同一排序组下创建 64 条各有 80 层精灵的父子链。折叠和展开统计层级面板构建。拖拽另含布局和预览。三者均未计 GPU 与整帧呈现。深组在四对相邻测试中均有改善，宽树各轮方向不一致。
+
+| 场景 | B12 → B13 P50 | B12 → B13 P95 |
+| --- | ---: | ---: |
+| 宽树折叠 | 0.156 → 0.156 | 0.180 → 0.173 |
+| 宽树展开 | 1.834 → 1.812 | 1.925 → 1.939 |
+| 深组折叠 | 10.579 → 6.950 | 10.817 → 7.209 |
+| 深组展开 | 11.653 → 7.911 | 12.140 → 8.294 |
+| 深组拖拽预览 | 11.915 → 8.410 | 12.257 → 8.737 |
+
+### 复验范围
+
+在仓库根目录执行以下命令。TPS 默认进入编辑态，启动 Play 后点击 Game 捕获输入。Nature 的法线检查只读。
+
+```powershell
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+cargo build --locked --jobs 3 -p me-editor -p me-player
+cargo test --locked --jobs 3 -p me-editor --bin me-editor -- short_profiler_target_popup frame_debugger_target_options
+node demos/godot-tps-demo/test-player-motion.mjs
+python -B demos/quaternius-stylized-nature/bake-canopy-normals.py --check
+python -B demos/quaternius-stylized-nature/bake-grass-normals.py --check
+.\target\debug\me-editor.exe --pbr-calibration --profiler
+.\target\debug\me-editor.exe --project demos\godot-tps-demo --play --profiler-gpu
+.\target\debug\me-editor.exe --project demos\quaternius-stylized-nature
+```
+
+- 架构检查覆盖 26 个 crate，0 错误、121 项软警告。162 项资产配对检查通过。TPS 的 11 个动画状态、16 个树冠和 2 个草丛模型的法线检查均通过。见 `audit/final-*.log`。
+- 3D 帧耗和启动数据对应 B11。B12–B14 验证了停靠、2D 排名和菜单交互。尚未复测真实前台长时间运行、混合 DPI 多屏、非 Windows 窗口或全新驱动缓存下的首次呈现。Nature 保留池塘和林间小径，未复刻参考图的拱门构图。
+
 <a id="render-profiler-batches"></a>
 
 ## 2026-12-26–27　渲染、光照与 Profiler 优化
