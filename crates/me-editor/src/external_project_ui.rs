@@ -846,7 +846,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner) {
             let cap = next.app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
             crate::asset_import::LegacyStartupPreparation::start(&next.state.project_root, path, gpu, cap)
         });
-        let mut compositor = crate::compositor::EditorCompositor::with_initial_material_plan(Arc::clone(gpu), config.format, preparation.as_ref().map(crate::asset_import::LegacyStartupPreparation::texture_plan));
+        let mut compositor = crate::compositor::EditorCompositor::with_initial_material_plan(Arc::clone(gpu), config.format, preparation.as_ref().and_then(crate::asset_import::LegacyStartupPreparation::texture_plan));
         next.state.finish_native_startup_assets();
         next.state.set_mask_checks(&mut next.app, true);
         if let Some(path) = next.scene && let Err(error) = next.state.load_launch_scene_with_preparation(&path, false, &mut next.app, Some(&mut compositor.scene_renderer), preparation) {

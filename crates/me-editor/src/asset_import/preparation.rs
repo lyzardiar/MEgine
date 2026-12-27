@@ -67,7 +67,10 @@ impl LegacyStartupPreparation {
         Some(Self { project: project.to_owned(), requested: path.to_owned(), scene, inputs, texture_plan })
     }
 
-    pub(crate) fn texture_plan(&self) -> MaterialTexturePlan { self.texture_plan }
+    pub(crate) fn texture_plan(&self) -> Option<MaterialTexturePlan> {
+        // Recheck before reserving GPU arrays, then again when the prepared scene is consumed.
+        self.inputs.current(&self.project, &self.requested, &self.scene.assets_dir).then_some(self.texture_plan)
+    }
 
     pub(crate) fn into_scene(self, project: &Path, path: &Path) -> Option<PreparedOrcaScene> {
         if self.project != project || self.requested != path || !self.inputs.current(project, path, &self.scene.assets_dir) { return None; }
@@ -166,8 +169,15 @@ fn startup_preflight_rejects_missing_or_changed_assets() {
     assert!(super::prepare_mscene(&root, &scene_path, None).unwrap().meshes.is_empty());
     std::fs::write(&mesh_path, b"asset").unwrap();
     let previous = capture().unwrap();
+    assert!(previous.texture_plan().is_some());
     assert!(capture().unwrap().into_scene(&root, &scene_path).is_some());
     std::fs::write(&mesh_path, b"changed asset").unwrap();
+    assert!(previous.texture_plan().is_none());
+    assert!(previous.into_scene(&root, &scene_path).is_none());
+    let previous = capture().unwrap();
+    assert!(previous.texture_plan().is_some());
+    std::fs::write(&scene_path, b"{").unwrap();
+    assert!(previous.texture_plan().is_none());
     assert!(previous.into_scene(&root, &scene_path).is_none());
 }
 
