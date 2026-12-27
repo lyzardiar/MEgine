@@ -8,7 +8,7 @@ use me_ui_bridge::{CanvasPointerSample, CanvasTouchEvent, CanvasTouchInput, Canv
 pub(crate) const WEB_VIEW: u64 = 1;
 const WEB_WINDOW: u64 = 1;
 // DOM button IDs and the distinct bits in MouseEvent.buttons.
-const MOUSE_BUTTONS: [(i16, u16, MouseButton); 3] = [(0, 1, MouseButton::Left), (1, 4, MouseButton::Middle), (2, 2, MouseButton::Right)];
+const MOUSE_BUTTONS: [(i16, u16, MouseButton); 5] = [(0, 1, MouseButton::Left), (1, 4, MouseButton::Middle), (2, 2, MouseButton::Right), (3, 8, MouseButton::Back), (4, 16, MouseButton::Forward)];
 
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 enum ContactSource { Touch, Pen }
@@ -426,5 +426,67 @@ mod tests {
         assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == PointerAction::Press(MouseButton::Right)));
         assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == PointerAction::Release(MouseButton::Right)));
         assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn mouse_side_buttons_emit_edges_alone_and_in_a_chord() {
+        let mut queue = PointerQueue::default();
+        queue.take(viewport());
+        let mouse = |phase, button, buttons| DomPointerSample { button, buttons, ..pointer("mouse", 1, phase) };
+
+        // An unsupported button must never create a held button or a release edge.
+        assert!(!queue.push(mouse(Down, 5, 32)));
+        assert!(!queue.push(mouse(Up, 5, 0)));
+        assert!(queue.take(viewport()).is_empty());
+
+        assert!(queue.push(mouse(Down, 4, 16)));
+        assert!(!queue.push(mouse(Up, 4, 0)));
+        assert!(queue.push(mouse(Down, 3, 8)));
+        assert!(!queue.push(mouse(Move, 4, 24)));
+        assert!(!queue.push(mouse(Move, 0, 25)));
+        assert!(!queue.push(mouse(Move, 5, 57)));
+        assert!(!queue.push(mouse(Move, 3, 49)));
+        assert!(!queue.push(mouse(Move, 4, 33)));
+        assert!(!queue.push(mouse(Move, 0, 32)));
+        assert_eq!(queue.mouse_capture, None);
+        assert!(!queue.push(mouse(Up, 5, 0)));
+
+        let mut entries = queue.take(viewport());
+        for action in [PointerAction::Press(MouseButton::Forward), PointerAction::Release(MouseButton::Forward),
+            PointerAction::Press(MouseButton::Back), PointerAction::Press(MouseButton::Forward), PointerAction::Press(MouseButton::Left), PointerAction::Move,
+            PointerAction::Release(MouseButton::Back), PointerAction::Release(MouseButton::Forward), PointerAction::Release(MouseButton::Left)] {
+            assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == action));
+        }
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn mouse_side_button_capture_loss_and_blur_release_only_held_buttons() {
+        for blur in [false, true] {
+            let mut queue = PointerQueue::default();
+            queue.update_canvas_focus(true, 0);
+            queue.take(viewport());
+            let mouse = |phase, button, buttons| DomPointerSample { button, buttons, ..pointer("mouse", 1, phase) };
+            assert!(queue.push(mouse(Down, 3, 8)));
+            assert!(!queue.push(mouse(Move, 4, 24)));
+            assert!(!queue.push(mouse(Move, 3, 16)));
+            queue.take(viewport());
+
+            let released = if blur {
+                assert_eq!(queue.update_canvas_focus(false, 3), [1]);
+                let Some(QueuedInput::FocusLost(contacts, released)) = queue.take(viewport()).pop_front() else { panic!("missing blur") };
+                assert!(contacts.is_empty());
+                released
+            } else {
+                assert!(!queue.push(DomPointerSample { lost_capture: true, ..mouse(Cancel, -1, 0) }));
+                let Some(QueuedInput::MouseCancelled(sample, _, held)) = queue.take(viewport()).pop_front() else { panic!("missing mouse cancellation") };
+                assert_eq!(sample.action, PointerAction::Cancel);
+                mouse_neutral_edges(held).collect()
+            };
+            assert_eq!(released, [InputEdge::Mouse { button: MouseButton::Forward, pressed: false }]);
+            assert_eq!(queue.mouse_capture, None);
+            assert!(!queue.push(mouse(Up, 4, 0)));
+            assert!(queue.take(viewport()).is_empty());
+        }
     }
 }

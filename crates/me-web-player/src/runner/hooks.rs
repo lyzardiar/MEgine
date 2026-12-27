@@ -306,8 +306,7 @@ fn route_nav(world: &mut World, keys: &InputState, elapsed: f32) -> CanvasAction
 }
 
 fn route_mouse(actions: &mut GameActionRuntime, world: &mut World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) {
-    let secondary = matches!(sample.action, PointerAction::Press(MouseButton::Middle | MouseButton::Right)
-        | PointerAction::Release(MouseButton::Middle | MouseButton::Right));
+    let secondary = matches!(sample.action, PointerAction::Press(button) | PointerAction::Release(button) if button != MouseButton::Left);
     if !actions.is_active() {
         if !secondary { route_sample(world, sample, viewport, max_texture_side); }
         return;
@@ -407,7 +406,7 @@ fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, can
             let button = event.button();
             if matches!(phase, CanvasTouchPhase::Down | CanvasTouchPhase::Up) {
                 match source.as_str() {
-                    "mouse" if phase == CanvasTouchPhase::Up || matches!(button, 0..=2) => {}
+                    "mouse" if phase == CanvasTouchPhase::Up || matches!(button, 0..=4) => {}
                     "touch" | "pen" if button == 0 => {}
                     _ => return,
                 }
@@ -443,9 +442,11 @@ fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, can
         });
         listeners.listen(canvas, name, callback.into_js_value())?;
     }
-    for (name, button) in [("contextmenu", 2), ("mousedown", 1)] {
+    for name in ["contextmenu", "mousedown", "mouseup", "auxclick"] {
         let callback = Closure::<dyn FnMut(MouseEvent)>::new(move |event: MouseEvent| {
-            if event.button() == button { event.prevent_default(); }
+            if matches!((name, event.button()), ("contextmenu", 2) | ("mousedown", 1) | ("mousedown" | "mouseup" | "auxclick", 3 | 4)) {
+                event.prevent_default();
+            }
         });
         listeners.listen(canvas, name, callback.into_js_value())?;
     }
