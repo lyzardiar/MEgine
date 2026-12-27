@@ -246,9 +246,10 @@ impl EditorState {
         changed
     }
 
+    /// Use a side-effect-free selector. Equal map and reference pairs may reuse its result in a scan.
     pub(crate) fn sync_project_textures_with(&mut self, app: &mut App, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> bool {
         inspector::sync_preview(self, renderer);
-        let (changed, warnings) = self.project_textures.sync_selected(&mut app.world, &self.project_root, renderer, select);
+        let (changed, warnings) = self.project_textures.sync_selected_stable(&mut app.world, &self.project_root, renderer, select);
         for warning in warnings { self.log("WARN", warning); }
         changed
     }

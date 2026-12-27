@@ -297,6 +297,38 @@ fn interactive_map_sync_reuses_startup_layers_and_keeps_legacy_slots() {
     replacement.insert_resource(DefaultQueryFilters::empty());
     assert_eq!(state.project_textures.sync_selected(&mut replacement, root, &mut renderer, legacy), (true, Vec::new()));
     assert_eq!(layers(&replacement, entity), [0, 0, after[2], after[3]]);
+
+    let mut sample = World::new();
+    let shared = source("base.png").unwrap();
+    let different = source("new-normal.png").unwrap();
+    let mesh = MeshRenderer { orm_tex: after[2], ..Default::default() };
+    let with_orm = |key: &MeshTextureRef| MeshTextureRefs { orm: Some(key.clone()), ..Default::default() };
+    let first = sample.spawn((mesh, with_orm(&shared))).id();
+    let repeated = sample.spawn((mesh, with_orm(&shared))).id();
+    let reassigned = sample.spawn((mesh, with_orm(&different))).id();
+    let calls = std::cell::Cell::new(0);
+    let stable = |map, _: &MeshTextureRef| {
+        calls.set(calls.get() + 1);
+        map == MaterialMap::Orm
+    };
+    assert_eq!(state.project_textures.sync_selected_stable(&mut sample, root, &mut renderer, stable), (true, Vec::new()));
+    assert_eq!(calls.get(), 2);
+    let assigned = MaterialMap::Orm.layer(sample.get::<MeshRenderer>(reassigned).unwrap());
+    assert_ne!(assigned, 0);
+    assert_ne!(assigned, after[2]);
+    assert_eq!(layers(&sample, first)[2], after[2]);
+    assert_eq!(layers(&sample, repeated)[2], after[2]);
+
+    calls.set(0);
+    assert_eq!(state.project_textures.sync_selected_stable(&mut sample, root, &mut renderer, stable), (false, Vec::new()));
+    assert_eq!(calls.get(), 2);
+
+    calls.set(0);
+    sample.get_mut::<MeshRenderer>(reassigned).unwrap().orm_tex = 0;
+    let observable = |_, _: &MeshTextureRef| calls.replace(calls.get() + 1) != 1;
+    assert_eq!(state.project_textures.sync_selected(&mut sample, root, &mut renderer, observable), (true, Vec::new()));
+    assert_eq!(calls.get(), 3);
+    assert_eq!(layers(&sample, reassigned)[2], assigned);
 }
 
 /// Reimporting an unrelated asset must not produce even one frame with both

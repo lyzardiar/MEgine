@@ -175,11 +175,17 @@ impl ProjectTextures {
 
     /// Only entities with project bindings participate. A failed channel stays unbound until refresh.
     pub fn sync(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer) -> (bool, Vec<String>) {
-        self.sync_with(world, project, renderer, |_, _| true, true)
+        self.sync_with::<false>(world, project, renderer, |_, _| true, true)
     }
 
     pub fn sync_selected(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> (bool, Vec<String>) {
-        self.sync_with(world, project, renderer, select, false)
+        self.sync_with::<false>(world, project, renderer, select, false)
+    }
+
+    /// The selector must return the same result for an equal map and reference throughout one scan.
+    /// Use `sync_selected` when every selector call must be observed.
+    pub fn sync_selected_stable(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> (bool, Vec<String>) {
+        self.sync_with::<true>(world, project, renderer, select, false)
     }
 
     fn bind_source(&mut self, reference: &TextureReference, map: MaterialMap, warnings: &mut Vec<String>, write: impl FnOnce(&Source) -> Result<u32, String>) -> u32 {
@@ -191,7 +197,7 @@ impl ProjectTextures {
         layer
     }
 
-    fn sync_with(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool, _prepare: bool) -> (bool, Vec<String>) {
+    fn sync_with<const STABLE_SELECTION: bool>(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool, _prepare: bool) -> (bool, Vec<String>) {
         if world.component_id::<MaterialMaps>().is_none() { return (false, Vec::new()); }
         self.attach(project, Some(renderer));
         let mut changed = false;
@@ -206,13 +212,28 @@ impl ProjectTextures {
             .is_some_and(|filters| filters.disabling_ids().eq(world.component_id::<Disabled>()));
         let mut query = self.material_query.take().filter(|(key, _)| cacheable && *key == query_key)
             .map_or_else(|| world.query(), |(_, query)| query);
+        // Bindings stay valid until the next scan. Check the full reference because a layer can be shared.
+        let mut checked_layers = [[None::<&TextureReference>; 64]; MaterialMap::ALL.len()];
         for (maps, mut mesh) in query.iter_mut(world) {
             for map in MaterialMap::ALL {
-                let Some(reference) = maps.get_map(map).filter(|reference| select(map, reference)) else { continue; };
-                let layer = if let Some(&layer) = self.bindings[map as usize].get(reference) { layer } else {
+                let Some(reference) = maps.get_map(map) else { continue; };
+                if !STABLE_SELECTION && !select(map, reference) { continue; }
+                let current = map.layer(&mesh);
+                let checked = checked_layers[map.slot()].get_mut(current as usize);
+                if checked.as_ref().is_some_and(|checked| **checked == Some(reference)) { continue; }
+                if STABLE_SELECTION && !select(map, reference) {
+                    if let Some(checked) = checked { *checked = Some(reference); }
+                    continue;
+                }
+                let layer = if let Some(&layer) = self.bindings[map.slot()].get(reference) { layer } else {
                     self.bind_source(reference, map, &mut warnings, |source| upload(Some(renderer), project, source, map))
                 };
-                if map.layer(&mesh) != layer { map.set(&mut mesh, layer); changed = true; }
+                if current != layer {
+                    map.set(&mut mesh, layer);
+                    changed = true;
+                } else if let Some(checked) = checked {
+                    *checked = Some(reference);
+                }
             }
         }
         if cacheable { self.material_query = Some((query_key, query)); }
