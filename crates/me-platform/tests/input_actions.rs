@@ -25,6 +25,36 @@ fn edges(eval: &ActionEvaluator) -> Vec<(&str, ActionPhase)> {
 }
 
 #[test]
+fn quiet_frames_preserve_holds_and_neutral_gates_without_stale_edges() {
+    let mut eval = ActionEvaluator::new(defaults());
+    frame(&mut eval, 1);
+    send(&mut eval, KeyCode::W, true);
+    for tick in 2..=4 {
+        frame(&mut eval, tick);
+        assert_eq!(eval.state(MOVE_UP), Some(ActionState { is_pressed: true, ..Default::default() }));
+        assert!(eval.events().is_empty());
+    }
+    eval.set_focused(false);
+    eval.set_focused(false);
+    assert_eq!(edges(&eval), [(MOVE_UP, ActionPhase::Canceled)]);
+    for tick in 5..=7 {
+        frame(&mut eval, tick);
+        eval.set_focused(false);
+        assert_eq!(eval.state(MOVE_UP), Some(ActionState::default()));
+        assert!(eval.events().is_empty());
+    }
+    eval.set_focused(true);
+    send(&mut eval, KeyCode::W, true);
+    assert!(eval.events().is_empty());
+    send(&mut eval, KeyCode::W, false);
+    send(&mut eval, KeyCode::W, true);
+    send(&mut eval, KeyCode::W, false);
+    assert_eq!(edges(&eval), [(MOVE_UP, ActionPhase::Started), (MOVE_UP, ActionPhase::Released)]);
+    frame(&mut eval, 8);
+    assert_eq!(eval.state(MOVE_UP), Some(ActionState::default()));
+}
+
+#[test]
 fn dual_slots_release_only_after_last_hold_and_repeat_has_no_edge() {
     use ActionPhase::*;
     use KeyCode::*;

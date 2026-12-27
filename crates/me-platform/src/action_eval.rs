@@ -114,9 +114,12 @@ impl ActionEvaluator {
     pub fn begin_frame(&mut self, frame: u64, now: Duration) {
         self.frame = frame;
         self.now = now;
-        self.events.clear();
-        for action in self.maps.iter_mut().flat_map(|map| &mut map.actions) {
-            action.state = ActionState { is_pressed: action.state.is_pressed, ..ActionState::default() };
+        // Every transition that sets a one-frame flag also publishes an event.
+        if !self.events.is_empty() {
+            self.events.clear();
+            for action in self.maps.iter_mut().flat_map(|map| &mut map.actions) {
+                action.state = ActionState { is_pressed: action.state.is_pressed, ..ActionState::default() };
+            }
         }
         self.rebind.tick(now);
     }
@@ -179,12 +182,12 @@ impl ActionEvaluator {
 
     /// Focus loss clears the modifier state but keeps track of keys awaiting a real up.
     pub fn set_focused(&mut self, focused: bool) {
-        self.focused = focused;
-        if !focused {
+        if self.focused && !focused {
             self.cancel_where(|_| true);
-            self.rebind.dismiss(RebindCancelReason::FocusLost);
             self.awaiting_neutral.extend(self.held.drain());
         }
+        if !focused { self.rebind.dismiss(RebindCancelReason::FocusLost); }
+        self.focused = focused;
     }
 
     pub fn start_interactive_rebind(&mut self, action_id: &str, slot: usize, policy: ConflictPolicy, timeout: Option<Duration>) -> Result<(), BindingError> {

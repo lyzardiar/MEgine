@@ -77,8 +77,9 @@ impl GameActionRuntime {
     /// event (for example navigation on a frame with no new input).
     pub fn sync_canvas(&mut self, world: &mut World, actions: ActionEvaluatorAccess, feedback: &CanvasActionFeedback) {
         self.text_editing = feedback.text_editing;
+        let text = feedback.text_editing || feedback.nav.typed_chars || feedback.nav.ime;
+        if !text && !feedback.nav.blocked && feedback.nav.keys.is_empty() { return; }
         if let Some(eval) = actions(world) {
-            let text = feedback.text_editing || feedback.nav.typed_chars || feedback.nav.ime;
             eval.cancel_where(|trigger| feedback.nav.blocked || match trigger {
                 InputTrigger::Key(key) => text || feedback.nav.consumes_key(key),
                 _ => false,

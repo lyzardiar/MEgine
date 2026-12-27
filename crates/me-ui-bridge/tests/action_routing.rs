@@ -37,6 +37,18 @@ fn edges(world: &World) -> Vec<(&str, ActionPhase)> {
 }
 
 #[test]
+fn neutral_canvas_feedback_skips_action_lookup_until_a_key_is_consumed() {
+    let (mut world, mut runtime) = setup(InputActionAsset::builtin_default());
+    runtime.route_event(&mut world, access, key(KeyCode::Space, KeyPhase::Down), false, |_, _| Ok::<_, ()>(Default::default())).unwrap();
+    let mut feedback = CanvasActionFeedback::default();
+    runtime.sync_canvas(&mut world, |_| panic!("neutral feedback cannot cancel a binding"), &feedback);
+    assert_eq!(edges(&world), [(JUMP, ActionPhase::Started)]);
+    feedback.nav.keys.insert(KeyCode::Space);
+    runtime.sync_canvas(&mut world, access, &feedback);
+    assert_eq!(edges(&world), [(JUMP, ActionPhase::Started), (JUMP, ActionPhase::Canceled)]);
+}
+
+#[test]
 fn callback_rebind_and_reset_take_effect_before_the_next_edge() {
     use ActionPhase::*;
     use KeyCode::*;
