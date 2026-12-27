@@ -1,7 +1,7 @@
 use crate::{font_pack::regular_source, script_imports::{ModuleImport, javascript_parser, literal_specifier, module_import, resolve_import}, web_manifest::slash};
-use me_asset::{AssetMeta, ImporterKind, ScriptAssetIndex, is_script_asset};
+use me_asset::{AssetMeta, ImporterKind, is_script_asset};
 use me_base::AssetGuid;
-use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}};
+use std::{collections::BTreeMap, fs, path::{Path, PathBuf}};
 use tree_sitter::Node;
 
 pub(super) fn collect<'a>(root: &Path, entry: &str, scenes: impl Iterator<Item = &'a me_scene::SceneAsset>) -> Result<BTreeMap<String, PathBuf>, String> {
@@ -55,11 +55,8 @@ pub(super) fn collect<'a>(root: &Path, entry: &str, scenes: impl Iterator<Item =
 }
 
 fn script_index(root: &Path) -> Result<BTreeMap<AssetGuid, Vec<String>>, String> {
-    let mut paths: BTreeSet<_> = ScriptAssetIndex::source_files(root).map_err(|error| error.to_string())?
-        .into_iter().map(|(relative, _)| relative).collect();
-    collect_conventional_scripts(root, &root.join("scripts"), &mut paths)?;
     let mut index = BTreeMap::<_, Vec<_>>::new();
-    for relative in paths {
+    for relative in crate::script_imports::project_scripts(root)? {
         let source = Path::new(&relative);
         if regular_source(root, &AssetMeta::sidecar_path(source))?.is_none() { continue; }
         if let Ok(meta) = AssetMeta::read(&root.join(source), &relative, ImporterKind::Script)
@@ -68,26 +65,6 @@ fn script_index(root: &Path) -> Result<BTreeMap<AssetGuid, Vec<String>>, String>
         }
     }
     Ok(index)
-}
-
-fn collect_conventional_scripts(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) -> Result<(), String> {
-    match fs::symlink_metadata(dir) {
-        Ok(metadata) if metadata.is_dir() && !crate::font_pack::reparse(&metadata) => {}
-        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
-        _ => return Err(format!("{}: expected a regular script directory", dir.display())),
-    };
-    for entry in fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))? {
-        let entry = entry.map_err(|error| error.to_string())?;
-        if !me_project::asset_entry_visible(&entry) { continue; }
-        let path = entry.path();
-        let kind = entry.file_type().map_err(|error| error.to_string())?;
-        if kind.is_dir() {
-            collect_conventional_scripts(root, &path, paths)?;
-        } else if kind.is_file() && is_script_asset(&path) {
-            paths.insert(slash(path.strip_prefix(root).expect("script lies in project")));
-        }
-    }
-    Ok(())
 }
 
 fn import_path<'a>(node: Node<'_>, source: &'a str) -> Result<Option<&'a str>, String> {

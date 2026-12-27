@@ -2,7 +2,6 @@
 
 use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
     toolchain_check::WebToolchain, web_manifest::ScenePlan};
-use me_asset::ScriptAssetIndex;
 use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
 mod modules;
@@ -186,15 +185,33 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
 
 fn scripts(root: &Path, entry: &str) -> Result<Vec<(String, PathBuf)>, WebBuildError> {
     let script_error = |message: String| WebBuildError::new(3, "ScriptPreflightFailed", message, "Check the project script entry and ES module sources.");
-    let files = ScriptAssetIndex::source_files(root).map_err(|error| script_error(error.to_string()))?;
+    let files = crate::script_imports::project_scripts(root).map_err(script_error)?;
     if !entry.is_empty() {
         let path = me_project::relative_path(Path::new(entry)).map_err(|error| script_error(error.to_string()))?;
         let relative = crate::web_manifest::slash(&path);
-        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) || !files.iter().any(|(path, _)| path == &relative) {
+        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) || !files.contains(&relative) {
             return Err(script_error(format!("missing or unsupported script entry: {entry}")));
         }
     }
-    Ok(files.into_iter().filter(|(path, _)| path.ends_with(".js") || path.ends_with(".mjs")).collect())
+    files.into_iter().filter(|path| path.ends_with(".js") || path.ends_with(".mjs")).map(|relative| {
+        let source = crate::font_pack::regular_source(root, Path::new(&relative)).map_err(script_error)?
+            .ok_or_else(|| script_error(format!("missing script: {relative}")))?;
+        Ok((relative, source))
+    }).collect()
+}
+
+#[test]
+fn web_scripts_include_the_template_entry_and_its_siblings_once() {
+    let staging = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = staging.path();
+    fs::create_dir_all(root.join("scripts/lib")).unwrap();
+    for path in ["scripts/main.js", "scripts/lib/game.mjs", "scripts/sdk.d.ts"] { fs::write(root.join(path), "").unwrap(); }
+    for nested in [false, true] {
+        if nested { fs::create_dir(root.join("assets")).unwrap(); }
+        let files = scripts(root, "scripts/main.js").unwrap();
+        assert_eq!(files.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["scripts/lib/game.mjs", "scripts/main.js"]);
+        assert_eq!(scripts(root, "scripts/missing.js").unwrap_err().code, "ScriptPreflightFailed");
+    }
 }
 
 fn asset_error(message: String) -> WebBuildError {

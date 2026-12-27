@@ -1,4 +1,35 @@
+use crate::web_manifest::slash;
+use me_asset::{ScriptAssetIndex, is_script_asset};
+use std::{collections::BTreeSet, fs, io::ErrorKind, path::Path};
 use tree_sitter::{Node, Parser};
+
+/// Nested projects put template scripts beside the asset mount. Flat projects may index them twice.
+pub(crate) fn project_scripts(root: &Path) -> Result<BTreeSet<String>, String> {
+    let mut paths = ScriptAssetIndex::source_files(root).map_err(|error| error.to_string())?
+        .into_iter().map(|(relative, _)| relative).collect();
+    collect_conventional_scripts(root, &root.join("scripts"), &mut paths)?;
+    Ok(paths)
+}
+
+fn collect_conventional_scripts(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) -> Result<(), String> {
+    match fs::symlink_metadata(dir) {
+        Ok(metadata) if metadata.is_dir() && !crate::font_pack::reparse(&metadata) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => return Ok(()),
+        _ => return Err(format!("{}: expected a regular script directory", dir.display())),
+    };
+    for entry in fs::read_dir(dir).map_err(|error| format!("{}: {error}", dir.display()))? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if !me_project::asset_entry_visible(&entry) { continue; }
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            collect_conventional_scripts(root, &path, paths)?;
+        } else if kind.is_file() && is_script_asset(&path) {
+            paths.insert(slash(path.strip_prefix(root).expect("script lies in project")));
+        }
+    }
+    Ok(())
+}
 
 pub(crate) fn javascript_parser() -> Result<Parser, String> {
     let mut parser = Parser::new();
