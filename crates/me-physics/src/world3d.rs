@@ -4,7 +4,7 @@ pub use crate::components3d::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D
 pub use crate::queries3d::PhysicsRayHit3D;
 
 use crate::{
-    ColliderMaterial3D, PhysicsEvents3D, PhysicsMaterial3D, PhysicsSettings3D, SceneLayer,
+    PhysicsEvents3D, PhysicsSettings3D,
     colliders3d::{collision_groups, collision_types},
     events2d::order_key,
     events3d::{EventCollector3D, Overlaps3D, Transition},
@@ -13,9 +13,12 @@ use crate::{
 };
 use me_app::Time;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, HierarchyOrder, LocalTransform, Or, ParentEntity, QueryState, Resource, With, World, bevy_ecs};
+use me_ecs::{Entity, LocalTransform, ParentEntity, Resource, World, bevy_ecs};
 use rapier3d::prelude::*;
 use std::collections::{HashMap, HashSet};
+
+mod inputs;
+use inputs::{PhysicsEntities, PhysicsInputs3D, PhysicsQuery3D};
 
 struct BodyBinding3D {
     handle: RigidBodyHandle,
@@ -62,60 +65,6 @@ pub(crate) struct ColliderOwner3D {
     pub entity: Entity,
     pub groups: InteractionGroups,
     pub is_sensor: bool,
-}
-
-type PhysicsEntities = Or<(With<RigidBody3D>, With<Collider3D>)>;
-type PhysicsQuery3D = QueryState<(
-    Entity, Option<&'static HierarchyOrder>, Option<&'static RigidBody3D>, Option<&'static Collider3D>,
-    Option<&'static SceneLayer>, Option<&'static ColliderMaterial3D>,
-), PhysicsEntities>;
-
-struct PhysicsInput3D {
-    entity: Entity,
-    order: u32,
-    body: Option<RigidBody3D>,
-    collider: Option<Collider3D>,
-    layer: u8,
-    material: Option<PhysicsMaterial3D>,
-}
-
-#[derive(Default)]
-struct PhysicsInputs3D {
-    rows: Vec<PhysicsInput3D>,
-    sorted: Vec<usize>,
-}
-
-impl PhysicsInputs3D {
-    fn read(&mut self, world: &World, query: &mut PhysicsQuery3D, orders: &mut HashMap<Entity, u32>) {
-        let mut count = 0;
-        let mut reorder = false;
-        for (entity, order, body, collider, layer, material) in query.iter(world) {
-            let order = order.map_or(u32::MAX, |order| order.0);
-            orders.insert(entity, order);
-            let row = PhysicsInput3D { entity, order, body: body.copied(), collider: collider.copied(),
-                layer: layer.map_or(0, |layer| layer.0), material: material.and_then(ColliderMaterial3D::effective) };
-            if let Some(previous) = self.rows.get_mut(count) {
-                reorder |= (previous.entity, previous.order) != (entity, order);
-                *previous = row;
-            } else {
-                self.rows.push(row);
-                reorder = true;
-            }
-            count += 1;
-        }
-        reorder |= count != self.rows.len();
-        self.rows.truncate(count);
-        // Reuse the traversal order only while every query row keeps its identity and key.
-        if reorder {
-            self.sorted.clear();
-            self.sorted.extend(0..count);
-            self.sorted.sort_unstable_by_key(|&index| (self.rows[index].order, self.rows[index].entity.to_bits()));
-        }
-    }
-
-    fn ordered(&self) -> impl Iterator<Item = &PhysicsInput3D> {
-        self.sorted.iter().map(|&index| &self.rows[index])
-    }
 }
 
 struct EntityState {
@@ -253,7 +202,7 @@ impl PhysicsWorld3D {
     ) {
         inputs.read(world, query, &mut self.orders);
         states.clear();
-        states.reserve(inputs.rows.len());
+        states.reserve(inputs.len());
         for input in inputs.ordered() {
             let entity = input.entity;
             let frame = hierarchy_transform_with_path(world, entity, frames, path);
