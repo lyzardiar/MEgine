@@ -105,7 +105,7 @@ impl EditorScreenReader {
 
     pub(crate) fn refresh(&mut self, state: &EditorState, app: &App, tree: Option<&UiTree>, foreground: bool) {
         if let Some(tree) = tree {
-            self.shell = Some(shell::shell_update(tree, state));
+            self.shell = Some(shell::shell_update(tree, state, foreground));
             self.scope = self.scope(state, tree);
         }
         let mut composed = self.shell.clone();

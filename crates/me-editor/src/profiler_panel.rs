@@ -45,29 +45,14 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     };
     let compact = w < 720.0 || h < 215.0;
     let single_pane = h < MIN_SPLIT_H;
-    let show_seps = !compact && !single_pane;
-    let gap = if single_pane && w < 434.0 { 2.0 } else { 4.0 };
+    let narrow = w < if single_pane { 420.0 } else { 372.0 };
+    let gap = if narrow || single_pane && w < 434.0 { 2.0 } else { 4.0 };
     let bar = kit::row(tree, "ProfilerBar", BAR_H, gap, [4.0, 4.0]);
     tree.set_style(bar, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(bar).unwrap().style });
     let fps = state.profiler_target_fps.max(1.0);
     let budget_ms = 1000.0 / fps;
-    let sep = |tree: &mut UiTree, bar: UiNodeId, id: &str| {
-        let node = kit::vsep(tree, id, 16.0);
-        tree.add_child(bar, node);
-    };
-    gpu_ui::button(tree, bar, state, "ProfRecordBtn", if state.profiler_recording { "● Record" } else { "Paused" }, 58.0, 22.0, state.profiler_recording);
-    if show_seps { sep(tree, bar, "ProfilerBar::s1"); }
-    for (id, title, width, active) in [("ProfPrevFrameBtn", "◄", 22.0, false), ("ProfNextFrameBtn", "►", 22.0, false), ("ProfCurrentBtn", "Current", 51.0, selected.is_some())] {
-        gpu_ui::button(tree, bar, state, id, title, width, 22.0, active);
-    }
-    if show_seps { sep(tree, bar, "ProfilerBar::s2"); }
-    gpu_ui::button(tree, bar, state, "ProfClearBtn", "Clear", 36.0, 22.0, false);
-    if show_seps { sep(tree, bar, "ProfilerBar::s3"); }
-    if !single_pane || w >= 420.0 { gpu_ui::toolbar(tree, bar, state, compact); }
-    if single_pane {
-        gpu_ui::button(tree, bar, state, "ProfCompactTimeline", if state.tools.gpu_profiler.compact_timeline { "Details" } else { "Timeline" }, 58.0, 22.0, false);
-    }
-    if single_pane && w < 420.0 { gpu_ui::toolbar(tree, bar, state, compact); }
+    if narrow { narrow_toolbar(tree, bar, state, w, single_pane); }
+    else { toolbar(tree, bar, state, compact, single_pane); }
     if w >= 510.0 && !single_pane {
         gpu_ui::button(tree, bar, state, "ProfTargetBtn", &format!("{fps:.0} FPS budget"), 94.0, 22.0, false);
     }
@@ -120,6 +105,53 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     tree.add_child(root, split);
     gpu_ui::finish(tree, root, bar, state, w, h, focus_plots);
     root
+}
+
+fn toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, compact: bool, single_pane: bool) {
+    let sep = |tree: &mut UiTree, id: &str| {
+        if compact { return; }
+        let node = kit::vsep(tree, id, 16.0);
+        tree.add_child(bar, node);
+    };
+    gpu_ui::button(tree, bar, state, "ProfRecordBtn", if state.profiler_recording { "● Record" } else { "Paused" }, 58.0, 22.0, state.profiler_recording);
+    sep(tree, "ProfilerBar::s1");
+    for (id, title, width, active) in [("ProfPrevFrameBtn", "◄", 22.0, false), ("ProfNextFrameBtn", "►", 22.0, false), ("ProfCurrentBtn", "Current", 51.0, state.tools.prof_selected_frame_no.is_some())] {
+        gpu_ui::button(tree, bar, state, id, title, width, 22.0, active);
+    }
+    sep(tree, "ProfilerBar::s2");
+    gpu_ui::button(tree, bar, state, "ProfClearBtn", "Clear", 36.0, 22.0, false);
+    sep(tree, "ProfilerBar::s3");
+    gpu_ui::target_button(tree, bar, state, compact);
+    gpu_ui::button(tree, bar, state, "ProfInspectFrameDbgBtn", "Capture Next", if compact { 77.0 } else { 92.0 }, 22.0, false);
+    if single_pane {
+        gpu_ui::button(tree, bar, state, "ProfCompactTimeline", if state.tools.gpu_profiler.compact_timeline { "Details" } else { "Timeline" }, 58.0, 22.0, false);
+    }
+}
+
+fn narrow_toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, width: f32, single_pane: bool) {
+    // Keep the selector and its fallback message against the same edge, even in a detached 260 px panel.
+    gpu_ui::target_button(tree, bar, state, true);
+    let mut room = width - 8.0 - 74.0;
+    let mut icon = |id: &str, label: &str, glyph, active, color| {
+        if room < 24.0 { return; }
+        let node = kit::icon_btn(tree, state, id, glyph, 22.0, 13.0, active, color);
+        tree.get_mut(node).unwrap().accessible_label = Some(label.into());
+        tree.add_child(bar, node);
+        room -= 24.0;
+    };
+    let recording = state.profiler_recording;
+    icon("ProfRecordBtn", if recording { "Pause recording" } else { "Record" }, if recording { ic::PAUSE } else { ic::CIRCLE }, recording, if recording { pk::ERR } else { pk::TEXT });
+    if single_pane {
+        let chart = state.tools.gpu_profiler.compact_timeline;
+        icon("ProfCompactTimeline", if chart { "Details" } else { "Timeline" }, if chart { ic::LIST_TREE } else { ic::ACTIVITY }, false, pk::TEXT);
+    }
+    icon("ProfCurrentBtn", "Current", ic::LOCATE_FIXED, state.tools.prof_selected_frame_no.is_some(), pk::TEXT);
+    icon("ProfInspectFrameDbgBtn", "Capture Next", ic::VIDEO, false, pk::TEXT);
+    icon("ProfClearBtn", "Clear", ic::TRASH_2, false, pk::TEXT);
+    if room >= 48.0 {
+        gpu_ui::button(tree, bar, state, "ProfPrevFrameBtn", "◄", 22.0, 22.0, false);
+        gpu_ui::button(tree, bar, state, "ProfNextFrameBtn", "►", 22.0, 22.0, false);
+    }
 }
 
 fn spawn_legend_row(tree: &mut UiTree, id: &str, items: &[(&str, [f32; 4])]) -> UiNodeId {

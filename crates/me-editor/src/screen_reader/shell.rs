@@ -12,13 +12,14 @@ pub(crate) fn game_node(tree: &UiTree) -> Option<UiNodeId> {
     })
 }
 
-pub(super) fn shell_update(tree: &UiTree, state: &EditorState) -> TreeUpdate {
+pub(super) fn shell_update(tree: &UiTree, state: &EditorState, foreground: bool) -> TreeUpdate {
     let focus = tree.iter().find_map(|(id, node)| matches!(node.kind, WidgetKind::TextInput { focused: true, .. }).then_some(id))
         .or_else(|| {
             let name = focused_control(state).filter(|name| state.focus_panel == FocusPanel::Inspector
                 && (matches!(*name, trails::FOLD | trails::ENABLED | trails::EDIT_GRADIENT) || name.starts_with("Particle2DField_trails.")))?;
             tree.iter().find_map(|(id, node)| (node.name == name && matches!(node.kind, WidgetKind::Button { .. })).then_some(id))
         })
+        .or_else(|| if foreground { crate::gpu_profiler_ui::focused_node(tree, state) } else { None })
         .or_else(|| panel_focus(tree, state.focus_panel));
     let mut update = UiPainter::build_accesskit_update(tree, focus);
     if let Some((id, _)) = tree.iter().find(|(_, n)| n.name == crate::panels::hierarchy_scroll::TRACK)
@@ -72,6 +73,61 @@ mod tests {
     use me_ui::{UiRect, UiStyle};
 
     #[test]
+    fn profiler_reports_the_painted_focus_in_the_host_that_owns_it() {
+        use super::super::host::{Host, Scope};
+        use crate::{gpu_profiler_ui, tool_state::{CpuStageTimes, ProfilerFrameSample}};
+
+        let mut app = crate::build_editor_app(true);
+        for floating in [false, true] {
+            let mut state = EditorState::default();
+            state.open_dock_panel("profiler", "Profiler", &["project"]);
+            state.tools.push_profiler_frame(ProfilerFrameSample::new(10, CpuStageTimes::first_stage(4.0), Default::default()));
+            let region = UiRect { x: 640.0, y: 0.0, width: 880.0, height: 240.0 };
+            let build = |state: &EditorState, app: &me_app::App| {
+                let mut tree = UiTree::new();
+                let root = tree.spawn("Shell", WidgetKind::Panel, UiStyle::default());
+                tree.set_root(root);
+                let parent = if floating {
+                    let host = tree.spawn("FloatWin_7", WidgetKind::Panel, UiStyle { absolute_pos: Some([region.x, region.y]),
+                        width: Some(region.width), height: Some(region.height), ..Default::default() });
+                    tree.add_child(root, host);
+                    tree.register_surface_root(host);
+                    host
+                } else { root };
+                let profiler = crate::profiler_panel::build_profiler_body(&mut tree, app, state, region.width, region.height);
+                tree.add_child(parent, profiler);
+                tree.compute_layout(region.width, region.height);
+                (tree, root)
+            };
+
+            let (tree, _) = build(&state, &app);
+            let name = "ProfCpuBar_10";
+            let rect = crate::controls_ctx::find_named_rect(&tree, name).unwrap();
+            let point = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+            assert!(gpu_profiler_ui::press(&tree, point, name, &mut state, &mut app));
+            let (tree, root) = build(&state, &app);
+            let (id, node) = tree.iter().find(|(_, node)| node.name == name).unwrap();
+            assert_eq!(node.style.border_color, crate::theme_ext::pk::PINK);
+            let id = NodeId(id.to_raw_u64());
+            let mut update = shell_update(&tree, &state, true);
+            assert_eq!(update.focus, id);
+            if floating {
+                let regions = [(7, region)];
+                Scope::for_tree(&tree, &regions, Host::Native(7)).unwrap().apply(&mut update);
+                let mut other = shell_update(&tree, &state, true);
+                Scope::for_tree(&tree, &regions, Host::Main).unwrap().apply(&mut other);
+                assert_eq!(other.focus, NodeId(root.to_raw_u64()));
+                assert!(other.nodes.iter().all(|(node, _)| *node != id));
+            }
+            assert_eq!(update.focus, id);
+            assert!(update.nodes.iter().any(|(node, _)| *node == id));
+            assert_ne!(shell_update(&tree, &state, false).focus, id);
+            state.focus_panel = FocusPanel::Hierarchy;
+            assert_ne!(shell_update(&tree, &state, true).focus, id);
+        }
+    }
+
+    #[test]
     fn game_branch_keeps_shell_nodes_and_restores_shell_focus_when_frozen() {
         let mut tree = UiTree::new();
         let root = tree.spawn("Root", WidgetKind::Panel, UiStyle::default());
@@ -83,7 +139,7 @@ mod tests {
         tree.get_mut(game).unwrap().computed_rect = UiRect { x: 80.0, y: 40.0, width: 640.0, height: 360.0 };
         assert_eq!(game_node(&tree), Some(game));
         let state = EditorState::default();
-        let shell = shell_update(&tree, &state);
+        let shell = shell_update(&tree, &state, true);
         assert_eq!(shell.focus, NodeId(editor.to_raw_u64()));
         let anchor = NodeId(game.to_raw_u64());
         let item = NodeId(1 << 63);

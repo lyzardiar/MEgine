@@ -40,7 +40,7 @@ fn hit(tree: &UiTree, id: &str, min_width: f32) {
 #[test]
 fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
     let app = crate::build_editor_app(true);
-    for (w, h, x, y, scale, fallback) in [(350.0, 130.0, 121.0, 43.0, 1.5, true), (480.0, 180.0, 0.0, 0.0, 1.0, false), (880.0, 260.0, 32.0, 70.0, 2.0, false)] {
+    for (w, h, x, y, scale, fallback) in [(260.0, 140.0, 24.0, 14.0, 1.0, false), (260.0, 180.0, 24.0, 14.0, 2.0, true), (350.0, 130.0, 121.0, 43.0, 1.5, true), (480.0, 180.0, 0.0, 0.0, 1.0, false), (880.0, 260.0, 32.0, 70.0, 2.0, false)] {
         let mut state = fixture();
         state.tools.gpu_profiler.actual = Target::Scene;
         state.tools.gpu_profiler.fallback = fallback;
@@ -58,6 +58,7 @@ fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
         let trigger = rect_for(&tree, "ProfTargetViewportBtn");
         let menu = rect_for(&tree, "ProfPopup");
         let toolbar = rect_for(&tree, "ProfilerBar");
+        assert!(trigger.x >= x && trigger.x + trigger.width <= x + w);
         assert_eq!(menu.width, if fallback { 206.0 } else { trigger.width });
         assert_eq!(menu.x, trigger.x.min(x + w - menu.width - 4.0), "width {w}, scale {scale}");
         assert_eq!(menu.y, toolbar.y + toolbar.height + 1.0);
@@ -70,6 +71,38 @@ fn gpu_profiler_target_popup_follows_toolbar_across_panel_sizes_and_offsets() {
         assert!(command("ProfTargetVp_Scene", &mut state));
         assert_eq!(state.tools.gpu_profiler.requested, Target::Scene);
         assert_eq!(state.tools.gpu_profiler.popup, None);
+    }
+}
+
+#[test]
+fn detached_profiler_toolbar_fits_the_minimum_client_and_selects_a_target() {
+    let mut app = crate::build_editor_app(true);
+    for (width, height) in [(260.0, 132.0), (260.0, 184.0), (372.0, 180.0), (420.0, 150.0)] {
+        let mut state = fixture();
+        let build = |state: &EditorState, app: &me_app::App| {
+            let mut tree = UiTree::new();
+            let panel = crate::profiler_panel::build_profiler_body(&mut tree, app, state, width, height);
+            tree.set_root(panel);
+            tree.compute_layout(width, height);
+            tree
+        };
+        let tree = build(&state, &app);
+        let center = |tree: &UiTree, id: &str| {
+            let r = rect_for(tree, id);
+            assert!(r.x >= 0.0 && r.x + r.width <= width && r.width >= 20.0, "{width} {id}: {r:?}");
+            let p = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+            assert_eq!(hover_name(tree, p[0], p[1]), id);
+            p
+        };
+        for id in ["ProfRecordBtn", "ProfClearBtn", "ProfCurrentBtn", "ProfInspectFrameDbgBtn", "ProfPrevFrameBtn", "ProfNextFrameBtn"] { center(&tree, id); }
+        if height < 176.0 { center(&tree, "ProfCompactTimeline"); }
+        let id = "ProfTargetViewportBtn";
+        assert!(press(&tree, center(&tree, id), id, &mut state, &mut app));
+        let menu = build(&state, &app);
+        let id = "ProfTargetVp_Scene";
+        assert!(press(&menu, center(&menu, id), id, &mut state, &mut app));
+        assert_eq!(state.tools.gpu_profiler.requested, Target::Scene);
+        assert!(state.tools.gpu_profiler.popup.is_none());
     }
 }
 

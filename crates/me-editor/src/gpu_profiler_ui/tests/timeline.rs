@@ -150,6 +150,31 @@ fn gpu_profiler_narrow_timeline_keeps_current_focus_between_toolbar_and_details(
 }
 
 #[test]
+fn gpu_profiler_history_wheel_keeps_keyboard_focus_on_the_selected_frame() {
+    let mut app = crate::build_editor_app(true);
+    for (lane, next_focus) in [("Cpu", "ProfGpuBar_11"), ("Gpu", "ProfDetailTab_Cpu")] {
+        let mut state = fixture();
+        let tree = layout(&state, &app, 880.0);
+        let name = format!("Prof{lane}Bar_10");
+        let bar = rect_for(&tree, &name);
+        let point = [bar.x + bar.width * 0.5, bar.y + bar.height * 0.5];
+        assert_eq!(hover_name(&tree, point[0], point[1]), name);
+        assert!(press(&tree, point, &name, &mut state, &mut app));
+        assert!(scroll(&mut state, &tree, point, [-1.0, 0.0]));
+        assert_eq!(state.tools.prof_selected_frame_no, Some(11));
+        let name = format!("Prof{lane}Bar_11");
+        assert_eq!(state.tools.gpu_profiler.focus(), name);
+        let tree = layout(&state, &app, 880.0);
+        let node = tree.iter().find(|(_, node)| node.name == name).unwrap().1;
+        assert_eq!(node.style.border_color, pk::PINK);
+        assert!(key(KeyCode::Enter, &mut state, &mut app, false));
+        assert_eq!(state.tools.prof_selected_frame_no, Some(11));
+        assert!(key(KeyCode::Tab, &mut state, &mut app, false));
+        assert_eq!(state.tools.gpu_profiler.focus(), next_focus);
+    }
+}
+
+#[test]
 fn gpu_profiler_stationary_hover_tracks_clicked_frame_through_history_scroll() {
     use crate::controls::EditorInputController;
     use winit::event::{ElementState, MouseButton};

@@ -4,7 +4,7 @@ mod detail;
 mod input;
 #[cfg(test)]
 mod tests;
-pub(crate) use input::{command, is_timeline, key, press, scroll};
+pub(crate) use input::{command, focused_node, is_timeline, key, press, scroll};
 
 use crate::{kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, tool_state::{ProfilerFrameSample, frame_debugger_actions::Target}};
 use me_ui::tree::UiPaintBand;
@@ -277,12 +277,11 @@ pub(crate) fn status(state: &EditorState, cpu: Option<&crate::tool_state::Profil
     format!("{mode} CPU #{} ({:.2} ms) · GPU {gpu}", cpu.frame_no, cpu.total_ms)
 }
 
-pub(crate) fn toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, compact: bool) {
+pub(crate) fn target_button(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, compact: bool) {
     let view = &state.tools.gpu_profiler;
     let target = target_name(view.actual);
     let label = if compact { if view.fallback { format!("{target} fallback ▾") } else { format!("{target} ▾") } } else if view.fallback { format!("Target: {target} (fallback) ▾") } else { format!("Target: {target} ▾") };
     button(tree, bar, state, "ProfTargetViewportBtn", &label, if compact { 74.0 } else { 133.0 }, 22.0, view.popup == Some(Popup::Target));
-    button(tree, bar, state, "ProfInspectFrameDbgBtn", "Capture Next", if compact { 77.0 } else { 92.0 }, 22.0, false);
 }
 
 pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32, height: f32, budget: f32) -> [Option<TimelineFocus>; 2] {

@@ -21,7 +21,13 @@ fn adjacent_frame(state: &EditorState, delta: isize) -> Option<u64> {
 }
 
 fn step(state: &mut EditorState, delta: isize) {
-    if let Some(frame) = adjacent_frame(state, delta) { freeze(state, frame); }
+    let Some(frame) = adjacent_frame(state, delta) else { return; };
+    freeze(state, frame);
+    let focus = &mut state.tools.gpu_profiler.focus;
+    if is_timeline(focus) {
+        let lane = if focus.starts_with("ProfGpuBar_") { "ProfGpuBar" } else { "ProfCpuBar" };
+        *focus = format!("{lane}_{frame}");
+    }
 }
 
 fn follow(state: &mut EditorState) {
@@ -143,16 +149,27 @@ pub(super) fn remember_focus(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
         }
         pending.extend(node.children.iter().rev().copied());
     }
-    if state.focus_panel == FocusPanel::Profiler {
-        let active = focus_nodes.iter().find(|&&id| tree.get(id).unwrap().name == view.focus)
-            .or_else(|| if view.popup.is_some() { focus_nodes.first() } else { focus_nodes.iter().find(|&&id| tree.get(id).unwrap().name == tab_name(view)) });
-        if let Some(&id) = active {
-            let mut style = tree.get(id).unwrap().style.clone();
-            style.border_width = 1.0;
-            style.border_color = pk::PINK;
-            tree.set_style(id, style);
-        }
+    if state.focus_panel == FocusPanel::Profiler && let Some(index) = active_focus_index(view, &order) {
+        let id = focus_nodes[index];
+        let mut style = tree.get(id).unwrap().style.clone();
+        style.border_width = 1.0;
+        style.border_color = pk::PINK;
+        tree.set_style(id, style);
     }
+}
+
+fn active_focus_index(view: &View, order: &[String]) -> Option<usize> {
+    order.iter().position(|name| name == &view.focus)
+        .or_else(|| if view.popup.is_some() { (!order.is_empty()).then_some(0) } else { order.iter().position(|name| name == tab_name(view)) })
+}
+
+pub(crate) fn focused_node(tree: &UiTree, state: &EditorState) -> Option<UiNodeId> {
+    if state.focus_panel != FocusPanel::Profiler || state.focused_input != FocusedInput::None
+        || !state.dock.is_tab_active("profiler") || crate::modal_windows::blocks_workspace(state) { return None; }
+    let view = &state.tools.gpu_profiler;
+    let order = view.focus_order.borrow();
+    let name = &order[active_focus_index(view, &order)?];
+    tree.iter().find_map(|(id, node)| (&node.name == name && matches!(node.kind, WidgetKind::Button { .. })).then_some(id))
 }
 
 fn tab_name(view: &View) -> &'static str { if view.gpu_tab { "ProfDetailTab_Gpu" } else { "ProfDetailTab_Cpu" } }
@@ -195,14 +212,8 @@ pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &mut App, shift: 
             crate::tool_actions::handle_tool_command(&name, state, app);
         }
         KeyCode::ArrowLeft | KeyCode::ArrowRight => {
-            let gpu = view.focus.starts_with("ProfGpuBar_");
-            let timeline = is_timeline(&view.focus);
             let step_size = if shift { 10 } else { 1 };
             step(state, if code == KeyCode::ArrowLeft { -step_size } else { step_size });
-            if timeline && let Some(frame) = state.tools.prof_selected_frame_no {
-                let lane = if gpu { "ProfGpuBar" } else { "ProfCpuBar" };
-                state.tools.gpu_profiler.focus = format!("{lane}_{frame}");
-            }
         }
         KeyCode::ArrowUp | KeyCode::ArrowDown => focus_row(view, if code == KeyCode::ArrowUp { -1 } else { 1 }),
         KeyCode::Home | KeyCode::Escape if state.tools.prof_selected_frame_no.is_some() => {
