@@ -29,6 +29,7 @@ fn script_image_sprite_loads_an_unreferenced_import_after_player_startup() {
     let actor = app.world.spawn(UiImage::default()).id();
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let mut presentation = Presentation::new(&mut app, gpu, HEADLESS_FORMAT, project.path(), None).unwrap();
+    assert_eq!(app.world.resource::<ExtractedScene>().env.emissive_scale, 1.0);
     assert!(presentation.sprite_sample(Some(key.guid), path, 0).is_none());
     me_scene::SceneScriptHost.apply_runtime_command(&mut app.world, actor, ScriptRuntimeCommand::ImageSprite(Some((key, path.into()))));
     presentation.sync_canvas_mask_assets(&mut app);
@@ -507,8 +508,10 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
     let legacy = app.world.spawn((LocalTransform::IDENTITY, WorldTransform::default(),
         MeshRenderer { albedo_tex: 7, normal_tex: 8, ..Default::default() })).id();
     app.tick_edit_only(); // Deliberately extract before cold binding.
+    app.world.resource_mut::<ExtractedScene>().env.ambient_intensity = 0.375;
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
     let mut presentation = Presentation::new(&mut app, Arc::clone(&gpu), HEADLESS_FORMAT, project.path(), None).unwrap();
+    assert_eq!(app.world.resource::<ExtractedScene>().env.ambient_intensity, 0.375);
     let base = app.world.get::<MeshRenderer>(old).unwrap().albedo_tex;
     assert_ne!(base, 0);
     assert_eq!(app.world.get::<MeshRenderer>(old).unwrap().normal_tex, 17);

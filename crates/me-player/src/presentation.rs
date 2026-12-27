@@ -104,6 +104,7 @@ impl Presentation {
 
     pub(crate) fn with_startup(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>, environment: Option<std::thread::JoinHandle<ProjectEnvironment>>) -> Result<Self, String> {
         let mut renderer = SceneRenderer::with_project_startup(Arc::clone(&gpu), format, None);
+        app.world.init_resource::<ExtractedScene>();
         let environment = if let Some(path) = legacy {
             crate::legacy_scene::load(app, &mut renderer, project, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
