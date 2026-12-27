@@ -24,9 +24,11 @@ me-physics         = { workspace = true }
 me-audio           = { workspace = true }
 me-anim            = { workspace = true }
 me-platform.workspace = true
+base64             = { workspace = true }
 blake3             = { workspace = true }
 # Probe the same dynamically loaded host library as rquickjs-sys's Android bindgen.
 clang-sys          = { version = "1.9.1", features = ["runtime"] }
+flate2             = "1"
 image              = { workspace = true }
 serde              = { workspace = true }
 serde_json         = { workspace = true }

@@ -5,6 +5,9 @@ use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, 
 use me_asset::ScriptAssetIndex;
 use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
+mod modules;
+mod single;
+
 #[cfg(test)]
 mod animation_tests;
 #[cfg(test)]
@@ -14,7 +17,7 @@ mod mesh_texture_tests;
 #[cfg(test)]
 mod physics_material_tests;
 
-const USAGE: &str = "me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <rel_path>]";
+pub(crate) const USAGE: &str = "me-cli build <project> --target web-wasm [--single-js] --out <dir|file.js|file.mjs> [--release | --debug] [--scene <rel_path>]";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Profile { Debug, Release }
@@ -64,6 +67,7 @@ struct Options {
     output: PathBuf,
     scene: Option<PathBuf>,
     profile: Profile,
+    single_js: bool,
 }
 
 impl Options {
@@ -72,6 +76,7 @@ impl Options {
         let Some(project) = args.first().filter(|path| !path.starts_with("--")) else { return Err(invalid("missing <project>".into())); };
         let project = PathBuf::from(project);
         let (mut output, mut scene, mut profile, mut target) = (None, None, None, false);
+        let mut single_js = false;
         let mut args = args[1..].iter();
         while let Some(flag) = args.next() {
             match flag.as_str() {
@@ -85,13 +90,17 @@ impl Options {
                         _ => return Err(invalid(format!("duplicate or invalid {flag}"))),
                     }
                 }
+                "--single-js" if !single_js => single_js = true,
                 "--release" | "--debug" if profile.is_none() => profile = Some(if flag == "--release" { Profile::Release } else { Profile::Debug }),
                 "--release" | "--debug" => return Err(WebBuildError::new(2, "MutuallyExclusiveProfileFlags", "multiple build profile flags", "Pass exactly one of --release or --debug.")),
                 _ => return Err(invalid(format!("unknown Web build argument {flag:?}"))),
             }
         }
-        let output = output.ok_or_else(|| WebBuildError::new(2, "MissingOutDir", "--out is required for WebGPU", "Pass an explicit output directory outside the project."))?;
-        Ok(Self { project, output, scene, profile: profile.unwrap_or(Profile::Release) })
+        let output = output.ok_or_else(|| WebBuildError::new(2, "MissingOutDir", "--out is required for WebGPU", USAGE))?;
+        if single_js && !matches!(output.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) {
+            return Err(invalid("--single-js requires a .js or .mjs file as --out".into()));
+        }
+        Ok(Self { project, output, scene, profile: profile.unwrap_or(Profile::Release), single_js })
     }
 }
 
@@ -109,13 +118,17 @@ fn run_with_bindings<B>(args: &[String], compile: impl FnOnce(Profile) -> Result
 where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let options = Options::parse(args)?;
     let root = options.project.canonicalize().map_err(|error| WebBuildError::scene("SceneFileMissing", format!("{}: {error}", options.project.display())))?;
-    if fs::symlink_metadata(&options.output).is_ok_and(|meta| !meta.is_dir() || crate::font_pack::reparse(&meta)) {
-        return Err(WebBuildError::io(format!("{}: expected a regular package output directory", options.output.display())));
+    if let Ok(meta) = fs::symlink_metadata(&options.output) {
+        let valid = if options.single_js { meta.is_file() } else { meta.is_dir() };
+        if !valid || crate::font_pack::reparse(&meta) {
+            return Err(WebBuildError::io(format!("{}: expected a regular output {}", options.output.display(), if options.single_js { "file" } else { "directory" })));
+        }
     }
     let output = resolve_output(&options.output).map_err(WebBuildError::io)?;
     if output.starts_with(&root) || root.starts_with(&output) {
-        return Err(WebBuildError::new(2, "UnsafeOutDirInsideProject", output.display().to_string(), "Choose an --out directory disjoint from the project."));
+        return Err(WebBuildError::new(2, "UnsafeOutDirInsideProject", output.display().to_string(), "Choose an --out path disjoint from the project."));
     }
+    let previous = if options.single_js { single::revision(&output).map_err(WebBuildError::io)? } else { None };
     let mixer = AudioMixerPack::preflight(&root)?;
     let _cache_lock = me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build")
         .map_err(|error| WebBuildError::new(if error.is_activity_conflict() { 5 } else { 1 }, "ProjectActivityLock", error.to_string(), "Retry after the project cache operation finishes."))?;
@@ -130,30 +143,44 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
     plan.materials.publish(&crate::web_cook::web_cache_root(&root).map_err(asset_error)?).map_err(asset_error)?;
-    let bindings = compile(options.profile)?;
-    let (summary, manifest) = stage_web_package(&output, |stage| -> Result<_, WebBuildError> {
+    let assemble = |stage: &Path| -> Result<_, WebBuildError> {
+        let mut script_paths = Vec::new();
+        for (relative, source) in scripts {
+            copy_script_with_meta(&root, &source, &stage.join(&relative)).map_err(WebBuildError::io)?;
+            if options.single_js { script_paths.push(relative); }
+        }
+        if !script_paths.is_empty() {
+            modules::relink(stage, &script_paths).map_err(|error| WebBuildError::new(3, "ScriptPreflightFailed", error,
+                "Use relative ES module imports with literal paths to packaged scripts."))?;
+        }
+        let bindings = compile(options.profile)?;
         bindings(stage)?;
         plan.archive(&root, stage, options.profile)?;
         render_textures.stage(stage).map_err(WebBuildError::io)?;
-        for (relative, source) in scripts {
-            copy_script_with_meta(&root, &source, &stage.join(relative)).map_err(WebBuildError::io)?;
-        }
         let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
         fonts.stage(stage).map_err(WebBuildError::io)?;
         mixer.stage(stage).map_err(WebBuildError::io)?;
         crate::build_cmd::stage_input_actions(&root, stage).map_err(WebBuildError::io)?;
-        let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
-        fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
-        fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
+        if !options.single_js {
+            let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
+            fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
+            fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
+        }
         let maps = mesh_textures.stage(&root, stage).map_err(WebBuildError::io)?;
         if let Some(path) = maps.keys().find(|path| path.starts_with("pkg/")) {
             return Err(WebBuildError::io(format!("Mesh texture outside the Web VFS: {path}")));
         }
         let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.animation_sources, options.profile)?;
         Ok((summary, manifest))
-    })?;
-    println!("Built WebGpu package at {} ({} fonts, {} bytes, manifest: {})",
-        output.display(), summary.fonts_packaged, summary.font_bytes, manifest.display());
+    };
+    if options.single_js {
+        let (summary, bytes) = single::publish(&output, previous, assemble)?;
+        println!("Built WebGPU ES module at {} ({} bytes, {} fonts)", output.display(), bytes, summary.fonts_packaged);
+    } else {
+        let (summary, manifest) = stage_web_package(&output, assemble)?;
+        println!("Built WebGpu package at {} ({} fonts, {} bytes, manifest: {})",
+            output.display(), summary.fonts_packaged, summary.font_bytes, manifest.display());
+    }
     Ok(())
 }
 
@@ -190,6 +217,7 @@ pub(crate) fn resolve_output(path: &Path) -> std::io::Result<PathBuf> {
     let mut parent = normalized.as_path();
     loop {
         match parent.canonicalize() {
+            Ok(path) if parent == normalized => return Ok(path),
             Ok(parent_path) => return Ok(parent_path.join(normalized.strip_prefix(parent).expect("an ancestor of output"))),
             Err(error) if error.kind() == ErrorKind::NotFound => parent = parent.parent().ok_or(error)?,
             Err(error) => return Err(error),

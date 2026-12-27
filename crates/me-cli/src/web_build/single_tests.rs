@@ -1,0 +1,86 @@
+use super::*;
+
+fn reject_before_compile(flags: &[String]) -> String {
+    run_with_bindings(flags, |_| -> Result<fn(&Path) -> Result<(), WebBuildError>, _> {
+        panic!("invalid Web export reached compilation")
+    }).unwrap_err().code
+}
+
+#[test]
+fn single_js_embeds_the_verified_vfs_and_relinks_only_staged_scripts() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use std::io::Read;
+    let fixture = Fixture::new();
+    let original = "export { default } from './helper.js';";
+    fs::write(fixture.project.join(RECEIVER), original).unwrap();
+    fixture.asset("assets/scripting/helper.js", "export default { onIndirect() {} };", ImporterKind::Script);
+    let output = fixture.stage.path().join("发布").join("game.mjs");
+    let mut flags = args(&fixture, &output);
+    flags.push("--single-js".into());
+    run_with_bindings(&flags, |_| Ok(staged_bindings)).unwrap();
+    assert_eq!(fs::read_dir(output.parent().unwrap()).unwrap().count(), 1);
+    assert_eq!(fs::read_to_string(fixture.project.join(RECEIVER)).unwrap(), original);
+    let header = me_project::web_bundle::inspect(&output).unwrap();
+    let manifest: String = serde_json::from_str(&header.manifest_literal).unwrap();
+    let index: IndexedFiles = serde_json::from_str(&manifest).unwrap();
+    let source = fs::read_to_string(&output).unwrap();
+    assert!(source.contains("export function mount("));
+    let mut files = BTreeMap::new();
+    let mut streams = BTreeSet::new();
+    for line in source.lines().filter(|line| line.starts_with("[\"")) {
+        let (path, (compressed, data)): (String, (bool, String)) = serde_json::from_str(line.strip_suffix(',').unwrap()).unwrap();
+        let bytes = STANDARD.decode(data).unwrap();
+        streams.insert(compressed);
+        let raw = if compressed {
+            let mut raw = Vec::new();
+            flate2::read::GzDecoder::new(bytes.as_slice()).read_to_end(&mut raw).unwrap();
+            raw
+        } else { bytes };
+        assert!(files.insert(path, raw).is_none());
+    }
+    assert_eq!(streams.len(), 2);
+    assert_eq!(files.len(), index.files.len());
+    for file in &index.files {
+        let bytes = &files[&file.path];
+        assert_eq!(bytes.len() as u64, file.bytes);
+        assert_eq!(blake3::hash(bytes).to_hex().as_str(), file.blake3);
+    }
+    assert!(files.contains_key(BINDINGS_JS) && files.contains_key(BINDINGS_WASM) && files.contains_key(&index.startup_scene));
+    assert_eq!(std::str::from_utf8(&files[RECEIVER]).unwrap(), "export { default } from \"@mengine/assets/scripting/helper.js\";");
+    run_with_bindings(&flags, |_| Ok(staged_bindings)).unwrap();
+    assert_eq!(me_project::web_bundle::inspect(&output).unwrap().digest, header.digest);
+    fs::write(fixture.project.join(RECEIVER), "import('./absent.js');").unwrap();
+    assert_eq!(reject_before_compile(&flags), "ScriptPreflightFailed");
+    assert_eq!(me_project::web_bundle::inspect(&output).unwrap().digest, header.digest);
+    assert_eq!(fs::read_dir(output.parent().unwrap()).unwrap().count(), 1);
+}
+
+#[test]
+fn single_js_guards_output_paths_and_rechecks_before_publish() {
+    let fixture = Fixture::new();
+    let output = fixture.stage.path().join("game.js");
+    let build_args = |path: &Path| { let mut flags = args(&fixture, path); flags.push("--single-js".into()); flags };
+    let reject = reject_before_compile;
+    let mut duplicate = build_args(&output);
+    duplicate.push("--single-js".into());
+    assert_eq!(reject(&duplicate), "InvalidCliArguments");
+    assert_eq!(reject(&build_args(&output.with_extension("txt"))), "InvalidCliArguments");
+    assert_eq!(reject(&build_args(&fixture.project.join("game.js"))), "UnsafeOutDirInsideProject");
+    let flags = build_args(&output);
+    fs::create_dir(&output).unwrap();
+    assert_eq!(reject(&flags), "OutputPublishIoFailed");
+    fs::remove_dir(&output).unwrap();
+    run_with_bindings(&flags, |_| Ok(staged_bindings)).unwrap();
+    let mut modified = fs::read(&output).unwrap();
+    modified.extend_from_slice(b"// user changes");
+    let error = run_with_bindings(&flags, |_| {
+        fs::write(&output, &modified).unwrap();
+        Ok(staged_bindings)
+    }).unwrap_err();
+    assert_eq!(error.code, "OutputPublishIoFailed");
+    assert_eq!(reject(&flags), "OutputPublishIoFailed");
+    assert_eq!(blake3::hash(&fs::read(&output).unwrap()), blake3::hash(&modified));
+    fs::write(&output, "user source").unwrap();
+    assert_eq!(reject(&flags), "OutputPublishIoFailed");
+    assert_eq!(fs::read_to_string(&output).unwrap(), "user source");
+}

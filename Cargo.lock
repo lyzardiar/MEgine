@@ -2047,8 +2047,10 @@ dependencies = [
 name = "me-cli"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "base64 0.22.1",
  "blake3",
  "clang-sys",
+ "flate2",
  "image",
  "me-agent",
  "me-anim",

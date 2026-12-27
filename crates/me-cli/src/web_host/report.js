@@ -24,7 +24,9 @@
         ScriptInitFailed: ['游戏脚本初始化失败', '请查看脚本路径和调用栈。'],
         WebGpuDeviceLost: ['WebGPU 设备连接已断开', '请重新加载页面恢复。'],
     };
-    const params = new URLSearchParams(location.search);
+    const embedded = window.__MENGINE_SINGLE__;
+    delete window.__MENGINE_SINGLE__;
+    const params = new URLSearchParams(embedded?.params ?? location.search);
     let hudVisible = params.get('hud') === '1';
     let current;
     let loaded = 0;
@@ -100,7 +102,7 @@
         }
     });
     Object.defineProperty(window, '__MENGINE_WEB_HOST__', { configurable: true, value: Object.freeze({
-        publish,
+        publish, embedded,
         progress(verified, bytes) { loaded = verified; total = bytes; render(current); },
         deferred(complete, count) { deferred = 'Deferred: ' + complete + '/' + count; updateHud(); },
     }) });
@@ -129,12 +131,13 @@
     });
 
     publish(initial);
-    const code = location.protocol === 'file:' ? 'FileProtocolUnsupported'
+    const code = (embedded?.protocol ?? location.protocol) === 'file:' ? 'FileProtocolUnsupported'
         : !window.isSecureContext ? 'InsecureContext' : !navigator.gpu ? 'WebGpuUnsupported' : null;
     if (code) {
         publish({ status: 'Failed', error_code: code, message: errors[code][0], error_detail: { url: location.href } });
         return;
     }
+    if (embedded) return;
     const script = document.createElement('script');
     script.type = 'module';
     script.src = './mengine-web-host.js';

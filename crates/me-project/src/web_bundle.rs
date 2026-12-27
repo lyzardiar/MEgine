@@ -1,0 +1,37 @@
+//! Shared header for the single-file Web export. The editor can inspect it without running project JavaScript.
+use std::{io::{self, BufRead, BufReader, Read}, path::Path};
+
+const MAGIC: &str = "// MEngine Web bundle v1 ";
+const HEADER: usize = MAGIC.len() + 64 + 1;
+const PREFIX: &str = "const manifest = ";
+
+pub struct BundleHeader {
+    pub digest: blake3::Hash,
+    /// JSON string literal containing the original Web manifest.
+    pub manifest_literal: String,
+}
+
+pub fn begin(manifest_literal: &str) -> String {
+    format!("{MAGIC}{:064}\n{PREFIX}{manifest_literal};\n", 0)
+}
+
+pub fn seal(source: &mut String) {
+    let digest = blake3::hash(&source.as_bytes()[HEADER..]).to_hex();
+    source.replace_range(MAGIC.len()..HEADER - 1, digest.as_str());
+}
+
+pub fn inspect(path: &Path) -> io::Result<BundleHeader> {
+    let invalid = || io::Error::new(io::ErrorKind::InvalidData, "expected an unmodified MEngine Web module");
+    let mut reader = BufReader::new(crate::open_plain_file(path, false, false)?);
+    let mut header = [0; HEADER];
+    reader.read_exact(&mut header)?;
+    let hex = std::str::from_utf8(&header).ok().and_then(|s| s.strip_prefix(MAGIC)?.strip_suffix('\n')).ok_or_else(invalid)?;
+    let digest = blake3::Hash::from_hex(hex).map_err(|_| invalid())?;
+    let mut line = String::new();
+    reader.by_ref().take(64 * 1024 * 1024).read_line(&mut line)?;
+    let literal = line.strip_prefix(PREFIX).and_then(|s| s.strip_suffix(";\n")).ok_or_else(invalid)?;
+    let mut hash = blake3::Hasher::new();
+    hash.update(line.as_bytes()).update_reader(reader)?;
+    if hash.finalize() != digest { return Err(invalid()); }
+    Ok(BundleHeader { digest, manifest_literal: literal.into() })
+}

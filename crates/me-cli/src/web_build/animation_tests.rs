@@ -140,6 +140,9 @@ fn args(fixture: &Fixture, output: &Path) -> Vec<String> {
         "--out".into(), output.to_string_lossy().into_owned(), "--debug".into()]
 }
 
+#[path = "single_tests.rs"]
+mod single_tests;
+
 #[test]
 fn web_audio_mixer_is_required_vfs_content_from_preflight() {
     use me_project::audio_mixer::AudioMixerAsset;

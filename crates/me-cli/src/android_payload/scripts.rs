@@ -1,8 +1,8 @@
-use crate::{font_pack::regular_source, web_manifest::slash};
+use crate::{font_pack::regular_source, script_imports::{ModuleImport, javascript_parser, literal_specifier, module_import, resolve_import}, web_manifest::slash};
 use me_asset::{AssetMeta, ImporterKind, ScriptAssetIndex, is_script_asset};
 use me_base::AssetGuid;
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, PathBuf}};
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 pub(super) fn collect<'a>(root: &Path, entry: &str, scenes: impl Iterator<Item = &'a me_scene::SceneAsset>) -> Result<BTreeMap<String, PathBuf>, String> {
     let slots = scenes.flat_map(|scene| &scene.entities).flat_map(|entity| &entity.scripts);
@@ -21,8 +21,7 @@ pub(super) fn collect<'a>(root: &Path, entry: &str, scenes: impl Iterator<Item =
             None => {}
         }
     }
-    let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).map_err(|error| error.to_string())?;
+    let mut parser = javascript_parser()?;
     let mut files = BTreeMap::new();
     let mut identities = BTreeMap::new();
     while let Some(relative) = pending.pop() {
@@ -92,35 +91,16 @@ fn collect_conventional_scripts(root: &Path, dir: &Path, paths: &mut BTreeSet<St
 }
 
 fn import_path<'a>(node: Node<'_>, source: &'a str) -> Result<Option<&'a str>, String> {
-    let value = match node.kind() {
-        "import_statement" | "export_statement" => node.child_by_field_name("source"),
-        "call_expression" if node.child_by_field_name("function").is_some_and(|node| node.kind() == "import") => {
-            node.child_by_field_name("arguments").and_then(|args| args.named_child(0)).filter(|arg| arg.kind() == "string")
-        }
-        _ => None,
+    let value = match module_import(node) {
+        Some(ModuleImport::Static(value)) => Some(value),
+        Some(ModuleImport::Dynamic(arguments)) => arguments.and_then(|args| args.named_child(0)).filter(|arg| arg.kind() == "string"),
+        None => None,
     };
     let Some(value) = value else { return Ok(None); };
-    let raw = &source[value.byte_range()];
-    let specifier = raw.get(1..raw.len().saturating_sub(1)).filter(|name| !name.contains(['\\', ':']) && !name.chars().any(char::is_control))
-        .ok_or_else(|| format!("unsupported script module specifier {raw:?}"))?;
+    let specifier = literal_specifier(&source[value.byte_range()])?;
     if specifier.to_ascii_lowercase().ends_with(".d.ts")
         && source[node.start_byte()..value.start_byte()].split_whitespace().nth(1) == Some("type") {
         return Ok(None);
     }
     Ok(Some(specifier))
-}
-
-fn resolve_import(base: &str, import: &str) -> Result<String, String> {
-    if !import.starts_with("./") && !import.starts_with("../") { return Err(format!("{base}: expected a relative module import, got {import:?}")); }
-    let (parent, _) = base.rsplit_once('/').unwrap_or(("", base));
-    let mut parts: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();
-    for part in import.split('/') {
-        match part {
-            "." => {}
-            ".." if parts.pop().is_some() => {}
-            ".." | "" => return Err(format!("{base}: invalid relative import {import:?}")),
-            _ => parts.push(part),
-        }
-    }
-    Ok(parts.join("/"))
 }

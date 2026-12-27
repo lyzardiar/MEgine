@@ -1,10 +1,11 @@
 const host = window.__MENGINE_WEB_HOST__;
 delete window.__MENGINE_WEB_HOST__;
-const baseUrl = new URL('./', location.href);
+const embedded = host.embedded;
+const baseUrl = embedded ? new URL('mengine:///') : new URL('./', location.href);
 const manifestUrl = new URL('mengine-web-manifest.json', baseUrl);
 const jsPath = 'pkg/me_web_player.js';
 const wasmPath = 'pkg/me_web_player_bg.wasm';
-const params = new URLSearchParams(location.search);
+const params = new URLSearchParams(embedded?.params ?? location.search);
 const hashPattern = /^[0-9a-f]{64}$/;
 
 function problem(error_code, boot_stage, message, error_detail = {}) {
@@ -27,10 +28,13 @@ function byteCount(number) {
 async function loadManifest() {
     const detail = { url: manifestUrl.href };
     try {
-        const response = await fetch(manifestUrl, { cache: 'no-cache', redirect: 'error' });
-        detail.http_status = response.status;
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        const text = await response.text();
+        let text = embedded?.manifest;
+        if (!embedded) {
+            const response = await fetch(manifestUrl, { cache: 'no-cache', redirect: 'error' });
+            detail.http_status = response.status;
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            text = await response.text();
+        }
         const manifest = JSON.parse(text);
         if (manifest.schema_version !== 1 || manifest.target !== 'web-wasm' || manifest.graphics_api !== 'webgpu'
             || !Array.isArray(manifest.files) || !Array.isArray(manifest.scenes)
@@ -67,13 +71,19 @@ async function loadManifest() {
 async function fetchFile(file, signal) {
     const url = urlFor(file.path);
     const detail = { asset_path: file.path, url };
-    let response;
+    let type;
     let bytes;
     try {
-        response = await fetch(url, { signal, cache: 'no-cache', redirect: 'error' });
-        detail.http_status = response.status;
-        if (!response.ok) throw new Error('HTTP ' + response.status);
-        bytes = new Uint8Array(await response.arrayBuffer());
+        if (embedded) {
+            bytes = await embedded.read(file.path);
+            if (file.path === wasmPath) type = 'application/wasm';
+        } else {
+            const response = await fetch(url, { signal, cache: 'no-cache', redirect: 'error' });
+            detail.http_status = response.status;
+            if (!response.ok) throw new Error('HTTP ' + response.status);
+            bytes = new Uint8Array(await response.arrayBuffer());
+            type = response.headers.get('Content-Type');
+        }
     } catch (error) {
         throw problem('AssetMissing', 'asset_preload', String(error), detail);
     }
@@ -83,7 +93,7 @@ async function fetchFile(file, signal) {
             expected_bytes: file.bytes, actual_bytes: bytes.length,
         });
     }
-    return { bytes, type: response.headers.get('Content-Type') };
+    return { bytes, type };
 }
 
 async function pool(files, limit, visit) {
@@ -165,17 +175,20 @@ function bootOptions() {
 
 async function prelink(scripts) {
     if (scripts.length === 0) return Object.create(null);
-    // Subresource integrity links the module graph to the bytes that were verified and staged above.
-    // Network module URLs preserve relative imports, module identity, and cyclic imports.
-    const integrity = Object.fromEntries(scripts.map((script) => [urlFor(script.file.path), script.integrity]));
+    // Register the complete graph before importing its first member, including cyclic and lazy imports.
+    // Blob module URLs stay valid for the lifetime of the embedded document.
+    const imports = embedded && Object.fromEntries(scripts.map(({ file, bytes }) => [
+        '@mengine/' + file.path, URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' })),
+    ]));
+    const integrity = !embedded && Object.fromEntries(scripts.map(({ file, integrity }) => [urlFor(file.path), integrity]));
     const map = document.createElement('script');
     map.type = 'importmap';
-    map.textContent = JSON.stringify({ integrity });
+    map.textContent = JSON.stringify(embedded ? { imports } : { integrity });
     document.head.append(map);
     const modules = Object.create(null);
     for (const { file } of scripts) {
         try {
-            modules[file.path] = await import(urlFor(file.path));
+            modules[file.path] = await import(embedded ? imports['@mengine/' + file.path] : urlFor(file.path));
         } catch (error) {
             throw problem('ScriptInitFailed', 'scene_restore', String(error), {
                 script_entry: file.path, script_stack: error.stack,
@@ -196,8 +209,11 @@ async function preload(player, builder, selected, total, bindingsBytes) {
             builder.stage_file(file.path, bytes, file.bytes, file.blake3);
         } catch (error) { throw assetError(error, file); }
         if (/\.m?js$/i.test(file.path)) {
-            const digest = new Uint8Array(await crypto.subtle.digest('SHA-384', bytes));
-            scripts.push({ file, integrity: 'sha384-' + btoa(String.fromCharCode(...digest)) });
+            if (embedded) scripts.push({ file, bytes });
+            else {
+                const digest = new Uint8Array(await crypto.subtle.digest('SHA-384', bytes));
+                scripts.push({ file, integrity: 'sha384-' + btoa(String.fromCharCode(...digest)) });
+            }
         }
         verified += bytes.length;
         host.progress(verified, total);

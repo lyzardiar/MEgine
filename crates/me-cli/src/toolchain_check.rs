@@ -40,14 +40,16 @@ impl WebToolchain {
             name.to_str().is_some_and(|name| name.starts_with("libcore-") && name.ends_with(".rlib"))
         })) { return Err(no_target(lib)); }
 
-        let bindgen = env::var_os("ME_WASM_BINDGEN_BIN").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("wasm-bindgen"));
+        let target = env::var_os("CARGO_TARGET_DIR").map(|dir| root.join(dir)).unwrap_or_else(|| root.join("target"));
+        let bindgen = env::var_os("ME_WASM_BINDGEN_BIN").map(PathBuf::from).unwrap_or_else(|| {
+            let cached = target.join(TARGET).join("tools/wasm-bindgen-0.2.130").join(format!("wasm-bindgen{}", env::consts::EXE_SUFFIX));
+            if cached.is_file() { cached } else { PathBuf::from("wasm-bindgen") }
+        });
         let version = query(Command::new(&bindgen).arg("--version"))
             .map_err(|message| WebBuildError::new(4, "WasmBindgenCliMissing", message, "Install wasm-bindgen-cli 0.2.130 or set ME_WASM_BINDGEN_BIN."))?;
         if version != BINDGEN {
             return Err(WebBuildError::new(4, "WasmBindgenVersionMismatch", version, "Use wasm-bindgen-cli exactly 0.2.130."));
         }
-        // The target triple itself selects the physical Wasm subdirectory in the managed shared cache.
-        let target = env::var_os("CARGO_TARGET_DIR").map(|dir| root.join(dir)).unwrap_or_else(|| root.join("target"));
         Ok(Self { root, target, bindgen })
     }
 
