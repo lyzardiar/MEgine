@@ -1,6 +1,38 @@
 use super::*;
 
 #[test]
+fn gpu_profiler_growing_history_keeps_layout_slots_inert_until_filled() {
+    let mut state = fixture();
+    let build = |state: &EditorState, width| {
+        let mut tree = UiTree::new_reusing_layout();
+        tree.set_scale_factor(1.5);
+        let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle { gap: 0.0, width: Some(width), height: Some(100.0), ..Default::default() });
+        tree.set_root(root);
+        timeline(&mut tree, root, state, width, 100.0, 16.67);
+        tree.compute_layout(width, 100.0);
+        tree
+    };
+    let before = build(&state, 880.0);
+    state.tools.push_profiler_frame(ProfilerFrameSample::new(15, CpuStageTimes::first_stage(4.0), Default::default()));
+    let after = build(&state, 880.0);
+    assert_eq!(before.len(), after.len());
+    for lane in ["Cpu", "Gpu"] {
+        let plot = format!("Prof{lane}ChartPlot");
+        let slot = rect_for(&before, &format!("{plot}::slot_15"));
+        let x = slot.x + 0.5 * slot.width;
+        let y = slot.y + 0.5 * slot.height;
+        assert_eq!(before.get(before.hit_test(x, y).unwrap()).unwrap().name, plot);
+        assert_eq!(hover_name(&after, x, y), format!("Prof{lane}Bar_1"));
+        hit(&after, &format!("Prof{lane}Bar_15"), 3.0);
+        assert_eq!(rect_for(&before, &format!("Prof{lane}Bar_14")), rect_for(&after, &format!("Prof{lane}Bar_15")));
+    }
+    let narrow = build(&state, 38.0);
+    assert!(narrow.iter().all(|(_, node)| !node.name.contains("::slot_")));
+    assert!(find_named_rect(&narrow, "ProfCpuBar_5").is_none());
+    assert!(find_named_rect(&narrow, "ProfCpuBar_6").is_some());
+}
+
+#[test]
 fn gpu_profiler_timeline_uses_measured_sum_with_pass_fallback() {
     let app = crate::build_editor_app(true);
     let (bottom, top, untimed, culled) = ([0.1, 0.2, 0.3, 1.0], [0.4, 0.5, 0.6, 1.0], [0.7, 0.8, 0.9, 1.0], [0.2, 0.4, 0.6, 1.0]);

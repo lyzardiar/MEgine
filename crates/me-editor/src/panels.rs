@@ -17,7 +17,6 @@ use me_physics::{Collider3D, RigidBody3D};
 use me_render::{Camera3D, DirectionalLight, MeshRenderer, PointLight};
 use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::collections::HashMap;
 use std::path::Path;
 
 mod row_status;
@@ -71,22 +70,6 @@ fn section(tree: &mut UiTree, name: &str, h: f32) -> UiNodeId {
     )
 }
 
-struct HierNode {
-    name: String,
-    icon: char,
-    color: [f32; 4],
-    active: bool,
-    prefab: Option<(char, [f32; 4], [f32; 4], f32)>,
-    image_mask: bool,
-    badge: Option<(String, [f32; 4])>,
-    camera_follow_badge: bool,
-    font_issue: bool,
-    lighting_badges: crate::lighting_2d_panel::Badges,
-    group_badge: Option<(String, [u32; 3])>,
-    row_template: bool,
-    controls: Vec<(&'static str, [u32; 3])>,
-}
-
 fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState, w: f32, h: f32, show_fold_hdr: bool) -> UiNodeId {
     let sec = section(tree, "HierarchySection", h);
     let open = !show_fold_hdr || !state.fold_hierarchy;
@@ -121,7 +104,6 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     tree.add_child(sec, bar);
     let refs_h = crate::asset_db::scene_refs::toolbar(tree, sec, app, state, w);
 
-    let mut nodes: HashMap<Entity, HierNode> = HashMap::new();
     let raw_filter = state.hierarchy_search.trim();
     let hierarchy = hierarchy_order::rows(app, state);
     let entities = &hierarchy.entities;
@@ -132,55 +114,9 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
     let visible_entities = visible_rows.clone().filter_map(|(_, row)| row.entity);
     let has_entity_rows = visible_entities.clone().next().is_some();
     let next = flat.get(viewport.start.saturating_add(viewport.visible)).and_then(|row| row.entity);
-    let groups = GroupRows::collect(app, state, entities, visible_entities.clone(), next);
+    let groups = GroupRows::collect(app, state, entities, visible_entities, next);
     let layout = RowLayout::new(viewport.row_width);
     let row_templates = has_entity_rows.then(|| crate::inspector_virtual_list::templates(&app.world)).unwrap_or_default();
-    for e in visible_entities {
-        let name = hierarchy_search::entity_name(&app.world, e);
-        let active = groups.row(e).is_some_and(|row| row.active);
-        let cam = app.world.get::<Camera3D>(e);
-        let sun = app.world.get::<DirectionalLight>(e).is_some();
-        let pt = app.world.get::<PointLight>(e).is_some() || app.world.get::<me_render::SpotLight>(e).is_some();
-        let mesh = app.world.get::<MeshRenderer>(e);
-        let phys = app.world.get::<RigidBody3D>(e).is_some() || app.world.get::<Collider3D>(e).is_some();
-        let audio = app.world.get::<AudioSource>(e).is_some() || app.world.get::<AudioListener>(e).is_some();
-        let anim = app.world.get::<TimelinePlayer>(e).is_some();
-        let group = app.world.get::<me_render::SortingGroup>(e);
-        let sprite = app.world.get::<me_render::SpriteRenderer>(e);
-        let tilemap = app.world.get::<me_ecs::tilemap::Tilemap>(e).is_some();
-        let particle = app.world.get::<me_vfx::ParticleSystem2D>(e).is_some();
-        let (icon, color) = if cam.is_some() { (ic::VIDEO, pk::IC_CAMERA) }
-        else if let Some(light) = app.world.get::<me_render::Light2D>(e) {
-            let (glyph, mut color) = crate::lighting_2d_actions::light_icon(light.kind);
-            if !light.enabled { color[3] = 0.48; }
-            (glyph, color)
-        } else if let Some(icon) = canvas_icon(app, e) { icon }
-        else if sprite.is_some() { (ic::IMAGE, pk::IC_IMAGE) }
-        else if tilemap { (ic::LAYOUT_GRID, pk::IC_IMAGE) }
-        else if particle { (ic::SPARKLES, pk::IC_IMAGE) }
-        else if let Some(group) = group { (ic::LAYERS, if group.enabled { pk::IC_IMAGE } else { pk::MUTED }) }
-        else if sun { (ic::SUN, pk::IC_LIGHT) }
-        else if pt { (ic::LIGHTBULB, pk::IC_LIGHT) }
-        else if phys { (ic::PACKAGE, pk::IC_PHYSICS) }
-        else if audio { (ic::MUSIC, pk::IC_AUDIO) }
-        else if anim { (ic::ACTIVITY, pk::IC_ANIM) }
-        else if let Some(m) = mesh {
-            let g = match m.mesh_id { 0 => ic::BOX, 1 => ic::CIRCLE, 2 => ic::SQUARE, 3 => ic::SHAPES, 4 => ic::DATABASE, 5 => ic::MAXIMIZE_2, _ => ic::HEXAGON };
-            (g, pk::IC_MESH)
-        } else if app.world.get::<me_render::ShadowCaster2D>(e).is_some() { (ic::SQUARE, pk::IC_CANVAS) }
-        else { (ic::BOX, pk::IC_NODE) };
-        let badge = crate::inspector_skinned_3d::badge(app, state, e).or_else(|| crate::canvas_binding_ui::badge(&app.world, e))
-            .or_else(|| crate::canvas_nav_ui::badge(app, e).map(|(name, color)| (name.into(), color)));
-        let badge = badge.or_else(|| if let Some(sprite) = sprite {
-            let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };
-            Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
-        } else if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) { Some(("2D".into(), pk::DIM)) }
-        else { None });
-        let lighting_badges = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
-        let group_badge = app.world.get::<me_scene::CanvasGroup>(e).map(|group| crate::inspector_canvas_group::hierarchy_badge(*group, layout.width < 220.0));
-        let row_template = row_templates.contains(&e);
-        nodes.insert(e, HierNode { name, icon, color, active, prefab: crate::inspector_panel::prefab::hierarchy_mark(app, e), image_mask: app.world.get::<me_scene::UiMask>(e).is_some(), badge, lighting_badges, camera_follow_badge: crate::inspector_camera_follow_2d::has_badge(app, e), group_badge, row_template, font_issue: crate::inspector_font_ui::hierarchy_issue(app, e), controls: crate::inspector_canvas_controls::badges(&app.world, e).into_iter().chain(crate::inspector_standard_controls::badges(&app.world, e)).chain(crate::inspector_drag_drop::badges(&app.world, e)).chain(crate::inspector_2d::inspector_sprite_shape_2d::sprites::badge(app, state, e)).collect() });
-    }
 
     // Pointer range selection uses the order displayed by this UI tree.
     {
@@ -203,16 +139,15 @@ fn build_hierarchy_section(tree: &mut UiTree, app: &mut App, state: &EditorState
         format!("{} selected", state.selected_entities().len())
     } else { entities.len().to_string() };
 
+    let mut group = flat.get(viewport.start).and_then(|row| row.entity).and_then(|e| groups.row(e));
     for (index, entry) in visible_rows {
+        let next_group = flat.get(index + 1).and_then(|row| row.entity).and_then(|e| groups.row(e));
         let row = match entry.entity {
             None => build_scene_root_row(tree, state, &scene_label, &count_badge, viewport.row_width),
-            Some(e) => {
-                let Some(n) = nodes.get(&e) else { continue };
-                let next = flat.get(index + 1).and_then(|row| row.entity).and_then(|e| groups.row(e));
-                build_entity_row(tree, state, e, n, entry, index, focused_panel, app, layout, groups.row(e), next)
-            }
+            Some(e) => build_entity_row(tree, state, e, entry, index, focused_panel, app, layout, group, next_group, row_templates.contains(&e)),
         };
         tree.add_child(body, row);
+        group = next_group;
     }
     if entities.is_empty() && raw_filter.is_empty() {
         let empty = build_empty_hierarchy(tree, state, w);
@@ -296,7 +231,6 @@ fn build_entity_row(
     tree: &mut UiTree,
     state: &EditorState,
     e: Entity,
-    n: &HierNode,
     row: &hierarchy_order::Row,
     row_idx: usize,
     focused_panel: bool,
@@ -304,19 +238,23 @@ fn build_entity_row(
     layout: RowLayout,
     group: Option<&GroupRow>,
     next_group: Option<&GroupRow>,
+    row_template: bool,
 ) -> UiNodeId {
     let width = layout.width;
     let narrow = width < 220.0;
     let depth = row.depth;
     let bits = e.to_bits();
     let id = format!("EntityRow_{bits}");
+    let row_key = &id["EntityRow_".len()..];
     let hidden = state.hidden_entities.contains(&bits);
     let locked = state.locked_entities.contains(&bits);
     let selected = state.entity_selected(e);
     let renaming = state.focused_input == FocusedInput::HierarchyRename && state.rename_entity == Some(e);
-    let hovered_row = state.hovered == id || state.hovered == format!("HierVis_{bits}") || state.hovered == format!("HierLock_{bits}");
-    let has_drag_badge = !renaming && n.controls.iter().any(|(name, _)| matches!(*name, "DRAG" | "DROP"));
-    let gap = if narrow && has_drag_badge { layout.gap.min(2.0) } else { layout.gap };
+    let gutter_hover = state.hovered.strip_prefix("HierVis_").or_else(|| state.hovered.strip_prefix("HierLock_"));
+    let hovered_row = state.hovered == id || gutter_hover == Some(row_key);
+    let mut drag_badges = crate::inspector_drag_drop::badges(&app.world, e);
+    let first_drag_badge = if narrow && !renaming { drag_badges.next() } else { None };
+    let gap = if first_drag_badge.is_some() { layout.gap.min(2.0) } else { layout.gap };
 
     let (mut fill, bw, bc) = if let Some(color) = crate::state::audio::overlay::drop_color(state, &id) {
         (pk::SEL, 1.0, color)
@@ -337,18 +275,18 @@ fn build_entity_row(
     let gutter_style = UiStyle { width: Some(layout.gutter), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default() };
     if layout.width >= 200.0 || !locked {
         let vis_col = if hidden { pk::PINK } else if hovered_row { pk::MUTED } else { [0.0; 4] };
-        let vis = tree.spawn(format!("HierVis_{bits}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, gutter_style);
+        let vis = tree.spawn(format!("HierVis_{row_key}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, gutter_style);
         if vis_col[3] > 0.01 {
-            let i = kit::icon(tree, format!("HierVis_{bits}::ic"), ic::EYE, 11.0, vis_col);
+            let i = kit::icon(tree, format!("HierVis_{row_key}::ic"), ic::EYE, 11.0, vis_col);
             tree.add_child(vis, i);
         }
         tree.add_child(r, vis);
     }
     if layout.width >= 200.0 || locked {
         let lock_col = if locked { pk::WARN } else if hovered_row { pk::MUTED } else { [0.0; 4] };
-        let lck = tree.spawn(format!("HierLock_{bits}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, gutter_style);
+        let lck = tree.spawn(format!("HierLock_{row_key}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, gutter_style);
         if lock_col[3] > 0.01 {
-            let i = kit::icon(tree, format!("HierLock_{bits}::ic"), if locked { ic::LOCK } else { ic::LOCK_OPEN }, 11.0, lock_col);
+            let i = kit::icon(tree, format!("HierLock_{row_key}::ic"), if locked { ic::LOCK } else { ic::LOCK_OPEN }, 11.0, lock_col);
             tree.add_child(lck, i);
         }
         tree.add_child(r, lck);
@@ -364,11 +302,11 @@ fn build_entity_row(
         Some(ind)
     } else { None };
     if row.has_children {
-        let chev = tree.spawn(format!("Fold_Ent_{bits}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+        let chev = tree.spawn(format!("Fold_Ent_{row_key}"), WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
             width: Some(layout.chevron), height: Some(ROW_H), align_items: Some(Align::Center), justify: Some(Align::Center), flex_shrink: 0.0, ..Default::default()
         });
         let g = if state.collapsed_nodes.contains(&bits) { ic::CHEVRON_RIGHT } else { ic::CHEVRON_DOWN };
-        let ci = kit::icon(tree, format!("Fold_Ent_{bits}::ic"), g, 12.0, pk::TEXT);
+        let ci = kit::icon(tree, format!("Fold_Ent_{row_key}::ic"), g, 12.0, pk::TEXT);
         tree.add_child(chev, ci);
         tree.add_child(r, chev);
     } else {
@@ -377,15 +315,21 @@ fn build_entity_row(
     }
 
     let hi_sel = selected && focused_panel;
-    let dim = !n.active || hidden;
+    let active = group.is_some_and(|row| row.active);
+    let dim = !active || hidden;
+    let cam = app.world.get::<Camera3D>(e);
+    let sprite = app.world.get::<me_render::SpriteRenderer>(e);
     let lighten_blue = |c: [f32; 4]| [c[0] + (1.0 - c[0]) * 0.38, c[1] + (1.0 - c[1]) * 0.38, c[2] + (1.0 - c[2]) * 0.38, c[3]];
-    let (glyph, color, prefab_lbl, size) = match n.prefab {
+    let (glyph, color, prefab_lbl, size) = match crate::inspector_panel::prefab::hierarchy_mark(app, e) {
         Some((g, ic_c, lbl_c, sz)) => {
             let ic_c = if dim { [ic_c[0], ic_c[1], ic_c[2], ic_c[3] * 0.5] } else if hi_sel && ic_c == pk::PREFAB_BLUE { lighten_blue(ic_c) } else { ic_c };
             let lbl_c = if dim { pk::MUTED } else if hi_sel { lighten_blue(lbl_c) } else { lbl_c };
             (g, ic_c, Some(lbl_c), sz)
         }
-        None => (n.icon, if dim { pk::DIM } else if hi_sel { pk::WHITE } else { n.color }, None, 13.5),
+        None => {
+            let (glyph, color) = hierarchy_icon(app, e, cam, sprite);
+            (glyph, if dim { pk::DIM } else if hi_sel { pk::WHITE } else { color }, None, 13.5)
+        }
     };
     let icn = kit::icon(tree, format!("{id}::ic"), glyph, size, color);
     tree.add_child(r, icn);
@@ -401,7 +345,12 @@ fn build_entity_row(
         tree.add_child(r, inp);
     } else {
         let lbl_col = prefab_lbl.unwrap_or(if dim { pk::MUTED } else if hi_sel { pk::WHITE } else { pk::TEXT });
-        let t = kit::text_grow(tree, format!("{id}::lbl"), &n.name, 12.0, lbl_col, FontKind::Sans);
+        let fallback;
+        let name = if let Some(name) = app.world.get::<me_scene::SceneName>(e) { &name.0 } else {
+            fallback = hierarchy_search::entity_name(&app.world, e);
+            &fallback
+        };
+        let t = kit::text_grow(tree, format!("{id}::lbl"), name, 12.0, lbl_col, FontKind::Sans);
         tree.add_child(r, t);
         if let Some(field) = crate::asset_db::scene_refs::fields(state, e) {
             let field_width = (width * 0.32).min(130.0);
@@ -410,24 +359,70 @@ fn build_entity_row(
             return r;
         }
         let badges = row_status::strip(tree, &id, gap);
-        if let Some((name, colors)) = &n.group_badge { crate::inspector_canvas_controls::badge(tree, badges, &id, name, *colors); }
-        crate::localization_ui::hierarchy_badge(tree, badges, &id, &app.world, e, narrow);
-        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, badges, &id, name, colors); }
-        if n.image_mask { crate::inspector_2d::inspector_ui_mask::hierarchy_badge(tree, badges, &id, state, app, e, narrow); }
-        for &(name, colors) in n.controls.iter().filter(|(name, _)| *name != "Mask") { crate::inspector_canvas_controls::badge(tree, badges, &id, name, colors); }
-        if n.font_issue { crate::inspector_canvas_controls::badge(tree, badges, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
-        if n.camera_follow_badge { crate::inspector_camera_follow_2d::badge(tree, badges); }
-        let group_badge = group.is_some_and(GroupRow::has_badge);
-        if !group_badge || layout.width >= 260.0 { crate::lighting_2d_panel::draw_hierarchy_badges(tree, badges, &id, &n.lighting_badges); }
-        crate::inspector_virtual_list::badge(tree, badges, &id, &app.world, e, n.active, n.row_template, narrow);
-        if !group_badge && n.lighting_badges.iter().all(Option::is_none) && let Some((badge, color)) = &n.badge {
-            let badge = kit::text(tree, format!("{id}::badge"), badge, 10.5, *color, FontKind::Mono, None);
-            tree.add_child(badges, badge);
+        let world = &app.world;
+        if let Some(group) = world.get::<me_scene::CanvasGroup>(e) {
+            let (name, colors) = crate::inspector_canvas_group::hierarchy_badge(*group, narrow);
+            crate::inspector_canvas_controls::badge(tree, badges, &id, &name, colors);
         }
-        if let Some(group) = group { group.draw_badge(tree, badges, &id, state, n.active, hidden, layout, depth); }
+        crate::localization_ui::hierarchy_badge(tree, badges, &id, world, e, narrow);
+        let canvas_badges = crate::inspector_canvas_controls::badges(world, e);
+        for &(name, colors) in canvas_badges.iter().filter(|(name, _)| *name == "Mask") { crate::inspector_canvas_controls::badge(tree, badges, &id, name, colors); }
+        if world.get::<me_scene::UiMask>(e).is_some() { crate::inspector_2d::inspector_ui_mask::hierarchy_badge(tree, badges, &id, state, app, e, narrow); }
+        let controls = canvas_badges.into_iter().filter(|(name, _)| *name != "Mask")
+            .chain(crate::inspector_standard_controls::badges(world, e))
+            .chain(first_drag_badge).chain(drag_badges)
+            .chain(crate::inspector_2d::inspector_sprite_shape_2d::sprites::badge(app, state, e));
+        for (name, colors) in controls { crate::inspector_canvas_controls::badge(tree, badges, &id, name, colors); }
+        if crate::inspector_font_ui::hierarchy_issue(app, e) { crate::inspector_canvas_controls::badge(tree, badges, &id, "!Font", [0x3E1B20, 0xF04D58, 0xFF9EA5]); }
+        if crate::inspector_camera_follow_2d::has_badge(app, e) { crate::inspector_camera_follow_2d::badge(tree, badges); }
+        let group_badge = group.is_some_and(GroupRow::has_badge);
+        let has_lighting_badge = if !group_badge || width >= 260.0 {
+            let lighting = crate::lighting_2d_panel::hierarchy_badges(app, state, e, active);
+            crate::lighting_2d_panel::draw_hierarchy_badges(tree, badges, &id, &lighting);
+            lighting.iter().any(Option::is_some)
+        } else { false };
+        crate::inspector_virtual_list::badge(tree, badges, &id, world, e, active, row_template, narrow);
+        if !group_badge && !has_lighting_badge {
+            let badge = crate::inspector_skinned_3d::badge(app, state, e).or_else(|| crate::canvas_binding_ui::badge(world, e))
+                .or_else(|| crate::canvas_nav_ui::badge(app, e).map(|(name, color)| (name.into(), color)));
+            let badge = badge.or_else(|| if let Some(sprite) = sprite {
+                let layer = match sprite.sorting_layer.as_str() { "Background" => "BG", "Gameplay" => "GP", "Foreground" => "FG", "Overlay2D" => "OV", _ => "DF" };
+                Some((format!("{layer}:{}", sprite.order_in_layer), pk::DIM))
+            } else if cam.is_some_and(|cam| cam.projection == me_render::CameraProjection::Orthographic) { Some(("2D".into(), pk::DIM)) }
+            else { None });
+            if let Some((badge, color)) = badge {
+                let badge = kit::text(tree, format!("{id}::badge"), &badge, 10.5, color, FontKind::Mono, None);
+                tree.add_child(badges, badge);
+            }
+        }
+        if let Some(group) = group { group.draw_badge(tree, badges, &id, state, active, hidden, layout, depth); }
         row_status::fit(tree, r, badges, indent_node, width, &id);
     }
     r
+}
+
+fn hierarchy_icon(app: &App, e: Entity, cam: Option<&Camera3D>, sprite: Option<&me_render::SpriteRenderer>) -> (char, [f32; 4]) {
+    let world = &app.world;
+    if cam.is_some() { (ic::VIDEO, pk::IC_CAMERA) }
+    else if let Some(light) = world.get::<me_render::Light2D>(e) {
+        let (glyph, mut color) = crate::lighting_2d_actions::light_icon(light.kind);
+        if !light.enabled { color[3] = 0.48; }
+        (glyph, color)
+    } else if let Some(icon) = canvas_icon(app, e) { icon }
+    else if sprite.is_some() { (ic::IMAGE, pk::IC_IMAGE) }
+    else if world.get::<me_ecs::tilemap::Tilemap>(e).is_some() { (ic::LAYOUT_GRID, pk::IC_IMAGE) }
+    else if world.get::<me_vfx::ParticleSystem2D>(e).is_some() { (ic::SPARKLES, pk::IC_IMAGE) }
+    else if let Some(group) = world.get::<me_render::SortingGroup>(e) { (ic::LAYERS, if group.enabled { pk::IC_IMAGE } else { pk::MUTED }) }
+    else if world.get::<DirectionalLight>(e).is_some() { (ic::SUN, pk::IC_LIGHT) }
+    else if world.get::<PointLight>(e).is_some() || world.get::<me_render::SpotLight>(e).is_some() { (ic::LIGHTBULB, pk::IC_LIGHT) }
+    else if world.get::<RigidBody3D>(e).is_some() || world.get::<Collider3D>(e).is_some() { (ic::PACKAGE, pk::IC_PHYSICS) }
+    else if world.get::<AudioSource>(e).is_some() || world.get::<AudioListener>(e).is_some() { (ic::MUSIC, pk::IC_AUDIO) }
+    else if world.get::<TimelinePlayer>(e).is_some() { (ic::ACTIVITY, pk::IC_ANIM) }
+    else if let Some(m) = world.get::<MeshRenderer>(e) {
+        let g = match m.mesh_id { 0 => ic::BOX, 1 => ic::CIRCLE, 2 => ic::SQUARE, 3 => ic::SHAPES, 4 => ic::DATABASE, 5 => ic::MAXIMIZE_2, _ => ic::HEXAGON };
+        (g, pk::IC_MESH)
+    } else if world.get::<me_render::ShadowCaster2D>(e).is_some() { (ic::SQUARE, pk::IC_CANVAS) }
+    else { (ic::BOX, pk::IC_NODE) }
 }
 
 fn canvas_icon(app: &App, entity: Entity) -> Option<(char, [f32; 4])> {
