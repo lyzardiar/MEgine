@@ -1,4 +1,10 @@
 //! Shared header for the single-file Web export. The editor can inspect it without running project JavaScript.
+pub mod manifest;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod hdr;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod host;
+
 use std::path::{Path, PathBuf};
 #[cfg(any(windows, unix))]
 use std::io::{self, BufRead, BufReader, Read};

@@ -72,6 +72,15 @@ impl MemoryMount {
     }
 
     pub fn insert(&self, rel_path: &str, bytes: Vec<u8>) -> Result<(), VfsError> {
+        self.insert_bytes(rel_path, bytes)
+    }
+
+    /// Mounts already shared bytes without copying the payload.
+    pub fn insert_shared(&self, rel_path: &str, bytes: Arc<[u8]>) -> Result<(), VfsError> {
+        self.insert_bytes(rel_path, bytes)
+    }
+
+    fn insert_bytes(&self, rel_path: &str, bytes: impl Into<Arc<[u8]>> + AsRef<[u8]>) -> Result<(), VfsError> {
         let norm = normalize_virtual_path(rel_path)?;
         let now_ns = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -79,7 +88,7 @@ impl MemoryMount {
             .unwrap_or(0);
         let mut files = self.files.write();
         let modified_ns = files.get(&norm).map_or(now_ns, |(_, old)| now_ns.max(old.modified_ns.saturating_add(1)));
-        let stamp = FileStamp { modified_ns, len: bytes.len() as u64 };
+        let stamp = FileStamp { modified_ns, len: bytes.as_ref().len() as u64 };
         files.insert(norm, (bytes.into(), stamp));
         Ok(())
     }

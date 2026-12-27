@@ -1,7 +1,31 @@
-async function read(path) {
+function decodeHdr(bytes) {
+    const blockBytes = 8192 * 8;
+    if (!bytes.length || bytes.length % 8 !== 0) throw new Error('Invalid embedded HDR byte length');
+    const scratch = new Uint8Array(Math.min(blockBytes, bytes.length));
+    for (let start = 0; start < bytes.length; start += blockBytes) {
+        const end = Math.min(start + blockBytes, bytes.length);
+        const count = (end - start) / 8;
+        scratch.set(bytes.subarray(start, end));
+        for (let lane = 0; lane < 4; lane++) {
+            const plane = lane * count * 2;
+            let value = 0;
+            for (let index = 0; index < count; index++) {
+                value = (value + (scratch[plane + index] | (scratch[plane + count + index] << 8))) & 65535;
+                const offset = start + index * 8 + lane * 2;
+                bytes[offset] = value;
+                bytes[offset + 1] = value >>> 8;
+            }
+        }
+    }
+}
+
+async function read(path, signal) {
+    signal?.throwIfAborted();
     const entry = files.get(path);
     if (!entry) throw new Error('Missing embedded file ' + path);
-    const [compressed, data] = entry;
+    const [codec, data] = entry;
+    const hdr = codec === 'hdr-rgba16f-delta';
+    if (hdr ? !path.endsWith('.environment.rgba16f') : codec !== true && codec !== false) throw new Error('Invalid embedded file codec ' + path);
     let bytes;
     if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(data);
     else {
@@ -9,7 +33,7 @@ async function read(path) {
         bytes = new Uint8Array(raw.length);
         for (let i = 0; i < raw.length; ++i) bytes[i] = raw.charCodeAt(i);
     }
-    if (!compressed) return bytes;
+    if (codec === false) return bytes;
     // Stream views of the decoded buffer without copying it into a Blob.
     let offset = 0;
     const stream = new ReadableStream({
@@ -19,8 +43,10 @@ async function read(path) {
             offset = end;
             if (offset === bytes.length) controller.close();
         },
-    }).pipeThrough(new DecompressionStream('gzip'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+    }).pipeThrough(new DecompressionStream('gzip'), { signal });
+    const raw = new Uint8Array(await new Response(stream).arrayBuffer());
+    if (hdr) decodeHdr(raw);
+    return raw;
 }
 
 // Each mount owns its document, module graph, Wasm instance, input hooks and animation loop.
@@ -37,6 +63,7 @@ export function mount(container, options = {}) {
     let resolve, reject;
     const ready = new Promise((ok, fail) => { resolve = ok; reject = fail; });
     let stopped = false;
+    const lifetime = new AbortController();
     let url;
     function release() {
         if (url) URL.revokeObjectURL(url);
@@ -48,7 +75,7 @@ export function mount(container, options = {}) {
             const child = frame.contentWindow;
             const doc = frame.contentDocument;
             if (doc?.URL !== 'about:srcdoc') throw new Error('MEngine requires a same-origin srcdoc frame');
-            child.__MENGINE_SINGLE__ = { manifest, read, params: params.toString(), protocol: location.protocol };
+            child.__MENGINE_SINGLE__ = { manifest, read, params: params.toString(), protocol: location.protocol, signal: lifetime.signal };
             child.addEventListener('mengine:launch-report', function receive({ detail }) {
                 if (detail !== child.__MENGINE_LAUNCH_REPORT__ || detail.status === 'Booting') return;
                 child.removeEventListener('mengine:launch-report', receive);
@@ -58,7 +85,6 @@ export function mount(container, options = {}) {
             release();
             url = URL.createObjectURL(new Blob([runtime], { type: 'text/javascript' }));
             const script = doc.createElement('script');
-            script.type = 'module';
             script.src = url;
             script.onload = () => {
                 release();
@@ -66,7 +92,7 @@ export function mount(container, options = {}) {
             };
             script.onerror = () => {
                 release();
-                reject(new Error('MEngine host module failed to load. Check script-src for blob: support.'));
+                reject(new Error('MEngine host script failed to load. Check script-src for blob: support.'));
             };
             doc.body.append(script);
         } catch (error) {
@@ -77,6 +103,7 @@ export function mount(container, options = {}) {
     function destroy() {
         if (stopped) return;
         stopped = true;
+        lifetime.abort();
         frame.removeEventListener('load', start);
         frame.remove();
         release();

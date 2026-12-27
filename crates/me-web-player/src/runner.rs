@@ -260,7 +260,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
 }
 
 #[wasm_bindgen]
-pub fn verify_and_mount_deferred_file(path: &str, bytes: Vec<u8>, expected_bytes: f64, blake3: &str) -> Result<(), JsValue> {
+pub fn verify_and_mount_deferred_file(path: &str, bytes: js_sys::Uint8Array, expected_bytes: f64, blake3: &str) -> Result<(), JsValue> {
     if !expected_bytes.is_finite() || expected_bytes.fract() != 0.0 || expected_bytes < 0.0 || expected_bytes > 9_007_199_254_740_991.0 {
         return Err(BootFailure::new("AssetIntegrityMismatch", "asset_preload", "Invalid byte count").asset(path).into_js());
     }
@@ -268,7 +268,7 @@ pub fn verify_and_mount_deferred_file(path: &str, bytes: Vec<u8>, expected_bytes
         let active = active.borrow();
         let runner = active.as_ref().ok_or_else(|| JsValue::from_str("Web Player has not started"))?;
         let mut runner = runner.borrow_mut();
-        runner.bundle.verify_and_mount_deferred_file(path, bytes, expected_bytes as u64, blake3).map_err(JsValue::from)?;
+        runner.bundle.verify_and_mount_deferred_js(path, &bytes, expected_bytes as u64, blake3).map_err(JsValue::from)?;
         runner.frame.mounted_mesh_file(path);
         Ok(())
     })

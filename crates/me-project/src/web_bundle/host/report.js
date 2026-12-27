@@ -139,11 +139,10 @@
     }
     if (embedded) return;
     const script = document.createElement('script');
-    script.type = 'module';
     script.src = './mengine-web-host.js';
     script.addEventListener('error', () => publish({
         status: 'Failed', boot_stage: 'wasm_init', error_code: 'DeviceRequestFailed',
-        message: '无法加载浏览器宿主模块', error_detail: { gpu_reason: 'Host module load failed', url: script.src },
+        message: '无法加载浏览器宿主脚本', error_detail: { gpu_reason: 'Host module load failed', url: script.src },
     }));
     document.body.append(script);
 })();

@@ -75,7 +75,7 @@ async function fetchFile(file, signal) {
     let bytes;
     try {
         if (embedded) {
-            bytes = await embedded.read(file.path);
+            bytes = await embedded.read(file.path, signal);
             if (file.path === wasmPath) type = 'application/wasm';
         } else {
             const response = await fetch(url, { signal, cache: 'no-cache', redirect: 'error' });
@@ -96,24 +96,37 @@ async function fetchFile(file, signal) {
     return { bytes, type };
 }
 
-async function pool(files, limit, visit) {
+async function pool(files, limit, visit, lifetime) {
     const abort = new AbortController();
-    let next = 0;
+    const cancel = () => abort.abort(lifetime.reason);
+    if (lifetime.aborted) cancel();
+    else lifetime.addEventListener('abort', cancel, { once: true });
+    const active = new Set();
+    // Keep directory fetch concurrency unchanged. Embedded reads allocate their full output.
+    const byteBudget = embedded ? 64 * 1024 * 1024 : Infinity;
+    let inFlightBytes = 0;
     let failure;
-    await Promise.all(Array.from({ length: Math.min(limit, files.length) }, async () => {
-        while (!abort.signal.aborted && next < files.length) {
-            const file = files[next++];
-            try {
-                await visit(file, abort.signal);
-            } catch (error) {
-                if (!abort.signal.aborted) {
-                    failure = error;
-                    abort.abort();
-                }
-            }
+    for (const file of files) {
+        // A single oversized file still needs to load. Wait for the other reads to finish first.
+        while (!abort.signal.aborted && active.size && (active.size >= limit || inFlightBytes + file.bytes > byteBudget)) {
+            await Promise.race(active);
         }
-    }));
-    if (abort.signal.aborted) throw failure;
+        if (abort.signal.aborted) break;
+        inFlightBytes += file.bytes;
+        const task = Promise.resolve().then(() => visit(file, abort.signal)).catch((error) => {
+            if (!abort.signal.aborted) {
+                failure = error;
+                abort.abort();
+            }
+        }).finally(() => {
+            active.delete(task);
+            inFlightBytes -= file.bytes;
+        });
+        active.add(task);
+    }
+    await Promise.all(active);
+    lifetime.removeEventListener('abort', cancel);
+    if (abort.signal.aborted) throw failure ?? abort.signal.reason;
 }
 
 function assetError(error, file) {
@@ -121,33 +134,36 @@ function assetError(error, file) {
     return problem(error?.error_code ?? error?.code ?? 'AssetIntegrityMismatch', 'asset_preload', error?.message ?? String(error), detail);
 }
 
-async function binding(files) {
-    const abort = new AbortController();
-    try {
-        const [js, wasm] = await Promise.all([
-            fetchFile(files.get(jsPath), abort.signal), fetchFile(files.get(wasmPath), abort.signal),
-        ]);
-        if (wasm.type?.split(';')[0].trim() !== 'application/wasm') {
-            console.warn('[MEngine] Wasm MIME differs from application/wasm; using downloaded bytes.');
-        }
-        const moduleUrl = URL.createObjectURL(new Blob([js.bytes], { type: 'text/javascript' }));
-        let player;
-        try {
-            player = await import(moduleUrl);
-            await player.default({ module_or_path: wasm.bytes });
-        } finally {
-            URL.revokeObjectURL(moduleUrl);
-        }
-        for (const [path, file] of [[jsPath, js], [wasmPath, wasm]]) {
-            const entry = files.get(path);
-            try {
-                if (player.verify_raw_blake3(file.bytes, entry.blake3) === false) throw new Error('BLAKE3 mismatch');
-            } catch (error) { throw assetError(error, entry); }
-        }
-        return player;
-    } finally {
-        abort.abort();
+function releaseUrl(urls, url) {
+    if (urls.delete(url)) URL.revokeObjectURL(url);
+}
+
+async function binding(files, prefetched, urls, signal) {
+    const js = prefetched.get(jsPath);
+    const wasm = prefetched.get(wasmPath);
+    prefetched.delete(jsPath);
+    prefetched.delete(wasmPath);
+    if (wasm.type?.split(';')[0].trim() !== 'application/wasm') {
+        console.warn('[MEngine] Wasm MIME differs from application/wasm; using downloaded bytes.');
     }
+    const moduleUrl = URL.createObjectURL(new Blob([js.bytes], { type: 'text/javascript' }));
+    urls.add(moduleUrl);
+    let player;
+    try {
+        player = await import(moduleUrl);
+        signal.throwIfAborted();
+        await player.default({ module_or_path: wasm.bytes });
+        signal.throwIfAborted();
+    } finally {
+        releaseUrl(urls, moduleUrl);
+    }
+    for (const [path, file] of [[jsPath, js], [wasmPath, wasm]]) {
+        const entry = files.get(path);
+        try {
+            if (player.verify_raw_blake3(file.bytes, entry.blake3) === false) throw new Error('BLAKE3 mismatch');
+        } catch (error) { throw assetError(error, entry); }
+    }
+    return player;
 }
 
 function uint(name, fallback) {
@@ -173,22 +189,41 @@ function bootOptions() {
     };
 }
 
-async function prelink(scripts) {
-    if (scripts.length === 0) return Object.create(null);
-    // Register the complete graph before importing its first member, including cyclic and lazy imports.
-    // Blob module URLs stay valid for the lifetime of the embedded document.
-    const imports = embedded && Object.fromEntries(scripts.map(({ file, bytes }) => [
-        '@mengine/' + file.path, URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' })),
-    ]));
-    const integrity = !embedded && Object.fromEntries(scripts.map(({ file, integrity }) => [urlFor(file.path), integrity]));
+async function registerScripts(scripts, prefetched, urls, signal) {
+    const targets = Object.create(null);
+    if (scripts.length === 0) return targets;
+    const entries = Object.create(null);
+    for (const file of scripts) {
+        signal.throwIfAborted();
+        const { bytes } = prefetched.get(file.path);
+        if (embedded) {
+            const url = URL.createObjectURL(new Blob([bytes], { type: 'text/javascript' }));
+            urls.add(url);
+            entries['@mengine/' + file.path] = url;
+            targets[file.path] = url;
+        } else {
+            const url = urlFor(file.path);
+            const digest = new Uint8Array(await crypto.subtle.digest('SHA-384', bytes));
+            entries[url] = 'sha384-' + btoa(String.fromCharCode(...digest));
+            targets[file.path] = url;
+        }
+    }
+    signal.throwIfAborted();
+    // Chromium 113 locks import maps when the document begins any module load.
+    // Register the full graph in this classic script before importing the Wasm bindings.
     const map = document.createElement('script');
     map.type = 'importmap';
-    map.textContent = JSON.stringify(embedded ? { imports } : { integrity });
+    map.textContent = JSON.stringify(embedded ? { imports: entries } : { integrity: entries });
     document.head.append(map);
+    return targets;
+}
+
+async function importScripts(scripts, targets, signal) {
     const modules = Object.create(null);
-    for (const { file } of scripts) {
+    for (const file of scripts) {
+        signal.throwIfAborted();
         try {
-            modules[file.path] = await import(embedded ? imports['@mengine/' + file.path] : urlFor(file.path));
+            modules[file.path] = await import(targets[file.path]);
         } catch (error) {
             throw problem('ScriptInitFailed', 'scene_restore', String(error), {
                 script_entry: file.path, script_stack: error.stack,
@@ -198,32 +233,41 @@ async function prelink(scripts) {
     return modules;
 }
 
-async function preload(player, builder, selected, total, bindingsBytes) {
+async function preload(builder, selected, prefetched, total, bindingsBytes, lifetime) {
     let verified = bindingsBytes;
-    const scripts = [];
     host.progress(verified, total);
     await pool(selected, 8, async (file, signal) => {
-        const { bytes } = await fetchFile(file, signal);
+        const { bytes } = prefetched.get(file.path) ?? await fetchFile(file, signal);
+        prefetched.delete(file.path);
         if (signal.aborted) return;
         try {
             builder.stage_file(file.path, bytes, file.bytes, file.blake3);
         } catch (error) { throw assetError(error, file); }
-        if (/\.m?js$/i.test(file.path)) {
-            if (embedded) scripts.push({ file, bytes });
-            else {
-                const digest = new Uint8Array(await crypto.subtle.digest('SHA-384', bytes));
-                scripts.push({ file, integrity: 'sha384-' + btoa(String.fromCharCode(...digest)) });
-            }
-        }
         verified += bytes.length;
         host.progress(verified, total);
-    });
-    return scripts.sort((a, b) => (a.file.path > b.file.path) - (a.file.path < b.file.path));
+    }, lifetime);
 }
 
 async function boot() {
     let stage = 'preflight';
     let builder;
+    const lifetime = new AbortController();
+    const { signal } = lifetime;
+    const urls = new Set();
+    let stop;
+    const dispose = () => {
+        if (signal.aborted) return;
+        lifetime.abort();
+        for (const url of urls) releaseUrl(urls, url);
+        embedded?.signal.removeEventListener('abort', dispose);
+        removeEventListener('pagehide', onPageHide);
+        stop?.();
+        stop = undefined;
+    };
+    const onPageHide = ({ persisted }) => { if (!persisted) dispose(); };
+    if (embedded?.signal.aborted) return;
+    embedded?.signal.addEventListener('abort', dispose, { once: true });
+    addEventListener('pagehide', onPageHide);
     const progress = (value) => { stage = value; host.publish({ boot_stage: stage }); };
     try {
         const options = bootOptions();
@@ -248,19 +292,31 @@ async function boot() {
         }
 
         progress('wasm_init');
-        const player = await binding(files);
+        const selected = manifest.files.filter((file) => file.vfs && (file.required || extraPaths.has(file.path)));
+        const scripts = selected.filter((file) => /\.m?js$/i.test(file.path))
+            .sort((a, b) => (a.path > b.path) - (a.path < b.path));
+        const bindings = [files.get(jsPath), files.get(wasmPath)];
+        const prefetched = new Map();
+        await pool([...bindings, ...scripts], 8, async (file, signal) => {
+            prefetched.set(file.path, await fetchFile(file, signal));
+        }, signal);
+        const targets = await registerScripts(scripts, prefetched, urls, signal);
+        const player = await binding(files, prefetched, urls, signal);
+        signal.throwIfAborted();
+        stop = player.stop_web_player;
         builder = new player.WebBundleBuilder(text);
         progress('asset_preload');
-        const selected = manifest.files.filter((file) => file.vfs && (file.required || extraPaths.has(file.path)));
-        const bindingsBytes = files.get(jsPath).bytes + files.get(wasmPath).bytes;
-        const scripts = await preload(player, builder, selected, bindingsBytes + selected.reduce((sum, file) => sum + file.bytes, 0), bindingsBytes);
+        const bindingsBytes = bindings.reduce((sum, file) => sum + file.bytes, 0);
+        await preload(builder, selected, prefetched, bindingsBytes + selected.reduce((sum, file) => sum + file.bytes, 0), bindingsBytes, signal);
         progress('scene_restore');
-        const modules = await prelink(scripts);
+        const modules = await importScripts(scripts, targets, signal);
+        signal.throwIfAborted();
         progress('first_frame');
         const canvas = document.getElementById('me-canvas');
         const starting = player.boot_web_player(builder, modules, canvas, options);
         builder = undefined; // The Wasm entry takes ownership of the builder.
         const ready = await starting;
+        signal.throwIfAborted();
         if (ready?.status !== 'Ready' || ready.boot_stage !== 'running' || !Number.isSafeInteger(ready.rendered_frames)
             || ready.rendered_frames < 1 || ready.session_id !== options.session_id || ready.build_id !== manifest.build_id) {
             throw new Error('Wasm returned no matching presentation receipt');
@@ -273,15 +329,21 @@ async function boot() {
         void pool(deferred, 2, async (file, signal) => {
             try {
                 const { bytes } = await fetchFile(file, signal);
+                if (signal.aborted) return;
                 player.verify_and_mount_deferred_file(file.path, bytes, file.bytes, file.blake3);
                 host.deferred(++complete, deferred.length);
             } catch (error) {
-                console.warn('[MEngine] Deferred asset ' + file.path, error);
+                if (!signal.aborted) console.warn('[MEngine] Deferred asset ' + file.path, error);
             }
+        }, signal).catch((error) => {
+            if (!signal.aborted) console.warn('[MEngine] Deferred assets', error);
         });
     } catch (error) {
         // Free the incomplete mount only while it is owned by the browser host.
+        const disposed = signal.aborted;
+        dispose();
         builder?.free();
+        if (disposed) return;
         const detail = { ...(error?.error_detail ?? { gpu_reason: String(error) }) };
         if (!detail.url && validPath(detail.asset_path)) detail.url = urlFor(detail.asset_path);
         host.publish({

@@ -26,7 +26,20 @@ fn manifest() -> WebManifest {
         schema_version: 1, project_name: "Font Acceptance".into(), engine_version: "2.0.0-alpha.0".into(),
         build_id: "web-wasm-debug-aabbccddeeff0011".into(), target: "web-wasm".into(), graphics_api: "webgpu".into(),
         startup_scene: STARTUP.into(), startup_build_index: Some(0), script_entry: None, total_bytes: files.iter().map(|file| file.bytes).sum(),
-        required_bytes: files.iter().filter(|file| file.required).map(|file| file.bytes).sum(), scenes, files,
+        required_bytes: files.iter().filter(|file| file.required).map(|file| file.bytes).sum(), scenes, files, font_payload: Default::default(),
+    }
+}
+
+#[test]
+fn font_payload_requires_a_matching_startup_file() {
+    let mut value = manifest();
+    let hash = value.file(STARTUP).unwrap().blake3.clone();
+    value.font_payload.insert(STARTUP.into(), hash.clone());
+    assert!(WebBundleBuilder::new(&serde_json::to_string(&value).unwrap()).is_ok());
+    for name in ["fonts/missing.ttf", DEFERRED, STARTUP] {
+        value.font_payload.clear();
+        value.font_payload.insert(name.into(), if name == STARTUP { "0".repeat(64) } else { hash.clone() });
+        assert!(WebBundleBuilder::new(&serde_json::to_string(&value).unwrap()).is_err(), "{name}");
     }
 }
 
@@ -120,6 +133,28 @@ fn complete_bundle_and_deferred_assets_use_same_mount_without_host_modules() {
     let required = asset(STARTUP);
     assert!(bundle.verify_and_mount_deferred_file(STARTUP, required.to_vec(), required.len() as u64, blake3::hash(required).to_hex().as_str()).is_err());
     assert_eq!(vfs.read_bytes(STARTUP).unwrap(), required);
+}
+
+#[test]
+fn preallocated_payload_is_mounted_without_copy_and_failed_replacement_keeps_it() {
+    let mut builder = builder();
+    required_except(&mut builder, STARTUP);
+    let startup: Arc<[u8]> = asset(STARTUP).into();
+    let hash = blake3::hash(&startup).to_hex();
+    builder.stage_bytes(STARTUP, |file| verify_and_share(file, startup.clone(), Some(startup.len() as u64), hash.as_str())).unwrap();
+    let bundle = builder.finish().unwrap();
+    assert!(Arc::ptr_eq(&startup, &bundle.mount().read_shared_bytes(STARTUP).unwrap()));
+
+    let deferred: Arc<[u8]> = asset(DEFERRED).into();
+    let hash = blake3::hash(&deferred).to_hex();
+    let len = Some(deferred.len() as u64);
+    bundle.mount_deferred_bytes(DEFERRED, |file| verify_and_share(file, deferred.clone(), len, hash.as_str())).unwrap();
+    let stamp = bundle.mount().stamp(DEFERRED).unwrap();
+    let bad: Arc<[u8]> = vec![0; deferred.len()].into();
+    let error = bundle.mount_deferred_bytes(DEFERRED, |file| verify_and_share(file, bad, len, hash.as_str())).unwrap_err();
+    assert_error(&error, "AssetIntegrityMismatch", Some(DEFERRED));
+    assert!(Arc::ptr_eq(&deferred, &bundle.mount().read_shared_bytes(DEFERRED).unwrap()));
+    assert_eq!(stamp, bundle.mount().stamp(DEFERRED).unwrap());
 }
 
 #[test]

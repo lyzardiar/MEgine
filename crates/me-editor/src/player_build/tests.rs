@@ -246,76 +246,112 @@ fn output_is_disjoint_and_each_job_reserves_a_new_directory() {
     assert!(!second.join("Player").exists());
 }
 
+fn web_fixture(expected: &[ProjectSceneEntry]) -> (serde_json::Value, std::collections::BTreeMap<String, Vec<u8>>) {
+    let mut app = crate::build_editor_app(true);
+    let mut payloads = std::collections::BTreeMap::from([
+        ("pkg/me_web_player.js".to_owned(), b"export class WebBundleBuilder {}\nexport function boot_web_player() { return Promise.resolve(); }\n".to_vec()),
+        ("pkg/me_web_player_bg.wasm".to_owned(), b"\0asm\x01\0\0\0\0\x02\x01x".to_vec()),
+        ("scripts/主.js".to_owned(), b"export const value = 1;\n".to_vec()),
+    ]);
+    let scenes: Vec<_> = expected.iter().enumerate().map(|(index, row)| {
+        let path = row.path.replace(".ron", ".bin");
+        let doc = me_scene::capture_scene_document(&mut app.world, &row.path);
+        let bytes = payloads.entry(path.clone()).or_insert_with(|| me_scene::format::encode_scene_bin(&doc).unwrap());
+        json!({"build_index":index,"guid":row.guid.to_string(),"short_name":row.path,"source_path":row.path,
+            "bundle_path":path,"bytes":bytes.len(),"blake3":blake3::hash(bytes).to_hex().as_str()})
+    }).collect();
+    let files: Vec<_> = payloads.iter().map(|(path, bytes)| json!({"path":path,"required":true,"vfs":!path.starts_with("pkg/"),
+        "bytes":bytes.len(),"blake3":blake3::hash(bytes).to_hex().as_str()})).collect();
+    let count: usize = payloads.values().map(Vec::len).sum();
+    (json!({"schema_version":1,"project_name":"Test","engine_version":"2","graphics_api":"webgpu","target":"web-wasm",
+        "build_id":"web-wasm-debug-abc","startup_scene":scenes[0]["bundle_path"],"startup_build_index":0,"scenes":scenes,
+        "total_bytes":count,"required_bytes":count,"script_entry":"scripts/主.js","files":files}), payloads)
+}
+
 #[test]
 fn web_verification_requires_ordered_scenes_profile_and_real_player_files() {
+    use me_project::web_bundle::host;
     let tmp = staging();
     let root = tmp.path();
     let expected = [scene("scenes/B.mscene.ron"), scene("scenes/A.mscene.ron")];
-    fs::create_dir(root.join("scenes")).unwrap();
-    fs::create_dir(root.join("pkg")).unwrap();
-    let scenes: Vec<_> = expected.iter().enumerate().map(|(i, row)| {
-        let bundle = row.path.replace(".ron", ".bin");
-        fs::write(root.join(&bundle), b"scene").unwrap();
-        json!({"build_index": i, "guid": row.guid.to_string(), "source_path": row.path, "bundle_path": bundle})
-    }).collect();
-    let mut manifest = json!({"target":"web-wasm","build_id":"web-wasm-debug-abc","startup_scene":"scenes/B.mscene.bin","startup_build_index":0,"scenes":scenes});
+    let (mut manifest, payloads) = web_fixture(&expected);
     let write = |value: &serde_json::Value| fs::write(root.join("mengine-web-manifest.json"), value.to_string()).unwrap();
     let verify = |dev| package::verify(root, BuildTarget::WebWasm, dev, false, &expected);
     write(&manifest);
     assert!(verify(true).is_err());
-    for relative in ["index.html", "mengine-web-host.js", "pkg/me_web_player.js"] {
-        fs::write(root.join(relative), b"fixture").unwrap();
+    for (path, data) in payloads {
+        let dest = root.join(path);
+        fs::create_dir_all(dest.parent().unwrap()).unwrap();
+        fs::write(dest, data).unwrap();
     }
-    fs::write(root.join("pkg/me_web_player_bg.wasm"), b"\0asm\x01\0\0\0").unwrap();
+    fs::write(root.join("index.html"), host::directory_html()).unwrap();
+    fs::write(root.join("mengine-web-host.js"), host::SCRIPT).unwrap();
     assert_eq!(verify(true).unwrap(), root.join("index.html").canonicalize().unwrap());
     assert!(verify(false).is_err());
     manifest["scenes"].as_array_mut().unwrap().reverse();
     write(&manifest);
     assert!(verify(true).is_err());
+    manifest["scenes"].as_array_mut().unwrap().reverse();
+    write(&manifest);
+    fs::write(root.join("scripts/主.js"), "changed").unwrap();
+    assert!(verify(true).unwrap_err().contains("scripts/主.js"));
 }
 
 #[test]
 fn web_single_js_verifies_digest_manifest_scenes_and_embedded_entries() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    use me_project::web_bundle::{self, host};
+    use std::io::Write;
     let tmp = staging();
     let root = tmp.path().canonicalize().unwrap();
     let expected = [scene("scenes/开始.mscene.ron"), scene("scenes/Next.mscene.ron")];
-    let scenes: Vec<_> = expected.iter().enumerate().map(|(index, row)| json!({
-        "build_index": index, "guid": row.guid.to_string(), "source_path": row.path, "bundle_path": row.path.replace(".ron", ".bin"),
-    })).collect();
-    let files = ["pkg/me_web_player.js", "pkg/me_web_player_bg.wasm", "scenes/开始.mscene.bin", "scenes/Next.mscene.bin", "scripts/主.js"]
-        .map(|path| json!({"path":path,"bytes":16}));
-    let mut manifest = json!({"target":"web-wasm","build_id":"web-wasm-debug-abc","startup_scene":"scenes/开始.mscene.bin",
-        "startup_build_index":0,"scenes":scenes,"script_entry":"scripts\\主.js","files":files});
+    let (manifest, payloads) = web_fixture(&expected);
+    let mut module = host::single_preamble(serde_json::to_string).unwrap();
+    for (path, raw) in &payloads {
+        let gzip = path.ends_with(".bin");
+        let data = if gzip {
+            let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            encoder.write_all(raw).unwrap();
+            STANDARD.encode(encoder.finish().unwrap())
+        } else { STANDARD.encode(raw) };
+        module.push_str(&format!("{},\n", json!([path, [gzip, data]])));
+    }
+    module.push_str("]);\n");
+    module.push_str(host::LOADER);
     let path = root.join("game.js");
-    let write = |literal: &str| {
-        let mut source = me_project::web_bundle::begin(literal);
-        source.push_str("export {};\n");
-        me_project::web_bundle::seal(&mut source);
+    let write = |literal: &str, body: &str| {
+        let mut source = web_bundle::begin(literal);
+        source.push_str(body);
+        web_bundle::seal(&mut source);
         fs::write(&path, source).unwrap();
     };
-    let write_manifest = |manifest: &serde_json::Value| write(&serde_json::to_string(&manifest.to_string()).unwrap());
+    let literal = |manifest: &serde_json::Value| serde_json::to_string(&manifest.to_string()).unwrap();
     let verify = |dev| package::verify(&root, BuildTarget::WebWasm, dev, true, &expected);
     assert!(verify(true).is_err());
-    write(&manifest.to_string());
+    write(&manifest.to_string(), &module);
     assert!(verify(true).unwrap_err().contains("manifest literal"));
-    write_manifest(&manifest);
+    for invalid in ["export {};\n".into(), module.replace(host::LOADER, "export function mount() {}\n"),
+        module.replace(&host::single_preamble(serde_json::to_string).unwrap(), "const html = \"\";\nconst runtime = \"boot_web_player()\";\nconst files = new Map([\n"),
+        module.replacen(&STANDARD.encode(&payloads["pkg/me_web_player.js"]), &STANDARD.encode(b"different"), 1),
+        module.replace("pkg/me_web_player_bg.wasm", "missing.wasm"), module.replacen("[true,", "[\"unknown\",", 1)] {
+        write(&literal(&manifest), &invalid);
+        assert!(verify(true).is_err());
+    }
+    for (pointer, value) in [("/schema_version", json!(2)), ("/graphics_api", json!("webgl")), ("/files/0/required", json!(false)),
+        ("/files/0/vfs", json!(true)), ("/total_bytes", json!(0)), ("/scenes/0/bytes", json!(8)),
+        ("/startup_scene", json!("scenes/Next.mscene.bin")), ("/script_entry", json!("scripts\\主.js"))] {
+        let mut bad = manifest.clone();
+        *bad.pointer_mut(pointer).unwrap() = value;
+        write(&literal(&bad), &module);
+        assert!(verify(true).is_err(), "{pointer}");
+    }
+    write(&literal(&manifest), &module);
     assert_eq!(verify(true).unwrap(), path);
     assert!(verify(false).unwrap_err().contains("profile"));
     assert!(package::verify(&root, BuildTarget::WebWasm, true, false, &expected).is_err());
     fs::write(root.join("unexpected.js"), b"extra").unwrap();
     assert!(verify(true).unwrap_err().contains("extra artifact"));
     fs::remove_file(root.join("unexpected.js")).unwrap();
-    manifest["scenes"].as_array_mut().unwrap().reverse();
-    write_manifest(&manifest);
-    assert!(verify(true).unwrap_err().contains("scene 0"));
-    manifest["scenes"].as_array_mut().unwrap().reverse();
-    manifest["startup_scene"] = "scenes/Next.mscene.bin".into();
-    write_manifest(&manifest);
-    assert!(verify(true).unwrap_err().contains("startup scene"));
-    manifest["startup_scene"] = "scenes/开始.mscene.bin".into();
-    manifest["files"].as_array_mut().unwrap().retain(|file| file["path"] != "pkg/me_web_player_bg.wasm");
-    write_manifest(&manifest);
-    assert!(verify(true).unwrap_err().contains("pkg/me_web_player_bg.wasm"));
     let mut bytes = fs::read(&path).unwrap();
     bytes.push(b' ');
     fs::write(&path, bytes).unwrap();

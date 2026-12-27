@@ -167,9 +167,9 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         mixer.stage(stage).map_err(WebBuildError::io)?;
         crate::build_cmd::stage_input_actions(&root, stage).map_err(WebBuildError::io)?;
         if !options.single_js {
-            let html = include_str!("web_host/index.html").replace("/* ME_WEB_REPORT */", include_str!("web_host/report.js"));
+            let html = me_project::web_bundle::host::directory_html();
             fs::write(stage.join("index.html"), html).map_err(WebBuildError::io)?;
-            fs::write(stage.join("mengine-web-host.js"), include_str!("web_host/host.js")).map_err(WebBuildError::io)?;
+            fs::write(stage.join("mengine-web-host.js"), me_project::web_bundle::host::SCRIPT).map_err(WebBuildError::io)?;
         }
         let maps = mesh_textures.stage(&root, stage).map_err(WebBuildError::io)?;
         if let Some(path) = maps.keys().find(|path| path.starts_with("pkg/")) {

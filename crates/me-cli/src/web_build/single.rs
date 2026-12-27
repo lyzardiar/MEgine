@@ -4,14 +4,7 @@ use crate::toolchain_check::BINDINGS_WASM;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::GzEncoder};
 use me_project::{ProjectError, StagingDir, web_bundle};
-use serde::Deserialize;
 use std::{fs, io::{self, Write}, path::{Path, PathBuf}};
-
-#[derive(Deserialize)]
-struct Index { files: Vec<Entry> }
-
-#[derive(Deserialize)]
-struct Entry { path: String, bytes: u64, blake3: String }
 
 pub(super) fn revision(path: &Path) -> io::Result<Option<blake3::Hash>> {
     match web_bundle::inspect(path) {
@@ -38,13 +31,10 @@ pub(super) fn publish<T>(output: &Path, previous: Option<blake3::Hash>, profile:
 }
 
 fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebBuildError> {
-    let index: Index = serde_json::from_str(manifest).map_err(WebBuildError::io)?;
+    let index = web_bundle::manifest::WebManifest::checked(serde_json::from_str(manifest)).map_err(WebBuildError::io)?;
     let quote = |s: &str| serde_json::to_string(s).map_err(WebBuildError::io);
     let mut js = web_bundle::begin(&quote(manifest)?);
-    let html = include_str!("../web_host/index.html");
-    let (head, _) = html.split_once("<script>").expect("Web report bootstrap");
-    let runtime = concat!(include_str!("../web_host/report.js"), "\nif (window.__MENGINE_LAUNCH_REPORT__.status === 'Booting') {\n", include_str!("../web_host/host.js"), "\n}\n");
-    js.push_str(&format!("const html = {};\nconst runtime = {};\nconst files = new Map([\n", quote(&format!("{head}</body></html>"))?, quote(runtime)?));
+    js.push_str(&web_bundle::host::single_preamble(quote)?);
     for file in index.files {
         let relative = me_project::relative_path(Path::new(&file.path)).map_err(WebBuildError::io)?;
         let path = crate::font_pack::regular_source(stage, &relative)?.ok_or_else(|| WebBuildError::io(format!("missing staged asset {}", file.path)))?;
@@ -53,20 +43,32 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
             return Err(WebBuildError::io(format!("staged asset changed: {}", file.path)));
         }
         // Independent streams keep deferred scenes compressed until the player asks for them.
-        let mut gzip = Vec::new();
-        if raw.len() >= 512 {
+        let gzip = if raw.len() >= 512 {
             let compression = if profile == Profile::Release && file.path == BINDINGS_WASM { Compression::default() } else { Compression::fast() };
-            let mut encoder = GzEncoder::new(&mut gzip, compression);
-            encoder.write_all(&raw).map_err(WebBuildError::io)?;
-            encoder.finish().map_err(WebBuildError::io)?;
-        }
-        let compressed = !gzip.is_empty() && gzip.len() < raw.len();
-        js.push_str(&format!("[{},[{},\"", quote(&file.path)?, compressed));
-        STANDARD.encode_string(if compressed { &gzip } else { &raw }, &mut js);
+            gzip_bytes(&raw, compression)?
+        } else { Vec::new() };
+        let (codec, bytes) = if !gzip.is_empty() && gzip.len() < raw.len() { ("true", gzip.as_slice()) } else { ("false", raw.as_slice()) };
+        let hdr_gzip = if profile == Profile::Release && web_bundle::hdr::is_entry(&file.path) && raw.len() == me_render::prepared_env_hdr_byte_len()
+            && let Some(encoded) = web_bundle::hdr::encode(&raw) {
+            Some(gzip_bytes(&encoded, Compression::fast())?)
+        } else { None };
+        let (codec, bytes) = match hdr_gzip.as_deref() {
+            Some(encoded) if encoded.len().div_ceil(3) * 4 + web_bundle::hdr::CODEC.len() + 2 < bytes.len().div_ceil(3) * 4 + codec.len() =>
+                (quote(web_bundle::hdr::CODEC)?, encoded),
+            _ => (codec.to_owned(), bytes),
+        };
+        js.push_str(&format!("[{},[{},\"", quote(&file.path)?, codec));
+        STANDARD.encode_string(bytes, &mut js);
         js.push_str("\"]],\n");
     }
     js.push_str("]);\n");
-    js.push_str(include_str!("../web_host/single.js"));
+    js.push_str(web_bundle::host::LOADER);
     web_bundle::seal(&mut js);
     Ok(js)
+}
+
+fn gzip_bytes(bytes: &[u8], compression: Compression) -> Result<Vec<u8>, WebBuildError> {
+    let mut encoder = GzEncoder::new(Vec::new(), compression);
+    encoder.write_all(bytes).map_err(WebBuildError::io)?;
+    encoder.finish().map_err(WebBuildError::io)
 }
