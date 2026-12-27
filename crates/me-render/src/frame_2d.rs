@@ -78,8 +78,11 @@ impl<'a> World2dDraw<'a> {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct GeometryFrameStats {
-    /// Encoded mesh draw commands in the forward color pass, including wireframe.
+    /// Logical mesh draws in the forward color pass, including wireframe.
     pub mesh_draws: usize,
+    /// Indexed multi-draw calls and their logical draws in the forward pass.
+    pub mesh_mdi_calls: usize,
+    pub mesh_mdi_draws: usize,
     /// Instances submitted to the forward pass. Wire overlays count separately.
     pub mesh_instances: usize,
     /// Submitted indexed triangles across all forward instances, excluding lines.
@@ -88,6 +91,9 @@ pub struct GeometryFrameStats {
     pub culled_meshes: usize,
     /// Shadow work summed across active cascades and local lights.
     pub shadow_draws: usize,
+    /// Indexed multi-draw calls and their logical draws across all shadow views.
+    pub shadow_mdi_calls: usize,
+    pub shadow_mdi_draws: usize,
     pub shadow_instances: usize,
     pub culled_shadow_instances: usize,
     /// Shadow views sampled from the previous frame without issuing a depth pass.
@@ -103,10 +109,14 @@ impl GeometryFrameStats {
 
     pub(crate) fn accumulate(&mut self, other: Self) {
         self.mesh_draws += other.mesh_draws;
+        self.mesh_mdi_calls += other.mesh_mdi_calls;
+        self.mesh_mdi_draws += other.mesh_mdi_draws;
         self.mesh_instances += other.mesh_instances;
         self.mesh_triangles += other.mesh_triangles;
         self.culled_meshes += other.culled_meshes;
         self.shadow_draws += other.shadow_draws;
+        self.shadow_mdi_calls += other.shadow_mdi_calls;
+        self.shadow_mdi_draws += other.shadow_mdi_draws;
         self.shadow_instances += other.shadow_instances;
         self.culled_shadow_instances += other.culled_shadow_instances;
         self.reused_shadow_views += other.reused_shadow_views;

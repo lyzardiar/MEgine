@@ -837,15 +837,16 @@ fn camera_stack_accumulates_mesh_work_only_from_rendered_members() {
     stack.members.resize(3, Default::default());
     assert!(stack.frame_2d().geometry.is_none());
     let stats = crate::GeometryFrameStats {
-        mesh_draws: 2, mesh_instances: 4, mesh_triangles: 80, culled_meshes: 5,
-        shadow_draws: 3, shadow_instances: 6, culled_shadow_instances: 7, reused_shadow_views: 2, local_lights_uploaded: 8,
+        mesh_draws: 8, mesh_mdi_calls: 1, mesh_mdi_draws: 4, mesh_instances: 10, mesh_triangles: 80, culled_meshes: 5,
+        shadow_draws: 9, shadow_mdi_calls: 2, shadow_mdi_draws: 8, shadow_instances: 12, culled_shadow_instances: 7, reused_shadow_views: 2, local_lights_uploaded: 8,
         resolved_msaa_depth: true,
     };
     stack.members[0].world.geometry = Some(stats);
     stack.members[2].world.geometry = Some(stats);
     let total = stack.frame_2d().geometry.unwrap();
-    assert_eq!((total.mesh_draws, total.saved_mesh_draws(), total.mesh_triangles, total.culled_meshes), (4, 4, 160, 10));
-    assert_eq!((total.shadow_draws, total.shadow_instances, total.culled_shadow_instances, total.local_lights_uploaded), (6, 12, 14, 16));
+    assert_eq!((total.mesh_draws, total.saved_mesh_draws(), total.mesh_triangles, total.culled_meshes), (16, 4, 160, 10));
+    assert_eq!((total.shadow_draws, total.shadow_instances, total.culled_shadow_instances, total.local_lights_uploaded), (18, 24, 14, 16));
+    assert_eq!((total.mesh_mdi_calls, total.mesh_mdi_draws, total.shadow_mdi_calls, total.shadow_mdi_draws), (2, 8, 4, 16));
     assert_eq!(total.reused_shadow_views, 4);
     assert!(!total.resolved_msaa_depth);
 }

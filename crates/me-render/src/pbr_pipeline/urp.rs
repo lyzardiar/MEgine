@@ -454,6 +454,11 @@ impl SceneRenderer {
                 self.gpu.queue.write_buffer(&pipelines.local_shadow_vp_bufs[slot][face], 0, bytemuck::bytes_of(&vp));
             }
         }
+        let indirect = if !individual_draws && scene.debug_mode == crate::DebugViewMode::Lit
+            && packets.len() >= crate::passes::IndexedMeshIndirect::MIN_PACKETS
+            && self.mega_buffer.initialized_cooked_vertex_prefix_bytes() != 0 && self.mega_buffer.initialized_index_prefix_bytes() != 0 {
+            self.geometry_indirect.get_or_init(|| crate::passes::IndexedMeshIndirect::for_gpu(&self.gpu)).clone()
+        } else { None };
         let packets_arc = Arc::new(packets);
         let mut graph = RenderGraph::with_context();
         let tex_desc = |w, h, format, usage| ResourceDesc { width: w, height: h, format, usage, sample_count: 1 };
@@ -569,6 +574,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(ShadowPassNode {
                 counters: Arc::clone(&counters),
+                indirect: indirect.clone(),
                 pipelines: Arc::clone(&pipelines),
                 bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
@@ -587,6 +593,7 @@ impl SceneRenderer {
         );
         graph.add_pass(
             Box::new(ForwardPbrPassNode {
+                indirect: indirect.clone(),
                 pipelines: Arc::clone(&pipelines),
                 bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
@@ -707,6 +714,9 @@ impl SceneRenderer {
         if let Some(capture) = debug.as_deref_mut() {
             capture.end_submit(&mut encoder);
         }
+        // All passes use disjoint ranges of this renderer's buffer. The queue orders
+        // this upload before the current submission and after previous camera submissions.
+        if let Some(indirect) = indirect { indirect.upload(&self.gpu.queue); }
         me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();
@@ -722,10 +732,14 @@ impl SceneRenderer {
         let (shadow, reused) = counters.shadow.get()?;
         counters.forward.get().map(|forward| crate::GeometryFrameStats {
             mesh_draws: forward.draws,
+            mesh_mdi_calls: forward.mdi_calls,
+            mesh_mdi_draws: forward.mdi_draws,
             mesh_instances: forward.instances,
             mesh_triangles: forward.triangles,
             culled_meshes,
             shadow_draws: shadow.draws,
+            shadow_mdi_calls: shadow.mdi_calls,
+            shadow_mdi_draws: shadow.mdi_draws,
             shadow_instances: shadow.instances,
             culled_shadow_instances,
             reused_shadow_views: *reused,

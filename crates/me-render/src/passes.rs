@@ -42,6 +42,8 @@ pub(crate) struct MeshTotals {
     pub draws: usize,
     pub instances: usize,
     pub triangles: u64,
+    pub mdi_calls: usize,
+    pub mdi_draws: usize,
 }
 
 impl MeshTotals {
@@ -75,7 +77,7 @@ mod geometry;
 mod layouts;
 mod post;
 
-pub(crate) use geometry::{ForwardPbrPassNode, ShadowPassNode};
+pub(crate) use geometry::{ForwardPbrPassNode, IndexedMeshIndirect, ShadowPassNode};
 pub(crate) use layouts::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
 pub(crate) use post::{BloomPyramidPassNode, PostResolvePassNode, SsaoBlurPassNode, SsaoPassNode, ToneMapPassNode};
 
