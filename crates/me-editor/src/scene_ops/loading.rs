@@ -171,10 +171,14 @@ impl EditorState {
     }
 
     pub(crate) fn load_launch_scene(&mut self, path: &std::path::Path, standalone: bool, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        self.load_launch_scene_with_preparation(path, standalone, app, renderer, None)
+    }
+
+    pub(crate) fn load_launch_scene_with_preparation(&mut self, path: &std::path::Path, standalone: bool, app: &mut App, renderer: Option<&mut SceneRenderer>, preparation: Option<asset_import::LegacyStartupPreparation>) -> Result<(), String> {
         if standalone && !crate::scene_document::is_scene_document(path) {
             return self.load_standalone_legacy_scene(path, app, renderer);
         }
-        self.try_load_mscene_path_into_viewport(path, app, renderer)
+        self.load_scene_path(path, app, renderer, preparation)
     }
 
     pub(crate) fn try_load_mscene_path_into_viewport(
@@ -183,18 +187,29 @@ impl EditorState {
         app: &mut App,
         renderer: Option<&mut SceneRenderer>,
     ) -> Result<(), String> {
+        self.load_scene_path(scene_path, app, renderer, None)
+    }
+
+    fn load_scene_path(&mut self, scene_path: &std::path::Path, app: &mut App, renderer: Option<&mut SceneRenderer>, preparation: Option<asset_import::LegacyStartupPreparation>) -> Result<(), String> {
         if audio::importer::guard(self, audio::importer::Deferred::Scene(scene_path.to_owned())) { return Ok(()); }
         if crate::scene_document::is_scene_document(scene_path) {
             self.open_scene_document(scene_path, app)?;
             self.sync_opened_scene_document(scene_path, app, renderer);
             return Ok(());
         }
-        self.load_legacy_scene(scene_path, None, app, renderer)
+        self.load_legacy_scene_with_preparation(scene_path, None, app, renderer, preparation)
     }
 
     pub(crate) fn load_legacy_scene(&mut self, path: &std::path::Path, checked_bytes: Option<&[u8]>, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {
+        self.load_legacy_scene_with_preparation(path, checked_bytes, app, renderer, None)
+    }
+
+    fn load_legacy_scene_with_preparation(&mut self, path: &std::path::Path, checked_bytes: Option<&[u8]>, app: &mut App, renderer: Option<&mut SceneRenderer>, preparation: Option<asset_import::LegacyStartupPreparation>) -> Result<(), String> {
         crate::scene_leave::check_replacement(self, app)?;
-        let prepared = asset_import::prepare_mscene(&self.project_root, path, checked_bytes)?;
+        let prepared = match preparation.and_then(|preparation| preparation.into_scene(&self.project_root, path)) {
+            Some(prepared) => prepared,
+            None => asset_import::prepare_mscene(&self.project_root, path, checked_bytes)?,
+        };
         self.apply_prepared_legacy_scene(prepared, app, renderer)
     }
 

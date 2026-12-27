@@ -2,11 +2,10 @@
 //! importing directly into the live `me-editor` World with multi-core parallel decoding.
 
 use crate::asset_cache::{
-    get_gpu_sample_reuse, load_or_cook_mesh_fast, load_or_prepare_hdr_f16_with_sun_exclusion, load_or_prepare_tex_mips,
-    set_gpu_sample_reuse, GpuSampleReuse, GpuSampleSource, GpuSampleSources,
+    get_gpu_sample_reuse, load_or_prepare_hdr_f16_with_sun_exclusion, set_gpu_sample_reuse, GpuSampleReuse, GpuSampleSources,
 };
 use me_app::App;
-use me_asset::{CookedMesh, ModelSource};
+use me_asset::ModelSource;
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_render::{
@@ -17,6 +16,10 @@ use serde::Deserialize;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+mod preparation;
+pub(crate) use preparation::LegacyStartupPreparation;
+use preparation::{CpuAssets, CpuJob, SceneInputs, file_stamp, prepare_assets};
 
 pub struct LoadedOrcaScene {
     pub(crate) source_path: PathBuf,
@@ -264,9 +267,7 @@ fn gpu_sample_sources(files: [&AssetFiles; 5]) -> Option<GpuSampleSources> {
     let mut sources = GpuSampleSources::default();
     for (role, files) in sources.iter_mut().zip(files) {
         for (key, path) in files {
-            let metadata = path.metadata().ok()?;
-            if !metadata.is_file() { return None; }
-            role.insert(key.clone(), GpuSampleSource { path: path.clone(), size: metadata.len(), modified: metadata.modified().ok()? });
+            role.insert(key.clone(), file_stamp(path)?);
         }
     }
     Some(sources)
@@ -281,6 +282,7 @@ pub(crate) struct PreparedOrcaScene {
     meshes: AssetFiles,
     textures: [AssetFiles; 4],
     manifest_time: Duration,
+    startup: Option<CpuJob>,
 }
 
 /// Load a project legacy scene, resolving its asset pack from the scene directory.
@@ -290,6 +292,11 @@ pub fn load_mscene_file(project_root: &Path, scene_path: &Path, app: &mut App, r
 }
 
 pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
+    let (root, resolved) = resolve_project_mscene(project_root, scene_path)?;
+    prepare_orca_scene(scene_path, resolved, Some(&root), checked_bytes, None)
+}
+
+fn resolve_project_mscene(project_root: &Path, scene_path: &Path) -> Result<(PathBuf, PathBuf), String> {
     if scene_path.components().any(|part| part == std::path::Component::ParentDir) {
         return Err(format!("Invalid project scene path: {}", scene_path.display()));
     }
@@ -303,14 +310,14 @@ pub(crate) fn prepare_mscene(project_root: &Path, scene_path: &Path, checked_byt
         let relative = actual.strip_prefix(&root).map_err(|_| format!("Scene {} is outside the project", scene_path.display()))?;
         me_project::contained_file(&root, relative, "LegacySceneMissing")
     }.map_err(|error| error.to_string())?;
-    prepare_orca_scene(scene_path, resolved, Some(&root), checked_bytes)
+    Ok((root, resolved))
 }
 
 /// Standalone CLI imports are explicitly scoped to the selected file's real asset pack.
 pub(crate) fn prepare_standalone_mscene(scene_path: &Path) -> Result<PreparedOrcaScene, String> {
     let resolved = scene_path.canonicalize().map_err(|error| format!("Resolve scene {}: {error}", scene_path.display()))?;
     if !resolved.is_file() { return Err(format!("Expected a legacy .mscene file: {}", scene_path.display())); }
-    prepare_orca_scene(scene_path, resolved, None, None)
+    prepare_orca_scene(scene_path, resolved, None, None, None)
 }
 
 fn resolve_asset_rel(assets_dir: &Path, raw: &str) -> Result<Option<PathBuf>, String> {
@@ -334,7 +341,7 @@ fn parse_orca_manifest(scene_path: &Path, bytes: &[u8]) -> Result<V1SceneFile, S
     serde_json::from_slice(bytes).map_err(|e| format!("Invalid scene JSON {}: {e}", scene_path.display()))
 }
 
-fn prepare_orca_scene(requested: &Path, scene_path: PathBuf, project_root: Option<&Path>, checked_bytes: Option<&[u8]>) -> Result<PreparedOrcaScene, String> {
+fn prepare_orca_scene(requested: &Path, scene_path: PathBuf, project_root: Option<&Path>, checked_bytes: Option<&[u8]>, mut inputs: Option<&mut SceneInputs>) -> Result<PreparedOrcaScene, String> {
     let start = Instant::now();
     if !requested.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("mscene")) {
         return Err(format!("Expected a legacy .mscene file: {}", requested.display()));
@@ -351,38 +358,46 @@ fn prepare_orca_scene(requested: &Path, scene_path: PathBuf, project_root: Optio
     let mut seen_meshes = HashSet::new();
     let mut textures: [AssetFiles; 4] = Default::default();
     let mut seen_textures: [HashSet<String>; 4] = Default::default();
+    let speculative = inputs.is_some();
+    let mut resolve = |raw: &str| {
+        let path = resolve_asset_rel(&assets_dir, raw)?;
+        if let Some(inputs) = inputs.as_deref_mut() { inputs.record(raw, path.as_deref())?; }
+        Ok::<_, String>(path)
+    };
     for entity in parsed.world.entities.iter().filter(|entity| entity.active) {
         if let Some(environment) = &entity.components.env_light {
-            resolve_asset_rel(&assets_dir, &environment.texture)?;
+            resolve(&environment.texture)?;
         }
         let Some(mesh) = &entity.components.mesh_renderer else { continue; };
-        if seen_meshes.insert(mesh.mesh.clone()) && let Some(path) = resolve_asset_rel(&assets_dir, &mesh.mesh)? {
+        if seen_meshes.insert(mesh.mesh.clone()) && let Some(path) = resolve(&mesh.mesh)? {
             meshes.push((mesh.mesh.clone(), path));
         }
         if !mesh.material.is_empty() && !parsed_mats.contains_key(&mesh.material) {
-            let material = resolve_asset_rel(&assets_dir, &mesh.material)?
-                .and_then(|path| std::fs::read_to_string(path).ok())
-                .and_then(|json| serde_json::from_str::<V1MaterialFile>(&json).ok())
-                .unwrap_or_default();
+            let material = resolve(&mesh.material)?.map(|path| {
+                let json = std::fs::read_to_string(&path).map_err(|error| format!("Read legacy material {}: {error}", path.display()))?;
+                serde_json::from_str::<V1MaterialFile>(&json).map_err(|error| format!("Parse legacy material {}: {error}", path.display()))
+            }).transpose();
+            let material = if speculative { material? } else { material.ok().flatten() }.unwrap_or_default();
             for ((files, seen), raw) in textures.iter_mut().zip(&mut seen_textures).zip(material.textures()) {
-                if seen.insert(raw.to_owned()) && let Some(path) = resolve_asset_rel(&assets_dir, raw)? {
+                if seen.insert(raw.to_owned()) && let Some(path) = resolve(raw)? {
                     files.push((raw.to_owned(), path));
                 }
             }
             parsed_mats.insert(mesh.material.clone(), material);
         }
     }
-    Ok(PreparedOrcaScene { scene_path, scene_file, assets_dir, parsed, parsed_mats, meshes, textures, manifest_time: start.elapsed() })
+    Ok(PreparedOrcaScene { scene_path, scene_file, assets_dir, parsed, parsed_mats, meshes, textures, manifest_time: start.elapsed(), startup: None })
 }
 
 pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaScene, app: &mut App, renderer: &mut SceneRenderer) -> LoadedOrcaScene {
     let PreparedOrcaScene { scene_path, scene_file, assets_dir, parsed, parsed_mats, meshes: unique_meshes,
-        textures: [unique_albedos, unique_normals, unique_orms, unique_emissives], manifest_time } = prepared;
+        textures, manifest_time, startup } = prepared;
     let t_total = Instant::now();
     let cache_root = project_root.join("Library/Cache");
     let t_manifest_ms = manifest_time.as_secs_f64() * 1000.0;
-    let sources = gpu_sample_sources([&unique_meshes, &unique_albedos, &unique_normals, &unique_orms, &unique_emissives]);
-    let texture_counts = [unique_albedos.len() as u32, unique_normals.len() as u32, unique_orms.len() as u32, unique_emissives.len() as u32];
+    let [a, n, o, e] = textures.each_ref();
+    let sources = gpu_sample_sources([&unique_meshes, a, n, o, e]);
+    let texture_counts = textures.each_ref().map(|files| files.len() as u32);
     let max_texture_size = app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
     let texture_sizes = renderer.texture_target_sizes(texture_counts, max_texture_size);
 
@@ -393,6 +408,7 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
             && let Some(sources) = sources.as_ref()
             && let Some(reused) = get_gpu_sample_reuse(project_root, &assets_dir, renderer.all_meshes().len(), &renderer.material_layer_lifetime(), sources)
         {
+            drop(startup);
             (
                 reused.mesh_ids,
                 reused.mesh_tris,
@@ -405,34 +421,9 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
                 0.0,
             )
         } else {
-            let workers = std::thread::available_parallelism()
-                .map(|n| n.get().clamp(2, 12))
-                .unwrap_or(4);
-
-            // 2. Parallel load/cook GLB meshes with welded OpenGL-Y tangents (`fast_v4` cache).
-            let t_mesh = Instant::now();
-            let cooked_meshes: Vec<(String, PathBuf, CookedMesh)> =
-                parallel_map(&unique_meshes, workers, |(k, p)| {
-                    load_or_cook_mesh_fast(&cache_root, p).map(|mesh| (k.clone(), p.clone(), mesh))
-                });
-            let t_mesh_ms = t_mesh.elapsed().as_secs_f64() * 1000.0;
-
-            // 3. Parallel decode + resize + normal-renormalize + mip-chain generation (cached on disk!).
-            let t_tex = Instant::now();
-            let (a_sz, n_sz, o_sz, e_sz) = texture_sizes;
-            let prep_albedos = parallel_map(&unique_albedos, workers, |(k, p)| {
-                load_or_prepare_tex_mips(&cache_root, p, a_sz, true, false).map(|b| (k.clone(), b))
-            });
-            let prep_normals = parallel_map(&unique_normals, workers, |(k, p)| {
-                load_or_prepare_tex_mips(&cache_root, p, n_sz, false, true).map(|b| (k.clone(), b))
-            });
-            let prep_orms = parallel_map(&unique_orms, workers, |(k, p)| {
-                load_or_prepare_tex_mips(&cache_root, p, o_sz, false, false).map(|b| (k.clone(), b))
-            });
-            let prep_emissives = parallel_map(&unique_emissives, workers, |(k, p)| {
-                load_or_prepare_tex_mips(&cache_root, p, e_sz, true, false).map(|b| (k.clone(), b))
-            });
-            let t_tex_ms = t_tex.elapsed().as_secs_f64() * 1000.0;
+            let CpuAssets { meshes: cooked_meshes, textures: [prep_albedos, prep_normals, prep_orms, prep_emissives], mesh_ms: t_mesh_ms, texture_ms: t_tex_ms } =
+                startup.and_then(|job| job.finish(texture_sizes, sources.as_ref()))
+                    .unwrap_or_else(|| prepare_assets(&cache_root, &unique_meshes, &textures, texture_sizes, None));
 
             // 4. Upload prepared meshes & mip chains straight to GPU (zero CPU math on main thread!).
             let t_gpu = Instant::now();
@@ -706,33 +697,6 @@ fn explicit_orca_manifest_does_not_fall_back_to_the_scenes_directory() {
 
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod gpu_reuse_capture;
-
-fn parallel_map<T: Sync, R: Send, F: Fn(&T) -> Option<R> + Sync>(
-    items: &[T],
-    workers: usize,
-    f: F,
-) -> Vec<R> {
-    if items.is_empty() {
-        return Vec::new();
-    }
-    let chunk_len = items.len().div_ceil(workers.max(1));
-    std::thread::scope(|s| {
-        let handles: Vec<_> = items
-            .chunks(chunk_len)
-            .map(|chunk| {
-                let f_ref = &f;
-                s.spawn(move || chunk.iter().filter_map(f_ref).collect::<Vec<R>>())
-            })
-            .collect();
-        let mut out = Vec::with_capacity(items.len());
-        for h in handles {
-            if let Ok(mut part) = h.join() {
-                out.append(&mut part);
-            }
-        }
-        out
-    })
-}
 
 #[cfg(test)]
 #[test]

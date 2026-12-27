@@ -410,6 +410,10 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
             Ok(resources) => resources,
             Err(err) => return self.fail_startup(event_loop, me_project::ProjectError::new("GraphicsInitFailed", err.to_string())),
         };
+        let preparation = self.startup_scene.as_deref().filter(|_| !self.standalone_startup_scene).and_then(|path| {
+            let cap = self.app.world.get_resource::<me_render::RenderPipelineAsset>().copied().unwrap_or_default().max_texture_size;
+            asset_import::LegacyStartupPreparation::start(&self.editor_state.project_root, path, &gpu, cap)
+        });
         let side = native_dock::surface_limit(&gpu);
         window.set_max_inner_size(Some(winit::dpi::PhysicalSize::new(side, side)));
         let size = native_dock::surface_size(&gpu, size);
@@ -446,7 +450,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.editor_state.set_mask_checks(&mut self.app, true);
         scene_document::open_recent::enable_history(&mut self.editor_state);
         if let Some(path) = self.startup_scene.take() {
-            if let Err(err) = self.editor_state.load_launch_scene(&path, self.standalone_startup_scene, &mut self.app, Some(&mut compositor.scene_renderer)) {
+            if let Err(err) = self.editor_state.load_launch_scene_with_preparation(&path, self.standalone_startup_scene, &mut self.app, Some(&mut compositor.scene_renderer), preparation) {
                 return self.fail_startup(event_loop, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err));
             }
         } else {
