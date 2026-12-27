@@ -5,7 +5,7 @@ use crate::asset_cache::{
     get_gpu_sample_reuse, load_or_prepare_hdr_f16_with_sun_exclusion, set_gpu_sample_reuse, GpuSampleReuse, GpuSampleSources,
 };
 use me_app::App;
-use me_asset::ModelSource;
+use me_asset::{ModelSource, ShadingModel};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, LocalTransform, WorldTransform};
 use me_render::{
@@ -144,7 +144,7 @@ impl V1MaterialFile {
 
     pub(crate) fn parameters(&self, fallback: [f32; 4]) -> MeshRenderer {
         let base_color = self.base_color.unwrap_or(fallback);
-        let shading_model = match self.shader.as_str() { "toon" => 1, "unlit" => 2, "standard" => 3, _ => 0 };
+        let shading_model = ShadingModel::id_from_legacy_shader(&self.shader).unwrap_or_default();
         let surface = self.surface.to_ascii_lowercase();
         let cutout = matches!(surface.as_str(), "mask" | "cutout" | "alpha_test");
         let transparent = matches!(surface.as_str(), "transparent" | "blend") || (!cutout && base_color[3] < 0.96);

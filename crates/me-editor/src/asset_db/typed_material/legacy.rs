@@ -1,6 +1,7 @@
 //! The standalone JSON .mmat editor accepts the legacy factors the native
 //! Mesh Renderer can represent without importing a package or following refs.
 
+use super::ShadingModel;
 use me_render::MeshRenderer;
 use std::path::Path;
 
@@ -99,13 +100,7 @@ impl Factors {
             target.normal_scale = scale;
         }
         if let Some(shader) = &self.shader {
-            target.shading_model = match shader.as_str() {
-                "" | "pbr" => 0,
-                "toon" => 1,
-                "unlit" => 2,
-                "standard" => 3,
-                _ => return Err(format!("Unsupported .mmat shader '{shader}'.")),
-            };
+            target.shading_model = ShadingModel::id_from_legacy_shader(shader).ok_or_else(|| format!("Unsupported .mmat shader '{shader}'."))?;
         }
         let strength = self.emissive_strength.unwrap_or(1.0);
         if !strength.is_finite()

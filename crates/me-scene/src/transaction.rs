@@ -530,7 +530,7 @@ pub fn validate_mesh_material(m: &MeshRenderer) -> Result<(), TxError> {
     if ![m.metallic, m.roughness, m.alpha_cutoff, m.base_color[3]].into_iter().all(|v| (0.0..=1.0).contains(&v)) {
         return Err(TxError::InvalidMeshMaterial("metallic, roughness, alpha and cutoff must be in 0..=1"));
     }
-    if !m.normal_scale.is_finite() || m.normal_scale < 0.0 || m.shading_model > 3 {
+    if !m.normal_scale.is_finite() || m.normal_scale < 0.0 || !me_asset::ShadingModel::is_valid_id(m.shading_model) {
         return Err(TxError::InvalidMeshMaterial("invalid normal scale or shading model"));
     }
     Ok(())

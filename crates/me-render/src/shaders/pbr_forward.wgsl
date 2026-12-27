@@ -272,7 +272,11 @@ fn eval_pbr(
     let n_dot_l = max(dot(n, l), 0.0);
     if (n_dot_l <= 0.0) { return vec3<f32>(0.0); }
     let n_dot_v = max(dot(n, v), 1e-4);
-    let h = normalize(v + l);
+    // Backlit leaf cards can face the light with exactly opposing view and light vectors.
+    let half_dir = v + l;
+    let half_len_sq = dot(half_dir, half_dir);
+    if (half_len_sq < 1e-8) { return albedo * ((1.0 - metallic) * 0.96 * INV_PI * n_dot_l); }
+    let h = half_dir * inverseSqrt(half_len_sq);
     let n_dot_h = dot(n, h);
     let h_dot_v = max(dot(h, v), 0.0);
     let f0 = mix(vec3<f32>(0.04), albedo, metallic);
@@ -634,7 +638,9 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let model_id = u32(obj.mr_model.z + 0.5);
     let debug_mode = globals.params.y;
 
-    let ng = select(-surface.world_normal, surface.world_normal, front_facing);
+    let shadow_normal = select(-surface.world_normal, surface.world_normal, front_facing);
+    // Foliage uses the authored canopy normal on both sides for lighting.
+    let ng = select(shadow_normal, surface.world_normal, model_id == 4u);
     var n = ng;
     if (normal_layer > 0) {
         let t_raw = in.world_tangent.xyz - ng * dot(in.world_tangent.xyz, ng);
@@ -664,7 +670,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let l_dir = normalize(-globals.dir_light_dir.xyz);
     var shadow = 1.0;
     if (obj.flags.x > 0.5 && globals.dir_light_dir.w > 0.5) {
-        let visibility = sample_shadow(in.world_pos, ng, l_dir, in.clip_pos.xy, is_foliage);
+        let visibility = sample_shadow(in.world_pos, shadow_normal, l_dir, in.clip_pos.xy, is_foliage);
         shadow = mix(1.0, visibility, globals.directional_shadow.x);
         if (is_foliage) {
             // Soften dense canopy self-shadowing so foliage interiors stay luminous rather than pitch-black.
@@ -718,7 +724,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
             var pt_shadow = 1.0;
             let slot = i32(pt.offset_shadow.y);
             if (recv_sh && slot >= 0) {
-                pt_shadow = sample_local_shadow(slot, in.world_pos, ng, l_pt, pt, surface.receiver_plane);
+                pt_shadow = sample_local_shadow(slot, in.world_pos, shadow_normal, l_pt, pt, surface.receiver_plane);
             }
             if (model_id == 3u) {
                 radiance += eval_standard_blinn(n, v, l_pt, albedo, metallic, roughness)

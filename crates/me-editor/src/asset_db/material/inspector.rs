@@ -390,7 +390,7 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, name: &str, render
         "MatTransparentToggle" => { edit_mesh(state, |mesh| mesh.transparent = !mesh.transparent); return true; }
         "MatDoubleSidedToggle" => { edit_mesh(state, |mesh| mesh.double_sided = !mesh.double_sided); return true; }
         _ => {
-            if let Some(id) = name.strip_prefix("Shader_").and_then(|n| n.parse().ok()).filter(|&id| id <= 3) {
+            if let Some(id) = name.strip_prefix("Shader_").and_then(|n| n.parse().ok()).filter(|&id| me_asset::ShadingModel::is_valid_id(id)) {
                 edit_mesh(state, |mesh| mesh.shading_model = id);
                 return true;
             }

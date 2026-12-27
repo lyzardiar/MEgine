@@ -69,7 +69,7 @@ fn audit_route_material_shader_choices_reach_extraction_and_history() {
     let owner = spawn(&mut ui, original);
     ui.select(owner);
     let history = ui.history();
-    for (step, model) in [1, 2, 3, 0].into_iter().enumerate() {
+    for (step, model) in [1, 2, 3, 4, 0].into_iter().enumerate() {
         let popup = open(&mut ui, "CycleShaderBtn", OpenMenu::ShaderPick);
         click(&mut ui, &popup, &format!("Shader_{model}"));
         assert_eq!(mesh(&ui, owner), MeshRenderer { shading_model: model, ..original });
@@ -78,12 +78,12 @@ fn audit_route_material_shader_choices_reach_extraction_and_history() {
     }
     let popup = open(&mut ui, "CycleShaderBtn", OpenMenu::ShaderPick);
     click(&mut ui, &popup, "Shader_0");
-    assert_eq!(ui.history(), (history.0 + 4, 0));
-    for expected in [3, 2, 1, 0] {
+    assert_eq!(ui.history(), (history.0 + 5, 0));
+    for expected in [4, 3, 2, 1, 0] {
         ui.state.undo(&mut ui.app).unwrap();
         assert_eq!(draw(&ui, owner).unwrap().metallic_roughness_model[2], expected as f32);
     }
-    for expected in [1, 2, 3, 0] {
+    for expected in [1, 2, 3, 4, 0] {
         ui.state.redo(&mut ui.app).unwrap();
         assert_eq!(draw(&ui, owner).unwrap().metallic_roughness_model[2], expected as f32);
     }

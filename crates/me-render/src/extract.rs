@@ -167,13 +167,13 @@ pub struct MeshRenderer {
     pub metallic: f32,
     pub roughness: f32,
     pub emissive: [f32; 3],
-    pub shading_model: u32, // 0=PBR, 1=Toon, 2=Unlit, 3=Standard
+    pub shading_model: u32, // 0=PBR, 1=Toon, 2=Unlit, 3=Standard, 4=PBR Foliage
     pub albedo_tex: u32,    // Layer index into MaterialTextureBank (0 = solid white)
     pub normal_tex: u32,    // Layer index into MaterialTextureBank (0 = flat normal)
     pub orm_tex: u32,       // Layer index into MaterialTextureBank (0 = AO=1, Rough=1, Metal=1)
     pub emissive_tex: u32,  // Layer index into MaterialTextureBank (0 = solid white)
     pub alpha_cutoff: f32,  // 0.0 = opaque; >0.0 = alpha cutout threshold (e.g. 0.5)
-    pub double_sided: bool, // true = disable backface culling & flip back normal
+    pub double_sided: bool, // true = disable backface culling
     pub transparent: bool,  // true = alpha-blended pass (depth write off, sorted after opaques)
     pub normal_scale: f32,
     pub uv_tiling: [f32; 2],

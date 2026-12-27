@@ -10,7 +10,7 @@ use me_scene::{CanvasComponentEdit, transaction::MeshMaterialField as Field};
 #[cfg(test)]
 mod tests;
 
-pub(crate) const SHADERS: [&str; 4] = ["Standard (PBR)", "Stylized Toon", "Unlit", "Standard (Blinn-Phong)"];
+pub(crate) const SHADERS: [&str; 5] = ["Standard (PBR)", "Stylized Toon", "Unlit", "Standard (Blinn-Phong)", "Foliage (PBR)"];
 
 pub(crate) fn editable(state: &EditorState, app: &App, owner: Entity) -> bool {
     state.inspected_entity() == Some(owner) && components::blocked(state, app, owner).is_empty()

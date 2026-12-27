@@ -5,11 +5,30 @@ use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[repr(u32)]
 pub enum ShadingModel {
     #[default]
-    Pbr,
-    Toon,
-    Unlit,
+    Pbr = 0,
+    Toon = 1,
+    Unlit = 2,
+    PbrFoliage = 4,
+}
+
+impl ShadingModel {
+    pub const fn id(self) -> u32 { self as u32 }
+
+    pub const fn is_valid_id(id: u32) -> bool { id <= Self::PbrFoliage.id() }
+
+    pub fn id_from_legacy_shader(shader: &str) -> Option<u32> {
+        Some(match shader {
+            "" | "pbr" => Self::Pbr.id(),
+            "toon" => Self::Toon.id(),
+            "unlit" => Self::Unlit.id(),
+            "standard" => 3,
+            "pbr_foliage" => Self::PbrFoliage.id(),
+            _ => return None,
+        })
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]

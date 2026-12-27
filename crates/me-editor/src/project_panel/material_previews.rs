@@ -286,11 +286,7 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
                 roughness: m.roughness,
                 emissive: m.emissive,
                 emissive_strength: Some(m.emissive_strength),
-                shading_model: match m.shading_model {
-                    ShadingModel::Pbr => 0,
-                    ShadingModel::Toon => 1,
-                    ShadingModel::Unlit => 2,
-                },
+                shading_model: m.shading_model.id(),
                 shader: String::new(),
                 base_color_texture: String::new(),
                 normal_texture: String::new(),
@@ -307,11 +303,16 @@ fn parse(format: Format, text: &str) -> Option<Surface> {
         }
     };
     if has_maps(&data) { return None; }
-    let model = match (data.shader.as_str(), data.shading_model) {
-        ("pbr" | "", 0) => Model::Pbr,
-        ("toon", 0) | ("", 1) => Model::Toon,
-        ("unlit", 0) | ("", 2) => Model::Unlit,
-        ("standard", 0) | ("", 3) => Model::Standard,
+    let model_id = match (data.shader.as_str(), data.shading_model) {
+        ("", id) => id,
+        (shader, 0) => ShadingModel::id_from_legacy_shader(shader)?,
+        _ => return None,
+    };
+    let model = match model_id {
+        0 | 4 => Model::Pbr,
+        1 => Model::Toon,
+        2 => Model::Unlit,
+        3 => Model::Standard,
         _ => return None,
     };
     let [r, g, b, alpha] = data.base_color;

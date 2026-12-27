@@ -153,11 +153,7 @@ fn material(asset: &MaterialAsset, current: MeshRenderer) -> MeshRenderer {
         emissive: asset
             .emissive
             .map(|factor| factor * asset.emissive_strength),
-        shading_model: match asset.shading_model {
-            ShadingModel::Pbr => 0,
-            ShadingModel::Toon => 1,
-            ShadingModel::Unlit => 2,
-        },
+        shading_model: asset.shading_model.id(),
         normal_scale: asset.normal_scale,
         double_sided: asset.double_sided,
         transparent: asset.alpha_mode == AlphaMode::Blend,

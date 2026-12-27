@@ -300,7 +300,7 @@ pub fn handle_inspector_command(
     }
 
     if material_inspector::active(state)
-        && let Some(id) = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|id| *id <= 3)
+        && let Some(id) = name.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|&id| me_asset::ShadingModel::is_valid_id(id))
     {
         material_inspector::edit_mesh(state, |m| m.shading_model = id);
         return true;
@@ -455,7 +455,7 @@ pub fn handle_inspector_command(
         "CompCtx_Remove" => remove_component(state, app, e),
         other => {
             if locked { return false; }
-            if let Some(id) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|id| *id <= 3) {
+            if let Some(id) = other.strip_prefix("Shader_").and_then(|s| s.parse::<u32>().ok()).filter(|&id| me_asset::ShadingModel::is_valid_id(id)) {
                 fields::edit_selection(state, app, CompKind::Material, |v| if let Value::Mesh(m, _) = v { m.shading_model = id; });
             } else if let Some(mode) = other.strip_prefix("ShadowMode_").and_then(|s| s.parse::<u8>().ok()).filter(|mode| *mode <= 3) {
                 fields::edit_selection(state, app, CompKind::MeshRenderer, |v| if let Value::Mesh(m, _) = v { m.cast_shadows = ShadowCastingMode::from_u8(mode); });

@@ -155,7 +155,7 @@ impl MaterialRonAsset {
     }
 
     fn validate(&self) -> Result<(), String> {
-        if self.shading_model > 3 || !self.base_color.into_iter().chain(self.emissive).chain(self.uv_tiling).chain(self.uv_offset)
+        if !me_asset::ShadingModel::is_valid_id(self.shading_model) || !self.base_color.into_iter().chain(self.emissive).chain(self.uv_tiling).chain(self.uv_offset)
             .chain([self.normal_scale, self.metallic, self.roughness, self.alpha_cutoff]).all(f32::is_finite) {
             return Err("Invalid shader or non-finite material value".into());
         }

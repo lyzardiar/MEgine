@@ -1,6 +1,7 @@
 //! Load the legacy PBR scene pack into the ordinary Player world and renderer.
 
 use me_app::App;
+use me_asset::ShadingModel;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SceneActive, WorldTransform};
 use me_render::{Camera3D, DirectionalLight, ExtractedScene, MeshRenderer, PointLight, RenderPipelineAsset, SceneRenderer, ShadowCastingMode};
@@ -102,7 +103,7 @@ impl Material {
         MeshRenderer {
             mesh_id: id, base_color: self.base_color, metallic: self.metallic, roughness: self.roughness,
             emissive: self.emissive.map(|v| v * self.emissive_strength),
-            shading_model: match self.shader.as_str() { "toon" => 1, "unlit" => 2, "standard" => 3, _ => 0 },
+            shading_model: ShadingModel::id_from_legacy_shader(&self.shader).unwrap_or_default(),
             albedo_tex, normal_tex, orm_tex, emissive_tex, alpha_cutoff: if cutout { self.alpha_cutoff.clamp(0.05, 0.95) } else { 0.0 },
             double_sided, transparent, normal_scale: self.normal_scale, cast_shadows, receive_shadows: mesh.receive_shadows,
             ..Default::default()
