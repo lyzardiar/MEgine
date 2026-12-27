@@ -2,9 +2,9 @@
 //! on scene meshes are considered. One outstanding decode bounds peak pixel memory
 //! and one publication per redraw bounds render-thread uploads.
 use crate::state::EditorState;
-use me_ecs::World;
+use me_ecs::{QueryState, World, bevy_ecs::{entity_disabling::Disabled, query::Allow, world::WorldId}};
 use me_render::{MeshRenderer, SceneRenderer};
-use me_scene::{MaterialMap, MeshTextureRef, mesh_textures::runtime};
+use me_scene::{MaterialMap, MeshTextureRef, MeshTextureRefs, mesh_textures::runtime};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{Arc, mpsc}};
 use worker::{Decoded, Digest, Worker, decode};
 
@@ -15,6 +15,8 @@ mod tests;
 
 const MAPS: [MaterialMap; 2] = [MaterialMap::Base, MaterialMap::Normal];
 pub(super) type Wake = Arc<dyn Fn() + Send + Sync>;
+type MeshQuery = QueryState<(&'static MeshTextureRefs, &'static mut MeshRenderer), Allow<Disabled>>;
+type Request = (MeshTextureRef, MaterialMap, u32);
 
 pub(super) fn owns(map: MaterialMap, source: &MeshTextureRef) -> bool {
     matches!(map, MaterialMap::Base | MaterialMap::Normal) && crate::canvas_ops::mesh_texture_asset(Path::new(&source.path))
@@ -50,6 +52,7 @@ pub(super) struct ProjectMaps {
     pending: Option<Pending>,
     worker: Worker,
     wake: Option<Wake>,
+    query: Option<(WorldId, MeshQuery)>,
     // A layer of zero is a diagnosed failure. Retry on the next index revision.
     resident: HashMap<MeshTextureRef, [Option<Binding>; 2]>,
     #[cfg(test)]
@@ -107,25 +110,28 @@ impl ProjectMaps {
         self.resident.entry(key).or_default()[normal as usize] = Some(Binding { layer, digest, epoch: self.epoch });
     }
 
-    fn next(&self, world: &World) -> Option<(MeshTextureRef, MaterialMap, u32)> {
-        let mut request = None;
-        runtime::visit(world, |_, refs, mesh| {
-            if request.is_some() { return; }
-            for map in MAPS {
-                let Some(key) = refs.get_map(map).filter(|key| owns(map, key)) else { continue };
-                if self.resident.get(key).and_then(|pair| pair[map.slot()])
-                    .is_none_or(|binding| binding.epoch != self.epoch) {
-                    request = Some((key.clone(), map, map.layer(mesh)));
-                    break;
-                }
-            }
-        });
-        request
+    fn prepare_query(&mut self, world: &mut World) {
+        let id = world.id();
+        if self.query.as_ref().is_none_or(|(cached, _)| *cached != id) { self.query = Some((id, world.query_filtered())); }
     }
 
-    fn staged_layer(&self, state: &EditorState, renderer: &SceneRenderer, key: &MeshTextureRef, map: MaterialMap, current: u32) -> Option<u32> {
+    fn next(&mut self, world: &World) -> Option<Request> {
+        self.query.as_mut().unwrap().1.iter(world).find_map(|(refs, mesh)| {
+            MAPS.into_iter().find_map(|map| {
+                let key = refs.get_map(map)?;
+                let binding = self.resident.get(key).and_then(|slots| slots[map.slot()]);
+                match binding {
+                    Some(binding) if binding.epoch != self.epoch => Some((key.clone(), map, map.layer(mesh))),
+                    None if owns(map, key) => Some((key.clone(), map, map.layer(mesh))),
+                    _ => None,
+                }
+            })
+        })
+    }
+
+    fn staged_layer(root: &Path, state: &EditorState, renderer: &SceneRenderer, key: &MeshTextureRef, map: MaterialMap, current: u32) -> Option<u32> {
         let path = state.project_map_path(key)?;
-        if let Some((source, layer)) = state.project_textures.bound_layer(&self.root, renderer, key, map) && source.path == path {
+        if let Some((source, layer)) = state.project_textures.bound_layer(root, renderer, key, map) && source.path == path {
             return Some(layer);
         }
         let normal = map == MaterialMap::Normal;
@@ -133,38 +139,64 @@ impl ProjectMaps {
         (known && renderer.project_texture_digest(map.slot(), current).is_some()).then_some(current)
     }
 
-    fn bind(&self, world: &mut World, state: &EditorState, renderer: &SceneRenderer, invalidate: bool, allow_staged: bool) {
-        let mut edits = Vec::new();
-        runtime::visit(world, |entity, refs, mesh| {
-            let mut next = [mesh.albedo_tex, mesh.normal_tex];
-            for (slot, layer) in next.iter_mut().enumerate() {
-                let map = MAPS[slot];
-                if let Some(key) = refs.get_map(map).filter(|key| owns(map, key)) {
-                    match self.resident.get(key).and_then(|pair| pair[slot]) {
-                        Some(binding) if binding.epoch == self.epoch => *layer = binding.layer,
-                        // During a recheck keep what's already displayed. Never
-                        // transfer a stale layer to a newly loaded scene.
-                        Some(_) => {}
-                        None if invalidate => *layer = if allow_staged { self.staged_layer(state, renderer, key, map, *layer).unwrap_or_default() } else { 0 },
-                        None => {}
+    fn bind(&mut self, world: &mut World, mut collect_request: bool,
+        initial_layer: impl Fn(&Path, &MeshTextureRef, MaterialMap, u32) -> Option<u32>) -> (bool, Option<Request>) {
+        let mut changed = false;
+        let mut request = None;
+        for (refs, mut mesh) in self.query.as_mut().unwrap().1.iter_mut(world) {
+            for map in MAPS {
+                let Some(key) = refs.get_map(map) else { continue };
+                let binding = self.resident.get(key).and_then(|slots| slots[map.slot()]);
+                let current = map.layer(&mesh);
+                if let Some(binding) = binding && binding.epoch == self.epoch {
+                    if binding.layer != current {
+                        map.set(&mut mesh, binding.layer);
+                        changed = true;
                     }
+                    continue;
+                }
+                if binding.is_none() && !owns(map, key) { continue; }
+                if collect_request {
+                    request = Some((key.clone(), map, current));
+                    collect_request = false;
+                }
+                // Keep the displayed layer during an index recheck.
+                if binding.is_none() && let Some(layer) = initial_layer(&self.root, key, map, current) && layer != current {
+                    map.set(&mut mesh, layer);
+                    changed = true;
                 }
             }
-            if next != [mesh.albedo_tex, mesh.normal_tex] { edits.push((entity, next)); }
-        });
-        if edits.is_empty() { return; }
-        for (entity, [base, normal]) in edits {
-            if let Some(mut mesh) = world.get_mut::<MeshRenderer>(entity) {
-                mesh.albedo_tex = base;
-                mesh.normal_tex = normal;
+        }
+        (changed, request)
+    }
+
+    fn request(&mut self, state: &mut EditorState, renderer: &mut SceneRenderer, (key, map, current): Request, blocking: bool) {
+        let normal = map == MaterialMap::Normal;
+        let Some(path) = state.project_map_path(&key) else {
+            self.publish(state, renderer, key, normal, String::new(), Err("Missing or ambiguous texture GUID".into()));
+            return;
+        };
+        let (base_size, normal_size, _, _) = renderer.material_texture_sizes();
+        let size = if normal { normal_size } else { base_size };
+        let previous = self.resident.get(&key).and_then(|pair| pair[map.slot()])
+            .and_then(|binding| binding.digest)
+            .filter(|&digest| renderer.project_texture_layer(normal, digest).is_some())
+            .or_else(|| renderer.project_texture_digest(map.slot(), current));
+        if blocking {
+            let data = decode(&self.root, &key, &path, previous, normal, size);
+            self.publish(state, renderer, key, normal, path, data);
+        } else {
+            match self.worker.submit(&self.root, &key, &path, previous, normal, size, self.wake.clone()) {
+                Ok(job) => self.pending = Some(Pending { epoch: self.epoch, key, path, normal, job }),
+                Err(e) => self.publish(state, renderer, key, normal, path, Err(e)),
             }
         }
-        runtime::refresh_extracted_mesh_textures(world);
     }
 
     /// Offscreen one-frame captures explicitly wait. The interactive redraw path
     /// never waits for file access, for a decoder or for a dropped project's job.
     pub(super) fn sync(&mut self, world: &mut World, state: &mut EditorState, renderer: &mut SceneRenderer, blocking: bool) {
+        self.prepare_query(world);
         let generation = renderer.project_texture_generation();
         let allow_staged = self.generation.is_none() || self.root != state.project_root || self.mount == state.assets_root;
         let replaced = self.generation != Some(generation) || self.root != state.project_root || self.mount != state.assets_root;
@@ -197,42 +229,25 @@ impl ProjectMaps {
         });
         if let Some(data) = arrival {
             let pending = self.pending.take().unwrap();
-            let mut needed = false;
-            if pending.epoch == self.epoch {
-                runtime::visit(world, |_, refs, _| needed |= refs.get(pending.normal) == Some(&pending.key));
-            }
-            if needed {
+            if pending.epoch == self.epoch && self.query.as_mut().unwrap().1.iter(world).any(|(refs, _)| refs.get(pending.normal) == Some(&pending.key)) {
                 self.publish(state, renderer, pending.key, pending.normal, pending.path, data);
             }
         }
-        while self.pending.is_none() {
-            let Some((key, map, current_layer)) = self.next(world) else { break };
-            let normal = map == MaterialMap::Normal;
-            if let Some(path) = state.project_map_path(&key) {
-                let (base_size, normal_size, _, _) = renderer.material_texture_sizes();
-                let size = if normal { normal_size } else { base_size };
-                let previous = self.resident.get(&key).and_then(|pair| pair[normal as usize])
-                    .and_then(|binding| binding.digest)
-                    .filter(|&digest| renderer.project_texture_layer(normal, digest).is_some())
-                    .or_else(|| renderer.project_texture_digest(map.slot(), current_layer));
-                if blocking {
-                    let data = decode(&self.root, &key, &path, previous, normal, size);
-                    self.publish(state, renderer, key, normal, path, data);
-                } else {
-                    match self.worker.submit(&self.root, &key, &path, previous, normal, size, self.wake.clone()) {
-                        Ok(job) => self.pending = Some(Pending { epoch: self.epoch, key, path, normal, job }),
-                        Err(e) => self.publish(state, renderer, key, normal, path, Err(e)),
-                    }
-                }
-            } else {
-                self.publish(state, renderer, key, normal, String::new(), Err("Missing or ambiguous texture GUID".into()));
-            }
-            if !blocking {
-                // A synchronous failure has no worker completion to schedule the next redraw.
-                if let Some(wake) = self.wake.as_deref() && self.pending.is_none() && self.next(world).is_some() { wake(); }
-                break;
+        if blocking {
+            while let Some(request) = self.next(world) { self.request(state, renderer, request, true); }
+        }
+        let (mut changed, request) = self.bind(world, !blocking && self.pending.is_none(), |root, key, map, current| {
+            reset.then(|| if allow_staged { Self::staged_layer(root, state, renderer, key, map, current).unwrap_or_default() } else { 0 })
+        });
+        if let Some(request) = request {
+            self.request(state, renderer, request, false);
+            if self.pending.is_none() {
+                // A synchronous failure must reach every reference on this frame.
+                let (rebound, next) = self.bind(world, self.wake.is_some(), |_, _, _, _| None);
+                changed |= rebound;
+                if let Some(wake) = self.wake.as_deref() && next.is_some() { wake(); }
             }
         }
-        self.bind(world, state, renderer, reset, allow_staged);
+        if changed { runtime::refresh_extracted_mesh_textures(world); }
     }
 }

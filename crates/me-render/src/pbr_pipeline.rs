@@ -659,6 +659,11 @@ impl SceneRenderer {
         (t.albedo_texture.width(), t.normal_texture.width(), t.orm_texture.width(), t.emissive_texture.width())
     }
 
+    /// New layers available in Base, Normal, ORM and Emission order.
+    pub fn remaining_material_texture_layers(&self) -> [u32; 4] {
+        self.textures.remaining_layers()
+    }
+
     /// Identifies this renderer's current material texture bank. Reset and reconfiguration
     /// retire all previously resolved project layers, even when array dimensions are unchanged.
     pub fn project_texture_generation(&self) -> u64 {

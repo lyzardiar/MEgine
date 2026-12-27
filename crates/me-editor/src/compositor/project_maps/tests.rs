@@ -82,6 +82,42 @@ fn native_binding(maps: &mut ProjectMaps, state: &mut EditorState, world: &mut W
 }
 
 #[test]
+fn map_binding_query_observes_same_tick_changes_and_world_replacement() {
+    let old = MeshTextureRef { guid: None, path: "assets/old.png".into() };
+    let new = MeshTextureRef { guid: None, path: "assets/new.png".into() };
+    let legacy = MeshTextureRef { guid: None, path: "assets/legacy.material".into() };
+    let refs = |base: MeshTextureRef| MeshTextureRefs { base: Some(base), normal: Some(legacy.clone()), ..Default::default() };
+    let mut maps = ProjectMaps::default();
+    for (key, layer) in [(old.clone(), 7), (new.clone(), 9)] {
+        maps.resident.insert(key, [Some(Binding { epoch: maps.epoch, layer, digest: None }), None]);
+    }
+    let bind = |maps: &mut ProjectMaps, world: &mut World| {
+        maps.prepare_query(world);
+        maps.bind(world, true, |_, _, _, _| None)
+    };
+    let mut world = World::new();
+    let entity = world.spawn((Disabled, MeshRenderer { normal_tex: 13, ..Default::default() }, refs(old.clone()))).id();
+    assert_eq!(bind(&mut maps, &mut world), (true, None));
+    assert_eq!(world.get::<MeshRenderer>(entity).unwrap().albedo_tex, 7);
+    assert_eq!(bind(&mut maps, &mut world), (false, None));
+    world.get_mut::<MeshTextureRefs>(entity).unwrap().base = Some(new.clone());
+    assert_eq!(bind(&mut maps, &mut world), (true, None));
+    assert_eq!(world.get::<MeshRenderer>(entity).unwrap().albedo_tex, 9);
+    world.entity_mut(entity).remove::<MeshTextureRefs>();
+    assert_eq!(bind(&mut maps, &mut world), (false, None));
+    world.entity_mut(entity).insert(refs(old));
+    assert_eq!(bind(&mut maps, &mut world), (true, None));
+    let mesh = world.get::<MeshRenderer>(entity).unwrap();
+    assert_eq!((mesh.albedo_tex, mesh.normal_tex), (7, 13));
+
+    let mut replacement = World::new();
+    replacement.spawn(MeshTextureRefs::default());
+    let entity = replacement.spawn((MeshRenderer::default(), refs(new))).id();
+    assert_eq!(bind(&mut maps, &mut replacement), (true, None));
+    assert_eq!(replacement.get::<MeshRenderer>(entity).unwrap().albedo_tex, 9);
+}
+
+#[test]
 fn interactive_map_requests_continue_from_completion_wakes() {
     let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/mesh-texture-sync");
     fs::create_dir_all(&scratch).unwrap();
@@ -99,7 +135,7 @@ fn interactive_map_requests_continue_from_completion_wakes() {
     let missing = MeshTextureRef { guid: Some(AssetMeta::for_path(missing, ImporterKind::TextureColor).guid), path: missing.into() };
     let mut state = EditorState::for_project(root.to_owned(), assets.clone());
     let mut app = crate::build_editor_app(true);
-    let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), MeshTextureRefs { base: Some(missing), normal: Some(normal.clone()), ..Default::default() })).id();
+    let owner = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer::default(), MeshTextureRefs { base: Some(missing.clone()), normal: Some(normal.clone()), ..Default::default() })).id();
     let gpu = GpuDevice::new_headless(Default::default()).unwrap();
     let mut renderer = SceneRenderer::new(gpu, wgpu::TextureFormat::Rgba8UnormSrgb);
     renderer.configure_textures_for_scene([8, 8, 0, 0], (8, 8, 8, 8));
@@ -114,8 +150,12 @@ fn interactive_map_requests_continue_from_completion_wakes() {
     assert!(matches!(events.try_recv(), Err(mpsc::TryRecvError::Empty)));
     drop(unfinished);
 
+    app.world.get_mut::<MeshRenderer>(owner).unwrap().albedo_tex = 4;
+    let duplicate = app.world.spawn((LocalTransform::IDENTITY, MeshRenderer { albedo_tex: 5, ..Default::default() }, MeshTextureRefs { base: Some(missing), ..Default::default() })).id();
     maps.sync(&mut app.world, &mut state, &mut renderer, false);
     assert!(maps.pending.is_none());
+    assert_eq!(app.world.get::<MeshRenderer>(owner).unwrap().albedo_tex, 0);
+    assert_eq!(app.world.get::<MeshRenderer>(duplicate).unwrap().albedo_tex, 0);
     events.recv_timeout(Duration::from_secs(5)).expect("missing GUID must wake the next request");
     let others = sources.into_iter().map(|mut base| {
         base.path = base.path.replace('/', "\\");
@@ -149,6 +189,44 @@ fn interactive_map_requests_continue_from_completion_wakes() {
     maps.sync(&mut app.world, &mut state, &mut renderer, false);
     assert_eq!(app.world.get::<MeshRenderer>(others[0]).unwrap().albedo_tex, 0, "deleted path-only map must clear on the first redraw");
     assert_ne!(app.world.get::<MeshRenderer>(others[1]).unwrap().albedo_tex, 0, "unchanged path-only map must stay visible during recheck");
+}
+
+#[test]
+fn cold_map_batches_match_serial_layers_and_failures_after_renderer_reset() {
+    let scratch = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/mesh-texture-sync");
+    fs::create_dir_all(&scratch).unwrap();
+    let dir = me_project::StagingDir::new(&scratch.canonicalize().unwrap()).unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    let mut world = World::new();
+    let mut entities = Vec::new();
+    for i in 0..11u8 {
+        let path = format!("assets/{i}.png");
+        if i == 9 { fs::write(root.join(&path), b"bad PNG").unwrap(); }
+        else if i < 9 {
+            let pixel = image::Rgba([i.saturating_sub(1) * 21, 120, 214, 160]);
+            image::RgbaImage::from_pixel(3, 4, pixel).save(root.join(&path)).unwrap();
+        }
+        let source = Some(MeshTextureRef { guid: None, path });
+        let refs = MeshTextureRefs { base: source.clone(), normal: source.clone(), orm: source.clone(), emission: source };
+        entities.push(world.spawn((MeshRenderer::default(), refs)).id());
+    }
+    let mut renderer = SceneRenderer::new(GpuDevice::new_headless(Default::default()).unwrap(), wgpu::TextureFormat::Rgba8UnormSrgb);
+    renderer.configure_textures_for_scene([0; 4], (8, 16, 8, 8));
+    let mut state = me_scene::ProjectTextures::default();
+    let layers = |world: &World| entities.iter().map(|&entity| MaterialMap::ALL.map(|map| map.layer(world.get::<MeshRenderer>(entity).unwrap()))).collect::<Vec<_>>();
+    let (changed, warnings) = state.sync(&mut world, root, &mut renderer);
+    let first = layers(&world);
+    assert!(changed && !warnings.is_empty());
+    assert_eq!(first[0], [1; 4]);
+    assert_eq!(first[1], [1, 1, 2, 2]); // Only Base and Normal share identical source bytes across paths.
+    assert_eq!(first[7], [7, 7, 8, 0]); // Emission has seven usable layers.
+    assert_eq!(&first[9..], &[[0; 4]; 2]);
+    assert_eq!(state.sync(&mut world, root, &mut renderer), (false, Vec::new()));
+    renderer.clear_custom_assets();
+    let (_, serial) = state.sync_selected(&mut world, root, &mut renderer, |_, _| true);
+    assert_eq!(serial, warnings);
+    assert_eq!(layers(&world), first);
 }
 
 #[test]

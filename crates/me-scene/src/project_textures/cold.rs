@@ -22,6 +22,7 @@ enum Encoded {
 
 enum Prepared {
     Resident(Digest),
+    DecodeError(Digest, String),
     Mips(Option<Digest>, Vec<u8>),
 }
 
@@ -40,6 +41,14 @@ fn ordered_requests<'a>(maps: impl Iterator<Item = &'a MaterialMaps>) -> Vec<Req
         }
     }
     requests
+}
+
+fn stage_with_capacity(remaining: &mut u32, stage: impl FnOnce() -> Option<Job>) -> Option<Job> {
+    if *remaining == 0 { return None; }
+    let job = stage();
+    // A preceding serial fallback can also allocate a layer before this batch finishes.
+    if !matches!(job.as_ref().and_then(|job| job.output.as_ref()), Some(Prepared::Resident(_))) { *remaining -= 1; }
+    job
 }
 
 fn stage_job(project: &Path, source: &Source, map: MaterialMap, size: u32, renderer: &SceneRenderer, digests: &mut HashSet<(MaterialMap, Digest)>) -> Option<Job> {
@@ -78,7 +87,10 @@ fn prepare_mips(encoded: Encoded, map: MaterialMap, size: u32) -> Option<Prepare
     let (w, h) = reader().into_dimensions().ok()?;
     if w == 0 || h == 0 || u64::from(w) * u64::from(h) > MAX_PIXELS { return None; }
     let (digest, rgba) = match &encoded {
-        Encoded::Selected(source) => (Some(source.digest), source.decode().ok()?),
+        Encoded::Selected(source) => match source.decode() {
+            Ok(rgba) => (Some(source.digest), rgba),
+            Err(error) => return Some(Prepared::DecodeError(source.digest, error)),
+        },
         Encoded::Png(_) => (None, reader().decode().ok()?.into_rgba8()),
     };
     let srgb = matches!(map, MaterialMap::Base | MaterialMap::Emission);
@@ -110,6 +122,7 @@ fn publish(renderer: &mut SceneRenderer, project: &Path, source: &Source, map: M
         Some(Prepared::Resident(digest)) => {
             if let Some(layer) = renderer.project_texture_layer_slot(map.slot(), digest) { return Ok(layer); }
         }
+        Some(Prepared::DecodeError(digest, error)) => return renderer.project_texture_layer_slot(map.slot(), digest).ok_or(error),
         Some(Prepared::Mips(Some(digest), mips)) => return renderer.upload_project_texture_prepared(map == MaterialMap::Normal, digest, &mips),
         Some(Prepared::Mips(None, mips)) => match map {
             MaterialMap::Orm => return Ok(renderer.upload_orm_prepared(&mips)),
@@ -138,11 +151,13 @@ pub(super) fn prepare(state: &mut ProjectTextures, world: &mut World, project: &
         }
         let mut files = HashSet::new();
         let mut digests = HashSet::new();
+        let mut remaining = renderer.remaining_material_texture_layers();
         let mut jobs: Vec<_> = batch.iter().map(|&(map, reference)| {
+            let slot = map.slot();
             let source = state.sources[reference].as_ref().ok()?;
-            if state.layers[map.slot()].get(&source.file).is_some_and(|(stamp, _)| *stamp == source.stamp) { return None; }
+            if state.layers[slot].get(&source.file).is_some_and(|(stamp, _)| *stamp == source.stamp) { return None; }
             if !files.insert((map, source.file.as_path(), source.stamp)) { return None; }
-            stage_job(project, source, map, sizes[map.slot()], renderer, &mut digests)
+            stage_with_capacity(&mut remaining[slot], || stage_job(project, source, map, sizes[slot], renderer, &mut digests))
         }).collect();
         prepare_jobs(&mut jobs, sizes, workers);
         for (&(map, reference), job) in batch.iter().zip(jobs) {
@@ -155,6 +170,7 @@ pub(super) fn prepare(state: &mut ProjectTextures, world: &mut World, project: &
 #[cfg(test)]
 mod tests {
     use super::*;
+    use image::{ExtendedColorType, ImageEncoder, codecs::png::PngEncoder};
 
     #[test]
     fn requests_keep_first_encounter_order_and_keep_map_roles_distinct() {
@@ -171,5 +187,31 @@ mod tests {
             (MaterialMap::Base, &b), (MaterialMap::Normal, &a),
             (MaterialMap::Base, &a), (MaterialMap::Orm, &b),
         ]);
+    }
+
+    #[test]
+    fn capacity_counts_possible_serial_allocations_and_skips_digest_hits() {
+        let mut remaining = 1;
+        let resident = stage_with_capacity(&mut remaining, || Some(Job {
+            map: MaterialMap::Base, encoded: None, output: Some(Prepared::Resident([1; 32])),
+        }));
+        assert!(resident.is_some());
+        assert_eq!(remaining, 1);
+        assert!(stage_with_capacity(&mut remaining, || None).is_none());
+        assert_eq!(remaining, 0);
+        assert!(stage_with_capacity(&mut remaining, || panic!("A full slot must not stage a job")).is_none());
+    }
+
+    #[test]
+    fn selected_png_decode_failure_keeps_the_original_diagnostic() {
+        let mut bytes = Vec::new();
+        PngEncoder::new(&mut bytes).write_image(&[255; 4], 1, 1, ExtendedColorType::Rgba8).unwrap();
+        let data = bytes.windows(4).position(|tag| tag == b"IDAT").unwrap() + 4;
+        bytes[data] = 0; // Corrupt the zlib header while keeping the image dimensions readable.
+        let digest = [1; 32];
+        let source = Selected { guid: None, path: "assets/bad.png".into(), bytes, digest, meta: None };
+        let error = source.decode().unwrap_err();
+        let prepared = prepare_mips(Encoded::Selected(source), MaterialMap::Base, 1);
+        assert!(matches!(prepared, Some(Prepared::DecodeError(actual_digest, actual)) if actual_digest == digest && actual == error));
     }
 }

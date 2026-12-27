@@ -291,6 +291,15 @@ impl MaterialTextureBank {
         self.next_albedo_layer < self.albedo_max_layers
     }
 
+    pub(crate) fn remaining_layers(&self) -> [u32; 4] {
+        [
+            self.albedo_max_layers.saturating_sub(self.next_albedo_layer),
+            self.normal_max_layers.saturating_sub(self.next_normal_layer),
+            self.orm_max_layers.saturating_sub(self.next_orm_layer),
+            self.emissive_max_layers.saturating_sub(self.next_emissive_layer),
+        ]
+    }
+
     pub fn upload_albedo_rgba(&mut self, gpu: &GpuDevice, w: u32, h: u32, rgba: &[u8]) -> u32 {
         if self.next_albedo_layer >= self.albedo_max_layers || w == 0 || h == 0 {
             return 0;
