@@ -634,6 +634,31 @@ fn build_one_floating(
     tree.add_child(root, card);
 }
 
+pub(crate) const DOCK_GHOST_OFFSET: [f32; 2] = [10.0, 8.0];
+pub(crate) const DOCK_GHOST_PADDING: f32 = 12.0;
+
+pub(crate) fn dock_ghost_label(title: &str, float_drop: bool) -> String {
+    if float_drop { format!("{title}  (Release to Float Window)") } else { title.to_owned() }
+}
+
+pub(crate) fn dock_ghost_style(label: &str) -> UiStyle {
+    UiStyle {
+        width: Some((kit::measure(label, 12.0, FontKind::SansSemibold) + DOCK_GHOST_PADDING * 2.0).max(96.0)),
+        height: Some(26.0),
+        corner_radius: 5.0,
+        border_width: 1.0,
+        shadow_blur: 12.0,
+        fill_color: pk::PINK,
+        border_color: pk::WHITE,
+        text_color: pk::TITLE,
+        font_size: 12.0,
+        font: FontKind::SansSemibold,
+        text_align: TextAlign::Center,
+        popup: true,
+        ..Default::default()
+    }
+}
+
 /// Live translucent Unity 5-way Dock Drop preview + dragged tab ghost pill.
 pub fn attach_dock_drag_overlay(tree: &mut UiTree, root: UiNodeId, state: &EditorState) {
     let Some(ref drag) = state.dock_drag else { return };
@@ -666,26 +691,14 @@ pub fn attach_dock_drag_overlay(tree: &mut UiTree, root: UiNodeId, state: &Edito
         tree.add_child(box_node, tag);
         tree.add_child(root, box_node);
     }
-    let ghost_txt = if drag.float_drop { format!("{}  (Release to Float Window)", drag.label) } else { drag.label.clone() };
-    let gw = (kit::measure(&ghost_txt, 12.0, FontKind::SansSemibold) + 24.0).max(96.0);
+    if state.native_docks.desktop_drag_preview() { return; }
+    let ghost_txt = dock_ghost_label(&drag.label, drag.float_drop);
+    let mut style = dock_ghost_style(&ghost_txt);
+    style.absolute_pos = Some([drag.cursor[0] + DOCK_GHOST_OFFSET[0], drag.cursor[1] + DOCK_GHOST_OFFSET[1]]);
     let ghost = tree.spawn(
         "DockDragGhost::pill",
-        WidgetKind::Label { text: ghost_txt, font_size: 12.0 },
-        UiStyle {
-            width: Some(gw),
-            height: Some(26.0),
-            corner_radius: 5.0,
-            border_width: 1.0,
-            shadow_blur: 12.0,
-            fill_color: pk::PINK,
-            border_color: pk::WHITE,
-            text_color: pk::WHITE,
-            font: FontKind::SansSemibold,
-            text_align: TextAlign::Center,
-            popup: true,
-            absolute_pos: Some([drag.cursor[0] + 10.0, drag.cursor[1] + 8.0]),
-            ..Default::default()
-        },
+        WidgetKind::Label { text: ghost_txt, font_size: style.font_size },
+        style,
     );
     tree.add_child(root, ghost);
 }

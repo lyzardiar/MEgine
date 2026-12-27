@@ -15,6 +15,10 @@ pub(crate) struct Hosts {
     pub(crate) focused: Option<u64>,
     pub(crate) source: Option<u64>,
     pub(super) primary_cursor: Option<PhysicalPosition<f64>>,
+    #[cfg(windows)]
+    pub(super) preview_cursor: Option<[f32; 2]>,
+    #[cfg(windows)]
+    pub(super) drag_preview: Option<super::drag_preview::Preview>,
 }
 
 pub(crate) struct Host {

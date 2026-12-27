@@ -2,6 +2,8 @@
 //! UI coordinates are packed into disjoint horizontal lanes. OS coordinates stay signed,
 //! so a window to the left of the primary monitor is never mistaken for the main dock.
 mod acquire_retry;
+#[cfg(windows)]
+mod drag_preview;
 mod events;
 mod hosts;
 mod wake;
@@ -21,6 +23,7 @@ pub(crate) struct Layout {
     popup_owner: Option<u64>,
     /// Physical cursor in main-client coordinates, including positions outside every client.
     cursor: Option<[f32; 2]>,
+    desktop_drag_preview: bool,
 }
 
 impl Layout {
@@ -41,6 +44,8 @@ impl Layout {
     pub(crate) fn popup_rect(&self) -> Option<UiRect> {
         self.region(self.popup_owner?)
     }
+
+    pub(crate) fn desktop_drag_preview(&self) -> bool { self.desktop_drag_preview }
 
     pub(crate) fn detach_position(&self, fallback: [f32; 2]) -> [f32; 2] {
         let [x, y] = self.cursor.unwrap_or(fallback);

@@ -19,6 +19,12 @@ fn in_client(screen: [f32; 2], base: [f32; 2], region: UiRect) -> Option<[f32; 2
         .then_some([region.x + local[0], region.y + local[1]])
 }
 
+#[cfg(windows)]
+fn outside_main(window: &Window, [x, y]: [f32; 2]) -> bool {
+    let size = window.inner_size();
+    x < 0.0 || y < 0.0 || x >= size.width as f32 || y >= size.height as f32
+}
+
 fn dock_hit(
     screen: [f32; 2],
     front: Option<WindowId>,
@@ -159,8 +165,15 @@ impl NativeEditorRunner {
         };
         let layout = &mut self.editor_state.native_docks;
         let client = [position.x as f32, position.y as f32];
+        #[cfg(windows)]
+        { self.docks.preview_cursor = None; }
         if source.is_none() && self.docks.windows.is_empty() {
             layout.cursor = Some(client);
+            #[cfg(windows)]
+            if self.controls.dock_tab_captured() && outside_main(main, client) {
+                let base = origin(main);
+                self.docks.preview_cursor = Some([base[0] + client[0], base[1] + client[1]]);
+            }
             return position;
         }
         let main_origin = origin(main);
@@ -189,6 +202,8 @@ impl NativeEditorRunner {
         #[cfg(not(windows))]
         let front: Option<WindowId> = None;
         if front == Some(main.id()) {
+            #[cfg(windows)]
+            if self.controls.dock_tab_captured() && outside_main(main, relative) { self.docks.preview_cursor = Some(screen); }
             return to_position(relative);
         }
         if front.is_none()
@@ -203,12 +218,34 @@ impl NativeEditorRunner {
         if let Some(hit) = dock_hit(screen, front, clients) {
             return to_position(hit);
         }
+        #[cfg(windows)]
+        if self.controls.dock_tab_captured() { self.docks.preview_cursor = Some(screen); }
         // A title bar or another application may cover the main dock. Keep
         // layout.cursor signed for placement, but never drop on the obscured UI.
         if front.is_some() {
             return to_position([-1.0, -1.0]);
         }
         to_position(relative)
+    }
+
+    #[cfg(windows)]
+    fn sync_desktop_drag_preview(&mut self, main: &Window) {
+        let state = &mut self.editor_state;
+        let drag = state.dock_drag.as_ref().filter(|_| self.controls.dock_tab_captured()
+            && state.native_docks.enabled() && !crate::modal_windows::blocks_workspace(state));
+        state.native_docks.desktop_drag_preview = if let Some(drag) = drag {
+            if let Some(cursor) = self.docks.preview_cursor.filter(|_| drag.float_drop) {
+                if self.docks.drag_preview.is_none() { self.docks.drag_preview = super::drag_preview::Preview::new(main); }
+                self.docks.drag_preview.as_mut().is_some_and(|preview| preview.show(main, cursor, &drag.label))
+            } else {
+                if let Some(preview) = &mut self.docks.drag_preview { preview.hide(); }
+                false
+            }
+        } else {
+            self.docks.preview_cursor = None;
+            self.docks.drag_preview = None;
+            false
+        };
     }
 
     pub(crate) fn dispatch_native_window(
@@ -261,6 +298,8 @@ impl NativeEditorRunner {
                     if self.docks.focused == Some(wid) && self.controls.active_drag.is_some() {
                         self.handle_focus_lost();
                     }
+                    #[cfg(windows)]
+                    self.sync_desktop_drag_preview(&main);
                     if self.editor_state.dock.redock_native_window(wid) {
                         self.editor_state.layout = crate::state::EditorLayout::Custom;
                     }
@@ -369,6 +408,8 @@ impl NativeEditorRunner {
             self.controls.cursor_px = [(mapped.x / scale) as f32, (mapped.y / scale) as f32];
         }
         crate::script_debug_ui::route_window_event(self, event_loop, event, false);
+        #[cfg(windows)]
+        self.sync_desktop_drag_preview(&main);
         self.slow_log.pre_redraw_reconcile = None;
         self.slow_log.pre_redraw_os_drop_publish = None;
         if let Some(previous) = previous {
