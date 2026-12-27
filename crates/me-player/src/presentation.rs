@@ -22,7 +22,9 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+mod environment;
 mod sprite_normals;
+pub(crate) use environment::ProjectEnvironment;
 mod particles;
 pub use particles::report_particles;
 
@@ -97,17 +99,18 @@ pub(crate) fn prepare_shared_sprite_parts(world: &mut me_ecs::World, project: &P
 
 impl Presentation {
     pub fn new(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>) -> Result<Self, String> {
-        Self::with_canvas_fonts(app, gpu, format, project, legacy, None)
+        Self::with_startup(app, gpu, format, project, legacy, None, None)
     }
 
-    pub(crate) fn with_canvas_fonts(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>) -> Result<Self, String> {
-        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+    pub(crate) fn with_startup(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>, environment: Option<std::thread::JoinHandle<ProjectEnvironment>>) -> Result<Self, String> {
+        let mut renderer = SceneRenderer::with_project_startup(Arc::clone(&gpu), format, None);
         let environment = if let Some(path) = legacy {
             crate::legacy_scene::load(app, &mut renderer, project, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
             PresentationEnvironment::Legacy { restore_project: true }
         } else {
-            let env = Self::load_project_environment(&mut renderer, project, false);
+            let prepared = environment.and_then(|job| job.join().ok()).unwrap_or_else(|| ProjectEnvironment::load(project));
+            let env = prepared.install(&mut renderer, false);
             let mut extracted = app.world.resource_mut::<ExtractedScene>();
             if let Some(env) = env { extracted.env = env; } else { extracted.env.emissive_scale = 1.0; }
             PresentationEnvironment::Project(env)
@@ -132,31 +135,6 @@ impl Presentation {
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, project: project.to_path_buf(),
             render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment })
-    }
-
-    fn load_project_environment(renderer: &mut SceneRenderer, project: &Path, reset_hdr_on_fallback: bool) -> Option<me_render::SceneEnvironment> {
-        let config = me_project::ProjectEnvironmentSettings::load(project);
-        let hdr = config.as_ref().and_then(|cfg| {
-            let Some(path) = cfg.resolve_hdr_path(project) else {
-                if let Some(raw) = cfg.hdr_texture.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-                    tracing::warn!(hdr = raw, "Project environment HDR not found or outside project root");
-                }
-                return None;
-            };
-            match std::fs::read(&path) {
-                Ok(bytes) => match me_render::decode_radiance_hdr_rgba32f(&bytes) {
-                    Ok(hdr) => Some(hdr),
-                    Err(err) => { tracing::warn!(path = %path.display(), %err, "Failed to decode project environment HDR"); None }
-                },
-                Err(err) => { tracing::warn!(path = %path.display(), %err, "Failed to read project environment HDR"); None }
-            }
-        });
-        if let Some((w, h, rgba32f)) = hdr {
-            renderer.upload_environment_hdr_rgba32f(w, h, &rgba32f);
-        } else if reset_hdr_on_fallback {
-            renderer.reset_default_environment();
-        }
-        config.as_ref().map(me_scene::project_scene_environment)
     }
 
     pub(crate) fn clear_project_env(&mut self) {
@@ -367,7 +345,7 @@ impl Presentation {
     fn restore_project_environment(&mut self, app: &mut App) {
         if let PresentationEnvironment::Legacy { restore_project } = self.environment {
             let env = if restore_project {
-                Self::load_project_environment(&mut self.renderer, &self.project, true)
+                ProjectEnvironment::load(&self.project).install(&mut self.renderer, true)
             } else {
                 self.renderer.reset_default_environment();
                 None

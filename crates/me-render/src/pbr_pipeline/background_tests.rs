@@ -60,6 +60,15 @@ fn environment_background_controls_preserve_surface_lighting_and_coverage() {
     };
 
     let studio = render(&mut renderer, &scene);
+    let studio_size = renderer.environment_texture_size();
+    drop(renderer);
+    let mut renderer = SceneRenderer::with_project_startup(gpu.clone(), output.format, None);
+    assert_eq!(renderer.environment_texture_size(), (1, 1, 1));
+    renderer.reset_default_environment();
+    renderer.upload_environment_hdr_f16(&[]);
+    assert_eq!(renderer.environment_texture_size(), (1, 1, 1));
+    assert!(render(&mut renderer, &scene) == studio, "the first project draw must restore the same studio lighting");
+    assert_eq!(renderer.environment_texture_size(), studio_size);
     assert!(i16::from(pixel(&studio, SKY)[2]) - i16::from(pixel(&studio, SKY)[0]) > 20, "the default studio must retain the opaque camera clear");
     scene.env.background_intensity = Some(0.0);
     renderer.upload_environment_hdr_f16(&[]);

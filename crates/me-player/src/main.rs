@@ -373,7 +373,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
             Err(err) => return self.fail_graphics(event_loop, err.to_string()),
         };
         let size = window.inner_size();
-        me_render::MaterialTextureBank::prewarm_studio_environment();
+        let environment = presentation::ProjectEnvironment::start(&self.project, self.legacy_scene.is_some());
         let config = GpuDeviceConfig { disable_timestamp_query: self.no_gpu_timestamps, ..Default::default() };
         let (gpu, surface) = match GpuDevice::new_for_surface(config, Arc::clone(&window)) {
             Ok(gpu) => gpu,
@@ -403,7 +403,7 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         tracing::info!(mode = ?config.present_mode, "Player surface presentation");
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         native_surface::configure(&gpu, &surface, &config);
-        let presentation = match Presentation::with_canvas_fonts(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text)) {
+        let presentation = match Presentation::with_startup(&mut self.app, Arc::clone(&gpu), format, &self.project, self.legacy_scene.as_deref(), Some(text), environment) {
             Ok(presentation) => presentation,
             Err(err) => return self.fail_graphics(event_loop, err),
         };

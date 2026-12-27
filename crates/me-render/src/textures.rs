@@ -80,11 +80,19 @@ impl MaterialTextureBank {
     }
 
     pub(crate) fn with_initial_plan(gpu: &GpuDevice, plan: Option<MaterialTexturePlan>) -> Self {
+        Self::with_native_plan(gpu, plan, InitialEnvironment::Studio)
+    }
+
+    pub(crate) fn with_project_startup(gpu: &GpuDevice, plan: Option<MaterialTexturePlan>) -> Self {
+        Self::with_native_plan(gpu, plan, InitialEnvironment::DeferredStudio)
+    }
+
+    fn with_native_plan(gpu: &GpuDevice, plan: Option<MaterialTexturePlan>, environment: InitialEnvironment<'_>) -> Self {
         let device_max = gpu.device.limits().max_texture_array_layers;
         let software = gpu.caps.is_software;
         let defaults = TextureLayout::defaults(software, device_max);
         let layout = plan.map_or(defaults, |plan| plan.layout(software, device_max).keep_same_size_capacity(defaults));
-        Self::with_layout(gpu, layout, plan.is_some(), InitialEnvironment::Studio)
+        Self::with_layout(gpu, layout, plan.is_some(), environment)
     }
 
     pub(crate) fn with_web_startup(gpu: &GpuDevice, non_default_layers: Option<[u32; 4]>, prepared_environment: Option<&[u8]>) -> Result<Self, String> {

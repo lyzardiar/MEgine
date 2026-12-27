@@ -37,7 +37,7 @@ pub(crate) fn begin_offscreen_session_with(app: &mut App, project: &Path, legacy
     if options.capture.is_some() || options.particle_2d_collision_report.is_some() {
         me_scene::particle_collision_evidence::enable(&mut app.world);
     }
-    let presentation = Presentation::with_canvas_fonts(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy, Some(text))?;
+    let presentation = Presentation::with_startup(app, Arc::clone(gpu), HEADLESS_FORMAT, project, legacy, Some(text), None)?;
     before_initial_events(app)?;
     me_scene::animation_2d::AnimationRuntime2D::dispatch_initial_events(&mut app.world);
     begin_play_camera_follow_2d(&mut app.world);

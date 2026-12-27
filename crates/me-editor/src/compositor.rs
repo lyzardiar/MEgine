@@ -108,7 +108,7 @@ impl EditorCompositor {
     pub(crate) fn with_initial_material_plan(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, plan: Option<me_render::textures::MaterialTexturePlan>) -> Self {
         static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
         let mut timer = crate::project_startup::LoadTimer::start();
-        let mut scene_renderer = SceneRenderer::with_initial_material_plan(Arc::clone(&gpu), output_format, plan);
+        let mut scene_renderer = SceneRenderer::with_project_startup(Arc::clone(&gpu), output_format, plan);
         scene_renderer.enable_viewport_attachment_reuse();
         timer.mark("scene_renderer");
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);

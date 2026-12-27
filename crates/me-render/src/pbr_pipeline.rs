@@ -538,6 +538,12 @@ impl SceneRenderer {
         Self::with_startup(gpu, output_format, |gpu| MaterialTextureBank::with_initial_plan(gpu, plan), !cfg!(target_os = "android"))
     }
 
+    /// Delay the studio HDR until the first URP draw. Project loading can install its own
+    /// environment before that draw without uploading a second 11-level pyramid.
+    pub fn with_project_startup(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, plan: Option<MaterialTexturePlan>) -> Self {
+        Self::with_startup(gpu, output_format, |gpu| MaterialTextureBank::with_project_startup(gpu, plan), !cfg!(target_os = "android"))
+    }
+
     /// Each Web budget covers the deduplicated Base, Normal, ORM, and Emissive uploads and any
     /// slots reserved for later uploads. Layer zero is reserved automatically. An unknown
     /// budget keeps the adapter's default capacities. A prepared environment is installed
