@@ -141,13 +141,11 @@ impl GameFrame {
                 sprites.get(reference.guid, &reference.path, reference.slice_id).ok_or_else(|| "Sprite was not preloaded for the Web scene".to_owned())
             })?
         } else { ParticleDrawFrame3D::default() };
-        let scene = {
-            let mut scene = world.resource_mut::<ExtractedScene>();
+        world.resource_scope(|world, mut scene: me_ecs::Mut<ExtractedScene>| {
             scene.particle_draws_3d = particle_draws;
-            scene.clone()
-        };
-        self.render_textures.prepare(&mut self.app.world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
-            |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
+            self.render_textures.prepare(world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
+                |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
+        });
         publish_canvas_layout(&mut self.app, viewport, max_texture_side);
         Ok(())
     }

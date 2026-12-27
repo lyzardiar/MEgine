@@ -102,18 +102,18 @@ struct Runner {
     stopped: bool,
 }
 
-fn script_viewport_size(canvas: &HtmlCanvasElement, browser: &BrowserSurface, options: &BootOptions) -> [u32; 2] {
+fn viewport_sizes(canvas: &HtmlCanvasElement, browser: &BrowserSurface, options: &BootOptions) -> ([u32; 2], [u32; 2]) {
     let rect = canvas.get_bounding_client_rect();
-    if options.size().is_some() || (rect.width() > 0.0 && rect.height() > 0.0) { browser.size } else { [0; 2] }
+    let input_size = if rect.width() > 0.0 && rect.height() > 0.0 { browser.size } else { [0; 2] };
+    let script_size = if options.size().is_some() { browser.size } else { input_size };
+    (script_size, input_size)
 }
 
 impl Runner {
     fn tick(&mut self, mode: Tick) -> Result<(), BootFailure> {
         self.check_device()?;
         self.browser.configure(&self.window, &self.canvas, &self.options);
-        let script_size = script_viewport_size(&self.canvas, &self.browser, &self.options);
-        let rect = self.canvas.get_bounding_client_rect();
-        let [input_width, input_height] = if rect.width() > 0.0 && rect.height() > 0.0 { self.browser.size } else { [0; 2] };
+        let (script_size, [input_width, input_height]) = viewport_sizes(&self.canvas, &self.browser, &self.options);
         let viewport = me_ui_bridge::CanvasViewport::from_target(input_width, input_height, self.browser.dpr as f32);
         hooks::drain_pointer_queue(&self.input, &mut self.frame.app.world, viewport, self.browser.gpu.device.limits().max_texture_dimension_2d);
         self.frame.prepare_canvas_viewport(script_size, self.browser.dpr as f32);
@@ -133,7 +133,6 @@ impl Runner {
         }
         self.browser.present(|target| self.frame.draw(target))?;
         self.rendered += 1;
-        self.sync_report();
         Ok(())
     }
 
@@ -156,6 +155,7 @@ impl Runner {
         if let Some(events) = evidence::animation(&mut self.frame) { self.report["animation_events"] = events; }
     }
 
+    // Materialize JSON only when publishing a snapshot, never for intermediate frames.
     fn sync_report(&mut self) {
         self.report["canvas_size_css"] = json!(self.browser.css);
         self.report["target_size"] = json!(self.browser.size);
@@ -215,7 +215,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let memory_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::OutOfMemory);
     let validation_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::Validation);
     browser.configure(&window, &canvas, &options);
-    let [width, height] = script_viewport_size(&canvas, &browser, &options);
+    let ([width, height], _) = viewport_sizes(&canvas, &browser, &options);
     let viewport = me_ui_bridge::CanvasViewport::from_target(width, height, browser.dpr as f32);
     if options.physics_read_replay && (options.frames != Some(0) || startup != me_scene::physics_read_2d_replay::COOKED_SCENE) {
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires the cooked replay scene and frames=0"));
@@ -245,6 +245,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     first?;
     gpu::submitted(&gpu).await?;
     runner.check_device()?;
+    runner.sync_report();
     sequence += 1;
     runner.report["canvas_font_first_frame"] = runner.frame.first_frame_evidence(initial_steps, mount_seq, snapshot_seq, sequence);
     runner.sync_animation_report();

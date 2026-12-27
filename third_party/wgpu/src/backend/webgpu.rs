@@ -1043,6 +1043,7 @@ fn future_request_device(
 
             (
                 WebDevice {
+                    limits: Rc::new(map_wgt_limits(device.limits())),
                     inner: device,
                     ident: crate::cmp::Identifier::create(),
                     error_scope_count: Rc::new(Cell::new(0)),
@@ -1268,6 +1269,8 @@ pub struct WebAdapter {
 #[derive(Debug, Clone)]
 pub struct WebDevice {
     pub(crate) inner: webgpu_sys::GpuDevice,
+    /// Granted limits are immutable for the lifetime of this device.
+    limits: Rc<crate::Limits>,
     /// Unique identifier for this Device.
     ident: crate::cmp::Identifier,
     /// Current number of error scopes that have been pushed on the device.
@@ -1888,7 +1891,7 @@ impl dispatch::DeviceInterface for WebDevice {
     }
 
     fn limits(&self) -> crate::Limits {
-        map_wgt_limits(self.inner.limits())
+        (*self.limits).clone()
     }
 
     fn adapter_info(&self) -> crate::AdapterInfo {

@@ -10,3 +10,5 @@ These local Cargo patches use the published crates.io sources.
 The native buffer mapping entry accepts an owned atomic completion word and delivers it through the existing mapping lifecycle. A compare-and-exchange validates the reservation before publishing success or failure. The regular callback and WebGPU Promise paths retain their existing behavior.
 
 The first four scheduled buffers and map completions use inline storage. Larger groups still grow dynamically. Keep the buffer-map adaptation in wgpu's API/dispatch layer and wgpu-core's buffer and queue lifecycle when updating the dependency. The integration test in crates/me-gpu/tests/timestamp_readback_heap.rs measures both idle and submitted requests.
+
+The WebGPU backend reads the granted device limits once when the device is created. Clones share the immutable snapshot, so per-frame limit checks avoid repeated calls into JavaScript. A replacement device reads its own limits. Adapter queries stay independent.

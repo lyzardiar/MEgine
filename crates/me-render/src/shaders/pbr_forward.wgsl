@@ -802,12 +802,16 @@ fn fs_main_impl(in: VsOut, front_facing: bool) -> vec4<f32> {
     let alpha_cutoff = obj.tex_extra.z;
     let msaa_active = (globals.params.w & 2u) != 0u;
     let alpha = surface.albedo.a;
+    // WebGPU requires derivatives before the per-object cutoff and blend branches diverge.
+    var alpha_width = 1.0;
+    if (msaa_active) {
+        alpha_width = max(fwidth(alpha), 1e-4);
+    }
     var a2c_alpha = 1.0;
     if (alpha_cutoff > 0.001) {
         if (msaa_active && obj.flags.w <= 0.5) {
             // Derivative-sharpened alpha for crisp hardware 4x Alpha-to-Coverage on foliage edges.
-            let fw = max(fwidth(alpha), 1e-4);
-            a2c_alpha = clamp((alpha - alpha_cutoff) / fw + 0.5, 0.0, 1.0);
+            a2c_alpha = clamp((alpha - alpha_cutoff) / alpha_width + 0.5, 0.0, 1.0);
             if (a2c_alpha <= 0.01) {
                 discard;
             }
