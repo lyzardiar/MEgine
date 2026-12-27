@@ -242,8 +242,9 @@ async function boot() {
                 });
             }
             host.publish({ startup_scene: scene.bundle_path });
-            extraPaths.add(scene.bundle_path);
-            extraPaths.add(scene.bundle_path + '.meta');
+            for (const suffix of ['', '.meta', '.environment.json', '.environment.rgba16f']) {
+                extraPaths.add(scene.bundle_path + suffix);
+            }
         }
 
         progress('wasm_init');

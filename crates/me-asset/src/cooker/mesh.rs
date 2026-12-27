@@ -30,6 +30,91 @@ pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetErro
     Ok(cook_gltf_geometry(doc.meshes(), &buffers, |_, _| {}))
 }
 
+/// Cook triangle geometry from one self-contained GLB without decoding images or opening external files.
+pub fn cook_glb_mesh(bytes: &[u8]) -> Result<CookedMesh, AssetError> {
+    use gltf::{accessor::{DataType, Dimensions}, mesh::{Mode, Semantic}};
+
+    let invalid = |message: &str| AssetError::Gltf(message.into());
+    let gltf_error = |error: gltf::Error| AssetError::Gltf(error.to_string());
+    if !bytes.starts_with(b"glTF") { return Err(invalid("expected a standalone GLB")); }
+    let gltf::Gltf { document, blob } = gltf::Gltf::from_slice(bytes).map_err(gltf_error)?;
+    for buffer in document.buffers() {
+        if let gltf::buffer::Source::Uri(uri) = buffer.source() && !uri.starts_with("data:") {
+            return Err(invalid("external buffer URI is unsupported in a standalone GLB"));
+        }
+    }
+    for image in document.images() {
+        if let gltf::image::Source::Uri { uri, .. } = image.source() && !uri.starts_with("data:") {
+            return Err(invalid("external image URI is unsupported in a standalone GLB"));
+        }
+    }
+    if document.skins().next().is_some() { return Err(invalid("GLB requires skinning")); }
+    let buffers = gltf::import_buffers(&document, None, blob).map_err(gltf_error)?;
+    for view in document.views() {
+        if view.offset().checked_add(view.length()).is_none_or(|end| end > view.buffer().length()) {
+            return Err(invalid("GLB buffer view exceeds its buffer"));
+        }
+    }
+
+    let mut vertex_count = 0u32;
+    let mut index_count = 0u32;
+    for primitive in document.meshes().flat_map(|mesh| mesh.primitives()) {
+        if primitive.mode() != Mode::Triangles { return Err(invalid("GLB mesh must use triangle primitives")); }
+        let positions = primitive.get(&Semantic::Positions).ok_or_else(|| invalid("GLB primitive has no positions"))?;
+        let count = u32::try_from(positions.count()).map_err(|_| invalid("too many GLB vertices"))?;
+        vertex_count = vertex_count.checked_add(count).ok_or_else(|| invalid("too many GLB vertices"))?;
+        for (semantic, dimensions, types) in [
+            (Semantic::Positions, Dimensions::Vec3, &[DataType::F32][..]),
+            (Semantic::Normals, Dimensions::Vec3, &[DataType::F32][..]),
+            (Semantic::Tangents, Dimensions::Vec4, &[DataType::F32][..]),
+            (Semantic::TexCoords(0), Dimensions::Vec2, &[DataType::F32, DataType::U8, DataType::U16][..]),
+        ] {
+            if let Some(accessor) = primitive.get(&semantic)
+                && (accessor.count() != count as usize || accessor.dimensions() != dimensions || !types.contains(&accessor.data_type()) || !valid_glb_accessor(&accessor))
+            {
+                return Err(invalid("invalid GLB vertex accessor"));
+            }
+        }
+        let triangles = if let Some(accessor) = primitive.indices() {
+            if accessor.dimensions() != Dimensions::Scalar || !matches!(accessor.data_type(), DataType::U8 | DataType::U16 | DataType::U32) || !valid_glb_accessor(&accessor) {
+                return Err(invalid("invalid GLB index accessor"));
+            }
+            let reader = primitive.reader(|buffer| buffers.get(buffer.index()).map(|data| data.0.as_slice()));
+            let indices = reader.read_indices().ok_or_else(|| invalid("unreadable GLB indices"))?.into_u32();
+            if indices.into_iter().any(|index| index >= count) { return Err(invalid("GLB primitive index exceeds its vertex array")); }
+            u32::try_from(accessor.count()).map_err(|_| invalid("too many GLB indices"))?
+        } else { count };
+        if triangles == 0 || triangles % 3 != 0 { return Err(invalid("invalid GLB triangle index count")); }
+        index_count = index_count.checked_add(triangles).ok_or_else(|| invalid("too many GLB indices"))?;
+    }
+    if index_count == 0 { return Err(invalid("GLB has no triangle geometry")); }
+
+    let mesh = cook_gltf_geometry(document.meshes(), &buffers, |_, _| {});
+    let finite_vertices = mesh.vertices.iter().all(|v| v.position.into_iter().chain(v.normal).chain(v.uv).chain(v.tangent).all(f32::is_finite));
+    let finite_bounds = [mesh.aabb_min, mesh.aabb_max, mesh.sphere_center].into_iter().flatten().all(f32::is_finite) && mesh.sphere_radius.is_finite();
+    if mesh.vertices.len() != vertex_count as usize || mesh.indices.len() != index_count as usize || !finite_vertices || !finite_bounds {
+        return Err(invalid("GLB contains unreadable or non-finite geometry"));
+    }
+    Ok(mesh)
+}
+
+fn valid_glb_accessor(accessor: &gltf::Accessor<'_>) -> bool {
+    let count = accessor.count();
+    let size = accessor.size();
+    let fits = |view: gltf::buffer::View<'_>, offset: usize, count: usize, size: usize| {
+        let stride = view.stride().unwrap_or(size);
+        stride >= size && count.checked_sub(1).and_then(|n| n.checked_mul(stride))
+            .and_then(|len| len.checked_add(size)).and_then(|len| len.checked_add(offset)).is_some_and(|end| end <= view.length())
+    };
+    if count == 0 || accessor.view().is_some_and(|view| !fits(view, accessor.offset(), count, size)) { return false; }
+    if let Some(sparse) = accessor.sparse() {
+        let indices = sparse.indices();
+        let values = sparse.values();
+        sparse.count() <= count && fits(indices.view(), indices.offset(), sparse.count(), indices.index_type().size())
+            && fits(values.view(), values.offset(), sparse.count(), size)
+    } else { accessor.view().is_some() }
+}
+
 pub(crate) fn cook_gltf_geometry<'a>(
     meshes: impl Iterator<Item = gltf::Mesh<'a>>,
     buffers: &[gltf::buffer::Data],

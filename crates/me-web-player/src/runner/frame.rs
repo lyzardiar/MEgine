@@ -15,6 +15,8 @@ use wasm_bindgen::JsValue;
 
 use super::{BootFailure, evidence};
 
+mod static_meshes;
+
 pub(super) struct GameFrame {
     pub app: App,
     pub font_epoch: u64,
@@ -58,6 +60,7 @@ impl GameFrame {
         animations.validate_packaged_motions()
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
         let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        static_meshes::mount(&mut app.world, &mut renderer, &vfs, scene_path).map_err(scene_error)?;
         let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
         let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
         mesh_textures.sync(&mut app.world, &mut renderer)

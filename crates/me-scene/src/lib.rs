@@ -41,6 +41,8 @@ pub mod format;
 pub mod legacy_camera;
 pub mod legacy_directional_light;
 pub mod legacy_environment;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod legacy_pbr;
 pub mod play_snapshot;
 pub use play_snapshot::{BaseEntityRecord, PlayWorldSnapshot};
 pub mod mesh_textures;

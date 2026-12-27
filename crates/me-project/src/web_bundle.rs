@@ -1,9 +1,23 @@
 //! Shared header for the single-file Web export. The editor can inspect it without running project JavaScript.
-use std::{io::{self, BufRead, BufReader, Read}, path::Path};
+use std::{io::{self, BufRead, BufReader, Read}, path::{Path, PathBuf}};
 
 const MAGIC: &str = "// MEngine Web bundle v1 ";
 const HEADER: usize = MAGIC.len() + 64 + 1;
 const PREFIX: &str = "const manifest = ";
+
+/// Both Orca JSON and RON scenes are published as versioned binary scene archives.
+pub fn scene_archive(path: &Path) -> PathBuf {
+    if path.extension().is_some_and(|ext| ext == "mscene") { path.with_extension("mscene.bin") }
+    else { path.with_extension("bin") }
+}
+
+/// Keep cache keys identical across host and browser, including GUID-only records.
+pub fn static_mesh_key(hint: &str, guid: Option<me_base::AssetGuid>) -> crate::Result<Option<String>> {
+    if hint.is_empty() {
+        return Ok(guid.filter(|guid| !guid.is_zero()).map(|guid| format!("by-guid/{guid}")));
+    }
+    Ok(Some(crate::relative_path(Path::new(hint))?.to_string_lossy().replace('\\', "/")))
+}
 
 pub struct BundleHeader {
     pub digest: blake3::Hash,

@@ -6,6 +6,7 @@ use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
 mod modules;
 mod single;
+mod static_meshes;
 
 #[cfg(test)]
 mod animation_tests;
@@ -13,6 +14,8 @@ mod animation_tests;
 mod render_texture_tests;
 #[cfg(test)]
 mod mesh_texture_tests;
+#[cfg(test)]
+mod orca_tests;
 #[cfg(test)]
 mod physics_material_tests;
 
@@ -136,6 +139,8 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
     let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(&root, plan.records())
         .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
+    let meshes = static_meshes::StaticMeshes::collect(&root, plan.records())
+        .map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
     let scripts = scripts(&root, plan.script_entry())?;
     let fonts = FontPack::collect(&root, true, plan.records()).map_err(asset_error)?;
     let (mut summary, sprites) = SpritePayload::cook_for_web(&root, plan.startup(), plan.records()).map_err(asset_error)?;
@@ -152,6 +157,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
             modules::relink(stage, &script_paths).map_err(|error| WebBuildError::new(3, "ScriptPreflightFailed", error,
                 "Use relative ES module imports with literal paths to packaged scripts."))?;
         }
+        meshes.stage(&root, stage).map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
         let bindings = compile(options.profile)?;
         bindings(stage)?;
         plan.archive(&root, stage, options.profile)?;
