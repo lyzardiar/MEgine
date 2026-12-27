@@ -183,33 +183,32 @@ impl MaterialTextureBank {
     ) {
         let device_max = gpu.device.limits().max_texture_array_layers;
         let mut layout = TextureLayout { sizes: [a_size, n_size, o_size, e_size], layers: layers_for_scene(device_max, [need_albedo, need_normal, need_orm, need_emissive]) };
-        if std::mem::take(&mut self.planned_startup) {
-            // Reconcile a changed startup scene with the reserve of the default bank.
-            layout = layout.keep_same_size_capacity(TextureLayout::defaults(gpu.caps.is_software, device_max));
-        }
+        let first = std::mem::take(&mut self.planned_startup);
+        if first { layout = layout.keep_same_size_capacity(TextureLayout::defaults(gpu.caps.is_software, device_max)); }
+        let resize = |old_size, old_layers, size, layers| size != old_size || layers > old_layers || (first && layers < old_layers);
         let [a_layers, n_layers, o_layers, e_layers] = layout.layers;
-        if a_size != self.albedo_size || a_layers > self.albedo_max_layers {
+        if resize(self.albedo_size, self.albedo_max_layers, a_size, a_layers) {
             let (tex, view) = create_array_tex(gpu, "me-render-albedo-array", a_size, a_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
             self.albedo_texture = tex;
             self.albedo_view = view;
             self.albedo_size = a_size;
             self.albedo_max_layers = a_layers;
         }
-        if n_size != self.normal_size || n_layers > self.normal_max_layers {
+        if resize(self.normal_size, self.normal_max_layers, n_size, n_layers) {
             let (tex, view) = create_array_tex(gpu, "me-render-normal-array", n_size, n_layers, wgpu::TextureFormat::Rgba8Unorm, FLAT_NORMAL_MAP);
             self.normal_texture = tex;
             self.normal_view = view;
             self.normal_size = n_size;
             self.normal_max_layers = n_layers;
         }
-        if o_size != self.orm_size || o_layers > self.orm_max_layers {
+        if resize(self.orm_size, self.orm_max_layers, o_size, o_layers) {
             let (tex, view) = create_array_tex(gpu, "me-render-orm-array", o_size, o_layers, wgpu::TextureFormat::Rgba8Unorm, WHITE_MAP);
             self.orm_texture = tex;
             self.orm_view = view;
             self.orm_size = o_size;
             self.orm_max_layers = o_layers;
         }
-        if e_size != self.emissive_size || e_layers > self.emissive_max_layers {
+        if resize(self.emissive_size, self.emissive_max_layers, e_size, e_layers) {
             let (tex, view) = create_array_tex(gpu, "me-render-emissive-array", e_size, e_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
             self.emissive_texture = tex;
             self.emissive_view = view;

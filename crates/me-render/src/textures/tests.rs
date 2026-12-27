@@ -377,6 +377,27 @@ fn first_configuration_reuses_planned_arrays_and_resets_project_layers() {
 }
 
 #[test]
+fn first_configuration_shrinks_stale_same_size_capacity_then_keeps_later_growth() {
+    let gpu = GpuDevice::new_headless(Default::default()).expect("headless adapter");
+    let plan = MaterialTexturePlan::new([18, 18, 18, 10], 8);
+    let sizes = plan.target_sizes(&gpu);
+    let mut bank = MaterialTextureBank::with_initial_plan(&gpu, Some(plan));
+    assert_eq!(bank.remaining_layers(), [21, 21, 21, 13]);
+
+    bank.configure_for_scene(&gpu, 1, 1, 1, 1, sizes);
+    assert_eq!(bank.remaining_layers(), [15, 15, 15, 7]);
+    bank.configure_for_scene(&gpu, 18, 18, 18, 10, sizes);
+    assert_eq!(bank.remaining_layers(), [21, 21, 21, 13]);
+    bank.configure_for_scene(&gpu, 1, 1, 1, 1, sizes);
+    assert_eq!(bank.remaining_layers(), [21, 21, 21, 13]);
+
+    for slot in 0..4 {
+        assert_eq!(bank.upload_project_texture_slot(&gpu, slot, [1; 32], 1, 1, &[255; 4]), Ok(1));
+    }
+    assert_eq!(bank.remaining_layers(), [20, 20, 20, 12]);
+}
+
+#[test]
 fn material_fallback_mips_initialize_on_create_and_survive_reuse() {
     let gpu = GpuDevice::new_headless(Default::default()).expect("headless adapter");
     let shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
