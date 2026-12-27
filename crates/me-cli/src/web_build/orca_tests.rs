@@ -20,7 +20,7 @@ fn project() -> (StagingDir, PathBuf) {
         fs::write(&file, SOURCE).unwrap();
         AssetMeta::for_path(name, ImporterKind::Scene).write(&file).unwrap();
     }
-    (work, root)
+    (work, root.canonicalize().unwrap())
 }
 
 #[test]

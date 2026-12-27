@@ -167,9 +167,7 @@ mod tests {
 
     impl Fixture {
         fn new(flat: bool) -> Self {
-            let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/perf-web/static-mesh-tests");
-            fs::create_dir_all(&base).unwrap();
-            let work = StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+            let work = StagingDir::new(&std::env::temp_dir().canonicalize().unwrap()).unwrap();
             let root = work.path().join("project");
             let stage = work.path().join("stage");
             let source = root.join(if flat { FLAT } else { MOUNTED });
