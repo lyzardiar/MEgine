@@ -233,9 +233,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for PostResolvePassNode {
             &self.pipelines.globals_buf,
             "me-render-resolve-bg",
         );
-        let pipeline = if self.output_format == wgpu::TextureFormat::Rgba8UnormSrgb {
-            self.pipelines.resolve_capture_pipeline.as_ref().unwrap_or(&self.pipelines.resolve_pipeline)
-        } else { &self.pipelines.resolve_pipeline };
+        let pipeline = self.pipelines.resolve_pipeline(ctx.gpu, self.output_format);
         fullscreen(ctx, "resolve_cas_fxaa_pass", "viewport_color", self.out_id, true, pipeline, &bg, dont_care(), &["tonemapped_color", "linear sampler", "frame globals"]);
     }
 }

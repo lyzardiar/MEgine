@@ -196,9 +196,38 @@ fn shadow_pipeline_descriptor<'a>(shadow_pl: &'a wgpu::PipelineLayout, shadow_sh
     }
 }
 
+fn make_fullscreen_pipeline(gpu: &GpuDevice, label: &'static str, layout: &wgpu::PipelineLayout, shader: &wgpu::ShaderModule, entry: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>) -> DebugPipeline {
+    DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
+        label: None,
+        layout: Some(layout),
+        vertex: wgpu::VertexState {
+            module: shader,
+            entry_point: Some("vs_full"),
+            compilation_options: Default::default(),
+            buffers: &[],
+        },
+        primitive: Default::default(),
+        depth_stencil: None,
+        multisample: Default::default(),
+        fragment: Some(wgpu::FragmentState {
+            module: shader,
+            entry_point: Some(entry),
+            compilation_options: Default::default(),
+            targets: &[Some(wgpu::ColorTargetState {
+                format,
+                blend,
+                write_mask: wgpu::ColorWrites::ALL,
+            })],
+        }),
+        multiview_mask: None,
+        cache: None,
+    })
+}
+
+const CAPTURE_RESOLVE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
 pub(crate) struct SharedPipelines {
-    pub(crate) shadow_pipeline: [DebugPipeline; 2],
-    pub(crate) shadow_double_sided_pipeline: [DebugPipeline; 2],
+    shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
     shadow_clear_pipeline: std::sync::OnceLock<wgpu::RenderPipeline>,
     point_shadow_pipelines: [[std::sync::OnceLock<DebugPipeline>; 2]; 2],
     shadow_pl: wgpu::PipelineLayout,
@@ -213,8 +242,10 @@ pub(crate) struct SharedPipelines {
     pub(crate) bloom_down_pipeline: DebugPipeline,
     pub(crate) bloom_up_pipeline: DebugPipeline,
     pub(crate) tonemap_pipeline: DebugPipeline,
-    pub(crate) resolve_pipeline: DebugPipeline,
-    pub(crate) resolve_capture_pipeline: Option<DebugPipeline>,
+    resolve_pipeline: DebugPipeline,
+    resolve_capture_pipeline: Option<std::sync::OnceLock<DebugPipeline>>,
+    post_pl: wgpu::PipelineLayout,
+    post_shader: wgpu::ShaderModule,
     pub(crate) shadow_bgl: wgpu::BindGroupLayout,
     pub(crate) pbr_bgl: wgpu::BindGroupLayout,
     pub(crate) post_tex_bgl: wgpu::BindGroupLayout,
@@ -259,6 +290,17 @@ impl SharedPipelines {
             multiview_mask: None,
             cache: None,
         }))
+    }
+
+    pub(crate) fn shadow_pipeline(&self, gpu: &GpuDevice, two_sided: bool, skinned: bool) -> &DebugPipeline {
+        const LABELS: [[&str; 2]; 2] = [
+            ["me-render-shadow-pipe", "me-render-shadow-skinned-pipe"],
+            ["me-render-shadow-2s-pipe", "me-render-shadow-skinned-2s-pipe"],
+        ];
+        let (side, skin) = (usize::from(two_sided), usize::from(skinned));
+        self.shadow_pipelines[side][skin].get_or_init(|| {
+            make_shadow_pipeline(gpu, LABELS[side][skin], &self.shadow_pl, &self.shadow_shader, (!two_sided).then_some(wgpu::Face::Back), skinned, DIRECTIONAL_SHADOW_SLOPE_SCALE)
+        })
     }
 
     pub(crate) fn point_shadow_pipeline(&self, gpu: &GpuDevice, two_sided: bool, skinned: bool) -> &DebugPipeline {
@@ -344,6 +386,13 @@ impl SharedPipelines {
                 })
             }))
         })
+    }
+
+    pub(crate) fn resolve_pipeline(&self, gpu: &GpuDevice, output_format: wgpu::TextureFormat) -> &DebugPipeline {
+        if output_format == CAPTURE_RESOLVE_FORMAT && let Some(pipeline) = &self.resolve_capture_pipeline {
+            return pipeline.get_or_init(|| make_fullscreen_pipeline(gpu, "me-render-resolve-cas-fxaa", &self.post_pl, &self.post_shader, "fs_cas_fxaa", CAPTURE_RESOLVE_FORMAT, None));
+        }
+        &self.resolve_pipeline
     }
 
     pub(crate) fn new(
@@ -435,16 +484,6 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&shadow_bgl)],
             immediate_size: 0,
         });
-        let make_shadow_pipe = |label, cull_mode, skinned| make_shadow_pipeline(gpu, label, &shadow_pl, &shadow_shader, cull_mode, skinned, DIRECTIONAL_SHADOW_SLOPE_SCALE);
-        let shadow_pipeline = [
-            make_shadow_pipe("me-render-shadow-pipe", Some(wgpu::Face::Back), false),
-            make_shadow_pipe("me-render-shadow-skinned-pipe", Some(wgpu::Face::Back), true),
-        ];
-        let shadow_double_sided_pipeline = [
-            make_shadow_pipe("me-render-shadow-2s-pipe", None, false),
-            make_shadow_pipe("me-render-shadow-skinned-2s-pipe", None, true),
-        ];
-
         let forward = ForwardPipelines::new(gpu, &pbr_bgl);
         let post_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-post-pl"),
@@ -461,33 +500,7 @@ impl SharedPipelines {
             bind_group_layouts: &[Some(&ssao_bgl)],
             immediate_size: 0,
         });
-        let make_fullscreen_pipe = |label: &'static str, layout: &wgpu::PipelineLayout, entry: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>| {
-            DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
-                label: None,
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module: &post_shader,
-                    entry_point: Some("vs_full"),
-                    compilation_options: Default::default(),
-                    buffers: &[],
-                },
-                primitive: Default::default(),
-                depth_stencil: None,
-                multisample: Default::default(),
-                fragment: Some(wgpu::FragmentState {
-                    module: &post_shader,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format,
-                        blend,
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+        let make_fullscreen_pipe = |label, layout, entry, format, blend| make_fullscreen_pipeline(gpu, label, layout, &post_shader, entry, format, blend);
         let additive_blend = wgpu::BlendState {
             color: wgpu::BlendComponent {
                 src_factor: wgpu::BlendFactor::One,
@@ -503,9 +516,7 @@ impl SharedPipelines {
         let bloom_down_pipeline = make_fullscreen_pipe("me-render-bloom-down", &post_pl, "fs_bloom_down", wgpu::TextureFormat::Rgba16Float, None);
         let bloom_up_pipeline = make_fullscreen_pipe("me-render-bloom-up", &post_pl, "fs_bloom_up", wgpu::TextureFormat::Rgba16Float, Some(additive_blend));
         let resolve_pipeline = make_fullscreen_pipe("me-render-resolve-cas-fxaa", &post_pl, "fs_cas_fxaa", output_format, None);
-        let capture_format = wgpu::TextureFormat::Rgba8UnormSrgb;
-        let resolve_capture_pipeline = (output_format != capture_format)
-            .then(|| make_fullscreen_pipe("me-render-resolve-cas-fxaa", &post_pl, "fs_cas_fxaa", capture_format, None));
+        let resolve_capture_pipeline = (output_format != CAPTURE_RESOLVE_FORMAT).then(std::sync::OnceLock::new);
 
         let tm_pl = gpu.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("me-render-tm-pl"),
@@ -562,7 +573,7 @@ impl SharedPipelines {
         });
 
         Self {
-            shadow_pipeline, shadow_double_sided_pipeline,
+            shadow_pipelines: Default::default(),
             shadow_clear_pipeline: std::sync::OnceLock::new(),
             point_shadow_pipelines: Default::default(), shadow_pl, shadow_shader,
             forward, ssao_pipeline, ssao_blur_pipeline,
@@ -570,7 +581,8 @@ impl SharedPipelines {
             overdraw_pipelines: std::sync::OnceLock::new(),
             depth_resolve: std::sync::OnceLock::new(),
             bloom_prefilter_pipeline, bloom_down_pipeline, bloom_up_pipeline,
-            tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
+            tonemap_pipeline, resolve_pipeline, resolve_capture_pipeline, post_pl, post_shader,
+            shadow_bgl, pbr_bgl, post_tex_bgl, bloom_prefilter_bgl, ssao_bgl, tonemap_bgl,
             shadow_sampler, linear_sampler, ssao_sampler, env_sampler,
             globals_buf, objects_buf, lights_buf,
             dir_shadow_vp_bufs, local_shadow_vp_bufs,
@@ -579,3 +591,6 @@ impl SharedPipelines {
         }
     }
 }
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod variant_tests;

@@ -325,8 +325,7 @@ impl ShadowPassNode {
                         } else if point {
                             self.pipelines.point_shadow_pipeline(ctx.gpu, want_two_sided, skinned)
                         } else {
-                            let variants = if want_two_sided { &self.pipelines.shadow_double_sided_pipeline } else { &self.pipelines.shadow_pipeline };
-                            &variants[usize::from(skinned)]
+                            self.pipelines.shadow_pipeline(ctx.gpu, want_two_sided, skinned)
                         };
                         pass.set_pipeline(&pipeline.raw);
                         current = Some((state, pipeline));
