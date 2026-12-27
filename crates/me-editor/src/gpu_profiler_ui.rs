@@ -9,7 +9,7 @@ pub(crate) use input::{command, focused_node, is_timeline, key, press, scroll};
 use crate::{kit, state::EditorState, theme_ext::{hex, pk, with_alpha}, tool_state::{ProfilerFrameSample, frame_debugger_actions::Target}};
 use me_ui::tree::UiPaintBand;
 use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
-use std::{cell::{Cell, RefCell}, collections::{BTreeMap, HashSet}, fmt::Write, time::Instant};
+use std::{cell::{Cell, OnceCell, RefCell}, collections::{BTreeMap, HashSet}, fmt::Write, time::Instant};
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) enum Mode { #[default] Unknown, Hardware, Disabled, Unsupported }
@@ -21,6 +21,14 @@ pub(crate) struct CapturedFrame {
     pub(crate) target: Target,
     pub(crate) data: Frame,
     pass_timings: detail::FramePassTimings,
+    timeline_stack: OnceCell<Option<TimelineStack>>,
+}
+
+impl CapturedFrame {
+    fn timeline_stack(&self) -> Option<&TimelineStack> {
+        let Frame::Ready(ready) = &self.data else { return None; };
+        self.timeline_stack.get_or_init(|| TimelineStack::new(ready)).as_ref()
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -200,7 +208,7 @@ impl View {
 
     pub(crate) fn record(&mut self, frame: u64, target: Target, sample: Frame) {
         if matches!(sample, Frame::Ready(_)) { self.latest_ready = self.latest_ready.max(Some(frame)); }
-        self.frames.insert(frame, CapturedFrame { target, data: sample, pass_timings: Default::default() });
+        self.frames.insert(frame, CapturedFrame { target, data: sample, pass_timings: Default::default(), timeline_stack: OnceCell::new() });
         while self.frames.len() > crate::tool_state::MAX_PROFILER_FRAMES { self.frames.pop_first(); }
         self.reset_evicted_latest();
     }
@@ -358,28 +366,9 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
                 let row = view.frames.get(&frame);
                 let sample = row.map(|row| &row.data);
                 let measured_tint = if row.is_some_and(|row| row.target == Target::Scene) { pk::IC_MESH } else { pk::IC_CANVAS };
-                let mut stacked = false;
-                let mut top = lane_h;
-                if let Some(Frame::Ready(data)) = sample && let Some(span) = data.span_ms.filter(|&s| s > 0.0) {
-                    let timed_ms = |&ms: &f64| ms > 0.0 && ms.is_finite();
-                    let pass_sum = data.sum_ms.filter(timed_ms).unwrap_or_else(|| data.passes.iter().filter_map(|pass| pass.ms.filter(timed_ms)).sum());
-                    if timed_ms(&pass_sum) {
-                        let total_bar_h = (plot_h * span as f32 / scale[lane]).clamp(1.0, plot_h);
-                        let mut bottom = lane_h;
-                        for pass in &data.passes {
-                            let Some(ms) = pass.ms.filter(timed_ms) else { continue };
-                            let size = total_bar_h * (ms / pass_sum) as f32;
-                            stack_band(&mut bands, bottom - size, bottom, pass.tint);
-                            bottom -= size;
-                            stacked = true;
-                        }
-                        if stacked {
-                            top = (lane_h - total_bar_h).max(0.0);
-                            if total_bar_h > 1.5 { bands.push(UiPaintBand { top, bottom: top + 1.0, color: with_alpha(pk::WHITE, 0.25) }); }
-                        }
-                    }
-                }
-                if !stacked {
+                let top = if let Some(stack) = row.and_then(CapturedFrame::timeline_stack) {
+                    stack.append_bands(&mut bands, lane_h, plot_h, scale[lane])
+                } else {
                     let (size, tint) = match sample {
                         Some(Frame::Ready(data)) => match data.span_ms {
                             Some(ms) => ((plot_h * ms as f32 / scale[lane]).clamp(1.0, plot_h), measured_tint),
@@ -391,10 +380,11 @@ pub(crate) fn timeline(tree: &mut UiTree, parent: UiNodeId, state: &EditorState,
                         Some(Frame::Dropped(_)) => (5.0, pk::DIM),
                         _ => (4.0, with_alpha(pk::MUTED, 0.45)),
                     };
-                    top = (lane_h - size).max(0.0);
+                    let top = (lane_h - size).max(0.0);
                     bands.push(UiPaintBand { top: lane_h - size, bottom: lane_h, color: tint });
                     if matches!(sample, Some(Frame::Ready(_))) && size > 1.5 { bands.push(UiPaintBand { top, bottom: top + 1.0, color: with_alpha(pk::WHITE, 0.25) }); }
-                }
+                    top
+                };
                 if matches!(sample, Some(Frame::Ready(data)) if data.truncated > 0) {
                     let cap = (top - 2.0).max(0.0);
                     bands.push(UiPaintBand { top: cap, bottom: cap + 2.0, color: pk::WARN });
@@ -473,6 +463,51 @@ pub(crate) fn finalize_timeline_hover(tree: &mut UiTree, state: &EditorState) {
             node.style.fill_color = with_alpha(pk::WHITE, 0.07);
         }
         return;
+    }
+}
+
+struct TimelineStack {
+    span_ms: f32,
+    passes: Box<[(f32, [f32; 4])]>,
+    projection: RefCell<StackProjection>,
+}
+
+#[derive(Default)]
+struct StackProjection {
+    heights: Option<[u32; 2]>,
+    bands: Vec<UiPaintBand>,
+}
+
+impl TimelineStack {
+    fn new(ready: &Ready) -> Option<Self> {
+        let span_ms = ready.span_ms.filter(|&span| span > 0.0)? as f32;
+        let timed_ms = |&ms: &f64| ms > 0.0 && ms.is_finite();
+        let pass_sum = ready.sum_ms.filter(timed_ms).unwrap_or_else(|| ready.passes.iter().filter_map(|pass| pass.ms.filter(timed_ms)).sum());
+        if !timed_ms(&pass_sum) { return None; }
+        let passes = ready.passes.iter().filter_map(|pass| Some(((pass.ms.filter(timed_ms)? / pass_sum) as f32, pass.tint))).collect::<Box<[_]>>();
+        if passes.is_empty() { return None; }
+        Some(Self { span_ms, passes, projection: RefCell::default() })
+    }
+
+    fn append_bands(&self, bands: &mut Vec<UiPaintBand>, lane_h: f32, plot_h: f32, scale: f32) -> f32 {
+        let total_bar_h = (plot_h * self.span_ms / scale).clamp(1.0, plot_h);
+        let top = (lane_h - total_bar_h).max(0.0);
+        let heights = Some([lane_h.to_bits(), total_bar_h.to_bits()]);
+        // Keep only the latest projection. A changed peak can reuse the pass fractions and band storage.
+        let mut projection = self.projection.borrow_mut();
+        if projection.heights != heights {
+            projection.bands.clear();
+            let mut bottom = lane_h;
+            for &(fraction, tint) in &self.passes {
+                let size = total_bar_h * fraction;
+                stack_band(&mut projection.bands, bottom - size, bottom, tint);
+                bottom -= size;
+            }
+            projection.heights = heights;
+        }
+        bands.extend_from_slice(&projection.bands);
+        if total_bar_h > 1.5 { bands.push(UiPaintBand { top, bottom: top + 1.0, color: with_alpha(pk::WHITE, 0.25) }); }
+        top
     }
 }
 

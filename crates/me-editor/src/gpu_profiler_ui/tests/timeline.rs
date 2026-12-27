@@ -25,6 +25,82 @@ fn gpu_profiler_timeline_uses_measured_sum_with_pass_fallback() {
 }
 
 #[test]
+fn gpu_profiler_timeline_projects_completed_samples_for_each_scale() {
+    let mut view = View::default();
+    view.record(14, Target::Game, Frame::Pending);
+    assert!(view.frames[&14].timeline_stack().is_none());
+    let pass = Pass { label: String::new(), compute: false, ms: Some(2.0), interval_ms: None, reason: None, tint: pk::OK };
+    assert!(view.complete(view.epoch, 14, Frame::Ready(Ready { span_ms: Some(4.0), passes: vec![pass.clone()], ..Default::default() })));
+    let stack = view.frames[&14].timeline_stack().unwrap();
+    let mut bands = Vec::new();
+    for (lane_h, plot_h, scale, expected_top) in [(24.0, 12.0, 8.0, 18.0), (24.0, 12.0, 6.0, 16.0), (36.0, 24.0, 8.0, 24.0), (24.0, 12.0, 8.0, 18.0)] {
+        bands.clear();
+        assert_eq!(stack.append_bands(&mut bands, lane_h, plot_h, scale), expected_top);
+        assert_eq!((bands.len(), bands[0].top, bands[0].bottom, bands[0].color), (2, expected_top, lane_h, pk::OK));
+    }
+    view.record(14, Target::Scene, Frame::Ready(Ready { span_ms: Some(2.0), passes: vec![pass], ..Default::default() }));
+    bands.clear();
+    assert_eq!(view.frames[&14].timeline_stack().unwrap().append_bands(&mut bands, 24.0, 12.0, 8.0), 21.0);
+}
+
+#[test]
+#[ignore = "explicit full-history Profiler timeline CPU benchmark"]
+fn gpu_profiler_timeline_bands_benchmark() {
+    use crate::tool_state::MAX_PROFILER_FRAMES;
+    use std::{hint::black_box, time::Duration};
+
+    let mut state = EditorState::default();
+    let view = &mut state.tools;
+    for index in 0..MAX_PROFILER_FRAMES {
+        let no = index as u64 + 1;
+        let times = CpuStageTimes::from_stages([Some(2.0); 6], Default::default());
+        view.push_profiler_frame(ProfilerFrameSample::new(no, times, Default::default()));
+        let passes = (0..128).map(|pass| Pass {
+            label: String::new(), compute: false, ms: Some(0.125), interval_ms: None,
+            reason: None, tint: if pass / 16 % 2 == 0 { pk::OK } else { pk::INFO },
+        }).collect();
+        view.gpu_profiler.record(no, Target::Game, Frame::Ready(Ready { span_ms: Some(8.0), passes, ..Default::default() }));
+    }
+    state.tools.prof_selected_frame_no = Some(150);
+    const WIDTH: f32 = 8.0 + 3.0 * MAX_PROFILER_FRAMES as f32;
+    const HEIGHT: f32 = 110.0;
+    let build = |state: &EditorState, height| {
+        let mut tree = UiTree::new_reusing_layout();
+        let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle { gap: 0.0, ..Default::default() });
+        tree.set_root(root);
+        timeline(&mut tree, root, state, WIDTH, height, 16.67);
+        tree
+    };
+    let paint = |mut tree: UiTree| {
+        tree.compute_layout(WIDTH, HEIGHT);
+        me_ui::UiPainter::collect(&tree).sdf_rects.into_iter().map(|instance| (instance.bounds, instance.clip_rect, instance.fill_color)).collect::<Vec<_>>()
+    };
+    let first = paint(build(&state, HEIGHT));
+    assert_eq!(paint(build(&state, HEIGHT)), first);
+    black_box(build(&state, HEIGHT + 8.0));
+    assert_eq!(paint(build(&state, HEIGHT)), first);
+
+    let timed = |state: &EditorState| {
+        let start = Instant::now();
+        let tree = black_box(build(state, HEIGHT));
+        let elapsed = start.elapsed();
+        drop(tree);
+        elapsed
+    };
+    let (mut cold, mut warm) = (Vec::new(), Vec::new());
+    for _ in 0..40 {
+        for row in state.tools.gpu_profiler.frames.values_mut() { row.timeline_stack.take(); }
+        cold.push(timed(&state));
+        warm.push(timed(&state));
+    }
+    let median_us = |samples: &mut [Duration]| {
+        samples.sort_unstable();
+        samples[samples.len() / 2].as_secs_f64() * 1_000_000.0
+    };
+    eprintln!("GPU timeline build median: cold {:.1} µs, warm {:.1} µs", median_us(&mut cold), median_us(&mut warm));
+}
+
+#[test]
 fn gpu_profiler_full_timeline_batches_bands_and_preserves_frame_input() {
     use crate::{controls::EditorInputController, tool_state::MAX_PROFILER_FRAMES};
     use me_ui::UiPainter;
