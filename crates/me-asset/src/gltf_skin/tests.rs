@@ -4,6 +4,9 @@ use gltf::json::Value;
 use me_base::Mat4;
 use std::{fs, path::PathBuf};
 
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+mod static_preload;
+
 struct Fixture {
     directory: PathBuf,
     document: Value,

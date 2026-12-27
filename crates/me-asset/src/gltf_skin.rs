@@ -17,6 +17,8 @@ mod skeleton;
 mod tests;
 
 pub use cache::{cached_cook_gltf_model, reimport_gltf_model};
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub use cache::cold::{PreparedStaticModel, StaticModelCache};
 
 /// Read authoring material slots without decoding texture images or loading mesh buffers.
 pub fn gltf_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, AssetError> {

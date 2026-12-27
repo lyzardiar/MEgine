@@ -3,6 +3,9 @@ use crate::AssetError;
 use crate::cooker::{CookCache, CookKey, read_mcook_parts};
 use std::path::Path;
 
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(super) mod cold;
+
 /// Read the content-addressed entry or replace a missing or invalid entry.
 pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
     let (bytes, source) = Source::read(path)?;

@@ -13,6 +13,30 @@ pub(crate) struct Parts<'a> {
 }
 
 pub(crate) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
+    let (header, payload, raw) = verified_parts(bytes)?;
+    let payload = if raw { Cow::Borrowed(payload) } else {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        { Cow::Owned(zstd::stream::decode_all(payload)?) }
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        { return Err(corrupt("Android and Web assets require MECOOK2R")); }
+    };
+    Ok(Parts { header, payload, raw })
+}
+
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(crate) fn decode_bounded(bytes: &[u8], max_payload: usize) -> Result<Parts<'_>, AssetError> {
+    if bytes.len() > max_payload + PREFIX_LEN + 32 { return Err(corrupt("cooked file exceeds preload limit")); }
+    let (header, payload, raw) = verified_parts(bytes)?;
+    let payload = if raw {
+        if payload.len() > max_payload { return Err(corrupt("cooked payload exceeds preload limit")); }
+        Cow::Borrowed(payload)
+    } else {
+        Cow::Owned(zstd::bulk::decompress(payload, max_payload)?)
+    };
+    Ok(Parts { header, payload, raw })
+}
+
+fn verified_parts(bytes: &[u8]) -> Result<(&[u8], &[u8], bool), AssetError> {
     let prefix = bytes.get(..PREFIX_LEN).ok_or_else(|| corrupt("truncated cooked header"))?;
     let raw = match &prefix[..8] {
         magic if magic == RAW_MAGIC => true,
@@ -22,13 +46,7 @@ pub(crate) fn decode(bytes: &[u8]) -> Result<Parts<'_>, AssetError> {
     let header_len = u32::from_le_bytes(prefix[40..44].try_into().unwrap()) as usize;
     let (header, payload) = bytes[PREFIX_LEN..].split_at_checked(header_len).ok_or_else(|| corrupt("cooked header extends past artifact"))?;
     if blake3::hash(&bytes[40..]).as_bytes() != &prefix[8..40] { return Err(corrupt("BLAKE3 checksum mismatch")); }
-    let payload = if raw { Cow::Borrowed(payload) } else {
-        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
-        { Cow::Owned(zstd::stream::decode_all(payload)?) }
-        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-        { return Err(corrupt("Android and Web assets require MECOOK2R")); }
-    };
-    Ok(Parts { header, payload, raw })
+    Ok((header, payload, raw))
 }
 
 pub(crate) fn aligned_header(bytes: &[u8]) -> AlignedVec {
@@ -67,7 +85,18 @@ fn encode(magic: &[u8; 8], header: &[u8], payload: &[u8]) -> Result<Vec<u8>, Ass
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub(super) fn read_file<T>(path: &Path, read: impl FnOnce(&[u8]) -> Result<T, AssetError>) -> Result<T, AssetError> {
+    read_mapped(std::fs::File::open(path)?, read)
+}
+
+#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+pub(crate) fn read_file_bounded<T>(path: &Path, max_payload: usize, read: impl FnOnce(Parts<'_>) -> Result<T, AssetError>) -> Result<T, AssetError> {
     let file = std::fs::File::open(path)?;
+    if file.metadata()?.len() > (max_payload + PREFIX_LEN + 32) as u64 { return Err(corrupt("cooked file exceeds preload limit")); }
+    read_mapped(file, |bytes| read(decode_bounded(bytes, max_payload)?))
+}
+
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+fn read_mapped<T>(file: std::fs::File, read: impl FnOnce(&[u8]) -> Result<T, AssetError>) -> Result<T, AssetError> {
     // Cooked artifacts are immutable after publication by atomic rename.
     let mmap = unsafe { memmap2::Mmap::map(&file)? };
     read(&mmap)

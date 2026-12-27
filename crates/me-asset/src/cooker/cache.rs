@@ -15,6 +15,13 @@ impl CookCache {
         Ok(Self { root, max_bytes })
     }
 
+    /// Read existing entries without creating a cache directory.
+    #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    pub(crate) fn open_existing(root: PathBuf) -> Option<Self> {
+        root.read_dir().ok()?.next()?.ok()?;
+        Some(Self { root, max_bytes: 0 })
+    }
+
     pub(super) fn root(&self) -> &Path { &self.root }
 
     pub fn path_for(&self, key: CookKey) -> PathBuf {
