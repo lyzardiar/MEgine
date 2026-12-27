@@ -223,11 +223,14 @@ impl EditorState {
 
     fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
         crate::scene_leave::check_replacement(self, app)?;
+        let mut timer = crate::project_startup::LoadTimer::start();
         let (mut scene, diagnostics) = decode_document(&path, &bytes)?;
         let revision = blake3::hash(&bytes);
         drop(bytes);
+        timer.mark("document_decode");
         let (mut registry, reconciliation) = self.reconcile_document_prefabs(&mut scene);
         let prepared = prepare_scene_restore(&scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        timer.mark("document_prepare");
         let warnings = registry.take_warnings();
         if self.is_playing { self.exit_play_mode(app); }
         self.close_scene_audio(app);
@@ -244,7 +247,9 @@ impl EditorState {
                 report.added_entities, report.removed_entities, report.rescued_entities));
         }
         crate::state::audio::input::index_project(self, app);
+        timer.mark("document_restore");
         self.sync_skinning_3d(app, None);
+        timer.mark("document_models");
         self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         self.active_scene_path = Some(path.clone());
         self.scene_disk_revision = Some((path.clone(), revision));
@@ -267,6 +272,7 @@ impl EditorState {
             self.scene_savepoint = savepoint::Savepoint::loaded(app);
         }
         open_recent::remember(self);
+        timer.mark("document_savepoint");
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
         Ok(())
     }

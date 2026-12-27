@@ -214,10 +214,16 @@ impl EditorState {
     }
 
     pub(crate) fn sync_opened_scene_document(&mut self, scene_path: &std::path::Path, app: &mut App, mut renderer: Option<&mut SceneRenderer>) {
+        let mut timer = crate::project_startup::LoadTimer::start();
         let abs_scene = self.active_scene_path.clone().unwrap_or_else(|| self.absolute_scene_path(scene_path));
         self.apply_project_environment_for_scene(&abs_scene, renderer.as_deref_mut());
+        timer.mark("project_environment");
         let skin_changed = self.sync_skinning_3d(app, renderer.as_deref_mut());
-        if renderer.is_some_and(|r| self.sync_project_textures(app, r)) || skin_changed { app.tick_edit_only(); }
+        timer.mark("project_models");
+        let textures_changed = renderer.is_some_and(|r| self.sync_project_textures(app, r));
+        timer.mark("project_textures");
+        if textures_changed || skin_changed { app.tick_edit_only(); }
+        timer.mark("project_extract");
     }
 
     pub fn load_sample_preset(&mut self, rel_scene: &str, app: &mut App, renderer: Option<&mut SceneRenderer>) {

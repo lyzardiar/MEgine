@@ -103,8 +103,10 @@ pub struct EditorCompositor {
 impl EditorCompositor {
     pub fn new(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat) -> Self {
         static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
+        let mut timer = crate::project_startup::LoadTimer::start();
         let mut scene_renderer = SceneRenderer::new(Arc::clone(&gpu), output_format);
         scene_renderer.enable_viewport_attachment_reuse();
+        timer.mark("scene_renderer");
         let overlay_renderer = EditorOverlayRenderer::new(&gpu, output_format);
         let ui_renderer = SdfUiRenderer::new(&gpu, output_format, 8192);
         let overlay_ui_renderer = ui_renderer.clone_shared(&gpu);
@@ -118,7 +120,9 @@ impl EditorCompositor {
         let blitters = vec![(0, primary_blitter), (1, blit_1), (2, blit_2)];
         let glyph_atlas = GlyphAtlas::new(&gpu, 2048);
         let canvas_atlas = GlyphAtlas::new(&gpu, 2048);
+        timer.mark("editor_renderers");
         let text_engine = TextEngine::new();
+        timer.mark("text_engine");
         Self {
             gpu,
             dock_outputs: Vec::new(),

@@ -2,6 +2,20 @@ use crate::{sample_presets::SamplePreset, state::EditorState};
 use me_project::{Project, ProjectError, Result, Role, StartupReporter};
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::time::Instant;
+
+/// Wall time spent on the caller, including waits for parallel startup work.
+pub(crate) struct LoadTimer(Instant);
+
+impl LoadTimer {
+    pub(crate) fn start() -> Self { Self(Instant::now()) }
+
+    pub(crate) fn mark(&mut self, phase: &'static str) {
+        let elapsed_ms = self.0.elapsed().as_secs_f64() * 1000.0;
+        tracing::debug!(target: "me_editor::load", phase, elapsed_ms, "Editor load");
+        self.0 = Instant::now();
+    }
+}
 
 pub(crate) struct Startup {
     pub project: Option<Project>,

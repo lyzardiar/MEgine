@@ -436,8 +436,11 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
 
             // 4. Upload prepared meshes & mip chains straight to GPU (zero CPU math on main thread!).
             let t_gpu = Instant::now();
+            let mut timer = crate::project_startup::LoadTimer::start();
             renderer.clear_custom_assets();
+            timer.mark("legacy_clear_assets");
             renderer.configure_textures_for_scene(texture_counts, texture_sizes);
+            timer.mark("legacy_configure_textures");
             let mut mesh_ids: HashMap<String, u32> = HashMap::with_capacity(cooked_meshes.len());
             let mut mesh_tris: HashMap<String, usize> = HashMap::with_capacity(cooked_meshes.len());
             for (k, p, mesh) in &cooked_meshes {
@@ -448,6 +451,7 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
                     mesh_tris.insert(k.clone(), mesh.indices.len() / 3);
                 }
             }
+            timer.mark("legacy_upload_meshes");
             let mut albedo_layers: HashMap<String, u32> = HashMap::with_capacity(prep_albedos.len());
             for (k, blob) in prep_albedos {
                 albedo_layers.insert(k, renderer.upload_albedo_prepared(&blob));
@@ -464,6 +468,7 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
             for (k, blob) in prep_emissives {
                 emissive_layers.insert(k, renderer.upload_emissive_prepared(&blob));
             }
+            timer.mark("legacy_upload_textures");
             let t_gpu_ms = t_gpu.elapsed().as_secs_f64() * 1000.0;
 
             if let Some(sources) = sources

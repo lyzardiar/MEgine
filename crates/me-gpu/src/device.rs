@@ -121,7 +121,9 @@ impl GpuDevice {
         config: GpuDeviceConfig,
         target: impl Into<wgpu::SurfaceTarget<'window>>,
     ) -> Result<(Arc<Self>, wgpu::Surface<'window>), GpuError> {
+        tracing::debug!("Creating graphics instance");
         let instance = create_instance(config);
+        tracing::debug!("Creating presentation surface");
         let surface = instance.create_surface(target).map_err(|error| GpuError::Surface(error.to_string()))?;
         let gpu = Self::init_with_instance(instance, config, Some(&surface), false).await?;
         Ok((gpu, surface))
@@ -151,6 +153,7 @@ impl GpuDevice {
             compatible_surface,
             apply_limit_buckets: false,
         };
+        tracing::debug!("Requesting graphics adapter");
         let adapter = match instance.request_adapter(&options).await {
             Ok(adapter) => Ok(adapter),
             Err(_) if browser || try_default_power_preference => instance.request_adapter(&wgpu::RequestAdapterOptions { power_preference: wgpu::PowerPreference::None, ..options }).await,
@@ -230,6 +233,7 @@ impl GpuDevice {
             required_limits.max_binding_array_elements_per_shader_stage = max_binding_array;
         }
 
+        tracing::debug!(backend = ?info.backend, "Requesting graphics device");
         let (device, queue) = adapter
             .request_device(&wgpu::DeviceDescriptor {
                 label: Some("me-gpu-device"),

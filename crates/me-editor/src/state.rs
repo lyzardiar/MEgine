@@ -865,7 +865,9 @@ impl EditorState {
     }
 
     pub(crate) fn finish_native_startup_assets(&mut self) {
+        let mut timer = crate::project_startup::LoadTimer::start();
         if self.finish_initial_asset_scan() { self.finish_initial_asset_mount(); }
+        timer.mark("asset_index_install");
     }
 
     fn finish_initial_asset_mount(&mut self) {
