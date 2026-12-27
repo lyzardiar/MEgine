@@ -57,7 +57,7 @@ fn gpu_profiler_full_timeline_batches_bands_and_preserves_frame_input() {
     tree.set_scale_factor(1.5);
     let root = tree.spawn("ProfilerBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, clip_children: true, ..Default::default() });
     timeline(&mut tree, root, &state, width, height, 16.67);
-    finish(&mut tree, root, &state, width, height);
+    input::remember_focus(&mut tree, root, &state);
     tree.set_root(root);
     tree.compute_layout(width, height);
     let hover_rect = rect_for(&tree, &hover_name_id);
