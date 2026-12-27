@@ -6,6 +6,9 @@ use me_platform::{Vfs, VfsError};
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectError, ProjectFontSettings};
 use std::{collections::BTreeMap, io::ErrorKind, path::Path, sync::Arc};
 
+mod disk;
+pub use disk::{FontAssetFile, FontAssetFiles};
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, thiserror::Error)]
 pub enum FontAssetIssue {
     #[error("font file missing")]
@@ -62,12 +65,13 @@ impl FontAssetSource {
     pub fn reference(&self) -> FontAssetRef { FontAssetRef { guid: Some(self.key.guid), path: self.path.clone() } }
 }
 
+#[derive(Clone)]
 struct Entry {
     guid: Option<AssetGuid>,
     source: Result<FontAssetSource, FontAssetIssue>,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct FontAssetIndex {
     by_path: BTreeMap<String, Entry>,
     by_guid: BTreeMap<AssetGuid, Vec<String>>,
@@ -75,17 +79,49 @@ pub struct FontAssetIndex {
 
 impl FontAssetIndex {
     pub fn scan(project: &Path) -> Result<Self, AssetError> {
-        let (_, files) = crate::sprite_index::project_asset_files(project)?;
         let mut index = Self::default();
-        for (relative, path) in files {
-            if !is_font_asset(&path) { continue; }
-            let sidecar = crate::font::read_sidecar(&path, &relative).map_err(|error| match error {
-                FontImportError::Io(error) if error.kind() == ErrorKind::NotFound => FontAssetIssue::SidecarMissing,
-                _ => FontAssetIssue::SidecarInvalid,
-            });
-            index.insert(relative, sidecar, || crate::font::read_font_bytes(&path).map(Arc::from).map_err(binary_issue));
-        }
+        for file in FontAssetFiles::default().discover(project)? { index.read_disk_file(&file); }
         Ok(index)
+    }
+
+    /// Refresh one discovered path and return its read issue, before GUID ambiguity is applied.
+    pub fn read_disk_file(&mut self, file: &FontAssetFile) -> Option<FontAssetIssue> {
+        let sidecar = crate::font::read_sidecar(file.path(), file.relative()).map_err(|error| match error {
+            FontImportError::Io(error) if error.kind() == ErrorKind::NotFound => FontAssetIssue::SidecarMissing,
+            _ => FontAssetIssue::SidecarInvalid,
+        });
+        self.insert(file.relative().to_owned(), sidecar, || crate::font::read_font_bytes(file.path()).map(Arc::from).map_err(binary_issue));
+        self.by_path[file.relative()].source.as_ref().err().copied()
+    }
+
+    pub fn remove_path(&mut self, path: &str) {
+        let Some(guid) = self.by_path.remove(path).and_then(|entry| entry.guid) else { return; };
+        let paths = self.by_guid.get_mut(&guid).expect("indexed font GUID");
+        paths.retain(|candidate| candidate != path);
+        if paths.is_empty() { self.by_guid.remove(&guid); }
+    }
+
+    /// Include raw entry GUIDs so changes among ambiguous copies invalidate the snapshot.
+    pub fn content_hash(&self) -> [u8; 32] {
+        let mut hash = blake3::Hasher::new();
+        for (path, entry) in &self.by_path {
+            hash.update(&(path.len() as u64).to_le_bytes());
+            hash.update(path.as_bytes());
+            hash.update(entry.guid.unwrap_or_default().as_bytes());
+            match &entry.source {
+                Ok(font) => {
+                    hash.update(&[1]);
+                    hash.update(&font.key.face_index.to_le_bytes());
+                    hash.update(&font.content_hash);
+                }
+                Err(issue) => {
+                    let code = issue.code().as_bytes();
+                    hash.update(&[0, code.len() as u8]);
+                    hash.update(code);
+                }
+            }
+        }
+        *hash.finalize().as_bytes()
     }
 
     /// Discover fonts in a mounted payload. An explicit manifest list can still be used
@@ -148,6 +184,7 @@ impl FontAssetIndex {
     }
 
     fn insert(&mut self, path: String, meta: Result<AssetMeta, FontAssetIssue>, bytes: impl FnOnce() -> Result<Arc<[u8]>, FontAssetIssue>) {
+        self.remove_path(&path);
         let guid = meta.as_ref().ok().map(|meta| meta.guid);
         if let Some(guid) = guid { self.by_guid.entry(guid).or_default().push(path.clone()); }
         let source = meta.and_then(|meta| {

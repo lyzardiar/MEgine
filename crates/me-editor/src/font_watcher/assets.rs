@@ -4,25 +4,35 @@ use super::{EditorFontBridge, FontBackend, FontChoice, FontIssue, FontRef, FontS
 use crate::compositor::EditorCompositor;
 use me_app::App;
 use me_asset::{AssetMeta, FontAssetIndex, FontAssetIssue, FontAssetSource, FontImportError, FontImportSettings, FontSummary, ImporterKind};
+use me_asset::font_index::FontAssetFiles;
 use me_ecs::{Entity, Resource, bevy_ecs};
+use me_project::{ProjectFontSettings, ProjectFontSettingsState};
 use me_ui::{CanvasFontFaceKey, MissingGlyphDiagnostic};
-use std::{fs, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::SystemTime};
+use std::{collections::BTreeMap, fs, io::Read, path::{Path, PathBuf}, sync::{Arc, Mutex}, time::SystemTime};
 
 #[derive(Default)]
 struct FontAssets {
-    observed: Mutex<Option<(PathBuf, Vec<FileStamp>)>>,
+    observed: Mutex<Option<ObservedFonts>>,
 }
 
-#[derive(Debug, Eq, PartialEq)]
-struct FileStamp {
-    path: PathBuf,
-    value: Option<(u64, SystemTime)>,
+#[derive(Default)]
+struct ObservedFonts {
+    project: PathBuf,
+    directories: FontAssetFiles,
+    index: FontAssetIndex,
+    fonts: BTreeMap<String, CachedFont>,
+    settings: [Option<FileStamp>; 2],
+    dirty: bool,
+    pending: bool,
 }
 
-impl FileStamp {
-    fn read(path: PathBuf) -> Self { Self { value: stamp(&path), path } }
-    fn current(&self) -> bool { self.value == stamp(&self.path) }
+struct CachedFont {
+    stamps: Option<[Option<FileStamp>; 2]>,
+    retry: bool,
 }
+
+#[derive(Eq, PartialEq)]
+struct FileStamp(u64, SystemTime, Option<SystemTime>, bool);
 
 #[derive(Resource)]
 struct PublishedIndex { index: Arc<FontAssetIndex>, project_stack: Vec<CanvasFontFaceKey> }
@@ -36,24 +46,13 @@ pub(crate) fn mount_test_index(app: &mut App, root: &Path) {
     app.world.insert_resource(PublishedIndex { index, project_stack: Vec::new() });
 }
 
-struct Snapshot { index: Arc<FontAssetIndex>, settings: me_project::ProjectFontSettings }
+struct Snapshot { index: Arc<FontAssetIndex>, settings: ProjectFontSettings }
 impl FontSnapshot for Snapshot {
     fn publish(self: Box<Self>, app: &mut App, compositor: &mut EditorCompositor, _: u64) {
         let project_stack = self.settings.ordered_refs().filter_map(|reference| self.index.resolve(reference).ok())
             .map(|source| CanvasFontFaceKey { guid: source.key.guid, face_index: source.key.face_index }).collect();
         compositor.publish_canvas_fonts(app, self.index.clone(), self.settings);
         app.world.insert_resource(PublishedIndex { index: self.index, project_stack });
-    }
-}
-
-fn font_paths(dir: &Path, paths: &mut Vec<PathBuf>, stamps: &mut Vec<FileStamp>) {
-    stamps.push(FileStamp::read(dir.to_owned()));
-    if !fs::symlink_metadata(dir).is_ok_and(|metadata| metadata.is_dir() && !reparse(&metadata)) { return; }
-    let Ok(read) = fs::read_dir(dir) else { return; };
-    for entry in read.flatten().filter(me_project::asset_entry_visible) {
-        let path = entry.path();
-        if entry.file_type().is_ok_and(|kind| kind.is_dir()) { font_paths(&path, paths, stamps); }
-        else if me_asset::is_font_asset(&path) { paths.push(path); }
     }
 }
 
@@ -64,9 +63,9 @@ fn reparse(metadata: &fs::Metadata) -> bool {
     { metadata.is_symlink() }
 }
 
-fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
+fn stamp(path: &Path) -> Option<FileStamp> {
     let metadata = fs::symlink_metadata(path).ok()?;
-    Some((metadata.len(), metadata.modified().ok()?))
+    Some(FileStamp(metadata.len(), metadata.modified().ok()?, metadata.created().ok(), reparse(&metadata)))
 }
 
 fn relative(project: &Path, path: &Path) -> Result<String, FontIssue> {
@@ -106,60 +105,59 @@ fn source_choice(source: &FontAssetSource) -> FontChoice { choose(source.referen
 
 impl FontBackend for FontAssets {
     fn observe(&self, project: &Path, final_read: bool) -> Observation {
-        let mut seen = self.observed.lock().expect("font observer lock intact");
-        if seen.as_ref().is_some_and(|(root, previous)| root == project && previous.iter().all(FileStamp::current)) { return Observation::Unchanged; }
-        let mut paths = Vec::new();
-        let mut stamps = Vec::new();
-        font_paths(&me_project::asset_mount(project), &mut paths, &mut stamps);
-        paths.sort();
-        for path in &paths {
-            stamps.push(FileStamp::read(path.clone()));
-            stamps.push(FileStamp::read(AssetMeta::sidecar_path(path)));
+        let mut observed = self.observed.lock().expect("font observer lock intact");
+        if !observed.as_ref().is_some_and(|seen| seen.project == project) {
+            *observed = Some(ObservedFonts { project: project.to_owned(), dirty: true, ..Default::default() });
         }
-        let settings = project.join(me_project::PROJECT_FONT_SETTINGS_REL_PATH);
-        stamps.push(FileStamp::read(settings.clone()));
-        if let Some(parent) = settings.parent() { stamps.push(FileStamp::read(parent.to_owned())); }
-        let Ok(mut index) = FontAssetIndex::scan(project) else { return Observation::PendingWrite; };
-        let mut imported = false;
+        let seen = observed.as_mut().expect("font observer initialized");
+        let Ok(files) = seen.directories.discover(project) else { return Observation::PendingWrite; };
+        let settings_path = project.join(me_project::PROJECT_FONT_SETTINGS_REL_PATH);
+        let settings_stamps = [stamp(&settings_path), settings_path.parent().and_then(stamp)];
+        seen.dirty |= seen.settings != settings_stamps;
+        seen.settings = settings_stamps;
+        let mut previous = std::mem::take(&mut seen.fonts);
         let mut pending = false;
-        for path in &paths {
-            let Ok(path_hint) = relative(project, path) else { continue; };
-            let reference = FontRef { guid: None, path: path_hint };
-            match index.resolve(&reference) {
-                Err(FontAssetIssue::SidecarMissing) => {
-                    match me_asset::import_font(project, &reference.path, FontImportSettings::default()) {
-                        Ok(_) => imported = true,
-                        Err(FontImportError::CorruptFontData | FontImportError::Io(_)) => pending = true,
-                        Err(_) => {}
+        for file in files {
+            let path = file.relative();
+            let sidecar = AssetMeta::sidecar_path(file.path());
+            let mut stamps = [stamp(file.path()), stamp(&sidecar)];
+            let cached = previous.remove_entry(path);
+            if let Some((path, cached)) = cached && cached.stamps.as_ref() == Some(&stamps) && !(seen.pending && cached.retry) {
+                seen.fonts.insert(path, cached);
+                continue;
+            }
+            seen.dirty = true;
+            let mut issue = seen.index.read_disk_file(&file);
+            let retry_import = if file.editor_visible() && issue == Some(FontAssetIssue::SidecarMissing) {
+                match file.import_if_missing() {
+                    Ok(_) => {
+                        stamps[1] = stamp(&sidecar);
+                        issue = seen.index.read_disk_file(&file);
+                        false
                     }
+                    Err(FontImportError::CorruptFontData | FontImportError::Io(_)) => true,
+                    Err(_) => false,
                 }
-                Err(FontAssetIssue::CorruptFontBinary | FontAssetIssue::SidecarInvalid) => pending = true,
-                _ => {}
-            }
+            } else { false };
+            let retry = retry_import || file.editor_visible() && matches!(issue, Some(FontAssetIssue::CorruptFontBinary | FontAssetIssue::SidecarInvalid));
+            pending |= retry;
+            seen.fonts.insert(path.to_owned(), CachedFont { stamps: Some(stamps), retry });
         }
-        if pending && !final_read { return Observation::PendingWrite; }
-        if imported {
-            let Ok(updated) = FontAssetIndex::scan(project) else { return Observation::PendingWrite; };
-            index = updated;
+        for path in previous.keys() {
+            seen.dirty = true;
+            seen.index.remove_path(path);
         }
+        seen.pending = pending && !final_read;
+        if seen.pending { return Observation::PendingWrite; }
+        if !std::mem::take(&mut seen.dirty) { return Observation::Unchanged; }
+        let state = ProjectFontSettings::load_state(project);
         let mut hash = blake3::Hasher::new();
-        if let Ok(bytes) = fs::read(settings) { hash.update(&bytes); }
-        for path in &paths {
-            let Ok(path) = relative(project, path) else { continue; };
-            let reference = FontRef { guid: None, path };
-            hash.update(&(reference.path.len() as u64).to_le_bytes());
-            hash.update(reference.path.as_bytes());
-            match index.resolve(&reference) {
-                Ok(font) => {
-                    hash.update(font.key.guid.as_bytes());
-                    hash.update(&font.key.face_index.to_le_bytes());
-                    hash.update(&font.content_hash);
-                }
-                Err(issue) => { hash.update(issue.to_string().as_bytes()); }
-            }
-        }
-        *seen = Some((project.to_owned(), stamps));
-        Observation::Ready { fingerprint: *hash.finalize().as_bytes(), snapshot: Box::new(Snapshot { index: Arc::new(index), settings: me_project::ProjectFontSettings::load_state(project).for_runtime().0 }) }
+        hash.update(&seen.index.content_hash());
+        hash.update(&[u8::from(matches!(&state, ProjectFontSettingsState::Legacy))]);
+        let (settings, issue) = state.for_runtime();
+        if let Some(issue) = issue { hash.update(issue.to_string().as_bytes()); }
+        hash.update(ron::to_string(&settings).expect("font settings serialize").as_bytes());
+        Observation::Ready { fingerprint: *hash.finalize().as_bytes(), snapshot: Box::new(Snapshot { index: Arc::new(seen.index.clone()), settings }) }
     }
 
     fn inspect(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<ImportView, FontIssue> {
@@ -196,7 +194,12 @@ impl FontBackend for FontAssets {
         let name = relative(project, path)?;
         contained(project, &name)?;
         let face_index = if let Some(face) = face { face } else { self.inspect(project, path, None)?.selected_face };
-        me_asset::import_font(project, &name, FontImportSettings { face_index }).map(|_| ()).map_err(issue)
+        me_asset::import_font(project, &name, FontImportSettings { face_index }).map_err(issue)?;
+        let mut observed = self.observed.lock().expect("font observer lock intact");
+        if let Some(cached) = observed.as_mut().filter(|seen| seen.project == project).and_then(|seen| seen.fonts.get_mut(&name)) {
+            cached.stamps = None;
+        }
+        Ok(())
     }
 
     fn choices(&self, app: &App) -> Vec<FontChoice> {
@@ -231,6 +234,76 @@ fn current_glyph_issues(issues: Vec<MissingGlyphDiagnostic>, bits: u64, chain: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const FONT: &[u8] = include_bytes!("../../../me-ui/assets/fonts/lucide.ttf");
+    const REPLACEMENT: &[u8] = include_bytes!("../../../me-ui/assets/fonts/engine-builtin-sans.ttf");
+
+    fn ready(assets: &FontAssets, project: &Path, final_read: bool) -> ([u8; 32], FontAssetIndex) {
+        let Observation::Ready { fingerprint, .. } = assets.observe(project, final_read) else { panic!("expected a font snapshot"); };
+        (fingerprint, assets.observed.lock().unwrap().as_ref().unwrap().index.clone())
+    }
+
+    #[test]
+    fn first_observation_imports_fonts_and_updates_only_changed_entries() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        let dir = project.join("assets/Fonts");
+        fs::create_dir_all(&dir).unwrap();
+        let font = dir.join("Original.ttf");
+        let other = dir.join("Retained.ttf");
+        fs::write(&font, FONT).unwrap();
+        fs::write(&other, FONT).unwrap();
+        let assets = FontAssets::default();
+        let (initial, index) = ready(&assets, project, false);
+        let original = index.sources().find(|source| source.path.ends_with("/Original.ttf")).unwrap().reference();
+        let retained = index.sources().find(|source| source.path.ends_with("/Retained.ttf")).unwrap();
+        assert!(AssetMeta::sidecar_path(&font).is_file());
+        assert!(matches!(assets.observe(project, false), Observation::Unchanged));
+        fs::write(dir.join("unrelated.bin"), b"other asset").unwrap();
+        assert!(matches!(assets.observe(project, false), Observation::Unchanged));
+
+        fs::write(&font, REPLACEMENT).unwrap();
+        let (updated, index) = ready(&assets, project, false);
+        assert_ne!(updated, initial);
+        assert_eq!(index.resolve(&original).unwrap().bytes.as_ref(), REPLACEMENT);
+        assert!(Arc::ptr_eq(&retained.bytes, &index.resolve(&retained.reference()).unwrap().bytes));
+
+        let duplicate_dir = project.join("assets/Added");
+        fs::create_dir(&duplicate_dir).unwrap();
+        let duplicate = duplicate_dir.join("Copy.ttf");
+        fs::copy(&font, &duplicate).unwrap();
+        fs::copy(AssetMeta::sidecar_path(&font), AssetMeta::sidecar_path(&duplicate)).unwrap();
+        let (_, index) = ready(&assets, project, false);
+        assert!(matches!(index.resolve(&original), Err(FontAssetIssue::DuplicateGuid)));
+        fs::remove_file(&font).unwrap();
+        let (_, index) = ready(&assets, project, false);
+        assert_eq!(index.resolve(&original).unwrap().path, "assets/Added/Copy.ttf");
+        fs::remove_dir_all(duplicate_dir).unwrap();
+        let (_, index) = ready(&assets, project, false);
+        assert!(matches!(index.resolve(&original), Err(FontAssetIssue::FileMissing)));
+    }
+
+    #[test]
+    fn corrupt_write_retries_then_recovers_with_stable_identity() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        fs::create_dir(project.join("assets")).unwrap();
+        let font = project.join("assets/Test.ttf");
+        fs::write(&font, FONT).unwrap();
+        let assets = FontAssets::default();
+        let (valid, index) = ready(&assets, project, false);
+        let reference = index.sources().next().unwrap().reference();
+        fs::write(&font, b"bad").unwrap();
+        for _ in 0..2 { assert!(matches!(assets.observe(project, false), Observation::PendingWrite)); }
+        let (invalid, index) = ready(&assets, project, true);
+        assert_ne!(valid, invalid);
+        assert!(matches!(index.resolve(&reference), Err(FontAssetIssue::CorruptFontBinary)));
+        assert!(matches!(assets.observe(project, false), Observation::Unchanged));
+        fs::write(&font, FONT).unwrap();
+        let (restored, index) = ready(&assets, project, false);
+        assert_eq!(restored, valid);
+        assert_eq!(index.resolve(&reference).unwrap().reference(), reference);
+    }
 
     #[test]
     fn font_card_filters_history_after_local_fallback_edit() {
