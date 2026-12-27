@@ -47,6 +47,18 @@ fn sample_f16_rgb(blob: &[u8], off: usize, w: u32, x: u32, y: u32) -> [f32; 3] {
 }
 
 #[test]
+fn byte_quantization_matches_round_at_bounds_and_half_steps() {
+    let check = |value: f32| {
+        assert_eq!(prepare::round_to_u8(value), value.round().clamp(0.0, 255.0) as u8, "{value:?}");
+    };
+    for i in 0..=255 {
+        let half = i as f32 + 0.5;
+        for value in [half.next_down(), half, half.next_up()] { check(value); }
+    }
+    for value in [f32::NEG_INFINITY, -1.0, -0.0, 0.0, f32::INFINITY, f32::NAN] { check(value); }
+}
+
+#[test]
 fn prepared_chains_keep_odd_strides_and_alpha_thresholds() {
     let pixels: Vec<u8> = (0..25).flat_map(|i| [4 * i; 4]).collect();
     let linear = prepare_texture_mips_rgba(5, 5, &pixels, 5, false, false);

@@ -28,15 +28,21 @@ fn linear_to_srgb_lut() -> &'static [u8; 4097] {
     })
 }
 
+#[inline]
+pub(super) fn round_to_u8(value: f32) -> u8 {
+    // The float just below 0.5 would round to 1.0 after adding 0.5.
+    if value >= 0.5 { (value + 0.5) as u8 } else { 0 }
+}
+
 fn renormalize_normals(rgba: &mut [u8]) {
     for px in rgba.as_chunks_mut::<4>().0 {
         let nx = px[0] as f32 * (2.0 / 255.0) - 1.0;
         let ny = px[1] as f32 * (2.0 / 255.0) - 1.0;
         let nz = (px[2] as f32 * (2.0 / 255.0) - 1.0).max(0.05);
         let inv = 1.0 / (nx * nx + ny * ny + nz * nz).sqrt().max(1e-5);
-        px[0] = ((nx * inv * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-        px[1] = ((ny * inv * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
-        px[2] = ((nz * inv * 0.5 + 0.5) * 255.0).round().clamp(0.0, 255.0) as u8;
+        px[0] = round_to_u8((nx * inv * 0.5 + 0.5) * 255.0);
+        px[1] = round_to_u8((ny * inv * 0.5 + 0.5) * 255.0);
+        px[2] = round_to_u8((nz * inv * 0.5 + 0.5) * 255.0);
         px[3] = 255;
     }
 }
@@ -375,14 +381,14 @@ fn resample_rgba_bilinear(sw: u32, sh: u32, src: &[u8], dst: u32, srgb: bool, ou
                         + s2l[src[i11 + c] as usize] * rw11;
                     out[di + c] = l2s[(v * encode_scale + 0.5).clamp(0.0, 4096.0) as usize];
                 }
-                out[di + 3] = a.round().clamp(0.0, 255.0) as u8;
+                out[di + 3] = round_to_u8(a);
             } else {
                 for c in 0..4 {
                     let v = src[i00 + c] as f32 * w00
                         + src[i10 + c] as f32 * w10
                         + src[i01 + c] as f32 * w01
                         + src[i11 + c] as f32 * w11;
-                    out[di + c] = v.round().clamp(0.0, 255.0) as u8;
+                    out[di + c] = round_to_u8(v);
                 }
             }
         }
