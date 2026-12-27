@@ -12,7 +12,7 @@ use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::future_to_promise;
 use web_sys::{CustomEvent, CustomEventInit, Event, EventTarget, HtmlCanvasElement, KeyboardEvent, MouseEvent, PointerEvent, Window};
 
-use crate::pointer_input::{DomPointerSample, PointerQueue, QueuedInput, WEB_VIEW, css_pointer_position, mouse_neutral_edges, physical_key};
+use crate::pointer_input::{DomPointerSample, PointerQueue, QueuedInput, WEB_VIEW, css_pointer_position, mouse_neutral_edges};
 use super::input_actions::evaluator;
 use super::{BootFailure, Runner, Tick, capture, function, gpu, js};
 
@@ -214,7 +214,10 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
         world.resource_mut::<CanvasRuntime>().begin_nav_frame();
         for entry in pending {
             match entry {
-                QueuedInput::Mouse(sample, viewport) => route_mouse(&mut runtime.actions, world, sample, viewport, max_texture_side),
+                QueuedInput::Mouse(sample, viewport, modifiers) => {
+                    route_modifiers(&mut runtime, world, modifiers);
+                    route_mouse(&mut runtime.actions, world, sample, viewport, max_texture_side);
+                }
                 QueuedInput::MouseCancelled(sample, viewport, buttons) => {
                     route_mouse(&mut runtime.actions, world, sample, viewport, max_texture_side);
                     for edge in mouse_neutral_edges(buttons) { route_neutral(&mut runtime.actions, world, edge); }
@@ -227,6 +230,7 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
                     sync_view(world, viewport, max_texture_side);
                     route_key(&mut runtime, world, key, pressed, modifiers);
                 }
+                QueuedInput::Modifiers(modifiers) => route_modifiers(&mut runtime, world, modifiers),
                 QueuedInput::FocusLost(cancels, releases) => {
                     route_action(&mut runtime.actions, world, CanvasEvent::FocusLost, false, |world, _| {
                         world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
@@ -265,14 +269,19 @@ fn route_neutral(actions: &mut GameActionRuntime, world: &mut World, edge: Input
     route_action(actions, world, event, true, |_, _| CanvasActionFeedback::default());
 }
 
-fn route_key(runtime: &mut WebInputRuntime, world: &mut World, key: KeyCode, pressed: bool, modifiers: Modifiers) {
+fn route_modifiers(runtime: &mut WebInputRuntime, world: &mut World, modifiers: Modifiers) {
     let WebInputRuntime { actions, keys, .. } = runtime;
-    if keys.modifiers != modifiers {
+    if actions.is_active() && keys.modifiers != modifiers {
         keys.modifiers = modifiers;
         route_action(actions, world, CanvasEvent::Modifiers(modifiers), false, |world, _| {
             CanvasActionFeedback::from_canvas(world.resource::<CanvasRuntime>(), false, Default::default())
         });
     }
+}
+
+fn route_key(runtime: &mut WebInputRuntime, world: &mut World, key: KeyCode, pressed: bool, modifiers: Modifiers) {
+    route_modifiers(runtime, world, modifiers);
+    let WebInputRuntime { actions, keys, .. } = runtime;
     let phase = if pressed { KeyPhase::Down } else { KeyPhase::Up };
     route_action(actions, world, CanvasEvent::Key { key, phase, modifiers }, false, |world, _| {
         keys.set_key(key, pressed);
@@ -408,8 +417,9 @@ fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, can
             }
             let position = if lost_capture { None } else { pointer_position(&receiver, &event) };
             let raw_id = event.pointer_id();
+            let modifiers = Modifiers { shift: event.shift_key(), ctrl: event.ctrl_key(), alt: event.alt_key(), super_key: event.meta_key() };
             let sample = DomPointerSample { source: &source, raw_id, phase, position, time: event.time_stamp() as u64,
-                lost_capture, button, buttons: event.buttons() };
+                lost_capture, button, buttons: event.buttons(), modifiers };
             let capture = input.borrow_mut().push(sample);
             if capture { let _ = receiver.set_pointer_capture(raw_id); }
         });
@@ -421,16 +431,15 @@ fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, can
         let callback = Closure::<dyn FnMut(KeyboardEvent)>::new(move |event: KeyboardEvent| {
             let Some(input) = input.upgrade() else { return; };
             let mut input = input.borrow_mut();
-            if !input.accepts_keyboard() || pressed && event.is_composing() { return; }
-            let Some(key) = physical_key(&event.code()) else { return; };
+            if pressed && event.is_composing() { return; }
             let modifiers = Modifiers { shift: event.shift_key(), ctrl: event.ctrl_key(), alt: event.alt_key(), super_key: event.meta_key() };
+            let Some(key) = input.push_dom_key(&event.code(), pressed, event.repeat(), modifiers) else { return; };
             if pressed && !modifiers.ctrl && !modifiers.alt && !modifiers.super_key
                 && matches!(key, KeyCode::Space | KeyCode::ArrowUp | KeyCode::ArrowDown | KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Home | KeyCode::End)
             {
                 event.prevent_default();
             }
             if pressed && !event.repeat() { resume_audio(audio_player.as_ref(), &event); }
-            input.push_key(key, pressed, event.repeat(), modifiers);
         });
         listeners.listen(canvas, name, callback.into_js_value())?;
     }

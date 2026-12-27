@@ -14,9 +14,10 @@ const MOUSE_BUTTONS: [(i16, u16, MouseButton); 3] = [(0, 1, MouseButton::Left), 
 enum ContactSource { Touch, Pen }
 
 pub(crate) enum QueuedInput {
-    Mouse(CanvasPointerSample, CanvasViewport),
+    Mouse(CanvasPointerSample, CanvasViewport, Modifiers),
     Contact(CanvasTouchEvent, CanvasViewport),
     Key { key: KeyCode, pressed: bool, modifiers: Modifiers },
+    Modifiers(Modifiers),
     MouseCancelled(CanvasPointerSample, CanvasViewport, u16),
     FocusLost(Vec<CanvasTouchEvent>, Vec<InputEdge>),
     FocusGained,
@@ -31,6 +32,7 @@ pub(crate) struct DomPointerSample<'a> {
     pub lost_capture: bool,
     pub button: i16,
     pub buttons: u16,
+    pub modifiers: Modifiers,
 }
 
 pub(crate) struct PointerQueue {
@@ -85,10 +87,26 @@ impl PointerQueue {
         captures
     }
 
-    pub(crate) fn push_key(&mut self, key: KeyCode, pressed: bool, repeat: bool, modifiers: Modifiers) {
+    pub(crate) fn push_dom_key(&mut self, code: &str, pressed: bool, repeat: bool, modifiers: Modifiers) -> Option<KeyCode> {
+        if !self.accepts_keyboard() { return None; }
+        // Meta has a modifier bit but no portable physical KeyCode.
+        if matches!(code, "MetaLeft" | "MetaRight") {
+            if !repeat { self.pending.push_back(QueuedInput::Modifiers(modifiers)); }
+            return None;
+        }
+        let key = physical_key(code)?;
+        self.push_key(key, pressed, repeat, modifiers);
+        Some(key)
+    }
+
+    fn push_key(&mut self, key: KeyCode, pressed: bool, repeat: bool, modifiers: Modifiers) {
         if !self.accepts_keyboard() || repeat { return; }
         let changed = if pressed { self.keys.insert(key) } else { self.keys.remove(&key) };
         if changed { self.pending.push_back(QueuedInput::Key { key, pressed, modifiers }); }
+        else if !pressed && matches!(key, KeyCode::ControlLeft | KeyCode::ControlRight | KeyCode::ShiftLeft | KeyCode::ShiftRight | KeyCode::AltLeft | KeyCode::AltRight) {
+            // The modifier may have been held before Canvas gained focus.
+            self.pending.push_back(QueuedInput::Modifiers(modifiers));
+        }
     }
 
     pub(crate) fn push(&mut self, sample: DomPointerSample<'_>) -> bool {
@@ -112,7 +130,7 @@ impl PointerQueue {
     }
 
     fn push_mouse(&mut self, sample: DomPointerSample<'_>) -> bool {
-        let DomPointerSample { raw_id, phase, position, time, lost_capture, button, buttons, .. } = sample;
+        let DomPointerSample { raw_id, phase, position, time, lost_capture, button, buttons, modifiers, .. } = sample;
         let captured = self.mouse_capture == Some(raw_id);
         if self.mouse_capture.is_some() && !captured || lost_capture && !captured { return false; }
         let pointer = |action| CanvasPointerSample { pointer_id: MOUSE_POINTER_ID, action, position, time };
@@ -127,7 +145,7 @@ impl PointerQueue {
         let released = self.mouse_buttons & !buttons;
         for (_, mask, button) in MOUSE_BUTTONS {
             if released & mask != 0 {
-                self.pending.push_back(QueuedInput::Mouse(pointer(PointerAction::Release(button)), self.viewport));
+                self.pending.push_back(QueuedInput::Mouse(pointer(PointerAction::Release(button)), self.viewport, modifiers));
             }
         }
         self.mouse_buttons &= !released;
@@ -136,10 +154,10 @@ impl PointerQueue {
             && (phase == CanvasTouchPhase::Down || phase == CanvasTouchPhase::Move && captured && buttons & mask != 0));
         if let Some((_, mask, button)) = press {
             self.mouse_buttons |= mask;
-            self.pending.push_back(QueuedInput::Mouse(pointer(PointerAction::Press(button)), self.viewport));
+            self.pending.push_back(QueuedInput::Mouse(pointer(PointerAction::Press(button)), self.viewport, modifiers));
         }
         if phase == CanvasTouchPhase::Move && released == 0 && press.is_none() {
-            self.pending.push_back(QueuedInput::Mouse(pointer(PointerAction::Move), self.viewport));
+            self.pending.push_back(QueuedInput::Mouse(pointer(PointerAction::Move), self.viewport, modifiers));
         }
         self.mouse_capture = (self.mouse_buttons != 0).then_some(raw_id);
         !captured && self.mouse_capture.is_some()
@@ -199,7 +217,7 @@ mod tests {
     fn viewport() -> CanvasViewport { CanvasViewport::from_target(300, 150, 1.5) }
 
     fn pointer(source: &str, raw_id: i32, phase: CanvasTouchPhase) -> DomPointerSample<'_> {
-        DomPointerSample { source, raw_id, phase, position: Some([10.0, 20.0]), time: 2, lost_capture: false, button: if phase == Move { -1 } else { 0 }, buttons: u16::from(phase == Down) }
+        DomPointerSample { source, raw_id, phase, position: Some([10.0, 20.0]), time: 2, lost_capture: false, button: if phase == Move { -1 } else { 0 }, buttons: u16::from(phase == Down), modifiers: Modifiers::default() }
     }
 
     #[test]
@@ -231,7 +249,7 @@ mod tests {
             assert!(!ids.contains(&event.sample.pointer_id));
             ids.push(event.sample.pointer_id);
         }
-        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, event_viewport)) if sample.pointer_id == MOUSE_POINTER_ID && event_viewport == viewport()));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, event_viewport, _)) if sample.pointer_id == MOUSE_POINTER_ID && event_viewport == viewport()));
         assert!(entries.is_empty());
     }
 
@@ -261,7 +279,7 @@ mod tests {
         for (phase, raw_id) in [(Down, -3), (Down, 4), (Cancel, -3), (Up, 4), (Down, 4), (Down, -3)] {
             assert!(matches!(entries.pop_front(), Some(QueuedInput::Contact(event, _)) if event.phase == phase && event.raw_id == raw_id));
         }
-        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _)) if sample.action == PointerAction::Press(MouseButton::Left)));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == PointerAction::Press(MouseButton::Left)));
         let Some(QueuedInput::FocusLost(cancelled, released)) = entries.pop_front() else { panic!("missing blur") };
         assert_eq!(released, [InputEdge::Mouse { button: MouseButton::Left, pressed: false }]);
         assert_eq!(cancelled.iter().map(|event| (event.phase, event.raw_id)).collect::<Vec<_>>(), [(Cancel, 4), (Cancel, -3)]);
@@ -342,6 +360,46 @@ mod tests {
     }
 
     #[test]
+    fn meta_edges_update_modifiers_without_creating_a_physical_key() {
+        let mut queue = PointerQueue::default();
+        let meta = Modifiers { super_key: true, ..Default::default() };
+        let plain = Modifiers::default();
+        assert_eq!(queue.push_dom_key("MetaLeft", true, false, meta), None);
+        queue.update_canvas_focus(true, 1);
+        assert_eq!(queue.push_dom_key("MetaLeft", false, false, plain), None);
+        assert_eq!(queue.push_dom_key("MetaRight", true, false, meta), None);
+        assert_eq!(queue.push_dom_key("MetaRight", true, true, meta), None);
+        assert_eq!(queue.push_dom_key("MetaRight", false, false, plain), None);
+        let mut entries = queue.take(viewport());
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::FocusGained)));
+        for expected in [plain, meta, plain] {
+            assert!(matches!(entries.pop_front(), Some(QueuedInput::Modifiers(actual)) if actual == expected));
+        }
+        assert!(entries.is_empty());
+    }
+
+    #[test]
+    fn click_after_focus_keeps_its_modifiers_until_the_physical_release() {
+        let mut queue = PointerQueue::default();
+        let ctrl = Modifiers { ctrl: true, ..Default::default() };
+        let plain = Modifiers::default();
+        queue.push_key(KeyCode::ControlLeft, true, false, ctrl);
+        queue.update_canvas_focus(true, 1);
+        assert!(queue.push(DomPointerSample { modifiers: ctrl, ..pointer("mouse", 1, Down) }));
+        queue.push_key(KeyCode::ControlLeft, false, false, plain);
+        assert!(!queue.push(pointer("mouse", 1, Up)));
+        queue.push_key(KeyCode::A, true, false, plain);
+
+        let mut entries = queue.take(viewport());
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::FocusGained)));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, modifiers)) if sample.action == PointerAction::Press(MouseButton::Left) && modifiers == ctrl));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Modifiers(modifiers)) if modifiers == plain));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, modifiers)) if sample.action == PointerAction::Release(MouseButton::Left) && modifiers == plain));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Key { key: KeyCode::A, pressed: true, modifiers }) if modifiers == plain));
+        assert!(entries.is_empty());
+    }
+
+    #[test]
     fn mouse_chord_tracks_its_three_buttons_and_only_cancels_held_buttons() {
         let mut queue = PointerQueue::default();
         queue.take(viewport());
@@ -355,7 +413,7 @@ mod tests {
         let mut entries = queue.take(viewport());
         for action in [PointerAction::Press(MouseButton::Left), PointerAction::Press(MouseButton::Right),
             PointerAction::Press(MouseButton::Middle), PointerAction::Move, PointerAction::Release(MouseButton::Right)] {
-            assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _)) if sample.action == action));
+            assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == action));
         }
         let Some(QueuedInput::MouseCancelled(sample, _, held)) = entries.pop_front() else { panic!("missing mouse cancellation") };
         assert_eq!(sample.action, PointerAction::Cancel);
@@ -365,8 +423,8 @@ mod tests {
         assert!(queue.push(mouse(Down, 2, 2)));
         assert!(!queue.push(mouse(Up, 2, 0)));
         let mut entries = queue.take(viewport());
-        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _)) if sample.action == PointerAction::Press(MouseButton::Right)));
-        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _)) if sample.action == PointerAction::Release(MouseButton::Right)));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == PointerAction::Press(MouseButton::Right)));
+        assert!(matches!(entries.pop_front(), Some(QueuedInput::Mouse(sample, _, _)) if sample.action == PointerAction::Release(MouseButton::Right)));
         assert!(entries.is_empty());
     }
 }
