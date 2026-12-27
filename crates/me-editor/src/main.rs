@@ -446,6 +446,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         self.window_capture = me_gpu::NativeWindowCapture::configure(&caps, &mut config);
         surface.configure(&gpu.device, &config);
         let mut compositor = EditorCompositor::new(Arc::clone(&gpu), format);
+        compositor.set_map_wake(Self::background_redraw(&window));
         self.editor_state.finish_native_startup_assets();
         self.editor_state.set_mask_checks(&mut self.app, true);
         scene_document::open_recent::enable_history(&mut self.editor_state);

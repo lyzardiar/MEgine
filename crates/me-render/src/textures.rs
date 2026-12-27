@@ -253,6 +253,23 @@ impl MaterialTextureBank {
         self.project_layers.get(slot)?.get(&digest).copied()
     }
 
+    pub(crate) fn project_texture_digest(&self, slot: usize, layer: u32) -> Option<[u8; 32]> {
+        if layer == 0 { return None; }
+        self.project_layers.get(slot)?.iter().find_map(|(&digest, &mapped)| (mapped == layer).then_some(digest))
+    }
+
+    pub(crate) fn upload_project_texture_prepared(&mut self, gpu: &GpuDevice, normal: bool, digest: [u8; 32], mips: &[u8]) -> Result<u32, String> {
+        let (slot, size, role) = if normal { (1, self.normal_size, "Normal") } else { (0, self.albedo_size, "Base") };
+        if mips.len() != prepared_mip_chain_byte_len(size) {
+            return Err(format!("Invalid {role} map mip chain ({size}×{size}, {} bytes)", mips.len()));
+        }
+        if let Some(layer) = self.project_texture_layer_slot(slot, digest) { return Ok(layer); }
+        let layer = if normal { self.upload_normal_prepared(gpu, mips) } else { self.upload_albedo_prepared(gpu, mips) };
+        if layer == 0 { return Err(format!("{role} map texture array is full")); }
+        self.project_layers[slot].insert(digest, layer);
+        Ok(layer)
+    }
+
     pub(crate) fn upload_project_texture_slot(&mut self, gpu: &GpuDevice, slot: usize, digest: [u8; 32], width: u32, height: u32, rgba: &[u8]) -> Result<u32, String> {
         if slot >= 4 {
             return Err("Invalid material texture slot".into());

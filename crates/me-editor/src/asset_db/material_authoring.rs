@@ -240,8 +240,12 @@ impl EditorState {
     }
 
     pub(crate) fn sync_project_textures(&mut self, app: &mut App, renderer: &mut SceneRenderer) -> bool {
+        self.sync_project_textures_with(app, renderer, |_, _| true)
+    }
+
+    pub(crate) fn sync_project_textures_with(&mut self, app: &mut App, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> bool {
         inspector::sync_preview(self, renderer);
-        let (changed, warnings) = self.project_textures.sync(&mut app.world, &self.project_root, renderer);
+        let (changed, warnings) = self.project_textures.sync_selected(&mut app.world, &self.project_root, renderer, select);
         for warning in warnings { self.log("WARN", warning); }
         changed
     }

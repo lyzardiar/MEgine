@@ -676,10 +676,19 @@ impl SceneRenderer {
         self.textures.upload_project_texture(&self.gpu, normal, digest, width, height, rgba)
     }
 
+    /// Publish a mip chain prepared for the current material texture bank.
+    pub fn upload_project_texture_prepared(&mut self, normal: bool, digest: [u8; 32], mips: &[u8]) -> Result<u32, String> {
+        self.textures.upload_project_texture_prepared(&self.gpu, normal, digest, mips)
+    }
+
     /// Find a resident layer by material texture slot (`0`=Base, `1`=Normal, `2`=ORM, `3`=Emissive)
     /// and BLAKE3 digest of the verified source bytes.
     pub fn project_texture_layer_slot(&self, slot: usize, digest: [u8; 32]) -> Option<u32> {
         self.textures.project_texture_layer_slot(slot, digest)
+    }
+
+    pub fn project_texture_digest(&self, slot: usize, layer: u32) -> Option<[u8; 32]> {
+        self.textures.project_texture_digest(slot, layer)
     }
 
     /// Upload decoded RGBA8 pixels once per source digest and material texture slot.

@@ -172,6 +172,10 @@ impl Refresh {
 }
 
 impl EditorState {
+    pub(crate) fn project_asset_index_is_current(&self) -> bool {
+        self.asset_refresh.mounted.as_ref().is_some_and(|(project, mount)| project == &self.project_root && mount == &self.assets_root)
+    }
+
     /// Use the published index, never a scan from the Inspector paint or selection path.
     pub(crate) fn project_map_path(&self, source: &me_scene::MeshTextureRef) -> Option<String> {
         if let Some(guid) = source.guid {

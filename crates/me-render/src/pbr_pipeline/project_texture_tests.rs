@@ -28,7 +28,11 @@ fn project_texture_layers_share_capacity_without_overwriting_legacy_or_gltf() {
     assert!(renderer.upload_project_texture(false, digest, u32::MAX, 2, &rgba).is_err());
     assert_eq!(renderer.project_texture_layer(false, digest), None);
 
-    let albedo = renderer.upload_project_texture(false, digest, 1, 1, &rgba).unwrap();
+    let mips = crate::textures::prepare_texture_mips_rgba(1, 1, &rgba, 4, true, false);
+    assert!(renderer.upload_project_texture_prepared(false, digest, &mips[..mips.len() - 4]).is_err());
+    assert_eq!(renderer.project_texture_layer(false, digest), None);
+    let albedo = renderer.upload_project_texture_prepared(false, digest, &mips).unwrap();
+    assert_eq!(renderer.upload_project_texture(false, digest, 1, 1, &rgba).unwrap(), albedo);
     assert!(albedo > model);
     assert_eq!(renderer.project_texture_layer(true, digest), None);
     let normal = renderer.upload_project_texture(true, digest, 1, 1, &rgba).unwrap();

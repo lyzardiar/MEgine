@@ -162,6 +162,12 @@ impl EditorCompositor {
         }
     }
 
+    pub(crate) fn set_map_wake(&mut self, wake: impl Fn() + Send + Sync + 'static) {
+        let wake: project_maps::Wake = Arc::new(wake);
+        self.project_maps.set_wake(wake.clone());
+        self.preview_maps.set_wake(wake);
+    }
+
     pub(crate) fn publish_canvas_fonts(&mut self, app: &mut me_app::App, index: Arc<me_asset::FontAssetIndex>, settings: me_project::ProjectFontSettings) {
         use me_ui_bridge::CanvasFontAssets;
         if let Some(mut assets) = app.world.get_resource_mut::<CanvasFontAssets>() {
@@ -242,7 +248,7 @@ impl EditorCompositor {
         state.sync_lod_scene_preview(app);
         use crate::profiler_cpu::{Scope, measure};
         let skin_changed = measure(Scope::ModelSync, || state.sync_skinning_3d(app, Some(&mut self.scene_renderer)));
-        let textures_changed = measure(Scope::TextureSync, || state.sync_project_textures(app, &mut self.scene_renderer));
+        let textures_changed = measure(Scope::TextureSync, || state.sync_project_textures_with(app, &mut self.scene_renderer, |map, source| !project_maps::owns(map, source)));
         if skin_changed || textures_changed { app.tick_edit_only(); }
         measure(Scope::ProjectMaps, || self.project_maps.sync(&mut app.world, state, &mut self.scene_renderer, false));
         measure(Scope::Navigation, || {

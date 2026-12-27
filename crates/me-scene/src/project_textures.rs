@@ -82,9 +82,14 @@ fn locate(project: &Path, reference: &TextureReference, by_guid: &mut Option<Gui
     Some(Source { file, reference: TextureReference { path, guid: id }, stamp })
 }
 
-fn upload(renderer: Option<&mut SceneRenderer>, path: &Path, map: MaterialMap) -> Result<u32, String> {
+fn upload(renderer: Option<&mut SceneRenderer>, project: &Path, source: &Source, map: MaterialMap) -> Result<u32, String> {
     let renderer = renderer.ok_or("Texture upload requires a renderer")?;
-    let rgba = image::open(path).map_err(|err| format!("{}: {err}", path.display()))?.to_rgba8();
+    let path = &source.file;
+    if matches!(map, MaterialMap::Base | MaterialMap::Normal) && !path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("tga")) {
+        let encoded = me_asset::mesh_texture::read_selected(project, source.reference.guid, &source.reference.path)?;
+        return crate::mesh_textures::runtime::upload_slot(renderer, &encoded, map);
+    }
+    let rgba = image::open(path).map_err(|err| format!("{}: {err}", path.display()))?.into_rgba8();
     let (w, h) = rgba.dimensions();
     let write = match map {
         MaterialMap::Base => SceneRenderer::upload_albedo_rgba, MaterialMap::Normal => SceneRenderer::upload_normal_rgba,
@@ -128,7 +133,18 @@ impl ProjectTextures {
         self.sources.get(reference).and_then(|source| source.as_ref().ok()).map_or(reference, |source| &source.reference)
     }
 
+    pub fn bound_layer(&self, project: &Path, renderer: &SceneRenderer, reference: &TextureReference, map: MaterialMap) -> Option<(&TextureReference, u32)> {
+        if self.project != project || !self.lifetime.ptr_eq(&renderer.material_layer_lifetime()) { return None; }
+        let layer = self.bindings[map.slot()].get(reference).copied().filter(|&layer| layer != 0)?;
+        let source = self.sources.get(reference)?.as_ref().ok()?;
+        Some((&source.reference, layer))
+    }
+
     pub fn load_with(&mut self, reference: &TextureReference, map: MaterialMap, write: impl FnOnce(&Path, MaterialMap) -> Result<u32, String>) -> Result<u32, String> {
+        self.load_source_with(reference, map, |source| write(&source.file, map))
+    }
+
+    fn load_source_with(&mut self, reference: &TextureReference, map: MaterialMap, write: impl FnOnce(&Source) -> Result<u32, String>) -> Result<u32, String> {
         let source = match self.sources.get(reference) {
             Some(source) => source,
             None => self.sources.entry(reference.clone()).or_insert_with(|| {
@@ -137,7 +153,7 @@ impl ProjectTextures {
         }.as_ref().map_err(Clone::clone)?;
         let layers = &mut self.layers[map as usize];
         if let Some(&(stamp, layer)) = layers.get(&source.file) && stamp == source.stamp { return Ok(layer); }
-        let layer = write(&source.file, map)?;
+        let layer = write(source)?;
         if layer == 0 { return Err(format!("No {map:?} texture layer available for '{}'", source.reference.path)); }
         layers.insert(source.file.clone(), (source.stamp, layer));
         Ok(layer)
@@ -145,22 +161,26 @@ impl ProjectTextures {
 
     pub fn load(&mut self, project: &Path, reference: TextureReference, map: MaterialMap, renderer: Option<&mut SceneRenderer>) -> Result<(u32, TextureReference), String> {
         self.attach(project, renderer.as_deref());
-        let layer = self.load_with(&reference, map, |path, map| upload(renderer, path, map))?;
+        let layer = self.load_source_with(&reference, map, |source| upload(renderer, project, source, map))?;
         self.bindings[map as usize].insert(reference.clone(), layer);
         Ok((layer, self.resolved(&reference).clone()))
     }
 
     /// Only entities with project bindings participate. A failed channel stays unbound until refresh.
     pub fn sync(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer) -> (bool, Vec<String>) {
+        self.sync_selected(world, project, renderer, |_, _| true)
+    }
+
+    pub fn sync_selected(&mut self, world: &mut World, project: &Path, renderer: &mut SceneRenderer, select: impl Fn(MaterialMap, &TextureReference) -> bool) -> (bool, Vec<String>) {
         if world.component_id::<MaterialMaps>().is_none() { return (false, Vec::new()); }
         self.attach(project, Some(renderer));
         let mut changed = false;
         let mut warnings = Vec::new();
         for (maps, mut mesh) in world.query::<(&MaterialMaps, &mut MeshRenderer)>().iter_mut(world) {
             for map in MaterialMap::ALL {
-                let Some(reference) = maps.get_map(map) else { continue; };
+                let Some(reference) = maps.get_map(map).filter(|reference| select(map, reference)) else { continue; };
                 let layer = if let Some(&layer) = self.bindings[map as usize].get(reference) { layer } else {
-                    let layer = self.load_with(reference, map, |path, map| upload(Some(renderer), path, map)).unwrap_or_else(|error| {
+                    let layer = self.load_source_with(reference, map, |source| upload(Some(renderer), project, source, map)).unwrap_or_else(|error| {
                         if !warnings.contains(&error) { warnings.push(error); }
                         0
                     });
