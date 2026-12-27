@@ -453,16 +453,18 @@ mod tests {
         let new = stage.path().join("new");
         fs::create_dir_all(old.join("assets")).unwrap();
         fs::create_dir_all(new.join("assets")).unwrap();
+        let original = old.join("assets/Test.ttf");
+        let current = new.join("assets/Test.ttf");
+        fs::write(&original, FONT).unwrap();
+        fs::write(&current, FONT).unwrap();
         let (wake, woke) = mpsc::channel();
         let mut watcher = Watcher::default();
         watcher.enable_background(move || { let _ = wake.send(()); });
         let assets = Arc::new(FontAssets::default());
         let now = Instant::now();
         assert!(watcher.poll_frame(&old, now, assets.clone()).is_some());
-        let original = old.join("assets/Test.ttf");
-        let current = new.join("assets/Test.ttf");
-        fs::write(&original, FONT).unwrap();
-        fs::write(&current, FONT).unwrap();
+        // Use a known font so the worker queues import independently of directory discovery.
+        fs::remove_file(AssetMeta::sidecar_path(&original)).unwrap();
         let poll = now + RETRY_DELAY;
         assert!(watcher.poll_frame(&old, poll, assets.clone()).is_none());
         woke.recv_timeout(Duration::from_secs(2)).unwrap();

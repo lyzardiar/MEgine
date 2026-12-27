@@ -1,6 +1,9 @@
-//! Discover loose fonts by enumerating only new or changed directories.
+//! Discover loose fonts using cached directory entries.
 
-use std::{collections::BTreeMap, fs, io, path::{Path, PathBuf}, time::SystemTime};
+use std::{collections::BTreeMap, fs, io, path::{Path, PathBuf}, time::{Duration, SystemTime}};
+
+const STAMP_RECHECK_WINDOW: Duration = Duration::from_millis(32);
+type DirectoryStamp = (SystemTime, Option<SystemTime>);
 
 pub struct FontAssetFile {
     path: PathBuf,
@@ -58,7 +61,8 @@ fn check(cancelled: &impl Fn() -> bool) -> io::Result<()> {
 
 #[derive(Default)]
 struct Directory {
-    stamp: Option<(SystemTime, Option<SystemTime>)>,
+    stamp: Option<DirectoryStamp>,
+    recheck_recent: bool,
     dirs: BTreeMap<PathBuf, (bool, Self)>,
     fonts: Vec<(PathBuf, bool)>,
 }
@@ -77,10 +81,7 @@ impl Directory {
             return Ok(());
         }
         let stamp = meta.modified().ok().map(|modified| (modified, meta.created().ok()));
-        if stamp.is_none() || self.stamp != stamp {
-            self.read_entries(dir, root && dir == project, cancelled)?;
-            self.stamp = stamp;
-        }
+        self.refresh_entries(dir, root && dir == project, stamp, SystemTime::now, cancelled)?;
         files.extend(self.fonts.iter().filter_map(|(path, shown)| {
             let relative = path.strip_prefix(project).ok()?.to_str()?;
             #[cfg(not(windows))]
@@ -92,6 +93,18 @@ impl Directory {
         for (path, (shown, child)) in &mut self.dirs {
             child.discover(project, path, false, visible && *shown, files, cancelled)?;
         }
+        Ok(())
+    }
+
+    fn refresh_entries(&mut self, dir: &Path, flat_root: bool, stamp: Option<DirectoryStamp>, now: impl FnOnce() -> SystemTime, cancelled: &impl Fn() -> bool) -> io::Result<()> {
+        if stamp.is_some() && self.stamp == stamp && !self.recheck_recent { return Ok(()); }
+        // Rapid directory writes can share a timestamp. Recheck until the latest scan starts outside that window.
+        let recheck_recent = stamp.is_some_and(|(modified, _)| {
+            now().duration_since(modified).unwrap_or_else(|future| future.duration()) < STAMP_RECHECK_WINDOW
+        });
+        self.read_entries(dir, flat_root, cancelled)?;
+        self.stamp = stamp;
+        self.recheck_recent = recheck_recent;
         Ok(())
     }
 
@@ -118,5 +131,41 @@ impl Directory {
         }).collect();
         self.fonts = fonts;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn recent_equal_stamps_refresh_entries_then_reuse_the_settled_list() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let dir = stage.path();
+        let mut cache = Directory::default();
+        let modified = SystemTime::UNIX_EPOCH + Duration::from_secs(1);
+        let stamp = Some((modified, Some(modified)));
+        let settled = modified + STAMP_RECHECK_WINDOW;
+        let active = || false;
+        cache.refresh_entries(dir, false, stamp, || modified, &active).unwrap();
+        assert!(cache.fonts.is_empty());
+
+        let first = dir.join("First.ttf");
+        fs::write(&first, []).unwrap();
+        cache.refresh_entries(dir, false, stamp, || modified, &active).unwrap();
+        assert_eq!(cache.fonts, [(first, true)]);
+
+        let second = dir.join("Second.ttf");
+        fs::write(&second, []).unwrap();
+        cache.refresh_entries(dir, false, stamp, || settled, &active).unwrap();
+        assert_eq!(cache.fonts.len(), 2);
+        assert!(cache.fonts.iter().any(|(path, _)| path == &second));
+
+        let third = dir.join("Third.ttf");
+        fs::write(&third, []).unwrap();
+        cache.refresh_entries(dir, false, stamp, || panic!("stable cache should skip the clock and directory read"), &active).unwrap();
+        assert_eq!(cache.fonts.len(), 2);
+        cache.refresh_entries(dir, false, Some((settled, Some(modified))), || settled, &active).unwrap();
+        assert_eq!(cache.fonts.len(), 3);
     }
 }
