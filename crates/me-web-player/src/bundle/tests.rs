@@ -20,7 +20,7 @@ fn manifest() -> WebManifest {
         .into_iter().enumerate().map(|(index, (path, name, guid))| {
             let file = files.iter().find(|file| file.path == path).unwrap();
             WebSceneEntry { build_index: index as u32, guid: guid.into(), short_name: name.into(),
-                source_path: format!("assets/scenes/{name}.mscene.ron"), bundle_path: path.into(), bytes: file.bytes, blake3: file.blake3.clone() }
+                source_path: format!("assets/scenes/{name}.mscene.ron"), bundle_path: path.into(), bytes: file.bytes, blake3: file.blake3.clone(), preload: Vec::new() }
         }).collect();
     WebManifest {
         schema_version: 1, project_name: "Font Acceptance".into(), engine_version: "2.0.0-alpha.0".into(),
@@ -41,6 +41,42 @@ fn font_payload_requires_a_matching_startup_file() {
         value.font_payload.insert(name.into(), if name == STARTUP { "0".repeat(64) } else { hash.clone() });
         assert!(WebBundleBuilder::new(&serde_json::to_string(&value).unwrap()).is_err(), "{name}");
     }
+}
+
+#[test]
+fn scene_preload_names_unique_optional_vfs_cache_files() {
+    const ENV: &str = "Library/Cache/web_project.environment.rgba16f";
+    const MESH: &str = "Library/Cache/web_mesh/assets/Tree.mscene.mcook";
+    const EMPTY_KEY: &str = "Library/Cache/web_mesh/.albedo";
+    let mut value = manifest();
+    let old = serde_json::to_string(&value).unwrap();
+    assert!(!old.contains("\"preload\""));
+    assert!(WebBundleBuilder::new(&old).is_ok());
+    for path in [ENV, MESH, EMPTY_KEY] {
+        value.files.push(WebFileEntry { path: path.into(), bytes: 1, blake3: "0".repeat(64), required: false, vfs: true });
+        value.total_bytes += 1;
+    }
+    value.files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+    value.scenes[1].preload = vec![MESH.into(), ENV.into()];
+    assert!(WebBundleBuilder::new(&serde_json::to_string(&value).unwrap()).is_ok());
+
+    let valid = serde_json::to_value(&value).unwrap();
+    for preload in [
+        serde_json::json!([ENV, MESH]), serde_json::json!([MESH, MESH]), serde_json::json!([DEFERRED]),
+        serde_json::json!(["Library/Cache/web_mesh/missing.albedo"]), serde_json::json!([EMPTY_KEY]),
+        serde_json::json!([WASM_MODULE]), serde_json::json!(null), serde_json::json!(MESH),
+    ] {
+        let mut document = valid.clone();
+        document["scenes"][1]["preload"] = preload;
+        assert!(WebBundleBuilder::new(&document.to_string()).is_err(), "{document}");
+    }
+
+    value.scenes[0].preload = vec![MESH.into()];
+    assert!(WebBundleBuilder::new(&serde_json::to_string(&value).unwrap()).is_err());
+    value.scenes[0].preload.clear();
+    value.files.iter_mut().find(|file| file.path == MESH).unwrap().required = true;
+    value.required_bytes += 1;
+    assert!(WebBundleBuilder::new(&serde_json::to_string(&value).unwrap()).is_err());
 }
 
 fn builder() -> WebBundleBuilder { WebBundleBuilder::new(&serde_json::to_string(&manifest()).unwrap()).unwrap() }

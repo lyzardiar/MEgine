@@ -13,8 +13,15 @@ function problem(error_code, boot_stage, message, error_detail = {}) {
 }
 
 function validPath(path) {
-    return typeof path === 'string' && !/[\\:\x00-\x1f\x7f]/.test(path)
+    return typeof path === 'string' && !/[\\:\x00-\x1f\x7f-\x9f]/.test(path)
         && path.split('/').every((part) => part && part !== '.' && part !== '..');
+}
+
+function validPreloadPath(path) {
+    if (path === 'Library/Cache/web_project.environment.json' || path === 'Library/Cache/web_project.environment.rgba16f') return true;
+    const prefix = 'Library/Cache/web_mesh/';
+    if (!path.startsWith(prefix) || !(path.endsWith('.mcook') || path.endsWith('.albedo'))) return false;
+    return validPath(path.slice(prefix.length, path.lastIndexOf('.')));
 }
 
 function urlFor(path) {
@@ -61,6 +68,12 @@ async function loadManifest() {
             const file = files.get(scene.bundle_path);
             if (scene.build_index !== index || !validPath(scene.source_path) || !file?.vfs
                 || scene.bytes !== file.bytes || scene.blake3 !== file.blake3) throw new Error('Invalid scene index ' + index);
+            if (scene.preload === undefined) continue;
+            if (!Array.isArray(scene.preload) || (scene.bundle_path === manifest.startup_scene && scene.preload.length)
+                || new Set(scene.preload).size !== scene.preload.length || scene.preload.some((path) => {
+                    const entry = files.get(path);
+                    return !entry?.vfs || entry.required || !validPreloadPath(path);
+                })) throw new Error('Invalid scene preload ' + index);
         }
         return { text, manifest, files };
     } catch (error) {
@@ -292,6 +305,7 @@ async function boot() {
             for (const suffix of ['', '.meta', '.environment.json', '.environment.rgba16f']) {
                 extraPaths.add(scene.bundle_path + suffix);
             }
+            for (const path of scene.preload ?? []) extraPaths.add(path);
         }
 
         progress('wasm_init');

@@ -51,6 +51,8 @@ pub struct WebSceneEntry {
     pub bundle_path: String,
     pub bytes: u64,
     pub blake3: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub preload: Vec<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -132,6 +134,17 @@ impl WebManifest {
             if !self.file(&scene.bundle_path).is_some_and(|file| file.vfs && file.bytes == scene.bytes && file.blake3 == scene.blake3) {
                 return Err(invalid("scene bytes and hash must agree with its VFS entry"));
             }
+            if scene.bundle_path == self.startup_scene && !scene.preload.is_empty() {
+                return Err(invalid("startup scene must not declare optional preload entries"));
+            }
+            if scene.preload.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err(invalid("scene preload paths must be unique and in UTF-8 order"));
+            }
+            for path in &scene.preload {
+                if !preload_path(path) || !self.file(path).is_some_and(|file| file.vfs && !file.required) {
+                    return Err(ManifestError::new(Some(path), "scene preload path must name an optional VFS cache file"));
+                }
+            }
         }
         let actual = self.scenes.iter().find(|scene| scene.bundle_path == self.startup_scene).map(|scene| scene.build_index);
         if actual != self.startup_build_index {
@@ -139,6 +152,15 @@ impl WebManifest {
         }
         Ok(())
     }
+}
+
+fn preload_path(path: &str) -> bool {
+    if let Some(suffix) = path.strip_prefix(super::PROJECT_ENVIRONMENT_KEY) {
+        return matches!(suffix, ".environment.json" | ".environment.rgba16f");
+    }
+    path.strip_prefix(super::STATIC_MESH_DIR).and_then(|suffix| suffix.strip_prefix('/'))
+        .and_then(|name| name.strip_suffix(".mcook").or_else(|| name.strip_suffix(".albedo")))
+        .is_some_and(canonical_path)
 }
 
 pub fn canonical_path(path: &str) -> bool {

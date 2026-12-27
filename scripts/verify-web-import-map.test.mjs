@@ -22,7 +22,9 @@ const toUrl = (path) => new URL(path.split('/').map(encodeURIComponent).join('/'
 const encoder = new TextEncoder();
 const tick = () => new Promise((resolve) => setImmediate(resolve));
 
-function rig(embedded, rejected, wrongLength) {
+function rig(embedded, rejected, wrongLength, { sceneOverride, optionalPaths = [], editManifest } = {}) {
+    const params = new URLSearchParams();
+    if (sceneOverride !== undefined) params.set('scene', sceneOverride);
     const quote = (path, relative) => JSON.stringify(embedded ? '@mengine/' + path : relative);
     const sources = new Map([
         [main, [
@@ -49,17 +51,20 @@ function rig(embedded, rejected, wrongLength) {
             '}',
         ].join('\n')],
         [wasm, 'wasm'], [scene, 'scene'], [deferred, 'later'],
+        ...optionalPaths.map((path) => [path, 'optional cache']),
     ]);
     const payloads = new Map([...sources].map(([path, text]) => [path, encoder.encode(text)]));
     const files = [...payloads].map(([path, raw]) => ({ path, bytes: raw.length, blake3: 'a'.repeat(64),
-        required: path !== deferred, vfs: !path.startsWith('pkg/') }));
+        required: path !== deferred && !optionalPaths.includes(path), vfs: !path.startsWith('pkg/') }));
     const scenes = [scene, deferred].map((path, index) => {
         const { bytes, blake3 } = files.find((file) => file.path === path);
         return { build_index: index, source_path: path.replace(/bin$/, 'ron'), bundle_path: path, bytes, blake3 };
     });
-    const manifest = JSON.stringify({ schema_version: 1, target: 'web-wasm', graphics_api: 'webgpu', build_id: 'case',
+    const manifestData = { schema_version: 1, target: 'web-wasm', graphics_api: 'webgpu', build_id: 'case',
         startup_scene: scene, total_bytes: files.reduce((n, x) => n + x.bytes, 0),
-        required_bytes: files.filter((file) => file.required).reduce((n, x) => n + x.bytes, 0), files, scenes });
+        required_bytes: files.filter((file) => file.required).reduce((n, x) => n + x.bytes, 0), files, scenes };
+    editManifest?.(manifestData);
+    const manifest = JSON.stringify(manifestData);
     const events = [];
     const reads = new Map();
     const urls = new Map();
@@ -91,7 +96,7 @@ function rig(embedded, rejected, wrongLength) {
     }
     const context = vm.createContext({
         AbortController, Blob, URL: TestURL, URLSearchParams, Uint8Array, crypto: webcrypto, btoa, console,
-        events, rejected, location: new URL(base), addEventListener: page.addEventListener.bind(page),
+        events, rejected, location: new URL('?' + params, base), addEventListener: page.addEventListener.bind(page),
         removeEventListener: page.removeEventListener.bind(page),
         fetch: async (url) => {
             if (String(url) === base + 'mengine-web-manifest.json') return new Response(manifest);
@@ -112,7 +117,7 @@ function rig(embedded, rejected, wrongLength) {
         },
         __MENGINE_LAUNCH_REPORT__: { session_id: 'session' },
         __MENGINE_WEB_HOST__: {
-            embedded: embedded ? { params: '', manifest, async read(path, signal, expectedBytes) {
+            embedded: embedded ? { params: params.toString(), manifest, async read(path, signal, expectedBytes) {
                 assert(signal instanceof AbortSignal);
                 assert.equal(expectedBytes, payloads.get(path).length);
                 if (path === wrongLength) throw Object.assign(new RangeError(), { actualBytes: expectedBytes + 1 });
@@ -186,6 +191,82 @@ for (const embedded of [true, false]) {
         assert.equal(run.events.filter((event) => event === 'stop').length, 1);
     });
 }
+
+const meshCache = 'Library/Cache/web_mesh/assets/Tree.mcook';
+const projectEnvironment = 'Library/Cache/web_project.environment.json';
+const optionalPaths = [meshCache, projectEnvironment, deferred + '.meta', deferred + '.environment.json', deferred + '.environment.rgba16f'];
+const appendScenePreload = ({ scenes }) => { scenes[1].preload = [meshCache, projectEnvironment]; };
+
+for (const embedded of [true, false]) {
+    test((embedded ? 'Single JS' : 'Directory') + ' stages only the selected scene preload before execution', { timeout: 2000 }, async () => {
+        const sceneOverride = embedded ? deferred : deferred.replace(/bin$/, 'ron');
+        for (const selected of [true, false]) {
+            const run = rig(embedded, undefined, undefined, {
+                sceneOverride: selected ? sceneOverride : undefined, optionalPaths, editManifest: appendScenePreload,
+            });
+            assert.equal((await run.done).status, 'Ready', JSON.stringify(run.capture));
+            await tick();
+            for (const path of [deferred, ...optionalPaths]) {
+                const executed = run.events.indexOf('main-execute');
+                const stage = run.events.indexOf('stage:' + path);
+                const later = run.events.indexOf('deferred:' + path);
+                if (selected) {
+                    assert(stage >= 0 && stage < executed, path);
+                    assert.equal(later, -1, path);
+                } else {
+                    assert.equal(stage, -1, path);
+                    assert(later > executed, path);
+                }
+                assert.equal(run.reads.get(path), 1);
+            }
+            run.page.dispatchEvent(new Event('pagehide'));
+        }
+    });
+}
+
+test('malformed scene preload fails before any asset read', { timeout: 2000 }, async () => {
+    const emptyMeshKey = 'Library/Cache/web_mesh/.albedo';
+    const invalid = [
+        ({ scenes }) => { scenes[1].preload = null; },
+        ({ scenes }) => { scenes[1].preload = meshCache; },
+        ({ scenes }) => { scenes[1].preload = [false]; },
+        ({ scenes }) => { scenes[1].preload = [meshCache, meshCache]; },
+        ({ scenes }) => { scenes[1].preload = ['Library/Cache/web_mesh/missing.mcook']; },
+        ({ scenes }) => { scenes[1].preload = [deferred + '.meta']; },
+        ({ scenes }) => { scenes[1].preload = [emptyMeshKey]; },
+        ({ scenes }) => { scenes[0].preload = [meshCache]; },
+        (manifest) => {
+            const cache = manifest.files.find((file) => file.path === meshCache);
+            cache.required = true;
+            manifest.required_bytes += cache.bytes;
+        },
+    ];
+    for (const change of invalid) {
+        const run = rig(true, undefined, undefined, {
+            optionalPaths: [...optionalPaths, emptyMeshKey], editManifest(manifest) {
+                appendScenePreload(manifest);
+                change(manifest);
+            },
+        });
+        const result = await run.done;
+        assert.equal(result.status, 'Failed');
+        assert.equal(result.error_code, 'ManifestFetchFailed');
+        assert.equal(result.boot_stage, 'manifest_fetch');
+        assert.equal(run.reads.size, 0);
+    }
+});
+
+test('selected scene cache goes through foreground integrity checks', { timeout: 2000 }, async () => {
+    const run = rig(true, meshCache, undefined, {
+        sceneOverride: deferred, optionalPaths, editManifest: appendScenePreload,
+    });
+    const result = await run.done;
+    assert.equal(result.status, 'Failed');
+    assert.equal(result.error_code, 'AssetIntegrityMismatch');
+    assert.equal(result.failed_asset, meshCache);
+    assert(!run.events.includes('main-execute'));
+    assert(!run.events.includes('deferred:' + meshCache));
+});
 
 test('verification failure frees the staged mount and every module Blob', { timeout: 2000 }, async () => {
     const run = rig(true, peer);
