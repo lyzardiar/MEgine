@@ -47,9 +47,7 @@ impl Draft {
                 else { continue };
             draft.issues.push((row.path.clone(), issue));
         }
-        if draft.legacy && let Some(row) = draft.first() && Path::new(&row.path).extension().is_some_and(|ext| ext == "mscene") {
-            draft.web_startup_issue = availability::validate_web_startup(root, row).err();
-        }
+        draft.refresh_web_startup_issue(root);
         Ok(draft)
     }
 
@@ -58,8 +56,12 @@ impl Draft {
         (self.source.clone(), self.rows.iter().filter(|row| row.enabled).cloned().collect())
     }
 
-    pub(crate) fn web_startup_issue(&self) -> Option<&str> {
-        if self.legacy { self.web_startup_issue.as_deref() } else { None }
+    pub(crate) fn web_startup_issue(&self) -> Option<&str> { self.web_startup_issue.as_deref() }
+
+    fn refresh_web_startup_issue(&mut self, root: &Path) {
+        self.web_startup_issue = self.first()
+            .filter(|row| row.path.ends_with(".mscene"))
+            .and_then(|row| availability::validate_web_startup(root, row).err());
     }
 
     fn valid(&self) -> bool { self.first().is_some() && self.rows.iter().all(|r| !r.enabled || self.issue(r).is_none()) }
@@ -70,6 +72,7 @@ impl Draft {
         self.original.clone_from(&self.rows);
         self.legacy = false;
         self.relocated.clear();
+        self.refresh_web_startup_issue(root);
         Ok(())
     }
 

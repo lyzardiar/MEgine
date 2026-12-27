@@ -145,8 +145,10 @@ fn implicit_orca_startups_pass_web_preflight_with_original_manifest_and_guid() {
 }
 
 #[test]
-fn unreadable_implicit_orca_startup_blocks_web_preflight() {
+fn unreadable_orca_startup_blocks_web_before_and_after_saving() {
     let (_dir, mut state, _) = project();
+    let mut disabled = state.build_scenes.rows[0].clone();
+    disabled.enabled = false;
     let relative = "assets/Orca.mscene";
     let path = state.project_root.join(relative);
     fs::write(&path, b"{").unwrap();
@@ -154,8 +156,27 @@ fn unreadable_implicit_orca_startup_blocks_web_preflight() {
     fs::write(state.project_root.join(me_project::PROJECT_FILE),
         format!(r#"(schema_version:1,name:"Test",engine_version:"2.0.0",startup_scene:{relative:?})"#)).unwrap();
     state.build_scenes = Draft::load(&state.project_root).unwrap();
+    let save = |state: &mut EditorState| {
+        assert!(crate::build_scenes::key(state, winit::keyboard::KeyCode::KeyS, true, false, false));
+        assert!(state.build_scenes.notice.is_empty(), "{}", state.build_scenes.notice);
+    };
     state.build_target = crate::state::BuildTarget::WebWasm;
     assert!(crate::player_build::blocked(&state).unwrap().contains(relative));
+
+    state.build_scenes.edit(|rows| rows.insert(0, disabled));
+    assert_eq!(crate::player_build::blocked(&state), Some("Save the modified scene list before building."));
+    save(&mut state);
+    assert!(!state.build_scenes.legacy);
+    assert!(crate::player_build::blocked(&state).unwrap().contains(relative));
+
+    state.build_scenes = Draft::load(&state.project_root).unwrap();
+    assert!(!state.build_scenes.rows[0].enabled);
+    assert!(crate::player_build::blocked(&state).unwrap().contains(relative));
     state.build_target = crate::state::BuildTarget::AndroidApk;
+    assert_eq!(crate::player_build::blocked(&state), None);
+
+    state.build_target = crate::state::BuildTarget::WebWasm;
+    fs::write(path, br#"{"version":2,"world":{"entities":[]}}"#).unwrap();
+    save(&mut state);
     assert_eq!(crate::player_build::blocked(&state), None);
 }
