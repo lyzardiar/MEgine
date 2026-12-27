@@ -66,6 +66,7 @@ pub(crate) trait FontBackend: Send + Sync {
     fn observe_requested(&self, project: &Path, final_read: bool) -> Observation { self.observe(project, final_read) }
     /// Observe disk changes without creating assets, sidecars, or directories.
     fn observe_background(&self, _: &Path, _: bool, _: &AtomicBool) -> Observation { Observation::Unchanged }
+    fn prefetch_startup(&self, _: &Path, _: &AtomicBool) {}
     fn inspect(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<ImportView, FontIssue>;
     fn apply(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<(), FontIssue>;
     fn choices(&self, app: &App) -> Vec<FontChoice>;
@@ -132,6 +133,18 @@ impl Watcher {
         self.background = Some(background::Background::new(wake));
     }
 
+    fn prefetch_startup(&mut self, root: &Path, now: Instant, bridge: Arc<dyn FontBackend>) {
+        self.update_root(root);
+        if root.as_os_str().is_empty() || self.next_poll.is_some() { return; }
+        let project = self.root.clone();
+        if let Some(background) = &mut self.background {
+            background.schedule(now, 0, move |_, cancelled| {
+                bridge.prefetch_startup(&project, cancelled);
+                Observation::Unchanged
+            });
+        }
+    }
+
     fn update_root(&mut self, root: &Path) {
         if self.root != root {
             self.root = root.to_owned();
@@ -154,6 +167,7 @@ impl Watcher {
         if root.as_os_str().is_empty() { return None; }
         let background = self.background.as_mut().expect("font background enabled");
         if self.next_poll.is_none() {
+            background.cancel();
             let snapshot = self.poll(root, now, |last| bridge.observe_requested(root, last));
             if self.retries > 0 { self.schedule(now + RETRY_DELAY, bridge); }
             return snapshot;
@@ -201,6 +215,11 @@ impl Watcher {
             }
         }
     }
+}
+
+pub(crate) fn start_native(state: &mut EditorState, app: &App, wake: impl Fn() + Send + Sync + 'static) {
+    state.font_watcher.enable_background(wake);
+    if let Some(bridge) = backend(app) { state.font_watcher.prefetch_startup(&state.project_root, Instant::now(), bridge); }
 }
 
 pub(crate) fn frame_start(state: &mut EditorState, app: &mut App, compositor: &mut EditorCompositor, now: Instant) {

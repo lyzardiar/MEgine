@@ -64,6 +64,36 @@ fn a_disconnected_job_releases_the_slot_and_allows_a_new_worker() {
 }
 
 #[test]
+fn first_redraw_cancels_unfinished_startup_observation_before_sync_fallback() {
+    use super::super::{Watcher, backend, mount};
+
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let project = stage.path();
+    let mut app = App::new();
+    mount(&mut app);
+    let mut watcher = Watcher::default();
+    watcher.enable_background(|| {});
+    watcher.update_root(project);
+    let now = Instant::now();
+    let (start, started) = mpsc::channel();
+    let (finish, release) = mpsc::channel();
+    let (report, cancelled_on_release) = mpsc::channel();
+    assert!(watcher.background.as_mut().unwrap().schedule(now, 0, move |_, cancelled| {
+        start.send(()).unwrap();
+        release.recv_timeout(TIMEOUT).unwrap();
+        report.send(cancelled.load(Ordering::Acquire)).unwrap();
+        ready(6)
+    }));
+    started.recv_timeout(TIMEOUT).unwrap();
+    let published = watcher.poll_frame(project, now, backend(&app).unwrap());
+    finish.send(()).unwrap();
+    assert!(cancelled_on_release.recv_timeout(TIMEOUT).unwrap());
+    assert_eq!(published.map(|(epoch, _)| epoch), Some(1));
+    assert!(watcher.background.as_ref().unwrap().job.is_none());
+    assert_ne!(watcher.fingerprint, Some([6; 32]));
+}
+
+#[test]
 fn pending_write_retries_on_the_same_job() {
     let (wake, woke) = mpsc::channel();
     let mut background = Background::new(move || { let _ = wake.send(()); });

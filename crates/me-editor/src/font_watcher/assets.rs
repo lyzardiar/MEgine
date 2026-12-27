@@ -194,6 +194,16 @@ impl FontBackend for FontAssets {
         self.observe_disk(project, final_read, ScanMode::Background, || cancelled.load(Ordering::Acquire))
     }
 
+    fn prefetch_startup(&self, project: &Path, cancelled: &AtomicBool) {
+        // Keep disk I/O out of the live observer lock so first redraw can fall back immediately.
+        let prefetch = Self::default();
+        if !matches!(prefetch.observe_background(project, false, cancelled), Observation::Ready { .. }) { return; }
+        let mut observed = self.observed.lock().expect("font observer lock intact");
+        if observed.is_none() && !cancelled.load(Ordering::Acquire) {
+            *observed = prefetch.observed.into_inner().expect("font prefetch lock intact");
+        }
+    }
+
     fn inspect(&self, project: &Path, path: &Path, face: Option<u32>) -> Result<ImportView, FontIssue> {
         let name = relative(project, path)?;
         contained(project, &name)?;
@@ -349,6 +359,56 @@ mod tests {
         };
         assert!(matches!(assets.observe(project, false), Observation::Unchanged));
         assert!(matches!(assets.observe_requested(project, false), Observation::Ready { fingerprint, .. } if fingerprint == discarded));
+    }
+
+    #[test]
+    fn startup_prefetch_reuses_unchanged_font_bytes_and_rechecks_changed_fonts() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        fs::create_dir(project.join("assets")).unwrap();
+        for file in ["Changed.ttf", "Retained.ttf"] {
+            let relative = format!("assets/{file}");
+            fs::write(project.join(&relative), FONT).unwrap();
+            me_asset::import_font(project, &relative, FontImportSettings::default()).unwrap();
+        }
+        let assets = FontAssets::default();
+        assets.prefetch_startup(project, &AtomicBool::new(false));
+        let cached = assets.observed.lock().unwrap().as_ref().unwrap().index.clone();
+        let retained = cached.sources().find(|source| source.path.ends_with("/Retained.ttf")).unwrap();
+        fs::write(project.join("assets/Changed.ttf"), REPLACEMENT).unwrap();
+
+        assert!(matches!(assets.observe_requested(project, false), Observation::Ready { .. }));
+        let observed = assets.observed.lock().unwrap();
+        let index = &observed.as_ref().unwrap().index;
+        assert!(Arc::ptr_eq(&retained.bytes, &index.resolve(&retained.reference()).unwrap().bytes));
+        assert_eq!(index.sources().find(|source| source.path.ends_with("/Changed.ttf")).unwrap().bytes.as_ref(), REPLACEMENT);
+    }
+
+    #[test]
+    fn startup_prefetch_leaves_missing_sidecars_to_the_requested_observation() {
+        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = stage.path();
+        fs::create_dir(project.join("assets")).unwrap();
+        let font = project.join("assets/Test.ttf");
+        fs::write(&font, FONT).unwrap();
+        let assets = FontAssets::default();
+        let observed = assets.observed.lock().unwrap();
+        std::thread::scope(|scope| {
+            let (done, result) = std::sync::mpsc::channel();
+            let worker = &assets;
+            scope.spawn(move || {
+                worker.prefetch_startup(project, &AtomicBool::new(false));
+                done.send(()).unwrap();
+            });
+            let completed = result.recv_timeout(std::time::Duration::from_secs(2));
+            assert!(observed.is_none());
+            drop(observed);
+            completed.unwrap();
+        });
+        let sidecar = AssetMeta::sidecar_path(&font);
+        assert!(!sidecar.exists());
+        assert!(matches!(assets.observe_requested(project, false), Observation::Ready { .. }));
+        assert!(sidecar.exists());
     }
 
     #[test]
