@@ -192,6 +192,7 @@ impl SceneRenderer {
     {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
         me_base::profile_function!();
+        self.textures.ensure_environment(&self.gpu);
         let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);

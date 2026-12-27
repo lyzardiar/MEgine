@@ -14,6 +14,7 @@ use me_vfx::{ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D};
 use wasm_bindgen::JsValue;
 
 use super::{BootFailure, evidence};
+use crate::{bundle::WebFileEntry, material_budget};
 
 mod static_meshes;
 
@@ -24,6 +25,7 @@ pub(super) struct GameFrame {
     pub fonts: Arc<FontAssetIndex>,
     pub settings: ProjectFontSettings,
     renderer: SceneRenderer,
+    initial_material_capacity: [u32; 4],
     sprites: super::sprites::SpriteSamples,
     atlas: GlyphAtlas,
     primitives: Vec<OrderedPrimitive>,
@@ -34,7 +36,7 @@ pub(super) struct GameFrame {
 }
 
 impl GameFrame {
-    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], scene_path: &str,
+    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], manifest_files: &[WebFileEntry], scene_path: &str,
         script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<Self, BootFailure> {
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
@@ -59,8 +61,14 @@ impl GameFrame {
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
         animations.validate_packaged_motions()
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
-        let mut renderer = SceneRenderer::new(Arc::clone(&gpu), format);
+        let (environment, hdr) = static_meshes::read_environment(&vfs, scene_path).map_err(scene_error)?;
+        let material_layers = if gpu.caps.is_software { None } else {
+            material_budget::non_default_layers(manifest_files, &vfs, gpu.device.limits().max_texture_array_layers)
+        };
+        let mut renderer = SceneRenderer::with_web_startup(Arc::clone(&gpu), format, material_layers, hdr.as_deref()).map_err(scene_error)?;
+        let initial_material_capacity = renderer.remaining_material_texture_layers();
         static_meshes::mount(&mut app.world, &mut renderer, &vfs, scene_path).map_err(scene_error)?;
+        if let Some(env) = environment { app.world.resource_mut::<ExtractedScene>().env = env; }
         let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
         let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
         mesh_textures.sync(&mut app.world, &mut renderer)
@@ -98,7 +106,7 @@ impl GameFrame {
             return Err(error);
         }
 
-        Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, sprites, atlas, primitives: Vec::new(), gpu,
+        Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, initial_material_capacity, sprites, atlas, primitives: Vec::new(), gpu,
             render_textures: Default::default(), render_texture_index, mesh_textures })
     }
 
@@ -162,6 +170,21 @@ impl GameFrame {
             |guid, path, slice| self.sprites.get(guid, path, slice), &mut self.primitives));
         self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
             CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
+    }
+
+    pub fn material_texture_evidence(&self) -> serde_json::Value {
+        let (base, normal, orm, emissive) = self.renderer.material_texture_sizes();
+        let sizes = [base, normal, orm, emissive];
+        let layers = self.initial_material_capacity.map(|count| count + 1);
+        let remaining = self.renderer.remaining_material_texture_layers();
+        let used: [u32; 4] = std::array::from_fn(|slot| self.initial_material_capacity[slot] - remaining[slot]);
+        let (hdr_width, hdr_height, hdr_mips) = self.renderer.environment_texture_size();
+        serde_json::json!({
+            "roles": ["base", "normal", "orm", "emissive"],
+            "array_sizes": sizes, "array_layers": layers, "custom_layers_used": used, "custom_layers_available": remaining,
+            "nominal_array_bytes": material_budget::nominal_array_bytes(sizes, layers),
+            "environment_size": [hdr_width, hdr_height], "environment_mips": hdr_mips,
+        })
     }
 
     pub fn first_frame_evidence(&self, fixed_steps: u32, mount_seq: u32, snapshot_seq: u32, frame_seq: u32) -> serde_json::Value {

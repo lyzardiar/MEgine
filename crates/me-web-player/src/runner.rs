@@ -220,7 +220,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     if options.physics_read_replay && (options.frames != Some(0) || startup != me_scene::physics_read_2d_replay::COOKED_SCENE) {
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires the cooked replay scene and frames=0"));
     }
-    let frame = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, startup,
+    let frame = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, &manifest.files, startup,
         manifest.script_entry.clone(), scripts, viewport, options.physics_read_replay)?;
     sequence += 1;
     let snapshot_seq = sequence;
@@ -248,6 +248,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     runner.sync_report();
     sequence += 1;
     runner.report["canvas_font_first_frame"] = runner.frame.first_frame_evidence(initial_steps, mount_seq, snapshot_seq, sequence);
+    runner.report["material_textures_first_frame"] = runner.frame.material_texture_evidence();
     runner.sync_animation_report();
     runner.report["status"] = json!("Ready");
     runner.report["boot_stage"] = json!("running");

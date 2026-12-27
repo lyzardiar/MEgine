@@ -9,7 +9,6 @@ use me_scene::skinning_3d::StaticMesh3D;
 #[cfg(target_arch = "wasm32")]
 pub(super) fn mount(world: &mut World, renderer: &mut me_render::SceneRenderer, vfs: &Vfs, scene_path: &str) -> Result<(), String> {
     let scene_path = me_platform::vfs::normalize_virtual_path(scene_path).map_err(|error| format!("{scene_path}: {error}"))?;
-    let (env, hdr) = read_environment(vfs, &scene_path)?;
     let models = model_entities(world, &scene_path)?;
     let mut mounted = Vec::with_capacity(models.len());
     for (model_path, entities) in models {
@@ -33,8 +32,6 @@ pub(super) fn mount(world: &mut World, renderer: &mut me_render::SceneRenderer, 
             world.get_mut::<MeshRenderer>(entity).expect("queried mesh renderer").mesh_id = mesh_id;
         }
     }
-    if let Some(hdr) = hdr { renderer.upload_environment_hdr_f16(&hdr); }
-    if let Some(env) = env { world.resource_mut::<me_render::ExtractedScene>().env = env; }
     Ok(())
 }
 
@@ -48,7 +45,8 @@ fn model_entities(world: &mut World, scene_path: &str) -> Result<BTreeMap<String
     Ok(models)
 }
 
-fn read_environment(vfs: &Vfs, scene_path: &str) -> Result<(Option<SceneEnvironment>, Option<Arc<[u8]>>), String> {
+pub(super) fn read_environment(vfs: &Vfs, scene_path: &str) -> Result<(Option<SceneEnvironment>, Option<Arc<[u8]>>), String> {
+    let scene_path = me_platform::vfs::normalize_virtual_path(scene_path).map_err(|error| format!("{scene_path}: {error}"))?;
     let json_path = format!("{scene_path}.environment.json");
     let env = read_optional(vfs, &json_path)?.map(|bytes| {
         serde_json::from_slice(&bytes).map_err(|error| format!("decode {json_path}: {error}"))
@@ -113,6 +111,7 @@ mod tests {
         let env = SceneEnvironment { ambient_intensity: 0.75, ..Default::default() };
         mount.insert(&json_path, serde_json::to_vec(&env).unwrap()).unwrap();
         assert_eq!(read_environment(&vfs, SCENE).unwrap(), (Some(env), None));
+        assert_eq!(read_environment(&vfs, r"assets\scenes\.\main.mscene.ron").unwrap(), (Some(env), None));
 
         let hdr_path = format!("{SCENE}.environment.rgba16f");
         mount.insert(&hdr_path, vec![0; 8]).unwrap();

@@ -3,6 +3,9 @@
 pub mod bundle;
 
 #[cfg(any(target_arch = "wasm32", test))]
+mod material_budget;
+
+#[cfg(any(target_arch = "wasm32", test))]
 mod pointer_input;
 
 #[cfg(all(test, not(target_arch = "wasm32")))]

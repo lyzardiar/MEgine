@@ -534,6 +534,20 @@ impl SceneRenderer {
     }
 
     pub fn with_initial_material_plan(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, plan: Option<MaterialTexturePlan>) -> Self {
+        // Android 2D scenes can run on GLES adapters with limited 3D pipeline capabilities.
+        Self::with_startup(gpu, output_format, |gpu| MaterialTextureBank::with_initial_plan(gpu, plan), !cfg!(target_os = "android"))
+    }
+
+    /// Each Web budget covers the deduplicated Base, Normal, ORM, and Emissive uploads and any
+    /// slots reserved for later uploads. Layer zero is reserved automatically. An unknown
+    /// budget keeps the adapter's default capacities. A prepared environment is installed
+    /// before the first frame. Without one, the first URP render loads the studio environment.
+    pub fn with_web_startup(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, non_default_layers: Option<[u32; 4]>, prepared_environment: Option<&[u8]>) -> Result<Self, String> {
+        let textures = MaterialTextureBank::with_web_startup(&gpu, non_default_layers, prepared_environment)?;
+        Ok(Self::with_startup(gpu, output_format, |_| textures, false))
+    }
+
+    fn with_startup(gpu: Arc<GpuDevice>, output_format: wgpu::TextureFormat, create_textures: impl FnOnce(&GpuDevice) -> MaterialTextureBank, prebuild_pipelines: bool) -> Self {
         let (vb_cap, ib_cap) = if cfg!(any(target_arch = "wasm32", target_os = "android")) {
             let limit = gpu.device.limits().max_buffer_size;
             ((64 * 1024 * 1024).min(limit), (32 * 1024 * 1024).min(limit))
@@ -566,7 +580,8 @@ impl SceneRenderer {
         let builtin_mesh_count = meshes.len();
         let builtin_mega_cursors = mega.cursors();
 
-        let textures = MaterialTextureBank::with_initial_plan(&gpu, plan);
+        let textures = create_textures(&gpu);
+        let environment_revision = textures.has_custom_environment_hdr as u64;
         let skin_palette = SkinPaletteBuffer::new(&gpu);
         let mut renderer = Self {
             gpu,
@@ -576,7 +591,7 @@ impl SceneRenderer {
             pipelines: None,
             pipeline_format: output_format,
             textures,
-            environment_revision: 0,
+            environment_revision,
             material_sampler_off: OnceLock::new(),
             material_sampler_8x: OnceLock::new(),
             material_layers: Arc::new(()),
@@ -604,8 +619,7 @@ impl SceneRenderer {
             reuse_viewport_attachments: false,
             render_textures: Default::default(),
         };
-        // Android 2D scenes can run on GLES adapters with limited 3D pipeline capabilities.
-        if !cfg!(target_os = "android") { renderer.shared_pipelines(); }
+        if prebuild_pipelines { renderer.shared_pipelines(); }
         renderer
     }
 
@@ -779,7 +793,7 @@ impl SceneRenderer {
         self.invalidate_frame_debug_resources();
         self.bind_group_cache.lock().unwrap().clear();
         self.environment_revision = self.environment_revision.wrapping_add(1);
-        self.textures.upload_default_studio_environment(&self.gpu);
+        if !self.textures.environment_is_deferred() { self.textures.upload_default_studio_environment(&self.gpu); }
     }
 
     pub fn cpu_mesh(&self, mesh_id: u32) -> Option<&crate::gizmo::PickMeshData> { self.pick_meshes.get(mesh_id as usize) }

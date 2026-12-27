@@ -334,6 +334,37 @@ fn assert_layer_zero_mips(gpu: &GpuDevice, pipeline: &wgpu::ComputePipeline, tex
 }
 
 #[test]
+fn web_compact_plan_reserves_layer_zero_and_rejects_oversized_budgets() {
+    let plan = TextureLayout::web_compact([15, 8, 0, 2], 256).unwrap();
+    assert_eq!(plan, TextureLayout { sizes: [512, 512, 512, 256], layers: [16, 9, 1, 3] });
+    assert_eq!(TextureLayout::web_compact([0, 0, 0, 255], 256).unwrap().layers, [1, 1, 1, 256]);
+    assert!(TextureLayout::web_compact([0, 0, 256, 0], 256).unwrap_err().contains("ORM needs 257 texture layers"));
+    assert!(TextureLayout::web_compact([u32::MAX, 0, 0, 0], 256).is_err());
+}
+
+#[test]
+fn web_startup_uses_prepared_hdr_or_a_deferred_studio_environment() {
+    let gpu = GpuDevice::new_headless(Default::default()).expect("headless adapter");
+    assert!(MaterialTextureBank::with_web_startup(&gpu, Some([0; 4]), Some(&[0])).is_err());
+    let mut bank = MaterialTextureBank::with_web_startup(&gpu, Some([1, 0, 0, 0]), None).unwrap();
+    assert!(bank.environment_is_deferred());
+    assert!(!bank.has_custom_environment_hdr);
+    assert_eq!(bank.remaining_layers(), [1, 0, 0, 0]);
+    assert_eq!(bank.upload_project_texture_slot(&gpu, 0, [1; 32], 1, 1, &[255; 4]), Ok(1));
+    assert_eq!(bank.upload_project_texture_slot(&gpu, 0, [1; 32], 1, 1, &[255; 4]), Ok(1));
+    assert!(bank.upload_project_texture_slot(&gpu, 0, [2; 32], 1, 1, &[255; 4]).unwrap_err().contains("Base map texture array is full"));
+
+    let prepared = vec![0; prepared_env_hdr_byte_len()];
+    let direct = MaterialTextureBank::with_web_startup(&gpu, Some([0; 4]), Some(&prepared)).unwrap();
+    assert!(direct.has_custom_environment_hdr);
+    assert_eq!(direct.env_hdr_texture.width(), ENV_HDR_WIDTH);
+    assert_eq!(direct.env_hdr_texture.mip_level_count(), ENV_HDR_MIPS);
+    bank.upload_environment_hdr_f16(&gpu, &prepared);
+    assert!(bank.has_custom_environment_hdr);
+    assert!(!bank.environment_is_deferred());
+}
+
+#[test]
 fn initial_material_plan_matches_scene_layout_and_default_capacity() {
     let counts = [7, 8, 7, 1];
     for (software, cap, sizes, layers) in [

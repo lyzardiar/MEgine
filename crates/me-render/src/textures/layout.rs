@@ -45,6 +45,14 @@ pub(super) struct TextureLayout {
 }
 
 impl TextureLayout {
+    pub(super) fn web_compact(non_default_layers: [u32; 4], device_max: u32) -> Result<Self, String> {
+        let layers = non_default_layers.map(|count| u64::from(count) + 1);
+        if let Some((role, required)) = ["Base", "Normal", "ORM", "Emissive"].into_iter().zip(layers).find(|&(_, required)| required > u64::from(device_max)) {
+            return Err(format!("{role} needs {required} texture layers including layer zero, but the device supports {device_max}"));
+        }
+        Ok(Self { sizes: [512, 512, 512, 256], layers: layers.map(|count| count as u32) })
+    }
+
     pub(super) fn defaults(software: bool, device_max: u32) -> Self {
         let (sizes, maps, emissive) = if software {
             ([256, 256, 256, 128], device_max.clamp(16, 64), device_max.clamp(8, 32))

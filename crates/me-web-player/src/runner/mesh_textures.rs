@@ -15,8 +15,7 @@ pub(super) struct MountedMeshTextures {
 
 fn is_texture_file(path: &str) -> bool {
     let source = path.strip_suffix(".meta").unwrap_or(path);
-    source.rsplit_once('.').is_some_and(|(_, ext)|
-        ["png", "jpg", "jpeg", "webp"].iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
+    crate::material_budget::is_material_image(source)
 }
 
 impl MountedMeshTextures {

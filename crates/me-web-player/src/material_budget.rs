@@ -1,0 +1,131 @@
+//! Bound Web material uploads by the verified package, including deferred files.
+use crate::bundle::WebFileEntry;
+use me_platform::Vfs;
+use serde::{Deserialize, de::IgnoredAny};
+use std::collections::{HashMap, HashSet};
+
+const WEB_ARRAY_SIZES: [u32; 4] = [512, 512, 512, 256];
+
+pub(crate) fn is_material_image(path: &str) -> bool {
+    path.rsplit_once('.').is_some_and(|(_, ext)|
+        ["png", "jpg", "jpeg", "webp"].iter().any(|candidate| ext.eq_ignore_ascii_case(candidate)))
+}
+
+pub(crate) fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, device_max: u32) -> Option<[u32; 4]> {
+    let defaults = [device_max.min(64), device_max.min(64), device_max.min(64), device_max.min(32)];
+    let mut images = HashSet::new();
+    let mut models = HashMap::new();
+    for file in files.iter().filter(|file| file.vfs) {
+        if is_material_image(&file.path) {
+            images.insert(file.blake3.as_str());
+        } else if let Some((_, ext)) = file.path.rsplit_once('.') {
+            if ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf") {
+                let images = models.entry(file.blake3.as_str()).or_insert(None);
+                if images.is_none() {
+                    *images = vfs.read_shared_bytes(&file.path).ok().and_then(|bytes| model_images(&bytes));
+                }
+            }
+        }
+    }
+    // Any packaged image can be assigned to any role by a script, Prefab or scene.
+    // Model albedo is cached separately and may use any image in the model's JSON.
+    let external = u32::try_from(images.len()).ok()?;
+    let embedded = models.into_values().try_fold(0u32, |total, images| total.checked_add(images?));
+    let base = embedded.and_then(|count| external.checked_add(count)).unwrap_or_else(|| external.max(defaults[0].saturating_sub(1)));
+    let budget = [base, external, external, external];
+    let layers = budget.map(|count| count.saturating_add(1));
+    (budget.into_iter().all(|count| count < device_max)
+        && nominal_array_bytes(WEB_ARRAY_SIZES, layers) < nominal_array_bytes(WEB_ARRAY_SIZES, defaults)).then_some(budget)
+}
+
+fn model_images(bytes: &[u8]) -> Option<u32> {
+    // A GLB v2 JSON chunk describes all possible bindable images, across skin indices.
+    if bytes.get(..8)? != b"glTF\x02\x00\x00\x00" || bytes.get(16..20)? != b"JSON" { return None; }
+    let declared = u32::from_le_bytes(bytes.get(8..12)?.try_into().ok()?) as usize;
+    let json_len = u32::from_le_bytes(bytes.get(12..16)?.try_into().ok()?) as usize;
+    if declared != bytes.len() { return None; }
+    #[derive(Deserialize)]
+    struct Images {
+        #[serde(default)]
+        images: Vec<IgnoredAny>,
+    }
+    let json: Images = serde_json::from_slice(bytes.get(20..20usize.checked_add(json_len)?)?).ok()?;
+    u32::try_from(json.images.len()).ok()
+}
+
+pub(crate) fn nominal_array_bytes(sizes: [u32; 4], layers: [u32; 4]) -> u64 {
+    sizes.into_iter().zip(layers).map(|(size, layers)| {
+        let mut side = u64::from(size);
+        let mut pixels = 0;
+        while side > 0 {
+            pixels += side * side;
+            side /= 2;
+        }
+        pixels * 4 * u64::from(layers)
+    }).sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use me_platform::MemoryMount;
+    use std::sync::Arc;
+
+    fn file(path: &str, bytes: &[u8], required: bool, vfs: bool) -> WebFileEntry {
+        WebFileEntry { path: path.into(), bytes: bytes.len() as u64, blake3: blake3::hash(bytes).to_hex().to_string(), required, vfs }
+    }
+
+    fn glb(json: &[u8]) -> Vec<u8> {
+        let mut bytes = b"glTF\x02\x00\x00\x00".to_vec();
+        bytes.extend_from_slice(&(20 + json.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(&(json.len() as u32).to_le_bytes());
+        bytes.extend_from_slice(b"JSON");
+        bytes.extend_from_slice(json);
+        bytes
+    }
+
+    #[test]
+    fn material_budget_counts_verified_deferred_images_per_role_and_deduplicates_aliases() {
+        let vfs = Vfs::new();
+        assert_eq!(non_default_layers(&[], &vfs, 256), Some([0; 4]));
+        let files = [
+            file("assets/a.PNG", b"a", true, true),
+            file("assets/alias.webp", b"a", false, true),
+            file("assets/b.JpEg", b"b", false, true),
+            file("assets/b.JpEg.meta", b"sidecar", false, true),
+            file("pkg/c.png", b"c", false, false),
+            file("assets/unit.prefab.ron", b"prefab", false, true),
+            file("assets/logic.js", b"script", true, true),
+        ];
+        assert_eq!(non_default_layers(&files, &vfs, 256), Some([2; 4]));
+    }
+
+    #[test]
+    fn material_budget_reserves_base_for_each_mounted_glb_image_across_skins() {
+        let mount = Arc::new(MemoryMount::new());
+        let mut vfs = Vfs::new();
+        vfs.mount(0, mount.clone());
+        let model = glb(br#"{"asset":{"version":"2.0"},"images":[{},{}],"skins":[{},{}]} "#);
+        mount.insert("assets/Model.GLB", model.clone()).unwrap();
+        let files = [
+            file("assets/alias.glb", &model, false, true),
+            file("assets/Model.GLB", &model, true, true),
+            file("assets/a.png", b"a", true, true),
+            file("Library/Cache/web_mesh/static.glb.mcook", b"geometry", true, true),
+        ];
+        assert_eq!(non_default_layers(&files, &vfs, 256), Some([3, 1, 1, 1]));
+    }
+
+    #[test]
+    fn material_budget_keeps_default_base_for_unmounted_models_and_full_defaults_when_needed() {
+        let vfs = Vfs::new();
+        let files = [file("assets/m.glb", b"model", false, true), file("assets/a.png", b"a", true, true)];
+        assert_eq!(non_default_layers(&files, &vfs, 256), Some([63, 1, 1, 1]));
+        let mut big = Vec::new();
+        for idx in 0..62u8 { big.push(file(&format!("assets/{idx}.png"), &[idx], false, true)); }
+        assert_eq!(non_default_layers(&big, &vfs, 256), None);
+        assert_eq!(non_default_layers(&big, &vfs, 32), None);
+        assert_eq!(model_images(&glb(b"invalid")), None);
+        assert_eq!(model_images(b"glTF"), None);
+    }
+}

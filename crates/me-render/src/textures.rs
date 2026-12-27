@@ -68,6 +68,12 @@ pub struct MaterialTextureBank {
     project_layers: [HashMap<[u8; 32], u32>; 4],
 }
 
+enum InitialEnvironment<'a> {
+    Studio,
+    DeferredStudio,
+    Prepared(&'a [u8]),
+}
+
 impl MaterialTextureBank {
     pub fn new(gpu: &GpuDevice) -> Self {
         Self::with_initial_plan(gpu, None)
@@ -78,6 +84,24 @@ impl MaterialTextureBank {
         let software = gpu.caps.is_software;
         let defaults = TextureLayout::defaults(software, device_max);
         let layout = plan.map_or(defaults, |plan| plan.layout(software, device_max).keep_same_size_capacity(defaults));
+        Self::with_layout(gpu, layout, plan.is_some(), InitialEnvironment::Studio)
+    }
+
+    pub(crate) fn with_web_startup(gpu: &GpuDevice, non_default_layers: Option<[u32; 4]>, prepared_environment: Option<&[u8]>) -> Result<Self, String> {
+        let environment = match prepared_environment {
+            Some(blob) if blob.len() == prepared_env_hdr_byte_len() => InitialEnvironment::Prepared(blob),
+            Some(blob) => return Err(format!("Prepared HDR has {} bytes, expected {}", blob.len(), prepared_env_hdr_byte_len())),
+            None => InitialEnvironment::DeferredStudio,
+        };
+        let device_max = gpu.device.limits().max_texture_array_layers;
+        let layout = match non_default_layers {
+            Some(layers) => TextureLayout::web_compact(layers, device_max)?,
+            None => TextureLayout::defaults(gpu.caps.is_software, device_max),
+        };
+        Ok(Self::with_layout(gpu, layout, false, environment))
+    }
+
+    fn with_layout(gpu: &GpuDevice, layout: TextureLayout, planned_startup: bool, environment: InitialEnvironment<'_>) -> Self {
         let [albedo_size, normal_size, orm_size, emissive_size] = layout.sizes;
         let [albedo_max_layers, normal_max_layers, orm_max_layers, emissive_max_layers] = layout.layers;
 
@@ -86,21 +110,7 @@ impl MaterialTextureBank {
         let (orm_texture, orm_view) = create_array_tex(gpu, "me-render-orm-array", orm_size, orm_max_layers, wgpu::TextureFormat::Rgba8Unorm, WHITE_MAP);
         let (emissive_texture, emissive_view) = create_array_tex(gpu, "me-render-emissive-array", emissive_size, emissive_max_layers, wgpu::TextureFormat::Rgba8UnormSrgb, WHITE_MAP);
 
-        let env_hdr_texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("me-render-env-hdr-equirect"),
-            size: wgpu::Extent3d {
-                width: ENV_HDR_WIDTH,
-                height: ENV_HDR_HEIGHT,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: ENV_HDR_MIPS,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba16Float,
-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
-            view_formats: &[],
-        });
-        let env_hdr_view = env_hdr_texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let (env_hdr_texture, env_hdr_view) = create_environment_texture(gpu, !matches!(&environment, InitialEnvironment::DeferredStudio));
 
         let sampler = gpu.device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("me-render-material-sampler"),
@@ -152,11 +162,15 @@ impl MaterialTextureBank {
             next_normal_layer: 1,
             next_orm_layer: 1,
             next_emissive_layer: 1,
-            planned_startup: plan.is_some(),
+            planned_startup,
             project_generation: next_project_texture_generation(),
             project_layers: Default::default(),
         };
-        bank.upload_default_studio_environment(gpu);
+        match environment {
+            InitialEnvironment::Studio => bank.upload_default_studio_environment(gpu),
+            InitialEnvironment::DeferredStudio => {}
+            InitialEnvironment::Prepared(blob) => bank.upload_environment_hdr_f16(gpu, blob),
+        }
         bank
     }
 
@@ -403,6 +417,9 @@ impl MaterialTextureBank {
         if f16_mip_blob.len() < prepared_env_hdr_byte_len() {
             return;
         }
+        if self.environment_is_deferred() {
+            (self.env_hdr_texture, self.env_hdr_view) = create_environment_texture(gpu, true);
+        }
         let mut lw = ENV_HDR_WIDTH;
         let mut lh = ENV_HDR_HEIGHT;
         let mut off = 0usize;
@@ -486,6 +503,12 @@ impl MaterialTextureBank {
         { std::borrow::Cow::Owned(build()) }
     }
 
+    pub(crate) fn ensure_environment(&mut self, gpu: &GpuDevice) {
+        if self.environment_is_deferred() { self.upload_default_studio_environment(gpu); }
+    }
+
+    pub(crate) fn environment_is_deferred(&self) -> bool { self.env_hdr_texture.width() == 1 }
+
     pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
         self.upload_environment_hdr_f16(gpu, &Self::studio_environment());
         self.has_custom_environment_hdr = false;
@@ -506,6 +529,22 @@ impl MaterialTextureBank {
     pub fn emissive_count(&self) -> u32 {
         self.next_emissive_layer
     }
+}
+
+fn create_environment_texture(gpu: &GpuDevice, full: bool) -> (wgpu::Texture, wgpu::TextureView) {
+    let (width, height, mip_level_count) = if full { (ENV_HDR_WIDTH, ENV_HDR_HEIGHT, ENV_HDR_MIPS) } else { (1, 1, 1) };
+    let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("me-render-env-hdr-equirect"),
+        size: wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        mip_level_count,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: wgpu::TextureFormat::Rgba16Float,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+    (texture, view)
 }
 
 fn create_array_tex(
