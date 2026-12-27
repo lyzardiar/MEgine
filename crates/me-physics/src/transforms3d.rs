@@ -41,12 +41,13 @@ pub(crate) struct TransformFrame3D {
     pub matrix: Mat4,
     pub rotation: Quat,
     pub signed_scale: Vec3,
+    scale_signs: [bool; 3],
     pub active: bool,
     pub depth: usize,
 }
 
 impl Default for TransformFrame3D {
-    fn default() -> Self { Self { matrix: Mat4::IDENTITY, rotation: Quat::IDENTITY, signed_scale: Vec3::ONE, active: true, depth: 0 } }
+    fn default() -> Self { Self { matrix: Mat4::IDENTITY, rotation: Quat::IDENTITY, signed_scale: Vec3::ONE, scale_signs: [false; 3], active: true, depth: 0 } }
 }
 
 impl TransformFrame3D {
@@ -77,6 +78,8 @@ impl TransformFrame3D {
 
 fn columns(matrix: Mat4) -> [Vec3; 3] { [matrix.x_axis.truncate(), matrix.y_axis.truncate(), matrix.z_axis.truncate()] }
 
+fn basis_bits(matrix: Mat4) -> [[u32; 3]; 3] { columns(matrix).map(|column| column.to_array().map(f32::to_bits)) }
+
 fn orthogonal_frame(columns: [Vec3; 3], mut signs: Vec3) -> Option<(Quat, Vec3)> {
     let magnitudes = Vec3::from_array(columns.map(|column| column.abs().max_element()));
     if columns.iter().any(|column| !column.is_finite()) || magnitudes.min_element() == 0.0 { return None; }
@@ -96,6 +99,10 @@ pub(crate) fn hierarchy_transform(world: &World, entity: Entity, cache: &mut Has
 }
 
 pub(crate) fn hierarchy_transform_with_path(world: &World, entity: Entity, cache: &mut HashMap<Entity, TransformFrame3D>, path: &mut Vec<Entity>) -> TransformFrame3D {
+    hierarchy_transform_with_previous(world, entity, cache, path, None)
+}
+
+pub(crate) fn hierarchy_transform_with_previous(world: &World, entity: Entity, cache: &mut HashMap<Entity, TransformFrame3D>, path: &mut Vec<Entity>, previous: Option<&HashMap<Entity, TransformFrame3D>>) -> TransformFrame3D {
     debug_assert!(path.is_empty());
     let mut node = entity;
     let mut frame = loop {
@@ -109,8 +116,18 @@ pub(crate) fn hierarchy_transform_with_path(world: &World, entity: Entity, cache
     while let Some(node) = path.pop() {
         if let Some(local) = world.get::<LocalTransform>(node) {
             frame.matrix *= Mat4::from(local.to_affine());
-            let signs = Vec3::from_array(local.scale.map(|scale| if scale < 0.0 { -1.0 } else { 1.0 }));
-            if frame.signed_scale != Vec3::ZERO && let Some((rotation, scale)) = orthogonal_frame(columns(frame.matrix), signs) {
+            frame.scale_signs = local.scale.map(|scale| scale < 0.0);
+            // Use the live matrix for translation and hierarchy state. Only its basis can be reused.
+            let basis = (frame.signed_scale != Vec3::ZERO).then(|| {
+                previous.and_then(|frames| frames.get(&node))
+                    .filter(|old| old.signed_scale != Vec3::ZERO && old.scale_signs == frame.scale_signs && basis_bits(old.matrix) == basis_bits(frame.matrix))
+                    .map(|old| (old.rotation, old.signed_scale))
+                    .or_else(|| {
+                        let signs = Vec3::from_array(frame.scale_signs.map(|negative| if negative { -1.0 } else { 1.0 }));
+                        orthogonal_frame(columns(frame.matrix), signs)
+                    })
+            }).flatten();
+            if let Some((rotation, scale)) = basis {
                 frame.rotation = rotation;
                 frame.signed_scale = scale;
             } else {
@@ -148,4 +165,39 @@ pub(crate) fn local_from_pose(mut local: LocalTransform, pose: Pose, frame: Tran
         local.rotation = rotation.to_array();
     }
     Some(local)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn previous_basis_keeps_live_translation_activation_and_scale() {
+        let mut world = World::new();
+        let parent = world.spawn((LocalTransform::from_translation(Vec3::ONE), SceneActive(true))).id();
+        let child = world.spawn((ParentEntity(parent), LocalTransform::from_trs(Vec3::X, Quat::from_rotation_y(0.37), Vec3::ONE))).id();
+        let mut previous = HashMap::new();
+        let original = hierarchy_transform(&world, child, &mut previous);
+        world.get_mut::<LocalTransform>(parent).unwrap().translation = [2.0, 3.0, 4.0];
+        world.get_mut::<SceneActive>(parent).unwrap().0 = false;
+
+        let current = hierarchy_transform_with_previous(&world, child, &mut HashMap::new(), &mut Vec::new(), Some(&previous));
+        assert_eq!(basis_bits(current.matrix), basis_bits(original.matrix));
+        assert_eq!(current.pose().translation, Vec3::new(3.0, 3.0, 4.0));
+        assert_eq!(current.rotation, original.rotation);
+        assert_eq!(current.signed_scale, original.signed_scale);
+        assert_eq!(current.depth, original.depth);
+        assert!(!current.active);
+
+        world.get_mut::<SceneActive>(parent).unwrap().0 = true;
+        for scale in [[-2.0, 3.0, 4.0], [0.0, 3.0, 4.0], [2.0, 3.0, 4.0]] {
+            world.get_mut::<LocalTransform>(parent).unwrap().scale = scale;
+            let current = hierarchy_transform_with_previous(&world, child, &mut HashMap::new(), &mut Vec::new(), Some(&previous));
+            let fresh = hierarchy_transform(&world, child, &mut HashMap::new());
+            assert_eq!(current.pose(), fresh.pose());
+            assert_eq!(current.signed_scale, fresh.signed_scale);
+            assert_eq!(current.valid_scale(), fresh.valid_scale());
+            assert!(current.active);
+        }
+    }
 }

@@ -9,7 +9,7 @@ use crate::{
     events2d::order_key,
     events3d::{EventCollector3D, Overlaps3D, Transition},
     joints3d_sync::JointState3D,
-    transforms3d::{TransformFrame3D, hierarchy_transform_with_path, local_from_pose, pose_changed},
+    transforms3d::{TransformFrame3D, hierarchy_transform_with_path, hierarchy_transform_with_previous, local_from_pose, pose_changed},
 };
 use me_app::Time;
 use me_base::{Quat, Vec3};
@@ -46,6 +46,7 @@ struct ColliderBinding3D {
 #[derive(Default)]
 struct SyncScratch3D {
     frames: HashMap<Entity, TransformFrame3D>,
+    previous_frames: HashMap<Entity, TransformFrame3D>,
     inputs: PhysicsInputs3D,
     path: Vec<Entity>,
     states: HashMap<Entity, EntityState>,
@@ -196,6 +197,7 @@ impl PhysicsWorld3D {
         world: &World,
         query: &mut PhysicsQuery3D,
         frames: &mut HashMap<Entity, TransformFrame3D>,
+        previous_frames: &HashMap<Entity, TransformFrame3D>,
         inputs: &mut PhysicsInputs3D,
         path: &mut Vec<Entity>,
         states: &mut HashMap<Entity, EntityState>,
@@ -205,7 +207,7 @@ impl PhysicsWorld3D {
         states.reserve(inputs.len());
         for input in inputs.ordered() {
             let entity = input.entity;
-            let frame = hierarchy_transform_with_path(world, entity, frames, path);
+            let frame = hierarchy_transform_with_previous(world, entity, frames, path, Some(previous_frames));
             if !frame.active { continue; }
             let body = input.body.filter(|body| body.enabled);
             let collider = input.collider.filter(|collider| collider.enabled);
@@ -350,7 +352,8 @@ impl PhysicsWorld3D {
 
     fn synchronize(&mut self, world: &mut World, query: &mut PhysicsQuery3D, dt: Option<f32>, transitions: &mut Vec<Transition>) {
         self.apply_settings(*world.resource::<PhysicsSettings3D>());
-        let mut frames = std::mem::take(&mut self.scratch.frames);
+        let previous_frames = std::mem::take(&mut self.scratch.frames);
+        let mut frames = std::mem::take(&mut self.scratch.previous_frames);
         let mut inputs = std::mem::take(&mut self.scratch.inputs);
         let mut path = std::mem::take(&mut self.scratch.path);
         let mut states = std::mem::take(&mut self.scratch.states);
@@ -363,7 +366,7 @@ impl PhysicsWorld3D {
         changed.clear();
         moved.clear();
         wake.clear();
-        self.read_states(world, query, &mut frames, &mut inputs, &mut path, &mut states);
+        self.read_states(world, query, &mut frames, &previous_frames, &mut inputs, &mut path, &mut states);
         let joints = self.cleanup_invalid_joints_3d(world, &mut frames);
         self.cleanup_removed_or_inactive_3d(&states, &mut changed, &mut removed_colliders, &mut removed_bodies);
         for entity in inputs.ordered().map(|input| input.entity) {
@@ -388,6 +391,7 @@ impl PhysicsWorld3D {
         self.sync_joints_3d(joints, dt.is_some(), transitions);
         self.diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
         self.scratch.frames = frames;
+        self.scratch.previous_frames = previous_frames;
         self.scratch.inputs = inputs;
         self.scratch.path = path;
         self.scratch.states = states;
