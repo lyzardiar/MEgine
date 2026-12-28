@@ -350,3 +350,24 @@ fn concurrent_new_commands_publish_once_and_leave_no_stage() {
     assert_layout(&path, &[], false, &[]);
     assert_eq!(read_scene(&Project::open(&path).unwrap()).entities.len(), 1);
 }
+
+#[test]
+fn build_help_shows_web_options_without_building() {
+    let root = test_dir();
+    for name in ["--help", "-h", "Project"] {
+        fs::create_dir(root.path().join(name)).unwrap();
+    }
+    for args in [
+        &["--help"][..],
+        &["-h"],
+        &["Project", "--target", "web-wasm", "--single-js", "--out", "game.js", "--help"],
+        &["Project", "--target", "web-wasm", "--single-js", "--help"],
+    ] {
+        let output = assert_exit(cli().current_dir(root.path()).arg("build").args(args).output().unwrap(), 0);
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(stdout.contains("web-wasm") && stdout.contains("--single-js"), "{args:?}: {stdout}");
+    }
+    for path in ["tmp", "game.js", "--help/Library", "-h/Library", "Project/Library"] {
+        assert!(!root.path().join(path).exists(), "Build help created {path}");
+    }
+}

@@ -131,6 +131,10 @@ fn main() {
         me_project::print_engine_info(me_project::Role::Cli);
         return;
     }
+    if os_args.first().is_some_and(|arg| arg == "build") && os_args[1..].iter().any(|arg| arg == "--help" || arg == "-h") {
+        print_usage();
+        return;
+    }
     if os_args.first().is_some_and(|arg| arg == "new") {
         match scaffold::run(&os_args[1..]) {
             Ok(path) => println!("Created MEngine v2 project at {}", path.display()),
