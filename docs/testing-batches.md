@@ -2,6 +2,188 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+<a id="performance-web"></a>
+
+## 2026-12-28　编辑器、运行时性能和 Web 单文件发布
+
+`hub_32826711`。本节单独编号。主仓 `6b48466e..4b0f4a2c`，示例 `38c484d6`。以下相对路径位于本机 `tmp/docs-artifacts/hub_32826711/perf-web/`。各批选择受影响的用例，跨批有重复。下表的提交范围含两端。日志位于 `build/b*/`，复现方式见[在网页中运行工程](implemented-capabilities.md#在网页中运行工程)。
+
+| 批次 | 主仓提交 | 验证结果 |
+| --- | --- | --- |
+| B1 | `eedbda70…4a6f8fb7` | Profiler 时间线投影复用，2D 空质量发布不再逐实体读取。修正计数测试后脚本 3/3，场景 4/4，Profiler 38 通过、3 忽略，另跑计时用例 1 项和 GPU 4 项。单样本着色器分支按实测撤回。 |
+| B2 | `e3e0f29e…f15e1275` | CLI 单文件发布修复后 24/24，Editor 构建与 Profiler 48 通过、3 忽略，层级 15 通过、1 忽略。Web 构建按钮 1/1、指针 4/4、PBR 着色器 1/1。Edge 目录、单文件、多实例和脚本见 `browser/opt-*`。 |
+| B3 | `c0608931…84d4d0a6` | 脚本、场景、3D 物理分别 38/38、19/19、16/16。编辑器 38 通过、3 忽略。TPS 回放见 `native/b3-tps-replay/`。旧版出现过超过 300 ms 的呈现间隔，追踪写入模拟仅用于定位，未确认实际原因。 |
+| B4 | `2317da09…67f2e6ff` | Release 压缩、Orca 静态几何与 HDR。CLI 修正场景路径后复测 7/7。Web Player 2/2、场景 2/2、Player 6/6、编辑器 8/8、Web 按钮 1/1。PBR、Calibration、Nature 的 Web 与原生首帧 RGB 平均绝对误差分别为 0.820、0.542、0.483（0–255），见 `browser/b4-f0-comparison/comparison.json`。 |
+| B5 | `50ffb826…01025054` | 层级与材质、模型驻留、双视图提取、顶点范围复用和 Windows Vulkan 多绘制间接调用（MDI）。定向测试 33 通过、2 忽略。MDI 定版前 Debug 的早段 TPS CPU P50 23.35→16.24 ms，GPU P95 17.48→18.14 ms，F301–600 的 UI P50 均为 3.54 ms。见 `native/b5-perf-windows.json`。 |
+| B6 | `53e89ff8…33d1eee2` | 含 `e98dd8d8` 的双视角 MDI GPU 对照。修正测试夹具后共 129 通过、2 忽略。Debug 六场景开关 MDI 像素相同，TPS 回放 43/43。Edge TPS 11/11、音频 9/9、3D 输入 51/51。三场景首帧与 B4 一致，见 `browser/b6-comparison/`。 |
+| B7 | `6fe5f696…f306a99d` | 修饰键、空帧动作扫描、按长度解压及同内容载荷引用。Wasm 检查通过。Rust 88 通过（含输入动作夹具），两个真实按钮留 B8。Node 宿主 7/7，取消与实例隔离 3/3，见 `probes/lifecycle/receipt.json`。 |
+| B8 | `de21491c…4c5814f2` | 静态 GLB 内嵌底色、按场景挂载、共享项目环境。Rust 132 通过，含 Windows Player 和 Web 单文件真实构建按钮。Node 宿主 11/11。16 份包，Edge 功能 25/26、环境 3/3、内存 6/6。暖 HDR 下的青色断言在 B9 用原生画面对照后修正。 |
+| B9 | `d26ee92e…949d8d94` | Profiler 数字列与贴图复用、浏览器侧键、保存 Orca 场景列表后的预检。Rust 99 通过，6 条默认忽略记录，其中 Profiler 像素探针另跑通过。18 份包、81 个文件。Edge 结构 6/6、功能 31/31、内存 6/6。Back 与 Forward 74/74，浏览器无导航。原始失败和复核分别见 `browser/b9-{package,functional}/` 与对应 `-r2/`。 |
+| B10 | `231daca9` | Release 单文件对模型、网格缓存和场景使用与 Wasm 相同的 gzip 级别。CLI 35/35、Web 单文件真实按钮 1/1。12 对包的 1,089 个条目逐字节一致，解压共 637,703,595 B。24 个原包和交付包的 BLAKE3 均通过。见 `probes/mesh-codec/b9-b10-{verification,blake3-verification}.json`。 |
+| B11 | `231daca9` | 保持代码不变。独立核对 44 组原始采样，复查离屏提交尖峰与 GPU 读回缺样。正常播放器窗口 20 次取图中 17 次超过 900 ms，见下方复核。 |
+| B12 | `1216ccfe` | Windows Vulkan 交换链等待。定向测试 4/4，Debug 与 Release 构建成功。Debug 120 次呈现成功。Release 7 个窗口进程均正常退出，含缩放和两次 620 帧运行，见 `build/b12/frozen-release.json`、`native/b12-player-window/`。 |
+| B13 | `bb88a71b…7e8be77f` | 桌面首轮材质分批并行，HDR 准备与设备初始化重叠，延迟内置环境上传。首次 Player 12 过、6 失败，修正精简场景缺少 ExtractedScene 后复测 18/18。对应 Scene、Render、Player、Editor 合计 57 通过，1 项外部旧场景夹具忽略。Wasm 检查通过。Android 的 NDK 路径转义修正后，NDK 30、API 26 的 ARM64 和 x86_64 兼容检查通过。详见 `build/b13/`。 |
+| B14 | `ebe6f7c3…aba2745b` | 贴图量化、小型静态 GLB 缓存验证和按顺序消费并行预读。Asset 40/40、Scene 15/15、Render 23/23，共 78/78。覆盖内容变动、负载上限、无效缓存回退和像素取整，见 `build/b14/directed-verification.json`。 |
+| B15 | `10cede71…736f3ecb` | 按需创建方向光和聚光灯的阴影变体及备用截图管线。Render 常规 4/4，另外单独运行 2 项硬件校验，两项均通过。覆盖阴影缓存、深度与裁剪、截图格式和重复使用。另做 RGBA 截图、BGRA 绘制回读、RGBA 再截图的交替检查，1/1 通过。见 `build/b15-lazy/directed-tests.json` 和 `build/b15-capture/test-capture.json`。 |
+| B16 | `afc92740…4b0f4a2c` | `me-cli build --help` 和 `-h` 在查找工程前返回。进程测试 1/1。Debug 和 Release 的帮助调用 6/6，无输出文件和目录变化。两次给 Windows 目标传 `--single-js` 均按预期退出 2。仓库单文件自检遵循浏览器默认的 WebGPU 设置。见 `build/b16/help-result.json` 与下方浏览器验收。 |
+
+**Web 验收**
+
+- `build/b9/web-package-verification.json` 和 `build/b10/` 记录导出版本和校验值。覆盖 TPS、PBR、Calibration、Nature、基础 3D、Canvas、脚本模块、静态贴图、输入、共享环境和场景选择等。单文件模式由页面导入一个 JS。脚本循环导入、动态字面量、多实例同时挂载、首帧前取消、销毁与重挂均有验证。静态双场景目录包在默认场景跳过 4 个独占缓存，切换启动场景后请求 4 个，像素与单文件一致。
+- 默认和暖环境共用相同的 314 B 设置文件。暖环境额外含 22,369,616 B 的 HDR 数据。第二场景左侧球体采样区在暖环境为 RGB (199,117,50)，关闭 HDR 后为 (133.76,166.87,176.60)。默认包保留环境设置且不请求 HDR。B8 的青色阈值仅适用于后一种情况。B9 两项初测将默认环境 JSON 也列为禁用，校准后对原回执复算。原生参考见 `probes/webenvironment/native-review/20261227T201253984Z/pixel-comparison.json`。
+- B6→B10 的同配置历史对照中，PBR、Calibration、Nature 稳态的 CDP 后备存储分别为 185.8→126.3、249.4→186.8、195.0→152.3 MiB。Wasm 线性内存分别为 59.7→59.2、81.1→76.5、81.4→81.4 MiB。WDDM 专用显存持平或略增。三种口径分开计算，浏览器回收时机和后台负载会影响结果。见 `browser/b10-harness/runs/b10-final/memory/`。
+- B9→B10 的 12 个单文件包合计从 331,454,650 B 降至 318,766,850 B，顺序导出用时 96.36→98.80 s。TPS 由 83,002,954 B 降至 74,017,050 B（−10.83%），一次导出用时 15.15→15.92 s。
+- Edge 159.0.4402.72 实测 B10 的 12 个单文件和沿用的 6 个 B9 目录包。结构 6/6、功能 31/31、内存 6/6、发布 1/1。功能首轮 30/31，修正离线工具写死的 B9 文件名后对原始回执复核通过。侧键 74/74 且导航事件为 0。见 `browser/b10-harness/runs/b10-final{,-duplicate-recheck}/`。
+- B10 的两套独立发布验证均在无头 Edge 的默认 WebGPU 设置下运行，未强制开启适配器。`dist/` 的 TPS 页面只请求 `index.html` 和 `game.js`，`dist/web/` 的 Canvas Scrollbar 使用独立 Wasm 和 VFS。两个入口均到达 `Ready`，无 GPU 错误。发布前后 11 个文件的 SHA-256 一致。见 `browser/b10-publish-default/receipt.json`、`delivery/b10-dist-verify.json`。
+- 默认 Edge 下另启 8 个独立进程。B6 和 B10 的 TPS、Nature 各预热 30 帧，再采 120 个自然 RAF 间隔。四次的 P50 均为 18.0 ms，TPS P95 为 18.2→18.3 ms，Nature 均为 18.2 ms。每个区间均有 GPU 提交。TPS 启动另按 B9、B10、B10、B9 运行，本机导航到就绪的两次均值为 4,132.7→4,100.7 ms，包内 `boot_ms` 均值为 3,048.6→3,064.5 ms。八次均启动和销毁成功，六次 TPS 键盘移动均通过。回调和提交无法反映实际显示帧率，本地回环启动耗时也无法代表互联网加载时间。见 `browser/b10-harness/default-runs/b10-default-raf/verification.json`。
+
+- 额外的 WebGPU 调用探针在 B10 TPS 和 PBR 分别见到 23 和 19 条渲染管线，首帧命令实际使用 19 和 15 条。两者首次校验 scope 返回时间分别约 1,752 和 1,283 ms。编译与诊断并行，Promise 回调包含浏览器排队和校验，仅用于定位阶段。见 `browser/b13-harness/runs/b10-pipelines-{tps,pbr}/pipeline-summary.json`。
+- 以同一 B13 CLI 和 `10cede71` 分别导出按需创建与提前预热的 TPS 包。701 项项目资源（117,134,364 B）逐字节相同。Edge 默认 WebGPU 的 ABBA、BAAB 共 8 次均确认首帧与销毁成功。预热让挂载到就绪的均值减少 16.20 ms，页面导航到就绪反而从 3,864.41 增至 3,880.05 ms（两组差值为 +35.05 和 −3.76 ms）。预热包另增 8,048 B，因此撤回预热。见 `browser/b15-harness/runs/b15-warm-vs-lazy/summary.json` 与 `probes/web-final/b15-*-tps-vs-b10.json`。
+- `736f3ecb` 以 Release CLI 导出 12 个单文件和 1 个目录包，13/13 成功。首个 TPS 包含 Wasm 编译，用时 193.02 s。其余 12 项单次用时 3.94–5.59 s。单文件合计 319,100,066 B，其中 TPS 74,044,818 B，基础 3D 11,885,906 B。Canvas Scrollbar 目录包为 28,685,908 B。参见 `build/b14/export-summary.json`。
+- 逐条对照 B10 的单文件和 B9 的目录包。新旧各 1,095 条均通过 BLAKE3 校验，1,069 项工程数据共 295,637,054 B，内容完全相同。差异仅为构建标识、Wasm 和绑定脚本。独立启动场景可无列表索引，按此规范校验 Calibration 后 13/13 通过。见 `probes/web-final/b14-verification.json`。
+- 用 `afc92740` 的 Release CLI 复打 TPS 单文件及 Canvas Scrollbar 目录包，保持 Web 编译标识 `736f3ecb` 不变。分别用时 7.02 和 4.06 s，10/10 个文件的 SHA-256 与原包一致。见 `build/b16/web-recheck.json`。
+- 整合版在 Windows x64、RX 6800 XT、无头 Edge 159.0.4402.72 的默认 WebGPU 设置下复核。12 个单文件覆盖 14 次启动，均进入首帧，使用硬件适配器。每次只从服务器请求 HTML 和一个 JS。TPS 交互 11/11，音频激活与回收 9/9，3D 输入与射线 50/50，鼠标侧键 74/74，未产生浏览器导航。基础 3D、Canvas 滚动条和脚本模块使用 `4b0f4a2c` 的自检脚本。
+- PBR、Calibration、Nature、内嵌底色和两组双场景示例的 8 张首帧与 B10 对照，5,928,000 个 RGBA 像素完全一致。B10 参考图使用旧的 WebGPU 测试参数。详见 `browser/b14-harness/runs/b14-final/{latest,visual}/summary.json`、`verification/b16-default-webgpu.json`。
+- 内存、目录包和实时交互分别通过 4/4、1/1 和 2/2。TPS、PBR、Calibration、Nature 的 Wasm 线性内存在首帧与第 27 帧分别为 201.06→208.19、55.75→59.31、77.13→77.13、81.50→81.50 MiB。第 27 帧的 Edge GPU 进程专用显存为 651.20、588.77、584.91、512.70 MiB。进程显存包含浏览器开销，与 Wasm、CDP 后备存储分开统计。见 `browser/b14-harness/runs/b14-final/memory/`。
+- TPS 和 Nature 在 1280×720 下各预热 30 帧，采集 120 个自然 RAF 间隔，P50、P95 均为 18.0、18.1 ms。P99 分别为 18.4 和 18.2 ms。全部区间均有渲染提交。TPS 键盘移动 3.378 个单位，松键后位移为 0。调用 `destroy()` 后两个实例的内嵌页均已移除，250 ms 内提交计数不再增长。见 `browser/b14-harness/runs/b14-final/realtime/`。回调间隔不能推算屏幕帧率。
+- TPS 未附加管线探针的本地启动对照按 B10、整合版、整合版、B10 运行。导航到就绪的两次均值为 4,069.30→3,862.44 ms（−5.08%），两组相邻差值为 −205.0 和 −208.7 ms。包内 `boot_ms` 均值为 3,045.30→2,821.25 ms（−7.36%）。见 `browser/b13-harness/runs/b10-vs-new/summary.json`。
+- 单独跟踪首帧调用。TPS、PBR 创建的渲染管线数分别从 23 降至 20、从 19 降至 15，实际提交的管线数仍为 19 和 15。首次 `popErrorScope` 观察到 Promise 完成的间隔分别为 1,752.1→1,689.6 和 1,282.8→1,174.5 ms，包含浏览器调度及校验。未发现跟踪错误或漏记的管线绑定和提交。见 `browser/b13-harness/runs/b10-pipelines-b14-{tps,pbr}/receipt.json`。
+- 本机 `dist/` 验包和 Edge 双入口验收 2/2。`/` 导入 TPS 的 `game.js`，`/web/` 加载 Canvas Scrollbar 的独立 Wasm 和资源。两个入口首帧均进入 `Ready`，共 11 个页面与资源请求返回 200，脚本与 GPU 错误均为 0。页面导航后关闭浏览器。发布前后 11 个文件共 102,734,326 B，SHA-256 全部一致。见 `browser/b14-harness/runs/b14-final/release/`、`verification/b16-browser-check.json`。浏览器进程、私有配置和回环服务已关闭，未部署到公网。
+
+**复测单文件**
+
+在仓库根目录使用已构建的 CLI、支持全局 `WebSocket` 的 Node.js 及装有 WebGPU 的 Edge。以下命令只针对内置滚动条样例。
+
+```powershell
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+.\target\debug\me-cli.exe build assets\canvas-scrollbar --target web-wasm --release --single-js --out .\tmp\docs-artifacts\web-single-js\canvas.js
+node .\scripts\verify-web-single-js.mjs .\tmp\docs-artifacts\web-single-js\canvas.js --scrollbar-probe
+```
+
+脚本在回环地址启动临时服务，用独立配置的无头 Chromium 浏览器验证请求、画面、输入、多实例和销毁。成功退出码为 0，终端会打印 `receipt.json` 的路径。脚本遵循浏览器的 WebGPU 默认设置和设备黑名单。本轮在 Edge 159 上验证。
+
+**整合版 Windows 帧耗**
+
+比较主仓 `6b48466e` → `736f3ecb`，两侧使用同一份示例 `38c484d6`。Windows x64、RX 6800 XT、Vulkan、1600×900。编辑器在私有桌面以 FIFO、`--no-activate` 和 GPU Profiler 运行。TPS 采 Game，PBR 和 Nature 采 Scene。独立 Player 使用离屏固定步长。每个配置的每个场景依次运行基线、新版、新版、基线，取各次 F31–270 的 240 帧。按 p(n−1) 线性插值，再取每版两次分位数的中位数。单位为 ms，百分比由舍入前的值计算。
+
+| 配置 | 场景 | CPU P50 | CPU P95 | GPU P50 | GPU P95 | GPU 共同帧数 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Release | TPS 编辑器 | 9.73→5.76（−40.8%） | 10.69→6.67（−37.6%） | 9.16→4.63（−49.5%） | 14.11→6.14（−56.5%） | 240/240 |
+| Release | TPS Player 离屏 | 6.78→4.32（−36.3%） | 7.35→12.29（+67.1%） | 5.66→5.64（−0.5%） | 5.70→5.69（−0.2%） | 187/240 |
+| Release | PBR 编辑器 | 2.85→1.70（−40.3%） | 3.55→2.24（−36.9%） | 1.63→1.09（−33.1%） | 4.30→3.17（−26.2%） | 240/240 |
+| Release | Nature 编辑器 | 3.15→1.98（−37.2%） | 3.68→2.45（−33.4%） | 5.22→5.30（+1.6%） | 5.24→5.33（+1.6%） | 240/240 |
+| Debug | TPS 编辑器 | 22.98→14.46（−37.1%） | 24.41→16.00（−34.5%） | 15.41→10.24（−33.5%） | 17.35→17.79（+2.5%） | 240/240 |
+| Debug | TPS Player 离屏 | 14.93→7.86（−47.3%） | 15.66→8.67（−44.7%） | 6.05→5.63（−6.9%） | 18.90→5.72（−69.7%） | 239/240 |
+| Debug | PBR 编辑器 | 6.36→4.73（−25.7%） | 7.16→5.49（−23.3%） | 4.42→3.13（−29.1%） | 4.61→4.58（−0.6%） | 240/240 |
+| Debug | Nature 编辑器 | 7.14→5.20（−27.2%） | 7.94→5.96（−24.9%） | 5.22→5.30（+1.4%） | 6.45→5.32（−17.5%） | 240/240 |
+
+- CPU 每个场景每版 480 帧，GPU 只比较四次都有结果的帧号。GPU 共同帧数按单次窗口计。编辑器 CPU 扣除交换链取图时间，呈现间隔按连续呈现计算。离屏 Player 的 GPU 帧跨度是各 pass 计时间隔的并集。
+- Release TPS 按 P50 / P95 分列。Editor Update 为 2.65→1.94 / 3.20→2.67 ms，Build UI 为 1.54→0.93 / 1.89→1.13 ms，呈现间隔为 14.35→7.00 / 19.42→8.94 ms。离屏 Player 的渲染提交为 4.33→2.04 / 4.59→10.32 ms。Player GPU 各轮有效帧数为 239、222、187、239。
+- Debug TPS 按 P50 / P95 分列。Editor Update 为 6.73→4.92 / 7.89→6.23 ms，Build UI 为 3.99→3.16 / 4.90→3.56 ms，呈现间隔为 24.32→18.81 / 25.99→21.09 ms。离屏 Player 的渲染提交为 8.80→3.55 / 9.08→3.83 ms。Player GPU 各轮有效帧数为 239、239、239、239。
+- Release TPS 编辑器每帧明确记录一次固定更新的样本数为 195、102、106、202。这些帧的 CPU P50 为 9.80→6.22 ms，P95 为 10.68→6.86 ms，固定更新本身的 P95 为 1.04→1.01 ms。未明确记录步数的帧有 35、138、134、34，未计入该分组。
+- Debug TPS 编辑器每帧明确记录一次固定更新的样本数为 130、218、215、128。这些帧的 CPU P50 为 22.33→14.40 ms，P95 为 23.51→15.48 ms，固定更新本身的 P95 为 1.80→1.82 ms。未明确记录步数的帧有 0、0、3、0，未计入该分组。
+- Release 离屏 Player 的 CPU 全样本均值为 6.85→5.53 ms，提交均值为 4.37→3.44 ms，逐帧减去提交后的均值为 2.48→2.08 ms。Debug 离屏 Player 的 CPU 全样本均值为 15.04→8.06 ms，提交均值为 8.88→3.69 ms，逐帧减去提交后的均值为 6.16→4.37 ms。
+- Release 离屏 Player 的 CPU P95 从 7.35 升至 12.29 ms，P99 从 8.01 升至 19.33 ms。新版有 10/480 帧超过 16.67 ms。两次提交 P95 波动大。共同帧上的 GPU P99 从 5.72 升至 8.95 ms。读回槽不足、取消与提交尖峰存在时间差，未定位因果关系。异步采集与同步等待的对照见下文。
+- Release 的 3,840 个稳态 CPU 帧中有 0 帧超过 50 ms，最大值为 27.43 ms。Debug 的 3,840 个稳态 CPU 帧中有 0 帧超过 50 ms，最大值为 39.07 ms。这些窗口排除了启动帧。实际用户前台显示帧率仍待实测。
+- 原始数据位于 `native/b14-{release,debug}-abba-01-*/`，独立复算见 `native/stats-review/b14-{release,debug}-abba-01-{independent,tps-cpu}.json`。原 Debug 基线的 Editor 和 Player 有 SHA-256 回执，未保留当时编译器参数与对应 CLI 回执。
+- 按每次全部有效样本复核两套统计器，216 个分位数在舍入误差内相符。Release 离屏 Player 的 GPU 有效样本分别为 478 和 409 帧，按此口径 P99 为 5.73→8.61 ms。上表只比较四次共同的 187 个帧号。见 `verification/native-final-quantiles.json`。
+
+**Windows 分项与历史对照**
+
+Windows x64、RX 6800 XT、Vulkan、1600×900。基线 `6b48466e` 和候选（Release `231daca9`、Debug `949d8d94`）使用同一份 `demos`（`38c484d6`）。常规编辑器窗口使用私有桌面、FIFO、`--no-activate` 和 GPU Profiler。下表的独立 Player 使用离屏固定步长。依次运行基线、候选、候选、基线。每次独立计算分位数，再取同一版本两次结果的中位数。短窗为 F31–270，每版 480 帧。TPS Editor 长窗为 F301–600，每版 600 帧。GPU 的有效样本数见表后说明。
+
+Release 基线与候选
+
+| 采样项 | P50 (ms) | P50 变化 | P95 (ms) | P95 变化 |
+| --- | ---: | ---: | ---: | ---: |
+| TPS Editor · Editor Update | 2.69→1.90 | -29.4% | 3.47→2.66 | -23.4% |
+| TPS Editor · Build UI | 1.57→0.90 | -42.4% | 2.18→1.15 | -47.5% |
+| TPS Editor · CPU 帧耗 | 9.79→5.70 | -41.8% | 11.01→6.69 | -39.3% |
+| TPS Editor · GPU 帧耗 | 9.98→4.40 | -56.0% | 14.68→4.70 | -68.0% |
+| TPS Editor · 呈现间隔 | 15.42→6.66 | -56.8% | 19.90→7.82 | -60.7% |
+| TPS Player · CPU 帧耗 | 7.04→4.23 | -39.8% | 7.51→12.96 | +72.5% |
+| TPS Player · CPU 渲染提交 | 4.44→2.01 | -54.7% | 4.69→11.01 | +134.6% |
+| TPS Player · GPU 帧跨度 | 5.65→5.63 | -0.4% | 5.69→5.68 | -0.2% |
+| PBR Editor · CPU 帧耗 | 2.84→1.67 | -41.3% | 3.37→2.10 | -37.5% |
+| PBR Editor · GPU 帧耗 | 1.77→1.05 | -40.6% | 4.51→1.92 | -57.4% |
+| PBR Editor · 呈现间隔 | 3.64→2.21 | -39.4% | 6.28→3.78 | -39.9% |
+| Nature Editor · CPU 帧耗 | 3.23→1.96 | -39.3% | 3.77→2.44 | -35.4% |
+| Nature Editor · GPU 帧耗 | 5.20→5.28 | +1.5% | 5.23→5.31 | +1.5% |
+| Nature Editor · 呈现间隔 | 6.57→6.44 | -2.0% | 6.85→6.71 | -2.1% |
+| TPS 隐藏 Profiler · CPU 帧耗 | 8.73→5.19 | -40.5% | 9.59→6.09 | -36.5% |
+| TPS 隐藏 Profiler · 呈现间隔 | 14.17→6.46 | -54.5% | 18.56→7.23 | -61.1% |
+
+TPS 的长窗及日常 Debug 入口
+
+| 采样项 | P50 (ms) | P50 变化 | P95 (ms) | P95 变化 |
+| --- | ---: | ---: | ---: | ---: |
+| Release 长窗 · Build UI | 1.22→0.99 | -19.1% | 1.36→1.13 | -16.7% |
+| Release 长窗 · 工作区布局 | 0.14→0.04 | -71.3% | 0.16→0.07 | -57.3% |
+| Release 长窗 · CPU 帧耗 | 9.33→5.73 | -38.6% | 10.30→6.64 | -35.5% |
+| Release 长窗 · GPU 帧耗 | 9.75→4.39 | -54.9% | 14.27→4.53 | -68.3% |
+| Release 长窗 · 呈现间隔 | 14.96→6.63 | -55.6% | 19.20→8.07 | -58.0% |
+| Debug 短窗 · Editor Update | 6.51→4.79 | -26.4% | 7.85→6.21 | -20.9% |
+| Debug 短窗 · Build UI | 3.99→3.10 | -22.3% | 4.52→3.52 | -22.1% |
+| Debug 短窗 · CPU 帧耗 | 22.78→14.18 | -37.7% | 24.43→15.79 | -35.4% |
+| Debug 短窗 · GPU 帧耗 | 15.15→11.63 | -23.2% | 16.97→17.99 | +6.0% |
+| Debug 短窗 · 呈现间隔 | 23.98→19.07 | -20.5% | 25.67→21.37 | -16.8% |
+| Debug 长窗 · Build UI | 3.47→3.30 | -4.9% | 3.69→3.53 | -4.1% |
+| Debug 长窗 · 工作区布局 | 0.06→0.06 | -0.3% | 0.07→0.07 | +2.1% |
+| Debug 长窗 · CPU 帧耗 | 21.98→14.48 | -34.1% | 23.48→15.86 | -32.5% |
+| Debug 长窗 · GPU 帧耗 | 14.82→13.18 | -11.1% | 16.65→17.83 | +7.1% |
+| Debug 长窗 · 呈现间隔 | 23.23→18.76 | -19.3% | 24.95→21.13 | -15.3% |
+| Debug Player · CPU 帧耗 | 14.85→8.28 | -44.2% | 15.80→8.94 | -43.4% |
+| Debug Player · GPU 帧跨度 | 5.94→5.65 | -4.9% | 18.75→6.55 | -65.1% |
+
+同一 Release Player 的 MDI 对照（进程内禁用→默认）
+
+| 采样项 | P50 (ms) | P50 变化 | P95 (ms) | P95 变化 |
+| --- | ---: | ---: | ---: | ---: |
+| TPS Player · CPU 帧耗 | 4.43→4.20 | -5.1% | 15.99→13.71 | -14.2% |
+| TPS Player · CPU 渲染提交 | 2.11→1.94 | -8.3% | 14.02→11.53 | -17.8% |
+| TPS Player · GPU 帧跨度 | 5.63→5.64 | +0.0% | 5.67→5.68 | +0.1% |
+
+**原生复核与限制**
+
+- 统计源为 `native/{b7-release-profiler,b7-release-hidden,b7-release-mdi,b9-debug-final-profiler,b7-focus-tps}-windows.json`。独立从原始日志复算 44 组，见 `native/stats-review/*-review.{json,csv}`。CPU 使用完整窗口。TPS 编辑器采 Game，PBR 和 Nature 采 Scene。隐藏 Profiler 组只统计主机 CPU 和呈现。编辑器 CPU 从帧起点计到渲染提交完成，扣除获取交换链纹理的时间，呈现间隔按相邻成功呈现的时间差计算。
+- 独立 Player 的 `--gpu-profile-report` 为离屏固定步长。GPU 帧跨度按各 pass 的测量区间并集计算。只在四次运行共同有效的帧号上比较 GPU。每次 240 帧中，Release、MDI 对照、Debug 的交集分别为 188、223、239 帧。Release 原始 Ready 为 239、188、211、239 帧。未返回的数据不计入耗时。MDI 对照中四项调用和绘制计数逐帧符合开关设置，见 `native/b8-release-mdi-audit.json`。
+- Release Player 的 CPU P95 增加 5.45 ms。额外的异步追踪中，新版两次提交索引与 CPU 已观察到的 fence 水位差 P95 达 65 和 57，旧版均为 5。新版在 F198 和 F225 观察到读回槽不足，附近有 16 个读回在途。提交耗时的尖峰出现在更早帧段。加 `--gpu-profile-sync` 后四次时间戳均完整，新版两次 CPU P95 为 5.00 和 5.05 ms，另计的 270 帧显式等待分别为 2.90 和 2.92 s。同步改变 GPU 工作节奏，无法据此确定提交尖峰的具体原因。见 `native/b11-player-sync/summary.json`、`native/stats-review/b11-trace-{analysis,alignment}.json`。
+- Windows Vulkan 的独立窗口沿用原呈现模式。对交换链的预取等待设置 1 ms 预算，仅超时后在同一次重绘中再尝试一次 50 ms。显式 DXGI 路径沿用原设置。获取图像后仍可能等待驱动栅栏，整帧没有 51 ms 的时限承诺。Release TPS 在私有桌面按 `231daca9`、`1216ccfe`、`1216ccfe`、`231daca9` 各取图 20 次。旧版 34/40 超过 900 ms，新版 0/40，后者两轮 P50 为 0.053 和 0.060 ms，HAL 成功呈现间隔 P50 为 7.80 和 7.96 ms。缩放到 1440×810 前后 40/40 成功。另两次关闭追踪各运行 620 帧，F31–600 的脚本步长 P50 为 7.75 和 7.83 ms，P95 为 8.46 和 8.54 ms。脚本步长在 0 至 250 ms 间截断，无法据此推算屏幕刷新率。见 `native/b11-player-window/diagnosis.json` 和 `native/b12-player-window/{summary,metric-recompute}.json`。
+- 另测私有桌面焦点组。四次共 53 个采样点均观察到自有编辑器窗口激活且持有焦点，TPS CPU P50 15.13→11.89 ms，呈现间隔 P50 18.31→14.49 ms。系统读取输入桌面名返回 WinError 5。实际用户前台帧率仍待验证。Nature Release 的 Update P95 从 0.263 升到 0.374 ms，GPU P50 增加 1.5%。TPS Debug 的 GPU P95 短窗增加 6.0%，长窗增加 7.1%。
+- 首帧 CPU 可能超过 100 ms。新版两次 Debug TPS Editor 为 750.71 和 184.8 ms，TPS 离屏 Player 为 732.54 和 147.5 ms。较慢一次的渲染提交分别占 693.86 和 712.64 ms。两次 Release TPS Editor 首帧为 166.74 和 141.9 ms。F2–30 编辑器有 7 帧 CPU 和呈现间隔同时超过 50 ms，均未超过 100 ms。F31–270 的 44 个 CPU 窗口及 32 个编辑器呈现窗口均无超过 50 ms 的帧。见 `probes/startup-review/startup-final-{execution,recomputed}.json`。
+- TPS Release 编辑器额外连续记录 F31–3630，跨度 25.515 s。CPU、Update、UI、Game GPU 和呈现间隔各 3,600 帧，无缺失或超过 50 ms 的帧。开头和结尾 600 帧的 CPU P95 为 6.69 和 6.56 ms，Game GPU P95 为 4.96 和 5.21 ms。启动后第 10 至 27 秒的进程专用提交量由 1,742.1 增至 1,745.1 MiB，工作集由 461.5 增至 464.5 MiB。该采样时长不足以评估长期泄漏。见 `native/b10-profiler-soak/summary.json`。
+- Release 下 TPS、PBR、Nature 的编辑器及独立 Player 共 6 组前后对照，8,640,000 个像素 RGBA 逐一相同。TPS 操作回放通过 43/43。见 `native/b8-release-visuals-receipt.json`。
+
+**整合版窗口与画面对照**
+
+- 真实窗口模式使用私有桌面。比较 `7e8be77f` 和 `736f3ecb` 各 4 次 Release TPS Player 暖启动，按 F31–600 取 4,560 个脚本更新间隔。P50 为 7.8462→7.8070 ms，P95 为 8.4441→8.3631 ms，P99 为 9.2291→9.0248 ms。没有超过 16.67 ms 的样本。脚本间隔不代表屏幕帧率。见 `native/stats-review/b14-player-window-ticks.json`。
+- Release 编辑器和 Player 的 TPS、PBR、Nature 共 6 组 1600×900 画面与基线逐像素相同，合计 8,640,000 像素。TPS 输入回放 43/43，Canvas Scrollbar 与 B13 的 1280×720 离屏 RGBA 相同。详见 `native/b14-{release-pixels,release-tps-replay,canvas-scrollbar}-01/summary.json`。
+- Release 验证的 25 个进程及 Debug 的 16 个进程均退出，7 和 4 个私有桌面均关闭。工程源、锁和原有派生文件保持不变。系统未允许查询输入桌面名称，未切换用户桌面。见 `native/b14-{release,debug}-guard/summary.json`。
+
+**启动与贴图处理**
+
+- 同输入比较全套 mip 字节。单缓冲与横向采样复用通过 426 组，12 组基准均加快。256² 放大到 512² 的不透明底色由 6.74 降至 4.97 ms。见 `probes/b13-mips/`。
+- 快速字节量化与原舍入结果在 8,720 个边界值、16,777,216 个 RGB 法线及 426 条完整 mip 链上相同。每种纹理各做三轮 ABBA，每次 8 遍。512² 法线从 14.92 到 1.27 ms，256² 到 512² 的法线从 26.81 到 3.07 ms。同尺寸不透明底色从 1.10 到 1.15 ms。以上为单机独立微基准，见 `probes/b14-normals/benchmark-8.log`。
+- Windows Release 原生启动均从进程创建计至 Player 首次成功 Vulkan present，或 Editor 首次确认主窗口已呈现。使用同一份 TPS 项目副本、暖项目库和系统缓存。每端先各预热一次，接着 ABBA、BAAB 共 8 次计时，各版本取 4 次中位数。首帧图像另做 ABBA，每端 4 张 1600×900 图的 6 组两两比较均为 RGBA 零差异。
+- B12 → B13 的 Player 启动为 3183.49→2468.45 ms（−22.46%），Editor 为 2672.08→2645.57 ms（−0.99%）。Editor 贴图同步 539.25→497.48 ms（−7.75%），文档模型加载 344.93→356.28 ms（+3.29%）。Player 在 F31–120 的脚本步长 P95 中位数 8.42→8.57 ms（+1.73%）。F2 碰到 250 ms 夹限，脚本日志在 F620 批量写出，无法推断首次脚本更新时间。
+- B13 首次暖机在编辑器生成 RecentScenes.ron 后触发文件核查。核实其内容为本场景后续采，排除中断的暖机，29 个进程退出码均为 0。见 `native/b13-startup/formal/merged-references.json` 及 `native/stats-review/b13-startup-independent.json`。
+- B13（`7e8be77f`）→整合版（`736f3ecb`）复用同一 TPS 副本与暖缓存。Player 首次呈现 2463.63→2111.78 ms（−14.28%），Editor 2627.19→2285.69 ms（−13.00%）。编辑器贴图准备 494.98→193.82 ms（−60.84%），场景渲染器初始化 372.66→339.08 ms（−9.01%），文档模型加载 361.43→314.93 ms（−12.86%）。后续工程模型同步 122.60→123.46 ms（+0.70%）。
+- 大型静态场景首次在 CPU 上加载小型 GLB 时，最多 4 个工作任务并行读取已有缓存，再按原顺序装配。源文件在消费时复读并校验。TPS 暖库四组相邻对照的文档模型加载节省 17.60 至 71.91 ms。代价是增加源文件逻辑读取。命中率低时回到常规加载流程。
+- 另做 Editor ABBA，每版 2 次。每次使用空的项目磁盘缓存，保留系统文件缓存。首次呈现 3295.58→2944.39 ms（−10.66%），贴图准备 498.48→196.68 ms（−60.54%），文档模型加载 956.93→944.13 ms（−1.34%）。后者两组差值分别为 +12.16 和 −37.77 ms，无法确认空库的模型预读收益。
+- 暖库 28 次含两端各 2 次预热、8 次计时与 4 次截图。12 组 RGBA 对照均零差异。空库 4 次只计时。32 个进程经 WM_CLOSE 正常退出，原项目库 824 项恢复一致。见 `native/b14-startup/formal/`、`native/b14-cold-editor/formal/` 和 `native/stats-review/b14-startup-independent.json`。
+
+**构建与自检**
+
+- Release 对照程序分别位于 `native/b7-base-bin/` 和 `native/b7-final-bin/`。基线与候选均使用 Rust 1.100.1 MSVC、优化级别 3、Thin LTO 和 16 个代码生成单元。候选的 `me-editor.exe`、`me-player.exe` 与 `me-cli.exe` 配套。两端和 CLI 的构建退出码均为 0。详见 `build/b7-{base,final}/frozen-binaries.json` 和 `build/b7-final/frozen-cli.json`。
+- 同一构建缓存曾混用基线和候选的依赖，先后出现 E0599 和 E0463。性能验收使用隔离缓存构建的候选。共享缓存按构建记录和依赖关系分两轮备份并失效 18 和 11 个指纹标记，重新构建成功。原有 `target/release/` 中 5 个程序的哈希、大小和修改时间保持一致。详见 `build/b7-final/shared-repair-result-02.json`。
+- B10 的 Debug 和 Release CLI 分别导出内置 `assets/canvas-scrollbar` 的 Release Web 包，单文件均为 11,857,592 B，SHA-256 一致。Release CLI 触发 Web 工具链重编，耗时 188.71 s，退出 0。外层脚本对环境变量未定义与空字符串的比较返回 1，进程退出后复核确认未残留环境覆盖、构建进程和暂存目录。详见 `build/b10/release-host-export.json` 和 `build/b7-final/lease-release.log`。
+- `npm run check:arch` 检查 26 个 crate，0 错误、123 个文件长度软警告。本轮 `crates/me-render/src/passes/geometry.rs` 和 `crates/me-render/src/textures.rs` 新增长度警告。`npm run check:asset-meta` 验证 162 项，0 错误。两仓范围差异检查通过。见 `verification/b10-preflight/`、`verification/b16-final-preflight/`。
+- 整合代码 `736f3ecb` 的 Release Editor、Player、CLI 位于 `native/b14-final-bin/`。双程序与 CLI 构建分别耗时 734.29 和 274.08 s，均退出 0，CLI 帮助可用。Wasm 和 Android 两种 ABI 通过编译检查。首次 Android 检查未加载 libclang 依赖，经临时将 NDK 30 工具目录加到子进程 PATH 后通过。使用 API 26，未在 Android 真机运行。见 `build/b14/frozen-release.json` 与 `build/b14/integrated-cross-target-passed.json`。
+- 默认 Debug 构建耗时 303.64 s，Editor、Player、CLI 与 CLI 帮助均退出 0。B16 刷新 CLI 前，`target/debug/` 下 3 个程序与 `native/b14-debug-bin/` 中的冻结件 SHA-256 一致。首次收尾检查发现空的进程内构建标识，原进程退出后复核无环境覆盖、构建进程或构建票据。见 `build/b14/frozen-debug.json`、`build/b14/debug-lease-release.json`。
+- `afc92740` 重新构建默认 Debug CLI 和隔离 Release CLI，退出码均为 0。后者用时 283.70 s，保存在 `native/b16-final-bin/me-cli.exe`。复核 Editor、Player 与 B14 冻结件一致。共享 Release 及工程原有文件不变。见 `build/b16/{frozen-cli,lease-release}.json` 和 `verification/b16-cli-main-check.json`。
+- 旧版 CLI 的 `build --help` 曾将已存在的 `--help` 目录作为工程，在 `tmp/docs-artifacts/M6/player-build/` 生成默认包。未观察到旧文件被覆盖。修复和复测见 B16，原始记录见 `build/b14/export-preflight-incident.json`。已按清单回收 1,399 个中间产物和隔离构建文件，逻辑大小 6,183,517,745 B。自动审批拒绝的临时文件保留在本机，范围和路径见 `size/final-cleanup.json`。
+
 <a id="editor-demo-feedback"></a>
 
 ## 2026-12-27　编辑器交互、帧耗、启动与示例
@@ -5713,6 +5895,7 @@ $proof = 'tmp/docs-artifacts/testing-batches/physics-3d-joints'
 & $editor --nographics --verify-physics-3d-joints "$proof/joints-pixels-repro" --physics-3d-joints-capture
 & $editor --nographics --verify-physics-3d tmp/docs-artifacts/testing-batches/physics-3d-events-layers/joints-regression-repro
 crew-build -- pwsh -NoProfile -File assets/physics-3d-joints/capture.ps1 -Editor <候选Editor> -Player <候选Player>
+```
 
 ## Prefab 源链接、事务与 Editor 还原集成（task_57dd82a9）
 

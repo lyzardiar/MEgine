@@ -2,7 +2,7 @@
 
 ## 交付结果
 
-截至 2026-12-27，表中结果按实际验证的平台和候选版本记录（含 E01–E677 及组件功能更新至 `20013e9a`）。本轮启动、面板交互、TPS 与 Nature 见[编辑器与示例验证](testing-batches.md#editor-demo-feedback)。此前渲染、Profiler、Hierarchy 与启动专项见[渲染批次](testing-batches.md#render-profiler-batches)。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
+截至 2026-12-28，表中结果按实际验证的平台和候选版本记录（含 E01–E677 及组件功能更新至 `20013e9a`）。[Web 发布教程](#在网页中运行工程)列出编辑器与 CLI 的导出方法。[运行时、编辑器与浏览器实测](testing-batches.md#performance-web)记录性能对照和验证边界。此前启动、面板交互、TPS 与 Nature 见[编辑器与示例验证](testing-batches.md#editor-demo-feedback)。此前渲染、Profiler、Hierarchy 与启动专项见[渲染批次](testing-batches.md#render-profiler-batches)。日常查看已有 Windows 编辑器可运行 [start-fast.bat](../start-fast.bat)，修改过源码后运行 [start-dev.bat](../start-dev.bat)。[批次台账](testing-batches.md) 保留验证范围、提交和本地证据入口。
 
 ### 启动与 Project
 
@@ -116,7 +116,8 @@
 | 输入动作 | Input Actions 核对原始字节、按字段写回并重新读取验证，保留未知数据。外部改写、删除或损坏时保留草稿。检测按键冲突，换键保存重开后可触发 Jump。关闭、切工程和退出时检查未提交的改动。 | 不能无损更新的列表拒绝写入。首写依赖硬链接，外部非协作写入仍有最后检查和替换之间的竞争窗口。 |
 | 外部修改与 Tile | 音频、精灵、Tile 与图集保存前复核源文件或元数据，冲突保留草稿。Revert 音频会重读设置。静态和动画 Tile 共用法线强度编辑，撤销与重做复核原数据。Scene 可暂停、继续和复位瓦片动画。仅改元数据中的分片时，Rule Tile 也会更新 GPU 显示。播放时点击禁用的刷新索引按钮不会切换焦点或资产。关闭调色板后仍能绘制，改变网格布局时需确认，整笔可撤销。 | 音频源文件核对身份、大小和时间戳，音频元数据另校验内容。图集新建成对发布，缺少跨进程排他锁和崩溃原子性。 |
 | Profiler 与网格诊断 | CPU 面板按阶段展示主线程重绘。Editor Update 可细分固定步、脚本等调度，Build UI 可细分布局、焦点收集和绘制。Profiler 和 Frame Debugger 的 Target 菜单跟随选择按钮。空间不足时调整位置或并排显示选项，再点原按钮关闭菜单并保留选择。时间线每轨保留一个键盘焦点。高度不足 176 px 时可切换时间线和明细，避免 CPU 记录无处显示。GPU 按目标记录历史和在途帧。Overdraw 按片元覆盖分色。Lit 主颜色通道跳过完全被不透明内置立方体覆盖的网格。Scene 网格使用当前深度解析结果处理遮挡。Esc 优先关闭弹窗和恢复实时跟随，帧调试器聚焦时 F5 单次捕获。 | Windows Vulkan 离屏只有四段 CPU 计时，不含窗口呈现。无完整跨线程系统调用树或 GC 数据。Overdraw 不含 UI 和粒子。保守遮挡用例绘制从 3 次降到 2 次，像素与阴影不变。B29 Windows Debug 的正交、透视、工具栏及硬件 4× MSAA 网格遮挡定向验证通过。[渲染批次](testing-batches.md#render-profiler-batches) |
-| 原生窗口帧耗 | TPS 运行时复用固定步输入、实体名称和网格索引绑定。编辑器减少重复布局和焦点扫描。TPS Play 的 Editor Update 中位数从 45.87 降到 7.55 ms，Build UI 从 7.44 降到 4.14 ms。 | [B4 与 B11](testing-batches.md#editor-demo-feedback) 在 Windows Debug、RX 6800 XT、1600×900、未激活窗口上分批采样。GPU 中位数从 15.13 增至 17.41 ms。首帧 CPU 仍可能超过 100 ms。 |
+| 原生窗口帧耗 | 复用层级、物理变换与模型数据，减少 Profiler 重排，合并兼容的 Vulkan 绘制。TPS Play 的 Release CPU 中位数从 9.73 降到 5.76 ms，Build UI 从 1.54 降到 0.93 ms。Debug CPU 为 22.98→14.46 ms。 | Windows x64、RX 6800 XT、1600×900、私有桌面。首帧 CPU 仍可能超过 100 ms。Debug TPS 的 GPU P95 上升 2.5%。Release 离屏 Player 的 CPU P95 从 7.35 升至 12.29 ms，Nature 的 GPU 中位数上升 1.6%。[实测](testing-batches.md#performance-web) · [此前的编辑器测试](testing-batches.md#editor-demo-feedback) |
+| 原生项目启动 | 延迟默认环境上传，重叠准备材质、HDR 和设备，按需创建阴影和截图管线。TPS Release 暖启动从 `7e8be77f` 到 `736f3ecb`，编辑器 2.63→2.29 s，Player 2.46→2.11 s。 | Windows Vulkan，从进程创建到首次呈现。清空工程库后编辑器 3.30→2.94 s，系统文件缓存保留。[启动测量](testing-batches.md#performance-web) |
 | 编辑器布局与绘制 | 编辑器复用最多三种 UI 树结构，超过 4096 节点单次求解。相同滚动场景中，CPU 至提交 P95 由 34.01 降至 24.75 ms，加入渲染目标复用后为 21.56 ms。三个关键帧 PNG 一致。 | Windows Debug、RTX 3050、1600×900、1,200 张 PNG、221 帧。预热后临时目标与泛光纹理新建次数 3978→221→0。闲置目标最多 12 个共 32 MiB，另有最多 8 MiB 泛光，按需保留 64 MiB 活动大阴影。 |
 | 项目设置、命名层与本地聊天 | 短窗口可切换设置页。网格吸附、视场和双场景 2D 重力接入编辑与运行。自定义标签和层保存在 ProjectSettings/TagManager.ron。AI Chat 支持选择保存至 Library/EditorChat，附件按会话定位，清空和停存分别确认。 | 支持 64 个自定义标签，层号 9–31，名称最多 32 字符。聊天默认不保存，开启后本地记录已发送文本与附件名，最大 4 MiB，不存草稿。内置规划器不读取文件内容。 |
 | 原生 Dock 窗口 | 把标签拖出编辑器客户区，或在标签菜单选 “Float Window”。Windows 上拖出后显示跟随指针、允许点击穿透的预览，回到停靠区时隐藏。浮窗按当前缩放保持至少 260×180 逻辑像素的客户区。浮窗能独立移动、缩放、最小化，支持跨窗合组、拖回停靠、右键 “Dock Window to Main” 或系统关闭归位。窗口关闭会保留标签，主动关闭标签时仍执行草稿保护。保存布局会记录桌面位置和客户区尺寸，兼容原来只有相对坐标的布局。 | Windows 原生 Debug 验证了 Scene、Game、Hierarchy、Project、两个同时存在的浮窗和布局重启。主窗口逻辑缩放从 100% 变为 150% 后，浮窗 Raw Image Tint 草稿仍可应用。跨显示器负坐标做了逻辑测试。未实机覆盖混合 DPI、多显示器、非 Windows 及脚本断点暂停期间的副窗交互。离屏回放保留内嵌浮窗模式。 |
@@ -127,6 +128,7 @@
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
 | 构建列表和 Player | RON 和二进制场景均可加入、重绑和排序。Windows 构建按钮通过本机 CLI 打包至新目录，发布前检查脚本、场景、预制体和导入设置变动。实测两个启用场景的顺序、停用项排除及 480×270 画面。开启 Clear on Build 后，取消选目录和未保存拦截时保留旧日志，启动 CLI 后才清理。场景损坏会保留新诊断，修复后可重试。 | Windows 构建需要匹配的 CLI 和 Player。无法检测两次复核之间被完整还原的外部更改。场景快照与依赖检查不提供跨进程写锁。 |
+| Web 单文件与目录包 | Build Settings 的 `WebAssembly (WebGPU)` 目标可勾选 `Single JS`。导出的 ES 模块包含引擎 Wasm、脚本和项目资产。目录模式可按启动场景请求额外缓存。实测 Godot TPS 单文件 74,044,818 B，页面只请求 HTML 和 JS。 | Edge 159、Windows x64、RX 6800 XT。需要 HTTPS 或本机服务器。单文件首访下载整个模块。只运行受信任的工程。[操作与限制](#在网页中运行工程) · [发布验证](testing-batches.md#performance-web) |
 | Build Settings 诊断 | Build Settings 和 Console 分开显示 CLI 错误码与操作提示。短窗口可滚动，窄窗折行，标题栏可复制日志路径。实测 360 px 宽度和长中文路径。Android 摘要分别统计场景数、包内资产和烘焙纹理。 | 需与支持错误记录的 CLI 配套。异常退出、无对应记录时显示通用排查提示，原始工具诊断保存在完整日志。 |
 | 跨平台纹理载荷 | 按启用的场景和展开后的 Prefab 收集贴图、侧车和哈希。缺失、重复 GUID、预检后替换或与包内其他文件冲突时中止。Windows 独立包三种场景路径与源工程同像素。Edge WebGPU 实际加载 WASM 包并渲染底色及法线。 | 640×360 的三组 Web 包在浏览器后端加载完成。相对无贴图的基线，只加底色后 2,840 像素变化，再加法线后 2,670 像素变化。未覆盖其他浏览器、硬件和全部场景。 |
 | Android 工具链和打包 | Windows 下按 ABI 设置 QuickJS 所需的 NDK 目标、API 26 和头文件。预检与编译共用宿主 LLVM 和 NDK 的 DLL 搜索路径。缺库时在生成 Gradle 工程前返回 4。通过 editor-build 生成 ARM64 Debug APK，核对 2 个启用场景、15 项资产、v1 与 v2 签名、16 KiB 对齐。 | 隔离缓存，需 SDK 35、NDK r27c、Gradle 8.10.2、AGP 8.7.2 与宿主 libclang。实测 `LIBCLANG_PATH` 指向 NDK 29 的宿主 DLL，目标仍用 r27c。AGP 元数据有 v1 签名警告。x86_64 只复核参数，本次未装机或测发布签名。 |
@@ -273,5 +275,72 @@
 | 10 工程置顶（第 3 轮） | 项目置顶／撤销置顶、仅看置顶、持久化恢复、筛选，Hub UI 与 `--verify-hub-pinning-ui`。 | Windows Hub **部分**。`5785a9f` 合入，`0c1c05a` 四件套已冻结；置顶与真实启动 `task_9457622a`，窄窗命中和键盘焦点 `task_fc98bc5b` 待回填。[入口](../crates/me-hub/src/main.rs) · [冻结回执](test-records/task_5023da39.md) |
 | 12 资产导入与 Cook | Project Import／资产 Inspector，侧车身份、纹理／字体／音频／脚本资源和 glTF Scene 插件，CLI Cook 与 `build` 收集场景及资源依赖。 | Windows Editor／CLI **部分**。批次 2 的资产链、glTF 样例和 v2 批次 5 的 PBR 样例，加上字体、音频及 Prefab 生产闭包回执；导入格式全集、复杂 glTF 扩展及其他宿主缺总矩阵。[glTF 插件](../plugins/me-plugin-gltf-scene/src/lib.rs) · [Cook](../crates/me-cli/src/cook.rs) · [台账](testing-batches.md) |
 | 12 Windows 发布 | Editor Build Settings、`me-cli build <project> --target windows --out <dir>`，项目依赖冻结、清单与 Player `--package`。 | Windows x64 **签收**已列用例。无源目录 Prefab 独立包 `task_78bfcbd2`，动画事件 `af5fca8` 正式预检与 F0、叠加场景 `b13f91f` 包内 27 步。平台结果按各包载荷范围使用。B23 CLI 定向验证 Windows 包保留已测 TypeScript 脚本的相对依赖与 GUID `.meta`。[渲染批次](testing-batches.md#render-profiler-batches) · [CLI](../crates/me-cli/src/main.rs) · [台账](testing-batches.md) |
-| 12 WebGPU 发布 | `me-cli build <project> --target web-wasm --out <dir>` 生产 WASM、浏览器宿主、清单与 VFS 启动。 | Edge WebGPU **签收**列出场景。字体首帧 `task_8c24640e`，动画事件 `af5fca8` 10/10，RT `f6cff84` 两分辨率 8 状态和 32 像素断言通过；其他浏览器或浏览器端完整模块组合缺证据。[发布入口](../crates/me-cli/src/web_build.rs) · [RT 回执](test-records/task_e42e9571.md) · [台账](testing-batches.md) |
+| 12 WebGPU 发布 | `me-cli build <project> --target web-wasm` 支持 `--out <dir>` 目录包和 `--single-js --out <file.js>` 自包含模块。[网页接入](#在网页中运行工程)。 | 已在 Edge WebGPU 验证以下场景。字体首帧 `task_8c24640e`，动画事件 `af5fca8` 10/10，RT `f6cff84` 两分辨率 8 状态和 32 像素断言通过；其他浏览器及完整的模块组合尚未验证。[发布入口](../crates/me-cli/src/web_build.rs) · [RT 回执](test-records/task_e42e9571.md) · [Web 验证](testing-batches.md#performance-web) |
 | 12 Android 与其他平台 | `me-cli build <project> --target android-apk --out <dir>`，NativeActivity、双 ABI、签名／对齐、前后台恢复。当前生产 CLI 枚举 Windows、WebGPU、Android；其他目标缺生产发布入口。 | Android **部分**。API 36 x86_64 AVD 验证四后端首帧与动画事件、RT 恢复；arm64 验证 APK 包体，缺设备运行。Linux／macOS／iOS 缺发布与运行验收。[APK 入口](../crates/me-cli/src/android_build.rs) · [Android 宿主](../crates/me-android-player/src/lib.rs) · [三端回执](test-records/task_e07fc2c2.md) |
+
+## 在网页中运行工程
+
+### 首次准备
+
+在引擎仓库根目录操作。本次使用 Rust 1.100.1、Cargo 和 wasm-bindgen-cli 0.2.130。首次克隆后，运行 `git submodule update --init demos` 下载示例。需要提交改动的贡献者还应运行 `npm run setup:git-hooks`。
+
+首次安装 Web 工具时执行以下命令。
+
+```powershell
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+若引擎工作区已移动，将 `ME_ENGINE_ROOT` 设为与 CLI 同版本的引擎源码根目录绝对路径。`ME_WASM_BINDGEN_BIN` 可指定该版本 wasm-bindgen 可执行文件的绝对路径。
+
+### 用编辑器发布
+
+Windows 下先执行 `cargo build --locked --target-dir target -p me-editor -p me-cli`，再用 `.\start-fast.bat --project demos\godot-tps-demo` 打开工程。`start-dev.bat` 只构建编辑器。直接运行独立的 `me-editor.exe` 时，将匹配的 `me-cli.exe` 放在它旁边。
+
+1. 保存要发布的场景。按 `Ctrl+Shift+B` 打开 `File → Build Settings...`，确认首个启用项是启动场景。
+2. 选择 `WebAssembly (WebGPU)`。发布正式版本时关闭 `Development Build (debug WebAssembly)`，勾选 `Single JS`。
+3. 默认在游戏工程的父目录下创建新目录。需要更改时，先点 `Choose Folder` 选择工程外的已有目录。
+4. 点 `Build Player` 开始打包。成功后取 `<name>-web-wasm-<id>/Player/game.js`。查看日志时打开与 `Player/` 同级的 `build.log`。
+
+需要独立 Wasm 文件时，在开始打包前取消勾选 `Single JS`。发布整个 `Player/` 目录。浏览器启动 Wasm 还需 `index.html`、绑定脚本、清单和资源。
+
+### 用命令行发布
+
+以下命令导出 Godot TPS 示例。未下载示例时，可以将项目路径换成主仓自带的 `assets\canvas-scrollbar`。已构建相同版本的 CLI 时可略过 `cargo build`。执行 `.\target\debug\me-cli.exe build --help` 可查看参数，不会打开工程或创建输出。
+
+```powershell
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+$OutputEncoding = [Console]::OutputEncoding
+cargo build --locked --target-dir target -p me-cli
+.\target\debug\me-cli.exe build demos\godot-tps-demo --target web-wasm --release --single-js --out .\dist\game.js
+```
+
+输出路径须位于游戏工程外。CLI 会创建缺少的父目录。单文件扩展名为 `.js` 或 `.mjs`。已有同名文件时，CLI 只更新校验通过的旧包。需要目录包时，去掉 `--single-js` 并将输出改为 `--out .\dist\web`。使用新目录、空目录或已有有效 Web 包的目录。可用 `--scene` 指定工程内的启动场景。
+
+### 接入页面
+
+新建页面时，把以下内容保存到与 `game.js` 同级的 `dist/index.html`。已有页面可直接复用其中的 `import` 和 `mount` 调用。在仓库根目录运行 `python -m http.server 8000 --bind 127.0.0.1 --directory .\dist`，访问 `http://127.0.0.1:8000/`。公开部署需要 HTTPS 和正确的 JavaScript MIME 类型。容器需要实际宽高。
+
+```html
+<div id="game" style="width:100%;aspect-ratio:16/9"></div>
+<script type="module">
+  import { mount } from './game.js'
+  const game = mount(document.getElementById('game'))
+  try {
+    await game.ready
+  } catch (error) {
+    game.destroy()
+    throw error
+  }
+</script>
+```
+
+首帧成功后可以从 `await game.ready` 取得启动报告。可在 `mount` 第二个参数中传入 `{ scene: 'assets/scenes/Second.mscene.ron' }` 选择已打包的其他场景，可填写包内清单的 `source_path` 或 `bundle_path`。在页面卸载组件时调用 `game.destroy()`，重复调用安全。单页可挂载多个实例，各自持有 Wasm 实例和 GPU 资源。
+
+单文件嵌入 Wasm、浏览器绑定、宿主、脚本、场景及所需资产。若发布示例内容，按 [示例许可](../demos/THIRD_PARTY_LICENSES.md) 保留署名和许可证。应用脚本用相对路径导入包内的 `.js` 或 `.mjs`，动态 `import()` 也需传入字符串字面量。打包器会检查模块依赖。单文件首访下载整个模块，其他场景独占的模型和贴图缓存按需解压。目录包可以按场景请求资源，服务器宜将 `.wasm` 作为 `application/wasm` 返回。
+
+浏览器需支持 WebGPU、Wasm、ES 模块及导入映射，单文件模式还需要 `DecompressionStream`。请通过 HTTPS 或回环地址的 HTTP 服务器访问，`file://` 无法启动。网站策略需允许同源 `srcdoc` 内嵌页面、Blob 脚本、项目的导入映射和 Wasm 编译。只运行可信项目，项目脚本可访问同源页面。
+
+已验证 Edge 的键鼠输入、失焦释放、3D 射线、静态和蒙皮模型、内嵌底色、工程环境与距离雾。浏览器音效限未配置 Mixer、无显式路由的非空间内置 `chime` 和 `beep`。音频上下文由用户手势激活，恢复前的音效不补播。其他浏览器、移动设备和完整混音链路仍待验证。
