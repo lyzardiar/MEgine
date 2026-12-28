@@ -7,14 +7,26 @@ use serde::{Serialize, de::DeserializeOwned};
 pub(super) type GradientBits = (UiImageGradientDirection, bool, [u32; 4], [u32; 4]);
 type ImageBits = (Option<u32>, Option<GradientBits>, Option<u32>);
 
+#[cfg(feature = "ron-format")]
 pub(super) fn with_bits(value: &impl Serialize, comparable: &impl Serialize, bits: &impl Serialize) -> Result<Value, Error> {
     let mut field = Value::project(value, comparable)?;
     field.historical_bits = Some(ron::to_string(bits).map_err(|error| Error::InvalidValue(error.to_string()))?);
     Ok(field)
 }
 
+#[cfg(not(feature = "ron-format"))]
+pub(super) fn with_bits(_value: &impl Serialize, _comparable: &impl Serialize, _bits: &impl Serialize) -> Result<Value, Error> {
+    Err(Error::InvalidValue("RON format disabled in this build".into()))
+}
+
+#[cfg(feature = "ron-format")]
 pub(super) fn parse<T: DeserializeOwned>(value: &str) -> Result<T, Error> {
     ron::from_str(value).map_err(|error| Error::InvalidValue(error.to_string()))
+}
+
+#[cfg(not(feature = "ron-format"))]
+pub(super) fn parse<T: DeserializeOwned>(_value: &str) -> Result<T, Error> {
+    Err(Error::InvalidValue("RON format disabled in this build".into()))
 }
 
 fn decode_threshold(value: &Value) -> Result<Option<f32>, Error> {

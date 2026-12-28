@@ -4,18 +4,22 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["native-audio"]
+native-audio = ["dep:kira", "dep:symphonia", "dep:zstd", "me-asset/audio-decode"]
+
 [dependencies]
 me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
-kira      = { workspace = true }
+kira      = { workspace = true, optional = true }
 thiserror = { workspace = true }
 tracing   = { workspace = true }
-me-asset   = { workspace = true }
-me-project = { workspace = true }
-symphonia  = { workspace = true }
+me-asset   = { workspace = true, default-features = false }
+me-project = { workspace = true, default-features = false }
+symphonia  = { workspace = true, optional = true }
 serde      = { workspace = true }
 rkyv       = { workspace = true }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-zstd.workspace = true
+zstd = { workspace = true, optional = true }

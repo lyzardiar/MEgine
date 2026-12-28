@@ -2,7 +2,9 @@ use std::rc::Rc;
 use std::cell::RefCell;
 use std::sync::Arc;
 
+#[cfg(feature = "png-capture")]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+#[cfg(feature = "png-capture")]
 use image::{ImageEncoder, codecs::png::PngEncoder};
 use js_sys::{Object, Reflect, Uint8Array};
 use me_gpu::OffscreenCaptureTarget;
@@ -20,6 +22,7 @@ pub(super) async fn rgba(runner: Rc<RefCell<Runner>>) -> Result<JsValue, JsValue
     Ok(output.into())
 }
 
+#[cfg(feature = "png-capture")]
 pub(super) async fn png(runner: Rc<RefCell<Runner>>) -> Result<JsValue, JsValue> {
     let pixels = read(runner).await?;
     let [width, height] = pixels.size;

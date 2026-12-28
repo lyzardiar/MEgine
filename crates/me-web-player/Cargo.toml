@@ -10,42 +10,46 @@ description = "MEngine WebGPU Player entry point"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+default = []
+ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-anim/ron-format", "me-render/ron-format", "me-scene/ron-format", "me-ui-bridge/ron-format"]
+devtools-probes = ["me-scene/devtools-probes", "me-ui-bridge/devtools-probes"]
+png-capture = ["dep:base64"]
 canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
 
 [dependencies]
 me-base.workspace = true
-me-platform.workspace = true
-me-project.workspace = true
+me-platform = { workspace = true, default-features = false }
+me-project = { workspace = true, default-features = false }
 blake3.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 me-app.workspace = true
-me-asset.workspace = true
+me-asset = { workspace = true, default-features = false }
 me-ecs.workspace = true
 me-gpu.workspace = true
-me-render.workspace = true
-me-scene.workspace = true
+me-render = { workspace = true, default-features = false }
+me-scene = { workspace = true, default-features = false }
 me-script.workspace = true
 me-ui.workspace = true
-me-ui-bridge.workspace = true
+me-ui-bridge = { workspace = true, default-features = false }
 me-physics.workspace = true
 me-vfx.workspace = true
-me-anim.workspace = true
-base64.workspace = true
+me-anim = { workspace = true, default-features = false }
+base64 = { workspace = true, optional = true }
 futures-channel = "=0.3.34"
 image.workspace = true
 js-sys = "=0.3.107"
-ron.workspace = true
+ron = { workspace = true, optional = true }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
 
 [dev-dependencies]
 image.workspace = true
-me-asset.workspace = true
+me-asset = { workspace = true, default-features = false }
 me-ecs.workspace = true
-me-render.workspace = true
-me-scene.workspace = true
-me-ui-bridge.workspace = true
+me-render = { workspace = true, default-features = false }
+me-scene = { workspace = true, default-features = false }
+me-ui-bridge = { workspace = true, default-features = false }

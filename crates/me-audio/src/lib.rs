@@ -1,43 +1,154 @@
 //! Kira audio mixer, clip residency, and scene-audio transport shared by Editor and Player.
 
+#[cfg(feature = "native-audio")]
 mod built_in;
+#[cfg(feature = "native-audio")]
 mod decoder;
+#[cfg(feature = "native-audio")]
 mod engine;
+#[cfg(feature = "native-audio")]
 mod headless_backend;
 mod listener;
+#[cfg(feature = "native-audio")]
 mod mixer_echo;
+#[cfg(feature = "native-audio")]
 mod mixer_graph;
+#[cfg(feature = "native-audio")]
 mod mixer_insert;
+#[cfg(feature = "native-audio")]
 mod mixer_compressor;
+#[cfg(feature = "native-audio")]
 mod mixer_low_pass;
+#[cfg(feature = "native-audio")]
 mod mixer_reverb;
+#[cfg(feature = "native-audio")]
 mod mixer_session;
+#[cfg(feature = "native-audio")]
 mod mixer_snapshot;
+#[cfg(feature = "native-audio")]
 mod ogg_input;
+#[cfg(feature = "native-audio")]
 mod render_sound;
+#[cfg(feature = "native-audio")]
 mod residency;
+#[cfg(feature = "native-audio")]
 mod scene;
+#[cfg(feature = "native-audio")]
 mod streaming;
+#[cfg(feature = "native-audio")]
 mod voice;
+#[cfg(feature = "native-audio")]
 mod voice_routing;
+#[cfg(feature = "native-audio")]
 mod vorbis;
 
+#[cfg(feature = "native-audio")]
 pub use built_in::BuiltInAudioClip;
+#[cfg(feature = "native-audio")]
 pub use kira::Frame;
 pub use me_asset::AudioLoadType;
+#[cfg(feature = "native-audio")]
 pub use headless_backend::{HeadlessAudioBackend, MOCK_SAMPLE_RATE};
 pub use me_project::audio_mixer::{MixerCompressorDef, MixerEchoDef, MixerGroupId, MixerGroupRef, MixerLowPassDef, MixerReverbDef, MixerSnapshotId};
+#[cfg(feature = "native-audio")]
 pub use mixer_graph::AudioDeviceStatus;
+#[cfg(feature = "native-audio")]
 pub use mixer_snapshot::MixerCurve;
+#[cfg(feature = "native-audio")]
 pub use residency::AudioFileClip;
 pub use listener::{ListenerCandidate, ListenerFrame, listener_pose, resolve_active_listener};
+#[cfg(feature = "native-audio")]
 pub use scene::{AudioPlugin, AudioVoiceCommand, ExternalHeadlessAudioClock, ListenerTelemetry, begin_play_session, end_play_session, stop_all_scene_voices, sync_audio_sources_system};
+#[cfg(feature = "native-audio")]
 pub use streaming::{COMPRESSED_SLOT_BUDGET_BYTES, STREAM_CHUNK_FRAMES, STREAM_POOL_BUDGET_BYTES, STREAM_READAHEAD_BYTES, STREAM_RING_CAPACITY_FRAMES, STREAM_SLOT_BUDGET_BYTES, STREAM_VOICE_LIMIT};
+#[cfg(feature = "native-audio")]
 pub use voice::{AudioEngine, AudioStats, VOICE_LIMIT};
 
+#[cfg(not(feature = "native-audio"))]
+pub mod stub {
+    use me_app::{App, Plugin};
+    use me_base::Vec3;
+    use me_ecs::{Entity, World};
+
+    pub const MOCK_SAMPLE_RATE: u32 = 48_000;
+    pub const VOICE_LIMIT: usize = 32;
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    pub struct PcmFrame { pub left: f32, pub right: f32 }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct PcmClip { pub sample_rate: u32, pub frames: Vec<PcmFrame> }
+
+    #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+    pub enum BuiltInAudioClip { Chime, Beep }
+
+    impl BuiltInAudioClip {
+        pub fn from_name(name: &str) -> Option<Self> {
+            match name { "chime" => Some(Self::Chime), "beep" => Some(Self::Beep), _ => None }
+        }
+
+        pub fn pcm(self) -> PcmClip {
+            let (freq_hz, duration_sec) = match self {
+                Self::Chime => (523.25_f32, 0.25_f32),
+                Self::Beep => (440.0_f32, 0.15_f32),
+            };
+            let total = (duration_sec.max(0.01) * MOCK_SAMPLE_RATE as f32) as usize;
+            let frames = (0..total).map(|i| {
+                let s = (std::f32::consts::TAU * freq_hz * i as f32 / MOCK_SAMPLE_RATE as f32).sin() * 0.25;
+                PcmFrame { left: s, right: s }
+            }).collect();
+            PcmClip { sample_rate: MOCK_SAMPLE_RATE, frames }
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum AudioDeviceStatus { Hardware, #[default] NoDevice, DeviceLost }
+
+    #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+    pub enum MixerCurve { #[default] Linear, Smooth }
+
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum AudioVoiceCommand { Stop, Play, Pause, Resume, Seek(u64) }
+
+    #[derive(Clone, Debug, PartialEq)]
+    pub struct ListenerTelemetry {
+        pub active: Option<Entity>,
+        pub position: Vec3,
+        pub right: Vec3,
+        pub conflicts: Vec<Entity>,
+        pub active_record_id: Option<u64>,
+        pub tier: Option<u8>,
+        pub conflict_record_ids: Vec<u64>,
+    }
+
+    impl Default for ListenerTelemetry {
+        fn default() -> Self {
+            Self { active: None, position: Vec3::ZERO, right: Vec3::X, conflicts: Vec::new(), active_record_id: None, tier: None, conflict_record_ids: Vec::new() }
+        }
+    }
+
+    #[derive(Default)]
+    pub struct AudioPlugin { pub headless: bool }
+
+    impl Plugin for AudioPlugin {
+        fn name(&self) -> &'static str { "me.audio" }
+        fn build(&self, _app: &mut App) {}
+    }
+
+    pub fn sync_audio_sources_system() {}
+    pub fn begin_play_session(_world: &mut World) {}
+    pub fn end_play_session(_world: &mut World) {}
+    pub fn stop_all_scene_voices(_world: &mut World) {}
+}
+
+#[cfg(not(feature = "native-audio"))]
+pub use stub::{AudioDeviceStatus, AudioPlugin, AudioVoiceCommand, BuiltInAudioClip, ListenerTelemetry, MOCK_SAMPLE_RATE, MixerCurve, VOICE_LIMIT, begin_play_session, end_play_session, stop_all_scene_voices, sync_audio_sources_system};
+
+#[cfg(feature = "native-audio")]
 use kira::sound::static_sound::{StaticSoundData, StaticSoundSettings};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Component, bevy_ecs};
+#[cfg(feature = "native-audio")]
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
@@ -271,11 +382,12 @@ pub fn evaluate_source_spatial(listener_pos: Vec3, listener_right: Vec3, source_
     (gain, if pan.is_finite() { pan } else { 0.0 })
 }
 
+#[cfg(feature = "native-audio")]
 pub fn generate_sine_clip(freq_hz: f32, duration_sec: f32, sample_rate: u32) -> StaticSoundData {
     let total = (duration_sec.max(0.01) * sample_rate as f32) as usize;
     let frames = (0..total).map(|i| Frame::from_mono((std::f32::consts::TAU * freq_hz * i as f32 / sample_rate as f32).sin() * 0.25)).collect::<Arc<[_]>>();
     StaticSoundData { sample_rate, frames, settings: StaticSoundSettings::default(), slice: None }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-audio"))]
 mod tests;

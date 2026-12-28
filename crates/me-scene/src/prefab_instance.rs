@@ -2,6 +2,7 @@
 
 mod references;
 mod registry;
+#[cfg(feature = "ron-format")]
 use registry::Header;
 pub mod nested;
 pub use references::remap_prefab_record_references;
@@ -11,7 +12,9 @@ pub(crate) use references::{map_references, reserve_missing_record_ids};
 use crate::format::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, scene_for_save, spawn_records};
 use crate::{capture_scene_document, capture_scene_subtree, record_keys::{assign_document_ids, occupied_document_ids}, scene_record_id};
 use bevy_ecs::prelude::*;
-use me_asset::{PrefabAssetLocation, PrefabIndexError, create_prefab_asset};
+#[cfg(feature = "ron-format")]
+use me_asset::create_prefab_asset;
+use me_asset::{PrefabAssetLocation, PrefabIndexError};
 use me_base::{AssetGuid, Vec3};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -145,6 +148,7 @@ fn capture_subtree(world: &mut World, root: Entity, preserve_links: bool) -> Res
 }
 
 /// Publish the source pair first. Apply the returned links together in one authoring transaction.
+#[cfg(feature = "ron-format")]
 pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, relative: &str) -> Result<SavedPrefabSubtree, SceneFormatError> {
     let PrefabSubtree { mut prefab, owners, external_overrides } = capture_nested_prefab_subtree(world, root)?;
     let nested = if nested::has_links(&prefab) {
@@ -178,6 +182,11 @@ pub fn save_prefab_subtree(world: &mut World, root: Entity, project: &Path, rela
         registry.remember(source, state, prefab);
     }
     Ok(SavedPrefabSubtree { asset, links })
+}
+
+#[cfg(not(feature = "ron-format"))]
+pub fn save_prefab_subtree(_world: &mut World, _root: Entity, _project: &Path, _relative: &str) -> Result<SavedPrefabSubtree, SceneFormatError> {
+    Err(invalid("RON format disabled in this build"))
 }
 
 /// Validate and normalize an authoring template in memory with the scene migration rules.

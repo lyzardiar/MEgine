@@ -1,10 +1,10 @@
 use crate::{BUILD_ID, ENGINE_VERSION, SCHEMA_VERSION, active_lock::ActiveRole};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
 use crate::{Project, ProjectError, Result, SceneLocation, active_lock::SharedProjectLock, atomic_ron};
 use crate::cache_paths::to_display_path;
 use serde::{Deserialize, Serialize, Serializer};
 use std::path::{Path, PathBuf};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
 use std::time::{Duration, Instant};
 
 pub const HUB_READY_ACK: &str = "MENGINE_HUB_READY_ACK";
@@ -49,6 +49,7 @@ impl EngineInfo {
     }
 }
 
+#[cfg(feature = "ron-format")]
 pub fn print_engine_info(role: Role) {
     println!("{}", ron::to_string(&EngineInfo::current(role)).expect("engine identity is serializable"));
 }
@@ -114,7 +115,7 @@ fn serialize_display_path<S: Serializer>(path: &Path, serializer: S) -> std::res
     to_display_path(path).serialize(serializer)
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
 pub struct StartupReporter {
     path: Option<PathBuf>,
     report: LaunchReport,
@@ -122,7 +123,7 @@ pub struct StartupReporter {
     pending: Option<std::thread::JoinHandle<(Option<PathBuf>, Result<()>)>>,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
 impl StartupReporter {
     pub fn new(path: Option<PathBuf>, role: Role, project: &Path, scene: Option<&Path>) -> Result<Self> {
         if let Some(path) = &path && !path.is_absolute() {
@@ -249,7 +250,7 @@ impl StartupReporter {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "ron-format"))]
 mod tests {
     use super::*;
     use crate::{StagingDir, active_lock::{CacheLockState, ExclusiveProjectLock, probe_active_sessions}};

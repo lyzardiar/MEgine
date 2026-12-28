@@ -1,6 +1,10 @@
-use crate::{Project, ProjectError, Result, cache_paths::*};
+#[cfg(feature = "ron-format")]
+use crate::{Project, ProjectError, Result};
+use crate::cache_paths::*;
 use serde::{Deserialize, Serialize};
-use std::{fs, io::{self, Read}, path::Path, time::UNIX_EPOCH};
+#[cfg(feature = "ron-format")]
+use std::io::Read;
+use std::{fs, io, path::Path, time::UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum CacheHealthState { Empty, Healthy, PartialOrDirty, QuarantineResidue, ScanIoError, ReparsePointBlocked }
@@ -96,6 +100,7 @@ impl CacheInspectionReport {
     }
 }
 
+#[cfg(feature = "ron-format")]
 pub fn inspect_project_cache(path: &Path) -> Result<CacheInspectionReport> {
     let path = to_verbatim_fs_path(path).map_err(|err| ProjectError::at("ProjectUnreadable", path, err))?;
     Ok(inspect_resolved_cache(&Project::open(&path)?.root))
@@ -249,14 +254,20 @@ fn dirty(relative: &Path, path: &Path, bytes: u64, kind: CacheSubcategoryKind) -
         return Ok(match prefix { "m" => bytes < 56, "t" => bytes < 16, "h" => bytes < 12, _ => true });
     }
     if relative == Path::new("sprite-atlas/catalog.ron") {
-        #[derive(Deserialize)]
-        struct Catalog { magic: String }
-        let parsed = read_ron::<Catalog>(path)?;
-        return Ok(parsed.is_none_or(|catalog| catalog.magic != "ME-SPRITE-ATLAS-CATALOG"));
+        #[cfg(feature = "ron-format")]
+        {
+            #[derive(Deserialize)]
+            struct Catalog { magic: String }
+            let parsed = read_ron::<Catalog>(path)?;
+            return Ok(parsed.is_none_or(|catalog| catalog.magic != "ME-SPRITE-ATLAS-CATALOG"));
+        }
+        #[cfg(not(feature = "ron-format"))]
+        return Ok(false);
     }
     Ok(false)
 }
 
+#[cfg(feature = "ron-format")]
 pub(crate) fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T>> {
     const LIMIT: u64 = 16 * 1024 * 1024;
     let mut bytes = Vec::new();

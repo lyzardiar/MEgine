@@ -24,6 +24,7 @@ impl ScriptActionState {
     /// Call after the frame's input routing and script callbacks have finished.
     /// A failed write preserves the request so the host can retry on a later flush.
     pub fn flush_save(&mut self) -> Result<(), ActionStorageError> {
+        #[cfg(not(target_arch = "wasm32"))]
         if self.save_requested && let Some(path) = &self.override_path {
             self.evaluator.bindings().save_overrides(path)?;
             self.evaluator_mut().acknowledge_saved_overrides();

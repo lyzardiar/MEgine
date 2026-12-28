@@ -85,6 +85,7 @@ pub fn is_material_path(path: &Path) -> bool {
     })
 }
 
+#[cfg(feature = "ron-format")]
 pub fn from_bytes(bytes: &[u8]) -> Result<PhysicsMaterial2DAsset, String> {
     #[derive(Deserialize)]
     struct SchemaProbe { schema_version: u32 }
@@ -100,6 +101,7 @@ pub fn from_bytes(bytes: &[u8]) -> Result<PhysicsMaterial2DAsset, String> {
     Ok(asset)
 }
 
+#[cfg(feature = "ron-format")]
 pub fn encode(asset: &PhysicsMaterial2DAsset) -> Result<Vec<u8>, String> {
     asset.validate()?;
     let mut canonical = asset.clone();
@@ -139,6 +141,7 @@ fn check_directory(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(feature = "ron-format")]
 pub fn load(path: &Path) -> Result<PhysicsMaterial2DAsset, String> {
     if !is_material_path(path) { return Err(format!("expected a .pmat2d.ron file: {}", path.display())); }
     let absolute = std::path::absolute(path).map_err(|error| error.to_string())?;

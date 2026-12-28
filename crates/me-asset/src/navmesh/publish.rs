@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
 use super::{NavMeshAssetError, NavMeshAssetIndex, Storage, NAVMESH_SUFFIX, checked_path, duplicate, reserved};
 use crate::{AssetMeta, ImporterKind, file};
 use me_base::AssetGuid;
@@ -17,6 +18,7 @@ pub fn default_navmesh_path(scene: &str, entity: &str) -> String {
     format!("assets/NavMeshes/{}_{}{NAVMESH_SUFFIX}", safe_name(scene, "Untitled"), safe_name(entity, "Surface"))
 }
 
+#[cfg(feature = "ron-format")]
 #[derive(Debug, thiserror::Error)]
 pub enum NavMeshPublishError {
     #[error(transparent)]
@@ -31,16 +33,19 @@ pub enum NavMeshPublishError {
 
 /// Publish to an existing identity or allocate a new path. Successful rebakes
 /// with an existing sidecar leave every byte of that sidecar intact.
+#[cfg(feature = "ron-format")]
 pub fn publish_navmesh(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str, stable_id: u64,
     archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
     publish(project, saved_guid, saved_path, scene, entity, stable_id, archive, false)
 }
 
+#[cfg(feature = "ron-format")]
 pub fn repair_navmesh(project: &Path, guid: AssetGuid, path: &str, archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
     publish(project, Some(guid), path, "", "", 0, archive, true)
 }
 
 /// Reuse an identical bound asset, or publish a fresh pair without replacing either file.
+#[cfg(feature = "ron-format")]
 pub fn publish_navmesh_revision(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str,
     archive: &NavMeshArchiveV1) -> Result<(AssetGuid, String), NavMeshPublishError> {
     let _publish = PUBLISH.lock();
@@ -82,8 +87,10 @@ pub fn publish_navmesh_revision(project: &Path, saved_guid: Option<AssetGuid>, s
     }
 }
 
+#[cfg(feature = "ron-format")]
 static PUBLISH: parking_lot::Mutex<()> = parking_lot::const_mutex(());
 
+#[cfg(feature = "ron-format")]
 fn publish(project: &Path, saved_guid: Option<AssetGuid>, saved_path: &str, scene: &str, entity: &str, stable_id: u64,
     archive: &NavMeshArchiveV1, repair: bool) -> Result<(AssetGuid, String), NavMeshPublishError> {
     let _publish = PUBLISH.lock();

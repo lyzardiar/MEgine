@@ -17,6 +17,7 @@ impl FontAssetFile {
     pub fn editor_visible(&self) -> bool { self.editor_visible }
 
     /// Import with defaults when the sidecar is absent, preserving settings if another writer imported it first.
+    #[cfg(feature = "ron-format")]
     pub fn import_if_missing(&self, project: &Path) -> Result<(), crate::FontImportError> {
         let invalid_path = || crate::FontImportError::InvalidPath(self.relative.clone());
         let relative = crate::sprite_index::normalize_asset_path(&self.relative).map_err(|_| invalid_path())?;

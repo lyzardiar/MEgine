@@ -8,7 +8,7 @@ description = "MEngine v2 Layer-3 dogfooded Slate/Godot-style UI kernel (taffy +
 
 [dependencies]
 me-base.workspace = true
-me-platform.workspace = true
+me-platform = { workspace = true, default-features = false }
 me-gpu.workspace = true
 taffy.workspace = true
 ttf-parser = "0.25.1"

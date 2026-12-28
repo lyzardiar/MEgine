@@ -70,11 +70,15 @@ impl WebToolchain {
                 cargo_profile
             }
         };
-        if let Some(list) = features {
+        let mut feature_args: Vec<String> = features.map(|list| list.to_vec()).unwrap_or_default();
+        if profile == Profile::Debug && package == "me-web-player" && !feature_args.iter().any(|f| f == "ron-format") {
+            feature_args.push("ron-format".into());
+        }
+        if features.is_some() {
             cargo.arg("--no-default-features");
-            if !list.is_empty() {
-                cargo.args(["--features", &list.join(",")]);
-            }
+        }
+        if !feature_args.is_empty() {
+            cargo.args(["--features", &feature_args.join(",")]);
         }
         let failed = |message: String| WebBuildError::new(5, "WasmCargoBuildFailed", message, "Check the Web player compiler diagnostics and target dependencies.");
         let output = cargo.output().map_err(|error| failed(error.to_string()))?;

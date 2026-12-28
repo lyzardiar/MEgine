@@ -1,4 +1,7 @@
-use crate::{ProjectError, Result, cache_inspect::{CacheInspectionReport, CacheSubcategoryKind, inspect_resolved_cache, read_ron}, cache_paths::*};
+#![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
+#[cfg(feature = "ron-format")]
+use crate::cache_inspect::read_ron;
+use crate::{ProjectError, Result, cache_inspect::{CacheInspectionReport, CacheSubcategoryKind, inspect_resolved_cache}, cache_paths::*};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, fs, io::Read, path::Path};
 
@@ -27,6 +30,7 @@ struct Manifest { magic: String, schema_version: u32, atlas_guid: AtlasGuid, con
 #[derive(Deserialize)]
 struct Page { page_index: u32 }
 
+#[cfg(feature = "ron-format")]
 pub fn verify_rebuilt_cache(root: &Path, cooked: CacheCookReceipt) -> Result<CacheInspectionReport> {
     let report = inspect_resolved_cache(root);
     let cache = root.join("Library/Cache");
@@ -61,6 +65,7 @@ pub fn verify_rebuilt_cache(root: &Path, cooked: CacheCookReceipt) -> Result<Cac
     Ok(report)
 }
 
+#[cfg(feature = "ron-format")]
 fn verify_atlases(root: &Path, cooked: CacheCookReceipt) -> Result<()> {
     let catalog_path = root.join("catalog.ron");
     let catalog = if metadata(&catalog_path).map_err(|err| invalid(&catalog_path, err))?.is_some() {

@@ -1,6 +1,8 @@
 //! Project font stack persistence and the four on-disk configuration states.
 
-use crate::{ProjectError, Result, atomic_ron};
+#[cfg(feature = "ron-format")]
+use crate::atomic_ron;
+use crate::{ProjectError, Result};
 use me_base::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fs, io::ErrorKind, path::{Path, PathBuf}};
@@ -10,7 +12,7 @@ const SCHEMA_VERSION: u32 = 1;
 
 fn default_schema_v1() -> u32 { SCHEMA_VERSION }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct ProjectFontSettings {
     #[serde(default = "default_schema_v1")]
     pub schema_version: u32,
@@ -63,7 +65,43 @@ impl ProjectFontSettings {
         }
     }
 
+    pub fn encode_bin(&self) -> Result<Vec<u8>> {
+        self.validate()?;
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .map_err(|error| ProjectError::at("WriteFontSettingsFailed", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error))?;
+        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+        out.extend_from_slice(me_base::MEBIN_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    /// Decode `MEBIN01` binary or (when `ron-format` is enabled) RON configuration bytes.
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            let settings = rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
+                .map_err(|error| ProjectError::at("InvalidFontSettings", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error))?;
+            settings.validate()?;
+            return Ok(settings);
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            return Self::from_ron_bytes(bytes);
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err(ProjectError::at("InvalidFontSettings", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), "RON format support is disabled; expected MEBIN01 binary font settings"))
+        }
+    }
+
     /// Decode configuration bytes read from disk or a packaged VFS.
+    #[cfg(feature = "ron-format")]
     pub fn from_ron(text: &str) -> Result<Self> {
         let settings: Self = ron::from_str(text.trim_start_matches('\u{feff}'))
             .map_err(|error| ProjectError::at("InvalidFontSettings", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error))?;
@@ -72,6 +110,7 @@ impl ProjectFontSettings {
     }
 
     /// Parse the same settings from a verified preload entry.
+    #[cfg(feature = "ron-format")]
     pub fn from_ron_bytes(bytes: &[u8]) -> Result<Self> {
         let text = std::str::from_utf8(bytes)
             .map_err(|error| ProjectError::at("InvalidFontSettings", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error))?;
@@ -91,6 +130,7 @@ impl ProjectFontSettings {
         previous - self.fallback_fonts.len()
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn save(&self, project: &Path) -> Result<()> {
         self.validate()?;
         let exists = read(project)?.is_some();
@@ -98,6 +138,7 @@ impl ProjectFontSettings {
     }
 
     /// The explicit reset action can replace quarantined bytes with deterministic defaults.
+    #[cfg(feature = "ron-format")]
     pub fn overwrite_default(project: &Path) -> Result<()> { write(&Self::default(), project, true) }
 
     fn validate(&self) -> Result<()> {
@@ -114,10 +155,11 @@ impl ProjectFontSettings {
 fn read(project: &Path) -> Result<Option<ProjectFontSettings>> {
     let (path, exists) = settings_path(project)?;
     if !exists { return Ok(None); }
-    let text = fs::read_to_string(&path).map_err(|error| ProjectError::at("ReadFontSettingsFailed", &path, error))?;
-    ProjectFontSettings::from_ron(&text).map(Some)
+    let bytes = fs::read(&path).map_err(|error| ProjectError::at("ReadFontSettingsFailed", &path, error))?;
+    ProjectFontSettings::from_bytes(&bytes).map(Some)
 }
 
+#[cfg(feature = "ron-format")]
 fn write(settings: &ProjectFontSettings, project: &Path, replace: bool) -> Result<()> {
     let (path, _) = settings_path(project)?;
     let parent = path.parent().expect("fixed font settings parent");
@@ -144,7 +186,7 @@ fn settings_path(project: &Path) -> Result<(PathBuf, bool)> {
     Ok((path, true))
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use me_base::AssetGuid;

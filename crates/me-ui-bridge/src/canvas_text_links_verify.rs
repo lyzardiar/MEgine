@@ -202,6 +202,7 @@ fn verify_size(width: u32, height: u32) -> Result<Vec<String>, String> {
 }
 
 /// Execute the same CPU-only Canvas replay in the Editor and Player headless entry points.
+#[cfg(feature = "ron-format")]
 pub fn verify_canvas_text_links(output: &Path) -> Result<(), String> {
     let mut report = Vec::new();
     for (width, height) in [(1280, 720), (960, 540)] {
@@ -215,6 +216,11 @@ pub fn verify_canvas_text_links(output: &Path) -> Result<(), String> {
     std::fs::write(output, body).map_err(|error| error.to_string())?;
     for line in report { println!("{line}"); }
     Ok(())
+}
+
+#[cfg(not(feature = "ron-format"))]
+pub fn verify_canvas_text_links(_output: &Path) -> Result<(), String> {
+    Err("RON format disabled in this build".into())
 }
 
 #[test]

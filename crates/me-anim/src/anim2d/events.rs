@@ -9,7 +9,7 @@ pub const MAX_EVENT_FUNCTION_BYTES: usize = 64;
 pub const MAX_EVENT_STRING_BYTES: usize = 256;
 pub const MAX_EVENTS_PER_STEP_PER_PLAYER: usize = 64;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum AnimationEventParam2D {
     #[default]
     None,
@@ -19,7 +19,7 @@ pub enum AnimationEventParam2D {
     String(String),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AnimationEventMarker2D {
     pub tick: u32,
     #[serde(default)]

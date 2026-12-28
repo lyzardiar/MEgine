@@ -74,8 +74,14 @@ pub fn resolve_binding(catalog: &Catalog, locale: &str, binding: &LocalizedTextB
     })
 }
 
+#[cfg(feature = "ron-format")]
 pub fn load_catalog(project: &Path) -> Result<Catalog, String> {
     Ok(Catalog { settings: ProjectLocalizationSettings::load(project)?, tables: StringTableIndex::scan(project).map_err(|err| err.to_string())? })
+}
+
+#[cfg(not(feature = "ron-format"))]
+pub fn load_catalog(_project: &Path) -> Result<Catalog, String> {
+    Err("RON format disabled in this build".into())
 }
 
 fn has_component<T: me_ecs::bevy_ecs::prelude::Component>(world: &World) -> bool {

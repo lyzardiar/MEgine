@@ -38,8 +38,7 @@ impl VfsSpriteAssets {
             };
             let sidecar = format!("{source}.meta");
             let bytes = assets.vfs.read_bytes(&sidecar).map_err(|error| format!("Sprite sidecar {sidecar}: {error}"))?;
-            let text = std::str::from_utf8(&bytes).map_err(|error| format!("Sprite sidecar {sidecar}: {error}"))?;
-            let meta: AssetMeta = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| format!("Sprite sidecar {sidecar}: {error}"))?;
+            let meta = AssetMeta::parse_bytes(&bytes).map_err(|error| format!("Sprite sidecar {sidecar}: {error}"))?;
             if meta.schema_version != ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::Sprite || meta.guid.is_zero() {
                 return Err(format!("invalid Sprite identity in {sidecar}"));
             }
@@ -143,7 +142,7 @@ pub(super) fn valid_rgba8_mips(cooked: &CookedTexture) -> bool {
     cursor == cooked.data.len()
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use me_asset::MipSlice;

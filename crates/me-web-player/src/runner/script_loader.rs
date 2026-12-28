@@ -15,8 +15,7 @@ pub(super) fn load(vfs: Arc<Vfs>, mounted: &[String], prelinked: &JsValue) -> Re
         let sidecar = format!("{path}.meta");
         if vfs.exists(&sidecar) {
             let bytes = vfs.read_bytes(&sidecar).map_err(|failure| error(failure.to_string()))?;
-            let source = std::str::from_utf8(&bytes).map_err(|failure| error(failure.to_string()))?;
-            let meta: me_asset::AssetMeta = ron::from_str(source.trim_start_matches('\u{feff}'))
+            let meta = me_asset::AssetMeta::parse_bytes(&bytes)
                 .map_err(|failure| error(failure.to_string()))?;
             if meta.importer != me_asset::ImporterKind::Script || meta.guid.is_zero() {
                 return Err(error(format!("Invalid script identity in {sidecar}")));

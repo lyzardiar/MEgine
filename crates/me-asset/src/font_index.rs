@@ -147,8 +147,7 @@ impl FontAssetIndex {
                 VfsError::NotFound(_) => FontAssetIssue::SidecarMissing,
                 _ => FontAssetIssue::SidecarInvalid,
             }).and_then(|bytes| {
-                let text = std::str::from_utf8(&bytes).map_err(|_| FontAssetIssue::SidecarInvalid)?;
-                crate::font::decode_sidecar(text, &relative).map_err(|_| FontAssetIssue::SidecarInvalid)
+                crate::font::decode_sidecar_bytes(&bytes, &relative).map_err(|_| FontAssetIssue::SidecarInvalid)
             });
             index.insert(relative.clone(), meta, || {
                 bounded_vfs(vfs, &relative, crate::MAX_FONT_ASSET_BYTES).map_err(|error| match error {
@@ -214,7 +213,7 @@ fn binary_issue(error: FontImportError) -> FontAssetIssue {
 
 pub fn load_project_font_settings_from_vfs(vfs: &Vfs) -> me_project::Result<ProjectFontSettings> {
     match vfs.read_shared_bytes(PROJECT_FONT_SETTINGS_REL_PATH) {
-        Ok(bytes) => ProjectFontSettings::from_ron_bytes(&bytes),
+        Ok(bytes) => ProjectFontSettings::from_bytes(&bytes),
         Err(VfsError::NotFound(_)) => Ok(ProjectFontSettings::legacy_default()),
         Err(error) => Err(ProjectError::at("ReadFontSettingsFailed", Path::new(PROJECT_FONT_SETTINGS_REL_PATH), error)),
     }

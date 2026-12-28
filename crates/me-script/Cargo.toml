@@ -12,9 +12,9 @@ me-nav.workspace = true
 me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
-me-asset.workspace = true
-me-platform.workspace = true
-me-project.workspace = true
+me-asset = { workspace = true, default-features = false }
+me-platform = { workspace = true, default-features = false }
+me-project = { workspace = true, default-features = false }
 me-vfx.workspace = true
 bevy_ecs  = { workspace = true }
 blake3    = { workspace = true }
@@ -26,6 +26,9 @@ thiserror = { workspace = true }
 tracing   = { workspace = true }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+me-asset = { workspace = true, default-features = false, features = ["ron-format"] }
+me-platform = { workspace = true, default-features = false, features = ["ron-format"] }
+me-project = { workspace = true, default-features = false, features = ["ron-format"] }
 sha2 = "0.10"
 ron.workspace = true
 rquickjs  = { workspace = true, features = ["loader"] }

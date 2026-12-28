@@ -33,8 +33,7 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
     let textures = paths.iter().filter_map(|path| {
         let sidecar = format!("{path}.meta");
         let bytes = vfs.read_bytes(&sidecar).ok()?;
-        let text = std::str::from_utf8(&bytes).ok()?;
-        let meta: AssetMeta = ron::from_str(text.trim_start_matches('\u{feff}')).ok()?;
+        let meta = AssetMeta::parse_bytes(&bytes).ok()?;
         (meta.importer == ImporterKind::Sprite).then_some((path, path))
     });
     // A loose source in the package can serve as the RGBA8 fallback. Residency and slicing still use the shared renderer.

@@ -17,6 +17,7 @@ pub(super) fn load(project: &Path, bindings: Vec<SharedSpriteSkeleton2D>) -> Cat
     catalogs
 }
 
+#[cfg(feature = "ron-format")]
 fn load_catalog(index: &SpritePartsAssetIndex, sprites: Result<&SpriteAssetIndex, &SpritePartFault2D>, binding: &SharedSpriteSkeleton2D) -> Result<Catalog, SpritePartFault2D> {
     let (_, library) = index.load_library(binding.library_guid, &binding.library_path).map_err(|err| SpritePartFault2D::InvalidLibrary(err.to_string()))?;
     let (_, skeleton) = index.load_skeleton(library.skeleton_guid, &library.skeleton_path).map_err(|err| SpritePartFault2D::InvalidSkeleton(err.to_string()))?;
@@ -24,6 +25,11 @@ fn load_catalog(index: &SpritePartsAssetIndex, sprites: Result<&SpriteAssetIndex
         (category.id, category.parts.iter().map(|part| (part.id, load_part(part, library.skeleton_guid, &skeleton.skeleton, sprites))).collect())
     }).collect();
     Ok(Catalog { bind_poses: skeleton.skeleton.joints.iter().map(|joint| (joint.id, joint.bind_pose)).collect(), parts })
+}
+
+#[cfg(not(feature = "ron-format"))]
+fn load_catalog(_index: &SpritePartsAssetIndex, _sprites: Result<&SpriteAssetIndex, &SpritePartFault2D>, _binding: &SharedSpriteSkeleton2D) -> Result<Catalog, SpritePartFault2D> {
+    Err(SpritePartFault2D::InvalidLibrary("RON format disabled in this build".into()))
 }
 
 fn load_part(part: &SpritePart2D, skeleton_guid: AssetGuid, skeleton: &Skeleton2DAsset, sprites: Result<&SpriteAssetIndex, &SpritePartFault2D>) -> Result<Part, SpritePartFault2D> {

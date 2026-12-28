@@ -6,24 +6,31 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-3 scene serialization (.mscene.ron & rkyv .mscene.bin), Prefabs, and single source-of-truth TransactionLog"
 
+[features]
+default = ["ron-format", "devtools-probes", "native-audio", "gltf-import"]
+ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-render/ron-format", "me-anim/ron-format"]
+devtools-probes = []
+native-audio = ["me-audio/native-audio"]
+gltf-import = ["me-asset/gltf-import"]
+
 [dependencies]
 me-nav.workspace = true
 me-base.workspace = true
-me-platform.workspace = true
+me-platform = { workspace = true, default-features = false }
 me-vfx.workspace = true
 me-ecs.workspace = true
 me-app.workspace = true
-me-anim.workspace = true
-me-asset.workspace = true
-me-audio.workspace = true
+me-anim = { workspace = true, default-features = false }
+me-asset = { workspace = true, default-features = false }
+me-audio = { workspace = true, default-features = false }
 me-physics.workspace = true
-me-render.workspace = true
+me-render = { workspace = true, default-features = false }
 me-script.workspace = true
-me-project.workspace = true
+me-project = { workspace = true, default-features = false }
 me-ui.workspace = true
 bevy_ecs.workspace = true
 rkyv.workspace = true
-ron.workspace = true
+ron = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true

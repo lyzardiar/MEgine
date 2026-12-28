@@ -27,7 +27,7 @@ impl CanvasFontAssets {
         let paths = manifest_paths.into_iter().map(|path| normalize_virtual_path(path.as_ref())).collect::<Result<Vec<_>, _>>()?;
         let project = if paths.iter().any(|path| path == PROJECT_FONT_SETTINGS_REL_PATH) {
             let bytes = vfs.read_bytes(PROJECT_FONT_SETTINGS_REL_PATH)?;
-            ProjectFontSettings::from_ron(std::str::from_utf8(&bytes)?)?
+            ProjectFontSettings::from_bytes(&bytes)?
         } else {
             ProjectFontSettings::legacy_default()
         };

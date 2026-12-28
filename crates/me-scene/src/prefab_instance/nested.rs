@@ -1,7 +1,13 @@
 //! Single-level nested Prefab resolution and parent-template editing in parent record space.
 
-use super::{PrefabSourceRef, map_references, remap_prefab_record_references, upgrade_prefab};
-use crate::{EntityRecord, PrefabAsset, SCENE_SCHEMA_VERSION, SerializedPrefabLink};
+#[cfg(feature = "ron-format")]
+use super::Header;
+use super::{PrefabSourceRef, map_references, remap_prefab_record_references};
+#[cfg(feature = "ron-format")]
+use super::upgrade_prefab;
+use crate::{EntityRecord, PrefabAsset, SerializedPrefabLink};
+#[cfg(feature = "ron-format")]
+use crate::SCENE_SCHEMA_VERSION;
 use crate::prefab_diff::{PrefabFieldId, PrefabFieldValue, merge::inherit_with_keys, read_prefab_field, track_prefab_edits, write_raw};
 use me_asset::{PrefabAssetIndex, PrefabAssetLocation, PrefabIndexError};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -120,8 +126,6 @@ fn references_closed(records: &[EntityRecord]) -> Result<(), NestedPrefabFailure
     Ok(())
 }
 
-use super::Header;
-
 mod workspace;
 pub use workspace::{NestedPrefabWorkspace, NestedPositionImpact, NestedRevertScope};
 
@@ -134,6 +138,7 @@ pub(super) fn index_failure(error: PrefabIndexError) -> NestedPrefabFailure {
     }
 }
 
+#[cfg(feature = "ron-format")]
 fn ordinary_child(location: &PrefabAssetLocation) -> Result<(PrefabAsset, Revision), NestedPrefabFailure> {
     use NestedPrefabFailure::*;
     let revision = read(location)?;
@@ -147,28 +152,39 @@ fn ordinary_child(location: &PrefabAssetLocation) -> Result<(PrefabAsset, Revisi
     Ok((source, revision))
 }
 
+#[cfg(not(feature = "ron-format"))]
+fn ordinary_child(_location: &PrefabAssetLocation) -> Result<(PrefabAsset, Revision), NestedPrefabFailure> {
+    Err(NestedPrefabFailure::Corrupt("RON format disabled in this build".into()))
+}
+
+#[cfg(feature = "ron-format")]
 fn text(revision: &Revision) -> Result<&str, NestedPrefabFailure> {
     std::str::from_utf8(&revision.0).map(|text| text.trim_start_matches('\u{feff}')).map_err(|error| NestedPrefabFailure::Corrupt(error.to_string()))
 }
 
+#[cfg(feature = "ron-format")]
 fn read(location: &PrefabAssetLocation) -> Result<Revision, NestedPrefabFailure> {
     location.read_revision().map_err(|error| if error.kind() == std::io::ErrorKind::NotFound {
         NestedPrefabFailure::Missing
     } else { NestedPrefabFailure::Corrupt(error.to_string()) })
 }
 
+#[cfg(feature = "ron-format")]
 fn asset(text: &str) -> Result<PrefabAsset, NestedPrefabFailure> {
     ron::from_str(text).map_err(|error| NestedPrefabFailure::Corrupt(format!("{error}")))
 }
 
+#[cfg(feature = "ron-format")]
 fn header(text: &str) -> Result<Header, NestedPrefabFailure> {
     ron::from_str(text).map_err(|error| NestedPrefabFailure::Corrupt(format!("{error}")))
 }
 
+#[cfg(feature = "ron-format")]
 fn same_identity(a: &PrefabSourceRef, b: &PrefabSourceRef) -> bool {
     if let (Some(a), Some(b)) = (a.guid, b.guid) { a == b } else { a.path == b.path }
 }
 
+#[cfg(feature = "ron-format")]
 fn cycle_from(index: &PrefabAssetIndex, requested: &PrefabSourceRef, stack: &mut Vec<PrefabSourceRef>, done: &mut HashSet<PrefabSourceRef>) -> Option<Vec<PrefabSourceRef>> {
     let location = index.resolve_strict(requested.guid, &requested.path).ok()?;
     let source = PrefabSourceRef::from(location);
@@ -195,8 +211,14 @@ fn cycle_from(index: &PrefabAssetIndex, requested: &PrefabSourceRef, stack: &mut
     result
 }
 
+#[cfg(not(feature = "ron-format"))]
+fn cycle_from(_index: &PrefabAssetIndex, _requested: &PrefabSourceRef, _stack: &mut Vec<PrefabSourceRef>, _done: &mut HashSet<PrefabSourceRef>) -> Option<Vec<PrefabSourceRef>> {
+    None
+}
+
 /// Follow a variant ancestry to the first ordinary document and diagnose any
 /// readable cycle that uses one of its position edges.
+#[cfg(feature = "ron-format")]
 pub(super) fn variant_nested_cycle(index: &PrefabAssetIndex, variant: &PrefabAssetLocation, base: &PrefabSourceRef) -> Option<NestedPrefabIssue> {
     let mut stack = vec![PrefabSourceRef::from(variant)];
     let mut next = base.clone();

@@ -1,13 +1,24 @@
 use super::*;
 use parking_lot::Mutex;
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Write};
+#[cfg(feature = "ron-format")]
+use std::fs::File;
+#[cfg(not(feature = "ron-format"))]
+use std::fs;
+#[cfg(feature = "ron-format")]
+use std::fs::{self, OpenOptions};
+use std::io;
+#[cfg(feature = "ron-format")]
+use std::io::Write;
 use std::path::{Path, PathBuf};
+#[cfg(feature = "ron-format")]
 use std::str;
 use std::sync::OnceLock;
+#[cfg(feature = "ron-format")]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+#[cfg(feature = "ron-format")]
 mod authoring;
+#[cfg(feature = "ron-format")]
 mod patch;
 
 pub const INPUT_ACTIONS_PATH: &str = "ProjectSettings/InputActions.ron";
@@ -21,6 +32,7 @@ pub enum ActionStorageError {
     InvalidAsset { path: PathBuf, message: String },
     #[error("{path}: asset changed on disk")]
     AssetChanged { path: PathBuf },
+    #[cfg(feature = "ron-format")]
     #[error("could not encode RON: {0}")]
     Encode(#[from] ron::Error),
 }
@@ -32,6 +44,7 @@ impl InputActionAsset {
     }
 
     /// Read the model and its exact disk baseline from the same snapshot.
+    #[cfg(feature = "ron-format")]
     pub fn load_with_revision(path: &Path) -> Result<(Self, Option<Vec<u8>>), ActionStorageError> {
         authoring::check_path(path).map_err(|error| io_error(path, error))?;
         Self::read_model(path)
@@ -42,12 +55,13 @@ impl InputActionAsset {
             return Ok((Self::builtin_default(), None));
         };
         let invalid = |message| ActionStorageError::InvalidAsset { path: path.into(), message };
-        let mut asset: Self = decode_ron(&bytes).map_err(invalid)?;
+        let mut asset: Self = Self::decode_bytes(&bytes).map_err(invalid)?;
         if asset.validate().map_err(|err| invalid(err.to_string()))? { warn_once(path, "DuplicateActionBinding"); }
         Ok((asset, Some(bytes)))
     }
 
     /// Authoring-only save. Runtime callers save an `ActionBindings` override file instead.
+    #[cfg(feature = "ron-format")]
     pub fn save(&self, path: &Path) -> Result<(), ActionStorageError> {
         let revision = authoring::read(path).map_err(|error| io_error(path, error))?;
         self.save_if_revision(path, revision.as_deref()).map(|_| ())
@@ -55,6 +69,7 @@ impl InputActionAsset {
 
     /// Replace a project asset only if its bytes match the loaded baseline.
     /// A missing baseline is valid for creation. Return the bytes written as the new baseline.
+    #[cfg(feature = "ron-format")]
     pub fn save_if_revision(&self, path: &Path, revision: Option<&[u8]>) -> Result<Vec<u8>, ActionStorageError> {
         static PROJECT_ACTIONS_IO: Mutex<()> = Mutex::new(());
         let _guard = PROJECT_ACTIONS_IO.lock();
@@ -92,6 +107,7 @@ impl ActionBindings {
     }
 
     /// Replace the user layer. Missing or corrupt files fall back to the project baseline.
+    #[cfg(feature = "ron-format")]
     pub fn load_overrides(&mut self, path: &Path) -> Result<(), ActionStorageError> {
         let bytes = read_optional(path).map_err(|source| io_error(path, source))?;
         self.explicit.clear();
@@ -109,10 +125,20 @@ impl ActionBindings {
         Ok(())
     }
 
+    #[cfg(not(feature = "ron-format"))]
+    pub fn load_overrides(&mut self, _path: &Path) -> Result<(), ActionStorageError> {
+        self.explicit.clear();
+        self.corrupt_overrides = false;
+        self.resolve();
+        Ok(())
+    }
+
+    #[cfg(feature = "ron-format")]
     pub fn save_overrides(&self, path: &Path) -> Result<(), ActionStorageError> {
         write_ron(path, &self.overrides())
     }
 
+    #[cfg(feature = "ron-format")]
     fn apply_overrides(&mut self, path: &Path, user: UserInputOverrides) {
         for entry in user.overrides {
             // Check the two components independently so slashes cannot create another ID.
@@ -162,21 +188,25 @@ fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
     }
 }
 
+#[cfg(feature = "ron-format")]
 fn decode_ron<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, String> {
     let text = str::from_utf8(bytes).map_err(|err| err.to_string())?;
     ron::from_str(text).map_err(|err| err.to_string())
 }
 
+#[cfg(feature = "ron-format")]
 fn write_ron(path: &Path, value: &impl Serialize) -> Result<(), ActionStorageError> {
     let encoded = encode_ron(value)?;
     write_atomic(path, &encoded, || Ok(true)).map_err(|source| io_error(path, source))?;
     Ok(())
 }
 
+#[cfg(feature = "ron-format")]
 fn encode_ron(value: &impl Serialize) -> Result<Vec<u8>, ron::Error> {
     ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default()).map(String::into_bytes)
 }
 
+#[cfg(feature = "ron-format")]
 fn write_atomic(path: &Path, contents: &[u8], can_replace: impl FnOnce() -> io::Result<bool>) -> io::Result<bool> {
     let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty()).unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
@@ -192,6 +222,7 @@ fn write_atomic(path: &Path, contents: &[u8], can_replace: impl FnOnce() -> io::
     result
 }
 
+#[cfg(feature = "ron-format")]
 fn open_temporary(parent: &Path, target: &Path) -> io::Result<(PathBuf, File)> {
     static NEXT: AtomicUsize = AtomicUsize::new(0);
     loop {

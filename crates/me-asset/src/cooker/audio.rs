@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "audio-decode"), allow(dead_code, unused_imports))]
 use super::{COOKER_VERSION, CookCache, CookKey};
 use crate::{AssetError, AssetMeta, AudioImportSettings, AudioLoadType, ImporterKind};
 use me_base::AssetGuid;
@@ -7,10 +8,13 @@ use std::{fs::{self, File, OpenOptions}, io::{self, Read, Seek, Write}, path::{P
 use std::sync::atomic::{AtomicBool, Ordering};
 
 mod envelope;
+#[cfg(feature = "audio-decode")]
 mod ogg;
+#[cfg(feature = "audio-decode")]
 mod vorbis_guard;
+#[cfg(feature = "audio-decode")]
 mod wav;
-#[cfg(test)]
+#[cfg(all(test, feature = "audio-decode"))]
 mod tests;
 
 pub const AUDIO_SEEK_CHUNK_FRAMES: usize = 4096;
@@ -121,8 +125,10 @@ pub struct AudioProbe {
 #[derive(Clone, Copy)]
 struct Layout { source_format: AudioSourceFormat, channels: u16, rate: u32, frames: u64 }
 
+#[cfg(feature = "audio-decode")]
 enum Format { Wav(wav::Wav), Ogg(ogg::Ogg) }
 
+#[cfg(feature = "audio-decode")]
 struct Source { file: File, metadata: fs::Metadata, format: Format }
 
 fn check_cancelled(cancelled: &AtomicBool) -> io::Result<()> {
@@ -144,6 +150,7 @@ impl<R: Seek> Seek for CheckedReader<'_, R> {
     }
 }
 
+#[cfg(feature = "audio-decode")]
 impl Source {
     fn open(path: &Path) -> Result<Self, AssetError> {
         Self::open_bounded(path, u64::MAX, &AtomicBool::new(false))
@@ -226,6 +233,7 @@ impl Source {
 /// Visit validated, interleaved source samples without cooking or publishing any files.
 /// The callback receives channel count, total sample frames and the next complete frames.
 /// Discard partial results on error. The byte limit applies before container parsing.
+#[cfg(feature = "audio-decode")]
 pub fn visit_audio_samples(
     path: &Path, max_bytes: u64, max_frames: u64, visit: impl FnMut(u16, u64, &[f32]),
 ) -> Result<(), AssetError> {
@@ -233,6 +241,7 @@ pub fn visit_audio_samples(
 }
 
 /// Interruptible container scan and sample decode for selection-scoped previews.
+#[cfg(feature = "audio-decode")]
 pub fn visit_audio_samples_cancellable(
     path: &Path, max_bytes: u64, max_frames: u64, cancelled: &AtomicBool,
     mut visit: impl FnMut(u16, u64, &[f32]),
@@ -254,6 +263,7 @@ pub fn visit_audio_samples_cancellable(
     source.check_unchanged()
 }
 
+#[cfg(feature = "audio-decode")]
 pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {
     let mut source = Source::open(path)?;
     let layout = source.layout();
@@ -264,7 +274,7 @@ pub fn probe_audio_file(path: &Path) -> Result<AudioProbe, AssetError> {
 }
 
 /// Validate, cook, and publish a first-time sidecar. Authored sidecar bytes are preserved on reimport.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(AssetMeta, CookedAudioClip), AssetError> {
     import_audio_cancellable(cache, path, relative, &AtomicBool::new(false), || Ok(()))
 }
@@ -272,7 +282,7 @@ pub fn import_audio(cache: &CookCache, path: &Path, relative: &str) -> Result<(A
 /// Import on behalf of a selection-scoped worker. Cancellation discards staged output.
 /// Recheck the caller's source revision immediately before publication. Once a new
 /// sidecar is published, finish publishing its matching locator.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 pub fn import_audio_cancellable(
     cache: &CookCache, path: &Path, relative: &str, cancelled: &AtomicBool,
     validate_revision: impl Fn() -> io::Result<()>,
@@ -304,7 +314,7 @@ pub fn import_audio_cancellable(
 }
 
 /// Cook with supplied settings. Callers that author settings own the sidecar write.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 pub fn cook_audio(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
     let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, false, &AtomicBool::new(false))?;
     crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
@@ -312,7 +322,7 @@ pub fn cook_audio(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<Co
 }
 
 /// Cook MECOOK2R audio for packages whose runtime uses bounded raw PCM and Vorbis readers.
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 pub fn cook_audio_portable(cache: &CookCache, path: &Path, meta: &AssetMeta) -> Result<CookedAudioClip, AssetError> {
     let (key, clip) = cook_source(cache, &mut Source::open(path)?, meta, true, &AtomicBool::new(false))?;
     crate::audio_index::publish_locator(cache.root(), meta.guid, key)?;
@@ -329,7 +339,7 @@ pub(crate) fn read_sidecar(path: &Path, relative: &str) -> Result<Option<AssetMe
     }
 }
 
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 fn cook_source(cache: &CookCache, source: &mut Source, meta: &AssetMeta, portable: bool, cancelled: &AtomicBool) -> Result<(CookKey, CookedAudioClip), AssetError> {
     if meta.guid.is_zero() || !matches!(meta.importer, ImporterKind::Audio | ImporterKind::Raw) {
         return Err(decode_error("invalid audio sidecar GUID or importer"));

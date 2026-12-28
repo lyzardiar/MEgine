@@ -19,7 +19,7 @@ pub const MAX_RENDER_TEXTURE_NAME_LEN: usize = 128;
 pub const RENDER_TEXTURE_SUFFIX: &str = ".rendertexture.ron";
 const MAX_METADATA_BYTES: usize = 64 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RenderTextureAsset {
     pub schema_version: u32,
@@ -42,6 +42,39 @@ impl Default for RenderTextureAsset {
 }
 
 impl RenderTextureAsset {
+    pub fn encode_bin(&self) -> Result<Vec<u8>, RenderTextureError> {
+        self.validate()?;
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .map_err(|err| RenderTextureError::InvalidRenderTexture(err.to_string()))?;
+        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+        out.extend_from_slice(me_base::MEBIN_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Self, RenderTextureError> {
+        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            return rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
+                .map_err(|err| RenderTextureError::InvalidRenderTexture(err.to_string()));
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            return ron::de::from_bytes(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
+                .map_err(|err| RenderTextureError::InvalidRenderTexture(err.to_string()));
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err(RenderTextureError::InvalidRenderTexture("RON format support is disabled; expected MEBIN01 binary render texture".into()))
+        }
+    }
+
     pub fn validate(&self) -> Result<(), RenderTextureError> {
         if self.schema_version != RENDER_TEXTURE_SCHEMA_VERSION {
             return Err(RenderTextureError::UnsupportedRenderTextureVersion(self.schema_version));
@@ -180,7 +213,7 @@ impl RenderTextureAssetIndex {
     }
 
     fn insert(&mut self, path: &str, descriptor: Bytes, sidecar: Bytes) {
-        let meta = sidecar.as_ref().ok().and_then(|bytes| parse::<AssetMeta>(bytes).ok());
+        let meta = sidecar.as_ref().ok().and_then(|bytes| AssetMeta::parse_bytes(bytes).ok());
         let guid = meta.as_ref().map(|meta| meta.guid).filter(|guid| !guid.is_zero());
         if let Some(guid) = guid { self.by_guid.entry(guid).or_default().push(path.into()); }
         let source = (|| {
@@ -193,7 +226,7 @@ impl RenderTextureAssetIndex {
                 (Some(guid), Some(meta)) if meta.importer == ImporterKind::RenderTexture && meta.schema_version == ASSET_META_SCHEMA_VERSION => guid,
                 _ => return Err(RenderTextureError::InvalidRenderTextureSidecar(format!("{path}.meta"))),
             };
-            let mut descriptor: RenderTextureAsset = parse(&descriptor_bytes).map_err(|error| RenderTextureError::InvalidRenderTexture(format!("{path}: {error}")))?;
+            let mut descriptor = RenderTextureAsset::parse_bytes(&descriptor_bytes).map_err(|error| RenderTextureError::InvalidRenderTexture(format!("{path}: {error}")))?;
             descriptor.validate()?;
             descriptor.name = descriptor.name.trim().into();
             self.by_name.entry(descriptor.name.clone()).or_default().push(path.into());
@@ -272,10 +305,6 @@ impl RenderTextureAssetIndex {
     }
 }
 
-fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T, ron::error::SpannedError> {
-    ron::de::from_bytes(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
-}
-
 fn candidate(path: &str) -> Option<&str> {
     let path = path.strip_suffix(".meta").unwrap_or(path);
     (normalized_path(path).ok().as_deref() == Some(path)).then_some(path)
@@ -291,6 +320,6 @@ pub fn normalized_path(path: &str) -> Result<String, RenderTextureError> {
     Ok(path)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 #[path = "render_texture_tests.rs"]
 mod tests;

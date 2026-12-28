@@ -1,4 +1,5 @@
 use crate::{ProjectError, Result};
+#[cfg(feature = "ron-format")]
 use serde::Serialize;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -89,17 +90,20 @@ impl Drop for StagingDir {
     }
 }
 
+#[cfg(feature = "ron-format")]
 pub fn atomic_ron(path: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
     let parent = path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."));
     atomic_ron_in(path, parent, value, replace)
 }
 
 /// Atomically publish using a scratch directory on the same volume as `path`.
+#[cfg(feature = "ron-format")]
 pub fn atomic_ron_in(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
     atomic_ron_checked(path, scratch, value, replace, || Ok(())).map(|_| ())
 }
 
 /// Atomically publish a RON file after rechecking caller-owned revisions immediately before replacement.
+#[cfg(feature = "ron-format")]
 pub fn atomic_ron_checked(path: &Path, scratch: &Path, value: &impl Serialize, replace: bool, check: impl FnMut() -> Result<()>) -> Result<Vec<u8>> {
     let encode = ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default())
         .map_err(|err| ProjectError::at("WriteFailed", path, err))?;
@@ -242,6 +246,7 @@ mod tests {
         assert_eq!(fs::read(original.join("sentinel")).unwrap(), b"other project");
     }
 
+    #[cfg(feature = "ron-format")]
     #[test]
     fn atomic_ron_publishes_long_paths_without_overwriting() {
         let root = StagingDir::new(&std::env::temp_dir()).unwrap();

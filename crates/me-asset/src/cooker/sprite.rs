@@ -47,6 +47,7 @@ fn sprite_texture(image: image::RgbaImage, srgb: bool) -> Result<CookedTexture, 
 }
 
 /// Import a Sprite from disk using its adjacent `.meta` for identity and import settings.
+#[cfg(feature = "ron-format")]
 pub fn import_sprite(cache: &CookCache, source_path: &Path, rel_path: &str) -> Result<(AssetMeta, CookedTexture), AssetError> {
     let source = std::fs::read(source_path)?;
     let meta = AssetMeta::load_or_create(source_path, rel_path, ImporterKind::Sprite)?;
@@ -117,6 +118,7 @@ mod tests {
         std::fs::remove_dir_all(temp).unwrap();
     }
 
+    #[cfg(feature = "ron-format")]
     #[test]
     fn sprite_sidecar_preserves_guid_and_rgba_pixels_across_imports() {
         let temp = std::env::temp_dir().join(format!("mengine-sprite-import-{}", std::process::id()));

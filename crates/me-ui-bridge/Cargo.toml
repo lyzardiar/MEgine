@@ -7,6 +7,10 @@ authors.workspace = true
 description = "MEngine v2 Layer-4 thin bridge connecting ECS in-game UI and AccessKit ui.* tools to me-agent (keeps me-ui 100% physically ECS-free)"
 
 [features]
+default = ["ron-format", "agent-bridge", "devtools-probes"]
+ron-format = ["dep:ron", "me-scene/ron-format", "me-asset/ron-format", "me-project/ron-format", "me-render/ron-format", "me-platform/ron-format"]
+agent-bridge = ["dep:me-agent"]
+devtools-probes = ["me-scene/devtools-probes"]
 canvas-layout-replay = ["me-script/canvas-layout-replay", "me-gpu/canvas-layout-replay", "dep:js-sys"]
 legacy-scene-import = ["dep:me-scene-importer"]
 
@@ -14,21 +18,21 @@ legacy-scene-import = ["dep:me-scene-importer"]
 me-ecs.workspace = true
 me-app.workspace = true
 me-ui.workspace = true
-me-agent.workspace = true
+me-agent = { workspace = true, optional = true }
 me-base.workspace = true
-me-asset.workspace = true
-me-project.workspace = true
+me-asset = { workspace = true, default-features = false }
+me-project = { workspace = true, default-features = false }
 me-gpu.workspace = true
-me-render.workspace = true
-me-scene.workspace = true
+me-render = { workspace = true, default-features = false }
+me-scene = { workspace = true, default-features = false }
 me-script.workspace = true
-me-platform.workspace = true
+me-platform = { workspace = true, default-features = false }
 bevy_ecs.workspace = true
 accesskit.workspace = true
 blake3.workspace = true
 parking_lot.workspace = true
 serde.workspace = true
-ron.workspace = true
+ron = { workspace = true, optional = true }
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 tracing.workspace = true
 thiserror.workspace = true

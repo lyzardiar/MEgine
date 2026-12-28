@@ -1,6 +1,6 @@
 //! Unicode system clipboard for the Windows desktop hosts.
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "winit"))]
 mod windows {
     use std::ffi::c_void;
     use std::ptr::copy_nonoverlapping;
@@ -82,11 +82,11 @@ mod windows {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(windows, feature = "winit"))]
 pub use windows::{read, write};
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), feature = "winit"))]
 pub fn read(_: &winit::window::Window) -> Option<String> { None }
 
-#[cfg(not(windows))]
+#[cfg(all(not(windows), feature = "winit"))]
 pub fn write(_: &winit::window::Window, _: &str) {}

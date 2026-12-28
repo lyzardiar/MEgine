@@ -1,12 +1,17 @@
-use super::{ArchivedCookedMeshHeader, CookCache, CookKey, CookedMesh, CookedMeshHeader, CookedVertex, envelope};
+use super::{ArchivedCookedMeshHeader, CookedMesh, CookedMeshHeader, CookedVertex, envelope};
+#[cfg(feature = "gltf-import")]
+use super::{CookCache, CookKey};
 use crate::AssetError;
 use bytemuck::Zeroable;
 use std::path::Path;
 
-mod tangents;
+#[cfg(feature = "gltf-import")]
 use tangents::compute_uv_tangents;
+#[cfg(feature = "gltf-import")]
+mod tangents;
 
 /// Cook a glTF/GLB file into a flat indexed `CookedMesh` with AABB & bounding sphere.
+#[cfg(feature = "gltf-import")]
 pub fn cook_gltf_mesh(
     cache: &CookCache,
     key: CookKey,
@@ -24,6 +29,7 @@ pub fn cook_gltf_mesh(
 }
 
 /// Cook a glTF/GLB file directly into a `CookedMesh` with smooth welded OpenGL-Y UV tangents.
+#[cfg(feature = "gltf-import")]
 pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetError> {
     let (doc, buffers, _) =
         gltf::import(gltf_path).map_err(|e| AssetError::Gltf(e.to_string()))?;
@@ -31,15 +37,18 @@ pub fn cook_gltf_mesh_uncached(gltf_path: &Path) -> Result<CookedMesh, AssetErro
 }
 
 /// Cook triangle geometry from one self-contained GLB without decoding images or opening external files.
+#[cfg(feature = "gltf-import")]
 pub fn cook_glb_mesh(bytes: &[u8]) -> Result<CookedMesh, AssetError> {
     cook_glb_static(bytes, false).map(|(mesh, _)| mesh)
 }
 
 /// Cook a self-contained GLB with its original encoded base map when usable.
+#[cfg(feature = "gltf-import")]
 pub fn cook_glb_mesh_with_albedo(bytes: &[u8]) -> Result<(CookedMesh, Option<Vec<u8>>), AssetError> {
     cook_glb_static(bytes, true)
 }
 
+#[cfg(feature = "gltf-import")]
 fn cook_glb_static(bytes: &[u8], include_albedo: bool) -> Result<(CookedMesh, Option<Vec<u8>>), AssetError> {
     use gltf::{accessor::{DataType, Dimensions}, mesh::{Mode, Semantic}};
 
@@ -108,6 +117,7 @@ fn cook_glb_static(bytes: &[u8], include_albedo: bool) -> Result<(CookedMesh, Op
     Ok((mesh, albedo))
 }
 
+#[cfg(feature = "gltf-import")]
 fn valid_glb_accessor(accessor: &gltf::Accessor<'_>) -> bool {
     let count = accessor.count();
     let size = accessor.size();
@@ -125,6 +135,7 @@ fn valid_glb_accessor(accessor: &gltf::Accessor<'_>) -> bool {
     } else { accessor.view().is_some() }
 }
 
+#[cfg(feature = "gltf-import")]
 pub(crate) fn cook_gltf_geometry<'a>(
     meshes: impl Iterator<Item = gltf::Mesh<'a>>,
     buffers: &[gltf::buffer::Data],

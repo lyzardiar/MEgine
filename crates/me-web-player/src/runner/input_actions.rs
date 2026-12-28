@@ -9,10 +9,7 @@ use me_script::ScriptActionState;
 pub(super) fn begin(world: &mut World, vfs: &Vfs) -> Result<(), String> {
     let load = || -> Result<InputActionAsset, String> {
         match vfs.read_shared_bytes(INPUT_ACTIONS_PATH) {
-            Ok(bytes) => {
-                let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-                ron::from_str(text).map_err(|error| error.to_string())
-            }
+            Ok(bytes) => InputActionAsset::decode_bytes(&bytes),
             Err(VfsError::NotFound(_)) => Ok(InputActionAsset::builtin_default()),
             Err(error) => Err(error.to_string()),
         }

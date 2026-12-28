@@ -1,6 +1,9 @@
+#![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
 //! Project audio mixer graph, shared read states, and atomic RON persistence.
 
-use crate::{ProjectError, Result, atomic_ron, cache_paths::is_reparse_or_symlink, publish::atomic_ron_checked};
+#[cfg(feature = "ron-format")]
+use crate::{atomic_ron, publish::atomic_ron_checked};
+use crate::{ProjectError, Result, cache_paths::is_reparse_or_symlink};
 use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -203,11 +206,13 @@ impl AudioMixerAsset {
         Self { schema_version: AUDIO_MIXER_SCHEMA_VERSION, default_snapshot: MixerSnapshotId::DEFAULT, scene_load_policy: SceneLoadMixerPolicy::default(), groups, snapshots }
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn load_state(project: &Path) -> AudioMixerLoadState {
         Self::load_with_revision(project).0
     }
 
     /// The decoded asset and the bytes used for conflict detection come from the same read.
+    #[cfg(feature = "ron-format")]
     pub fn load_with_revision(project: &Path) -> (AudioMixerLoadState, Option<Vec<u8>>) {
         let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
         match read_source(&path) {
@@ -218,6 +223,7 @@ impl AudioMixerAsset {
     }
 
     /// Decode a present project or packaged VFS entry with its diagnostic path.
+    #[cfg(feature = "ron-format")]
     pub fn load_state_from_ron(path: &Path, bytes: &[u8]) -> AudioMixerLoadState {
         let text = match std::str::from_utf8(bytes) {
             Ok(text) => text,
@@ -230,10 +236,12 @@ impl AudioMixerAsset {
         }
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn from_ron(text: &str) -> Result<Self> {
         decode(text, Path::new(PROJECT_AUDIO_MIXER_REL_PATH)).map_err(|(_, error)| error)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn save(&self, project: &Path) -> Result<()> {
         let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
         self.validate_at(&path)?;
@@ -246,6 +254,7 @@ impl AudioMixerAsset {
     }
 
     /// Save against a loaded byte revision. An absent revision permits exclusive creation.
+    #[cfg(feature = "ron-format")]
     pub fn save_if_revision(&self, project: &Path, revision: Option<&[u8]>) -> Result<Vec<u8>> {
         let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
         let parent = path.parent().expect("fixed audio mixer parent");
@@ -259,6 +268,7 @@ impl AudioMixerAsset {
     }
 
     /// Back up the observed corrupt bytes before atomically replacing them with defaults.
+    #[cfg(feature = "ron-format")]
     pub fn recover_corrupt(project: &Path, revision: &[u8]) -> Result<PathBuf> {
         let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
         check_revision(&path, Some(revision))?;
@@ -297,6 +307,7 @@ impl AudioMixerAsset {
 }
 
 /// Read and strictly validate without rewriting or normalizing the source RON.
+#[cfg(feature = "ron-format")]
 pub fn read_mixer_ron(project: &Path) -> Result<Option<String>> {
     let path = project.join(PROJECT_AUDIO_MIXER_REL_PATH);
     let Some(bytes) = read_source(&path)? else { return Ok(None); };
@@ -331,6 +342,7 @@ fn read_source(path: &Path) -> Result<Option<Vec<u8>>> {
     }
 }
 
+#[cfg(feature = "ron-format")]
 fn decode(text: &str, path: &Path) -> std::result::Result<AudioMixerAsset, (Option<u32>, ProjectError)> {
     #[derive(Deserialize)]
     struct SchemaProbe {

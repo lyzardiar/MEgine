@@ -21,7 +21,7 @@ impl<T> Motions<T> {
         for (guid, errors) in added.reference_errors { self.reference_errors.entry(guid).or_default().extend(errors); }
     }
 
-    fn load(&mut self, index: &AnimationAssetIndex, guid: AssetGuid, hint: &str, importer: ImporterKind, read: impl FnOnce(&Path) -> Result<String, String>, parse: impl FnOnce(&str) -> Result<T, String>) {
+    fn load(&mut self, index: &AnimationAssetIndex, guid: AssetGuid, hint: &str, importer: ImporterKind, read: impl FnOnce(&Path) -> Result<Vec<u8>, String>, parse: impl FnOnce(&[u8]) -> Result<T, String>) {
         match index.resolve(guid, hint, importer) {
             Ok(path) => {
                 self.by_guid.entry(guid).or_insert_with(|| {
@@ -54,7 +54,44 @@ struct LoadedController2D {
     override_error: Option<String>,
 }
 
+pub fn encode_motion_bin(clip: &AnimationClip2D) -> Result<Vec<u8>, String> {
+    clip.encode_bin().map_err(|error| error.to_string())
+}
+
+pub fn encode_controller_bin(controller: &AnimatorController) -> Result<Vec<u8>, String> {
+    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(controller).map_err(|error| error.to_string())?;
+    let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+    out.extend_from_slice(me_base::MEBIN_MAGIC);
+    out.extend_from_slice(&payload);
+    Ok(out)
+}
+
 impl LoadedController2D {
+    fn parse_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            let value: AnimatorController = rkyv::from_bytes::<_, rkyv::rancor::Error>(payload)
+                .map_err(|error| error.to_string())?;
+            return Ok(Self { value, override_error: None });
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            let source = std::str::from_utf8(bytes).map_err(|error| error.to_string())?;
+            return Self::parse(source);
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err("RON format support is disabled; expected MEBIN01 binary controller".into())
+        }
+    }
+
+    #[cfg(feature = "ron-format")]
     fn parse(source: &str) -> Result<Self, String> {
         match ron::from_str(source) {
             Ok(value) => Ok(Self { value, override_error: None }),
@@ -67,6 +104,7 @@ impl LoadedController2D {
 }
 
 /// Recover a readable base Controller when only the extension has the wrong RON type.
+#[cfg(feature = "ron-format")]
 fn controller_with_ignored_override(source: &str) -> Option<AnimatorController> {
     #[derive(serde::Deserialize)]
     #[serde(rename = "AnimatorController")]
@@ -134,7 +172,7 @@ impl AnimationAssets2D {
 
     /// Apply unsaved authoring documents to the 2D Animator bindings in this Play session.
     pub fn load_with_controller_overrides(world: &mut World, project: &Path, candidates: &[(AssetGuid, &AnimatorController)]) -> Result<Self, String> {
-        let mut assets = Self::load_with(world, candidates, || AnimationAssetIndex::scan(project), |path| std::fs::read_to_string(path).map_err(|error| error.to_string()))?;
+        let mut assets = Self::load_with(world, candidates, || AnimationAssetIndex::scan(project), |path| std::fs::read(path).map_err(|error| error.to_string()))?;
         let overlay_frames = assets.controllers.by_guid.values().filter_map(|controller| controller.as_ref().ok())
             .flat_map(|controller| override_states(&controller.value)).filter_map(|state| state.motion_2d.as_ref())
             .filter_map(|clip| assets.clip(clip).ok()).flat_map(AnimationClip2D::sprite_frames).map(sprite_reference_2d).collect::<BTreeSet<_>>();
@@ -147,12 +185,11 @@ impl AnimationAssets2D {
     pub fn load_from_vfs(world: &mut World, vfs: &Vfs, mounted_paths: &[String]) -> Result<Self, String> {
         Self::load_with(world, &[], || AnimationAssetIndex::from_vfs(vfs, mounted_paths), |path| {
             let path = path.to_str().ok_or("VFS 2D motion path is not UTF-8")?;
-            let bytes = vfs.read_bytes(path).map_err(|error| error.to_string())?;
-            String::from_utf8(bytes).map_err(|error| error.to_string())
+            vfs.read_bytes(path).map_err(|error| error.to_string())
         })
     }
 
-    fn load_with(world: &mut World, candidates: &[(AssetGuid, &AnimatorController)], index: impl FnOnce() -> Result<AnimationAssetIndex, String>, read: impl Fn(&Path) -> Result<String, String>) -> Result<Self, String> {
+    fn load_with(world: &mut World, candidates: &[(AssetGuid, &AnimatorController)], index: impl FnOnce() -> Result<AnimationAssetIndex, String>, read: impl Fn(&Path) -> Result<Vec<u8>, String>) -> Result<Self, String> {
         let drivers: Vec<_> = world.query::<&AnimationPlayer2D>().iter(world).map(|player| &player.driver)
             .filter(|driver| **driver != AnimationDriver2D::Unassigned).cloned().collect();
         if drivers.is_empty() { return Ok(Self::default()); }
@@ -166,7 +203,7 @@ impl AnimationAssets2D {
                     if let Some(&(guid, controller)) = candidates.iter().find(|(guid, _)| *guid == reference.guid) {
                         assets.controllers.by_guid.entry(guid).or_insert_with(|| Ok(LoadedController2D { value: controller.clone(), override_error: None }));
                     } else {
-                        assets.controllers.load(&index, reference.guid, &reference.path, ImporterKind::AnimatorController, &read, LoadedController2D::parse);
+                        assets.controllers.load(&index, reference.guid, &reference.path, ImporterKind::AnimatorController, &read, LoadedController2D::parse_bytes);
                     }
                     if let Ok(controller) = assets.controller(&reference) {
                         for clip in reachable_clips(controller) { assets.load_clip(&index, &clip, &read); }
@@ -178,9 +215,9 @@ impl AnimationAssets2D {
         Ok(assets)
     }
 
-    fn load_clip(&mut self, index: &AnimationAssetIndex, reference: &ClipRef, read: impl FnOnce(&Path) -> Result<String, String>) {
-        self.clips.load(index, reference.guid, &reference.path, ImporterKind::Animation2DClip, read, |source| {
-            let (clip, diagnostics) = AnimationClip2D::from_ron(source).map_err(|error| error.to_string())?;
+    fn load_clip(&mut self, index: &AnimationAssetIndex, reference: &ClipRef, read: impl FnOnce(&Path) -> Result<Vec<u8>, String>) {
+        self.clips.load(index, reference.guid, &reference.path, ImporterKind::Animation2DClip, read, |bytes| {
+            let (clip, diagnostics) = AnimationClip2D::from_bytes(bytes).map_err(|error| error.to_string())?;
             for diagnostic in diagnostics {
                 tracing::warn!(guid = %reference.guid, path = %reference.path, %diagnostic, "Ignored 2D animation clip entry");
             }
@@ -332,7 +369,7 @@ impl AnimationAssets2D {
         if references.is_empty() { return Ok(()); }
         let index = AnimationAssetIndex::scan(project).map_err(|error| format!("{}.motion_2d: {error}", override_origin(guid, controller)))?;
         let mut assets = Self::default();
-        for clip in references { assets.load_clip(&index, clip, |path| std::fs::read_to_string(path).map_err(|error| error.to_string())); }
+        for clip in references { assets.load_clip(&index, clip, |path| std::fs::read(path).map_err(|error| error.to_string())); }
         assets.validate_local_sprite_sources(project, assets.sprite_references.clone());
         assets.validate_override_layer_graph(guid, controller)
     }
@@ -443,5 +480,5 @@ fn reachable_flat_states<'a>(nodes: &'a [AnimatorStateNode], entry: &'a str, tra
     states
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod vfs_tests;

@@ -1,6 +1,7 @@
 //! Authoring-only sparse Prefab documents. Scene and runtime archives use materialized records.
 
 use crate::{EntityRecord, PrefabAsset, PrefabSourceRef, format::SCENE_SCHEMA_VERSION, prefab_diff::{self, PrefabDiffError, PrefabFieldId, PrefabFieldValue}, prefab_instance::{map_references, upgrade_prefab}};
+#[cfg(feature = "ron-format")]
 use ron::value::RawValue;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
@@ -33,14 +34,23 @@ pub struct PrefabVariantField {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum PrefabVariantOp {
+    #[cfg(feature = "ron-format")]
     Set(Box<RawValue>),
+    #[cfg(not(feature = "ron-format"))]
+    Set(String),
     Remove,
 }
 
 impl PrefabVariantOp {
     /// The value must already be projected to template-local member IDs.
+    #[cfg(feature = "ron-format")]
     pub fn set(value: &PrefabFieldValue) -> Result<Self, PrefabVariantError> {
         Ok(Self::Set(RawValue::from_ron(value.as_ron())?.to_owned()))
+    }
+
+    #[cfg(not(feature = "ron-format"))]
+    pub fn set(_value: &PrefabFieldValue) -> Result<Self, PrefabVariantError> {
+        Err(PrefabVariantError::Invalid("RON format disabled in this build".into()))
     }
 }
 
@@ -60,13 +70,16 @@ pub enum PrefabVariantError {
     UnsupportedVersion(u32),
     #[error("{0}")]
     Invalid(String),
+    #[cfg(feature = "ron-format")]
     #[error(transparent)]
     Parse(#[from] ron::error::SpannedError),
+    #[cfg(feature = "ron-format")]
     #[error(transparent)]
     Serialize(#[from] ron::Error),
 }
 
 impl PrefabVariantDocument {
+    #[cfg(feature = "ron-format")]
     pub fn from_ron(text: &str) -> Result<Self, PrefabVariantError> {
         let text = text.trim_start_matches('\u{feff}');
         let mut document: Self = ron::from_str(text).or_else(|error| {
@@ -81,10 +94,16 @@ impl PrefabVariantDocument {
         Ok(document)
     }
 
+    #[cfg(not(feature = "ron-format"))]
+    pub fn from_ron(_text: &str) -> Result<Self, PrefabVariantError> {
+        Err(PrefabVariantError::Invalid("RON format disabled in this build".into()))
+    }
+
     pub fn to_ron(&self) -> Result<String, PrefabVariantError> {
         self.clone().to_ron_for_save()
     }
 
+    #[cfg(feature = "ron-format")]
     pub(crate) fn to_ron_for_save(&mut self) -> Result<String, PrefabVariantError> {
         self.sort_and_validate()?;
         if self.schema_version < DIRECTIONAL_SHADOW_SCHEMA_VERSION
@@ -92,6 +111,11 @@ impl PrefabVariantDocument {
             self.schema_version = DIRECTIONAL_SHADOW_SCHEMA_VERSION;
         }
         Ok(ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?)
+    }
+
+    #[cfg(not(feature = "ron-format"))]
+    pub(crate) fn to_ron_for_save(&mut self) -> Result<String, PrefabVariantError> {
+        Err(PrefabVariantError::Invalid("RON format disabled in this build".into()))
     }
 
     /// Replace one authored operation, or remove the key so it inherits the base again.
@@ -184,6 +208,7 @@ impl PrefabVariantDocument {
     }
 }
 
+#[cfg(feature = "ron-format")]
 fn has_directional_shadow_override(field: &PrefabVariantField) -> bool {
     let PrefabVariantOp::Set(raw) = &field.op else { return false; };
     field.key.starts_with("dir_light.shadow_") || field.key == "dir_light"

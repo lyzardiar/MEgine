@@ -11,7 +11,7 @@ pub const INPUT_ACTIONS_SCHEMA_VERSION: u32 = 1;
 pub const SLOTS_PER_ACTION: usize = 2;
 type SlotKey = (usize, usize, usize);
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Ord, PartialOrd, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct ModifierMask {
     #[serde(default)]
     pub ctrl: bool,
@@ -42,7 +42,7 @@ impl ModifierMask {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum InputTrigger {
     #[default]
     Unbound,
@@ -59,7 +59,7 @@ impl InputTrigger {
     pub fn is_supported(self) -> bool { !matches!(self, Self::Key(KeyCode::Other(_))) }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct InputBinding {
     pub trigger: InputTrigger,
     #[serde(default)]
@@ -88,13 +88,13 @@ impl InputBinding {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct ActionDef {
     pub name: String,
     pub bindings: [InputBinding; SLOTS_PER_ACTION],
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct ActionMapDef {
     pub name: String,
     #[serde(default = "default_true")]
@@ -102,7 +102,7 @@ pub struct ActionMapDef {
     pub actions: Vec<ActionDef>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct InputActionAsset {
     #[serde(default = "schema_v1")]
     pub schema_version: u32,
@@ -113,6 +113,36 @@ fn default_true() -> bool { true }
 fn schema_v1() -> u32 { INPUT_ACTIONS_SCHEMA_VERSION }
 
 impl InputActionAsset {
+    pub fn encode_bin(&self) -> Result<Vec<u8>, String> {
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self).map_err(|err| err.to_string())?;
+        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+        out.extend_from_slice(me_base::MEBIN_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    pub fn decode_bytes(bytes: &[u8]) -> Result<Self, String> {
+        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            return rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload).map_err(|err| err.to_string());
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            let text = std::str::from_utf8(bytes).map_err(|err| err.to_string())?;
+            return ron::from_str(text).map_err(|err| err.to_string());
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err("RON format support is disabled; expected MEBIN01 binary input actions".into())
+        }
+    }
+
     pub fn builtin_default() -> Self {
         use InputTrigger::{Key, Mouse, Unbound};
         use KeyCode::*;

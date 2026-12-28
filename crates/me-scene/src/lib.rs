@@ -5,6 +5,7 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 pub mod animation_2d;
+#[cfg(feature = "devtools-probes")]
 pub mod spatial_audio_replay;
 pub mod navigation;
 pub use navigation::*;
@@ -75,6 +76,7 @@ pub use prefab_particle_fields::{PrefabParticleField, PrefabParticleOverrideErro
 mod record_keys;
 pub mod camera_follow_2d;
 pub use camera_follow_2d::camera_follow_polygon_screen_role;
+#[cfg(feature = "devtools-probes")]
 pub mod camera_polygon_replay;
 pub mod virtual_camera_2d;
 mod script_host;
@@ -85,19 +87,31 @@ pub mod transaction;
 pub mod physics_material_2d;
 pub mod physics_material_3d;
 pub mod tilemap_physics;
+#[cfg(feature = "devtools-probes")]
 pub mod rigidbody_2d_interpolation_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod area_force_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod buoyancy_effector_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod relative_joint_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod surface_effector_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod constant_force_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod sprite_swap_replay;
+#[cfg(feature = "devtools-probes")]
 pub mod box_cast_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod capsule_cast_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod capsule_overlap_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod collider_distance_2d_probe;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod overlap_point_2d_probe;
+#[cfg(feature = "devtools-probes")]
 pub mod physics_read_2d_replay;
 
 mod raw_image;
@@ -126,9 +140,11 @@ pub use format::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D, Ser
 pub use hierarchy::{scene_preorder, selected_subtrees};
 pub use transaction::{NOOP_TRANSACTION_ID, reparent_local_preserving_world, validate_reparent};
 pub use transaction::bind_sprite_ik_target;
+#[cfg(feature = "ron-format")]
+pub use format::{load_scene_ron, save_scene_ron};
 pub use format::{
-    capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin, load_scene_ron,
-    restore_scene_snapshot, save_scene_bin, save_scene_ron, EntityRecord, PrefabAsset,
+    capture_scene_document, capture_scene_snapshot, instantiate_prefab, load_scene_bin,
+    restore_scene_snapshot, save_scene_bin, EntityRecord, PrefabAsset,
     CanvasRendererSettings, PhysicsMaterial2DPaths, PrefabOverride, SceneActive, SceneAsset, SceneLayer, SceneName, SceneStatic, SceneTag,
     SerializedFixedJoint2D, SerializedHingeJoint2D, SerializedLight2D, SerializedParticleSystem2D, SerializedShadowCaster2D, SerializedSpriteSkin2D,
     SerializedCompositeMember2D, SerializedFixedJoint3D, SerializedHingeJoint3D, SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef,
@@ -209,8 +225,12 @@ impl Plugin for SceneParticlePlugin3D {
     }
 }
 
+#[cfg(feature = "devtools-probes")]
 pub mod trail_evidence;
+#[cfg(feature = "devtools-probes")]
 pub mod particle_collision_evidence;
+#[cfg(feature = "devtools-probes")]
 pub mod particle_limit_velocity_evidence;
+#[cfg(feature = "devtools-probes")]
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

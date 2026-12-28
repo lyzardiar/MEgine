@@ -51,6 +51,7 @@ impl SpriteRigAssetIndex {
     }
 
     /// Read and validate the requested authoring file without reporting unrelated broken rigs.
+    #[cfg(feature = "ron-format")]
     pub fn load(&self, guid: AssetGuid, hint: &str) -> Result<SpriteRig2DAsset, SpriteRigError> {
         let source = self.resolve(guid, hint)?;
         SpriteRig2DAsset::load(&source.path).map_err(|error| match error {
@@ -62,10 +63,12 @@ impl SpriteRigAssetIndex {
 
 impl SpriteRig2DAsset {
     /// Decode an explicitly selected authoring file, including invalid drafts for Inspector repair.
+    #[cfg(feature = "ron-format")]
     pub fn read_draft(path: &Path) -> Result<Self, SpriteRigError> {
         Self::read_draft_snapshot(path).map(|(asset, _)| asset)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn read_draft_snapshot(path: &Path) -> Result<(Self, String), SpriteRigError> {
         let text = std::fs::read_to_string(path).map_err(|error| {
             if error.kind() == ErrorKind::NotFound { missing(None, &path.to_string_lossy()) } else { file_error(path, error) }
@@ -80,6 +83,7 @@ impl SpriteRig2DAsset {
     }
 
     /// Load a resolved path, accepting only legal rounding drift and canonicalizing empty slots in memory.
+    #[cfg(feature = "ron-format")]
     pub fn load(path: &Path) -> Result<Self, SpriteRigError> {
         let mut asset = Self::read_draft(path)?;
         asset.validate_structure()?;
@@ -89,6 +93,7 @@ impl SpriteRig2DAsset {
     }
 
     /// Create a new RON/sidecar pair inside the project asset mount, with a fresh GUID.
+    #[cfg(feature = "ron-format")]
     pub fn create(&self, project: &Path, relative: &str) -> Result<SpriteRigAssetSource, SpriteRigError> {
         self.validate()?;
         let (relative, path) = asset_path(project, relative)?;
@@ -109,14 +114,17 @@ impl SpriteRig2DAsset {
     }
 
     /// Save by identity, retaining every sidecar byte and the joint ID allocation history.
+    #[cfg(feature = "ron-format")]
     pub fn update(&self, project: &Path, hint: &str, guid: AssetGuid) -> Result<SpriteRigAssetSource, SpriteRigError> {
         self.update_snapshot(project, hint, guid, None).map(|(source, _)| source)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn update_checked(&self, project: &Path, hint: &str, guid: AssetGuid, expected: &str) -> Result<String, SpriteRigError> {
         self.update_snapshot(project, hint, guid, Some(expected)).map(|(_, text)| text)
     }
 
+    #[cfg(feature = "ron-format")]
     fn update_snapshot(&self, project: &Path, hint: &str, guid: AssetGuid, expected: Option<&str>) -> Result<(SpriteRigAssetSource, String), SpriteRigError> {
         // The baseline and allocation checks share the update lock with the atomic replacement.
         static UPDATES: parking_lot::Mutex<()> = parking_lot::const_mutex(());
@@ -189,6 +197,7 @@ fn read_identity(path: &Path, relative: &str, expected: Option<AssetGuid>, hint:
     Ok(meta)
 }
 
+#[cfg(feature = "ron-format")]
 fn pretty(value: &impl serde::Serialize, path: &Path) -> Result<String, SpriteRigError> {
     ron::ser::to_string_pretty(value, ron::ser::PrettyConfig::default()).map_err(|error| file_error(path, error))
 }

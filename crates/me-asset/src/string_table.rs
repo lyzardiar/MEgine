@@ -65,6 +65,7 @@ impl StringTableAsset {
         Ok(self.entries.last_mut().unwrap())
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn from_ron(text: &str) -> Result<Self, AssetError> {
         Ok(ron::from_str::<Self>(text.trim_start_matches('\u{feff}'))?.normalized()?)
     }
@@ -93,6 +94,7 @@ impl StringTableAsset {
         Ok(self)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn save(&self, path: &Path) -> Result<(), AssetError> {
         let text = ron::ser::to_string_pretty(&self.clone().normalized()?, ron::ser::PrettyConfig::default())?;
         crate::file::atomic_write(path, text.as_bytes())
@@ -193,13 +195,19 @@ impl StringTableIndex {
     }
 
     pub fn read(relative: &str, path: &Path) -> Result<StringTableSource, AssetError> {
-        let meta: AssetMeta = ron::from_str(fs::read_to_string(AssetMeta::sidecar_path(path))?.trim_start_matches('\u{feff}'))?;
+        let meta = AssetMeta::parse_bytes(&fs::read(AssetMeta::sidecar_path(path))?)?;
         if meta.schema_version != crate::meta::ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::StringTable || meta.guid.is_zero() {
             return Err(LocalizationImportError::InvalidSidecar(relative.into()).into());
         }
         let bytes = fs::read(path)?;
-        let table = if bytes.starts_with(b"MECOOK02") || bytes.starts_with(b"MECOOK2R") { StringTableAsset::from_cooked(&bytes)? }
-            else { StringTableAsset::from_ron(std::str::from_utf8(&bytes).map_err(envelope::corrupt)?)? };
+        let table = if bytes.starts_with(b"MECOOK02") || bytes.starts_with(b"MECOOK2R") {
+            StringTableAsset::from_cooked(&bytes)?
+        } else {
+            #[cfg(feature = "ron-format")]
+            { StringTableAsset::from_ron(std::str::from_utf8(&bytes).map_err(envelope::corrupt)?)? }
+            #[cfg(not(feature = "ron-format"))]
+            { return Err(AssetError::InvalidMeta("RON format support is disabled".into())); }
+        };
         Ok(StringTableSource { guid: meta.guid, path: relative.into(), table })
     }
 

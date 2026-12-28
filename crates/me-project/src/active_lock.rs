@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
 use crate::{BUILD_ID, ENGINE_VERSION, ProjectError, Result, cache_journal::{CacheJournal, CacheTxMode, CacheTxStage, now_ms}, cache_paths::*, unique_id};
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File, OpenOptions, TryLockError}, io::{self, Write}, path::{Path, PathBuf}, thread, time::Duration};
@@ -39,6 +40,7 @@ pub struct CacheLockConflict {
 pub struct SharedProjectLock { _session: Session, _sentinel: File }
 pub struct ExclusiveProjectLock { _session: Session, _sentinel: File }
 
+#[cfg(feature = "ron-format")]
 impl SharedProjectLock {
     pub fn acquire(root: &Path, role: ActiveRole, operation: &str) -> Result<Self> {
         let sentinel = open_sentinel(root, true)?.expect("created sentinel");
@@ -60,6 +62,7 @@ impl SharedProjectLock {
     }
 }
 
+#[cfg(feature = "ron-format")]
 impl ExclusiveProjectLock {
     pub fn acquire(root: &Path, role: ActiveRole, operation: &str, tx: Option<&str>) -> Result<Self> {
         let sentinel = open_sentinel(root, true)?.expect("created sentinel");
@@ -126,6 +129,7 @@ fn sessions(root: &Path, create: bool) -> Result<Option<PathBuf>> {
 
 struct Session { file: Option<File>, path: PathBuf }
 
+#[cfg(feature = "ron-format")]
 impl Session {
     fn new(root: &Path, role: ActiveRole, mode: LockMode, operation: &str, tx: Option<&str>) -> Result<Self> {
         let dir = sessions(root, true)?.expect("created session directory");
@@ -155,6 +159,7 @@ impl Drop for Session {
     }
 }
 
+#[cfg(feature = "ron-format")]
 fn scan_sessions(root: &Path, purge_stale: bool) -> Result<Vec<ActiveSessionRecord>> {
     let mut live = Vec::new();
     let Some(dir) = sessions(root, false)? else { return Ok(live); };
@@ -208,6 +213,7 @@ fn probe_sentinel(root: &Path) -> Result<CacheLockState> {
     })
 }
 
+#[cfg(feature = "ron-format")]
 pub fn probe_active_sessions(root: &Path) -> Result<(CacheLockState, Vec<ActiveSessionRecord>)> {
     use CacheLockState::*;
     let state = probe_sentinel(root)?;
@@ -220,6 +226,7 @@ fn is_delegated_worker(record: &ActiveSessionRecord) -> bool {
     record.role == ActiveRole::Cli && record.operation == "DelegatedCook" && record.transaction_id.is_some()
 }
 
+#[cfg(feature = "ron-format")]
 fn ensure_no_delegated_worker(root: &Path) -> Result<()> {
     if scan_sessions(root, false)?.iter().any(is_delegated_worker) {
         return Err(ProjectError::at("CacheInUse", root, "delegated Cook still holds its cache lease"));
@@ -229,6 +236,7 @@ fn ensure_no_delegated_worker(root: &Path) -> Result<()> {
 
 pub struct DelegatedProjectLock { _lease: Session }
 
+#[cfg(feature = "ron-format")]
 pub fn verify_delegated_lock_tx(root: &Path, token: &str) -> Result<DelegatedProjectLock> {
     let invalid = || ProjectError::at("CacheInUse", root, "no matching live Hub rebuild transaction");
     let (tx, pid) = token.split_once(':').filter(|(tx, _)| valid_tx_id(tx)).ok_or_else(invalid)?;

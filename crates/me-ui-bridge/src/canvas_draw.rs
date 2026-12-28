@@ -339,9 +339,13 @@ impl CanvasRuntime {
                 }
             }
             if world.get::<UiImage>(node.entity).is_none() && let Some(raw) = world.get::<me_scene::UiRawImage>(node.entity) {
+                #[cfg(feature = "ron-format")]
+                let raw_texture = crate::CanvasRawImageAssets::texture(world, node.entity);
+                #[cfg(not(feature = "ron-format"))]
+                let raw_texture = None;
                 let primitive = if raw.texture.is_empty() {
                     CanvasPrimitive::Solid { corner_radius: 0.0 }
-                } else if let Some(texture) = crate::CanvasRawImageAssets::texture(world, node.entity) {
+                } else if let Some(texture) = raw_texture {
                     let [x, y, w, h] = raw.preview_uv();
                     CanvasPrimitive::RawTexture { texture, uv: [x, 1.0 - (y + h), x + w, 1.0 - y] }
                 } else {

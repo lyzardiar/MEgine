@@ -593,11 +593,23 @@ fn read_page(path: &Path, page: &SpriteAtlasPage) -> Result<CookedTexture, Asset
     Ok(texture)
 }
 
+#[cfg(not(feature = "ron-format"))]
+fn read_ron<T: serde::de::DeserializeOwned>(_path: &Path) -> Result<T, AssetError> {
+    Err(AssetError::InvalidMeta("RON format support is disabled".into()))
+}
+
+#[cfg(not(feature = "ron-format"))]
+fn write_ron<T: Serialize>(_path: &Path, _value: &T) -> Result<(), AssetError> {
+    Err(AssetError::InvalidMeta("RON format support is disabled".into()))
+}
+
+#[cfg(feature = "ron-format")]
 fn read_ron<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, AssetError> {
     let text = std::fs::read_to_string(path)?;
     Ok(ron::from_str(text.trim_start_matches('\u{feff}'))?)
 }
 
+#[cfg(feature = "ron-format")]
 fn write_ron<T: Serialize>(path: &Path, value: &T) -> Result<(), AssetError> {
     crate::file::atomic_write(path, ron::to_string(value)?.as_bytes())
 }

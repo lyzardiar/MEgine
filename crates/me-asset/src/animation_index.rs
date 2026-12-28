@@ -44,8 +44,7 @@ impl AnimationAssetIndex {
             let sidecar = format!("{relative}.meta");
             let meta = vfs.read_shared_bytes(&sidecar).map_err(|error| error.to_string())
                 .and_then(|bytes| {
-                    let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-                    AssetMeta::parse(text, &relative, importer).map_err(|error| error.to_string())
+                    AssetMeta::parse_bytes_with_legacy(&bytes, &relative, importer).map_err(|error| error.to_string())
                 });
             match meta {
                 Ok(meta) => sources.entry(meta.guid).or_default().push(AnimationSource { path: PathBuf::from(&relative), relative, importer: meta.importer }),

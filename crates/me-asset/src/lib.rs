@@ -18,7 +18,7 @@ pub mod cooker;
 mod file;
 pub mod font;
 pub mod font_index;
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod font_fixture_builder;
 pub mod gltf_skin;
 pub mod thumbnail;
@@ -30,7 +30,9 @@ pub use model_index::{ModelAssetIndex, ModelSource};
 pub mod physics_material_2d;
 mod prefab_index;
 pub mod project_scan;
-pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError, create_prefab_asset};
+#[cfg(feature = "ron-format")]
+pub use prefab_index::create_prefab_asset;
+pub use prefab_index::{PrefabAssetIndex, PrefabAssetLocation, PrefabAssetMatch, PrefabIndexError};
 mod rule_tile;
 mod rule_tile_variant;
 mod script_index;
@@ -40,6 +42,7 @@ mod source_image;
 pub use source_image::{decode_source_image, source_image_dimensions};
 pub mod sprite_atlas;
 mod sprite_index;
+#[cfg(feature = "ron-format")]
 pub mod color_texture;
 pub mod sprite_rig;
 pub mod sprite_parts;
@@ -47,8 +50,12 @@ pub mod string_table;
 pub use sprite_parts::{SpritePart2D, SpritePartCategory2D, SpriteParts2DAsset, SpritePartsAssetIndex, SpriteSkeleton2DAsset};
 mod tile;
 
+#[cfg(feature = "gltf-import")]
+pub use cooker::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_gltf_mesh, cook_gltf_mesh_uncached};
+#[cfg(feature = "ron-format")]
+pub use cooker::import_sprite;
 pub use cooker::{
-    cook_glb_mesh, cook_glb_mesh_with_albedo, cook_gltf_mesh, cook_gltf_mesh_uncached, cook_sprite, decode_sprite_texture, decode_sprite_texture_at, cook_texture_rgba8, import_sprite, import_sprite_readonly,
+    cook_sprite, cook_sprite_with_key, cook_sprite_with_key_at, decode_sprite_texture, decode_sprite_texture_at, cook_texture_rgba8, import_sprite_readonly,
     decode_cooked_mesh_bytes, decode_cooked_texture_bytes, encode_cooked_mesh_bytes,
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
     CookedTextureFormat, CookedVertex, MipSlice,
@@ -56,12 +63,16 @@ pub use cooker::{
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use cooker::{cook_texture_bc5_normal, cook_texture_bc7};
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
-#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+#[cfg(all(not(any(target_arch = "wasm32", target_os = "android")), feature = "audio-decode"))]
 pub use cooker::audio::{cook_audio, cook_audio_portable, import_audio};
+#[cfg(feature = "audio-decode")]
+pub use cooker::audio::probe_audio_file;
 pub use cooker::audio::{AUDIO_SEEK_CHUNK_FRAMES, AudioClipHeader, AudioImportError, AudioPayloadCompression, AudioPayloadEncoding,
-    AudioProbe, AudioSeekPoint, AudioSourceFormat, CookedAudioClip, load_cooked_audio_header, probe_audio_file};
+    AudioProbe, AudioSeekPoint, AudioSourceFormat, CookedAudioClip, load_cooked_audio_header};
 pub use meta::{AudioImportSettings, AudioLoadType};
-pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, MAX_FONT_ASSET_BYTES, MAX_FONT_COLLECTION_FACES, import_font, is_font_asset};
+#[cfg(feature = "ron-format")]
+pub use font::import_font;
+pub use font::{FontImportError, FontImportSettings, FontOutlineKind, FontStyle, FontSummary, MAX_FONT_ASSET_BYTES, MAX_FONT_COLLECTION_FACES, is_font_asset};
 pub use font_index::{FontAssetIndex, FontAssetIssue, FontAssetSource, load_project_font_settings_from_vfs};
 pub use meta::{AssetDatabase, AssetMeta, ImporterKind, SpriteFilterMode, SpriteImportSettings, SpriteMode, SpriteRegion, SpriteSlice, TextureImportSettings};
 pub use rule_tile::{NeighborCondition, QuadTransform2D, RULE_NEIGHBOR_OFFSETS, RuleSymmetry, RuleTileAsset, RuleTileAssetSource, RuleTileMatch, RuleTileNeighbor, RuleTileShadow, RuleTileSpriteDependency, RuleTileSpriteRef, TilingRule};
@@ -90,10 +101,14 @@ pub enum AssetError {
     Io(#[from] std::io::Error),
     #[error("vfs error: {0}")]
     Vfs(#[from] me_platform::VfsError),
+    #[cfg(feature = "ron-format")]
     #[error("ron parse error: {0}")]
     Ron(#[from] ron::error::SpannedError),
+    #[cfg(feature = "ron-format")]
     #[error("ron serialize error: {0}")]
     RonSer(#[from] ron::Error),
+    #[error("invalid metadata: {0}")]
+    InvalidMeta(String),
     #[error("image decode error: {0}")]
     Image(#[from] image::ImageError),
     #[error("invalid Sprite: {0}")]

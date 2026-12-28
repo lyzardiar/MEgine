@@ -11,7 +11,7 @@ canvas-layout-replay = ["wgpu/noop"]
 
 [dependencies]
 me-base.workspace = true
-me-asset.workspace = true
+me-asset = { workspace = true, default-features = false }
 wgpu.workspace = true
 futures-channel = "0.3"
 bytemuck.workspace = true

@@ -99,10 +99,12 @@ impl TileAsset {
         path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase().ends_with(EXTENSION))
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn load(path: &Path) -> Result<Self, AssetError> {
         Self::parse(&std::fs::read_to_string(path)?)
     }
 
+    #[cfg(feature = "ron-format")]
     fn parse(text: &str) -> Result<Self, AssetError> {
         let tile: Self = ron::from_str(text.trim_start_matches('\u{feff}'))?;
         tile.validate()?;
@@ -130,6 +132,7 @@ impl TileAsset {
 
     /// Atomically write edited authoring data without touching the existing sidecar.
     /// Keep the original file bytes when the authored value is unchanged.
+    #[cfg(feature = "ron-format")]
     pub fn save(&self, path: &Path) -> Result<(), AssetError> {
         self.validate()?;
         check_edit_path(path)?;
@@ -139,6 +142,7 @@ impl TileAsset {
     }
 
     /// Restore validated authoring bytes captured by a draft or undo action.
+    #[cfg(feature = "ron-format")]
     pub fn restore_bytes(path: &Path, bytes: &[u8]) -> Result<(), AssetError> {
         check_edit_path(path)?;
         let text = std::str::from_utf8(bytes).map_err(|err| invalid(err.to_string()))?;
@@ -148,6 +152,7 @@ impl TileAsset {
 
     /// Creates an authored file and its sidecar in an existing project asset directory.
     /// Both destinations must be available. The asset is published after its sidecar.
+    #[cfg(feature = "ron-format")]
     pub fn create(&self, project: &Path, relative: &str) -> Result<TileAssetSource, AssetError> {
         let relative = path_hint(relative)?.filter(|path| Self::is_asset_path(Path::new(path))).ok_or_else(|| invalid("expected an assets/.../<Name>.tile.ron path"))?;
         let path = asset_destination(project, &relative)?;
@@ -511,12 +516,23 @@ fn tile_kind(importer: ImporterKind) -> (&'static str, fn(String) -> AssetError)
 #[derive(Deserialize)]
 struct SidecarIdentity { guid: AssetGuid }
 
+#[cfg(not(feature = "ron-format"))]
+fn read_sidecar_guid(_path: &Path) -> Option<AssetGuid> { None }
+
+#[cfg(not(feature = "ron-format"))]
+fn read_entry(path: PathBuf, relative: &str, importer: ImporterKind) -> TileEntry {
+    let _ = (path, relative);
+    TileEntry { guid: None, importer, source: Err(AssetError::InvalidMeta("RON format support is disabled".into())) }
+}
+
+#[cfg(feature = "ron-format")]
 fn read_sidecar_guid(path: &Path) -> Option<AssetGuid> {
     let text = std::fs::read_to_string(path).ok()?;
     let text = text.trim_start_matches('\u{feff}');
     ron::from_str::<SidecarIdentity>(text).ok().map(|identity| identity.guid).or_else(|| crate::meta::extract_legacy_guid(text))
 }
 
+#[cfg(feature = "ron-format")]
 fn read_entry(path: PathBuf, relative: &str, importer: ImporterKind) -> TileEntry {
     let (name, _) = tile_kind(importer);
     let mut guid = None;

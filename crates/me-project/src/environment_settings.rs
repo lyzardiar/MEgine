@@ -1,7 +1,9 @@
 //! Project-wide HDRI skybox and default `SceneEnvironment` settings for `.mscene.ron` projects.
 
 use serde::{Deserialize, Serialize};
-use std::{fs, io::ErrorKind, path::{Path, PathBuf}};
+#[cfg(feature = "ron-format")]
+use std::io::ErrorKind;
+use std::{fs, path::{Path, PathBuf}};
 
 pub const PROJECT_ENVIRONMENT_SETTINGS_REL_PATH: &str = "ProjectSettings/EnvironmentSettings.ron";
 pub const MAX_BACKGROUND_INTENSITY: f32 = 16.0;
@@ -78,6 +80,7 @@ impl Default for ProjectEnvironmentSettings {
 impl ProjectEnvironmentSettings {
     /// Load `ProjectSettings/EnvironmentSettings.ron` if present and valid.
     /// Returns `None` when missing, unreadable, malformed, or out of range.
+    #[cfg(feature = "ron-format")]
     pub fn load(project_root: &Path) -> Option<Self> {
         let path = project_root.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
         let text = match fs::read_to_string(&path) {
@@ -126,7 +129,7 @@ impl ProjectEnvironmentSettings {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
 

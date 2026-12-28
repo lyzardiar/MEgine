@@ -85,10 +85,12 @@ impl Default for MaterialAsset {
 }
 
 impl MaterialAsset {
+    #[cfg(feature = "ron-format")]
     pub fn from_ron(text: &str) -> Result<Self, AssetError> {
         Ok(ron::from_str(text)?)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn to_ron_pretty(&self) -> Result<String, AssetError> {
         Ok(ron::ser::to_string_pretty(
             self,

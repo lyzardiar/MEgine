@@ -3,8 +3,10 @@
 use me_base::Vec2;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+#[cfg(feature = "winit")]
 use winit::{error::EventLoopError, event_loop::EventLoop};
 
+#[cfg(feature = "winit")]
 pub fn build_touch_event_loop<T: 'static>() -> Result<EventLoop<T>, EventLoopError> {
     let mut builder = EventLoop::<T>::with_user_event();
     #[cfg(windows)]
@@ -34,7 +36,7 @@ pub fn build_touch_event_loop<T: 'static>() -> Result<EventLoop<T>, EventLoopErr
     builder.build()
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum KeyCode {
     A, B, C, D, E, F, G, H, I, J, K, L, M,
     N, O, P, Q, R, S, T, U, V, W, X, Y, Z,
@@ -47,7 +49,7 @@ pub enum KeyCode {
     Other(u32),
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum MouseButton {
     Left,
     Right,
@@ -70,6 +72,7 @@ pub struct Modifiers {
     pub super_key: bool,
 }
 
+#[cfg(feature = "winit")]
 impl Modifiers {
     pub fn from_winit(state: winit::keyboard::ModifiersState) -> Self {
         Self { shift: state.shift_key(), ctrl: state.control_key(), alt: state.alt_key(), super_key: state.super_key() }
@@ -213,6 +216,7 @@ impl InputState {
     }
 }
 
+#[cfg(feature = "winit")]
 impl KeyCode {
     pub fn from_winit(key: winit::keyboard::KeyCode) -> Self {
         use winit::keyboard::KeyCode as W;
@@ -293,6 +297,7 @@ impl KeyCode {
 mod tests {
     use super::*;
 
+    #[cfg(feature = "winit")]
     #[test]
     fn text_edit_and_navigation_keys_have_platform_mappings() {
         use winit::keyboard::KeyCode as W;

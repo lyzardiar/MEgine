@@ -2,12 +2,18 @@
 
 use me_platform::{GamepadButton, KeyCode, Modifiers, MouseButton};
 use crate::{CanvasWheelDelta, PointerAction};
+#[cfg(feature = "ron-format")]
 use serde::{Deserialize, Deserializer, de::{EnumAccess, IntoDeserializer, VariantAccess, Visitor}};
+#[cfg(feature = "ron-format")]
 use std::path::Path;
+#[cfg(feature = "ron-format")]
 mod actions;
+#[cfg(feature = "ron-format")]
 pub use actions::{ActionAcceptanceFrame, ActionCheckpoint, ActionObservation, load_action_acceptance, parse_action_acceptance};
+#[cfg(feature = "devtools-probes")]
 pub use crate::canvas_a11y::replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame};
 
+#[cfg(feature = "devtools-probes")]
 pub fn verify_scene_list_click(world: &mut me_ecs::World, point: [f32; 2], title: &str) -> Result<(), String> {
     let click = world.resource_scope(|world, mut runtime: me_ecs::Mut<crate::CanvasRuntime>| {
         runtime.layout_frame(world, me_ui::rect_layout::CanvasViewport::from_target(320, 180, 1.0));
@@ -53,6 +59,7 @@ pub enum ImeEvent {
     Disabled,
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 #[derive(Deserialize)]
 enum ScriptEvent {
     Resize(u32, u32),
@@ -79,9 +86,11 @@ enum ScriptEvent {
     A11y(CanvasA11yReplayEvent),
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 #[derive(Clone, Copy)]
 enum ScriptKey { Physical(KeyCode), ShiftTab }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 impl<'de> Deserialize<'de> for ScriptKey {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct KeyVisitor;
@@ -106,8 +115,10 @@ impl<'de> Deserialize<'de> for ScriptKey {
     }
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 struct VariantName<'a>(&'a str);
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 impl<'de> Deserialize<'de> for VariantName<'de> {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
         struct NameVisitor;
@@ -125,27 +136,33 @@ impl<'de> Deserialize<'de> for VariantName<'de> {
     }
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 #[derive(Deserialize)]
 enum ScriptButton { South, East, North, Start, DPadUp, DPadDown, DPadLeft, DPadRight }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 pub fn load_event_script(path: &Path) -> Result<Vec<Vec<CanvasEvent>>, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     parse_event_script(&source, path)
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 pub fn parse_event_script(source: &str, path: &Path) -> Result<Vec<Vec<CanvasEvent>>, String> {
     parse_frames(source, path, false).map(|frames| frames.into_iter().map(|frame| frame.input).collect())
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 pub fn load_a11y_event_script(path: &Path) -> Result<Vec<CanvasA11yReplayFrame>, String> {
     let source = std::fs::read_to_string(path).map_err(|err| format!("read Canvas event script {}: {err}", path.display()))?;
     parse_a11y_event_script(&source, path)
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 pub fn parse_a11y_event_script(source: &str, path: &Path) -> Result<Vec<CanvasA11yReplayFrame>, String> {
     parse_frames(source, path, true)
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 fn parse_frames(source: &str, path: &Path, a11y: bool) -> Result<Vec<CanvasA11yReplayFrame>, String> {
     let source = source.strip_prefix('\u{feff}').unwrap_or(source);
     let events: Vec<ScriptEvent> = ron::from_str(source).map_err(|err| format!("parse Canvas event script {} at {}", path.display(), err.span))?;
@@ -156,6 +173,7 @@ fn parse_frames(source: &str, path: &Path, a11y: bool) -> Result<Vec<CanvasA11yR
     }).collect()
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 impl ScriptEvent {
     fn append_to(self, frame: &mut CanvasA11yReplayFrame, a11y: bool) -> Result<(), &'static str> {
         let event = match self {
@@ -195,10 +213,12 @@ impl ScriptEvent {
     }
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 fn finite_pair(x: f32, y: f32) -> Result<[f32; 2], &'static str> {
     [x, y].into_iter().all(f32::is_finite).then_some([x, y]).ok_or("requires finite coordinates, wheel deltas and stick axes")
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 impl ScriptKey {
     fn event(self, phase: KeyPhase, frame: &mut Vec<CanvasEvent>) -> CanvasEvent {
         let (key, shift) = match self {
@@ -212,6 +232,7 @@ impl ScriptKey {
     }
 }
 
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 impl From<ScriptButton> for GamepadButton {
     fn from(button: ScriptButton) -> Self {
         match button {

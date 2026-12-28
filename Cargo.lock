@@ -2227,6 +2227,7 @@ dependencies = [
  "me-base",
  "ndk",
  "parking_lot",
+ "rkyv",
  "ron",
  "serde",
  "thiserror 2.0.21",

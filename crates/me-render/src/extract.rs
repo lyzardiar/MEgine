@@ -422,6 +422,7 @@ impl Default for SceneEnvironment {
 mod environment_tests {
     use super::SceneEnvironment;
 
+    #[cfg(feature = "ron-format")]
     #[test]
     fn legacy_sky_gain_is_used_only_for_absent_or_nonfinite_values() {
         let legacy = ron::to_string(&SceneEnvironment::default()).unwrap()
@@ -441,6 +442,7 @@ mod environment_tests {
         }
     }
 
+    #[cfg(feature = "ron-format")]
     #[test]
     fn scene_emissive_scale_defaults_to_one_and_preserves_normal_texture_layer() {
         let env = SceneEnvironment::default();

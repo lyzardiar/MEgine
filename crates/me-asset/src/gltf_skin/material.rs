@@ -1,7 +1,13 @@
 //! Resolve one PBR material for the primitives that this cooked mesh actually contains.
+#[cfg(feature = "gltf-import")]
 use super::Source;
+#[cfg(feature = "gltf-import")]
 use gltf::json::{self, validation::Checked::Valid};
-use std::{collections::HashMap, io::{Cursor, Read}, path::{Component, Path}, sync::{Arc, Mutex, OnceLock, Weak}};
+#[cfg(feature = "gltf-import")]
+use std::path::Component;
+use std::{collections::HashMap, io::Cursor, sync::{Arc, Mutex, OnceLock, Weak}};
+#[cfg(feature = "gltf-import")]
+use std::{io::Read, path::Path};
 
 const MAX_ENCODED: usize = 8 << 20;
 const MAX_EDGE: u32 = 4096;
@@ -41,10 +47,13 @@ impl ModelAlbedo {
         Ok(Self { digest, bytes, format })
     }
 
+    #[cfg(feature = "gltf-import")]
     pub(super) fn into_validated_bytes(self) -> Option<Vec<u8>> {
         self.decode().ok()?;
         Some(Arc::unwrap_or_clone(self.bytes))
     }
+
+    pub fn encoded_bytes(&self) -> &[u8] { self.bytes.as_slice() }
 
     pub fn decode(&self) -> Result<image::RgbaImage, String> {
         bounded_reader(self.bytes.as_slice(), self.format).decode().map(|img| img.into_rgba8()).map_err(|e| e.to_string())
@@ -83,12 +92,14 @@ impl Default for ModelMaterial {
     }
 }
 
+#[cfg(feature = "gltf-import")]
 impl ModelMaterial {
     fn fallback(reason: &str) -> Self {
         Self { name: "Neutral fallback".into(), metallic: 0.0, notes: vec![reason.into()], ..Self::default() }
     }
 }
 
+#[cfg(feature = "gltf-import")]
 impl Source {
     pub(super) fn material(&self, skin_index: u32) -> ModelMaterial {
         let root = self.document.as_json();
@@ -208,6 +219,7 @@ impl Source {
     }
 }
 
+#[cfg(feature = "gltf-import")]
 fn mean_metallic_roughness(img: &image::RgbaImage) -> (f32, f32) {
     let (w, h) = img.dimensions();
     let total = u64::from(w) * u64::from(h);
@@ -225,6 +237,7 @@ fn mean_metallic_roughness(img: &image::RgbaImage) -> (f32, f32) {
     ((g_sum as f64 / denom) as f32, (b_sum as f64 / denom) as f32)
 }
 
+#[cfg(feature = "gltf-import")]
 fn uri_bytes(directory: Option<&Path>, uri: &str) -> Result<Vec<u8>, String> {
     if uri.starts_with("data:") {
         let (prefix, encoded) = uri.split_once(',').ok_or("invalid image data URI")?;

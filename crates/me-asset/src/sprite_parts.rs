@@ -50,6 +50,7 @@ impl SpriteSkeleton2DAsset {
 
     pub fn is_asset_path(path: &Path) -> bool { has_extension(path, Self::EXTENSION) }
 
+    #[cfg(feature = "ron-format")]
     pub fn read_draft(path: &Path) -> Result<Self, AssetError> { read_asset(path) }
 
     pub fn validate(&self) -> Result<(), AssetError> {
@@ -64,6 +65,7 @@ impl SpriteParts2DAsset {
 
     pub fn is_asset_path(path: &Path) -> bool { has_extension(path, Self::EXTENSION) }
 
+    #[cfg(feature = "ron-format")]
     pub fn read_draft(path: &Path) -> Result<Self, AssetError> { read_asset(path) }
 
     pub fn category(&self, id: u32) -> Option<&SpritePartCategory2D> {
@@ -143,6 +145,7 @@ impl SpritePartsAssetIndex {
         Ok(index)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn load_skeleton(&self, guid: AssetGuid, hint: &str) -> Result<(&SpriteAssetSource, SpriteSkeleton2DAsset), AssetError> {
         let source = self.resolve(guid, hint, ImporterKind::SpriteSkeleton2D)?;
         let asset = SpriteSkeleton2DAsset::read_draft(&source.path)?;
@@ -150,6 +153,7 @@ impl SpritePartsAssetIndex {
         Ok((source, asset))
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn load_library(&self, guid: AssetGuid, hint: &str) -> Result<(&SpriteAssetSource, SpriteParts2DAsset), AssetError> {
         let source = self.resolve(guid, hint, ImporterKind::SpriteParts2D)?;
         let asset = SpriteParts2DAsset::read_draft(&source.path)?;
@@ -171,6 +175,7 @@ fn has_extension(path: &Path, extension: &str) -> bool {
     path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.to_ascii_lowercase().ends_with(extension))
 }
 
+#[cfg(feature = "ron-format")]
 fn read_asset<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T, AssetError> {
     let text = std::fs::read_to_string(path)?;
     ron::from_str(&text).map_err(|error| invalid(format!("{}: {error}", path.display())))

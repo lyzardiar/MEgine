@@ -6,13 +6,13 @@ use me_base::JointPose2D;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, fmt};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct Key2D<T> {
     pub tick: u32,
     pub value: T,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct BonePoseKey2D {
     pub tick: u32,
     pub translation: [f32; 2],
@@ -68,7 +68,7 @@ impl TrackProperty2D {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum TrackKind2D {
     SpriteFrame { keys: Vec<Key2D<SpriteFrameRef>> },
     ImageFrame { keys: Vec<Key2D<SpriteFrameRef>> },
@@ -129,7 +129,7 @@ fn linear() -> CurveInterpMode {
     CurveInterpMode::Linear
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct Track2D {
     pub slot: u32,
     pub kind: TrackKind2D,

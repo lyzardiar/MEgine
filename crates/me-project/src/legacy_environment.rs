@@ -108,7 +108,7 @@ impl LegacyEnvironment {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::{LegacyEnvironment, LegacyHdrSunExclusion};
 

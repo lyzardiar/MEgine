@@ -374,6 +374,6 @@ impl SubStateMachine2D {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 #[path = "sub_state_machine_2d_tests.rs"]
 mod tests;

@@ -83,12 +83,14 @@ pub struct ProjectManifest {
 fn schema_version() -> u32 { SCHEMA_VERSION }
 
 impl ProjectManifest {
+    #[cfg(feature = "ron-format")]
     pub fn from_ron_bytes(bytes: &[u8]) -> Result<Self> {
         let path = Path::new(PROJECT_FILE);
         let text = std::str::from_utf8(bytes).map_err(|error| ProjectError::at("InvalidManifest", path, error))?;
         Self::parse(text, path)
     }
 
+    #[cfg(feature = "ron-format")]
     fn parse(source: &str, path: &Path) -> Result<Self> {
         // Check the header first so future schemas keep their dedicated diagnostic.
         #[derive(Deserialize)]
@@ -136,11 +138,13 @@ pub struct SceneLocation {
 }
 
 impl Project {
+    #[cfg(feature = "ron-format")]
     pub fn open(path: &Path) -> Result<Self> {
         Self::open_with_manifest_source(path).map(|(project, _)| project)
     }
 
     /// Return the exact manifest revision parsed into this project.
+    #[cfg(feature = "ron-format")]
     pub fn open_with_manifest_source(path: &Path) -> Result<(Self, Vec<u8>)> {
         let dir = if path.file_name().is_some_and(|name| name.eq_ignore_ascii_case(PROJECT_FILE)) {
             path.parent().filter(|path| !path.as_os_str().is_empty()).unwrap_or(Path::new("."))
@@ -164,6 +168,7 @@ impl Project {
         Ok((Self { root, assets, manifest }, source.into_bytes()))
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn scene(&self, override_path: Option<&Path>, role: Role, nographics: bool) -> Result<SceneLocation> {
         if let Some(path) = override_path { return self.locate_scene(path, role, nographics, false); }
         let list = self.scene_list()?;
@@ -180,6 +185,7 @@ impl Project {
     }
 
     /// Resolve a renderer-backed Player launch, including offscreen capture.
+    #[cfg(feature = "ron-format")]
     pub fn player_scene(&self, override_path: Option<&Path>) -> Result<SceneLocation> {
         let startup = self.manifest.scenes.is_none().then(|| Path::new(&self.manifest.startup_scene));
         let legacy = override_path.or(startup).and_then(Path::extension).is_some_and(|extension| extension == "mscene");

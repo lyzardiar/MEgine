@@ -87,8 +87,11 @@ impl GameFrame {
             app.tick_edit_only();
         }
         prepare_script_view(&mut app, viewport, max_texture_side);
-        let replay_error = |error| BootFailure::new("PhysicsReadReplayFailed", "scene_restore", error);
+        let replay_error = |error: String| BootFailure::new("PhysicsReadReplayFailed", "scene_restore", error);
+        #[cfg(feature = "devtools-probes")]
         if physics_read_replay { me_scene::physics_read_2d_replay::prepare_startup(&mut app).map_err(replay_error)?; }
+        #[cfg(not(feature = "devtools-probes"))]
+        if physics_read_replay { return Err(replay_error("devtools-probes feature is disabled in this build".into())); }
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
         input_actions::begin(&mut app.world, &vfs).map_err(|error| {
             BootFailure::new("ScriptInitFailed", "scene_restore", error).asset(me_platform::action_model::INPUT_ACTIONS_PATH)
@@ -100,6 +103,7 @@ impl GameFrame {
                 failure.detail["script_entry"] = serde_json::json!(script_entry);
                 failure
             })?;
+            #[cfg(feature = "devtools-probes")]
             if physics_read_replay { me_scene::physics_read_2d_replay::apply_awake_request(&mut app); }
             me_scene::format::start_scene_timelines(&mut app.world);
             AnimationRuntime2D::begin(&mut app.world, animations);
@@ -291,8 +295,6 @@ fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {
         Err(me_platform::VfsError::NotFound(_)) => return Ok(ProjectFontSettings::legacy_default()),
         Err(error) => return Err(BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(path)),
     };
-    let text = std::str::from_utf8(&bytes)
-        .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(path))?;
-    ProjectFontSettings::from_ron(text)
+    ProjectFontSettings::from_bytes(&bytes)
         .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(path))
 }

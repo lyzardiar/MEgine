@@ -40,6 +40,7 @@ impl GraphicField for UiOutline {
     fn from_bits((enabled, color, width): Self::Bits) -> Self { Self { enabled, color: color.map(f32::from_bits), width: f32::from_bits(width) } }
 }
 
+#[cfg(feature = "ron-format")]
 fn read(value: &impl GraphicField) -> Result<Value, Error> {
     match Value::new(value) {
         Err(Error::NonFinite) => {
@@ -52,11 +53,22 @@ fn read(value: &impl GraphicField) -> Result<Value, Error> {
     }
 }
 
+#[cfg(not(feature = "ron-format"))]
+fn read(_value: &impl GraphicField) -> Result<Value, Error> {
+    Err(Error::InvalidValue("RON format disabled in this build".into()))
+}
+
+#[cfg(feature = "ron-format")]
 fn decode<T: GraphicField>(field: &Value) -> Result<T, Error> {
     if let Some(bits) = &field.historical_bits {
         return ron::from_str(bits).map(T::from_bits).map_err(|error| Error::InvalidValue(error.to_string()));
     }
     field.decode()
+}
+
+#[cfg(not(feature = "ron-format"))]
+fn decode<T: GraphicField>(_field: &Value) -> Result<T, Error> {
+    Err(Error::InvalidValue("RON format disabled in this build".into()))
 }
 
 macro_rules! effect {

@@ -113,7 +113,7 @@ impl BlendTree1D {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use crate::controller::AnimatorController;

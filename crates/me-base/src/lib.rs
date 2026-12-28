@@ -40,3 +40,6 @@ pub use reflect::{
 pub use script_hooks::{ScriptHook, is_reserved_animation_event_function};
 pub use sprite_geometry::{SpriteDrawMode, SpriteTileMode};
 pub use telemetry::{init_telemetry, new_profiler_frame};
+
+/// Shared 8-byte header magic for `rkyv`-encoded configuration and metadata blobs.
+pub const MEBIN_MAGIC: &[u8; 8] = b"MEBIN01\0";

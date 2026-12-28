@@ -1,6 +1,8 @@
 //! Author data and validation for v1 `*.anim2d.ron` clips.
 
-use super::events::{AnimationEventMarker2D, ClipEventDiagnostic2D, canonicalize_events, sanitize_events, validate_events};
+#[cfg(feature = "ron-format")]
+use super::events::canonicalize_events;
+use super::events::{AnimationEventMarker2D, ClipEventDiagnostic2D, sanitize_events, validate_events};
 use super::track::{TrackDiagnostic2D, Track2D, TrackSample2D};
 use me_base::AssetGuid;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
@@ -21,7 +23,7 @@ pub struct ControllerRef {
     pub path: String,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvDeserialize, RkyvSerialize)]
 pub struct SpriteFrameRef {
     pub sprite_guid: AssetGuid,
     #[serde(default)]
@@ -30,14 +32,14 @@ pub struct SpriteFrameRef {
     pub sprite_slice_id: u32,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, Archive, RkyvDeserialize, RkyvSerialize)]
 pub enum WrapMode2D {
     #[default]
     Once,
     Loop,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvDeserialize, RkyvSerialize)]
 #[serde(default)]
 pub struct AnimationClip2D {
     pub version: u32,
@@ -81,8 +83,11 @@ impl fmt::Display for ClipDiagnostic2D {
 
 #[derive(Debug)]
 pub enum ClipError2D {
+    #[cfg(feature = "ron-format")]
     Decode(ron::error::SpannedError),
+    #[cfg(feature = "ron-format")]
     Encode(ron::Error),
+    Binary(String),
     UnsupportedVersion(u32),
     InvalidTickRate(u32),
     InvalidDuration(u32),
@@ -93,8 +98,11 @@ pub enum ClipError2D {
 impl fmt::Display for ClipError2D {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            #[cfg(feature = "ron-format")]
             Self::Decode(err) => write!(f, "invalid 2D clip RON: {err}"),
+            #[cfg(feature = "ron-format")]
             Self::Encode(err) => write!(f, "could not encode 2D clip: {err}"),
+            Self::Binary(err) => write!(f, "invalid 2D clip binary: {err}"),
             Self::UnsupportedVersion(version) => write!(f, "unsupported 2D clip version {version}"),
             Self::InvalidTickRate(rate) => write!(f, "2D clip tick rate {rate} is outside 1..=240"),
             Self::InvalidDuration(ticks) => write!(f, "2D clip duration {ticks} is outside 1 tick to 1 hour"),
@@ -107,16 +115,53 @@ impl fmt::Display for ClipError2D {
 impl std::error::Error for ClipError2D {}
 
 impl AnimationClip2D {
+    pub fn encode_bin(&self) -> Result<Vec<u8>, ClipError2D> {
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self).map_err(|err| ClipError2D::Binary(err.to_string()))?;
+        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+        out.extend_from_slice(me_base::MEBIN_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    pub fn from_bytes(bytes: &[u8]) -> Result<(Self, Vec<ClipDiagnostic2D>), ClipError2D> {
+        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            let clip: Self = rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
+                .map_err(|err| ClipError2D::Binary(err.to_string()))?;
+            return clip.sanitize();
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            let source = std::str::from_utf8(bytes).map_err(|err| ClipError2D::Binary(err.to_string()))?;
+            return Self::from_ron(source);
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err(ClipError2D::Binary("RON format support is disabled; expected MEBIN01 binary 2D clip".into()))
+        }
+    }
+
     /// Decode author data, preserving valid tracks and the first 1024 valid events.
+    #[cfg(feature = "ron-format")]
     pub fn from_ron(source: &str) -> Result<(Self, Vec<ClipDiagnostic2D>), ClipError2D> {
-        let mut clip: Self = ron::from_str(source).map_err(ClipError2D::Decode)?;
-        clip.validate_header()?;
+        let clip: Self = ron::from_str(source).map_err(ClipError2D::Decode)?;
+        clip.sanitize()
+    }
+
+    fn sanitize(mut self) -> Result<(Self, Vec<ClipDiagnostic2D>), ClipError2D> {
+        self.validate_header()?;
 
         let mut seen = HashSet::new();
         let mut diagnostics = Vec::new();
         let mut track_index = 0;
-        clip.tracks.retain(|track| {
-            let diagnostic = track.diagnostic(track_index, clip.duration_ticks, &mut seen);
+        self.tracks.retain(|track| {
+            let diagnostic = track.diagnostic(track_index, self.duration_ticks, &mut seen);
             track_index += 1;
             if let Some(diagnostic) = diagnostic {
                 diagnostics.push(ClipDiagnostic2D::Track(diagnostic));
@@ -124,11 +169,12 @@ impl AnimationClip2D {
             }
             true
         });
-        diagnostics.extend(sanitize_events(&mut clip.events, clip.duration_ticks).into_iter().map(ClipDiagnostic2D::Event));
-        Ok((clip, diagnostics))
+        diagnostics.extend(sanitize_events(&mut self.events, self.duration_ticks).into_iter().map(ClipDiagnostic2D::Event));
+        Ok((self, diagnostics))
     }
 
     /// Author saves are strict. The caller can publish the resulting text atomically.
+    #[cfg(feature = "ron-format")]
     pub fn to_ron(&self) -> Result<String, ClipError2D> {
         self.validate()?;
         let mut normalized;

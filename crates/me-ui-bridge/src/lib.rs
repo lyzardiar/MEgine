@@ -6,11 +6,15 @@
 //! unification can NEVER leak `me-ecs` into `me-ui`.
 
 use bevy_ecs::prelude::*;
+#[cfg(feature = "agent-bridge")]
 use me_agent::{AgentError, AgentHost, PermissionLevel, ToolProvider, ToolSpec};
 use me_app::{App, Plugin};
 use me_ui::{UiPainter, UiRect, UiTree};
+#[cfg(feature = "agent-bridge")]
 use parking_lot::RwLock;
+#[cfg(feature = "agent-bridge")]
 use serde_json::{json, Value};
+#[cfg(feature = "agent-bridge")]
 use std::sync::Arc;
 
 mod canvas;
@@ -24,16 +28,17 @@ mod canvas_draw;
 mod canvas_image_alpha_hit;
 mod canvas_image_fill;
 mod canvas_inline_sprites;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_inline_sprite_replay;
 mod canvas_dropdown;
 mod canvas_slider;
 mod canvas_standard_controls;
 mod canvas_text_links;
+#[cfg(feature = "devtools-probes")]
 mod canvas_text_links_verify;
 pub mod canvas_toggle;
 pub mod canvas_sprite_swap;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_sprite_swap_probe;
 pub use canvas_dropdown::OpenDropdownState;
 mod canvas_focus;
@@ -42,17 +47,20 @@ mod canvas_fit_scroll;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod scene_sprite_warmup;
 pub mod canvas_replay;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_multi_touch_replay;
 mod canvas_touch_input;
 pub use canvas_touch_input::{CanvasGameTouches, CanvasTouchEvent, CanvasTouchInput, CanvasTouchKey, CanvasTouchPhase, begin_game_touches, cancel_game_touches, publish_game_touch};
+#[cfg(feature = "devtools-probes")]
 pub mod canvas_event_trigger_replay;
+#[cfg(feature = "devtools-probes")]
 pub mod canvas_virtual_list_replay;
 pub mod input_actions;
 #[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]
 pub mod canvas_alpha_hit_replay;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_pixel_snap_replay;
+#[cfg(feature = "devtools-probes")]
 pub mod canvas_replay_trace;
 mod canvas_focus_geometry;
 mod canvas_input;
@@ -95,15 +103,17 @@ pub use canvas_screen::{CanvasScreenCamera, CanvasScreenPlan, CanvasScreenPresen
 mod canvas_drag_drop;
 pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
 pub use canvas_input::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, TooltipInputBoundary};
+#[cfg(feature = "devtools-probes")]
 pub mod canvas_stack_probe;
 #[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]
 pub mod line_renderer_2d_evidence;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod virtual_camera_2d_replay;
+#[cfg(feature = "devtools-probes")]
 pub mod canvas_aspect_ratio_probe;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_rect_mask_softness_probe;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "devtools-probes"))]
 pub mod canvas_text_overflow_report;
 #[cfg(test)]
 mod canvas_screen_tests;
@@ -117,11 +127,14 @@ pub use canvas_actions::CanvasClick;
 pub use canvas_text_links::{CanvasLinkCancel, CanvasLinkCancelReason, CanvasLinkClick, CanvasRichTextPaint};
 mod canvas_raycast_replay;
 pub use canvas_raycast_replay::verify_canvas_raycast_all;
+#[cfg(feature = "devtools-probes")]
 pub use canvas_text_links_verify::verify_canvas_text_links;
 pub use canvas_content_fit::{CanvasAspectFitIssue, CanvasAspectFitStatus, CanvasLayoutAxis, CanvasLayoutAxisSource, CanvasTextIntrinsic, ContentFitIssue, ContentFitIssueKind};
 pub use canvas_controls::{CanvasControlDiagnostic, CanvasControlIssue};
 pub use canvas_image_alpha_hit::{CanvasImageAlphaHitFailure, CanvasImageAlphaHitProbe, CanvasImageAlphaSourceIssue};
+#[cfg(feature = "ron-format")]
 mod canvas_raw_image;
+#[cfg(feature = "ron-format")]
 pub use canvas_raw_image::CanvasRawImageAssets;
 pub use canvas_draw::{CanvasDrawCommand, CanvasPrimitive, CanvasSprite, evaluate_image_gradient};
 pub use canvas_mask::{CanvasImageAlphaSnapshot, CanvasImageAlphaUnavailable, CanvasMaskAssets, CanvasMaskObservation, CanvasMaskSampler};
@@ -215,10 +228,12 @@ impl UiAutomationSnapshot {
 }
 
 /// Registers `ui.*` automation tools into `me-agent` backed by `me-ui`'s AccessKit snapshot.
+#[cfg(feature = "agent-bridge")]
 pub struct UiAutomationToolProvider {
     pub snapshot: Arc<RwLock<UiAutomationSnapshot>>,
 }
 
+#[cfg(feature = "agent-bridge")]
 impl ToolProvider for UiAutomationToolProvider {
     fn namespace(&self) -> &str {
         "ui"
@@ -278,7 +293,7 @@ impl ToolProvider for UiAutomationToolProvider {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "agent-bridge"))]
 mod tests {
     use super::*;
     use me_agent::{AgentKernel, AgentSandboxConfig};

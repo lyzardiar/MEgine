@@ -15,9 +15,9 @@ pub use events::{AnimationEventMarker2D, AnimationEventParam2D, ClipEventDiagnos
 pub use playback::{AnimatorClock2D, AnimatorError2D, AnimatorFrame2D, AnimatorStepPolicy2D, ClipTiming2D, FixedClock2D};
 pub use track::{BonePoseKey2D, Key2D, Track2D, TrackDiagnostic2D, TrackError2D, TrackKind2D, TrackProperty2D, TrackSample2D, TrackValue2D, shortest_angle_delta_deg};
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod event_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod blend_tests;

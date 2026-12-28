@@ -6,13 +6,19 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-2 platform abstraction: input/IME state, multi-window descriptors, and overlay VFS (physically zero ECS dependency)"
 
+[features]
+default = ["ron-format", "winit"]
+ron-format = ["dep:ron"]
+winit = ["dep:winit"]
+
 [dependencies]
 me-base.workspace = true
-winit.workspace = true
+winit = { workspace = true, optional = true }
 parking_lot.workspace = true
+rkyv.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
-ron.workspace = true
+ron = { workspace = true, optional = true }
 serde.workspace = true
 
 [target.'cfg(target_os = "android")'.dependencies]

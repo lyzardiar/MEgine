@@ -1,6 +1,8 @@
 //! Scene archive loading from the same project mount used by the runtime.
 
-use crate::format::{SceneAsset, SceneFormatError, decode_scene_bin, decode_scene_ron, try_restore_scene_snapshot};
+#[cfg(feature = "ron-format")]
+use crate::format::decode_scene_ron;
+use crate::format::{SceneAsset, SceneFormatError, decode_scene_bin, try_restore_scene_snapshot};
 use me_ecs::{Entity, World};
 use me_platform::vfs::{Vfs, VfsError};
 use std::collections::HashMap;
@@ -22,8 +24,15 @@ pub fn load_scene_from_vfs(vfs: &Vfs, path: &str) -> Result<SceneAsset, SceneVfs
     let result = if path.ends_with(".mscene.bin") {
         decode_scene_bin(&bytes)
     } else if path.ends_with(".mscene.ron") {
-        std::str::from_utf8(&bytes).map_err(|error| SceneFormatError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
-            .and_then(decode_scene_ron)
+        #[cfg(feature = "ron-format")]
+        {
+            std::str::from_utf8(&bytes).map_err(|error| SceneFormatError::Io(std::io::Error::new(std::io::ErrorKind::InvalidData, error)))
+                .and_then(decode_scene_ron)
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err(SceneFormatError::Binary("RON scene format support is disabled; expected .mscene.bin".into()))
+        }
     } else {
         return Err(SceneVfsError::Extension(path.into()));
     };
@@ -45,7 +54,7 @@ pub fn restore_scene_from_vfs(world: &mut World, vfs: &Vfs, path: &str) -> Resul
     Ok(entities)
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use crate::{SceneName, UiText, format::encode_scene_bin};

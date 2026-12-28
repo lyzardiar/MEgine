@@ -1,26 +1,36 @@
 //! glTF mesh, skin and animation cooking in right-handed, Y-up bind space.
 
-use crate::cooker::{CookedMesh, cook_gltf_geometry};
+#[cfg(feature = "gltf-import")]
+use crate::cooker::cook_gltf_geometry;
+use crate::cooker::CookedMesh;
 use crate::AssetError;
 use bytemuck::{Pod, Zeroable};
+#[cfg(feature = "gltf-import")]
 use gltf::mesh::Semantic;
 use rkyv::{Archive, Deserialize, Serialize};
+#[cfg(feature = "gltf-import")]
 use std::path::Path;
 
+#[cfg(feature = "gltf-import")]
 mod accessors;
+#[cfg(feature = "gltf-import")]
 mod animation;
+#[cfg(feature = "gltf-import")]
 mod cache;
 mod material;
 pub use material::{ModelAlbedo, ModelMaterial};
+#[cfg(feature = "gltf-import")]
 mod skeleton;
-#[cfg(test)]
+#[cfg(all(test, feature = "gltf-import"))]
 mod tests;
 
+#[cfg(feature = "gltf-import")]
 pub use cache::{cached_cook_gltf_model, reimport_gltf_model};
-#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 pub use cache::cold::{PreparedStaticModel, StaticModelCache};
 
 /// Read authoring material slots without decoding texture images or loading mesh buffers.
+#[cfg(feature = "gltf-import")]
 pub fn gltf_material_summaries(path: &Path) -> Result<Vec<GltfMaterialSummary>, AssetError> {
     let source = gltf::Gltf::from_slice(&std::fs::read(path)?).map_err(|error| AssetError::Gltf(error.to_string()))?;
     Ok(source.document.materials().enumerate().map(|(index, material)| {
@@ -176,27 +186,75 @@ impl SkinDiagnosticLocation {
     }
 }
 
+/// Self-contained precompiled glTF model payload for zero-`gltf` Web runtimes.
+#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
+pub struct PrecompiledGltfModel {
+    pub model: CookedGltfModel,
+    pub albedo_bytes: Option<Vec<u8>>,
+}
+
+impl PrecompiledGltfModel {
+    pub fn encode_bin(&self) -> Result<Vec<u8>, AssetError> {
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .map_err(|err| AssetError::CorruptCooked(err.to_string()))?;
+        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+        out.extend_from_slice(me_base::MEBIN_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    pub fn decode_bin(bytes: &[u8]) -> Result<CookedGltfModel, AssetError> {
+        let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) else {
+            return Err(AssetError::CorruptCooked("missing MEBIN01 header for precompiled model".into()));
+        };
+        let mut aligned = rkyv::util::AlignedVec::<16>::new();
+        let payload = if payload.as_ptr().align_offset(16) == 0 {
+            payload
+        } else {
+            aligned.extend_from_slice(payload);
+            aligned.as_slice()
+        };
+        let mut bundle: Self = rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
+            .map_err(|err| AssetError::CorruptCooked(err.to_string()))?;
+        if !valid_mesh(&bundle.model.mesh) {
+            return Err(AssetError::CorruptCooked("invalid precompiled model geometry or bounds".into()));
+        }
+        if let Some(encoded) = bundle.albedo_bytes.take() {
+            match ModelAlbedo::from_encoded(encoded) {
+                Ok(albedo) => bundle.model.material.albedo = Some(albedo),
+                Err(error) => bundle.model.material.notes.push(format!("Base map unavailable: {error}. Using the base-color factor.")),
+            }
+        }
+        Ok(bundle.model)
+    }
+}
+
 /// Cook the given skin and its bound meshes. A static document uses skin index 0.
 /// Invalid skins still return the available static geometry in mesh bind space.
+#[cfg(feature = "gltf-import")]
 pub fn cook_gltf_model(path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
     Source::read(path)?.1.cook(skin_index)
 }
 
 /// Check the container and its dependency boundaries before packaging a browser model.
+#[cfg(feature = "gltf-import")]
 pub fn validate_glb_model_bytes(bytes: &[u8]) -> Result<(), AssetError> {
     standalone_glb(bytes).map(|_| ())
 }
 
 /// Cook a self-contained binary model from a mounted package.
+#[cfg(feature = "gltf-import")]
 pub fn cook_glb_model_bytes(bytes: &[u8], skin_index: u32) -> Result<CookedGltfModel, AssetError> {
     Source::from_gltf(standalone_glb(bytes)?, None)?.cook(skin_index)
 }
 
+#[cfg(feature = "gltf-import")]
 fn parse_gltf(bytes: &[u8]) -> Result<gltf::Gltf, AssetError> {
     // Validate references where consumed so a malformed skin can still return a static mesh.
     gltf::Gltf::from_slice_without_validation(bytes).map_err(|error| AssetError::Gltf(error.to_string()))
 }
 
+#[cfg(feature = "gltf-import")]
 fn standalone_glb(bytes: &[u8]) -> Result<gltf::Gltf, AssetError> {
     if !bytes.starts_with(b"glTF") { return Err(AssetError::Gltf("expected a self-contained binary .glb model".into())); }
     let gltf = parse_gltf(bytes)?;
@@ -209,17 +267,20 @@ fn standalone_glb(bytes: &[u8]) -> Result<gltf::Gltf, AssetError> {
     Ok(gltf)
 }
 
+#[cfg(feature = "gltf-import")]
 struct Source {
     directory: Option<std::path::PathBuf>,
     document: gltf::Document,
     buffers: Vec<gltf::buffer::Data>,
 }
 
+#[cfg(feature = "gltf-import")]
 pub(crate) fn static_albedo(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Option<Vec<u8>> {
     let source = Source { directory: None, document, buffers };
     source.material(0).albedo?.into_validated_bytes()
 }
 
+#[cfg(feature = "gltf-import")]
 impl Source {
     fn read(path: &Path) -> Result<(Vec<u8>, Self), AssetError> {
         let bytes = std::fs::read(path)?;
@@ -402,6 +463,7 @@ impl Source {
     }
 }
 
+#[cfg(feature = "gltf-import")]
 fn warn_once(warnings: &mut Vec<SkinDiagnostic>, diagnostic: SkinDiagnostic) {
     if warnings.iter().all(|existing| existing.code != diagnostic.code) {
         warnings.push(diagnostic);

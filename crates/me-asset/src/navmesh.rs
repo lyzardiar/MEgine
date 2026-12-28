@@ -7,7 +7,9 @@ use me_platform::{Vfs, VfsError};
 use std::{collections::{BTreeMap, HashMap}, fs, io, path::{Path, PathBuf}, sync::Arc};
 
 mod publish;
-pub use publish::{NavMeshPublishError, default_navmesh_path, publish_navmesh, publish_navmesh_revision, repair_navmesh};
+#[cfg(feature = "ron-format")]
+pub use publish::{NavMeshPublishError, publish_navmesh, publish_navmesh_revision, repair_navmesh};
+pub use publish::default_navmesh_path;
 
 pub const NAVMESH_SUFFIX: &str = ".navmesh.bin";
 
@@ -133,8 +135,7 @@ impl NavMeshAssetIndex {
 fn duplicate(guid: AssetGuid) -> NavMeshAssetError { NavMeshAssetError::CorruptNavMesh(format!("duplicate NavMesh3D AssetGuid {guid}")) }
 
 fn parse_meta(path: &str, bytes: &[u8]) -> Result<AssetMeta, NavMeshAssetError> {
-    let text = std::str::from_utf8(bytes).map_err(|error| NavMeshAssetError::CorruptNavMesh(format!("{path}.meta: {error}")))?;
-    let meta: AssetMeta = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| NavMeshAssetError::CorruptNavMesh(format!("{path}.meta: {error}")))?;
+    let meta = AssetMeta::parse_bytes(bytes).map_err(|error| NavMeshAssetError::CorruptNavMesh(format!("{path}.meta: {error}")))?;
     if meta.guid.is_zero() || meta.importer != ImporterKind::NavMesh3D || meta.schema_version != crate::meta::ASSET_META_SCHEMA_VERSION {
         return Err(NavMeshAssetError::CorruptNavMesh(format!("{path}.meta: expected NavMesh3D schema 2 and nonzero GUID")));
     }

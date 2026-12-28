@@ -128,7 +128,7 @@ impl BlendTree2DDirectional {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use crate::AnimatorController;

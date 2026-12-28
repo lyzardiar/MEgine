@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
 //! Project language configuration and the isolated runtime preference.
 
 use me_base::AssetGuid;
@@ -74,6 +75,7 @@ fn normalize_list(values: Vec<String>) -> Result<Vec<String>, String> {
     Ok(normalized)
 }
 
+#[cfg(feature = "ron-format")]
 impl ProjectLocalizationSettings {
     pub fn load(project: &Path) -> Result<Self, String> {
         match fs::read_to_string(project.join(PROJECT_LOCALIZATION_REL_PATH)) {
@@ -119,6 +121,7 @@ impl ProjectLocalizationSettings {
     }
 }
 
+#[cfg(feature = "ron-format")]
 pub fn save_user_locale(writable_root: &Path, tag: &str) -> Result<(), String> {
     let preference = UserLocale { locale: normalize_locale_tag(tag)? };
     write_user_locale(writable_root, &preference).map_err(|error| error.to_string())
@@ -142,6 +145,7 @@ fn read_user_locale(root: &Path) -> io::Result<String> {
     fs::read_to_string(path)
 }
 
+#[cfg(feature = "ron-format")]
 fn write_user_locale(root: &Path, preference: &UserLocale) -> io::Result<()> {
     fs::create_dir_all(root)?;
     #[cfg(any(unix, windows))]
@@ -166,6 +170,7 @@ fn write_user_locale(root: &Path, preference: &UserLocale) -> io::Result<()> {
     crate::atomic_ron(&path, preference, true).map_err(io::Error::other)
 }
 
+#[cfg(feature = "ron-format")]
 fn write_pretty(path: &Path, value: &impl Serialize) -> Result<(), String> {
     let folder = path.parent().ok_or_else(|| "Missing localization directory".to_owned())?;
     fs::create_dir_all(folder).map_err(|error| error.to_string())?;
@@ -183,7 +188,7 @@ fn check_cycle<'a>(chains: &'a BTreeMap<String, Vec<String>>, tag: &'a str, visi
     Ok(())
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
 

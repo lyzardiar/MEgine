@@ -1,10 +1,19 @@
-use super::{RegisteredPrefabSource, index_state, invalid_state, io_state, read_base, resolved_state, version_state};
-use crate::{PrefabAsset, PrefabSourceRef, PrefabSourceState, prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument, PrefabVariantError, PrefabVariantKeys}};
+#[cfg(feature = "ron-format")]
+use super::{index_state, invalid_state, io_state, read_base, resolved_state, version_state};
+use super::RegisteredPrefabSource;
+use crate::{PrefabAsset, PrefabSourceRef, PrefabSourceState, prefab_variant::{PrefabVariantDocument, PrefabVariantKeys}};
+#[cfg(feature = "ron-format")]
+use crate::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantError};
 use me_asset::{PrefabAssetIndex, PrefabAssetLocation};
+#[cfg(feature = "ron-format")]
 use ron::value::RawValue;
+#[cfg(feature = "ron-format")]
 use serde::{Deserialize, Deserializer, de::{IgnoredAny, MapAccess, Visitor}};
-use std::{collections::HashSet, io, path::Path};
+#[cfg(feature = "ron-format")]
+use std::collections::HashSet;
+use std::{io, path::Path};
 
+#[cfg(feature = "ron-format")]
 #[derive(Deserialize)]
 pub(crate) struct Header {
     pub schema_version: u32,
@@ -12,11 +21,13 @@ pub(crate) struct Header {
     pub base: Option<Box<RawValue>>,
 }
 
+#[cfg(feature = "ron-format")]
 fn present_base<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<Box<RawValue>>, D::Error> {
     Box::<RawValue>::deserialize(deserializer).map(Some)
 }
 
 /// Recover an already encountered discriminator for diagnostics when later RON is truncated.
+#[cfg(feature = "ron-format")]
 pub(super) fn corrupt_variant_base(text: &str) -> Option<PrefabSourceRef> {
     struct Probe<'a>(&'a mut Option<PrefabSourceRef>);
     impl<'de> Visitor<'de> for Probe<'_> {
@@ -91,6 +102,7 @@ pub struct PrefabVariantSourceIssue {
     pub failure: PrefabVariantSourceFailure,
 }
 
+#[cfg(feature = "ron-format")]
 pub(super) fn failed_variant(variant: PrefabSourceRef, base: PrefabSourceRef, failure: PrefabVariantSourceFailure) -> RegisteredPrefabSource {
     let issue = PrefabVariantSourceIssue { variant, base, failure };
     let state = match &issue.failure {
@@ -100,6 +112,7 @@ pub(super) fn failed_variant(variant: PrefabSourceRef, base: PrefabSourceRef, fa
     RegisteredPrefabSource { state, template: None, variant: None, variant_issue: Some(issue), nested: None, nested_issue: None }
 }
 
+#[cfg(feature = "ron-format")]
 pub(super) fn read_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source: &PrefabAssetLocation, version: u32, base: &RawValue) -> RegisteredPrefabSource {
     let base = base.into_rust::<PrefabSourceRef>();
     let identity = PrefabSourceRef::from(source);
@@ -114,15 +127,18 @@ pub(super) fn read_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef
     }
 }
 
+#[cfg(feature = "ron-format")]
 enum ResolveVariantFailure {
     Variant(PrefabVariantSourceFailure),
     Nested(super::nested::NestedPrefabIssue),
 }
 
+#[cfg(feature = "ron-format")]
 impl From<PrefabVariantSourceFailure> for ResolveVariantFailure {
     fn from(failure: PrefabVariantSourceFailure) -> Self { Self::Variant(failure) }
 }
 
+#[cfg(feature = "ron-format")]
 fn resolve_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source: &PrefabAssetLocation, version: u32, base: Result<PrefabSourceRef, ron::error::SpannedError>) -> Result<(RegisteredPrefabVariant, PrefabAsset), ResolveVariantFailure> {
     use PrefabVariantSourceFailure::{Base, Direct, PrefabVariantCycle, PrefabVariantParentNotBase};
     index.resolve_strict(requested.guid, &requested.path).map_err(|error| Direct(index_state(error)))?;
@@ -166,10 +182,12 @@ fn resolve_variant(index: &PrefabAssetIndex, requested: &PrefabSourceRef, source
     }, materialized.template))
 }
 
+#[cfg(feature = "ron-format")]
 fn revision_text(revision: &(Vec<u8>, Vec<u8>)) -> Result<&str, PrefabSourceState> {
     std::str::from_utf8(&revision.0).map(|text| text.trim_start_matches('\u{feff}')).map_err(invalid_state)
 }
 
+#[cfg(feature = "ron-format")]
 fn has_cycle(index: &PrefabAssetIndex, source: &PrefabAssetLocation, base: &PrefabAssetLocation, next: &RawValue) -> bool {
     let mut visited = HashSet::from([source.relative.as_str(), base.relative.as_str()]);
     let mut next = next.into_rust::<PrefabSourceRef>();

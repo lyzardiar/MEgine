@@ -17,6 +17,7 @@ use super::input_actions::evaluator;
 use super::{BootFailure, Runner, Tick, capture, function, gpu, js};
 
 const CAPTURE_RGBA: &str = "__MENGINE_CAPTURE_RGBA8__";
+#[cfg(feature = "png-capture")]
 const CAPTURE_PNG: &str = "__MENGINE_CAPTURE_PNG__";
 const ADVANCE: &str = "__MENGINE_ADVANCE_FRAMES__";
 const FIRST_FRAME: &str = "__MENGINE_FIRST_FRAME_METRICS__";
@@ -37,20 +38,25 @@ pub(super) fn install(player: &Rc<RefCell<Runner>>) -> Result<(), JsValue> {
         let runner = weak.upgrade();
         future_to_promise(async move { capture::rgba(runner.ok_or_else(not_running)?).await })
     });
-    let weak = Rc::downgrade(player);
-    let png = Closure::<dyn FnMut() -> Promise>::new(move || {
-        let runner = weak.upgrade();
-        future_to_promise(async move { capture::png(runner.ok_or_else(not_running)?).await })
-    });
+    #[cfg(feature = "png-capture")]
+    let png = {
+        let weak = Rc::downgrade(player);
+        Closure::<dyn FnMut() -> Promise>::new(move || {
+            let runner = weak.upgrade();
+            future_to_promise(async move { capture::png(runner.ok_or_else(not_running)?).await })
+        })
+    };
     let weak = Rc::downgrade(player);
     let advance = Closure::<dyn FnMut(f64) -> Promise>::new(move |count| {
         let runner = weak.upgrade();
         future_to_promise(async move { advance_frames(runner.ok_or_else(not_running)?, count).await })
     });
     define(window.as_ref(), CAPTURE_RGBA, &rgba.into_js_value())?;
+    #[cfg(feature = "png-capture")]
     define(window.as_ref(), CAPTURE_PNG, &png.into_js_value())?;
     define(window.as_ref(), ADVANCE, &advance.into_js_value())?;
     define(window.as_ref(), FIRST_FRAME, &freeze(&js(&player.borrow().report["canvas_font_first_frame"])))?;
+    #[cfg(feature = "devtools-probes")]
     if player.borrow().options.physics_read_replay {
         let weak = Rc::downgrade(player);
         let mut ran = false;

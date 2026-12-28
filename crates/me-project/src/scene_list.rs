@@ -1,3 +1,4 @@
+#![cfg_attr(not(feature = "ron-format"), allow(dead_code, unused_imports))]
 use crate::{Project, ProjectError, Result, asset_entry_visible, contained_file, relative_path};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
@@ -109,6 +110,7 @@ impl RuntimeSceneCatalog {
         Err(ProjectError::new(code, format!("{address:?}")))
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn from_build(project: &Project) -> Result<Option<Self>> {
         let path = project.root.join("build-manifest.ron");
         let text = match fs::read_to_string(&path) {
@@ -119,6 +121,7 @@ impl RuntimeSceneCatalog {
         Self::parse_build(project, &text).map_err(|error| ProjectError::at("InvalidBuildManifest", &path, error))
     }
 
+    #[cfg(feature = "ron-format")]
     fn parse_build(project: &Project, text: &str) -> Result<Option<Self>> {
         #[derive(Deserialize)]
         struct BuildScenes { startup_scene: String, #[serde(default)] scenes: Vec<BuiltSceneEntry> }
@@ -153,6 +156,7 @@ impl RuntimeSceneCatalog {
     }
 }
 
+#[cfg(feature = "ron-format")]
 impl Project {
     pub fn scene_choices(&self) -> Result<Vec<ProjectSceneEntry>> {
         let mut entries = Vec::new();
@@ -246,6 +250,7 @@ fn checked_file(project: &Project, path: &Path) -> Result<Option<PathBuf>> {
     }
 }
 
+#[cfg(feature = "ron-format")]
 fn scene_meta(project: &Project, path: &Path) -> Result<Option<AssetGuid>> {
     #[derive(Deserialize)]
     enum Importer { Scene, #[serde(other)] Other }
@@ -258,6 +263,7 @@ fn scene_meta(project: &Project, path: &Path) -> Result<Option<AssetGuid>> {
         .filter(|meta| matches!(meta.importer, Importer::Scene) && !meta.guid.is_zero()).map(|meta| meta.guid))
 }
 
+#[cfg(feature = "ron-format")]
 fn scan_scenes(project: &Project, root: &Path) -> Result<BTreeMap<AssetGuid, Vec<PathBuf>>> {
     let mut found = BTreeMap::new();
     let mut dirs = vec![root.to_path_buf()];

@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum ImporterKind {
     #[default]
     Raw,
@@ -47,7 +47,7 @@ pub enum AudioLoadType {
     Streaming,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[serde(default)]
 pub struct AudioImportSettings {
     pub load_type: AudioLoadType,
@@ -72,7 +72,7 @@ impl AudioImportSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct TextureImportSettings {
     pub srgb: bool,
     pub normal_map: bool,
@@ -94,21 +94,21 @@ impl Default for TextureImportSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum SpriteFilterMode {
     #[default]
     Linear,
     Nearest,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum SpriteMode {
     #[default]
     Single,
     Multiple,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct SpriteSlice {
     pub id: u32,
     pub name: String,
@@ -119,7 +119,7 @@ pub struct SpriteSlice {
     pub border: Option<[f32; 4]>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct SpriteRegion {
     pub rect_px: [u32; 4],
     pub pixels_per_unit: f32,
@@ -128,7 +128,7 @@ pub struct SpriteRegion {
     pub filter_mode: SpriteFilterMode,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[serde(default)]
 pub struct SpriteImportSettings {
     pub pixels_per_unit: f32,
@@ -256,7 +256,7 @@ fn valid_border(border: [f32; 4], [w, h]: [u32; 2]) -> bool {
     border.into_iter().all(|p| p.is_finite() && p >= 0.0) && border[0] + border[2] <= w as f32 && border[1] + border[3] <= h as f32
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct AssetMeta {
     pub schema_version: u32,
     pub guid: AssetGuid,
@@ -310,7 +310,60 @@ impl AssetMeta {
         PathBuf::from(os)
     }
 
+    /// Encode this sidecar as `MEBIN01` `rkyv` bytes for zero-RON runtime loading.
+    pub fn encode_bin(&self) -> Result<Vec<u8>, AssetError> {
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self)
+            .map_err(|err| AssetError::InvalidMeta(err.to_string()))?;
+        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
+        out.extend_from_slice(me_base::MEBIN_MAGIC);
+        out.extend_from_slice(&payload);
+        Ok(out)
+    }
+
+    /// Decode `MEBIN01` binary or (when `ron-format` is enabled) RON sidecar bytes.
+    pub fn parse_bytes(bytes: &[u8]) -> Result<Self, AssetError> {
+        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
+            let mut aligned = rkyv::util::AlignedVec::<16>::new();
+            let payload = if payload.as_ptr().align_offset(16) == 0 {
+                payload
+            } else {
+                aligned.extend_from_slice(payload);
+                aligned.as_slice()
+            };
+            return rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
+                .map_err(|err| AssetError::InvalidMeta(err.to_string()));
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|err| AssetError::InvalidMeta(err.to_string()))?;
+            return Ok(ron::from_str::<AssetMeta>(text.trim_start_matches('\u{feff}'))?);
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            Err(AssetError::InvalidMeta("RON format support is disabled; expected MEBIN01 binary metadata".into()))
+        }
+    }
+
+    pub(crate) fn parse_bytes_with_legacy(bytes: &[u8], rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
+        if bytes.starts_with(me_base::MEBIN_MAGIC) {
+            return Self::parse_bytes(bytes);
+        }
+        #[cfg(feature = "ron-format")]
+        {
+            let text = std::str::from_utf8(bytes)
+                .map_err(|err| AssetError::InvalidMeta(err.to_string()))?;
+            return Self::parse(text, rel_path, importer);
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            let _ = (rel_path, importer);
+            Err(AssetError::InvalidMeta("RON format support is disabled; expected MEBIN01 binary metadata".into()))
+        }
+    }
+
     /// Publish a new asset and its metadata without replacing either existing file.
+    #[cfg(feature = "ron-format")]
     pub fn create_asset(asset_path: &Path, rel_path: &str, importer: ImporterKind, bytes: &[u8]) -> Result<Self, AssetError> {
         let mut meta = Self::for_path(rel_path, importer);
         meta.guid = AssetGuid::from_hash(crate::file::unique_name().as_bytes());
@@ -319,6 +372,7 @@ impl AssetMeta {
         Ok(meta)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn load_or_create(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         if importer == ImporterKind::Font { return Ok(crate::font::import_path(asset_path, rel_path, None)?.0); }
         let sidecar = Self::sidecar_path(asset_path);
@@ -333,10 +387,11 @@ impl AssetMeta {
     /// Read an existing sidecar while retaining the old GUID-only formats.
     pub fn read(asset_path: &Path, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         if importer == ImporterKind::Font { return Ok(crate::font::read_sidecar(asset_path, rel_path)?); }
-        let text = std::fs::read_to_string(Self::sidecar_path(asset_path))?;
-        Self::parse(&text, rel_path, importer)
+        let bytes = std::fs::read(Self::sidecar_path(asset_path))?;
+        Self::parse_bytes_with_legacy(&bytes, rel_path, importer)
     }
 
+    #[cfg(feature = "ron-format")]
     pub(crate) fn parse(text: &str, rel_path: &str, importer: ImporterKind) -> Result<Self, AssetError> {
         let text = text.trim_start_matches('\u{feff}');
         match ron::from_str::<AssetMeta>(text) {
@@ -348,6 +403,7 @@ impl AssetMeta {
         }
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn write(&self, asset_path: &Path) -> Result<(), AssetError> {
         let content = ron::ser::to_string_pretty(self, ron::ser::PrettyConfig::default())?;
         crate::file::atomic_write(&Self::sidecar_path(asset_path), content.as_bytes())
@@ -413,7 +469,7 @@ impl AssetDatabase {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
 

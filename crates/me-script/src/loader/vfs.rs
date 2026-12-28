@@ -17,9 +17,8 @@ impl VfsScriptSourceLoader {
         for path in paths.iter().filter(|path| is_script_asset(Path::new(path))) {
             let sidecar = format!("{path}.meta");
             if !vfs.exists(&sidecar) { continue; }
-            let text = String::from_utf8(vfs.read_bytes(&sidecar).map_err(|error| missing(&sidecar, error.to_string()))?)
-                .map_err(|error| invalid(&sidecar, &error.to_string()))?;
-            let meta: AssetMeta = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| invalid(&sidecar, &error.to_string()))?;
+            let bytes = vfs.read_bytes(&sidecar).map_err(|error| missing(&sidecar, error.to_string()))?;
+            let meta = AssetMeta::parse_bytes(&bytes).map_err(|error| invalid(&sidecar, &error.to_string()))?;
             if meta.importer != ImporterKind::Script || meta.guid.is_zero() { return Err(invalid(&sidecar, "invalid script identity").into()); }
             if guids.insert(meta.guid, path.clone()).is_some() {
                 return Err(invalid(&sidecar, &format!("duplicate script GUID {}", meta.guid)).into());

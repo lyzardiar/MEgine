@@ -15,11 +15,17 @@ fn snapshot<T: Serialize, C: Serialize>(value: &T, ratio: f32, comparable: impl 
     Ok(field)
 }
 
+#[cfg(feature = "ron-format")]
 fn decode<T: DeserializeOwned>(value: &Value) -> Result<(T, Option<f32>), Error> {
     let invalid = |error: ron::error::SpannedError| Error::InvalidValue(error.to_string());
     let parsed = ron::from_str(value.as_ron()).map_err(invalid)?;
     let ratio = value.historical_bits.as_ref().map(|bits| ron::from_str::<u32>(bits).map(f32::from_bits)).transpose().map_err(invalid)?;
     Ok((parsed, ratio))
+}
+
+#[cfg(not(feature = "ron-format"))]
+fn decode<T: DeserializeOwned>(_value: &Value) -> Result<(T, Option<f32>), Error> {
+    Err(Error::InvalidValue("RON format disabled in this build".into()))
 }
 
 pub(super) const FITTER: Component = Component {

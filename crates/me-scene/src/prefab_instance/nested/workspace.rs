@@ -1,7 +1,11 @@
+use super::super::upgrade_prefab;
 use super::*;
 use crate::prefab_diff::ROOT_PLACEMENT_KEYS;
+#[cfg(feature = "ron-format")]
 use crate::transaction::prefab_transaction::apply::source_edit::publication_lock;
-use std::{io, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+#[cfg(feature = "ron-format")]
+use std::io;
+use std::{path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Clone, Debug)]
 pub enum NestedRevertScope {
@@ -29,6 +33,7 @@ pub struct NestedPrefabWorkspace {
 }
 
 impl NestedPrefabWorkspace {
+    #[cfg(feature = "ron-format")]
     pub fn open(project: &Path, parent: &PrefabSourceRef) -> Result<Self, String> {
         let index = PrefabAssetIndex::scan(project).map_err(|error| error.to_string())?;
         let location = index.resolve_strict(parent.guid, &parent.path).map_err(|error| error.to_string())?.clone();
@@ -38,6 +43,11 @@ impl NestedPrefabWorkspace {
         let draft = upgrade_prefab(asset(text).map_err(debug)?).map_err(|error| error.to_string())?;
         let reserved_ids = draft.entities.iter().map(|record| record.stable_id).collect();
         Ok(Self { project: project.into(), location, revision, draft, undo: Vec::new(), redo: Vec::new(), reserved_ids })
+    }
+
+    #[cfg(not(feature = "ron-format"))]
+    pub fn open(_project: &Path, _parent: &PrefabSourceRef) -> Result<Self, String> {
+        Err("RON format disabled in this build".into())
     }
 
     pub fn authored(&self) -> &PrefabAsset { &self.draft }
@@ -250,6 +260,7 @@ impl NestedPrefabWorkspace {
         Ok(root)
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn save(&mut self) -> Result<(), String> {
         let _write = publication_lock().map_err(|error| error.to_string())?;
         let (info, mut next) = self.resolve()?;
@@ -277,6 +288,11 @@ impl NestedPrefabWorkspace {
         self.revision.0 = bytes;
         self.draft = next;
         Ok(())
+    }
+
+    #[cfg(not(feature = "ron-format"))]
+    pub fn save(&mut self) -> Result<(), String> {
+        Err("RON format disabled in this build".into())
     }
 }
 

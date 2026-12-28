@@ -1,7 +1,7 @@
 //! Package the original, self-contained GLB for mounted 3D skinning.
 
 use crate::{font_pack::{regular_source, reparse}, web_manifest::slash};
-use me_asset::{AssetMeta, ImporterKind, ModelAssetIndex, ModelSource, gltf_skin::cook_glb_model_bytes};
+use me_asset::{AssetMeta, ImporterKind, ModelAssetIndex, ModelSource, gltf_skin::{PrecompiledGltfModel, cook_glb_model_bytes}};
 use me_base::AssetGuid;
 use me_scene::SceneAsset;
 use serde_json::Value;
@@ -16,6 +16,7 @@ struct Model {
     context: String,
     fingerprint: (blake3::Hash, Option<blake3::Hash>),
     skins: BTreeMap<u32, BTreeSet<String>>,
+    precompiled: BTreeMap<u32, Vec<u8>>,
 }
 
 impl SkinnedMeshes {
@@ -58,17 +59,26 @@ impl SkinnedMeshes {
                         let (bytes, sidecar) = payload(root, &path).map_err(&failure)?;
                         check_sidecar(source, guid, sidecar.is_some()).map_err(&failure)?;
                         let fingerprint = fingerprint(&bytes, sidecar.as_deref());
-                        let model = entry.or_insert_with(|| Model { context: context.clone(), fingerprint, skins: BTreeMap::new() });
+                        let model = entry.or_insert_with(|| Model { context: context.clone(), fingerprint, skins: BTreeMap::new(), precompiled: BTreeMap::new() });
                         if fingerprint != model.fingerprint { return Err(failure("model changed during preflight".into())); }
                         let cooked = cook_glb_model_bytes(&bytes, binding.skin_index).map_err(|error| failure(error.to_string()))?;
                         validate_features(&bytes, binding.skin_index).map_err(&failure)?;
-                        let skin = cooked.skin.ok_or_else(|| failure("model has no matching skin".into()))?
-                            .map_err(|error| failure(error.to_string()))?;
+                        let skin = cooked.skin.as_ref().ok_or_else(|| failure("model has no matching skin".into()))?
+                            .as_ref().map_err(|error| failure(error.to_string()))?;
                         if let Some(note) = cooked.material.notes.iter().find(|note| note.starts_with("Base map unavailable:") || note.starts_with("Metallic-roughness map unavailable:")) {
                             return Err(failure(note.clone()));
                         }
-                        if let Some(albedo) = cooked.material.albedo { albedo.decode().map_err(&failure)?; }
-                        model.skins.insert(binding.skin_index, skin.clips.into_iter().map(|clip| clip.name).collect());
+                        let albedo_bytes = if let Some(albedo) = cooked.material.albedo.as_ref() {
+                            albedo.decode().map_err(&failure)?;
+                            Some(albedo.encoded_bytes().to_vec())
+                        } else {
+                            None
+                        };
+                        let clip_names = skin.clips.iter().map(|clip| clip.name.clone()).collect();
+                        let mebin = PrecompiledGltfModel { model: cooked, albedo_bytes }.encode_bin()
+                            .map_err(|error| failure(error.to_string()))?;
+                        model.skins.insert(binding.skin_index, clip_names);
+                        model.precompiled.insert(binding.skin_index, mebin);
                         model
                     }
                 };
@@ -107,6 +117,10 @@ impl SkinnedMeshes {
             stage_file(&stage, path, &bytes).map_err(&fail)?;
             if let Some(sidecar) = sidecar {
                 stage_file(&stage, &AssetMeta::sidecar_path(path), &sidecar).map_err(&fail)?;
+            }
+            for (skin_index, mebin) in &model.precompiled {
+                let precompiled = format!("Library/Cache/web_skinned/{relative}.{skin_index}.mebin");
+                stage_file(&stage, Path::new(&precompiled), mebin).map_err(&fail)?;
             }
         }
         Ok(())

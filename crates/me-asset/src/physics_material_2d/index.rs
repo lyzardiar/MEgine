@@ -1,4 +1,6 @@
-use super::{PhysicsMaterial2DAsset, bounded_read, check_directory, from_bytes, is_material_path};
+#[cfg(feature = "ron-format")]
+use super::from_bytes;
+use super::{PhysicsMaterial2DAsset, bounded_read, check_directory, is_material_path};
 use crate::{AssetMeta, ImporterKind, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::{AssetGuid, normalize_material_guid};
 use serde::Deserialize;
@@ -105,10 +107,17 @@ impl MaterialIndex {
         if let Some(raw) = identity {
             self.by_guid.entry(raw).or_default().push(path.to_owned());
         }
+        #[cfg(feature = "ron-format")]
         let asset = if !source_present {
             Err("MissingAsset: material source is missing or is not a regular file".into())
         } else {
             guid.as_ref().map_err(Clone::clone).and_then(|_| bounded_read(source)).and_then(|bytes| from_bytes(&bytes))
+        };
+        #[cfg(not(feature = "ron-format"))]
+        let asset = if !source_present {
+            Err("MissingAsset: material source is missing or is not a regular file".into())
+        } else {
+            Err("InvalidAsset: RON format support is disabled".into())
         };
         self.by_path.insert(path.into(), Entry { guid, asset, source_present });
     }
@@ -168,19 +177,37 @@ fn parse_identity(bytes: &[u8]) -> (Option<AssetGuid>, Result<AssetGuid, String>
     #[derive(Deserialize)]
     struct GuidProbe { guid: AssetGuid }
 
-    let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
-    let meta = match ron::de::from_bytes::<AssetMeta>(bytes) {
-        Ok(meta) => meta,
-        Err(error) => {
-            let claimed = ron::de::from_bytes::<GuidProbe>(bytes).ok().map(|probe| probe.guid);
-            return (normalize_material_guid(claimed), Err(format!("InvalidAsset: malformed material sidecar: {error}")));
-        }
-    };
-    let guid = normalize_material_guid(Some(meta.guid));
-    let validated = if meta.schema_version != ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::PhysicsMaterial2D {
-        Err("InvalidAsset: expected a schema 2 PhysicsMaterial2D sidecar".into())
-    } else {
-        guid.ok_or_else(|| "InvalidAsset: zero material GUID in sidecar".into())
-    };
-    (guid, validated)
+    if bytes.starts_with(me_base::MEBIN_MAGIC) {
+        let meta = match AssetMeta::parse_bytes(bytes) {
+            Ok(meta) => meta,
+            Err(error) => return (None, Err(format!("InvalidAsset: malformed material sidecar: {error}"))),
+        };
+        let guid = normalize_material_guid(Some(meta.guid));
+        let validated = if meta.schema_version != ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::PhysicsMaterial2D {
+            Err("InvalidAsset: expected a schema 2 PhysicsMaterial2D sidecar".into())
+        } else {
+            guid.ok_or_else(|| "InvalidAsset: zero material GUID in sidecar".into())
+        };
+        return (guid, validated);
+    }
+    #[cfg(not(feature = "ron-format"))]
+    return (None, Err("InvalidAsset: RON format support is disabled; expected MEBIN01 binary metadata".into()));
+    #[cfg(feature = "ron-format")]
+    {
+        let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes);
+        let meta = match ron::de::from_bytes::<AssetMeta>(bytes) {
+            Ok(meta) => meta,
+            Err(error) => {
+                let claimed = ron::de::from_bytes::<GuidProbe>(bytes).ok().map(|probe| probe.guid);
+                return (normalize_material_guid(claimed), Err(format!("InvalidAsset: malformed material sidecar: {error}")));
+            }
+        };
+        let guid = normalize_material_guid(Some(meta.guid));
+        let validated = if meta.schema_version != ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::PhysicsMaterial2D {
+            Err("InvalidAsset: expected a schema 2 PhysicsMaterial2D sidecar".into())
+        } else {
+            guid.ok_or_else(|| "InvalidAsset: zero material GUID in sidecar".into())
+        };
+        (guid, validated)
+    }
 }

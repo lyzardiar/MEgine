@@ -91,10 +91,17 @@ impl SpriteRigAssets2D {
         assets.rigs.clear();
         let bound: BTreeMap<_, _> = bindings.iter(world).filter_map(|(_, skin, _)| skin.rig_guid.map(|guid| (guid, skin.rig_path.as_str()))).collect();
         if !bound.is_empty() {
-            let index = SpriteRigAssetIndex::scan(project);
+            #[cfg(feature = "ron-format")]
+            {
+                let index = SpriteRigAssetIndex::scan(project);
+                for (guid, hint) in bound {
+                    let result = index.as_ref().map_err(Clone::clone).and_then(|index| index.load(guid, hint)).and_then(ResolvedSpriteRig2D::new).map(Arc::new);
+                    assets.rigs.insert(guid, result);
+                }
+            }
+            #[cfg(not(feature = "ron-format"))]
             for (guid, hint) in bound {
-                let result = index.as_ref().map_err(Clone::clone).and_then(|index| index.load(guid, hint)).and_then(ResolvedSpriteRig2D::new).map(Arc::new);
-                assets.rigs.insert(guid, result);
+                assets.rigs.insert(guid, Err(SpriteRigError::RigMissing { guid: Some(guid), hint: hint.into() }));
             }
         }
         assets.update_diagnostics(bindings.iter(world), log_rig_faults);

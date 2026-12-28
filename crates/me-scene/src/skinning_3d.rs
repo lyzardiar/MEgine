@@ -2,7 +2,10 @@
 
 use bevy_ecs::{prelude::*, system::SystemState};
 use me_anim::{AnimationClip, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D};
-use me_asset::{CookCache, ModelAssetIndex, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedSkin, cached_cook_gltf_model, reimport_gltf_model}};
+use me_asset::gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedSkin};
+#[cfg(feature = "gltf-import")]
+use me_asset::gltf_skin::{cached_cook_gltf_model, reimport_gltf_model};
+use me_asset::{CookCache, ModelAssetIndex, ModelSource};
 use me_base::{AssetGuid, Mat4, Quat, Vec3};
 use me_ecs::SceneHierarchy;
 use me_platform::Vfs;
@@ -145,10 +148,16 @@ pub fn gltf_cook_cache(path: &Path) -> Result<CookCache, String> {
     CookCache::new(path, CACHE_BYTES).map_err(|error| error.to_string())
 }
 
+#[cfg(feature = "gltf-import")]
 fn cook(source: &ModelSource, project: &Path, skin_index: u32, force: bool) -> Result<Arc<CookedGltfModel>, String> {
     let cache = gltf_cook_cache(&project.join("Library/Cache"))?;
     let bake = if force { reimport_gltf_model } else { cached_cook_gltf_model };
     bake(&cache, &source.path, skin_index).map(Arc::new).map_err(|error| error.to_string())
+}
+
+#[cfg(not(feature = "gltf-import"))]
+fn cook(_source: &ModelSource, _project: &Path, _skin_index: u32, _force: bool) -> Result<Arc<CookedGltfModel>, String> {
+    Err("glTF import support is disabled in this build".into())
 }
 
 fn mesh_key(source: &ModelSource, skin_index: u32) -> SkinMeshKey {
@@ -347,9 +356,25 @@ impl Assets {
                 let key = mesh_key(&source, binding.skin_index);
                 let model = self.models.entry(key.clone()).or_insert_with(|| {
                     let cooked = if let Some(mounted) = &self.mounted {
-                        mounted.vfs.read_shared_bytes(&source.relative).map_err(|error| error.to_string()).and_then(|bytes| {
-                            me_asset::gltf_skin::cook_glb_model_bytes(&bytes, binding.skin_index).map(Arc::new).map_err(|error| error.to_string())
-                        })
+                        let precompiled = format!("Library/Cache/web_skinned/{}.{}.mebin", source.relative, binding.skin_index);
+                        if let Ok(bytes) = mounted.vfs.read_shared_bytes(&precompiled) {
+                            me_asset::gltf_skin::PrecompiledGltfModel::decode_bin(&bytes).map(Arc::new).map_err(|error| error.to_string())
+                        } else {
+                            mounted.vfs.read_shared_bytes(&source.relative).map_err(|error| error.to_string()).and_then(|bytes| {
+                                if bytes.starts_with(me_base::MEBIN_MAGIC) {
+                                    me_asset::gltf_skin::PrecompiledGltfModel::decode_bin(&bytes).map(Arc::new).map_err(|error| error.to_string())
+                                } else {
+                                    #[cfg(feature = "gltf-import")]
+                                    {
+                                        me_asset::gltf_skin::cook_glb_model_bytes(&bytes, binding.skin_index).map(Arc::new).map_err(|error| error.to_string())
+                                    }
+                                    #[cfg(not(feature = "gltf-import"))]
+                                    {
+                                        Err(format!("missing precompiled Web skin {precompiled} (glTF import disabled)"))
+                                    }
+                                }
+                            })
+                        }
                     } else {
                         cook(&source, &self.project, binding.skin_index, false)
                     };

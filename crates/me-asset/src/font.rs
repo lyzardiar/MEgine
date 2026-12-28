@@ -10,7 +10,7 @@ pub const MAX_FONT_ASSET_BYTES: usize = 64 * 1024 * 1024;
 pub const MAX_FONT_COLLECTION_FACES: u32 = 256;
 pub(crate) const MAX_FONT_SIDECAR_BYTES: usize = 1024 * 1024;
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct FontImportSettings {
     #[serde(default)]
     pub face_index: u32,
@@ -228,10 +228,22 @@ pub(crate) fn read_sidecar(asset: &Path, relative: &str) -> Result<AssetMeta> {
     let sidecar = AssetMeta::sidecar_path(asset);
     let invalid = || FontImportError::SidecarInvalid(sidecar.display().to_string());
     if metadata(&sidecar)?.len() > MAX_FONT_SIDECAR_BYTES as u64 { return Err(invalid()); }
-    let mut text = String::new();
-    File::open(&sidecar)?.take(MAX_FONT_SIDECAR_BYTES as u64 + 1).read_to_string(&mut text).map_err(|_| invalid())?;
-    if text.len() > MAX_FONT_SIDECAR_BYTES { return Err(invalid()); }
-    decode_sidecar(&text, relative)
+    let mut bytes = Vec::new();
+    File::open(&sidecar)?.take(MAX_FONT_SIDECAR_BYTES as u64 + 1).read_to_end(&mut bytes).map_err(|_| invalid())?;
+    if bytes.len() > MAX_FONT_SIDECAR_BYTES { return Err(invalid()); }
+    decode_sidecar_bytes(&bytes, relative)
+}
+
+pub(crate) fn decode_sidecar_bytes(bytes: &[u8], relative: &str) -> Result<AssetMeta> {
+    let invalid = || FontImportError::SidecarInvalid(relative.to_owned());
+    let meta = if bytes.starts_with(me_base::MEBIN_MAGIC) {
+        AssetMeta::parse_bytes(bytes).map_err(|error| FontImportError::SidecarInvalid(format!("{relative}: {error}")))?
+    } else {
+        let text = std::str::from_utf8(bytes).map_err(|_| invalid())?;
+        return decode_sidecar(text, relative);
+    };
+    if meta.schema_version != ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::Font || meta.guid.is_zero() { return Err(invalid()); }
+    Ok(meta)
 }
 
 pub(crate) fn decode_sidecar(text: &str, relative: &str) -> Result<AssetMeta> {
@@ -247,7 +259,14 @@ pub(crate) fn decode_sidecar(text: &str, relative: &str) -> Result<AssetMeta> {
             .and_then(serde_json::Value::as_str).and_then(|guid| guid.parse().ok()).ok_or_else(invalid)?;
         AssetMeta { guid, ..AssetMeta::for_path(relative, ImporterKind::Font) }
     } else {
-        ron::from_str::<AssetMeta>(text).map_err(|error| FontImportError::SidecarInvalid(format!("{relative}: {error}")))?
+        #[cfg(feature = "ron-format")]
+        {
+            ron::from_str::<AssetMeta>(text).map_err(|error| FontImportError::SidecarInvalid(format!("{relative}: {error}")))?
+        }
+        #[cfg(not(feature = "ron-format"))]
+        {
+            return Err(FontImportError::SidecarInvalid(format!("{relative}: RON format support is disabled; expected MEBIN01 binary metadata")));
+        }
     };
     if meta.schema_version != ASSET_META_SCHEMA_VERSION || meta.importer != ImporterKind::Font || meta.guid.is_zero() { return Err(invalid()); }
     Ok(meta)
@@ -267,11 +286,13 @@ pub fn read_font_for_preview(path: &Path) -> Result<(Vec<u8>, FontSummary)> {
 }
 
 /// Validate and publish a new sidecar or update the selected face of an existing font.
+#[cfg(feature = "ron-format")]
 pub fn import_font(project: &Path, relative: &str, settings: FontImportSettings) -> Result<(AssetMeta, FontSummary)> {
     let relative = crate::sprite_index::normalize_asset_path(relative).map_err(|_| FontImportError::InvalidPath(relative.into()))?;
     import_path(&project.join(&relative), &relative, Some(settings))
 }
 
+#[cfg(feature = "ron-format")]
 pub(crate) fn import_path(asset: &Path, relative: &str, settings: Option<FontImportSettings>) -> Result<(AssetMeta, FontSummary)> {
     let bytes = read_font_bytes(asset)?;
     let existing = match read_sidecar(asset, relative) {

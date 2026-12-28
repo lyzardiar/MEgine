@@ -196,6 +196,12 @@ pub(super) fn consume_published_script_slots(scene: &mut SceneAsset, registry: &
     changed
 }
 
+#[cfg(not(feature = "ron-format"))]
+fn plan(_world: &mut World, _project: &Path, _entity: Option<Entity>, _direct: Option<&PrefabSourceRef>, _revert_member: Option<u64>, _scope: PrefabApplyScope) -> Result<ApplyPlan, PrefabApplyError> {
+    Err(PrefabApplyError::Unsupported("RON format disabled in this build".into()))
+}
+
+#[cfg(feature = "ron-format")]
 fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Option<&PrefabSourceRef>, revert_member: Option<u64>, scope: PrefabApplyScope) -> Result<ApplyPlan, PrefabApplyError> {
     if let PrefabApplyScope::Component(component) = &scope && component.component_key() != Some(component.as_str()) {
         return Err(PrefabApplyError::Unsupported(format!("{component} is not a component key")));

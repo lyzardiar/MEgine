@@ -1,6 +1,8 @@
 //! Android package inventory verification shared by the packager and the editor.
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, io::{self, Read, Seek, SeekFrom}};
+#[cfg(feature = "zip-pack")]
+use std::collections::BTreeMap;
+use std::io::{self, Read, Seek, SeekFrom};
 
 pub const PAGE_SIZE: u64 = 16384;
 
@@ -24,12 +26,14 @@ const ASSET_ROOT: &str = "assets/mengine/";
 const NEEDED_FILES: [&str; 3] = ["AndroidManifest.xml", "classes.dex", "resources.arsc"];
 
 /// A structural recheck of the exact bytes already authenticated by apksigner.
+#[cfg(feature = "zip-pack")]
 pub fn audit_signed(file: &mut (impl Read + Seek), libraries: &[AndroidNativeLibInfo], assets: &[AndroidAssetEntry]) -> io::Result<()> {
     let (start, end, count) = central_directory(file)?;
     let payload_end = v2_block_start(file, start)?;
     audit(file, libraries, assets, start, end, count, payload_end)
 }
 
+#[cfg(feature = "zip-pack")]
 fn audit(file: &mut (impl Read + Seek), libraries: &[AndroidNativeLibInfo], assets: &[AndroidAssetEntry],
     start: u64, end: u64, count: u16, payload_end: u64) -> io::Result<()> {
     let mut native: BTreeMap<_, _> = libraries.iter().map(|entry| (entry.apk_entry.as_str(), entry)).collect();
@@ -103,6 +107,7 @@ fn audit(file: &mut (impl Read + Seek), libraries: &[AndroidNativeLibInfo], asse
 
 // The ZIP reader streams output, validates each entry's CRC, and supports STORED
 // and DEFLATE. `take(expected + 1)` bounds work on a forged size field or ZIP bomb.
+#[cfg(feature = "zip-pack")]
 fn verify_payloads(file: &mut (impl Read + Seek), expected: Vec<Option<(u64, String)>>) -> io::Result<()> {
     let mut archive = zip::ZipArchive::new(&mut *file).map_err(|error| invalid(format!("invalid APK ZIP: {error}")))?;
     if archive.len() != expected.len() { return Err(invalid("ZIP entry count changed during content verification")); }
@@ -231,7 +236,7 @@ fn short(data: &[u8], offset: usize) -> u16 { u16::from_le_bytes(data[offset..of
 fn word(data: &[u8], offset: usize) -> u32 { u32::from_le_bytes(data[offset..offset + 4].try_into().unwrap()) }
 fn invalid(message: impl Into<String>) -> io::Error { io::Error::new(io::ErrorKind::InvalidData, message.into()) }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "zip-pack"))]
 mod tests {
     use super::*;
     use std::io::{Cursor, Write};

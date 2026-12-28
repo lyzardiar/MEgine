@@ -34,8 +34,7 @@ impl PrefabAssetLocation {
             }
         }
         let meta = std::fs::read(&sidecar)?;
-        let text = std::str::from_utf8(&meta).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
-        let parsed = AssetMeta::parse(text, &self.relative, ImporterKind::Prefab).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
+        let parsed = AssetMeta::parse_bytes_with_legacy(&meta, &self.relative, ImporterKind::Prefab).map_err(|error| std::io::Error::new(ErrorKind::InvalidData, error))?;
         if Some(parsed.guid) != self.guid || parsed.guid.is_zero() || !matches!(parsed.importer, ImporterKind::Raw | ImporterKind::Prefab) {
             return Err(std::io::Error::new(ErrorKind::InvalidData, "Prefab sidecar identity changed"));
         }
@@ -156,6 +155,7 @@ impl PrefabAssetIndex {
 }
 
 /// Create an authoring pair with a fresh GUID. A retry cannot replace an existing source.
+#[cfg(feature = "ron-format")]
 pub fn create_prefab_asset(project: &Path, relative: &str, contents: &[u8]) -> Result<PrefabAssetLocation, PrefabIndexError> {
     let flat = me_project::asset_mount(project) == project;
     let relative = normalized_relative(relative, flat).ok_or_else(|| invalid(format!("invalid project Prefab path: {relative:?}")))?;
@@ -206,7 +206,7 @@ fn normalized_relative(relative: &str, flat: bool) -> Option<String> {
 fn invalid(reason: String) -> PrefabIndexError { PrefabIndexError::Invalid(reason) }
 fn duplicate(guid: AssetGuid) -> PrefabIndexError { invalid(format!("Duplicate Prefab AssetGuid {guid}")) }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use std::fs;

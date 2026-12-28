@@ -1,17 +1,25 @@
 //! Read-only source templates and diagnostics keyed by the original scene reference.
 
-use super::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceState, resolved_state, upgrade_prefab};
-use crate::format::{PrefabAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError};
+#[cfg(feature = "ron-format")]
+use super::{resolved_state, upgrade_prefab};
+use super::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceState};
+#[cfg(feature = "ron-format")]
+use crate::format::{SCENE_SCHEMA_VERSION, SceneFormatError};
+use crate::format::{PrefabAsset, SceneAsset};
 use bevy_ecs::prelude::*;
 use me_asset::{PrefabAssetIndex, PrefabIndexError};
-use std::{collections::{HashMap, HashSet}, io::ErrorKind, path::Path};
+#[cfg(feature = "ron-format")]
+use std::io::ErrorKind;
+use std::{collections::{HashMap, HashSet}, path::Path};
 
 #[path = "variant_source.rs"]
 mod variant_source;
 pub use variant_source::{PrefabVariantSourceFailure, PrefabVariantSourceIssue, RegisteredPrefabVariant};
+#[cfg(feature = "ron-format")]
 pub(crate) use variant_source::Header;
 use super::nested::{self, NestedPrefabIssue, RegisteredNestedPrefab};
-use variant_source::{ corrupt_variant_base, failed_variant, read_variant};
+#[cfg(feature = "ron-format")]
+use variant_source::{corrupt_variant_base, failed_variant, read_variant};
 
 #[derive(Clone, Debug)]
 pub struct RegisteredPrefabSource {
@@ -144,6 +152,7 @@ impl PrefabSourceRegistry {
         self.entries.insert(source, entry);
     }
 
+    #[cfg(feature = "ron-format")]
     fn read(&mut self, requested: &PrefabSourceRef) -> RegisteredPrefabSource {
         let key = identity_key(requested);
         let known = self.known_variants.get(&key).cloned();
@@ -230,14 +239,21 @@ impl PrefabSourceRegistry {
         self.nested_documents.remove(&key);
         RegisteredPrefabSource { state, template: Some(template), variant: None, variant_issue: None, nested: None, nested_issue: None }
     }
+
+    #[cfg(not(feature = "ron-format"))]
+    fn read(&mut self, _requested: &PrefabSourceRef) -> RegisteredPrefabSource {
+        unavailable(invalid_state("RON format disabled in this build"))
+    }
 }
 
+#[cfg(feature = "ron-format")]
 fn read_base(text: &str) -> Result<PrefabAsset, SceneFormatError> { ron::from_str(text).map_err(SceneFormatError::from).and_then(upgrade_prefab) }
 
 fn identity_key(source: &PrefabSourceRef) -> PrefabSourceRef {
     if source.guid.is_some() { PrefabSourceRef { guid: source.guid, path: String::new() } } else { source.clone() }
 }
 
+#[cfg(feature = "ron-format")]
 pub(super) fn unavailable_nested(issue: NestedPrefabIssue) -> RegisteredPrefabSource {
     RegisteredPrefabSource { state: invalid_state(&issue), template: None, variant: None, variant_issue: None, nested: None, nested_issue: Some(issue) }
 }
@@ -248,14 +264,17 @@ fn unavailable(state: PrefabSourceState) -> RegisteredPrefabSource {
 
 fn invalid_state(error: impl std::fmt::Display) -> PrefabSourceState { PrefabSourceState::InvalidAsset { reason: error.to_string() } }
 
+#[cfg(feature = "ron-format")]
 fn index_state(error: PrefabIndexError) -> PrefabSourceState {
     match error { PrefabIndexError::Missing => PrefabSourceState::MissingAsset, PrefabIndexError::Invalid(reason) => invalid_state(reason) }
 }
 
+#[cfg(feature = "ron-format")]
 fn io_state(error: std::io::Error) -> PrefabSourceState {
     if error.kind() == ErrorKind::NotFound { PrefabSourceState::MissingAsset } else { invalid_state(error) }
 }
 
+#[cfg(feature = "ron-format")]
 fn version_state(found_version: u32) -> PrefabSourceState {
     PrefabSourceState::UnsupportedVersion { found_version, max_supported: SCENE_SCHEMA_VERSION }
 }

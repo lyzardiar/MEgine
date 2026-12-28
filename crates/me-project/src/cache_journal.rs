@@ -1,4 +1,6 @@
-use crate::{ProjectError, Result, atomic_ron, cache_inspect::{ScanIssue, read_ron, walk_cache_tree}, cache_paths::*, publish::rename_exclusive};
+#[cfg(feature = "ron-format")]
+use crate::{atomic_ron, cache_inspect::read_ron};
+use crate::{ProjectError, Result, cache_inspect::{ScanIssue, walk_cache_tree}, cache_paths::*, publish::rename_exclusive};
 use serde::{Deserialize, Serialize};
 use std::{fs, io, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
@@ -30,12 +32,14 @@ impl CacheJournal {
             started_at: now_ms(), stage: CacheTxStage::PreparingQuarantine, op_log_dir }
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn load(root: &Path) -> Result<Option<Self>> {
         let Some(path) = journal_path(root)? else { return Ok(None); };
         let journal = read_ron::<Self>(&path).map_err(|err| cache_io(&path, err))?;
         Ok(journal.filter(Self::valid))
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn publish(&self, root: &Path) -> Result<()> {
         if !self.valid() { return Err(ProjectError::new("CacheIoFailed", "invalid cache journal")); }
         let replace = journal_path(root)?.is_some();
@@ -43,6 +47,7 @@ impl CacheJournal {
         atomic_ron(&path, self, replace).map_err(|err| cache_io(&path, err.message))
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn transition(&mut self, root: &Path, stage: CacheTxStage) -> Result<()> {
         let next = Self { stage, ..self.clone() };
         next.publish(root)?;

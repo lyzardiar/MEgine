@@ -1,8 +1,11 @@
 use super::{NavMeshAssetStatus3D, NavMeshRegistry3D, NavMeshSurface3D, collect_static_nav_geometry_3d, registry::{NavMeshLookup3D, active_surface, update_registry}};
 use bevy_ecs::system::RunSystemOnce;
+#[cfg(feature = "ron-format")]
 use me_asset::navmesh::{NavMeshPublishError, publish_navmesh, publish_navmesh_revision, repair_navmesh};
 use me_base::AssetGuid;
-use me_ecs::{Entity, SceneRecordId, World};
+use me_ecs::{Entity, World};
+#[cfg(feature = "ron-format")]
+use me_ecs::SceneRecordId;
 use me_nav::{NavBakeError, NavMeshArchiveV1, bake_navmesh_3d};
 use me_render::gizmo::PickMeshData;
 use std::path::Path;
@@ -15,11 +18,16 @@ pub enum BakeSceneNavMeshError {
     NonAuthoredSurface(Entity),
     #[error(transparent)]
     Bake(#[from] NavBakeError),
+    #[cfg(feature = "ron-format")]
     #[error(transparent)]
     Publish(#[from] NavMeshPublishError),
+    #[cfg(not(feature = "ron-format"))]
+    #[error("RON format disabled in this build")]
+    RonDisabled,
 }
 
 /// Bake to the existing identity for offline tooling and fixture regeneration.
+#[cfg(feature = "ron-format")]
 pub fn bake_scene_navmesh_3d<'a>(world: &mut World, project: &Path, scene: &str, entity: Entity,
     cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(AssetGuid, String), BakeSceneNavMeshError> {
     let surface = world.get::<NavMeshSurface3D>(entity).cloned().ok_or(BakeSceneNavMeshError::MissingSurface(entity))?;
@@ -38,7 +46,14 @@ pub fn bake_scene_navmesh_3d<'a>(world: &mut World, project: &Path, scene: &str,
     Ok((guid, path))
 }
 
+#[cfg(not(feature = "ron-format"))]
+pub fn bake_scene_navmesh_3d<'a>(_world: &mut World, _project: &Path, _scene: &str, _entity: Entity,
+    _cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(AssetGuid, String), BakeSceneNavMeshError> {
+    Err(BakeSceneNavMeshError::RonDisabled)
+}
+
 /// Prepare an editor bake without changing the scene binding or navigation registry.
+#[cfg(feature = "ron-format")]
 pub fn bake_scene_navmesh_revision_3d<'a>(world: &mut World, project: &Path, scene: &str, entity: Entity,
     cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(AssetGuid, String), BakeSceneNavMeshError> {
     let surface = world.get::<NavMeshSurface3D>(entity).cloned().ok_or(BakeSceneNavMeshError::MissingSurface(entity))?;
@@ -48,6 +63,13 @@ pub fn bake_scene_navmesh_revision_3d<'a>(world: &mut World, project: &Path, sce
     Ok(publish_navmesh_revision(project, surface.asset_guid, &surface.asset_path, scene, name, &archive)?)
 }
 
+#[cfg(not(feature = "ron-format"))]
+pub fn bake_scene_navmesh_revision_3d<'a>(_world: &mut World, _project: &Path, _scene: &str, _entity: Entity,
+    _cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(AssetGuid, String), BakeSceneNavMeshError> {
+    Err(BakeSceneNavMeshError::RonDisabled)
+}
+
+#[cfg(feature = "ron-format")]
 pub fn repair_scene_navmesh_3d<'a>(runtime: &mut World, project: &Path, snapshot: &crate::SceneAsset, id: u64,
     surface: &NavMeshSurface3D, cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(), String> {
     let guid = surface.asset_guid.ok_or("Play repair requires a bound navigation GUID")?;
@@ -66,6 +88,12 @@ pub fn repair_scene_navmesh_3d<'a>(runtime: &mut World, project: &Path, snapshot
         return Err(registry.diagnostic.clone().unwrap_or_else(|| format!("Navigation repair reached {:?}", registry.status)));
     }
     Ok(())
+}
+
+#[cfg(not(feature = "ron-format"))]
+pub fn repair_scene_navmesh_3d<'a>(_runtime: &mut World, _project: &Path, _snapshot: &crate::SceneAsset, _id: u64,
+    _surface: &NavMeshSurface3D, _cooked: impl Fn(u32) -> Option<&'a PickMeshData>) -> Result<(), String> {
+    Err("RON format disabled in this build".into())
 }
 
 fn build_archive<'a>(world: &mut World, surface: &NavMeshSurface3D, cooked: impl Fn(u32) -> Option<&'a PickMeshData>)

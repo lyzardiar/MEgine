@@ -296,46 +296,64 @@ fn read_native(root: &Path, path: &str, limit: usize) -> Result<Option<Vec<u8>>,
 }
 
 fn identity(bytes: &[u8]) -> Option<AssetGuid> {
-    // Avoid materializing potentially large Sprite slice lists when indexing.
-    #[derive(serde::Deserialize)]
-    struct Header {
-        schema_version: u32,
-        guid: AssetGuid,
-        importer: ImporterKind,
-    }
-    let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}').trim();
-    let id = if text.starts_with('{') {
-        let json: serde_json::Value = serde_json::from_str(text).ok()?;
-        if json
-            .get("schemaVersion")
-            .or_else(|| json.get("schema_version"))
-            .is_some_and(|v| !matches!(v.as_u64(), Some(1 | 2)))
-        {
-            return None;
-        }
-        let mut ids = ["/guid", "/uuid", "/mengine/guid"]
-            .into_iter()
-            .filter_map(|field| json.pointer(field));
-        let first = ids.next()?.as_str()?.parse::<AssetGuid>().ok()?;
-        if ids.any(|value| value.as_str().and_then(|s| s.parse().ok()) != Some(first)) {
-            return None;
-        }
-        first
-    } else if let Some(id) = text.strip_prefix("guid:") {
-        id.trim().trim_matches('"').parse().ok()?
-    } else {
-        let header: Header = ron::from_str(text).ok()?;
-        if !(1..=crate::meta::ASSET_META_SCHEMA_VERSION).contains(&header.schema_version)
+    if bytes.starts_with(me_base::MEBIN_MAGIC) {
+        let meta = crate::AssetMeta::parse_bytes(bytes).ok()?;
+        if !(1..=crate::meta::ASSET_META_SCHEMA_VERSION).contains(&meta.schema_version)
             || !matches!(
-                header.importer,
+                meta.importer,
                 ImporterKind::Sprite | ImporterKind::TextureColor | ImporterKind::TextureNormal | ImporterKind::Raw
             )
+            || meta.guid.is_zero()
         {
             return None;
         }
-        header.guid
-    };
-    (!id.is_zero()).then_some(id)
+        return Some(meta.guid);
+    }
+    #[cfg(feature = "ron-format")]
+    {
+        // Avoid materializing potentially large Sprite slice lists when indexing.
+        #[derive(serde::Deserialize)]
+        struct Header {
+            schema_version: u32,
+            guid: AssetGuid,
+            importer: ImporterKind,
+        }
+        let text = std::str::from_utf8(bytes).ok()?.trim_start_matches('\u{feff}').trim();
+        let id = if text.starts_with('{') {
+            let json: serde_json::Value = serde_json::from_str(text).ok()?;
+            if json
+                .get("schemaVersion")
+                .or_else(|| json.get("schema_version"))
+                .is_some_and(|v| !matches!(v.as_u64(), Some(1 | 2)))
+            {
+                return None;
+            }
+            let mut ids = ["/guid", "/uuid", "/mengine/guid"]
+                .into_iter()
+                .filter_map(|field| json.pointer(field));
+            let first = ids.next()?.as_str()?.parse::<AssetGuid>().ok()?;
+            if ids.any(|value| value.as_str().and_then(|s| s.parse().ok()) != Some(first)) {
+                return None;
+            }
+            first
+        } else if let Some(id) = text.strip_prefix("guid:") {
+            id.trim().trim_matches('"').parse().ok()?
+        } else {
+            let header: Header = ron::from_str(text).ok()?;
+            if !(1..=crate::meta::ASSET_META_SCHEMA_VERSION).contains(&header.schema_version)
+                || !matches!(
+                    header.importer,
+                    ImporterKind::Sprite | ImporterKind::TextureColor | ImporterKind::TextureNormal | ImporterKind::Raw
+                )
+            {
+                return None;
+            }
+            header.guid
+        };
+        return (!id.is_zero()).then_some(id);
+    }
+    #[cfg(not(feature = "ron-format"))]
+    None
 }
 
 #[cfg(test)]

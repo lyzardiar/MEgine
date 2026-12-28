@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = ["ron-format"]
+ron-format = ["dep:ron"]
+
 [dependencies]
 me-base  = { workspace = true }
 me-ecs   = { workspace = true }
@@ -11,5 +15,5 @@ me-app   = { workspace = true }
 bytemuck = { workspace = true }
 serde    = { workspace = true }
 tracing  = { workspace = true }
-ron      = { workspace = true }
+ron      = { workspace = true, optional = true }
 rkyv     = { workspace = true }

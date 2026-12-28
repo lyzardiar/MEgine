@@ -3,7 +3,9 @@
 use me_asset::string_table::{StringTableEntry, StringTableIndex, StringTableSource, valid_entry_key, visit_template};
 use me_base::AssetGuid;
 use me_ecs::Resource;
-use me_project::localization_settings::{ProjectLocalizationSettings, StringTableRef, normalize_locale_tag, save_user_locale};
+use me_project::localization_settings::{ProjectLocalizationSettings, StringTableRef, normalize_locale_tag};
+#[cfg(not(target_arch = "wasm32"))]
+use me_project::localization_settings::save_user_locale;
 use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, sync::Arc};
 
 #[derive(Clone, Debug, PartialEq)]
@@ -147,12 +149,18 @@ pub struct LocalizationRuntime {
 
 impl LocalizationRuntime {
     pub fn new(catalog: Catalog, writable: Option<&Path>) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         let active = writable.map_or_else(|| catalog.settings.default_locale.clone(), |dir| catalog.settings.startup_locale(dir));
+        #[cfg(target_arch = "wasm32")]
+        let active = catalog.settings.default_locale.clone();
         Self { active, catalog: Arc::new(catalog), writable: writable.map(Path::to_owned), ..Self::default() }
     }
 
     pub fn for_preview_play(catalog: Catalog, project_root: &Path) -> Self {
+        #[cfg(not(target_arch = "wasm32"))]
         let active = catalog.settings.startup_locale(project_root);
+        #[cfg(target_arch = "wasm32")]
+        let active = { let _ = project_root; catalog.settings.default_locale.clone() };
         Self { active, catalog: Arc::new(catalog), ..Self::default() }
     }
 
@@ -185,6 +193,7 @@ impl LocalizationRuntime {
         if tag == self.active_locale() { return; }
         self.active = tag;
         self.locale_epoch = self.locale_epoch.wrapping_add(1);
+        #[cfg(not(target_arch = "wasm32"))]
         if let Some(root) = &self.writable && let Err(error) = save_user_locale(root, &self.active) {
             tracing::warn!(%error, "Cannot save player language preference");
         }

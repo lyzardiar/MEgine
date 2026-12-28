@@ -59,7 +59,7 @@ impl ModelAssetIndex {
             if !vfs.exists(&relative) { return Err(VfsError::NotFound(relative).into()); }
             let sidecar = format!("{relative}.meta");
             let guid = match vfs.read_shared_bytes(&sidecar) {
-                Ok(bytes) => std::str::from_utf8(&bytes).ok().and_then(|text| AssetMeta::parse(text, &relative, ImporterKind::GltfMesh).ok()).map(|meta| meta.guid),
+                Ok(bytes) => AssetMeta::parse_bytes_with_legacy(&bytes, &relative, ImporterKind::GltfMesh).ok().map(|meta| meta.guid),
                 Err(VfsError::NotFound(_)) => None,
                 Err(error) => return Err(error.into()),
             }.filter(|guid| !guid.is_zero());

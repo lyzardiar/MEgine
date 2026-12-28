@@ -261,6 +261,7 @@ impl RuleTileAsset {
     }
 
     /// Read the authoring file. Use TileAssetIndex to require and resolve its sidecar identity.
+    #[cfg(feature = "ron-format")]
     pub fn load(path: &Path) -> Result<Self, AssetError> {
         let text = std::fs::read_to_string(path)?;
         let mut tile: Self = ron::from_str(text.trim_start_matches('\u{feff}'))?;
@@ -358,6 +359,7 @@ impl RuleTileAsset {
     }
 
     /// Publish a new authoring file and sidecar. Both destinations must be vacant.
+    #[cfg(feature = "ron-format")]
     pub fn create(&self, project: &Path, relative: &str) -> Result<RuleTileAssetSource, AssetError> {
         let (relative, path) = destination(project, relative)?;
         let sidecar = AssetMeta::sidecar_path(&path);
@@ -382,6 +384,7 @@ impl RuleTileAsset {
 
     /// Replace the current authoring file for this identity, preserving every sidecar byte.
     /// GUID resolution also permits a stale path hint after a move.
+    #[cfg(feature = "ron-format")]
     pub fn update(&self, project: &Path, relative: &str, guid: AssetGuid) -> Result<RuleTileAssetSource, AssetError> {
         let asset = self.normalized_copy()?;
         let index = TileAssetIndex::scan(project)?;

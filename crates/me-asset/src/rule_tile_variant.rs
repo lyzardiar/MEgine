@@ -73,6 +73,7 @@ impl RuleTileVariantAsset {
     }
 
     /// Read the authoring file. Use TileAssetIndex to resolve its sidecar and base identity.
+    #[cfg(feature = "ron-format")]
     pub fn load(path: &Path) -> Result<Self, AssetError> {
         let text = std::fs::read_to_string(path)?;
         let mut asset: Self = ron::from_str(text.trim_start_matches('\u{feff}'))?;
@@ -98,6 +99,7 @@ impl RuleTileVariantAsset {
         })
     }
 
+    #[cfg(feature = "ron-format")]
     pub fn create(&self, project: &Path, relative: &str) -> Result<RuleTileVariantAssetSource, AssetError> {
         let (relative, path) = destination(project, relative)?;
         let sidecar = AssetMeta::sidecar_path(&path);
@@ -119,11 +121,13 @@ impl RuleTileVariantAsset {
     }
 
     /// Replace the complete authoring snapshot by GUID, preserving the sidecar and dormant rows.
+    #[cfg(feature = "ron-format")]
     pub fn update(&self, project: &Path, relative: &str, guid: AssetGuid) -> Result<RuleTileVariantAssetSource, AssetError> {
         self.update_checked(project, relative, guid, |_| Ok(()))
     }
 
     /// Recheck the resolved destination immediately before publishing a prepared snapshot.
+    #[cfg(feature = "ron-format")]
     pub fn update_checked(&self, project: &Path, relative: &str, guid: AssetGuid, check: impl FnOnce(&Path) -> std::io::Result<()>) -> Result<RuleTileVariantAssetSource, AssetError> {
         let mut asset = self.clone();
         asset.normalize()?;

@@ -64,7 +64,7 @@ impl OverrideLayer2D {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
     use crate::controller::{AnimatorParamValue, BlendTree1D, ConditionOp, ParamCondition};

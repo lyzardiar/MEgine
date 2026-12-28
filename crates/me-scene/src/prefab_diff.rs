@@ -153,15 +153,22 @@ pub struct PrefabFieldValue {
 impl PrefabFieldValue {
     pub fn new<T: Serialize + ?Sized>(value: &T) -> Result<Self, PrefabDiffError> { Self::project(value, value) }
 
+    #[cfg(feature = "ron-format")]
     fn project<T: Serialize + ?Sized, U: Serialize + ?Sized>(value: &T, comparable: &U) -> Result<Self, PrefabDiffError> {
         let comparable = canonical::encode(comparable)?;
         let ron = ron::to_string(value).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
         Ok(Self { ron, comparable, historical_bits: None })
     }
 
+    #[cfg(not(feature = "ron-format"))]
+    fn project<T: Serialize + ?Sized, U: Serialize + ?Sized>(_value: &T, _comparable: &U) -> Result<Self, PrefabDiffError> {
+        Err(PrefabDiffError::InvalidValue("RON format disabled in this build".into()))
+    }
+
     fn read(value: &impl Serialize) -> Result<Option<Self>, PrefabDiffError> { Self::new(value).map(Some) }
 
     /// Keep non-finite source values losslessly for comparison and undo, including NaN payloads.
+    #[cfg(feature = "ron-format")]
     fn archived<T: Serialize, B: Serialize>(value: &T, bits: B) -> Result<Self, PrefabDiffError> {
         match Self::new(value) {
             Err(PrefabDiffError::NonFinite) => {
@@ -173,22 +180,45 @@ impl PrefabFieldValue {
         }
     }
 
+    #[cfg(not(feature = "ron-format"))]
+    fn archived<T: Serialize, B: Serialize>(_value: &T, _bits: B) -> Result<Self, PrefabDiffError> {
+        Err(PrefabDiffError::InvalidValue("RON format disabled in this build".into()))
+    }
+
+    #[cfg(feature = "ron-format")]
     fn decode_archived<T: DeserializeOwned, B: DeserializeOwned>(&self, from_bits: impl FnOnce(B) -> T) -> Result<T, PrefabDiffError> {
         let invalid = |error: ron::error::SpannedError| PrefabDiffError::InvalidValue(error.to_string());
         if let Some(bits) = &self.historical_bits { return ron::from_str(bits).map(from_bits).map_err(invalid); }
         ron::from_str(self.as_ron()).map_err(invalid)
     }
 
+    #[cfg(not(feature = "ron-format"))]
+    fn decode_archived<T: DeserializeOwned, B: DeserializeOwned>(&self, _from_bits: impl FnOnce(B) -> T) -> Result<T, PrefabDiffError> {
+        Err(PrefabDiffError::InvalidValue("RON format disabled in this build".into()))
+    }
+
     pub fn as_ron(&self) -> &str { &self.ron }
 
+    #[cfg(feature = "ron-format")]
     pub(crate) fn from_variant_ron(value: &ron::value::RawValue) -> Self {
         Self { ron: value.get_ron().to_owned(), comparable: Vec::new(), historical_bits: None }
     }
 
+    #[cfg(not(feature = "ron-format"))]
+    pub(crate) fn from_variant_ron(value: &str) -> Self {
+        Self { ron: value.to_owned(), comparable: Vec::new(), historical_bits: None }
+    }
+
+    #[cfg(feature = "ron-format")]
     pub fn decode<T: DeserializeOwned + Serialize>(&self) -> Result<T, PrefabDiffError> {
         let value = ron::from_str(&self.ron).map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
         canonical::encode(&value)?;
         Ok(value)
+    }
+
+    #[cfg(not(feature = "ron-format"))]
+    pub fn decode<T: DeserializeOwned + Serialize>(&self) -> Result<T, PrefabDiffError> {
+        Err(PrefabDiffError::InvalidValue("RON format disabled in this build".into()))
     }
 }
 

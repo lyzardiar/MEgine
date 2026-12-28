@@ -7,8 +7,10 @@ use me_vfx::ParticleValidationError;
 pub enum SceneFormatError {
     #[error("io error: {0}")]
     Io(#[from] std::io::Error),
+    #[cfg(feature = "ron-format")]
     #[error("ron parse error: {0}")]
     RonDe(#[from] ron::error::SpannedError),
+    #[cfg(feature = "ron-format")]
     #[error("ron serialize error: {0}")]
     RonSer(#[from] ron::Error),
     #[error("binary scene decode error: {0}")]

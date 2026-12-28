@@ -63,8 +63,7 @@ impl SpriteAssetIndex {
             for (relative, path) in &files {
                 let Some(source_relative) = relative.strip_suffix(".meta") else { continue };
                 let bytes = std::fs::read(path)?;
-                if let Ok(text) = std::str::from_utf8(&bytes)
-                    && let Ok(meta) = AssetMeta::parse(text, source_relative, ImporterKind::Sprite)
+                if let Ok(meta) = AssetMeta::parse_bytes_with_legacy(&bytes, source_relative, ImporterKind::Sprite)
                     && !meta.guid.is_zero() && !seen.insert(meta.guid)
                 {
                     duplicate_guids.insert(meta.guid);
@@ -200,8 +199,11 @@ impl SpriteAssetIndex {
 }
 
 fn read_authoring_sprite_meta(path: &Path, relative: &str) -> Result<AssetMeta, AssetError> {
-    let text = std::fs::read_to_string(AssetMeta::sidecar_path(path))?;
+    let bytes = std::fs::read(AssetMeta::sidecar_path(path))?;
+    if bytes.starts_with(me_base::MEBIN_MAGIC) { return AssetMeta::parse_bytes(&bytes); }
+    let text = String::from_utf8(bytes).map_err(|err| AssetError::InvalidMeta(err.to_string()))?;
     let text = text.trim_start_matches('\u{feff}').trim();
+    #[cfg(feature = "ron-format")]
     if let Ok(meta) = ron::from_str::<AssetMeta>(text) { return Ok(meta); }
 
     // The runtime's legacy reader can recover a GUID from a malformed document.

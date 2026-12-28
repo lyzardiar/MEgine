@@ -279,6 +279,7 @@ mod tests {
         assert!((tr.scale[0] - 1.1).abs() < 1e-4);
     }
 
+    #[cfg(feature = "ron-format")]
     #[test]
     fn timeline_asset_validation_accepts_legacy_tracks_and_rejects_ambiguous_data() {
         let mut timeline: TimelinePlayer = ron::from_str(include_str!("../../../assets/sprite-canvas-animation/Legacy/Frozen.timeline.ron")).unwrap();
@@ -300,6 +301,7 @@ mod tests {
         ron::from_str::<TimelinePlayer>("(duration: 1.0)").unwrap().validate_asset().unwrap();
     }
 
+    #[cfg(feature = "ron-format")]
     #[test]
     fn animator_asset_validation_rejects_broken_graphs_before_use() {
         let original: AnimatorController = ron::from_str(include_str!("../../../assets/sprite-canvas-animation/Legacy/HeroLocomotion.controller.ron")).unwrap();

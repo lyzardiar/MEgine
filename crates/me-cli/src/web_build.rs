@@ -5,6 +5,7 @@ use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, 
 use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
 mod modules;
+mod precompile;
 mod single;
 mod skinned_meshes;
 mod static_meshes;
@@ -240,6 +241,9 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         let maps = mesh_textures.stage(&root, stage).map_err(WebBuildError::io)?;
         if let Some(path) = maps.keys().find(|path| path.starts_with("pkg/")) {
             return Err(WebBuildError::io(format!("Mesh texture outside the Web VFS: {path}")));
+        }
+        if options.profile == Profile::Release {
+            precompile::precompile_stage(stage)?;
         }
         let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.animation_sources, options.profile)?;
         Ok((summary, manifest))

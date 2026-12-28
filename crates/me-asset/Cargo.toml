@@ -6,26 +6,32 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-2 cooked asset pipeline (.meta GUIDs, dependency-aware BLAKE3 BC7/glTF cooker, rkyv mmap cache + GC, async AssetServer — zero ECS dependency)"
 
+[features]
+default = ["ron-format", "gltf-import", "audio-decode"]
+ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format"]
+gltf-import = ["dep:gltf"]
+audio-decode = ["dep:symphonia"]
+
 [dependencies]
 me-nav.workspace = true
-me-project.workspace = true
+me-project = { workspace = true, default-features = false }
 me-base.workspace = true
-me-platform.workspace = true
+me-platform = { workspace = true, default-features = false }
 bytemuck.workspace = true
 blake3.workspace = true
 rkyv.workspace = true
-ron.workspace = true
+ron = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 ttf-parser = "0.25.1"
 thiserror.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true
-gltf.workspace = true
+gltf = { workspace = true, optional = true }
 urlencoding = "2"
 image.workspace = true
 etagere.workspace = true
-symphonia.workspace = true
+symphonia = { workspace = true, optional = true }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 me-jobs.workspace = true

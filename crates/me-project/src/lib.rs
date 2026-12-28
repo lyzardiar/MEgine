@@ -10,13 +10,14 @@ mod cache_platform;
 pub mod cache_verify;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod creator_scripts;
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 mod cache_tests;
 pub mod environment_settings;
 pub mod font_settings;
 mod legacy_environment;
 pub mod localization_settings;
 mod paths;
+#[cfg(feature = "ron-format")]
 mod manifest_edit;
 mod publish;
 mod scene_list;
@@ -30,13 +31,17 @@ pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_
 pub use scene_list::{BuiltSceneEntry, ProjectSceneEntry, ResolvedSceneList, RuntimeSceneCatalog, SceneAddress, SceneEntry, scene_short_name};
 #[cfg(any(windows, unix))]
 pub use paths::same_directory;
-pub use publish::{StagingDir, atomic_bytes_checked, atomic_ron, atomic_ron_checked, atomic_ron_in, rename_exclusive, unique_id};
+pub use publish::{StagingDir, atomic_bytes_checked, rename_exclusive, unique_id};
+#[cfg(feature = "ron-format")]
+pub use publish::{atomic_ron, atomic_ron_checked, atomic_ron_in};
 #[cfg(any(windows, unix))]
 pub use publish::{DirectoryFileId, directory_file_id, open_plain_file, pin_plain_directory, same_open_file};
 #[cfg(any(windows, unix))]
 pub use paths::same_absolute_path;
-pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role, print_engine_info};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(feature = "ron-format")]
+pub use startup::print_engine_info;
+pub use startup::{EngineInfo, EngineManifest, HUB_READY_ACK, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, Role};
+#[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
 pub use startup::StartupReporter;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

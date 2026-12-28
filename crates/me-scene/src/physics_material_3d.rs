@@ -18,12 +18,20 @@ pub fn load(project: &Path, path: &str) -> Result<PhysicsMaterial3D, String> {
     if !source.starts_with(&root) || !source.is_file() {
         return Err("Material must be a file inside the project".into());
     }
-    let text = std::fs::read_to_string(source).map_err(|e| e.to_string())?;
-    let value: PhysicsMaterial3D = ron::from_str(&text).map_err(|e| e.to_string())?;
-    if !value.is_valid() {
-        return Err("Expected finite nonnegative friction and bounciness in 0..=1".into());
+    #[cfg(feature = "ron-format")]
+    {
+        let text = std::fs::read_to_string(source).map_err(|e| e.to_string())?;
+        let value: PhysicsMaterial3D = ron::from_str(&text).map_err(|e| e.to_string())?;
+        if !value.is_valid() {
+            return Err("Expected finite nonnegative friction and bounciness in 0..=1".into());
+        }
+        Ok(value)
     }
-    Ok(value)
+    #[cfg(not(feature = "ron-format"))]
+    {
+        let _ = source;
+        Err("RON format disabled in this build".into())
+    }
 }
 
 fn load_or_warn(project: &Path, path: &str) -> Result<PhysicsMaterial3D, String> {

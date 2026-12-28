@@ -37,13 +37,15 @@ pub mod physics_material;
 pub use physics_material::PhysicsMaterial2DPaths;
 mod legacy_animation;
 pub use legacy_animation::{SerializedAnimatorController, SerializedTimelinePlayer, start_scene_timelines};
+#[cfg(feature = "ron-format")]
 mod ron_io;
+#[cfg(feature = "ron-format")]
 pub use ron_io::{
     decode_scene_ron, load_scene_ron, load_scene_ron_bytes_with_diagnostics,
     load_scene_ron_with_diagnostics, prepare_scene_ron_canonical, prepare_scene_ron_save,
     resolve_and_backfill_scene_ron, save_scene_ron,
 };
-#[cfg(test)]
+#[cfg(all(test, feature = "ron-format"))]
 pub(crate) use ron_io::{fixture_ron_bytes_as_current, load_fixture_ron_as_current};
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
