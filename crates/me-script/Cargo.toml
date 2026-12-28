@@ -8,6 +8,7 @@ license.workspace = true
 default = ["navigation"]
 navigation = ["dep:me-nav"]
 canvas-layout-replay = ["dep:scoped-tls-hkt", "me-base/canvas-layout-replay"]
+lan = []
 
 [dependencies]
 me-nav = { workspace = true, optional = true }

@@ -758,7 +758,28 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onDisable?(ctx: ScriptContext): void;
   onDestroy?(ctx: ScriptContext): void;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
+
+export type ScriptLanEvent = [kind: "open" | "data" | "close" | "error", peerId: number, data: string];
+
+/** Optional desktop QuickJS TCP transport for private or loopback IPv4 addresses. */
+export interface ScriptLanTransport {
+  /** Listen on port 1024–65535 with 1–16 remote peers. Returns an error message or an empty string. */
+  host(port: number, maxPeers: number): string;
+  /** Start a connection to a private or loopback IPv4 literal. Poll for its result. Returns an error message or an empty string. */
+  join(ip: string, port: number): string;
+  /** Process network I/O. Parse the result as a JSON array of ScriptLanEvent tuples. */
+  poll(): string;
+  /** Queue up to 4096 UTF-8 bytes. Host peer IDs start at 1. Clients use 0. Returns an error message or an empty string. */
+  send(peerId: number, data: string): string;
+  /** Close the local transport or cancel a pending connection. */
+  close(): void;
+  /** Return the selected private IPv4 address, with 127.0.0.1 as fallback. */
+  address(): string;
+}
+
 declare global {
+  /** Available in desktop players built with the lan feature. */
+  var MELan: ScriptLanTransport | undefined;
   const ME: ScriptGlobalHostApi;
   const Localization: ScriptLocalization;
   const me: ScriptGlobalHostApi;

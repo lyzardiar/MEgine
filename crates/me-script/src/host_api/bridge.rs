@@ -3,8 +3,25 @@ use me_ecs::Entity;
 use rquickjs::{Ctx, Exception, Function, IntoJs, Object, Persistent, Value, function::Opt, object::Property};
 use crate::canvas_coordinates::{GET_SCROLL, SET_SCROLL};
 
+#[cfg(all(feature = "lan", any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+mod lan;
+
 impl HostBridge {
     pub fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Persistent<Object<'static>>> {
+        #[cfg(all(feature = "lan", any(target_os = "windows", target_os = "linux", target_os = "macos")))]
+        {
+            let current = self.current.clone();
+            let read_only = self.read_only.clone();
+            lan::install(ctx, move |ctx| {
+                if read_only.get() { return Err(Exception::throw_type(ctx, "LAN operations are disabled during debugger evaluation")); }
+                if let Some(invocation) = current.borrow_mut().as_mut().filter(|invocation| invocation.reload.is_some()) {
+                    let message = "LAN operations are disabled during hot reload";
+                    invocation.invalid.get_or_insert_with(|| message.into());
+                    return Err(Exception::throw_type(ctx, message));
+                }
+                Ok(())
+            })?;
+        }
         let current = self.current.clone();
         let async_current = current.clone();
         let read_only = self.read_only.clone();
