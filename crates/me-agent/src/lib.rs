@@ -6,6 +6,8 @@
 //! - Enforces 4-tier capability sandbox (`ReadOnly`, `SceneMutate`, `AssetWrite`, `Exec` off by default).
 
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub mod code_chat;
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub mod mcp;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;

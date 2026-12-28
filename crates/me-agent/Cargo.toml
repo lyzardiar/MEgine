@@ -25,3 +25,4 @@ base64.workspace = true
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 tiny_http.workspace = true
+ureq = "3"

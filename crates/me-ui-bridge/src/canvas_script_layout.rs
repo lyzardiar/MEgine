@@ -144,7 +144,7 @@ pub(crate) fn layout_source(frame: &CanvasFrame, view: CanvasView, screen: Optio
     let virtual_contents = frame.virtual_contents.clone();
     let edit = inputs.layout_edit();
     let legacy = frame.scrollbar_legacy_layouts.clone();
-    let solve = move |world: &World, writes: &[(Entity, String)], previous: Option<&ScriptCanvasCoordinates>| {
+    let solve = move |world: &World, writes: &[(Entity, String)], previous: Option<&ScriptCanvasCoordinates>| -> Result<_, ()> {
         let mut candidate = CanvasFrame::default();
         candidate.screen = screen.clone();
         candidate.fitted_scrolls = fitted_scrolls.clone();
