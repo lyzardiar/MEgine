@@ -140,8 +140,8 @@ impl WebToolchain {
             return Err(WebBuildError::new(5, "WasmOptExecFailed", diagnostic(output), "Verify Binaryen version compatibility or pass --wasm-opt off."));
         }
         if !level.is_explicit() {
-            let before_gz = gzip_len(wasm_path).map_err(WebBuildError::io)?;
-            let after_gz = gzip_len(&optimized).map_err(WebBuildError::io)?;
+            let before_gz = gzip_wasm(&fs::read(wasm_path).map_err(WebBuildError::io)?, profile)?.len();
+            let after_gz = gzip_wasm(&fs::read(&optimized).map_err(WebBuildError::io)?, profile)?.len();
             if after_gz >= before_gz {
                 let _ = fs::remove_file(&optimized);
                 return Ok(None);
@@ -154,13 +154,22 @@ impl WebToolchain {
     }
 }
 
-fn gzip_len(path: &Path) -> std::io::Result<usize> {
+// Compare wasm-opt candidates with the same encoder used by both single-file exporters.
+pub(crate) fn gzip_wasm(bytes: &[u8], profile: Profile) -> Result<Vec<u8>, WebBuildError> {
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
-    let bytes = fs::read(path)?;
-    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
-    encoder.write_all(&bytes)?;
-    Ok(encoder.finish()?.len())
+    // Keep fast debug exports and the existing encoding for payloads below one DEFLATE window.
+    if profile == Profile::Release && bytes.len() >= 32 * 1024 {
+        let mut encoder = libdeflater::Compressor::new(libdeflater::CompressionLvl::best());
+        let mut gzip = vec![0; encoder.gzip_compress_bound(bytes.len())];
+        let written = encoder.gzip_compress(bytes, &mut gzip).map_err(WebBuildError::io)?;
+        gzip.truncate(written);
+        return Ok(gzip);
+    }
+    let level = if profile == Profile::Release { Compression::default() } else { Compression::fast() };
+    let mut encoder = GzEncoder::new(Vec::new(), level);
+    encoder.write_all(bytes).map_err(WebBuildError::io)?;
+    encoder.finish().map_err(WebBuildError::io)
 }
 
 fn discover_wasm_opt(target: &Path) -> Option<PathBuf> {

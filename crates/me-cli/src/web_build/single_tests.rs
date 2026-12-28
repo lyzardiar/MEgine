@@ -56,7 +56,7 @@ fn single_js_embeds_the_verified_vfs_and_relinks_only_staged_scripts() {
 }
 
 #[test]
-fn single_js_uses_the_default_gzip_level_for_release_wasm() {
+fn single_js_preserves_gzip_levels_for_small_wasm() {
     use base64::{Engine, engine::general_purpose::STANDARD};
     use flate2::{Compression, write::GzEncoder};
     use std::io::Write;
@@ -84,6 +84,23 @@ fn single_js_uses_the_default_gzip_level_for_release_wasm() {
         assert!(compressed);
         assert_eq!(STANDARD.decode(data).unwrap(), expected.finish().unwrap());
     }
+}
+
+#[test]
+fn wasm_release_compression_round_trips_and_preserves_fast_debug() {
+    use crate::{toolchain_check::gzip_wasm, web_build::Profile};
+    use flate2::{Compression, read::GzDecoder, write::GzEncoder};
+    use std::io::{Read, Write};
+    let wasm: Vec<u8> = (0..=255).cycle().take(128 * 1024).collect();
+    let mut fast = GzEncoder::new(Vec::new(), Compression::fast());
+    fast.write_all(&wasm).unwrap();
+    let debug = gzip_wasm(&wasm, Profile::Debug).unwrap();
+    assert_eq!(debug, fast.finish().unwrap());
+    let release = gzip_wasm(&wasm, Profile::Release).unwrap();
+    assert!(release.len() < debug.len());
+    let mut decoded = Vec::new();
+    GzDecoder::new(release.as_slice()).read_to_end(&mut decoded).unwrap();
+    assert_eq!(decoded, wasm);
 }
 
 #[test]

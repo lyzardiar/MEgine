@@ -5,14 +5,12 @@ use super::{
     features::{EnginePreset, parse_feature_csv, resolve_features},
     resolve_output,
 };
-use crate::toolchain_check::{BINDINGS_JS, BINDINGS_WASM, WebToolchain};
+use crate::toolchain_check::{BINDINGS_JS, BINDINGS_WASM, WebToolchain, gzip_wasm};
 use base64::{Engine, engine::general_purpose::STANDARD};
-use flate2::{Compression, write::GzEncoder};
 use me_project::StagingDir;
 use std::{
     collections::BTreeSet,
     fs,
-    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -186,7 +184,7 @@ pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
 
     let glue = fs::read_to_string(stage.path().join(js_rel)).map_err(WebBuildError::io)?;
     let wasm_bytes = fs::read(stage.path().join(wasm_rel)).map_err(WebBuildError::io)?;
-    let wasm_gz = gzip_bytes(&wasm_bytes, options.profile)?;
+    let wasm_gz = gzip_wasm(&wasm_bytes, options.profile)?;
 
     if options.single_js {
         let module = if options.preset == EnginePreset::RenderCore {
@@ -242,17 +240,6 @@ pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
         );
     }
     Ok(())
-}
-
-fn gzip_bytes(bytes: &[u8], profile: Profile) -> Result<Vec<u8>, WebBuildError> {
-    let level = if profile == Profile::Release {
-        Compression::default()
-    } else {
-        Compression::fast()
-    };
-    let mut encoder = GzEncoder::new(Vec::new(), level);
-    encoder.write_all(bytes).map_err(WebBuildError::io)?;
-    encoder.finish().map_err(WebBuildError::io)
 }
 
 fn adapt_glue_for_single_js(glue: &str) -> Result<String, WebBuildError> {
@@ -454,7 +441,7 @@ mod tests {
         let glue = "export class WebRenderCore { static async create(c) { return c; } }\nasync function __wbg_init(arg) { return arg; }\nexport default __wbg_init;\n";
         let mut wasm = b"\0asm\x01\0\0\0".to_vec();
         wasm.extend(std::iter::repeat_n(b'A', 2048));
-        let gz = gzip_bytes(&wasm, Profile::Release).unwrap();
+        let gz = gzip_wasm(&wasm, Profile::Release).unwrap();
         assert!(gz.len() < wasm.len());
         let js = encode_render_core_single_js(glue, &wasm, &gz).unwrap();
         assert!(js.contains("DecompressionStream(\"gzip\")"));

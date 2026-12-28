@@ -1,6 +1,6 @@
 //! Pack the same indexed assets as a directory build into an importable ES module.
 use super::{Profile, WebBuildError};
-use crate::toolchain_check::BINDINGS_WASM;
+use crate::toolchain_check::{BINDINGS_WASM, gzip_wasm};
 use base64::{Engine, engine::general_purpose::STANDARD};
 use flate2::{Compression, write::GzEncoder};
 use me_project::{ProjectError, StagingDir, web_bundle};
@@ -53,9 +53,11 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
             }
         }
         // Independent streams keep deferred scenes compressed until the player asks for them.
-        let gzip = if raw.len() >= 512 {
+        let gzip = if raw.len() < 512 { Vec::new() } else if file.path == BINDINGS_WASM {
+            gzip_wasm(&raw, profile)?
+        } else {
             gzip_bytes(&raw, compression(profile, &file.path))?
-        } else { Vec::new() };
+        };
         let (codec, bytes) = if !gzip.is_empty() && gzip.len() < raw.len() { ("true", gzip.as_slice()) } else { ("false", raw.as_slice()) };
         let hdr_gzip = if profile == Profile::Release && web_bundle::hdr::is_entry(&file.path) && raw.len() == me_render::prepared_env_hdr_byte_len()
             && let Some(encoded) = web_bundle::hdr::encode(&raw) {
@@ -81,9 +83,9 @@ fn encode(stage: &Path, manifest: &str, profile: Profile) -> Result<String, WebB
 }
 
 fn compression(profile: Profile, path: &str) -> Compression {
-    let code_or_geometry = path == BINDINGS_WASM || path.ends_with(".mcook") || path.ends_with(".mscene.bin")
+    let geometry = path.ends_with(".mcook") || path.ends_with(".mscene.bin")
         || Path::new(path).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("glb"));
-    if profile == Profile::Release && code_or_geometry { Compression::default() } else { Compression::fast() }
+    if profile == Profile::Release && geometry { Compression::default() } else { Compression::fast() }
 }
 
 fn gzip_bytes(bytes: &[u8], compression: Compression) -> Result<Vec<u8>, WebBuildError> {
@@ -99,7 +101,7 @@ mod tests {
 
     #[test]
     fn single_js_compression_tracks_profile_and_payload_type() {
-        for path in [BINDINGS_WASM, "assets/level.mscene.bin", "cache/mesh.mcook", "assets/Robot.GLB"] {
+        for path in ["assets/level.mscene.bin", "cache/mesh.mcook", "assets/Robot.GLB"] {
             assert_eq!(compression(Profile::Release, path), Compression::default());
             assert_eq!(compression(Profile::Debug, path), Compression::fast());
         }

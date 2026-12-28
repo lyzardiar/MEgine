@@ -30,6 +30,7 @@ blake3             = { workspace = true }
 # Probe the same dynamically loaded host library as rquickjs-sys's Android bindgen.
 clang-sys          = { version = "1.9.1", features = ["runtime"] }
 flate2             = "1"
+libdeflater        = "1.27.1"
 image              = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 serde              = { workspace = true }
 serde_json         = { workspace = true }
