@@ -442,6 +442,9 @@ impl StagedOp {
                 if let Some(snapshot) = snapshot { snapshot.sprite_color = adapter.get_sprite_color(world, entity); }
             }
             Self::Runtime(entity, command) => match command {
+                ScriptRuntimeCommand::PointerLock(enabled) => {
+                    if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { input.pointer_lock = enabled; }
+                }
                 ScriptRuntimeCommand::ConsumeCanvasInput => {
                     if let Some(mut claim) = world.get_resource_mut::<ScriptCanvasInputClaim>() { claim.0 = true; }
                 }

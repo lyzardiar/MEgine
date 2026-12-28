@@ -132,6 +132,7 @@ pub enum ScriptRuntimeCommand {
     CanvasModal(Option<Entity>),
     CanvasFocus(Option<Entity>),
     ConsumeCanvasInput,
+    PointerLock(bool),
 }
 
 /// Opt-in script navigation policy, attached to a live canvas for the Play session.
@@ -153,6 +154,7 @@ pub(crate) struct CanvasLinkLayoutChanged(pub bool);
 pub struct ScriptInputSample {
     pub keys_down: Vec<KeyCode>,
     pub keys_pressed: Vec<KeyCode>,
+    pub cursor_delta: [f32; 2],
     pub gamepads: Vec<(GamepadId, GamepadState)>,
 }
 
@@ -162,6 +164,7 @@ pub struct ScriptGameInput {
     frame: ScriptInputSample,
     fixed: ScriptInputSample,
     in_fixed_update: bool,
+    pub(crate) pointer_lock: bool,
 }
 
 impl ScriptGameInput {
@@ -170,7 +173,16 @@ impl ScriptGameInput {
         Self::merge(&mut self.fixed, next);
     }
 
+    pub fn pointer_lock_requested(&self) -> bool { self.pointer_lock }
+
+    pub fn add_cursor_delta(&mut self, delta: [f32; 2]) {
+        for sample in [&mut self.frame, &mut self.fixed] {
+            for (axis, value) in sample.cursor_delta.iter_mut().zip(delta) { *axis += value; }
+        }
+    }
+
     fn merge(previous: &mut ScriptInputSample, mut next: ScriptInputSample) {
+        for (axis, value) in next.cursor_delta.iter_mut().zip(previous.cursor_delta) { *axis += value; }
         for &key in &previous.keys_pressed {
             if !next.keys_pressed.contains(&key) { next.keys_pressed.push(key); }
         }
@@ -199,12 +211,13 @@ impl ScriptGameInput {
         Self::clear_edges(&mut self.fixed);
     }
 
-    pub(crate) fn begin_frame_update(&mut self) { self.in_fixed_update = false; }
+    pub(crate) fn begin_frame_update(&mut self) { self.in_fixed_update = false; self.pointer_lock = false; }
 
     pub(crate) fn end_frame_update(&mut self) { Self::clear_edges(&mut self.frame); }
 
     fn clear_edges(sample: &mut ScriptInputSample) {
         sample.keys_pressed.clear();
+        sample.cursor_delta = [0.0; 2];
         for (_, state) in &mut sample.gamepads { state.begin_frame(); }
     }
 }
@@ -223,6 +236,7 @@ impl ScriptInputSample {
             names.sort_unstable();
             names
         };
+        input.set("cursorDelta", array(ctx, self.cursor_delta)?)?;
         input.set("keysDown", keys(&self.keys_down))?;
         input.set("keysPressed", keys(&self.keys_pressed))?;
         let mut pads = self.gamepads.iter().filter(|(_, state)| state.connected).collect::<Vec<_>>();
@@ -305,6 +319,7 @@ pub(crate) fn parse_runtime_write<'js>(ctx: &Ctx<'js>, op: &str, value: Value<'j
         "setCanvasModal" => CanvasModal(parse_target(ctx, value, None)?),
         "setCanvasFocus" => CanvasFocus(parse_target(ctx, value, None)?),
         "consumeCanvasInput" => ConsumeCanvasInput,
+        "setPointerLock" => PointerLock(boolean(&value)?),
         _ => return Err(Exception::throw_type(ctx, "unknown script host operation")),
     })
 }

@@ -454,6 +454,10 @@ impl ApplicationHandler<PlayerUserEvent> for PlayerWindowApp {
         if let Some(mut reader) = self.screen_reader.take() { reader.withdraw(); }
     }
 
+    fn device_event(&mut self, _: &ActiveEventLoop, _: winit::event::DeviceId, event: winit::event::DeviceEvent) {
+        if let winit::event::DeviceEvent::MouseMotion { delta: (dx, dy) } = event { self.canvas_input.relative_motion(dx, dy); }
+    }
+
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         let Some(window) = self.window.as_ref().filter(|window| window.id() == id) else { return; };
         if let Some(capture) = &mut self.window_capture && capture.request_from_event(&event) {

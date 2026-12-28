@@ -37,6 +37,39 @@ fn input_edges_reach_frame_update_and_exactly_one_fixed_step() {
 }
 
 #[test]
+fn pointer_lock_request_expires_after_one_frame() {
+    let project = Project::new();
+    project.write("assets/look.js", r#"
+        export default { onUpdate(ctx) { if (ctx.getInput().cursorDelta[0] === 7) ctx.setPointerLock(true); } };
+    "#);
+    let mut app = app();
+    app.world.spawn(ScriptComponents::from_slots(vec![slot(1, "assets/look.js")], 2));
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None)).unwrap();
+    app.world.resource_mut::<ScriptGameInput>().add_cursor_delta([7.0, -2.0]);
+    app.tick(0.0625);
+    assert!(app.world.resource::<ScriptGameInput>().pointer_lock_requested());
+    app.tick(0.0625);
+    assert!(!app.world.resource::<ScriptGameInput>().pointer_lock_requested());
+}
+
+#[test]
+fn pointer_motion_accumulates_once_for_each_update_clock() {
+    let mut input = ScriptGameInput::default();
+    input.add_cursor_delta([2.0, -1.0]);
+    input.end_frame_update();
+    input.submit(ScriptInputSample::default());
+    input.add_cursor_delta([4.0, 3.0]);
+    input.begin_fixed_update();
+    assert_eq!(input.sample().cursor_delta, [6.0, 2.0]);
+    input.end_fixed_update();
+    assert_eq!(input.sample().cursor_delta, [0.0; 2]);
+    input.begin_frame_update();
+    assert_eq!(input.sample().cursor_delta, [4.0, 3.0]);
+    input.consume_edges();
+    assert_eq!(input.sample().cursor_delta, [0.0; 2]);
+}
+
+#[test]
 fn action_input_canvas_callbacks_share_commits_and_flush_latest_overrides() {
     let project = Project::new();
     let path = project.root().join("Save/input_overrides.ron");

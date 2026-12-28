@@ -211,6 +211,9 @@ impl PlayerCanvas {
         self.replay_input = (published.keyboard_pointer.scroll_delta.to_array(),
             published.gamepads.iter().any(|(_, pad)| pad.pressed.contains(GamepadButton::East) || pad.just_pressed.contains(GamepadButton::East)),
             published.keyboard_pointer.is_key_down(KeyCode::Escape) || published.keyboard_pointer.is_key_just_pressed(KeyCode::Escape));
+        if let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
+            input.add_cursor_delta(published.keyboard_pointer.cursor_delta.to_array());
+        }
         *app.world.resource_mut::<GameInputState>() = published;
         report_standard_logs(&mut app.world);
         for click in output.clicks { self.trace.click(&app.world, click); }

@@ -301,6 +301,7 @@
             setCanvasGroupIgnoreParentGroups: scopedWrite("setCanvasGroupIgnoreParentGroups"),
             isActive: read("isActive"),
             getInput: read("getInput"),
+            setPointerLock: (enabled) => call(token, "setPointerLock", entity, enabled),
             physics2d: freeze({
                 allowOneWayPassThrough: (actor, platform, durationSec = 0.2) => call(token, "allowOneWayPassThrough", actor, platform, durationSec),
                 clearOneWayPassThrough: (actor) => call(token, "clearOneWayPassThrough", actor, true),

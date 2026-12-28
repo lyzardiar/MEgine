@@ -47,6 +47,7 @@ pub enum KeyCode {
     ShiftLeft, ShiftRight, ControlLeft, ControlRight, AltLeft, AltRight,
     F1, F2, F3, F4, F5, F6, F7, F8, F9, F10, F11, F12,
     Other(u32),
+    Period, NumpadDecimal, Numpad0, Numpad1, Numpad2, Numpad3, Numpad4, Numpad5, Numpad6, Numpad7, Numpad8, Numpad9,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Deserialize, Serialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -257,6 +258,18 @@ impl KeyCode {
             W::Digit7 => Self::Digit7,
             W::Digit8 => Self::Digit8,
             W::Digit9 => Self::Digit9,
+            W::Period => Self::Period,
+            W::NumpadDecimal => Self::NumpadDecimal,
+            W::Numpad0 => Self::Numpad0,
+            W::Numpad1 => Self::Numpad1,
+            W::Numpad2 => Self::Numpad2,
+            W::Numpad3 => Self::Numpad3,
+            W::Numpad4 => Self::Numpad4,
+            W::Numpad5 => Self::Numpad5,
+            W::Numpad6 => Self::Numpad6,
+            W::Numpad7 => Self::Numpad7,
+            W::Numpad8 => Self::Numpad8,
+            W::Numpad9 => Self::Numpad9,
             W::Space => Self::Space,
             W::Enter => Self::Enter,
             W::NumpadEnter => Self::NumpadEnter,
@@ -301,7 +314,7 @@ mod tests {
     #[test]
     fn text_edit_and_navigation_keys_have_platform_mappings() {
         use winit::keyboard::KeyCode as W;
-        for (native, expected) in [(W::Home, KeyCode::Home), (W::End, KeyCode::End), (W::KeyC, KeyCode::C), (W::KeyV, KeyCode::V), (W::KeyX, KeyCode::X), (W::NumpadEnter, KeyCode::NumpadEnter), (W::ShiftRight, KeyCode::ShiftRight), (W::ControlRight, KeyCode::ControlRight), (W::AltRight, KeyCode::AltRight), (W::KeyB, KeyCode::B), (W::Digit9, KeyCode::Digit9), (W::F12, KeyCode::F12)] {
+        for (native, expected) in [(W::Home, KeyCode::Home), (W::End, KeyCode::End), (W::KeyC, KeyCode::C), (W::KeyV, KeyCode::V), (W::KeyX, KeyCode::X), (W::NumpadEnter, KeyCode::NumpadEnter), (W::ShiftRight, KeyCode::ShiftRight), (W::ControlRight, KeyCode::ControlRight), (W::AltRight, KeyCode::AltRight), (W::KeyB, KeyCode::B), (W::Digit9, KeyCode::Digit9), (W::F12, KeyCode::F12), (W::Period, KeyCode::Period), (W::NumpadDecimal, KeyCode::NumpadDecimal), (W::Numpad7, KeyCode::Numpad7)] {
             assert_eq!(KeyCode::from_winit(native), expected);
         }
     }

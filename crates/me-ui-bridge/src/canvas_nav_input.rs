@@ -660,6 +660,7 @@ fn script_input(input: &CanvasNavInput, consumed: &CanvasNavConsumption) -> Scri
         if consumed.consumes_left_stick(*id) { pad.left_stick = me_base::Vec2::ZERO; }
     }
     ScriptInputSample {
+        cursor_delta: [0.0; 2],
         keys_down: input.keys_down.iter().copied().filter(|&key| !consumed.consumes_key(key)).collect(),
         keys_pressed: input.keys_just_pressed.iter().copied().filter(|&key| !consumed.consumes_key(key)).collect(),
         gamepads,

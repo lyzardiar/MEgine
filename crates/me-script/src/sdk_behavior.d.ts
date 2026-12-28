@@ -78,6 +78,8 @@ export interface ScriptImageFillPatch {
   clockwise?: boolean;
 }
 export interface ScriptInputSample {
+  /** Desktop Player pointer motion in window pixels, or raw mouse deltas while locked. */
+  readonly cursorDelta?: ScriptVec2;
   readonly keysDown: readonly string[];
   readonly keysPressed: readonly string[];
   readonly gamepads: readonly Readonly<{
@@ -445,6 +447,8 @@ export interface ScriptHostApi {
   setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getInput(): ScriptInputSample;
+  /** Request relative mouse input and a hidden cursor for this frame in a focused desktop Player. Call from onUpdate. */
+  setPointerLock(enabled: boolean): void;
   getBodyVelocity2D(target?: EntityId | null): ScriptVec2 | null;
   /** Read the last published solver mass, centers of mass and inertia about the center of mass. */
   getBodyMassProperties2D(target?: EntityId | null): ScriptBodyMassProperties2D | null;

@@ -10,7 +10,7 @@ use me_ui_bridge::{CanvasRuntime, CanvasTouchInput, CanvasTouchKey, CanvasTouchP
 use std::collections::HashSet;
 use winit::event::{DeviceId, Ime, MouseButton as NativeButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::keyboard::PhysicalKey;
-use winit::window::{CursorIcon, Window};
+use winit::window::{CursorGrabMode, CursorIcon, Window};
 
 #[derive(Default)]
 pub struct NativeCanvasInput {
@@ -28,6 +28,8 @@ pub struct NativeCanvasInput {
     awaiting_neutral: HashSet<GamepadId>,
     candidate_area: Option<([f64; 2], [f64; 2])>,
     text_cursor: bool,
+    locked: bool,
+    motion: [f32; 2],
 }
 
 impl NativeCanvasInput {
@@ -36,12 +38,20 @@ impl NativeCanvasInput {
         if !self.focused { self.pending.push((CanvasEvent::FocusLost, None)); }
     }
 
+    pub fn relative_motion(&mut self, dx: f64, dy: f64) {
+        if self.locked && self.focused {
+            self.motion[0] += dx as f32;
+            self.motion[1] += dy as f32;
+        }
+    }
+
     fn change_focus(&mut self, canvas: &mut PlayerCanvas, app: &mut App, focused: bool) -> Result<(), String> {
         self.focused = focused;
         if focused {
             self.pending.retain(|(event, _)| !matches!(event, CanvasEvent::FocusLost));
             canvas.focus_gained(app);
         } else {
+            self.motion = [0.0; 2];
             self.modifiers = Modifiers::default();
             self.cursor = None;
             self.reset_gamepads = true;
@@ -96,6 +106,7 @@ impl NativeCanvasInput {
                 let Some(event) = self.touches.ingest(key, phase, Some(position), 0, inside.then_some(view_id)) else { return Ok(()); };
                 CanvasEvent::Touch(event)
             }
+            WindowEvent::CursorMoved { .. } | WindowEvent::CursorEntered { .. } | WindowEvent::CursorLeft { .. } if self.locked => return Ok(()),
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = Some([position.x as f32, position.y as f32]);
                 self.last_cursor = self.cursor;
@@ -119,7 +130,8 @@ impl NativeCanvasInput {
                     NativeButton::Forward => MouseButton::Forward,
                     NativeButton::Other(_) => return Ok(()),
                 };
-                CanvasEvent::Pointer(if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) }, self.cursor)
+                if self.locked { CanvasEvent::MouseButton(button, pressed) }
+                else { CanvasEvent::Pointer(if pressed { PointerAction::Press(button) } else { PointerAction::Release(button) }, self.cursor) }
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let Some(position) = self.cursor else { return Ok(()); };
@@ -182,6 +194,9 @@ impl NativeCanvasInput {
         }
         if let Some(text) = canvas.apply_native_frame(app, events, dt, &pads, paste, dispatch)?
             && let Some(window) = window { clipboard::write(window, &text); }
+        if self.locked && let Some(mut input) = app.world.get_resource_mut::<me_script::ScriptGameInput>() {
+            input.add_cursor_delta(std::mem::take(&mut self.motion));
+        }
         self.sync_window_state(window, app);
         Ok(())
     }
@@ -204,6 +219,25 @@ impl NativeCanvasInput {
             self.focus = focus;
         }
         let Some(window) = window else { return; };
+        let lock = self.focused && focus.is_none() && app.world.get_resource::<me_script::ScriptGameInput>().is_some_and(|input| input.pointer_lock_requested());
+        if self.locked != lock {
+            if lock {
+                // Win32 locks the current screen pixel, which may still be on another window after Alt+Tab.
+                #[cfg(windows)]
+                {
+                    let size = window.inner_size();
+                    let _ = window.set_cursor_position(winit::dpi::PhysicalPosition::new(size.width / 2, size.height / 2));
+                }
+                self.locked = window.set_cursor_grab(CursorGrabMode::Locked).or_else(|_| window.set_cursor_grab(CursorGrabMode::Confined)).is_ok();
+            } else {
+                let _ = window.set_cursor_grab(CursorGrabMode::None);
+                self.locked = false;
+            }
+            self.cursor = None;
+            self.last_cursor = None;
+            self.motion = [0.0; 2];
+            window.set_cursor_visible(!self.locked);
+        }
         let caret = focus.and(request.cursor_area_px).map(|area| logical_candidate_area(area, window.scale_factor()));
         if self.candidate_area != caret {
             self.candidate_area = caret;
@@ -294,6 +328,23 @@ mod tests {
             assert_eq!(actions.pressed_actions().collect::<Vec<_>>(), pressed);
             assert!(self.canvas.tick_fixed(&mut self.app));
         }
+    }
+
+    #[test]
+    fn locked_mouse_uses_relative_motion_and_keeps_action_buttons() {
+        let mut probe = Probe::new(crate::build_app(std::path::Path::new("."), None, None).unwrap());
+        probe.input.locked = true;
+        probe.input.relative_motion(9.0, -6.0);
+        probe.input.relative_motion(2.0, 1.0);
+        probe.event(WindowEvent::CursorMoved { device_id: DeviceId::dummy(), position: PhysicalPosition::new(250.0, 150.0) });
+        assert_eq!(probe.input.motion, [11.0, -5.0]);
+        assert!(probe.input.cursor.is_none());
+        probe.mouse(NativeButton::Left, ElementState::Pressed);
+        probe.flush();
+        probe.expect(&[("Gameplay/PrimaryFire", ActionPhase::Started)], &["Gameplay/PrimaryFire"]);
+        probe.event(WindowEvent::Focused(false));
+        probe.input.relative_motion(7.0, 3.0);
+        assert_eq!(probe.input.motion, [0.0; 2]);
     }
 
     #[test]

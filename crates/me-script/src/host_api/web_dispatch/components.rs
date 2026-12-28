@@ -177,6 +177,7 @@ pub(super) fn runtime(op: &str, value: &JsValue) -> JsResult<ScriptRuntimeComman
         "setCanvasModal" => CanvasModal(parse_entity(value, None)?),
         "setCanvasFocus" => CanvasFocus(parse_entity(value, None)?),
         "consumeCanvasInput" => ConsumeCanvasInput,
+        "setPointerLock" => PointerLock(boolean(value)?),
         _ => return Err(type_error("unknown script host operation")),
     })
 }
