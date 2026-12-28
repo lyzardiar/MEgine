@@ -402,8 +402,7 @@ try {
     const origin = `http://127.0.0.1:${server.address().port}`;
     browser = spawn(executable, ["--headless=new", `--user-data-dir=${profile}`, "--remote-debugging-address=127.0.0.1",
         "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", "--disable-background-networking",
-        "--disable-component-update", "--disable-sync", "--no-proxy-server", "--mute-audio", "--enable-unsafe-webgpu",
-        "--ignore-gpu-blocklist", "about:blank"], { stdio: "ignore", windowsHide: true });
+        "--disable-component-update", "--disable-sync", "--no-proxy-server", "--mute-audio", "about:blank"], { stdio: "ignore", windowsHide: true });
     browserExit = new Promise(done => {
         const finish = () => { exited = true; done(true); };
         browser.once("error", finish);
