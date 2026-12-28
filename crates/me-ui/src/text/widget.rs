@@ -25,7 +25,10 @@ impl TextEngine {
             // A frozen or full atlas can fail to upload. Leave the slot empty
             // for a retry, preserving glyph traversal and allocation order.
             if slot.is_none() {
-                *slot = self.editor_raster.fetch_or_upload(&mut self.editor_font_system, gpu, atlas, *key);
+                #[cfg(feature = "font")]
+                { *slot = self.editor_raster.fetch_or_upload(&mut self.editor_font_system, gpu, atlas, *key); }
+                #[cfg(not(feature = "font"))]
+                { *slot = self.editor_raster.fetch_or_upload(gpu, atlas, key, 1.0); }
             }
             let Some(cached) = slot else { continue; };
             let region = &cached.region;
@@ -41,7 +44,7 @@ impl TextEngine {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 mod tests {
     use super::*;
     use crate::text::{EllipsisLayout, FontKind, LayoutMode, TextAlign, line_width};

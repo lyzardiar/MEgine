@@ -132,6 +132,7 @@ impl LayoutCache {
         Some(&mut glyphs.regions)
     }
 
+    #[cfg(any(test, feature = "font"))]
     pub(super) fn clear_canvas(&mut self) { self.canvas.clear(); }
 
     #[cfg(test)]
@@ -229,6 +230,7 @@ impl Domain {
         else { self.oldest = Some(index); }
     }
 
+    #[cfg(any(test, feature = "font"))]
     fn clear(&mut self) {
         self.index.clear();
         self.entries.clear();

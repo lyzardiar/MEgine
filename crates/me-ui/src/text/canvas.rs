@@ -1,9 +1,16 @@
-use super::{block_y, canvas_mode, edit_line, line_width, line_x, CachedLayout, CachedRun, LayoutKey, LayoutMode, RasterCache, RichShape, RichTextGlyph, TextEngine, TextRun, CanvasTextLayout, FontKind, ShapedTextMetrics};
-use crate::canvas_font::{CanvasFontCatalog, CanvasFontQuery, CanvasFontRegistry, MissingGlyphDiagnostic, ResolvedStack};
+use super::{block_y, canvas_mode, line_width, line_x, CachedLayout, LayoutKey, RasterCache, RichShape, TextEngine, TextRun, CanvasTextLayout, FontKind, ShapedTextMetrics};
+#[cfg(feature = "font")]
+use super::{edit_line, CachedRun, LayoutMode, RichTextGlyph};
+use crate::canvas_font::{CanvasFontCatalog, CanvasFontQuery};
+#[cfg(feature = "font")]
+use crate::canvas_font::{CanvasFontRegistry, MissingGlyphDiagnostic, ResolvedStack};
+#[cfg(feature = "font")]
 use crate::font_fallback;
 use crate::text_edit::TextEditLayout;
+#[cfg(feature = "font")]
 use cosmic_text::{fontdb, Hinting, LayoutRun, LineIter};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
+#[cfg(feature = "font")]
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::{Arc, OnceLock};
@@ -69,6 +76,7 @@ impl CachedLayout {
 impl TextEngine {
     /// Publish a resolved catalog onto a newly constructed engine without needing a GPU atlas reset.
     #[doc(hidden)]
+    #[cfg(feature = "font")]
     pub fn init_canvas_font_catalog(&mut self, mut catalog: CanvasFontCatalog) -> bool {
         me_base::sort::sort_by_key(&mut catalog.faces, |face| face.key);
         catalog.faces.dedup_by_key(|face| face.key);
@@ -95,6 +103,7 @@ impl TextEngine {
 
     /// Actual project faces used by the raster glyphs on each line, in visual order.
     /// The layout must have been shaped by the current Canvas font catalog.
+    #[cfg(feature = "font")]
     pub fn canvas_project_faces_by_line(&self, layout: &CachedLayout) -> Vec<Vec<crate::CanvasFontFaceKey>> {
         let by_id: std::collections::HashMap<_, _> = self.canvas_registry.project_face_ids().collect();
         layout.runs.iter().map(|line| {
@@ -109,6 +118,7 @@ impl TextEngine {
     }
 
     /// Effective project stack in resolution order, after deduplication.
+    #[cfg(feature = "font")]
     pub fn canvas_project_stack(&mut self, fonts: CanvasFontQuery<'_>) -> Arc<[crate::CanvasFontFaceKey]> {
         self.canvas_registry.resolve(fonts.stack).keys.clone()
     }
@@ -118,6 +128,7 @@ impl TextEngine {
 
     pub fn canvas_font_epoch(&self) -> u64 { self.registry_epoch }
 
+    #[cfg(feature = "font")]
     pub fn take_canvas_missing_glyph_diagnostics(&mut self) -> Vec<MissingGlyphDiagnostic> {
         std::mem::take(&mut self.canvas_registry.diagnostics)
     }
@@ -138,11 +149,18 @@ impl TextEngine {
                 metrics: ShapedTextMetrics::default(), preferred_width: None, runs: Vec::new(), missing: Vec::new(), registered_fonts: false,
             })).clone();
         }
-        let CanvasTextStyle { layout: canvas, fonts } = style;
+        let canvas = style.layout;
         let max_width = max_width.filter(|width| canvas.wrap && width.is_finite()).map(|width| width.max(1.0));
         let mode = canvas_mode(font_size, canvas, max_width.is_some(), edit);
-        let stack = self.canvas_registry.resolve(fonts.stack);
-        let legacy = self.uses_legacy_canvas_fonts(&stack);
+        #[cfg(feature = "font")]
+        let (stack, legacy, stack_id) = {
+            let stack = self.canvas_registry.resolve(style.fonts.stack);
+            let legacy = self.uses_legacy_canvas_fonts(&stack);
+            let id = stack.id;
+            (stack, legacy, id)
+        };
+        #[cfg(not(feature = "font"))]
+        let (legacy, stack_id) = (true, 0);
         if legacy && rich.is_none() {
             return self.shape_cached(text, font_size, font, max_width.unwrap_or_default(), 0.0, mode);
         }
@@ -150,27 +168,34 @@ impl TextEngine {
         let key = LayoutKey {
             text: text.into(), font_size_q: font_size.to_bits(),
             max_width_q: max_width.unwrap_or_default().to_bits(), max_height_q: 0,
-            font: if legacy { font } else { FontKind::Sans }, mode, canvas_stack: Some((stack.id, self.registry_epoch)),
-            rich: rich.map(|rich| (canvas.line_height_scale.to_bits(), rich.explicit_visible, rich.key())),
+            font: if legacy { font } else { FontKind::Sans }, mode, canvas_stack: Some((stack_id, self.registry_epoch)),
+            rich: rich.map(|rich| (canvas.line_height_scale.to_bits(), rich.explicit_visible, rich.key(inline))),
             inline: inline.map_or_else(Vec::new, |parsed| parsed.inline_sprites().iter()
                 .map(|sprite| (sprite.logical_index, sprite.width_em.to_bits(), sprite.height_em.to_bits())).collect()),
         };
         if let Some(cached) = self.layout_cache.get(&key) {
             self.canvas_cache_hits += 1;
-            if !legacy { self.canvas_registry.report(&stack, fonts, &cached.missing); }
+            #[cfg(feature = "font")]
+            if !legacy { self.canvas_registry.report(&stack, style.fonts, &cached.missing); }
             return cached;
         }
         self.canvas_shapes += 1;
+        #[cfg(feature = "font")]
         let layout = Arc::new(self.shape_resolved_canvas(text, font_size, font, &stack, legacy, mode, max_width, rich, inline));
-        if !legacy { self.canvas_registry.report(&stack, fonts, &layout.missing); }
+        #[cfg(feature = "font")]
+        if !legacy { self.canvas_registry.report(&stack, style.fonts, &layout.missing); }
+        #[cfg(not(feature = "font"))]
+        let layout = Arc::new(super::raster::shape(text, font_size, font, max_width, f32::INFINITY, mode, rich, inline));
         self.layout_cache.insert(key, layout.clone());
         layout
     }
 
+    #[cfg(feature = "font")]
     pub(super) fn uses_legacy_canvas_fonts(&self, stack: &ResolvedStack) -> bool {
         stack.indices.is_empty() && self.canvas_registry.has_system_fonts()
     }
 
+    #[cfg(feature = "font")]
     pub(super) fn shape_resolved_canvas(&mut self, text: &str, font_size: f32, font: FontKind, stack: &ResolvedStack, legacy: bool, mode: LayoutMode,
         max_width: Option<f32>, rich: Option<RichShape<'_>>, inline: Option<&crate::ParsedRichText>,
     ) -> CachedLayout {
@@ -195,6 +220,7 @@ impl TextEngine {
         if self.scene_rasters.as_ref().map(|scene| scene.atlas_id) == atlas_id { return; }
         self.scene_rasters = atlas_id.map(|atlas_id| Box::new(super::SceneRasters {
             atlas_id,
+            #[cfg(feature = "font")]
             registered: RasterCache::new(),
             legacy: RasterCache::new(),
         }));
@@ -221,6 +247,7 @@ impl TextEngine {
         layout.canvas_geometry(run, style.layout)
     }
 
+    #[cfg(feature = "font")]
     pub fn supports_canvas_password_bullet(&mut self, font: FontKind, fonts: CanvasFontQuery<'_>) -> bool {
         let stack = self.canvas_registry.resolve(fonts.stack);
         if self.uses_legacy_canvas_fonts(&stack) {
@@ -232,12 +259,14 @@ impl TextEngine {
     }
 }
 
+#[cfg(feature = "font")]
 pub(super) fn source_bytes(run: &LayoutRun<'_>, offset: usize) -> Range<usize> {
     let start = run.glyphs.iter().map(|g| g.start).min().unwrap_or(0);
     let end = run.glyphs.iter().map(|g| g.end).max().unwrap_or(start);
     (offset + start)..(offset + end)
 }
 
+#[cfg(feature = "font")]
 fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, stack: &ResolvedStack, text: &str, font_size: f32, line_height: f32, width: Option<f32>,
     edit: bool, rich: Option<RichShape<'_>>,
 ) -> CachedLayout {
@@ -321,7 +350,7 @@ fn shape_registered(registry: &mut CanvasFontRegistry, host: &fontdb::Database, 
     CachedLayout { metrics, preferred_width: None, runs, missing, registered_fonts: true }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 mod scene_text_raster_tests {
     use super::*;
 

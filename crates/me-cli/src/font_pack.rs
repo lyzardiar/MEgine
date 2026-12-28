@@ -11,6 +11,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, io::ErrorKind, path::{Path, Pat
 pub(crate) struct FontPack {
     fonts: BTreeMap<String, PackedFont>,
     settings: Option<Vec<u8>>,
+    disables_system_fallback: bool,
 }
 
 struct PackedFont {
@@ -44,6 +45,7 @@ impl FontPack {
             let bytes = read(&path)?;
             let text = std::str::from_utf8(&bytes).map_err(|error| format!("InvalidFontSettings: {}: {error}", settings_path.display()))?;
             let settings = ProjectFontSettings::from_ron(text).map_err(|error| error.to_string())?;
+            pack.disables_system_fallback = !settings.allow_system_fallback;
             push_refs("project", settings.default_font, settings.fallback_fonts, "default_font", &mut references);
             pack.settings = Some(bytes);
         }
@@ -86,6 +88,7 @@ impl FontPack {
 
     pub(crate) fn count(&self) -> usize { self.fonts.len() }
     pub(crate) fn bytes(&self) -> u64 { self.fonts.values().map(|font| font.bytes.len() as u64).sum() }
+    pub(crate) fn requires_web_font_assets(&self) -> bool { !self.fonts.is_empty() || self.disables_system_fallback }
 
     pub(crate) fn sources(&self) -> BTreeMap<&str, &BTreeSet<String>> {
         self.fonts.iter().map(|(path, font)| (path.as_str(), &font.sources)).collect()

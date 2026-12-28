@@ -118,6 +118,11 @@ impl ParsedRichText {
         }));
         let start = self.scalar_bytes.partition_point(|&byte| byte < bytes.start);
         let end = self.scalar_bytes.partition_point(|&byte| byte < bytes.end);
+        #[cfg(all(target_arch = "wasm32", feature = "browser-font", not(feature = "font")))]
+        for link in self.links.iter().filter(|l| l.char_range.start < end && l.char_range.end > start) {
+            let range = link.char_range.start.max(start)..link.char_range.end.min(end);
+            fragment.links.push(ParsedLinkSpan { char_range: 1 + range.start - start..1 + range.end - start, ..link.clone() });
+        }
         let sprite_start = self.sprites.partition_point(|sprite| sprite.logical_index < start);
         fragment.sprites.extend(self.sprites[sprite_start..].iter().take_while(|sprite| sprite.logical_index < end).cloned().map(|mut sprite| {
             sprite.logical_index = 1 + sprite.logical_index - start;

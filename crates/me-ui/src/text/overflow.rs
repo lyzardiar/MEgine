@@ -1,7 +1,8 @@
 //! Visible Canvas text derived from the original line layout and author ranges.
 
 use super::{CachedLayout, CachedRun, CanvasTextStyle, LayoutMode, RichShape, TextAlign, TextAlignV, TextEngine, TextRun, block_y, canvas_mode, line_x};
-use crate::{LinkHitSegment, ParsedRichText, UiRect, font_fallback};
+use crate::{LinkHitSegment, ParsedRichText, UiRect};
+use super::characters;
 use std::{collections::HashMap, ops::Range, sync::{Arc, Weak}};
 use unicode_segmentation::UnicodeSegmentation;
 
@@ -59,6 +60,7 @@ struct VisibleKey {
 #[derive(Default)]
 pub(super) struct VisibleCanvasCache(HashMap<VisibleKey, (Weak<CachedLayout>, CanvasVisibleText)>);
 
+#[cfg(feature = "font")]
 impl VisibleCanvasCache {
     pub(super) fn clear(&mut self) { self.0.clear(); }
 }
@@ -190,17 +192,29 @@ impl TextEngine {
         }
         let source = &original.runs[tail];
         let mut runs = original.runs[..tail].to_vec();
+        #[cfg(feature = "font")]
         let stack = self.canvas_registry.resolve(style.fonts.stack);
+        #[cfg(feature = "font")]
         let legacy = self.uses_legacy_canvas_fonts(&stack);
         let mode = canvas_mode(run.font_size, style.layout, false, false);
         let LayoutMode::Canvas { line_height_bits, .. } = mode else { unreachable!() };
-        let mut shape = |parsed: &ParsedRichText| {
+        let shape = |parsed: &ParsedRichText| {
             let rich = RichShape { styles: parsed.styles(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible: true };
-            self.shape_resolved_canvas(parsed.text(), run.font_size, run.font, &stack, legacy, mode, None, Some(rich),
-                (!parsed.inline_sprites().is_empty()).then_some(parsed)).runs.into_iter().next()
+            #[cfg(feature = "font")]
+            let inline = (!parsed.inline_sprites().is_empty()).then_some(parsed);
+            #[cfg(feature = "font")]
+            let layout = self.shape_resolved_canvas(parsed.text(), run.font_size, run.font, &stack, legacy, mode, None, Some(rich), inline);
+            #[cfg(not(feature = "font"))]
+            let layout = super::raster::shape(parsed.text(), run.font_size, run.font, None, f32::INFINITY, mode, Some(rich), Some(parsed));
+            layout.runs.into_iter().next()
         };
+        #[cfg(feature = "font")]
+        let mut shape = shape;
         let ellipsis = shape(&ParsedRichText::plain_for_layout("…".into()));
+        #[cfg(feature = "font")]
         let has_glyphs = |line: &CachedRun| !line.glyphs.is_empty() && line.glyphs.iter().all(|(glyph, _, _)| glyph.glyph_id != 0);
+        #[cfg(not(feature = "font"))]
+        let has_glyphs = |line: &CachedRun| !line.glyphs.is_empty();
         let marker = if ellipsis.as_ref().is_some_and(has_glyphs) { ellipsis } else {
             shape(&ParsedRichText::plain_for_layout("...".into())).filter(has_glyphs).or(ellipsis)
         };
@@ -232,7 +246,7 @@ fn prefix_start(text: &str, runs: &[CachedRun], tail: usize) -> usize {
     let lower = tail.checked_sub(1).map_or(0, |index| runs[index].source_bytes.end).min(start);
     // Shaped ranges begin at the first glyph. Keep any leading author controls
     // of this row in the candidate even though they produce no advance box.
-    text[lower..start].char_indices().rev().take_while(|&(_, ch)| font_fallback::is_format_control(ch)
+    text[lower..start].char_indices().rev().take_while(|&(_, ch)| characters::is_format_control(ch)
         && !matches!(ch, '\n' | '\r' | '\u{c}' | '\u{1c}' | '\u{1d}' | '\u{1e}' | '\u{85}'))
         .last().map_or(start, |(offset, _)| lower + offset)
 }
@@ -308,7 +322,7 @@ fn source_atoms(parsed: &ParsedRichText) -> Vec<CanvasVisibleAtom> {
         let end = sprite.map_or(text.len(), |sprite| offsets[sprite.logical_index]);
         for (offset, cluster) in text[start..end].grapheme_indices(true) {
             let wrap_space = cluster.chars().all(|ch| ch.is_whitespace() && !matches!(ch, '\u{a0}' | '\u{2007}' | '\u{202f}'));
-            if cluster.chars().any(|ch| font_fallback::is_visible(ch) || (ch.is_whitespace() && !ch.is_control()) || ch == '\t') {
+            if cluster.chars().any(|ch| characters::is_visible(ch) || (ch.is_whitespace() && !ch.is_control()) || ch == '\t') {
                 push(start + offset..start + offset + cluster.len(), CanvasVisibleAtomKind::Text, wrap_space);
             }
         }

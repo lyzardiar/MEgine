@@ -2,7 +2,7 @@
 
 use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
     toolchain_check::WebToolchain, web_manifest::ScenePlan};
-use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
+use std::{collections::BTreeSet, fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
 pub(crate) mod engine_only;
 pub(crate) mod features;
@@ -182,6 +182,20 @@ impl Options {
             without_features,
         })
     }
+
+    fn resolve_features(&self, auto_detected: &BTreeSet<String>, fonts: &FontPack) -> Result<Vec<String>, WebBuildError> {
+        let mut resolved = features::resolve_features(self.preset, &self.explicit_features, &self.without_features, auto_detected);
+        if fonts.requires_web_font_assets() && resolved.iter().any(|feature| feature == "font") {
+            if self.without_features.iter().any(|feature| feature == "font-assets") {
+                return Err(WebBuildError::new(2, "FontAssetsRequired", "Packaged project fonts or project settings that disable system fallback require the Web feature font-assets.",
+                    "Remove font-assets from --without or use --without font to disable Web text."));
+            }
+            if let Err(index) = resolved.binary_search_by(|feature| feature.as_str().cmp("font-assets")) {
+                resolved.insert(index, "font-assets".to_owned());
+            }
+        }
+        Ok(resolved)
+    }
 }
 
 fn is_web_target(value: &str) -> bool { crate::export::ExportTarget::parse(value) == Ok(crate::export::ExportTarget::WebWasm) }
@@ -268,12 +282,7 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         } else {
             Default::default()
         };
-        let resolved_features = features::resolve_features(
-            options.preset,
-            &options.explicit_features,
-            &options.without_features,
-            &auto_detected,
-        );
+        let resolved_features = options.resolve_features(&auto_detected, &fonts)?;
         let bindings = compile(options.profile, &resolved_features)?;
         bindings(stage)?;
         if options.profile == Profile::Release {
@@ -329,6 +338,54 @@ fn web_scripts_include_the_template_entry_and_its_siblings_once() {
         let files = scripts(root, "scripts/main.js").unwrap();
         assert_eq!(files.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), ["scripts/lib/game.mjs", "scripts/main.js"]);
         assert_eq!(scripts(root, "scripts/missing.js").unwrap_err().code, "ScriptPreflightFailed");
+    }
+}
+
+#[test]
+fn web_project_selects_font_assets_from_pack_and_settings() {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/web-project-font-features");
+    fs::create_dir_all(&base).unwrap();
+    let staging = me_project::StagingDir::new(&base).unwrap();
+    let root = staging.path();
+    let mut settings = me_project::ProjectFontSettings::legacy_default();
+    let auto_text = BTreeSet::from(["font".to_owned()]);
+    let resolve = |preset, extra: &[&str], fonts: &FontPack| {
+        let args = ["project", "--target", "web-wasm", "--out", "web", "--preset", preset].into_iter()
+            .chain(extra.iter().copied()).map(str::to_owned).collect::<Vec<_>>();
+        Options::parse(&args).unwrap().resolve_features(&auto_text, fonts)
+    };
+    let has_font_assets = |preset, extra: &[&str], fonts: &FontPack| resolve(preset, extra, fonts).unwrap().iter().any(|feature| feature == "font-assets");
+    let legacy = FontPack::collect(root, true, []).unwrap();
+    assert_eq!(resolve("auto", &["--without", "font-assets"], &legacy).unwrap(), ["font", "ui"]);
+    assert!(has_font_assets("auto", &["--features", "font-assets"], &legacy));
+    settings.save(root).unwrap();
+    let system_fallback = FontPack::collect(root, true, []).unwrap();
+    assert!(!has_font_assets("full", &[], &system_fallback));
+
+    settings.allow_system_fallback = false;
+    settings.save(root).unwrap();
+    let no_system_fallback = FontPack::collect(root, true, []).unwrap();
+    assert_eq!(no_system_fallback.count(), 0);
+    let relative = "assets/Font.ttf";
+    fs::create_dir_all(root.join("assets")).unwrap();
+    fs::write(root.join(relative), include_bytes!("../../me-ui/assets/fonts/lucide.ttf")).unwrap();
+    let meta = me_asset::AssetMeta::for_path(relative, me_asset::ImporterKind::Font);
+    meta.write(&root.join(relative)).unwrap();
+    settings.allow_system_fallback = true;
+    settings.default_font = Some(me_base::FontAssetRef { guid: Some(meta.guid), path: relative.into() });
+    settings.save(root).unwrap();
+    let packed_font = FontPack::collect(root, true, []).unwrap();
+    assert_eq!(packed_font.count(), 1);
+
+    for fonts in [&no_system_fallback, &packed_font] {
+        for preset in ["auto", "game-2d", "full"] {
+            assert!(has_font_assets(preset, &[], fonts));
+            assert_eq!(resolve(preset, &["--without", "font-assets"], fonts).unwrap_err().code, "FontAssetsRequired");
+            assert!(!has_font_assets(preset, &["--without", "font,font-assets"], fonts));
+            assert!(!has_font_assets(preset, &["--without", "ui,font-assets"], fonts));
+        }
+        assert!(!has_font_assets("minimal-scene", &[], fonts));
+        assert!(has_font_assets("minimal-scene", &["--features", "font"], fonts));
     }
 }
 

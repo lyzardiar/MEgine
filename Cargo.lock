@@ -2442,6 +2442,7 @@ dependencies = [
  "accesskit",
  "accesskit_consumer",
  "cosmic-text",
+ "js-sys",
  "me-base",
  "me-gpu",
  "me-platform",
@@ -2450,8 +2451,12 @@ dependencies = [
  "taffy",
  "tracing",
  "ttf-parser",
+ "unicode-bidi",
+ "unicode-linebreak",
  "unicode-script",
  "unicode-segmentation",
+ "wasm-bindgen",
+ "web-sys",
 ]
 
 [[package]]

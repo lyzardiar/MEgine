@@ -9,6 +9,7 @@ description = "MEngine v2 Layer-3 dogfooded Slate/Godot-style UI kernel (taffy +
 [features]
 default = ["font"]
 font = ["dep:cosmic-text", "dep:ttf-parser", "dep:unicode-script", "dep:unicode-segmentation"]
+browser-font = ["dep:unicode-segmentation", "dep:unicode-bidi", "dep:unicode-linebreak", "dep:wasm-bindgen", "dep:web-sys", "dep:js-sys"]
 
 [dependencies]
 me-base.workspace = true
@@ -34,3 +35,8 @@ cosmic-text = { version = "0.19.0", default-features = false, features = ["swash
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 cosmic-text = { version = "0.19.0", default-features = false, features = ["swash", "no_std", "wasm-web"], optional = true }
+unicode-bidi = { version = "0.3.18", optional = true }
+unicode-linebreak = { version = "0.1.5", optional = true }
+wasm-bindgen = { version = "=0.2.130", optional = true }
+js-sys = { version = "=0.3.107", optional = true }
+web-sys = { version = "=0.3.107", features = ["Document", "HtmlCanvasElement", "ImageData", "OffscreenCanvas", "TextMetrics", "Window"], optional = true }

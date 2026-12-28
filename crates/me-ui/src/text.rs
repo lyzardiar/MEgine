@@ -1,4 +1,4 @@
-//! Multi-script CJK/Latin/Emoji text shaping + glyph rasterization via `cosmic-text`,
+//! Multi-script text shaping and rasterization via cosmic-text or browser Canvas 2D,
 //! with bounded layout-run caches for editor and Canvas text.
 //!
 //! Font roles (`FontKind`): UI sans (Segoe UI on Windows, CJK via system fallback), semibold
@@ -6,9 +6,11 @@
 
 mod autosize;
 mod canvas;
+pub(crate) mod characters;
 mod inline;
 mod layout_cache;
 mod overflow;
+#[cfg_attr(not(feature = "font"), path = "text/browser.rs")]
 mod raster;
 mod rich;
 mod widget;
@@ -19,10 +21,16 @@ pub use overflow::{CanvasVisibleAtom, CanvasVisibleAtomKind, CanvasVisibleLine, 
 pub use rich::RichTextGlyph;
 pub(crate) use rich::RichShape;
 use self::raster::RasterCache;
+#[cfg(feature = "font")]
 use crate::canvas_font::{CanvasFontCatalog, CanvasFontRegistry};
-use crate::text_edit::{CharSpan, TextEditLayout, TextEditLine};
+use crate::text_edit::{TextEditLayout, TextEditLine};
+#[cfg(feature = "font")]
+use crate::text_edit::CharSpan;
+#[cfg(not(feature = "font"))]
+use raster::CacheKey;
 use crate::tree::UiRect;
-use cosmic_text::{Attrs, AttrsList, Buffer, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
+#[cfg(feature = "font")]
+use cosmic_text::{Attrs, AttrsList, Buffer, CacheKey, Family, FontSystem, Metrics, Shaping, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use self::layout_cache::{EllipsisLayout, LayoutCache, MeasureCache, MeasureKey};
 use std::{borrow::Borrow, sync::Arc};
@@ -30,7 +38,9 @@ use std::{borrow::Borrow, sync::Arc};
 const MAX_LAYOUT_CACHE_ENTRIES: usize = 4096;
 
 /// Embedded Lucide icon font (ISC license, see `assets/fonts/LUCIDE-LICENSE.txt`).
+#[cfg(feature = "font")]
 static LUCIDE_TTF: &[u8] = include_bytes!("../assets/fonts/lucide.ttf");
+#[cfg(feature = "font")]
 const ICON_FAMILY: &str = "lucide";
 
 /// Which font role a text run uses.
@@ -120,7 +130,7 @@ struct CachedRun {
     line_w: f32,
     source_bytes: std::ops::Range<usize>,
     rtl: bool,
-    glyphs: Vec<(cosmic_text::CacheKey, f32, f32)>,
+    glyphs: Vec<(CacheKey, f32, f32)>,
     edit_line: Option<TextEditLine>,
     rich_glyphs: Vec<RichTextGlyph>,
     inline: Vec<inline::CachedSprite>,
@@ -137,17 +147,22 @@ pub struct CachedLayout {
 
 struct SceneRasters {
     atlas_id: u64,
+    #[cfg(feature = "font")]
     registered: RasterCache,
     legacy: RasterCache,
 }
 
 pub struct TextEngine {
+    #[cfg(feature = "font")]
     editor_font_system: FontSystem,
+    #[cfg(feature = "font")]
     legacy_canvas_font_system: FontSystem,
+    #[cfg(feature = "font")]
     canvas_registry: CanvasFontRegistry,
     registry_epoch: u64,
     editor_raster: RasterCache,
     legacy_canvas_raster: RasterCache,
+    #[cfg(feature = "font")]
     canvas_raster: RasterCache,
     scene_rasters: Option<Box<SceneRasters>>,
     layout_cache: LayoutCache,
@@ -164,6 +179,7 @@ impl Default for TextEngine {
     }
 }
 
+#[cfg(feature = "font")]
 fn attrs_for(font: FontKind) -> Attrs<'static> {
     match font {
         FontKind::Sans => Attrs::new().family(Family::SansSerif),
@@ -175,7 +191,8 @@ fn attrs_for(font: FontKind) -> Attrs<'static> {
 }
 
 impl TextEngine {
-    pub fn new() -> Self {
+    #[cfg(feature = "font")]
+    fn font_systems() -> (FontSystem, FontSystem, CanvasFontRegistry) {
         let mut font_system = crate::font_loader::font_system();
         {
             const SANS_PREFS: [&str; 4] = ["Segoe UI", "Inter", "Noto Sans", "DejaVu Sans"];
@@ -206,13 +223,26 @@ impl TextEngine {
         }
         let legacy_canvas_font_system = FontSystem::new_with_locale_and_db(font_system.locale().into(), font_system.db().clone());
         let canvas_registry = CanvasFontRegistry::new(CanvasFontCatalog { allow_system_fallback: true, ..Default::default() }, font_system.db());
+        (font_system, legacy_canvas_font_system, canvas_registry)
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "font"))]
+    pub fn font_backend_available() -> bool { true }
+
+    pub fn new() -> Self {
+        #[cfg(feature = "font")]
+        let (editor_font_system, legacy_canvas_font_system, canvas_registry) = Self::font_systems();
         Self {
-            editor_font_system: font_system,
+            #[cfg(feature = "font")]
+            editor_font_system,
+            #[cfg(feature = "font")]
             legacy_canvas_font_system,
+            #[cfg(feature = "font")]
             canvas_registry,
             registry_epoch: 0,
             editor_raster: RasterCache::new(),
             legacy_canvas_raster: RasterCache::new(),
+            #[cfg(feature = "font")]
             canvas_raster: RasterCache::new(),
             scene_rasters: None,
             layout_cache: LayoutCache::default(),
@@ -239,6 +269,13 @@ impl TextEngine {
         if let Some(cached) = self.measure_cache.get(&key) {
             return cached;
         }
+        let metrics = self.measure_uncached(text, font_size, font, clamped_width);
+        self.measure_cache.insert(key, metrics);
+        metrics
+    }
+
+    #[cfg(feature = "font")]
+    fn measure_uncached(&mut self, text: &str, font_size: f32, font: FontKind, clamped_width: f32) -> ShapedTextMetrics {
         let line_height = (font_size * 1.35).max(font_size + 2.0);
         let mut buffer = Buffer::new(&mut self.editor_font_system, Metrics::new(font_size, line_height));
         buffer.set_size(Some(clamped_width), None);
@@ -253,15 +290,13 @@ impl TextEngine {
             lines += 1;
             glyph_count += run.glyphs.len();
         }
-        let metrics = ShapedTextMetrics {
+        ShapedTextMetrics {
             width: max_w,
             height: (lines.max(1) as f32) * line_height,
             glyph_count,
             line_count: lines,
             line_height,
-        };
-        self.measure_cache.insert(key, metrics);
-        metrics
+        }
     }
 
     /// Measure plain Canvas text in logical units. A width only constrains text when wrapping is enabled.
@@ -277,6 +312,7 @@ impl TextEngine {
         self.shape_raw_with_styles(text, font_size, font, max_w, max_h, mode, None)
     }
 
+    #[cfg(feature = "font")]
     fn shape_raw_with_styles(&mut self, text: &str, font_size: f32, font: FontKind, max_w: f32, max_h: f32, mode: LayoutMode, rich: Option<RichShape<'_>>) -> CachedLayout {
         let line_height = match mode {
             LayoutMode::Canvas { line_height_bits, .. } => f32::from_bits(line_height_bits),
@@ -538,6 +574,9 @@ impl TextEngine {
     ) {
         let base_y = block_y(run, layout, canvas);
         let scene = self.scene_rasters.as_mut().filter(|scene| canvas.is_some() && scene.atlas_id == atlas.cache_stamp().0);
+        #[cfg(not(feature = "font"))]
+        let raster = if canvas.is_some() { scene.map_or(&mut self.legacy_canvas_raster, |s| &mut s.legacy) } else { &mut self.editor_raster };
+        #[cfg(feature = "font")]
         let (raster, fonts) = if layout.registered_fonts {
             let raster = scene.map_or(&mut self.canvas_raster, |scene| &mut scene.registered);
             (raster, &mut self.canvas_registry.system)
@@ -552,14 +591,18 @@ impl TextEngine {
         for (line_index, line) in layout.runs.iter().enumerate() {
             let base_x = line_x(run, line.line_w, canvas.is_some());
             let mut sprites = line.inline.iter().peekable();
-            for (index, glyph) in line.glyphs.iter().copied().map(Some).chain([None]).enumerate() {
+            for (index, glyph) in line.glyphs.iter().map(Some).chain([None]).enumerate() {
                 if let Some(parsed) = parsed {
                     while let Some(sprite) = sprites.next_if(|sprite| sprite.glyph_offset == index) {
                         if let Some(item) = sprite.aligned(parsed, line_index, base_x, base_y) { emit(CanvasRichTextItem::InlineSprite(item)); }
                     }
                 }
                 let Some((key, gx, gy)) = glyph else { break; };
-                if let Some((cached, gx, logical_per_texel)) = raster.fetch_for_paint(fonts, gpu, atlas, key, gx, raster_scale) {
+                #[cfg(feature = "font")]
+                let paint = raster.fetch_for_paint(fonts, gpu, atlas, *key, *gx, raster_scale);
+                #[cfg(not(feature = "font"))]
+                let paint = raster.fetch_for_paint(gpu, atlas, key, *gx, raster_scale);
+                if let Some((cached, gx, logical_per_texel)) = paint {
                     let x = base_x + gx + cached.left as f32 * logical_per_texel;
                     let y = base_y + line.line_y + gy - cached.top as f32 * logical_per_texel;
                     emit(CanvasRichTextItem::Glyph(TextQuadInstance {
@@ -614,6 +657,7 @@ fn block_y(run: TextRun<'_>, layout: &CachedLayout, canvas: Option<CanvasTextLay
     }
 }
 
+#[cfg(feature = "font")]
 fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usize>)) -> TextEditLine {
     let mut spans = Vec::new();
     for cluster in run.glyphs.chunk_by(|a, b| a.start == b.start && a.end == b.end) {
@@ -636,17 +680,17 @@ fn edit_line(run: &cosmic_text::LayoutRun<'_>, (offset, bytes): &(usize, Vec<usi
     TextEditLine { x: 0.0, top: run.line_top, height: run.line_height, baseline: run.line_y, start, end, spans }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 mod cache_probe;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 #[path = "text/canvas_tests.rs"]
 mod canvas_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 mod canvas_font_tests;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 mod tests {
     use super::*;
 

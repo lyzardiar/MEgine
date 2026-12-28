@@ -1,8 +1,15 @@
-use super::{CachedLayout, CachedRun, CanvasTextLayout, FontKind, RichShape, RichTextGlyph, ShapedTextMetrics, TextEngine, TextRun, attrs_for, block_y, edit_line, line_x};
-use crate::{ParsedRichText, RichTextStyle, UiRect, canvas_font::ResolvedStack, font_fallback};
+use super::{CachedLayout, CanvasTextLayout, TextRun, block_y, line_x};
+#[cfg(feature = "font")]
+use super::{CachedRun, FontKind, RichShape, RichTextGlyph, ShapedTextMetrics, TextEngine, attrs_for, edit_line};
+use crate::{ParsedRichText, RichTextStyle, UiRect};
+#[cfg(feature = "font")]
+use crate::{canvas_font::ResolvedStack, font_fallback};
+#[cfg(feature = "font")]
 use cosmic_text::{AttrsList, Hinting, LayoutRun, LineIter, Metrics, ShapeLine, Shaping, Wrap};
 use me_gpu::TextQuadInstance;
-use std::{collections::HashSet, ops::Range};
+use std::ops::Range;
+#[cfg(feature = "font")]
+use std::collections::HashSet;
 
 /// One aligned Canvas item, in the same coordinate space as glyph and link geometry.
 #[derive(Clone, Debug, PartialEq)]
@@ -25,7 +32,7 @@ pub enum CanvasRichTextItem<'a> {
 pub(super) struct CachedSprite {
     pub(super) glyph_offset: usize,
     pub(super) index: usize,
-    font_size: f32,
+    pub(super) font_size: f32,
     pub(super) rect: UiRect,
 }
 
@@ -52,6 +59,7 @@ impl CachedLayout {
     }
 }
 
+#[cfg(feature = "font")]
 struct SpriteMetrics {
     byte: usize,
     size: f32,
@@ -60,6 +68,7 @@ struct SpriteMetrics {
     advance: f32,
 }
 
+#[cfg(feature = "font")]
 impl TextEngine {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn shape_canvas_inline(&mut self, parsed: &ParsedRichText, font_size: f32, font: FontKind, stack: &ResolvedStack,
@@ -148,6 +157,7 @@ impl TextEngine {
     }
 }
 
+#[cfg(feature = "font")]
 fn paragraphs(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     LineIter::new(text).map(|(range, _)| range).chain(text.ends_with(['\r', '\n']).then_some(text.len()..text.len())).flat_map(move |range| {
         let mut start = range.start;
@@ -160,10 +170,13 @@ fn paragraphs(text: &str) -> impl Iterator<Item = Range<usize>> + '_ {
     })
 }
 
+#[cfg(feature = "font")]
 fn center_baseline(height: f32, ascent: f32, descent: f32) -> f32 { (height - ascent - descent) * 0.5 + ascent }
 
+#[cfg(feature = "font")]
 fn sprite_metrics(sprites: &[SpriteMetrics], metadata: usize) -> Option<&SpriteMetrics> { sprites.get(metadata.checked_sub(1)?) }
 
+#[cfg(feature = "font")]
 fn place_sprite_words(shaped: &mut ShapeLine, offset: usize, sprites: &[SpriteMetrics], font_size: f32, line_height: f32, width: Option<f32>) -> f32 {
     let mut preferred = 0.0;
     for span in &mut shaped.spans {
@@ -198,6 +211,6 @@ fn place_sprite_words(shaped: &mut ShapeLine, offset: usize, sprites: &[SpriteMe
     preferred
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 #[path = "inline_tests.rs"]
 mod tests;

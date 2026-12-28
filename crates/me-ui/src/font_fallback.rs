@@ -1,7 +1,8 @@
 //! Choose an exact face for each extended grapheme before applying OpenType shaping.
 
 use crate::canvas_font::{CanvasFontRegistry, RegisteredFace, ResolvedStack};
-use crate::text::RichShape;
+use crate::text::{RichShape, characters::{is_format_control, is_variation_selector}};
+pub(crate) use crate::text::characters::is_visible;
 use cosmic_text::{AttrsList, CacheKeyFlags, ShapeGlyph, ShapeLine, Shaping, fontdb};
 use std::ops::Range;
 use unicode_segmentation::UnicodeSegmentation;
@@ -178,13 +179,4 @@ fn synthetic_glyph(range: Range<usize>, face: &RegisteredFace, advance: f32, sou
         font_id: face.id, font_weight: face.weight, glyph_id: 0, color_opt: source.color_opt, metadata: 0,
         cache_key_flags: CacheKeyFlags::empty(), metrics_opt: source.metrics_opt,
     }
-}
-
-pub(crate) fn is_visible(ch: char) -> bool { !ch.is_whitespace() && !is_format_control(ch) }
-
-fn is_variation_selector(ch: char) -> bool { matches!(ch, '\u{fe00}'..='\u{fe0f}' | '\u{e0100}'..='\u{e01ef}' | '\u{180b}'..='\u{180d}' | '\u{180f}') }
-
-pub(crate) fn is_format_control(ch: char) -> bool {
-    (ch.is_control() && ch != '\t') || is_variation_selector(ch)
-        || matches!(ch, '\u{00ad}' | '\u{061c}' | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}' | '\u{e0000}'..='\u{e007f}')
 }

@@ -86,6 +86,15 @@ impl GameFrame {
         #[cfg(feature = "font")]
         let (font_epoch, mounted_fonts, fonts, settings) = {
             let settings = read_font_settings(&vfs)?;
+            #[cfg(not(feature = "font-assets"))]
+            {
+                if !settings.allow_system_fallback || mounted_paths.iter().any(|path| me_asset::is_font_asset(Path::new(path))) {
+                    return Err(BootFailure::new("FontAssetsRequired", "scene_restore", "Rebuild the Web engine with --features font-assets for project fonts."));
+                }
+                if !me_ui::TextEngine::font_backend_available() {
+                    return Err(BootFailure::new("Canvas2DUnavailable", "scene_restore", "Browser text requires a Canvas 2D context."));
+                }
+            }
             let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, mounted_paths)
                 .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?);
             let mounted_fonts = mounted_paths.iter().filter(|path| {
@@ -306,8 +315,20 @@ impl GameFrame {
             self.primitives.clear();
             #[cfg(feature = "font")]
             frame.prepare_font_atlas(&self.gpu, &mut self.atlas);
-            frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, &mut self.atlas, text,
-                |guid, path, slice| self.sprites.get(guid, path, slice), &mut self.primitives));
+            let append = |atlas: &mut GlyphAtlas, primitives: &mut Vec<OrderedPrimitive>| {
+                frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, atlas, text,
+                    |guid, path, slice| self.sprites.get(guid, path, slice), primitives));
+            };
+            #[cfg(all(feature = "font", not(feature = "font-assets")))]
+            let failures = self.atlas.allocation_failures();
+            append(&mut self.atlas, &mut self.primitives);
+            // Dynamic strings can outlive the atlas. Rebuild all UVs together before submission.
+            #[cfg(all(feature = "font", not(feature = "font-assets")))]
+            if self.atlas.allocation_failures() != failures {
+                self.atlas.reset(&self.gpu);
+                self.primitives.clear();
+                append(&mut self.atlas, &mut self.primitives);
+            }
             self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
                 CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
         }

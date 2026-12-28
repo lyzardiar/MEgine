@@ -2,7 +2,7 @@
 //!
 //! Unifies in-game UI and the pure-Rust native editor (`me-editor`) on top of `me-gpu`:
 //! - Incremental Flexbox/Grid layout via `taffy`
-//! - Multi-script CJK/Latin/Emoji shaping + Windows IME via `cosmic-text`
+//! - Multi-script text via cosmic-text or the browser's Canvas 2D context
 //! - Analytical SDF rounded-rect / border / shadow rendering + `etagere` glyph atlas
 //! - Single-window & multi-window floating `DockWorkspace`
 //! - O(1) 100k-row `VirtualList` & `TreeView`
@@ -29,9 +29,9 @@ pub mod icons;
 pub mod paint;
 pub mod pointer;
 pub mod scroll_math;
-#[cfg(feature = "font")]
+#[cfg(any(feature = "font", all(feature = "browser-font", target_arch = "wasm32")))]
 pub mod text;
-#[cfg(not(feature = "font"))]
+#[cfg(not(any(feature = "font", all(feature = "browser-font", target_arch = "wasm32"))))]
 #[path = "text_stub.rs"]
 pub mod text;
 pub mod rich_text;

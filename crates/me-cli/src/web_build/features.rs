@@ -8,6 +8,7 @@ pub(crate) const VALID_FEATURES: &[&str] = &[
     "physics-3d",
     "ui",
     "font",
+    "font-assets",
     "audio",
     "animation",
     "navigation",
@@ -144,9 +145,15 @@ pub(crate) fn resolve_features(
         if feature == "ui" {
             set.remove("font");
         }
+        if matches!(feature.as_str(), "font" | "ui") {
+            set.remove("font-assets");
+        }
         if feature == "image-png" {
             set.remove("png-capture");
         }
+    }
+    if set.contains("font-assets") {
+        set.insert("font".to_owned());
     }
     if set.contains("font") {
         set.insert("ui".to_owned());
@@ -583,10 +590,21 @@ mod tests {
         assert!(EnginePreset::parse("unknown").is_none());
 
         assert_eq!(
-            parse_feature_csv("audio, ui , image-png,").unwrap(),
-            vec!["audio", "ui", "image-png"]
+            parse_feature_csv("audio, ui , image-png, font-assets,").unwrap(),
+            vec!["audio", "ui", "image-png", "font-assets"]
         );
         assert!(parse_feature_csv("audio,nonexistent").is_err());
+    }
+
+    #[test]
+    fn resolve_font_assets_dependencies_and_exclusions() {
+        let auto = BTreeSet::new();
+        let explicit = ["font-assets".into()];
+        assert_eq!(resolve_features(EnginePreset::Auto, &explicit, &[], &auto), ["font", "font-assets", "ui"]);
+        for excluded in ["font-assets", "font", "ui"] {
+            assert!(resolve_features(EnginePreset::Auto, &explicit, &[excluded.into()], &auto).is_empty());
+        }
+        assert_eq!(resolve_features(EnginePreset::Auto, &["font".into(), "font-assets".into()], &["font-assets".into()], &auto), ["font", "ui"]);
     }
 
     #[test]

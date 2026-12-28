@@ -1,5 +1,6 @@
 use super::{CachedLayout, CanvasRichTextItem, CanvasTextStyle, TextEngine, TextRun, canvas_mode, line_width};
 use crate::{ParsedRichText, RichTextRun};
+#[cfg(feature = "font")]
 use cosmic_text::{Attrs, AttrsList, Color, LayoutGlyph, Metrics, Style, Weight, Wrap};
 use me_gpu::{GlyphAtlas, GpuDevice, TextQuadInstance};
 use std::{ops::Range, sync::Arc};
@@ -14,7 +15,12 @@ pub(super) struct RichRunKey {
     spacing_px: Option<u32>,
 }
 
-pub(super) type RichLayoutKey = Vec<RichRunKey>;
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub(super) struct RichLayoutKey {
+    runs: Vec<RichRunKey>,
+    #[cfg(not(feature = "font"))]
+    links: Vec<Range<usize>>,
+}
 
 /// Styling for a glyph cluster from the same layout as the scalar hit geometry.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +30,7 @@ pub struct RichTextGlyph {
 }
 
 impl RichTextGlyph {
+    #[cfg(feature = "font")]
     pub(super) fn from_glyph(glyph: &LayoutGlyph, (offset, bytes): &(usize, Vec<usize>)) -> Self {
         let index = |byte| offset + bytes.partition_point(|&boundary| boundary < byte);
         Self { char_range: index(glyph.start)..index(glyph.end), color: glyph.color_opt.map(Color::as_rgba) }
@@ -46,6 +53,7 @@ pub(crate) struct RichShape<'a> {
     pub(super) explicit_visible: bool,
 }
 
+#[cfg(feature = "font")]
 pub(super) fn canvas_wrap(width_limit: bool, rich: Option<RichShape<'_>>) -> Wrap {
     // cosmic-text 0.19's unwrapped path drops the leading span when its
     // direction opposes the paragraph. An unlimited wrap budget keeps it.
@@ -53,23 +61,30 @@ pub(super) fn canvas_wrap(width_limit: bool, rich: Option<RichShape<'_>>) -> Wra
 }
 
 impl RichShape<'_> {
-    pub(super) fn key(self) -> RichLayoutKey {
-        self.styles.iter().map(|run| RichRunKey {
+    pub(super) fn key(self, _parsed: Option<&ParsedRichText>) -> RichLayoutKey {
+        let runs = self.styles.iter().map(|run| RichRunKey {
             bytes: run.byte_range.clone(),
             color: run.style.color,
             size: run.style.size.map(f32::to_bits),
             bold: run.style.bold,
             italic: run.style.italic,
             spacing_px: run.style.spacing_px.map(f32::to_bits),
-        }).collect()
+        }).collect();
+        RichLayoutKey {
+            runs,
+            #[cfg(not(feature = "font"))]
+            links: _parsed.into_iter().flat_map(|p| p.links()).map(|link| link.char_range.clone()).collect(),
+        }
     }
 
     /// Overlay the visual style spans on top of a base or fallback face's attributes.
+    #[cfg(feature = "font")]
     pub(crate) fn apply(self, attrs: &mut AttrsList, range: Range<usize>, offset: usize, base: &Attrs<'_>) {
         let bold = if base.weight.0 < Weight::BOLD.0 { base.clone().weight(Weight::BOLD) } else { base.clone() };
         self.apply_face(attrs, range, offset, base, &bold);
     }
 
+    #[cfg(feature = "font")]
     pub(crate) fn apply_face<'a>(self, attrs: &mut AttrsList, range: Range<usize>, offset: usize, base: &Attrs<'a>, bold: &Attrs<'a>) {
         if range.is_empty() { return; }
         // The ASCII fast path compares explicit spans only. Give the unstyled
@@ -105,7 +120,7 @@ impl TextEngine {
     pub(super) fn shape_canvas_rich_text_mode(&mut self, parsed: &ParsedRichText, run: TextRun<'_>, style: CanvasTextStyle<'_>, explicit_visible: bool) -> Arc<CachedLayout> {
         let super::LayoutMode::Canvas { line_height_bits, .. } = canvas_mode(run.font_size, style.layout, false, false) else { unreachable!() };
         let rich = RichShape { styles: parsed.styles(), canvas: style.layout, base_size: run.font_size, min_line_height: f32::from_bits(line_height_bits), explicit_visible };
-        let inline = (!parsed.inline_sprites().is_empty()).then_some(parsed);
+        let inline = (!parsed.inline_sprites().is_empty() || (!cfg!(feature = "font") && !parsed.links().is_empty())).then_some(parsed);
         self.shape_canvas_impl(parsed.text(), run.font_size, run.font, style, Some(line_width(run)), false, Some(rich), inline)
     }
 
@@ -148,7 +163,7 @@ impl TextEngine {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "font"))]
 mod tests {
     use super::*;
     use crate::{CanvasFontCatalog, CanvasTextLayout, FontKind, TextAlign, TextAlignV, UiRect, parse_rich_text};
