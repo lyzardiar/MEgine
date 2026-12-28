@@ -255,8 +255,17 @@ fn gzip_bytes(bytes: &[u8], profile: Profile) -> Result<Vec<u8>, WebBuildError> 
     encoder.finish().map_err(WebBuildError::io)
 }
 
-fn adapt_glue_for_single_js(glue: &str) -> String {
-    glue.replace("export default __wbg_init;", "const __me_wbg_init = __wbg_init;")
+fn adapt_glue_for_single_js(glue: &str) -> Result<String, WebBuildError> {
+    if glue.contains("export { initSync, __wbg_init as default };") {
+        return Ok(glue.replace(
+            "export { initSync, __wbg_init as default };",
+            "export { initSync };\nconst __me_wbg_init = __wbg_init;",
+        ));
+    }
+    if glue.contains("export default __wbg_init;") {
+        return Ok(glue.replace("export default __wbg_init;", "const __me_wbg_init = __wbg_init;"));
+    }
+    Err(WebBuildError::io("unexpected wasm-bindgen glue: missing `__wbg_init` default export"))
 }
 
 fn wasm_payload_block(wasm_bytes: &[u8], wasm_gz: &[u8]) -> String {
@@ -297,12 +306,10 @@ pub(crate) fn encode_render_core_single_js(
     wasm_bytes: &[u8],
     wasm_gz: &[u8],
 ) -> Result<String, WebBuildError> {
-    if !glue.contains("export default __wbg_init;") {
-        return Err(WebBuildError::io("unexpected wasm-bindgen glue: missing `export default __wbg_init;`"));
-    }
-    let mut out = String::with_capacity(glue.len() + wasm_gz.len() * 2 + 1024);
+    let adapted = adapt_glue_for_single_js(glue)?;
+    let mut out = String::with_capacity(adapted.len() + wasm_gz.len() * 2 + 1024);
     out.push_str("// MEngine WebRenderCore self-contained ES module\n");
-    out.push_str(&adapt_glue_for_single_js(glue));
+    out.push_str(&adapted);
     out.push('\n');
     out.push_str(&wasm_payload_block(wasm_bytes, wasm_gz));
     out.push_str(
@@ -326,12 +333,10 @@ pub(crate) fn encode_player_single_js(
     wasm_bytes: &[u8],
     wasm_gz: &[u8],
 ) -> Result<String, WebBuildError> {
-    if !glue.contains("export default __wbg_init;") {
-        return Err(WebBuildError::io("unexpected wasm-bindgen glue: missing `export default __wbg_init;`"));
-    }
-    let mut out = String::with_capacity(glue.len() + wasm_gz.len() * 2 + 1024);
+    let adapted = adapt_glue_for_single_js(glue)?;
+    let mut out = String::with_capacity(adapted.len() + wasm_gz.len() * 2 + 1024);
     out.push_str("// MEngine WebPlayer pure engine self-contained ES module\n");
-    out.push_str(&adapt_glue_for_single_js(glue));
+    out.push_str(&adapted);
     out.push('\n');
     out.push_str(&wasm_payload_block(wasm_bytes, wasm_gz));
     out.push_str(
