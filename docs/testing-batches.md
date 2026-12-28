@@ -6,7 +6,7 @@
 
 ## 2026-12-28　原生代码编辑器与 Copilot
 
-`hub_32826711`，基线 `572e5cf3`，首轮代码范围 `dae2c0c2` 至 `8141d271`，按文件审阅更新至 `5d0623f4`。本机证据位于 `tmp/docs-artifacts/hub_32826711/editor-code/`。首轮统计按测试名称去重，后续定向复测单独列出。
+`hub_32826711`，基线 `572e5cf3`，首轮代码范围 `dae2c0c2` 至 `8141d271`，按文件审阅 `5d0623f4`，按块审阅 `8fcd5c8c`。本机证据位于 `tmp/docs-artifacts/hub_32826711/editor-code/`。首轮统计按测试名称去重，后续定向复测单独列出。
 
 | 范围 | 验证结果 | 证据文件 |
 | --- | --- | --- |
@@ -15,12 +15,13 @@
 | Windows x64 Debug 和原生离屏 | RX 6800 XT、Vulkan。构建成功。1440×900 与 1024×700 的补全和审阅共 4 张截图通过目视检查。窄窗补全向上展开。两次审阅前后脚本哈希一致。 | `qa-review-build.log`、`qa-capture-results.log`、`qa-review-results.log` |
 | 架构与差异 | `python scripts/check-arch.py` 检查 28 个 crate，0 错误，126 条文件长度提醒。提交钩子检查 162 个资产及 sidecar，0 错误。 | `architecture-final.log`、`commit-editor.log` |
 | `5d0623f4` Copilot 按文件审阅 | `me-editor` 定向测试 55 通过、0 失败。回环模型返回两个文件的修改，在原生 UI 树中逐项点击。拒绝保留原有未保存内容，接受只改变目标缓冲区，Ctrl+Z 可撤销。验证过期提案、长行定位和附件编号校验。Windows Debug 构建及 1440×900、1024×700 离屏截图均通过，两份脚本哈希不变。上述命令退出码均为 0。 | 同级目录 `../copilot-review/` 下的 `qa.json`、`final-test.log`、`final-build.log`、`copilot-review-*.png`、`commit-editor.log` |
+| `8fcd5c8c` Copilot 按块审阅 | `me-editor` 定向测试 59 通过、0 失败。原生 UI 树模拟鼠标移入删除行、新增行、按钮及未变行，接受第二块、拒绝第一块并撤销。覆盖中文选区、CRLF、末行插删、过期点击及播放模式保护。Windows Debug 构建成功。1440×900 悬停第一块、1024×700 悬停第二块的离屏截图均通过目视检查，按钮与长行文字无重叠。两份脚本哈希不变。上述命令退出码均为 0。 | 同级目录 `../copilot-hunks/` 下的 `qa.json`、`test.log`、`build.log`、`copilot-hunks-*.png`、`commit-editor.log` |
 
 复测使用 `cargo test --locked --offline -p me-agent --lib code_chat::tests` 和 `cargo test --locked --offline -p me-editor --bin me-editor -- code_editor:: agent_panel:: state::agent:: scene_leave::tests asset_db::file_actions:: inspector_components::code_preview:: script_debug_ui::tests::typed_script_creation_respects_existing_sdk_and_unavailable_project_directory`。
 
-按文件审阅复测使用 `cargo test --locked --offline -p me-editor --bin me-editor -- code_editor:: agent_panel:: state::agent:: asset_db::file_actions::`。窄窗首屏不能显示完整长行，可用 F7 定位下一处改动或 Shift+滚轮横向浏览。
+按文件和按块审阅复测使用 `cargo test --locked --offline -p me-editor --bin me-editor -- code_editor:: agent_panel:: state::agent:: asset_db::file_actions::`。窄窗悬停时为按钮预留文字区域，移开鼠标恢复。可用 F7 定位下一处改动或 Shift+滚轮横向浏览。
 
-待批次覆盖真实模型服务与鉴权、Windows 前台输入法和系统剪贴板、跨平台窗口交互。未执行全工作区回归。
+待批次覆盖真实模型服务与鉴权、Windows 前台鼠标悬停与点击、输入法和系统剪贴板、跨平台窗口交互。未执行全工作区回归。
 
 <a id="web-size-optimization"></a>
 
