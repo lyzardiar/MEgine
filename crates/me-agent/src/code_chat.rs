@@ -15,16 +15,28 @@ const MAX_REPLY_BYTES: usize = 1024 * 1024;
 pub struct Config {
     endpoint: Uri,
     model: String,
+    auth: Option<HeaderValue>,
 }
 
 impl Config {
     pub fn from_env() -> Result<Self, String> {
         let base = std::env::var("ME_COPILOT_BASE_URL").map_err(|_| "Set ME_COPILOT_BASE_URL to the model API base URL.")?;
         let model = std::env::var("ME_COPILOT_MODEL").map_err(|_| "Set ME_COPILOT_MODEL to the requested model ID.")?;
-        Self::new(&base, &model)
+        let mut config = Self::new(&base, &model)?;
+        config.auth = match std::env::var("ME_COPILOT_API_KEY") {
+            Ok(key) if !key.trim().is_empty() => {
+                let mut value = HeaderValue::from_str(&format!("Bearer {}", key.trim())).map_err(|_| "ME_COPILOT_API_KEY cannot be used as an HTTP credential.")?;
+                value.set_sensitive(true);
+                Some(value)
+            }
+            Ok(_) | Err(std::env::VarError::NotPresent) => None,
+            Err(std::env::VarError::NotUnicode(_)) => return Err("ME_COPILOT_API_KEY cannot be used as an HTTP credential.".into()),
+        };
+        Ok(config)
     }
 
-    fn new(base: &str, model: &str) -> Result<Self, String> {
+    /// An explicit endpoint never inherits credentials from the host environment.
+    pub fn new(base: &str, model: &str) -> Result<Self, String> {
         let base = base.trim();
         let model = model.trim();
         if model.is_empty() || model.len() > 256 || model.chars().any(char::is_control) {
@@ -44,22 +56,13 @@ impl Config {
             _ => return Err(INVALID_URL.into()),
         };
         let endpoint = format!("{}/chat/completions", base.trim_end_matches('/')).parse().map_err(|_| INVALID_URL)?;
-        Ok(Self { endpoint, model: model.into() })
+        Ok(Self { endpoint, model: model.into(), auth: None })
     }
 
     pub fn label(&self) -> String { format!("{} · {}", self.model, self.endpoint.authority().expect("configured endpoint has a host")) }
 
     pub fn start(&self, messages: Vec<(String, String)>) -> Result<Request, String> {
-        let auth = match std::env::var("ME_COPILOT_API_KEY") {
-            Ok(key) if !key.trim().is_empty() => {
-                let mut value = HeaderValue::from_str(&format!("Bearer {}", key.trim())).map_err(|_| "ME_COPILOT_API_KEY cannot be used as an HTTP credential.")?;
-                value.set_sensitive(true);
-                Some(value)
-            }
-            Ok(_) | Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => return Err("ME_COPILOT_API_KEY cannot be used as an HTTP credential.".into()),
-        };
-        self.start_request(messages, auth)
+        self.start_request(messages, self.auth.clone())
     }
 
     fn start_request(&self, messages: Vec<(String, String)>, auth: Option<HeaderValue>) -> Result<Request, String> {
