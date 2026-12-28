@@ -133,7 +133,7 @@ impl Source {
                 }
             }
         }
-        edges.sort_unstable_by_key(|edge| edge.bounds.min[0]);
+        me_base::sort::sort_unstable_by_key(&mut edges, |edge| edge.bounds.min[0]);
         Ok(Self { bounds: Bounds::of(&points), edges })
     }
 
@@ -205,7 +205,7 @@ fn trace_rings(point_count: usize, boundary: &BTreeMap<(usize, usize), GridPoint
     let mut outgoing = vec![Vec::new(); point_count];
     for (index, &((from, _), _)) in edges.iter().enumerate() { outgoing[from].push(index); }
     for fan in &mut outgoing {
-        fan.sort_unstable_by(|&a, &b| angle_cmp(edges[a].1, edges[b].1));
+        me_base::sort::sort_unstable_by(fan, |&a, &b| angle_cmp(edges[a].1, edges[b].1));
         if fan.windows(2).any(|ids| angle_cmp(edges[ids[0]].1, edges[ids[1]].1).is_eq()) { return Err(Error::BoundaryTopology); }
     }
     let mut previous_count = vec![0; edges.len()];

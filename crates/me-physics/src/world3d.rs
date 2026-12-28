@@ -251,7 +251,7 @@ impl PhysicsWorld3D {
     ) {
         removed_colliders.clear();
         removed_colliders.extend(self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider).is_none()));
-        removed_colliders.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_unstable_by_key(removed_colliders, |&entity| order_key(&self.orders, entity));
         for &entity in removed_colliders.iter() {
             let binding = self.entity_to_collider.remove(&entity).unwrap();
             self.collider_to_entity.remove(&binding.handle);
@@ -265,7 +265,7 @@ impl PhysicsWorld3D {
             let next_body = states.get(&entity).and_then(|state| state.body);
             next_body.is_none_or(|body| body.kind != binding.config.kind).then_some(entity)
         }));
-        removed_bodies.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_unstable_by_key(removed_bodies, |&entity| order_key(&self.orders, entity));
         for &entity in removed_bodies.iter() {
             if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
                 self.collider_set.set_parent(binding.handle, None, &mut self.rigid_body_set);
@@ -385,7 +385,7 @@ impl PhysicsWorld3D {
         wake.extend(self.overlaps.neighbors_to_wake(&moved));
         wake.extend(changed.iter().copied());
         wake.extend(moved.iter().copied());
-        wake.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_unstable_by_key(&mut wake, |&entity| order_key(&self.orders, entity));
         wake.dedup();
         for &entity in &wake { self.wake_body(entity); }
         self.sync_joints_3d(joints, dt.is_some(), transitions);
@@ -436,7 +436,7 @@ impl PhysicsWorld3D {
         let mut handles = std::mem::take(&mut self.scratch.refresh_handles);
         handles.clear();
         handles.extend(self.collider_to_entity.keys().copied());
-        handles.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut handles, |handle| handle.into_raw_parts());
         for &handle in &handles {
             let mut pose_dirty = false;
             let collider = &self.collider_set[handle];
@@ -485,7 +485,7 @@ impl PhysicsWorld3D {
                 (frames[&entity].depth, order_key(&self.orders, entity), entity, *body.position())
             })
         }));
-        bodies.sort_unstable_by_key(|&(depth, order, ..)| (depth, order));
+        me_base::sort::sort_unstable_by_key(&mut bodies, |&(depth, order, ..)| (depth, order));
         for &(_, _, entity, pose) in &bodies {
             let Some(local) = world.get::<LocalTransform>(entity).copied() else { continue; };
             let frame = hierarchy_transform_with_path(world, entity, &mut hierarchy, path);

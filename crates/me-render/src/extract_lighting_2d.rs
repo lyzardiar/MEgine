@@ -178,7 +178,7 @@ fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQuery2D<'_, 
     out.casters.clear();
     // Sort the sparse component sets rather than scanning all scene entities.
     let mut lights = lights.iter().filter(|(entity, light, ..)| light.enabled && hierarchy.is_active(*entity)).collect::<Vec<_>>();
-    lights.sort_unstable_by_key(|(entity, _, _, order)| stable_order(*entity, *order));
+    me_base::sort::sort_unstable_by_key(&mut lights, |(entity, _, _, order)| stable_order(*entity, *order));
     for (entity, light, transform, _) in lights {
         let layers = light.target_sorting_layers.bits();
         if let Err(error) = light.validate() {
@@ -195,7 +195,7 @@ fn extract_lighting_2d(out: &mut ExtractedLighting2D, lights: &LightQuery2D<'_, 
         out.lights.push(ExtractedLight2D { entity, layers, radiance, point, kind: light.kind });
     }
     let mut casters = casters.iter().filter(|(entity, caster, ..)| caster.enabled && hierarchy.is_active(*entity)).collect::<Vec<_>>();
-    casters.sort_unstable_by_key(|(entity, _, _, order, ..)| stable_order(*entity, *order));
+    me_base::sort::sort_unstable_by_key(&mut casters, |(entity, _, _, order, ..)| stable_order(*entity, *order));
     for (entity, caster, transform, _, sprite, tilemap, outlines) in casters {
         let layers = caster.target_sorting_layers.bits();
         match extract_caster(caster, crate::display_transform(display, entity, transform).to_mat4(), sprite.is_some_and(|sprite| sprite.enabled), tilemap, outlines) {

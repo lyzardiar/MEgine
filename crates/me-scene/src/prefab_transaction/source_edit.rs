@@ -77,7 +77,7 @@ pub(super) fn affected_records(scene: &SceneAsset, roots: &HashSet<u64>) -> Vec<
     for record in &mut records {
         if let Some(binding) = &mut record.collider_material_3d { binding.resolved = None; }
     }
-    records.sort_unstable_by_key(|record| record.stable_id);
+    me_base::sort::sort_unstable_by_key(&mut records, |record| record.stable_id);
     records
 }
 

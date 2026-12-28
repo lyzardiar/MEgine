@@ -556,7 +556,7 @@ pub fn live_document_fingerprint(world: &mut World, name: &str) -> Option<blake3
 pub(crate) fn capture_scene(world: &mut World, name: String, id_of: impl Fn(&World, Entity) -> u64) -> SceneAsset {
     let mut order: Vec<_> = world.query_filtered::<(Entity, Option<&SiblingIndex>, Option<&SiblingOrdinal>), (With<LocalTransform>, Without<crate::TransientSceneEntity>)>()
         .iter(world).map(|(e, s, o)| (sibling_sort_key(e, s, o), e)).collect();
-    order.sort_unstable_by_key(|(key, _)| *key);
+    me_base::sort::sort_unstable_by_key(&mut order, |(key, _)| *key);
     let mut query = world.query_filtered::<SceneRecordData, (With<LocalTransform>, Without<crate::TransientSceneEntity>)>();
     let live_parent = |parent| authored_scene_entity(world, parent).then(|| id_of(world, parent));
     let mut entities: Vec<_> = order.into_iter().filter_map(|(_, e)| query.get(world, e).ok().map(|row| snapshot_record(world, row, &id_of, live_parent).1)).collect();

@@ -107,7 +107,7 @@ impl ParticleQuerySnapshot2D {
             sources.push(SnapshotSource { entity, order, matrix: node.matrix.to_cols_array().map(f32::to_bits),
                 local_scale: local.scale.map(f32::to_bits), collider: collider.cloned(), dynamic_edge, tilemap, chunks, layer });
         }
-        sources.sort_unstable_by_key(|source| (source.order, source.entity.to_bits()));
+        me_base::sort::sort_unstable_by_key(sources, |source| (source.order, source.entity.to_bits()));
         disabled
     }
 

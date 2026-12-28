@@ -117,10 +117,10 @@ impl PhysicsWorld2D {
     pub(super) fn sync_composites(&mut self, world: &mut World, hierarchy: &mut HashMap<Entity, HierarchyTransform>, events: &mut PhysicsEvents2D, repair_bindings: bool) {
         let mut group_query = world.query::<(Entity, &CompositeCollider2D)>();
         let mut groups: Vec<_> = group_query.iter(world).map(|(entity, config)| (entity, *config, group_issue(world, hierarchy, entity, *config))).collect();
-        groups.sort_by_key(|(entity, _, _)| record_order(world, *entity));
+        me_base::sort::sort_by_key(&mut groups, |(entity, _, _)| record_order(world, *entity));
         let mut member_query = world.query::<(Entity, &CompositeMember2D)>();
         let mut members: Vec<_> = member_query.iter(world).map(|(entity, member)| (entity, member.group)).collect();
-        members.sort_by_key(|(entity, _)| record_order(world, *entity));
+        me_base::sort::sort_by_key(&mut members, |(entity, _)| record_order(world, *entity));
         let mut group_sources: HashMap<Entity, Vec<Source>> = HashMap::new();
         let mut statuses = HashMap::with_capacity(members.len());
         for (member, binding) in members {
@@ -169,7 +169,7 @@ impl PhysicsWorld2D {
             self.composites.groups.insert(group, entry);
         }
         let mut removed: Vec<_> = previous.into_iter().collect();
-        removed.sort_by_key(|(group, _)| record_order(world, *group));
+        me_base::sort::sort_by_key(&mut removed, |(group, _)| record_order(world, *group));
         for (_, entry) in removed {
             self.retire_composite(world, entry.snapshot, events);
         }

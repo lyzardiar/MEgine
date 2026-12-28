@@ -337,7 +337,7 @@ fn line_atoms(line: &CachedRun, rect: UiRect, atoms: &[CanvasVisibleAtom]) -> Ve
     let mut positioned: Vec<_> = atoms.iter().zip(bounds).filter(|(_, [left, right])| left <= right).map(|(atom, [left, right])| {
         CanvasVisibleAtom { rect: UiRect { x: rect.x + left, width: right - left, ..rect }, ..atom.clone() }
     }).collect();
-    positioned.sort_by(|a, b| a.rect.x.total_cmp(&b.rect.x));
+    me_base::sort::sort_by(&mut positioned, |a, b| a.rect.x.total_cmp(&b.rect.x));
     positioned
 }
 

@@ -328,7 +328,7 @@ impl PrefabNodeSnapshot {
 
 fn ordered_members(world: &World, set: &HashSet<Entity>) -> Vec<Entity> {
     let mut result: Vec<_> = set.iter().copied().collect();
-    result.sort_unstable_by_key(|entity| {
+    me_base::sort::sort_unstable_by_key(&mut result, |entity| {
         let mut current = *entity;
         let mut depth = 0;
         while let Some(parent) = world.get::<ParentEntity>(current).filter(|parent| set.contains(&parent.0)) {

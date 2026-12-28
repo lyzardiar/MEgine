@@ -175,7 +175,7 @@ impl PolygonGeometry {
             let u = start.perp_dot(dir) / denominator;
             if toi >= 0.0 && (0.0..=1.0).contains(&u) { intersections.push((toi, edge.normal)); }
         }
-        intersections.sort_by(|a, b| a.0.total_cmp(&b.0));
+        me_base::sort::sort_by(&mut intersections, |a, b| a.0.total_cmp(&b.0));
         let mut remaining = intersections.as_slice();
         while let Some(&(toi, _)) = remaining.first() {
             if toi > f64::from(max_toi) { break; }

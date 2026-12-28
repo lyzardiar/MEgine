@@ -56,7 +56,7 @@ impl PhysicsWorld2D {
             let owner = self.collider_to_entity[&handle];
             hits.push(PhysicsCapsuleOverlapHit2D { entity: owner.entity, slot: owner.slot, is_sensor: owner.is_sensor });
         });
-        hits.sort_unstable_by_key(|hit| (order_key(&self.orders, hit.entity), hit.slot));
+        me_base::sort::sort_unstable_by_key(&mut hits, |hit| (order_key(&self.orders, hit.entity), hit.slot));
         hits.dedup_by_key(|hit| (hit.entity, hit.slot));
         hits
     }
@@ -210,7 +210,7 @@ impl Sweep {
 }
 
 fn convex_hull(mut points: Vec<DVec2>) -> Vec<DVec2> {
-    points.sort_by(|a, b| a.x.partial_cmp(&b.x).unwrap().then_with(|| a.y.partial_cmp(&b.y).unwrap()));
+    me_base::sort::sort_by(&mut points, |a, b| a.x.partial_cmp(&b.x).unwrap().then_with(|| a.y.partial_cmp(&b.y).unwrap()));
     points.dedup();
     if points.len() <= 2 { return points; }
     let mut hull = Vec::with_capacity(points.len());

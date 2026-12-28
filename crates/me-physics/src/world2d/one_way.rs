@@ -100,7 +100,7 @@ impl PhysicsWorld2D {
         }
         for &handle in &self.one_way.dirty_colliders { self.collect_contact_bodies(handle, &mut bodies); }
         let mut bodies: Vec<_> = bodies.into_iter().collect();
-        bodies.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut bodies, |handle| handle.into_raw_parts());
         for handle in bodies {
             if self.rigid_body_set.get(handle).is_some_and(|body| !body.is_fixed()) {
                 self.island_manager.wake_up(&mut self.rigid_body_set, handle, true);

@@ -473,7 +473,7 @@ fn compare_fields(before: &EntityRecord, after: &EntityRecord, root: bool) -> Re
             }
         }
     }
-    result.sort_unstable_by(|a, b| a.field.cmp(&b.field));
+    me_base::sort::sort_unstable_by(&mut result, |a, b| a.field.cmp(&b.field));
     Ok(result)
 }
 

@@ -173,7 +173,7 @@ impl CanvasFontRegistry {
             let candidates = host_db.faces().filter(|face| !face.families.iter().any(|(name, _)| name == "lucide"));
             let (preferred, others): (Vec<_>, Vec<_>) = candidates.partition(|face| face.families.iter().any(|(name, _)| name == sans));
             let mut preferred = preferred;
-            preferred.sort_by_key(|face| (face.style != fontdb::Style::Normal, face.weight.0.abs_diff(400)));
+            me_base::sort::sort_by_key(&mut preferred, |face| (face.style != fontdb::Style::Normal, face.weight.0.abs_diff(400)));
             system_ids.extend(preferred.into_iter().chain(others).map(|face| face.id));
         }
         Self {

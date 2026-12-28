@@ -27,7 +27,7 @@ pub(crate) fn template_nodes(world: &World, root: Entity) -> Result<Vec<Entity>,
         if world.get::<UiVirtualList>(entity).is_some() { return Err(CanvasBindingError::VirtualListTemplateContainsList); }
         nodes.push(entity);
         if let Some(mut children) = children.remove(&entity) {
-            children.sort_unstable_by_key(|&child| std::cmp::Reverse(crate::virtual_list_topology::order_key(world, child)));
+            me_base::sort::sort_unstable_by_key(&mut children, |&child| std::cmp::Reverse(crate::virtual_list_topology::order_key(world, child)));
             stack.extend(children);
         }
     }

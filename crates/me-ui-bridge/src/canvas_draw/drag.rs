@@ -179,8 +179,9 @@ impl CanvasRuntime {
         }).collect()
     }
 
+    #[inline(never)]
     pub(super) fn append_drag_previews(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine,
-        resolve_sprite: &mut impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
+        resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
     ) {
         let frame = self.frame();
         let Some(view) = frame.view() else { return; };
@@ -207,7 +208,7 @@ impl CanvasRuntime {
 }
 
 impl Graphic {
-    fn command(&self, frame: &CanvasFrame, alpha: f32, resolve_sprite: &mut impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Option<CanvasDrawCommand<'_>> {
+    fn command(&self, frame: &CanvasFrame, alpha: f32, resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Option<CanvasDrawCommand<'_>> {
         let rect = self.rect.top_down();
         let mut command = CanvasDrawCommand { entity: self.entity, rect, clip: rect, color: [1.0; 4], projected: true, sectors: None,
             primitive: CanvasPrimitive::Solid { corner_radius: 0.0 }, text_source: None, authored_font_size: None, sprite_guid: None, sprite_slice_id: 0,

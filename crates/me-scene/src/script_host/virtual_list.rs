@@ -51,7 +51,7 @@ pub(super) fn find_child(world: &World, row: Entity, name: &str) -> Option<Entit
     let mut pending = Vec::new();
     let mut push_children = |parent, pending: &mut Vec<Entity>| {
         if let Some(mut children) = children.remove(&parent) {
-            children.sort_unstable_by_key(|&child| sibling_sort_key(child, world.get(child), world.get(child)));
+            me_base::sort::sort_unstable_by_key(&mut children, |&child| sibling_sort_key(child, world.get(child), world.get(child)));
             pending.extend(children.into_iter().rev());
         }
     };

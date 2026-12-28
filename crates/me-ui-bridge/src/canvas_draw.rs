@@ -218,11 +218,13 @@ impl CanvasRuntime {
 
     /// Read current visual components so click-driven text/color changes appear in the same frame.
     /// The host resolves asset GUID/path and slice ID against its shared Sprite texture cache.
-    pub fn draw_commands<'a>(&'a self, world: &'a World, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
-        self.collect_draw_commands(world, resolve_sprite, None, false)
+    #[inline(always)]
+    pub fn draw_commands<'a>(&'a self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>) -> Vec<CanvasDrawCommand<'a>> {
+        self.collect_draw_commands(world, &mut resolve_sprite, None, false)
     }
 
-    fn collect_draw_commands<'a>(&'a self, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
+    #[inline(never)]
+    fn collect_draw_commands<'a>(&'a self, world: &'a World, resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
         effect_hosts: Option<&HashMap<(Entity, bool), EffectHost>>, replace_scrollbar_images: bool,
     ) -> Vec<CanvasDrawCommand<'a>> {
         let mut commands = Vec::new();
@@ -431,11 +433,18 @@ impl CanvasRuntime {
     }
 
     /// Legacy adapter for the pixel-aligned Overlay path.
-    pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
-        let commands = self.draw_commands(world, resolve_sprite).into_iter().filter(|command| !command.projected && command.sectors.is_none() && self.frame().node(command.entity)
+    #[inline(always)]
+    pub fn append_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
+        self.append_quads_dyn(world, gpu, atlas, text_engine, &mut resolve_sprite, out);
+    }
+
+    #[inline(never)]
+    fn append_quads_dyn(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedQuad>) {
+        let commands = self.collect_draw_commands(world, resolve_sprite, None, false);
+        let mut commands = commands.into_iter().filter(|command| !command.projected && command.sectors.is_none() && self.frame().node(command.entity)
             .is_some_and(|node| node.stencil_depth == 0 || unmasked_color_node(self.frame(), world, node).is_some()));
         self.frame().fonts.with_draw_text(text_engine, |engine| {
-            self.emit_quads(world, commands, gpu, atlas, engine, &mut Vec::new(), |command, quad| {
+            self.emit_quads_dyn(world, &mut commands, gpu, atlas, engine, &mut Vec::new(), &mut |command, quad| {
                 if !quad.canvas_vertices_transparent() || !culls_transparent_mesh(world, command.entity) {
                     out.push(quad);
                 }
@@ -443,7 +452,14 @@ impl CanvasRuntime {
         });
     }
 
+    #[inline(always)]
     fn emit_quads<'a>(&self, world: &World, commands: impl IntoIterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
+        let mut commands = commands.into_iter();
+        self.emit_quads_dyn(world, &mut commands, gpu, atlas, text_engine, glyphs, &mut emit);
+    }
+
+    #[inline(never)]
+    fn emit_quads_dyn<'a>(&self, world: &World, commands: &mut dyn Iterator<Item = CanvasDrawCommand<'a>>, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine, glyphs: &mut Vec<TextQuadInstance>, emit: &mut dyn FnMut(CanvasDrawCommand<'a>, OrderedQuad)) {
         for command in commands {
             let rect = xywh(command.rect);
             let clip = Some(xywh(command.clip));
@@ -465,7 +481,7 @@ impl CanvasRuntime {
                 CanvasPrimitive::MissingSprite => OrderedQuad::missing_sprite(rect, clip)
                     .with_opacity(self.frame().effective_group(command.entity).effective_alpha),
                 CanvasPrimitive::Text { .. } => {
-                    self.frame().emit_text_quads(world, gpu, atlas, text_engine, &command, glyphs, |quad| emit(command, quad));
+                    self.frame().emit_text_quads(world, gpu, atlas, text_engine, &command, glyphs, &mut |quad| emit(command, quad));
                     continue;
                 }
             };
@@ -524,12 +540,14 @@ impl CanvasFrame {
     }
 
     /// Emit the complete text draw in production paint order for a host-owned projection.
-    pub fn emit_command_text_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>, emit: impl FnMut(OrderedQuad)) {
-        self.with_layout_text(|engine| self.emit_text_quads(world, gpu, atlas, engine, command, glyphs, emit));
+    #[inline(always)]
+    pub fn emit_command_text_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, command: &CanvasDrawCommand<'_>, glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(OrderedQuad)) {
+        self.with_layout_text(|engine| self.emit_text_quads(world, gpu, atlas, engine, command, glyphs, &mut emit));
     }
 
+    #[inline(never)]
     fn emit_text_quads(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, engine: &mut TextEngine, command: &CanvasDrawCommand<'_>,
-        glyphs: &mut Vec<TextQuadInstance>, mut emit: impl FnMut(OrderedQuad),
+        glyphs: &mut Vec<TextQuadInstance>, emit: &mut dyn FnMut(OrderedQuad),
     ) {
         let clip = Some(xywh(command.clip));
         let source = command.debug_source();

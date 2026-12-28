@@ -116,7 +116,7 @@ impl From<&Tilemap> for SerializedTilemap {
             coord,
             cells: chunk.cells().map(|(index, tile)| SerializedTileCell { index, tile_index: indices[&tile.tile_guid] }).collect(),
         }).collect::<Vec<_>>();
-        chunks.sort_unstable_by_key(|chunk| (chunk.coord[1], chunk.coord[0]));
+        me_base::sort::sort_unstable_by_key(&mut chunks, |chunk| (chunk.coord[1], chunk.coord[0]));
         Self { enabled: map.enabled, sorting_layer: map.sorting_layer.clone(), order_in_layer: map.order_in_layer, color: map.color, light_mode: LightMode2D::Lit, tiles, chunks }
     }
 }
@@ -159,13 +159,13 @@ impl SerializedTilemap {
     pub(crate) fn canonicalize(&mut self) {
         let mut used = vec![false; self.tiles.len()];
         self.chunks.retain(|chunk| !chunk.cells.is_empty());
-        self.chunks.sort_unstable_by_key(|chunk| (chunk.coord[1], chunk.coord[0]));
+        me_base::sort::sort_unstable_by_key(&mut self.chunks, |chunk| (chunk.coord[1], chunk.coord[0]));
         for chunk in &mut self.chunks {
-            chunk.cells.sort_unstable_by_key(|cell| cell.index);
+            me_base::sort::sort_unstable_by_key(&mut chunk.cells, |cell| cell.index);
             for cell in &chunk.cells { used[cell.tile_index as usize] = true; }
         }
         let mut tiles = std::mem::take(&mut self.tiles).into_iter().enumerate().filter(|(old, _)| used[*old]).collect::<Vec<_>>();
-        tiles.sort_unstable_by_key(|(_, tile)| tile.tile_guid);
+        me_base::sort::sort_unstable_by_key(&mut tiles, |(_, tile)| tile.tile_guid);
         let mut remap = vec![0; used.len()];
         for (new, (old, tile)) in tiles.into_iter().enumerate() {
             remap[old] = new as u32;

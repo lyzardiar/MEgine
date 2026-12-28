@@ -201,7 +201,7 @@ impl SceneSubtree {
         let mut tree = capture(world, &order)?;
         if tree.roots.len() > 1 {
             let priority: HashMap<_, _> = selection.iter().enumerate().map(|(i, &e)| (e, i)).collect();
-            tree.roots.sort_by_key(|&(i, _)| priority.get(&order[i]).copied());
+            me_base::sort::sort_by_key(&mut tree.roots, |&(i, _)| priority.get(&order[i]).copied());
         }
         Some(tree)
     }

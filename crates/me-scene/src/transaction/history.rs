@@ -49,7 +49,7 @@ impl TransactionLog {
     ) -> Result<(String, Vec<Entity>), TxError> {
         let change = self.undo_inner(world, clipboard)?;
         let mut restored: Vec<_> = change.remapped.into_iter().collect();
-        restored.sort_unstable_by_key(|(old, _)| *old);
+        me_base::sort::sort_unstable_by_key(&mut restored, |(old, _)| *old);
         Ok((change.label, restored.into_iter().map(|(_, entity)| entity).collect()))
     }
 

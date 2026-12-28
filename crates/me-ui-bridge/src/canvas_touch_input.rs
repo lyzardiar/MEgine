@@ -113,7 +113,7 @@ impl<D: Copy + Eq + Hash> CanvasTouchInput<D> {
     /// Drop physical contacts at a host boundary and return their cancel edges in Down order.
     pub fn cancel_window(&mut self, window: u64, time: u64) -> Vec<CanvasTouchEvent> {
         let mut active: Vec<_> = self.contacts.iter().filter(|(key, _)| key.window == window).map(|(&key, contact)| (contact.down_sequence, key)).collect();
-        active.sort_unstable_by_key(|&(sequence, _)| sequence);
+        me_base::sort::sort_unstable_by_key(&mut active, |&(sequence, _)| sequence);
         active.into_iter().filter_map(|(_, key)| {
             let position = self.contacts.get(&key)?.latest.sample.position;
             self.ingest(key, CanvasTouchPhase::Cancel, position, time, None)
@@ -159,7 +159,7 @@ pub fn publish_game_touch(world: &mut World, event: CanvasTouchEvent, down_consu
 pub fn cancel_game_touches(world: &mut World, time: u64) {
     let Some(mut input) = world.get_resource_mut::<CanvasGameTouches>() else { return; };
     let mut active: Vec<_> = input.active.drain().map(|(_, contact)| contact).collect();
-    active.sort_unstable_by_key(|contact| contact.down_sequence);
+    me_base::sort::sort_unstable_by_key(&mut active, |contact| contact.down_sequence);
     input.edges.extend(active.into_iter().map(|contact| contact.latest.cancelled(time)));
 }
 

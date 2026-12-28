@@ -175,7 +175,7 @@ impl LinkRegistry {
             edges.push(NavLinkEdge3D { link_id, direction: NavLinkDirection3D::StartToEnd, entry, exit, cost_multiplier });
             if diagnostic.bidirectional { edges.push(NavLinkEdge3D { link_id, direction: NavLinkDirection3D::EndToStart, entry: exit, exit: entry, cost_multiplier }); }
         }
-        edges.sort_unstable_by_key(|edge| (edge.link_id, edge.direction));
+        me_base::sort::sort_unstable_by_key(&mut edges, |edge| (edge.link_id, edge.direction));
         let edges_changed = self.edges.as_ref() != edges;
         if edges_changed { self.edges = edges.into(); }
         mesh_changed || surface_changed || edges_changed

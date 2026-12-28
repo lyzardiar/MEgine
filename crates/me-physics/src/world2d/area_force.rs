@@ -23,7 +23,7 @@ impl PhysicsWorld2D {
             (config.enabled && config.force_newtons > 0.0 && config.affected_layers != 0).then_some((owner.entity, handle, config))
         }).collect();
         if regions.is_empty() { return; }
-        regions.sort_by_key(|(entity, ..)| order_key(&self.orders, *entity));
+        me_base::sort::sort_by_key(&mut regions, |(entity, ..)| order_key(&self.orders, *entity));
 
         // The solver broad phase still describes the prior step. Build a query from current poses,
         // including replaced shapes and relative offsets changed on unmoved parents.

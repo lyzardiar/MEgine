@@ -183,7 +183,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut Ha
             draw_mode: sprite.draw_mode, tile_mode: sprite.tile_mode, adaptive_threshold, size: sprite.size, missing_texture: shared.is_none() && missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
     }
-    out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
+    me_base::sort::sort_unstable_by_key(out, |sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
 }
 
 #[cfg(not(all(feature = "anim", feature = "assets")))]
@@ -203,7 +203,7 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut Ha
             draw_mode: sprite.draw_mode, tile_mode: sprite.tile_mode, adaptive_threshold, size: sprite.size, missing_texture: false, light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
     }
-    out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
+    me_base::sort::sort_unstable_by_key(out, |sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
 }
 
 /// Sampled Sprite region and authoring settings. A texture can be a source image or an atlas page.

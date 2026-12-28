@@ -68,7 +68,7 @@ impl PhysicsWorld2D {
         if dt.is_none() && self.fixed_steps != 0 { return Vec::new(); }
         let mut query = world.query::<(Entity, Option<&SceneRecordId>, &RelativeJoint2D)>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, id, joint)| (entity, id.map(|id| id.0), *joint)).collect();
-        owners.sort_unstable_by_key(|&(entity, id, _)| (id.is_none(), id.unwrap_or_default(), entity.to_bits()));
+        me_base::sort::sort_unstable_by_key(&mut owners, |&(entity, id, _)| (id.is_none(), id.unwrap_or_default(), entity.to_bits()));
         let previous = std::mem::take(&mut self.relative_joints.reports);
         let mut ids = None;
         let mut hierarchy = HashMap::new();
@@ -144,7 +144,7 @@ impl PhysicsWorld2D {
         let base = self.integration_parameters.num_solver_iterations;
         let mut saved = Vec::new();
         let mut handles: Vec<_> = angular_driven.into_iter().collect();
-        handles.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut handles, |handle| handle.into_raw_parts());
         for handle in handles {
             let body = &self.rigid_body_set[handle];
             let angle = f64::from(body.angvel().abs()) * f64::from(dt);
@@ -178,7 +178,7 @@ impl PhysicsWorld2D {
         let previous = std::mem::replace(&mut self.relative_joints.contact_owners, owners);
         let mut handles: Vec<_> = previous.symmetric_difference(&self.relative_joints.contact_owners)
             .flat_map(|&owner| self.collider_handles(owner)).collect();
-        handles.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut handles, |handle| handle.into_raw_parts());
         for handle in handles { self.sync_contact_hooks(handle); }
         self.relative_joints.blocked_contacts = blocked;
     }

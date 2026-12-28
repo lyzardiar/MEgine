@@ -290,7 +290,7 @@ fn visible_link_ranges(visible: &CanvasVisibleText) -> Vec<(Range<usize>, u32)> 
         intersect_rect(atom.rect, visible.text_rect())?;
         Some((atom.source_scalars.clone(), span))
     }).collect();
-    ranges.sort_unstable_by_key(|(range, _)| range.start);
+    me_base::sort::sort_unstable_by_key(&mut ranges, |(range, _)| range.start);
     let mut joined: Vec<(Range<usize>, u32)> = Vec::new();
     for (range, span) in ranges {
         if let Some((last, previous)) = joined.last_mut() && *previous == span && last.end == range.start { last.end = range.end; }

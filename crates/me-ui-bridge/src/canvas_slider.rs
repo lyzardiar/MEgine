@@ -52,7 +52,7 @@ fn derive_rect(mut rect: RectTransform, direction: SliderDirection, normalized: 
 pub(crate) fn slider_rects(world: &World, hierarchy: &CanvasHierarchy) -> HashMap<Entity, RectTransform> {
     let Some(mut query) = world.try_query::<(Entity, &UiSlider)>() else { return HashMap::new(); };
     let mut sliders: Vec<_> = query.iter(world).filter(|(entity, _)| hierarchy.is_active(*entity)).collect();
-    sliders.sort_unstable_by_key(|(entity, _)| entity.to_bits());
+    me_base::sort::sort_unstable_by_key(&mut sliders, |(entity, _)| entity.to_bits());
     let mut rects = HashMap::new();
     for (entity, slider) in sliders {
         let Some(canvas) = canvas_of(world, entity) else { continue; };

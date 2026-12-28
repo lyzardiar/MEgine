@@ -260,7 +260,7 @@ fn apply_placement(world: &mut World, bits: u64, index: u32, reparent: Option<(O
         if parent == new_parent || peer == entity { siblings.push(row); }
         else if parent == old_parent { old_siblings.push(row); }
     }
-    siblings.sort_unstable_by_key(|row| row.0);
+    me_base::sort::sort_unstable_by_key(&mut siblings, |row| row.0);
     let position = siblings.iter().position(|row| row.1 == entity).ok_or(TxError::UnknownEntity(bits))?;
     let row = siblings.remove(position);
     if let Some(wrapper) = wrapper {
@@ -276,7 +276,7 @@ fn apply_placement(world: &mut World, bits: u64, index: u32, reparent: Option<(O
     let mut peer_siblings = Vec::new();
     if parent_changed {
         set_parent(&mut world.entity_mut(entity), new_parent);
-        old_siblings.sort_unstable_by_key(|row| row.0);
+        me_base::sort::sort_unstable_by_key(&mut old_siblings, |row| row.0);
         set_sibling_indices(world, old_siblings, &mut peer_siblings);
     }
     if local_changed { world.entity_mut(entity).insert(new_local.expect("validated reparent transform")); }

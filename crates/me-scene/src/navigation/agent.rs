@@ -211,7 +211,7 @@ pub fn step_nav_agents_3d_system(world: &mut World) {
     let mut state: SystemState<(Agents, SceneHierarchy)> = SystemState::new(world);
     let (query, hierarchy) = state.get(world).expect("navigation agent queries");
     let mut agents: Vec<_> = query.iter().map(|(id, agent, order)| (id, *agent, order.copied(), hierarchy.is_active(id))).collect();
-    agents.sort_by_key(|(id, _, order, _)| (order.map_or(u32::MAX, |order| order.0), id.to_bits()));
+    me_base::sort::sort_by_key(&mut agents, |(id, _, order, _)| (order.map_or(u32::MAX, |order| order.0), id.to_bits()));
     for (entity, agent, _, active) in agents {
         let pose = world_pose(world, entity);
         if world.get::<NavAgentRuntime3D>(entity).is_none() { world.entity_mut(entity).insert(NavAgentRuntime3D::default()); }

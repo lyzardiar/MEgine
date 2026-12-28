@@ -451,7 +451,7 @@ impl PatchEffects {
         for &entity in self.particle_invalidations.difference(&self.particle_detachments) { me_vfx::invalidate_particle_script_emit_target_2d(world, entity); }
         for entity in self.particle_detachments { me_vfx::detach_particle_runtime_target_2d(world, entity); }
         let mut changes: Vec<_> = self.changes.into_iter().collect();
-        changes.sort_unstable_by_key(|(entity, _)| entity.to_bits());
+        me_base::sort::sort_unstable_by_key(&mut changes, |(entity, _)| entity.to_bits());
         for (entity, changes) in changes {
             world.trigger(TileCellsChanged { entity, changes });
         }

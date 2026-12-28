@@ -71,7 +71,7 @@ impl PhysicsWorld3D {
     pub(crate) fn cleanup_invalid_joints_3d(&mut self, world: &mut World, frames: &mut HashMap<Entity, TransformFrame3D>) -> Vec<PendingJoint3D> {
         let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>), Or<(With<FixedJoint3D>, With<HingeJoint3D>)>>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, order)| (order.map_or(u32::MAX, |order| order.0), entity)).collect();
-        owners.sort_unstable_by_key(|&(order, entity)| (order, entity.to_bits()));
+        me_base::sort::sort_unstable_by_key(&mut owners, |&(order, entity)| (order, entity.to_bits()));
         let previous_diagnostics = std::mem::take(&mut self.joints.diagnostics);
         let mut pending = Vec::new();
         let mut retained = HashSet::new();
@@ -95,7 +95,7 @@ impl PhysicsWorld3D {
             }
         }
         let mut removed: Vec<_> = self.joints.entity_to_joints.keys().copied().filter(|owner| !retained.contains(owner)).collect();
-        removed.sort_unstable_by_key(|&(entity, kind)| (order_key(&self.orders, entity), kind));
+        me_base::sort::sort_unstable_by_key(&mut removed, |&(entity, kind)| (order_key(&self.orders, entity), kind));
         for owner in removed {
             let old = self.joints.entity_to_joints.remove(&owner).unwrap();
             self.joints.joint_to_owner.remove(&old.handle);
@@ -110,7 +110,7 @@ impl PhysicsWorld3D {
     pub(crate) fn rebind_body_joints_3d(&mut self, old: RigidBodyHandle, new: RigidBodyHandle) {
         let mut joints: Vec<_> = self.impulse_joint_set.attached_joints(old)
             .map(|(_, _, handle, joint)| (handle, joint.body1(), joint.body2())).collect();
-        joints.sort_unstable_by_key(|(handle, ..)| {
+        me_base::sort::sort_unstable_by_key(&mut joints, |(handle, ..)| {
             let (entity, kind) = self.joints.joint_to_owner[handle];
             (order_key(&self.orders, entity), kind)
         });
@@ -165,7 +165,7 @@ impl PhysicsWorld3D {
         if stepping { self.overlaps.suppress_solids(&blocked, transitions); }
         let previous = std::mem::replace(&mut self.joints.blocked_contacts, blocked);
         let mut dirty: Vec<_> = self.joints.blocked_contacts.symmetric_difference(&previous).flat_map(|&(a, b)| [a, b]).collect();
-        dirty.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_unstable_by_key(&mut dirty, |&entity| order_key(&self.orders, entity));
         dirty.dedup();
         for entity in dirty {
             let Some(handle) = self.collider_handle(entity) else { continue; };

@@ -370,7 +370,7 @@ fn watch_paths(paths: impl IntoIterator<Item = PathBuf>) -> Vec<(PathBuf, Option
         let stamp = file_stamp(&path);
         (path, stamp)
     }).collect();
-    watched.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+    me_base::sort::sort_unstable_by(&mut watched, |a, b| a.0.cmp(&b.0));
     watched
 }
 

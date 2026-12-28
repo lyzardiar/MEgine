@@ -68,7 +68,7 @@ pub(crate) fn remove_collider_publication(mut world: DeferredWorld<'_>, context:
 impl PhysicsWorld2D {
     pub(super) fn unpublish_removed_colliders(&mut self, world: &World, events: &mut PhysicsEvents2D) {
         let mut removed: Vec<_> = self.ignored_collisions.removed_components.drain().collect();
-        removed.sort_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_by_key(&mut removed, |&entity| order_key(&self.orders, entity));
         for entity in removed {
             if let Some(binding) = self.entity_to_colliders.get_mut(&entity).and_then(|bindings| bindings.remove(&ColliderSlot::Single)) {
                 self.remove_collider(world, binding.handle, None, events);
@@ -107,7 +107,7 @@ impl PhysicsWorld2D {
         state.endpoints = next.iter().flat_map(|&(a, b)| [a, b]).collect();
         state.handles = next;
         let mut dirty: Vec<_> = dirty.into_iter().collect();
-        dirty.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut dirty, |handle| handle.into_raw_parts());
         for handle in dirty {
             if let Some(collider) = self.collider_set.get_mut(handle) {
                 // Refresh resting pairs without replacing geometry or invalidating nearby manifolds.

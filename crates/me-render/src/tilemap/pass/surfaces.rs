@@ -25,7 +25,7 @@ impl TilemapCache {
             };
             if grid.layout() != GridLayout2D::Rectangular {
                 let mut ordered: Vec<_> = cells.collect();
-                ordered.sort_unstable_by_key(|(cell, ..)| grid.layout().painter_key(*cell));
+                me_base::sort::sort_unstable_by_key(&mut ordered, |(cell, ..)| grid.layout().painter_key(*cell));
                 ordered.into_iter().for_each(visit_cell);
             } else {
                 cells.for_each(&mut visit_cell);

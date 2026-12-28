@@ -75,7 +75,7 @@ pub(crate) fn extract_particles_2d(mut out: ResMut<ExtractedParticles2D>, runtim
                 stats: emitter.stats, alive_ordinals: simulation.alive_ordinals(emitter.key), quads: 0, trail_segments: 0 },
         });
     }
-    out.emitters.sort_by_key(|emitter| emitter.order);
+    me_base::sort::sort_by_key(&mut out.emitters, |emitter| emitter.order);
 }
 
 #[derive(Clone, Default)]

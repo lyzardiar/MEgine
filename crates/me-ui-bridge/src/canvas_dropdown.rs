@@ -142,7 +142,7 @@ impl CanvasDropdown {
             cancelled.push((id, state.host));
             false
         });
-        cancelled.sort_unstable_by_key(|&(id, _)| id);
+        me_base::sort::sort_unstable_by_key(&mut cancelled, |&(id, _)| id);
         cancelled
     }
 
@@ -422,7 +422,13 @@ const CHECK: [f32; 4] = [0.46, 0.94, 1.0, 1.0];
 
 impl CanvasDropdown {
     /// Emit after this root's normal subtree. Rect and clip are root-plane top-down.
+    #[inline(always)]
     pub fn draw_popup<'a>(&self, frame: &CanvasFrame, root: Entity, world: &'a World, mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, mut emit: impl FnMut(DropdownDraw<'a>)) {
+        self.draw_popup_dyn(frame, root, world, &mut resolve_sprite, &mut emit);
+    }
+
+    #[inline(never)]
+    fn draw_popup_dyn<'a>(&self, frame: &CanvasFrame, root: Entity, world: &'a World, resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, emit: &mut dyn FnMut(DropdownDraw<'a>)) {
         let Some(state) = self.open_dropdown.filter(|state| state.host.canvas == root) else { return; };
         let Some(control) = world.get::<UiDropdown>(state.host.entity).filter(|control| control.interactable && !control.options.is_empty()) else { return; };
         let layout = state.layout;

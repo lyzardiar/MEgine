@@ -100,7 +100,7 @@ impl ParticleDrawFrame3D {
 
     fn sorted(&self, view: Mat4, view_proj: Mat4) -> Vec<VisibleQuad<'_>> {
         let mut quads: Vec<_> = self.visible(view, view_proj).collect();
-        quads.sort_by(|a, b| b.depth.partial_cmp(&a.depth).expect("finite depths")
+        me_base::sort::sort_by(&mut quads, |a, b| b.depth.partial_cmp(&a.depth).expect("finite depths")
             .then_with(|| a.quad.hierarchy_order.cmp(&b.quad.hierarchy_order))
             .then_with(|| a.quad.ordinal.cmp(&b.quad.ordinal)));
         quads

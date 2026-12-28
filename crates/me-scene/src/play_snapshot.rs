@@ -257,7 +257,7 @@ impl PlayWorldSnapshot {
                 order.push((key, e, !is_base));
             }
         }
-        order.sort_unstable_by_key(|(key, _, _)| *key);
+        me_base::sort::sort_unstable_by_key(&mut order, |(key, _, _)| *key);
 
         let mut base = Vec::with_capacity(order.len());
         let mut extras = HashMap::new();
@@ -381,7 +381,7 @@ impl PlayWorldSnapshot {
             .collect();
         let mut extra_tilemaps: Vec<Option<me_ecs::tilemap::Tilemap>> = Vec::new();
         if !extra_entries.is_empty() {
-            extra_entries.sort_unstable_by_key(|(ordinal, _)| *ordinal);
+            me_base::sort::sort_unstable_by_key(&mut extra_entries, |(ordinal, _)| *ordinal);
             extra_tilemaps.reserve(extra_entries.len());
             for &(_, rec) in &extra_entries {
                 validate_line_renderers(std::slice::from_ref(rec))?;

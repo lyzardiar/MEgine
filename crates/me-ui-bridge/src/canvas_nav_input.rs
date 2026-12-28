@@ -238,7 +238,7 @@ impl CanvasRuntime {
             dispatch(self, world, &output);
         } else {
             let mut pads = input.gamepads.clone();
-            pads.sort_unstable_by_key(|(id, _)| *id);
+            me_base::sort::sort_unstable_by_key(&mut pads, |(id, _)| *id);
             self.nav.time = self.nav.time.wrapping_add(1);
             let view = self.frame().view().unwrap();
             self.sync_focus(world, view);

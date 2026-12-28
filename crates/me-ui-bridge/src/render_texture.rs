@@ -74,8 +74,16 @@ pub struct RenderTextureFrame {
 impl RenderTextureFrame {
     pub fn invalidate(&mut self) { self.stamp = None; }
 
+    #[inline(always)]
     pub fn prepare(&mut self, world: &mut World, scene: &ExtractedScene, renderer: &mut SceneRenderer, gpu: &GpuDevice, atlas: &mut GlyphAtlas,
-        resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<SpriteTexture>, index: &RenderTextureAssetIndex, frame: u64, playing: bool,
+        mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<SpriteTexture>, index: &RenderTextureAssetIndex, frame: u64, playing: bool,
+        preview: Option<AssetGuid>, viewport: CanvasViewport) {
+        self.prepare_dyn(world, scene, renderer, gpu, atlas, &mut resolve_sprite, index, frame, playing, preview, viewport);
+    }
+
+    #[inline(never)]
+    fn prepare_dyn(&mut self, world: &mut World, scene: &ExtractedScene, renderer: &mut SceneRenderer, gpu: &GpuDevice, atlas: &mut GlyphAtlas,
+        resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<SpriteTexture>, index: &RenderTextureAssetIndex, frame: u64, playing: bool,
         preview: Option<AssetGuid>, viewport: CanvasViewport) {
         if self.stamp == Some((frame, playing)) { return; }
         self.stamp = Some((frame, playing));
@@ -118,7 +126,7 @@ impl RenderTextureFrame {
             if let Some(source) = resolved.as_ref().ok().copied().flatten() { consumers.push((entity, source, image.color[3])); }
             state.set_consumer(entity, reference_state(resolved, guid));
         }
-        cameras.sort_unstable_by_key(|entry| (entry.0, entry.1));
+        me_base::sort::sort_unstable_by_key(&mut cameras, |entry| (entry.0, entry.1));
         let requested = |source: &RenderTextureAssetSource| self.overrides.get(&source.guid).copied().unwrap_or([source.descriptor.width, source.descriptor.height]);
         let limit = renderer.render_texture_limit();
         let producer_sources = cameras.iter().map(|entry| sources[&entry.3]);

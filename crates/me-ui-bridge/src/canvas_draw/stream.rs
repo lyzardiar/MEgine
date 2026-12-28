@@ -7,17 +7,33 @@ use std::{collections::HashMap, sync::Arc};
 
 impl CanvasRuntime {
     /// Append the complete production Canvas stream in paint order.
+    #[inline(always)]
     pub fn append_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
         mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
     ) {
-        self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), |_, _| {}, out);
-        self.append_drag_previews(world, gpu, atlas, text_engine, &mut resolve_sprite, out);
+        self.append_primitives_dyn(world, gpu, atlas, text_engine, &mut resolve_sprite, out);
+    }
+
+    #[inline(never)]
+    fn append_primitives_dyn(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
+        resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
+    ) {
+        self.append_canvas_nodes(world, gpu, atlas, text_engine, resolve_sprite, &|_| Some(None), &mut |_, _| {}, out);
+        self.append_drag_previews(world, gpu, atlas, text_engine, resolve_sprite, out);
         self.append_popup(world, gpu, atlas, text_engine, resolve_sprite, out);
     }
 
     /// Partition one paint stream at camera boundaries without repeating layout or drawing.
+    #[inline(always)]
     pub fn append_screen_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
         mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>, spans: &mut Vec<CanvasScreenSpan>,
+    ) {
+        self.append_screen_primitives_dyn(world, gpu, atlas, text_engine, &mut resolve_sprite, out, spans);
+    }
+
+    #[inline(never)]
+    fn append_screen_primitives_dyn(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
+        resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>, spans: &mut Vec<CanvasScreenSpan>,
     ) {
         let mut current = None;
         let mut begin_band = |band, start| {
@@ -26,39 +42,41 @@ impl CanvasRuntime {
                 spans.push(CanvasScreenSpan { owner, mode, primitives: previous..start });
             }
         };
-        self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, |_| Some(None), |root, start| begin_band((root.owner, root.mode), start), out);
+        self.append_canvas_nodes(world, gpu, atlas, text_engine, resolve_sprite, &|_| Some(None), &mut |root, start| begin_band((root.owner, root.mode), start), out);
         // The dropdown is a screen-wide modal and shares the final overlay paint band.
         if self.open_dropdown().is_some() || self.drag_drop.previews().next().is_some() {
             begin_band((CanvasOwner::Overlay, me_scene::CanvasRenderMode::ScreenSpaceOverlay), out.len());
-            self.append_drag_previews(world, gpu, atlas, text_engine, &mut resolve_sprite, out);
+            self.append_drag_previews(world, gpu, atlas, text_engine, resolve_sprite, out);
             self.append_popup(world, gpu, atlas, text_engine, resolve_sprite, out);
         }
         if let Some(((owner, mode), start)) = current && start < out.len() { spans.push(CanvasScreenSpan { owner, mode, primitives: start..out.len() }); }
     }
 
     /// Paint selected Canvas roots from the Scene camera while retaining their layout and mask order.
+    #[inline(always)]
     pub fn append_scene_camera_primitives(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
-        resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, projection: impl Fn(CanvasRoot) -> Option<(Mat4, [f32; 4])>,
+        mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, projection: impl Fn(CanvasRoot) -> Option<(Mat4, [f32; 4])>,
         out: &mut Vec<OrderedPrimitive>,
     ) {
-        self.append_canvas_nodes(world, gpu, atlas, text_engine, resolve_sprite, |root| projection(root).map(Some), |_, _| {}, out);
+        self.append_canvas_nodes(world, gpu, atlas, text_engine, &mut resolve_sprite, &|root| projection(root).map(Some), &mut |_, _| {}, out);
     }
 
+    #[inline(never)]
     fn append_canvas_nodes(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
-        mut resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
-        projection: impl Fn(CanvasRoot) -> Option<Option<(Mat4, [f32; 4])>>, mut paint_owner: impl FnMut(CanvasRoot, usize), out: &mut Vec<OrderedPrimitive>,
+        resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>,
+        projection: &dyn Fn(CanvasRoot) -> Option<Option<(Mat4, [f32; 4])>>, paint_owner: &mut dyn FnMut(CanvasRoot, usize), out: &mut Vec<OrderedPrimitive>,
     ) {
         let frame = self.frame();
         let mut clips = Vec::new();
         let mut soft_chains = HashMap::new();
         // The bar paints its track and handle together at the root. Mask boundaries are emitted separately below.
-        let commands = self.collect_draw_commands(world, &mut resolve_sprite, None, true);
+        let commands = self.collect_draw_commands(world, resolve_sprite, None, true);
         let mut effects = EffectHost::collect(frame, world);
         let mut glyphs = Vec::new();
         let mut pops = Vec::new();
         frame.fonts.with_draw_text(text_engine, |engine| {
             if !effects.is_empty() {
-                let sources = self.collect_draw_commands(world, &mut resolve_sprite, Some(&effects), true);
+                let sources = self.collect_draw_commands(world, resolve_sprite, Some(&effects), true);
                 self.emit_quads(world, sources, gpu, atlas, engine, &mut glyphs, |command, quad| {
                     let image = !matches!(command.primitive, CanvasPrimitive::Text { .. });
                     if (image || command.font_entity() == Some(command.entity))
@@ -144,8 +162,9 @@ impl CanvasRuntime {
         out.extend(pops.into_iter().rev().flatten());
     }
 
+    #[inline(never)]
     fn append_popup(&self, world: &World, gpu: &GpuDevice, atlas: &mut GlyphAtlas, text_engine: &mut TextEngine,
-        resolve_sprite: impl FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
+        resolve_sprite: &mut dyn FnMut(Option<AssetGuid>, &str, u32) -> Option<CanvasSprite>, out: &mut Vec<OrderedPrimitive>,
     ) {
         let frame = self.frame();
         let mut glyphs = Vec::new();

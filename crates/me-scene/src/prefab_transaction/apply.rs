@@ -334,7 +334,7 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
     let mut entries = HashMap::from([(target.clone().relative, (loaded.clone(), next))]);
     let mut links: Vec<_> = before.entities.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| link.source.clone())).collect();
     links.push(PrefabSourceRef::from(&target));
-    links.sort_unstable_by(|left, right| left.path.cmp(&right.path).then_with(|| left.guid.cmp(&right.guid)));
+    me_base::sort::sort_unstable_by(&mut links, |left, right| left.path.cmp(&right.path).then_with(|| left.guid.cmp(&right.guid)));
     links.dedup();
     let mut old_entries = Vec::new();
     let mut new_entries = Vec::new();
@@ -376,7 +376,7 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
             new_entries.push((link, new.clone()));
         }
     }
-    dependencies.sort_unstable_by(|left, right| left.location.relative.cmp(&right.location.relative));
+    me_base::sort::sort_unstable_by(&mut dependencies, |left, right| left.location.relative.cmp(&right.location.relative));
     dependencies.dedup();
     let roots = linked_roots(&before, &index, &locations);
     if entity.is_some() && !roots.contains(&root_id) { return Err(PrefabApplyError::Changed); }

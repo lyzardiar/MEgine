@@ -129,7 +129,7 @@ pub(crate) fn assign_document_ids_reserving(world: &mut World, reserved: impl It
     if unassigned.is_empty() { return HashMap::new(); }
     let mut occupied = occupied_document_ids(world);
     occupied.extend(reserved);
-    unassigned.sort_unstable_by_key(|entity| entity.to_bits());
+    me_base::sort::sort_unstable_by_key(&mut unassigned, |entity| entity.to_bits());
     let mut next = 1;
     let mut reassigned = HashMap::new();
     let mut batch = Vec::with_capacity(unassigned.len());

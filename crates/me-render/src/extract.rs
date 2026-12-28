@@ -689,7 +689,7 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
         use crate::{World2dDrawKind, World2dOrder};
         out.sprites.retain(|sprite| groups.includes(sprite.entity));
         let order = |sprite: &crate::ExtractedSprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite);
-        out.sprites.sort_by(|a, b| groups.compare(order(a), order(b)));
+        me_base::sort::sort_by(&mut out.sprites, |a, b| groups.compare(order(a), order(b)));
     }
     #[cfg(feature = "vfx")]
     {

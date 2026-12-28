@@ -159,7 +159,7 @@ fn advance(world: &mut World, fixed_dt: Option<f64>, starting: bool) {
             if let Some(&position) = order.get(&entry.2) { entry.0 = position; }
         }
     }
-    cameras.sort_unstable_by_key(|&(order, bits, ..)| (order, bits));
+    me_base::sort::sort_unstable_by_key(&mut cameras, |&(order, bits, ..)| (order, bits));
     let viewport = *world.resource::<CameraFollowViewport2D>();
     let virtual_viewport = crate::virtual_camera_2d::follow_viewport(world, viewport);
     let has_draws = cameras.iter().any(|entry| entry.3) && scene_has_3d_draws(world);

@@ -409,7 +409,7 @@ impl PhysicsWorld2D {
         entities.clear();
         let mut query = world.query_filtered::<(Entity, &LocalTransform, Option<&HierarchyOrder>), PhysicsEntities>();
         entities.extend(query.iter(world).map(|(e, local, order)| (e, *local, order.map_or(u32::MAX, |order| order.0))));
-        entities.sort_by_key(|(entity, _, order)| (*order, entity.to_bits()));
+        me_base::sort::sort_by_key(&mut entities, |(entity, _, order)| (*order, entity.to_bits()));
         for &(entity, local, order) in &entities {
             self.orders.insert(entity, order);
             let node = hierarchy_transform(world, entity, &mut hierarchy);
@@ -531,7 +531,7 @@ impl PhysicsWorld2D {
                 .then(|| (hierarchy_transform(world, entity, &mut pre_step).depth, entity, *body.position()))
         }));
         // The child's inverse parent transform must include its parent's writeback from this step.
-        bodies.sort_by_key(|&(depth, entity, _)| (depth, entity.to_bits()));
+        me_base::sort::sort_by_key(&mut bodies, |&(depth, entity, _)| (depth, entity.to_bits()));
         for &(_, entity, pose) in &bodies {
             let Some(local) = world.get::<LocalTransform>(entity).copied() else { continue };
             let live = hierarchy_transform(world, entity, &mut hierarchy);

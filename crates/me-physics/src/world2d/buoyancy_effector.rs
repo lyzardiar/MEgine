@@ -102,7 +102,7 @@ impl PhysicsWorld2D {
         }).collect();
         self.scratch.buoyancy_hierarchy = hierarchy;
         if liquids.is_empty() && !self.buoyancy_capture_enabled { return; }
-        liquids.sort_unstable_by_key(|liquid| order(world, liquid.entity));
+        me_base::sort::sort_unstable_by_key(&mut liquids, |liquid| order(world, liquid.entity));
 
         let mut shapes_by_body = if liquids.is_empty() { HashMap::new() } else { self.buoyancy_shapes(world) };
         let mut bodies: Vec<_> = self.entity_to_body.iter().filter_map(|(&entity, binding)| {
@@ -110,7 +110,7 @@ impl PhysicsWorld2D {
             (binding.frozen.is_none() && body.is_enabled() && body.is_dynamic()
                 && (self.buoyancy_capture_enabled || shapes_by_body.contains_key(&binding.handle))).then_some((entity, binding.handle))
         }).collect();
-        bodies.sort_unstable_by_key(|(entity, _)| order(world, *entity));
+        me_base::sort::sort_unstable_by_key(&mut bodies, |(entity, _)| order(world, *entity));
 
         let gravity_down = f64::from((-self.gravity.y).max(0.0));
         for (entity, handle) in bodies {
@@ -173,7 +173,7 @@ impl PhysicsWorld2D {
             targets.entry(parent).or_default().push(TargetShape { entity: owner.entity, slot: owner.slot, group: owner.group, geometry });
         }
         for shapes in targets.values_mut() {
-            shapes.sort_unstable_by_key(|shape| (order(world, shape.entity), shape.slot));
+            me_base::sort::sort_unstable_by_key(shapes, |shape| (order(world, shape.entity), shape.slot));
         }
         targets
     }

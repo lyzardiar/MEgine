@@ -70,7 +70,7 @@ impl TextEngine {
     /// Publish a resolved catalog onto a newly constructed engine without needing a GPU atlas reset.
     #[doc(hidden)]
     pub fn init_canvas_font_catalog(&mut self, mut catalog: CanvasFontCatalog) -> bool {
-        catalog.faces.sort_by_key(|face| face.key);
+        me_base::sort::sort_by_key(&mut catalog.faces, |face| face.key);
         catalog.faces.dedup_by_key(|face| face.key);
         if self.canvas_registry.snapshot == catalog { return false; }
         let registry = CanvasFontRegistry::new(catalog, self.editor_font_system.db());

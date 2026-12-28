@@ -400,7 +400,7 @@ fn pair(source: &str, tokens: &mut [Token]) -> Vec<RichTextDiagnostic> {
     for (open, valid) in stack {
         if valid { report(UnclosedTag, &tokens[open]); }
     }
-    diagnostics.sort_by_key(|diag| diag.byte_range.start);
+    me_base::sort::sort_by_key(&mut diagnostics, |diag| diag.byte_range.start);
     diagnostics
 }
 

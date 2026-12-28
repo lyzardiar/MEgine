@@ -29,7 +29,7 @@ pub fn reciprocate_collision_mask_3d(world: &mut World, source: Entity, target_l
             let mask = collider.collision_mask | (1u32 << source_layer);
             (mask != collider.collision_mask).then_some((entity.to_bits(), mask))
         }).collect();
-    updates.sort_unstable_by_key(|(entity, _)| *entity);
+    me_base::sort::sort_unstable_by_key(&mut updates, |(entity, _)| *entity);
     Ok(SceneOp::SetCollisionMasks3D { updates })
 }
 

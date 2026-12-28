@@ -106,7 +106,7 @@ pub(crate) fn window_stats(samples: &mut [f64], ready: usize, dropped: usize) ->
         latest: samples.first().copied(), ..Default::default()
     };
     if !samples.is_empty() {
-        samples.sort_unstable_by(f64::total_cmp);
+        me_base::sort::sort_unstable_by(samples, f64::total_cmp);
         let count = samples.len();
         stats.min = samples.first().copied();
         stats.max = samples.last().copied();

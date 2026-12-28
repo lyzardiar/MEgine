@@ -47,7 +47,7 @@ fn reading_order<T, C>(a: &FocusCandidate<T, C>, b: &FocusCandidate<T, C>) -> Or
 /// Build the common Tab and Shift+Tab order. Each row is anchored at its first top edge.
 pub fn tab_order<T: Copy, C: Ord>(candidates: &[FocusCandidate<T, C>]) -> Vec<T> {
     let mut sorted: Vec<_> = candidates.iter().filter(|candidate| is_focus_rect(candidate.rect)).collect();
-    sorted.sort_unstable_by(|a, b| b.canvas_priority.cmp(&a.canvas_priority).then_with(|| reading_order(a, b)));
+    me_base::sort::sort_unstable_by(&mut sorted, |a, b| b.canvas_priority.cmp(&a.canvas_priority).then_with(|| reading_order(a, b)));
     let mut start = 0;
     while let Some(first) = sorted.get(start) {
         let priority = &first.canvas_priority;
@@ -55,7 +55,7 @@ pub fn tab_order<T: Copy, C: Ord>(candidates: &[FocusCandidate<T, C>]) -> Vec<T>
         let end = start + 1 + sorted[start + 1..].iter().take_while(|candidate| {
             &candidate.canvas_priority == priority && f64::from(candidate.rect.y) - anchor <= ROW_TOLERANCE_PX
         }).count();
-        sorted[start..end].sort_unstable_by(|a, b| a.rect.x.total_cmp(&b.rect.x).then_with(|| reading_order(a, b)));
+        me_base::sort::sort_unstable_by(&mut sorted[start..end], |a, b| a.rect.x.total_cmp(&b.rect.x).then_with(|| reading_order(a, b)));
         start = end;
     }
     sorted.into_iter().map(|candidate| candidate.id).collect()

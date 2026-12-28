@@ -141,7 +141,7 @@ impl SpriteRigAssets2D {
                 report(SpriteSkinFaultCode::SpriteRendererMissing, None, None, "SpriteRenderer required for skinning source and sorting".into());
             }
         }
-        diagnostics.sort_unstable_by_key(|d| (d.entity_stable_id, d.rig_guid, d.code, d.joint_id));
+        me_base::sort::sort_unstable_by_key(&mut diagnostics, |d| (d.entity_stable_id, d.rig_guid, d.code, d.joint_id));
         let mut next = HashSet::new();
         for d in &diagnostics {
             let key = (d.entity_stable_id, d.rig_guid, d.code, d.joint_id);

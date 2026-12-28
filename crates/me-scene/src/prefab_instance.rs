@@ -233,7 +233,7 @@ pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneForma
     let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
     let mut scene = scene_for_save(&scene)?.into_owned();
     // Retain authored sibling order, including migrated v2 ordering.
-    scene.entities.sort_by_key(|record| record.sibling_index);
+    me_base::sort::sort_by_key(&mut scene.entities, |record| record.sibling_index);
     let order = crate::transaction::prefab_subtree_order(&scene.entities, root);
     let mut by_id: HashMap<_, _> = scene.entities.into_iter().map(|record| (record.stable_id, record)).collect();
     let entities = order.into_iter().map(|id| {

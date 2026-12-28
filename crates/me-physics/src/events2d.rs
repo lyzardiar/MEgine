@@ -48,8 +48,8 @@ impl PhysicsEvents2D {
 
     #[cfg(feature = "physics-2d")]
     pub(crate) fn sort(&mut self, orders: &HashMap<Entity, u32>) {
-        self.collisions.sort_by_key(|e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
-        self.triggers.sort_by_key(|e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
+        me_base::sort::sort_by_key(&mut self.collisions, |e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
+        me_base::sort::sort_by_key(&mut self.triggers, |e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
     }
 
     #[cfg(feature = "physics-2d")]
@@ -307,7 +307,7 @@ impl Overlaps {
             (pair.kind == PairKind::Trigger && !final_pose_triggers.contains(&(a, b))).then_some(
                 RawEvent { event: CollisionEvent::Stopped(a, b, flags), contact: Contact::default() })
         }));
-        incoming.sort_by_key(|raw| {
+        me_base::sort::sort_by_key(&mut incoming, |raw| {
             let (a, b) = pair_key(raw.event.collider1(), raw.event.collider2());
             (a.into_raw_parts(), b.into_raw_parts())
         });

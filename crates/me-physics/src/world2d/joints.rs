@@ -101,7 +101,7 @@ impl PhysicsWorld2D {
         }
         let mut query = world.query_filtered::<(Entity, Option<&HierarchyOrder>), Or<(With<FixedJoint2D>, With<HingeJoint2D>)>>();
         let mut owners: Vec<_> = query.iter(world).map(|(entity, order)| (order.map_or(u32::MAX, |order| order.0), entity)).collect();
-        owners.sort_by_key(|&(order, entity)| (order, entity.to_bits()));
+        me_base::sort::sort_by_key(&mut owners, |&(order, entity)| (order, entity.to_bits()));
 
         let previous_diagnostics = std::mem::take(&mut self.joints.diagnostics);
         let mut pending = Vec::new();
@@ -138,7 +138,7 @@ impl PhysicsWorld2D {
             }
         }
         let mut removed: Vec<_> = self.joints.entity_to_joints.keys().copied().filter(|owner| !retained.contains(owner)).collect();
-        removed.sort_by_key(|&(entity, kind)| (order_key(&self.orders, entity), kind));
+        me_base::sort::sort_by_key(&mut removed, |&(entity, kind)| (order_key(&self.orders, entity), kind));
         for owner in removed {
             let binding = self.joints.entity_to_joints.remove(&owner).unwrap();
             self.joints.joint_to_owner.remove(&binding.handle);
@@ -192,7 +192,7 @@ impl PhysicsWorld2D {
             self.overlaps.suppress_solids(&newly_blocked, &self.orders, events, &mut self.joints.suppressed_overlaps);
         }
         let mut dirty: Vec<_> = self.joints.blocked_contacts.symmetric_difference(&previously_blocked).flat_map(|&(a, b)| [a, b]).collect();
-        dirty.sort_by_key(|entity| order_key(&self.orders, *entity));
+        me_base::sort::sort_by_key(&mut dirty, |entity| order_key(&self.orders, *entity));
         dirty.dedup();
         for entity in dirty {
             for binding in self.entity_to_colliders.get(&entity).into_iter().flat_map(BTreeMap::values) {

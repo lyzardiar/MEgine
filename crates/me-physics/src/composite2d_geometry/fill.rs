@@ -91,7 +91,7 @@ pub(super) fn runtime_rings(exact: &[ExactPoint], mut rings: Vec<Vec<usize>>, or
     let compare_rings = |a: usize, b: usize| rings[a].iter().map(|&id| points[id]).zip(rings[b].iter().map(|&id| points[id]))
         .map(|(a, b)| compare_points(a, b)).find(|order| !order.is_eq()).unwrap_or_else(|| rings[a].len().cmp(&rings[b].len()));
     let mut outer: Vec<_> = (0..rings.len()).filter(|&i| !holes[i]).collect();
-    outer.sort_unstable_by(|&a, &b| compare_rings(a, b));
+    me_base::sort::sort_unstable_by(&mut outer, |&a, &b| compare_rings(a, b));
     let mut islands = vec![0; rings.len()];
     for (island, i) in outer.into_iter().enumerate() { islands[i] = island; }
     for (i, &is_hole) in holes.iter().enumerate() {
@@ -100,7 +100,7 @@ pub(super) fn runtime_rings(exact: &[ExactPoint], mut rings: Vec<Vec<usize>>, or
         islands[i] = islands[owner];
     }
     let mut order: Vec<_> = (0..rings.len()).collect();
-    order.sort_unstable_by(|&a, &b| (islands[a], holes[a]).cmp(&(islands[b], holes[b])).then_with(|| compare_rings(a, b)));
+    me_base::sort::sort_unstable_by(&mut order, |&a, &b| (islands[a], holes[a]).cmp(&(islands[b], holes[b])).then_with(|| compare_rings(a, b)));
     let mut compact = Vec::with_capacity(used.len());
     let mut remap = vec![0; points.len()];
     for id in used { remap[id] = compact.len(); compact.push(points[id]); }
@@ -127,8 +127,8 @@ fn validate_contact_fans(exact: &[ExactPoint], points: &[Vec2], rings: &[Vec<usi
             let (a, b) = (points[a].as_dvec2(), points[b].as_dvec2());
             half(a).cmp(&half(b)).then_with(|| orientation(runtime, b, a).partial_cmp(&0.0).unwrap())
         };
-        exact_order.sort_unstable_by(|&a, &b| exact_cmp(a, b));
-        runtime_order.sort_unstable_by(|&a, &b| runtime_cmp(a, b));
+        me_base::sort::sort_unstable_by(&mut exact_order, |&a, &b| exact_cmp(a, b));
+        me_base::sort::sort_unstable_by(&mut runtime_order, |&a, &b| runtime_cmp(a, b));
         if runtime_order.windows(2).any(|p| runtime_cmp(p[0], p[1]).is_eq()) { return Err(Error::RuntimeTopology); }
         let start = runtime_order.iter().position(|&p| p == exact_order[0]).unwrap();
         runtime_order.rotate_left(start);

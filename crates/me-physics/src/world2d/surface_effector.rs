@@ -108,7 +108,7 @@ impl PhysicsWorld2D {
             }
         }
         let mut wake: Vec<_> = wake.into_iter().collect();
-        wake.sort_unstable_by_key(|body| body.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut wake, |body| body.into_raw_parts());
         for body in wake { self.island_manager.wake_up(&mut self.rigid_body_set, body, true); }
     }
 

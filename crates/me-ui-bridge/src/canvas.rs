@@ -619,7 +619,7 @@ impl CanvasFrame {
                 Err(reason) => self.report(world, view.id, entity, entity, *canvas, reason),
             }
         }
-        roots.sort_by(|a, b| {
+        me_base::sort::sort_by(&mut roots, |a, b| {
             a.camera_order.cmp(&b.camera_order).then_with(|| mode_order(a.mode).cmp(&mode_order(b.mode))).then_with(|| a.sorting_order.cmp(&b.sorting_order))
                 .then_with(|| b.depth.partial_cmp(&a.depth).unwrap_or(std::cmp::Ordering::Equal))
         });
@@ -833,8 +833,8 @@ impl CanvasHierarchy {
                 roots.push(entry);
             }
         }
-        for siblings in children.values_mut() { siblings.sort_unstable_by_key(|&(order, _)| order); }
-        roots.sort_unstable_by_key(|&(order, _)| order);
+        for siblings in children.values_mut() { me_base::sort::sort_unstable_by_key(siblings, |&(order, _)| order); }
+        me_base::sort::sort_unstable_by_key(&mut roots, |&(order, _)| order);
         let mut active_preorder = Vec::new();
         let mut active = HashSet::new();
         let mut stack: Vec<_> = roots.into_iter().rev().collect();

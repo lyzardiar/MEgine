@@ -126,7 +126,7 @@ impl PhysicsWorld2D {
             Some((other.order, ContactPoint2D { self_entity: entity, self_slot: own.slot, other_entity: other.entity, other_slot: other.slot,
                 point: contact.point, normal, separation: contact.separation }))
         }).collect();
-        points.sort_unstable_by(|(order_a, a), (order_b, b)| {
+        me_base::sort::sort_unstable_by(&mut points, |(order_a, a), (order_b, b)| {
             (order_a, a.self_slot, a.other_slot).cmp(&(order_b, b.self_slot, b.other_slot))
                 .then_with(|| a.point.x.total_cmp(&b.point.x)).then_with(|| a.point.y.total_cmp(&b.point.y))
                 .then_with(|| a.normal.x.total_cmp(&b.normal.x)).then_with(|| a.normal.y.total_cmp(&b.normal.y))

@@ -91,9 +91,9 @@ fn solid_rectangles(rings: &[&[[f32; 2]]]) -> Vec<[[f32; 2]; 2]> {
         }
     }
     let mut columns: Vec<_> = events.iter().map(|&[x, _]| x).collect();
-    columns.sort_by(f32::total_cmp);
+    me_base::sort::sort_by(&mut columns, f32::total_cmp);
     columns.dedup();
-    events.sort_by(|[_, a], [_, b]| a.total_cmp(b));
+    me_base::sort::sort_by(&mut events, |[_, a], [_, b]| a.total_cmp(b));
     let mut active = BTreeSet::new();
     let mut rectangles = Vec::new();
     let mut bottom = events.first().map_or(0.0, |event| event[1]);

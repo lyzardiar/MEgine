@@ -82,7 +82,7 @@ pub fn sample_physics_2d(
             }
         }
     }
-    contacts.sort_by(|a, b| {
+    me_base::sort::sort_by(&mut contacts, |a, b| {
         let key = |contact: &PhysicsContactSample2D| (order_key(&physics.orders, contact.entity_a), order_key(&physics.orders, contact.entity_b));
         key(a).cmp(&key(b)).then_with(|| a.point.x.total_cmp(&b.point.x)).then_with(|| a.point.y.total_cmp(&b.point.y))
             .then_with(|| a.normal_a_to_b.x.total_cmp(&b.normal_a_to_b.x)).then_with(|| a.normal_a_to_b.y.total_cmp(&b.normal_a_to_b.y))
@@ -91,7 +91,7 @@ pub fn sample_physics_2d(
     let mut polygon_diagnostics: Vec<_> = physics.polygon_cache.keys().filter_map(|&entity| {
         physics.polygon_collider_diagnostic(entity).map(|diagnostic| (entity, diagnostic))
     }).collect();
-    polygon_diagnostics.sort_by_key(|&(entity, _)| order_key(&physics.orders, entity));
+    me_base::sort::sort_by_key(&mut polygon_diagnostics, |&(entity, _)| order_key(&physics.orders, entity));
     PhysicsStepSample2D {
         fixed_step: physics.fixed_steps,
         fixed_dt: world.get_resource::<Time>().map_or(physics.integration_parameters.dt, |time| time.fixed_dt.max(1e-4)),

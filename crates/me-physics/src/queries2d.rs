@@ -75,7 +75,7 @@ impl PhysicsWorld2D {
                 }
             });
         }
-        hits.sort_unstable_by(|(a_handle, a), (b_handle, b)| {
+        me_base::sort::sort_unstable_by(&mut hits, |(a_handle, a), (b_handle, b)| {
             a.toi.total_cmp(&b.toi).then_with(|| order_key(&self.orders, a.entity).cmp(&order_key(&self.orders, b.entity)))
                 .then_with(|| a_handle.into_raw_parts().cmp(&b_handle.into_raw_parts()))
         });
@@ -101,7 +101,7 @@ impl PhysicsWorld2D {
                 if contains { hits.push(self.collider_to_entity[&handle].entity); }
             });
         }
-        hits.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_unstable_by_key(&mut hits, |&entity| order_key(&self.orders, entity));
         hits.dedup();
         hits
     }

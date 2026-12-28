@@ -184,7 +184,7 @@ impl PrefabVariantDocument {
     fn sort_and_validate(&mut self) -> Result<(), PrefabVariantError> {
         if self.schema_version > PREFAB_VARIANT_SCHEMA_VERSION { return Err(PrefabVariantError::UnsupportedVersion(self.schema_version)); }
         if self.schema_version < 2 { return Err(invalid(format!("invalid Prefab variant schema version {}", self.schema_version))); }
-        self.patches.sort_unstable_by_key(|patch| patch.source_entity_id);
+        me_base::sort::sort_unstable_by_key(&mut self.patches, |patch| patch.source_entity_id);
         if self.patches.windows(2).any(|pair| pair[0].source_entity_id == pair[1].source_entity_id) {
             return Err(invalid("duplicate Prefab variant member patch"));
         }
@@ -202,7 +202,7 @@ impl PrefabVariantDocument {
                     return Err(field_error(id, key.as_str(), "component removal conflicts with its field patch"));
                 }
             }
-            patch.fields.sort_unstable_by(|left, right| left.key.cmp(&right.key));
+            me_base::sort::sort_unstable_by(&mut patch.fields, |left, right| left.key.cmp(&right.key));
         }
         Ok(())
     }

@@ -384,7 +384,7 @@ pub(crate) fn find_row_target<C: Component>(world: &World, control: Entity, name
     while let Some(entity) = stack.pop() {
         if entity != root && world.get::<C>(entity).is_some() && world.get::<SceneName>(entity).is_some_and(|candidate| candidate.0 == name) { return Some(entity); }
         if let Some(children) = children.get_mut(&entity) {
-            children.sort_by_key(|&entity| sibling_sort_key(entity, world.get(entity), world.get(entity)));
+            me_base::sort::sort_by_key(children, |&entity| sibling_sort_key(entity, world.get(entity), world.get(entity)));
             stack.extend(children.iter().rev().copied());
         }
     }

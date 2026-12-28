@@ -6,7 +6,7 @@ impl PhysicsWorld2D {
         let mut removed = std::mem::take(&mut self.scratch.removed);
         removed.clear();
         removed.extend(self.orders.keys().copied().filter(|entity| !active.contains(entity)));
-        removed.sort_by_key(|entity| order_key(&self.orders, *entity));
+        me_base::sort::sort_by_key(&mut removed, |entity| order_key(&self.orders, *entity));
         for &entity in &removed {
             self.ignored_collisions.revoke(entity);
             self.remove_body_and_colliders(world, entity, events);
@@ -224,7 +224,7 @@ impl PhysicsWorld2D {
         if !current.is_empty() {
             self.entity_to_colliders.insert(entity, current);
         }
-        wake.sort_unstable_by_key(|handle| handle.into_raw_parts());
+        me_base::sort::sort_unstable_by_key(&mut wake, |handle| handle.into_raw_parts());
         wake.dedup();
         for &handle in &wake {
             self.island_manager.wake_up(&mut self.rigid_body_set, handle, true);

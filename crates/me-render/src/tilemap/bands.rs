@@ -35,7 +35,7 @@ impl Bands {
             let cell = BandCell { key: grid.layout().painter_key(coord)?, index: *index, sample_index, quad };
             cells.push(cell);
         }
-        cells.sort_unstable_by_key(|cell| cell.key);
+        me_base::sort::sort_unstable_by_key(&mut cells, |cell| cell.key);
         Some(Self { cells, bounds: Some(grid.world_local_aabb_corners(bounds)?) })
     }
 
@@ -111,7 +111,7 @@ impl TilemapCache {
             let block = &self.blocks[key];
             block.bands.as_ref().expect("visible block has bands").slices().map(move |slice| (slice, &block.samples, hidden))
         }).collect();
-        bands.sort_unstable_by_key(|(slice, ..)| slice[0].key);
+        me_base::sort::sort_unstable_by_key(&mut bands, |(slice, ..)| slice[0].key);
         let start = quads.len();
         let mut page = None;
         let mut sampling = TileSamplingStats::default();

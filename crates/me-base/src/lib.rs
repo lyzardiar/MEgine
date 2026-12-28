@@ -24,6 +24,7 @@ pub mod reflect;
 mod script_hooks;
 pub mod shadow_2d;
 pub mod slider_math;
+pub mod sort;
 pub mod spline_shape_2d;
 pub mod sprite_geometry;
 pub mod telemetry;

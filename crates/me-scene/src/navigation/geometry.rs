@@ -67,7 +67,7 @@ fn collect_filtered<'a>(world: &mut World, settings: NavBakeSettings3D,
     let mut rows: Vec<_> = query.iter().filter(|(entity, flag, _, body, ..)| {
         flag.0 && visible(*entity) && hierarchy.is_active(*entity) && !body.is_some_and(|body| body.enabled && matches!(body.kind, BodyKind::Dynamic | BodyKind::KinematicPosition))
     }).collect();
-    rows.sort_by_key(|(_, _, _, _, _, _, order, sibling, ordinal, ..)| {
+    me_base::sort::sort_by_key(&mut rows, |(_, _, _, _, _, _, order, sibling, ordinal, ..)| {
         (order.map_or(u32::MAX, |order| order.0), sibling.map_or(u32::MAX, |index| index.0), ordinal.map_or(usize::MAX, |ordinal| ordinal.0))
     });
     let mut triangles = Vec::new();

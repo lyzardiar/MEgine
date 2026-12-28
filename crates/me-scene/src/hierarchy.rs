@@ -101,7 +101,7 @@ fn preorder<'a>(nodes: impl Iterator<Item = HierarchyNode<'a>>, ordered_only: bo
         (sibling_sort_key(entity, sibling, ordinal), entity, parent.map(|p| p.0), order.copied(), needs_order)
     }).collect();
     if ordered_only && !nodes.iter().any(|node| node.4 || node.3.is_some()) { return Vec::new(); }
-    nodes.sort_unstable_by_key(|node| node.0);
+    me_base::sort::sort_unstable_by_key(&mut nodes, |node| node.0);
     let existing: HashMap<_, _> = nodes.iter().map(|&(_, entity, _, order, needs_order)| (entity, (order, needs_order))).collect();
     let mut children: HashMap<Entity, Vec<Entity>> = HashMap::new();
     let mut stack = Vec::new();

@@ -105,7 +105,7 @@ pub(crate) fn extract_masks(out: &mut Vec<ExtractedSpriteMask2D>, masks: &Sprite
         let key = world_sort_key(layer, index, model.w_axis.z, entity, order);
         out.push(ExtractedSpriteMask2D { entity, order: World2dOrder::new(key, entity, World2dDrawKind::Sprite), model, authored: mask.clone() });
     }
-    out.sort_unstable_by_key(|mask| mask.order);
+    me_base::sort::sort_unstable_by_key(out, |mask| mask.order);
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

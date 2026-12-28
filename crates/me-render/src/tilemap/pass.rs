@@ -326,7 +326,7 @@ impl TilemapCache {
         items.extend(layers.map(|(index, layer)| (World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap), true, index)));
         items.extend(stream.external.iter().enumerate().filter(|(_, draw)| !draw.draw.is_empty() && stream.sorting_groups.includes(Entity::from_bits(draw.order.entity_bits()))).map(|(index, draw)| (draw.order, false, index)));
         // Stable ties preserve the internal ribbon/quad sequence of a particle emitter.
-        if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { items.sort_by(|(a, _, _), (b, _, _)| stream.sorting_groups.compare(*a, *b)); }
+        if !stream.external.is_empty() || !stream.sorting_groups.is_empty() { me_base::sort::sort_by(&mut items, |(a, _, _), (b, _, _)| stream.sorting_groups.compare(*a, *b)); }
         for &(order, is_tilemap, item_index) in &items {
             let split = sprites.partition_point(|sprite| stream.sorting_groups.compare(sprite_order(sprite), order).is_lt());
             self.append_sprites(&stream, quads, &sprites[..split], lighting.as_deref_mut());

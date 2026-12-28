@@ -151,7 +151,7 @@ impl CameraStackPlan2D {
             _ => None,
         };
         let mut bases: Vec<_> = candidates.iter().filter(|candidate| candidate.stack.is_some()).collect();
-        bases.sort_unstable_by_key(|candidate| (candidate.hierarchy_order, candidate.entity.to_bits()));
+        me_base::sort::sort_unstable_by_key(&mut bases, |candidate| (candidate.hierarchy_order, candidate.entity.to_bits()));
         let mut winner = None;
         for base in &bases {
             if !base.stack.unwrap().enabled { continue; }

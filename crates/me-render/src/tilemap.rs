@@ -127,7 +127,7 @@ impl ExtractedTilemaps {
     pub fn set_isometric_preview(&mut self, layer: Entity, mut quads: Vec<(CellCoord, me_gpu::OrderedQuad)>) {
         let Some(grid) = self.layers.iter().find(|entry| entry.entity == layer).and_then(|entry| entry.grid) else { return };
         quads.retain(|(cell, _)| cell.is_valid());
-        quads.sort_unstable_by_key(|(cell, _)| grid.layout().painter_key(*cell));
+        me_base::sort::sort_unstable_by_key(&mut quads, |(cell, _)| grid.layout().painter_key(*cell));
         self.iso_preview = (!quads.is_empty()).then(|| (layer, quads.into()));
     }
 
@@ -167,10 +167,10 @@ impl ExtractedTilemaps {
 pub fn authored_tile_references(world: &mut me_ecs::World) -> BTreeMap<TileAssetRef, TileUse> {
     let mut used = BTreeMap::new();
     let mut layers: Vec<_> = world.query::<(Entity, &Tilemap)>().iter(world).collect();
-    layers.sort_unstable_by_key(|(layer, _)| layer.to_bits());
+    me_base::sort::sort_unstable_by_key(&mut layers, |(layer, _)| layer.to_bits());
     for (layer, tilemap) in layers {
         let mut chunks: Vec<_> = tilemap.chunks().collect();
-        chunks.sort_unstable_by_key(|([x, y], _)| (*y, *x));
+        me_base::sort::sort_unstable_by_key(&mut chunks, |([x, y], _)| (*y, *x));
         for (coord, chunk) in chunks {
             for (index, tile) in chunk.cells() {
                 let cell = CellCoord::from_chunk_index(coord, index).expect("validated Tilemap coordinate");
@@ -219,7 +219,7 @@ impl TilemapQueries<'_, '_> {
             out.layers.push(layer);
         }
         if had_layers && !retained_layer { out.instance = Some(TilemapSceneInstance::new()); }
-        out.layers.sort_unstable_by_key(|layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));
+        me_base::sort::sort_unstable_by_key(&mut out.layers, |layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));
         if changed || !old.is_empty() { out.refresh_used_references(); }
     }
 
@@ -230,7 +230,7 @@ impl TilemapQueries<'_, '_> {
                 self.update_geometry(layer, &tilemap, local, order, None);
             }
         }
-        out.layers.sort_unstable_by_key(|layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));
+        me_base::sort::sort_unstable_by_key(&mut out.layers, |layer| World2dOrder::new(layer.sort_key, layer.entity, World2dDrawKind::Tilemap));
     }
 
     fn update_geometry(&self, layer: &mut ExtractedTilemap, tilemap: &Tilemap, local: Option<&LocalTransform>, order: Option<&HierarchyOrder>, display: Option<&RuntimeDisplayTransforms>) {

@@ -55,7 +55,7 @@ impl ToggleGroupDiagnostics {
             if self.reported.entry(toggle).or_default().insert(issue.token) { new.push(issue); }
         }
         self.reported.retain(|toggle, _| current.contains(toggle));
-        new.sort_unstable_by_key(|issue| (issue.toggle.to_bits(), issue.token));
+        me_base::sort::sort_unstable_by_key(&mut new, |issue| (issue.toggle.to_bits(), issue.token));
         for issue in &new {
             tracing::warn!(toggle = issue.toggle.to_bits(), token = issue.token, reason = ?issue.reason, "InvalidToggleGroup");
         }

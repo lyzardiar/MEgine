@@ -61,7 +61,7 @@ impl CanvasDragDropSession {
         let mut query = world.try_query_filtered::<Components, bevy_ecs::query::Or<(bevy_ecs::query::With<UiDragSource>, bevy_ecs::query::With<UiDropZone>)>>();
         let mut entities: Vec<_> = query.as_mut().into_iter().flat_map(|query| query.iter(world)).collect();
         if entities.is_empty() && self.states.is_empty() && self.deferred.is_empty() && self.counts.is_empty() { return Vec::new(); }
-        entities.sort_by_key(|(entity, _, _, id)| (id.map(|id| id.0), frame.node(*entity).map(|node| node.root_index), *entity));
+        me_base::sort::sort_by_key(&mut entities, |(entity, _, _, id)| (id.map(|id| id.0), frame.node(*entity).map(|node| node.root_index), *entity));
         let total = |read: fn(&CanvasDragCounters) -> u32| self.counts.values().map(read).fold(0u32, u32::saturating_add);
         let name = |entity: Option<Entity>| entity.map(|entity| format!("{:?}", entity_name(world, entity))).unwrap_or_else(|| "None".into());
         let mut lines = vec![format!("Canvas drag-step: step={step} capture={:?} active_source={} hover_target={} ghost_visible={} begins={} drops={} ends={} cancels={}",

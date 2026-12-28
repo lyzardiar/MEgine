@@ -450,7 +450,7 @@ pub(crate) fn pick_scene_meshes(world: &mut World, ray: Ray3, meshes: &[PickMesh
             candidates.push((t_aabb, e, mat, mid, skin));
         }
     }
-    candidates.sort_by(|a, b| a.0.total_cmp(&b.0));
+    me_base::sort::sort_by(&mut candidates, |a, b| a.0.total_cmp(&b.0));
 
     let mut best_t = max_t;
     let mut best_entity: Option<Entity> = None;

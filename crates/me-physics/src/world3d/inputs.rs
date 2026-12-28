@@ -47,7 +47,7 @@ impl PhysicsInputs3D {
         if reorder {
             self.sorted.clear();
             self.sorted.extend(0..count);
-            self.sorted.sort_unstable_by_key(|&index| (self.rows[index].order, self.rows[index].entity.to_bits()));
+            me_base::sort::sort_unstable_by_key(&mut self.sorted, |&index| (self.rows[index].order, self.rows[index].entity.to_bits()));
         }
     }
 

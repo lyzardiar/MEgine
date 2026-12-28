@@ -67,12 +67,12 @@ impl PhysicsWorld3D {
             };
             Some((owner.entity, PhysicsRayHit3D { entity: Some(owner.entity), toi, point, normal, is_sensor: owner.is_sensor }))
         }).collect();
-        hits.sort_unstable_by(|(_, a), (_, b)| a.toi.total_cmp(&b.toi));
+        me_base::sort::sort_unstable_by(&mut hits, |(_, a), (_, b)| a.toi.total_cmp(&b.toi));
         let mut remaining = hits.as_mut_slice();
         while let Some((_, first)) = remaining.first() {
             let end = remaining.partition_point(|(_, hit)| hit.toi - first.toi <= 1e-6);
             let (group, rest) = remaining.split_at_mut(end);
-            group.sort_unstable_by_key(|&(entity, _)| order_key(&self.orders, entity));
+            me_base::sort::sort_unstable_by_key(group, |&(entity, _)| order_key(&self.orders, entity));
             remaining = rest;
         }
         hits.into_iter().map(|(_, hit)| hit).collect()
@@ -84,7 +84,7 @@ impl PhysicsWorld3D {
         let queries = self.broad_phase.as_query_pipeline(self.narrow_phase.query_dispatcher(), &self.rigid_body_set,
             &self.collider_set, QueryFilter { predicate: Some(&predicate), ..Default::default() });
         let mut hits: Vec<_> = queries.intersect_point(point).map(|(handle, _)| self.collider_to_entity[&handle].entity).collect();
-        hits.sort_unstable_by_key(|&entity| order_key(&self.orders, entity));
+        me_base::sort::sort_unstable_by_key(&mut hits, |&entity| order_key(&self.orders, entity));
         hits
     }
 }

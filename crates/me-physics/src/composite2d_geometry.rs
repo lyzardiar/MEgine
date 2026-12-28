@@ -172,7 +172,7 @@ impl CompositeGeometry2D {
                 if toi >= 0.0 && (0.0..=1.0).contains(&u) { hits.push((toi, edge.normal)); }
             }
         }
-        hits.sort_by(|a, b| a.0.total_cmp(&b.0));
+        me_base::sort::sort_by(&mut hits, |a, b| a.0.total_cmp(&b.0));
         let mut remaining = hits.as_slice();
         while let Some(&(toi, _)) = remaining.first() {
             if toi > f64::from(max_toi) || toi > f64::from(f32::MAX) { break; }

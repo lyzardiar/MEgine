@@ -46,7 +46,7 @@ pub(super) fn write_binding(record: &mut EntityRecord, slot: u32, value: Option<
         if let Some(target) = target { player.bindings[index].target = target; } else { player.bindings.remove(index); }
     } else if let Some(target) = target {
         player.bindings.push(SerializedAnimationBinding2D { slot, target });
-        player.bindings.sort_by_key(|entry| entry.slot);
+        me_base::sort::sort_by_key(&mut player.bindings, |entry| entry.slot);
     }
     Ok(())
 }

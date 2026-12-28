@@ -302,7 +302,7 @@ fn place_position(asset: &mut PrefabAsset, root: u64, old_host: Option<u64>, hos
     for branch in [Some(host), old_host.filter(|old| *old != host)].into_iter().flatten() {
         let mut siblings: Vec<_> = asset.entities.iter().enumerate()
             .filter(|(i, record)| *i != owner && record.parent_id == Some(branch)).map(|(i, _)| i).collect();
-        siblings.sort_by_key(|&i| asset.entities[i].sibling_index);
+        me_base::sort::sort_by_key(&mut siblings, |&i| asset.entities[i].sibling_index);
         if branch == host { siblings.insert((index as usize).min(siblings.len()), owner); }
         for (sibling_index, i) in siblings.into_iter().enumerate() {
             asset.entities[i].sibling_index = u32::try_from(sibling_index).map_err(|error| error.to_string())?;

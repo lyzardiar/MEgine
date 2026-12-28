@@ -327,7 +327,7 @@ impl TextEditLayout {
             let y = if underline { (line.baseline + 1.0).min(line.top + line.height - height) } else { line.top };
             let mut spans: Vec<_> = line.spans.iter().filter(|span| range.contains(&span.index))
                 .map(|span| (span.leading.min(span.trailing), span.leading.max(span.trailing))).collect();
-            spans.sort_by(|a, b| a.0.total_cmp(&b.0));
+            me_base::sort::sort_by(&mut spans, |a, b| a.0.total_cmp(&b.0));
             for (left, right) in spans {
                 if right <= left { continue; }
                 if rects.len() > start {

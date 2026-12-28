@@ -297,7 +297,7 @@ impl<'a> LocalLightPlan<'a> {
         let exceeds_budget = scene.point_lights.len() + scene.spot_lights.len() > MAX_LIGHTS;
         let lights: Vec<_> = if mixed && exceeds_budget {
             let mut ranked: Vec<_> = all_lights(scene).map(|light| (metrics.measure(light).2, light)).collect();
-            ranked.sort_by(|(score_a, a), (score_b, b)| score_b.total_cmp(score_a).then_with(|| a.hierarchy_key().cmp(&b.hierarchy_key())));
+            me_base::sort::sort_by(&mut ranked, |(score_a, a), (score_b, b)| score_b.total_cmp(score_a).then_with(|| a.hierarchy_key().cmp(&b.hierarchy_key())));
             ranked.into_iter().take(MAX_LIGHTS).map(|(_, light)| light).collect()
         } else {
             all_lights(scene).take(MAX_LIGHTS).collect()
@@ -324,7 +324,7 @@ impl<'a> LocalLightPlan<'a> {
             candidates.push((score * weight, index, weight));
         }
         // Stable sorting preserves legacy point-light tie order and the mixed upload ordering.
-        candidates.sort_by(|a, b| b.0.total_cmp(&a.0));
+        me_base::sort::sort_by(&mut candidates, |a, b| b.0.total_cmp(&a.0));
         let mut chosen_points = Vec::<Vec3>::with_capacity(MAX_LOCAL_SHADOWS);
         let mut slot = 0;
         for (_, index, weight) in candidates {

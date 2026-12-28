@@ -206,7 +206,7 @@ impl SpritePartRuntime2D {
             }
             if unique { runtime.members.insert(slot, Member { entity, id, author, fault }); }
         }
-        runtime.faults.sort_unstable_by_key(|fault| (fault.member_id, fault.selection.slot));
+        me_base::sort::sort_unstable_by_key(&mut runtime.faults, |fault| (fault.member_id, fault.selection.slot));
         if publish_author { runtime.publish(world, false); }
         world.insert_resource(runtime);
     }

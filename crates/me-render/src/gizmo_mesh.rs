@@ -159,7 +159,7 @@ pub(crate) fn emit_unity_gizmo(
                 ((centroid - camera_pos).length_squared() + alpha_bias, i)
             })
             .collect();
-        order.sort_by(|a, b| b.0.total_cmp(&a.0));
+        me_base::sort::sort_by(&mut order, |a, b| b.0.total_cmp(&a.0));
         let mut sorted = Vec::with_capacity(tris.len());
         for (_, idx) in order {
             sorted.push(tris[idx * 3]);

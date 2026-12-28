@@ -66,7 +66,7 @@ fn turn(a: DVec2, b: DVec2, c: DVec2) -> f64 {
 
 fn difference_hull(a: &DistanceShape, b: &DistanceShape) -> Vec<HullVertex> {
     let mut points: Vec<_> = a.vertices.iter().flat_map(|&a| b.vertices.iter().map(move |&b| HullVertex { point: b - a, a, b })).collect();
-    points.sort_unstable_by(|a, b| lex(a.point, b.point).then_with(|| lex(a.a, b.a)).then_with(|| lex(a.b, b.b)));
+    me_base::sort::sort_unstable_by(&mut points, |a, b| lex(a.point, b.point).then_with(|| lex(a.a, b.a)).then_with(|| lex(a.b, b.b)));
     points.dedup_by_key(|v| v.point);
     if points.len() <= 2 { return points; }
     let mut hull = Vec::with_capacity(points.len());

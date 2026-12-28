@@ -181,7 +181,7 @@ pub(super) fn hidden_draws(
             items.push((index, bounds));
         }
     }
-    items.sort_unstable_by(|a, b| a.1.min.z.total_cmp(&b.1.min.z).then(a.0.cmp(&b.0)));
+    me_base::sort::sort_unstable_by(&mut items, |a, b| a.1.min.z.total_cmp(&b.1.min.z).then(a.0.cmp(&b.0)));
     let mut blockers: Vec<Blocker> = Vec::new();
     let mut hidden = vec![false; draws.len()];
     for (index, bounds) in items {
