@@ -117,6 +117,7 @@ impl EditorState {
         self.agent.sessions = sessions;
         self.agent_draft.clear();
         self.agent_ui.drafts.clear();
+        self.code.review = None;
         self.agent_ui.code = Default::default();
         self.agent_ui.history_page = 0;
         self.agent_ui.session_page = 0;
@@ -244,6 +245,7 @@ impl EditorState {
         } else {
             self.agent.sessions.new_session("mengine/local-agent").mode = AgentMode::Ask;
         }
+        self.code.review = None;
         self.agent_ui.code = Default::default();
         self.agent_ui.drafts.insert(old, std::mem::take(&mut self.agent_draft));
         self.agent_draft = self.agent_ui.drafts.remove(&self.agent.sessions.active_id).unwrap_or_default();

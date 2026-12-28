@@ -5,6 +5,7 @@ use crate::{kit, state::{EditorState, FocusedInput}, theme_ext::{hex, pk}};
 use super::{Document, Field};
 
 mod overlays;
+mod review;
 mod text;
 
 pub(super) use text::{LINE, cell};
@@ -34,6 +35,10 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> U
         return root;
     };
     add_tabs(tree, root, state, w);
+    if let Some(change) = super::assistant::current(state) {
+        review::add(tree, root, state, change, doc, w, h);
+        return root;
+    }
     add_tools(tree, root, state, doc, w);
     let search_h = if code.search { add_search(tree, root, state, w) } else { 0.0 };
     let body_h = (h - TABS - TOOLS - STATUS - search_h).max(0.0);

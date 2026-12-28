@@ -391,7 +391,7 @@ impl Buffer {
         count
     }
 
-    fn row_at(&self, offset: usize) -> usize {
+    pub(super) fn row_at(&self, offset: usize) -> usize {
         self.lines.partition_point(|&start| start <= offset) - 1
     }
 

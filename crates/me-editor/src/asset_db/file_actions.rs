@@ -34,11 +34,6 @@ pub(crate) fn attach(state: &mut EditorState) {
         state.agent_ui.status = "Finish or stop the current request before changing attachments.".into();
         return;
     }
-    if state.agent_ui.code.preview.is_some() {
-        state.agent_ui.status = "Apply or discard the preview first.".into();
-        return;
-    }
-    state.agent_ui.code.context = None;
     let Some(file) = state.selected_asset.as_deref().filter(|path| text_path(state, path).is_some()) else {
         state.log("WARN", "Select an existing project text file");
         return;
@@ -46,7 +41,7 @@ pub(crate) fn attach(state: &mut EditorState) {
     let file = file.to_owned();
     let path = state.rel_path(&file);
     crate::code_editor::assistant::attach_file(state, &file);
-    if state.agent_ui.code.context.is_some() { state.agent.sessions.active_mut().attach(ContextAttachment::File { path }); }
+    if state.agent_ui.code.context.iter().any(|target| target.relative == path) { state.agent.sessions.active_mut().attach(ContextAttachment::File { path }); }
     state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]);
 }
 

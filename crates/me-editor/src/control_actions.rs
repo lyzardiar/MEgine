@@ -909,7 +909,7 @@ pub fn route_dynamic_click(
         "AgentClearConfirm" => { state.clear_chat_history(); return; }
         "AgentClearCancel" => { state.agent_ui.pending_erase = None; return; }
         "AgentModeBtn" => {
-            if !state.agent_busy() && state.agent_ui.code.preview.is_none() {
+            if !state.agent_busy() && state.agent_ui.code.changes.is_empty() {
                 let next = state.agent.sessions.active().mode.next();
                 state.agent.sessions.active_mut().mode = next;
                 state.persist_chat_history();

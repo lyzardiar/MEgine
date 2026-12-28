@@ -96,7 +96,7 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &
     caret_anchor
 }
 
-fn region(tree: &mut UiTree, parent: UiNodeId, name: &str, rect: [f32; 4], fill: [f32; 4], transparent: bool) -> UiNodeId {
+pub(super) fn region(tree: &mut UiTree, parent: UiNodeId, name: &str, rect: [f32; 4], fill: [f32; 4], transparent: bool) -> UiNodeId {
     let node = tree.spawn(name, WidgetKind::Panel, UiStyle {
         absolute_pos: Some([rect[0], rect[1]]), width: Some(rect[2]), height: Some(rect[3]),
         fill_color: fill, corner_radius: 0.0, clip_children: true, hit_test_transparent: transparent, ..Default::default()
@@ -106,7 +106,7 @@ fn region(tree: &mut UiTree, parent: UiNodeId, name: &str, rect: [f32; 4], fill:
 }
 
 #[allow(clippy::too_many_arguments)]
-fn scrollbar(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, h: f32, top: usize, visible: usize, lines: usize) {
+pub(super) fn scrollbar(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32, h: f32, top: usize, visible: usize, lines: usize) {
     let rail = region(tree, parent, "CodeScroll", [w - SCROLL, 0.0, SCROLL, h], hex(0x2C2C2D), false);
     tree.get_mut(rail).unwrap().accessible_label = Some("Code scroll bar".into());
     mark(tree, rail, "CodeScroll::divider", [0.0, 0.0, 1.0, h], BORDER);
@@ -125,12 +125,16 @@ fn columns_mark(tree: &mut UiTree, parent: UiNodeId, name: impl Into<String>, sp
     if end > start { mark(tree, parent, name, [(start - view.start) as f32 * cell(), y, (end - start) as f32 * cell(), h], color); }
 }
 
-fn label(tree: &mut UiTree, parent: UiNodeId, name: String, text: String, rect: [f32; 4], align: TextAlign, color: [f32; 4]) {
+pub(super) fn label(tree: &mut UiTree, parent: UiNodeId, name: String, text: String, rect: [f32; 4], align: TextAlign, color: [f32; 4]) {
     let node = tree.spawn(name, WidgetKind::Label { text, font_size: SIZE }, UiStyle {
         absolute_pos: Some([rect[0], rect[1]]), width: Some(rect[2]), height: Some(rect[3]),
         font: FontKind::Mono, text_align: align, text_color: color, hit_test_transparent: true, ..Default::default()
     });
     tree.add_child(parent, node);
+}
+
+pub(super) fn draw_review(tree: &mut UiTree, parent: UiNodeId, row: usize, y: f32, view: Range<usize>, text: &str, ext: &str) {
+    RowPaint { row, y, view, tabs: &buffer::expand("\t") }.draw(tree, parent, text, ext, &(0..0));
 }
 
 struct RowPaint<'a> {

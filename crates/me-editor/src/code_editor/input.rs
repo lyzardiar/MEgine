@@ -52,7 +52,7 @@ impl Workspace {
 }
 
 pub(crate) fn insert(state: &mut EditorState, value: &str) {
-    if focused(state) && !value.is_empty() { state.code.paste(value, true); }
+    if focused(state) && state.code.review.is_none() && !value.is_empty() { state.code.paste(value, true); }
 }
 
 pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers: ModifiersState) -> bool {
@@ -67,8 +67,26 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
     }
     let ctrl = modifiers.control_key() || modifiers.super_key();
     let shift = modifiers.shift_key();
-    let code = &mut state.code;
     let key = input.code;
+    if state.code.review.is_some() {
+        let size = state.code.viewport.get();
+        let page = size.0.max(1) as isize;
+        if key == Some(Escape) || ctrl && key == Some(KeyW) { state.code.review = None; }
+        else if ctrl && key == Some(Tab) { state.code.cycle(shift); }
+        else if let Some(change) = assistant::current_mut(state) {
+            let (rows, cols) = match key {
+                Some(ArrowDown) => (1, 0), Some(ArrowUp) => (-1, 0),
+                Some(ArrowLeft) => (0, -4), Some(ArrowRight) => (0, 4),
+                Some(PageDown) => (page, 0), Some(PageUp) => (-page, 0),
+                Some(Home) => (isize::MIN, isize::MIN), Some(End) => (isize::MAX, 0),
+                Some(F7) => { change.navigate(shift, size); return true; }
+                _ => return true,
+            };
+            change.scroll(rows, cols, size);
+        }
+        return true;
+    }
+    let code = &mut state.code;
     if !state.ime_preedit.is_empty() { return true; }
     if code.close || code.reload {
         if key == Some(Escape) { code.activate(code.active); }
@@ -126,7 +144,7 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
                 return true;
             }
             Some(Tab | Enter | NumpadEnter) if !shift && (!code.items[code.choice].model || key == Some(Tab)) => {
-                if code.items[code.choice].model { state.agent_ui.code.context = None; }
+                if code.items[code.choice].model { state.agent_ui.code.context.clear(); }
                 code.accept(code.choice);
                 return true;
             }
@@ -174,6 +192,20 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
 
 pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32; 2], double: bool, extend: bool) -> bool {
     if !name.starts_with("Code") || !state.dock.is_tab_active("code_editor") { return false; }
+    if state.code.review.is_some() && !name.starts_with("CodeTab") {
+        let size = state.code.viewport.get();
+        if let Some(id) = name.strip_prefix("CodeReviewApply_").or_else(|| name.strip_prefix("CodeReviewReject_")) {
+            if state.code.review.as_deref() == Some(id) { assistant::decide(state, id, name.starts_with("CodeReviewApply_")); }
+        } else if name == "CodeReviewClose" { state.code.review = None; }
+        else if name == "CodeScroll" {
+            state.code.drag = Some(true);
+            review_pointer(state, tree, xy[1]);
+        } else if matches!(name, "CodeReviewPrev" | "CodeReviewNext") && let Some(change) = assistant::current_mut(state) {
+            change.navigate(name == "CodeReviewPrev", size);
+        }
+        focus(state);
+        return true;
+    }
     let code = &mut state.code;
     if code.docs.is_empty() { return false; }
     if code.close || code.reload {
@@ -188,7 +220,7 @@ pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32
     }
     let index = |prefix| name.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
     if let Some(i) = index("CodeCompletion_") {
-        if code.items.get(i).is_some_and(|item| item.model) { state.agent_ui.code.context = None; }
+        if code.items.get(i).is_some_and(|item| item.model) { state.agent_ui.code.context.clear(); }
         code.accept(i);
     }
     else {
@@ -230,9 +262,7 @@ fn pointer(code: &mut Workspace, tree: &UiTree, [x, y]: [f32; 2], scroll: bool, 
     let Some(doc) = code.current() else { return };
     let count = doc.buffer.line_count();
     if scroll {
-        let thumb = (rect.height * rows as f32 / count as f32).clamp(18.0_f32.min(rect.height), rect.height);
-        let ratio = ((y - rect.y - thumb * 0.5) / (rect.height - thumb).max(1.0)).clamp(0.0, 1.0);
-        doc.top = (ratio * count.saturating_sub(rows) as f32).round() as usize;
+        doc.top = scroll_position(rect.height, y - rect.y, rows, count);
     } else {
         let row = doc.top.saturating_add_signed(((y - rect.y) / panel::LINE).floor() as isize).min(count - 1);
         let col = doc.left.saturating_add_signed(((x - rect.x) / panel::cell()).round() as isize);
@@ -241,10 +271,24 @@ fn pointer(code: &mut Workspace, tree: &UiTree, [x, y]: [f32; 2], scroll: bool, 
     }
 }
 
+fn scroll_position(height: f32, y: f32, rows: usize, count: usize) -> usize {
+    let thumb = (height * rows as f32 / count as f32).clamp(18.0_f32.min(height), height);
+    let ratio = ((y - thumb * 0.5) / (height - thumb).max(1.0)).clamp(0.0, 1.0);
+    (ratio * count.saturating_sub(rows) as f32).round() as usize
+}
+
+fn review_pointer(state: &mut EditorState, tree: &UiTree, y: f32) {
+    let rows = state.code.viewport.get().0.max(1);
+    if let Some(rect) = find_named_rect(tree, "CodeScroll") && let Some(change) = assistant::current_mut(state) {
+        change.top = scroll_position(rect.height, y - rect.y, rows, change.diff.rows.len());
+    }
+}
+
 pub(crate) fn motion(state: &mut EditorState, tree: Option<&UiTree>, xy: [f32; 2]) -> bool {
     let Some(scroll) = state.code.drag else { return false };
     if !focused(state) || tree.is_none() { release(state); return false; }
-    pointer(&mut state.code, tree.unwrap(), xy, scroll, true);
+    if state.code.review.is_some() { review_pointer(state, tree.unwrap(), xy[1]); }
+    else { pointer(&mut state.code, tree.unwrap(), xy, scroll, true); }
     true
 }
 
@@ -252,6 +296,14 @@ pub(crate) fn release(state: &mut EditorState) { state.code.drag = None; }
 
 pub(crate) fn wheel(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], dx: f32, dy: f32, shift: bool) -> bool {
     if state.open_menu != OpenMenu::None || state.code.docs.is_empty() || !state.dock.is_tab_active("code_editor") { return false; }
+    if state.code.review.is_some() {
+        if !find_named_rect(tree, "CodeReviewBody").is_some_and(|r| r.contains(x, y)) { return false; }
+        let size = state.code.viewport.get();
+        if let Some(change) = assistant::current_mut(state) {
+            change.scroll(if shift { 0 } else { (-dy * 3.0).round() as isize }, (-(dx + if shift { dy } else { 0.0 }) * 5.0).round() as isize, size);
+        }
+        return true;
+    }
     if !["CodeBody", "CodeScroll"].iter().any(|id| find_named_rect(tree, id).is_some_and(|rect| rect.contains(x, y))) { return false; }
     let code = &mut state.code;
     code.items.clear();

@@ -59,9 +59,13 @@ impl Editor {
         self.controls.modifiers = PLAIN;
     }
 
-    fn click(&mut self, id: &str) {
+    fn tree(&mut self) -> me_ui::UiTree {
         let theme = crate::theme_ext::build_ide_theme();
-        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut self.app, &self.state, 1280.0, 800.0);
+        crate::workspace::build_editor_ui_tree(&theme, &mut self.app, &self.state, 1280.0, 800.0)
+    }
+
+    fn click(&mut self, id: &str) {
+        let tree = self.tree();
         let rect = crate::workspace::find_rect(&tree, id).unwrap_or_else(|| panic!("missing {id}"));
         let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
         assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), id);
@@ -129,13 +133,12 @@ fn model_suggestion_uses_the_attached_cursor_and_needs_explicit_acceptance() {
     let input: serde_json::Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(input["prefix"], "const speed = ");
     assert_eq!(input["suffix"], "");
-    let tree = crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut editor.app, &editor.state, 1280.0, 800.0);
-    assert!(crate::workspace::find_rect(&tree, "CodeSuggestion").is_some(), "{}", editor.state.agent_ui.status);
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeSuggestion").is_some(), "{}", editor.state.agent_ui.status);
     editor.key(KeyCode::Escape, PLAIN);
     assert!(editor.state.code.items.is_empty());
     assert!(!editor.document().dirty());
     model_reply(&mut editor, "AgentReview", answer);
-    assert!(editor.state.agent_ui.code.preview.is_none());
+    assert!(editor.state.agent_ui.code.changes.is_empty());
     assert!(editor.state.code.items.is_empty());
     model_reply(&mut editor, "AgentSuggest", answer);
     editor.key(KeyCode::Tab, PLAIN);
@@ -159,18 +162,87 @@ fn copilot_keyboard_and_buttons_preview_then_apply_without_writing_the_file() {
     assert_eq!(editor.state.agent_draft, "检查空格");
     editor.click("AgentReview");
     editor.key(KeyCode::Enter, PLAIN);
-    assert!(editor.state.agent_ui.code.preview.is_none());
+    assert!(editor.state.agent_ui.code.changes.is_empty());
     assert!(editor.state.agent.sessions.active().turns.last().unwrap().content.contains("trailing"));
     editor.click("AgentFix");
     editor.click("AgentSendBtn");
-    let id = editor.state.agent_ui.code.preview.as_ref().unwrap().id.clone();
+    assert_eq!(editor.state.agent_ui.code.changes.len(), 1);
+    let id = editor.state.agent_ui.code.changes[0].id.clone();
     assert_eq!(editor.document().buffer.text, before);
-    editor.click(&format!("AgentCodeApply_{id}"));
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_none());
+    editor.click(&format!("AgentCodeOpen_{id}"));
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_some());
+    editor.click(&format!("CodeReviewApply_{id}"));
     assert_eq!(editor.document().buffer.text, "const n = 1;\n");
     assert_eq!(fs::read_to_string(path).unwrap(), before);
     editor.key(KeyCode::KeyZ, CTRL);
     assert_eq!(editor.document().buffer.text, before);
     assert!(!editor.document().dirty());
+}
+
+#[test]
+fn copilot_reviews_each_attached_file_in_code_and_applies_only_the_accepted_edit() {
+    let mut editor = Editor::new();
+    let before_a = "const alpha = 1;\n";
+    let before_b = "const beta = 2;\n";
+    let dirty_b = "/* unsaved */ const beta = 2;\n";
+    let path_a = editor.open("alpha.ts", before_a);
+    editor.key(KeyCode::KeyI, CTRL);
+    let path_b = editor.open("beta.ts", before_b);
+    editor.key(KeyCode::Home, CTRL);
+    editor.text("/* unsaved */ ");
+    assert_eq!(editor.document().buffer.text, dirty_b);
+    editor.key(KeyCode::KeyI, CTRL);
+
+    let answer = "```ts file=1\nconst alpha = 10;\n```\n\n```ts file=2\nconst beta = 20;\n```";
+    let request = model_reply(&mut editor, "AgentFix", answer);
+    let prompt = request["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+    assert!(prompt.contains("alpha.ts") && prompt.contains("beta.ts") && prompt.contains("/* unsaved */"));
+    assert_eq!(editor.state.agent_ui.code.changes.len(), 2, "{}", editor.state.agent_ui.status);
+    let id_a = editor.state.agent_ui.code.changes[0].id.clone();
+    let id_b = editor.state.agent_ui.code.changes[1].id.clone();
+    assert_ne!(id_a, id_b);
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_none());
+
+    editor.click(&format!("AgentCodeOpen_{id_a}"));
+    assert_eq!(editor.document().path, path_a);
+    assert!(editor.state.dock.is_tab_active("code_editor"));
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_some());
+    assert_eq!(editor.document().buffer.text, before_a);
+    editor.click(&format!("AgentCodeOpen_{id_b}"));
+    assert_eq!(editor.document().path, path_b);
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_some());
+    editor.text("typed");
+    editor.ime(Ime::Commit("输入法".into()));
+    editor.key(KeyCode::KeyS, CTRL);
+    assert_eq!(editor.document().buffer.text, dirty_b);
+    assert_eq!(fs::read_to_string(&path_b).unwrap(), before_b);
+    editor.key(KeyCode::Escape, PLAIN);
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_none());
+    assert_eq!(editor.state.agent_ui.code.changes.len(), 2);
+    assert_eq!(editor.document().path, path_b);
+
+    editor.click(&format!("AgentCodeOpen_{id_b}"));
+    editor.click(&format!("CodeReviewReject_{id_b}"));
+    assert_eq!(editor.document().buffer.text, dirty_b);
+    assert_eq!(editor.state.agent_ui.code.changes.len(), 1);
+    assert_eq!(editor.state.agent_ui.code.changes[0].id, id_a);
+    assert!(crate::workspace::find_rect(&editor.tree(), &format!("AgentCodeOpen_{id_b}")).is_none());
+
+    editor.click(&format!("AgentCodeOpen_{id_a}"));
+    editor.click(&format!("CodeReviewApply_{id_a}"));
+    assert_eq!(editor.document().path, path_a);
+    assert_eq!(editor.document().buffer.text, "const alpha = 10;\n");
+    assert!(editor.state.agent_ui.code.changes.is_empty());
+    assert_eq!(fs::read_to_string(&path_a).unwrap(), before_a);
+    assert_eq!(fs::read_to_string(&path_b).unwrap(), before_b);
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert_eq!(editor.document().buffer.text, before_a);
+    assert!(!editor.document().dirty());
+    editor.click("CodeTab_1");
+    assert_eq!(editor.document().path, path_b);
+    assert_eq!(editor.document().buffer.text, dirty_b);
+    assert!(editor.document().dirty());
 }
 
 #[test]

@@ -23,8 +23,8 @@ fn select(state: &mut EditorState, source: &str) {
 
 fn propose(state: &mut EditorState, text: &str) -> String {
     state.agent.sessions.active_mut().mode = AgentMode::Edit;
-    finish(state, "Proposed change.".into(), Some(text.into()));
-    state.agent_ui.code.preview.as_ref().unwrap().id.clone()
+    finish(state, "Proposed change.".into(), vec![(0, text.into())]);
+    state.agent_ui.code.changes[0].id.clone()
 }
 
 fn turn(state: &mut EditorState, role: TurnRole, text: &str) {
@@ -43,7 +43,7 @@ fn shares_only_the_explicit_unsaved_selection_and_project_relative_label() {
     select(&mut state, selected);
     attach(&mut state);
 
-    let attached = state.agent_ui.code.context.as_ref().unwrap();
+    let attached = state.agent_ui.code.context.first().unwrap();
     assert_eq!(attached.source, selected);
     assert_eq!(attached.label, "L2–2 · script.js");
     assert_eq!(attached.relative, "assets/script.js");
@@ -55,7 +55,7 @@ fn shares_only_the_explicit_unsaved_selection_and_project_relative_label() {
     assert_eq!(request[1], ("user".into(), format!("Explain this.\n\nAttached source (assets/script.js, L2–2 · script.js)\n{selected}")));
     assert!(!request.iter().any(|(_, text)| text.contains("private") || text.contains("other.js")));
     assert!(fs::read_to_string(path).unwrap().contains("'old'"));
-    assert!(action(&mut state, "AgentCodeDetach"));
+    assert!(action(&mut state, "AgentCodeDetach_0"));
     assert_eq!(messages(&state, "Explain this.")[1], ("user".into(), "Explain this.".into()));
 }
 
@@ -64,11 +64,11 @@ fn requires_a_smaller_selection_when_the_whole_buffer_exceeds_the_context_limit(
     let source = "x".repeat(CONTEXT_LIMIT + 1);
     let (_stage, mut state, _) = editor(&source);
     attach(&mut state);
-    assert!(state.agent_ui.code.context.is_none());
+    assert!(state.agent_ui.code.context.is_empty());
     assert!(state.agent_ui.status.contains("64 KiB"));
     select(&mut state, "xxx");
     attach(&mut state);
-    assert_eq!(state.agent_ui.code.context.as_ref().unwrap().source, "xxx");
+    assert_eq!(state.agent_ui.code.context.first().unwrap().source, "xxx");
 }
 
 #[test]
@@ -97,17 +97,18 @@ fn accepts_one_complete_fence_and_preserves_crlf_and_final_newline() {
     let source = "keep\r\nold\r\n";
     let (_stage, mut state, _) = editor(source);
     attach(&mut state);
-    let target = state.agent_ui.code.context.as_ref().unwrap();
+    let target = state.agent_ui.code.context.first().unwrap();
     assert!(target.label.starts_with("file · "));
     let reply = "Change one line.\n```js\nkeep\nnew\n```\nExplanation.";
     let replaced = replacement(reply, source).unwrap();
     assert_eq!(replaced, "keep\r\nnew\r\n");
     assert_eq!(replacement(reply, "keep\r\nold").unwrap(), "keep\r\nnew");
-    let proposal = preview(target, replaced).unwrap();
-    assert_eq!(proposal.diff, "- old\n+ new\n");
-    assert!(preview(target, source.to_owned()).is_none());
-    assert!(preview(target, "bad\0data".to_owned()).is_none());
-    assert!(preview(target, "x".repeat(CONTEXT_LIMIT + 1)).is_none());
+    let proposal = Change::new(&state, target, replaced).unwrap();
+    assert_eq!((proposal.diff.added, proposal.diff.removed), (1, 1));
+    assert_eq!(proposal.diff.hunks, [1]);
+    assert!(Change::new(&state, target, source.to_owned()).is_none());
+    assert!(Change::new(&state, target, "bad\0data".to_owned()).is_none());
+    assert!(Change::new(&state, target, "x".repeat(CONTEXT_LIMIT + 1)).is_none());
 
     for ambiguous in ["plain explanation", "```js\nmissing close", "```js\n```", "```diff\n-old\n+new\n```", "```patch\nnew\n```", "```js extra\nnew\n```", "```js\nnew\n```\n```js\nmore\n```"] {
         assert!(replacement(ambiguous, source).is_none(), "accepted {ambiguous}");
@@ -123,7 +124,7 @@ fn approval_edits_only_the_selected_buffer_range_and_can_be_undone() {
     let id = propose(&mut state, "const n = 2;");
     assert_eq!(state.code.docs[0].buffer.text, source);
     assert!(action(&mut state, "AgentCodeApply_wrong"));
-    assert!(state.agent_ui.code.preview.is_some());
+    assert!(!state.agent_ui.code.changes.is_empty());
 
     let apply_name = format!("AgentCodeApply_{id}");
     state.agent.sessions.active_mut().mode = AgentMode::Ask;
@@ -131,8 +132,8 @@ fn approval_edits_only_the_selected_buffer_range_and_can_be_undone() {
     assert_eq!(state.code.docs[0].buffer.text, source);
     state.agent.sessions.active_mut().mode = AgentMode::Edit;
     assert!(action(&mut state, &apply_name));
-    assert!(state.agent_ui.code.preview.is_none());
-    assert!(state.agent_ui.code.context.is_none());
+    assert!(state.agent_ui.code.changes.is_empty());
+    assert!(state.agent_ui.code.context.is_empty());
     let doc = &mut state.code.docs[0];
     assert_eq!(doc.buffer.text, "// keep\r\nconst n = 2;\r\n// keep too\r\n");
     assert!(doc.dirty());
@@ -154,10 +155,10 @@ fn stale_review_refuses_to_override_buffer_changes_and_can_be_discarded() {
 
     assert!(action(&mut state, &format!("AgentCodeApply_{id}")));
     assert!(state.agent_ui.status.contains("Code changed"));
-    assert!(state.agent_ui.code.preview.is_some());
-    assert!(action(&mut state, "AgentDiscardCode"));
-    assert!(state.agent_ui.code.preview.is_none());
-    assert_eq!(submit(&mut state, "/review").unwrap().unwrap_err(), "Code changed. Attach it again.");
+    assert!(!state.agent_ui.code.changes.is_empty());
+    assert!(action(&mut state, &format!("AgentCodeReject_{id}")));
+    assert!(state.agent_ui.code.changes.is_empty());
+    assert!(state.agent_ui.code.context.is_empty());
     assert_eq!(state.code.docs[0].buffer.text, "// manual edit\nconst n = 1;\n");
     assert_eq!(fs::read_to_string(path).unwrap(), source);
 }
@@ -176,16 +177,99 @@ fn opening_another_session_resets_source_preview_and_history_boundary() {
     state.open_agent_session(None);
     assert_ne!(state.agent.sessions.active_id, first);
     assert!(state.agent.sessions.active().turns.is_empty());
-    assert!(state.agent_ui.code.context.is_none());
-    assert!(state.agent_ui.code.preview.is_none());
+    assert!(state.agent_ui.code.context.is_empty());
+    assert!(state.agent_ui.code.changes.is_empty());
     assert!(!state.agent_ui.code.setup);
     assert_eq!(state.agent_ui.code.history_start, 0);
     assert!(submit(&mut state, "/perf").is_none());
 
     state.open_agent_session(Some(&first));
     assert_eq!(state.agent.sessions.active().turns[0].content, "existing chat turn");
-    assert!(state.agent_ui.code.context.is_none());
-    assert!(state.agent_ui.code.preview.is_none());
+    assert!(state.agent_ui.code.context.is_empty());
+    assert!(state.agent_ui.code.changes.is_empty());
     assert!(action(&mut state, &format!("AgentCodeApply_{stale_id}")));
     assert_eq!(state.code.docs[0].buffer.text, source);
+}
+
+#[test]
+fn numbered_replacements_are_bound_to_explicit_attachments_and_fail_closed() {
+    let sources = ["one\r\n", "two"];
+    let first = "```ts file=1\nONE\n```";
+    let second = "```js file=2\nTWO\n```";
+    assert_eq!(replacements(&format!("{second}\n{first}"), &sources).unwrap(), [(1, "TWO".into()), (0, "ONE\r\n".into())]);
+    for bad in [first, "```ts file=0\nzero\n```", "```ts file=3\nthird\n```", "```ts file=../a.ts\nother\n```", "```ts\nunknown\n```", "```ts file=2\nunfinished"] {
+        assert!(replacements(&format!("{first}\n{bad}"), &sources).is_none());
+    }
+}
+
+#[test]
+fn selection_diff_shows_complete_lines_locally_and_preserves_surrounding_text() {
+    let source = "// private\nconst message = '旧';\n// after\n";
+    let (_stage, mut state, path) = editor(source);
+    select(&mut state, "旧");
+    attach(&mut state);
+    let id = propose(&mut state, "新");
+    let rows = &state.agent_ui.code.changes[0].diff.rows;
+    assert_eq!(rows[1].text, "const message = '旧';");
+    assert_eq!(rows[2].text, "const message = '新';");
+    assert_eq!((rows[1].old, rows[2].new), (Some(2), Some(2)));
+    assert!(action(&mut state, &format!("AgentCodeOpen_{id}")));
+    assert_eq!(current(&state).unwrap().id, id);
+    assert!(action(&mut state, &format!("AgentCodeReject_{id}")));
+    assert_eq!(state.code.docs[0].buffer.selected(), "旧");
+    assert_eq!(fs::read_to_string(path).unwrap(), source);
+}
+
+#[test]
+fn pending_changes_accumulate_across_turns_and_old_actions_cannot_target_a_new_proposal() {
+    let (_stage, mut state, first) = editor("first  \n");
+    attach(&mut state);
+    let stale = propose(&mut state, "first\n");
+    action(&mut state, &format!("AgentCodeReject_{stale}"));
+    attach(&mut state);
+    let id = propose(&mut state, "first\n");
+    let second = state.assets_root.join("second.js");
+    fs::write(&second, "second  \n").unwrap();
+    attach_file(&mut state, &second);
+    submit(&mut state, "/fix").unwrap().unwrap();
+    assert_eq!(state.agent_ui.code.changes.len(), 2);
+    action(&mut state, &format!("AgentCodeApply_{stale}"));
+    assert_eq!(state.code.docs[0].buffer.text, "first  \n");
+    action(&mut state, &format!("AgentCodeApply_{id}"));
+    assert_eq!(state.code.docs[state.code.active].path, first);
+    assert_eq!(state.code.docs[0].buffer.text, "first\n");
+    assert_eq!(state.agent_ui.code.changes.len(), 1);
+    assert_eq!(state.agent_ui.code.changes[0].target.path, second);
+}
+
+#[test]
+fn jumps_to_the_changed_column_of_a_long_line_and_keeps_model_code_out_of_history() {
+    let prefix = "世界".repeat(48);
+    let source = format!("one\nkeep\n{prefix}old\n");
+    let (_stage, mut state, _) = editor(&source);
+    attach(&mut state);
+    let answer = format!("Review both changes.\n```js\nONE\nkeep\n{prefix}new\n```\nEnd.");
+    let edits = replacements(&answer, &[&source]).unwrap();
+    finish(&mut state, answer.clone(), edits);
+    let turn = state.agent.sessions.active().turns.last().unwrap();
+    assert_eq!(turn.content, "Review both changes.\nEnd.");
+    assert_eq!(state.agent_ui.code.original_reply, Some((turn.id, answer)));
+    let change = &mut state.agent_ui.code.changes[0];
+    change.navigate(false, (10, 40));
+    assert_eq!(change.hunk, 1);
+    assert!(change.left <= 192 && change.left + 40 >= 195);
+    change.navigate(true, (10, 40));
+    assert_eq!((change.hunk, change.left), (0, 0));
+}
+
+#[test]
+fn editing_while_a_reply_is_in_flight_keeps_the_user_buffer() {
+    let (_stage, mut state, _) = editor("before");
+    attach(&mut state);
+    select(&mut state, "before");
+    state.code.current().unwrap().buffer.insert("manual");
+    finish(&mut state, "```js\nproposal\n```".into(), vec![(0, "proposal".into())]);
+    assert!(state.agent_ui.code.changes.is_empty());
+    assert!(state.agent_ui.status.contains("Code changed"));
+    assert_eq!(state.code.docs[0].buffer.text, "manual");
 }

@@ -553,7 +553,11 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         let path = capture_script_path(&editor_state.assets_root, Path::new(relative))?;
         crate::code_editor::open(&mut editor_state, &path);
         if code_complete { crate::code_editor::show_completions(&mut editor_state); }
-        if args.iter().any(|a| a == "--code-review") { crate::code_editor::assistant::capture_review(&mut editor_state)?; }
+        if args.iter().any(|a| a == "--code-review") {
+            let paths = args.windows(2).filter(|pair| pair[0] == "--open-script")
+                .map(|pair| capture_script_path(&editor_state.assets_root, Path::new(&pair[1]))).collect::<me_project::Result<Vec<_>>>()?;
+            crate::code_editor::assistant::capture_review(&mut editor_state, &paths)?;
+        }
     }
     if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if let Some(picker) = arg_value(args, "--inspector-picker") {

@@ -21,6 +21,7 @@ enum Field { #[default] Body, Find, Replace, Go }
 pub(crate) struct Workspace {
     docs: Vec<Document>,
     active: usize,
+    pub(crate) review: Option<String>,
     field: Field,
     find: String,
     replace: String,
@@ -89,6 +90,7 @@ impl Workspace {
     }
 
     fn activate(&mut self, index: usize) {
+        self.review = None;
         self.active = index.min(self.docs.len().saturating_sub(1));
         self.field = Field::Body;
         self.close = false;

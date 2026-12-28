@@ -16,7 +16,7 @@ fn position(state: &EditorState, target: &Snapshot) -> Result<usize, String> {
 }
 
 pub(super) fn messages(state: &EditorState, prompt: &str) -> Result<(usize, Vec<(String, String)>), String> {
-    let target = state.agent_ui.code.context.as_ref().ok_or("Attach code before requesting a suggestion.")?;
+    let target = state.agent_ui.code.context.first().ok_or("Attach code before requesting a suggestion.")?;
     let caret = position(state, target)?;
     let (prefix, suffix) = target.source.split_at(caret - target.range.start);
     let data = serde_json::json!({ "language": target.ext, "prefix": prefix, "suffix": suffix, "request": prompt.trim_start().trim_start_matches("/complete").trim() });
@@ -27,7 +27,7 @@ pub(super) fn messages(state: &EditorState, prompt: &str) -> Result<(usize, Vec<
 }
 
 pub(super) fn present(state: &mut EditorState, caret: usize, answer: &str) -> Result<(), String> {
-    let target = state.agent_ui.code.context.as_ref().ok_or(MOVED)?;
+    let target = state.agent_ui.code.context.first().ok_or(MOVED)?;
     if !editing(state.agent.sessions.active().mode) || position(state, target)? != caret || !state.ime_preedit.is_empty()
         || state.show_sessions_drawer || !matches!(state.focused_input, FocusedInput::AgentPrompt | FocusedInput::CodeEditor | FocusedInput::None) {
         return Err(MOVED.into());

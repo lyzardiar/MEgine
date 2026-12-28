@@ -4,7 +4,7 @@ use crate::kit;
 use crate::state::{EditorState, FocusedInput};
 use crate::theme_ext::pk;
 use me_agent::{AgentMode, ToolCallStatus, TurnRole};
-use me_ui::{FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use me_ui::{Align, icons::lucide as ic, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 pub(crate) const SESSIONS_PER_PAGE: usize = 3;
 const COMPOSER_HEIGHT: f32 = 72.0;
@@ -18,10 +18,11 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     let width = (w - 16.0).max(1.0);
     let busy = state.agent_busy();
     let code = &state.agent_ui.code;
-    let reviewing = code.preview.is_some();
+    let reviewing = !code.changes.is_empty();
+    let attached = !code.context.is_empty();
     let model = code.model.is_some();
     let mode_help = match session.mode {
-        AgentMode::Edit | AgentMode::Agent if model || code.context.is_some() => "Review code edits",
+        AgentMode::Edit | AgentMode::Agent if model || attached || reviewing => "Review code edits",
         AgentMode::Ask | AgentMode::Plan => "Read-only diagnostics",
         AgentMode::Edit | AgentMode::Agent => "Approve scene edits",
     };
@@ -92,7 +93,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     let mut context_rows = 0;
     if let Some(config) = &code.model {
         label(tree, body, "AgentPlanner", &config.label(), pk::HI);
-        label(tree, body, "AgentPrivacy", if code.context.is_some() { "Sends attached code and recent messages" } else { "Sends recent messages to this model" }, pk::WARN);
+        label(tree, body, "AgentPrivacy", if attached { "Sends attached code and recent messages" } else { "Sends recent messages to this model" }, pk::WARN);
         context_rows += 2;
     } else if code.setup {
         for (i, text) in ["Set these before starting MEgine", "ME_COPILOT_BASE_URL (include /v1)", "ME_COPILOT_MODEL", "ME_COPILOT_API_KEY (optional)"].iter().enumerate() {
@@ -100,7 +101,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         }
         context_rows += 4;
     }
-    if !model && !session.attachments.is_empty() && code.context.is_none() {
+    if !model && !session.attachments.is_empty() && !attached && !reviewing {
         let page = state.agent_ui.attachment_page.min(session.attachments.len() - 1);
         let context = row(tree, body, "AgentContextRow");
         button(tree, state, context, "AgentContextPrevious", "‹", page > 0);
@@ -113,14 +114,15 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         label(tree, body, "AgentContextHelp", "Local reference only", pk::MUTED);
         context_rows += 2;
     }
-    if let Some(target) = &code.context {
-        let line = row(tree, body, "AgentCodeRow");
-        let title = kit::text_grow(tree, "AgentCodeScope", &target.label, 12.0, pk::HI, FontKind::Mono);
+    for (i, target) in code.context.iter().enumerate() {
+        let line = row(tree, body, &format!("AgentCodeRow_{i}"));
+        let title = kit::text_grow(tree, format!("AgentCodeScope_{i}"), &target.label, 12.0, pk::HI, FontKind::Mono);
+        tree.get_mut(title).unwrap().accessible_label = Some(target.relative.clone());
         tree.add_child(line, title);
-        button(tree, state, line, "AgentCodeDetach", "Remove", !busy && !reviewing);
+        button(tree, state, line, &format!("AgentCodeDetach_{i}"), "Remove", !busy);
         context_rows += 1;
     }
-    if !busy && !reviewing && h >= 285.0 && (code.context.is_some() || state.code.has_document()) {
+    if !busy && (!reviewing || attached) && h >= 285.0 && (attached || state.code.has_document()) {
         let tools = row(tree, body, "AgentCodeTools");
         for (name, title) in [("AgentExplain", "Explain"), ("AgentReview", "Review"), ("AgentFix", "Fix")] {
             button(tree, state, tools, name, title, true);
@@ -130,18 +132,16 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
 
     let status = if !state.agent_ui.history_error.is_empty() { &state.agent_ui.history_error } else if state.is_playing { "Stop Play to use local AI Chat." } else { &state.agent_ui.status };
     if !status.is_empty() { label(tree, body, "AgentStatus", status, pk::INFO); }
-    if reviewing {
-        review(tree, state, body, width, h - 128.0 - context_rows as f32 * 25.0);
-        return body;
-    }
-    let reserved = COMPOSER_HEIGHT + 110.0 + (approval_rows + context_rows) as f32 * 25.0;
+    let base = COMPOSER_HEIGHT + 110.0 + (approval_rows + context_rows) as f32 * 25.0;
+    let per_page = (((h - base - 65.0) / 25.0).floor() as usize).clamp(1, 6);
+    let reserved = if reviewing { base + 25.0 * (1 + per_page.min(code.changes.len())) as f32 } else { base };
     let rows = ((h - reserved) / 19.0).floor().max(1.0) as usize;
     let columns = (width / 8.5).floor().max(1.0) as usize;
     let (lines, has_older) = history_lines(&session.turns, rows, state.agent_ui.history_page, columns);
     let msgs = kit::grow_col(tree, "AgentMessages", pk::CLEAR);
     if session.turns.is_empty() && rows >= 4 {
-        let tips = if code.context.is_some() {
-            ["Work with this code", "Explain or review the attached scope.", "Fix opens a preview before applying.", "Ctrl+Z undoes an accepted edit."]
+        let tips = if attached {
+            ["Work with this code", "Explain or review the attached scope.", "Fix lists changes for review.", "Ctrl+Z undoes an accepted edit."]
         } else if model {
             ["Ask the model", "Attach a file or select code with Ctrl+I.", "Edit mode lets you preview changes.", "Send shares the scope shown above."]
         } else {
@@ -155,9 +155,8 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         let tint = match line.as_str() { "You" => pk::INFO, "Copilot" => pk::PINK, "System" => pk::WARN, _ => pk::TEXT };
         label(tree, msgs, &format!("AgentHistoryLine_{index}"), &line, tint);
     }
-    tree.add_child(body, msgs);
     if !session.turns.is_empty() {
-        let nav = row(tree, body, "AgentHistoryNav");
+        let nav = row(tree, msgs, "AgentHistoryNav");
         if has_older || state.agent_ui.history_page > 0 {
             button(tree, state, nav, "AgentOlderTurns", "Older", has_older);
             button(tree, state, nav, "AgentNewerTurns", "Newer", state.agent_ui.history_page != 0);
@@ -167,9 +166,11 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         }
     }
 
+    tree.add_child(body, msgs);
+    if reviewing { changed_files(tree, state, body, width, per_page); }
     let focused = state.focused_input == FocusedInput::AgentPrompt;
     let input = tree.spawn("AgentPromptInput", WidgetKind::TextInput {
-        value: state.agent_draft.clone(), placeholder: if model { "Ask Copilot…" } else if code.context.is_some() { "/explain, /review, /fix" } else { "/perf, /schema, /spawn cube" }.into(), focused,
+        value: state.agent_draft.clone(), placeholder: if model { "Ask Copilot…" } else if attached { "/explain, /review, /fix" } else if reviewing { "Attach code for another edit" } else { "/perf, /schema, /spawn cube" }.into(), focused,
         ime_preedit: if focused { state.ime_preedit.clone() } else { String::new() },
     }, UiStyle {
         height: Some(32.0), flex_shrink: 0.0, fill_color: if focused && code.select_draft { pk::HOVER } else { pk::COMPOSER },
@@ -184,52 +185,63 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     } else if busy {
         button(tree, state, bar, "AgentStopBtn", "Stop", true);
     } else {
-        button(tree, state, bar, "AgentCodeAttach", if code.context.is_some() { "Reattach" } else { "Attach code" }, state.code.has_document());
-        if !model && code.context.is_none() && width > 225.0 { button(tree, state, bar, "AgentAttachBtn", "Scene", true); }
-        if model && code.context.is_some() { button(tree, state, bar, "AgentSuggest", "Suggest", true); }
+        button(tree, state, bar, "AgentCodeAttach", if attached { "Add / refresh" } else { "Attach code" }, state.code.has_document());
+        if !model && !attached && !reviewing && width > 225.0 { button(tree, state, bar, "AgentAttachBtn", "Scene", true); }
+        if model && code.context.len() == 1 { button(tree, state, bar, "AgentSuggest", "Suggest", true); }
         button(tree, state, bar, "AgentSendBtn", "Send", !state.is_playing && !state.agent_draft.trim().is_empty());
     }
     body
 }
 
-fn review(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, height: f32) {
-    let change = state.agent_ui.code.preview.as_ref().unwrap();
-    let rows = ((height - 46.0) / 18.0).max(1.0) as usize;
-    let columns = (width / 8.0).max(1.0) as usize;
-    let mut wrapped = change.wrapped.borrow_mut();
-    if wrapped.0 != columns {
-        wrapped.0 = columns;
-        let lines = &mut wrapped.1;
-        lines.clear();
-        for line in change.diff.lines() {
-            let (sign, code) = line.split_at(2);
-            let start = lines.len();
-            let text = code.trim_end_matches([' ', '\t']);
-            let mut visible = text.replace('\t', "→   ");
-            visible.extend(code[text.len()..].chars().map(|ch| if ch == '\t' { '→' } else { '·' }));
-            wrap_lines(lines, &visible, columns.saturating_sub(2).max(1));
-            for fragment in &mut lines[start..] { fragment.insert_str(0, sign); }
+fn changed_files(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, per_page: usize) {
+    let code = &state.agent_ui.code;
+    let count = code.changes.len();
+    let pages = count.div_ceil(per_page);
+    let page = code.changes_page.min(pages - 1);
+    let header = row(tree, body, "AgentChanges");
+    let title = if count == 1 { "1 file changed".into() } else { format!("{count} files changed") };
+    let heading = kit::text_grow(tree, "AgentChangesHeading", &title, 12.0, pk::HI, FontKind::Sans);
+    tree.add_child(header, heading);
+    if pages > 1 {
+        button(tree, state, header, "AgentChangesPrev", "‹", page > 0);
+        label(tree, header, "AgentChangesPage", &format!("{}/{}", page + 1, pages), pk::TEXT);
+        button(tree, state, header, "AgentChangesNext", "›", page + 1 < pages);
+    }
+    for change in code.changes.iter().skip(page * per_page).take(per_page) {
+        let id = &change.id;
+        let path = &change.target.relative;
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let duplicate = code.changes.iter().any(|c| c.id != *id && c.target.relative.rsplit('/').next() == Some(name));
+        let name = if duplicate { path.strip_prefix("assets/").unwrap_or(path) } else { name };
+        let line = row(tree, body, &format!("AgentChangedFile_{id}"));
+        let open = format!("AgentCodeOpen_{id}");
+        let active = state.code.review.as_ref() == Some(id);
+        let item = tree.spawn(&open, WidgetKind::Button { label: String::new(), hovered: false, pressed: false }, UiStyle {
+            direction: FlexDir::Row, flex_grow: 1.0, width: Some(0.0), height: Some(22.0), gap: 5.0, pad: Some([5.0, 0.0, 6.0, 0.0]),
+            align_items: Some(Align::Center), clip_children: true, corner_radius: 3.0,
+            fill_color: if active { pk::SEL_UNFOCUSED } else if state.hovered == open { pk::HOVER } else { pk::CLEAR }, ..Default::default()
+        });
+        tree.get_mut(item).unwrap().accessible_label = Some(format!("Review {path}, {} added, {} removed", change.diff.added, change.diff.removed));
+        if width >= 195.0 {
+            let icon = kit::icon(tree, format!("{open}::icon"), ic::FILE_CODE_2, 13.0, pk::ACCENT);
+            tree.add_child(item, icon);
+        }
+        let file = kit::text_grow(tree, format!("{open}::file"), name, 12.0, pk::HI, FontKind::Sans);
+        tree.add_child(item, file);
+        for (sign, n, color) in [("+", change.diff.added, pk::OK), ("-", change.diff.removed, crate::theme_ext::hex(0xF48782))] {
+            let stat = kit::text(tree, format!("{open}::{sign}"), &format!("{sign}{n}"), 11.5, color, FontKind::Mono, None);
+            tree.add_child(item, stat);
+        }
+        tree.add_child(line, item);
+        if !state.agent_busy() {
+            for (action, glyph, tooltip) in [("Apply", ic::CHECK, "Accept"), ("Reject", ic::UNDO_2, "Reject")] {
+                if action == "Apply" && (state.is_playing || width < 175.0) { continue; }
+                let btn = kit::icon_btn(tree, state, &format!("AgentCode{action}_{id}"), glyph, 22.0, 14.0, false, pk::TEXT);
+                tree.get_mut(btn).unwrap().accessible_label = Some(format!("{tooltip} {path}"));
+                tree.add_child(line, btn);
+            }
         }
     }
-    let lines = &wrapped.1;
-    let pages = lines.len().div_ceil(rows).max(1);
-    let page = state.agent_ui.history_page.min(pages - 1);
-    let content = kit::grow_col(tree, "AgentDiff", pk::CLEAR);
-    for (i, line) in lines.iter().skip(page * rows).take(rows).enumerate() {
-        let color = if line.starts_with('+') { pk::OK } else { pk::PINK };
-        let node = kit::text(tree, format!("AgentDiff_{i}"), line, 12.0, color, FontKind::Mono, None);
-        tree.add_child(content, node);
-    }
-    tree.add_child(body, content);
-    if pages > 1 {
-        let nav = row(tree, body, "AgentReviewNav");
-        button(tree, state, nav, "AgentNewerTurns", "Previous", page > 0);
-        button(tree, state, nav, "AgentOlderTurns", "Next", page + 1 < pages);
-        label(tree, nav, "AgentDiffPage", &format!("{}/{}", page + 1, pages), pk::TEXT);
-    }
-    let bar = row(tree, body, "AgentReviewActions");
-    button(tree, state, bar, &format!("AgentCodeApply_{}", change.id), "Apply in Code", !state.is_playing);
-    button(tree, state, bar, "AgentDiscardCode", "Discard", true);
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
@@ -248,7 +260,7 @@ fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32
 }
 
 fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool) -> UiNodeId {
-    let primary = id == "AgentSendBtn" || id.starts_with("AgentCodeApply_");
+    let primary = id == "AgentSendBtn";
     let node = kit::text_btn(tree, state, id, None, title, false, 22.0, primary, primary && enabled, if enabled { pk::HI } else { pk::DIM });
     if let Some(node) = tree.get_mut(node) {
         node.style.clip_children = true;
@@ -288,14 +300,17 @@ fn wrap_lines(lines: &mut Vec<String>, text: &str, columns: usize) {
     for paragraph in text.split('\n') {
         let mut start = 0;
         let mut column = 0;
+        let mut boundary = None;
         for (offset, grapheme) in unicode_segmentation::UnicodeSegmentation::grapheme_indices(paragraph, true) {
             let cells = unicode_width::UnicodeWidthStr::width(grapheme);
             if column != 0 && column + cells > columns {
-                lines.push(paragraph[start..offset].into());
-                start = offset;
-                column = 0;
+                let (split, used) = boundary.take().filter(|&(_, used)| column - used + cells <= columns).unwrap_or((offset, column));
+                lines.push(paragraph[start..split].into());
+                start = split;
+                column -= used;
             }
             column += cells;
+            if matches!(grapheme, " " | "/" | "\t") { boundary = Some((offset + grapheme.len(), column)); }
         }
         lines.push(paragraph[start..].into());
     }
