@@ -46,6 +46,7 @@ pub fn panel_icon(id: &str) -> (char, [f32; 4]) {
         crate::tile_palette::ID => (ic::LAYOUT_GRID, pk::TEXT),
         "timeline" => (ic::HISTORY, pk::TEXT),
         "animator" => (ic::GIT_BRANCH, pk::TEXT),
+        "code_editor" => (ic::FILE_CODE_2, pk::IC_DB),
         "copilot" => (ic::SPARKLES, pk::ACCENT),
         _ => (ic::BOX, pk::TEXT),
     }
@@ -486,6 +487,7 @@ pub fn build_panel_content(
         "sprite_editor" => crate::sprite_importer::build_editor(tree, app, state, w, h),
         "lighting" => build_lighting_panel(tree, app, state, w, h),
         "ai_navigation" => crate::nav_panel::build(tree, app, state, w, h),
+        "code_editor" => crate::code_editor::build(tree, state, w, h),
         "copilot" => build_chat_panel(tree, state, w, h),
         _ => build_inspector(tree, app, state, w, h),
     }

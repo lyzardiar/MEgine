@@ -34,7 +34,8 @@ pub fn push_text(state: &mut EditorState, s: &str) {
         FocusedInput::ScriptMenuSearch => crate::inspector_panel::script_input::update_search(state, s),
         FocusedInput::PhysicsMaterialSearch => crate::physics_2d::material::picker::text(state, s),
         FocusedInput::PhysicsBodySearch => crate::physics_2d::connected_search_text(state, s),
-        FocusedInput::AgentPrompt => state.agent_draft.push_str(s),
+        FocusedInput::CodeEditor => crate::code_editor::insert(state, s),
+        FocusedInput::AgentPrompt => crate::code_editor::assistant::insert_prompt(state, s),
         FocusedInput::HierarchySearch => { state.hierarchy_search.push_str(s); hierarchy_search::reset_scroll(state); }
         FocusedInput::HierarchyRename => state.rename_draft.push_str(s),
         FocusedInput::ProjectRename => state.asset_rename_draft.push_str(s),

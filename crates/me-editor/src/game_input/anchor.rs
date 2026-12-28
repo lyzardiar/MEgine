@@ -67,6 +67,7 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
 
     match state.focused_input {
         FocusedInput::None => state.snap_draft.is_some().then(|| rect_of(tree, "SnapStepInput")).flatten(),
+        FocusedInput::CodeEditor => rect_of(tree, state.code.anchor()),
         FocusedInput::AgentPrompt => rect_of(tree, "AgentPromptInput"),
         FocusedInput::HierarchySearch => rect_of(tree, "HierarchySearchInput"),
         FocusedInput::HierarchyRename => rect_of(tree, "HierRenameInput"),

@@ -508,7 +508,8 @@ pub(crate) fn asset_summary(tree: &mut UiTree, state: &EditorState, parent: UiNo
         wrapped(tree, card, "CreatorGeneratedAsset", "Generated JavaScript · Read-only preview", pk::MUTED, width - 16.0);
         source_controls(tree, state, card, &source, ["AssetEditTypeScript", "AssetCopyTypeScript", "AssetFindTypeScript"], width);
     } else {
-        button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in VS Code", Some(ic::FILE_CODE_2), narrow, true);
+        button(tree, state, card, "AssetOpenScriptCodeBtn", "Open in Code Editor", Some(ic::FILE_CODE_2), narrow, true);
+        button(tree, state, card, "AssetOpenScriptExternalBtn", "Open in VS Code", Some(ic::MAXIMIZE_2), narrow, true);
     }
     button(tree, state, card, "DbgRebuildCacheBtn", if narrow.is_some() { "Rebuild Cache" } else { "Rebuild Script Cache" }, Some(ic::REFRESH_CW), narrow, !state.is_playing);
     button(tree, state, card, "AssetReloadSchemaBtn", "Reload Schema", Some(ic::ROTATE_CCW), narrow, true);

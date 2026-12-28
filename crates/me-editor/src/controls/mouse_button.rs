@@ -27,6 +27,7 @@ impl EditorInputController {
         app: &mut App,
         mut renderer: Option<&mut SceneRenderer>,
     ) {
+        if button == MouseButton::Left && !btn_state.is_pressed() { crate::code_editor::release(state); }
         // Pair suppressed presses and cancelled drags with their releases.
         let ignored = self.ignored_button_releases.remove(&button);
         if ignored && !btn_state.is_pressed() { return; }
@@ -628,6 +629,7 @@ impl EditorInputController {
             return;
         }
         let dbl = state.register_click(&name);
+        if button == MouseButton::Left && crate::code_editor::press(state, tree, &name, self.cursor_px, dbl, self.modifiers.shift_key()) { return; }
         if name == crate::project_panel::split::ID {
             state.close_menus();
             state.focus_panel = FocusPanel::Project;

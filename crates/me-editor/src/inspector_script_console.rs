@@ -127,7 +127,10 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str, double: 
 }
 
 #[cfg(windows)]
-pub(crate) fn paste_text() -> Option<String> {
+pub(crate) fn paste_text() -> Option<String> { read_clipboard(16_385) }
+
+#[cfg(windows)]
+pub(crate) fn read_clipboard(limit: usize) -> Option<String> {
     use windows_sys::Win32::System::{DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard}, Memory::{GlobalLock, GlobalSize, GlobalUnlock}};
     // Clipboard handles stay owned by the OS. Copy the contents before unlocking and closing.
     unsafe {
@@ -136,15 +139,15 @@ pub(crate) fn paste_text() -> Option<String> {
         let text = if handle.is_null() {
             None
         } else {
-            let count = (GlobalSize(handle) / size_of::<u16>()).min(16_385);
+            let count = (GlobalSize(handle) / size_of::<u16>()).min(limit + 1);
             let pointer = GlobalLock(handle).cast::<u16>();
             if pointer.is_null() { None }
             else {
                 let units = std::slice::from_raw_parts(pointer, count);
                 let end = units.iter().position(|unit| *unit == 0).unwrap_or(count);
-                let text = String::from_utf16_lossy(&units[..end]);
+                let text = (end <= limit).then(|| String::from_utf16_lossy(&units[..end]));
                 GlobalUnlock(handle);
-                Some(text)
+                text
             }
         };
         CloseClipboard();
@@ -154,6 +157,18 @@ pub(crate) fn paste_text() -> Option<String> {
 
 #[cfg(not(windows))]
 pub(crate) fn paste_text() -> Option<String> { None }
+
+#[cfg(not(windows))]
+pub(crate) fn read_clipboard(limit: usize) -> Option<String> {
+    use std::io::Read;
+    let command = if cfg!(target_os = "macos") { "pbpaste" } else { "wl-paste" };
+    let mut cmd = std::process::Command::new(command);
+    if command == "wl-paste" { cmd.arg("--no-newline"); }
+    let mut child = cmd.stdout(std::process::Stdio::piped()).spawn().ok()?;
+    let mut text = String::new();
+    let result = child.stdout.take()?.take(limit as u64 + 1).read_to_string(&mut text);
+    (child.wait().ok()?.success() && result.is_ok() && text.len() <= limit).then_some(text)
+}
 
 #[cfg(test)]
 std::thread_local! {

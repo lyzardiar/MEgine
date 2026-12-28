@@ -1,4 +1,4 @@
-//! Local AI Chat with separate send, approval and stop controls.
+//! AI Chat keeps local tools, explicit model context and edit review in one dock.
 
 use crate::kit;
 use crate::state::{EditorState, FocusedInput};
@@ -17,14 +17,18 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     let session = state.agent.sessions.active();
     let width = (w - 16.0).max(1.0);
     let busy = state.agent_busy();
+    let code = &state.agent_ui.code;
+    let reviewing = code.preview.is_some();
+    let model = code.model.is_some();
     let mode_help = match session.mode {
+        AgentMode::Edit | AgentMode::Agent if model || code.context.is_some() => "Review code edits",
         AgentMode::Ask | AgentMode::Plan => "Read-only diagnostics",
         AgentMode::Edit | AgentMode::Agent => "Approve scene edits",
     };
     let header = row(tree, body, "AgentPanelHeader");
     button(tree, state, header, "AgentPanelHistoryBtn", if state.show_sessions_drawer { "Back" } else { "Chats" }, true);
     button(tree, state, header, "AgentPanelNewChatBtn", "New", !busy);
-    label(tree, header, "AgentPlanner", "Local planner", pk::HI);
+    button(tree, state, header, "AgentProvider", if model { "Use local" } else if code.setup { "Hide setup" } else { "Use model" }, !busy && !reviewing && !state.show_sessions_drawer);
 
     if state.show_sessions_drawer {
         if let Some(choice) = state.agent_ui.pending_erase {
@@ -73,7 +77,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         return body;
     }
     let mode = row(tree, body, "AgentModeRow");
-    button(tree, state, mode, "AgentModeBtn", session.mode.label(), !busy);
+    button(tree, state, mode, "AgentModeBtn", session.mode.label(), !busy && !reviewing);
     label(tree, mode, "AgentModePermissions", mode_help, pk::MUTED);
 
     let mut approval_rows = 0;
@@ -86,7 +90,17 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     }
 
     let mut context_rows = 0;
-    if !session.attachments.is_empty() {
+    if let Some(config) = &code.model {
+        label(tree, body, "AgentPlanner", &config.label(), pk::HI);
+        label(tree, body, "AgentPrivacy", if code.context.is_some() { "Sends attached code and recent messages" } else { "Sends recent messages to this model" }, pk::WARN);
+        context_rows += 2;
+    } else if code.setup {
+        for (i, text) in ["Set these before starting MEgine", "ME_COPILOT_BASE_URL (include /v1)", "ME_COPILOT_MODEL", "ME_COPILOT_API_KEY (optional)"].iter().enumerate() {
+            label(tree, body, &format!("AgentSetup_{i}"), text, pk::TEXT);
+        }
+        context_rows += 4;
+    }
+    if !model && !session.attachments.is_empty() && code.context.is_none() {
         let page = state.agent_ui.attachment_page.min(session.attachments.len() - 1);
         let context = row(tree, body, "AgentContextRow");
         button(tree, state, context, "AgentContextPrevious", "‹", page > 0);
@@ -96,32 +110,69 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         let name = kit::text_grow(tree, "AgentContextLabel", &chip, 12.0, pk::TEXT, FontKind::Sans);
         tree.add_child(context, name);
         button(tree, state, context, &chip_action_id(&session.id, page, attachment), "×", !busy);
-        label(tree, body, "AgentContextHelp", "Labels only · files are not read", pk::MUTED);
-        context_rows = 2;
+        label(tree, body, "AgentContextHelp", "Local reference only", pk::MUTED);
+        context_rows += 2;
+    }
+    if let Some(target) = &code.context {
+        let line = row(tree, body, "AgentCodeRow");
+        let title = kit::text_grow(tree, "AgentCodeScope", &target.label, 12.0, pk::HI, FontKind::Mono);
+        tree.add_child(line, title);
+        button(tree, state, line, "AgentCodeDetach", "Remove", !busy && !reviewing);
+        context_rows += 1;
+    }
+    if !busy && !reviewing && h >= 285.0 && (code.context.is_some() || state.code.has_document()) {
+        let tools = row(tree, body, "AgentCodeTools");
+        for (name, title) in [("AgentExplain", "Explain"), ("AgentReview", "Review"), ("AgentFix", "Fix")] {
+            button(tree, state, tools, name, title, true);
+        }
+        context_rows += 1;
     }
 
     let status = if !state.agent_ui.history_error.is_empty() { &state.agent_ui.history_error } else if state.is_playing { "Stop Play to use local AI Chat." } else { &state.agent_ui.status };
     if !status.is_empty() { label(tree, body, "AgentStatus", status, pk::INFO); }
-    let reserved = COMPOSER_HEIGHT + 92.0 + (approval_rows + context_rows) as f32 * 27.0;
+    if reviewing {
+        review(tree, state, body, width, h - 128.0 - context_rows as f32 * 25.0);
+        return body;
+    }
+    let reserved = COMPOSER_HEIGHT + 110.0 + (approval_rows + context_rows) as f32 * 25.0;
     let rows = ((h - reserved) / 19.0).floor().max(1.0) as usize;
-    let columns = (width / 13.0).floor().max(1.0) as usize;
+    let columns = (width / 8.5).floor().max(1.0) as usize;
     let (lines, has_older) = history_lines(&session.turns, rows, state.agent_ui.history_page, columns);
     let msgs = kit::grow_col(tree, "AgentMessages", pk::CLEAR);
+    if session.turns.is_empty() && rows >= 4 {
+        let tips = if code.context.is_some() {
+            ["Work with this code", "Explain or review the attached scope.", "Fix opens a preview before applying.", "Ctrl+Z undoes an accepted edit."]
+        } else if model {
+            ["Ask the model", "Attach a file or select code with Ctrl+I.", "Edit mode lets you preview changes.", "Send shares the scope shown above."]
+        } else {
+            ["Local tools", "/perf    Inspect frame performance", "/schema    Explore components", "Ctrl+I    Ask about selected code"]
+        };
+        for (i, text) in tips.iter().enumerate() {
+            label(tree, msgs, &format!("AgentHint_{i}"), text, if i == 0 { pk::HI } else { pk::TEXT });
+        }
+    }
     for (index, line) in lines.into_iter().enumerate() {
-        label(tree, msgs, &format!("AgentHistoryLine_{index}"), &line, pk::TEXT);
+        let tint = match line.as_str() { "You" => pk::INFO, "Copilot" => pk::PINK, "System" => pk::WARN, _ => pk::TEXT };
+        label(tree, msgs, &format!("AgentHistoryLine_{index}"), &line, tint);
     }
     tree.add_child(body, msgs);
-    let nav = row(tree, body, "AgentHistoryNav");
-    button(tree, state, nav, "AgentOlderTurns", "Older", has_older);
-    button(tree, state, nav, "AgentNewerTurns", "Newer", state.agent_ui.history_page != 0);
-    label(tree, nav, "AgentHistoryPage", &format!("Page {}", state.agent_ui.history_page + 1), pk::MUTED);
+    if !session.turns.is_empty() {
+        let nav = row(tree, body, "AgentHistoryNav");
+        if has_older || state.agent_ui.history_page > 0 {
+            button(tree, state, nav, "AgentOlderTurns", "Older", has_older);
+            button(tree, state, nav, "AgentNewerTurns", "Newer", state.agent_ui.history_page != 0);
+        }
+        if session.turns.iter().any(|turn| turn.role == TurnRole::Assistant) {
+            button(tree, state, nav, "AgentCopyReply", "Copy reply", !busy);
+        }
+    }
 
     let focused = state.focused_input == FocusedInput::AgentPrompt;
     let input = tree.spawn("AgentPromptInput", WidgetKind::TextInput {
-        value: state.agent_draft.clone(), placeholder: "/perf, /schema, /spawn cube".into(), focused,
+        value: state.agent_draft.clone(), placeholder: if model { "Ask Copilot…" } else if code.context.is_some() { "/explain, /review, /fix" } else { "/perf, /schema, /spawn cube" }.into(), focused,
         ime_preedit: if focused { state.ime_preedit.clone() } else { String::new() },
     }, UiStyle {
-        height: Some(32.0), flex_shrink: 0.0, fill_color: pk::COMPOSER,
+        height: Some(32.0), flex_shrink: 0.0, fill_color: if focused && code.select_draft { pk::HOVER } else { pk::COMPOSER },
         border_color: if focused { pk::PINK } else { pk::INPUT_BORDER }, border_width: 1.0,
         text_color: pk::HI, font_size: 13.0, ..Default::default()
     });
@@ -133,10 +184,52 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     } else if busy {
         button(tree, state, bar, "AgentStopBtn", "Stop", true);
     } else {
-        button(tree, state, bar, "AgentAttachBtn", "Attach scene", true);
+        button(tree, state, bar, "AgentCodeAttach", if code.context.is_some() { "Reattach" } else { "Attach code" }, state.code.has_document());
+        if !model && code.context.is_none() && width > 225.0 { button(tree, state, bar, "AgentAttachBtn", "Scene", true); }
+        if model && code.context.is_some() { button(tree, state, bar, "AgentSuggest", "Suggest", true); }
         button(tree, state, bar, "AgentSendBtn", "Send", !state.is_playing && !state.agent_draft.trim().is_empty());
     }
     body
+}
+
+fn review(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, height: f32) {
+    let change = state.agent_ui.code.preview.as_ref().unwrap();
+    let rows = ((height - 46.0) / 18.0).max(1.0) as usize;
+    let columns = (width / 8.0).max(1.0) as usize;
+    let mut wrapped = change.wrapped.borrow_mut();
+    if wrapped.0 != columns {
+        wrapped.0 = columns;
+        let lines = &mut wrapped.1;
+        lines.clear();
+        for line in change.diff.lines() {
+            let (sign, code) = line.split_at(2);
+            let start = lines.len();
+            let text = code.trim_end_matches([' ', '\t']);
+            let mut visible = text.replace('\t', "→   ");
+            visible.extend(code[text.len()..].chars().map(|ch| if ch == '\t' { '→' } else { '·' }));
+            wrap_lines(lines, &visible, columns.saturating_sub(2).max(1));
+            for fragment in &mut lines[start..] { fragment.insert_str(0, sign); }
+        }
+    }
+    let lines = &wrapped.1;
+    let pages = lines.len().div_ceil(rows).max(1);
+    let page = state.agent_ui.history_page.min(pages - 1);
+    let content = kit::grow_col(tree, "AgentDiff", pk::CLEAR);
+    for (i, line) in lines.iter().skip(page * rows).take(rows).enumerate() {
+        let color = if line.starts_with('+') { pk::OK } else { pk::PINK };
+        let node = kit::text(tree, format!("AgentDiff_{i}"), line, 12.0, color, FontKind::Mono, None);
+        tree.add_child(content, node);
+    }
+    tree.add_child(body, content);
+    if pages > 1 {
+        let nav = row(tree, body, "AgentReviewNav");
+        button(tree, state, nav, "AgentNewerTurns", "Previous", page > 0);
+        button(tree, state, nav, "AgentOlderTurns", "Next", page + 1 < pages);
+        label(tree, nav, "AgentDiffPage", &format!("{}/{}", page + 1, pages), pk::TEXT);
+    }
+    let bar = row(tree, body, "AgentReviewActions");
+    button(tree, state, bar, &format!("AgentCodeApply_{}", change.id), "Apply in Code", !state.is_playing);
+    button(tree, state, bar, "AgentDiscardCode", "Discard", true);
 }
 
 fn row(tree: &mut UiTree, parent: UiNodeId, id: &str) -> UiNodeId {
@@ -155,7 +248,8 @@ fn label(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32
 }
 
 fn button(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, id: &str, title: &str, enabled: bool) -> UiNodeId {
-    let node = kit::text_btn(tree, state, id, None, title, false, 22.0, false, false, if enabled { pk::TEXT } else { pk::DIM });
+    let primary = id == "AgentSendBtn" || id.starts_with("AgentCodeApply_");
+    let node = kit::text_btn(tree, state, id, None, title, false, 22.0, primary, primary && enabled, if enabled { pk::HI } else { pk::DIM });
     if let Some(node) = tree.get_mut(node) {
         node.style.clip_children = true;
         if !enabled {
@@ -174,7 +268,7 @@ pub(crate) fn chip_action_id(session: &str, index: usize, item: &me_agent::Conte
 
 fn turn_lines(turn: &me_agent::ChatTurn, columns: usize) -> Vec<String> {
     let who = match turn.role {
-        TurnRole::User => "You", TurnRole::Steer => "You · queued", TurnRole::Assistant => "Planner", TurnRole::System => "System",
+        TurnRole::User => "You", TurnRole::Steer => "You · queued", TurnRole::Assistant => "Copilot", TurnRole::System => "System",
     };
     let mut lines = vec![who.into()];
     wrap_lines(&mut lines, &turn.content, columns);
@@ -193,11 +287,15 @@ fn turn_lines(turn: &me_agent::ChatTurn, columns: usize) -> Vec<String> {
 fn wrap_lines(lines: &mut Vec<String>, text: &str, columns: usize) {
     for paragraph in text.split('\n') {
         let mut start = 0;
-        for (column, (offset, _)) in paragraph.char_indices().enumerate() {
-            if column != 0 && column % columns == 0 {
+        let mut column = 0;
+        for (offset, grapheme) in unicode_segmentation::UnicodeSegmentation::grapheme_indices(paragraph, true) {
+            let cells = unicode_width::UnicodeWidthStr::width(grapheme);
+            if column != 0 && column + cells > columns {
                 lines.push(paragraph[start..offset].into());
                 start = offset;
+                column = 0;
             }
+            column += cells;
         }
         lines.push(paragraph[start..].into());
     }

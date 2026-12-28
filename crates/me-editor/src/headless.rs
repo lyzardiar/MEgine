@@ -1,6 +1,7 @@
 //! Headless screenshot capture (`--capture-editor`) and M3 full-loop performance verification (`--verify-m3`).
 //! Pass `--scene-perspective` to capture the Scene in perspective after applying `--select`.
 //! Pass `--inspector-scroll <px>` to capture Inspector controls below the first screen.
+//! Pass `--open-script <asset-relative>` to capture the Code Editor and `--code-complete` to show its completion list.
 
 use crate::compositor::EditorCompositor;
 use crate::state::{CompKind, DockDragPreview, EditorState};
@@ -86,6 +87,17 @@ fn arg_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
     args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).map(|s| s.as_str())
 }
 
+fn capture_script_path(assets: &Path, relative: &Path) -> me_project::Result<std::path::PathBuf> {
+    use std::path::Component;
+    let invalid = || me_project::ProjectError::at("InvalidArgument", relative, "Expected a script file relative to the assets directory");
+    if !relative.components().all(|part| matches!(part, Component::Normal(_) | Component::CurDir)) { return Err(invalid()); }
+    let path = assets.join(relative);
+    let root = assets.canonicalize().map_err(|error| me_project::ProjectError::at("ProjectUnreadable", assets, error))?;
+    let target = path.canonicalize().map_err(|error| me_project::ProjectError::at("InvalidArgument", relative, error))?;
+    if !target.starts_with(root) || !target.is_file() || !me_asset::is_script_asset(&path) { return Err(invalid()); }
+    Ok(path)
+}
+
 pub(crate) fn run_capture_or_verify_m3(args: &[OsString]) -> bool {
     if args.iter().any(|a| a == "--verify-m3") {
         run_m3_verification();
@@ -103,6 +115,11 @@ pub(crate) fn run_capture_or_verify_m3(args: &[OsString]) -> bool {
 fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Result<()> {
     let capture_args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args = capture_args.as_slice();
+    let code_complete = args.iter().any(|a| a == "--code-complete");
+    let script = arg_value(args, "--open-script").filter(|a| !a.starts_with("--") && !a.is_empty());
+    if script.is_none() && (code_complete || args.iter().any(|a| a == "--open-script" || a == "--code-review")) {
+        return Err(me_project::ProjectError::new("InvalidArgument", "Use --open-script <asset-relative> with optional --code-complete"));
+    }
     let demo = args.iter().any(|a| a == "--profiler-demo" || a == "--prof-freeze");
     let mut record = if args.iter().any(|a| a == "--profiler-frames") {
         assert!(!demo && !args.iter().any(|a| a == "--viewport-only" || a == "--playing"),
@@ -531,6 +548,12 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
                 "--texture-alpha needs an image in --inspect-asset");
             editor_state.sprite_normal_preview.alpha_only = true;
         }
+    }
+    if let Some(relative) = script {
+        let path = capture_script_path(&editor_state.assets_root, Path::new(relative))?;
+        crate::code_editor::open(&mut editor_state, &path);
+        if code_complete { crate::code_editor::show_completions(&mut editor_state); }
+        if args.iter().any(|a| a == "--code-review") { crate::code_editor::assistant::capture_review(&mut editor_state)?; }
     }
     if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if let Some(picker) = arg_value(args, "--inspector-picker") {

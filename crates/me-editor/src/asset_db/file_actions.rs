@@ -8,7 +8,7 @@ pub(crate) fn is_text(path: &Path) -> bool {
         "js" | "mjs" | "ts" | "rs" | "wgsl" | "json" | "ron" | "md" | "txt")
 }
 
-fn text_path(state: &EditorState, path: &Path) -> Option<PathBuf> {
+pub(crate) fn text_path(state: &EditorState, path: &Path) -> Option<PathBuf> {
     if !is_text(path) { return None; }
     let project = state.project_root.canonicalize().ok()?;
     let assets = state.assets_root.canonicalize().ok()?;
@@ -16,7 +16,7 @@ fn text_path(state: &EditorState, path: &Path) -> Option<PathBuf> {
     (assets.starts_with(&project) && resolved.starts_with(assets) && is_text(&resolved)).then_some(resolved)
 }
 
-pub(super) fn edit(state: &mut EditorState, path: &Path, open: impl FnOnce(&Path) -> bool) {
+pub(crate) fn edit(state: &mut EditorState, path: &Path, open: impl FnOnce(&Path) -> bool) {
     let rel = state.rel_path(path);
     let Some(file) = text_path(state, path) else {
         state.log("WARN", format!("Missing or invalid text asset: {rel}"));
@@ -34,12 +34,19 @@ pub(crate) fn attach(state: &mut EditorState) {
         state.agent_ui.status = "Finish or stop the current request before changing attachments.".into();
         return;
     }
+    if state.agent_ui.code.preview.is_some() {
+        state.agent_ui.status = "Apply or discard the preview first.".into();
+        return;
+    }
+    state.agent_ui.code.context = None;
     let Some(file) = state.selected_asset.as_deref().filter(|path| text_path(state, path).is_some()) else {
         state.log("WARN", "Select an existing project text file");
         return;
     };
-    let path = state.rel_path(file);
-    state.agent.sessions.active_mut().attach(ContextAttachment::File { path });
+    let file = file.to_owned();
+    let path = state.rel_path(&file);
+    crate::code_editor::assistant::attach_file(state, &file);
+    if state.agent_ui.code.context.is_some() { state.agent.sessions.active_mut().attach(ContextAttachment::File { path }); }
     state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]);
 }
 

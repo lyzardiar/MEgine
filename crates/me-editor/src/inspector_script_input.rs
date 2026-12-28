@@ -169,6 +169,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
             ("MoveUp", "Move Up (Alt+Up)", index > 0 && edit),
             ("MoveDown", "Move Down (Alt+Down)", index + 1 < slots.len() && edit),
             ("Locate", if source.is_some() { "Preview Generated JavaScript" } else { "Locate Script in Project" }, file),
+            ("OpenCode", "Open in Code Editor", file && source.is_none()),
             if let Some(source) = &source { ("EditTs", "Edit TypeScript Source", source.available()) }
                 else { ("OpenExt", "Open Script in External Editor", file) },
             ("Copy", "Copy Script Slot", true),

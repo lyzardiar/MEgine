@@ -1,0 +1,213 @@
+//! Project text documents share the native dock, keyboard and IME pipeline.
+mod buffer;
+mod file;
+mod input;
+mod language;
+mod panel;
+#[cfg(test)]
+mod tests;
+pub(crate) mod assistant;
+
+use crate::state::{EditorState, FocusPanel, FocusedInput};
+use file::Document;
+use std::{cell::Cell, path::Path};
+
+pub(crate) use input::{insert, key, motion, press, release, wheel};
+
+#[derive(Default, Copy, Clone, PartialEq, Eq)]
+enum Field { #[default] Body, Find, Replace, Go }
+
+#[derive(Default)]
+pub(crate) struct Workspace {
+    docs: Vec<Document>,
+    active: usize,
+    field: Field,
+    find: String,
+    replace: String,
+    go: String,
+    search: bool,
+    replace_input: bool,
+    close: bool,
+    reload: bool,
+    status: String,
+    items: Vec<language::Item>,
+    choice: usize,
+    viewport: Cell<(usize, usize)>,
+    drag: Option<bool>,
+}
+
+pub(crate) fn build(tree: &mut me_ui::UiTree, state: &EditorState, w: f32, h: f32) -> me_ui::UiNodeId {
+    panel::build(tree, state, w, h)
+}
+
+pub(crate) fn focus(state: &mut EditorState) {
+    state.focus_panel = FocusPanel::CodeEditor;
+    state.focused_input = if state.code.docs.is_empty() { FocusedInput::None } else { FocusedInput::CodeEditor };
+}
+
+pub(crate) fn show(state: &mut EditorState) {
+    state.open_dock_panel("code_editor", "Code", &["scene_view", "game_view"]);
+    focus(state);
+}
+
+pub(crate) fn open(state: &mut EditorState, path: &Path) {
+    let index = if let Some(index) = state.code.docs.iter().position(|doc| doc.path == path) { index }
+    else {
+        match Document::load(state, path) {
+            Ok(doc) => { state.code.docs.push(doc); state.code.docs.len() - 1 }
+            Err(error) => { state.log("WARN", &error); state.code.status = error; show(state); return; }
+        }
+    };
+    state.code.activate(index);
+    show(state);
+}
+
+pub(crate) fn show_completions(state: &mut EditorState) {
+    if let Some(doc) = state.code.current() {
+        doc.buffer.set(doc.buffer.text.len(), false);
+        state.code.reveal();
+        state.code.complete(true);
+    }
+}
+
+impl Workspace {
+    pub(crate) fn has_document(&self) -> bool { !self.docs.is_empty() }
+
+    pub(crate) fn anchor(&self) -> &'static str {
+        match self.field {
+            Field::Body => "CodeCaret", Field::Find => "CodeFindInput", Field::Replace => "CodeReplaceInput", Field::Go => "CodeGoInput",
+        }
+    }
+
+    pub(crate) fn pending(&self, skipped: &std::collections::BTreeSet<usize>) -> Option<(usize, String)> {
+        self.docs.iter().enumerate().find(|(i, doc)| !skipped.contains(i) && doc.dirty()).map(|(i, doc)| (i, doc.relative.clone()))
+    }
+
+    pub(crate) fn save(&mut self, index: usize, project: &Path, assets: &Path) -> Result<(), String> {
+        let doc = self.docs.get_mut(index).ok_or("Document closed")?;
+        doc.save(project, assets)
+    }
+
+    fn activate(&mut self, index: usize) {
+        self.active = index.min(self.docs.len().saturating_sub(1));
+        self.field = Field::Body;
+        self.close = false;
+        self.reload = false;
+        self.items.clear();
+        self.status.clear();
+        self.drag = None;
+    }
+
+    fn current(&mut self) -> Option<&mut Document> { self.docs.get_mut(self.active) }
+
+    fn reveal(&mut self) {
+        let (rows, cols) = match self.viewport.get() { (0, 0) => (16, 48), size => size };
+        let Some(doc) = self.current() else { return };
+        let (row, col) = doc.buffer.position();
+        let rows = rows.max(1);
+        let cols = cols.max(1);
+        doc.top = doc.top.clamp((row + 1).saturating_sub(rows), row).min(doc.buffer.line_count().saturating_sub(rows));
+        doc.left = doc.left.clamp((col + 1).saturating_sub(cols), col);
+    }
+
+    fn complete(&mut self, explicit: bool) {
+        let Some(doc) = self.docs.get(self.active) else { return };
+        self.choice = 0;
+        self.items = if doc.buffer.selection().is_empty() && (explicit || doc.buffer.text.len() <= 256 * 1024) {
+            language::complete(&doc.buffer.text, doc.buffer.caret, &doc.ext, explicit)
+        } else { Vec::new() };
+        if explicit && self.items.is_empty() { self.status = "No completions here".into(); }
+    }
+
+    fn accept(&mut self, index: usize) {
+        if index >= self.items.len() { return; }
+        let item = self.items.remove(index);
+        self.items.clear();
+        let Some(doc) = self.current() else { return };
+        let room = doc.room() + item.range.len();
+        let buf = &mut doc.buffer;
+        let (mut insert, mut cursor) = (item.insert, item.cursor);
+        if insert.contains('\n') && buf.text.split_once('\n').is_some_and(|(line, _)| line.ends_with('\r')) {
+            cursor += insert[..cursor].matches('\n').count();
+            insert = insert.replace('\n', "\r\n");
+        }
+        if insert.len() > room { self.status = file::TOO_LARGE.into(); return; }
+        buf.set(item.range.start, false);
+        buf.set(item.range.end, true);
+        buf.insert(&insert);
+        buf.set(item.range.start + cursor, false);
+        self.reveal();
+    }
+
+    fn find(&mut self, backwards: bool) {
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        self.status = if doc.buffer.find(&self.find, backwards) { String::new() } else { "No match".into() };
+        self.reveal();
+    }
+
+    fn replace(&mut self, all: bool) {
+        if self.find.is_empty() { return; }
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        if all {
+            let growth = self.replace.len().saturating_sub(self.find.len());
+            if growth > 0 && doc.buffer.text.matches(&self.find).count().saturating_mul(growth) > doc.room() {
+                self.status = "Replacement would exceed 2 MiB".into();
+                return;
+            }
+            let count = doc.buffer.replace_all(&self.find, &self.replace);
+            self.status = format!("{count} replaced");
+            self.reveal();
+        } else {
+            if doc.buffer.selected() == self.find {
+                if self.replace.len() > doc.room() + self.find.len() { self.status = file::TOO_LARGE.into(); return; }
+                doc.buffer.insert(&self.replace);
+            }
+            self.find(false);
+        }
+    }
+
+    fn go(&mut self) {
+        let Some(doc) = self.docs.get_mut(self.active) else { return };
+        match self.go.parse::<usize>() {
+            Ok(row) if (1..=doc.buffer.line_count()).contains(&row) => {
+                doc.buffer.set(doc.buffer.line_start(row - 1), false);
+                self.field = Field::Body;
+                self.status.clear();
+                self.reveal();
+            }
+            _ => self.status = format!("Enter a line from 1 to {}", doc.buffer.line_count()),
+        }
+    }
+}
+
+fn save(state: &mut EditorState) {
+    let code = &mut state.code;
+    match code.save(code.active, &state.project_root, &state.assets_root) {
+        Ok(()) if code.close => discard(state),
+        Ok(()) => { code.reload = false; code.status = "Saved".into(); }
+        Err(error) => code.status = error,
+    }
+}
+
+fn discard(state: &mut EditorState) {
+    let index = state.code.active;
+    let Some(doc) = state.code.docs.get(index) else { return };
+    if state.code.reload {
+        match Document::load(state, &doc.path) {
+            Ok(fresh) => state.code.docs[index] = fresh,
+            Err(error) => { state.code.status = error; return; }
+        }
+    } else if state.code.close {
+        state.code.docs.remove(index);
+    }
+    state.code.activate(index);
+    focus(state);
+}
+
+fn request_close(state: &mut EditorState, reload: bool) {
+    let code = &mut state.code;
+    code.activate(code.active);
+    code.reload = reload;
+    code.close = !reload;
+    if code.current().is_some_and(|doc| !doc.dirty()) { discard(state); }
+}

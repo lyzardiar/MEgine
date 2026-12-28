@@ -309,6 +309,7 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
     state.focus_panel = match tab_id {
         "scene_view" => { state.viewport_tab = crate::state::ViewportTab::Scene; FocusPanel::Scene }
         "game_view" => { state.viewport_tab = crate::state::ViewportTab::Game; FocusPanel::Game }
+        "code_editor" => { crate::code_editor::focus(state); FocusPanel::CodeEditor }
         "hierarchy" => FocusPanel::Hierarchy,
         "project" => FocusPanel::Project,
         "console" => FocusPanel::Console,
@@ -324,7 +325,8 @@ pub(crate) fn sync_focus_panel_from_tab(state: &mut EditorState, tab_id: &str) {
         crate::state::input_actions_editor::ID => FocusPanel::InputActions,
         _ => state.focus_panel,
     };
-    if tab_id != "console" && state.focused_input == crate::state::FocusedInput::ConsoleSearch {
+    if tab_id != "console" && state.focused_input == crate::state::FocusedInput::ConsoleSearch
+        || tab_id != "code_editor" && state.focused_input == crate::state::FocusedInput::CodeEditor {
         state.focused_input = crate::state::FocusedInput::None;
         state.ime_preedit.clear();
     }

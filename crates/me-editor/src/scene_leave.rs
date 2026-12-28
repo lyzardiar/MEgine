@@ -43,13 +43,14 @@ pub(crate) struct Pending {
 }
 
 #[derive(PartialEq, Eq)]
-enum Prompt { Inspector(&'static str), Audio, InputActions, Animation(Document, String), Scene }
+enum Prompt { Inspector(&'static str), Audio, InputActions, Code(usize, String), Animation(Document, String), Scene }
 
 #[derive(Default)]
 struct LeaveChoices {
     inspector_discard: bool,
     audio_discard: bool,
     input_actions_discard: bool,
+    discarded_code: std::collections::BTreeSet<usize>,
     mixer_resolved: bool,
     discarded_animations: std::collections::BTreeSet<Document>,
 }
@@ -181,13 +182,14 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     // dialog can hide it, so resolve the same draft above the workspace in that case.
     let audio = !choices.audio_discard && state.audio.draft.as_ref().is_some_and(|draft| draft.dirty());
     let input_actions = leaving_workspace && !choices.input_actions_discard && state.input_actions.panel.borrow().is_dirty();
+    let code = if leaving_workspace { state.code.pending(&choices.discarded_code) } else { None };
     let previous = state.active_modal;
     // Scene changes retain the project's animation documents and their history.
     // Only replacing the workspace or exiting drops the caches.
     let animation = if leaving_workspace && inspector.is_none() && !audio && !input_actions {
         Document::next(state, &choices.discarded_animations)
     } else { None };
-    if inspector.is_none() && !audio && !input_actions && animation.is_none() && !choices.mixer_resolved && leaving_workspace
+    if inspector.is_none() && !audio && !input_actions && code.is_none() && animation.is_none() && !choices.mixer_resolved && leaving_workspace
         && audio_mixer_actions::request_leave(state, app, MixerLeave::Workspace)
     {
         state.release_game_input();
@@ -210,13 +212,14 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
         }
     }
     let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
-    if inspector.is_some() || audio || input_actions || animation.is_some() || dirty {
+    if inspector.is_some() || audio || input_actions || code.is_some() || animation.is_some() || dirty {
         close_transient_menus(state);
         state.release_game_input();
         state.flush_game_pointer(app);
         let prompt = if let Some(name) = inspector { Prompt::Inspector(name) } else if audio { Prompt::Audio } else if input_actions { Prompt::InputActions }
+            else if let Some((index, path)) = code { Prompt::Code(index, path) }
             else if let Some(doc) = animation { Prompt::Animation(doc, doc.name(state)) } else { Prompt::Scene };
-        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions | Prompt::Animation(..))
+        let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions | Prompt::Code(..) | Prompt::Animation(..))
             || prompt == Prompt::Scene && state.legacy_scene_source.is_some() { 2 } else { 0 };
         state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
@@ -304,6 +307,20 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
             return;
         }
         state.audio.deferred = None;
+        state.active_modal = pending.previous;
+        request_with_choices(pending.action, pending.choices, state, app, renderer);
+        return;
+    }
+    if let Prompt::Code(index, _) = pending.prompt {
+        if save {
+            if let Err(error) = state.code.save(index, &state.project_root, &state.assets_root) {
+                pending.error = Some(error);
+                state.pending_scene_leave = Some(pending);
+                return;
+            }
+        } else {
+            pending.choices.discarded_code.insert(index);
+        }
         state.active_modal = pending.previous;
         request_with_choices(pending.action, pending.choices, state, app, renderer);
         return;
@@ -410,6 +427,7 @@ pub(crate) fn title(state: &EditorState) -> &'static str {
         Some(Prompt::Animation(Document::Controller(_), _)) => "Unsaved Animator Controller",
         Some(Prompt::Audio) => "Unsaved Audio Import Settings",
         Some(Prompt::InputActions) => "Unsaved Input Actions",
+        Some(Prompt::Code(..)) => "Unsaved Code",
         _ if state.prefab_document.is_some() => "Unsaved Prefab Changes",
         _ => "Unsaved Scene Changes",
     }
@@ -431,7 +449,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     };
     let (name, prompt, labels) = match pending.prompt {
         Prompt::Inspector(name) => (name.into(), format!("Discard changes before {destination}?"), ["", "Discard", "Keep Editing"]),
-        Prompt::Animation(_, ref name) => (name.clone(), format!("Save this asset before {destination}?"), ["Save", "Discard", "Cancel"]),
+        Prompt::Code(_, ref name) | Prompt::Animation(_, ref name) => (name.clone(), format!("Save this asset before {destination}?"), ["Save", "Discard", "Cancel"]),
         Prompt::Audio => {
             let name = state.audio.draft.as_ref().map(|draft| draft.path.display().to_string()).unwrap_or_default();
             (name, format!("Apply settings before {destination}?"), ["Apply", "Discard", "Cancel"])

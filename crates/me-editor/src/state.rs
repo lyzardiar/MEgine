@@ -440,6 +440,7 @@ pub struct EditorState {
 
     pub agent: AgentOrchestrator,
     pub(crate) agent_ui: agent::AgentUi,
+    pub(crate) code: crate::code_editor::Workspace,
     pub agent_kernel: AgentKernel,
     pub show_sessions_drawer: bool,
     pub status_message: String,
@@ -839,6 +840,7 @@ impl EditorState {
                 agent
             },
             agent_ui: Default::default(),
+            code: Default::default(),
             agent_kernel: AgentKernel::new(AgentSandboxConfig::default()),
             show_sessions_drawer: false,
             status_message: "Ready".into(),
@@ -908,6 +910,7 @@ impl EditorState {
     pub(crate) fn focused_dock_panel(&self) -> (&'static str, &'static str) {
         match self.focus_panel {
             FocusPanel::Scene => ("scene_view", "Scene"),
+            FocusPanel::CodeEditor => ("code_editor", "Code"),
             FocusPanel::Game => ("game_view", "Game"),
             FocusPanel::Hierarchy => ("hierarchy", "Hierarchy"),
             FocusPanel::Project | FocusPanel::Assets => ("project", "Project"),

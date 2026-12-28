@@ -345,6 +345,7 @@ fn run_command(
         "Win_Animator" => open_and_focus_panel(state, "animator", "Animator", &["scene_view", "timeline"]),
         "Win_Inspector" => open_and_focus_panel(state, "inspector", "Inspector", &["lighting", "copilot"]),
         "Win_Lighting" => state.open_dock_panel("lighting", "Lighting", &["inspector", "copilot"]),
+        "Win_Code" => crate::code_editor::show(state),
         "Win_Chat" => state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]),
         "Win_MaximizeActivePanel" => state.toggle_maximize_focused_panel(),
         "ToggleActivityBarBtn" => state.show_activity_bar = !state.show_activity_bar,
@@ -770,6 +771,7 @@ fn route_dock_widget_command(name: &str, state: &mut EditorState) -> bool {
             "audio_mixer" => "Audio Mixer",
             "timeline" => "Timeline",
             "animator" => "Animator",
+            "code_editor" => "Code",
             "copilot" => "AI Chat",
             _ => return false,
         };
@@ -890,6 +892,7 @@ pub fn route_dynamic_click(
             crate::project_panel::split::save_view(state);
             return;
         }
+        name if name.starts_with("Agent") && crate::code_editor::assistant::action(state, name) => return,
         "AgentNewChatBtn" | "AgentPanelNewChatBtn" => {
             state.open_agent_session(None);
             return;
@@ -906,7 +909,7 @@ pub fn route_dynamic_click(
         "AgentClearConfirm" => { state.clear_chat_history(); return; }
         "AgentClearCancel" => { state.agent_ui.pending_erase = None; return; }
         "AgentModeBtn" => {
-            if !state.agent_busy() {
+            if !state.agent_busy() && state.agent_ui.code.preview.is_none() {
                 let next = state.agent.sessions.active().mode.next();
                 state.agent.sessions.active_mut().mode = next;
                 state.persist_chat_history();

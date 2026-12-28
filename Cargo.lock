@@ -2229,6 +2229,7 @@ dependencies = [
  "symphonia-core",
  "tracing",
  "unicode-segmentation",
+ "unicode-width",
  "windows",
  "windows-sys 0.61.2",
  "winit",

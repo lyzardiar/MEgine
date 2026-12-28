@@ -216,6 +216,7 @@ impl EditorInputController {
             state.hovered = hovered.map(str::to_owned).unwrap_or_else(|| tree.map(|tree| hover_name(tree, x, y)).unwrap_or_default());
             return;
         }
+        if crate::code_editor::motion(state, tree, self.cursor_px) { return; }
         if crate::inspector_2d::text_edit::motion(state, tree, self.cursor_px) { return; }
         if crate::project_panel::marquee::motion(tree, state, self.cursor_px) { return; }
         // Do not route a captured Scene drag to the Game viewport under the pointer.

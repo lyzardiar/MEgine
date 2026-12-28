@@ -249,6 +249,7 @@ pub enum FocusedInput {
     #[default]
     None,
     AgentPrompt,
+    CodeEditor,
     HierarchySearch,
     HierarchyRename,
     ProjectRename,
@@ -276,6 +277,7 @@ pub enum FocusedInput {
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub enum FocusPanel {
+    CodeEditor,
     AudioMixer,
     #[default]
     Hierarchy,

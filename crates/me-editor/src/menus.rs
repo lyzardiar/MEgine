@@ -319,6 +319,7 @@ fn attach_local_popover(
                         item_ex("Win_Animator", Some(ic::GIT_BRANCH), "Animator Controller", "Ctrl+9", true, state.dock.is_tab_active("animator")),
                     ],
                 ),
+                item_ex("Win_Code", Some(ic::FILE_CODE_2), "Code Editor", "", true, state.dock.is_tab_active("code_editor")),
                 item_ex("Win_Chat", Some(ic::SPARKLES), "AI Chat (Copilot)", "", true, state.dock.is_tab_active("copilot")),
                 MenuEntry::Separator,
                 item_ex("Win_MaximizeActivePanel", Some(ic::MAXIMIZE_2), "Maximize Active Panel", "Shift+Space", true, state.dock.maximized.is_some()),

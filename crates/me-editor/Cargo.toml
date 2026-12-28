@@ -17,6 +17,7 @@ sha2 = "0.10"
 swash = "0.2.10"
 cosmic-text.workspace = true
 unicode-segmentation = "1.13.3"
+unicode-width = "0.2"
 accesskit = { workspace = true, features = ["serde"] }
 me-project.workspace = true
 me-base.workspace = true

@@ -2,6 +2,7 @@
 //! Built 100% on `me-ui` + `me-gpu` + `me-render` + `me-physics` + `me-audio` + `me-anim` + `me-agent`.
 
 mod agent_panel;
+mod code_editor;
 mod animator_panel;
 mod animator_override_layers;
 mod animator_override_preview;

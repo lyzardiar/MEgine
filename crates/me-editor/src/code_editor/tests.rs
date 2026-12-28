@@ -1,0 +1,292 @@
+use super::{Document, Field, open};
+use crate::{controls::EditorInputController, keyboard::EditorKeyInput, scene_leave, state::{ActiveModal, EditorState, FocusPanel, FocusedInput, WindowAction}};
+use me_app::App;
+use me_scene::TransactionLog;
+use std::{fs, path::{Path, PathBuf}};
+use winit::{event::{ElementState, Ime, MouseButton}, keyboard::{KeyCode, ModifiersState}};
+
+const CTRL: ModifiersState = ModifiersState::CONTROL;
+const PLAIN: ModifiersState = ModifiersState::empty();
+
+struct Editor {
+    state: EditorState,
+    app: App,
+    controls: EditorInputController,
+    _stage: me_project::StagingDir,
+}
+
+impl Editor {
+    fn new() -> Self {
+        let parent = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/editor-code/input-tests");
+        fs::create_dir_all(&parent).unwrap();
+        let stage = me_project::StagingDir::new(&parent).unwrap();
+        let root = stage.path().canonicalize().unwrap();
+        let assets = root.join("assets");
+        fs::create_dir_all(assets.join("scenes")).unwrap();
+        fs::create_dir_all(assets.join("scripts")).unwrap();
+        let mut state = EditorState::for_project(root, assets);
+        let mut app = crate::build_editor_app(true);
+        state.new_2d_scene(&mut app);
+        assert!(state.try_save_current_scene(&mut app));
+        Self { state, app, controls: EditorInputController::default(), _stage: stage }
+    }
+
+    fn open(&mut self, name: &str, text: impl AsRef<[u8]>) -> PathBuf {
+        let path = self.state.assets_root.join("scripts").join(name);
+        fs::write(&path, text).unwrap();
+        open(&mut self.state, &path);
+        assert_eq!(self.document().path, path, "{}", self.state.code.status);
+        path
+    }
+
+    fn document(&self) -> &Document {
+        self.state.code.docs.get(self.state.code.active).unwrap_or_else(|| panic!("{}", self.state.code.status))
+    }
+
+    fn key(&mut self, code: KeyCode, modifiers: ModifiersState) {
+        self.route(Some(code), modifiers, None);
+    }
+
+    fn text(&mut self, text: &str) {
+        self.route(None, PLAIN, Some(text));
+    }
+
+    fn route(&mut self, code: Option<KeyCode>, modifiers: ModifiersState, text: Option<&str>) {
+        self.controls.modifiers = modifiers;
+        for pressed in [true, false] {
+            self.controls.route_key(EditorKeyInput { code, pressed, repeat: false, text }, &mut self.state, &mut self.app, None);
+        }
+        self.controls.modifiers = PLAIN;
+    }
+
+    fn click(&mut self, id: &str) {
+        let theme = crate::theme_ext::build_ide_theme();
+        let tree = crate::workspace::build_editor_ui_tree(&theme, &mut self.app, &self.state, 1280.0, 800.0);
+        let rect = crate::workspace::find_rect(&tree, id).unwrap_or_else(|| panic!("missing {id}"));
+        let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
+        assert_eq!(crate::controls_ctx::hover_name(&tree, x, y), id);
+        self.controls.handle_cursor_moved(x, y, Some(&tree), &mut self.state, &mut self.app);
+        for event in [ElementState::Pressed, ElementState::Released] {
+            self.controls.handle_mouse_button(MouseButton::Left, event, &tree, &mut self.state, &mut self.app, None);
+        }
+    }
+
+    fn ime(&mut self, event: Ime) {
+        self.state.route_native_ime(&mut self.app, event);
+    }
+
+    fn exit(&mut self) {
+        scene_leave::request(scene_leave::Action::Exit, &mut self.state, &mut self.app, None);
+    }
+}
+
+fn model_reply(editor: &mut Editor, tool: &str, answer: &str) -> serde_json::Value {
+    use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener, time::{Duration, Instant}};
+    let server = TcpListener::bind("127.0.0.1:0").unwrap();
+    server.set_nonblocking(true).unwrap();
+    let url = format!("http://{}/v1", server.local_addr().unwrap());
+    editor.state.agent_ui.code.model = Some(me_agent::code_chat::Config::new(&url, "mock").unwrap());
+    editor.click(tool);
+    assert!(!editor.state.agent_busy());
+    editor.click("AgentSendBtn");
+    assert!(editor.state.agent_busy(), "{}", editor.state.agent_ui.status);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    let mut stream = loop {
+        if let Ok((stream, _)) = server.accept() { break stream; }
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+    let mut reader = BufReader::new(&mut stream);
+    let mut length = 0;
+    for line in reader.by_ref().lines() {
+        let line = line.unwrap().to_ascii_lowercase();
+        if line.is_empty() { break; }
+        assert!(!line.starts_with("authorization:"));
+        if let Some(n) = line.strip_prefix("content-length:") { length = n.trim().parse().unwrap(); }
+    }
+    let mut request = vec![0; length];
+    reader.read_exact(&mut request).unwrap();
+    let body = serde_json::json!({"choices":[{"message":{"content":answer}}]}).to_string();
+    write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+    while editor.state.agent_busy() {
+        assert!(Instant::now() < deadline);
+        editor.state.step_agent_if_running(&mut editor.app, None);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    serde_json::from_slice(&request).unwrap()
+}
+
+#[test]
+fn model_suggestion_uses_the_attached_cursor_and_needs_explicit_acceptance() {
+    let mut editor = Editor::new();
+    let path = editor.open("suggest.ts", "const speed = ");
+    editor.key(KeyCode::End, CTRL);
+    editor.key(KeyCode::KeyI, CTRL);
+    let answer = "\x60\x60\x60ts\nctx.time.elapsed;\n\x60\x60\x60";
+    let request = model_reply(&mut editor, "AgentSuggest", answer);
+    let input: serde_json::Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
+    assert_eq!(input["prefix"], "const speed = ");
+    assert_eq!(input["suffix"], "");
+    let tree = crate::workspace::build_editor_ui_tree(&crate::theme_ext::build_ide_theme(), &mut editor.app, &editor.state, 1280.0, 800.0);
+    assert!(crate::workspace::find_rect(&tree, "CodeSuggestion").is_some(), "{}", editor.state.agent_ui.status);
+    editor.key(KeyCode::Escape, PLAIN);
+    assert!(editor.state.code.items.is_empty());
+    assert!(!editor.document().dirty());
+    model_reply(&mut editor, "AgentReview", answer);
+    assert!(editor.state.agent_ui.code.preview.is_none());
+    assert!(editor.state.code.items.is_empty());
+    model_reply(&mut editor, "AgentSuggest", answer);
+    editor.key(KeyCode::Tab, PLAIN);
+    assert_eq!(editor.document().buffer.text, "const speed = ctx.time.elapsed;");
+    assert_eq!(fs::read_to_string(path).unwrap(), "const speed = ");
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert!(!editor.document().dirty());
+}
+
+#[test]
+fn copilot_keyboard_and_buttons_preview_then_apply_without_writing_the_file() {
+    let mut editor = Editor::new();
+    let before = "const n = 1;   \n";
+    let path = editor.open("review.js", before);
+    editor.key(KeyCode::KeyI, CTRL);
+    assert_eq!(editor.state.focused_input, FocusedInput::AgentPrompt);
+    assert!(editor.state.dock.is_tab_active("copilot"));
+    editor.text("replace draft");
+    editor.key(KeyCode::KeyA, CTRL);
+    editor.text("检查空格");
+    assert_eq!(editor.state.agent_draft, "检查空格");
+    editor.click("AgentReview");
+    editor.key(KeyCode::Enter, PLAIN);
+    assert!(editor.state.agent_ui.code.preview.is_none());
+    assert!(editor.state.agent.sessions.active().turns.last().unwrap().content.contains("trailing"));
+    editor.click("AgentFix");
+    editor.click("AgentSendBtn");
+    let id = editor.state.agent_ui.code.preview.as_ref().unwrap().id.clone();
+    assert_eq!(editor.document().buffer.text, before);
+    editor.click(&format!("AgentCodeApply_{id}"));
+    assert_eq!(editor.document().buffer.text, "const n = 1;\n");
+    assert_eq!(fs::read_to_string(path).unwrap(), before);
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert_eq!(editor.document().buffer.text, before);
+    assert!(!editor.document().dirty());
+}
+
+#[test]
+fn snippet_and_paste_respect_crlf_and_the_size_limit() {
+    let mut editor = Editor::new();
+    editor.open("hooks.ts", "export default {\r\n  onUp\r\n};");
+    editor.key(KeyCode::ArrowDown, PLAIN);
+    editor.key(KeyCode::End, PLAIN);
+    editor.key(KeyCode::Space, CTRL);
+    editor.key(KeyCode::Tab, PLAIN);
+    let text = &editor.document().buffer.text;
+    assert!(text.contains("onUpdate(ctx, dt) {\r\n    \r\n  }"));
+    assert_eq!(editor.document().buffer.position(), (2, 4));
+    let before = text.clone();
+    super::insert(&mut editor.state, &"x".repeat(super::file::MAX_BYTES));
+    assert_eq!(editor.document().buffer.text, before);
+    assert_eq!(editor.state.code.status, super::file::TOO_LARGE);
+}
+
+#[test]
+fn focused_keyboard_and_ime_save_the_script_and_keep_scene_dirty() {
+    let mut editor = Editor::new();
+    let scene = editor.state.active_scene_path.clone().unwrap();
+    let scene_bytes = fs::read(&scene).unwrap();
+    editor.state.spawn_gameobject("empty", None, &mut editor.app);
+    let history = editor.app.world.resource::<TransactionLog>().undo_len();
+    let path = editor.open("input.js", b"\xef\xbb\xbf// text\r\n");
+
+    editor.click("CodeBody");
+    assert_eq!(editor.state.focus_panel, FocusPanel::CodeEditor);
+    assert_eq!(editor.state.focused_input, FocusedInput::CodeEditor);
+    editor.key(KeyCode::End, CTRL);
+    editor.route(Some(KeyCode::KeyX), PLAIN, Some("x"));
+    editor.state.game_window_focus(&mut editor.app, true);
+    editor.state.sync_replay_ime(&mut editor.app);
+    editor.ime(Ime::Preedit("zhong".into(), Some((0, 5))));
+    assert_eq!(editor.state.ime_preedit, "zhong");
+    assert_eq!(editor.document().buffer.text, "// text\r\nx");
+    editor.ime(Ime::Commit("中🙂".into()));
+    assert!(editor.state.ime_preedit.is_empty());
+    assert_eq!(editor.document().buffer.text, "// text\r\nx中🙂");
+
+    editor.key(KeyCode::KeyS, CTRL);
+    assert_eq!(fs::read(&path).unwrap(), "\u{feff}// text\r\nx中🙂".as_bytes(), "{}", editor.state.code.status);
+    assert!(!editor.document().dirty());
+    assert!(editor.state.scene_dirty);
+    assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), history);
+    assert_eq!(fs::read(scene).unwrap(), scene_bytes);
+}
+
+#[test]
+fn tab_clicks_and_shortcuts_route_completion_and_definition_to_active_document() {
+    let mut editor = Editor::new();
+    let first = editor.open("first.ts", "ctx.input.isActionP");
+    let second = editor.open("second.ts", "const speed = 2;\nspeed;\nctx.time.el");
+
+    editor.click("CodeTab_0");
+    assert_eq!(editor.document().path, first);
+    editor.key(KeyCode::End, CTRL);
+    editor.key(KeyCode::Space, CTRL);
+    assert_eq!(editor.state.code.items.first().unwrap().label, "isActionPressed");
+    editor.key(KeyCode::Tab, PLAIN);
+    assert_eq!(editor.document().buffer.text, "ctx.input.isActionPressed()");
+    assert_eq!(editor.document().buffer.caret, "ctx.input.isActionPressed(".len());
+
+    editor.key(KeyCode::Tab, CTRL);
+    assert_eq!(editor.document().path, second);
+    editor.key(KeyCode::End, CTRL);
+    editor.key(KeyCode::Space, CTRL);
+    assert_eq!(editor.state.code.items.first().unwrap().label, "elapsed");
+    editor.key(KeyCode::Enter, PLAIN);
+    assert_eq!(editor.document().buffer.text, "const speed = 2;\nspeed;\nctx.time.elapsed");
+    editor.key(KeyCode::Home, CTRL);
+    editor.key(KeyCode::ArrowDown, PLAIN);
+    editor.key(KeyCode::ArrowRight, PLAIN);
+    editor.key(KeyCode::F12, PLAIN);
+    assert_eq!(editor.document().buffer.position(), (0, "const ".len()));
+}
+
+#[test]
+fn replace_undo_and_close_keep_unpublished_changes_until_discard_is_confirmed() {
+    let mut editor = Editor::new();
+    let path = editor.open("replace.js", "let value = 1;\nvalue;\n");
+    editor.key(KeyCode::KeyH, CTRL);
+    assert!(matches!(editor.state.code.field, Field::Replace));
+    editor.text("speed");
+    editor.click("CodeFindInput");
+    editor.text("value");
+    editor.key(KeyCode::Enter, PLAIN);
+    assert_eq!(editor.document().buffer.selected(), "value");
+    editor.click("CodeReplaceAll");
+    assert_eq!(editor.document().buffer.text, "let speed = 1;\nspeed;\n");
+    assert_eq!(editor.state.code.status, "2 replaced");
+
+    editor.click("CodeBody");
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert_eq!(editor.document().buffer.text, "let value = 1;\nvalue;\n");
+    assert!(!editor.document().dirty());
+    editor.key(KeyCode::KeyY, CTRL);
+    assert!(editor.document().dirty());
+    editor.key(KeyCode::KeyW, CTRL);
+    assert!(editor.state.code.close && editor.state.code.docs.len() == 1);
+    editor.key(KeyCode::Escape, PLAIN);
+    assert!(!editor.state.code.close && editor.document().dirty());
+
+    editor.exit();
+    assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
+    assert_eq!(scene_leave::title(&editor.state), "Unsaved Code");
+    assert!(editor.state.window_action.is_none());
+    editor.key(KeyCode::Escape, PLAIN);
+    assert_eq!(editor.state.active_modal, ActiveModal::None);
+    assert!(editor.document().dirty());
+    assert!(editor.state.window_action.is_none());
+
+    editor.exit();
+    editor.click("SceneLeaveDiscard");
+    assert_eq!(editor.state.window_action.take(), Some(WindowAction::CloseConfirmed));
+    assert_eq!(fs::read_to_string(path).unwrap(), "let value = 1;\nvalue;\n");
+}

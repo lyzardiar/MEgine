@@ -48,6 +48,7 @@ impl EditorInputController {
         if crate::particle_preview::input::scroll(&mut state.particle_preview, tree, self.cursor_px, scroll) { return; }
         if let Some(tree) = tree {
             let horizontal = match delta { MouseScrollDelta::LineDelta(x, _) => x, MouseScrollDelta::PixelDelta(p) => p.x as f32 / 36.0 };
+            if crate::code_editor::wheel(state, tree, self.cursor_px, horizontal, scroll, self.modifiers.shift_key()) { return; }
             if crate::gpu_profiler_ui::scroll(state, tree, self.cursor_px, [horizontal, scroll]) { return; }
             if crate::inspector_particle_3d::scroll(state, self.cursor_px, scroll) { return; }
             if crate::inspector_components::physics_3d::scroll(state, tree, self.cursor_px, scroll) || crate::inspector_particle_2d::scroll(state, tree, self.cursor_px, scroll) || crate::physics_2d::scroll(state, app, tree, self.cursor_px, scroll) { return; }

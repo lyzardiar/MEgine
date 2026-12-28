@@ -357,6 +357,7 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item("DockAdd_audio_mixer", Some(ic::MUSIC), "Audio Mixer", ""),
         item("DockAdd_timeline", Some(ic::HISTORY), "Timeline", ""),
         item("DockAdd_animator", Some(ic::GIT_BRANCH), "Animator", ""),
+        item("DockAdd_code_editor", Some(ic::FILE_CODE_2), "Code Editor", ""),
         item("DockAdd_copilot", Some(ic::SPARKLES), "AI Chat", ""),
     ];
     let mut entries = vec![

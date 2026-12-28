@@ -1,4 +1,4 @@
-//! The native chat uses the local planner and asks before applying scene mutations.
+//! Local scene tools and optional code chat share the same native conversation.
 
 use super::EditorState;
 use me_agent::{AgentHost, AgentMode, AgentRunState, StepOutcome};
@@ -17,6 +17,7 @@ pub(crate) enum ChatErase {
 
 #[derive(Default)]
 pub(crate) struct AgentUi {
+    pub(crate) code: crate::code_editor::assistant::Chat,
     pub(crate) approval: Option<Approval>,
     pub(crate) status: String,
     pub(crate) session_page: usize,
@@ -116,6 +117,7 @@ impl EditorState {
         self.agent.sessions = sessions;
         self.agent_draft.clear();
         self.agent_ui.drafts.clear();
+        self.agent_ui.code = Default::default();
         self.agent_ui.history_page = 0;
         self.agent_ui.session_page = 0;
         self.agent_ui.attachment_page = 0;
@@ -132,10 +134,10 @@ impl EditorState {
         }
     }
 
-    pub(crate) fn agent_busy(&self) -> bool { self.agent.run_state == AgentRunState::Running }
+    pub(crate) fn agent_busy(&self) -> bool { self.agent.run_state == AgentRunState::Running || self.agent_ui.code.request.is_some() }
 
     pub(crate) fn send_agent_draft(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if self.submit_agent_prompt(self.agent_draft.clone(), app, renderer) { self.agent_draft.clear(); }
+        if self.submit_agent_prompt(self.agent_draft.clone(), app, renderer) { self.agent_draft.clear(); self.agent_ui.code.select_draft = false; }
     }
 
     pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
@@ -147,6 +149,11 @@ impl EditorState {
         if self.agent_busy() {
             self.agent_ui.status = "Finish or stop the current request. Your draft is still here.".into();
             return false;
+        }
+        if let Some(result) = crate::code_editor::assistant::submit(self, &prompt) {
+            if let Err(error) = result { self.agent_ui.status = error; return false; }
+            self.persist_chat_history();
+            return true;
         }
         let before = checkpoint(app);
         let mut host = AgentHost { app, renderer };
@@ -177,7 +184,8 @@ impl EditorState {
 
     pub(crate) fn cancel_agent(&mut self, reason: &str) {
         if !self.agent_busy() { return; }
-        self.agent.cancel_run();
+        let reason = if self.agent_ui.code.request.take().is_some() { "Model request stopped." }
+            else { self.agent.cancel_run(); reason };
         self.agent_ui.approval = None;
         self.agent_ui.status = reason.into();
         self.agent.sessions.active_mut().push_turn(me_agent::TurnRole::System, reason, Vec::new(), None);
@@ -210,6 +218,7 @@ impl EditorState {
             self.cancel_agent("Stopped while Play is active.");
             return StepOutcome::Cancelled;
         }
+        if self.agent_ui.code.request.is_some() { return crate::code_editor::assistant::poll(self); }
         let before = checkpoint(app);
         let mut host = AgentHost { app, renderer };
         let outcome = self.agent.step_once(&self.agent_kernel, &mut host);
@@ -235,6 +244,7 @@ impl EditorState {
         } else {
             self.agent.sessions.new_session("mengine/local-agent").mode = AgentMode::Ask;
         }
+        self.agent_ui.code = Default::default();
         self.agent_ui.drafts.insert(old, std::mem::take(&mut self.agent_draft));
         self.agent_draft = self.agent_ui.drafts.remove(&self.agent.sessions.active_id).unwrap_or_default();
         self.agent_ui.history_page = 0;

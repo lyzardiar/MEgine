@@ -293,6 +293,12 @@ pub(crate) fn open_diagnostic(state: &mut EditorState, loc: &me_script::SourceLo
 
 pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     match id {
+        "AssetOpenScriptCodeBtn" => {
+            if let Some(path) = state.selected_asset.clone().filter(|path| is_script(path))
+                && super::script::creator_source::lookup(state, &state.rel_path(&path)).is_none() {
+                crate::code_editor::open(state, &path);
+            }
+        }
         "AssetFindTypeScript" | "AssetEditTypeScript" | "AssetCopyTypeScript" | "AssetOpenScriptExternalBtn" | "AssetReloadSchemaBtn" => {
             let Some(path) = state.selected_asset.as_ref().filter(|p| is_script(p)).map(|p| state.rel_path(p)) else { return true };
             if id == "AssetFindTypeScript" {
@@ -315,13 +321,18 @@ pub(crate) fn asset_command(state: &mut EditorState, app: &mut App, id: &str) ->
                 if !state.is_playing { open_picker(state, app, Picker::Add, "ScriptAddMenu", entity, 0, None); }
             }
         }
-        "ScriptCtx_Locate" | "ScriptCtx_OpenExt" | "ScriptCtx_EditTs" => {
+        "ScriptCtx_Locate" | "ScriptCtx_OpenCode" | "ScriptCtx_OpenExt" | "ScriptCtx_EditTs" => {
             if let Some((entity, id_slot)) = state.script_ui.context
                 && let Some(slot) = app.world.get::<ScriptComponents>(entity).and_then(|scripts| scripts.slots.iter().find(|slot| slot.slot_id == id_slot))
             {
                 if id == "ScriptCtx_EditTs" { creator_slot_action(state, slot, false); }
                 else if let Some(path) = slot_path(state, slot) {
                     if id == "ScriptCtx_Locate" { locate(state, &path); }
+                    else if id == "ScriptCtx_OpenCode" {
+                        if super::script::creator_source::lookup(state, &path).is_none() && let Some(path) = safe_asset(state, &path) {
+                            crate::code_editor::open(state, &path);
+                        }
+                    }
                     else if !super::script::creator_source::act(state, &path, false) { open_external(state, &path); }
                 }
             }

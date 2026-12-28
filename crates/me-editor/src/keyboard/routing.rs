@@ -135,6 +135,11 @@ impl EditorInputController {
         let ctrl = self.modifiers.control_key();
         let shift = self.modifiers.shift_key();
         let alt = self.modifiers.alt_key();
+        if pressed && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None && !state.game_capture_owned()
+            && crate::code_editor::key(state, input, self.modifiers) {
+            if let Some(code) = code { self.editor_shortcut_keys.insert(code); }
+            return;
+        }
         if pressed && state.open_menu == OpenMenu::None && state.active_modal == ActiveModal::None
             && crate::inspector_2d::text_edit::key(state, app, input, self.modifiers) { return; }
         if pressed && !repeat && alt && !ctrl && !shift && !self.modifiers.super_key()
@@ -532,6 +537,7 @@ impl EditorInputController {
                 }
                 Some(KeyCode::Backspace) => {
                     match state.focused_input {
+                        FocusedInput::CodeEditor => {}
                         FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); hierarchy_search::reset_scroll(state); }
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
