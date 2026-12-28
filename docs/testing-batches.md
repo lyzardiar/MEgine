@@ -6,18 +6,19 @@
 
 ## 2026-12-28　Godot TPS 竞技场与 Windows 联机
 
-`hub_32826711`，主仓基线 `8edf996e`，鼠标输入 `60c7290d`、桌面局域网接口 `976637b2`、Demo 引用 `ab14ab06`。子仓 `demos` 的场景和对局为 `340bbd3c`，打包脚本为 `ea75e944`。本机证据位于 `tmp/docs-artifacts/hub_32826711/tps-arena/`。
+`hub_32826711`，主仓基线 `8edf996e`，鼠标输入 `60c7290d`、桌面局域网接口 `976637b2`、Demo 引用 `ab14ab06`。子仓 `demos` 的场景和对局为 `340bbd3c`，打包脚本为 `ea75e944`。TypeScript 迁移为子仓 `7769eda3`、主仓 `277719cb`。原版证据位于 `tmp/docs-artifacts/hub_32826711/tps-arena/`，TS 版位于同级 `tps-ts/`。
 
 | 范围 | 验证结果 | 证据文件 |
 | --- | --- | --- |
-| 场景与脚本 | `npm --prefix demos/godot-tps-demo test` 通过。9 个出生点连通，新增区域 26 项资源引用均有效。11 个动画状态通过，对局测试 19/19，覆盖 1 和 8 台机器人、掩体和命中、鼠标视角、40 杀与 4 种限时、断线补位和战绩同步。 | `map/arena-map-check.json`、`simulation/npm-verified.log` |
+| 场景与 TypeScript | 在 Demo 目录执行 `npm ci` 和 `npm test`。严格类型检查、3 个场景绑定、2 个运行时依赖、9 个出生点连通性和 11 个动画状态均通过。22/22 项测试覆盖菜单开局、叉车、无联机接口、1 和 8 台机器人、掩体和命中、鼠标视角、40 杀、4 种限时、四人房间及战绩同步。 | `../tps-ts/npm-verified.log`、`../tps-ts/assets/verification.log` |
+| TS 原生加载 | Windows Player 加载 5 个模块。对比 Player 缓存与 Node 去除类型后的脚本，忽略空白后逐行一致。用这 5 份缓存重放同一组测试，22/22 通过。当前引擎可能把前缀 `!!` 误读为非空断言，Demo 使用显式布尔判断。 | `../tps-ts/runtime-diff-verified.json`、`../tps-ts/cache-replay.log` |
 | 桌面输入和传输 | `me-script` 6/6、`me-platform` 1/1、`me-player` 1/1。覆盖锁定期间的鼠标相对位移、按钮和失焦、回环收发、满房、异常帧和 QuickJS 解析连接编号后回传。 | `build/script-peer-fix.stdout.log`、`build/platform-input-test.stdout.log`、`build/player-peer-fix.stdout.log` |
 | Windows 四开 | 调整切窗回锁位置前的 Release 版在同一台机器上启动 4 个进程，房主与第 4 位玩家均显示同一份 4/4 名单，3 条 TCP 回环连接已建立。 | `build/four-live-tcp.json`、`build/four-live-host-frames/frame-0003.png`、`build/four-live-client3-frames/frame-0002.png` |
-| Windows 发布包 | 启用 `lan` 的 x64 Release 构建和打包成功，切窗回锁修改后输入用例复测通过。ZIP 解压成功，589 份模型均带导入元数据，EXE、运行库、清单和控制脚本哈希与本机交付目录一致。 | `build/release-center-fix.stderr.log`、`build/player-center-fix.stdout.log`、`build/official-build.stdout.log`、`build/official-integrity.json` |
-| Windows 双开 | 正式包双开完成 1 分钟对局。客机左键开火，房主显示重生倒计时，双方按击杀排名一致，客机 1 杀、房主 1 死。两个进程退出码均为 0。 | `build/final-client-frames/frame-0004.png`、`build/final-host-frames/frame-0005.png`，结算为同目录各自下一帧。 |
-| 解压版单机和鼠标 | 从 ZIP 解压目录启动，复核同款换色机器人、受击扣血、右键精瞄和左键开火。移动鼠标控制视角，失焦释放，恢复焦点后重新锁定到客户区中心。正式包 149 个新增 Canvas 节点的菜单、输入、排名和再战模拟检查通过。 | `build/final-solo-frames/frame-0004.png`、`frame-0007.png`、`frame-0008.png`、`build/final-pointer.json`、`check-hud-release.log` |
+| Windows 发布包 | TS 版复用启用 `lan` 的 x64 Release Player。ZIP 解压后 1,409 个文件与交付目录逐个哈希一致，589 份模型均带元数据。包内包含 5 份 `.ts` 与对应 `.ts.meta`，不含手写 JS、SDK 声明或开发工具。新旧包 1,397 个文件相同，只有脚本、元数据和两份场景文件变化。 | `../tps-ts/native/candidate-v2-integrity.json`、`../tps-ts/archive-diff.json` |
+| Windows 双开 | 从 TS 版 ZIP 解压目录启动两个进程。双方通过 `127.0.0.1:39841` 连接，完成 1 分钟对局。客机左键开火，双方排名一致，客机 1 杀 0 死、房主 0 杀 1 死。两个进程均正常退出。 | `../tps-ts/native/retest/` 下的 `room-tcp.json`、`room-exits.json`、`client-frames/frame-0008.png`、`host-frames/frame-0005.png` |
+| 解压版单机和鼠标 | TS 版实测开局可见同款换色机器人，右键精瞄正常，单独左右移动鼠标可改变准星指向。原版已测失焦释放、恢复焦点后锁定到客户区中心，以及 149 个新增 Canvas 节点的菜单、输入、排名和再战。 | `../tps-ts/native/retest/robot-turn.log`、`robot-turn-frames/frame-0002.png` 至 `frame-0004.png`、`final-solo-frames/frame-0004.png`。原版见 `build/final-pointer.json`、`check-hud-release.log` |
 
-待测范围包括跨物理机局域网、防火墙和多网卡环境，以及四人完整对局。40 杀与 3、5、10 分钟结算已通过脚本模拟。
+待测范围包括跨物理机局域网、防火墙和多网卡环境、原生四人完整对局，以及 TS 版在编辑器中的手工 Play。40 杀与 3、5、10 分钟结算已通过脚本模拟。
 
 <a id="editor-code-chat"></a>
 
