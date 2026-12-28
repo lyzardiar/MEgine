@@ -2,15 +2,11 @@
 
 use crate::animation_2d::AnimationRuntime2D;
 use crate::{AnimationPlayer2D, CanvasGroup, SerializedAnimationPlayer2D};
-#[cfg(test)]
-use crate::AnimationTarget2D;
 pub use crate::canvas_group::SerializedCanvasGroup;
 use crate::{UiMask, UiOutline, UiShadow, UiTextLinks, UiTextOverflow};
 use crate::canvas::{CanvasScaler, RectTransform, UiButton, UiCanvas, UiImage, UiText};
 use crate::{RectMask2D, RuntimeCanvasEntityBinding, ScrollRect, UiDropdown, UiInputField, UiNavigation, UiSlider, UiToggle};
 use crate::record_keys::{assign_document_ids, record_id};
-#[cfg(test)]
-use crate::record_keys::SceneRecordId;
 pub use crate::canvas::SerializedUiCanvas;
 use crate::{AspectRatioFitter, ContentSizeFitter, UiLayoutElement, UiLayoutGroup};
 pub use crate::canvas_controls::{SerializedScrollRect, SerializedUiInputField};
@@ -25,82 +21,47 @@ use me_physics::{AreaDirectionalForce2D, BuoyancyEffector2D, OneWayPlatform2D, C
 use me_render::{Camera3D, DirectionalLight, LineRenderer2D, MeshRenderer, PointLight, SpriteRenderer};
 use me_render::sprite_skin::{SharedSpriteSkeleton2D, SpriteSkin2D};
 use me_script::model::{ScriptComponents, ScriptSlot};
-#[cfg(test)]
-use me_script::model::ScriptEntityRef;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 #[cfg(test)]
 use std::path::Path;
 
-mod binary;
+pub mod binary;
 mod canvas_renderer;
 pub use canvas_renderer::CanvasRendererSettings;
 mod error;
 pub use error::SceneFormatError;
 pub(crate) use error::particle_record_errors;
-mod physics_material;
+pub mod physics_material;
 pub use physics_material::PhysicsMaterial2DPaths;
 mod legacy_animation;
 pub use legacy_animation::{SerializedAnimatorController, SerializedTimelinePlayer, start_scene_timelines};
 mod ron_io;
 pub use ron_io::{
     decode_scene_ron, load_scene_ron, load_scene_ron_bytes_with_diagnostics,
-    load_scene_ron_with_diagnostics, prepare_scene_ron_save, save_scene_ron,
+    load_scene_ron_with_diagnostics, prepare_scene_ron_canonical, prepare_scene_ron_save,
+    resolve_and_backfill_scene_ron, save_scene_ron,
 };
 #[cfg(test)]
-mod buoyancy_effector_archive_tests;
+pub(crate) use ron_io::{fixture_ron_bytes_as_current, load_fixture_ron_as_current};
 pub use crate::audio::{SerializedAudioListener, SerializedAudioSource};
-#[cfg(test)]
-mod audio_tests;
-#[cfg(test)]
-mod edge_collider_archive_tests;
-#[cfg(test)]
-mod line_renderer_archive_tests;
 pub use crate::skinning_3d::SerializedSkinnedMesh3D;
 pub(crate) mod camera_follow;
 pub(crate) mod camera_stack;
-#[cfg(test)]
-mod render_texture_tests;
 pub(crate) mod lod_group;
 pub(crate) mod composite_2d;
 pub use composite_2d::SerializedCompositeMember2D;
-#[cfg(test)]
-mod composite_archive_tests;
 pub use lod_group::{SerializedLodGroup, SerializedLodLevel, SerializedLodMemberRef};
-#[cfg(test)]
-mod lod_archive_tests;
 pub(crate) mod virtual_camera;
 pub use virtual_camera::SerializedVirtualCameraRig2D;
 pub use camera_stack::{SerializedCameraStack2D, SerializedCameraStackOverlay2D};
-#[cfg(test)]
-mod camera_stack_tests;
 mod canvas_bindings;
 mod virtual_list;
-#[cfg(test)]
-mod virtual_list_tests;
 mod drag_drop;
-#[cfg(test)]
-mod drag_drop_tests;
 pub(crate) mod font;
-#[cfg(test)]
-mod font_tests;
-mod legacy;
-pub(crate) use legacy::encode_ppw_v70;
 mod joints_2d;
 mod joints_3d;
-#[cfg(test)]
-mod joints_3d_tests;
-#[cfg(test)]
-mod camera_follow_tests;
-#[cfg(test)]
-mod image_fill_tests;
-#[cfg(test)]
-mod image_alpha_tests;
-#[cfg(test)]
-mod image_linear_gradient_tests;
-#[cfg(test)]
-mod joints_2d_tests;
 pub use joints_2d::{SerializedFixedJoint2D, SerializedHingeJoint2D};
 pub(crate) mod relative_joint_2d;
 pub use relative_joint_2d::{RelativeJointNumericField, SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D};
@@ -111,88 +72,31 @@ mod tilemap;
 mod canvas_group;
 mod spawn;
 mod prefab_edit;
-pub(crate) use prefab_edit::{capture_document_record, apply_record_patch, prepare_map_patch};
+pub use prefab_edit::{apply_record_patch, capture_document_record};
+pub(crate) use prefab_edit::prepare_map_patch;
 mod sprite_skin_2d;
 pub(crate) mod sprite_ik;
-#[cfg(test)]
-mod sprite_ik_tests;
 pub use sprite_ik::{SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
-#[cfg(test)]
-mod sprite_mask_tests;
-#[cfg(test)]
-mod sprite_skin_2d_tests;
 mod upgrade;
 pub use sprite_skin_2d::SerializedSpriteSkin2D;
 pub use me_render::SpriteShape2D as SerializedSpriteShape2D;
 pub(crate) use spawn::spawn_prepared_records;
 pub(crate) use spawn::{prepare_spawn_records, resolve_record_bindings, spawn_record, spawn_record_with_id, spawn_records};
-pub(crate) use upgrade::scene_for_save;
-use upgrade::upgrade_scene_with_diagnostics;
-#[cfg(test)]
-mod canvas_group_tests;
-#[cfg(test)]
-mod canvas_effects_tests;
-#[cfg(test)]
-mod canvas_mask_tests;
-#[cfg(test)]
-mod canvas_text_links_tests;
-#[cfg(test)]
-mod canvas_inline_sprites_tests;
-#[cfg(test)]
-mod tilemap_tests;
-pub(crate) use binary::SCENE_BIN_MAGIC;
+pub use canvas_bindings::upgrade_legacy_button;
+pub use upgrade::{normalize_current_scene_with_diagnostics, scene_for_save};
+
+pub fn mark_legacy_prefab_schema(link: &mut crate::SerializedPrefabLink, schema: u32) {
+    crate::prefab_diff::legacy::mark(link, schema);
+}
+pub use binary::SCENE_BIN_MAGIC;
 pub use binary::decode_scene_bin;
 pub use binary::{BinaryPreviewNode, read_binary_scene_preview};
-pub use binary::{encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
-#[cfg(test)]
-mod control_tests;
-#[cfg(test)]
-mod standard_control_tests;
-#[cfg(test)]
-mod scrollbar_archive_tests;
-#[cfg(test)]
-mod aspect_ratio_archive_tests;
+pub use binary::{backfill_scene_bin, encode_scene_bin, load_scene_bin, load_scene_bin_bytes_with_diagnostics, load_scene_bin_with_diagnostics, save_scene_bin};
 mod scripts;
 mod lighting_2d;
-#[cfg(test)]
-mod lighting_2d_tests;
-#[cfg(test)]
-mod particle_2d_tests;
-#[cfg(test)]
-mod particle_3d_tests;
-#[cfg(test)]
-mod particle_subemitter_tests;
-#[cfg(test)]
-mod prefab_instance_tests;
-#[cfg(test)]
-mod layout_tests;
-#[cfg(test)]
-mod content_fit_tests;
-#[cfg(test)]
-mod navigation_tests;
-#[cfg(test)]
-mod physics_tests;
 pub(crate) mod one_way;
 #[cfg(test)]
 mod one_way_tests;
-#[cfg(test)]
-mod area_force_archive_tests;
-#[cfg(test)]
-mod surface_effector_archive_tests;
-#[cfg(test)]
-mod constant_force_archive_tests;
-#[cfg(test)]
-mod sprite_shape_2d_tests;
-#[cfg(test)]
-mod sprite_adaptive_archive_tests;
-#[cfg(test)]
-mod polygon_collider_tests;
-#[cfg(test)]
-mod physics_3d_tests;
-#[cfg(test)]
-mod script_tests;
-#[cfg(test)]
-mod tests;
 
 pub use me_render::{Camera3D as SerializedCamera3D, SerializedCameraFollow2D};
 use me_vfx::{reset_particle_simulation_2d, reset_particle_simulation_3d};
@@ -550,9 +454,24 @@ pub struct SceneAsset {
 }
 
 /// Diagnostics for one archive read, keyed by the authored entity ID.
-#[derive(Default)]
 pub struct SceneLoadDiagnostics {
+    pub source_schema_version: u32,
     pub relative_joint_normalization: HashMap<u64, Vec<RelativeJointNumericField>>,
+}
+
+impl Default for SceneLoadDiagnostics {
+    fn default() -> Self {
+        Self {
+            source_schema_version: SCENE_SCHEMA_VERSION,
+            relative_joint_normalization: HashMap::new(),
+        }
+    }
+}
+
+impl SceneLoadDiagnostics {
+    pub fn upgraded_from_legacy(&self) -> bool {
+        self.source_schema_version < SCENE_SCHEMA_VERSION
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -661,7 +580,7 @@ pub(crate) fn authored_scene_entity(world: &World, entity: Entity) -> bool {
     world.get::<LocalTransform>(entity).is_some() && world.get::<crate::TransientSceneEntity>(entity).is_none()
 }
 
-pub(crate) fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
+pub fn capture_entity_record(world: &mut World, entity: Entity) -> Option<EntityRecord> {
     let mut query = world.query_filtered::<SceneRecordData, Without<crate::TransientSceneEntity>>();
     let row = query.get(world, entity).ok()?;
     // Delete transactions retain the raw parent handle so Undo can rebind a removed hierarchy.
@@ -972,9 +891,4 @@ pub fn instantiate_prefab_with_map(world: &mut World, prefab: &PrefabAsset, root
         }
     }
     map
-}
-
-#[cfg(test)]
-fn upgrade_scene(scene: SceneAsset) -> Result<SceneAsset, SceneFormatError> {
-    upgrade_scene_with_diagnostics(scene, &mut SceneLoadDiagnostics::default())
 }

@@ -40,13 +40,8 @@ mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
 mod environment_settings;
-pub use environment_settings::project_scene_environment;
+pub use environment_settings::{normalized_background_intensity, project_scene_environment};
 pub mod format;
-pub mod legacy_camera;
-pub mod legacy_directional_light;
-pub mod legacy_environment;
-#[cfg(not(target_arch = "wasm32"))]
-pub mod legacy_pbr;
 pub mod play_snapshot;
 pub use play_snapshot::{BaseEntityRecord, PlayWorldSnapshot};
 pub mod mesh_textures;
@@ -104,7 +99,6 @@ pub mod collider_distance_2d_probe;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod overlap_point_2d_probe;
 pub mod physics_read_2d_replay;
-pub mod edge_collider_2d_probe;
 
 mod raw_image;
 pub use raw_image::{RawImageTexture, UiRawImage};
@@ -123,7 +117,7 @@ pub use canvas_layout::{AspectRatioFitMode, AspectRatioFitter, ContentFitMode, C
 pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX_UI_MASK_DEPTH, RectMask2D, UiMask,
     ScrollMovementType, ScrollRect, ScrollbarAxis, SerializedScrollRect, SerializedUiInputField, SerializedUiScrollbar, UiInputField, UiScrollbar, InputFieldEditStyle};
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
-    SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiSlider, UiToggle, UiToggleGroup,
+    SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiDropdownData, UiSlider, UiToggle, UiToggleGroup,
     normalize_dropdown_item_height, normalize_dropdown_max_visible_items, normalize_dropdown_value, normalize_state_color};
 pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
@@ -143,7 +137,7 @@ pub use format::{
     SerializedRectMask2D, SerializedUiCanvas, SerializedUiImage, SerializedUiMask, SerializedUiText,
 };
 pub use me_ecs::{HierarchyOrder, SiblingIndex, SiblingOrdinal, sibling_sort_key};
-pub use record_keys::{ensure_relative_joint_target_id, scene_record_id};
+pub use record_keys::{ensure_relative_joint_target_id, occupied_document_ids, record_id, scene_record_id};
 mod audio_listener;
 pub use audio_listener::resolve_scene_audio_listener;
 pub use transaction::CanvasComponentEdit;
@@ -216,9 +210,7 @@ impl Plugin for SceneParticlePlugin3D {
 }
 
 pub mod trail_evidence;
-pub mod trail_legacy_evidence;
 pub mod particle_collision_evidence;
-pub mod particle_prewarm_evidence;
 pub mod particle_limit_velocity_evidence;
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;

@@ -89,5 +89,5 @@ impl UiText {
         Ok(())
     }
 
-    pub(crate) fn has_inline_sprite_data(&self) -> bool { self.inline_sprites_enabled || !self.inline_sprite_bindings.is_empty() }
+    pub fn has_inline_sprite_data(&self) -> bool { self.inline_sprites_enabled || !self.inline_sprite_bindings.is_empty() }
 }

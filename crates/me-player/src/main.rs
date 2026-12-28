@@ -81,7 +81,7 @@ use me_render::{
     Camera3D, DirectionalLight, FrameTarget, MeshRenderer, PointLight, RenderPlugin,
 };
 use me_project::{Project, ProjectError, Role, StartupReporter};
-use me_scene::{load_scene_bin, load_scene_ron};
+use me_scene_importer::{load_scene_bin, load_scene_ron};
 use me_scene::animation_2d::AnimationPlugin2D;
 use me_scene::camera_follow_2d::{CameraFollow2DPlugin, begin_play_camera_follow_2d};
 use me_script::ScriptPlugin;

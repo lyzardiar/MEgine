@@ -101,7 +101,7 @@ pub(super) fn password_text_mirrors(records: &[EntityRecord]) -> impl Iterator<I
     })
 }
 
-pub(super) fn upgrade_legacy_button(button: &mut UiButton) {
+pub fn upgrade_legacy_button(button: &mut UiButton) {
     if button.hovered_color == button.normal_color { button.focused_color = button.normal_color; }
 }
 

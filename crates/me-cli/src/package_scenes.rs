@@ -4,7 +4,8 @@ use crate::font_pack::{is_loose_font, reparse};
 use crate::build_cmd::BuildError;
 use crate::navmesh_pack::{NavMeshPack, is_navmesh_payload};
 use me_project::{PROJECT_FILE, Project, ProjectError, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
-use me_scene::{PrefabSourceRegistry, SceneAsset, load_scene_bin, load_scene_ron, materialize_scene_prefabs, save_scene_bin};
+use me_scene::{PrefabSourceRegistry, SceneAsset, materialize_scene_prefabs, save_scene_bin};
+use me_scene_importer::{load_scene_bin, load_scene_ron};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 pub(crate) struct PackageScenes {

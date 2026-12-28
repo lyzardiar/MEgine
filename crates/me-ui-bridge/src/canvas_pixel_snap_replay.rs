@@ -441,7 +441,7 @@ mod tests {
         let textures = me_asset::color_texture::ColorTextureIndex::scan(&root)?;
         for (name, snap) in paths.into_iter().zip([Some(true),Some(true),Some(false),None]) {
             let path = root.join(format!("assets/scenes/{name}.mscene.ron"));
-            let scene = me_scene::format::load_scene_ron(&path)?;
+            let scene = me_scene_importer::format::load_scene_ron(&path)?;
             let flags = scene.entities.iter().filter_map(|row| row.ui_canvas.map(|canvas| canvas.pixel_perfect)).collect::<Vec<_>>();
             assert_eq!(flags, snap.into_iter().collect::<Vec<_>>(), "{name}");
             if let Some(raw) = scene.entities.iter().find_map(|entity| entity.ui_raw_image.as_ref()) {

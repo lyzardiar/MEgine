@@ -456,7 +456,7 @@ impl Options {
         if let Some(report) = &options.particle_2d_prewarm_report {
             let png = options.capture.as_ref().ok_or("--particle-2d-prewarm-report requires --headless-capture")?;
             if me_project::same_absolute_path(report, png) { return Err("PPW report and capture need distinct output paths".into()); }
-            if u64::from(frames.unwrap_or(options.frames)) > me_scene::particle_prewarm_evidence::LAST_FRAME || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some() {
+            if u64::from(frames.unwrap_or(options.frames)) > me_scene_importer::particle_prewarm_evidence::LAST_FRAME || options.event_script.is_some() || !options.clicks.is_empty() || warmup.is_some() || samples.is_some() {
                 return Err("--particle-2d-prewarm-report requires --frames 0 through 7 without input replay or benchmarking".into());
             }
         }

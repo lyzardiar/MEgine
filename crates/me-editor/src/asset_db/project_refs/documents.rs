@@ -3,9 +3,10 @@
 use me_base::AssetGuid;
 use me_scene::{
     PrefabSourceRef,
-    format::{self, EntityRecord, PrefabAsset},
+    format::{EntityRecord, PrefabAsset},
     prefab_variant::{PrefabVariantDocument, PrefabVariantOp},
 };
+use me_scene_importer::format;
 use serde::{Deserialize, Deserializer, de::IgnoredAny};
 
 mod legacy;

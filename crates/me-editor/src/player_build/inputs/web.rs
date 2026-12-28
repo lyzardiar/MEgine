@@ -21,7 +21,7 @@ pub(super) fn capture(snapshot: &mut Snapshot, root: &Path, rows: &[ProjectScene
         project_environment = true;
         let source = snapshot.path().join(scene_path);
         let failure = |detail: String| format!("{}: {detail}", scene_path.display());
-        let mut scene = if binary { me_scene::load_scene_bin(&source) } else { me_scene::load_scene_ron(&source) }
+        let mut scene = if binary { me_scene_importer::load_scene_bin(&source) } else { me_scene_importer::load_scene_ron(&source) }
             .map_err(|error| failure(error.to_string()))?;
         if !binary && scene.entities.iter().any(|record| record.prefab_link.is_some()) {
             if registry.is_none() {

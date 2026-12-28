@@ -2,7 +2,7 @@
 
 use me_app::App;
 use me_render::{ExtractedScene, RenderPipelineAsset, SceneRenderer};
-use me_scene::legacy_pbr::{Material, SceneFile, prepare_legacy_hdr, read_json};
+use me_scene_importer::legacy_pbr::{Material, SceneFile, prepare_legacy_hdr, read_json};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
@@ -78,7 +78,7 @@ pub fn load(app: &mut App, renderer: &mut SceneRenderer, project: &Path, path: &
             }
         }
     }
-    let (settings, _) = me_scene::legacy_environment::scene_environment(environment);
+    let (settings, _) = me_scene_importer::legacy_environment::scene_environment(environment);
     app.world.resource_mut::<ExtractedScene>().env = settings;
     Ok(())
 }
@@ -89,7 +89,7 @@ mod tests {
     use me_asset::{AssetMeta, ImporterKind};
     use me_project::{Project, Role};
     use me_ecs::{LocalTransform, WorldTransform};
-    use me_scene::legacy_pbr::Components;
+    use me_scene_importer::legacy_pbr::Components;
 
     #[test]
     fn legacy_player_uses_project_alias_and_preserves_explicit_pack_layout() {

@@ -253,7 +253,7 @@ mod tests {
     #[test]
     fn overlap_point_2d_replay_uses_native_script_host() {
         let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/physics-2d-overlap-point").canonicalize().unwrap();
-        let scene = crate::format::load_scene_ron(&project.join(SCENE)).unwrap();
+        let scene = crate::format::load_fixture_ron_as_current(&project.join(SCENE)).unwrap();
         let mut app = App::new();
         app.add_plugin(me_physics::PhysicsPlugin);
         app.add_plugin(me_script::ScriptPlugin);

@@ -6,7 +6,7 @@ pub(crate) use me_ecs::SceneRecordId;
 use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue};
 use std::collections::{HashMap, HashSet};
 
-pub(crate) fn record_id(world: &World, entity: Entity) -> u64 {
+pub fn record_id(world: &World, entity: Entity) -> u64 {
     world.get::<SceneRecordId>(entity).map_or(entity.to_bits(), |id| id.0)
 }
 
@@ -35,7 +35,7 @@ fn any_joint(world: &World) -> bool {
 }
 
 /// Return both live document IDs and IDs held by unresolved entity references.
-pub(crate) fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
+pub fn occupied_document_ids(world: &mut World) -> HashSet<u64> {
     let mut occupied = if any_with_component::<SceneRecordId>(world) {
         world.query_filtered::<&SceneRecordId, Without<TransientSceneEntity>>().iter(world).map(|id| id.0).collect()
     } else {

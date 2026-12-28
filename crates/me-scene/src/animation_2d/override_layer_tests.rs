@@ -330,7 +330,7 @@ fn override_layer_interruption_freezes_only_inner_pose_and_lock_preserves_trigge
 fn override_layer_legacy_fixture_f30_hard_cut_matches_muted_layer() {
     let project = repo();
     let fixture = project.join(FIXTURE);
-    let scene = load_scene_ron(&fixture.join("scenes/Animator.mscene.ron")).unwrap();
+    let scene = crate::format::load_fixture_ron_as_current(&fixture.join("scenes/Animator.mscene.ron")).unwrap();
     let mut app = App::new();
     app.add_plugin(AnimationPlugin2D);
     let entities = restore_scene_snapshot(&mut app.world, &scene);

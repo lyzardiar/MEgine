@@ -136,7 +136,7 @@ pub fn run_if_requested(args: &[OsString], run: impl FnOnce(&Path, &Path) -> Res
 fn capsule_overlap_2d_source_fixture() {
     use me_script::{ScriptSessionOptions, begin_play_session, end_play_session};
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/physics-2d-capsule-overlap").canonicalize().unwrap();
-    let scene = crate::format::load_scene_ron(&project.join(SCENE)).unwrap();
+    let scene = crate::format::load_fixture_ron_as_current(&project.join(SCENE)).unwrap();
     let mut app = me_app::App::new();
     app.add_plugin(me_physics::PhysicsPlugin);
     app.add_plugin(me_script::ScriptPlugin);

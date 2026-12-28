@@ -315,7 +315,7 @@ fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<Asset
         return Err(WebBuildError::scene("SceneGuidMismatch", format!("unexpected scene sidecar identity: {}", path.display())));
     }
     let (asset, environment) = if orca {
-        let (asset, settings, hdr) = me_scene::legacy_pbr::import_web(root, &path, &source).map_err(scene_error)?;
+        let (asset, settings, hdr) = me_scene_importer::legacy_pbr::import_web(root, &path, &source).map_err(scene_error)?;
         (asset, Some((settings, hdr)))
     } else {
         (read_scene(root, &path, &source, registry).map_err(scene_error)?, None)

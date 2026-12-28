@@ -725,9 +725,9 @@ fn flipbook_details_truncates_in_painter_order() {
 
 #[test]
 fn prewarm_scene_preview_restarts_scrubs_and_survives_game_play() {
-    let config = me_scene::particle_prewarm_evidence::fixture();
+    let config = me_scene_importer::particle_prewarm_evidence::fixture();
     let (mut state, mut app, _, now) = fixture(config);
-    app.world.resource_mut::<Time>().fixed_dt = me_scene::particle_prewarm_evidence::DT;
+    app.world.resource_mut::<Time>().fixed_dt = me_scene_importer::particle_prewarm_evidence::DT;
     sync(&mut state, &mut app, now);
     let samples = |preview: &ParticlePreview| preview.motion_samples().into_iter().map(|p| (p.ordinal, p.age_ticks)).collect::<Vec<_>>();
     let preview = &mut state.particle_preview;

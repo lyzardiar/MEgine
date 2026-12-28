@@ -124,13 +124,13 @@ fn save(editor: &mut Editor, scene: &Path) -> Result {
     editor.state.active_scene_name = path.file_name().ok_or("missing scene filename")?.to_string_lossy().into_owned();
     let before = editor.snapshot();
     editor.state.save_current_scene(&mut editor.app);
-    require(!editor.state.scene_dirty && me_scene::load_scene_ron(&path)? == before, format!("{}: saved scene differs from Edit document", scene.display()))?;
+    require(!editor.state.scene_dirty && me_scene_importer::load_scene_ron(&path)? == before, format!("{}: saved scene differs from Edit document", scene.display()))?;
     let new_meta = fs::read(sidecar)?;
     require(old_meta.is_none_or(|before| before == new_meta), format!("{}: sidecar changed", scene.display()))
 }
 
 fn reopen(editor: &mut Editor, scene: &Path) -> Result {
-    let saved = me_scene::load_scene_ron(&editor.state.project_root.join(scene))?;
+    let saved = me_scene_importer::load_scene_ron(&editor.state.project_root.join(scene))?;
     open(editor, scene)?;
     require(editor.snapshot() == saved, format!("{}: reopening changed author data", scene.display()))
 }

@@ -73,12 +73,12 @@ fn parse(args: &[OsString]) -> Result<(PathBuf, PathBuf), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::{SceneAsset, decode_scene_bin, encode_scene_bin, load_scene_ron, try_restore_scene_snapshot};
+    use crate::format::{SceneAsset, decode_scene_bin, encode_scene_bin, try_restore_scene_snapshot};
 
     #[test]
     fn collider_distance_2d_source_and_binary_replay() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/physics-2d-collider-distance").join(SCENE);
-        let source = load_scene_ron(&path).unwrap();
+        let source = crate::format::load_fixture_ron_as_current(&path).unwrap();
         let binary = decode_scene_bin(&encode_scene_bin(&source).unwrap()).unwrap();
         let run = |scene: &SceneAsset| {
             let mut app = App::new();

@@ -1,0 +1,33 @@
+[package]
+name = "me-scene-importer"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Editor and toolchain importer for legacy MEngine scene archives (< v96) and Orca JSON scenes"
+
+[dependencies]
+me-scene.workspace = true
+me-base.workspace = true
+me-ecs.workspace = true
+me-app.workspace = true
+me-render.workspace = true
+me-project.workspace = true
+me-asset.workspace = true
+me-audio.workspace = true
+me-physics.workspace = true
+me-vfx.workspace = true
+me-anim.workspace = true
+me-script.workspace = true
+me-ui.workspace = true
+bevy_ecs.workspace = true
+image.workspace = true
+rkyv.workspace = true
+ron.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+tracing.workspace = true
+
+[dev-dependencies]
+me-platform.workspace = true

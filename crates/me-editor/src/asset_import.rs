@@ -63,9 +63,9 @@ struct V1Entity {
 struct V1Components {
     #[serde(rename = "Transform")]
     transform: Option<V1Transform>,
-    #[serde(rename = "Camera3D", default, deserialize_with = "me_scene::legacy_camera::deserialize")]
+    #[serde(rename = "Camera3D", default, deserialize_with = "me_scene_importer::legacy_camera::deserialize")]
     camera: Option<Camera3D>,
-    #[serde(rename = "DirectionalLight", default, deserialize_with = "me_scene::legacy_directional_light::deserialize_editor")]
+    #[serde(rename = "DirectionalLight", default, deserialize_with = "me_scene_importer::legacy_directional_light::deserialize_editor")]
     dir_light: Option<DirectionalLight>,
     #[serde(rename = "PointLight")]
     point_light: Option<V1PointLight>,
@@ -523,7 +523,7 @@ pub(crate) fn load_prepared_mscene(project_root: &Path, prepared: PreparedOrcaSc
             })
         }
     };
-    let (environment, fog_alpha) = me_scene::legacy_environment::scene_environment(environment);
+    let (environment, fog_alpha) = me_scene_importer::legacy_environment::scene_environment(environment);
 
     for ent in &parsed.world.entities {
         if !ent.active {

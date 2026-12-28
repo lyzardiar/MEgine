@@ -7,7 +7,7 @@ use me_script::model::{ScriptComponents, ScriptEntityRef, ScriptFieldValue, Scri
 use std::collections::HashSet;
 
 impl EntityRecord {
-    pub(super) fn has_scripts(&self) -> bool { !self.scripts.is_empty() || self.scripts_next_slot_id.is_some() }
+    pub fn has_scripts(&self) -> bool { !self.scripts.is_empty() || self.scripts_next_slot_id.is_some() }
 
     pub(super) fn capture_scripts(&mut self, scripts: &ScriptComponents, target_id: impl Fn(Entity) -> Option<u64>) {
         self.scripts.clone_from(&scripts.slots);

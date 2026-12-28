@@ -17,6 +17,7 @@ mod package_scenes;
 mod physics_material_pack;
 mod render_texture_pkg;
 mod mesh_texture_pkg;
+mod migrate_scenes;
 mod raw_image_pkg;
 mod scaffold;
 mod script_imports;
@@ -44,6 +45,7 @@ fn print_usage() {
     println!("  me-cli build <project> --target web-wasm --single-js --out <file.js|file.mjs> [--release | --debug] [--scene <path>]");
     println!("  {}", android_build::USAGE.trim_start_matches("Usage: "));
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
+    println!("  me-cli migrate-scenes <project> [--dry-run]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
 }
 
@@ -321,6 +323,29 @@ fn main() {
                     r.full_stack_1k_avg_ms, r.full_stack_1k_fps
                 );
                 println!("Report saved to {}", out_path.display());
+            })
+        }
+        "migrate-scenes" => {
+            let project = args
+                .get(1)
+                .filter(|arg| !arg.starts_with("--"))
+                .map(PathBuf::from)
+                .ok_or_else(|| "usage: me-cli migrate-scenes <project> [--dry-run]".to_string());
+            let dry_run = args.iter().skip(2).any(|a| a == "--dry-run");
+            project.and_then(|dir| {
+                let s = migrate_scenes::run(&dir, dry_run)?;
+                println!(
+                    "migrate-scenes complete: {} migrated, {} already v{}, {} failed{}",
+                    s.migrated,
+                    s.skipped_current,
+                    me_scene::SCENE_SCHEMA_VERSION,
+                    s.failed,
+                    if dry_run { " (dry-run)" } else { "" },
+                );
+                if s.failed > 0 {
+                    return Err(format!("{} scene(s) failed to migrate", s.failed));
+                }
+                Ok(())
             })
         }
         "agent-serve" => {

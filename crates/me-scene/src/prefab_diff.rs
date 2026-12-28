@@ -372,7 +372,7 @@ pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFie
 }
 
 /// Validate the incoming author values before any normalization clamps them.
-pub(crate) fn validate_prefab_fields(record: &EntityRecord) -> Result<(), PrefabDiffError> {
+pub fn validate_prefab_fields(record: &EntityRecord) -> Result<(), PrefabDiffError> {
     for field in fields::HEADER { (field.read)(record)?; }
     for component in fields::components() { (component.whole.read)(record)?; }
     canonical::encode(&record.scripts)?;

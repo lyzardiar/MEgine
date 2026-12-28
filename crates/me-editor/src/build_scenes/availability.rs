@@ -44,9 +44,9 @@ fn stamp(path: &Path) -> Option<Stamp> {
 
 pub(super) fn readable(path: &Path) -> bool {
     if path.extension().is_some_and(|ext| ext == "bin") {
-        me_scene::load_scene_bin(path).is_ok()
+        me_scene_importer::load_scene_bin(path).is_ok()
     } else {
-        me_scene::load_scene_ron(path).is_ok()
+        me_scene_importer::load_scene_ron(path).is_ok()
     }
 }
 
@@ -76,7 +76,7 @@ fn check_files(root: &Path, row: &Entry) -> Result<(), &'static str> {
 pub(super) fn validate_web_startup(root: &Path, row: &Entry) -> Result<(), String> {
     let path = scene_source(root, row).map_err(|error| format!("{}: {error}", row.path))?;
     let bytes = fs::read(path).map_err(|error| format!("{}: {error}", row.path))?;
-    let scene: me_scene::legacy_pbr::SceneFile = serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", row.path))?;
+    let scene: me_scene_importer::legacy_pbr::SceneFile = serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", row.path))?;
     scene.validate_web().map_err(|error| format!("{}: {error}", row.path))
 }
 

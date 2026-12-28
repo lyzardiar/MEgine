@@ -485,6 +485,7 @@ fn ae2_reopens_enabled_disabled_absent_and_closed_prefab_override() {
         }
     }
     let legacy = project.join("assets/physics-2d-mvp/scenes/Main.mscene.ron");
+    editor.state.auto_convert_legacy_scenes_on_load = false;
     editor.state.open_scene_document(&legacy, &mut editor.app).unwrap();
     let entity = editor.app.world.query_filtered::<Entity, me_ecs::bevy_ecs::query::With<Collider2D>>().iter(&editor.app.world).next().unwrap();
     editor.state.select_entity(Some(entity), &editor.app);

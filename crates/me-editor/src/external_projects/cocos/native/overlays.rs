@@ -78,7 +78,7 @@ pub(super) fn apply(
     let mut counts = HashMap::new();
     for (document, overlays) in by_scene {
         let path = project.join(ports.scene_path(document)?);
-        let mut scene = me_scene::load_scene_ron(&path).map_err(error)?;
+        let mut scene = me_scene_importer::load_scene_ron(&path).map_err(error)?;
         for overlay in overlays {
             let relative = format!(
                 "assets/prefabs/{}.prefab.ron",
@@ -101,7 +101,7 @@ pub(super) fn apply(
             )?;
         }
         me_scene::save_scene_ron(&path, &scene).map_err(error)?;
-        if me_scene::load_scene_ron(&path).map_err(error)? != scene {
+        if me_scene_importer::load_scene_ron(&path).map_err(error)? != scene {
             return Err(format!(
                 "Overlay composition changed during scene serialization: {document}"
             ));

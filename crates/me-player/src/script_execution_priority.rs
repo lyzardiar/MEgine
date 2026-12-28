@@ -41,7 +41,7 @@ fn verify(args: &[OsString]) -> Result<(), String> {
     let revision = if source.contains("const revision = 2;") { 2 } else { 1 };
     let mut report = Report::create(&output, "player", &project.root);
     let startup = project.scene(None, Role::Player, false).map_err(|error| error.to_string())?;
-    let scene = me_scene::load_scene_bin(&startup.absolute).map_err(|error| error.to_string())?;
+    let scene = me_scene_importer::load_scene_bin(&startup.absolute).map_err(|error| error.to_string())?;
     if scene.entities.iter().any(|entity| entity.stable_id == 501 && entity.scripts.iter().any(|slot| slot.slot_id == 41 && slot.execution_priority == -30)) {
         for run in 1..=2 {
             let mut host = Player::open(&project, replay::BIN_SCENE).unwrap();

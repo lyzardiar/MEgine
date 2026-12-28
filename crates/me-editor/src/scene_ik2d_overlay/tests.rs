@@ -34,6 +34,7 @@ fn center(tree: &UiTree, id: &str) -> Vec2 {
 fn fixture() -> (App, EditorState, Entity, Entity) {
     let mut app = crate::build_editor_shell_app(true);
     let mut state = EditorState::default();
+    state.auto_convert_legacy_scenes_on_load = false;
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).ancestors().nth(2).unwrap();
     state.project_root = root.to_owned();
     state.assets_root = root.join("assets");

@@ -23,7 +23,7 @@ pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvir
     }
 }
 
-pub(crate) fn normalized_background_intensity(value: Option<f32>) -> Option<f32> {
+pub fn normalized_background_intensity(value: Option<f32>) -> Option<f32> {
     value.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, MAX_BACKGROUND_INTENSITY))
 }
 

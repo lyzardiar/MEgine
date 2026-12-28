@@ -2066,6 +2066,7 @@ dependencies = [
  "me-project",
  "me-render",
  "me-scene",
+ "me-scene-importer",
  "me-script",
  "ron",
  "serde",
@@ -2120,6 +2121,7 @@ dependencies = [
  "me-project",
  "me-render",
  "me-scene",
+ "me-scene-importer",
  "me-script",
  "me-script-dap",
  "me-ui",
@@ -2252,6 +2254,7 @@ dependencies = [
  "me-project",
  "me-render",
  "me-scene",
+ "me-scene-importer",
  "me-script",
  "me-ui",
  "me-ui-bridge",
@@ -2365,6 +2368,34 @@ dependencies = [
 ]
 
 [[package]]
+name = "me-scene-importer"
+version = "2.0.0-alpha.0"
+dependencies = [
+ "bevy_ecs",
+ "image",
+ "me-anim",
+ "me-app",
+ "me-asset",
+ "me-audio",
+ "me-base",
+ "me-ecs",
+ "me-physics",
+ "me-platform",
+ "me-project",
+ "me-render",
+ "me-scene",
+ "me-script",
+ "me-ui",
+ "me-vfx",
+ "rkyv",
+ "ron",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tracing",
+]
+
+[[package]]
 name = "me-script"
 version = "2.0.0-alpha.0"
 dependencies = [
@@ -2443,6 +2474,7 @@ dependencies = [
  "me-project",
  "me-render",
  "me-scene",
+ "me-scene-importer",
  "me-script",
  "me-ui",
  "parking_lot",

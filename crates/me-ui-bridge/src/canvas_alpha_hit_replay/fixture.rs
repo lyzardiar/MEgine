@@ -231,8 +231,8 @@ impl Edit {
             LoadArchiveImage => {
                 let witness = self.witness.as_deref().ok_or("missing archive witness")?;
                 let (bytes, load): (&[u8], fn(&Path) -> Result<_, _>) = match witness {
-                    "bin" => (include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.bin"), me_scene::load_scene_bin),
-                    "ron" => (include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.ron"), me_scene::load_scene_ron),
+                    "bin" => (include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.bin"), me_scene_importer::load_scene_bin),
+                    "ron" => (include_bytes!("../../../me-scene/src/format/fixtures/image_alpha_hit_v44.ron"), me_scene_importer::load_scene_ron),
                     _ => return Err("unknown frozen archive witness".into()),
                 };
                 let archive = root.join(format!("frozen-v44.{witness}"));

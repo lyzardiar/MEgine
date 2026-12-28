@@ -121,7 +121,7 @@ fn box_cast_script_entry_runs_at_f0_in_both_session_modes() {
     use me_script::{ScriptSessionOptions, begin_play_session, end_play_session};
 
     let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(PROJECT).canonicalize().unwrap();
-    let scene = crate::format::load_scene_ron(&project.join(SCENE)).unwrap();
+    let scene = crate::format::load_fixture_ron_as_current(&project.join(SCENE)).unwrap();
     let mut reports = Vec::new();
     for options in [ScriptSessionOptions::editor(&project, None), ScriptSessionOptions::player(&project, None)] {
         let mut app = me_app::App::new();

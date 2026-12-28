@@ -57,11 +57,22 @@ mod tests {
         const RON: &str = "assets/scenes/Main.mscene.ron";
         const BIN: &str = "assets/scenes/Main.mscene.bin";
         const BROKEN: &str = "assets/scenes/Broken.mscene.bin";
+        let mut world = World::new();
+        world.spawn((
+            me_ecs::LocalTransform::IDENTITY,
+            SceneName("Wrap_FA03_Mixed85".into()),
+            UiText { text: "Play 按钮测试 OK".into(), ..Default::default() },
+        ));
+        let mut authored = crate::capture_scene_snapshot(&mut world, "Canvas Font Assets");
+        authored.entities[0].stable_id = 301;
+        let ron_bytes = ron::to_string(&authored).unwrap().into_bytes();
+
         let mount = Arc::new(MemoryMount::new());
-        mount.insert(RON, include_bytes!("../../../assets/canvas-font-assets/assets/scenes/Main.mscene.ron").to_vec()).unwrap();
+        mount.insert(RON, ron_bytes).unwrap();
         let mut vfs = Vfs::new();
         vfs.mount(0, mount.clone());
         let authored = load_scene_from_vfs(&vfs, RON).unwrap();
+        assert_eq!(authored.schema_version, crate::SCENE_SCHEMA_VERSION);
         mount.insert(BIN, encode_scene_bin(&authored).unwrap()).unwrap();
         mount.insert(BROKEN, b"MSCENE25".to_vec()).unwrap();
         assert_eq!(load_scene_from_vfs(&vfs, BIN).unwrap(), authored);
@@ -72,7 +83,10 @@ mod tests {
             let entity = ids[&301];
             assert_eq!(world.get::<SceneName>(entity).unwrap().0, "Wrap_FA03_Mixed85");
             assert_eq!(world.get::<UiText>(entity).unwrap().text, "Play 按钮测试 OK");
-            assert!(restore_scene_from_vfs(&mut world, &vfs, BROKEN).is_err());
+            assert!(matches!(
+                restore_scene_from_vfs(&mut world, &vfs, BROKEN),
+                Err(SceneVfsError::Scene { source: SceneFormatError::UnsupportedVersion(25), .. })
+            ));
             assert!(world.get::<UiText>(entity).is_some());
         }
     }

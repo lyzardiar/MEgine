@@ -76,7 +76,15 @@ pub struct Collision {
 
 /// Replay each track through the host's regular App schedules. Save the returned evidence before validating it.
 pub fn run(host: &mut impl ProbeHost, project: &Path) -> Result<Report, String> {
-    let load = |relative: &str| load_scene_ron(&project.join(relative)).map_err(|error| format!("{relative}: {error}"));
+    run_with_loader(host, project, |path| load_scene_ron(path).map_err(|error| error.to_string()))
+}
+
+pub fn run_with_loader(
+    host: &mut impl ProbeHost,
+    project: &Path,
+    load_scene: impl Fn(&Path) -> Result<SceneAsset, String>,
+) -> Result<Report, String> {
+    let load = |relative: &str| load_scene(&project.join(relative)).map_err(|error| format!("{relative}: {error}"));
     let (box_scene, polygon_scene) = (load(BOX_SCENE)?, load(POLYGON_SCENE)?);
     let mut tracks = Vec::new();
     for case in Case::ALL {

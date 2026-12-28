@@ -17,6 +17,7 @@ fn fixture() -> (App, EditorState) {
     let mut app = crate::build_editor_app(true);
     app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
     let mut state = EditorState::default();
+    state.auto_convert_legacy_scenes_on_load = false;
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-auto-layout/scenes/Main.mscene.ron");
     state.open_scene_document(&path, &mut app).unwrap();
     state.apply_layout(EditorLayout::Default);

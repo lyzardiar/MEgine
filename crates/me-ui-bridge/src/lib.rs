@@ -49,7 +49,7 @@ pub use canvas_touch_input::{CanvasGameTouches, CanvasTouchEvent, CanvasTouchInp
 pub mod canvas_event_trigger_replay;
 pub mod canvas_virtual_list_replay;
 pub mod input_actions;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]
 pub mod canvas_alpha_hit_replay;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod canvas_pixel_snap_replay;
@@ -96,7 +96,7 @@ mod canvas_drag_drop;
 pub use canvas_drag_drop::{CanvasDragCancel, CanvasDragCapture, CanvasDragCounters, CanvasDragDispatch, CanvasDragEvent, CanvasDragPhase, CanvasDragStatus, CanvasDropOutcome, DropZoneVisualOverride};
 pub use canvas_input::{CanvasEventTriggerDiagnostic, CanvasEventTriggerRoute, CanvasEventTriggerTraceRow, TooltipInputBoundary};
 pub mod canvas_stack_probe;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "legacy-scene-import"))]
 pub mod line_renderer_2d_evidence;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod virtual_camera_2d_replay;

@@ -20,7 +20,8 @@ use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_platform::KeyCode;
 use me_scene::{SceneName, UiText, scene_record_id};
 use me_scene::camera_follow_2d::begin_play_camera_follow_2d;
-use me_scene::{particle_prewarm_evidence as ppw, particle_subemitter_evidence};
+use me_scene::particle_subemitter_evidence;
+use me_scene_importer::particle_prewarm_evidence as ppw;
 use me_ui_bridge::canvas_text_overflow_report::OUTPUT_ROOT as TEXT_OVERFLOW_OUTPUT;
 use std::{path::Path, sync::Arc};
 

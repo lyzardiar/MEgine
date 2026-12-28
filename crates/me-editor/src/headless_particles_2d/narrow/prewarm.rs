@@ -1,5 +1,5 @@
 use super::*;
-use me_scene::particle_prewarm_evidence as ppw;
+use me_scene_importer::particle_prewarm_evidence as ppw;
 use me_vfx::ParticleSystem2D;
 
 const PREWARM: &str = "Particle2DPrewarm";

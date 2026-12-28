@@ -3,7 +3,8 @@ use std::{collections::HashMap, ffi::OsString, fs, path::{Path, PathBuf}};
 use me_ecs::{Entity, SceneRecordId, World, WorldTransform};
 use me_gpu::GpuDevice;
 use me_render::{FrameCaptureReport, LineRenderer2D};
-use me_scene::{SceneAsset, format::{load_scene_bin, load_scene_ron, save_scene_bin, save_scene_ron}};
+use me_scene::{SceneAsset, format::{save_scene_bin, save_scene_ron}};
+use me_scene_importer::format::{load_scene_bin, load_scene_ron};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 

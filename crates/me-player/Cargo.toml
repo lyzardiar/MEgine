@@ -24,9 +24,10 @@ me-physics.workspace = true
 me-platform.workspace = true
 me-render.workspace = true
 me-scene.workspace = true
+me-scene-importer.workspace = true
 me-script.workspace = true
 me-ui.workspace = true
-me-ui-bridge.workspace = true
+me-ui-bridge = { workspace = true, features = ["legacy-scene-import"] }
 me-vfx.workspace = true
 image.workspace = true
 ron.workspace = true

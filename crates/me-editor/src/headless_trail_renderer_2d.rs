@@ -9,7 +9,7 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig, wgpu};
 use me_render::{FrozenFrameSession, frame_debugger::PreviewOptions};
 use me_scene::{SceneAsset, trail_evidence::{self, EvidenceCase, SIZE, STEP_SECONDS, TrailEvidenceHost}};
-use me_scene::trail_legacy_evidence;
+use me_scene_importer::trail_legacy_evidence;
 use me_ui::UiRect;
 use std::{collections::HashMap, ffi::OsString, path::{Path, PathBuf}, sync::Arc};
 

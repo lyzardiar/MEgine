@@ -1,7 +1,6 @@
 //! Construct scene entities and resolve bindings after all handles are allocated.
 
 use super::{EntityRecord, JointComponents, JointComponents3D, SceneActive, SceneFormatError, SceneLayer, SceneName, SceneStatic, SceneTag, camera_follow, camera_stack, canvas_bindings, composite_2d, font, joints_3d, lod_group, particle_record_errors, tilemap};
-use super::upgrade::next_legacy_index;
 use crate::{RuntimeAnimationTarget2D, UiButton, UiTextOverflow};
 use crate::record_keys::{SceneRecordId, record_id};
 use bevy_ecs::prelude::*;
@@ -55,11 +54,18 @@ pub(crate) fn spawn_prepared_records(
     tilemaps: Vec<Option<Tilemap>>,
 ) -> HashMap<u64, Entity> {
     let mut id_map = HashMap::with_capacity(records.len());
-    let mut legacy_siblings = HashMap::new();
+    let mut legacy_siblings: HashMap<Option<u64>, u32> = HashMap::new();
     let restoring_scene = root_offset.is_none() && external_binding_ids.is_none();
     let restoring_snapshot = restoring_scene && records.iter().any(|rec| rec.snapshot_record_id.is_some());
     for (ordinal, (rec, tilemap)) in records.iter().zip(tilemaps).enumerate() {
-        let sibling_index = if schema_version == 2 { next_legacy_index(&mut legacy_siblings, rec.parent_id) } else { rec.sibling_index };
+        let sibling_index = if schema_version == 2 {
+            let next = legacy_siblings.entry(rec.parent_id).or_default();
+            let index = *next;
+            *next = index.saturating_add(1);
+            index
+        } else {
+            rec.sibling_index
+        };
         // Clipboard Tilemap layers must retain their authored local TRS under a Grid, even in a mixed selection.
         let offset = root_offset.filter(|_| rec.parent_id.is_none() && (external_binding_ids.is_none() || rec.tilemap.is_none()));
         let record_id = if let Some(ids) = document_ids {

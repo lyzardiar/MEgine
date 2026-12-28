@@ -88,7 +88,7 @@ pub(super) fn decode_indexed(
         let limit = if format == Format::SceneBinary { MAX_DOCUMENT_BYTES } else { MAX_CANVAS_DOCUMENT_BYTES };
         let bytes = assets::read_file(&file, limit)?;
         let source = if format == Format::SceneBinary {
-            let records = me_scene::format::read_binary_scene_preview(&bytes, MAX_NODES, &cancelled).ok()?;
+            let records = me_scene_importer::read_binary_scene_preview(&bytes, MAX_NODES, &cancelled).ok()?;
             Document {
                 schema_version: me_scene::SCENE_SCHEMA_VERSION,
                 entities: records.into_iter().map(Node::from).collect(),

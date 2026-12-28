@@ -8,6 +8,7 @@ description = "MEngine v2 Layer-4 thin bridge connecting ECS in-game UI and Acce
 
 [features]
 canvas-layout-replay = ["me-script/canvas-layout-replay", "me-gpu/canvas-layout-replay", "dep:js-sys"]
+legacy-scene-import = ["dep:me-scene-importer"]
 
 [dependencies]
 me-ecs.workspace = true
@@ -35,9 +36,11 @@ thiserror.workspace = true
 [dev-dependencies]
 me-gpu = { workspace = true, features = ["canvas-layout-replay"] }
 me-script = { workspace = true, features = ["canvas-layout-replay"] }
+me-scene-importer.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 image.workspace = true
+me-scene-importer = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 js-sys = { version = "0.3.107", optional = true }

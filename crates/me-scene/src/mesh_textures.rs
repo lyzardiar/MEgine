@@ -26,19 +26,6 @@ pub struct MeshTextureRefs {
     pub emission: Option<MeshTextureRef>,
 }
 
-/// Frozen two-slot layout stored by MSCENE89 through MSCENE93.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Archive, RkyvSerialize, RkyvDeserialize)]
-pub(crate) struct MeshTextureRefsV93 {
-    pub base: Option<MeshTextureRef>,
-    pub normal: Option<MeshTextureRef>,
-}
-
-impl From<MeshTextureRefsV93> for MeshTextureRefs {
-    fn from(value: MeshTextureRefsV93) -> Self {
-        Self { base: value.base, normal: value.normal, orm: None, emission: None }
-    }
-}
-
 impl MeshTextureRefs {
     pub fn get(&self, normal: bool) -> Option<&MeshTextureRef> {
         if normal { self.normal.as_ref() } else { self.base.as_ref() }

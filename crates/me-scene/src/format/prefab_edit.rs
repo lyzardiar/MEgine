@@ -10,7 +10,7 @@ use me_render::{DirectionalLight, LightMode2D, MeshRenderer, PointLight};
 use me_script::model::{ScriptComponents, ScriptEntityRef};
 use std::collections::{HashMap, HashSet};
 
-pub(crate) fn capture_document_record(world: &World, entity: Entity) -> Option<EntityRecord> {
+pub fn capture_document_record(world: &World, entity: Entity) -> Option<EntityRecord> {
     // A dry-run cannot register components. An optional component may never have existed in this World.
     let e = world.get_entity(entity).ok()?;
     let row = (entity, e.get::<SceneName>(), e.get::<SceneTag>(), e.get::<SceneActive>(), e.get::<SceneLayer>(), e.get::<SceneStatic>(),
@@ -47,7 +47,7 @@ pub(crate) fn prepare_map_patch(world: &World, entity: Entity, before: &EntityRe
     Ok(Some(Some(map)))
 }
 
-pub(crate) fn apply_record_patch(
+pub fn apply_record_patch(
     world: &mut World,
     entity: Entity,
     before: &EntityRecord,

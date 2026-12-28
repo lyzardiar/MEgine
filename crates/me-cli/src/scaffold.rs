@@ -7,7 +7,8 @@ use me_base::{AssetGuid, Vec3};
 use me_ecs::{LocalTransform, WorldTransform};
 use me_project::{BUILD_ID, ENGINE_VERSION, PROJECT_FILE, Project, ProjectError, ProjectManifest, ProjectTemplate, Result, Role, SCHEMA_VERSION, StagingDir, atomic_ron, relative_path, unique_id};
 use me_render::{Camera3D, CameraClearFlags, CameraProjection};
-use me_scene::{SceneAsset, SceneName, capture_scene_snapshot, load_scene_ron, save_scene_ron};
+use me_scene::{SceneAsset, SceneName, capture_scene_snapshot, save_scene_ron};
+use me_scene_importer::load_scene_ron;
 use std::{collections::HashMap, ffi::OsString, fs, path::{Path, PathBuf}};
 
 const STARTUP: &str = "assets/scenes/Main.mscene.ron";

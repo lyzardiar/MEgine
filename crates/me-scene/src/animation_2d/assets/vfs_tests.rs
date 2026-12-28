@@ -12,7 +12,9 @@ fn fixture_vfs(pack: &str) -> (Vfs, Vec<String>) {
         for entry in std::fs::read_dir(root.join(pack).join(directory)).unwrap() {
             let entry = entry.unwrap();
             let path = format!("{pack}/{directory}/{}", entry.file_name().to_str().unwrap());
-            mount.insert(&path, std::fs::read(entry.path()).unwrap()).unwrap();
+            let raw = std::fs::read(entry.path()).unwrap();
+            let bytes = if path.ends_with(".mscene.ron") { crate::format::fixture_ron_bytes_as_current(&raw) } else { raw };
+            mount.insert(&path, bytes).unwrap();
             paths.push(path);
         }
     }

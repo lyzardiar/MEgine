@@ -266,7 +266,7 @@ impl<B: Send + Sync + 'static> UiInputFieldData<B> {
         self.edit_style = (style != InputFieldEditStyle::default()).then_some(style);
     }
 
-    pub(crate) fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiInputFieldData<T> {
+    pub fn map_bindings<T: Send + Sync + 'static>(self, mut map: impl FnMut(B) -> T) -> UiInputFieldData<T> {
         let style = self.effective_edit_style();
         let Self { interactable, text, character_limit, line_type, content_type, read_only, text_entity, placeholder_entity,
             normal_color, focused_color, disabled_color, on_value_changed, on_submit, on_end_edit, .. } = self;
@@ -577,7 +577,7 @@ impl<B: Send + Sync + 'static, O: Send + Sync + 'static> UiDropdownData<B, O> {
         self.map_options_and_bindings(|option| option, map)
     }
 
-    pub(crate) fn map_options_and_bindings<T: Send + Sync + 'static, P: Send + Sync + 'static>(self, options: impl FnMut(O) -> P, mut map: impl FnMut(B) -> T) -> UiDropdownData<T, P> {
+    pub fn map_options_and_bindings<T: Send + Sync + 'static, P: Send + Sync + 'static>(self, options: impl FnMut(O) -> P, mut map: impl FnMut(B) -> T) -> UiDropdownData<T, P> {
         UiDropdownData {
             interactable: self.interactable,
             options: self.options.into_iter().map(options).collect(),

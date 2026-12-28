@@ -20,7 +20,7 @@ impl Default for UiShadow {
 impl UiShadow {
     pub fn is_valid(self) -> bool { valid_color(self.color) && valid_offset(self.offset) }
 
-    pub(crate) fn normalized(self) -> Self {
+    pub fn normalized(self) -> Self {
         if !self.is_valid() { return self; }
         Self { color: self.color.map(positive_zero), offset: self.offset.map(positive_zero), ..self }
     }
@@ -48,7 +48,7 @@ impl Default for UiOutline {
 impl UiOutline {
     pub fn is_valid(self) -> bool { valid_color(self.color) && valid_width(self.width) }
 
-    pub(crate) fn normalized(self) -> Self {
+    pub fn normalized(self) -> Self {
         if !self.is_valid() { return self; }
         Self { color: self.color.map(positive_zero), width: positive_zero(self.width), ..self }
     }

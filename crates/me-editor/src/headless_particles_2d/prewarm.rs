@@ -1,6 +1,6 @@
 use super::{PACK, Result, evidence_dir, require};
 use me_app::Time;
-use me_scene::particle_prewarm_evidence as ppw;
+use me_scene_importer::particle_prewarm_evidence as ppw;
 use std::{fs, path::Path};
 
 pub(super) fn run(output: &Path) -> Result {
@@ -8,7 +8,7 @@ pub(super) fn run(output: &Path) -> Result {
     let project = output.join("project");
     let assets = project.join("assets");
     let source = Path::new(PACK).join("scenes/Main.mscene.ron");
-    ppw::prepare(&project, me_scene::load_scene_ron(&source)?)?;
+    ppw::prepare(&project, me_scene_importer::load_scene_ron(&source)?)?;
     for &(name, relative, last_frame) in ppw::REPLAYS {
         let path = project.join(relative);
         let mut app = crate::build_editor_app(true);

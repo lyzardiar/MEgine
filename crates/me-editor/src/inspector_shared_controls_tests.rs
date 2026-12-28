@@ -21,6 +21,7 @@ impl Probe {
     fn new(width: f32, name: &str, scene: Option<&str>) -> Self {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").canonicalize().unwrap();
         let mut state = EditorState::for_project(root.clone(), me_project::asset_mount(&root));
+        state.auto_convert_legacy_scenes_on_load = false;
         let mut app = crate::build_editor_app(true);
         if let Some(scene) = scene { state.open_scene_document(&root.join(scene), &mut app).unwrap(); }
         state.select_by_name(&mut app, name);

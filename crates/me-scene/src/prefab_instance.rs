@@ -197,7 +197,31 @@ pub fn upgrade_prefab(mut prefab: PrefabAsset) -> Result<PrefabAsset, SceneForma
     let groups = crate::sprite_parts_2d::references::prefab_roots(&prefab.entities)?;
     let order = crate::transaction::prefab_subtree_order(&prefab.entities, root);
     if order.len() != ids.len() { return Err(invalid("cyclic or disconnected source hierarchy")); }
-    let scene = SceneAsset { schema_version: prefab.schema_version, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
+    let schema = prefab.schema_version;
+    let mut siblings: HashMap<Option<u64>, u32> = HashMap::new();
+    for record in &mut prefab.entities {
+        if schema == 2 {
+            let next = siblings.entry(record.parent_id).or_default();
+            record.sibling_index = *next;
+            *next = next.saturating_add(1);
+        }
+        if schema < 13 && let Some(button) = &mut record.ui_button {
+            crate::format::upgrade_legacy_button(button);
+        }
+        if let Some(link) = &mut record.prefab_link {
+            crate::prefab_diff::legacy::mark(link, schema);
+        }
+        let transitional_inline_text = schema == 33
+            && record.ui_text.as_ref().is_some_and(crate::UiText::has_inline_sprite_data);
+        if schema < 34 && !transitional_inline_text {
+            if let Some(text) = &mut record.ui_text { text.rich_text = false; }
+            record.ui_text_links = None;
+        }
+        if schema < 70 {
+            record.constant_force_2d = None;
+        }
+    }
+    let scene = SceneAsset { schema_version: SCENE_SCHEMA_VERSION, name: prefab.name, physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None, entities: prefab.entities };
     let mut scene = scene_for_save(&scene)?.into_owned();
     // Retain authored sibling order, including migrated v2 ordering.
     scene.entities.sort_by_key(|record| record.sibling_index);

@@ -16,7 +16,8 @@ use crate::state::{EditorState, SceneMetaIdentity};
 use me_app::App;
 use me_asset::{AssetMeta, ImporterKind};
 use me_scene::{PrefabSourceRegistry, SceneAsset, TransactionLog, capture_scene_document};
-use me_scene::format::{SceneLoadDiagnostics, load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics, prepare_scene_restore};
+use me_scene::format::{SceneLoadDiagnostics, prepare_scene_restore};
+use me_scene_importer::format::{load_scene_bin_bytes_with_diagnostics, load_scene_ron_bytes_with_diagnostics};
 use me_scene::prefab_diff::{PrefabReconcileReport, reconcile_scene_prefabs};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -225,9 +226,39 @@ impl EditorState {
         crate::scene_leave::check_replacement(self, app)?;
         let mut timer = crate::project_startup::LoadTimer::start();
         let (mut scene, diagnostics) = decode_document(&path, &bytes)?;
-        let revision = blake3::hash(&bytes);
+        let mut revision = blake3::hash(&bytes);
         drop(bytes);
         timer.mark("document_decode");
+        let mut auto_convert_dirty = false;
+        let mut auto_converted = None;
+        if diagnostics.upgraded_from_legacy() && self.auto_convert_legacy_scenes_on_load {
+            let old_ver = diagnostics.source_schema_version;
+            let encoded = if is_binary_scene(&path) {
+                me_scene::format::encode_scene_bin(&scene)
+            } else {
+                me_scene::format::prepare_scene_ron_canonical(&path, &scene).map(String::into_bytes)
+            };
+            match encoded
+                .map_err(io::Error::other)
+                .and_then(|out| atomic_write(&path, &out).map(|()| out))
+            {
+                Ok(out) => {
+                    revision = blake3::hash(&out);
+                    auto_converted = Some(old_ver);
+                }
+                Err(error) => {
+                    auto_convert_dirty = true;
+                    self.log(
+                        "WARN",
+                        format!(
+                            "Failed to auto-convert legacy scene '{}' from v{old_ver} to v{}: {error}",
+                            self.rel_path(&path),
+                            me_scene::SCENE_SCHEMA_VERSION
+                        ),
+                    );
+                }
+            }
+        }
         let (mut registry, reconciliation) = self.reconcile_document_prefabs(&mut scene);
         let prepared = prepare_scene_restore(&scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
         timer.mark("document_prepare");
@@ -241,6 +272,9 @@ impl EditorState {
         self.project_textures.invalidate();
         self.physics_ui.archive_diagnostics = diagnostics;
         for warning in warnings { self.log("WARN", warning); }
+        if auto_convert_dirty {
+            self.scene_dirty = true;
+        }
         if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
             self.scene_dirty = true;
             self.log("INFO", format!("Updated Prefab instances from source ({} added, {} removed, {} attachments rescued)",
@@ -274,6 +308,15 @@ impl EditorState {
         open_recent::remember(self);
         timer.mark("document_savepoint");
         self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
+        if let Some(old_ver) = auto_converted {
+            let msg = format!(
+                "Auto-converted legacy scene '{}' from v{old_ver} to v{}",
+                self.rel_path(&path),
+                me_scene::SCENE_SCHEMA_VERSION
+            );
+            self.log("INFO", msg.clone());
+            self.status_message = msg;
+        }
         Ok(())
     }
 
@@ -678,7 +721,7 @@ fn scene_save_bytes(path: &Path, scene: &SceneAsset) -> io::Result<Option<Vec<u8
     if is_binary_scene(path) {
         me_scene::format::encode_scene_bin(scene).map(Some).map_err(io::Error::other)
     } else {
-        me_scene::format::prepare_scene_ron_save(path, scene).map(|bytes| bytes.map(String::into_bytes)).map_err(io::Error::other)
+        me_scene_importer::format::prepare_scene_ron_save(path, scene).map(|bytes| bytes.map(String::into_bytes)).map_err(io::Error::other)
     }
 }
 

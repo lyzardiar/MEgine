@@ -32,10 +32,10 @@ pub(super) fn run(output: &Path) -> Result {
             fs::copy(witness, target)?;
         }
     }
-    let source = me_scene::load_scene_ron(&project.join(SCENE))?;
+    let source = me_scene_importer::load_scene_ron(&project.join(SCENE))?;
     me_scene::save_scene_bin(&project.join(COOKED), &source)?;
     require(fs::read(project.join(COOKED))?.starts_with(shared::current_magic().as_bytes()), "particle noise Cook archive must use the current MSCENE version")?;
-    require(me_scene::load_scene_bin(&project.join(COOKED))? == source, "Cook archive roundtrip changed author data")?;
+    require(me_scene_importer::load_scene_bin(&project.join(COOKED))? == source, "Cook archive roundtrip changed author data")?;
     shared::verify(&project, SCENE, &output.join("editor-noise.json"), "Editor", |relative| {
         let (mut state, mut app) = open(&project, relative)?;
         state.enter_play_mode(&mut app);
@@ -157,10 +157,10 @@ fn authoring(project: &Path, output: &Path, receipt: &mut Value) -> Result {
     let edited = noise(&app, emitter);
     require(edited.frequency == 2.0, "Noise frequency 2 did not commit before saving")?;
     state.save_current_scene(&mut app);
-    let saved = me_scene::load_scene_ron(&project.join(author))?;
+    let saved = me_scene_importer::load_scene_ron(&project.join(author))?;
     let cooked = output.join("Authoring.mscene.bin");
     me_scene::save_scene_bin(&cooked, &saved)?;
-    require(me_scene::load_scene_bin(&cooked)? == saved, "edited Noise author parameters changed in the binary archive")?;
+    require(me_scene_importer::load_scene_bin(&cooked)? == saved, "edited Noise author parameters changed in the binary archive")?;
     let (reopened_state, reopened) = open(project, author)?;
     state = reopened_state;
     app = reopened;

@@ -79,12 +79,4 @@ mod tests {
             assert_eq!(world.get::<UiRawImage>(restored[&decoded.entities[0].stable_id]), Some(&raw));
         }
     }
-
-    #[test]
-    fn raw_image_legacy_archive_has_no_raw_component() {
-        let archive = include_bytes!("../../../assets/canvas-image-gradient/assets/Legacy65.mscene.bin");
-        let scene = crate::format::decode_scene_bin(archive).unwrap();
-        assert!(scene.entities.iter().any(|entity| entity.ui_image.is_some()));
-        assert!(scene.entities.iter().all(|entity| entity.ui_raw_image.is_none()));
-    }
 }

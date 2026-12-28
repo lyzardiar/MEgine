@@ -18,7 +18,7 @@ pub struct PhysicsMaterial2DPaths {
 }
 
 impl PhysicsMaterial2DPaths {
-    pub(crate) fn from_record(record: &EntityRecord) -> Option<Self> {
+    pub fn from_record(record: &EntityRecord) -> Option<Self> {
         let collider = if record.collider_2d.is_some() { record.collider_2d_material_path.as_str() } else { "" };
         let tilemap = if record.tilemap_collider_2d.is_some() { record.tilemap_collider_2d_material_path.as_str() } else { "" };
         if collider.is_empty() && tilemap.is_empty() {

@@ -4,7 +4,7 @@ use crate::{
     polygon_collider_replay::Player,
 };
 use me_app::App;
-use me_scene::edge_collider_2d_probe::{self, Host, Result};
+use me_scene_importer::edge_collider_2d_probe::{self, Host, Result};
 use std::{ffi::OsString, path::Path};
 
 impl Host for Player {

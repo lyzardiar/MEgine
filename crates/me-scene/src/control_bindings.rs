@@ -104,7 +104,7 @@ pub fn resolve_scrollbar_scroll_rect(world: &World, owner: Entity) -> Result<Opt
 }
 
 impl CanvasBindingSlot {
-    pub(crate) const ALL: [Self; 26] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
+    pub const ALL: [Self; 26] = [Self::ScrollViewport, Self::ScrollContent, Self::InputText, Self::InputPlaceholder,
         Self::FirstSelected, Self::SelectOnUp, Self::SelectOnDown, Self::SelectOnLeft, Self::SelectOnRight,
         Self::SliderFill, Self::SliderHandle, Self::SliderTargetGraphic,
         Self::ScrollbarHandle, Self::ScrollbarScrollRect, Self::VirtualListScrollRect, Self::VirtualListRowTemplate,

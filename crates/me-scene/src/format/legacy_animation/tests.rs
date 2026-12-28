@@ -106,12 +106,3 @@ fn graph_and_keys_survive_copy_redo_and_delete_undo() {
     assert_eq!(world.get::<AnimatorController>(restored[0]).unwrap().default_state, "Walk");
     assert_eq!(world.get::<TimelinePlayer>(restored[0]).unwrap().translation_keys, timeline().translation_keys);
 }
-
-#[test]
-fn previous_ron_omits_absent_animation_components() {
-    let old = r#"(schema_version:80,name:"Old",entities:[(stable_id:1,name:"Root",tag:"",parent_id:None,
-        translation:(0.,0.,0.),rotation:(0.,0.,0.,1.),scale:(1.,1.,1.))])"#;
-    let scene = decode_scene_ron(old).unwrap();
-    let text = ron::to_string(&scene).unwrap();
-    assert!(!text.contains("timeline_player") && !text.contains("animator_controller") && !text.contains("collider_material_3d"));
-}

@@ -96,7 +96,7 @@ fn assert_pose(app: &App, player: Entity, image: Entity, tick: f64, id: u32, col
 #[test]
 fn sprite_ik_k2_local_translation_uses_archived_target_at_fixed_steps() {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let scene = load_scene_ron(&root.join("assets/sprite-ik-2d/scenes/K2_OverReach.mscene.ron")).unwrap();
+    let scene = crate::format::load_fixture_ron_as_current(&root.join("assets/sprite-ik-2d/scenes/K2_OverReach.mscene.ron")).unwrap();
     let mut app = App::new();
     app.add_plugin(me_app::CorePlugin);
     app.add_plugin(AnimationPlugin2D);

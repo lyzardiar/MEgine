@@ -6,7 +6,7 @@ use me_ecs::Entity;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_render::FrozenFrameSession;
 use me_scene::{SceneAsset, trail_evidence::{self, SIZE, STEP_SECONDS, TrailEvidenceHost}};
-use me_scene::trail_legacy_evidence;
+use me_scene_importer::trail_legacy_evidence;
 
 use crate::{canvas::PlayerCanvas, presentation::{HEADLESS_FORMAT, Presentation}};
 

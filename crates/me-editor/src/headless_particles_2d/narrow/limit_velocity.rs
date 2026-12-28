@@ -273,7 +273,7 @@ impl Probe {
         let tree = self.tree();
         self.click(&tree, "SaveSceneBtn")?;
         require(!self.editor.state.scene_dirty, "File > Save Scene left the document dirty")?;
-        let archive = me_scene::load_scene_ron(&path)?;
+        let archive = me_scene_importer::load_scene_ron(&path)?;
         require(archive.entities.iter().find(|record| record.name == super::super::MAIN).and_then(|record| record.particle_system_2d.as_ref())
             .is_some_and(|value| value.limit_velocity == DISABLED), "saved Scene omitted disabled author values")?;
         self.editor.state.open_asset(&folder.join("Main.mscene.ron"), &mut self.editor.app, None);

@@ -29,9 +29,10 @@ me-asset.workspace = true
 me-gpu.workspace = true
 pollster.workspace = true
 me-ui.workspace = true
-me-ui-bridge.workspace = true
+me-ui-bridge = { workspace = true, features = ["legacy-scene-import"] }
 me-render.workspace = true
 me-scene.workspace = true
+me-scene-importer.workspace = true
 me-agent.workspace = true
 me-physics.workspace = true
 me-audio.workspace = true

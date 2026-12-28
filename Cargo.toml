@@ -15,6 +15,7 @@ members = [
     "crates/me-ui",
     "crates/me-render",
     "crates/me-scene",
+    "crates/me-scene-importer",
     "crates/me-ui-bridge",
     "crates/me-agent",
     "crates/me-script",
@@ -53,6 +54,7 @@ me-ui       = { path = "crates/me-ui" }
 me-ui-bridge = { path = "crates/me-ui-bridge" }
 me-render   = { path = "crates/me-render" }
 me-scene    = { path = "crates/me-scene" }
+me-scene-importer = { path = "crates/me-scene-importer" }
 me-agent    = { path = "crates/me-agent" }
 me-script   = { path = "crates/me-script" }
 me-script-dap = { path = "crates/me-script-dap" }

@@ -253,7 +253,7 @@ fn publish(options: Options) -> Result<PathBuf, String> {
         let relative = ports.scene_path(&path)?;
         let saved = project.join(&relative);
         me_scene::save_scene_ron(&saved, &scene).map_err(error)?;
-        let reloaded = me_scene::load_scene_ron(&saved).map_err(error)?;
+        let reloaded = me_scene_importer::load_scene_ron(&saved).map_err(error)?;
         if reloaded.entities.len() != scene.entities.len() {
             return Err(format!("Lost scene records while saving {relative}"));
         }

@@ -117,19 +117,3 @@ fn canvas_event_trigger_edit_slot_and_entity_undo_preserve_original_identity() {
         assert_eq!(clicks(&world, owner)[0].target, Binding::Missing(202));
     }
 }
-
-#[test]
-fn canvas_event_trigger_is_absent_in_frozen_scene_files() {
-    let mount = Arc::new(MemoryMount::new());
-    const RON: &str = "legacy.mscene.ron";
-    const BIN: &str = "legacy.mscene.bin";
-    mount.insert(RON, include_bytes!("fixtures/edge-collider-round3/legacy61.mscene.ron").to_vec()).unwrap();
-    mount.insert(BIN, include_bytes!("fixtures/edge-collider-round3/legacy61.mscene.bin").to_vec()).unwrap();
-    let mut vfs = Vfs::new();
-    vfs.mount(0, mount);
-    for path in [RON, BIN] {
-        let scene = load_scene_from_vfs(&vfs, path).unwrap();
-        assert!(!scene.entities.is_empty());
-        assert!(scene.entities.iter().all(|record| record.ui_event_trigger.is_none()));
-    }
-}

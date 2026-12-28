@@ -59,7 +59,7 @@ impl runtime::Host for EditorRuntime {
     fn app(&mut self) -> &mut me_app::App { &mut self.0.as_mut().expect("loaded Editor runtime").1 }
 }
 
-impl me_scene::edge_collider_2d_probe::Host for EditorRuntime {
+impl me_scene_importer::edge_collider_2d_probe::Host for EditorRuntime {
     fn load(&mut self, root: &Path, scene: &Path) -> Result { runtime::Host::load(self, root, scene) }
     fn app(&mut self) -> &mut me_app::App { runtime::Host::app(self) }
 }

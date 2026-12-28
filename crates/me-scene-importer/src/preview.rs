@@ -1,0 +1,129 @@
+//! Static binary scene preview supporting current (`MSCENE96`) and legacy (`MSCENE88`–`MSCENE95`) archives.
+
+pub use me_scene::format::binary::preview::{BinaryPreviewNode, read_layout, read_option};
+use me_scene::format::{SCENE_BIN_MAGIC, SceneFormatError};
+
+const MAX_BYTES: usize = 512 * 1024;
+const SCENE_BIN_MAGIC_V95: &[u8; 8] = b"MSCENE95";
+const SCENE_BIN_MAGIC_V94: &[u8; 8] = b"MSCENE94";
+const SCENE_BIN_MAGIC_V93: &[u8; 8] = b"MSCENE93";
+const SCENE_BIN_MAGIC_V92: &[u8; 8] = b"MSCENE92";
+const SCENE_BIN_MAGIC_V91: &[u8; 8] = b"MSCENE91";
+const SCENE_BIN_MAGIC_V90: &[u8; 8] = b"MSCENE90";
+const SCENE_BIN_MAGIC_V89: &[u8; 8] = b"MSCENE89";
+const SCENE_BIN_MAGIC_V88: &[u8; 8] = b"MSCENE88";
+
+type Reader = fn(&[u8], usize, &dyn Fn() -> bool) -> Result<Vec<BinaryPreviewNode>, SceneFormatError>;
+
+/// Decode bounded preview fields from current (`MSCENE96`) or legacy (`MSCENE88`–`MSCENE95`) archives.
+pub fn read_binary_scene_preview(
+    bytes: &[u8],
+    max_entities: usize,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<BinaryPreviewNode>, SceneFormatError> {
+    if bytes.len() > MAX_BYTES || cancelled() {
+        return Err(SceneFormatError::Binary(
+            "preview archive budget exceeded or cancelled".into(),
+        ));
+    }
+    let (magic, payload) = bytes.split_at_checked(8).ok_or_else(unsupported)?;
+    if magic == SCENE_BIN_MAGIC {
+        return me_scene::format::binary::preview::read_binary_scene_preview(
+            bytes,
+            max_entities,
+            cancelled,
+        );
+    }
+    let read: Reader = match magic {
+        m if m == SCENE_BIN_MAGIC_V95 => crate::format::preview_v95,
+        m if m == SCENE_BIN_MAGIC_V94 => crate::format::preview_v94,
+        m if m == SCENE_BIN_MAGIC_V93 => crate::format::preview_v93,
+        m if m == SCENE_BIN_MAGIC_V92 => crate::format::preview_v92,
+        m if m == SCENE_BIN_MAGIC_V91 => crate::format::preview_v91,
+        m if m == SCENE_BIN_MAGIC_V90 => crate::format::preview_v90,
+        m if m == SCENE_BIN_MAGIC_V89 => crate::format::preview_v89,
+        m if m == SCENE_BIN_MAGIC_V88 => crate::format::preview_v88,
+        _ => return Err(unsupported()),
+    };
+    read(payload, max_entities, &cancelled)
+}
+
+fn unsupported() -> SceneFormatError {
+    SceneFormatError::Binary("unsupported binary scene preview format".into())
+}
+
+// Expand at each legacy layout's definition so archived fields remain private.
+macro_rules! preview_reader {
+    ($name:ident, $archive:ty, $version:expr, $image:ty, $entity:ident => $textures:expr) => {
+        pub(crate) fn $name(
+            payload: &[u8], limit: usize, cancelled: &dyn Fn() -> bool,
+        ) -> Result<Vec<$crate::format::BinaryPreviewNode>, $crate::format::SceneFormatError> {
+            use $crate::format::binary::preview::{read_layout, BinaryPreviewNode};
+            read_layout::<$archive, _>(
+                payload, $version, limit, cancelled,
+                |root| (u32::from(root.schema_version), root.entities.as_slice()),
+                |$entity| {
+                    use $crate::format::binary::preview::read_option;
+                    use $crate::format::SerializedMeshRenderer;
+                    let mesh: Option<SerializedMeshRenderer> = read_option(&$entity.mesh)?;
+                    let visible_mesh = mesh.as_ref().is_some_and(|mesh| {
+                        mesh.enabled && mesh.cast_shadows != me_render::ShadowCastingMode::ShadowsOnly as u8
+                    });
+                    let unsupported_components = $entity.sprite_skin_2d.is_some()
+                        || $entity.sprite_mask_2d.is_some()
+                        || $entity.sorting_group.is_some()
+                        || $entity.tilemap.is_some()
+                        || $entity.sprite_shape_2d.is_some()
+                        || $entity.prefab_link.is_some()
+                        || $entity.camera_stack_2d.is_some()
+                        || $entity.virtual_camera_rig_2d.is_some()
+                        || $entity.ui_raw_image.is_some()
+                        || $entity.ui_text.is_some()
+                        || $entity.ui_mask.is_some()
+                        || $entity.ui_rect_mask_2d.is_some()
+                        || $entity.ui_scroll_rect.is_some()
+                        || $entity.layout_group.is_some()
+                        || $entity.content_size_fitter.is_some()
+                        || $entity.aspect_ratio_fitter.is_some()
+                        || $entity.ui_canvas_group.is_some();
+                    let unsupported_mesh_components = $entity.ui_button.is_some()
+                        || (($entity.static_mesh_3d.is_some() || $entity.skinned_mesh_3d.is_some())
+                            && (mesh.is_none() || visible_mesh))
+                        || $entity.lod_group.is_some()
+                        || $entity.animation_player_2d.is_some()
+                        || $entity.animator_controller.is_some()
+                        || $entity.timeline_player.is_some()
+                        || $entity.particle_system_2d.is_some()
+                        || $entity.particle_system_3d.is_some()
+                        || $entity.trail_renderer_2d.is_some()
+                        || $entity.line_renderer_2d.is_some()
+                        || $entity.sprite_ik_2d.is_some()
+                        || $entity.shared_sprite_skeleton_2d.is_some()
+                        || !$entity.scripts.is_empty();
+                    Ok(BinaryPreviewNode {
+                        stable_id: $entity.stable_id.to_native(),
+                        active: $entity.active,
+                        parent_id: $entity.parent_id.as_ref().map(|id| id.to_native()),
+                        sibling_index: $entity.sibling_index.to_native(),
+                        translation: $entity.translation.map(|value| value.to_native()),
+                        rotation: $entity.rotation.map(|value| value.to_native()),
+                        scale: $entity.scale.map(|value| value.to_native()),
+                        sprite: read_option(&$entity.sprite)?,
+                        camera: read_option(&$entity.camera)?,
+                        camera_target_texture: $entity.camera_target_texture.is_some(),
+                        virtual_camera_2d: $entity.virtual_camera_2d.is_some(),
+                        rect_transform: read_option(&$entity.rect_transform)?,
+                        ui_canvas: read_option(&$entity.ui_canvas)?,
+                        ui_image: read_option::<$image>(&$entity.ui_image)?.map(Into::into),
+                        mesh,
+                        mesh_textures: $textures,
+                        unsupported_components,
+                        unsupported_mesh_components,
+                    })
+                },
+            )
+        }
+    };
+}
+
+pub(crate) use preview_reader;

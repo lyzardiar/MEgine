@@ -27,7 +27,7 @@ fn verify(options: cli::Options) -> Result {
     let saved = output.join(saved).join("project/assets/edge.mscene.ron");
     let authored = options.authored.as_deref().or_else(|| (author_failed == 0 && saved.is_file() && (case.is_none() || case == Some("EC-08")))
         .then_some(saved.as_path()));
-    let runtime = me_scene::edge_collider_2d_probe::run_with_inputs(&mut EditorRuntime::default(), "editor", &output, case, options.fixtures.as_deref(), authored);
+    let runtime = me_scene_importer::edge_collider_2d_probe::run_with_inputs(&mut EditorRuntime::default(), "editor", &output, case, options.fixtures.as_deref(), authored);
     if author_failed != 0 { return Err(format!("{author_failed} Scene author checks failed in {}", output.display())); }
     runtime
 }

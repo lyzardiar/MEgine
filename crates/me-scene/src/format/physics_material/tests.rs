@@ -1,6 +1,6 @@
 use super::{AssetGuid, Collider2D, PhysicsMaterial2DPaths, TilemapCollider2D};
 use crate::format::{
-    SCENE_SCHEMA_VERSION, capture_scene_snapshot, decode_scene_bin, decode_scene_ron,
+    capture_scene_snapshot, decode_scene_bin, decode_scene_ron,
     encode_scene_bin, read_binary_scene_preview, restore_scene_snapshot, scene_for_save,
 };
 use me_ecs::{LocalTransform, World};
@@ -81,19 +81,3 @@ fn empty_or_orphan_hints_are_omitted_but_path_only_binding_survives() {
     assert!(detached.entities[0].collider_2d_material_path.is_empty());
 }
 
-#[test]
-fn frozen_binary_fixtures_upgrade_without_inventing_bindings() {
-    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
-    for version in [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 14] {
-        let bytes = std::fs::read(dir.join(format!("legacy-v{version}.bin"))).unwrap();
-        let upgraded = decode_scene_bin(&bytes).unwrap();
-        assert_eq!(upgraded.schema_version, SCENE_SCHEMA_VERSION);
-        for row in &upgraded.entities {
-            assert!(row.canvas_renderer.is_none());
-            assert!(row.collider_2d.as_ref().is_none_or(|c| c.material.is_none()));
-            assert!(row.tilemap_collider_2d.is_none_or(|c| c.material.is_none()));
-            assert!(row.collider_2d_material_path.is_empty());
-            assert!(row.tilemap_collider_2d_material_path.is_empty());
-        }
-    }
-}
