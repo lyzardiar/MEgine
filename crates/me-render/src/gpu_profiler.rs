@@ -11,7 +11,15 @@ pub use sink::LiveGpuTimingSink;
 pub use slot_trace::GpuSlotTrace;
 use slot_trace::{ReadbackObservation, ReclaimOutcome, SlotEvent};
 pub use crate::gpu_profiler_stats::{GpuFrameReport, GpuWindowStats};
-use crate::{frame_debugger::TimestampUnavailable, gpu_profiler_stats::{pass_ms, summarize_gpu_frame}};
+#[cfg(feature = "editor-gizmos")]
+use crate::frame_debugger::TimestampUnavailable;
+#[cfg(not(feature = "editor-gizmos"))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TimestampUnavailable {
+    AdapterFeatureMissing,
+    DisabledByFlag,
+}
+use crate::gpu_profiler_stats::{pass_ms, summarize_gpu_frame};
 use me_gpu::{GpuDevice, GpuTimestampRing, GpuTimestampRingCounters, LIVE_RING_SLOTS, RawGpuTimestamps, wgpu};
 use std::time::{Duration, Instant};
 

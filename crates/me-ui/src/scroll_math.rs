@@ -23,12 +23,7 @@ fn valid_rect(rect: CanvasRect) -> bool {
     (0..2).all(|i| rect.min[i].is_finite() && rect.max[i].is_finite() && rect.min[i] < rect.max[i])
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum ScrollMovement {
-    #[default]
-    Clamped,
-    Unrestricted,
-}
+pub use me_base::rect_layout::ScrollMovement;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ScrollBounds {

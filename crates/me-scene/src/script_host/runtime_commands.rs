@@ -13,6 +13,7 @@ use super::{ScriptImageSpriteChanges, joints_3d, live_joint_body, physics_3d};
 pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCommand) {
     use ScriptRuntimeCommand::*;
     match command {
+        #[cfg(feature = "navigation")]
         SetAgentDestination3D { goal, options } => crate::set_agent_destination_3d(world, entity, me_base::Vec3::from_array(goal), options),
         StopAgent3D => crate::stop_nav_agent_3d(world, entity),
         CameraFollow(command) => crate::camera_follow_2d::apply_script_command(world, entity, command),

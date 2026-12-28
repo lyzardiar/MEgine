@@ -711,7 +711,7 @@ fn prefab_rescue_rejects_canvas_shear_atomically() {
 #[test]
 fn prefab_rescue_scaled_pivot_retains_stretch_across_parent_sizes() {
     use me_base::Vec2;
-    use me_ui::rect_layout::CanvasRect;
+    use me_base::rect_layout::CanvasRect;
     let mut parent = record(1, "Panel", "rect_transform: Some(())");
     let mut child = record(2, "Icon", "rect_transform: Some(())");
     let panel = crate::RectTransform { anchor_min: [0.0; 2], anchor_max: [1.0; 2], pivot: [0.25, 0.75],

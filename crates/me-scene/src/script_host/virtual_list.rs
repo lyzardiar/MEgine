@@ -3,7 +3,7 @@
 use crate::{InputContentType, SceneName, UiInputField, UiVirtualList, VirtualListRowInstance, VirtualListRuntimeData, VirtualRowKey, VirtualRowRecord, VirtualRowValue};
 use me_ecs::{Entity, ParentEntity, SceneActive, World, sibling_sort_key};
 use me_script::virtual_list_api::{ScriptVirtualRowIdentity, ScriptVirtualRowRecord, ScriptVirtualRowValue, VirtualListCommand};
-use me_ui::virtual_list_math::MAX_VIRTUAL_LIST_ITEMS;
+use me_base::virtual_list_math::MAX_VIRTUAL_LIST_ITEMS;
 use std::collections::{HashMap, HashSet};
 
 const _: () = assert!(MAX_VIRTUAL_LIST_ITEMS == me_script::virtual_list_api::MAX_SCRIPT_VIRTUAL_LIST_ITEMS);
@@ -67,7 +67,7 @@ pub(super) fn find_child(world: &World, row: Entity, name: &str) -> Option<Entit
 pub(super) fn password_mask(world: &World, control: Entity, text: &str) -> Option<String> {
     let field = world.get::<UiInputField>(control)?;
     (field.content_type == InputContentType::Password).then(|| {
-        me_ui::text_edit::TextEdit::default().display(text, me_ui::text_edit::InputContentType::Password, true).text
+        text.chars().map(|_| '\u{2022}').collect()
     })
 }
 

@@ -4,8 +4,7 @@ use me_base::Vec3;
 
 use super::{MAX_PATH_WAYPOINTS, NavMesh3D, NavPathResult3D, NavPathStatus3D, SurfacePoint, flat_path, geometry::distance_squared};
 
-#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
-pub enum NavLinkDirection3D { StartToEnd, EndToStart }
+pub use me_base::nav_types::NavLinkDirection3D;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NavProjection3D {

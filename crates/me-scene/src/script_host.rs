@@ -82,14 +82,17 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
     fn is_canvas(&self, world: &World, entity: Entity) -> bool { world.get::<UiCanvas>(entity).is_some() }
 
+    #[cfg(feature = "navigation")]
     fn navigation_mesh(&self, world: &World) -> Option<std::sync::Arc<me_nav::NavMesh3D>> {
         crate::navigation::registry::published_navigation(world).mesh
     }
 
+    #[cfg(feature = "navigation")]
     fn navigation_links(&self, world: &World) -> std::sync::Arc<[me_nav::NavLinkEdge3D]> {
         crate::navigation::registry::published_navigation(world).edges
     }
 
+    #[cfg(feature = "navigation")]
     fn navigation_agent(&self, world: &World, entity: Entity) -> Option<me_script::ScriptAgentStatus3D> {
         let agent = world.get::<crate::NavAgent3D>(entity)?;
         let runtime = world.get::<crate::NavAgentRuntime3D>(entity);

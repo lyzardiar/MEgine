@@ -1,67 +1,111 @@
-use std::{path::Path, sync::Arc};
+use std::sync::Arc;
+#[cfg(feature = "font")]
+use std::path::Path;
 
-use me_app::{App, CorePlugin, Stage, Time};
+use me_app::{App, CorePlugin, Time};
+#[cfg(all(feature = "physics-3d", feature = "script"))]
+use me_app::Stage;
+#[cfg(feature = "font")]
 use me_asset::FontAssetIndex;
-use me_ecs::{Entity, With, World, bevy_ecs::{query::Or, schedule::IntoScheduleConfigs, system::RunSystemOnce}};
-use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, wgpu};
+use me_base::rect_layout::CanvasViewport;
+#[cfg(feature = "vfx")]
+use me_ecs::{Entity, With, bevy_ecs::{query::Or, system::RunSystemOnce}};
+#[cfg(all(feature = "physics-3d", feature = "script"))]
+use me_ecs::{World, bevy_ecs::schedule::IntoScheduleConfigs};
+#[cfg(feature = "ui")]
+use me_gpu::{GlyphAtlas, OrderedPrimitive};
+use me_gpu::{GpuDevice, wgpu};
 use me_platform::Vfs;
+#[cfg(feature = "font")]
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings};
 use me_render::{CanvasDraw, ExtractedScene, FrameTarget, RenderPlugin, SceneRenderer};
+#[cfg(feature = "vfx")]
 use me_render::particle_3d_frame::{ParticleDrawFrame3D, ParticleSpritePolicy};
-use me_scene::{SceneScriptHost, animation_2d::{AnimationAssets2D, AnimationRuntime2D}};
-use me_ui_bridge::{CanvasRuntime, CanvasView, CanvasViewport, GameUiBridgePlugin};
+#[cfg(feature = "animation")]
+use me_scene::animation_2d::{AnimationAssets2D, AnimationRuntime2D};
+#[cfg(feature = "ui")]
+use me_ui_bridge::{CanvasRuntime, CanvasView, GameUiBridgePlugin};
+#[cfg(feature = "vfx")]
 use me_vfx::{ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D};
 use wasm_bindgen::JsValue;
 
-use super::{BootFailure, evidence, input_actions};
+#[cfg(feature = "script")]
+use super::input_actions;
+use super::{BootFailure, evidence};
 use crate::{bundle::WebFileEntry, material_budget};
 
+#[cfg(feature = "animation")]
 mod skinned;
 mod static_meshes;
 
 pub(super) struct GameFrame {
     pub app: App,
+    #[cfg(feature = "font")]
     pub font_epoch: u64,
+    #[cfg(feature = "font")]
     pub mounted_fonts: Vec<String>,
+    #[cfg(feature = "font")]
     pub fonts: Arc<FontAssetIndex>,
+    #[cfg(feature = "font")]
     pub settings: ProjectFontSettings,
     renderer: SceneRenderer,
     initial_material_capacity: [u32; 4],
     sprites: super::sprites::SpriteSamples,
+    #[cfg(feature = "ui")]
     atlas: GlyphAtlas,
+    #[cfg(feature = "ui")]
     primitives: Vec<OrderedPrimitive>,
+    #[cfg(feature = "ui")]
     gpu: Arc<GpuDevice>,
+    #[cfg(not(feature = "ui"))]
+    gpu: Arc<GpuDevice>,
+    #[cfg(feature = "ui")]
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
+    #[cfg(feature = "ui")]
     render_texture_index: me_asset::RenderTextureAssetIndex,
     mesh_textures: super::mesh_textures::MountedMeshTextures,
 }
 
 impl GameFrame {
+    #[allow(clippy::too_many_arguments)]
     pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], manifest_files: &[WebFileEntry], scene_path: &str,
         script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<Self, BootFailure> {
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
         let scene_error = |error: String| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path);
-        let render_texture_index = me_asset::RenderTextureAssetIndex::from_vfs(&vfs, mounted_paths).map_err(|error| scene_error(error.to_string()))?;
-        me_ui_bridge::render_texture::validate_player(&mut app.world, &render_texture_index).map_err(scene_error)?;
+        #[cfg(feature = "ui")]
+        let render_texture_index = {
+            let index = me_asset::RenderTextureAssetIndex::from_vfs(&vfs, mounted_paths).map_err(|error| scene_error(error.to_string()))?;
+            me_ui_bridge::render_texture::validate_player(&mut app.world, &index).map_err(scene_error)?;
+            index
+        };
 
-        let settings = read_font_settings(&vfs)?;
-        let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, mounted_paths)
-            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?);
-        let mounted_fonts = mounted_paths.iter().filter(|path| {
-            let source = path.strip_suffix(".meta").unwrap_or(path);
-            (source == PROJECT_FONT_SETTINGS_REL_PATH || me_asset::is_font_asset(Path::new(source))) && vfs.exists(path)
-        }).cloned().collect();
+        #[cfg(feature = "ui")]
         let mut atlas = GlyphAtlas::new(&gpu, 2048);
-        let publication = me_ui_bridge::CanvasFontAssets::new(Arc::clone(&fonts), settings.clone(), &gpu, &mut atlas);
-        let font_epoch = publication.epoch();
-        app.world.insert_resource(publication);
+        #[cfg(feature = "font")]
+        let (font_epoch, mounted_fonts, fonts, settings) = {
+            let settings = read_font_settings(&vfs)?;
+            let fonts = Arc::new(FontAssetIndex::from_vfs(&vfs, mounted_paths)
+                .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()))?);
+            let mounted_fonts = mounted_paths.iter().filter(|path| {
+                let source = path.strip_suffix(".meta").unwrap_or(path);
+                (source == PROJECT_FONT_SETTINGS_REL_PATH || me_asset::is_font_asset(Path::new(source))) && vfs.exists(path)
+            }).cloned().collect();
+            let publication = me_ui_bridge::CanvasFontAssets::new(Arc::clone(&fonts), settings.clone(), &gpu, &mut atlas);
+            let font_epoch = publication.epoch();
+            app.world.insert_resource(publication);
+            (font_epoch, mounted_fonts, fonts, settings)
+        };
 
-        let animations = AnimationAssets2D::load_from_vfs(&mut app.world, &vfs, mounted_paths)
-            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
-        animations.validate_packaged_motions()
-            .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
+        #[cfg(feature = "animation")]
+        let animations = {
+            let animations = AnimationAssets2D::load_from_vfs(&mut app.world, &vfs, mounted_paths)
+                .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
+            animations.validate_packaged_motions()
+                .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
+            animations
+        };
         let (environment, hdr) = static_meshes::read_environment(&vfs, scene_path).map_err(scene_error)?;
         let static_models = static_meshes::model_entities(&mut app.world, scene_path).map_err(scene_error)?;
         let material_layers = if gpu.caps.is_software { None } else {
@@ -71,16 +115,30 @@ impl GameFrame {
         let mut renderer = SceneRenderer::with_web_startup(Arc::clone(&gpu), format, material_layers, hdr.as_deref()).map_err(scene_error)?;
         let initial_material_capacity = renderer.remaining_material_texture_layers();
         if let Some(env) = environment { app.world.resource_mut::<ExtractedScene>().env = env; }
+        #[cfg(feature = "animation")]
         skinned::install(&mut app.world, Arc::clone(&vfs), mounted_paths).map_err(scene_error)?;
-        let sprites = super::sprites::load(&mut app.world, &mut renderer, Arc::clone(&vfs), mounted_paths, &animations)?;
+        let sprites = super::sprites::load(
+            &mut app.world,
+            &mut renderer,
+            Arc::clone(&vfs),
+            mounted_paths,
+            #[cfg(feature = "animation")] &animations,
+        )?;
         let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
         mesh_textures.sync(&mut app.world, &mut renderer)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error).asset(scene_path))?;
 
         let static_albedos = static_meshes::mount(&mut app.world, &mut renderer, &vfs, static_models).map_err(scene_error)?;
+        #[cfg(feature = "animation")]
         skinned::preflight(&mut app.world, &mut renderer, scene_path)?;
-        let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
-        app.world.insert_non_send(modules);
+        #[cfg(feature = "script")]
+        let loader = {
+            let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
+            app.world.insert_non_send(modules);
+            loader
+        };
+        #[cfg(not(feature = "script"))]
+        let _ = (script_entry, prelinked_scripts);
         let max_texture_side = gpu.device.limits().max_texture_dimension_2d;
         if viewport.is_valid() {
             configure_view(&mut app, viewport.target_size, max_texture_side);
@@ -92,26 +150,40 @@ impl GameFrame {
         if physics_read_replay { me_scene::physics_read_2d_replay::prepare_startup(&mut app).map_err(replay_error)?; }
         #[cfg(not(feature = "devtools-probes"))]
         if physics_read_replay { return Err(replay_error("devtools-probes feature is disabled in this build".into())); }
+        #[cfg(feature = "physics-2d")]
         me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+        #[cfg(feature = "script")]
         input_actions::begin(&mut app.world, &vfs).map_err(|error| {
             BootFailure::new("ScriptInitFailed", "scene_restore", error).asset(me_platform::action_model::INPUT_ACTIONS_PATH)
         })?;
-        let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(SceneScriptHost);
         let startup = (|| {
-            start_scripts(&mut app, options).map_err(|error| {
-                let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
-                failure.detail["script_entry"] = serde_json::json!(script_entry);
-                failure
-            })?;
+            #[cfg(feature = "script")]
+            {
+                let options = me_script::ScriptSessionOptions::web_player(loader, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
+                start_scripts(&mut app, options).map_err(|error| {
+                    let mut failure = BootFailure::new("ScriptInitFailed", "scene_restore", error.to_string());
+                    failure.detail["script_entry"] = serde_json::json!(script_entry);
+                    failure
+                })?;
+            }
+            #[cfg(all(not(feature = "script"), feature = "ui"))]
+            app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
             #[cfg(feature = "devtools-probes")]
             if physics_read_replay { me_scene::physics_read_2d_replay::apply_awake_request(&mut app); }
-            me_scene::format::start_scene_timelines(&mut app.world);
-            AnimationRuntime2D::begin(&mut app.world, animations);
-            AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+            #[cfg(feature = "animation")]
+            {
+                me_scene::format::start_scene_timelines(&mut app.world);
+                AnimationRuntime2D::begin(&mut app.world, animations);
+                AnimationRuntime2D::dispatch_initial_events(&mut app.world);
+            }
             me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
+            #[cfg(feature = "physics-2d")]
             me_physics::sync_bodies_and_colliders_2d(&mut app.world);
+            #[cfg(feature = "physics-3d")]
             me_physics::sync_bodies_and_colliders_3d(&mut app.world);
+            #[cfg(feature = "vfx")]
             initialize_particles(&mut app.world).map_err(scene_error)?;
+            #[cfg(feature = "animation")]
             if skinned::sync(&mut app.world, &mut renderer) { app.tick_edit_only(); }
             mesh_textures.sync(&mut app.world, &mut renderer).map_err(scene_error)?;
             static_meshes::bind_albedos(&mut renderer, &vfs, static_albedos);
@@ -122,11 +194,34 @@ impl GameFrame {
             return Err(error);
         }
 
+        #[cfg(feature = "audio")]
         if !manifest_files.iter().any(|file| file.path == me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH) {
             me_scene::WebOneShotAudio::install_if_present(&mut app.world);
         }
-        Ok(Self { app, font_epoch, mounted_fonts, fonts, settings, renderer, initial_material_capacity, sprites, atlas, primitives: Vec::new(), gpu,
-            render_textures: Default::default(), render_texture_index, mesh_textures })
+        Ok(Self {
+            app,
+            #[cfg(feature = "font")]
+            font_epoch,
+            #[cfg(feature = "font")]
+            mounted_fonts,
+            #[cfg(feature = "font")]
+            fonts,
+            #[cfg(feature = "font")]
+            settings,
+            renderer,
+            initial_material_capacity,
+            sprites,
+            #[cfg(feature = "ui")]
+            atlas,
+            #[cfg(feature = "ui")]
+            primitives: Vec::new(),
+            gpu,
+            #[cfg(feature = "ui")]
+            render_textures: Default::default(),
+            #[cfg(feature = "ui")]
+            render_texture_index,
+            mesh_textures,
+        })
     }
 
     pub fn stop(&mut self) {
@@ -155,6 +250,7 @@ impl GameFrame {
     }
 
     fn sync_models(&mut self) -> Result<(), String> {
+        #[cfg(feature = "animation")]
         if skinned::sync(&mut self.app.world, &mut self.renderer) { self.app.tick_edit_only(); }
         self.mesh_textures.sync(&mut self.app.world, &mut self.renderer)
     }
@@ -174,32 +270,51 @@ impl GameFrame {
 
     fn layout(&mut self, size: [u32; 2], dpr: f32, max_texture_side: u32) -> Result<(), String> {
         let viewport = CanvasViewport::from_target(size[0], size[1], dpr);
-        let frame = self.app.world.resource::<me_app::Time>().frame_count;
-        let sprites = &self.sprites;
-        let world = &mut self.app.world;
-        let particle_draws = if let Some(runtime) = world.get_resource::<ParticleRuntime3D>() {
+        #[cfg(feature = "ui")]
+        let frame = self.app.world.resource::<Time>().frame_count;
+        #[cfg(not(feature = "ui"))]
+        let _ = (size, dpr, max_texture_side, viewport);
+        #[cfg(feature = "vfx")]
+        let particle_draws = if let Some(runtime) = self.app.world.get_resource::<ParticleRuntime3D>() {
+            let sprites = &self.sprites;
             ParticleDrawFrame3D::prepare_resolving(runtime.simulation(), ParticleSpritePolicy::Player, |reference| {
                 sprites.get(reference.guid, &reference.path, reference.slice_id).ok_or_else(|| "Sprite was not preloaded for the Web scene".to_owned())
             })?
         } else { ParticleDrawFrame3D::default() };
+        let sprites = &self.sprites;
+        let world = &mut self.app.world;
+        #[cfg(feature = "ui")]
         world.resource_scope(|world, mut scene: me_ecs::Mut<ExtractedScene>| {
-            scene.particle_draws_3d = particle_draws;
+            #[cfg(feature = "vfx")]
+            { scene.particle_draws_3d = particle_draws; }
             self.render_textures.prepare(world, &scene, &mut self.renderer, &self.gpu, &mut self.atlas,
                 |guid, path, slice| sprites.get(guid, path, slice), &self.render_texture_index, frame, true, None, viewport);
         });
+        #[cfg(all(not(feature = "ui"), feature = "vfx"))]
+        { world.resource_mut::<ExtractedScene>().particle_draws_3d = particle_draws; }
+        #[cfg(not(feature = "ui"))]
+        let _ = (sprites, world);
         publish_canvas_layout(&mut self.app, viewport, max_texture_side);
         Ok(())
     }
 
     pub fn draw(&mut self, target: FrameTarget<'_>) {
-        let canvas = self.app.world.resource::<CanvasRuntime>();
-        let frame = canvas.frame();
-        self.primitives.clear();
-        frame.prepare_font_atlas(&self.gpu, &mut self.atlas);
-        frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, &mut self.atlas, text,
-            |guid, path, slice| self.sprites.get(guid, path, slice), &mut self.primitives));
-        self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
-            CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
+        #[cfg(feature = "ui")]
+        {
+            let canvas = self.app.world.resource::<CanvasRuntime>();
+            let frame = canvas.frame();
+            self.primitives.clear();
+            #[cfg(feature = "font")]
+            frame.prepare_font_atlas(&self.gpu, &mut self.atlas);
+            frame.with_layout_text(|text| canvas.append_primitives(&self.app.world, &self.gpu, &mut self.atlas, text,
+                |guid, path, slice| self.sprites.get(guid, path, slice), &mut self.primitives));
+            self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target,
+                CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.atlas) });
+        }
+        #[cfg(not(feature = "ui"))]
+        {
+            self.renderer.render_frame_with_draws(self.app.world.resource::<ExtractedScene>(), target, CanvasDraw::default());
+        }
     }
 
     pub fn material_texture_evidence(&self) -> serde_json::Value {
@@ -222,36 +337,59 @@ impl GameFrame {
     }
 
     pub fn click_count(&self) -> u64 {
-        let canvas = self.app.world.resource::<CanvasRuntime>();
-        canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
+        #[cfg(feature = "ui")]
+        {
+            let canvas = self.app.world.resource::<CanvasRuntime>();
+            canvas.frame().nodes.iter().map(|node| u64::from(canvas.click_count(node.entity))).sum()
+        }
+        #[cfg(not(feature = "ui"))]
+        { 0 }
     }
 }
 
 fn new_game_app() -> App {
     let mut app = App::new();
-    app.add_plugin(CorePlugin).add_plugin(RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
-        .add_plugin(me_script::ScriptPlugin).add_plugin(GameUiBridgePlugin)
-        .add_plugin(me_scene::animation_2d::AnimationPlugin2D)
-        .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin)
-        .add_plugin(me_scene::NavigationPlugin3D)
-        .add_plugin(me_anim::AnimPlugin).add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_scene::SceneParticlePlugin3D);
+    app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
+    #[cfg(any(feature = "physics-2d", feature = "physics-3d"))]
+    app.add_plugin(me_physics::PhysicsPlugin);
+    #[cfg(feature = "script")]
+    app.add_plugin(me_script::ScriptPlugin);
+    #[cfg(feature = "ui")]
+    app.add_plugin(GameUiBridgePlugin);
+    #[cfg(feature = "animation")]
+    app.add_plugin(me_scene::animation_2d::AnimationPlugin2D);
+    app.add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin);
+    #[cfg(feature = "navigation")]
+    app.add_plugin(me_scene::NavigationPlugin3D);
+    #[cfg(feature = "animation")]
+    app.add_plugin(me_anim::AnimPlugin);
+    #[cfg(feature = "vfx")]
+    app.add_plugin(me_scene::SceneParticlePlugin2D).add_plugin(me_scene::SceneParticlePlugin3D);
+    #[cfg(all(feature = "physics-3d", feature = "script"))]
     app.add_systems(Stage::ScriptUpdate, sync_idle_physics_3d.before(me_script::script_update_system));
     app
 }
 
+#[cfg(all(feature = "physics-3d", feature = "script"))]
 fn sync_idle_physics_3d(world: &mut World) {
     if world.resource::<Time>().fixed_steps_this_frame == 0 { me_physics::sync_bodies_and_colliders_3d(world); }
 }
 
+#[cfg(feature = "script")]
 fn start_scripts(app: &mut App, options: me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError> {
-    me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
-    me_vfx::begin_particle_playback_3d(&mut app.world);
+    #[cfg(feature = "vfx")]
+    {
+        me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
+        me_vfx::begin_particle_playback_3d(&mut app.world);
+    }
     me_script::begin_play_session(&mut app.world, options)?;
+    #[cfg(feature = "ui")]
     app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.begin_play(world));
     Ok(())
 }
 
-fn initialize_particles(world: &mut World) -> Result<(), String> {
+#[cfg(feature = "vfx")]
+fn initialize_particles(world: &mut me_ecs::World) -> Result<(), String> {
     if world.query_filtered::<Entity, Or<(With<ParticleSystem2D>, With<ParticleSystem3D>)>>().iter(world).next().is_some() {
         world.run_system_once(me_ecs::propagate_transforms_system).map_err(|error| error.to_string())?;
     }
@@ -259,11 +397,18 @@ fn initialize_particles(world: &mut World) -> Result<(), String> {
     me_vfx::initialize_particle_simulation_3d(world).map_err(|error| error.to_string())
 }
 
-fn stop_play(world: &mut World) {
-    me_vfx::reset_particle_simulation_2d(world);
-    me_vfx::reset_particle_simulation_3d(world);
-    me_script::end_play_session(world);
-    input_actions::end(world);
+fn stop_play(world: &mut me_ecs::World) {
+    let _ = world;
+    #[cfg(feature = "vfx")]
+    {
+        me_vfx::reset_particle_simulation_2d(world);
+        me_vfx::reset_particle_simulation_3d(world);
+    }
+    #[cfg(feature = "script")]
+    {
+        me_script::end_play_session(world);
+        input_actions::end(world);
+    }
 }
 
 fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
@@ -275,19 +420,30 @@ fn configure_view(app: &mut App, size: [u32; 2], max_texture_side: u32) {
 }
 
 fn prepare_script_view(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
-    let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
-    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
+    #[cfg(feature = "ui")]
+    {
+        let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| canvas.prepare_script_view(world, view, None));
+    }
+    #[cfg(not(feature = "ui"))]
+    let _ = (app, viewport, max_texture_side);
 }
 
 fn publish_canvas_layout(app: &mut App, viewport: CanvasViewport, max_texture_side: u32) {
-    let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
-    app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+    #[cfg(feature = "ui")]
+    {
+        let view = CanvasView::from_extracted(1, viewport, app.world.resource::<ExtractedScene>(), max_texture_side);
+        app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| { canvas.layout_frame(world, view); });
+    }
+    #[cfg(not(feature = "ui"))]
+    let _ = (app, viewport, max_texture_side);
 }
 
-#[cfg(feature = "canvas-layout-replay")]
+#[cfg(all(feature = "canvas-layout-replay", feature = "ui"))]
 #[path = "frame/canvas_layout_flush_replay.rs"]
 mod canvas_layout_flush_replay;
 
+#[cfg(feature = "font")]
 fn read_font_settings(vfs: &Vfs) -> Result<ProjectFontSettings, BootFailure> {
     let path = PROJECT_FONT_SETTINGS_REL_PATH;
     let bytes = match vfs.read_bytes(path) {

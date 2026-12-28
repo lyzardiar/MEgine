@@ -95,6 +95,7 @@ pub(crate) fn next_animation_run() -> u64 {
 }
 
 pub enum ScriptRuntimeCommand {
+    #[cfg(feature = "navigation")]
     SetAgentDestination3D { goal: [f32; 3], options: me_nav::NavQueryOptions3D },
     StopAgent3D,
     CameraFollow(crate::ScriptCameraFollowCommand),

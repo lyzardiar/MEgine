@@ -2,7 +2,9 @@
 
 use crate::extract::{CameraProjection, ExtractedCamera, ExtractedMeshDraw, MeshRenderer};
 use crate::pbr_resources::MAX_DRAWS;
-use crate::{FrameCamera, SkinnedMesh3D};
+#[cfg(all(feature = "anim", feature = "assets"))]
+use crate::SkinnedMesh3D;
+use crate::FrameCamera;
 use glam::DVec3;
 use me_base::Mat4;
 use me_ecs::bevy_ecs::system::SystemParam;
@@ -241,7 +243,10 @@ struct MemberCandidate {
 pub(crate) struct LodQueries<'w, 's> {
     groups: Query<'w, 's, (Entity, &'static LodGroup, Option<&'static WorldTransform>, Option<&'static SceneRecordId>)>,
     nodes: Query<'w, 's, (Option<&'static ParentEntity>, Option<&'static SceneRecordId>)>,
+    #[cfg(all(feature = "anim", feature = "assets"))]
     renderers: Query<'w, 's, (Option<&'static MeshRenderer>, Option<&'static WorldTransform>, Option<&'static SkinnedMesh3D>)>,
+    #[cfg(not(all(feature = "anim", feature = "assets")))]
+    renderers: Query<'w, 's, (Option<&'static MeshRenderer>, Option<&'static WorldTransform>)>,
 }
 
 impl LodQueries<'_, '_> {
@@ -273,8 +278,12 @@ impl LodQueries<'_, '_> {
         if entity == group { return Err(NotStrictDescendant); }
         self.validate_ancestry(entity, group)?;
         if self.groups.contains(entity) { return Err(OwnedByNearerGroup); }
+        #[cfg(all(feature = "anim", feature = "assets"))]
         let (renderer, transform, skin) = self.renderers.get(entity).map_err(|_| Missing)?;
+        #[cfg(all(feature = "anim", feature = "assets"))]
         if skin.is_some() { return Err(SkinnedMesh); }
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let (renderer, transform) = self.renderers.get(entity).map_err(|_| Missing)?;
         if !owned.insert(entity) { return Err(Duplicate); }
         let renderer = renderer.ok_or(MissingMeshRenderer)?;
         if transform.is_none() { return Err(MissingWorldTransform); }

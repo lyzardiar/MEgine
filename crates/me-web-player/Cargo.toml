@@ -10,11 +10,29 @@ description = "MEngine WebGPU Player entry point"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = []
-ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-anim/ron-format", "me-render/ron-format", "me-scene/ron-format", "me-ui-bridge/ron-format"]
-devtools-probes = ["me-scene/devtools-probes", "me-ui-bridge/devtools-probes"]
-png-capture = ["dep:base64"]
-canvas-layout-replay = ["me-ui-bridge/canvas-layout-replay"]
+default = ["full"]
+full = ["physics-2d", "physics-3d", "ui", "font", "audio", "animation", "navigation", "vfx", "script", "image-png", "image-jpeg", "image-webp"]
+game-3d = ["physics-3d", "animation", "audio", "script", "vfx", "image-png", "image-jpeg", "image-webp"]
+game-2d = ["physics-2d", "ui", "font", "animation", "audio", "script", "vfx", "image-png", "image-webp"]
+minimal-scene = ["image-png", "image-webp"]
+
+physics-2d = ["dep:me-physics", "me-physics/physics-2d", "me-scene/physics-2d"]
+physics-3d = ["dep:me-physics", "me-physics/physics-3d", "me-scene/physics-3d"]
+ui = ["dep:me-ui", "dep:me-ui-bridge"]
+font = ["ui", "me-ui/font", "me-ui-bridge/font", "me-asset/font", "me-scene/font"]
+audio = ["me-scene/audio"]
+animation = ["dep:me-anim", "me-render/anim", "me-scene/animation"]
+navigation = ["me-render/nav", "me-scene/navigation"]
+vfx = ["dep:me-vfx", "me-render/vfx", "me-scene/vfx"]
+script = ["dep:me-script", "me-scene/script"]
+image-png = ["dep:image", "image/png", "me-asset/image-png", "me-scene/image-png"]
+image-jpeg = ["dep:image", "image/jpeg", "me-asset/image-jpeg", "me-scene/image-jpeg"]
+image-webp = ["dep:image", "image/webp", "me-asset/image-webp", "me-scene/image-webp"]
+image-hdr = ["dep:image", "image/hdr", "me-asset/image-hdr", "me-render/env-ibl", "me-scene/image-hdr"]
+ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-anim?/ron-format", "me-render/ron-format", "me-scene/ron-format", "me-ui-bridge?/ron-format"]
+devtools-probes = ["me-scene/devtools-probes", "me-ui-bridge?/devtools-probes"]
+png-capture = ["image-png", "dep:base64"]
+canvas-layout-replay = ["me-ui-bridge?/canvas-layout-replay"]
 
 [dependencies]
 me-base.workspace = true
@@ -31,15 +49,15 @@ me-ecs.workspace = true
 me-gpu.workspace = true
 me-render = { workspace = true, default-features = false }
 me-scene = { workspace = true, default-features = false }
-me-script.workspace = true
-me-ui.workspace = true
-me-ui-bridge = { workspace = true, default-features = false }
-me-physics.workspace = true
-me-vfx.workspace = true
-me-anim = { workspace = true, default-features = false }
+me-script = { workspace = true, default-features = false, optional = true }
+me-ui = { workspace = true, default-features = false, optional = true }
+me-ui-bridge = { workspace = true, default-features = false, optional = true }
+me-physics = { workspace = true, default-features = false, optional = true }
+me-vfx = { workspace = true, default-features = false, optional = true }
+me-anim = { workspace = true, default-features = false, optional = true }
 base64 = { workspace = true, optional = true }
 futures-channel = "=0.3.34"
-image.workspace = true
+image = { workspace = true, optional = true }
 js-sys = "=0.3.107"
 ron = { workspace = true, optional = true }
 wasm-bindgen = "=0.2.130"
@@ -47,7 +65,7 @@ wasm-bindgen-futures = "=0.4.80"
 web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
 
 [dev-dependencies]
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 me-asset = { workspace = true, default-features = false }
 me-ecs.workspace = true
 me-render = { workspace = true, default-features = false }

@@ -1,4 +1,5 @@
 use super::{CameraStackMember2D, CameraStackRole2D, ScreenCameraIdentity2D};
+#[cfg(feature = "editor-gizmos")]
 use crate::FrameCaptureReport;
 use me_ecs::Entity;
 
@@ -46,6 +47,7 @@ impl CameraStackDebugScope2D {
     }
 }
 
+#[cfg(feature = "editor-gizmos")]
 impl FrameCaptureReport {
     /// Camera identity and phase are recorded in the submit label and retained in serialized reports.
     pub fn camera_stack_pass(&self, pass_index: u32) -> Option<CameraStackDebugScope2D> {

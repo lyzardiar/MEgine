@@ -157,7 +157,12 @@ pub(super) fn hidden_draws(
     let mut items = Vec::new();
     for (index, draw) in draws.iter().enumerate() {
         if (!draw.dynamic_occlusion && draw.mesh_id != 0)
-            || draw.skin.is_some()
+            || {
+                #[cfg(all(feature = "anim", feature = "assets"))]
+                { draw.skin.is_some() }
+                #[cfg(not(all(feature = "anim", feature = "assets")))]
+                { false }
+            }
             || draw.render_flags[3] != 0.0
             || !matches!(draw.render_flags[2], 0.0 | 1.0 | 2.0)
             || draw.tex_extra[2] != 0.0

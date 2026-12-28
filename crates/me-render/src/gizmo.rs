@@ -293,7 +293,7 @@ pub struct PickMeshData {
 }
 
 impl PickMeshData {
-    pub fn from_cooked(mesh: &me_asset::CookedMesh) -> Self {
+    pub fn from_cooked(mesh: &me_base::CookedMesh) -> Self {
         let mut mn = Vec3::splat(f32::INFINITY);
         let mut mx = Vec3::splat(f32::NEG_INFINITY);
         let mut positions = Vec::with_capacity(mesh.vertices.len());
@@ -307,7 +307,10 @@ impl PickMeshData {
             mn = Vec3::splat(-0.5);
             mx = Vec3::splat(0.5);
         }
+        #[cfg(all(feature = "assets", feature = "nav"))]
         let geometry_blake3 = me_asset::navmesh::mesh_geometry_blake3(&positions, &mesh.indices);
+        #[cfg(not(all(feature = "assets", feature = "nav")))]
+        let geometry_blake3 = [0u8; 32];
         Self { positions, uvs: mesh.vertices.iter().map(|v| v.uv).collect(), indices: mesh.indices.clone(), bounds_min: mn, bounds_max: mx, geometry_blake3 }
     }
 }
@@ -379,12 +382,14 @@ pub fn ray_triangle_t(origin: Vec3, dir: Vec3, v0: Vec3, v1: Vec3, v2: Vec3, max
     (t > 1e-4 && t < max_t).then_some(t)
 }
 
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub(crate) struct PickSkin<'a> {
     pub bounds: &'a crate::skinning_3d::SkinBounds,
     pub palette: &'a [me_anim::SkinMatrixGpu],
     pub vertices: &'a [me_asset::gltf_skin::SkinVertexData],
 }
 
+#[cfg(all(feature = "anim", feature = "assets"))]
 impl PickSkin<'_> {
     /// Only deform ray candidates, once per vertex. Reuse the same scratch buffer across instances.
     fn positions(&self, source: &[[f32; 3]], scratch: &mut Vec<[f32; 3]>) {
@@ -427,7 +432,9 @@ pub(crate) fn pick_scene_meshes(world: &mut World, ray: Ray3, meshes: &[PickMesh
             continue;
         };
         let mat = wt.to_mat4();
+        #[cfg(all(feature = "anim", feature = "assets"))]
         let mut skin = renderer.and_then(|r| r.pick_skin(world, e, mr.mesh_id));
+        #[cfg(all(feature = "anim", feature = "assets"))]
         let (wmin, wmax) = match skin.as_ref().and_then(|s| s.bounds.transformed(mat, s.palette)) {
             Some((center, size)) => (center - size * 0.5, center + size * 0.5),
             None => {
@@ -435,6 +442,10 @@ pub(crate) fn pick_scene_meshes(world: &mut World, ray: Ray3, meshes: &[PickMesh
                 transform_aabb(mat, pm.bounds_min, pm.bounds_max)
             }
         };
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let skin: Option<()> = { let _ = renderer; None };
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let (wmin, wmax) = transform_aabb(mat, pm.bounds_min, pm.bounds_max);
         if let Some(t_aabb) = ray_aabb_t(ray, wmin, wmax, max_t) {
             candidates.push((t_aabb, e, mat, mid, skin));
         }
@@ -443,7 +454,7 @@ pub(crate) fn pick_scene_meshes(world: &mut World, ray: Ray3, meshes: &[PickMesh
 
     let mut best_t = max_t;
     let mut best_entity: Option<Entity> = None;
-    let mut scratch = Vec::new();
+    let mut scratch: Vec<[f32; 3]> = Vec::new();
     for (aabb_t, entity, mat, mid, skin) in candidates {
         if aabb_t >= best_t {
             break;
@@ -461,10 +472,13 @@ pub(crate) fn pick_scene_meshes(world: &mut World, ray: Ray3, meshes: &[PickMesh
         let max_local_t = best_t * local_len;
         let mut hit_local_t = max_local_t;
         let mut hit_any = false;
+        #[cfg(all(feature = "anim", feature = "assets"))]
         let positions = if let Some(skin) = skin {
             skin.positions(&pm.positions, &mut scratch);
             &scratch
         } else { &pm.positions };
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let positions = { let _ = (skin, &mut scratch); &pm.positions };
         for tri in pm.indices.as_chunks::<3>().0 {
             let (i0, i1, i2) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
             if i0 >= positions.len() || i1 >= positions.len() || i2 >= positions.len() {

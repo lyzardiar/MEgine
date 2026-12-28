@@ -27,11 +27,54 @@ struct PublishedPlayer {
     path: PathBuf,
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum WebEnginePreset {
+    #[default]
+    Auto,
+    Full,
+    Game3d,
+    Game2d,
+    MinimalScene,
+}
+
+impl WebEnginePreset {
+    pub(crate) fn slug(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Full => "full",
+            Self::Game3d => "game-3d",
+            Self::Game2d => "game-2d",
+            Self::MinimalScene => "minimal-scene",
+        }
+    }
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Auto => "Preset: Auto (Pruned)",
+            Self::Full => "Preset: Full",
+            Self::Game3d => "Preset: 3D Lite",
+            Self::Game2d => "Preset: 2D Lite",
+            Self::MinimalScene => "Preset: Minimal",
+        }
+    }
+
+    pub(crate) fn next(self) -> Self {
+        match self {
+            Self::Auto => Self::Full,
+            Self::Full => Self::Game3d,
+            Self::Game3d => Self::Game2d,
+            Self::Game2d => Self::MinimalScene,
+            Self::MinimalScene => Self::Auto,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct BuildState {
     job: Option<Job>,
     output: Option<PathBuf>,
     web_single_js: bool,
+    web_preset: WebEnginePreset,
     browse_requested: bool,
     log_path: Option<PathBuf>,
     published: Option<PublishedPlayer>,
@@ -82,6 +125,7 @@ impl Drop for BuildState {
 impl BuildState {
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
     pub(crate) fn web_single_js(&self) -> bool { self.web_single_js }
+    pub(crate) fn web_preset(&self) -> WebEnginePreset { self.web_preset }
     pub(crate) fn request_folder(&mut self) { self.browse_requested = cfg!(windows) && !self.running(); }
     pub(crate) fn has_log(&self) -> bool { self.log_path.is_some() }
     pub(crate) fn hint(&self) -> Option<&str> { self.hint.as_deref() }
@@ -130,6 +174,14 @@ pub(crate) fn toggle_web_single_js(state: &mut EditorState) {
     if state.active_modal != ActiveModal::BuildSettings || state.build_target != BuildTarget::WebWasm || state.player_build.running() { return; }
     let build = &mut state.player_build;
     build.web_single_js = !build.web_single_js;
+    build.status.clear();
+    build.hint = None;
+}
+
+pub(crate) fn cycle_web_preset(state: &mut EditorState) {
+    if state.active_modal != ActiveModal::BuildSettings || state.build_target != BuildTarget::WebWasm || state.player_build.running() { return; }
+    let build = &mut state.player_build;
+    build.web_preset = build.web_preset.next();
     build.status.clear();
     build.hint = None;
 }
@@ -286,7 +338,8 @@ pub(crate) fn start(state: &mut EditorState) {
     };
     let (manifest, scenes) = state.build_scenes.saved_build_inputs();
     let request = Request { project: state.project_root.clone(), parent, manifest, scenes,
-        target: state.build_target, development: state.build_dev, single_js: state.build_target == BuildTarget::WebWasm && state.player_build.web_single_js };
+        target: state.build_target, development: state.build_dev, single_js: state.build_target == BuildTarget::WebWasm && state.player_build.web_single_js,
+        web_preset: state.player_build.web_preset };
     let project = request.project.clone();
     let target = request.target;
     let (sender, started) = mpsc::channel();
@@ -309,6 +362,7 @@ struct Request {
     target: BuildTarget,
     development: bool,
     single_js: bool,
+    web_preset: WebEnginePreset,
 }
 
 impl Request {
@@ -392,6 +446,9 @@ impl Request {
             command.args(["--single-js", "--out"]).arg(output.join(package::SINGLE_JS_FILE));
         } else {
             command.arg("--out").arg(output);
+        }
+        if self.target == BuildTarget::WebWasm {
+            command.args(["--preset", self.web_preset.slug()]);
         }
         if self.target.supports_profile() {
             command.arg(if self.development { "--debug" } else { "--release" });

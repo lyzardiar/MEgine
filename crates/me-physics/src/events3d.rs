@@ -1,9 +1,16 @@
 
-use crate::{PhysicsEventKind, events2d::order_key, world3d::{ColliderOwner3D, PhysicsWorld3D}};
+use crate::PhysicsEventKind;
+#[cfg(feature = "physics-3d")]
+use crate::{events2d::order_key, world3d::{ColliderOwner3D, PhysicsWorld3D}};
 use me_base::Vec3;
-use me_ecs::{Entity, Resource, World, bevy_ecs};
+use me_ecs::{Entity, Resource, bevy_ecs};
+#[cfg(feature = "physics-3d")]
+use me_ecs::World;
+#[cfg(feature = "physics-3d")]
 use rapier3d::prelude::{ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair, EventHandler, RigidBodySet, SoftBodySet, SoftBodyTearEvent};
+#[cfg(feature = "physics-3d")]
 use std::collections::{HashMap, HashSet};
+#[cfg(feature = "physics-3d")]
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -42,7 +49,16 @@ impl PhysicsEvents3D {
         self.triggers.clear();
         self.ordered.clear();
     }
+}
 
+#[cfg(feature = "physics-3d")]
+pub(crate) use self::runtime::*;
+
+#[cfg(feature = "physics-3d")]
+mod runtime {
+    use super::*;
+
+impl PhysicsEvents3D {
     fn project(transition: Transition, orders: &HashMap<Entity, u32>) -> PhysicsEvent3D {
         let Transition { pair, kind, contact } = transition;
         let (a, b) = pair.ordered_entities(orders);
@@ -297,4 +313,5 @@ impl PhysicsWorld3D {
         std::mem::swap(&mut self.overlaps.active, &mut self.overlaps.next);
         self.overlaps.next.clear();
     }
+}
 }

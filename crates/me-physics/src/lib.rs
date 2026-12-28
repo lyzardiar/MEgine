@@ -1,49 +1,79 @@
 //! MEngine v2 Layer-4 Physics crate (`me-physics`), wrapping Rapier 3D & 2D.
+//!
+//! POD components and settings remain available even when `physics-2d` or `physics-3d`
+//! runtime features are disabled, preserving scene binary layout compatibility.
 
+#[cfg(feature = "physics-2d")]
 mod colliders2d;
 mod material2d;
 pub use material2d::{PhysicsMaterial2DRegistry, effective_surface_material_2d};
+#[cfg(feature = "physics-3d")]
 mod colliders3d;
 mod components2d;
 mod components3d;
 mod composite2d;
+#[cfg(feature = "physics-2d")]
 mod composite2d_geometry;
 mod events2d;
 mod events3d;
 pub mod joint_binding;
 pub mod relative_joint2d;
 pub mod joints2d;
+#[cfg(feature = "physics-2d")]
 pub mod joints2d_math;
 pub mod joints3d;
+#[cfg(feature = "physics-3d")]
 pub mod joints3d_math;
+#[cfg(feature = "physics-3d")]
 mod joints3d_sync;
 pub mod one_way2d;
 mod surface_effector2d;
+#[cfg(feature = "physics-2d")]
 pub mod polygon2d;
+#[cfg(feature = "physics-2d")]
 pub mod edge2d;
+#[cfg(feature = "physics-2d")]
 mod queries2d;
+#[cfg(feature = "physics-2d")]
 mod queries2d_sweep;
+#[cfg(feature = "physics-3d")]
 mod queries3d;
 pub mod tilemap_contract;
+#[cfg(feature = "physics-2d")]
 mod transforms2d;
+#[cfg(feature = "physics-3d")]
 mod transforms3d;
+#[cfg(feature = "physics-2d")]
 pub mod world2d;
+#[cfg(feature = "physics-3d")]
 pub mod world3d;
-#[cfg(test)]
+
+#[cfg(not(feature = "physics-2d"))]
+mod stub2d;
+#[cfg(not(feature = "physics-2d"))]
+pub use stub2d::*;
+
+#[cfg(not(feature = "physics-3d"))]
+mod stub3d;
+#[cfg(not(feature = "physics-3d"))]
+pub use stub3d::*;
+
+#[cfg(all(test, feature = "physics-2d"))]
 mod world2d_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "physics-2d"))]
 mod joints2d_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "physics-3d"))]
 mod joints3d_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "physics-2d"))]
 mod one_way2d_tests;
-#[cfg(test)]
+#[cfg(all(test, feature = "physics-3d"))]
 mod physics_3d_tests;
 
 mod area_force2d;
 pub use area_force2d::AreaDirectionalForce2D;
 mod buoyancy_effector2d;
 pub use buoyancy_effector2d::{BuoyancyEffector2D, BuoyancyStatus2D, BuoyancySurface2D, buoyancy_surface_2d};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepReport2D};
 mod constant_force2d;
 pub use constant_force2d::ConstantForce2D;
@@ -55,45 +85,72 @@ pub use events3d::{CollisionEvent3D, PhysicsEvent3D, PhysicsEvents3D, TriggerEve
 pub use joint_binding::{RuntimeBodyBinding, SerializedBodyBinding};
 pub use relative_joint2d::{RelativeBodyBinding2D, RelativeJoint2D, RelativeJointPose2D, RelativeJointSceneFilter2D,
     capture_relative_joint_offset_2d, wrap_relative_joint_angle_2d};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{RelativeJointBindingIssue2D, RelativeJointBodySample2D, RelativeJointDiagnostic2D, RelativeJointReport2D, RelativeJointStatus2D};
 pub use joints2d::{FixedJoint2D, HingeJoint2D, JointAngleLimits2D, JointKind2D, JointMotor2D};
+#[cfg(feature = "physics-2d")]
 pub use joints2d_math::{EffectiveJointGizmo2D, effective_joint_gizmo_2d, effective_runtime_joint_gizmo_2d, joint_anchor_local_to_world_2d, joint_anchor_world_to_local_2d, wrap_joint_angle_2d};
 pub use joints3d::{FixedJoint3D, HingeJoint3D, JointAngleLimits3D, JointKind3D, JointMotor3D, SerializedFixedJoint3D, SerializedHingeJoint3D};
+#[cfg(feature = "physics-3d")]
 pub use joints3d_math::{EffectiveJointGizmo3D, MIN_JOINT_SCALE_3D, compute_hinge_angle_rad_3d, effective_joint_gizmo_3d, effective_runtime_joint_gizmo_3d,
     joint_anchor_local_to_world_3d, joint_anchor_world_to_local_3d, wrap_joint_angle_3d};
 pub use one_way2d::{OneWayPlatform2D, PassThroughTarget2D, effective_one_way_normal_2d};
 pub use surface_effector2d::{SurfaceEffector2D, effective_surface_effector_direction_2d};
+#[cfg(feature = "physics-2d")]
 pub use queries2d::{PhysicsRayHit2D, QueryFilter2D};
+#[cfg(feature = "physics-2d")]
 mod box_cast2d;
+#[cfg(feature = "physics-2d")]
 pub use box_cast2d::PhysicsBoxCastHit2D;
+#[cfg(feature = "physics-2d")]
 mod capsule_cast2d;
+#[cfg(feature = "physics-2d")]
 pub use capsule_cast2d::{CapsuleAxis2D, PhysicsCapsuleCastHit2D, PhysicsCapsuleOverlapHit2D};
+#[cfg(feature = "physics-2d")]
 pub use colliders2d::ColliderSlot;
-pub use colliders2d::ColliderSlot as ParticleColliderSlot2D;
+pub use ColliderSlot as ParticleColliderSlot2D;
+#[cfg(feature = "physics-2d")]
 pub use queries2d_sweep::{ParticleCollisionLayers2D, ParticleOverlapProjection2D, ParticleSweepHit2D};
+#[cfg(feature = "physics-3d")]
 pub use queries3d::{PhysicsRayHit3D, QueryFilter3D};
 pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
 };
+#[cfg(feature = "physics-2d")]
 pub use transforms2d::{EffectiveCollider2D, effective_collider_2d, live_physics_transform_2d};
+#[cfg(feature = "physics-3d")]
 pub use transforms3d::{EffectiveCollider3D, degenerate_scale_ancestor_3d, effective_collider_3d};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{ColliderRef2D, ParticleQuerySnapshot2D, PhysicsWorld2D, reset_physics_2d, set_physics_settings_2d, sync_bodies_and_colliders_2d};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{BodyDisplayPose2D, BodyDisplaySample2D, PhysicsStepEvents2D, refresh_display_bindings};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{BodyMassProperties2D, PhysicsBodySample2D, PhysicsContactSample2D, PhysicsRayProbe2D, PhysicsStepSample2D, PolygonColliderDiagnostic2D, PolygonColliderIssue2D, sample_physics_2d};
+#[cfg(feature = "physics-2d")]
 pub use composite2d_geometry::{CompositeBuildError2D, CompositeRing2D};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{CompositeIssue2D, CompositeMemberStatus2D, CompositeSnapshot2D};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{ColliderDistance2D, ColliderDistanceRef2D};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{ContactPoint2D, ContactQuery2D};
+#[cfg(feature = "physics-2d")]
 pub use world2d::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
+#[cfg(feature = "physics-3d")]
 pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 
-use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
+use me_app::{App, Plugin, Stage};
+#[cfg(any(feature = "physics-2d", feature = "physics-3d"))]
+use me_app::PhysicsFixedUpdate;
+#[cfg(any(feature = "physics-2d", feature = "physics-3d"))]
 use me_ecs::{IntoScheduleConfigs, ResMut};
 
+#[cfg(feature = "physics-2d")]
 fn clear_physics_events_2d(mut events: ResMut<PhysicsEvents2D>) {
     events.clear();
 }
 
+#[cfg(feature = "physics-3d")]
 fn clear_physics_events_3d(mut events: ResMut<PhysicsEvents3D>) {
     events.clear();
 }
@@ -107,37 +164,58 @@ impl Plugin for PhysicsPlugin {
 
     fn build(&self, app: &mut App) {
         app.world.init_resource::<PhysicsMaterial2DRegistry>();
-        app.insert_resource(PhysicsWorld3D::default())
-            .insert_resource(PhysicsSettings3D::default())
+        app.insert_resource(PhysicsSettings3D::default())
             .insert_resource(PhysicsEvents3D::default())
-            .insert_resource(PhysicsWorld2D::default())
             .insert_resource(PhysicsSettings2D::default())
-            .insert_resource(PhysicsEvents2D::default())
-            .add_systems(Stage::First, (clear_physics_events_2d, clear_physics_events_3d))
-            .add_systems(Stage::PostUpdate, world2d::refresh_display_bindings.before(me_ecs::propagate_transforms_system))
-            .register_type::<RigidBody3D>()
-            .register_type::<FixedJoint3D>()
-            .register_type::<HingeJoint3D>()
-            .register_type::<JointAngleLimits3D>()
-            .register_type::<JointMotor3D>()
-            .add_systems(
-                Stage::FixedUpdate,
-                (
-                    world3d::step_physics_3d_system,
-                    world2d::step_physics_2d_system,
-                )
-                    .chain().in_set(PhysicsFixedUpdate),
-            );
-        app.world.add_observer(world2d::remove_display_binding);
+            .insert_resource(PhysicsEvents2D::default());
+        #[cfg(feature = "physics-3d")]
+        {
+            app.insert_resource(PhysicsWorld3D::default())
+                .add_systems(Stage::First, clear_physics_events_3d)
+                .register_type::<RigidBody3D>()
+                .register_type::<FixedJoint3D>()
+                .register_type::<HingeJoint3D>()
+                .register_type::<JointAngleLimits3D>()
+                .register_type::<JointMotor3D>();
+        }
+        #[cfg(feature = "physics-2d")]
+        {
+            app.insert_resource(PhysicsWorld2D::default())
+                .add_systems(Stage::First, clear_physics_events_2d)
+                .add_systems(Stage::PostUpdate, world2d::refresh_display_bindings.before(me_ecs::propagate_transforms_system));
+            app.world.add_observer(world2d::remove_display_binding);
+        }
+        #[cfg(all(feature = "physics-2d", feature = "physics-3d"))]
+        app.add_systems(
+            Stage::FixedUpdate,
+            (
+                world3d::step_physics_3d_system,
+                world2d::step_physics_2d_system,
+            )
+                .chain().in_set(PhysicsFixedUpdate),
+        );
+        #[cfg(all(feature = "physics-2d", not(feature = "physics-3d")))]
+        app.add_systems(
+            Stage::FixedUpdate,
+            world2d::step_physics_2d_system.in_set(PhysicsFixedUpdate),
+        );
+        #[cfg(all(not(feature = "physics-2d"), feature = "physics-3d"))]
+        app.add_systems(
+            Stage::FixedUpdate,
+            world3d::step_physics_3d_system.in_set(PhysicsFixedUpdate),
+        );
+        #[cfg(not(any(feature = "physics-2d", feature = "physics-3d")))]
+        let _ = Stage::FixedUpdate;
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, any(feature = "physics-2d", feature = "physics-3d")))]
 mod tests {
     use super::*;
     use me_base::Vec3;
     use me_ecs::{LocalTransform, WorldTransform};
 
+    #[cfg(feature = "physics-3d")]
     #[test]
     fn rapier_3d_box_falls_onto_floor_and_raycast_hits() {
         let mut app = App::new();
@@ -190,6 +268,7 @@ mod tests {
         assert!((hit.point.y - 1.0).abs() < 0.2);
     }
 
+    #[cfg(feature = "physics-2d")]
     #[test]
     fn rapier_2d_body_falls_under_gravity() {
         let mut app = App::new();

@@ -2,7 +2,7 @@ use super::PrefabDiffError;
 use crate::{CanvasScaler, EntityRecord, RectTransform, UiCanvas};
 use me_base::{Mat3, Mat4, Quat, Vec2, Vec3};
 use me_ecs::{Entity, LocalTransform, ParentEntity, World};
-use me_ui::rect_layout::{CanvasRect, RectTransformSpec};
+use me_base::rect_layout::{CanvasRect, RectTransformSpec};
 
 /// Validate the complete Canvas transform before changing any authored fields.
 pub(super) fn preserve_attachment(record: &mut EntityRecord, parents: &[&EntityRecord], parent_size: Vec2) -> Result<(), PrefabDiffError> {

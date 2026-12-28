@@ -6,14 +6,18 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 Layer-3 dogfooded Slate/Godot-style UI kernel (taffy + cosmic-text/IME + AccessKit + Dock + VirtualList + zero-copy ViewportWidget — physically ZERO ECS dependency)"
 
+[features]
+default = ["font"]
+font = ["dep:cosmic-text", "dep:ttf-parser", "dep:unicode-script", "dep:unicode-segmentation"]
+
 [dependencies]
 me-base.workspace = true
 me-platform = { workspace = true, default-features = false }
 me-gpu.workspace = true
 taffy.workspace = true
-ttf-parser = "0.25.1"
-unicode-script = "0.5.9"
-unicode-segmentation = "1.13.3"
+ttf-parser = { version = "0.25.1", optional = true }
+unicode-script = { version = "0.5.9", optional = true }
+unicode-segmentation = { version = "1.13.3", optional = true }
 accesskit.workspace = true
 serde.workspace = true
 rkyv.workspace = true
@@ -23,10 +27,10 @@ tracing.workspace = true
 accesskit_consumer = "0.39.2"
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
-cosmic-text.workspace = true
+cosmic-text = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "android")'.dependencies]
-cosmic-text = { version = "0.19.0", default-features = false, features = ["swash", "no_std"] }
+cosmic-text = { version = "0.19.0", default-features = false, features = ["swash", "no_std"], optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-cosmic-text = { version = "0.19.0", default-features = false, features = ["swash", "no_std", "wasm-web"] }
+cosmic-text = { version = "0.19.0", default-features = false, features = ["swash", "no_std", "wasm-web"], optional = true }

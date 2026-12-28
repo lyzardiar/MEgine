@@ -10,28 +10,38 @@
 
 pub mod auto_layout;
 pub mod canvas_clip;
+#[cfg(feature = "font")]
 pub mod canvas_font;
-pub mod canvas_group_math;
+#[cfg(not(feature = "font"))]
+#[path = "canvas_font_stub.rs"]
+pub mod canvas_font;
+pub use me_base::canvas_group_math;
+pub use me_base::drag_drop;
+pub use me_base::rect_layout;
+pub use me_base::slider_math;
+pub use me_base::virtual_list_identity;
+pub use me_base::virtual_list_math;
 pub mod image_mask;
 pub mod dock;
-pub mod drag_drop;
 mod dock_presets;
 pub mod focus_nav;
 pub mod icons;
 pub mod paint;
-pub mod rect_layout;
 pub mod pointer;
 pub mod scroll_math;
-pub mod slider_math;
+#[cfg(feature = "font")]
+pub mod text;
+#[cfg(not(feature = "font"))]
+#[path = "text_stub.rs"]
 pub mod text;
 pub mod rich_text;
 pub mod text_links;
+#[cfg(feature = "font")]
 mod font_loader;
 pub mod text_edit;
 pub mod tree;
-pub mod virtual_list_identity;
-pub mod virtual_list_math;
 pub mod widgets;
+#[cfg(feature = "font")]
 mod font_fallback;
 
 pub use canvas_font::{CanvasFontCatalog, CanvasFontFace, CanvasFontFaceKey, CanvasFontQuery, MissingGlyphDiagnostic};

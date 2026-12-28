@@ -6,6 +6,9 @@
 
 pub mod camera_follow_2d;
 pub mod camera_polygon_2d;
+pub mod canvas_group_math;
+pub mod cooked;
+pub mod drag_drop;
 #[doc(hidden)]
 pub mod canvas_layout_probe;
 mod follow_transition;
@@ -13,16 +16,22 @@ pub mod font_ref;
 pub mod id;
 pub mod image_fill;
 mod joint_pose_2d;
+pub mod nav_types;
 pub mod physics_material_2d;
 pub mod pod_ring;
+pub mod rect_layout;
 pub mod reflect;
 mod script_hooks;
 pub mod shadow_2d;
+pub mod slider_math;
 pub mod spline_shape_2d;
 pub mod sprite_geometry;
 pub mod telemetry;
 pub mod time;
+pub mod virtual_list_identity;
+pub mod virtual_list_math;
 
+pub use cooked::{CookedMesh, CookedTexture, CookedTextureFormat, CookedVertex, MipSlice};
 pub use follow_transition::FollowTransitionMode;
 pub use font_ref::{FontAssetRef, FontFaceKey, MAX_FALLBACK_FONTS};
 pub use glam::{

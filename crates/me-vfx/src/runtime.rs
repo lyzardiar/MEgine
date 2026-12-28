@@ -4,9 +4,12 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}};
 use me_app::{App, ParticleFixedUpdate2D, PhysicsFixedUpdate, Plugin, Stage, Time};
 use me_ecs::bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
 use me_ecs::propagate_transforms_system;
-use me_ecs::{Entity, HierarchyOrder, Query, Res, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, SceneRecordId, World, WorldTransform};
+#[cfg(feature = "physics-2d")]
+use me_ecs::Res;
 use me_ecs::bevy_ecs::system::RunSystemOnce;
 
+#[cfg(feature = "physics-2d")]
 use me_physics::PhysicsWorld2D;
 use crate::ParticleSystem2D;
 use crate::script_emit::ScriptEmitQueue;
@@ -133,9 +136,19 @@ pub fn reset_particle_simulation_2d(world: &mut World) {
 }
 
 /// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
+#[cfg(feature = "physics-2d")]
 pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, physics: Option<Res<PhysicsWorld2D>>, records: RecordQuery) {
     let Some(mut runtime) = runtime else { return };
     runtime.sync(&emitters, &hierarchy, &records);
     if let Some(physics) = physics { runtime.simulation.step_with_collision(&*physics); } else { runtime.simulation.step(); }
+    runtime.report_diagnostics();
+}
+
+/// Schedule in FixedUpdate after fixed scripts, physics writeback and hierarchy propagation.
+#[cfg(not(feature = "physics-2d"))]
+pub fn particle_fixed_update_2d(runtime: Option<ResMut<ParticleRuntime2D>>, emitters: EmitterQuery, hierarchy: SceneHierarchy, records: RecordQuery) {
+    let Some(mut runtime) = runtime else { return };
+    runtime.sync(&emitters, &hierarchy, &records);
+    runtime.simulation.step();
     runtime.report_diagnostics();
 }

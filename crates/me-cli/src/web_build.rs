@@ -4,6 +4,8 @@ use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, 
     toolchain_check::WebToolchain, web_manifest::ScenePlan};
 use std::{fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
+pub(crate) mod engine_only;
+pub(crate) mod features;
 mod modules;
 mod precompile;
 mod single;
@@ -21,9 +23,9 @@ mod orca_tests;
 #[cfg(test)]
 mod physics_material_tests;
 
-pub(crate) const USAGE: &str = "me-cli build <project> --target web-wasm [--single-js] --out <dir|file.js|file.mjs> [--release | --debug] [--opt-level z|s] [--wasm-opt auto|Oz|Os|O2|O3|off] [--scene <rel_path>]";
+pub(crate) const USAGE: &str = "me-cli build <project> --target web-wasm [--preset auto|full|game-3d|game-2d|minimal-scene] [--features <csv>] [--without <csv>] [--single-js] --out <dir|file.js|file.mjs> [--release | --debug] [--opt-level z|s] [--wasm-opt auto|Oz|Os|O2|O3|off] [--scene <rel_path>]";
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Profile { Debug, Release }
 
 impl Profile {
@@ -121,6 +123,9 @@ struct Options {
     opt_level: WebOptLevel,
     wasm_opt: WasmOptLevel,
     single_js: bool,
+    preset: features::EnginePreset,
+    explicit_features: Vec<String>,
+    without_features: Vec<String>,
 }
 
 impl Options {
@@ -130,11 +135,12 @@ impl Options {
         let project = PathBuf::from(project);
         let (mut output, mut scene, mut profile, mut target) = (None, None, None, false);
         let (mut opt_level, mut wasm_opt) = (None, None);
+        let (mut preset, mut explicit_features, mut without_features) = (None, Vec::new(), Vec::new());
         let mut single_js = false;
         let mut args = args[1..].iter();
         while let Some(flag) = args.next() {
             match flag.as_str() {
-                "--target" | "--out" | "--scene" | "--opt-level" | "--wasm-opt" => {
+                "--target" | "--out" | "--scene" | "--opt-level" | "--wasm-opt" | "--preset" | "--features" | "--without" => {
                     let value = args.next().filter(|value| !value.starts_with("--"))
                         .ok_or_else(|| invalid(format!("{flag} requires a value")))?;
                     match flag.as_str() {
@@ -145,6 +151,10 @@ impl Options {
                             .ok_or_else(|| invalid(format!("invalid --opt-level {value:?} (expected z or s)")))?),
                         "--wasm-opt" if wasm_opt.is_none() => wasm_opt = Some(WasmOptLevel::parse(value)
                             .ok_or_else(|| invalid(format!("invalid --wasm-opt {value:?} (expected auto, Oz, Os, O2, O3 or off)")))?),
+                        "--preset" if preset.is_none() => preset = Some(features::EnginePreset::parse(value)
+                            .ok_or_else(|| invalid(format!("invalid --preset {value:?}")))?),
+                        "--features" => explicit_features.extend(features::parse_feature_csv(value).map_err(invalid)?),
+                        "--without" => without_features.extend(features::parse_feature_csv(value).map_err(invalid)?),
                         _ => return Err(invalid(format!("duplicate or invalid {flag}"))),
                     }
                 }
@@ -153,6 +163,10 @@ impl Options {
                 "--release" | "--debug" => return Err(WebBuildError::new(2, "MutuallyExclusiveProfileFlags", "multiple build profile flags", "Pass exactly one of --release or --debug.")),
                 _ => return Err(invalid(format!("unknown Web build argument {flag:?}"))),
             }
+        }
+        let preset = preset.unwrap_or(features::EnginePreset::Full);
+        if preset == features::EnginePreset::RenderCore {
+            return Err(WebBuildError::new(2, "InvalidCliArguments", "--preset render-core is standalone and does not package a project", "Use `me-cli build-engine --target web-wasm --preset render-core --out <dir|file.js>`."));
         }
         let output = output.ok_or_else(|| WebBuildError::new(2, "MissingOutDir", "--out is required for WebGPU", USAGE))?;
         if single_js && !matches!(output.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) {
@@ -163,6 +177,9 @@ impl Options {
             opt_level: opt_level.unwrap_or(WebOptLevel::Z),
             wasm_opt: wasm_opt.unwrap_or(WasmOptLevel::Auto),
             single_js,
+            preset,
+            explicit_features,
+            without_features,
         })
     }
 }
@@ -172,14 +189,20 @@ fn is_web_target(value: &str) -> bool { crate::export::ExportTarget::parse(value
 pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
     let options = Options::parse(args)?;
     let (opt_level, wasm_opt) = (options.opt_level, options.wasm_opt);
-    run_with_bindings(args, move |profile| {
+    run_with_features(args, move |profile, features| {
         let toolchain = WebToolchain::probe()?;
-        let wasm = toolchain.compile(profile, opt_level, None)?;
+        let wasm = toolchain.compile(profile, opt_level, Some(features))?;
         Ok(move |stage: &Path| toolchain.bindings(&wasm, stage, profile, wasm_opt).map(|_| ()))
     })
 }
 
+#[cfg(test)]
 fn run_with_bindings<B>(args: &[String], compile: impl FnOnce(Profile) -> Result<B, WebBuildError>) -> Result<(), WebBuildError>
+where B: FnOnce(&Path) -> Result<(), WebBuildError> {
+    run_with_features(args, move |profile, _| compile(profile))
+}
+
+fn run_with_features<B>(args: &[String], compile: impl FnOnce(Profile, &[String]) -> Result<B, WebBuildError>) -> Result<(), WebBuildError>
 where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     let options = Options::parse(args)?;
     let root = options.project.canonicalize().map_err(|error| WebBuildError::scene("SceneFileMissing", format!("{}: {error}", options.project.display())))?;
@@ -225,8 +248,6 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         }
         meshes.stage(&root, stage).map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
         skinned.stage(inputs, stage).map_err(|error| WebBuildError::scene("SkinnedMeshPreflightFailed", error))?;
-        let bindings = compile(options.profile)?;
-        bindings(stage)?;
         plan.archive(&root, stage, options.profile)?;
         render_textures.stage(stage).map_err(WebBuildError::io)?;
         let sprite_payload = sprites.stage_assets(&root, stage, &summary).map_err(asset_error)?;
@@ -242,10 +263,31 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         if let Some(path) = maps.keys().find(|path| path.starts_with("pkg/")) {
             return Err(WebBuildError::io(format!("Mesh texture outside the Web VFS: {path}")));
         }
+        let auto_detected = if options.preset == features::EnginePreset::Auto {
+            features::analyze_staged_features(stage, plan.assets(), fonts.count()).map_err(WebBuildError::io)?
+        } else {
+            Default::default()
+        };
+        let resolved_features = features::resolve_features(
+            options.preset,
+            &options.explicit_features,
+            &options.without_features,
+            &auto_detected,
+        );
+        let bindings = compile(options.profile, &resolved_features)?;
+        bindings(stage)?;
         if options.profile == Profile::Release {
             precompile::precompile_stage(stage)?;
         }
-        let manifest = plan.manifest(stage, &fonts, sprite_payload, &sprites.authored.animation_sources, options.profile)?;
+        let manifest = plan.manifest_with_features(
+            stage,
+            &fonts,
+            sprite_payload,
+            &sprites.authored.animation_sources,
+            options.profile,
+            options.preset.slug(),
+            &resolved_features,
+        )?;
         Ok((summary, manifest))
     };
     if options.single_js {

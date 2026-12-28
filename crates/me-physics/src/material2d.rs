@@ -9,10 +9,11 @@ use me_base::{
     },
 };
 use me_ecs::{Resource, bevy_ecs};
+#[cfg(feature = "physics-2d")]
 use rapier2d::prelude::CoefficientCombineRule;
 use std::collections::BTreeMap;
 
-#[cfg(test)]
+#[cfg(all(test, feature = "physics-2d"))]
 mod tests;
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -119,6 +120,7 @@ pub fn effective_surface_material_2d(
     }
 }
 
+#[cfg(feature = "physics-2d")]
 pub(crate) fn solver_rule(rule: PhysicsMaterialCombine2D) -> CoefficientCombineRule {
     match rule {
         PhysicsMaterialCombine2D::Average => CoefficientCombineRule::Average,

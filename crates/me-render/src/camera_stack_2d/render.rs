@@ -114,31 +114,43 @@ impl SceneRenderer {
             CameraStackMode2D::Stacked => {}
         }
 
+        #[cfg(feature = "assets")]
         self.frame_2d.tilemaps.sync_scene(&scene.tilemaps);
         // Keep both the world and Canvas in one linear-light accumulation path when the final view is UNORM.
         let srgb = needs_srgb_encoding(target.format).then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
         // Mask resolves read the color left by earlier stack members. Swapchain images need not support COPY_SRC.
+        #[cfg(feature = "assets")]
         let mask_color = (srgb.is_none() && !scene.sprite_mask_receivers.is_empty())
             .then(|| self.frame_2d.world_masks.world_target(&self.gpu, target.size, target.format));
+        #[cfg(not(feature = "assets"))]
+        let mask_color: Option<wgpu::TextureView> = None;
         let (color, format) = srgb.as_ref().map_or((mask_color.as_ref().unwrap_or(target.color), target.format), |(color, _)| (color, target.format.add_srgb_suffix()));
         let accumulation = FrameTarget { color, format, ..target };
         let mut stats = CameraStackFrameStats2D::default();
         for (index, member) in plan.members().iter().enumerate() {
             if stopped(&debug) { break; }
             let include = |entity| member.includes_layer(entity_layers.get(&entity).copied().unwrap_or_default());
-            let mut filtered = ExtractedScene { camera: member.camera, active_camera: member.entity(), tilemaps: scene.tilemaps.clone(),
+            let mut filtered = ExtractedScene { camera: member.camera, active_camera: member.entity(),
+                #[cfg(feature = "assets")]
+                tilemaps: scene.tilemaps.clone(),
                 sprites: scene.sprites.iter().filter(|sprite| include(sprite.entity)).cloned().collect(),
+                #[cfg(feature = "assets")]
                 sprite_masks: scene.sprite_masks.iter().filter(|mask| include(mask.entity)).cloned().collect(),
                 sprite_mask_receivers: scene.sprite_mask_receivers.iter().filter(|(entity, _)| include(**entity)).map(|(&entity, &mode)| (entity, mode)).collect(),
                 sorting_groups_2d: scene.sorting_groups_2d.clone(),
+                #[cfg(feature = "assets")]
                 sprite_shapes_2d: scene.sprite_shapes_2d.iter().filter(|shape| include(shape.entity())).cloned().collect(),
                 trails_2d: scene.trails_2d.iter().filter(|trail| include(trail.entity())).cloned().collect(),
                 lines_2d: scene.lines_2d.iter().filter(|line| include(line.entity())).cloned().collect(),
                 lighting_2d: scene.lighting_2d.clone(), ..Default::default() };
+            #[cfg(feature = "assets")]
             filtered.tilemaps.layers.retain(|layer| include(layer.entity));
             filtered.lighting_2d.lights.retain(|light| include(light.entity));
             filtered.lighting_2d.casters.retain(|caster| include(caster.entity));
+            #[cfg(feature = "vfx")]
             let particles: Vec<_> = scene.particle_draws_2d.draws().filter(|draw| include(Entity::from_bits(draw.order.entity_bits()))).collect();
+            #[cfg(not(feature = "vfx"))]
+            let particles: Vec<crate::World2dDraw<'_>> = Vec::new();
             let color_load = match member.color {
                 CameraStackColor2D::Clear(color) => wgpu::LoadOp::Clear(camera_clear_color(color, format)),
                 CameraStackColor2D::Load => wgpu::LoadOp::Load,
@@ -164,7 +176,10 @@ impl SceneRenderer {
             if let Some((_, encoded)) = srgb {
                 self.frame_2d.pixel_perfect.resolve_srgb_world(gpu, &mut encoder, &encoded, target.color, target.format, wgpu::LoadOp::Load, &mut debug);
             } else if let Some(color) = mask_color {
+                #[cfg(feature = "assets")]
                 self.frame_2d.world_masks.present(gpu, &mut encoder, &color, target.color, &mut debug);
+                #[cfg(not(feature = "assets"))]
+                let _ = color;
             }
             if let Some(trace) = &mut debug { trace.end_submit(&mut encoder); }
             me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));

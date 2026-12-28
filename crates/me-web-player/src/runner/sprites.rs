@@ -1,11 +1,16 @@
 use std::{collections::{BTreeSet, HashMap}, sync::Arc};
 
-use me_asset::{AssetError, AssetMeta, CookedTexture, CookedTextureFormat, ImporterKind, MipSlice};
+use me_asset::{AssetError, AssetMeta, CookedTexture, ImporterKind};
+#[cfg(any(feature = "image-png", feature = "image-jpeg", feature = "image-webp", feature = "image-hdr"))]
+use me_asset::{CookedTextureFormat, MipSlice};
 use me_base::AssetGuid;
 use me_ecs::World;
 use me_platform::Vfs;
 use me_render::{SceneRenderer, SpriteRenderer, SpriteTexture, sprite_assets::{SpriteReference, VfsSpriteAssets}};
-use me_scene::{UiImage, animation_2d::AnimationAssets2D};
+#[cfg(feature = "animation")]
+use me_scene::animation_2d::AnimationAssets2D;
+use me_scene::UiImage;
+#[cfg(feature = "vfx")]
 use me_vfx::ParticleSystem3D;
 
 use super::BootFailure;
@@ -19,16 +24,28 @@ impl SpriteSamples {
     }
 }
 
-pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs>, paths: &[String], animations: &AnimationAssets2D) -> Result<SpriteSamples, BootFailure> {
+pub(super) fn load(
+    world: &mut World,
+    renderer: &mut SceneRenderer,
+    vfs: Arc<Vfs>,
+    paths: &[String],
+    #[cfg(feature = "animation")] animations: &AnimationAssets2D,
+) -> Result<SpriteSamples, BootFailure> {
     let mut references: BTreeSet<_> = world.query::<&UiImage>().iter(world)
         .map(|image| SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id }).collect();
     references.extend(world.query::<&SpriteRenderer>().iter(world).filter(|sprite| sprite.enabled)
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
+    #[cfg(feature = "vfx")]
     references.extend(world.query::<&ParticleSystem3D>().iter(world)
         .map(|particle| SpriteReference { guid: particle.sprite_guid, path: particle.sprite_path.clone(), slice_id: particle.sprite_slice_id }));
+    #[cfg(feature = "animation")]
     references.extend(animations.sprite_references().iter().cloned());
     references.retain(|reference| !reference.is_empty());
-    if references.is_empty() && me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty() { return Ok(SpriteSamples::default()); }
+    #[cfg(feature = "ui")]
+    let has_swaps = !me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::references(world).is_empty();
+    #[cfg(not(feature = "ui"))]
+    let has_swaps = false;
+    if references.is_empty() && !has_swaps { return Ok(SpriteSamples::default()); }
 
     let textures = paths.iter().filter_map(|path| {
         let sidecar = format!("{path}.meta");
@@ -42,12 +59,16 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
     let mut samples = SpriteSamples::default();
     for reference in references {
         let sprite = assets.resolve(renderer, &reference).map_err(|error| {
+            #[cfg(feature = "animation")]
             let message = if animations.sprite_references().contains(&reference) { animations.sprite_preflight_error(&reference, error) } else { error.to_string() };
+            #[cfg(not(feature = "animation"))]
+            let message = error.to_string();
             BootFailure::new("SceneLoadFailed", "scene_restore", message).asset(&reference.path)
         })?;
         renderer.bind_sprite_asset(sprite);
         samples.0.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path, sprite.texture);
     }
+    #[cfg(feature = "ui")]
     me_ui_bridge::canvas_sprite_swap::CanvasSpriteSwapAssets::sync_with(world, |reference| {
         let sprite = assets.resolve(renderer, reference)?;
         renderer.bind_sprite_asset(sprite);
@@ -58,10 +79,18 @@ pub(super) fn load(world: &mut World, renderer: &mut SceneRenderer, vfs: Arc<Vfs
 
 fn decode(bytes: &[u8]) -> Result<CookedTexture, AssetError> {
     if bytes.starts_with(b"MECOOK2R") { return me_asset::decode_cooked_texture_bytes(bytes); }
-    let image = image::load_from_memory(bytes)?.into_rgba8();
-    let (width, height) = image.dimensions();
-    let data = image.into_raw();
-    let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("Sprite exceeds RGBA8 buffer length".into()))?;
-    Ok(CookedTexture { width, height, format: CookedTextureFormat::Rgba8Srgb,
-        mips: vec![MipSlice { width, height, offset: 0, byte_len }], data })
+    #[cfg(any(feature = "image-png", feature = "image-jpeg", feature = "image-webp", feature = "image-hdr"))]
+    {
+        let image = image::load_from_memory(bytes)?.into_rgba8();
+        let (width, height) = image.dimensions();
+        let data = image.into_raw();
+        let byte_len = u32::try_from(data.len()).map_err(|_| AssetError::InvalidSprite("Sprite exceeds RGBA8 buffer length".into()))?;
+        Ok(CookedTexture { width, height, format: CookedTextureFormat::Rgba8Srgb,
+            mips: vec![MipSlice { width, height, offset: 0, byte_len }], data })
+    }
+    #[cfg(not(any(feature = "image-png", feature = "image-jpeg", feature = "image-webp", feature = "image-hdr")))]
+    {
+        let _ = bytes;
+        Err(AssetError::InvalidSprite("No image decoder feature enabled for raw sprite payload".into()))
+    }
 }

@@ -6,13 +6,15 @@
 //! UE4 Sun Temple run all 48 Albedo/Normal/ORM maps at native 1024x1024 while massive 254-material
 //! scenes like Bistro run 1024x1024 Albedo + 512x512 Normal/ORM cleanly within VRAM budgets.
 
+#[cfg(feature = "env-ibl")]
 mod env_ibl;
 mod layout;
 mod prepare;
 #[cfg(test)]
 mod tests;
 
-pub use env_ibl::{decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion, prepared_env_hdr_byte_len};
+#[cfg(feature = "env-ibl")]
+pub use env_ibl::{decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion};
 pub use layout::MaterialTexturePlan;
 pub use prepare::{prepare_texture_mips_rgba, prepared_mip_chain_byte_len};
 
@@ -23,6 +25,19 @@ use std::{collections::HashMap, sync::{OnceLock, atomic::{AtomicU64, Ordering}}}
 pub const ENV_HDR_WIDTH: u32 = 2048;
 pub const ENV_HDR_HEIGHT: u32 = 1024;
 pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..6 = GGX specular, mip 7..10 = SH9 diffuse irradiance
+
+/// Total byte length of a pre-convolved `Rgba16Float` 11-mip equirectangular HDRI pyramid.
+pub fn prepared_env_hdr_byte_len() -> usize {
+    let mut lw = ENV_HDR_WIDTH;
+    let mut lh = ENV_HDR_HEIGHT;
+    let mut total = 0usize;
+    for _ in 0..ENV_HDR_MIPS {
+        total += (lw * lh * 8) as usize;
+        lw = (lw / 2).max(1);
+        lh = (lh / 2).max(1);
+    }
+    total
+}
 
 const WHITE_MAP: [u8; 4] = [255; 4];
 const FLAT_NORMAL_MAP: [u8; 4] = [128, 128, 255, 255];
@@ -418,6 +433,7 @@ impl MaterialTextureBank {
 
     /// Upload a linear-light RGBA32F equirectangular HDRI and generate a spherically convolved
     /// roughness & SH9 irradiance mip chain (`Rgba16Float`, 2048x1024, 11 mips).
+    #[cfg(feature = "env-ibl")]
     pub fn upload_environment_hdr_rgba32f(
         &mut self,
         gpu: &GpuDevice,
@@ -476,6 +492,12 @@ impl MaterialTextureBank {
     }
 
     fn studio_environment() -> std::borrow::Cow<'static, [u8]> {
+        #[cfg(not(feature = "env-ibl"))]
+        {
+            return std::borrow::Cow::Owned(Vec::new());
+        }
+        #[cfg(feature = "env-ibl")]
+        {
         let build = || {
             const DEF_W: u32 = 256;
             const DEF_H: u32 = 128;
@@ -519,6 +541,7 @@ impl MaterialTextureBank {
         }
         #[cfg(any(target_arch = "wasm32", target_os = "android"))]
         { std::borrow::Cow::Owned(build()) }
+        }
     }
 
     pub(crate) fn ensure_environment(&mut self, gpu: &GpuDevice) {
@@ -528,7 +551,10 @@ impl MaterialTextureBank {
     pub(crate) fn environment_is_deferred(&self) -> bool { self.env_hdr_texture.width() == 1 }
 
     pub fn upload_default_studio_environment(&mut self, gpu: &GpuDevice) {
-        self.upload_environment_hdr_f16(gpu, &Self::studio_environment());
+        let blob = Self::studio_environment();
+        if !blob.is_empty() {
+            self.upload_environment_hdr_f16(gpu, &blob);
+        }
         self.has_custom_environment_hdr = false;
     }
 

@@ -192,8 +192,11 @@ impl Snapshot {
         let query = state.get(world).expect("optional scene queries are available");
         self.input = world.get_resource::<ScriptGameInput>().map_or_else(ScriptInputSample::default, |input| input.sample().clone());
         self.canvas_coordinates = world.get_resource::<crate::ScriptCanvasCoordinates>().cloned();
-        self.nav_mesh.0 = adapter.navigation_mesh(world);
-        self.nav_mesh.1 = adapter.navigation_links(world);
+        #[cfg(feature = "navigation")]
+        {
+            self.nav_mesh.0 = adapter.navigation_mesh(world);
+            self.nav_mesh.1 = adapter.navigation_links(world);
+        }
         self.render_texture_sizes = world.get_resource::<crate::RenderTextureSizes>().cloned().unwrap_or_default();
         if let Some(runtime) = world.get_resource::<crate::localization_api::LocalizationRuntime>() {
             self.language = runtime.snapshot();
@@ -449,7 +452,13 @@ impl StagedOp {
                         else { snapshot.hinge_joint_3d = adapter.get_hinge_joint_3d(world, entity).map(Box::new); }
                     }
                 }
+                #[cfg(feature = "navigation")]
                 command @ (ScriptRuntimeCommand::SetAgentDestination3D { .. } | ScriptRuntimeCommand::StopAgent3D) => {
+                    adapter.apply_runtime_command(world, entity, command);
+                    if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
+                }
+                #[cfg(not(feature = "navigation"))]
+                command @ ScriptRuntimeCommand::StopAgent3D => {
                     adapter.apply_runtime_command(world, entity, command);
                     if let Some(snapshot) = snapshot { snapshot.nav_agent = adapter.navigation_agent(world, entity); }
                 }

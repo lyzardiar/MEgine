@@ -93,13 +93,20 @@ impl ExtractedScene {
                 },
             ],
             sprites: Vec::new(),
+            #[cfg(feature = "assets")]
             sprite_masks: Vec::new(),
             sprite_mask_receivers: Default::default(),
-            sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
+            #[cfg(feature = "assets")]
+            sprite_shapes_2d: Vec::new(),
+            trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
+            #[cfg(feature = "vfx")]
             particle_draws_2d: Default::default(),
+            #[cfg(feature = "vfx")]
             particle_draws_3d: Default::default(),
+            #[cfg(feature = "assets")]
             tilemaps: ExtractedTilemaps::default(),
             lighting_2d: ExtractedLighting2D::default(),
+            #[cfg(feature = "anim")]
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
@@ -107,6 +114,7 @@ impl ExtractedScene {
                 stable_id: None,
                 dynamic_occlusion: mat.dynamic_occlusion,
                 mesh_id,
+                #[cfg(all(feature = "anim", feature = "assets"))]
                 skin: None,
                 model,
                 base_color: mat.base_color,

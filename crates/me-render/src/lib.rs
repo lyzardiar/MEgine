@@ -6,7 +6,9 @@ mod camera_follow;
 mod camera_follow_data;
 mod camera_stack_2d;
 pub mod extract;
+#[cfg(feature = "assets")]
 pub mod render_texture;
+#[cfg(feature = "assets")]
 pub use render_texture::{CameraTargetTexture, RenderTextureFrameState, RenderTextureState, RenderTextureStatus};
 mod extract_lighting_2d;
 mod lights_3d;
@@ -19,42 +21,67 @@ mod frame_2d;
 mod frame_camera;
 pub mod lighting_2d;
 pub mod lod_group;
+#[cfg(feature = "editor-gizmos")]
 pub mod lod_draw_evidence;
+#[cfg(feature = "editor-gizmos")]
 pub mod frame_debugger;
 pub mod gpu_profiler;
 pub mod gpu_profiler_stats;
+#[cfg(feature = "editor-gizmos")]
 mod frame_debug_preview;
 pub mod gizmo;
 mod gizmo_mesh;
+#[cfg(feature = "editor-gizmos")]
 pub mod overlay;
+#[cfg(all(feature = "nav", feature = "editor-gizmos"))]
 mod nav_gizmo;
+#[cfg(all(feature = "nav", feature = "editor-gizmos"))]
 pub use nav_gizmo::{NavAgentBodyGizmo, NavAgentGizmo, NavMeshGizmo, NavPathGizmo};
+#[cfg(feature = "editor-gizmos")]
 mod overlay_physics_3d;
+#[cfg(feature = "editor-gizmos")]
 pub use overlay_physics_3d::{ColliderOutline3D, ColliderOutlineShape3D};
 mod passes;
 pub mod pbr_pipeline;
 mod pbr_resources;
 pub mod pipeline_asset;
 mod pixel_perfect;
+#[cfg(feature = "assets")]
 mod quad_visuals;
 pub mod post_fx;
 pub mod primitives;
+#[cfg(all(feature = "vfx", feature = "assets"))]
 pub mod particle_2d_assets;
+#[cfg(feature = "vfx")]
 pub mod particle_2d_frame;
+#[cfg(feature = "vfx")]
 pub mod particle_3d_frame;
+#[cfg(feature = "assets")]
 pub mod sprite_assets;
+#[cfg(feature = "assets")]
 pub mod sprite_shape_2d;
+#[cfg(feature = "assets")]
 mod sprite_shape_mesh;
+#[cfg(feature = "assets")]
 mod sprite_shape_pass;
+#[cfg(feature = "assets")]
 pub use sprite_shape_2d::{EdgeUvMode, SpriteShape2D};
+#[cfg(feature = "assets")]
 pub use sprite_shape_pass::{ExtractedSpriteShape2D, validate_sprite_shape_transform};
+#[cfg(feature = "assets")]
 pub use sprite_assets::sprite_normal_assets;
+#[cfg(feature = "assets")]
 pub mod tilemap;
+#[cfg(feature = "assets")]
 pub mod tile_assets;
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub mod skinning_3d;
 mod sprite_pass;
+#[cfg(feature = "assets")]
 mod sprite_mask;
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub mod sprite_skin;
+#[cfg(feature = "anim")]
 pub mod sprite_ik;
 pub mod textures;
 
@@ -72,13 +99,16 @@ pub use lod_group::{LodDrawSource, LodGroup, LodLevel, LodLevelAvailability, Lod
 pub use extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D, TilemapShadowOutlines2D};
 pub use lighting_frame_2d::{Lighting2DPreview, Lighting2DStats};
 pub use lighting_2d::{Light2D, Light2DIssue, Light2DKind, LightMode2D, ShadowCaster2D, ShadowCaster2DIssue, ShadowShape2D, SortingLayerMask2D, SORTING_LAYERS_2D, sorting_layer_bit, sorting_layer_rank};
+#[cfg(feature = "editor-gizmos")]
 pub use frame_debugger::*;
 pub use gizmo::{
     pick_entity_ray, pick_entity_ray_filtered, pick_gizmo_axis, ray_line_closest,
     ray_plane_intersect, screen_to_world_ray, GizmoAxis, GizmoMode,
 };
+#[cfg(feature = "editor-gizmos")]
 pub use overlay::{EditorOverlayRenderer, LodReferenceOverlay, OverlayDrawDesc};
 pub use pbr_pipeline::{CaptureStats, SceneRenderer};
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub use skinning_3d::{SkinInstanceTelemetry, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
 pub use pipeline_asset::{
     AnisotropicMode, AntiAliasingMode, RenderPipelineAsset, ShadowResolution, TonemapMode,
@@ -86,9 +116,12 @@ pub use pipeline_asset::{
 };
 pub use pixel_perfect::{PixelPerfectCamera2D, PixelPerfectLayout};
 pub use sprite_pass::sprite_pixel_grid_issue;
+#[cfg(feature = "assets")]
 pub use quad_visuals::{QuadChannel2D, QuadVisualOverrides2D};
 pub use post_fx::{PostFxPipelines, PostFxSettings};
+#[cfg(feature = "anim")]
 pub use sprite_ik::{BendDirection2D, IkEffector2D, IkFault2D, IkMirrorMode, RuntimeIkTargetBinding, SerializedIkTargetBinding, SpriteIk2D, TwoBoneIkChain2D};
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub use sprite_skin::{SharedSpriteSkeleton2D, SpritePartMember2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 mod sorting_group;
 pub use sorting_group::{SortingGroup, SortingGroups2D, World2dSortStep, World2dStepKind};
@@ -97,15 +130,26 @@ mod line_renderer_2d;
 pub use line_renderer_2d::{ExtractedLineRenderer2D, LineBeveledJoin2D, LineGeometry2D, LineRenderer2D, LineRenderer2DDiagnostic};
 pub use trail_2d::{TrailRenderer2D, TrailRuntime2D};
 pub use sprite_pass::{ExtractedSprite, SpriteAdaptivePreview, SpriteGeometryReadout, SpriteRenderer, SpriteSortKey, SpriteTexture, World2dDrawKind, World2dOrder, World2dSortKey, world_sort_key};
+#[cfg(feature = "assets")]
 pub use sprite_mask::{ExtractedSpriteMask2D, SpriteMask2D, SpriteMaskBoundary2D, SpriteMaskDiagnostic, SpriteMaskGeometry, SpriteMaskInteraction, SpriteMaskIssue, SpriteMaskPreviewSample, SpriteMaskRange2D, SpriteMaskSampleInfo, SpriteMaskSortPair};
+#[cfg(not(feature = "assets"))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, serde::Serialize, serde::Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+pub enum SpriteMaskInteraction { #[default] None, VisibleInside, VisibleOutside }
+#[cfg(not(feature = "assets"))]
+impl SpriteMaskInteraction {
+    pub fn is_none(&self) -> bool { *self == Self::None }
+}
 pub use primitives::{
     builtin_mesh_aabb, builtin_mesh_metadata, builtin_meshes, create_capsule_mesh, create_cube_mesh, create_cylinder_mesh,
     create_plane_mesh, create_quad_mesh, create_sphere_mesh, extract_wireframe_indices,
     MeshMetadata,
 };
+#[cfg(feature = "env-ibl")]
 pub use textures::{
-    decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion, prepare_texture_mips_rgba,
-    prepared_env_hdr_byte_len, prepared_mip_chain_byte_len, MaterialTextureBank,
+    decode_radiance_hdr_rgba32f, prepare_environment_hdr_f16, prepare_environment_hdr_f16_with_sun_exclusion,
+};
+pub use textures::{
+    prepare_texture_mips_rgba, prepared_env_hdr_byte_len, prepared_mip_chain_byte_len, MaterialTextureBank,
 };
 
 use me_app::{App, Plugin, Stage};
@@ -120,9 +164,10 @@ impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
         lighting_2d::register_reflection(app);
         app.insert_resource(RenderPipelineAsset::default())
-            .insert_resource(ExtractedScene::default())
-            .insert_resource(particle_2d_frame::ExtractedParticles2D::default())
-            .add_systems(Stage::RenderExtract, particle_2d_frame::extract_particles_2d)
-            .add_systems(Stage::RenderExtract, extract_scene_system);
+            .insert_resource(ExtractedScene::default());
+        #[cfg(feature = "vfx")]
+        app.insert_resource(particle_2d_frame::ExtractedParticles2D::default())
+            .add_systems(Stage::RenderExtract, particle_2d_frame::extract_particles_2d);
+        app.add_systems(Stage::RenderExtract, extract_scene_system);
     }
 }

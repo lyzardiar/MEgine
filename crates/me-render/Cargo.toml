@@ -7,22 +7,33 @@ authors.workspace = true
 description = "MEngine v2 Layer-3 scene renderer: ECS extract + Forward+ PBR + 4-CSM + AgX + debug_views wired directly into me-gpu RenderGraph"
 
 [features]
-default = ["ron-format"]
-ron-format = ["dep:ron", "me-asset/ron-format", "me-platform/ron-format", "me-anim/ron-format"]
+default = ["full"]
+full = ["anim", "nav", "vfx", "assets", "env-ibl", "editor-gizmos", "ron-format", "image-png", "image-jpeg", "image-webp", "image-hdr"]
+anim = ["dep:me-anim"]
+nav = ["dep:me-nav", "me-asset?/navigation"]
+vfx = ["dep:me-vfx"]
+assets = ["dep:me-asset", "dep:me-platform"]
+image-png = ["assets", "me-asset/image-png"]
+image-jpeg = ["assets", "me-asset/image-jpeg"]
+image-webp = ["assets", "me-asset/image-webp"]
+image-hdr = ["dep:image", "image/hdr", "me-asset?/image-hdr"]
+env-ibl = ["dep:image", "image/hdr", "dep:me-jobs"]
+editor-gizmos = []
+ron-format = ["dep:ron", "assets", "me-asset?/ron-format", "me-platform?/ron-format", "me-anim?/ron-format"]
 
 [dependencies]
 me-base.workspace = true
 me-ecs.workspace = true
 bevy_ecs.workspace = true
 me-app.workspace = true
-me-anim = { workspace = true, default-features = false }
-me-asset = { workspace = true, default-features = false }
-me-nav.workspace = true
-image.workspace = true
+me-anim = { workspace = true, default-features = false, optional = true }
+me-asset = { workspace = true, default-features = false, optional = true }
+me-nav = { workspace = true, optional = true }
+image = { workspace = true, optional = true }
 me-gpu.workspace = true
-me-jobs.workspace = true
-me-platform = { workspace = true, default-features = false }
-me-vfx.workspace = true
+me-jobs = { workspace = true, optional = true }
+me-platform = { workspace = true, default-features = false, optional = true }
+me-vfx = { workspace = true, default-features = false, optional = true }
 bytemuck.workspace = true
 glam.workspace = true
 serde.workspace = true
@@ -30,3 +41,6 @@ rkyv.workspace = true
 tracing.workspace = true
 ron = { workspace = true, optional = true }
 sha2 = "0.10"
+
+[dev-dependencies]
+me-asset = { workspace = true, default-features = false, features = ["gltf-import"] }

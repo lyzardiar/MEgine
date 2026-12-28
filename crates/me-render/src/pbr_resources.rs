@@ -10,7 +10,7 @@ use msaa::DepthResolve;
 use crate::pbr_pipeline::frame_debug_3d::DebugPipeline;
 use crate::passes::{create_aux_bind_group_layouts, create_bloom_prefilter_bind_group_layout, create_pbr_bind_group_layout};
 use bytemuck::{Pod, Zeroable};
-use me_asset::CookedVertex;
+use me_base::CookedVertex;
 use me_gpu::resources::SKIN_VERTEX_STRIDE;
 use me_gpu::{wgpu, GpuDevice};
 

@@ -5,19 +5,25 @@
 use crate::extract::ExtractedScene;
 use crate::frame_2d::{CanvasOverlay, Frame2d, FrameTarget};
 use crate::pbr_resources::{SharedPipelines, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, MAX_LOCAL_SHADOWS};
+#[cfg(all(feature = "anim", feature = "assets"))]
 use crate::skinning_3d::SkinPaletteBuffer;
 use crate::primitives::{builtin_meshes, extract_wireframe_indices, MeshMetadata};
 use crate::textures::{MaterialTextureBank, MaterialTexturePlan};
-use me_asset::{CookedMesh, CookedVertex};
+use me_base::{CookedMesh, CookedVertex};
 use me_gpu::{
     wgpu, GpuDevice, MegaBuffer, MeshAllocation, TransientTexturePool,
 };
 use std::sync::{Arc, Mutex, OnceLock};
 
 pub mod frame_debug_3d;
+#[cfg(all(feature = "anim", feature = "assets"))]
 mod skinning;
+#[cfg(feature = "assets")]
 mod model_material;
+#[cfg(feature = "assets")]
 pub use model_material::MODEL_SOURCE_ALBEDO;
+#[cfg(not(feature = "assets"))]
+pub const MODEL_SOURCE_ALBEDO: u32 = (1 << 24) - 1;
 #[cfg(test)]
 mod project_texture_tests;
 #[cfg(test)]
@@ -29,7 +35,9 @@ mod visibility;
 pub(crate) mod shadow_cache;
 #[cfg(test)]
 mod point_shadow_fade_tests;
+#[cfg(all(feature = "anim", feature = "assets"))]
 mod pick_view;
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub use pick_view::pick_scene_view;
 
 mod capture;
@@ -478,6 +486,7 @@ pub struct SceneRenderer {
     pub(crate) gpu: Arc<GpuDevice>,
     pub(crate) frame_debug_resources: Arc<()>,
     pub(crate) frame_2d: Frame2d,
+    #[cfg(feature = "vfx")]
     particle_pipelines_3d: [Option<Arc<crate::particle_3d_frame::ParticlePipelines3D>>; 2],
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
@@ -494,9 +503,14 @@ pub struct SceneRenderer {
     mesh_meta: Vec<MeshMetadata>,
     mesh_index_fingerprints: Vec<[u8; 32]>,
     pick_meshes: Vec<crate::gizmo::PickMeshData>,
+    #[cfg(feature = "assets")]
     model_materials: model_material::ModelTextures,
+    #[cfg(all(feature = "anim", feature = "assets"))]
     skin_meshes: skinning::SkinMeshes,
+    #[cfg(all(feature = "anim", feature = "assets"))]
     skin_palette: SkinPaletteBuffer,
+    #[cfg(not(all(feature = "anim", feature = "assets")))]
+    identity_skin_palette: wgpu::Buffer,
     scratch_gpu_objs: Vec<crate::pbr_resources::GpuDrawObject>,
     scratch_packets: Vec<crate::passes::DrawPacket>,
     geometry_indirect: OnceLock<Option<Arc<crate::passes::IndexedMeshIndirect>>>,
@@ -508,6 +522,7 @@ pub struct SceneRenderer {
     pub(crate) bloom_pyramid: Option<BloomMipPyramid>,
     idle_bloom_pyramid: Option<BloomMipPyramid>,
     reuse_viewport_attachments: bool,
+    #[cfg(feature = "assets")]
     pub(crate) render_textures: crate::render_texture::RenderTexturePool,
 }
 
@@ -580,7 +595,10 @@ impl SceneRenderer {
             meshes.push(alloc);
             wire_meshes.push(wire_alloc);
             mesh_meta.push(MeshMetadata::from_cooked(id, name, None, true, &builtin));
+            #[cfg(feature = "editor-gizmos")]
             mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&builtin.indices));
+            #[cfg(not(feature = "editor-gizmos"))]
+            mesh_index_fingerprints.push([0u8; 32]);
             pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(&builtin));
         }
         let builtin_mesh_count = meshes.len();
@@ -588,11 +606,22 @@ impl SceneRenderer {
 
         let textures = create_textures(&gpu);
         let environment_revision = textures.has_custom_environment_hdr as u64;
+        #[cfg(all(feature = "anim", feature = "assets"))]
         let skin_palette = SkinPaletteBuffer::new(&gpu);
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let identity_skin_palette = {
+            use wgpu::util::DeviceExt;
+            gpu.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("me-render-identity-skin-palette"),
+                contents: bytemuck::cast_slice(&me_base::Mat4::IDENTITY.to_cols_array()),
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+            })
+        };
         let mut renderer = Self {
             gpu,
             frame_debug_resources: Arc::new(()),
             frame_2d: Frame2d::default(),
+            #[cfg(feature = "vfx")]
             particle_pipelines_3d: [None, None],
             pipelines: None,
             pipeline_format: output_format,
@@ -609,9 +638,14 @@ impl SceneRenderer {
             mesh_meta,
             mesh_index_fingerprints,
             pick_meshes,
+            #[cfg(feature = "assets")]
             model_materials: Default::default(),
+            #[cfg(all(feature = "anim", feature = "assets"))]
             skin_meshes: skinning::SkinMeshes::default(),
+            #[cfg(all(feature = "anim", feature = "assets"))]
             skin_palette,
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            identity_skin_palette,
             scratch_gpu_objs: Vec::new(),
             scratch_packets: Vec::new(),
             geometry_indirect: OnceLock::new(),
@@ -623,6 +657,7 @@ impl SceneRenderer {
             bloom_pyramid: None,
             idle_bloom_pyramid: None,
             reuse_viewport_attachments: false,
+            #[cfg(feature = "assets")]
             render_textures: Default::default(),
         };
         if prebuild_pipelines { renderer.shared_pipelines(); }
@@ -649,13 +684,15 @@ impl SceneRenderer {
             mega.reset_cursors(self.builtin_mega_cursors.0, self.builtin_mega_cursors.1);
             mega.clear_skin_vertices();
         }
-        self.skin_meshes = skinning::SkinMeshes::default();
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        { self.skin_meshes = skinning::SkinMeshes::default(); }
         self.meshes.truncate(self.builtin_mesh_count);
         self.wire_meshes.truncate(self.builtin_mesh_count);
         self.mesh_meta.truncate(self.builtin_mesh_count);
         self.mesh_index_fingerprints.truncate(self.builtin_mesh_count);
         self.pick_meshes.truncate(self.builtin_mesh_count);
-        self.model_materials = Default::default();
+        #[cfg(feature = "assets")]
+        { self.model_materials = Default::default(); }
         self.textures.reset_custom_layers();
         self.material_layers = Arc::new(());
     }
@@ -675,7 +712,8 @@ impl SceneRenderer {
     ) {
         self.invalidate_frame_debug_resources();
         self.bind_group_cache.lock().unwrap().clear();
-        self.model_materials = Default::default();
+        #[cfg(feature = "assets")]
+        { self.model_materials = Default::default(); }
         self.textures.configure_for_scene(&self.gpu, need_albedo, need_normal, need_orm, need_emissive, sizes);
         self.material_layers = Arc::new(());
     }
@@ -739,7 +777,11 @@ impl SceneRenderer {
     /// Reject unresolved layers and the model-source marker (an indirect binding).
     pub fn static_preview_resources(&self, mesh: u32, layers: [f32; 4]) -> Option<[u64; 2]> {
         let allocation = self.meshes.get(mesh as usize)?;
-        if allocation.vertex_count == 0 || allocation.index_count < 3 || self.mesh_skin_joint_count(mesh).is_some() {
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        let is_skinned = self.mesh_skin_joint_count(mesh).is_some();
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let is_skinned = false;
+        if allocation.vertex_count == 0 || allocation.index_count < 3 || is_skinned {
             return None;
         }
         let bank = &self.textures;
@@ -787,6 +829,7 @@ impl SceneRenderer {
         self.textures.upload_emissive_prepared(&self.gpu, mip_blob)
     }
 
+    #[cfg(feature = "env-ibl")]
     pub fn upload_environment_hdr_rgba32f(&mut self, w: u32, h: u32, rgba32f: &[f32]) {
         self.invalidate_frame_debug_resources();
         self.bind_group_cache.lock().unwrap().clear();
@@ -849,7 +892,10 @@ impl SceneRenderer {
         self.wire_meshes.push(wire_alloc);
         let meta = MeshMetadata::from_cooked(id, name, source_path, false, mesh);
         self.mesh_meta.push(if skin.is_some() { meta.with_skin_stream() } else { meta });
+        #[cfg(feature = "editor-gizmos")]
         self.mesh_index_fingerprints.push(crate::lod_draw_evidence::index_fingerprint(&mesh.indices));
+        #[cfg(not(feature = "editor-gizmos"))]
+        self.mesh_index_fingerprints.push([0u8; 32]);
         self.pick_meshes.push(crate::gizmo::PickMeshData::from_cooked(mesh));
         Some((id, skin_alloc))
     }
@@ -862,6 +908,9 @@ impl SceneRenderer {
     ) -> Option<me_ecs::RayHit3> {
         crate::gizmo::pick_scene_meshes(world, ray, &self.pick_meshes, allow, Some(self))
     }
+
+    #[cfg(not(feature = "editor-gizmos"))]
+    pub(crate) fn invalidate_frame_debug_resources(&mut self) {}
 
     pub fn mesh_metadata(&self, mesh_id: u32) -> Option<&MeshMetadata> {
         self.mesh_meta.get(mesh_id as usize)

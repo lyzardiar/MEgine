@@ -11,8 +11,10 @@ use crate::pbr_resources::{
 };
 use crate::pipeline_asset::{AnisotropicMode, AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
+#[cfg(feature = "vfx")]
 use crate::particle_3d_frame::ParticleSubmission3D;
 use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
+#[cfg(feature = "editor-gizmos")]
 use crate::lod_draw_evidence::{GeometryCameraEvidence, GeometryColorDecision, GeometrySourceEvidence};
 use me_base::Vec3;
 use me_gpu::{PassAccess, RenderGraph, ResourceDesc};
@@ -136,8 +138,11 @@ impl SceneRenderer {
     pub fn build_lod_view_plan(&self, scene: &ExtractedScene, size: [u32; 2], preview: Option<LodScenePreviewOverride>) -> LodViewPlan {
         let resources = LodPlanResources { generation: Arc::clone(&self.frame_debug_resources), mesh_slots: self.meshes.len() };
         plan_view(scene, size, self.gpu.device.limits().max_texture_dimension_2d, resources, preview, |id| {
-            self.meshes.get(id as usize).is_some_and(|mesh| mesh.vertex_count > 0 && mesh.index_count >= 3)
-                && self.mesh_skin_joint_count(id).is_none()
+            let valid = self.meshes.get(id as usize).is_some_and(|mesh| mesh.vertex_count > 0 && mesh.index_count >= 3);
+            #[cfg(all(feature = "anim", feature = "assets"))]
+            { valid && self.mesh_skin_joint_count(id).is_none() }
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            { valid }
         }, |id| self.lod_mesh_identity(id))
     }
 
@@ -236,11 +241,15 @@ impl SceneRenderer {
         });
 
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
+        #[cfg(feature = "vfx")]
         let particles = if unfiltered_debug { None } else {
             ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
                 msaa_samples, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
         };
+        #[cfg(not(feature = "vfx"))]
+        let particles: Option<()> = None;
         let geometry_evidence = debug.as_ref().is_some_and(|trace| trace.wants_geometry_evidence());
+        #[cfg(feature = "editor-gizmos")]
         if let Some(trace) = debug.as_deref_mut().filter(|_| geometry_evidence) {
             let evidence = (camera.view.is_finite() && view_proj_mat.is_finite()).then(|| GeometryCameraEvidence {
                 entity_bits: scene.active_camera.map(|entity| entity.to_bits()),
@@ -311,7 +320,12 @@ impl SceneRenderer {
                 if urp.soft_shadows { urp.shadow_softness.clamp(0.2, 2.0) } else { 0.18 },
                 if urp.anti_aliasing == AntiAliasingMode::FxaaQuality { 1.0 } else { 0.0 },
                 f32::from(solid_clear),
-                f32::from(particles.as_ref().is_some_and(ParticleSubmission3D::has_additive)),
+                {
+                    #[cfg(feature = "vfx")]
+                    { f32::from(particles.as_ref().is_some_and(ParticleSubmission3D::has_additive)) }
+                    #[cfg(not(feature = "vfx"))]
+                    { let _ = &particles; 0.0 }
+                },
             ],
             local_shadow_vp: local_vps,
             clear_srgb: clear_color,
@@ -334,7 +348,9 @@ impl SceneRenderer {
         packets.clear();
         packets.reserve(draw_count);
         let mesh_slots = plan.map_or(&self.meshes[..], |plan| &self.meshes[..plan.resources.mesh_slots]);
+        #[cfg(all(feature = "anim", feature = "assets"))]
         self.skin_palette.begin_view();
+        #[cfg(all(feature = "anim", feature = "assets"))]
         let preview = self.skin_meshes.begin_view(draws);
         let frustum = Frustum::camera(view_proj_mat, scene.debug_mode);
         let shadow_views = self.shadow_masks.begin_view(&csm.light_vps[..csm.cascade_count], local_shadow_matrices, draw_count);
@@ -345,21 +361,31 @@ impl SceneRenderer {
             super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
         });
         for (draw_index, d) in draws.iter().enumerate() {
+            #[cfg(all(feature = "anim", feature = "assets"))]
             let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            let (skin_info, skin_mesh): ([u32; 4], Option<me_gpu::resources::SkinMeshAllocation>) = ([0; 4], None);
             if let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) {
                 let lod = plan.and_then(|plan| plan.draw_source(d.entity));
-                let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, d.skin.is_some() || skin_mesh.is_some());
+                #[cfg(all(feature = "anim", feature = "assets"))]
+                let animated = d.skin.is_some() || skin_mesh.is_some();
+                #[cfg(not(all(feature = "anim", feature = "assets")))]
+                let animated = skin_mesh.is_some();
+                let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
                 let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
                     && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
                 let cast_shadows = d.render_flags[2].round() as u8;
                 let transparent = d.is_transparent();
                 let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else {
                     // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
+                    #[cfg(all(feature = "anim", feature = "assets"))]
                     let shadow_bounds = if skin_mesh.is_some() && !individual_draws {
                         self.mesh_meta.get(d.mesh_id as usize).and_then(|meta| meta.skin_bounds.as_ref())
                             .zip(self.skin_palette.resolved_matrices(skin_info))
                             .and_then(|(skin, palette)| skin.shadow_bounds(d.model, palette)).map(Bounds::from_pose)
                     } else { bounds };
+                    #[cfg(not(all(feature = "anim", feature = "assets")))]
+                    let shadow_bounds = bounds;
                     let mask = self.shadow_masks.mask(draw_index, shadow_bounds);
                     culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
                     mask
@@ -373,7 +399,8 @@ impl SceneRenderer {
                     vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
                 });
                 let mut mr_model = d.metallic_roughness_model;
-                mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]);
+                #[cfg(feature = "assets")]
+                { mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]); }
                 let obj_idx = gpu_objs.len() as u32;
                 gpu_objs.push(GpuDrawObject {
                     model: d.model.to_cols_array_2d(),
@@ -385,6 +412,7 @@ impl SceneRenderer {
                     tex_extra: d.tex_extra,
                     skin_info,
                 });
+                #[cfg(feature = "editor-gizmos")]
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
                     renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
                     mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
@@ -413,15 +441,24 @@ impl SceneRenderer {
                     double_sided: d.tex_extra[3] > 0.5,
                     alpha_cutout: d.tex_extra[2] > 0.001,
                     transparent,
-                    instanceable: !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent,
+                    instanceable: {
+                        #[cfg(all(feature = "anim", feature = "assets"))]
+                        { !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent }
+                        #[cfg(not(all(feature = "anim", feature = "assets")))]
+                        { !individual_draws && skin_mesh.is_none() && !transparent }
+                    },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
+                    #[cfg(feature = "editor-gizmos")]
                     geometry_source,
                 });
             }
         }
-        self.skin_meshes.finish_view(preview);
-        self.skin_palette.upload(&self.gpu);
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        {
+            self.skin_meshes.finish_view(preview);
+            self.skin_palette.upload(&self.gpu);
+        }
         if !gpu_objs.is_empty() {
             self.gpu.queue.write_buffer(&pipelines.objects_buf, 0, bytemuck::cast_slice(&gpu_objs));
         }
@@ -580,7 +617,10 @@ impl SceneRenderer {
                 bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
+                #[cfg(all(feature = "anim", feature = "assets"))]
                 skin_palette: self.skin_palette.buffer.clone(),
+                #[cfg(not(all(feature = "anim", feature = "assets")))]
+                skin_palette: self.identity_skin_palette.clone(),
                 draws: Arc::clone(&packets_arc),
                 shadow_id,
                 reuse,
@@ -599,8 +639,12 @@ impl SceneRenderer {
                 bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
                 mega: Arc::clone(&self.mega_buffer),
+                #[cfg(all(feature = "anim", feature = "assets"))]
                 skin_palette: self.skin_palette.buffer.clone(),
+                #[cfg(not(all(feature = "anim", feature = "assets")))]
+                skin_palette: self.identity_skin_palette.clone(),
                 draws: Arc::clone(&packets_arc),
+                #[cfg(feature = "vfx")]
                 particles,
                 shadow_id,
                 depth_id,

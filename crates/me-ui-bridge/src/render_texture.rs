@@ -204,12 +204,12 @@ impl RenderTextureFrame {
                 let view = CanvasView::from_extracted(AUX_CANVAS_VIEW, CanvasViewport::from_target(size[0], size[1], 1.0), &auxiliary, limit);
                 self.canvas.frame.rebuild_paint_only(world, view);
             }
-            if !source.descriptor.has_depth && (!auxiliary.draws.is_empty() || !auxiliary.lod_groups.is_empty() || !auxiliary.particle_draws_3d.is_empty() || auxiliary.camera.clear_flags == me_render::CameraClearFlags::Skybox) {
+            if !source.descriptor.has_depth && (auxiliary.has_3d_draws() || !auxiliary.lod_groups.is_empty() || auxiliary.camera.clear_flags == me_render::CameraClearFlags::Skybox) {
                 warnings.insert(format!("RenderTextureDepthRequired: {}", source.descriptor.name));
                 auxiliary.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
                 auxiliary.draws.clear();
                 auxiliary.lod_groups = Default::default();
-                auxiliary.particle_draws_3d = Default::default();
+                auxiliary.clear_particles_3d();
             }
             world.insert_resource(ActiveWrite { guid, visible_feedback: Mutex::default() });
             self.canvas.frame().prepare_font_atlas(gpu, atlas);

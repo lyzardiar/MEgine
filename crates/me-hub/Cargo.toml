@@ -14,7 +14,7 @@ ron.workspace = true
 serde.workspace = true
 semver = "1.0.28"
 winit.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 blake3.workspace = true
 zip = { version = "=9.9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 

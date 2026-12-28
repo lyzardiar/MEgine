@@ -8,13 +8,7 @@ mod layout_cache;
 
 pub type UiNodeId = Handle<UiNode>;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct UiRect {
-    pub x: f32,
-    pub y: f32,
-    pub width: f32,
-    pub height: f32,
-}
+pub use me_base::rect_layout::UiRect;
 
 /// A full-width, node-local horizontal rectangle. Its geometry has no layout or hit-test cost.
 #[derive(Clone, Copy, Debug)]
@@ -22,13 +16,6 @@ pub struct UiPaintBand {
     pub top: f32,
     pub bottom: f32,
     pub color: [f32; 4],
-}
-
-impl UiRect {
-    #[inline]
-    pub fn contains(&self, px: f32, py: f32) -> bool {
-        px >= self.x && px <= self.x + self.width && py >= self.y && py <= self.y + self.height
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]

@@ -409,6 +409,22 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         tree.add_child(dev_row, label);
     }
     tree.add_child(pane, dev_row);
+    if state.build_target == BuildTarget::WebWasm {
+        let enabled = !state.player_build.running();
+        let preset_row = kit::row(tree, "BuildWebPresetRow", 26.0, 8.0, [0.0, 0.0]);
+        let preset_lbl = kit::text(tree, "BuildWebPresetRow::lbl", "Engine Features", 12.0, if enabled { pk::HI } else { pk::MUTED }, FontKind::Sans, Some(104.0));
+        let preset_btn = if enabled {
+            kit::text_btn(tree, state, "BuildWebPresetButton", None, state.player_build.web_preset().label(), false, 24.0, true, false, pk::HI)
+        } else {
+            let locked = kit::text(tree, "BuildWebPresetButton", state.player_build.web_preset().label(), 12.0, pk::MUTED, FontKind::Sans, Some(168.0));
+            tree.get_mut(locked).unwrap().style.hit_test_transparent = true;
+            locked
+        };
+        tree.get_mut(preset_btn).unwrap().accessible_label = Some("Cycle Web engine pruning preset".into());
+        tree.add_child(preset_row, preset_lbl);
+        tree.add_child(preset_row, preset_btn);
+        tree.add_child(pane, preset_row);
+    }
 
     let output_row = kit::row(tree, "BuildOutputRow", 26.0, 6.0, [0.0, 0.0]);
     let parent = state.player_build.output_parent(&state.project_root);

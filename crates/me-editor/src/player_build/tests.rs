@@ -151,19 +151,22 @@ fn command_preserves_paths_and_only_sets_a_supported_profile() {
         (BuildTarget::WebWasm, false, Some("--release")), (BuildTarget::WebWasm, true, Some("--debug")),
         (BuildTarget::AndroidApk, true, Some("--debug")), (BuildTarget::AndroidApk, false, Some("--release")),
     ] {
-        let request = Request { project: root.into(), parent: out.into(), target, development, single_js: false, manifest: vec![], scenes: vec![] };
+        let request = Request { project: root.into(), parent: out.into(), target, development, single_js: false, web_preset: WebEnginePreset::Auto, manifest: vec![], scenes: vec![] };
         let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
         let mut expected = vec!["editor-build", "Scene Inputs", "My Project", "--target", target.cli_name(), "--out", "Player Package"];
+        if target == BuildTarget::WebWasm {
+            expected.extend(["--preset", "auto"]);
+        }
         expected.extend(profile);
         assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(), expected);
         assert_eq!(cmd.get_current_dir(), Some(Path::new("Trusted Tools")));
     }
     let request = Request { project: root.into(), parent: out.into(), target: BuildTarget::WebWasm, development: false,
-        single_js: true, manifest: vec![], scenes: vec![] };
+        single_js: true, web_preset: WebEnginePreset::Game3d, manifest: vec![], scenes: vec![] };
     let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
     let path = out.join("game.js");
     assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(),
-        ["editor-build", "Scene Inputs", "My Project", "--target", "web-wasm", "--single-js", "--out", path.to_str().unwrap(), "--release"]);
+        ["editor-build", "Scene Inputs", "My Project", "--target", "web-wasm", "--single-js", "--out", path.to_str().unwrap(), "--preset", "game-3d", "--release"]);
 }
 
 #[test]
@@ -202,6 +205,16 @@ fn web_single_js_toggle_keeps_the_three_cards_and_locks_during_build() {
     let (_, node) = tree.iter().find(|(_, node)| node.name == toggle).unwrap();
     assert!(node.style.hit_test_transparent);
     assert!(matches!(node.kind, me_ui::WidgetKind::Panel));
+    assert_eq!(state.player_build.web_preset(), WebEnginePreset::Auto);
+    action("BuildWebPresetButton", &mut state, &mut app);
+    assert_eq!(state.player_build.web_preset(), WebEnginePreset::Auto);
+    let (_, preset_node) = tree.iter().find(|(_, node)| node.name == "BuildWebPresetButton").unwrap();
+    assert!(preset_node.style.hit_test_transparent);
+    state.player_build.job = None;
+    for expected in [WebEnginePreset::Full, WebEnginePreset::Game3d, WebEnginePreset::Game2d, WebEnginePreset::MinimalScene, WebEnginePreset::Auto] {
+        action("BuildWebPresetButton", &mut state, &mut app);
+        assert_eq!(state.player_build.web_preset(), expected);
+    }
 }
 
 #[test]

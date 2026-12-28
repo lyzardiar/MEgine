@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use bevy_ecs::prelude::Resource;
 use me_ecs::{Entity, World};
 use me_script::{ScriptCanvasDragWrite, ScriptDragSourceState, ScriptDropZoneState};
-use me_ui::drag_drop::{normalize_accepted_channels, normalize_channel, normalize_payload_tag};
+use me_base::drag_drop::{normalize_accepted_channels, normalize_channel, normalize_payload_tag};
 
 use crate::{UiDragSource, UiDropZone};
 

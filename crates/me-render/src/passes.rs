@@ -3,7 +3,7 @@
 
 use crate::pbr_resources::{SharedPipelines, MAX_LOCAL_SHADOWS};
 use crate::pbr_pipeline::frame_debug_3d::{DebugEventKind, DebugMeshDraw, DebugPass, DebugPipeline, FrameDebug3d, begin_pass, close_pass, elapsed_us, encode_draw, record_clear};
-use me_asset::CookedVertex;
+use me_base::CookedVertex;
 use me_gpu::resources::SkinMeshAllocation;
 use me_gpu::{wgpu, GraphResourceId, MegaBuffer, MeshAllocation, RenderNode, RenderPassContext};
 use std::sync::Arc;
@@ -26,6 +26,7 @@ pub(crate) struct DrawPacket {
     pub instanceable: bool,
     pub color_visible: bool,
     pub lod_source: Option<crate::LodDrawSource>,
+    #[cfg(feature = "editor-gizmos")]
     pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
 

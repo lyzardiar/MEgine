@@ -2,7 +2,7 @@
 
 use crate::RectTransform;
 use bevy_ecs::prelude::Component;
-use me_ui::{CanvasGroupSpec, normalize_group_alpha};
+use me_base::canvas_group_math::{CanvasGroupSpec, normalize_group_alpha};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 

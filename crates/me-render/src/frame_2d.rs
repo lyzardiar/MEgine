@@ -6,11 +6,33 @@ use crate::frame_camera::FrameCamera;
 use crate::pbr_pipeline::SceneRenderer;
 use crate::pbr_pipeline::frame_debug_3d::{DebugStencilAttachment, FrameDebug3d, FrameDebugFeatures};
 use crate::pixel_perfect::PixelPerfectRenderer;
+#[cfg(feature = "assets")]
 use crate::tilemap::{TilemapCache, TilemapStats, WorldStream};
+#[cfg(not(feature = "assets"))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TileSamplingStats {
+    pub source: usize,
+    pub atlas: usize,
+    pub source_fallback: usize,
+    pub missing: usize,
+}
+#[cfg(not(feature = "assets"))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct TilemapStats {
+    pub visible_chunks: usize,
+    pub culled_chunks: usize,
+    pub uploaded_chunks: usize,
+    pub quads: usize,
+    pub batches: usize,
+    pub sampling: TileSamplingStats,
+}
 use crate::sprite_pass::{append_extracted_sprites, sprite_filter, SpriteQuadLighting, SpriteTexture, World2dOrder};
 use crate::LightMode2D;
+#[cfg(feature = "assets")]
 use crate::sprite_mask::{MaskAssets, WorldMaskPass, WorldMaskRenderer};
-use me_asset::{CookedTexture, SpriteImportSettings};
+#[cfg(feature = "assets")]
+use me_asset::SpriteImportSettings;
+use me_base::CookedTexture;
 use me_base::AssetGuid;
 use me_gpu::{needs_srgb_encoding, wgpu, BindlessTextureTable, GlyphAtlas, GpuDevice, OrderedPassTrace, OrderedPrimitive, OrderedPrimitivePass, OrderedQuad, OrderedQuadDraw, OrderedQuadPass, OrderedQuadRenderer, OrderedQuadSpace, OrderedQuadStats, OrderedQuadStreamPass};
 use me_gpu::{CanvasEffectStats, CanvasMaskStencil, LightMap2DObserver, LightMap2DRenderer};
@@ -151,16 +173,22 @@ pub(crate) struct Frame2d {
     pipelines: HashMap<wgpu::TextureFormat, OrderedQuadRenderer>,
     pub(crate) sprites: HashMap<(AssetGuid, u32), SpriteTexture>,
     pub(crate) sprite_normals: HashMap<(AssetGuid, u32), SpriteTexture>,
+    #[cfg(feature = "assets")]
     pub(crate) tilemaps: TilemapCache,
     pub(crate) sprite_binding_generation: u64,
     pub(crate) sprite_slot_generations: HashMap<u16, u64>,
+    #[cfg(feature = "assets")]
     pub(crate) mask_assets: MaskAssets,
+    #[cfg(feature = "assets")]
     pub(crate) world_masks: WorldMaskRenderer,
     pub(crate) sprite_debug_revision: u64,
     pub(crate) sprite_debug_lease: std::sync::Arc<()>,
     pub(crate) retired_sprite_slots: Vec<u16>,
+    #[cfg(feature = "assets")]
     pub(crate) scene_sprite_warmup: Option<crate::sprite_assets::scene_warmup::Warmup>,
+    #[cfg(feature = "assets")]
     pub(crate) sprite_shapes: crate::sprite_shape_pass::ShapeCache,
+    #[cfg(feature = "vfx")]
     pub(crate) particle_sprite_warnings: crate::particle_2d_frame::ParticleSpriteWarnings,
     standalone_slots: HashMap<AssetGuid, u16>,
     world_quads: Vec<OrderedQuad>,
@@ -179,23 +207,28 @@ impl Frame2d {
         self.game_lightmap = None;
         self.scene_lightmap = None;
         self.pixel_perfect = PixelPerfectRenderer::default();
-        self.world_masks = WorldMaskRenderer::default();
+        #[cfg(feature = "assets")]
+        { self.world_masks = WorldMaskRenderer::default(); }
     }
 }
 
 impl SceneRenderer {
     /// Release removed blocks even when the Editor does not currently present a scene viewport.
+    #[cfg(feature = "assets")]
     pub fn sync_tilemap_scene(&mut self, scene: &crate::tilemap::ExtractedTilemaps) { self.frame_2d.tilemaps.sync_scene(scene); }
 
     /// Visit live world Tile surfaces in draw order after resolving their Tile assets.
     /// Visits all occupied cells independent of a camera. Collision owns SolidCell contours.
+    #[cfg(feature = "assets")]
     pub fn visit_tile_surfaces(&self, scene: &ExtractedScene, visit: impl FnMut(crate::tilemap::TileSurface<'_>)) {
         self.frame_2d.tilemaps.visit_surfaces(&scene.tilemaps, visit);
     }
 
+    #[cfg(feature = "assets")]
     pub fn take_tilemap_warnings(&mut self) -> Vec<String> { self.frame_2d.tilemaps.take_warnings() }
 
     /// Per-chunk sampling and persistent upload measurements for the last viewport.
+    #[cfg(feature = "assets")]
     pub fn tilemap_chunk_stats(&self) -> &[crate::tilemap::TilemapChunkStats] { &self.frame_2d.tilemaps.chunk_stats }
 
     /// Resolve the camera for the same extraction and target passed to `render_frame_with_draws`.
@@ -204,6 +237,7 @@ impl SceneRenderer {
     }
 
     /// Register or refresh an imported texture. The slot also serves Canvas Sprite quads.
+    #[cfg(feature = "assets")]
     pub fn upload_sprite_texture(&mut self, guid: AssetGuid, cooked: &CookedTexture, settings: SpriteImportSettings) -> u16 {
         self.sprite_bindings_changed();
         let previous = self.frame_2d.standalone_slots.get(&guid).copied();
@@ -283,8 +317,11 @@ impl SceneRenderer {
         external: &[World2dDraw<'_>], preview: Lighting2DPreview, mut observer: Option<&mut dyn LightMap2DObserver>, mut debug: Option<&mut dyn FrameDebug3d>,
         stack_load: Option<wgpu::LoadOp<wgpu::Color>>, lod_plan: Option<&crate::LodViewPlan>,
     ) -> Frame2dStats {
-        if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
-        self.frame_2d.tilemaps.begin_chunk_stats(&scene.tilemaps);
+        #[cfg(feature = "assets")]
+        {
+            if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
+            self.frame_2d.tilemaps.begin_chunk_stats(&scene.tilemaps);
+        }
         let mut stats = Frame2dStats { lighting: Lighting2DStats { active_lights: scene.lighting_2d.active_lights(),
             matched_layers: scene.lighting_2d.matched_layers(), preview, ..Default::default() }, ..Default::default() };
         if target.size.contains(&0) { return stats; }
@@ -298,10 +335,15 @@ impl SceneRenderer {
                 None
             }
         };
+        #[cfg(feature = "vfx")]
         let use_gpu_particles = scene.particle_draws_2d.has_gpu_draw() && pixel_layout.is_none() && stack_load.is_none() && self.frame_2d.render_texture_label.is_none()
             && scene.sprite_mask_receivers.is_empty()
             && debug.as_ref().is_none_or(|trace| !trace.captures_draw_events() && !trace.wants_geometry_evidence());
+        #[cfg(not(feature = "vfx"))]
+        let use_gpu_particles = false;
+        #[cfg(feature = "vfx")]
         let combined;
+        #[cfg(feature = "vfx")]
         let external = if use_gpu_particles {
             combined = external.iter().copied().chain(scene.particle_draws_2d.draws_for_view(true)).collect::<Vec<_>>();
             &combined
@@ -313,20 +355,35 @@ impl SceneRenderer {
         let frame = if stack_load.is_some() { crate::frame_camera::FrameProjection { view: scene.camera.view, projection: scene.camera.proj, grid: None } }
             else { scene.frame_projection(target.size, pixel_layout) };
         let view_proj = frame.view_proj();
+        #[cfg(feature = "assets")]
         let shapes = self.frame_2d.sprite_shapes.project(&scene.sprite_shapes_2d, view_proj, &self.frame_2d.sprite_slot_generations, debug.as_ref().is_some_and(|trace| !trace.features().contains(FrameDebugFeatures::GEOMETRY_ONLY)));
-        let has_mask_receivers = !scene.sprite_mask_receivers.is_empty();
+        #[cfg(not(feature = "assets"))]
+        let shapes: Vec<()> = Vec::new();
+        let has_mask_receivers = cfg!(feature = "assets") && !scene.sprite_mask_receivers.is_empty();
         let has_world_triangles = !shapes.is_empty() || !scene.trails_2d.is_empty() || !scene.lines_2d.is_empty();
-        let has_world_stream = has_world_triangles || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || scene.sprites.iter().any(|sprite| sprite.skin.is_some())
-            || TilemapCache::has_visible_layers(&scene.tilemaps) || external.iter().any(|item| !item.draw.is_empty());
+        #[cfg(feature = "assets")]
+        let has_visible_tilemaps = TilemapCache::has_visible_layers(&scene.tilemaps);
+        #[cfg(not(feature = "assets"))]
+        let has_visible_tilemaps = false;
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        let has_skinned_sprites = scene.sprites.iter().any(|sprite| sprite.skin.is_some());
+        #[cfg(not(all(feature = "anim", feature = "assets")))]
+        let has_skinned_sprites = false;
+        let has_world_stream = has_world_triangles || !scene.sorting_groups_2d.is_empty() || has_mask_receivers || has_skinned_sprites
+            || has_visible_tilemaps || external.iter().any(|item| !item.draw.is_empty());
         let srgb_world = (requires_srgb_world(target.format, external) || (has_world_triangles && needs_srgb_encoding(target.format)))
             .then(|| self.frame_2d.pixel_perfect.srgb_world_target(&self.gpu, target.size, target.format));
         let (world_color, world_format) = srgb_world.as_ref().map_or((target.color, target.format), |(view, _)| (view, target.format.add_srgb_suffix()));
+        #[cfg(feature = "assets")]
         let mask_target = has_mask_receivers.then(|| self.frame_2d.world_masks.world_target(&self.gpu,
             pixel_layout.map_or(target.size, |layout| layout.reference_resolution), world_format));
+        #[cfg(not(feature = "assets"))]
+        let mask_target: Option<wgpu::TextureView> = None;
         let presented_world_color = world_color;
         let world_color = mask_target.as_ref().filter(|_| pixel_layout.is_none() && stack_load.is_none()).unwrap_or(world_color);
         let pure_ortho = stack_load.is_some() || self.frame_2d.render_texture_label.is_some() && target.depth.is_none() || bypasses_3d_graph(scene);
         let geometry_only = debug.as_ref().is_some_and(|trace| trace.features().contains(FrameDebugFeatures::GEOMETRY_ONLY));
+        #[cfg(feature = "editor-gizmos")]
         if pure_ortho && geometry_only && let Some(trace) = debug.as_deref_mut() {
             let auto = (lod_plan.is_none() && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
             trace.geometry_view(None, scene, lod_plan.or(auto.as_ref()));
@@ -349,11 +406,15 @@ impl SceneRenderer {
             .chain(scene.lines_2d.iter().map(|line| (line.order, line.project(view_proj)))).collect();
         let combined;
         let external = if world_triangles.is_empty() && shapes.is_empty() { external } else {
-            combined = external.iter().copied().chain(world_triangles.iter().map(|(order, geometry)| World2dDraw::new(*order,
-                OrderedQuadDraw::Primitives { primitives: geometry, light_slice: None }).with_light_mode(LightMode2D::Unlit)))
-                .chain(shapes.iter().map(crate::sprite_shape_pass::ProjectedShapeChannel::draw)).collect::<Vec<_>>();
+            let iter = external.iter().copied().chain(world_triangles.iter().map(|(order, geometry)| World2dDraw::new(*order,
+                OrderedQuadDraw::Primitives { primitives: geometry, light_slice: None }).with_light_mode(LightMode2D::Unlit)));
+            #[cfg(feature = "assets")]
+            { combined = iter.chain(shapes.iter().map(crate::sprite_shape_pass::ProjectedShapeChannel::draw)).collect::<Vec<_>>(); }
+            #[cfg(not(feature = "assets"))]
+            { combined = iter.collect::<Vec<_>>(); }
             &combined
         };
+        #[cfg(feature = "assets")]
         let effective_masks = state.mask_assets.prepare(&scene.sprite_masks, frame.grid, debug.is_none());
         let lighting_enabled = preview.enabled() && stats.lighting.active_lights > 0 && view_proj.is_finite();
         state.lit_ranges.clear();
@@ -378,6 +439,7 @@ impl SceneRenderer {
                 let attachment = if reference.is_some() { "pixel-perfect reference color" } else { "target_color" };
                 let mut info = color_pass("world_sprites_2d", attachment, view, wgpu::LoadOp::Load);
                 info.color_camera_local = reference.is_some();
+                #[cfg(feature = "assets")]
                 if has_world_stream {
                     state.tilemaps.set_mask_receivers(&scene.sprite_mask_receivers);
                     stats.tilemap = state.tilemaps.prepare(WorldStream { gpu, textures, layers: &scene.tilemaps, sprites: &scene.sprites,
@@ -389,11 +451,24 @@ impl SceneRenderer {
                     append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, capture_sources,
                         lighting_enabled.then_some(SpriteQuadLighting { view_proj, sorting_groups: None, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
                 }
-                let visible = state.lit_ranges.iter().fold(0, |bits, range| bits | rank_bit(range.rank))
-                    | if has_world_stream { state.tilemaps.lit_layers() } else { 0 };
+                #[cfg(not(feature = "assets"))]
+                {
+                    state.world_quads.clear();
+                    append_extracted_sprites(&scene.sprites, &state.sprites, &mut state.world_quads, frame.grid, capture_sources,
+                        lighting_enabled.then_some(SpriteQuadLighting { view_proj, sorting_groups: None, ranges: &mut state.lit_ranges, normals: &state.sprite_normals }));
+                }
+                #[cfg(feature = "assets")]
+                let tilemap_lit_layers = if has_world_stream { state.tilemaps.lit_layers() } else { 0 };
+                #[cfg(not(feature = "assets"))]
+                let tilemap_lit_layers = 0;
+                let visible = state.lit_ranges.iter().fold(0, |bits, range| bits | rank_bit(range.rank)) | tilemap_lit_layers;
                 let plan = LightingPlan2D::build(&scene.lighting_2d, &scene.sprites, &state.sprites, frame.grid, visible, &mut state.lighting_diagnostics);
                 let lightmap = if plan.is_empty() { None } else {
-                    let directional = (has_world_stream && state.tilemaps.lit_normal_layers() != 0)
+                    #[cfg(feature = "assets")]
+                    let tilemap_directional = has_world_stream && state.tilemaps.lit_normal_layers() != 0;
+                    #[cfg(not(feature = "assets"))]
+                    let tilemap_directional = false;
+                    let directional = tilemap_directional
                         || state.lit_ranges.iter().any(|range| state.world_quads[range.quads.clone()].iter().any(|quad| sprite_normals::visible(quad, textures, view_proj)));
                     let size = pixel_layout.map_or(target.size, |layout| layout.reference_resolution);
                     let cache = match preview { Lighting2DPreview::Scene { .. } => &mut state.scene_lightmap, Lighting2DPreview::Enabled => &mut state.game_lightmap };
@@ -424,6 +499,7 @@ impl SceneRenderer {
                         clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", world_color, color(), target.depth);
                     }
                 }
+                #[cfg(feature = "assets")]
                 if !stopped(&debug) && !stopped_by_observer && has_world_stream {
                     if lightmap.is_some() { stats.tilemap.uploaded_chunks += state.tilemaps.prepare_lit_blocks(gpu, textures, &plan); }
                     let draws = state.tilemaps.draws(&state.world_quads, external, &plan);
@@ -444,12 +520,20 @@ impl SceneRenderer {
                     }, lightmap, trace);
                     stats.world = ordered_pass(gpu, &mut encoder, &mut debug, &info, "world_sprite_batch", &mut run);
                 }
+                #[cfg(not(feature = "assets"))]
+                if !stopped(&debug) && !stopped_by_observer && !state.world_quads.is_empty() {
+                    let mut run = |encoder: &mut wgpu::CommandEncoder, trace: Option<OrderedPassTrace<'_>>| pipeline.render_lit_with_trace(gpu, encoder, textures, OrderedQuadPass {
+                        target: view, space, quads: &state.world_quads, glyph_atlas: None, clear: None,
+                    }, lightmap, trace);
+                    stats.world = ordered_pass(gpu, &mut encoder, &mut debug, &info, "world_sprite_batch", &mut run);
+                }
             }
 
             if !stopped(&debug) && !stopped_by_observer && let (Some(reference), Some(layout)) = (&reference, pixel_layout) {
                 state.pixel_perfect.composite(gpu, &mut encoder, reference, world_color, layout, world_format, &mut debug);
                 tracing::trace!(?layout, world_quads = stats.world.quads, "pixel-perfect world composition");
             }
+            #[cfg(feature = "assets")]
             if !stopped(&debug) && !stopped_by_observer && stack_load.is_none() && pixel_layout.is_none() && let Some(source) = &mask_target {
                 state.world_masks.present(gpu, &mut encoder, source, presented_world_color, &mut debug);
             }

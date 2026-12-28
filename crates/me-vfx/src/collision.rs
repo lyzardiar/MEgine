@@ -2,9 +2,44 @@
 
 use me_base::Vec2;
 use me_ecs::Entity;
+#[cfg(feature = "physics-2d")]
 use me_physics::{ParticleOverlapProjection2D, ParticleQuerySnapshot2D, ParticleSweepHit2D, PhysicsWorld2D, QueryFilter2D};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
+
+#[cfg(not(feature = "physics-2d"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QueryFilter2D {
+    pub layer_mask: u32,
+    pub include_sensors: bool,
+    pub include_solids: bool,
+    pub exclude_entity: Option<Entity>,
+}
+
+#[cfg(not(feature = "physics-2d"))]
+impl Default for QueryFilter2D {
+    fn default() -> Self {
+        Self { layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None }
+    }
+}
+
+#[cfg(not(feature = "physics-2d"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleSweepHit2D {
+    pub entity: Entity,
+    pub sub_shape_index: u32,
+    pub toi: f32,
+    pub point: Vec2,
+    pub normal: Vec2,
+    pub is_sensor: bool,
+}
+
+#[cfg(not(feature = "physics-2d"))]
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ParticleOverlapProjection2D {
+    pub point: Vec2,
+    pub is_inside: bool,
+}
 
 pub const DEFAULT_MAX_COLLISION_QUERIES_PER_STEP_2D: u32 = 4096;
 const EPS_DISPLACEMENT: f32 = 1e-6;
@@ -51,6 +86,7 @@ impl ParticleCollisionQuery2D for NoopParticleCollisionQuery2D {
     fn project_particle_overlap_2d(&self, _: &ParticleSweepHit2D, _: Vec2) -> Option<ParticleOverlapProjection2D> { None }
 }
 
+#[cfg(feature = "physics-2d")]
 impl ParticleCollisionQuery2D for PhysicsWorld2D {
     fn has_active_colliders(&self) -> bool { self.has_solid_particle_colliders_2d() }
     fn sweep_particle_2d(&self, origin: Vec2, displacement: Vec2, radius: f32, filter: QueryFilter2D) -> Option<ParticleSweepHit2D> {
@@ -61,6 +97,7 @@ impl ParticleCollisionQuery2D for PhysicsWorld2D {
     }
 }
 
+#[cfg(feature = "physics-2d")]
 impl ParticleCollisionQuery2D for ParticleQuerySnapshot2D {
     fn has_active_colliders(&self) -> bool { self.queries().has_active_colliders() }
     fn sweep_particle_2d(&self, origin: Vec2, displacement: Vec2, radius: f32, filter: QueryFilter2D) -> Option<ParticleSweepHit2D> {

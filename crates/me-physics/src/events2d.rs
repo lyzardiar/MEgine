@@ -1,8 +1,15 @@
+#[cfg(feature = "physics-2d")]
 use crate::world2d::ColliderOwner;
 use me_base::Vec2;
-use me_ecs::{Entity, Resource, World, bevy_ecs};
+use me_ecs::{Entity, Resource, bevy_ecs};
+#[cfg(feature = "physics-2d")]
+use me_ecs::World;
+#[cfg(feature = "physics-2d")]
 use rapier2d::prelude::{ColliderHandle, ColliderSet, CollisionEvent, CollisionEventFlags, ContactPair, EventHandler, NarrowPhase, RigidBodySet, SoftBodySet, SoftBodyTearEvent};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+#[cfg(feature = "physics-2d")]
+use std::collections::HashSet;
+#[cfg(feature = "physics-2d")]
 use std::sync::Mutex;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -39,20 +46,30 @@ impl PhysicsEvents2D {
         self.triggers.clear();
     }
 
+    #[cfg(feature = "physics-2d")]
     pub(crate) fn sort(&mut self, orders: &HashMap<Entity, u32>) {
         self.collisions.sort_by_key(|e| (e.kind, order_key(orders, e.entity_a), order_key(orders, e.entity_b)));
         self.triggers.sort_by_key(|e| (e.kind, order_key(orders, e.sensor), order_key(orders, e.other)));
     }
 
+    #[cfg(feature = "physics-2d")]
     pub(crate) fn append(&mut self, mut events: Self) {
         self.collisions.append(&mut events.collisions);
         self.triggers.append(&mut events.triggers);
     }
 }
 
+#[allow(dead_code)]
 pub(crate) fn order_key(orders: &HashMap<Entity, u32>, entity: Entity) -> (u32, u64) {
     (orders.get(&entity).copied().unwrap_or(u32::MAX), entity.to_bits())
 }
+
+#[cfg(feature = "physics-2d")]
+pub(crate) use self::runtime::*;
+
+#[cfg(feature = "physics-2d")]
+mod runtime {
+    use super::*;
 
 #[derive(Clone, Copy, Default)]
 struct Contact {
@@ -358,4 +375,5 @@ impl Overlaps {
         self.counts.remove(&pair);
         Some(pair)
     }
+}
 }

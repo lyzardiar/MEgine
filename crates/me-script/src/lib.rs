@@ -107,6 +107,10 @@ pub use loader::{CachedTsTranspileLoader, RawJsSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]
 pub use loader::revision as source_revision;
 pub use model::{ScriptComponents, ScriptEntityRef, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+#[cfg(feature = "navigation")]
+mod navigation_api;
+#[cfg(not(feature = "navigation"))]
+#[path = "navigation_api_stub.rs"]
 mod navigation_api;
 pub use navigation_api::ScriptAgentStatus3D;
 pub use runtime_api::{ScriptAnimationRun, ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptCanvasState, ScriptFixedJoint2D, ScriptGameInput, ScriptHingeJoint2D, ScriptInputSample, ScriptRuntimeCommand};

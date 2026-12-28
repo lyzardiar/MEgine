@@ -7,6 +7,10 @@
 pub mod animation_2d;
 #[cfg(feature = "devtools-probes")]
 pub mod spatial_audio_replay;
+#[cfg(feature = "navigation")]
+pub mod navigation;
+#[cfg(not(feature = "navigation"))]
+#[path = "navigation_stub.rs"]
 pub mod navigation;
 pub use navigation::*;
 pub mod sprite_parts_2d;
@@ -133,7 +137,7 @@ pub use canvas_controls::{InputContentType, InputLineType, InputTextBinding, MAX
 pub use canvas_controls::{BoolValueBinding, DROPDOWN_MAX_OPTIONS, DropdownOption, FloatValueBinding, IntValueBinding,
     SerializedUiDropdown, SerializedUiSlider, SerializedUiToggle, UiDropdown, UiDropdownData, UiSlider, UiToggle, UiToggleGroup,
     normalize_dropdown_item_height, normalize_dropdown_max_visible_items, normalize_dropdown_value, normalize_state_color};
-pub use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider};
+pub use me_base::slider_math::{SliderDirection, SliderValues, normalize_slider};
 pub use canvas_navigation::{CanvasEntityBinding, NavigationMode, RuntimeCanvasEntityBinding, SerializedUiNavigation, UiNavigation};
 pub use control_bindings::{CanvasBindingError, CanvasBindingSlot, ScrollbarScrollTarget, apply_canvas_group_overrides, resolve_canvas_group_target, resolve_scrollbar_scroll_rect};
 pub use format::{SerializedRelativeBodyBinding2D, SerializedRelativeJoint2D, SerializedSpriteIk2D, SerializedTwoBoneIkChain2D};
@@ -189,11 +193,17 @@ impl Plugin for ScenePlugin {
             .chain().after(PhysicsFixedUpdate).after(me_app::ParticleFixedUpdate2D).after(me_script::ScriptPhysicsEvents)
             .run_if(resource_exists::<TrailRuntime2D>));
         app.add_systems(Stage::PostUpdate, prune_trail_history.after(me_ecs::propagate_transforms_system).run_if(resource_exists::<TrailRuntime2D>));
-        app.insert_resource(TransactionLog::default()).insert_resource(me_audio::ListenerFrame::default());
-        app.add_systems(Stage::PostUpdate, (
-            hierarchy::sync_hierarchy_order,
-            audio_listener::collect_audio_listener_frame_system.after(me_ecs::propagate_transforms_system),
-        ).chain().before(me_audio::sync_audio_sources_system));
+        app.insert_resource(TransactionLog::default());
+        #[cfg(feature = "audio")]
+        {
+            app.insert_resource(me_audio::ListenerFrame::default());
+            app.add_systems(Stage::PostUpdate, (
+                hierarchy::sync_hierarchy_order,
+                audio_listener::collect_audio_listener_frame_system.after(me_ecs::propagate_transforms_system),
+            ).chain().before(me_audio::sync_audio_sources_system));
+        }
+        #[cfg(not(feature = "audio"))]
+        app.add_systems(Stage::PostUpdate, hierarchy::sync_hierarchy_order);
     }
 }
 
@@ -204,9 +214,14 @@ impl Plugin for SceneParticlePlugin2D {
     fn name(&self) -> &'static str { "me.scene.particle_2d" }
 
     fn build(&self, app: &mut App) {
-        app.add_plugin(me_vfx::ParticlePlugin2D);
-        app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
-            .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
+        #[cfg(feature = "vfx")]
+        {
+            app.add_plugin(me_vfx::ParticlePlugin2D);
+            app.add_systems(Stage::FixedUpdate, hierarchy::sync_hierarchy_order.after(PhysicsFixedUpdate).before(particle_fixed_update_2d)
+                .run_if(resource_exists::<ParticleRuntime2D>).run_if(any_with_component::<ParticleSystem2D>));
+        }
+        #[cfg(not(feature = "vfx"))]
+        let _ = app;
     }
 }
 
@@ -218,6 +233,7 @@ impl Plugin for SceneParticlePlugin3D {
 
     fn build(&self, app: &mut App) {
         app.world.register_component::<ParticleSystem3D>();
+        #[cfg(feature = "vfx")]
         app.add_systems(Stage::FixedUpdate, (
             (hierarchy::sync_hierarchy_order, me_ecs::propagate_transforms_system).chain().run_if(any_with_component::<ParticleSystem3D>),
             particle_fixed_update_3d,

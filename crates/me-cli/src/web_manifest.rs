@@ -205,7 +205,14 @@ impl ScenePlan {
         fs::write(stage.join(PROJECT_FILE), text).map_err(WebBuildError::io)
     }
 
+    #[cfg(test)]
     pub(crate) fn manifest(&self, stage: &Path, fonts: &FontPack, sprite_payload: BTreeMap<String, String>, animation_sources: &BTreeSet<String>, profile: Profile) -> Result<PathBuf, WebBuildError> {
+        let full: Vec<String> = crate::web_build::features::FULL_FEATURES.iter().map(|&s| s.to_owned()).collect();
+        self.manifest_with_features(stage, fonts, sprite_payload, animation_sources, profile, "full", &full)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn manifest_with_features(&self, stage: &Path, fonts: &FontPack, sprite_payload: BTreeMap<String, String>, animation_sources: &BTreeSet<String>, profile: Profile, engine_preset: &str, engine_features: &[String]) -> Result<PathBuf, WebBuildError> {
         let required_scene = bundle_path(&self.startup);
         let mut deferred = BTreeSet::new();
         for scene in &self.scenes {
@@ -277,7 +284,7 @@ impl ScenePlan {
             .collect();
         let index = serde_json::json!({
             "schema_version": 1, "project_name": self.project.name, "engine_version": ENGINE_VERSION, "build_id": build_id,
-            "target": "web-wasm", "graphics_api": "webgpu", "startup_scene": slash(&required_scene), "startup_build_index": startup_build_index,
+            "target": "web-wasm", "graphics_api": "webgpu", "engine_preset": engine_preset, "engine_features": engine_features, "startup_scene": slash(&required_scene), "startup_build_index": startup_build_index,
             "script_entry": Some(self.project.script_entry.as_str()).filter(|entry| !entry.is_empty()),
             "total_bytes": total_bytes, "required_bytes": required_bytes, "scenes": scenes, "files": files.into_values().collect::<Vec<_>>(),
             "font_payload": font_payload, "sprite_payload": sprite_payload, "input_actions_hash": input_actions_hash,

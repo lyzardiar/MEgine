@@ -57,9 +57,9 @@ pub use cooker::import_sprite;
 pub use cooker::{
     cook_sprite, cook_sprite_with_key, cook_sprite_with_key_at, decode_sprite_texture, decode_sprite_texture_at, cook_texture_rgba8, import_sprite_readonly,
     decode_cooked_mesh_bytes, decode_cooked_texture_bytes, encode_cooked_mesh_bytes,
-    load_cooked_mesh, load_cooked_texture, CookCache, CookKey, CookedMesh, CookedTexture,
-    CookedTextureFormat, CookedVertex, MipSlice,
+    load_cooked_mesh, load_cooked_texture, CookCache, CookKey,
 };
+pub use me_base::{CookedMesh, CookedTexture, CookedTextureFormat, CookedVertex, MipSlice};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use cooker::{cook_texture_bc5_normal, cook_texture_bc7};
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};
@@ -133,4 +133,5 @@ pub enum AssetError {
     NotFound(String),
 }
 
+#[cfg(feature = "navigation")]
 pub mod navmesh;

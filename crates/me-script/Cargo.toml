@@ -5,17 +5,19 @@ edition.workspace = true
 license.workspace = true
 
 [features]
+default = ["navigation"]
+navigation = ["dep:me-nav"]
 canvas-layout-replay = ["dep:scoped-tls-hkt", "me-base/canvas-layout-replay"]
 
 [dependencies]
-me-nav.workspace = true
+me-nav = { workspace = true, optional = true }
 me-base   = { workspace = true }
 me-ecs    = { workspace = true }
 me-app    = { workspace = true }
 me-asset = { workspace = true, default-features = false }
 me-platform = { workspace = true, default-features = false }
 me-project = { workspace = true, default-features = false }
-me-vfx.workspace = true
+me-vfx = { workspace = true, default-features = false }
 bevy_ecs  = { workspace = true }
 blake3    = { workspace = true }
 bytemuck  = { workspace = true }

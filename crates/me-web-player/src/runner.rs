@@ -8,14 +8,17 @@ use web_sys::{HtmlCanvasElement, Window};
 
 use crate::bundle::{WebBundle, WebBundleBuilder};
 
+#[cfg(feature = "audio")]
 mod audio;
 mod capture;
 mod evidence;
 mod frame;
 mod gpu;
 mod hooks;
+#[cfg(feature = "script")]
 mod input_actions;
 mod mesh_textures;
+#[cfg(feature = "script")]
 mod script_loader;
 mod sprites;
 
@@ -99,8 +102,12 @@ struct Runner {
     report: Value,
     rendered: u64,
     steps: u64,
+    #[cfg(feature = "ui")]
     input: Rc<RefCell<crate::pointer_input::PointerQueue>>,
+    #[cfg(not(feature = "ui"))]
+    input: Rc<RefCell<hooks::PointerQueue>>,
     input_listeners: Option<hooks::InputListeners>,
+    #[cfg(feature = "audio")]
     audio: Option<audio::WebAudio>,
     last_ms: Option<f64>,
     busy: bool,
@@ -119,7 +126,7 @@ impl Runner {
         self.check_device()?;
         self.browser.configure(&self.window, &self.canvas, &self.options);
         let (script_size, [input_width, input_height]) = viewport_sizes(&self.canvas, &self.browser, &self.options);
-        let viewport = me_ui_bridge::CanvasViewport::from_target(input_width, input_height, self.browser.dpr as f32);
+        let viewport = me_base::rect_layout::CanvasViewport::from_target(input_width, input_height, self.browser.dpr as f32);
         let input = &self.input;
         let max_texture_side = self.browser.gpu.device.limits().max_texture_dimension_2d;
         let dpr = self.browser.dpr as f32;
@@ -128,6 +135,7 @@ impl Runner {
             frame.prepare_canvas_viewport(script_size, dpr);
         };
         let [width, height] = self.browser.size;
+        #[cfg(feature = "audio")]
         if let Some(audio) = &mut self.audio { audio.prepare(&mut self.frame.app.world); }
         let stage = if self.rendered == 0 { "first_frame" } else { "running" };
         match mode {
@@ -144,6 +152,7 @@ impl Runner {
             }
         }
         self.browser.present(|target| self.frame.draw(target))?;
+        #[cfg(feature = "audio")]
         if let Some(audio) = &mut self.audio { audio.play_pending(&mut self.frame.app.world); }
         self.rendered += 1;
         Ok(())
@@ -152,6 +161,7 @@ impl Runner {
     fn stop(&mut self) {
         if std::mem::replace(&mut self.stopped, true) { return; }
         drop(self.input_listeners.take());
+        #[cfg(feature = "audio")]
         if let Some(audio) = self.audio.take() {
             self.frame.app.world.remove_resource::<me_scene::WebOneShotAudio>();
             drop(audio);
@@ -265,7 +275,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     let validation_scope = gpu.device.push_error_scope(me_gpu::wgpu::ErrorFilter::Validation);
     browser.configure(&window, &canvas, &options);
     let ([width, height], _) = viewport_sizes(&canvas, &browser, &options);
-    let viewport = me_ui_bridge::CanvasViewport::from_target(width, height, browser.dpr as f32);
+    let viewport = me_base::rect_layout::CanvasViewport::from_target(width, height, browser.dpr as f32);
     #[cfg(feature = "devtools-probes")]
     if options.physics_read_replay && (options.frames != Some(0) || startup != me_scene::physics_read_2d_replay::COOKED_SCENE) {
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires the cooked replay scene and frames=0"));
@@ -288,9 +298,13 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
         "error_code": null, "message": null, "failed_asset": null, "error_detail": null,
     });
     let initial_steps = options.frames.unwrap_or(0);
+    #[cfg(feature = "audio")]
     let audio = frame.app.world.contains_resource::<me_scene::WebOneShotAudio>().then(audio::WebAudio::default);
     let mut runner = Runner { browser, frame, bundle, canvas, window, options, report, rendered: 0, steps: 0,
-        input: Default::default(), input_listeners: None, audio, last_ms: None, busy: false, stopped: false };
+        input: Default::default(), input_listeners: None,
+        #[cfg(feature = "audio")]
+        audio,
+        last_ms: None, busy: false, stopped: false };
     let first = runner.tick(Tick::Fixed(initial_steps));
     let validation = validation_scope.pop().await;
     let memory = memory_scope.pop().await;

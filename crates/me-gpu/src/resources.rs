@@ -2,7 +2,7 @@
 //! BindlessTextureTable (DX12 TEXTURE_BINDING_ARRAY), and deterministic OffscreenCaptureTarget.
 
 use crate::GpuDevice;
-use me_asset::{CookedTexture, CookedTextureFormat, CookedVertex};
+use me_base::{CookedTexture, CookedTextureFormat, CookedVertex};
 use std::num::NonZeroU32;
 pub use crate::capture::OffscreenCaptureTarget;
 

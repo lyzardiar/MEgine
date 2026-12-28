@@ -3,7 +3,7 @@
 use crate::{CanvasEntityBinding, RectTransform, RuntimeCanvasEntityBinding};
 use bevy_ecs::prelude::*;
 use me_base::AssetGuid;
-use me_ui::slider_math::{SliderDirection, SliderValues, normalize_slider, sanitize_slider_parameters};
+use me_base::slider_math::{SliderDirection, SliderValues, normalize_slider, sanitize_slider_parameters};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 

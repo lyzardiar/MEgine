@@ -4,14 +4,20 @@ mod preview;
 
 use crate::pbr_resources::MAX_DRAWS;
 use crate::lod_group::{ExtractedLodGroups, LodQueries};
+#[cfg(all(feature = "anim", feature = "assets"))]
 use crate::skinning_3d::{extract_skin, ExtractedSkin, SkinAssetIdentity, SkinnedMesh3D};
+#[cfg(feature = "anim")]
 use me_anim::{Skeleton, SkinMatrices, SkinMatrixGpu};
 
 use crate::pipeline_asset::RenderPipelineAsset;
+#[cfg(feature = "assets")]
 use crate::QuadVisualOverrides2D;
-use crate::{SpriteRenderer, SpriteRigAssets2D, SpriteSkin2D};
+#[cfg(all(feature = "anim", feature = "assets"))]
+use crate::{SpriteRigAssets2D, SpriteSkin2D};
+use crate::SpriteRenderer;
 use crate::sprite_pass::{extract_sprites, ExtractedSprite, SpriteAdaptivePreview, SpriteQuery};
 use crate::extract_lighting_2d::{ExtractedLighting2D, LightingQueries2D};
+#[cfg(feature = "assets")]
 use crate::tilemap::{ExtractedTilemaps, TilemapQueries};
 use me_base::{Mat4, Vec3};
 use crate::lights_3d::{ExtractedSpotLight, LightingQueries3D, PointLightSource};
@@ -319,6 +325,7 @@ pub struct ExtractedMeshDraw {
     pub uv_scale_offset: [f32; 4],
     pub render_flags: [f32; 4], // x=receive_shadows(1/0), y=normal_scale, z=cast_shadows_mode, w=transparent(1/0)
     pub tex_extra: [f32; 4],    // x=orm_tex, y=emissive_tex, z=alpha_cutoff, w=double_sided(1/0)
+    #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin: Option<ExtractedSkin>,
 }
 
@@ -475,19 +482,25 @@ pub struct ExtractedScene {
     /// Per-frame member ownership and availability candidates, shared by viewport snapshots.
     pub lod_groups: ExtractedLodGroups,
     pub sprites: Vec<ExtractedSprite>,
+    #[cfg(feature = "assets")]
     pub sprite_masks: Vec<crate::ExtractedSpriteMask2D>,
     pub sprite_mask_receivers: std::collections::HashMap<Entity, crate::SpriteMaskInteraction>,
+    #[cfg(feature = "assets")]
     pub sprite_shapes_2d: Vec<crate::ExtractedSpriteShape2D>,
     pub trails_2d: Vec<crate::trail_2d::ExtractedTrail2D>,
     pub lines_2d: Vec<crate::ExtractedLineRenderer2D>,
     /// Bounded validation messages from the latest extraction.
     pub line_diagnostics_2d: Vec<crate::LineRenderer2DDiagnostic>,
     pub sorting_groups_2d: crate::SortingGroups2D,
+    #[cfg(feature = "vfx")]
     pub particle_draws_2d: crate::particle_2d_frame::ParticleDrawFrame2D,
+    #[cfg(feature = "vfx")]
     pub particle_draws_3d: crate::particle_3d_frame::ParticleDrawFrame3D,
+    #[cfg(feature = "assets")]
     pub tilemaps: ExtractedTilemaps,
     pub lighting_2d: ExtractedLighting2D,
     /// CPU pose candidates. Submission packs resident draws against the device limit.
+    #[cfg(feature = "anim")]
     pub skin_matrices: Vec<SkinMatrixGpu>,
 }
 
@@ -496,10 +509,21 @@ impl Default for ExtractedScene {
         Self {
             camera: ExtractedCamera::default(), active_camera: None, uses_runtime_display: false, aspect: 0.0,
             debug_mode: DebugViewMode::default(), env: SceneEnvironment::default(), pipeline: RenderPipelineAsset::default(),
-            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(), sprite_masks: Vec::new(), sprite_mask_receivers: Default::default(),
-            sprite_shapes_2d: Vec::new(), trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
-            particle_draws_2d: Default::default(), tilemaps: ExtractedTilemaps::default(), lighting_2d: ExtractedLighting2D::default(),
+            dir_light: None, point_lights: Vec::new(), point_light_sources: Vec::new(), spot_lights: Vec::new(), draws: Vec::new(), lod_groups: Default::default(), sprites: Vec::new(),
+            #[cfg(feature = "assets")]
+            sprite_masks: Vec::new(),
+            sprite_mask_receivers: Default::default(),
+            #[cfg(feature = "assets")]
+            sprite_shapes_2d: Vec::new(),
+            trails_2d: Vec::new(), lines_2d: Vec::new(), line_diagnostics_2d: Vec::new(), sorting_groups_2d: Default::default(),
+            #[cfg(feature = "vfx")]
+            particle_draws_2d: Default::default(),
+            #[cfg(feature = "assets")]
+            tilemaps: ExtractedTilemaps::default(),
+            lighting_2d: ExtractedLighting2D::default(),
+            #[cfg(feature = "vfx")]
             particle_draws_3d: Default::default(),
+            #[cfg(feature = "anim")]
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
         }
     }
@@ -507,13 +531,27 @@ impl Default for ExtractedScene {
 
 impl ExtractedScene {
     /// Whether the extracted output requires 3D drawing, including live 3D particles.
-    pub fn has_3d_draws(&self) -> bool { !self.draws.is_empty() || !self.particle_draws_3d.is_empty() }
+    pub fn has_3d_draws(&self) -> bool {
+        #[cfg(feature = "vfx")]
+        { return !self.draws.is_empty() || !self.particle_draws_3d.is_empty(); }
+        #[cfg(not(feature = "vfx"))]
+        { !self.draws.is_empty() }
+    }
+
+    /// Clears extracted 3D particle draws when 3D VFX is enabled.
+    pub fn clear_particles_3d(&mut self) {
+        #[cfg(feature = "vfx")]
+        { self.particle_draws_3d = Default::default(); }
+    }
 }
 
 #[derive(me_ecs::bevy_ecs::system::SystemParam)]
 #[doc(hidden)]
 pub struct MeshQueries<'w, 's> {
+    #[cfg(all(feature = "anim", feature = "assets"))]
     renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SkinnedMesh3D>, Option<&'static SkinMatrices>, Option<&'static Skeleton>, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>)>,
+    #[cfg(not(all(feature = "anim", feature = "assets")))]
+    renderers: Query<'w, 's, (Entity, &'static MeshRenderer, &'static WorldTransform, Option<&'static SceneRecordId>, Option<&'static me_ecs::SceneStatic>)>,
     lod: LodQueries<'w, 's>,
 }
 
@@ -535,23 +573,32 @@ pub fn display_transform<'a>(display: Option<&'a RuntimeDisplayTransforms>, enti
 #[doc(hidden)]
 pub struct SceneQueries<'w, 's> {
     hierarchy: SceneHierarchy<'w, 's>,
+    #[cfg(feature = "assets")]
     shapes: crate::sprite_shape_pass::ShapeQuery<'w, 's>,
     trails: crate::trail_2d::TrailQuery<'w, 's>,
     lines: crate::line_renderer_2d::LineQuery<'w, 's>,
     trail_runtime: Option<Res<'w, crate::TrailRuntime2D>>,
     sorting_groups: crate::sorting_group::SortingGroupQueries<'w, 's>,
+    #[cfg(feature = "assets")]
     cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>, Option<&'static crate::VirtualCamera2D>), Without<crate::render_texture::CameraTargetTexture>>,
+    #[cfg(not(feature = "assets"))]
+    cameras: Query<'w, 's, (Entity, &'static Camera3D, &'static WorldTransform, Option<&'static crate::CameraFollow2D>, Option<&'static crate::VirtualCamera2D>)>,
     lights_3d: LightingQueries3D<'w, 's>,
     meshes: MeshQueries<'w, 's>,
     sprites: SpriteQuery<'w, 's>,
+    #[cfg(feature = "assets")]
     masks: crate::sprite_mask::SpriteMaskQuery<'w, 's>,
+    #[cfg(all(feature = "anim", feature = "assets"))]
     skins: Query<'w, 's, (Entity, &'static SpriteSkin2D, Option<&'static SpriteRenderer>)>,
+    #[cfg(feature = "assets")]
     visuals: Option<Res<'w, QuadVisualOverrides2D>>,
     adaptive_preview: Option<Res<'w, SpriteAdaptivePreview>>,
+    #[cfg(feature = "assets")]
     tilemaps: TilemapQueries<'w, 's>,
     lighting: LightingQueries2D<'w, 's>,
 }
 
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<RenderPipelineAsset>>, mut queries: SceneQueries,
     display: Option<Res<RuntimeDisplayTransforms>>, mut authority: Option<ResMut<AuthoritativeScene>>, mut rigs: Option<ResMut<SpriteRigAssets2D>>,
 ) {
@@ -580,8 +627,40 @@ pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<Re
     extract_meshes(&mut out, authority, &queries.meshes, &queries.hierarchy, display);
 }
 
-fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, rigs: Option<&SpriteRigAssets2D>) {
-    let SceneQueries { hierarchy, cameras, lights_3d, sprites, masks, visuals, adaptive_preview, lighting, shapes, trails, lines, trail_runtime, sorting_groups, .. } = queries;
+#[cfg(not(all(feature = "anim", feature = "assets")))]
+pub fn extract_scene_system(mut out: ResMut<ExtractedScene>, pipe: Option<Res<RenderPipelineAsset>>, mut queries: SceneQueries,
+    display: Option<Res<RuntimeDisplayTransforms>>, mut authority: Option<ResMut<AuthoritativeScene>>,
+) {
+    me_base::profile_function!();
+    if let Some(p) = pipe {
+        out.pipeline = *p;
+    }
+    let display = display.as_deref();
+    extract_view(&mut out, &mut queries, display);
+    #[cfg(feature = "assets")]
+    queries.tilemaps.extract(&mut out.tilemaps, &queries.hierarchy, display);
+    let authority = authority.as_deref_mut().and_then(|authority| {
+        if display.is_none() {
+            authority.0 = None;
+            return None;
+        }
+        let scene = authority.0.get_or_insert_with(ExtractedScene::default);
+        scene.aspect = out.aspect;
+        scene.debug_mode = out.debug_mode;
+        scene.pipeline = out.pipeline;
+        extract_view(scene, &mut queries, None);
+        #[cfg(feature = "assets")]
+        {
+            scene.tilemaps.clone_from(&out.tilemaps);
+            queries.tilemaps.restore_authoritative_geometry(&mut scene.tilemaps);
+        }
+        Some(scene)
+    });
+    extract_meshes(&mut out, authority, &queries.meshes, &queries.hierarchy, display);
+}
+
+fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: Option<&RuntimeDisplayTransforms>, #[cfg(all(feature = "anim", feature = "assets"))] rigs: Option<&SpriteRigAssets2D>) {
+    let SceneQueries { hierarchy, cameras, lights_3d, sprites, adaptive_preview, lighting, trails, lines, trail_runtime, sorting_groups, .. } = queries;
     out.uses_runtime_display = display.is_some();
     let aspect = if out.aspect > 0.0 { out.aspect.max(0.05) } else { 16.0 / 9.0 };
     let active_camera = cameras.iter().find(|(entity, cam, _, _, virtual_camera)| {
@@ -593,9 +672,15 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
     });
 
     lights_3d.extract(out, hierarchy, display);
-    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, visuals.as_deref(), rigs, adaptive_preview.as_deref());
-    crate::sprite_mask::extract_masks(&mut out.sprite_masks, masks, hierarchy, display);
-    crate::sprite_shape_pass::extract_shapes(&mut out.sprite_shapes_2d, shapes, hierarchy, display);
+    #[cfg(all(feature = "anim", feature = "assets"))]
+    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, queries.visuals.as_deref(), rigs, adaptive_preview.as_deref());
+    #[cfg(not(all(feature = "anim", feature = "assets")))]
+    extract_sprites(&mut out.sprites, &mut out.sprite_mask_receivers, sprites, hierarchy, display, adaptive_preview.as_deref());
+    #[cfg(feature = "assets")]
+    {
+        crate::sprite_mask::extract_masks(&mut out.sprite_masks, &queries.masks, hierarchy, display);
+        crate::sprite_shape_pass::extract_shapes(&mut out.sprite_shapes_2d, &queries.shapes, hierarchy, display);
+    }
     crate::trail_2d::extract_trails(&mut out.trails_2d, trails, trail_runtime.as_deref(), hierarchy);
     crate::line_renderer_2d::extract_lines(&mut out.lines_2d, &mut out.line_diagnostics_2d, lines, hierarchy, display);
     sorting_groups.extract(&mut out.sorting_groups_2d, hierarchy);
@@ -606,8 +691,11 @@ fn extract_view(out: &mut ExtractedScene, queries: &mut SceneQueries, display: O
         let order = |sprite: &crate::ExtractedSprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite);
         out.sprites.sort_by(|a, b| groups.compare(order(a), order(b)));
     }
-    out.particle_draws_2d = Default::default();
-    out.particle_draws_3d = Default::default();
+    #[cfg(feature = "vfx")]
+    {
+        out.particle_draws_2d = Default::default();
+        out.particle_draws_3d = Default::default();
+    }
     lighting.extract(&mut out.lighting_2d, hierarchy, display);
 }
 
@@ -618,9 +706,13 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
         scene.draws.clear();
     }
     out.draws.clear();
-    out.skin_matrices.clear();
-    out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
+    #[cfg(feature = "anim")]
+    {
+        out.skin_matrices.clear();
+        out.skin_matrices.push(SkinMatrixGpu::IDENTITY);
+    }
     let mut ordinary_draws = 0;
+    #[cfg(all(feature = "anim", feature = "assets"))]
     for (entity, mr, wt, skin, matrices, skeleton, stable_id, is_static) in &meshes.renderers {
         if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
             continue;
@@ -663,7 +755,45 @@ fn extract_meshes(out: &mut ExtractedScene, mut authority: Option<&mut Extracted
         if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
         out.draws.push(draw);
     }
+    #[cfg(not(all(feature = "anim", feature = "assets")))]
+    for (entity, mr, wt, stable_id, is_static) in &meshes.renderers {
+        if !mr.enabled || mr.mesh_id == u32::MAX || !hierarchy.is_active(entity) {
+            continue;
+        }
+        let _ = &mut ordinary_draws;
+        let draw = ExtractedMeshDraw {
+            entity,
+            stable_id: stable_id.map(|id| id.0),
+            dynamic_occlusion: mr.dynamic_occlusion && !is_static.is_some_and(|flag| flag.0),
+            mesh_id: mr.mesh_id,
+            model: display_transform(display, entity, wt).to_mat4(),
+            base_color: mr.base_color,
+            metallic_roughness_model: [
+                mr.metallic.clamp(0.0, 1.0),
+                mr.roughness.clamp(0.04, 1.0),
+                mr.shading_model as f32,
+                mr.albedo_tex as f32,
+            ],
+            emissive: [mr.emissive[0], mr.emissive[1], mr.emissive[2], mr.normal_tex as f32],
+            uv_scale_offset: [mr.uv_tiling[0], mr.uv_tiling[1], mr.uv_offset[0], mr.uv_offset[1]],
+            render_flags: [
+                if mr.receive_shadows { 1.0 } else { 0.0 },
+                mr.normal_scale,
+                mr.cast_shadows as u8 as f32,
+                if mr.transparent { 1.0 } else { 0.0 },
+            ],
+            tex_extra: [
+                mr.orm_tex as f32,
+                mr.emissive_tex as f32,
+                mr.alpha_cutoff,
+                if mr.double_sided { 1.0 } else { 0.0 },
+            ],
+        };
+        if let Some(scene) = authority.as_mut() { scene.draws.push(ExtractedMeshDraw { model: wt.to_mat4(), ..draw }); }
+        out.draws.push(draw);
+    }
     // LOD ownership only depends on hierarchy and renderer membership, so both views use the same palette ranges.
+    #[cfg(feature = "anim")]
     if let Some(scene) = authority { scene.skin_matrices.clone_from(&out.skin_matrices); }
 }
 

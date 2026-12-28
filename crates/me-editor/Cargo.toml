@@ -42,7 +42,7 @@ symphonia-bundle-mp3 = { version = "0.6.0", default-features = false, features =
 me-anim.workspace = true
 me-script.workspace = true
 me-script-dap.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 base64.workspace = true
 blake3.workspace = true
 flate2 = "1"

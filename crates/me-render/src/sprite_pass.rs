@@ -1,10 +1,18 @@
 //! Extract ECS sprites and build painter-ordered world-space quads.
 
+#[cfg(all(feature = "anim", feature = "assets"))]
 use crate::sprite_skin::{ExtractedSpriteSkin2D, SharedSpriteDraw2D, SpriteRigAssets2D, SpriteSkin2D, SpriteSkinPose2D};
 use crate::frame_2d::sprite_normals;
 use crate::lighting_frame_2d::{LitQuadRange, quad_visible};
+#[cfg(feature = "assets")]
 use crate::{LightMode2D, QuadChannel2D, QuadVisualOverrides2D, sorting_layer_rank};
+#[cfg(not(feature = "assets"))]
+use crate::{LightMode2D, sorting_layer_rank};
+#[cfg(feature = "assets")]
 use me_asset::SpriteFilterMode;
+#[cfg(not(feature = "assets"))]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum SpriteFilterMode { #[default] Linear, Nearest }
 use me_base::{AssetGuid, Mat4, SpriteDrawMode, SpriteTileMode, Vec2, Vec3};
 use me_base::sprite_geometry::{DEFAULT_ADAPTIVE_THRESHOLD, SpriteCenterMode, SpriteGeometry, SpriteGeometryIssue, effective_adaptive_threshold, warn_sprite_geometry};
 use me_ecs::{Component, Entity, HierarchyOrder, LocalTransform, Query, Resource, SceneHierarchy, WorldTransform};
@@ -66,8 +74,13 @@ impl SpriteRenderer {
     pub fn effective_adaptive_threshold(&self) -> f32 { effective_adaptive_threshold(self.adaptive_threshold) }
 
     /// Effective strength and issue for runtime diagnostics. The authored value is preserved.
+    #[cfg(feature = "assets")]
     pub fn effective_normal_scale(&self) -> (f32, Option<me_asset::SpriteNormalScaleIssue>) {
         me_asset::effective_sprite_normal_scale(self.normal_scale)
+    }
+    #[cfg(not(feature = "assets"))]
+    pub fn effective_normal_scale(&self) -> (f32, Option<()>) {
+        (if self.normal_scale.is_finite() { self.normal_scale.max(0.0) } else { 1.0 }, None)
     }
 }
 
@@ -125,6 +138,7 @@ pub struct ExtractedSprite {
     pub color: [f32; 4],
     pub flip_x: bool,
     pub flip_y: bool,
+    #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin: Option<ExtractedSpriteSkin2D>,
 }
 
@@ -133,8 +147,12 @@ pub fn world_sort_key(layer: &str, order_in_layer: i32, z: f32, entity: Entity, 
     (sorting_layer_rank(layer), order_in_layer, (z * 10_000.0).round() as i32, order.map_or(entity.index_u32(), |index| index.0))
 }
 
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>, Option<&'static SpriteSkin2D>, Option<&'static SpriteSkinPose2D>, Option<&'static SharedSpriteDraw2D>, Option<&'static crate::sprite_ik::SpriteIkReadout2D>)>;
+#[cfg(not(all(feature = "anim", feature = "assets")))]
+pub(crate) type SpriteQuery<'w, 's> = Query<'w, 's, (Entity, &'static SpriteRenderer, &'static WorldTransform, Option<&'static HierarchyOrder>)>;
 
+#[cfg(all(feature = "anim", feature = "assets"))]
 pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
     hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>, visuals: Option<&QuadVisualOverrides2D>, rigs: Option<&SpriteRigAssets2D>,
     adaptive_preview: Option<&SpriteAdaptivePreview>,
@@ -164,6 +182,26 @@ pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut Ha
         out.push(ExtractedSprite { entity, sort_key, sprite_guid, sprite_path, sprite_slice_id,
             draw_mode: sprite.draw_mode, tile_mode: sprite.tile_mode, adaptive_threshold, size: sprite.size, missing_texture: shared.is_none() && missing.is_some(), light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
             model, color, flip_x: sprite.flip_x, flip_y: sprite.flip_y, skin });
+    }
+    out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
+}
+
+#[cfg(not(all(feature = "anim", feature = "assets")))]
+pub(crate) fn extract_sprites(out: &mut Vec<ExtractedSprite>, receivers: &mut HashMap<Entity, crate::SpriteMaskInteraction>, sprites: &SpriteQuery,
+    hierarchy: &SceneHierarchy, display: Option<&RuntimeDisplayTransforms>, adaptive_preview: Option<&SpriteAdaptivePreview>,
+) {
+    out.clear();
+    receivers.clear();
+    for (entity, sprite, transform, order) in sprites {
+        if !sprite.enabled || !hierarchy.is_active(entity) { continue; }
+        let model = crate::display_transform(display, entity, transform).to_mat4();
+        if !model.is_finite() { continue; }
+        let sort_key = world_sort_key(&sprite.sorting_layer, sprite.order_in_layer, model.w_axis.z, entity, order);
+        if !sprite.mask_interaction.is_none() { receivers.insert(entity, sprite.mask_interaction); }
+        let adaptive_threshold = adaptive_preview.and_then(|preview| preview.for_entity(entity)).unwrap_or(sprite.adaptive_threshold);
+        out.push(ExtractedSprite { entity, sort_key, sprite_guid: sprite.sprite_guid, sprite_path: sprite.sprite_path.clone(), sprite_slice_id: sprite.sprite_slice_id,
+            draw_mode: sprite.draw_mode, tile_mode: sprite.tile_mode, adaptive_threshold, size: sprite.size, missing_texture: false, light_mode: sprite.light_mode, normal_scale: sprite.effective_normal_scale().0,
+            model, color: sprite.color, flip_x: sprite.flip_x, flip_y: sprite.flip_y });
     }
     out.sort_unstable_by_key(|sprite| World2dOrder::new(sprite.sort_key, sprite.entity, World2dDrawKind::Sprite));
 }

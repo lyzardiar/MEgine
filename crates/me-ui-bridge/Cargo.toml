@@ -7,17 +7,18 @@ authors.workspace = true
 description = "MEngine v2 Layer-4 thin bridge connecting ECS in-game UI and AccessKit ui.* tools to me-agent (keeps me-ui 100% physically ECS-free)"
 
 [features]
-default = ["ron-format", "agent-bridge", "devtools-probes"]
+default = ["ron-format", "agent-bridge", "devtools-probes", "font"]
 ron-format = ["dep:ron", "me-scene/ron-format", "me-asset/ron-format", "me-project/ron-format", "me-render/ron-format", "me-platform/ron-format"]
 agent-bridge = ["dep:me-agent"]
 devtools-probes = ["me-scene/devtools-probes"]
+font = ["me-ui/font", "me-asset/font", "me-scene/font"]
 canvas-layout-replay = ["me-script/canvas-layout-replay", "me-gpu/canvas-layout-replay", "dep:js-sys"]
 legacy-scene-import = ["dep:me-scene-importer"]
 
 [dependencies]
 me-ecs.workspace = true
 me-app.workspace = true
-me-ui.workspace = true
+me-ui = { workspace = true, default-features = false }
 me-agent = { workspace = true, optional = true }
 me-base.workspace = true
 me-asset = { workspace = true, default-features = false }
@@ -25,7 +26,7 @@ me-project = { workspace = true, default-features = false }
 me-gpu.workspace = true
 me-render = { workspace = true, default-features = false }
 me-scene = { workspace = true, default-features = false }
-me-script.workspace = true
+me-script = { workspace = true, default-features = false }
 me-platform = { workspace = true, default-features = false }
 bevy_ecs.workspace = true
 accesskit.workspace = true
@@ -43,7 +44,7 @@ me-script = { workspace = true, features = ["canvas-layout-replay"] }
 me-scene-importer.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 me-scene-importer = { workspace = true, optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]

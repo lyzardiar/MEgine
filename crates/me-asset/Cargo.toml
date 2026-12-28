@@ -7,13 +7,20 @@ authors.workspace = true
 description = "MEngine v2 Layer-2 cooked asset pipeline (.meta GUIDs, dependency-aware BLAKE3 BC7/glTF cooker, rkyv mmap cache + GC, async AssetServer — zero ECS dependency)"
 
 [features]
-default = ["ron-format", "gltf-import", "audio-decode"]
+default = ["ron-format", "gltf-import", "audio-decode", "font", "navigation", "image-png", "image-jpeg", "image-webp", "image-hdr", "image-tga"]
 ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format"]
 gltf-import = ["dep:gltf"]
 audio-decode = ["dep:symphonia"]
+font = ["dep:ttf-parser"]
+navigation = ["dep:me-nav"]
+image-png = ["image/png"]
+image-jpeg = ["image/jpeg"]
+image-webp = ["image/webp"]
+image-hdr = ["image/hdr"]
+image-tga = ["image/tga"]
 
 [dependencies]
-me-nav.workspace = true
+me-nav = { workspace = true, optional = true }
 me-project = { workspace = true, default-features = false }
 me-base.workspace = true
 me-platform = { workspace = true, default-features = false }
@@ -23,7 +30,7 @@ rkyv.workspace = true
 ron = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
-ttf-parser = "0.25.1"
+ttf-parser = { version = "0.25.1", optional = true }
 thiserror.workspace = true
 parking_lot.workspace = true
 tracing.workspace = true

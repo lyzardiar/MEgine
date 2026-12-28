@@ -1,7 +1,9 @@
+#[cfg(feature = "physics-2d")]
 use crate::{BodyKind, RigidBody2D, transforms2d::{HierarchyTransform, hierarchy_transform}};
 use me_ecs::{Component, Entity, LocalTransform, World, WorldTransform, bevy_ecs};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "physics-2d")]
 use std::collections::HashMap;
 
 /// Stationary liquid occupying the world half-plane below a horizontal surface.
@@ -63,10 +65,17 @@ pub struct BuoyancySurface2D {
 }
 
 /// Read the current authoritative hierarchy and evaluate the liquid source for simulation or authoring.
+#[cfg(feature = "physics-2d")]
 pub fn buoyancy_surface_2d(world: &World, entity: Entity, effector: BuoyancyEffector2D) -> BuoyancySurface2D {
     resolve_buoyancy_surface_2d(world, entity, effector.normalized(), &mut HashMap::new())
 }
 
+#[cfg(not(feature = "physics-2d"))]
+pub fn buoyancy_surface_2d(_world: &World, _entity: Entity, _effector: BuoyancyEffector2D) -> BuoyancySurface2D {
+    BuoyancySurface2D { height: None, status: BuoyancyStatus2D::Disabled }
+}
+
+#[cfg(feature = "physics-2d")]
 pub(crate) fn resolve_buoyancy_surface_2d(world: &World, entity: Entity, config: BuoyancyEffector2D, hierarchy: &mut HashMap<Entity, HierarchyTransform>) -> BuoyancySurface2D {
     use BuoyancyStatus2D::*;
     let node = hierarchy_transform(world, entity, hierarchy);

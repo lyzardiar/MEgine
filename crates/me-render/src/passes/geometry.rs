@@ -39,6 +39,7 @@ fn draw_mesh(
         skin_stream_offset_bytes: pkt.skin_mesh.map(|stream| stream.vertex_offset_bytes), skin_info: pkt.skin_info,
         double_sided: pkt.double_sided || (stage == "shadow_caster" && pkt.cast_shadows == 2),
         transparent: pkt.transparent, texture_layers: pkt.texture_layers, lod_source: pkt.lod_source,
+        #[cfg(feature = "editor-gizmos")]
         geometry_source: pkt.geometry_source.filter(|_| stage != "wireframe"),
     });
     let kind = DebugEventKind::DrawIndexed { indices: (first_index, first_index + indices.index_count), base_vertex, instances: (pkt.obj_idx, pkt.obj_idx + instances) };
@@ -412,6 +413,7 @@ pub(crate) struct ForwardPbrPassNode {
     pub(crate) mega: Arc<MegaBuffer>,
     pub(crate) skin_palette: wgpu::Buffer,
     pub(crate) draws: Arc<Vec<DrawPacket>>,
+    #[cfg(feature = "vfx")]
     pub(crate) particles: Option<crate::particle_3d_frame::ParticleSubmission3D>,
     pub(crate) shadow_id: GraphResourceId,
     pub(crate) depth_id: GraphResourceId,
@@ -579,12 +581,14 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 }
             }
 
+            #[cfg(feature = "vfx")]
             if let Some(particles) = &self.particles {
                 drew = true;
                 if particles.draw(&mut pass, ctx.data) { break 'geometry; }
             }
 
             if self.debug_mode == 4 || self.debug_mode == 6 {
+                #[cfg(feature = "vfx")]
                 if self.particles.is_some() { pass.set_bind_group(0, &bg, &[]); }
                 let mut current = None;
                 for pkt in self.draws.iter() {

@@ -1,17 +1,28 @@
+#[cfg(feature = "physics-2d")]
 use crate::{components2d::finite_or, transforms2d::TransformFrame, world2d::ColliderOwner};
+#[cfg(not(feature = "physics-2d"))]
+use crate::components2d::finite_or;
 use me_base::Vec2;
 use me_ecs::{Component, Entity, LocalTransform, WorldTransform, bevy_ecs};
+#[cfg(feature = "physics-2d")]
 use rapier2d::{geometry::SolverContacts, parry::query::{ShapeCastOptions, cast_shapes}, prelude::*};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
+#[cfg(feature = "physics-2d")]
 use std::collections::{HashMap, HashSet};
 
 const MIN_NORMAL_LENGTH: f32 = 1e-5;
+#[cfg(feature = "physics-2d")]
 const MAX_DURATION: f32 = 10.0;
+#[cfg(feature = "physics-2d")]
 const APPROACH_EPS: f32 = 0.02;
+#[cfg(feature = "physics-2d")]
 pub(crate) const OVERLAP_HOLD_EPS: f32 = 0.005;
+#[cfg(feature = "physics-2d")]
 const UNKNOWN: u32 = 0;
+#[cfg(feature = "physics-2d")]
 const ALLOWED: u32 = 1;
+#[cfg(feature = "physics-2d")]
 const FORBIDDEN: u32 = 2;
 
 /// Entity-local support direction and contact limits for solid 2D colliders.
@@ -49,10 +60,16 @@ impl OneWayPlatform2D {
 }
 
 /// Resolve the support normal with the same signed scale and rotation as the solver.
+#[cfg(feature = "physics-2d")]
 pub fn effective_one_way_normal_2d(platform: &OneWayPlatform2D, local: &LocalTransform, world: &WorldTransform) -> Vec2 {
     let matrix = world.to_mat4();
     let frame = TransformFrame::new(matrix, local).tilemap_frame(matrix);
     frame.pose.rotation * ResolvedOneWayCollider::new(*platform, frame.signed_scale).collider_up
+}
+
+#[cfg(not(feature = "physics-2d"))]
+pub fn effective_one_way_normal_2d(_platform: &OneWayPlatform2D, _local: &LocalTransform, _world: &WorldTransform) -> Vec2 {
+    Vec2::Y
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -61,12 +78,14 @@ pub enum PassThroughTarget2D {
     AnyOneWayPlatform,
 }
 
+#[cfg(feature = "physics-2d")]
 #[derive(Default)]
 pub(crate) struct PassThroughTable2D {
     pub durations: HashMap<(Entity, PassThroughTarget2D), f32>,
     pub dirty_wake: HashSet<Entity>,
 }
 
+#[cfg(feature = "physics-2d")]
 impl PassThroughTable2D {
     pub fn allow(&mut self, actor: Entity, target: PassThroughTarget2D, duration: f32) {
         let remaining = self.durations.entry((actor, target)).or_default();
@@ -111,6 +130,7 @@ impl PassThroughTable2D {
     }
 }
 
+#[cfg(feature = "physics-2d")]
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) struct ResolvedOneWayCollider {
     collider_up: Vec2,
@@ -118,6 +138,7 @@ pub(crate) struct ResolvedOneWayCollider {
     max_penetration: f32,
 }
 
+#[cfg(feature = "physics-2d")]
 impl ResolvedOneWayCollider {
     pub fn new(config: OneWayPlatform2D, signed_scale: Vec2) -> Self {
         let config = config.sanitized();
@@ -150,6 +171,7 @@ impl ResolvedOneWayCollider {
     }
 }
 
+#[cfg(feature = "physics-2d")]
 #[derive(Default)]
 pub(crate) struct OneWayState {
     pub colliders: HashMap<ColliderHandle, ResolvedOneWayCollider>,
@@ -157,12 +179,14 @@ pub(crate) struct OneWayState {
     pub pass_through: PassThroughTable2D,
 }
 
+#[cfg(feature = "physics-2d")]
 pub(crate) struct OneWayHooks<'a> {
     pub state: &'a OneWayState,
     pub owners: &'a HashMap<ColliderHandle, ColliderOwner>,
     pub dt: f32,
 }
 
+#[cfg(feature = "physics-2d")]
 impl PhysicsHooks for OneWayHooks<'_> {
     fn filter_contact_pair(&self, context: &PairFilterContext) -> Option<SolverFlags> {
         let handles = [context.collider1, context.collider2];

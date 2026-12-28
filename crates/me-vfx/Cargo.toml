@@ -6,12 +6,16 @@ license.workspace = true
 authors.workspace = true
 description = "MEngine v2 particle effects"
 
+[features]
+default = ["physics-2d"]
+physics-2d = ["dep:me-physics", "me-physics/physics-2d"]
+
 [dependencies]
 bevy_ecs.workspace = true
 me-base.workspace = true
 me-app.workspace = true
 me-ecs.workspace = true
-me-physics.workspace = true
+me-physics = { workspace = true, default-features = false, optional = true }
 tracing.workspace = true
 rkyv.workspace = true
 serde.workspace = true

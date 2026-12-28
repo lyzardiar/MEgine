@@ -1,8 +1,8 @@
 //! Authored drag/drop components and their runtime and archive binding forms.
 
 use bevy_ecs::prelude::Component;
-pub use me_ui::drag_drop::{DragPreviewMode, DragScrollConflictPolicy};
-use me_ui::drag_drop::{DEFAULT_DRAG_CHANNEL, DEFAULT_PREVIEW_ALPHA, DROP_ACCEPT_COLOR, DROP_DISABLED_COLOR, DROP_NORMAL_COLOR, DROP_REJECT_COLOR,
+pub use me_base::drag_drop::{DragPreviewMode, DragScrollConflictPolicy};
+use me_base::drag_drop::{DEFAULT_DRAG_CHANNEL, DEFAULT_PREVIEW_ALPHA, DROP_ACCEPT_COLOR, DROP_DISABLED_COLOR, DROP_NORMAL_COLOR, DROP_REJECT_COLOR,
     normalize_accepted_channels, normalize_channel, normalize_drag_threshold, normalize_payload_tag, normalize_preview_alpha, normalize_preview_offset};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};

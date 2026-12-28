@@ -1,8 +1,11 @@
 //! Author settings and the geometry contract for Tilemap collision providers.
 
+#[cfg(feature = "physics-2d")]
 use crate::transforms2d::TransformFrame;
+#[cfg(feature = "physics-2d")]
 use me_base::Vec2;
 use me_ecs::{Component, LocalTransform, Resource, World, WorldTransform, bevy_ecs};
+#[cfg(feature = "physics-2d")]
 use rapier2d::prelude::{Pose, SharedShape};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -73,6 +76,7 @@ pub struct ComputedTileColliderChunks2D {
 #[derive(Resource)]
 pub struct TileColliderProvider2D(pub fn(&mut World));
 
+#[cfg(feature = "physics-2d")]
 impl TileChunkCollisionShape2D {
     pub(crate) fn build(&self, mode: TileColliderGeometryMode, frame: TransformFrame) -> Option<SharedShape> {
         match (self, mode) {

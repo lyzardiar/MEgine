@@ -91,8 +91,14 @@ impl ColliderShape2D {
             Self::Cuboid { half_extents } => half_extents.into_iter().all(size),
             Self::Ball { radius } => size(radius),
             Self::CapsuleY { half_height, radius } | Self::CapsuleX { half_height, radius } => half_height.is_finite() && half_height >= 0.0 && size(radius),
+            #[cfg(feature = "physics-2d")]
             Self::Polygon { ref vertices } => crate::polygon2d::validate_polygon(vertices).is_ok(),
+            #[cfg(not(feature = "physics-2d"))]
+            Self::Polygon { ref vertices } => (3..=64).contains(&vertices.len()) && vertices.iter().all(|v| v[0].is_finite() && v[1].is_finite()),
+            #[cfg(feature = "physics-2d")]
             Self::Edge { ref vertices } => crate::edge2d::validate_edge(vertices).is_ok(),
+            #[cfg(not(feature = "physics-2d"))]
+            Self::Edge { ref vertices } => (2..=64).contains(&vertices.len()) && vertices.iter().all(|v| v[0].is_finite() && v[1].is_finite()),
         }
     }
 
@@ -131,7 +137,7 @@ impl ColliderShape2D {
 
 #[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(LocalTransform, WorldTransform)]
-#[component(on_remove = crate::world2d::ignore_collision::remove_collider_publication)]
+#[cfg_attr(feature = "physics-2d", component(on_remove = crate::world2d::ignore_collision::remove_collider_publication))]
 #[serde(default)]
 pub struct Collider2D {
     pub enabled: bool,

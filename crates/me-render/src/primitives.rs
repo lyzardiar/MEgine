@@ -2,7 +2,7 @@
 //! primitives (`Cube=0`, `Sphere=1`, `Plane=2`, `Capsule=3`, `Cylinder=4`, `Quad=5`), plus
 //! `MeshMetadata` and deduplicated wireframe edge index extraction.
 
-use me_asset::{CookedMesh, CookedVertex};
+use me_base::{CookedMesh, CookedVertex};
 use std::collections::HashSet;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -18,6 +18,7 @@ pub struct MeshMetadata {
     pub submesh_count: u32,
     pub vertex_stride: u32,
     pub skin_vertex_stride: u32,
+    #[cfg(all(feature = "anim", feature = "assets"))]
     pub skin_bounds: Option<crate::skinning_3d::SkinBounds>,
     pub vram_bytes: u64,
     pub aabb_min: [f32; 3],
@@ -47,6 +48,7 @@ impl MeshMetadata {
             submesh_count: 1,
             vertex_stride: stride,
             skin_vertex_stride: 0,
+            #[cfg(all(feature = "anim", feature = "assets"))]
             skin_bounds: None,
             vram_bytes: vb + ib,
             aabb_min: mesh.aabb_min,

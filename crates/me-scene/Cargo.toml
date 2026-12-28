@@ -7,27 +7,39 @@ authors.workspace = true
 description = "MEngine v2 Layer-3 scene serialization (.mscene.ron & rkyv .mscene.bin), Prefabs, and single source-of-truth TransactionLog"
 
 [features]
-default = ["ron-format", "devtools-probes", "native-audio", "gltf-import"]
+default = ["ron-format", "devtools-probes", "native-audio", "gltf-import", "physics-2d", "physics-3d", "font", "animation", "navigation", "vfx", "audio", "script", "image-png", "image-jpeg", "image-webp", "image-hdr", "image-tga"]
 ron-format = ["dep:ron", "me-platform/ron-format", "me-project/ron-format", "me-asset/ron-format", "me-render/ron-format", "me-anim/ron-format"]
 devtools-probes = []
 native-audio = ["me-audio/native-audio"]
 gltf-import = ["me-asset/gltf-import"]
+physics-2d = ["me-physics/physics-2d", "me-vfx/physics-2d"]
+physics-3d = ["me-physics/physics-3d"]
+font = ["me-asset/font"]
+animation = ["me-render/anim"]
+navigation = ["me-render/nav", "dep:me-nav", "me-asset/navigation", "me-script/navigation"]
+vfx = ["me-render/vfx"]
+audio = []
+script = []
+image-png = ["image/png", "me-asset/image-png"]
+image-jpeg = ["image/jpeg", "me-asset/image-jpeg"]
+image-webp = ["image/webp", "me-asset/image-webp"]
+image-hdr = ["image/hdr", "me-asset/image-hdr"]
+image-tga = ["image/tga", "me-asset/image-tga"]
 
 [dependencies]
-me-nav.workspace = true
+me-nav = { workspace = true, optional = true }
 me-base.workspace = true
 me-platform = { workspace = true, default-features = false }
-me-vfx.workspace = true
+me-vfx = { workspace = true, default-features = false }
 me-ecs.workspace = true
 me-app.workspace = true
 me-anim = { workspace = true, default-features = false }
 me-asset = { workspace = true, default-features = false }
 me-audio = { workspace = true, default-features = false }
-me-physics.workspace = true
-me-render = { workspace = true, default-features = false }
-me-script.workspace = true
+me-physics = { workspace = true, default-features = false }
+me-render = { workspace = true, default-features = false, features = ["assets", "anim"] }
+me-script = { workspace = true, default-features = false }
 me-project = { workspace = true, default-features = false }
-me-ui.workspace = true
 bevy_ecs.workspace = true
 rkyv.workspace = true
 ron = { workspace = true, optional = true }
@@ -38,6 +50,9 @@ sha2 = "0.10"
 blake3.workspace = true
 thiserror.workspace = true
 tracing.workspace = true
+
+[dev-dependencies]
+me-render = { workspace = true, default-features = false, features = ["editor-gizmos"] }
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))'.dependencies]
 me-jobs.workspace = true

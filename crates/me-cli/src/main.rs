@@ -41,8 +41,9 @@ fn print_usage() {
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android-apk] --out <dir>");
-    println!("  me-cli build <project> --target web-wasm --out <dir> [--release | --debug] [--scene <path>]");
-    println!("  me-cli build <project> --target web-wasm --single-js --out <file.js|file.mjs> [--release | --debug] [--scene <path>]");
+    println!("  me-cli build <project> --target web-wasm --out <dir> [--preset auto|full|game-3d|game-2d|minimal-scene] [--features <csv>] [--without <csv>] [--release | --debug] [--scene <path>]");
+    println!("  me-cli build <project> --target web-wasm --single-js --out <file.js|file.mjs> [--preset ...] [--features <csv>] [--without <csv>] [--release | --debug] [--scene <path>]");
+    println!("  {}", web_build::engine_only::USAGE);
     println!("  {}", android_build::USAGE.trim_start_matches("Usage: "));
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
     println!("  me-cli migrate-scenes <project> [--dry-run]");
@@ -216,8 +217,8 @@ fn main() {
             let target = export::ExportTarget::parse(target_str).unwrap_or_else(|message| {
                 fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target android-apk (or windows, web-wasm)."), editor_build)
             });
-            if target != export::ExportTarget::WebWasm && args[1..].iter().any(|arg| arg == "--single-js") {
-                fail_web_build(web_build::WebBuildError::new(2, "InvalidCliArguments", "--single-js requires --target web-wasm", web_build::USAGE), editor_build);
+            if target != export::ExportTarget::WebWasm && args[1..].iter().any(|arg| matches!(arg.as_str(), "--single-js" | "--preset" | "--features" | "--without")) {
+                fail_web_build(web_build::WebBuildError::new(2, "InvalidCliArguments", "--single-js, --preset, --features and --without require --target web-wasm", web_build::USAGE), editor_build);
             }
             if target == export::ExportTarget::AndroidApk {
                 if let Err(error) = android_build::run(&args[1..]) { fail_web_build(error, editor_build); }
@@ -276,6 +277,12 @@ fn main() {
                 );
                 Ok(())
             })
+        }
+        "build-engine" => {
+            if let Err(error) = web_build::engine_only::run(&args[1..]) {
+                fail_web_build(error, editor_build);
+            }
+            return;
         }
         "bench" => {
             let scene_dir = args

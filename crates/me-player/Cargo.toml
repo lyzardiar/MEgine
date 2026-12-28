@@ -29,7 +29,7 @@ me-script.workspace = true
 me-ui.workspace = true
 me-ui-bridge = { workspace = true, features = ["legacy-scene-import"] }
 me-vfx.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 ron.workspace = true
 serde.workspace = true
 serde_json.workspace = true

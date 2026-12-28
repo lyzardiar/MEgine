@@ -155,6 +155,7 @@ pub struct DebugMeshDraw {
     /// Albedo, normal, ORM and emissive layers of the bound material texture arrays.
     pub texture_layers: [u32; 4],
     pub lod_source: Option<crate::LodDrawSource>,
+    #[cfg(feature = "editor-gizmos")]
     pub geometry_source: Option<crate::lod_draw_evidence::GeometrySourceEvidence>,
 }
 
@@ -194,6 +195,7 @@ pub trait FrameDebug3d {
     fn features(&self) -> FrameDebugFeatures { FrameDebugFeatures::default() }
     fn wants_geometry_evidence(&self) -> bool { false }
     /// Observe the exact camera and immutable selection used by this 3D graph.
+    #[cfg(feature = "editor-gizmos")]
     fn geometry_view(&mut self, _camera: Option<crate::lod_draw_evidence::GeometryCameraEvidence>, _scene: &crate::ExtractedScene, _plan: Option<&crate::LodViewPlan>) {}
     fn graph_compiled(&mut self, culled_passes: usize);
     fn graph_inspected(&mut self, _inspection: GraphInspection) {}
@@ -201,7 +203,9 @@ pub trait FrameDebug3d {
     fn begin_pass(&mut self, pass: &DebugPass<'_>) -> Option<wgpu::RenderPassTimestampWrites<'_>>;
     fn event(&mut self, event: DebugEvent);
     fn ordered_draw(&mut self, _stage: &'static str, _draw: me_gpu::OrderedDrawInfo) {}
+    #[cfg(feature = "assets")]
     fn world_mask_established(&mut self, _pair: crate::SpriteMaskSortPair, _samples: &[crate::SpriteMaskSampleInfo]) {}
+    #[cfg(feature = "assets")]
     fn world_mask_receiver_draw(&mut self, _pair: crate::SpriteMaskSortPair, _mode: crate::SpriteMaskInteraction, draw: me_gpu::OrderedDrawInfo) {
         self.ordered_draw("world_sprite_batch", draw);
     }

@@ -30,7 +30,7 @@ me-physics.workspace = true
 me-audio.workspace = true
 me-anim.workspace = true
 me-vfx.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 serde_json.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true

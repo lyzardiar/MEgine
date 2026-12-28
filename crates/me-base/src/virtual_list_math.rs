@@ -1,7 +1,6 @@
 //! Closed-form geometry for fixed-height Canvas virtual lists.
 
-use crate::rect_layout::CanvasRect;
-use crate::scroll_math::ScrollMovement;
+use crate::rect_layout::{CanvasRect, ScrollMovement};
 use std::ops::Range;
 
 pub const MAX_VIRTUAL_LIST_ITEMS: usize = 100_000;

@@ -24,6 +24,7 @@ fn point() -> ParticleSystem2D {
 
 fn near(a: f32, b: f32) { assert!((a - b).abs() <= 1e-4, "{a} != {b}"); }
 
+#[cfg(feature = "physics-2d")]
 #[test]
 fn noise_fixed_steps_preserve_legacy_and_reflect_the_perturbed_velocity() {
     use crate::{ParticleCollision2D, ParticleNoise2D};

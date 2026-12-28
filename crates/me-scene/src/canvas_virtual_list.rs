@@ -3,8 +3,8 @@
 use crate::{CanvasEntityBinding, RectTransform, RuntimeCanvasEntityBinding};
 use crate::LayoutPadding;
 use bevy_ecs::prelude::*;
-pub use me_ui::virtual_list_identity::VirtualRowKey;
-use me_ui::virtual_list_math::{DEFAULT_MAX_POOL_EXTRA, DEFAULT_OVERSCAN_ROWS, DEFAULT_ROW_HEIGHT, MAX_OVERSCAN_ROWS, MAX_POOL_EXTRA_LIMIT, MAX_VIRTUAL_LIST_ITEMS, MAX_VIRTUAL_METRIC, MIN_ROW_HEIGHT};
+pub use me_base::virtual_list_identity::VirtualRowKey;
+use me_base::virtual_list_math::{DEFAULT_MAX_POOL_EXTRA, DEFAULT_OVERSCAN_ROWS, DEFAULT_ROW_HEIGHT, MAX_OVERSCAN_ROWS, MAX_POOL_EXTRA_LIMIT, MAX_VIRTUAL_LIST_ITEMS, MAX_VIRTUAL_METRIC, MIN_ROW_HEIGHT};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};

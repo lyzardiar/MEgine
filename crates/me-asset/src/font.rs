@@ -4,6 +4,7 @@ use crate::{AssetMeta, ImporterKind, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
 use std::{fs::{self, File}, io::{self, Read}, path::Path};
+#[cfg(feature = "font")]
 use ttf_parser::{Face, Tag, name_id};
 
 pub const MAX_FONT_ASSET_BYTES: usize = 64 * 1024 * 1024;
@@ -97,6 +98,13 @@ impl FontSummary {
     }
 
     pub fn from_bytes(path: &Path, bytes: &[u8], settings: FontImportSettings) -> Result<Self> {
+        #[cfg(not(feature = "font"))]
+        {
+            let _ = (path, bytes, settings);
+            return Err(UnsupportedFontFormat);
+        }
+        #[cfg(feature = "font")]
+        {
         let collection = collection_extension(path)?;
         if bytes.len() > MAX_FONT_ASSET_BYTES { return Err(FontFileTooLarge); }
         if bytes.len() < 12 { return Err(CorruptFontData); }
@@ -144,9 +152,11 @@ impl FontSummary {
         };
         Ok(Self { family_name, postscript_name: best_name(&face, name_id::POST_SCRIPT_NAME), weight: face.weight().to_number().clamp(1, 1000), style,
             units_per_em, ascender: face.ascender(), descender: face.descender(), line_gap: face.line_gap(), glyph_count, face_index, num_faces, outline_kind, fs_type })
+        }
     }
 }
 
+#[cfg(feature = "font")]
 fn best_name(face: &Face<'_>, id: u16) -> Option<String> {
     face.names().into_iter().filter(|name| name.name_id == id).filter_map(|name| {
         let text = name.to_string()?;
@@ -155,16 +165,21 @@ fn best_name(face: &Face<'_>, id: u16) -> Option<String> {
     }).min_by_key(|(rank, _)| *rank).map(|(_, text)| text)
 }
 
+#[cfg(feature = "font")]
 fn sfnt_magic(magic: &[u8]) -> bool { matches!(magic, b"\0\x01\0\0" | b"true" | b"OTTO") }
 
+#[cfg(feature = "font")]
 fn unsupported_magic(bytes: &[u8]) -> bool {
     matches!(&bytes[..4], b"wOFF" | b"wOF2" | b"\x01fcp") || [b"MZ".as_slice(), b"%!", b"\x80\x01", b"STARTFONT"].iter().any(|magic| bytes.starts_with(magic))
         || bytes.get(34..36) == Some(b"LP")
 }
 
+#[cfg(feature = "font")]
 fn read_u16(bytes: &[u8], offset: usize) -> Option<u16> { Some(u16::from_be_bytes(bytes.get(offset..offset + 2)?.try_into().ok()?)) }
+#[cfg(feature = "font")]
 fn read_u32(bytes: &[u8], offset: usize) -> Option<u32> { Some(u32::from_be_bytes(bytes.get(offset..offset + 4)?.try_into().ok()?)) }
 
+#[cfg(feature = "font")]
 fn collection_face(bytes: &[u8], face_index: u32) -> Result<(u32, usize)> {
     let version = read_u32(bytes, 4).ok_or(CorruptFontData)?;
     let count = read_u32(bytes, 8).ok_or(CorruptFontData)?;
@@ -179,6 +194,7 @@ fn collection_face(bytes: &[u8], face_index: u32) -> Result<(u32, usize)> {
     Ok((count, read_u32(bytes, 12 + face_index as usize * 4).ok_or(CorruptFontData)? as usize))
 }
 
+#[cfg(feature = "font")]
 fn validate_directory(bytes: &[u8], offset: usize) -> Result<()> {
     if !sfnt_magic(bytes.get(offset..offset + 4).ok_or(CorruptFontData)?) { return Err(CorruptFontData); }
     let count = usize::from(read_u16(bytes, offset + 4).ok_or(CorruptFontData)?);
@@ -191,6 +207,7 @@ fn validate_directory(bytes: &[u8], offset: usize) -> Result<()> {
     Ok(())
 }
 
+#[cfg(feature = "font")]
 fn validate_glyph_offsets(raw: &ttf_parser::RawFace<'_>, head: &[u8], glyph_count: u16) -> Result<()> {
     let glyf = raw.table(Tag::from_bytes(b"glyf")).ok_or(CorruptFontData)?;
     let loca = raw.table(Tag::from_bytes(b"loca")).ok_or(CorruptFontData)?;

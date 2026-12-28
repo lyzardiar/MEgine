@@ -370,10 +370,17 @@ impl TilemapCache {
 
     fn append_sprites(&mut self, stream: &WorldStream<'_>, quads: &mut Vec<OrderedQuad>, mut sprites: &[ExtractedSprite], mut lighting: Option<&mut Vec<LitQuadRange>>) {
         let has_receivers = !self.mask_receivers.is_empty();
-        while let Some(index) = sprites.iter().position(|sprite| sprite.skin.is_some() || has_receivers && self.mask_receivers.contains_key(&sprite.entity)) {
+        while let Some(index) = sprites.iter().position(|sprite| {
+            #[cfg(all(feature = "anim", feature = "assets"))]
+            let skinned = sprite.skin.is_some();
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            let skinned = false;
+            skinned || has_receivers && self.mask_receivers.contains_key(&sprite.entity)
+        }) {
             self.append_sprite_quads(stream, quads, &sprites[..index], lighting.as_deref_mut(), None);
             let sprite = &sprites[index];
             let mask = self.mask_draw(sprite);
+            #[cfg(all(feature = "anim", feature = "assets"))]
             if let Some(skin) = sprite.texture(stream.sprite_textures).and_then(|texture| sprite.evaluate_skin(texture)) {
                 let start = self.primitives.len();
                 skin.append_primitives(sprite, stream.projection.view_proj(), stream.capture_sources, &mut self.primitives);
@@ -384,6 +391,8 @@ impl TilemapCache {
             } else {
                 self.append_sprite_quads(stream, quads, &sprites[index..=index], lighting.as_deref_mut(), mask);
             }
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            self.append_sprite_quads(stream, quads, &sprites[index..=index], lighting.as_deref_mut(), mask);
             sprites = &sprites[index + 1..];
         }
         self.append_sprite_quads(stream, quads, sprites, lighting, None);

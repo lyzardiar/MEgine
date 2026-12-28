@@ -265,7 +265,7 @@ fn append_external_children(records: &mut [EntityRecord], parents: &BTreeSet<u64
 }
 
 fn authored_canvas_parent_size(records: &[EntityRecord], positions: &HashMap<u64, usize>, parent: u64) -> Vec2 {
-    use me_ui::rect_layout::CanvasRect;
+    use me_base::rect_layout::CanvasRect;
     let mut chain = Vec::new();
     let mut next = Some(parent);
     let mut size = Vec2::from_array(crate::CanvasScaler::default().reference_resolution);

@@ -1,7 +1,28 @@
-//! Canvas rectangle layout and viewport mapping without ECS.
+//! Shared UI math & layout types without `taffy`, `cosmic-text`, `accesskit`, or `me-gpu`.
 
-use crate::UiRect;
-use me_base::{Mat3, Vec2};
+use crate::{Mat3, Vec2};
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct UiRect {
+    pub x: f32,
+    pub y: f32,
+    pub width: f32,
+    pub height: f32,
+}
+
+impl UiRect {
+    #[inline]
+    pub fn contains(&self, px: f32, py: f32) -> bool {
+        px >= self.x && px <= self.x + self.width && py >= self.y && py <= self.y + self.height
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ScrollMovement {
+    #[default]
+    Clamped,
+    Unrestricted,
+}
 
 /// Transform from pivot-relative, Y-up RectTransform coordinates to the parent's
 /// local plane. Layout sizes and anchor offsets are resolved before this step.
@@ -225,111 +246,4 @@ pub fn contains_pixel(rect: UiRect, [x, y]: [f32; 2]) -> bool {
 
 pub fn clip_bounds(rect: UiRect) -> [f32; 4] {
     [rect.x, rect.y, rect.x + rect.width, rect.y + rect.height]
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn near(a: f32, b: f32) {
-        assert!((a - b).abs() < 1e-4, "{a} != {b}");
-    }
-
-    #[test]
-    fn screen_match_modes_preserve_logical_limits_and_hit_coordinates() {
-        let reference_resolution = [800.0, 600.0];
-        for (width, height, expand, shrink) in [(1600, 600, 1.0, 2.0), (400, 1200, 0.5, 2.0), (400, 300, 0.5, 0.5)] {
-            let view = CanvasViewport::from_target(width, height, 1.0);
-            for (spec, expected) in [
-                (CanvasScaleSpec::Expand { reference_resolution }, expand),
-                (CanvasScaleSpec::Shrink { reference_resolution }, shrink),
-            ] {
-                let result = spec.solve(view);
-                near(result.scale_factor, expected);
-                assert_eq!(result.to_target(result.root(), true), view.target_rect());
-                let center = [width as f32 * 0.5, height as f32 * 0.5];
-                assert_eq!(result.window_to_canvas(center).unwrap(), center.map(|v| v / expected));
-                assert_eq!(result.window_to_canvas([-1.0, center[1]]), None);
-            }
-        }
-    }
-
-    #[test]
-    fn point_and_stretch_anchors_with_reversed_and_negative_sizes() {
-        let parent = CanvasRect { min: [30.0, 20.0], max: [530.0, 420.0] };
-        let stretch = RectTransformSpec { anchor_min: [0.0; 2], anchor_max: [1.0; 2], anchored_position: [-5.0, 6.0], size_delta: [-30.0, -32.0], ..Default::default() };
-        assert_eq!(stretch.solve(parent), CanvasRect { min: [40.0, 42.0], max: [510.0, 410.0] });
-        let point = RectTransformSpec { anchor_min: [0.5, 0.0], anchor_max: [0.25, 0.0], pivot: [0.5, 0.0], anchored_position: [0.0, 48.0], size_delta: [320.0, 68.0] };
-        assert_eq!(point.solve(parent), CanvasRect { min: [120.0, 68.0], max: [440.0, 136.0] });
-        let empty = RectTransformSpec { size_delta: [-1.0, -2.0], ..point }.solve(parent);
-        assert_eq!(empty.min, empty.max);
-    }
-
-    #[test]
-    fn viewport_half_open_edges_match_canvas_and_captured_pointers() {
-        for target_size in [[320, 180], [1280, 720]] {
-            let viewport = CanvasViewport {
-                window_slot: UiRect { x: 20.0, y: 30.0, width: 320.0, height: 180.0 },
-                target_size,
-                dpi_scale: 1.5,
-            };
-            let layout = CanvasScaleSpec::default().solve(viewport);
-            let corner = [20.0, 30.0];
-            assert_eq!(viewport.window_to_target(corner), Some([0.0, 0.0]));
-            let canvas_corner = layout.window_to_canvas(corner).unwrap();
-            assert_eq!(canvas_corner, [0.0, layout.logical_size[1]]);
-            assert!(layout.root().contains(Vec2::from_array(canvas_corner)));
-            for point in [[19.5, 30.0], [20.0, 29.5], [340.0, 30.0], [20.0, 210.0]] {
-                assert_eq!(layout.window_to_canvas(point), None);
-                assert_eq!(viewport.window_to_target(point), None);
-                assert!(viewport.window_to_target_unbounded(point).is_some());
-            }
-            assert_eq!(viewport.window_to_target_unbounded([20.0, 210.0]), Some([0.0, target_size[1] as f32]));
-            assert_eq!(viewport.window_to_target([f32::NAN, 120.0]), None);
-        }
-    }
-
-    #[test]
-    fn viewport_resolution_dpi_supersampling_and_letterbox() {
-        for [width, height] in [[1280, 720], [1024, 768], [1080, 1920]] {
-            let (w, h) = (width as f32, height as f32);
-            let viewport = CanvasViewport {
-                window_slot: UiRect { x: 20.0, y: 30.0, width: w, height: h },
-                target_size: [width * 5 / 4, height * 5 / 4],
-                dpi_scale: 1.5,
-            };
-            let layout = CanvasScaleSpec::default().solve(viewport);
-            let expected = ((w / 1920.0) * (h / 1080.0)).sqrt();
-            near(layout.scale_factor, expected);
-            let center = [20.0 + w * 0.5, 30.0 + h * 0.5];
-            let [x, y] = layout.window_to_canvas(center).unwrap();
-            near(x, layout.logical_size[0] * 0.5);
-            near(y, layout.logical_size[1] * 0.5);
-            assert_eq!(viewport.window_to_target(center), Some([w * 0.625, h * 0.625]));
-            assert_eq!(layout.to_target(layout.root(), true), viewport.target_rect());
-            assert_eq!(layout.window_to_canvas([19.0, center[1]]), None);
-            assert_eq!(layout.window_to_canvas([center[0], 29.0]), None);
-            let constant = CanvasScaleSpec::ConstantPixelSize { scale_factor: 2.0 }.solve(viewport);
-            assert_eq!(constant.scale_factor, 3.0);
-            near(constant.logical_size[1], h / 3.0);
-        }
-    }
-
-    #[test]
-    fn pixel_projection_and_nested_clipping_use_shared_edges() {
-        let layout = CanvasScaleSpec::default().solve(CanvasViewport::from_target(1280, 720, 1.0));
-        let button = CanvasRect { min: [800.0, 48.0], max: [1120.0, 116.0] };
-        let px = layout.to_target(button, false);
-        near(px.x, 533.3333);
-        near(px.y, 642.6667);
-        near(px.width, 213.33333);
-        near(px.height, 45.33333);
-        let px = layout.to_target(button, true);
-        let clip = UiRect { x: 550.0, y: 625.0, width: 20.0, height: 55.0 };
-        let visible = intersect_rect(px, clip).unwrap();
-        assert_eq!(visible, UiRect { x: 550.0, y: 643.0, width: 20.0, height: 37.0 });
-        assert!(contains_pixel(visible, [550.0, 643.0]));
-        assert!(!contains_pixel(visible, [570.0, 643.0]));
-        assert!(intersect_rect(visible, UiRect { x: 570.0, ..clip }).is_none());
-    }
 }

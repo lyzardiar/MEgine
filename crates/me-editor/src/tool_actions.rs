@@ -257,6 +257,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "BuildDevToggle" if state.build_target.supports_profile() => state.build_dev = !state.build_dev,
         "BuildDevToggle" => {}
         "BuildWebSingleJsToggle" => crate::player_build::toggle_web_single_js(state),
+        "BuildWebPresetButton" => crate::player_build::cycle_web_preset(state),
         "BuildOutputBrowse" => state.player_build.request_folder(),
         "BuildCopyLogPath" => crate::player_build::copy_log_path(state),
         "BuildRevealPlayer" => crate::player_build::reveal_player(state),

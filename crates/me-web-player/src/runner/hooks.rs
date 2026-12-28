@@ -1,18 +1,35 @@
-use std::{cell::RefCell, rc::{Rc, Weak}, sync::{Arc, Mutex}, time::Duration};
+use std::{cell::RefCell, rc::{Rc, Weak}, sync::{Arc, Mutex}};
+#[cfg(feature = "ui")]
+use std::time::Duration;
 
 use js_sys::{Object, Promise, Reflect};
-use me_ecs::{bevy_ecs, Mut, Resource, World};
+use me_base::rect_layout::CanvasViewport;
+use me_ecs::World;
+#[cfg(feature = "ui")]
+use me_ecs::{bevy_ecs, Mut, Resource};
+#[cfg(feature = "ui")]
 use me_platform::{InputState, KeyCode, Modifiers, MouseButton, input::InputEdge};
+#[cfg(all(feature = "ui", feature = "script"))]
 use me_script::ScriptGameInput;
-use me_ui_bridge::{CanvasNavInput, CanvasPointerSample, CanvasRuntime, CanvasTouchPhase, CanvasView, CanvasViewport, PointerAction, begin_game_touches, cancel_game_touches, publish_game_touch};
+#[cfg(feature = "ui")]
+use me_ui_bridge::{CanvasNavInput, CanvasPointerSample, CanvasRuntime, CanvasTouchPhase, CanvasView, PointerAction, begin_game_touches, cancel_game_touches, publish_game_touch};
+#[cfg(feature = "ui")]
 use me_ui_bridge::canvas_replay::{CanvasEvent, KeyPhase};
+#[cfg(feature = "ui")]
 use me_ui_bridge::input_actions::{CanvasActionFeedback, GameActionRuntime};
 use serde_json::json;
 use wasm_bindgen::{JsCast, prelude::*};
 use wasm_bindgen_futures::future_to_promise;
-use web_sys::{CustomEvent, CustomEventInit, Event, EventTarget, HtmlCanvasElement, KeyboardEvent, MouseEvent, PointerEvent, Window};
+#[cfg(feature = "ui")]
+use web_sys::{KeyboardEvent, MouseEvent, PointerEvent};
+use web_sys::{CustomEvent, CustomEventInit, Event, EventTarget, HtmlCanvasElement, Window};
 
+#[cfg(feature = "ui")]
 use crate::pointer_input::{DomPointerSample, PointerQueue, QueuedInput, WEB_VIEW, css_pointer_position, mouse_neutral_edges};
+#[cfg(not(feature = "ui"))]
+#[derive(Default)]
+pub(super) struct PointerQueue;
+#[cfg(all(feature = "ui", feature = "script"))]
 use super::input_actions::evaluator;
 use super::{BootFailure, Runner, Tick, capture, function, gpu, js};
 
@@ -26,7 +43,10 @@ pub(super) fn install(player: &Rc<RefCell<Runner>>) -> Result<(), JsValue> {
     let window = player.borrow().window.clone();
     let canvas = player.borrow().canvas.clone();
     let mut listeners = InputListeners::default();
+    #[cfg(feature = "audio")]
     let audio_player = player.borrow().audio.is_some().then(|| Rc::downgrade(player));
+    #[cfg(not(feature = "audio"))]
+    let audio_player: Option<Weak<RefCell<Runner>>> = None;
     install_pointer_queue(&player.borrow().input, &window, &canvas, &mut listeners, audio_player.as_ref())?;
     let page_hide = Closure::<dyn FnMut(Event)>::new(move |event: Event| {
         if Reflect::get(event.as_ref(), &"persisted".into()).ok().and_then(|value| value.as_bool()) == Some(true) { return; }
@@ -184,6 +204,13 @@ fn publish_failure(window: &Window, snapshot: &JsValue) {
     }
 }
 
+#[cfg(not(feature = "ui"))]
+pub(super) fn stop_input(_input: &RefCell<PointerQueue>, _world: &mut World, _canvas: &HtmlCanvasElement) {}
+
+#[cfg(not(feature = "ui"))]
+pub(super) fn drain_pointer_queue(_input: &RefCell<PointerQueue>, _world: &mut World, _viewport: CanvasViewport, _max_texture_side: u32) {}
+
+#[cfg(feature = "ui")]
 #[derive(Resource, Default)]
 struct WebInputRuntime {
     actions: GameActionRuntime,
@@ -192,17 +219,23 @@ struct WebInputRuntime {
     last_ms: Option<f64>,
 }
 
+#[cfg(all(feature = "ui", not(feature = "script")))]
+fn evaluator(_world: &mut World) -> Option<&mut me_platform::action_eval::ActionEvaluator> { None }
+
+#[cfg(feature = "ui")]
 pub(super) fn stop_input(input: &RefCell<PointerQueue>, world: &mut World, canvas: &HtmlCanvasElement) {
     release_captures(canvas, input.borrow_mut().stop());
     if let Some(mut runtime) = world.remove_resource::<WebInputRuntime>() {
         runtime.actions.set_enabled(world, evaluator, false, |_| {});
     }
+    #[cfg(feature = "script")]
     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { *input = ScriptGameInput::default(); }
     world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| canvas.focus_lost(world));
     begin_game_touches(world);
     cancel_game_touches(world, 0);
 }
 
+#[cfg(feature = "ui")]
 pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut World, viewport: CanvasViewport, max_texture_side: u32) {
     let pending = input.borrow_mut().take(viewport);
     if !world.contains_resource::<WebInputRuntime>() {
@@ -244,6 +277,7 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
                     });
                     for edge in releases { route_neutral(&mut runtime.actions, world, edge); }
                     runtime.keys.clear_all_holds();
+                    #[cfg(feature = "script")]
                     if let Some(mut input) = world.get_resource_mut::<ScriptGameInput>() { *input = ScriptGameInput::default(); }
                     for event in cancels { publish_game_touch(world, event, false); }
                 }
@@ -261,12 +295,14 @@ pub(super) fn drain_pointer_queue(input: &RefCell<PointerQueue>, world: &mut Wor
     });
 }
 
+#[cfg(feature = "ui")]
 fn route_action(actions: &mut GameActionRuntime, world: &mut World, event: CanvasEvent, host_reserved: bool,
     mut route: impl FnMut(&mut World, CanvasEvent) -> CanvasActionFeedback,
 ) {
     actions.route_event(world, evaluator, event, host_reserved, |world, event| Ok::<_, std::convert::Infallible>(route(world, event))).unwrap();
 }
 
+#[cfg(feature = "ui")]
 fn route_neutral(actions: &mut GameActionRuntime, world: &mut World, edge: InputEdge) {
     let event = match edge {
         InputEdge::Key { key, pressed } => CanvasEvent::Key { key, phase: if pressed { KeyPhase::Down } else { KeyPhase::Up }, modifiers: Modifiers::default() },
@@ -275,6 +311,7 @@ fn route_neutral(actions: &mut GameActionRuntime, world: &mut World, edge: Input
     route_action(actions, world, event, true, |_, _| CanvasActionFeedback::default());
 }
 
+#[cfg(feature = "ui")]
 fn route_modifiers(runtime: &mut WebInputRuntime, world: &mut World, modifiers: Modifiers) {
     let WebInputRuntime { actions, keys, .. } = runtime;
     if actions.is_active() && keys.modifiers != modifiers {
@@ -285,6 +322,7 @@ fn route_modifiers(runtime: &mut WebInputRuntime, world: &mut World, modifiers: 
     }
 }
 
+#[cfg(feature = "ui")]
 fn route_key(runtime: &mut WebInputRuntime, world: &mut World, key: KeyCode, pressed: bool, modifiers: Modifiers) {
     route_modifiers(runtime, world, modifiers);
     let WebInputRuntime { actions, keys, .. } = runtime;
@@ -302,6 +340,7 @@ fn route_key(runtime: &mut WebInputRuntime, world: &mut World, key: KeyCode, pre
     }
 }
 
+#[cfg(feature = "ui")]
 fn route_nav(world: &mut World, keys: &InputState, elapsed: f32) -> CanvasActionFeedback {
     let input = CanvasNavInput { unscaled_dt_sec: elapsed, modifiers: keys.modifiers, keys_down: keys.keys_down().collect(),
         keys_just_pressed: keys.keys_just_pressed().collect(), keys_just_released: keys.keys_just_released().collect(), ..Default::default() };
@@ -311,6 +350,7 @@ fn route_nav(world: &mut World, keys: &InputState, elapsed: f32) -> CanvasAction
     })
 }
 
+#[cfg(feature = "ui")]
 fn route_mouse(actions: &mut GameActionRuntime, world: &mut World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) {
     let secondary = matches!(sample.action, PointerAction::Press(button) | PointerAction::Release(button) if button != MouseButton::Left);
     if !actions.is_active() {
@@ -331,21 +371,25 @@ fn route_mouse(actions: &mut GameActionRuntime, world: &mut World, sample: Canva
     });
 }
 
+#[cfg(feature = "ui")]
 fn sync_view(world: &mut World, viewport: CanvasViewport, max_texture_side: u32) {
     let view = input_view(world, viewport, max_texture_side);
     world.resource_scope(|world, mut canvas: Mut<CanvasRuntime>| sync_input_view(world, &mut canvas, view));
 }
 
+#[cfg(feature = "ui")]
 fn input_view(world: &me_ecs::World, viewport: CanvasViewport, max_texture_side: u32) -> CanvasView {
     CanvasView::from_extracted(WEB_VIEW, viewport, world.resource::<me_render::ExtractedScene>(), max_texture_side)
 }
 
+#[cfg(feature = "ui")]
 fn sync_input_view(world: &mut me_ecs::World, canvas: &mut CanvasRuntime, view: CanvasView) {
     if canvas.frame().view() == Some(view) { return; }
     canvas.prepare_script_view(world, view, None);
     canvas.layout_frame(world, view);
 }
 
+#[cfg(feature = "ui")]
 fn route_sample(world: &mut me_ecs::World, sample: CanvasPointerSample, viewport: CanvasViewport, max_texture_side: u32) -> bool {
     let view = input_view(world, viewport, max_texture_side);
     world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| {
@@ -354,12 +398,14 @@ fn route_sample(world: &mut me_ecs::World, sample: CanvasPointerSample, viewport
     })
 }
 
+#[cfg(feature = "ui")]
 fn pointer_position(canvas: &HtmlCanvasElement, event: &PointerEvent) -> Option<[f32; 2]> {
     let rect = canvas.get_bounding_client_rect();
     let client = |key: &str| Reflect::get(event.as_ref(), &key.into()).ok()?.as_f64();
     css_pointer_position([client("clientX")?, client("clientY")?], [rect.x(), rect.y(), rect.width(), rect.height()], [canvas.width(), canvas.height()])
 }
 
+#[cfg(feature = "ui")]
 fn release_captures(canvas: &HtmlCanvasElement, contacts: Vec<i32>) {
     for raw_id in contacts {
         if canvas.has_pointer_capture(raw_id) { let _ = canvas.release_pointer_capture(raw_id); }
@@ -389,6 +435,7 @@ impl Drop for InputListener {
     }
 }
 
+#[cfg(feature = "audio")]
 fn resume_audio(player: Option<&Weak<RefCell<Runner>>>, event: &Event) {
     if let Some(player) = player && event.is_trusted() && let Some(player) = player.upgrade()
         && let Ok(mut player) = player.try_borrow_mut() && let Some(audio) = &mut player.audio
@@ -397,6 +444,15 @@ fn resume_audio(player: Option<&Weak<RefCell<Runner>>>, event: &Event) {
     }
 }
 
+#[cfg(not(feature = "audio"))]
+fn resume_audio(_player: Option<&Weak<RefCell<Runner>>>, _event: &Event) {}
+
+#[cfg(not(feature = "ui"))]
+fn install_pointer_queue(_input: &Rc<RefCell<PointerQueue>>, _window: &Window, _canvas: &HtmlCanvasElement, _listeners: &mut InputListeners, _audio_player: Option<&Weak<RefCell<Runner>>>) -> Result<(), JsValue> {
+    Ok(())
+}
+
+#[cfg(feature = "ui")]
 fn install_pointer_queue(input: &Rc<RefCell<PointerQueue>>, window: &Window, canvas: &HtmlCanvasElement, listeners: &mut InputListeners, audio_player: Option<&Weak<RefCell<Runner>>>) -> Result<(), JsValue> {
     canvas.style().set_property("touch-action", "none")?;
     canvas.set_tab_index(0);

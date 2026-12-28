@@ -21,7 +21,7 @@ me-anim.workspace = true
 me-script.workspace = true
 me-ui.workspace = true
 bevy_ecs.workspace = true
-image.workspace = true
+image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 rkyv.workspace = true
 ron.workspace = true
 serde.workspace = true
