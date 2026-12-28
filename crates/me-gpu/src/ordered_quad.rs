@@ -448,9 +448,11 @@ fn gles_ordered_quad_shader(shader: &str) -> String {
     format!("{DIRECTIONAL_BASIS_WGSL}\n@group(1) @binding(4) var sprite_nearest_tex: texture_2d<f32>;\n@group(3) @binding(4) var normal_nearest_tex: texture_2d<f32>;\n{shader}")
 }
 
+const ORDERED_QUAD_WGSL: &str = include_str!("ordered_quad.wgsl");
+
 impl OrderedQuadRenderer {
     pub fn new(gpu: &GpuDevice, format: wgpu::TextureFormat, textures: &BindlessTextureTable) -> Self {
-        let shader = include_str!("ordered_quad.wgsl");
+        let shader = ORDERED_QUAD_WGSL;
         let shader = if textures.slots_per_page() > 1 {
             let bindless = shader.replace("sprite_tex: texture_2d<f32>", "sprite_tex: binding_array<texture_2d<f32>>")
                 .replace("textureSampleGrad(sprite_tex,", "textureSampleGrad(sprite_tex[in.texture_slot],")
@@ -625,7 +627,7 @@ fn begin_traced_quad_pass<'encoder, 'trace>(encoder: &'encoder mut wgpu::Command
 fn ordered_quad_fragment_shaders_translate_to_gles_with_nearest_and_linear_samplers() {
     use wgpu::naga::{ShaderStage, back::{glsl, pipeline_constants::process_overrides}, front::wgsl, valid::{Capabilities, ValidationFlags, Validator}};
 
-    let shader = gles_ordered_quad_shader(include_str!("ordered_quad.wgsl"));
+    let shader = gles_ordered_quad_shader(ORDERED_QUAD_WGSL);
     let module = wgsl::parse_str(&shader).expect("ordered quad WGSL");
     let info = Validator::new(ValidationFlags::all(), Capabilities::empty()).validate(&module).expect("valid ordered quad shader");
     let options = glsl::Options::default();

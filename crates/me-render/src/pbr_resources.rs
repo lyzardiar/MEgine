@@ -82,23 +82,41 @@ const _: () = {
     assert!(std::mem::offset_of!(GpuDrawObject, skin_info) == 160);
 };
 
-const SHADOW_WGSL: &str = concat!(include_str!("shaders/shadow.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"));
-const PBR_FORWARD_COMPARE_WGSL: &str = concat!(
-    include_str!("shaders/pbr_forward.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"), "\n",
-    include_str!("shaders/pbr_point_shadow_compare.wgsl"),
-);
-const PBR_FORWARD_GATHER_WGSL: &str = concat!(
-    include_str!("shaders/pbr_forward.wgsl"), "\n", include_str!("shaders/skin_palette.wgsl"), "\n",
-    include_str!("shaders/pbr_point_shadow_gather.wgsl"),
-);
+const SHADOW_CORE_WGSL: &str = include_str!("shaders/shadow.wgsl");
+const SKIN_PALETTE_WGSL: &str = include_str!("shaders/skin_palette.wgsl");
+const PBR_FORWARD_CORE_WGSL: &str = include_str!("shaders/pbr_forward.wgsl");
+const PBR_POINT_SHADOW_COMPARE_WGSL: &str = include_str!("shaders/pbr_point_shadow_compare.wgsl");
+#[cfg(not(target_arch = "wasm32"))]
+const PBR_POINT_SHADOW_GATHER_WGSL: &str = include_str!("shaders/pbr_point_shadow_gather.wgsl");
 const POST_BLOOM_SSAO_WGSL: &str = include_str!("shaders/post_bloom_ssao.wgsl");
 const TONEMAP_AGX_WGSL: &str = include_str!("shaders/tonemap_agx.wgsl");
 
-fn pbr_forward_wgsl(backend: wgpu::Backend) -> &'static str {
-    match backend {
-        wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 => PBR_FORWARD_GATHER_WGSL,
-        _ => PBR_FORWARD_COMPARE_WGSL,
-    }
+fn shadow_wgsl() -> String {
+    let mut wgsl = String::with_capacity(SHADOW_CORE_WGSL.len() + SKIN_PALETTE_WGSL.len() + 1);
+    wgsl.push_str(SHADOW_CORE_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(SKIN_PALETTE_WGSL);
+    wgsl
+}
+
+fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
+    #[cfg(not(target_arch = "wasm32"))]
+    let tail = match backend {
+        wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 => PBR_POINT_SHADOW_GATHER_WGSL,
+        _ => PBR_POINT_SHADOW_COMPARE_WGSL,
+    };
+    #[cfg(target_arch = "wasm32")]
+    let tail = {
+        let _ = backend;
+        PBR_POINT_SHADOW_COMPARE_WGSL
+    };
+    let mut wgsl = String::with_capacity(PBR_FORWARD_CORE_WGSL.len() + SKIN_PALETTE_WGSL.len() + tail.len() + 2);
+    wgsl.push_str(PBR_FORWARD_CORE_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(SKIN_PALETTE_WGSL);
+    wgsl.push('\n');
+    wgsl.push_str(tail);
+    wgsl
 }
 
 #[cfg(test)]
@@ -122,9 +140,9 @@ mod tests {
     fn pbr_fragment_discard_is_unreachable_from_opaque_msaa() {
         for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
             let source = pbr_forward_wgsl(backend);
-            let module = wgsl::parse_str(source).unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(source)));
+            let module = wgsl::parse_str(&source).unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(&source)));
             Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
-                .unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(source)));
+                .unwrap_or_else(|err| panic!("{backend:?}: {}", err.emit_to_string(&source)));
             for (name, expected) in [("fs_opaque_msaa", false), ("fs_main", true), ("fs_main_a2c", true)] {
                 let fragment = module.entry_points.iter().find(|entry| entry.stage == ShaderStage::Fragment && entry.name == name)
                     .unwrap_or_else(|| panic!("{backend:?}: missing fragment entry {name}"));
@@ -402,7 +420,7 @@ impl SharedPipelines {
     ) -> Self {
         let shadow_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-shadow"),
-            source: wgpu::ShaderSource::Wgsl(SHADOW_WGSL.into()),
+            source: wgpu::ShaderSource::Wgsl(shadow_wgsl().into()),
         });
         let post_shader = gpu.device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("me-render-post-bloom-ssao"),

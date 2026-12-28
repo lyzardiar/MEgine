@@ -1,6 +1,6 @@
 //! Locked host tooling for the browser Player and its JavaScript bindings.
 
-use crate::web_build::{Profile, WebBuildError};
+use crate::web_build::{Profile, WasmOptLevel, WebOptLevel, WebBuildError};
 use std::{env, fs, io::Read, path::{Path, PathBuf}, process::{Command, Output}};
 
 const TARGET: &str = "wasm32-unknown-unknown";
@@ -12,6 +12,7 @@ pub(crate) struct WebToolchain {
     root: PathBuf,
     target: PathBuf,
     bindgen: PathBuf,
+    wasm_opt: Option<PathBuf>,
 }
 
 impl WebToolchain {
@@ -50,44 +51,136 @@ impl WebToolchain {
         if version != BINDGEN {
             return Err(WebBuildError::new(4, "WasmBindgenVersionMismatch", version, "Use wasm-bindgen-cli exactly 0.2.130."));
         }
-        Ok(Self { root, target, bindgen })
+        let wasm_opt = discover_wasm_opt(&target);
+        Ok(Self { root, target, bindgen, wasm_opt })
     }
 
-    pub(crate) fn compile(&self, profile: Profile) -> Result<PathBuf, WebBuildError> {
+    pub(crate) fn compile(&self, profile: Profile, opt_level: WebOptLevel, features: Option<&[String]>) -> Result<PathBuf, WebBuildError> {
+        self.compile_package("me-web-player", "me_web_player.wasm", profile, opt_level, features)
+    }
+
+    pub(crate) fn compile_package(&self, package: &str, artifact_name: &str, profile: Profile, opt_level: WebOptLevel, features: Option<&[String]>) -> Result<PathBuf, WebBuildError> {
         let mut cargo = Command::new("cargo");
-        cargo.current_dir(&self.root).args(["build", "-p", "me-web-player", "--lib", "--target", TARGET, "--locked", "--message-format=short", "-q"]);
-        if profile == Profile::Release { cargo.arg("--release"); }
-        let failed = |message: String| WebBuildError::new(5, "WasmCargoBuildFailed", message, "Check the me-web-player compiler diagnostics and the Web target dependencies.");
+        cargo.current_dir(&self.root).args(["build", "-p", package, "--lib", "--target", TARGET, "--locked", "--message-format=short", "-q"]);
+        let profile_dir = match profile {
+            Profile::Debug => "debug",
+            Profile::Release => {
+                let cargo_profile = opt_level.cargo_profile();
+                cargo.args(["--profile", cargo_profile]);
+                cargo_profile
+            }
+        };
+        if let Some(list) = features {
+            cargo.arg("--no-default-features");
+            if !list.is_empty() {
+                cargo.args(["--features", &list.join(",")]);
+            }
+        }
+        let failed = |message: String| WebBuildError::new(5, "WasmCargoBuildFailed", message, "Check the Web player compiler diagnostics and target dependencies.");
         let output = cargo.output().map_err(|error| failed(error.to_string()))?;
         if !output.status.success() { return Err(failed(diagnostic(output))); }
-        let artifact = self.target.join(TARGET).join(profile.name()).join("me_web_player.wasm");
+        let artifact = self.target.join(TARGET).join(profile_dir).join(artifact_name);
         if !artifact.is_file() { return Err(failed(format!("missing {}", artifact.display()))); }
         Ok(artifact)
     }
 
-    pub(crate) fn bindings(&self, artifact: &Path, out: &Path, profile: Profile) -> Result<(), WebBuildError> {
+    pub(crate) fn bindings(&self, artifact: &Path, out: &Path, profile: Profile, wasm_opt: WasmOptLevel) -> Result<Option<&'static str>, WebBuildError> {
+        self.bindings_for(artifact, out, "me_web_player", BINDINGS_JS, BINDINGS_WASM,
+            &["boot_web_player", "WebBundleBuilder", "verify_raw_blake3", "verify_and_mount_deferred_file"], profile, wasm_opt)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn bindings_for(&self, artifact: &Path, out: &Path, out_name: &str, js_rel: &str, wasm_rel: &str,
+        expected_exports: &[&str], profile: Profile, wasm_opt: WasmOptLevel) -> Result<Option<&'static str>, WebBuildError> {
         let failed = |message: String| WebBuildError::new(5, "WasmBindgenExecFailed", message, "Check the locked wasm-bindgen CLI and use --debug to inspect the exports.");
         let pkg = out.join("pkg");
         fs::create_dir_all(&pkg).map_err(|error| failed(error.to_string()))?;
         let mut command = Command::new(&self.bindgen);
-        command.arg(artifact).args(["--target", "web", "--out-name", "me_web_player", "--no-typescript", "--out-dir"]).arg(&pkg);
+        command.arg(artifact).args(["--target", "web", "--out-name", out_name, "--no-typescript", "--out-dir"]).arg(&pkg);
         // Keep the Web name section in debug, without shipping Cargo's DWARF sections.
         if profile == Profile::Release { command.args(["--remove-name-section", "--remove-producers-section"]); }
         let output = command.output().map_err(|error| failed(error.to_string()))?;
         if !output.status.success() { return Err(failed(diagnostic(output))); }
+        let applied_opt = self.optimize_wasm(&out.join(wasm_rel), profile, wasm_opt)?;
         let mut wasm_header = [0; 8];
-        fs::File::open(out.join(BINDINGS_WASM)).and_then(|mut file| file.read_exact(&mut wasm_header))
+        fs::File::open(out.join(wasm_rel)).and_then(|mut file| file.read_exact(&mut wasm_header))
             .map_err(|error| failed(error.to_string()))?;
-        let js = fs::read_to_string(out.join(BINDINGS_JS)).map_err(|error| failed(error.to_string()))?;
-        let expected = ["boot_web_player", "WebBundleBuilder", "verify_raw_blake3", "verify_and_mount_deferred_file"];
-        if &wasm_header != b"\0asm\x01\0\0\0" || expected.iter().any(|name| !js.contains(name)) {
-            return Err(failed("binding output is missing the production Web Player ABI".into()));
+        let js = fs::read_to_string(out.join(js_rel)).map_err(|error| failed(error.to_string()))?;
+        if &wasm_header != b"\0asm\x01\0\0\0" || expected_exports.iter().any(|name| !js.contains(name)) {
+            return Err(failed("binding output is missing the required Web ABI".into()));
         }
         if fs::read_dir(&pkg).map_err(|error| failed(error.to_string()))?.count() != 2 {
             return Err(failed("expected self-contained binding JavaScript and Wasm".into()));
         }
-        Ok(())
+        Ok(applied_opt)
     }
+
+    fn optimize_wasm(&self, wasm_path: &Path, profile: Profile, level: WasmOptLevel) -> Result<Option<&'static str>, WebBuildError> {
+        let Some(flag) = level.effective_flag(profile) else { return Ok(None); };
+        let Some(bin) = &self.wasm_opt else {
+            if level.is_explicit() {
+                return Err(WebBuildError::new(4, "WasmOptMissing", "wasm-opt binary not found",
+                    "Install Binaryen wasm-opt, cache it under target/wasm32-unknown-unknown/tools/, or set ME_WASM_OPT_BIN."));
+            }
+            return Ok(None);
+        };
+        let optimized = wasm_path.with_extension("opt.wasm");
+        let output = Command::new(bin)
+            .args([flag, "--all-features", "--strip-debug", "--strip-producers", "-o"])
+            .arg(&optimized)
+            .arg(wasm_path)
+            .output()
+            .map_err(|error| WebBuildError::new(5, "WasmOptExecFailed", error.to_string(), "Verify the wasm-opt binary or pass --wasm-opt off."))?;
+        if !output.status.success() {
+            let _ = fs::remove_file(&optimized);
+            return Err(WebBuildError::new(5, "WasmOptExecFailed", diagnostic(output), "Verify Binaryen version compatibility or pass --wasm-opt off."));
+        }
+        if !level.is_explicit() {
+            let before_gz = gzip_len(wasm_path).map_err(WebBuildError::io)?;
+            let after_gz = gzip_len(&optimized).map_err(WebBuildError::io)?;
+            if after_gz >= before_gz {
+                let _ = fs::remove_file(&optimized);
+                return Ok(None);
+            }
+        }
+        fs::rename(&optimized, wasm_path)
+            .or_else(|_| fs::copy(&optimized, wasm_path).and_then(|_| fs::remove_file(&optimized)))
+            .map_err(WebBuildError::io)?;
+        Ok(Some(flag))
+    }
+}
+
+fn gzip_len(path: &Path) -> std::io::Result<usize> {
+    use flate2::{Compression, write::GzEncoder};
+    use std::io::Write;
+    let bytes = fs::read(path)?;
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&bytes)?;
+    Ok(encoder.finish()?.len())
+}
+
+fn discover_wasm_opt(target: &Path) -> Option<PathBuf> {
+    let exe = format!("wasm-opt{}", env::consts::EXE_SUFFIX);
+    if let Some(explicit) = env::var_os("ME_WASM_OPT_BIN") {
+        let path = PathBuf::from(explicit);
+        if query(Command::new(&path).arg("--version")).is_ok() { return Some(path); }
+    }
+    let tools = target.join(TARGET).join("tools");
+    let direct = tools.join(&exe);
+    if direct.is_file() && query(Command::new(&direct).arg("--version")).is_ok() { return Some(direct); }
+    if let Ok(entries) = fs::read_dir(&tools) {
+        let mut dirs: Vec<_> = entries.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        dirs.sort();
+        for dir in dirs.into_iter().rev() {
+            for candidate in [dir.join("bin").join(&exe), dir.join(&exe)] {
+                if candidate.is_file() && query(Command::new(&candidate).arg("--version")).is_ok() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    let path_bin = PathBuf::from(&exe);
+    query(Command::new(&path_bin).arg("--version")).ok().map(|_| path_bin)
 }
 
 fn query(command: &mut Command) -> Result<String, String> {

@@ -20,13 +20,60 @@ mod orca_tests;
 #[cfg(test)]
 mod physics_material_tests;
 
-pub(crate) const USAGE: &str = "me-cli build <project> --target web-wasm [--single-js] --out <dir|file.js|file.mjs> [--release | --debug] [--scene <rel_path>]";
+pub(crate) const USAGE: &str = "me-cli build <project> --target web-wasm [--single-js] --out <dir|file.js|file.mjs> [--release | --debug] [--opt-level z|s] [--wasm-opt auto|Oz|Os|O2|O3|off] [--scene <rel_path>]";
 
 #[derive(Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Profile { Debug, Release }
 
 impl Profile {
     pub(crate) fn name(self) -> &'static str { match self { Self::Debug => "debug", Self::Release => "release" } }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WebOptLevel { Z, S }
+
+impl WebOptLevel {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "z" => Some(Self::Z),
+            "s" => Some(Self::S),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn cargo_profile(self) -> &'static str {
+        match self { Self::Z => "wasm-release", Self::S => "wasm-release-s" }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum WasmOptLevel { Auto, Oz, Os, O2, O3, Off }
+
+impl WasmOptLevel {
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value.to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "oz" | "-oz" => Some(Self::Oz),
+            "os" | "-os" => Some(Self::Os),
+            "o2" | "-o2" => Some(Self::O2),
+            "o3" | "-o3" => Some(Self::O3),
+            "off" | "none" => Some(Self::Off),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn is_explicit(self) -> bool { !matches!(self, Self::Auto | Self::Off) }
+
+    pub(crate) fn effective_flag(self, profile: Profile) -> Option<&'static str> {
+        if profile == Profile::Debug { return None; }
+        match self {
+            Self::Auto | Self::Oz => Some("-Oz"),
+            Self::Os => Some("-Os"),
+            Self::O2 => Some("-O2"),
+            Self::O3 => Some("-O3"),
+            Self::Off => None,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -70,6 +117,8 @@ struct Options {
     output: PathBuf,
     scene: Option<PathBuf>,
     profile: Profile,
+    opt_level: WebOptLevel,
+    wasm_opt: WasmOptLevel,
     single_js: bool,
 }
 
@@ -79,17 +128,22 @@ impl Options {
         let Some(project) = args.first().filter(|path| !path.starts_with("--")) else { return Err(invalid("missing <project>".into())); };
         let project = PathBuf::from(project);
         let (mut output, mut scene, mut profile, mut target) = (None, None, None, false);
+        let (mut opt_level, mut wasm_opt) = (None, None);
         let mut single_js = false;
         let mut args = args[1..].iter();
         while let Some(flag) = args.next() {
             match flag.as_str() {
-                "--target" | "--out" | "--scene" => {
+                "--target" | "--out" | "--scene" | "--opt-level" | "--wasm-opt" => {
                     let value = args.next().filter(|value| !value.starts_with("--"))
                         .ok_or_else(|| invalid(format!("{flag} requires a value")))?;
                     match flag.as_str() {
                         "--target" if !target && is_web_target(value) => target = true,
                         "--out" if output.is_none() => output = Some(PathBuf::from(value)),
                         "--scene" if scene.is_none() => scene = Some(PathBuf::from(value)),
+                        "--opt-level" if opt_level.is_none() => opt_level = Some(WebOptLevel::parse(value)
+                            .ok_or_else(|| invalid(format!("invalid --opt-level {value:?} (expected z or s)")))?),
+                        "--wasm-opt" if wasm_opt.is_none() => wasm_opt = Some(WasmOptLevel::parse(value)
+                            .ok_or_else(|| invalid(format!("invalid --wasm-opt {value:?} (expected auto, Oz, Os, O2, O3 or off)")))?),
                         _ => return Err(invalid(format!("duplicate or invalid {flag}"))),
                     }
                 }
@@ -103,17 +157,24 @@ impl Options {
         if single_js && !matches!(output.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) {
             return Err(invalid("--single-js requires a .js or .mjs file as --out".into()));
         }
-        Ok(Self { project, output, scene, profile: profile.unwrap_or(Profile::Release), single_js })
+        Ok(Self {
+            project, output, scene, profile: profile.unwrap_or(Profile::Release),
+            opt_level: opt_level.unwrap_or(WebOptLevel::Z),
+            wasm_opt: wasm_opt.unwrap_or(WasmOptLevel::Auto),
+            single_js,
+        })
     }
 }
 
 fn is_web_target(value: &str) -> bool { crate::export::ExportTarget::parse(value) == Ok(crate::export::ExportTarget::WebWasm) }
 
 pub(crate) fn run(args: &[String]) -> Result<(), WebBuildError> {
-    run_with_bindings(args, |profile| {
+    let options = Options::parse(args)?;
+    let (opt_level, wasm_opt) = (options.opt_level, options.wasm_opt);
+    run_with_bindings(args, move |profile| {
         let toolchain = WebToolchain::probe()?;
-        let wasm = toolchain.compile(profile)?;
-        Ok(move |stage: &Path| toolchain.bindings(&wasm, stage, profile))
+        let wasm = toolchain.compile(profile, opt_level, None)?;
+        Ok(move |stage: &Path| toolchain.bindings(&wasm, stage, profile, wasm_opt).map(|_| ()))
     })
 }
 

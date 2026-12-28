@@ -111,6 +111,18 @@ wgpu-core = { path = "third_party/wgpu-core" }
 lto = "thin"
 codegen-units = 16
 
+[profile.wasm-release]
+inherits = "release"
+opt-level = "z"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = "debuginfo"
+
+[profile.wasm-release-s]
+inherits = "wasm-release"
+opt-level = "s"
+
 [profile.dev]
 debug = "line-tables-only"
 
