@@ -2,6 +2,23 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+<a id="tps-arena"></a>
+
+## 2026-12-28　Godot TPS 竞技场与 Windows 联机
+
+`hub_32826711`，主仓基线 `8edf996e`，鼠标输入 `60c7290d`、桌面局域网接口 `976637b2`、Demo 引用 `ab14ab06`。子仓 `demos` 的场景和对局为 `340bbd3c`，打包脚本为 `ea75e944`。本机证据位于 `tmp/docs-artifacts/hub_32826711/tps-arena/`。
+
+| 范围 | 验证结果 | 证据文件 |
+| --- | --- | --- |
+| 场景与脚本 | `npm --prefix demos/godot-tps-demo test` 通过。9 个出生点连通，新增区域 26 项资源引用均有效。11 个动画状态通过，对局测试 19/19，覆盖 1 和 8 台机器人、掩体和命中、鼠标视角、40 杀与 4 种限时、断线补位和战绩同步。 | `map/arena-map-check.json`、`simulation/npm-verified.log` |
+| 桌面输入和传输 | `me-script` 6/6、`me-platform` 1/1、`me-player` 1/1。覆盖锁定期间的鼠标相对位移、按钮和失焦、回环收发、满房、异常帧和 QuickJS 解析连接编号后回传。 | `build/script-peer-fix.stdout.log`、`build/platform-input-test.stdout.log`、`build/player-peer-fix.stdout.log` |
+| Windows 四开 | 调整切窗回锁位置前的 Release 版在同一台机器上启动 4 个进程，房主与第 4 位玩家均显示同一份 4/4 名单，3 条 TCP 回环连接已建立。 | `build/four-live-tcp.json`、`build/four-live-host-frames/frame-0003.png`、`build/four-live-client3-frames/frame-0002.png` |
+| Windows 发布包 | 启用 `lan` 的 x64 Release 构建和打包成功，切窗回锁修改后输入用例复测通过。ZIP 解压成功，589 份模型均带导入元数据，EXE、运行库、清单和控制脚本哈希与本机交付目录一致。 | `build/release-center-fix.stderr.log`、`build/player-center-fix.stdout.log`、`build/official-build.stdout.log`、`build/official-integrity.json` |
+| Windows 双开 | 正式包双开完成 1 分钟对局。客机左键开火，房主显示重生倒计时，双方按击杀排名一致，客机 1 杀、房主 1 死。两个进程退出码均为 0。 | `build/final-client-frames/frame-0004.png`、`build/final-host-frames/frame-0005.png`，结算为同目录各自下一帧。 |
+| 解压版单机和鼠标 | 从 ZIP 解压目录启动，复核同款换色机器人、受击扣血、右键精瞄和左键开火。移动鼠标控制视角，失焦释放，恢复焦点后重新锁定到客户区中心。正式包 149 个新增 Canvas 节点的菜单、输入、排名和再战模拟检查通过。 | `build/final-solo-frames/frame-0004.png`、`frame-0007.png`、`frame-0008.png`、`build/final-pointer.json`、`check-hud-release.log` |
+
+待测范围包括跨物理机局域网、防火墙和多网卡环境，以及四人完整对局。40 杀与 3、5、10 分钟结算已通过脚本模拟。
+
 <a id="editor-code-chat"></a>
 
 ## 2026-12-28　原生代码编辑器与 Copilot
