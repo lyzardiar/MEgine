@@ -52,7 +52,7 @@
 
 | 能力 | 已确认的结果 | 验证边界 |
 | --- | --- | --- |
-| 场景打开和保存 | Ctrl+O 筛选原生与旧版导入场景，Imported 标记区分来源，最多保留 12 个原生场景记录。Ctrl+Shift+S 另存 RON 或二进制并配对 `.meta`。保存前核对文件版本、侧车 GUID 和导入类型，冲突保留草稿。撤销到保存点还核对实际内容及脚本 ID。旧版导入场景可另存为原生副本，并显示转换通知。导入场景先校验项目路径和解析，再替换当前场景。加载失败时保留当前场景和音频草稿。切换工程、运行或退出前检查相机、粒子、颜色、遮罩和动画草稿，取消时保留编辑与历史。 | 另存和初次导出拒绝覆盖已有文件或孤立 `.meta`。无侧车的旧文件可补齐。检查和替换之间无跨进程锁。Creator 工程入口限只读预览。离开前的确认不会代替组件的 Apply。 |
+| 场景打开和保存 | Ctrl+O 筛选原生与旧版导入场景，Imported 标记区分来源，最多保留 12 个原生场景记录。Ctrl+Shift+S 另存 RON 或二进制并配对 `.meta`。保存前核对文件版本、侧车 GUID 和导入类型，冲突保留草稿。撤销到保存点还核对实际内容及脚本 ID。旧版本场景兼容（`v2`–`v95` 二进制/RON 与旧版 JSON `.mscene`）已迁至编辑器导入层 [`me-scene-importer`](../crates/me-scene-importer)，引擎底层 [`me-scene`](../crates/me-scene) 仅加载当前 `v96`（`MSCENE96`）。新版编辑器打开旧 `.mscene.ron`/`.mscene.bin` 时自动原子升级为 `v96` 并保留 `.meta` GUID（只读文件安全降级为内存升级并标记脏状态）；CLI 另提供 `me-cli migrate-scenes <project> [--dry-run]` 批量迁移。旧版 JSON `.mscene` 导入后仍另存为原生副本并显示转换通知。导入场景先校验项目路径和解析，再替换当前场景。加载失败时保留当前场景和音频草稿。切换工程、运行或退出前检查相机、粒子、颜色、遮罩和动画草稿，取消时保留编辑与历史。 | 另存和初次导出拒绝覆盖已有文件或孤立 `.meta`。无侧车的旧文件可补齐。检查和替换之间无跨进程锁。`me-scene`（381 项）、`me-scene-importer`（431 项）与 `me-editor` 自动转换单测（14 项）已通过。Creator 工程入口限只读预览。离开前的确认不会代替组件的 Apply。 |
 | Hierarchy 与撤销 | 按子树剪切、复制、粘贴和撤销，保留组件、内部引用及 Prefab 覆盖。跨场景粘贴会隔离外部引用。创建空父对象保留世界姿势、UI 锚点和同级位置。激活状态可撤销。播放时禁止拖动改层级和用快捷键更改激活状态。拖放 Prefab 子节点到 Canvas 相机槽可绑定相机，移出实例则提示先解包。历史支持分页及跨步跳转。换选后拒绝旧菜单事件，撤销后重新解析可恢复的剪贴板引用。同文档剪切后首次成功粘贴，仅接回这次断开且未手工改绑的外部动画槽。Hierarchy 为可见行构建徽标，复用祖先状态。 | 已测同名对象、粒子槽位复用、外部关节、受保护的 Prefab、Tilemap、非均匀父缩放、失败回滚与重开。历史列表变化后旧目标失效。重复粘贴不接管原引用。B17 已验证大层级 CPU 面板与 95 项定向回归。[B17 台账](testing-batches.md#b17-profiler-hierarchy) |
 | 创建对象 | GameObject、Hierarchy 加号和单选右键共用创建命令。加号可创建空父级，保留对象在同级中的顺序。三处的 Animation → Timeline Director 都能创建可撤销的根对象。切换选择后旧菜单不能再改写父子关系。Scene 右键新建根对象时，3D 内置模型按包围盒底部贴合命中点或地面。没有交点时按视平面放置，2D 按点击位置放置。 | 空白右键会清空选择，多选右键仅显示选区命令。播放时空父级、空子级、方向光及 Timeline Director 禁用。已测鼠标、方向键、Enter 和撤销。 |
 | 层级树导航与播放提示 | Hierarchy 长列表可拖动滑块、点击轨道翻页或滚轮滚动。折叠和筛选后更新范围，方向键定位深层节点时自动展开，只为可见行和预留行准备图标与徽标。同一排序组内的精灵复用祖先查询结果。窄栏为名称预留宽度。读屏树只发布根节点可达的控件，已脱离的焦点回退到根。播放提示固定在 Inspector 滚动区上方，Ctrl+S 不写场景，帧调试器在有焦点时按一次 F5 捕获一次。 | Windows 原生 Debug 已验证 160 个实体的首尾拖动、翻页、折叠和重新展开，以及 AccessKit 初次激活与后续树更新。5,120 个精灵分为 64 条各 80 层的父子链时，展开构建的 CPU 中位数从 11.65 降至 7.91 ms，含拖拽预览从 11.92 降至 8.41 ms。宽树未见稳定收益。播放场景恢复不撤销独立的磁盘资产写入。高度有限时只显示状态行。 |
@@ -275,7 +275,7 @@
 | 10 工程置顶（第 3 轮） | 项目置顶／撤销置顶、仅看置顶、持久化恢复、筛选，Hub UI 与 `--verify-hub-pinning-ui`。 | Windows Hub **部分**。`5785a9f` 合入，`0c1c05a` 四件套已冻结；置顶与真实启动 `task_9457622a`，窄窗命中和键盘焦点 `task_fc98bc5b` 待回填。[入口](../crates/me-hub/src/main.rs) · [冻结回执](test-records/task_5023da39.md) |
 | 12 资产导入与 Cook | Project Import／资产 Inspector，侧车身份、纹理／字体／音频／脚本资源和 glTF Scene 插件，CLI Cook 与 `build` 收集场景及资源依赖。 | Windows Editor／CLI **部分**。批次 2 的资产链、glTF 样例和 v2 批次 5 的 PBR 样例，加上字体、音频及 Prefab 生产闭包回执；导入格式全集、复杂 glTF 扩展及其他宿主缺总矩阵。[glTF 插件](../plugins/me-plugin-gltf-scene/src/lib.rs) · [Cook](../crates/me-cli/src/cook.rs) · [台账](testing-batches.md) |
 | 12 Windows 发布 | Editor Build Settings、`me-cli build <project> --target windows --out <dir>`，项目依赖冻结、清单与 Player `--package`。 | Windows x64 **签收**已列用例。无源目录 Prefab 独立包 `task_78bfcbd2`，动画事件 `af5fca8` 正式预检与 F0、叠加场景 `b13f91f` 包内 27 步。平台结果按各包载荷范围使用。B23 CLI 定向验证 Windows 包保留已测 TypeScript 脚本的相对依赖与 GUID `.meta`。[渲染批次](testing-batches.md#render-profiler-batches) · [CLI](../crates/me-cli/src/main.rs) · [台账](testing-batches.md) |
-| 12 WebGPU 发布 | `me-cli build <project> --target web-wasm` 支持 `--out <dir>` 目录包和 `--single-js --out <file.js>` 自包含模块。[网页接入](#在网页中运行工程)。 | 已在 Edge WebGPU 验证以下场景。字体首帧 `task_8c24640e`，动画事件 `af5fca8` 10/10，RT `f6cff84` 两分辨率 8 状态和 32 像素断言通过；其他浏览器及完整的模块组合尚未验证。[发布入口](../crates/me-cli/src/web_build.rs) · [RT 回执](test-records/task_e42e9571.md) · [Web 验证](testing-batches.md#performance-web) |
+| 12 WebGPU 发布与功能裁剪 | `me-cli build <project> --target web-wasm` 支持 `--out <dir>` 目录包、`--single-js --out <file.js>` 自包含模块、`--preset auto\|full\|game-3d\|game-2d\|minimal-scene` 自动/档位裁剪、`--features` / `--without` 细粒度功能选择，以及 `--opt-level z\|s` 和 `--wasm-opt auto\|Oz\|Os\|O2\|O3\|off`。`me-cli build-engine --target web-wasm` 支持无工程纯引擎打包及纯 WebGPU 渲染核心 [`me-web-render-core`](../crates/me-web-render-core)（`--preset render-core`）。Web Release 预编译配置为 `MEBIN01\0` 二进制，移除运行时 `ron`、`kira`/`cpal`/`symphonia`、`gltf`、`zip`、`winit`、`me-agent` 及调试探针。[网页接入](#在网页中运行工程)。 | Edge 159 默认 WebGPU 已验证完整版、自动裁剪 `canvas-scrollbar`（仅留 `ui`，HTTP Gzip 1.35 MiB）、自动裁剪 `godot-tps-demo`（纯引擎 Gzip 3.08 MiB）及纯渲染核心 `render-core` 单文件 JS（671 KiB，HTTP Gzip 460 KiB，冷启 198.8 ms，帧耗中位 0.2 ms）。其他浏览器、移动端与完整音频 Mixer 待验。[发布入口](../crates/me-cli/src/web_build.rs) · [体积优化台账](testing-batches.md#web-size-optimization) |
 | 12 Android 与其他平台 | `me-cli build <project> --target android-apk --out <dir>`，NativeActivity、双 ABI、签名／对齐、前后台恢复。当前生产 CLI 枚举 Windows、WebGPU、Android；其他目标缺生产发布入口。 | Android **部分**。API 36 x86_64 AVD 验证四后端首帧与动画事件、RT 恢复；arm64 验证 APK 包体，缺设备运行。Linux／macOS／iOS 缺发布与运行验收。[APK 入口](../crates/me-cli/src/android_build.rs) · [Android 宿主](../crates/me-android-player/src/lib.rs) · [三端回执](test-records/task_e07fc2c2.md) |
 
 ## 在网页中运行工程
@@ -300,7 +300,7 @@ cargo install wasm-bindgen-cli --version 0.2.130 --locked
 Windows 下先执行 `cargo build --locked --target-dir target -p me-editor -p me-cli`，再用 `.\start-fast.bat --project demos\godot-tps-demo` 打开工程。`start-dev.bat` 只构建编辑器。直接运行独立的 `me-editor.exe` 时，将匹配的 `me-cli.exe` 放在它旁边。
 
 1. 保存要发布的场景。按 `Ctrl+Shift+B` 打开 `File → Build Settings...`，确认首个启用项是启动场景。
-2. 选择 `WebAssembly (WebGPU)`。发布正式版本时关闭 `Development Build (debug WebAssembly)`，勾选 `Single JS`。
+2. 选择 `WebAssembly (WebGPU)`。发布正式版本时关闭 `Development Build (debug WebAssembly)`，勾选 `Single JS`，并可按需点击 `Preset` 切换引擎功能裁剪档位（默认 `Auto`，可选 `Full` / `3D Lite` / `2D Lite` / `Minimal`）。
 3. 默认在游戏工程的父目录下创建新目录。需要更改时，先点 `Choose Folder` 选择工程外的已有目录。
 4. 点 `Build Player` 开始打包。成功后取 `<name>-web-wasm-<id>/Player/game.js`。查看日志时打开与 `Player/` 同级的 `build.log`。
 
@@ -314,10 +314,17 @@ Windows 下先执行 `cargo build --locked --target-dir target -p me-editor -p m
 [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
 $OutputEncoding = [Console]::OutputEncoding
 cargo build --locked --target-dir target -p me-cli
-.\target\debug\me-cli.exe build demos\godot-tps-demo --target web-wasm --release --single-js --out .\dist\game.js
+# 1) 工程打包（支持 --preset auto 自动按场景/脚本/资源裁剪未用模块）
+.\target\debug\me-cli.exe build demos\godot-tps-demo --target web-wasm --preset auto --release --single-js --out .\dist\game.js
+# 2) 纯渲染核心单文件 JS（零 ECS 业务/物理/UI/字体/脚本依赖）
+.\target\debug\me-cli.exe build-engine --target web-wasm --preset render-core --release --single-js --out .\dist\render-core.js
+# 3) 按功能细粒度定制纯引擎包（示例：2D 引擎不带字体光栅栈）
+.\target\debug\me-cli.exe build-engine --target web-wasm --preset game-2d --without font --release --single-js --out .\dist\engine-2d.js
 ```
 
-输出路径须位于游戏工程外。CLI 会创建缺少的父目录。单文件扩展名为 `.js` 或 `.mjs`。已有同名文件时，CLI 只更新校验通过的旧包。需要目录包时，去掉 `--single-js` 并将输出改为 `--out .\dist\web`。使用新目录、空目录或已有有效 Web 包的目录。可用 `--scene` 指定工程内的启动场景。
+输出路径须位于游戏工程外。CLI 会创建缺少的父目录。单文件扩展名为 `.js` 或 `.mjs`。已有同名文件时，CLI 只更新校验通过的旧包。需要目录包时，去掉 `--single-js` 并将输出改为 `--out .\dist\web`。使用新目录、空目录或已有有效 Web 包的目录。可用 `--scene` 指定工程内的启动场景，用 `--opt-level z|s` 选择 `[profile.wasm-release]` / `[profile.wasm-release-s]`，用 `--wasm-opt auto|Oz|Os|O2|O3|off` 控制 Binaryen 优化（`auto` 仅在减小 Gzip 传输体积时保留优化结果）。
+
+纯渲染核心单文件 `render-core.js` 导出 `createRenderCore(canvas)` 与 `WebRenderCore`，可脱离工程清单直接驱动 3D PBR 渲染与像素回读。
 
 ### 接入页面
 

@@ -2,6 +2,43 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+<a id="web-size-optimization"></a>
+
+## 2026-12-28　Web 体积优化、模块化裁剪与场景导入器分离
+
+`hub_32826711`。基线 `6bf5bccf`，优化提交范围 `dddcecc8..4ad41c6d`。证据位于本机 `tmp/docs-artifacts/hub_32826711/web-size-optimization-20261228/`（基线对照位于 `tmp/docs-artifacts/hub_32826711/web-module-size-20261228/`）。
+
+| 提交 | 主题 | 验证结果 |
+| --- | --- | --- |
+| `dddcecc8` | 迁出旧场景兼容至 `me-scene-importer`，新版编辑器加载自动转 `v96` | `check-arch` 0 错；`me-scene` 381/381、`me-scene-importer` 431/431、`me-editor scene_document` 14/14、`me-cli package_scenes` 1/1。完整版原始 Wasm 27.15→22.06 MiB，HTTP Gzip 8.49→6.96 MiB。 |
+| `7d9f027c` | `[profile.wasm-release]`、`wasm-opt` 管线与 WGSL 静态数据去重 | `me-render` WGSL 校验通过；`opt-level = "z"` + `lto = "fat"` + `codegen-units = 1` + `panic = "abort"` 使原始 Wasm 降至 14.85 MiB，HTTP Gzip 降至 4.56 MiB。实测 `wasm-opt -Oz` 使原始 Wasm 降至 12.13 MiB 但 Gzip 增至 4.93 MiB，`auto` 策略改为仅在 Gzip 变小时保留。 |
+| `64212ed6` | 配置预编译为 `MEBIN01\0` 二进制，Web 移除 `ron`/`kira`/`cpal`/`symphonia`/`gltf`/`zip`/`winit`/`me-agent`/探针 | `cargo tree` 9 类目标依赖全部 0 命中；`me-platform` 13/13、`me-asset` 121/121、`me-scene` 343/343、`me-cli web_build` 35/35；Edge 159 `verify-web-single-js.mjs --scrollbar-probe` 通过。完整版 HTTP Gzip 降至 3.78 MiB。 |
+| `709c7ca9` | 引擎模块化裁剪、`me-web-render-core`、自动裁剪分析器、`me-cli build-engine` 与编辑器 Preset 开关 | `check-arch` 28 crate 0 错；`me-gpu` 0 命中 `me-asset`，`me-render --no-default-features` 0 命中重依赖，`me-web-render-core` 0 命中 19 类非渲染依赖；`me-physics` 212/212、`me-web-render-core` 3/3、`me-cli web_build` 42/42、`me-editor player_build` 20/20。 |
+| `2e25e2cf`..`4ad41c6d` | `me-base::sort` Wasm 排序泛型与 `me-ui-bridge` 闭包收敛、`me-ui-bridge` 单测适配、`engine_only` 导出兼容 | `me-base sort` 5/5、`me-ui` 106/106、`me-ui-bridge` 225/225（串行）、`me-cli engine_only` 2/2。完整版原始 Wasm 再降 388 KiB 至 10.99 MiB，HTTP Gzip 降至 3.75 MiB。 |
+
+**纯引擎多档位与 Three.js r185 对照（`tiers_report.json`、`game2d_variants.json`）**
+
+| 档位 / 引擎 | 原始 Wasm / JS | Wasm Gzip6 | Wasm Brotli5 | 单文件 JS | HTTP Gzip6 | 目标与相对基线 |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| 基线完整版（`6bf5bccf`） | 27.15 MiB | 8.44 MiB | — | 11.33 MiB | 8.49 MiB | 基线 |
+| 优化后完整版（`full`） | 10.99 MiB | 3.68 MiB | 3.07 MiB | 5.06 MiB | 3.75 MiB | 达标（≤5 MiB，−55.9%） |
+| 优化后完整版（`full --wasm-opt Oz`） | 9.03 MiB | 3.89 MiB | 3.38 MiB | 5.34 MiB | 3.96 MiB | 原始 Wasm −66.7% |
+| 轻量 3D（`game-3d`） | 5.67 MiB | 1.85 MiB | 1.59 MiB | 2.59 MiB | 1.90 MiB | 达标（≤3 MiB，−77.7%） |
+| 2D 含 UI+字体（`game-2d`） | 9.48 MiB | 3.18 MiB | 2.68 MiB | 4.38 MiB | 3.23 MiB | 含 `cosmic-text`/`harfrust` |
+| 2D 含 UI 无字体栈（`game-2d --without font`） | 6.96 MiB | 2.27 MiB | 1.95 MiB | 3.16 MiB | 2.32 MiB | 较 `game-2d` 省 956 KiB Gzip |
+| 轻量 2D 无 UI（`game-2d --without ui,font`） | 5.79 MiB | 1.89 MiB | 1.62 MiB | 2.64 MiB | 1.93 MiB | 达标（≤2 MiB，−77.3%） |
+| UI 无字体栈（`--features ui,script,image-png`） | 4.87 MiB | 1.54 MiB | 1.32 MiB | 2.17 MiB | 1.58 MiB | −81.4% |
+| 静态场景查看器（`minimal-scene`） | 3.11 MiB | 0.98 MiB | 0.84 MiB | 1.40 MiB | 1.00 MiB | −88.2% |
+| 纯渲染核心（`render-core`） | 1.25 MiB | 438 KiB | 395 KiB | 671 KiB | 460 KiB | 达标（≤1 MiB，−94.7%） |
+| 纯渲染核心（`render-core --wasm-opt Oz`） | 1.06 MiB | 463 KiB | 417 KiB | 705 KiB | 486 KiB | 原始 Wasm −96.1% |
+| Three.js r185 WebGPU（对照） | 1.00 MiB | — | — | 1.00 MiB | 281 KiB | 官方参考基线 |
+
+**真实工程自动裁剪与 Edge 159 默认 WebGPU 验收**
+
+- `assets/canvas-scrollbar --preset auto`：自动识别 `["ui"]`；单文件整包 1.86 MiB（纯引擎 HTTP Gzip 1.35 MiB）；`verify-web-single-js.mjs --scrollbar-probe` 通过（首帧冷启 `boot_ms` 600.7 ms，120 帧推进 55.3 ms，0 GPU 错误，见 `auto_canvas_scrollbar_smoke/receipt.json`）。
+- `demos/godot-tps-demo --preset auto`：自动识别 `["animation","audio","font","image-png","physics-3d","script","ui","vfx"]`（自动裁掉 `physics-2d`/`navigation`/`image-jpeg`/`image-webp`/`image-hdr`）；纯引擎 HTTP Gzip 3.08 MiB（较基线 −63.7%）；`verify-web-single-js.mjs` 通过（0 GPU 错误，见 `auto_godot_tps_demo_smoke/receipt.json`）。
+- `render-core` 单文件模块（671 KiB）：`verify_render_core.mjs` 在无头 Edge 159 WebGPU 实测通过（冷启 198.8 ms，30 帧中位 0.2 ms / P95 0.4 ms，读回 122 种 5-bit 光照色彩与 6,238 个亮像素，`destroy()` 正常，见 `render_core_smoke.json`）。
+
 <a id="performance-web"></a>
 
 ## 2026-12-28　编辑器、运行时性能和 Web 单文件发布
