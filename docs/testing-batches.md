@@ -16,7 +16,9 @@
 | `709c7ca9` | 引擎模块化裁剪、`me-web-render-core`、自动裁剪分析器、`me-cli build-engine` 与编辑器 Preset 开关 | `check-arch` 28 crate 0 错；`me-gpu` 0 命中 `me-asset`，`me-render --no-default-features` 0 命中重依赖，`me-web-render-core` 0 命中 19 类非渲染依赖；`me-physics` 212/212、`me-web-render-core` 3/3、`me-cli web_build` 42/42、`me-editor player_build` 20/20。 |
 | `2e25e2cf`..`4ad41c6d` | `me-base::sort` Wasm 排序泛型与 `me-ui-bridge` 闭包收敛、`me-ui-bridge` 单测适配、`engine_only` 导出兼容 | `me-base sort` 5/5、`me-ui` 106/106、`me-ui-bridge` 225/225（串行）、`me-cli engine_only` 2/2。完整版原始 Wasm 再降 388 KiB 至 10.99 MiB，HTTP Gzip 降至 3.75 MiB。 |
 
-**纯引擎多档位与 Three.js r185 对照（`tiers_report.json`、`game2d_variants.json`）**
+**纯引擎多档位与 Three.js r185 对照**
+
+浏览器字体与发布压缩复测见下方 `browser-font/size-report.json`。其余档位保留前次 `tiers_report.json` 和 `game2d_variants.json` 的结果。
 
 | 档位 / 引擎 | 原始 Wasm / JS | Wasm Gzip6 | Wasm Brotli5 | 单文件 JS | HTTP Gzip6 | 目标与相对基线 |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
@@ -24,14 +26,24 @@
 | 优化后完整版（`full`） | 10.99 MiB | 3.68 MiB | 3.07 MiB | 5.06 MiB | 3.75 MiB | 达标（≤5 MiB，−55.9%） |
 | 优化后完整版（`full --wasm-opt Oz`） | 9.03 MiB | 3.89 MiB | 3.38 MiB | 5.34 MiB | 3.96 MiB | 原始 Wasm −66.7% |
 | 轻量 3D（`game-3d`） | 5.67 MiB | 1.85 MiB | 1.59 MiB | 2.59 MiB | 1.90 MiB | 达标（≤3 MiB，−77.7%） |
-| 2D 含 UI+字体（`game-2d`） | 9.48 MiB | 3.18 MiB | 2.68 MiB | 4.38 MiB | 3.23 MiB | 含 `cosmic-text`/`harfrust` |
-| 2D 含 UI 无字体栈（`game-2d --without font`） | 6.96 MiB | 2.27 MiB | 1.95 MiB | 3.16 MiB | 2.32 MiB | 较 `game-2d` 省 956 KiB Gzip |
+| 2D 含 UI 和浏览器字体（`game-2d`） | 7.18 MiB | 2.35 MiB | 2.02 MiB | 3.09 MiB | **2.26 MiB** | 较原 2D 含字体版 −29.98% |
+| 原 2D 含 UI 和字体（`game-2d`） | 9.48 MiB | 3.18 MiB | 2.68 MiB | 4.38 MiB | 3.23 MiB | 含 `cosmic-text`/`harfrust` |
+| 2D 含 UI 无字体栈（`game-2d --without font`） | 6.96 MiB | 2.27 MiB | 1.95 MiB | 3.16 MiB | 2.32 MiB | 较原 2D 含字体版省 956 KiB Gzip |
 | 轻量 2D 无 UI（`game-2d --without ui,font`） | 5.79 MiB | 1.89 MiB | 1.62 MiB | 2.64 MiB | 1.93 MiB | 达标（≤2 MiB，−77.3%） |
 | UI 无字体栈（`--features ui,script,image-png`） | 4.87 MiB | 1.54 MiB | 1.32 MiB | 2.17 MiB | 1.58 MiB | −81.4% |
 | 静态场景查看器（`minimal-scene`） | 3.11 MiB | 0.98 MiB | 0.84 MiB | 1.40 MiB | 1.00 MiB | −88.2% |
 | 纯渲染核心（`render-core`） | 1.25 MiB | 438 KiB | 395 KiB | 671 KiB | 460 KiB | 达标（≤1 MiB，−94.7%） |
 | 纯渲染核心（`render-core --wasm-opt Oz`） | 1.06 MiB | 463 KiB | 417 KiB | 705 KiB | 486 KiB | 原始 Wasm −96.1% |
 | Three.js r185 WebGPU（对照） | 1.00 MiB | — | — | 1.00 MiB | 281 KiB | 官方参考基线 |
+
+**浏览器文字与单文件发布复测**
+
+`hub_32826711`，基线 `844be0d2`，实现 `adbe5c42`、回归脚本 `9f145e63`、发布压缩 `fa0aeda9`。本机证据位于 `tmp/docs-artifacts/hub_32826711/browser-font/`，下列命令退出码均为 0。
+
+- 纯引擎参数 `build-engine --target web-wasm --preset game-2d --release --opt-level z --wasm-opt off --single-js`。`measure.mjs` 用 Node 26 在本地压缩单文件模拟 HTTP Gzip 6。上一版 3,391,250 B，切换浏览器字体后 2,520,638 B（省 850.21 KiB），内嵌 Wasm 改用 libdeflate 后 2,374,549 B（再省 142.67 KiB）。同版本加 `--features font-assets` 为 3,196,082 B。两种纯引擎均通过重复初始化。浏览器版纯引擎、工程单 JS 和目录包的 Wasm 逐字节一致，见 `size-report.json`。
+- Windows Edge 159 执行 `scripts/verify-webgpu-browser-font.py verify --extended`。`game-2d` 与 `auto`（仅 `font,ui`）各通过 OffscreenCanvas 和强制 DOM Canvas 2D 两条路径。中文、英文、阿拉伯文、Emoji、长词换行、富文本、清空和数字更新均通过。每个包两条路径的 11 组 GPU 读回逐字节一致。静止三帧测量和栅格化次数不增加，数字更新复用已有纹理。见 `runs/edge-{final,auto}/` 中的 `receipt.json` 与 `pixel-match.json`。
+- `verify-web-single-js.mjs` 在 Edge 159 通过工程单文件的首次加载、双实例、重新挂载、异常场景、取消和自适应尺寸检查。浏览器只请求一次 HTML 和一次 JS，推进 120 帧未报告 GPU 错误，见 `runs/edge-single-final/receipt.json`。
+- `canvas-font-assets` 自动保留工程字体，开启 `png-capture` 后通过两档分辨率和四项资源故障注入（6/6），见 `runs/edge-compat-png/receipt.json`。`me-ui --lib text::` 44 通过、0 失败、1 个性能探针忽略。`me-cli web_build` 45 通过。Wasm 端 `game-2d`、`ui,font-assets` 和单独 `ui` 编译通过。常规 `game-2d` 依赖树无 `cosmic-text`、`harfrust`、`swash`、`ttf-parser`。见 `build-logs/`。Firefox、Safari、移动端和不同系统字体环境待验。
 
 **真实工程自动裁剪与 Edge 159 默认 WebGPU 验收**
 
