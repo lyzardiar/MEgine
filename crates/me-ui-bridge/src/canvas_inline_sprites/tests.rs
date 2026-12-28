@@ -6,7 +6,8 @@ use me_gpu::{GlyphAtlas, GpuDevice, OrderedPrimitive, OrderedQuad, wgpu};
 use me_platform::MouseButton::Left;
 use me_project::ProjectFontSettings;
 use me_render::{CanvasDraw, ExtractedScene};
-use me_scene::{CanvasGroup, ContentFitMode, ContentSizeFitter, RectTransform, UiImage, UiInputField, UiMask, format::{load_scene_ron, restore_scene_snapshot}};
+use me_scene::{CanvasGroup, ContentFitMode, ContentSizeFitter, RectTransform, UiImage, UiInputField, UiMask, format::restore_scene_snapshot};
+use me_scene_importer::load_scene_ron;
 use me_ui::{TextEngine, UiRect};
 use std::{fs, sync::{Arc, atomic::{AtomicU64, Ordering}}};
 

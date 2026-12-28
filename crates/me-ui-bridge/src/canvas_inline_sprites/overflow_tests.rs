@@ -229,7 +229,8 @@ fn text_overflow_to06_projected_clip_and_image_mask_use_the_same_geometry() {
     use me_base::Quat;
     use me_ecs::LocalTransform;
     use me_render::RenderPlugin;
-    use me_scene::{CanvasRenderMode, RuntimeCanvasCameraBinding, load_scene_ron, restore_scene_snapshot};
+    use me_scene::{CanvasRenderMode, RuntimeCanvasCameraBinding, restore_scene_snapshot};
+    use me_scene_importer::load_scene_ron;
 
     let mut h = harness();
     let mut app = App::new();

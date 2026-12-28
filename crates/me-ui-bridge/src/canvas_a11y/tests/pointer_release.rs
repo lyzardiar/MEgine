@@ -41,7 +41,7 @@ fn sr05_frozen_pointer_and_gamepad_replays() {
             let project = root.join(case);
             let script = project.join(format!("{track}.ron"));
             let replay: PlayerReplay = ron::from_str(&std::fs::read_to_string(&script).unwrap()).unwrap();
-            let scene = me_scene::load_scene_ron(&project.join("assets/canvas-screen-reader/scenes/Dynamic.mscene.ron")).unwrap();
+            let scene = me_scene_importer::load_scene_ron(&project.join("assets/canvas-screen-reader/scenes/Dynamic.mscene.ron")).unwrap();
             let mut world = World::new();
             let ids = me_scene::format::try_restore_scene_snapshot(&mut world, &scene).unwrap();
             begin_play_session(&mut world, ScriptSessionOptions::editor(&project, None).with_adapter(me_scene::SceneScriptHost)).unwrap();

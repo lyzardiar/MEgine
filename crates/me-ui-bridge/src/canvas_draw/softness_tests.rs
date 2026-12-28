@@ -157,7 +157,8 @@ fn rect_mask_softness_rotated_mask_uses_canvas_aabb() {
 fn rect_mask_softness_orthographic_world_keeps_right_edge_half_open() {
     use me_app::{App, CorePlugin};
     use me_render::RenderPlugin;
-    use me_scene::{load_scene_ron, restore_scene_snapshot};
+    use me_scene::restore_scene_snapshot;
+    use me_scene_importer::load_scene_ron;
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(RenderPlugin);
     let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/canvas-rect-mask-softness/assets/scenes/world-x.mscene.ron");

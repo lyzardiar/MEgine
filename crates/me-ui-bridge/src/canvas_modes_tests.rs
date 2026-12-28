@@ -6,7 +6,8 @@ use me_gpu::{GlyphAtlas, GpuDevice, GpuDeviceConfig, OrderedPrimitive, wgpu};
 use me_platform::MouseButton::Left;
 use me_render::{Camera3D, CameraProjection, CanvasDraw, ExtractedScene, PixelPerfectCamera2D, RenderPlugin, SceneRenderer};
 use me_render::{FrameDebugCaptureInput, FrameDebugTarget};
-use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, load_scene_ron, restore_scene_snapshot};
+use me_scene::{CanvasRenderMode, CanvasScaleMode, CanvasScaler, RectTransform, RuntimeCanvasCameraBinding, UiButton, UiCanvas, UiImage, UiText, restore_scene_snapshot};
+use me_scene_importer::load_scene_ron;
 use me_ui::{TextEngine, UiRect};
 use std::{collections::HashMap, path::Path};
 

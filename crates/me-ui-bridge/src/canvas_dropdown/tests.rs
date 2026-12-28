@@ -319,7 +319,8 @@ fn dropdown_image_fill_draw_and_hit_use_the_same_plane_in_all_render_modes() {
     use me_app::{App, CorePlugin};
     use me_base::{ImageFillConfig, ImageFillMethod};
     use me_render::{ExtractedScene, RenderPlugin};
-    use me_scene::{CanvasRenderMode, load_scene_ron, restore_scene_snapshot};
+    use me_scene::{CanvasRenderMode, restore_scene_snapshot};
+    use me_scene_importer::load_scene_ron;
     use std::path::Path;
 
     let mut app = App::new();

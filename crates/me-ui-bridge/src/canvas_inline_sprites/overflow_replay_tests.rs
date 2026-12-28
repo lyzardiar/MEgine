@@ -23,7 +23,7 @@ fn text_overflow_replays_frozen_parent_matrix() {
             let replay_path = matrix.join(format!("{case}.ron"));
             let scene_path = project.join(format!("assets/scenes/{case}.mscene.ron"));
             let mut world = World::new();
-            let ids = restore_scene_snapshot(&mut world, &load_scene_ron(&scene_path).unwrap());
+            let ids = restore_scene_snapshot(&mut world, &me_scene_importer::load_scene_ron(&scene_path).unwrap());
             world.insert_resource(h.fonts.clone());
             world.init_resource::<CanvasRuntime>();
             world.resource_scope(|world, mut runtime: me_ecs::Mut<CanvasRuntime>| runtime.begin_play(world));

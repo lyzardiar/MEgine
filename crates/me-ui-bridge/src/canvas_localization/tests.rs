@@ -153,7 +153,7 @@ fn localization_fixture_wraps_parameter_edit_on_same_frame() {
     let fonts = me_asset::FontAssetIndex::scan(&project).unwrap();
     let settings = me_project::ProjectFontSettings::load(&project).unwrap();
     world.insert_resource(crate::CanvasFontAssets::new(Arc::new(fonts), settings, &gpu, &mut atlas));
-    let scene = me_scene::load_scene_ron(&project.join("assets/scenes/Main.mscene.ron")).unwrap();
+    let scene = me_scene_importer::load_scene_ron(&project.join("assets/scenes/Main.mscene.ron")).unwrap();
     me_scene::format::restore_scene_snapshot(&mut world, &scene);
     let quest = world.query::<(Entity, &SceneName)>().iter(&world).find(|(_, name)| name.0 == "Content").unwrap().0;
     let mut runtime = CanvasRuntime::default();

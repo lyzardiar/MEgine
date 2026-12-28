@@ -231,6 +231,11 @@ fn production_fa_first_layout_uses_one_vfs_font_publication() {
     ];
     let mount = Arc::new(MemoryMount::new());
     for (path, bytes) in entries { mount.insert(path, bytes.to_vec()).unwrap(); }
+    let cooked_scene = me_scene::format::encode_scene_bin(
+        &me_scene_importer::decode_scene_ron(std::str::from_utf8(entries[0].1).unwrap()).unwrap(),
+    ).unwrap();
+    let scene_bin = "assets/scenes/Main.mscene.bin";
+    mount.insert(scene_bin, cooked_scene).unwrap();
     let mut vfs = Vfs::default();
     vfs.mount(0, mount);
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
@@ -243,7 +248,7 @@ fn production_fa_first_layout_uses_one_vfs_font_publication() {
     let face = |guid, face_index| me_ui::CanvasFontFaceKey { guid, face_index };
     for (width, height) in [(1280, 720), (1024, 768)] {
         let mut world = World::new();
-        let ids = me_scene::restore_scene_from_vfs(&mut world, &vfs, SCENE).unwrap();
+        let ids = me_scene::restore_scene_from_vfs(&mut world, &vfs, scene_bin).unwrap();
         world.insert_resource(fonts.clone());
         let mut runtime = CanvasRuntime::default();
         runtime.begin_play(&mut world);
