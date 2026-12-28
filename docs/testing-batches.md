@@ -2,6 +2,23 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+<a id="editor-code-chat"></a>
+
+## 2026-12-28　原生代码编辑器与 Copilot
+
+`hub_32826711`，基线 `572e5cf3`，代码范围 `dae2c0c2` 至 `8141d271`。本机证据位于 `tmp/docs-artifacts/hub_32826711/editor-code/`。以下统计按测试名称去重。
+
+| 范围 | 验证结果 | 证据文件 |
+| --- | --- | --- |
+| `dae2c0c2`、`3ff29ba5` 桌面模型接入 | `me-agent` 4/4。回环 HTTP 服务核验请求、凭据隔离、禁止重定向、大小上限和取消。 | `qa-agent-final.log` |
+| `8141d271` Code 与 AI Chat | `me-editor` 首轮 95/95，受影响范围最终复测 45/45，合计 100 个不同用例通过。覆盖 Unicode、IME、CRLF、密集替换和撤销、磁盘冲突、脚本入口、退出确认、SDK 补全、选区审阅、过期提案和模型单行建议。模型联调用本机回环服务，实际点击 Suggest、Send，分别用 Esc、Tab、Ctrl+Z 取消、接受和撤销。 | `qa-editor-tests.log`、`qa-editor-final.log` |
+| Windows x64 Debug 和原生离屏 | RX 6800 XT、Vulkan。构建成功。1440×900 与 1024×700 的补全和审阅共 4 张截图通过目视检查。窄窗补全向上展开，差异按页显示。两次审阅前后脚本哈希一致。 | `qa-review-build.log`、`qa-capture-results.log`、`qa-review-results.log` |
+| 架构与差异 | `python scripts/check-arch.py` 检查 28 个 crate，0 错误，126 条文件长度提醒。提交钩子检查 162 个资产及 sidecar，0 错误。 | `architecture-final.log`、`commit-editor.log` |
+
+复测使用 `cargo test --locked --offline -p me-agent --lib code_chat::tests` 和 `cargo test --locked --offline -p me-editor --bin me-editor -- code_editor:: agent_panel:: state::agent:: scene_leave::tests asset_db::file_actions:: inspector_components::code_preview:: script_debug_ui::tests::typed_script_creation_respects_existing_sdk_and_unavailable_project_directory`。
+
+待批次覆盖真实模型服务与鉴权、Windows 前台输入法和系统剪贴板、跨平台窗口交互。未执行全工作区回归。
+
 <a id="web-size-optimization"></a>
 
 ## 2026-12-28　Web 体积优化、模块化裁剪与场景导入器分离
