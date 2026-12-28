@@ -1,8 +1,63 @@
 use super::{Document, EDITOR, EditorState, LINE, STATUS, TABS, TOOLS, cell, hex, ic, icon_button, kit, mark, pk, strip, text};
-use crate::code_editor::assistant::Change;
-use me_ui::{FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
+use crate::code_editor::{assistant::Change, buffer};
+use me_ui::{FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const RED: [f32; 4] = hex(0xF48782);
+
+fn actions(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, icons: bool, change: &Change, hunk: Option<usize>) {
+    let inline = hunk.is_some();
+    let all = !inline && change.diff.hunks.len() > 1;
+    for (action, label, glyph, primary) in [("Apply", "Accept", ic::CHECK, true), ("Reject", "Reject", ic::UNDO_2, false)] {
+        let id = match hunk {
+            Some(i) => format!("CodeHunk{action}_{}_{i}", change.id),
+            None => format!("CodeReview{action}_{}", change.id),
+        };
+        let title = if all { format!("{label} All") } else { label.to_owned() };
+        let enabled = !state.agent_busy() && (!primary || !state.is_playing);
+        let button = kit::text_btn(tree, state, &id, icons.then_some(glyph), &title, false, if inline { LINE } else { 23.0 }, true, primary && enabled, if enabled { pk::HI } else { pk::DIM });
+        let node = tree.get_mut(button).unwrap();
+        node.accessible_label = Some(match hunk {
+            Some(i) => format!("{label} change {} in {}", i + 1, change.target.relative),
+            None => format!("{label} all changes in {}", change.target.relative),
+        });
+        if !enabled { node.kind = WidgetKind::Panel; }
+        tree.add_child(parent, button);
+    }
+}
+
+// Source and gutter are transparent to hits. Keep one target per visible hunk,
+// including the blank space between its buttons.
+fn hunk_controls(tree: &mut UiTree, body: UiNodeId, state: &EditorState, change: &Change, top: usize, [gutter, width, height]: [f32; 3]) -> Option<(usize, usize)> {
+    let diff = &change.diff;
+    let end = diff.rows.len().min(top + (height / LINE).ceil() as usize);
+    let mut reserved = None;
+    let mut row = top;
+    while row < end {
+        let Some(index) = diff.hunk_at(row) else { row += 1; continue };
+        let start = row;
+        while row < end && (diff.rows[row].old.is_none() || diff.rows[row].new.is_none()) { row += 1; }
+        let y = (start - top) as f32 * LINE;
+        let h = ((row - start) as f32 * LINE).min(height - y);
+        let key = format!("{}_{index}", change.id);
+        text::region(tree, body, &format!("CodeHunk_{key}"), [0.0, y, gutter + width, h], pk::CLEAR, false);
+        if !matches!(state.hovered.split_once('_'), Some(("CodeHunk" | "CodeHunkApply" | "CodeHunkReject" | "CodeHunkTools", id)) if id == key) { continue; }
+
+        // Prefer free space within the block. Reserve the button area even when every line is long.
+        let icons = width >= 310.0;
+        let tools_w = kit::text_btn_width("Accept", icons, false) + kit::text_btn_width("Reject", icons, false) + 3.0;
+        let cells = ((width - tools_w - 14.0) / cell()).max(0.0) as usize;
+        let line = (start..row).find(|&i| (i - top + 1) as f32 * LINE <= height && buffer::width(&diff.rows[i].text) <= change.left + cells).unwrap_or(start);
+        let x = (gutter + width - tools_w - 4.0).max(0.0);
+        let y = ((line - top) as f32 * LINE).min((height - LINE).max(0.0));
+        let tools = tree.spawn(format!("CodeHunkTools_{key}"), WidgetKind::Panel, UiStyle {
+            absolute_pos: Some([x, y]), width: Some(tools_w), height: Some(LINE), direction: FlexDir::Row, gap: 3.0, overlay: true, ..Default::default()
+        });
+        tree.add_child(body, tools);
+        actions(tree, tools, state, icons, change, Some(index));
+        reserved = Some((line, cells));
+    }
+    reserved
+}
 
 pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change: &Change, doc: &Document, w: f32, h: f32) {
     let diff = &change.diff;
@@ -22,13 +77,7 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change
             tree.add_child(tools, button);
         }
     }
-    for (action, title, glyph, primary) in [("Apply", "Accept", ic::CHECK, true), ("Reject", "Reject", ic::UNDO_2, false)] {
-        let id = format!("CodeReview{action}_{}", change.id);
-        let enabled = !state.agent_busy() && (!primary || !state.is_playing);
-        let button = kit::text_btn(tree, state, &id, (w >= 435.0).then_some(glyph), title, false, 23.0, true, primary && enabled, if enabled { pk::HI } else { pk::DIM });
-        if !enabled { tree.get_mut(button).unwrap().kind = WidgetKind::Panel; }
-        tree.add_child(tools, button);
-    }
+    actions(tree, tools, state, w >= 480.0, change, None);
     let close = icon_button(tree, state, "CodeReviewClose", ic::X, "Close review (Esc)", 22.0, false, pk::MUTED);
     tree.add_child(tools, close);
     tree.add_child(root, tools);
@@ -51,6 +100,7 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change
     tree.add_child(root, body);
     let gutter_node = text::region(tree, body, "CodeReviewGutter", [0.0, 0.0, gutter, height], hex(0x29292A), true);
     let source = text::region(tree, body, "CodeReviewSource", [gutter, 0.0, width, height], EDITOR, true);
+    let reserved = hunk_controls(tree, body, state, change, top, [gutter, width, height]);
     for (i, row) in diff.rows.iter().enumerate().skip(top).take(visible + 1) {
         let y = (i - top) as f32 * LINE;
         let (sign, fg, bg) = match (row.old, row.new) {
@@ -71,7 +121,8 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, change
         let trimmed = row.text.trim_end_matches([' ', '\t']);
         let mut shown = trimmed.to_owned();
         for ch in row.text[trimmed.len()..].chars() { shown.push(if ch == '\t' { '→' } else { '·' }); }
-        text::draw_review(tree, source, i, y, change.left..change.left + columns, &shown, &doc.ext);
+        let cells = reserved.filter(|(row, _)| *row == i).map_or(columns, |(_, cells)| cells);
+        text::draw_review(tree, source, i, y, change.left..change.left + cells, &shown, &doc.ext);
     }
     text::scrollbar(tree, body, state, w, height, top, visible, count);
     let bar = strip(tree, "CodeReviewStatus", STATUS, 8.0);

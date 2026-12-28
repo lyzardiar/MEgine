@@ -2,7 +2,7 @@
 use super::{CONTEXT_LIMIT, EditorState, Snapshot, diff::Diff, editing};
 use crate::code_editor::{buffer, open, show};
 use unicode_segmentation::UnicodeSegmentation;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::{ops::Range, sync::atomic::{AtomicU64, Ordering}};
 
 pub(crate) struct Change {
     pub(crate) id: String,
@@ -18,6 +18,10 @@ pub(crate) struct Change {
 impl Change {
     pub(super) fn new(state: &EditorState, target: &Snapshot, replacement: String) -> Option<Self> {
         if replacement == target.source || replacement.contains('\0') || replacement.len() > CONTEXT_LIMIT { return None; }
+        Self::build(state, target, replacement)
+    }
+
+    fn build(state: &EditorState, target: &Snapshot, replacement: String) -> Option<Self> {
         // Complete partial lines locally. Context outside the selection stays off the wire.
         let buffer = &state.code.docs[target.index(state).ok()?].buffer;
         let start = buffer.row_at(target.range.start).saturating_sub(3);
@@ -34,6 +38,30 @@ impl Change {
         let mut change = Self { id, target: target.clone(), replacement, diff, top: 0, left: 0, hunk: 0, columns };
         change.focus_hunk(state.code.viewport.get());
         Some(change)
+    }
+
+    // Unchanged lines separate adjacent hunks. Cut at the end of their text, before
+    // the line break, so an insertion/deletion at EOF also owns its separator.
+    fn ranges(&self, index: usize, first_line: usize) -> (Range<usize>, Range<usize>) {
+        let start = self.diff.hunks[index];
+        let end = self.diff.rows[start..].iter().position(|r| r.old.is_some() && r.new.is_some()).map(|n| start + n);
+        let previous = start.checked_sub(1).map(|i| &self.diff.rows[i]);
+        let next = end.map(|i| &self.diff.rows[i]);
+        let span = |text: &str, before: Option<usize>, after: Option<usize>| {
+            let boundary = |line: usize| {
+                if line < first_line { return 0; }
+                let Some((end, _)) = text.match_indices('\n').nth(line - first_line) else { return text.len() };
+                end - usize::from(text[..end].ends_with('\r'))
+            };
+            before.map_or(0, boundary)..after.map_or(text.len(), boundary)
+        };
+        let mut old = span(&self.target.source, previous.and_then(|r| r.old), next.and_then(|r| r.old));
+        let mut new = span(&self.replacement, previous.and_then(|r| r.new), next.and_then(|r| r.new));
+        if let Some(line) = next && self.target.source[old.clone()].ends_with(&line.text) && self.replacement[new.clone()].ends_with(&line.text) {
+            old.end -= line.text.len();
+            new.end -= line.text.len();
+        }
+        (old, new)
     }
 
     pub(in crate::code_editor) fn scroll(&mut self, rows: isize, cols: isize, (height, width): (usize, usize)) {
@@ -86,30 +114,64 @@ fn reveal(state: &mut EditorState, id: &str) {
 }
 
 pub(in crate::code_editor) fn decide(state: &mut EditorState, id: &str, accept: bool) {
-    if state.agent_busy() { return; }
+    resolve(state, id, None, accept);
+}
+
+pub(in crate::code_editor) fn decide_hunk(state: &mut EditorState, id: &str, hunk: usize, accept: bool) {
+    if state.code.review.as_deref() == Some(id) { resolve(state, id, Some(hunk), accept); }
+}
+
+fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool) {
+    if state.agent_busy() || accept && (state.is_playing || !editing(state.agent.sessions.active().mode)) { return; }
     let Some(pos) = state.agent_ui.code.changes.iter().position(|c| c.id == id) else { return };
-    if accept {
-        if state.is_playing || !editing(state.agent.sessions.active().mode) { return; }
-        let change = &state.agent_ui.code.changes[pos];
-        let target = &change.target;
+    let change = &state.agent_ui.code.changes[pos];
+    if hunk.is_some_and(|i| i >= change.diff.hunks.len()) { return; }
+    let partial = hunk.filter(|_| change.diff.hunks.len() > 1);
+    if accept || partial.is_some() {
+        let mut target = change.target.clone();
         let index = match target.index(state) {
             Ok(index) => index,
             Err(error) => { state.agent_ui.status = error; return; }
         };
-        if change.replacement.len() > state.code.docs[index].room() + target.range.len() {
-            state.agent_ui.status = crate::code_editor::file::TOO_LARGE.into();
+        let doc = &mut state.code.docs[index];
+        let (old, new) = match partial {
+            Some(i) => change.ranges(i, doc.buffer.row_at(target.range.start) + 1),
+            None => (0..target.source.len(), 0..change.replacement.len()),
+        };
+        let mut remaining = change.replacement.clone();
+        if accept {
+            if new.len() > doc.room() + old.len() {
+                state.agent_ui.status = crate::code_editor::file::TOO_LARGE.into();
+                return;
+            }
+            let start = target.range.start;
+            doc.buffer.replace_range(start + old.start..start + old.end, &remaining[new.clone()]);
+            if partial.is_some() {
+                target.source.replace_range(old, &remaining[new]);
+                target.range.end = start + target.source.len();
+                target.revision = doc.buffer.revision;
+                target.digest = blake3::hash(doc.buffer.text.as_bytes());
+                state.code.reveal();
+            }
+        } else {
+            remaining.replace_range(new, &target.source[old]);
+        }
+        // Rebase both sides and issue a fresh ID so an old click cannot act on a shifted block.
+        if let Some(i) = partial && let Some(mut next) = Change::build(state, &target, remaining) {
+            next.hunk = i.min(next.diff.hunks.len() - 1);
+            next.focus_hunk(state.code.viewport.get());
+            state.code.review = Some(next.id.clone());
+            state.agent_ui.code.changes[pos] = next;
+            state.agent_ui.status.clear();
             return;
         }
-        let b = &mut state.code.docs[index].buffer;
-        b.set(target.range.start, false);
-        b.set(target.range.end, true);
-        b.insert(&change.replacement);
-        state.code.activate(index);
-        state.code.reveal();
-        show(state);
-    } else if state.code.review.as_deref() == Some(id) {
-        state.code.review = None;
+        if accept {
+            state.code.activate(index);
+            state.code.reveal();
+            show(state);
+        }
     }
+    if state.code.review.as_deref() == Some(id) { state.code.review = None; }
     state.agent_ui.code.changes.remove(pos);
     state.agent_ui.history_page = 0;
     state.agent_ui.status = if accept { "Accepted in Code · Ctrl+Z to undo" } else { "Change rejected." }.into();

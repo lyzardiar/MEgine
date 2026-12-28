@@ -12,6 +12,12 @@ pub(crate) struct Row {
 }
 
 impl Diff {
+    pub(in crate::code_editor) fn hunk_at(&self, row: usize) -> Option<usize> {
+        let line = self.rows.get(row)?;
+        if line.old.is_some() && line.new.is_some() { return None; }
+        self.hunks.partition_point(|&start| start <= row).checked_sub(1)
+    }
+
     pub(super) fn between(before: &str, after: &str, start_line: usize) -> Self {
         let before: Vec<_> = before.lines().collect();
         let after: Vec<_> = after.lines().collect();

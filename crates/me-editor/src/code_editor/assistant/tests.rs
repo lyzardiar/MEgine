@@ -273,3 +273,75 @@ fn editing_while_a_reply_is_in_flight_keeps_the_user_buffer() {
     assert!(state.agent_ui.status.contains("Code changed"));
     assert_eq!(state.code.docs[0].buffer.text, "manual");
 }
+
+fn review_edits(state: &mut EditorState, replacement: &str) -> String {
+    attach(state);
+    let id = propose(state, replacement);
+    assert!(action(state, &format!("AgentCodeOpen_{id}")));
+    id
+}
+
+#[test]
+fn hunk_decisions_rebase_a_crlf_selection_and_undo_each_accept_separately() {
+    let before = "// head\r\nlet 旧 = 1;\r\nkeep();\r\nremove();\r\nstay();\r\nend(旧);\r\n// tail";
+    let (_stage, mut state, path) = editor(before);
+    select(&mut state, "旧 = 1;\r\nkeep();\r\nremove();\r\nstay();\r\nend(旧");
+    let id = review_edits(&mut state, "新 = 1;\r\ninsert();\r\nkeep();\r\nstay();\r\nend(新");
+    assert_eq!(current(&state).unwrap().diff.hunks.len(), 3);
+    decide_hunk(&mut state, &id, 0, true);
+    let first = before.replace("旧 = 1;", "新 = 1;\r\ninsert();");
+    assert_eq!(state.code.docs[0].buffer.text, first);
+    let next = current(&state).unwrap();
+    assert_eq!((next.diff.added, next.diff.removed), (1, 2));
+    let second = next.id.clone();
+    decide_hunk(&mut state, &id, 0, true);
+    decide_hunk(&mut state, &second, 2, false);
+    assert_eq!(current(&state).unwrap().id, second);
+    decide_hunk(&mut state, &second, 0, false);
+    assert_eq!(state.code.docs[0].buffer.text, first);
+    let last = current(&state).unwrap().id.clone();
+    decide(&mut state, &last, true);
+    assert!(current(&state).is_none());
+    let buffer = &mut state.code.docs[0].buffer;
+    assert_eq!(buffer.text, first.replace("end(旧)", "end(新)"));
+    buffer.undo();
+    assert_eq!(buffer.text, first);
+    buffer.undo();
+    assert_eq!(buffer.text, before);
+    assert_eq!(fs::read_to_string(path).unwrap(), before);
+}
+
+#[test]
+fn accepting_one_sided_hunks_preserves_the_last_line_and_does_not_resurrect_rejections() {
+    for (before, after, partial) in [
+        ("first\nkeep\nlast", "FIRST\nkeep", "first\nkeep"),
+        ("first\nkeep", "FIRST\nkeep\nlast", "first\nkeep\nlast"),
+        ("first\nkeep\nlast\n", "FIRST\nkeep\n", "first\nkeep\n"),
+        ("first\nkeep\n", "FIRST\nkeep\nlast\n", "first\nkeep\nlast\n"),
+    ] {
+        let (_stage, mut state, _) = editor(before);
+        let id = review_edits(&mut state, after);
+        decide_hunk(&mut state, &id, 1, true);
+        assert_eq!(state.code.docs[0].buffer.text, partial);
+        let last = current(&state).unwrap().id.clone();
+        decide(&mut state, &last, false);
+        assert_eq!(state.code.docs[0].buffer.text, partial);
+        assert!(state.agent_ui.code.changes.is_empty());
+    }
+}
+
+#[test]
+fn block_actions_do_not_override_play_mode_or_a_newer_buffer() {
+    let before = "a\nkeep\nb";
+    let (_stage, mut state, _) = editor(before);
+    let id = review_edits(&mut state, "A\nkeep\nB");
+    state.is_playing = true;
+    decide_hunk(&mut state, &id, 1, true);
+    assert_eq!(state.code.docs[0].buffer.text, before);
+    state.is_playing = false;
+    state.code.docs[0].buffer.insert("manual ");
+    decide_hunk(&mut state, &id, 0, true);
+    assert_eq!(state.code.docs[0].buffer.text, format!("manual {before}"));
+    assert_eq!(current(&state).unwrap().id, id);
+    assert!(state.agent_ui.status.contains("Code changed"));
+}

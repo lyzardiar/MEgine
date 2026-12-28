@@ -71,6 +71,7 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
     if state.code.review.is_some() {
         let size = state.code.viewport.get();
         let page = size.0.max(1) as isize;
+        if state.hovered.starts_with("CodeHunk") { state.hovered.clear(); }
         if key == Some(Escape) || ctrl && key == Some(KeyW) { state.code.review = None; }
         else if ctrl && key == Some(Tab) { state.code.cycle(shift); }
         else if let Some(change) = assistant::current_mut(state) {
@@ -194,7 +195,11 @@ pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32
     if !name.starts_with("Code") || !state.dock.is_tab_active("code_editor") { return false; }
     if state.code.review.is_some() && !name.starts_with("CodeTab") {
         let size = state.code.viewport.get();
-        if let Some(id) = name.strip_prefix("CodeReviewApply_").or_else(|| name.strip_prefix("CodeReviewReject_")) {
+        if let Some(key) = name.strip_prefix("CodeHunkApply_").or_else(|| name.strip_prefix("CodeHunkReject_")) {
+            if let Some((id, i)) = key.split_once('_') && let Ok(index) = i.parse() {
+                assistant::decide_hunk(state, id, index, name.starts_with("CodeHunkApply_"));
+            }
+        } else if let Some(id) = name.strip_prefix("CodeReviewApply_").or_else(|| name.strip_prefix("CodeReviewReject_")) {
             if state.code.review.as_deref() == Some(id) { assistant::decide(state, id, name.starts_with("CodeReviewApply_")); }
         } else if name == "CodeReviewClose" { state.code.review = None; }
         else if name == "CodeScroll" {
@@ -297,10 +302,14 @@ pub(crate) fn release(state: &mut EditorState) { state.code.drag = None; }
 pub(crate) fn wheel(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], dx: f32, dy: f32, shift: bool) -> bool {
     if state.open_menu != OpenMenu::None || state.code.docs.is_empty() || !state.dock.is_tab_active("code_editor") { return false; }
     if state.code.review.is_some() {
-        if !find_named_rect(tree, "CodeReviewBody").is_some_and(|r| r.contains(x, y)) { return false; }
+        let Some(body) = find_named_rect(tree, "CodeReviewBody").filter(|r| r.contains(x, y)) else { return false };
         let size = state.code.viewport.get();
         if let Some(change) = assistant::current_mut(state) {
             change.scroll(if shift { 0 } else { (-dy * 3.0).round() as isize }, (-(dx + if shift { dy } else { 0.0 }) * 5.0).round() as isize, size);
+            if !shift && dy != 0.0 && !find_named_rect(tree, "CodeScroll").is_some_and(|r| r.contains(x, y)) {
+                let row = change.top + ((y - body.y) / panel::LINE) as usize;
+                state.hovered = change.diff.hunk_at(row).map_or_else(|| "CodeReviewBody".into(), |i| format!("CodeHunk_{}_{i}", change.id));
+            }
         }
         return true;
     }

@@ -246,6 +246,78 @@ fn copilot_reviews_each_attached_file_in_code_and_applies_only_the_accepted_edit
 }
 
 #[test]
+fn copilot_hunk_controls_follow_hover_and_apply_only_the_chosen_change() {
+    let mut editor = Editor::new();
+    let before = "const first = 1;\nconst shared = 0;\nconst second = 2;\n";
+    let partial = "const first = 1;\nconst shared = 0;\nconst second = 20;\n";
+    let path = editor.open("hunks.ts", before);
+    editor.key(KeyCode::KeyI, CTRL);
+    let answer = "```ts\nconst first = 10;\nconst shared = 0;\nconst second = 20;\n```";
+    model_reply(&mut editor, "AgentFix", answer);
+    assert_eq!(editor.state.agent_ui.code.changes.len(), 1, "{}", editor.state.agent_ui.status);
+    let id = editor.state.agent_ui.code.changes[0].id.clone();
+    editor.click(&format!("AgentCodeOpen_{id}"));
+
+    let second = format!("CodeHunk_{id}_1");
+    let apply_second = format!("CodeHunkApply_{id}_1");
+    let reject_second = format!("CodeHunkReject_{id}_1");
+    let first_apply = format!("CodeHunkApply_{id}_0");
+    let find = crate::workspace::find_rect;
+    let move_cursor = |editor: &mut Editor, tree: &me_ui::UiTree, x, y| {
+        let hovered = crate::controls_ctx::hover_name(tree, x, y);
+        editor.controls.handle_cursor_moved_with_hover(x, y, Some(tree), Some(&hovered), &mut editor.state, &mut editor.app);
+        editor.state.hovered = hovered;
+    };
+    let tree = editor.tree();
+    assert!(find(&tree, &format!("CodeReviewApply_{id}")).is_some());
+    assert!(find(&tree, &format!("CodeReviewReject_{id}")).is_some());
+    assert!(find(&tree, &apply_second).is_none() && find(&tree, &reject_second).is_none());
+    let hot_zone = find(&tree, &second).expect("missing second hunk");
+    let x = hot_zone.x + hot_zone.width * 0.25;
+    let row_center = |tree: &me_ui::UiTree, name: &str| {
+        let rect = find(tree, name).unwrap_or_else(|| panic!("missing {name}"));
+        rect.y + rect.height * 0.5
+    };
+    let unchanged_y = row_center(&tree, "CodeReviewNumber_2_0");
+    for line in ["CodeReviewNumber_3_0", "CodeReviewNumber_4_1"] {
+        let tree = editor.tree();
+        move_cursor(&mut editor, &tree, x, row_center(&tree, line));
+        assert_eq!(editor.state.hovered, second);
+        let tree = editor.tree();
+        assert!(find(&tree, &apply_second).is_some() && find(&tree, &reject_second).is_some());
+        assert!(find(&tree, &first_apply).is_none());
+    }
+    let tree = editor.tree();
+    let button = find(&tree, &apply_second).unwrap();
+    move_cursor(&mut editor, &tree, button.x + button.width * 0.5, button.y + button.height * 0.5);
+    assert_eq!(editor.state.hovered, apply_second);
+    let tree = editor.tree();
+    assert!(find(&tree, &apply_second).is_some() && find(&tree, &reject_second).is_some());
+    move_cursor(&mut editor, &tree, x, unchanged_y);
+    let tree = editor.tree();
+    assert!(find(&tree, &apply_second).is_none() && find(&tree, &reject_second).is_none());
+
+    move_cursor(&mut editor, &tree, x, row_center(&tree, "CodeReviewNumber_4_1"));
+    editor.click(&apply_second);
+    assert_eq!(editor.document().buffer.text, partial);
+    assert_eq!(editor.state.agent_ui.code.changes.len(), 1);
+    let remaining = editor.state.agent_ui.code.changes[0].id.clone();
+    assert_ne!(remaining, id);
+    assert_eq!(editor.state.agent_ui.code.changes[0].diff.hunks.len(), 1);
+    let tree = editor.tree();
+    let hot_zone = find(&tree, &format!("CodeHunk_{remaining}_0")).expect("missing remaining hunk");
+    move_cursor(&mut editor, &tree, hot_zone.x + hot_zone.width * 0.25, hot_zone.y + hot_zone.height * 0.5);
+    editor.click(&format!("CodeHunkReject_{remaining}_0"));
+    assert!(editor.state.agent_ui.code.changes.is_empty());
+    assert_eq!(editor.document().buffer.text, partial);
+    assert_eq!(fs::read_to_string(&path).unwrap(), before);
+    editor.key(KeyCode::KeyZ, CTRL);
+    assert_eq!(editor.document().buffer.text, before);
+    assert!(!editor.document().dirty());
+    assert_eq!(fs::read_to_string(path).unwrap(), before);
+}
+
+#[test]
 fn snippet_and_paste_respect_crlf_and_the_size_limit() {
     let mut editor = Editor::new();
     editor.open("hooks.ts", "export default {\r\n  onUp\r\n};");

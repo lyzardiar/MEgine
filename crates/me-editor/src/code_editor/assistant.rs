@@ -6,7 +6,7 @@ mod prompt;
 mod review;
 mod suggest;
 pub(crate) use review::Change;
-pub(super) use review::{current, current_mut, decide};
+pub(super) use review::{current, current_mut, decide, decide_hunk};
 pub(crate) use prompt::insert_prompt;
 pub(super) use prompt::prompt_key;
 #[cfg(test)]

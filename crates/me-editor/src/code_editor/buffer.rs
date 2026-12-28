@@ -222,7 +222,10 @@ impl Buffer {
     }
 
     pub fn insert(&mut self, text: &str) {
-        let range = self.selection();
+        self.replace_range(self.selection(), text);
+    }
+
+    pub(super) fn replace_range(&mut self, range: Range<usize>, text: &str) {
         let after = Selection::at(range.start + text.len());
         self.replace(range, text, after);
     }
