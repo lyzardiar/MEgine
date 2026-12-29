@@ -46,11 +46,13 @@ pub(super) fn check(project: &Project, files: &Inventory, scenes: &mut [(PathBuf
                 record(index.and_then(|index| index.resolve(*guid, path).map_err(|error| error.to_string()))
                     .map_err(|error| context("AudioSource", error)), issues);
             }
-            let static_mesh = entity.static_mesh_3d.iter().map(|mesh| (mesh.model_guid, &mesh.model_path));
-            let skinned_mesh = entity.skinned_mesh_3d.iter().map(|mesh| (mesh.model_guid, &mesh.model_path));
-            for (guid, path) in static_mesh.chain(skinned_mesh).filter(|(guid, path)| guid.is_some() || !path.is_empty()) {
+            let static_mesh = entity.static_mesh_3d.iter().map(|mesh| ("Model", mesh.model_guid, &mesh.model_path));
+            let skinned_mesh = entity.skinned_mesh_3d.iter().map(|mesh| ("Model", mesh.model_guid, &mesh.model_path));
+            let particle_mesh = entity.particle_system_3d.as_ref().and(entity.particle_modules_3d.as_ref())
+                .map(|modules| ("3D particle mesh", modules.mesh_guid.filter(|guid| !guid.is_zero()), &modules.mesh_path));
+            for (field, guid, path) in static_mesh.chain(skinned_mesh).chain(particle_mesh).filter(|(_, guid, path)| guid.is_some() || !path.is_empty()) {
                 let index = models.get_or_insert_with(|| ModelAssetIndex::scan(root)).as_ref().map_err(ToString::to_string);
-                record(index.and_then(|index| index.resolve(guid, path)).map_err(|error| context("Model", error)), issues);
+                record(index.and_then(|index| index.resolve(guid, path)).map_err(|error| context(field, error)), issues);
             }
             if let Some(image) = entity.ui_raw_image.as_ref().filter(|image| !image.texture.is_empty()) {
                 let index = textures.get_or_insert_with(|| ColorTextureIndex::scan(root)).as_ref().map_err(ToString::to_string);

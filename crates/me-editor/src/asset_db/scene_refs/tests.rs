@@ -150,6 +150,15 @@ fn audio_sprite_and_model_targets_resolve_their_importer_guid_without_name_match
     })).id();
     assert_eq!(search(&state, &app, &model), [Hit { entity: skinned_owner, fields: vec!["Skinned mesh".into()] }]);
     assert_ne!(skinned_owner, skinned_decoy);
+
+    app.world.despawn(skinned_owner);
+    let particle_owner = app.world.spawn((LocalTransform::IDENTITY, me_vfx::ParticleSystem3D::default(), me_vfx::SerializedParticleModules3D {
+        mesh_guid: Some(model_guid), mesh_path: "assets/moved/hero.glb".into(), ..Default::default()
+    })).id();
+    app.world.spawn((LocalTransform::IDENTITY, me_vfx::ParticleSystem3D::default(), me_vfx::SerializedParticleModules3D {
+        mesh_guid: Some(AssetGuid::from_hash(b"different particle mesh")), mesh_path: "assets/models/hero.glb".into(), ..Default::default()
+    }));
+    assert_eq!(search(&state, &app, &model), [Hit { entity: particle_owner, fields: vec!["3D particle mesh".into()] }]);
 }
 
 #[test]

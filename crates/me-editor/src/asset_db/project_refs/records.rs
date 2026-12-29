@@ -58,6 +58,9 @@ fn visit_geometry(record: &EntityRecord, emit: &mut impl FnMut(&str, Option<Asse
     if let Some(mesh) = &record.skinned_mesh_3d {
         emit("Skinned mesh", mesh.model_guid, &mesh.model_path, 0);
     }
+    if let Some(modules) = record.particle_system_3d.as_ref().and(record.particle_modules_3d.as_ref()) {
+        emit("3D particle mesh", modules.mesh_guid, &modules.mesh_path, 0);
+    }
     if let Some(maps) = &record.mesh_textures {
         for (label, map) in [("Albedo", &maps.base), ("Normal map", &maps.normal)] {
             if let Some(texture) = map {

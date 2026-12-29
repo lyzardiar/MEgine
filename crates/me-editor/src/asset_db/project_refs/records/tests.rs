@@ -41,6 +41,8 @@ fn saved_record_models_materials_audio_prefabs_and_scripts_keep_authored_identit
     "#);
     let guid = AssetGuid([3; 16]);
     owner.audio_source.as_mut().unwrap().clip = me_audio::AudioClipRef::Asset { guid, path: String::new() };
+    owner.particle_system_3d = Some(Default::default());
+    owner.particle_modules_3d = Some(me_vfx::SerializedParticleModules3D { mesh_guid: Some(guid), mesh_path: "old-particle.glb".into(), ..Default::default() });
     owner.mesh_textures.as_mut().unwrap().base.as_mut().unwrap().guid = Some(guid);
     owner.collider_2d.as_mut().unwrap().material = Some(guid);
     owner.tilemap_collider_2d.as_mut().unwrap().material = Some(AssetGuid::ZERO);
@@ -49,7 +51,7 @@ fn saved_record_models_materials_audio_prefabs_and_scripts_keep_authored_identit
     let mut expected = vec![
         edge("Prefab source", None, "unit.prefab.ron", 0), edge("Script #3", None, "unit.js", 0),
         edge("Script #3.loot", None, "loot.prefab.ron", 0), edge("Static mesh", None, "crate.glb", 0),
-        edge("Skinned mesh", None, "hero.glb", 0), edge("Albedo", Some(guid), "old-albedo.png", 0),
+        edge("Skinned mesh", None, "hero.glb", 0), edge("3D particle mesh", Some(guid), "old-particle.glb", 0), edge("Albedo", Some(guid), "old-albedo.png", 0),
         edge("Normal map", None, "normal.png", 0), edge("Collider 2D material", Some(guid), "old-ice.pmat2d.ron", 0),
         edge("Tilemap Collider 2D material", None, "dirt.pmat2d.ron", 0),
         edge("Collider 3D material", None, "rock.pmat.ron", 0), edge("Audio clip", Some(guid), "", 0),

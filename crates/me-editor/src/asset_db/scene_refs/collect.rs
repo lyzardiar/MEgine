@@ -85,6 +85,9 @@ pub(super) fn visit(state: &EditorState, app: &App, entity: Entity, mut emit: im
     if let Some(skin) = world.get::<me_render::SkinnedMesh3D>(entity) {
         emit("Skinned mesh", skin.model_guid, &skin.model_path, 0);
     }
+    if world.get::<me_vfx::ParticleSystem3D>(entity).is_some() && let Some(modules) = world.get::<me_vfx::SerializedParticleModules3D>(entity) {
+        emit("3D particle mesh", modules.mesh_guid.filter(|guid| !guid.is_zero()), &modules.mesh_path, 0);
+    }
     if let Some(mesh) = world.get::<me_render::MeshRenderer>(entity) {
         // A skinned mesh's runtime slot can be recycled. Its authored model reference wins.
         if world.get::<me_render::SkinnedMesh3D>(entity).is_none()

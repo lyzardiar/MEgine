@@ -83,6 +83,7 @@ impl ModelAssetIndex {
                 _ => Err(format!("duplicate model {guid:?}: {}", paths.join(", "))),
             };
         }
+        if hint.is_empty() && let Some(guid) = guid { return Err(format!("cannot resolve model GUID {guid}")); }
         let hint = if self.mounted {
             normalize_virtual_path(hint).map_err(|error| error.to_string())?
         } else {
@@ -123,7 +124,9 @@ mod tests {
         assert_eq!(index.resolve(Some(guid), "").unwrap().relative, "Models/Hero.GLB");
         assert_eq!(index.resolve(Some(guid), "old.glb").unwrap().relative, "Models/Hero.GLB");
         assert_eq!(index.resolve(None, r"assets\Models\Hero.GLB").unwrap().guid, Some(guid));
-        assert!(index.resolve(Some(AssetGuid::from_bytes([1; 16])), "Models/Hero.GLB").is_err());
+        let missing = AssetGuid::from_bytes([1; 16]);
+        assert!(index.resolve(Some(missing), "Models/Hero.GLB").is_err());
+        assert_eq!(index.resolve(Some(missing), "").unwrap_err(), format!("cannot resolve model GUID {missing}"));
         mount.insert("Models/Other.glb", vec![2]).unwrap();
         mount.insert("Models/Other.glb.meta", sidecar).unwrap();
         paths.push("Models/Other.glb".into());

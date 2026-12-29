@@ -55,6 +55,42 @@ fn validate_checks_typescript_imports_and_asset_metadata_without_evaluation() {
 }
 
 #[test]
+fn missing_particle_mesh_guid_is_reported_by_validate_and_exports() {
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    let model = "assets/particles.gltf";
+    let meta = AssetMeta::for_path(model, ImporterKind::GltfMesh);
+    fs::write(root.join(ENTRY), "export {};").unwrap();
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    let entity = &mut scene.entities[0];
+    entity.particle_system_3d = Some(Default::default());
+    entity.particle_modules_3d.insert(Default::default()).mesh_guid = Some(meta.guid);
+    me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+
+    let expected = format!("cannot resolve model GUID {}", meta.guid);
+    let mut issues = Vec::new();
+    validate(&project, &mut issues);
+    assert!(issues.iter().any(|issue| issue.contains("Subject") && issue.contains("3D particle mesh") && issue.contains(&expected)), "{issues:?}");
+
+    let output = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let mixer = crate::audio_mixer_pack::AudioMixerPack::preflight(root).unwrap();
+    let desktop = crate::build_cmd::build_project(root, &output.path().join("desktop"), mixer).err().expect("missing desktop particle mesh");
+    let desktop = String::from(desktop);
+    assert!(desktop.contains("NativeModelPreflightFailed") && desktop.contains("Subject") && desktop.contains(&expected), "{desktop}");
+    let web = crate::web_build::run(&[root.to_string_lossy().into_owned(), "--target".into(), "web-wasm".into(), "--out".into(),
+        output.path().join("web").to_string_lossy().into_owned()]).unwrap_err();
+    assert_eq!(web.code, "StaticMeshPreflightFailed", "{web}");
+    let web = web.to_string();
+    assert!(web.contains("Subject") && web.contains(&expected), "{web}");
+
+    fs::write(root.join(model), br#"{"asset":{"version":"2.0"}}"#).unwrap();
+    meta.write(&root.join(model)).unwrap();
+    issues.clear();
+    validate(&project, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+}
+
+#[test]
 fn headless_test_runs_frames_and_propagates_script_faults() {
     let (_folder, project) = fixture();
     let script = project.root.join(ENTRY);
