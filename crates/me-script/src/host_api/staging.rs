@@ -298,6 +298,7 @@ impl Snapshot {
 }
 
 pub(crate) enum StagedOp {
+    Mail(crate::mailbox::Command),
     EmitParticles2D(Entity, me_vfx::ParticleScriptEmitTarget2D, u32),
     ParticlePlayback3D(Entity, me_vfx::ParticlePlayback3D),
     ResizeRenderTexture(crate::RenderTextureIdentifier, [u32; 2]),
@@ -343,7 +344,7 @@ impl StagedOp {
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
-            Self::Audio(_) => None,
+            Self::Audio(_) | Self::Mail(_) => None,
             #[cfg(not(target_arch = "wasm32"))]
             Self::RuntimeEntity(_) => None,
             #[cfg(target_arch = "wasm32")]
@@ -354,6 +355,9 @@ impl StagedOp {
 
     pub(super) fn commit(self, world: &mut World, adapter: &dyn ScriptHostAdapter, snapshot: Option<&mut EntitySnapshot>, layout_changed: Option<&mut bool>) -> bool {
         match self {
+            Self::Mail(command) => {
+                if let Some(mut mailbox) = world.get_resource_mut::<crate::mailbox::Mailbox>() { mailbox.commit(command); }
+            }
             Self::EmitParticles2D(entity, target, count) => adapter.commit_particle_emit_2d(world, entity, target, count),
             Self::ParticlePlayback3D(entity, command) => me_vfx::queue_particle_playback_3d(world, entity, command),
             Self::MoveSibling(_) => unreachable!("sibling moves update the host snapshot and Canvas layout together"),
@@ -533,6 +537,7 @@ pub(crate) struct Invocation {
     pub(super) staged_web_one_shots: usize,
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
+    pub(super) mail_slot: Option<crate::lifecycle::SlotKey>,
     pub(crate) snapshot: Rc<Snapshot>,
     canvas_coordinates: Option<ScriptCanvasCoordinates>,
     pub(crate) ops: Vec<StagedOp>,
@@ -814,7 +819,7 @@ impl HostBridge {
             staged_session: None,
             #[cfg(target_arch = "wasm32")]
             staged_web_one_shots: 0,
-            token, entity, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
+            token, entity, mail_slot: None, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
             #[cfg(not(target_arch = "wasm32"))]
             virtual_list_keys: HashMap::new(),
             actions: super::actions::ActionTransaction::default(),
@@ -903,6 +908,10 @@ impl HostBridge {
         }
         if outcome.active_changed || invalidate_snapshot { self.invalidate_snapshot(); }
         outcome
+    }
+
+    pub(crate) fn set_mail_slot(&mut self, key: crate::lifecycle::SlotKey) {
+        if let Some(invocation) = self.current.borrow_mut().as_mut() { invocation.mail_slot = Some(key); }
     }
 
     pub fn finish(&self) -> Invocation {

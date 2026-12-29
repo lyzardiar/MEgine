@@ -676,7 +676,28 @@ export interface ScriptGlobalHostApi extends ScriptHostApi {
   stopParticles3D(target: EntityId): ParticlePlaybackResult3D;
 }
 
+/** Bounded JSON data copied across script domains. The UTF-8 encoding can use up to 4096 bytes, 128 values and depth 8. */
+export type ScriptMessageData = null | boolean | number | string | readonly ScriptMessageData[] | { readonly [key: string]: ScriptMessageData };
+
+export interface ScriptEvent {
+  readonly source: EntityId;
+  readonly sourceSlotId: number;
+  readonly name: string;
+  readonly data: ScriptMessageData;
+}
+
+export interface ScriptTimerEvent {
+  readonly id: number;
+  readonly data: ScriptMessageData;
+}
+
 export interface ScriptContext extends ScriptHostApi {
+  /** Stage an event for a registered slot in this Play session. A successful callback publishes it for the next Update. Both slots must still be enabled at delivery. Names use 1–64 ASCII letters, digits, dots, underscores or hyphens. */
+  sendEvent(target: EntityId, slotId: number, name: string, data?: ScriptMessageData): boolean;
+  /** Stage a timer owned by this slot. Delay is 0–3600 simulated seconds and must be positive for a repeating timer. It fires before onUpdate, at most once per Update. Disabled or removed slots lose their timers. */
+  setTimer(delaySeconds: number, repeat?: boolean, data?: ScriptMessageData): number | null;
+  /** Stage cancellation of a timer owned by this slot. */
+  cancelTimer(id: number): boolean;
   /** Start or restart the callback entity's 3D emitter, or supply a target. */
   playParticles3D(target?: EntityId): ParticlePlaybackResult3D;
   /** Stop emission and clear live 3D particles on the next fixed step. */
@@ -769,6 +790,8 @@ interface BehaviourHooks {
   onStart?(ctx: ScriptContext): void;
   onFixedUpdate?(ctx: ScriptContext, fixedDt: number): void;
   onUpdate?(ctx: ScriptContext, dt: number): void;
+  onEvent?(ctx: ScriptContext, event: ScriptEvent): void;
+  onTimer?(ctx: ScriptContext, timer: ScriptTimerEvent): void;
   onCanvasClick?(ctx: ScriptContext, count: number): void;
   onCanvasLinkClick?(ctx: ScriptContext, linkId: string, spanIndex: number, count: number): void;
   onTriggerEnter2D?(ctx: ScriptContext, sensor: EntityId, other: EntityId): void;

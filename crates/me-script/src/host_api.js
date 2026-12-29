@@ -3,6 +3,57 @@
     const hasOwn = Object.hasOwn;
     const isArray = Array.isArray;
     const isInteger = Number.isInteger;
+    const stringifyJson = JSON.stringify;
+    const isFiniteNumber = Number.isFinite;
+    const charCodeAt = Function.call.bind(String.prototype.charCodeAt);
+    const keys = Object.keys;
+    const getOwn = Object.getOwnPropertyDescriptor;
+    const getProto = Object.getPrototypeOf;
+    const plainObject = Object.prototype;
+    const encodeMessage = (data = null) => {
+        let nodes = 0;
+        let result = "";
+        let bytes = 0;
+        const append = text => {
+            for (let i = 0; i < text.length; ++i) {
+                const code = charCodeAt(text, i);
+                bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : 3;
+                if (code >= 0xd800 && code <= 0xdbff) { bytes += 1; ++i; }
+            }
+            if (bytes > 4096) throw new RangeError("Script message exceeds 4096 bytes");
+            result += text;
+        };
+        const string = value => {
+            if (value.length > 4096) throw new RangeError("Script message exceeds 4096 bytes");
+            append(stringifyJson(value));
+        };
+        const visit = (value, depth) => {
+            if (++nodes > 128 || depth > 8) throw new RangeError("Script message has too many values or levels");
+            if (value === null || typeof value === "boolean" || isFiniteNumber(value)) { append(stringifyJson(value)); return; }
+            if (typeof value === "string") { string(value); return; }
+            if (typeof value !== "object") throw new TypeError("Script messages require JSON data");
+            const array = isArray(value);
+            if (!array) {
+                const proto = getProto(value);
+                if (proto !== plainObject && proto !== null) throw new TypeError("Script messages require plain objects");
+            }
+            const properties = array ? null : keys(value);
+            const length = array ? value.length : properties.length;
+            if (length > 128) throw new RangeError("Script message has too many values");
+            append(array ? "[" : "{");
+            for (let i = 0; i < length; ++i) {
+                if (i) append(",");
+                const key = array ? i : properties[i];
+                const property = getOwn(value, key);
+                if (!property || !hasOwn(property, "value")) throw new TypeError("Script messages require own data values");
+                if (!array) { string(key); append(":"); }
+                visit(property.value, depth + 1);
+            }
+            append(array ? "]" : "}");
+        };
+        visit(data, 0);
+        return result;
+    };
     const contactRequest = (target, options) => {
         const isRecord = value => value !== null && typeof value === "object" && !isArray(value);
         const u32 = value => isInteger(value) && value >= 0 && value <= 0xffffffff;
@@ -515,10 +566,14 @@
         context(token, entity, slotId, time) {
             return freeze({
                 ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
+                sendEvent: (target, slot, name, data) => call(token, "sendEvent", target, slot, [name, encodeMessage(data)]),
+                setTimer: (seconds, repeat = false, data) => call(token, "setTimer", seconds, repeat, encodeMessage(data)),
+                cancelTimer: id => call(token, "cancelTimer", id),
                 getSiblingIndex: (target) => call(token, "getSiblingIndex", target),
                 setSiblingIndex: (target, index) => call(token, "setSiblingIndex", target, index),
             });
         },
+        parseMessage: JSON.parse,
         ignorePromise(promise) { void promise.catch(() => {}); },
         freeze,
         hasOwn,

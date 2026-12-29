@@ -27,6 +27,8 @@ mod canvas_control_tests;
 mod typescript_tests;
 #[path = "behaviour_tests.rs"]
 mod behaviour_tests;
+#[path = "mailbox_tests.rs"]
+mod mailbox_tests;
 
 #[path = "sorting_group_tests.rs"]
 mod sorting_group_tests;

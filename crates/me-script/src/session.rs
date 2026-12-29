@@ -162,6 +162,7 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
     #[cfg(not(target_arch = "wasm32"))]
     next.vm.configure_loader(loader.clone());
     world.init_resource::<ScriptGameInput>();
+    world.init_resource::<crate::mailbox::Mailbox>();
     next.diagnostics.mapper = mapper.map(|mapper| {
         #[cfg(not(target_arch = "wasm32"))]
         if let Some(runtime) = &next.vm.script.debug {
@@ -253,6 +254,7 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     world.remove_resource::<crate::host_api::runtime_entities::RuntimeEntityQueue>();
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
+    world.remove_resource::<crate::mailbox::Mailbox>();
     world.remove_resource::<crate::canvas_sibling_order::CanvasSiblingOrderRevision>();
     let canvases: Vec<_> = world.query_filtered::<Entity, me_ecs::With<ScriptCanvasState>>().iter(world).collect();
     for canvas in canvases { world.entity_mut(canvas).remove::<ScriptCanvasState>(); }

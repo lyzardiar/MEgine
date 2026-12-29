@@ -24,6 +24,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
     let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        if super::mail::handles(&op) {
+            return super::mail::web(&current, &raycast_scope, token, &op, [target, value, notify]);
+        }
         if let Some(local) = super::point_velocity_space(&op) {
             let active = current.borrow().as_ref().filter(|invocation| token == 0 || invocation.token == token).map(|invocation| invocation.entity);
             let result = (|| {

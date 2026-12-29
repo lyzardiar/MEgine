@@ -282,6 +282,27 @@ impl QuickJsVm {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
                     SlotArgs::Lifecycle(_) => function.call((This(instance), arg))?,
+                    SlotArgs::Event(event) => {
+                        let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
+                        let parse: Function = bridge.get("parseMessage")?;
+                        let payload = Object::new(ctx.clone())?;
+                        let source: Value = freeze.call((entity_object(&ctx, event.source.key.0)?,))?;
+                        payload.set("source", source)?;
+                        payload.set("sourceSlotId", event.source.key.1)?;
+                        payload.set("name", event.name.as_str())?;
+                        payload.set("data", parse.call::<_, Value>((event.data.as_str(),))?)?;
+                        function.call((This(instance), arg, freeze.call::<_, Value>((payload,))?))?
+                    }
+                    SlotArgs::Timer(id, data) => {
+                        let bridge = self.script.bridge.as_ref().unwrap().clone().restore(&ctx)?;
+                        let freeze = self.script.freeze_fn.as_ref().unwrap().clone().restore(&ctx)?;
+                        let parse: Function = bridge.get("parseMessage")?;
+                        let payload = Object::new(ctx.clone())?;
+                        payload.set("id", id)?;
+                        payload.set("data", parse.call::<_, Value>((data,))?)?;
+                        function.call((This(instance), arg, freeze.call::<_, Value>((payload,))?))?
+                    }
                     SlotArgs::Click(count) => function.call((This(instance), arg, f64::from(count)))?,
                     SlotArgs::LinkClick { link_id, span_index, count, .. } => function.call((This(instance), arg, link_id, f64::from(span_index), f64::from(count)))?,
                     SlotArgs::Canvas(value) => call_canvas_value(&function, instance, arg, value)?,

@@ -106,6 +106,16 @@ impl WebJsVm {
                 SlotArgs::Lifecycle(Hook::Update) => { args.push(&callback.time.dt.into()); }
                 SlotArgs::Lifecycle(Hook::FixedUpdate) => { args.push(&callback.time.fixed_dt.into()); }
                 SlotArgs::Lifecycle(_) => {}
+                SlotArgs::Event(event) => {
+                    let source = self.freeze.call1(&self.bridge, &entity(event.source.key.0))?;
+                    let payload = object([("source", source), ("sourceSlotId", event.source.key.1.into()), ("name", event.name.as_str().into()),
+                        ("data", js_sys::JSON::parse(&event.data)?)])?;
+                    args.push(&self.freeze.call1(&self.bridge, &payload)?);
+                }
+                SlotArgs::Timer(id, data) => {
+                    let payload = object([("id", id.into()), ("data", js_sys::JSON::parse(data)?)])?;
+                    args.push(&self.freeze.call1(&self.bridge, &payload)?);
+                }
                 SlotArgs::Click(count) => { args.push(&count.into()); }
                 SlotArgs::LinkClick { link_id, span_index, count, .. } => { args.push(&link_id.into()); args.push(&span_index.into()); args.push(&count.into()); }
                 SlotArgs::Canvas(value) => push_canvas(&args, value),

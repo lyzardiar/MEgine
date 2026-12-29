@@ -37,6 +37,11 @@ impl HostBridge {
                 return flush()?.into_js(&ctx);
             }
             let op_str = op.as_str();
+            if super::mail::handles(op_str) {
+                if read_only.get() { return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation")); }
+                let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));
+                return super::mail::native(&ctx, &current, &raycast_scope, token, op_str, args);
+            }
             let virtual_list = if op_str.starts_with("virtualList.") { Some(&op_str[12..]) } else { None };
             let nav = virtual_list.is_none() && crate::navigation_api::handles(op_str);
             let write = if nav { crate::navigation_api::is_write(op_str) }

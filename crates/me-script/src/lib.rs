@@ -47,6 +47,7 @@ mod image_sprite;
 mod physics_2d;
 mod physics_3d;
 mod lifecycle;
+mod mailbox;
 #[cfg(not(target_arch = "wasm32"))]
 mod loader;
 #[cfg(target_arch = "wasm32")]

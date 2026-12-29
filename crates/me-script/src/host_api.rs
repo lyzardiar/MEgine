@@ -19,6 +19,7 @@ mod physics2d;
 pub use physics2d::ScriptOneWaySupport2D;
 mod particle_emit;
 mod actions;
+mod mail;
 pub(crate) mod runtime_entities;
 pub use runtime_entities::PreparedScriptPrefab;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
