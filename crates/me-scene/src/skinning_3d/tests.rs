@@ -72,6 +72,23 @@ fn binding(model: &ModelSource, time: f32) -> SkinnedMesh3D {
 fn pose(world: &World, entity: Entity) -> f32 { world.get::<SkinMatrices>(entity).unwrap().palette[0].cols[3][0] }
 
 #[test]
+fn skinning_3d_assembly_samples_an_attached_root_motion_component_without_moving_the_owner() {
+    let fixture = Fixture::new();
+    let model = fixture.model("Motion", 1.0);
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    let entity = app.world.spawn((LocalTransform::IDENTITY, binding(&model, 0.5), RootMotion3D::new(0))).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(pose(&app.world, entity), 0.0);
+    assert_eq!(app.world.get::<LocalTransform>(entity).unwrap().translation_vec(), Vec3::ZERO);
+    app.tick_fixed_once();
+    let expected = Vec3::X / 60.0;
+    assert!(app.world.get::<LocalTransform>(entity).unwrap().translation_vec().abs_diff_eq(expected, 1e-6));
+    assert_eq!(pose(&app.world, entity), 0.0);
+    assert!(!sync_skinning_3d(&mut app.world, &fixture.0, None));
+}
+
+#[test]
 fn skinning_3d_roundtrip_guid_relocation_and_independent_instances() {
     let fixture = Fixture::new();
     let model = fixture.model("Arm", 1.0);

@@ -1,7 +1,7 @@
 //! Scene-owned glTF resolution, rig assembly and per-instance playback.
 
 use bevy_ecs::{prelude::*, system::SystemState};
-use me_anim::{AnimationClip, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D};
+use me_anim::{AnimationClip, AnimationLayers3D, AnimatorController, AnimatorStateMachine, CurveInterpMode, Joint, JointChannel, JointPose, JointTrack, RootMotion3D, Skeleton, SkinBindPose3D, SkinMatrices, SkinMatrixGpu, SkinPlayback3D, TwoBoneIk3D};
 use me_asset::gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedSkin};
 #[cfg(feature = "gltf-import")]
 use me_asset::gltf_skin::{cached_cook_gltf_model, reimport_gltf_model};
@@ -414,7 +414,15 @@ impl Assets {
         let mut entity = world.entity_mut(entity);
         entity.insert((binding, mesh, assembly, SkinPlayback3D));
         entity.remove::<(Skeleton, SkinMatrices, AnimatorStateMachine, SkinBindPose3D)>();
-        if let Some((skeleton, matrices, animator, missing)) = runtime {
+        if let Some((skeleton, mut matrices, mut animator, missing)) = runtime {
+            if !missing {
+                let root = entity.get::<RootMotion3D>().copied();
+                let ik = entity.get::<TwoBoneIk3D>().copied();
+                let mut layers = entity.get_mut::<AnimationLayers3D>();
+                if root.is_some() || ik.is_some() || layers.is_some() {
+                    animator.sample_skin_with_modifiers(&skeleton, &mut matrices, layers.as_deref_mut(), root.as_ref(), ik.as_ref(), 0.0);
+                }
+            }
             entity.insert((skeleton, matrices, animator));
             if missing { entity.insert(SkinBindPose3D); }
         }

@@ -5,6 +5,7 @@ pub mod anim2d;
 pub mod clip;
 pub mod controller;
 pub mod ik2d;
+pub mod ik3d;
 pub mod skeleton;
 
 pub use me_base::JointPose2D;
@@ -16,11 +17,13 @@ pub use anim2d::{
     TrackValue2D, TransitionBlend2D, WrapMode2D, shortest_angle_delta_deg,
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
+pub use clip::{AnimationLayer3D, AnimationLayers3D, AvatarMask, RootMotion3D, RootMotionDelta};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ConditionOp, ParamCondition,
 };
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
+pub use ik3d::TwoBoneIk3D;
 
 use me_app::{App, Plugin, Stage, Time};
 use me_ecs::{DetectChangesMut, Entity, LocalTransform, Query, Res, SceneHierarchy, Without};
@@ -28,12 +31,22 @@ use me_ecs::{DetectChangesMut, Entity, LocalTransform, Query, Res, SceneHierarch
 pub fn update_animators_system(
     time: Res<Time>,
     hierarchy: SceneHierarchy,
-    mut q: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices), Without<SkinPlayback3D>>,
+    mut q: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>), Without<SkinPlayback3D>>,
 ) {
     let dt = time.delta_seconds;
     let mut rest = Vec::new();
-    for (entity, skeleton, mut animator, mut skin) in &mut q {
-        if !hierarchy.is_active(entity) { continue; }
+    for (entity, skeleton, mut animator, mut skin, mut layers, root, ik, transform) in &mut q {
+        if !hierarchy.is_active(entity) {
+            clip::publish_root_motion(root, None, RootMotionDelta::default());
+            continue;
+        }
+        if animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some()) {
+            let dt = f64::from(dt).max(0.0);
+            let (_, delta) = animator.update_skin_playback(dt, None, root.as_deref().and_then(|root| root.source(skeleton)));
+            animator.sample_skin_with_modifiers(skeleton, &mut skin, layers.as_deref_mut(), root.as_deref(), ik, dt);
+            clip::publish_root_motion(root, transform, delta);
+            continue;
+        }
         rest.clear();
         rest.extend(skeleton.joints.iter().map(|j| j.rest_pose));
         animator.advance(dt, skeleton.joints.len(), &rest);
@@ -98,6 +111,9 @@ impl Plugin for AnimPlugin {
         );
     }
 }
+
+#[cfg(test)]
+mod animation3d_tests;
 
 #[cfg(test)]
 mod skin_playback_tests;

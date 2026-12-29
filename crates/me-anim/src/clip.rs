@@ -6,9 +6,13 @@ use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
+mod avatar_mask;
+mod root_motion;
 mod skin_playback;
+pub use avatar_mask::{AnimationLayer3D, AnimationLayers3D, AvatarMask};
+pub use root_motion::{RootMotion3D, RootMotionDelta};
 pub use skin_playback::{SkinBindPose3D, SkinPlayback3D};
-pub(crate) use skin_playback::update_skin_playback_system;
+pub(crate) use skin_playback::{publish_root_motion, update_skin_playback_system};
 
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
@@ -147,6 +151,10 @@ impl AnimationClip {
             }
         }
     }
+
+    fn sample_joint(&self, joint: usize, time: f32, rest: JointPose) -> JointPose {
+        self.tracks.iter().filter(|track| track.joint_index == joint).fold(rest, |pose, track| track.sample_with_rest(time, pose))
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -168,6 +176,7 @@ pub struct AnimatorStateMachine {
     fade: Option<ActiveCrossFade>,
     pub sampled_poses: Vec<JointPose>,
     blend_scratch: Vec<JointPose>,
+    layer_scratch: Vec<JointPose>,
     skin: skin_playback::SkinPlayback,
 }
 

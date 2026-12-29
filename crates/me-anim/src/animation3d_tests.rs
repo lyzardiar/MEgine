@@ -1,0 +1,126 @@
+use super::*;
+use me_base::{Mat4, Quat, Vec3};
+use std::f32::consts::FRAC_PI_2;
+
+fn joint(name: &str, parent: Option<usize>, translation: Vec3) -> Joint {
+    Joint { name: name.into(), parent, inverse_bind_matrix: Mat4::IDENTITY, rest_pose: JointPose { translation, ..Default::default() } }
+}
+
+fn translations(index: usize, end: Vec3) -> JointTrack {
+    JointTrack::from_trs_channels(index, Some(JointChannel { mode: CurveInterpMode::Linear, keys: vec![(0.0, Vec3::ZERO), (1.0, end)] }), None, None)
+}
+
+fn vector_near(actual: Vec3, expected: Vec3) { assert!(actual.abs_diff_eq(expected, 1e-5), "{actual:?} != {expected:?}"); }
+
+#[test]
+fn animation3d_layers_mask_subtrees_blend_in_order_and_keep_unkeyed_channels() {
+    let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO), joint("torso", Some(0), Vec3::Y), joint("arm", Some(1), Vec3::X), joint("leg", Some(0), -Vec3::Y)] };
+    let upper = AvatarMask::from_subtrees(&skeleton, &[1, 100]);
+    let lower = upper.inverted(&skeleton);
+    assert_eq!(upper.weights, [0.0, 1.0, 1.0, 0.0]);
+    assert_eq!(lower.weights, [1.0, 0.0, 0.0, 1.0]);
+    let mut animator = AnimatorStateMachine::new("base");
+    let rotation = Quat::from_rotation_z(FRAC_PI_2);
+    animator.add_clip(AnimationClip { name: "base".into(), duration: 1.0, looping: true, tracks: vec![
+        JointTrack::from_poses(2, vec![0.0], vec![JointPose { translation: Vec3::X, rotation, scale: Vec3::splat(2.0) }]), translations(3, Vec3::X),
+    ] });
+    animator.add_clip(AnimationClip { name: "upper".into(), duration: 1.0, looping: true, tracks: vec![translations(2, Vec3::Y * 4.0), translations(3, Vec3::Y * 99.0)] });
+    animator.add_clip(AnimationClip { name: "lower".into(), duration: 1.0, looping: false, tracks: vec![translations(2, Vec3::Y * 99.0), translations(3, Vec3::Z * 6.0)] });
+    let mut top = AnimationLayer3D::new("upper", upper);
+    top.weight = 0.5;
+    let layers = AnimationLayers3D { layers: vec![top, AnimationLayer3D::new("lower", lower)] };
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = 0.5;
+    let entity = app.world.spawn((SkinPlayback3D, skeleton, animator, SkinMatrices::default(), layers)).id();
+    app.tick_fixed_once();
+    let poses = &app.world.get::<AnimatorStateMachine>(entity).unwrap().sampled_poses;
+    vector_near(poses[2].translation, Vec3::new(0.5, 1.0, 0.0));
+    vector_near(poses[2].rotation * Vec3::X, Vec3::Y);
+    vector_near(poses[2].scale, Vec3::splat(2.0));
+    vector_near(poses[3].translation, Vec3::Z * 3.0);
+    let palette = app.world.get::<SkinMatrices>(entity).unwrap();
+    vector_near(palette.model_space[2].transform_point3(Vec3::ZERO), Vec3::new(0.5, 2.0, 0.0));
+    app.tick_fixed_once();
+    let layers = app.world.get::<AnimationLayers3D>(entity).unwrap();
+    assert_eq!([layers.layers[0].time(), layers.layers[1].time()], [0.0, 1.0]);
+}
+
+#[test]
+fn animation3d_root_motion_composes_multi_loop_turns_and_reverses_them() {
+    let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO)] };
+    let mut animator = AnimatorStateMachine::new("move");
+    let turn = Quat::from_rotation_z(FRAC_PI_2);
+    animator.add_clip(AnimationClip { name: "move".into(), duration: 1.0, looping: true,
+        tracks: vec![JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::X, rotation: turn, scale: Vec3::splat(2.0) }])] });
+    animator.configure_playback("move", true, true, 2.0, 0.0);
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = 1.0;
+    let entity = app.world.spawn((SkinPlayback3D, skeleton, animator, SkinMatrices::default(), RootMotion3D::new(0), LocalTransform::IDENTITY)).id();
+    app.tick_fixed_once();
+    let pose = app.world.get::<LocalTransform>(entity).unwrap();
+    vector_near(pose.translation_vec(), Vec3::X + Vec3::Y);
+    vector_near(pose.rotation_quat() * Vec3::X, -Vec3::X);
+    let skeleton = app.world.get::<SkinMatrices>(entity).unwrap();
+    assert!(skeleton.model_space[0].abs_diff_eq(Mat4::IDENTITY, 1e-5));
+    app.world.get_mut::<AnimatorStateMachine>(entity).unwrap().set_playback_controls(true, true, -2.0);
+    app.tick_fixed_once();
+    let pose = app.world.get::<LocalTransform>(entity).unwrap();
+    vector_near(pose.translation_vec(), Vec3::ZERO);
+    vector_near(pose.rotation_quat() * Vec3::X, Vec3::X);
+
+    let mut animator = app.world.get_mut::<AnimatorStateMachine>(entity).unwrap();
+    animator.set_playback_controls(false, true, 1.0);
+    animator.seek(0.5);
+    app.tick_fixed_once();
+    assert_eq!(app.world.get::<RootMotion3D>(entity).unwrap().delta, RootMotionDelta::default());
+    let joint_pose = app.world.get::<AnimatorStateMachine>(entity).unwrap().sampled_poses[0];
+    vector_near(joint_pose.translation, Vec3::ZERO);
+    vector_near(joint_pose.scale, Vec3::splat(1.5));
+}
+
+#[test]
+fn animation3d_root_motion_blends_clip_velocity_and_can_be_consumed_without_transform() {
+    let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO)] };
+    let mut animator = AnimatorStateMachine::new("walk");
+    for (name, distance) in [("walk", Vec3::X), ("strafe", Vec3::Y * 2.0)] {
+        animator.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![translations(0, distance)] });
+    }
+    animator.transition_to("strafe", 1.0);
+    let mut root = RootMotion3D::new(0);
+    root.apply_to_transform = false;
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = 0.5;
+    let entity = app.world.spawn((skeleton, animator, SkinMatrices::default(), root)).id();
+    app.tick_fixed_once();
+    let delta = app.world.get::<RootMotion3D>(entity).unwrap().delta;
+    vector_near(delta.translation, Vec3::X * 0.375 + Vec3::Y * 0.25);
+    assert_eq!(delta.rotation, Quat::IDENTITY);
+}
+
+#[test]
+fn animation3d_two_bone_ik_uses_model_space_target_and_pole_before_palette() {
+    let skeleton = Skeleton { joints: vec![joint("actor", None, Vec3::Z), joint("root", Some(0), Vec3::ZERO), joint("mid", Some(1), Vec3::X), joint("tip", Some(2), Vec3::X)] };
+    let mut ik = TwoBoneIk3D { root: 1, mid: 2, tip: 3, target: Vec3::Y + Vec3::Z, pole: Vec3::NEG_Z, weight: 1.0 };
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    let entity = app.world.spawn((SkinPlayback3D, skeleton, AnimatorStateMachine::new(""), SkinMatrices::default(), ik)).id();
+    app.tick_fixed_once();
+    let matrices = app.world.get::<SkinMatrices>(entity).unwrap();
+    vector_near(matrices.model_space[3].transform_point3(Vec3::ZERO), ik.target);
+    assert!(matrices.model_space[2].transform_point3(Vec3::ZERO).z < 0.5);
+
+    ik.target = Vec3::Y * 10.0 + Vec3::Z;
+    app.world.entity_mut(entity).insert(ik);
+    app.tick_fixed_once();
+    let matrices = app.world.get::<SkinMatrices>(entity).unwrap();
+    vector_near(matrices.model_space[3].transform_point3(Vec3::ZERO), Vec3::Y * 2.0 + Vec3::Z);
+
+    ik.mid = 3;
+    app.world.entity_mut(entity).insert(ik);
+    app.tick_fixed_once();
+    let matrices = app.world.get::<SkinMatrices>(entity).unwrap();
+    vector_near(matrices.model_space[3].transform_point3(Vec3::ZERO), Vec3::X * 2.0 + Vec3::Z);
+}

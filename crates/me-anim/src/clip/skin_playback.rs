@@ -1,7 +1,7 @@
-use super::{ActiveCrossFade, AnimationClip, AnimatorStateMachine};
-use crate::{AnimatorController, Skeleton, SkinMatrices};
+use super::{ActiveCrossFade, AnimationClip, AnimationLayers3D, AnimatorStateMachine, RootMotion3D, RootMotionDelta};
+use crate::{AnimatorController, JointPose, Skeleton, SkinMatrices, TwoBoneIk3D};
 use me_app::Time;
-use me_ecs::{bevy_ecs, Component, Entity, Query, Res, SceneHierarchy, With, Without};
+use me_ecs::{bevy_ecs, Component, DetectChangesMut, Entity, LocalTransform, Mut, Query, Res, SceneHierarchy, With, Without};
 
 /// Marks an instance whose skeletal animation runs in `Stage::FixedUpdate`.
 #[derive(Component, Clone, Copy, Debug, Default)]
@@ -10,6 +10,13 @@ pub struct SkinPlayback3D;
 /// The authored Clip could not be found. Keep the sampled bind pose even with a controller attached.
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SkinBindPose3D;
+
+pub(super) struct ClockAdvance {
+    pub start: f64,
+    pub end: f64,
+    pub wraps: f64,
+    crossed_loop: bool,
+}
 
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct ClipClock {
@@ -24,8 +31,10 @@ impl ClipClock {
 
     pub(super) fn seconds(&self) -> f64 { self.time }
 
-    fn advance(&mut self, step: f64, duration: f64, looping: bool) -> bool {
-        if step == 0.0 { return false; }
+    pub(super) fn advance(&mut self, step: f64, duration: f64, looping: bool) -> ClockAdvance {
+        if step == 0.0 || !step.is_finite() {
+            return ClockAdvance { start: self.time, end: self.time, wraps: 0.0, crossed_loop: false };
+        }
         let was_reverse_end = std::mem::take(&mut self.at_reverse_end);
         if looping && duration > 0.0 && was_reverse_end {
             self.cycles += 1.0;
@@ -45,22 +54,17 @@ impl ClipClock {
             self.roundoff = 0.0;
         }
         self.time = next;
-        if looping && duration > 0.0 {
-            if step < 0.0 && next <= 0.0 {
-                self.cycles += next.div_euclid(duration).abs();
-                self.time = next.rem_euclid(duration);
-                self.at_reverse_end = self.time == 0.0;
-                return true;
-            }
-            if step > 0.0 && next >= duration {
-                self.cycles += next.div_euclid(duration);
-                self.time = next.rem_euclid(duration);
-                return true;
-            }
-        } else if next < 0.0 || next >= duration {
+        let crossed_loop = looping && duration > 0.0 && (step < 0.0 && next <= 0.0 || step > 0.0 && next >= duration);
+        let mut wraps = 0.0;
+        if crossed_loop {
+            wraps = next.div_euclid(duration);
+            self.cycles += wraps.abs();
+            self.time = next.rem_euclid(duration);
+            self.at_reverse_end = step < 0.0 && self.time == 0.0;
+        } else if (!looping || duration == 0.0) && (next < 0.0 || next >= duration) {
             *self = Self::at(next.clamp(0.0, duration));
         }
-        false
+        ClockAdvance { start, end: self.time, wraps, crossed_loop }
     }
 }
 
@@ -73,11 +77,12 @@ pub(super) struct SkinPlayback {
     controller_state: Option<String>,
     controller_state_idx: Option<usize>,
     state_speed: f32,
+    had_modifiers: bool,
 }
 
 impl Default for SkinPlayback {
     fn default() -> Self {
-        Self { clock: ClipClock::default(), playing: true, looping: None, standalone: None, controller_state: None, controller_state_idx: None, state_speed: 1.0 }
+        Self { clock: ClipClock::default(), playing: true, looping: None, standalone: None, controller_state: None, controller_state_idx: None, state_speed: 1.0, had_modifiers: false }
     }
 }
 
@@ -128,7 +133,18 @@ impl AnimatorStateMachine {
 
     /// Evaluates and writes this instance's palette without advancing either clip clock.
     pub fn sample_skin(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices) {
+        self.sample_skin_with_modifiers(skeleton, skin, None, None, None, 0.0);
+    }
+
+    /// Samples the base pose and its modifiers. A zero layer step preserves the layer playheads.
+    pub fn sample_skin_with_modifiers(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, layers: Option<&mut AnimationLayers3D>, root: Option<&RootMotion3D>, ik: Option<&TwoBoneIk3D>, layer_dt: f64) {
         self.sample_poses(skeleton.joints.len(), skeleton.joints.iter().map(|joint| joint.rest_pose), AnimationClip::sample_tracks);
+        if let Some(layers) = layers { self.apply_layers(layers, if self.skin.playing { layer_dt } else { 0.0 }); }
+        if let Some((index, rest)) = root.and_then(|root| root.source(skeleton)) {
+            self.sampled_poses[index].translation = rest.translation;
+            self.sampled_poses[index].rotation = rest.rotation;
+        }
+        if let Some(ik) = ik { ik.solve(skeleton, &mut self.sampled_poses); }
         skin.evaluate(skeleton, &self.sampled_poses);
     }
 
@@ -142,21 +158,36 @@ impl AnimatorStateMachine {
         (duration, self.skin.looping.unwrap_or(looping))
     }
 
-    fn advance_skin_clocks(&mut self, dt: f64, duration: f64, looping: bool) -> bool {
+    fn advance_skin_clocks(&mut self, dt: f64, duration: f64, looping: bool, root: Option<(usize, JointPose)>) -> (bool, RootMotionDelta) {
         if self.current_time != self.skin.clock.seconds() as f32 {
             self.set_skin_time(finite(self.current_time).clamp(0.0, duration));
         }
         let step = dt * finite(self.speed);
-        let crossed_loop = self.skin.clock.advance(step * finite(self.skin.state_speed), duration, looping);
+        let interval = self.skin.clock.advance(step * finite(self.skin.state_speed), duration, looping);
+        let crossed_loop = interval.crossed_loop;
+        let motion = |name: &str, interval, duration| {
+            let Some((joint, rest)) = root else { return RootMotionDelta::default() };
+            let Some(clip) = self.clips.get(name) else { return RootMotionDelta::default() };
+            RootMotionDelta::sample(clip, joint, rest, interval, duration)
+        };
+        let mut delta = motion(&self.current_state, interval, duration);
         self.current_time = self.skin.clock.seconds() as f32;
         if let Some(fade) = &mut self.fade {
             let clip = self.clips.get(&fade.from_state);
             let duration = clip.map_or(0.0, clip_duration);
             let looping = self.skin.looping.unwrap_or(clip.is_some_and(|clip| clip.looping));
-            fade.from_clock.advance(step * finite(fade.from_speed), duration, looping);
+            let interval = fade.from_clock.advance(step * finite(fade.from_speed), duration, looping);
+            if root.is_some() {
+                let fade_duration = f64::from(fade.duration);
+                let start = (fade.elapsed / fade_duration).clamp(0.0, 1.0);
+                let end = ((fade.elapsed + dt) / fade_duration).clamp(0.0, 1.0);
+                let fading = ((fade_duration - fade.elapsed) / dt).clamp(0.0, 1.0);
+                let weight = (1.0 - (2.0 - start - end) * 0.5 * fading) as f32;
+                if weight < 1.0 { delta = motion(&fade.from_state, interval, duration).blend(delta, weight); }
+            }
             fade.elapsed += dt;
         }
-        crossed_loop
+        (crossed_loop, delta)
     }
 
     fn publish_controller_time(&self, controller: &mut AnimatorController, duration: f64) {
@@ -181,7 +212,7 @@ impl AnimatorStateMachine {
         self.publish_controller_time(controller, clip_duration);
     }
 
-    fn update_skin_playback(&mut self, dt: f64, controller: Option<&mut AnimatorController>) -> bool {
+    pub(crate) fn update_skin_playback(&mut self, dt: f64, controller: Option<&mut AnimatorController>, root: Option<(usize, JointPose)>) -> (bool, RootMotionDelta) {
         let advancing = self.skin.playing && finite(self.speed) != 0.0 && dt.is_finite() && dt > 0.0;
         let Some(controller) = controller.filter(|controller| controller.incompatible_3d_extension().is_none()) else {
             let unbound = self.skin.controller_state.take().is_some();
@@ -194,27 +225,27 @@ impl AnimatorStateMachine {
                 });
                 self.seek(initial_time);
             }
-            if advancing {
+            let delta = if advancing {
                 let (duration, looping) = self.motion_timing(&self.current_state, 0.0, false);
-                self.advance_skin_clocks(dt, duration, looping);
-            }
-            return advancing || unbound;
+                self.advance_skin_clocks(dt, duration, looping, root).1
+            } else { RootMotionDelta::default() };
+            return (advancing || unbound, delta);
         };
 
         let (motion, speed, fallback_duration, fallback_looping) = state_motion(controller, &mut self.skin.controller_state_idx);
         let rebound = self.skin.controller_state.as_deref() != Some(&controller.current_state) || self.current_state != motion;
         let (speed, fallback_duration, fallback_looping) = if rebound {
             self.bind_controller(controller, self.current_time);
-            if !advancing { return true; }
+            if !advancing { return (true, RootMotionDelta::default()); }
             let (_, speed, fallback_duration, fallback_looping) = state_motion(controller, &mut self.skin.controller_state_idx);
             (speed, fallback_duration, fallback_looping)
         } else {
-            if !advancing { return false; }
+            if !advancing { return (false, RootMotionDelta::default()); }
             (speed, fallback_duration, fallback_looping)
         };
         self.skin.state_speed = speed;
         let (duration, looping) = self.motion_timing(&self.current_state, fallback_duration, fallback_looping);
-        let crossed_loop = self.advance_skin_clocks(dt, duration, looping);
+        let (crossed_loop, delta) = self.advance_skin_clocks(dt, duration, looping, root);
         self.publish_controller_time(controller, duration);
         let mut exit_time = f64::from(controller.normalized_time);
         if duration > 0.0 && finite(self.speed) * finite(speed) < 0.0 { exit_time = 1.0 - exit_time; }
@@ -228,13 +259,17 @@ impl AnimatorStateMachine {
                 (progress < 1.0).then_some((index, progress))
             });
         }
-        true
+        (true, delta)
+    }
+
+    pub(crate) fn set_has_skin_modifiers(&mut self, has_modifiers: bool) -> bool {
+        std::mem::replace(&mut self.skin.had_modifiers, has_modifiers) || has_modifiers
     }
 }
 
-fn finite(value: f32) -> f64 { if value.is_finite() { f64::from(value) } else { 0.0 } }
+pub(super) fn finite(value: f32) -> f64 { if value.is_finite() { f64::from(value) } else { 0.0 } }
 
-fn clip_duration(clip: &AnimationClip) -> f64 { finite(clip.duration).max(0.0) }
+pub(super) fn clip_duration(clip: &AnimationClip) -> f64 { finite(clip.duration).max(0.0) }
 
 fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<usize>) -> (&'a str, f32, f64, bool) {
     let idx = controller.state_index_cached(*cached_idx);
@@ -243,12 +278,31 @@ fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<
         .map_or(("", 1.0, 0.0, false), |state| (&state.motion, state.speed, finite(state.duration).max(0.0), state.looping))
 }
 
-pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHierarchy, mut query: Query<(Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
+pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHierarchy, mut query: Query<(
+    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>,
+), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
     let dt = time.fixed_step_seconds().max(1e-4);
-    for (entity, skeleton, mut animator, mut skin, mut controller) in &mut query {
-        if !hierarchy.is_active(entity) { continue; }
-        if animator.update_skin_playback(dt, controller.as_deref_mut()) || skin.palette.len() != skeleton.joints.len() {
-            animator.sample_skin(skeleton, &mut skin);
+    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform) in &mut query {
+        if !hierarchy.is_active(entity) {
+            publish_root_motion(root, None, RootMotionDelta::default());
+            continue;
+        }
+        let (updated, delta) = animator.update_skin_playback(dt, controller.as_deref_mut(), root.as_deref().and_then(|root| root.source(skeleton)));
+        let modifiers = animator.set_has_skin_modifiers(layers.is_some() || root.is_some() || ik.is_some());
+        if updated || modifiers || skin.palette.len() != skeleton.joints.len() {
+            animator.sample_skin_with_modifiers(skeleton, &mut skin, layers.as_deref_mut(), root.as_deref(), ik, dt);
+        }
+        publish_root_motion(root, transform, delta);
+    }
+}
+
+pub(crate) fn publish_root_motion(root: Option<Mut<RootMotion3D>>, transform: Option<Mut<LocalTransform>>, delta: RootMotionDelta) {
+    if let Some(mut root) = root {
+        if root.delta != delta { root.delta = delta; }
+        if root.apply_to_transform && delta != RootMotionDelta::default() && let Some(mut transform) = transform {
+            let mut pose = *transform;
+            delta.apply(&mut pose);
+            transform.set_if_neq(pose);
         }
     }
 }
