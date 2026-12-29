@@ -106,14 +106,22 @@ impl From<&AnimatorController> for SerializedAnimatorController {
 
 impl SerializedAnimatorController {
     pub(crate) fn validate_motion_3d(&self) -> Result<(), String> {
-        if self.override_layer_2d.as_ref().is_some_and(|layer| layer.states.iter().any(AnimatorStateNode::has_motion_3d)) {
+        Self::validate_graph(&self.states, &self.parameters, self.sub_state_machine_2d.is_some(), self.override_layer_2d.as_ref())
+    }
+
+    pub(crate) fn validate_live_motion_3d(graph: &AnimatorController) -> Result<(), String> {
+        Self::validate_graph(&graph.states, &graph.parameters, graph.sub_state_machine_2d.is_some(), graph.override_layer_2d.as_ref())
+    }
+
+    fn validate_graph(states: &[AnimatorStateNode], parameters: &[AnimatorParam], subgraph: bool, layer: Option<&OverrideLayer2D>) -> Result<(), String> {
+        if layer.is_some_and(|layer| layer.states.iter().any(AnimatorStateNode::has_motion_3d)) {
             return Err("3D motion cannot be used in a 2D override layer".into());
         }
-        for state in self.states.iter().filter(|state| state.has_motion_3d()) {
-            if self.override_layer_2d.is_some() || self.sub_state_machine_2d.is_some() {
+        for state in states.iter().filter(|state| state.has_motion_3d()) {
+            if layer.is_some() || subgraph {
                 return Err("3D motion cannot use 2D subgraphs or override layers".into());
             }
-            state.validate_motion_3d(&self.parameters).map_err(|error| format!("State '{}': {error}", state.name))?;
+            state.validate_motion_3d(parameters).map_err(|error| format!("State '{}': {error}", state.name))?;
         }
         Ok(())
     }

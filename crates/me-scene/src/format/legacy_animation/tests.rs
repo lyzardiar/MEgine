@@ -81,6 +81,78 @@ fn invalid_3d_markers_and_tree_are_rejected_before_mutation_or_io() {
     }
 }
 
+#[test]
+fn canvas_animator_edits_reject_invalid_graphs_before_spawning_or_replacing() {
+    let mut world = World::new();
+    let graph = motion_graph();
+    let entity = world.spawn((LocalTransform::IDENTITY, graph.clone())).id();
+    let mut invalid = graph.clone();
+    invalid.states[0].events_3d[0].tick = 1001;
+    let component = crate::CanvasEdit::Animator(Some(Box::new(invalid)));
+    let initial_count = world.entities().len();
+    let mut log = TransactionLog::default();
+    for op in [
+        SceneOp::SetCanvasComponent { entity_bits: entity.to_bits(), component: Box::new(component.clone()) },
+        SceneOp::SpawnCanvas(vec![crate::transaction::CanvasSpawn { components: vec![component], ..Default::default() }]),
+    ] {
+        let batch = TransactionBatch { label: "Invalid Canvas Animator".into(), ops: vec![op] };
+        assert!(!log.dry_run(&world, &batch).valid);
+        assert!(matches!(log.apply(&mut world, batch), Err(crate::TxError::InvalidCanvasAnimatorMotion(_))));
+        assert_eq!(world.entities().len(), initial_count);
+        assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+    }
+}
+
+#[test]
+fn prefab_animator_validates_combined_fields_and_rolls_back_invalid_reverts() {
+    use crate::prefab_diff::{PrefabFieldValue, write_prefab_field};
+    let graph = motion_graph();
+    let mut author = World::new();
+    author.spawn((LocalTransform::IDENTITY, graph.clone()));
+    let scene = capture_scene_document(&mut author, "Motion");
+    let prefab = crate::PrefabAsset { schema_version: crate::format::SCENE_SCHEMA_VERSION, name: scene.name, entities: scene.entities };
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Motion.prefab.ron".into() };
+    let mut world = World::new();
+    let entity = crate::instantiate_linked_prefab(&mut world, &prefab, source, me_base::Vec3::ZERO).unwrap()[0];
+    let entity_bits = entity.to_bits();
+    let mut log = TransactionLog::default();
+    let parameters = "animator_controller.parameters";
+    let empty = PrefabFieldValue::new(&Vec::<AnimatorParam>::new()).unwrap();
+    let mut record = prefab.entities[0].clone();
+    assert!(write_prefab_field(&mut record, &parameters.parse().unwrap(), Some(&empty)).is_err());
+    assert_eq!(record, prefab.entities[0]);
+    let clear = SceneOp::SetPrefabField { entity_bits, field_key: parameters.into(), value: Some(empty) };
+    let invalid = TransactionBatch { label: "Remove active parameter".into(), ops: vec![clear.clone()] };
+    assert!(!log.dry_run(&world, &invalid).valid);
+    assert!(log.apply(&mut world, invalid).is_err());
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+
+    let edit = SceneOp::SetCanvasComponent { entity_bits, component: Box::new(crate::CanvasEdit::Animator(Some(Box::new(AnimatorController::idle())))) };
+    let restore = SceneOp::SetAnimatorController { entity_bits, controller: Some(Box::new(SerializedAnimatorController::from(&graph))) };
+    let mixed = TransactionBatch { label: "Replace and restore tree before clearing parameter".into(), ops: vec![edit, restore, clear.clone()] };
+    assert!(!log.dry_run(&world, &mixed).valid);
+    assert!(log.apply(&mut world, mixed).is_err());
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+
+    let mut single = graph.clone();
+    single.states[0].blend_tree_3d = None;
+    let detach = SceneOp::SetPrefabField { entity_bits, field_key: "animator_controller.states".into(), value: Some(PrefabFieldValue::new(&single.states).unwrap()) };
+    let valid = TransactionBatch { label: "Remove tree and parameter".into(), ops: vec![detach, clear] };
+    assert!(log.dry_run(&world, &valid).valid);
+    log.apply(&mut world, valid).unwrap();
+    single.parameters.clear();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&single));
+    let revert = SceneOp::RevertPrefabField { entity_bits, field_key: "animator_controller.states".into() };
+    let invalid = TransactionBatch { label: "Revert without parameter".into(), ops: vec![revert] };
+    assert!(!log.dry_run(&world, &invalid).valid);
+    assert!(log.apply(&mut world, invalid).is_err());
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&single));
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&single));
+}
+
 fn timeline() -> TimelinePlayer {
     TimelinePlayer {
         duration: 2.0,

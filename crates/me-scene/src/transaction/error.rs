@@ -108,6 +108,8 @@ pub enum TxError {
     MissingAnimatorState(u64, String),
     #[error("entity {0}: invalid 3D animator motion: {1}")]
     InvalidAnimatorMotion(u64, String),
+    #[error("invalid Canvas Animator motion: {0}")]
+    InvalidCanvasAnimatorMotion(String),
     #[error("Mesh Filter source conflicts with the renderer or skin")]
     InvalidMeshFilter,
     #[error("entity {entity}: {source}")]

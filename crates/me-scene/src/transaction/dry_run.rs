@@ -8,7 +8,9 @@ use super::lighting_transaction::LightingDryRun;
 use super::physics_3d_transaction::Physics3DDryRun;
 use super::sprite_shape_transaction::{Edit as SpriteShapeEdit, Preview as SpriteShapePreview};
 use crate::prefab_diff::{self, authoring_2d};
+use crate::format::SerializedAnimatorController;
 use me_physics::OneWayPlatform2D;
+use std::borrow::Cow;
 
 fn is_tile_patch(op: &SceneOp) -> bool { matches!(op, SceneOp::PatchTileCells { .. }) }
 
@@ -35,6 +37,7 @@ impl TransactionLog {
         let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
         let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
+        let mut staged_animators = HashMap::<Entity, Option<Cow<'_, SerializedAnimatorController>>>::new();
         let mut staged_skin_bindings = HashMap::<Entity, me_render::SkinnedMesh3D>::new();
         let mut staged_skins = HashMap::<Entity, Option<crate::SerializedSpriteSkin2D>>::new();
         let mut staged_libraries = HashMap::<Entity, Option<me_render::SharedSpriteSkeleton2D>>::new();
@@ -210,22 +213,29 @@ impl TransactionLog {
                     }
                 }
                 SceneOp::SetAnimatorController { entity_bits, controller } => {
-                    use crate::format::SerializedAnimatorController;
                     match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity) && world.get_entity(*entity).is_ok()) {
-                        Some(entity) if world.get::<me_anim::AnimatorController>(entity).map(SerializedAnimatorController::from).as_ref() == controller.as_deref() => {}
-                        Some(_) => {
+                        Some(entity) => {
+                            let previous = staged_animators.entry(entity).or_insert_with(|| world.get::<me_anim::AnimatorController>(entity).map(|graph| Cow::Owned(graph.into())));
+                            if previous.as_deref() == controller.as_deref() { continue; }
                             if let Some(controller) = controller && let Err(reason) = controller.validate_motion_3d() {
                                 errors.push(TxError::InvalidAnimatorMotion(*entity_bits, reason).to_string());
-                            } else { mutations += 1; }
+                            } else {
+                                *previous = controller.as_deref().map(Cow::Borrowed);
+                                mutations += 1;
+                            }
                         }
                         None => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
                     }
                 }
-                SceneOp::SetAnimatorMotion3D { entity_bits, state, .. } => {
-                    mutations += 1;
+                SceneOp::SetAnimatorMotion3D { entity_bits, state, motion } => {
                     let validation = entity_from_bits(*entity_bits).and_then(|entity| {
-                        world.get::<me_anim::AnimatorController>(entity).filter(|ctrl| ctrl.states.iter().any(|node| node.name == *state))
-                            .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let controller = staged_animators.entry(entity).or_insert_with(|| world.get::<me_anim::AnimatorController>(entity).map(|graph| Cow::Owned(graph.into())));
+                        let node = controller.as_mut().and_then(|graph| graph.to_mut().states.iter_mut().find(|node| node.name == *state))
+                            .ok_or_else(|| TxError::MissingAnimatorState(*entity_bits, state.clone()))?;
+                        node.motion.clone_from(motion);
+                        mutations += 1;
+                        Ok(())
                     });
                     if let Err(error) = validation { errors.push(error.to_string()); }
                 }
@@ -353,12 +363,13 @@ impl TransactionLog {
                     if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPrefabField { entity_bits, field_key, .. } | SceneOp::RevertPrefabField { entity_bits, field_key }
-                | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if prefab_diff::in_component_scope(field_key, "rig_3d") => {
+                | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if prefab_diff::in_component_scope(field_key, "rig_3d") || prefab_diff::in_component_scope(field_key, "animator_controller") => {
                     let result = prefab_transaction::validate_command(world, op).and_then(|()| {
                         let entity = entity_from_bits(*entity_bits)?;
                         if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
                         let mut before = crate::format::capture_document_record(world, entity).ok_or(TxError::UnknownEntity(*entity_bits))?;
                         if let Some(rig) = staged_rigs.get(&entity) { before.rig_3d = rig.as_deref().cloned(); }
+                        if let Some(graph) = staged_animators.get(&entity) { before.animator_controller = graph.as_deref().cloned(); }
                         let skin = staged_skin_bindings.get(&entity).or_else(|| world.get::<me_render::SkinnedMesh3D>(entity));
                         let key = field_key.parse::<prefab_diff::PrefabFieldId>()?;
                         let after = if let SceneOp::SetPrefabField { value, .. } = op {
@@ -368,8 +379,10 @@ impl TransactionLog {
                         } else {
                             prefab_transaction::staged_revert_node(world, *entity_bits, &key, matches!(op, SceneOp::RevertPrefabComponent { .. }), &before)?
                         };
-                        mutations += usize::from(before.rig_3d != after.rig_3d || before.prefab_link != after.prefab_link);
-                        staged_rigs.insert(entity, after.rig_3d.map(std::borrow::Cow::Owned));
+                        mutations += usize::from(before.rig_3d != after.rig_3d || before.animator_controller != after.animator_controller || before.prefab_link != after.prefab_link);
+                        if key.component_key() == Some("animator_controller") {
+                            staged_animators.insert(entity, after.animator_controller.map(Cow::Owned));
+                        } else { staged_rigs.insert(entity, after.rig_3d.map(Cow::Owned)); }
                         Ok(())
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
@@ -540,6 +553,12 @@ impl TransactionLog {
                         });
                     }
                     match component.as_ref() {
+                        CanvasComponentEdit::Animator(value) => {
+                            match component.validate_author_value(None, None) {
+                                Ok(()) => { staged_animators.insert(entity, value.as_deref().map(|graph| Cow::Owned(graph.into()))); }
+                                Err(err) => errors.push(err.to_string()),
+                            }
+                        }
                         CanvasComponentEdit::Image(value) => {
                             let before = staged_images.entry(entity).or_insert_with(|| world.get::<crate::UiImage>(entity));
                             match component.validate_author_value(*before, None) {

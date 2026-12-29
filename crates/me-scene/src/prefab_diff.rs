@@ -312,6 +312,7 @@ pub(crate) fn validate_authored_changes(before: &EntityRecord, after: &EntityRec
 pub(crate) fn staged_field(record: &EntityRecord, key: &PrefabFieldId, value: Option<&PrefabFieldValue>, authored: bool) -> Result<EntityRecord, PrefabDiffError> {
     let mut edited = record.clone();
     write_raw(&mut edited, key.as_str(), value)?;
+    if key.component_key() == Some("animator_controller") { validate_animator(&edited)?; }
     if authored {
         validate_authored_changes(record, &edited)?;
         nav_agent::validate(record.nav_agent_3d, edited.nav_agent_3d)?;
@@ -403,8 +404,16 @@ pub(crate) fn validate_authored_field(record: &mut EntityRecord, key: &PrefabFie
     graphic_effects::validate_edit(record, key.as_str())
 }
 
+fn validate_animator(record: &EntityRecord) -> Result<(), PrefabDiffError> {
+    if let Some(controller) = &record.animator_controller {
+        controller.validate_motion_3d().map_err(PrefabDiffError::InvalidValue)?;
+    }
+    Ok(())
+}
+
 /// Validate the incoming author values before any normalization clamps them.
 pub fn validate_prefab_fields(record: &EntityRecord) -> Result<(), PrefabDiffError> {
+    validate_animator(record)?;
     for field in fields::HEADER { (field.read)(record)?; }
     for component in fields::components() { (component.whole.read)(record)?; }
     canonical::encode(&record.scripts)?;

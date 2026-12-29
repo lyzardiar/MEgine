@@ -215,6 +215,7 @@ impl CanvasComponentEdit {
 
     pub(super) fn validate_author_value(&self, image: Option<&UiImage>, text: Option<&UiText>) -> Result<(), TxError> {
         match self {
+            Self::Animator(Some(graph)) => crate::format::SerializedAnimatorController::validate_live_motion_3d(graph).map_err(TxError::InvalidCanvasAnimatorMotion),
             Self::CameraTargetTexture(Some(value)) => validate_render_texture_path(&value.target_path),
             Self::ImageRenderTexture(value) => validate_render_texture_path(&value.path),
             Self::ConstantForce2D(Some(value)) if !value.world_force.into_iter().chain(value.local_force).chain([value.torque]).all(f32::is_finite) => Err(TxError::InvalidConstantForce2D),
