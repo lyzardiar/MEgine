@@ -17,6 +17,11 @@ pub enum OrderedPrimitive {
 }
 
 impl OrderedPrimitive {
+    /// A color draw that needs neither a Canvas effect pass nor a stencil attachment.
+    pub fn is_unmasked_color(&self) -> bool {
+        self.effect().is_none() && self.stencil_state() == CanvasStencilState::Read(0)
+    }
+
     /// Set the read-only depth of a color primitive or effect. Zero always passes.
     pub fn with_stencil_depth(self, depth: u8) -> Self {
         match self {

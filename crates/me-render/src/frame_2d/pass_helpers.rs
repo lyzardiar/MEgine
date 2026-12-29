@@ -1,4 +1,4 @@
-use super::{FrameTarget, World2dDraw};
+use super::{CanvasPaint, Frame2d, FrameTarget, World2dDraw};
 use crate::extract::{CameraClearFlags, CameraProjection, ExtractedScene};
 use crate::pbr_pipeline::frame_debug_3d::{DebugAttachment, DebugPass, FrameDebug3d, elapsed_us, record_clear};
 use crate::World2dDrawKind;
@@ -29,6 +29,25 @@ pub(crate) fn requires_srgb_world(format: wgpu::TextureFormat, draws: &[World2dD
 pub(crate) fn bypasses_3d_graph(scene: &ExtractedScene) -> bool {
     scene.camera.projection == CameraProjection::Orthographic
         && scene.camera.clear_flags == CameraClearFlags::SolidColor && !scene.has_3d_draws()
+}
+
+impl CanvasPaint<'_> {
+    pub(super) fn is_empty(&self) -> bool {
+        match self {
+            Self::Overlay(canvas) => canvas.quads.is_empty(),
+            Self::Ordered(canvas) => canvas.primitives.is_empty(),
+        }
+    }
+
+    pub(super) fn can_append_to_urp(&self, state: &Frame2d, scene: &ExtractedScene, target: &FrameTarget<'_>) -> bool {
+        if state.render_texture_label.is_some() || target.depth.is_some() || scene.draws.is_empty() || scene.debug_mode != crate::DebugViewMode::Lit { return false; }
+        #[cfg(feature = "vfx")]
+        if !scene.particle_draws_3d.is_empty() { return false; }
+        let Self::Ordered(draw) = self else { return false; };
+        if draw.primitives.is_empty() || !draw.primitives.iter().all(me_gpu::OrderedPrimitive::is_unmasked_color) { return false; }
+        // A bindless page may bind unused slots too, including another view of the output.
+        state.textures.as_ref().is_none_or(|table| !table.resident_slots().any(|slot| table.texture_view(slot).texture() == target.color.texture()))
+    }
 }
 
 pub(crate) fn stopped(debug: &Option<&mut dyn FrameDebug3d>) -> bool { debug.as_ref().is_some_and(|debug| debug.stopped()) }

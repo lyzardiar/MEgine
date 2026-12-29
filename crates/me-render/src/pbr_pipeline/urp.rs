@@ -11,6 +11,7 @@ use crate::pbr_resources::{
 };
 use crate::pipeline_asset::{AnisotropicMode, AntiAliasingMode, UpscalingFilter};
 use crate::extract::CameraClearFlags;
+use crate::frame_2d::{CanvasPaint, Frame2dStats};
 #[cfg(feature = "vfx")]
 use crate::particle_3d_frame::ParticleSubmission3D;
 use crate::lod_group::{LodMeshIdentity, LodPlanResources, LodScenePreviewOverride, LodViewPlan, plan_view};
@@ -157,6 +158,12 @@ impl SceneRenderer {
     pub(crate) fn render_urp_frame(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, debug: Option<&mut dyn FrameDebug3d>)
         -> Result<Option<crate::GeometryFrameStats>, ()>
     {
+        self.render_urp_with_hud(scene, target, plan, debug, None)
+    }
+
+    pub(crate) fn render_urp_with_hud(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, debug: Option<&mut dyn FrameDebug3d>, hud: Option<(CanvasPaint<'_>, &mut Frame2dStats)>)
+        -> Result<Option<crate::GeometryFrameStats>, ()>
+    {
         if plan.is_some_and(|plan| plan.target_size() != target.size || !Arc::ptr_eq(&plan.resources.generation, &self.frame_debug_resources)) {
             return Err(());
         }
@@ -164,13 +171,13 @@ impl SceneRenderer {
             return Ok(None);
         }
         let auto_plan = (plan.is_none() && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
-        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug, false))
+        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug, false, hud))
     }
 
     #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
     pub(crate) fn render_urp_probe(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>) {
         let plan = (!scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
-        self.encode_urp(scene, target, plan.as_ref(), None, true);
+        self.encode_urp(scene, target, plan.as_ref(), None, true, None);
     }
 
     fn lod_mesh_identity(&self, id: u32) -> LodMeshIdentity {
@@ -200,7 +207,7 @@ impl SceneRenderer {
         LodMeshIdentity(hash)
     }
 
-    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>, linear_capture: bool)
+    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>, linear_capture: bool, hud: Option<(CanvasPaint<'_>, &mut Frame2dStats)>)
         -> Option<crate::GeometryFrameStats>
     {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
@@ -849,7 +856,12 @@ impl SceneRenderer {
         // All passes use disjoint ranges of this renderer's buffer. The queue orders
         // this upload before the current submission and after previous camera submissions.
         if let Some(indirect) = indirect { Phase::IndirectUpload.measure(|| indirect.upload(&self.gpu.queue)); }
-        render_cpu_profile::submit(&self.gpu.queue, encoder, render_cpu_profile::Submission::Urp);
+        let submission = if let Some((canvas, stats)) = hud {
+            // PostResolve has finished. The HUD pass still loads and stores the resolved color.
+            (stats.overlay, stats.canvas_effects) = self.frame_2d.paint_canvas(&self.gpu, &mut encoder, &target, canvas, &mut None);
+            render_cpu_profile::Submission::Combined
+        } else { render_cpu_profile::Submission::Urp };
+        render_cpu_profile::submit(&self.gpu.queue, encoder, submission);
         let _cleanup = Phase::UrpCleanup.enter();
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();

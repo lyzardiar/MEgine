@@ -41,6 +41,8 @@ use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
 
 mod pass_helpers;
 pub(crate) mod sprite_normals;
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod hud_submit_tests;
 
 pub(crate) use pass_helpers::{bypasses_3d_graph, camera_clear_color, color_pass, ordered_pass, requires_srgb_world, stopped};
 use pass_helpers::{clear_target, stack_camera_start};
@@ -69,15 +71,6 @@ pub struct CanvasDraw<'a> {
 pub(crate) enum CanvasPaint<'a> {
     Overlay(CanvasOverlay<'a>),
     Ordered(CanvasDraw<'a>),
-}
-
-impl CanvasPaint<'_> {
-    fn is_empty(&self) -> bool {
-        match self {
-            Self::Overlay(canvas) => canvas.quads.is_empty(),
-            Self::Ordered(canvas) => canvas.primitives.is_empty(),
-        }
-    }
 }
 
 /// One caller-ordered world group, for example the Alpha or Additive quads of an emitter.
@@ -318,7 +311,7 @@ impl SceneRenderer {
         stack_load: Option<wgpu::LoadOp<wgpu::Color>>, lod_plan: Option<&crate::LodViewPlan>,
     ) -> Frame2dStats {
         use crate::render_cpu_profile::{self, Phase};
-        let _composition = Phase::Composition.enter();
+        let composition = Phase::Composition.enter();
         #[cfg(feature = "assets")]
         {
             if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
@@ -392,6 +385,15 @@ impl SceneRenderer {
         }
         if !pure_ortho {
             let target = FrameTarget { color: world_color, format: world_format, ..target };
+            if composition.is_active() && render_cpu_profile::combine_hud_on(target.color)
+                && debug.is_none() && observer.is_none() && pixel_layout.is_none() && srgb_world.is_none()
+                && !has_world_stream && scene.sprites.is_empty() && canvas.can_append_to_urp(&self.frame_2d, scene, &target)
+            {
+                if let Ok(geometry) = self.render_urp_with_hud(scene, target, lod_plan, None, Some((canvas, &mut stats))) {
+                    stats.geometry = geometry;
+                }
+                return stats;
+            }
             let frozen = debug.as_ref().and_then(|trace| trace.frozen_lod_plan());
             let Ok(geometry) = self.render_urp_frame(scene, target, lod_plan.or(frozen.as_deref()), debug.as_mut().map(|trace| &mut **trace as &mut dyn FrameDebug3d)) else {
                 return stats;
