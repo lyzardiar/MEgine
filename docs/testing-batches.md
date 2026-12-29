@@ -4,21 +4,21 @@
 
 <a id="tps-arena"></a>
 
-## 2026-12-28　Godot TPS 竞技场与 Windows 联机
+## 2026-12-28 至 2026-12-29　Godot TPS 竞技场与 Windows 联机
 
-`hub_32826711`，主仓基线 `8edf996e`，鼠标输入 `60c7290d`、桌面局域网接口 `976637b2`、Demo 引用 `ab14ab06`。子仓 `demos` 的场景和对局为 `340bbd3c`，打包脚本为 `ea75e944`。TypeScript 迁移为子仓 `7769eda3`、主仓 `277719cb`。原版证据位于 `tmp/docs-artifacts/hub_32826711/tps-arena/`，TS 版位于同级 `tps-ts/`。
+`hub_32826711`，主仓基线 `8edf996e`，鼠标输入 `60c7290d`、桌面局域网接口 `976637b2`、Demo 引用 `ab14ab06`。子仓 `demos` 的场景和对局为 `340bbd3c`，打包脚本为 `ea75e944`。TypeScript 迁移为子仓 `7769eda3`、主仓 `277719cb`。12 月 29 日的组件重构为子仓 `22f0ef20`、主仓 `f03cf815`。下表证据相对 `tmp/docs-artifacts/hub_32826711/tps-arena/`，TS 迁移版和组件版分别位于同级 `tps-ts/` 和 `tps-components/`。
 
 | 范围 | 验证结果 | 证据文件 |
 | --- | --- | --- |
-| 场景与 TypeScript | 在 Demo 目录执行 `npm ci` 和 `npm test`。严格类型检查、3 个场景绑定、2 个运行时依赖、9 个出生点连通性和 11 个动画状态均通过。22/22 项测试覆盖菜单开局、叉车、无联机接口、1 和 8 台机器人、掩体和命中、鼠标视角、40 杀、4 种限时、四人房间及战绩同步。 | `../tps-ts/npm-verified.log`、`../tps-ts/assets/verification.log` |
-| TS 原生加载 | Windows Player 加载 5 个模块。对比 Player 缓存与 Node 去除类型后的脚本，忽略空白后逐行一致。用这 5 份缓存重放同一组测试，22/22 通过。当前引擎可能把前缀 `!!` 误读为非空断言，Demo 使用显式布尔判断。 | `../tps-ts/runtime-diff-verified.json`、`../tps-ts/cache-replay.log` |
+| 场景与 TypeScript | 组件版执行 `npm --prefix demos/godot-tps-demo test`，退出码 0。严格类型检查、18 个脚本及元数据、3 个场景绑定、15 个运行时依赖、9 个出生点连通性及 11 个动画状态通过。29/29 项测试覆盖开局、机器人、移动射击、计分、限时、模拟四人联机，以及输入去重、角色状态隔离、重开清理、会话释放和异常包。 | `../tps-components/npm-final.log` |
+| TS 原生加载 | 组件版复用 Windows Release Player，无窗口运行 8 帧，加载全部 18 个模块。Player 缓存与 Node 去除类型后的脚本忽略空白后逐行一致。在 Node 中仅用 Player 缓存回放同一组测试，29/29 通过。Player 和回放退出码均为 0。当前引擎可能把前缀 `!!` 误读为非空断言，Demo 使用显式布尔判断。 | `../tps-components/native/run-GkDMKj/receipt.json`、`../tps-components/native/run-GkDMKj/cache-replay.stdout.log` |
 | 桌面输入和传输 | `me-script` 6/6、`me-platform` 1/1、`me-player` 1/1。覆盖锁定期间的鼠标相对位移、按钮和失焦、回环收发、满房、异常帧和 QuickJS 解析连接编号后回传。 | `build/script-peer-fix.stdout.log`、`build/platform-input-test.stdout.log`、`build/player-peer-fix.stdout.log` |
 | Windows 四开 | 调整切窗回锁位置前的 Release 版在同一台机器上启动 4 个进程，房主与第 4 位玩家均显示同一份 4/4 名单，3 条 TCP 回环连接已建立。 | `build/four-live-tcp.json`、`build/four-live-host-frames/frame-0003.png`、`build/four-live-client3-frames/frame-0002.png` |
-| Windows 发布包 | TS 版复用启用 `lan` 的 x64 Release Player。ZIP 解压后 1,409 个文件与交付目录逐个哈希一致，589 份模型均带元数据。包内包含 5 份 `.ts` 与对应 `.ts.meta`，不含手写 JS、SDK 声明或开发工具。新旧包 1,397 个文件相同，只有脚本、元数据和两份场景文件变化。 | `../tps-ts/native/candidate-v2-integrity.json`、`../tps-ts/archive-diff.json` |
-| Windows 双开 | 从 TS 版 ZIP 解压目录启动两个进程。双方通过 `127.0.0.1:39841` 连接，完成 1 分钟对局。客机左键开火，双方排名一致，客机 1 杀 0 死、房主 0 杀 1 死。两个进程均正常退出。 | `../tps-ts/native/retest/` 下的 `room-tcp.json`、`room-exits.json`、`client-frames/frame-0008.png`、`host-frames/frame-0005.png` |
-| 解压版单机和鼠标 | TS 版实测开局可见同款换色机器人，右键精瞄正常，单独左右移动鼠标可改变准星指向。原版已测失焦释放、恢复焦点后锁定到客户区中心，以及 149 个新增 Canvas 节点的菜单、输入、排名和再战。 | `../tps-ts/native/retest/robot-turn.log`、`robot-turn-frames/frame-0002.png` 至 `frame-0004.png`、`final-solo-frames/frame-0004.png`。原版见 `build/final-pointer.json`、`check-hud-release.log` |
+| Windows 发布包 | TS 迁移版复用启用 `lan` 的 x64 Release Player。ZIP 解压后 1,409 个文件与交付目录逐个哈希一致，589 份模型均带元数据。包内包含 5 份 `.ts` 与对应 `.ts.meta`，不含手写 JS、SDK 声明或开发工具。新旧包 1,397 个文件相同，只有脚本、元数据和两份场景文件变化。 | `../tps-ts/native/candidate-v2-integrity.json`、`../tps-ts/archive-diff.json` |
+| Windows 双开 | 从 TS 迁移版 ZIP 解压目录启动两个进程。双方通过 `127.0.0.1:39841` 连接，完成 1 分钟对局。客机左键开火，双方排名一致，客机 1 杀 0 死、房主 0 杀 1 死。两个进程均正常退出。 | `../tps-ts/native/retest/` 下的 `room-tcp.json`、`room-exits.json`、`client-frames/frame-0008.png`、`host-frames/frame-0005.png` |
+| 解压版单机和鼠标 | TS 迁移版实测开局可见同款换色机器人，右键精瞄正常，单独左右移动鼠标可改变准星指向。原版已测失焦释放、恢复焦点后锁定到客户区中心，以及 149 个新增 Canvas 节点的菜单、输入、排名和再战。 | `../tps-ts/native/retest/robot-turn.log`、`robot-turn-frames/frame-0002.png` 至 `frame-0004.png`、`final-solo-frames/frame-0004.png`。原版见 `build/final-pointer.json`、`check-hud-release.log` |
 
-待测范围包括跨物理机局域网、防火墙和多网卡环境、原生四人完整对局，以及 TS 版在编辑器中的手工 Play。40 杀与 3、5、10 分钟结算已通过脚本模拟。
+组件版尚未重新打包，Windows 前台操作、双开对战和编辑器 Play 待批次验证。跨物理机局域网、防火墙和多网卡环境、原生四人完整对局仍待测。40 杀与 3、5、10 分钟结算已通过脚本模拟。
 
 <a id="editor-code-chat"></a>
 
