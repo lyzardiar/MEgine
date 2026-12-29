@@ -24,7 +24,7 @@ pub(crate) mod native {
     pub(crate) fn dispatch<'js>(
         ctx: &Ctx<'js>,
         _current: &RefCell<Option<crate::host_api::Invocation>>,
-        _token: u64,
+        _token: u32,
         _op: &str,
         _args: [Value<'js>; 3],
     ) -> Result<Value<'js>> {
