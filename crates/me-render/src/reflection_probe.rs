@@ -43,12 +43,16 @@ impl crate::SceneRenderer {
     /// Replace the active scene's probe. A scene without a descriptor uses the global environment.
     pub fn set_scene_reflection_probe(&mut self, scene: Option<&Path>) -> Result<(), String> {
         self.reflection_probe_scene = scene.map(Path::to_path_buf);
-        self.reflection_probe = None;
-        self.environment_revision = self.environment_revision.wrapping_add(1);
+        let had_probe = self.reflection_probe.take().is_some();
         #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
-        if let Some(scene) = scene { self.reflection_probe = native::load(self, scene)?; }
+        let next = scene.map_or(Ok(None), |path| native::load(self, path));
         #[cfg(not(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32"))))]
-        let _ = scene;
+        let next: Result<_, String> = Ok(None);
+        // Only a resident probe changes preview resources. A failed replacement still removes the old probe.
+        if had_probe || matches!(&next, Ok(Some(_))) {
+            self.environment_revision = self.environment_revision.wrapping_add(1);
+        }
+        self.reflection_probe = next?;
         Ok(())
     }
 }

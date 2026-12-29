@@ -583,6 +583,34 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
 }
 
 #[test]
+fn reflection_probe_changes_revision_only_when_preview_resources_change() {
+    use me_render::reflection_probe::{ReflectionProbe, reflection_probe_paths, save_reflection_probe};
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/reflection-probe");
+    fs::create_dir_all(&artifacts).unwrap();
+    let temp = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let scene = temp.path().join("Scene.mscene.ron");
+    let probe = ReflectionProbe { position: [0.0; 3], radius: 4.0 };
+    let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
+    let mut renderer = SceneRenderer::with_project_startup(gpu, HEADLESS_FORMAT, None);
+    let revision = |renderer: &SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+    let initial = revision(&renderer);
+    renderer.set_scene_reflection_probe(Some(&scene)).unwrap();
+    assert_eq!(revision(&renderer), initial);
+    save_reflection_probe(&scene, probe, 32, &vec![[1.0, 2.0, 4.0]; 128 * 64]).unwrap();
+    renderer.set_scene_reflection_probe(Some(&scene)).unwrap();
+    renderer.sync_scene_reflection_probe(Some(&scene)).unwrap();
+    assert_eq!(revision(&renderer), initial + 1);
+    renderer.set_scene_reflection_probe(None).unwrap();
+    assert_eq!(revision(&renderer), initial + 2);
+    renderer.set_scene_reflection_probe(Some(&scene)).unwrap();
+    fs::write(&reflection_probe_paths(&scene)[1], b"broken").unwrap();
+    assert!(renderer.set_scene_reflection_probe(Some(&scene)).is_err());
+    assert_eq!(revision(&renderer), initial + 4);
+    renderer.set_scene_reflection_probe(None).unwrap();
+    assert_eq!(revision(&renderer), initial + 4);
+}
+
+#[test]
 fn player_legacy_environment_changes_only_on_single_scene_switch() {
     use me_render::{RenderPipelineAsset, ShadowResolution};
     use me_script::{SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
