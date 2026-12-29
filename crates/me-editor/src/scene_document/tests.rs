@@ -20,6 +20,45 @@ fn save(state: &mut EditorState, app: &mut App) {
 }
 
 #[test]
+fn scene_writer_conflict_preserves_draft_until_retry_and_rechecks_stale_revision() {
+    let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = stage.path().canonicalize().unwrap();
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    state.new_2d_scene(&mut app);
+    crate::scene_recovery::bind_native(&mut state);
+    state.set_scene_recovery_interval(Some(std::time::Duration::from_secs(1)));
+    assert!(state.try_save_current_scene(&mut app));
+    let path = state.active_scene_path.clone().unwrap();
+    let original = fs::read(&path).unwrap();
+    let mut other = EditorState::for_project(root.clone(), root.join("assets"));
+    let mut second = crate::build_editor_app(true);
+    other.open_scene_document(&path, &mut second).unwrap();
+    let entity_bits = state.selected.unwrap().to_bits();
+    state.commit_tx(&mut app, TransactionBatch { label: "Edit".into(), ops: vec![
+        SceneOp::SetName { entity_bits, name: "Saved after retry".into() },
+    ] }).unwrap();
+    crate::scene_recovery::write_before_play(&mut state, &mut app);
+    let snapshot = fs::read_dir(root.join("Library/SceneRecovery")).unwrap().map(|entry| entry.unwrap().path())
+        .find(|path| path.extension().is_some_and(|ext| ext == "snapshot")).unwrap();
+    with_scene_writer(&root, &path, || {
+        assert!(!state.try_save_current_scene(&mut app));
+        assert!(state.status_message.contains("Another editor"));
+        assert!(state.scene_dirty && snapshot.is_file());
+        assert_eq!(fs::read(&path)?, original);
+        Ok(())
+    }).unwrap();
+    assert!(state.try_save_current_scene(&mut app));
+    assert!(!state.scene_dirty && !snapshot.exists());
+    let saved = fs::read(&path).unwrap();
+    assert_ne!(saved, original);
+    assert!(!other.try_save_current_scene(&mut second));
+    assert!(other.status_message.contains("changed on disk"));
+    assert_eq!(fs::read(&path).unwrap(), saved);
+}
+
+#[test]
 fn lk09_editor_save_preserves_legacy_ron_and_existing_sidecar() {
     let nonce = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join(format!("../../tmp/docs-artifacts/canvas-text-links/task_15412f5c/lk09/editor-{nonce}"));

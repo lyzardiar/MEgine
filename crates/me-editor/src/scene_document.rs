@@ -263,7 +263,10 @@ impl EditorState {
             };
             match encoded
                 .map_err(io::Error::other)
-                .and_then(|out| atomic_write(&path, &out).map(|()| out))
+                .and_then(|out| with_scene_writer(&self.project_root, &path, || {
+                    atomic_write_checked(&path, &out, true, || check_scene_revision(&path, revision))?;
+                    Ok(out)
+                }))
             {
                 Ok(out) => {
                     revision = blake3::hash(&out);
@@ -626,7 +629,10 @@ impl EditorState {
         }
         let relative = self.rel_path(&path);
         let result = if let Some(revision) = revision {
-            write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::Tracked(revision, meta_identity.unwrap_or(SceneMetaIdentity::Invalid))).map(|written| written.unwrap_or(revision))
+            with_scene_writer(&self.project_root, &path, || {
+                let target = SceneWriteTarget::Tracked(revision, meta_identity.unwrap_or(SceneMetaIdentity::Invalid));
+                write_scene_document(&path, &relative, &snapshot, target).map(|written| written.unwrap_or(revision))
+            })
         } else if !creating && self.active_scene_path.is_some() {
             // Headless replays can supply an explicit export path outside the asset tree.
             write_scene_document(&path, &relative, &snapshot, SceneWriteTarget::NewOutput)
@@ -721,6 +727,32 @@ impl std::fmt::Display for SceneDiskConflict {
 }
 
 impl std::error::Error for SceneDiskConflict {}
+
+// Lock a stable file because replacing the scene changes its file identity. Keep the
+// lock file after closing it so concurrent openers always acquire the same lock.
+fn with_scene_writer<T>(root: &Path, path: &Path, write: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+    let canonical = path.canonicalize()?;
+    #[cfg(windows)]
+    let canonical = PathBuf::from(canonical.to_string_lossy().to_lowercase());
+    let key = blake3::hash(canonical.as_os_str().as_encoded_bytes());
+    let mut folder = root.to_path_buf();
+    let mut pins = vec![me_project::pin_plain_directory(root)?];
+    for name in ["Library", "SceneLocks"] {
+        folder.push(name);
+        match std::fs::create_dir(&folder) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error),
+        }
+        pins.push(me_project::pin_plain_directory(&folder)?);
+    }
+    let lock = me_project::open_plain_file(&folder.join(format!("{key}.lock")), true, true)?;
+    match lock.try_lock() {
+        Ok(()) => write(),
+        Err(std::fs::TryLockError::WouldBlock) => Err(io::Error::other(SceneDiskConflict("Another editor is saving this scene. Retry when it finishes."))),
+        Err(std::fs::TryLockError::Error(error)) => Err(error),
+    }
+}
 
 fn check_scene_revision(path: &Path, expected: blake3::Hash) -> io::Result<()> {
     let current = std::fs::File::open(path).and_then(|file| {
