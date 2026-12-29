@@ -304,7 +304,7 @@ impl CanvasRuntime {
             output.cancel_consumed = true;
             return;
         }
-        let script_canvas = if self.standard.playing {
+        let script_canvas = if crate::SCRIPT_CALLBACKS && self.standard.playing {
             let stacked = self.frame().screen.as_ref().is_some_and(|plan| plan.stacked);
             let focused_root = self.focused_entity().and_then(|entity| self.frame().node(entity)).map(|node| node.canvas);
             self.frame().roots.iter().rev().filter(|root| !stacked || focused_root == Some(root.entity)).find_map(|root| {

@@ -22,6 +22,7 @@ pub(super) fn source_phase(world: &mut World, event: &CanvasDragEvent) {
 pub(super) fn dispatch(world: &mut World, event: &CanvasDragEvent) -> bool {
     use me_script::{CanvasDragCancelReason as Cancel, CanvasDragDispatch, CanvasDragOutcome as Outcome};
     use super::{CanvasDragCancel, CanvasDropOutcome};
+    if !crate::SCRIPT_CALLBACKS { return true; }
     let target = event.drop_zone.filter(|_| matches!(event.phase, CanvasDragPhase::DropEnter | CanvasDragPhase::DropOver | CanvasDragPhase::DropExit | CanvasDragPhase::Drop))
         .unwrap_or(event.source);
     // Keep balancing the trace when an endpoint was despawned, without invoking a dead slot.

@@ -7,12 +7,13 @@ authors.workspace = true
 description = "MEngine v2 Layer-4 thin bridge connecting ECS in-game UI and AccessKit ui.* tools to me-agent (keeps me-ui 100% physically ECS-free)"
 
 [features]
-default = ["ron-format", "agent-bridge", "devtools-probes", "font"]
+default = ["ron-format", "agent-bridge", "devtools-probes", "font", "script"]
+script = ["me-scene/script"]
 ron-format = ["dep:ron", "me-scene/ron-format", "me-asset/ron-format", "me-project/ron-format", "me-render/ron-format", "me-platform/ron-format"]
 agent-bridge = ["dep:me-agent"]
 devtools-probes = ["me-scene/devtools-probes"]
 font = ["me-ui/font", "me-asset/font", "me-scene/font"]
-canvas-layout-replay = ["me-script/canvas-layout-replay", "me-gpu/canvas-layout-replay", "dep:js-sys"]
+canvas-layout-replay = ["script", "me-script/canvas-layout-replay", "me-gpu/canvas-layout-replay", "dep:js-sys"]
 legacy-scene-import = ["dep:me-scene-importer"]
 
 [dependencies]

@@ -60,7 +60,7 @@ impl ButtonHistory {
                 if let Some(target) = button_target::<SceneName>(world, button, target_name) {
                     let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
                     world.entity_mut(target).insert(SceneActive(!active));
-                    me_script::sync_play_session(world);
+                    if crate::SCRIPT_CALLBACKS { me_script::sync_play_session(world); }
                     layout_changed = true;
                 }
             }
@@ -72,6 +72,7 @@ impl ButtonHistory {
             }
             ButtonClickBinding::ScriptCallback { .. } => {}
         }
+        if !crate::SCRIPT_CALLBACKS { return (click, layout_changed); }
         let callback = match &binding { ButtonClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
         let has_slots = world.get::<ScriptComponents>(button).is_some_and(|scripts| !scripts.slots.is_empty());
         if callback.is_some() || has_slots {

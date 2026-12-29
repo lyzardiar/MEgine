@@ -347,6 +347,7 @@ impl CanvasRuntime {
             (None, _, _) => Skipped(TargetMissing),
             (_, None, _) => Skipped(SlotUnassigned),
             (_, _, "") => Skipped(MethodMissing),
+            _ if !crate::SCRIPT_CALLBACKS => Skipped(SessionInactive),
             (Some(target), Some(slot), method) => dispatch_canvas_trigger(world, target, slot, method, event),
         };
         let reason = match &outcome {

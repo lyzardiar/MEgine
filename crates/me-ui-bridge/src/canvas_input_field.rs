@@ -621,7 +621,7 @@ fn dispatch(world: &mut World, owner: Entity, binding: InputTextBinding, text: &
             }
         }
         InputTextBinding::ScriptCallback { fn_name } => {
-            if !fn_name.trim().is_empty() { let _ = call_canvas_global_input(world, owner, &fn_name, text, count); }
+            if crate::SCRIPT_CALLBACKS && !fn_name.trim().is_empty() { let _ = call_canvas_global_input(world, owner, &fn_name, text, count); }
         }
     }
 }

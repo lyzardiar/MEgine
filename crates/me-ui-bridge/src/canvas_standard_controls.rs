@@ -159,7 +159,7 @@ impl StandardControls {
 
     fn dispatch(&mut self, world: &mut World, events: impl IntoIterator<Item = CanvasValueEvent>) -> bool {
         let mut events: VecDeque<_> = events.into_iter().collect();
-        events.extend(me_script::drain_canvas_value_events(world));
+        if crate::SCRIPT_CALLBACKS { events.extend(me_script::drain_canvas_value_events(world)); }
         let changed = !events.is_empty();
         while let Some(event) = events.pop_front() {
             self.log_value(world, &event);
@@ -169,8 +169,10 @@ impl StandardControls {
                 CanvasControlValue::Dropdown { .. } => {}
             }
             apply_binding(world, &event);
-            me_script::call_canvas_entity_value(world, &event);
-            events.extend(me_script::drain_canvas_value_events(world));
+            if crate::SCRIPT_CALLBACKS {
+                me_script::call_canvas_entity_value(world, &event);
+                events.extend(me_script::drain_canvas_value_events(world));
+            }
         }
         changed
     }
@@ -232,7 +234,7 @@ fn apply_binding(world: &mut World, event: &CanvasValueEvent) {
                 if let Some(target) = named_target::<SceneName>(world, &target_name) {
                     world.entity_mut(target).insert(SceneActive(*is_on ^ invert));
                     canvas_toggle::reconcile_toggle_groups(world);
-                    me_script::sync_canvas_value_session(world, event);
+                    if crate::SCRIPT_CALLBACKS { me_script::sync_canvas_value_session(world, event); }
                 }
                 None
             }
@@ -249,7 +251,7 @@ fn apply_binding(world: &mut World, event: &CanvasValueEvent) {
             }
         },
     };
-    if let Some(callback) = callback { let _ = me_script::call_canvas_global_value(world, event, &callback); }
+    if crate::SCRIPT_CALLBACKS && let Some(callback) = callback { let _ = me_script::call_canvas_global_value(world, event, &callback); }
 }
 
 #[cfg(test)]

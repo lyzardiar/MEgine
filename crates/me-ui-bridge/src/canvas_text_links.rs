@@ -385,11 +385,12 @@ pub(crate) fn dispatch_link_click(world: &mut World, click: &CanvasLinkClick) ->
         TextLinkClickBinding::ToggleEntityActive { target_name } => named_target::<SceneName>(world, target_name).is_some_and(|target| {
             let active = world.get::<SceneActive>(target).is_none_or(|active| active.0);
             world.entity_mut(target).insert(SceneActive(!active));
-            me_script::sync_play_session(world);
+            if crate::SCRIPT_CALLBACKS { me_script::sync_play_session(world); }
             true
         }),
         _ => false,
     };
+    if !crate::SCRIPT_CALLBACKS { return changed; }
     let method = match &binding { TextLinkClickBinding::ScriptCallback { fn_name } => Some(fn_name.as_str()), _ => None };
     me_script::dispatch_canvas_link_click(world, click.canvas, click.entity, &click.link_id, click.span_index, click.count, method) || changed
 }

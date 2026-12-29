@@ -17,6 +17,9 @@ use serde_json::{json, Value};
 #[cfg(feature = "agent-bridge")]
 use std::sync::Arc;
 
+// Canvas shares value types with me-script. A UI-only Web build has no VM to dispatch to.
+const SCRIPT_CALLBACKS: bool = cfg!(any(not(target_arch = "wasm32"), feature = "script"));
+
 mod canvas;
 pub mod canvas_a11y;
 mod canvas_actions;
