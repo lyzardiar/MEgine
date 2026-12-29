@@ -67,6 +67,7 @@ mod gizmo_drag;
 mod headless;
 mod external_projects;
 mod external_project_ui;
+mod extensions;
 mod headless_canvas;
 mod headless_canvas_event_trigger_authoring;
 mod headless_anim2d_events;
@@ -655,7 +656,7 @@ impl NativeEditorRunner {
             }
             WindowEvent::RedrawRequested => {
                 if !play_wake { frame_timing = slow_frame::Timing::start(self.last_traced_redraw_end.take(), Some(&mut self.slow_log)); }
-                player_build::poll(&mut self.editor_state, self.window.as_deref());
+                modal_windows::poll(&mut self.editor_state, self.window.as_deref());
                 menus::creator_import::poll(&mut self.editor_state);
                 external_project_ui::poll_window(self, event_loop);
                 if play_wake && !self.editor_state.game_live() { return; }

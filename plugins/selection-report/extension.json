@@ -1,0 +1,8 @@
+{
+  "api": 1,
+  "id": "studio.selection-report",
+  "name": "Selection Report",
+  "version": "1.0.0",
+  "command": "Report selection",
+  "permissions": ["selection.read", "console.write"]
+}

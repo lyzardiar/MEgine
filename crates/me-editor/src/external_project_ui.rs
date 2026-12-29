@@ -812,7 +812,7 @@ pub(crate) fn open_cli(state: &mut EditorState, root: &Path, scene_path: Option<
     Ok(())
 }
 
-pub(crate) fn browse_build_parent(window: &Window) -> Result<Option<PathBuf>, String> {
+pub(crate) fn browse_directory(window: &Window) -> Result<Option<PathBuf>, String> {
     native::browse(window, Folder::Native)
 }
 

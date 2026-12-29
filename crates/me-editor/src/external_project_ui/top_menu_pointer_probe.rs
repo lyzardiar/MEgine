@@ -292,6 +292,8 @@ mod file_edit_menus;
 mod preferences;
 #[path = "top_menu_pointer_probe/window_menu.rs"]
 mod window_menu;
+#[path = "top_menu_pointer_probe/extensions.rs"]
+mod extensions;
 #[path = "top_menu_pointer_probe/help_toolbar.rs"]
 mod help_toolbar;
 #[path = "top_menu_pointer_probe/dock_tabs.rs"]

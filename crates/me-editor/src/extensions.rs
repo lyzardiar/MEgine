@@ -1,0 +1,212 @@
+//! User-installed editor commands. An open project owns its grants, never its installation.
+mod package;
+mod ui;
+#[cfg(test)]
+mod tests;
+
+use crate::state::{ActiveModal, EditorState};
+use me_app::App;
+use package::{Package, Registry};
+use std::{collections::HashSet, path::{Path, PathBuf}};
+use winit::{keyboard::KeyCode, window::Window};
+pub(crate) use ui::build;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Confirm { Enable, Remove }
+
+pub(crate) struct Manager {
+    project: PathBuf,
+    directory: Option<PathBuf>,
+    registry: Option<Registry>,
+    grants: HashSet<String>,
+    index: usize,
+    confirm: Option<Confirm>,
+    picker: bool,
+    message: String,
+    error: bool,
+}
+
+fn user_directory() -> Option<PathBuf> {
+    #[cfg(windows)]
+    let base = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
+    #[cfg(target_os = "macos")]
+    let base = std::env::home_dir().map(|dir| dir.join("Library/Application Support"));
+    #[cfg(not(any(windows, target_os = "macos")))]
+    let base = std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::home_dir().map(|dir| dir.join(".local/share")));
+    base.filter(|dir| dir.is_absolute()).map(|dir| dir.join("MEgine"))
+}
+
+impl Manager {
+    fn load(project: &Path, directory: Option<PathBuf>) -> Self {
+        let result = directory.as_deref().ok_or_else(|| "No absolute user data folder is available.".to_owned()).and_then(|dir| Registry::load(dir, project));
+        let (registry, message) = match result { Ok(registry) => (Some(registry), String::new()), Err(error) => (None, error) };
+        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), index: 0, confirm: None, picker: false, message }
+    }
+
+    fn ready(&self) -> bool { self.registry.is_some() }
+    fn len(&self) -> usize { self.registry.as_ref().map_or(0, |r| r.items().len()) }
+    fn current(&self) -> Option<&Package> { self.registry.as_ref()?.items().get(self.index) }
+    fn enabled(&self) -> bool { self.current().is_some_and(|p| self.grants.contains(&p.manifest.id)) }
+
+    fn report(&mut self, result: Result<String, String>) {
+        self.error = result.is_err();
+        self.message = result.unwrap_or_else(|error| error);
+    }
+
+    fn check(&mut self) -> Result<(), String> {
+        let Some(registry) = &self.registry else { return Err(self.message.clone()); };
+        if let Err(error) = registry.check() {
+            self.registry = None;
+            self.grants.clear();
+            self.confirm = None;
+            self.picker = false;
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn install(&mut self, directory: Option<PathBuf>) -> Result<String, String> {
+        let Some(path) = directory else { return Ok("Installation canceled.".into()); };
+        self.check()?;
+        self.index = self.registry.as_mut().unwrap().install(&path)?;
+        Ok("Installed. Review permissions before enabling.".into())
+    }
+
+    fn run(&mut self, state: &mut EditorState, app: &App) -> Result<String, String> {
+        self.check()?;
+        let package = self.current().ok_or("No extension selected.")?;
+        let id = package.manifest.id.clone();
+        if !self.grants.contains(&id) { return Err("Enable this extension first.".into()); }
+        let allows = |name| package.manifest.permissions.iter().any(|permission| permission == name);
+        let context = context(state, app, allows("selection.read"));
+        let result = me_script::editor_extension::run(&package.source, &context);
+        match result {
+            Ok(output) => {
+                let text = single_line(&output);
+                if allows("console.write") { state.log("INFO", format!("[{id}] {text}")); }
+                Ok(if text.trim().is_empty() { "Command finished.".into() } else { text })
+            }
+            Err(error) => {
+                self.grants.remove(&id);
+                Err(format!("Disabled after error. {}", single_line(&error)))
+            }
+        }
+    }
+
+    fn action(&mut self, action: &str, state: &mut EditorState, app: &App) -> Result<String, String> {
+        if let Some(confirm) = self.confirm {
+            if action == "ExtensionCancel" { self.confirm = None; return Ok(String::new()); }
+            if action != "ExtensionConfirm" { return Ok(String::new()); }
+            self.confirm = None;
+            self.check()?;
+            let id = self.current().ok_or("No extension selected.")?.manifest.id.clone();
+            if confirm == Confirm::Enable {
+                self.grants.insert(id);
+                return Ok("Enabled for this session. Run the command when ready.".into());
+            }
+            self.grants.remove(&id);
+            self.registry.as_mut().unwrap().remove(self.index)?;
+            self.index = self.index.min(self.len().saturating_sub(1));
+            return Ok(format!("Removed {id}. The original folder is unchanged."));
+        }
+        match action {
+            "ExtensionPrev" => self.index = self.index.saturating_sub(1),
+            "ExtensionNext" if self.index + 1 < self.len() => self.index += 1,
+            "ExtensionInstall" if self.ready() => self.picker = true,
+            "ExtensionEnable" if self.current().is_some() && !self.enabled() => self.confirm = Some(Confirm::Enable),
+            "ExtensionRemove" if self.current().is_some() => self.confirm = Some(Confirm::Remove),
+            "ExtensionDisable" if self.enabled() => {
+                let id = self.current().unwrap().manifest.id.clone();
+                self.grants.remove(&id);
+                return Ok("Disabled.".into());
+            }
+            "ExtensionRun" if self.enabled() => return self.run(state, app),
+            _ => return Ok(self.message.clone()),
+        }
+        Ok(String::new())
+    }
+}
+
+fn single_line(text: &str) -> String {
+    text.chars().map(|ch| if ch.is_control() || matches!(ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { ' ' } else { ch }).collect()
+}
+
+fn context(state: &EditorState, app: &App, selection: bool) -> String {
+    use serde_json::json;
+    if !selection { return r#"{"api":1}"#.into(); }
+    let selected = state.selected_entities();
+    let objects: Vec<_> = selected.iter().take(32).filter_map(|&entity| {
+        let name = app.world.get::<me_scene::SceneName>(entity)?;
+        let transform = app.world.get::<me_ecs::LocalTransform>(entity).map(|t| json!({
+            "position": t.translation, "rotation": t.rotation, "scale": t.scale
+        }));
+        Some(json!({ "name": name.0.chars().take(128).collect::<String>(), "local": transform }))
+    }).collect();
+    json!({ "api": 1, "selectionCount": selected.len(), "selection": objects }).to_string()
+}
+
+pub(crate) fn open(state: &mut EditorState, app: &mut App) {
+    if state.active_modal != ActiveModal::None { return; }
+    crate::scene_leave::finish_scene_text(state, app);
+    crate::scene_leave::close_transient_menus(state);
+    state.input_actions.suspend_capture();
+    state.release_game_input();
+    state.flush_game_pointer(app);
+    state.ime_preedit.clear();
+    if let Some(manager) = &mut state.tools.extensions && manager.project == state.project_root {
+        manager.confirm = None;
+        manager.picker = false;
+        if !manager.ready() { **manager = Manager::load(&state.project_root, manager.directory.take()); }
+        else if let Err(error) = manager.check() { manager.report(Err(error)); }
+    } else {
+        state.tools.extensions = Some(Box::new(Manager::load(&state.project_root, user_directory())));
+    }
+    state.active_modal = ActiveModal::Extensions;
+}
+
+pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) {
+    if state.active_modal != ActiveModal::Extensions { return; }
+    let Some(mut manager) = state.tools.extensions.take() else { return; };
+    if manager.project != state.project_root {
+        state.active_modal = ActiveModal::None;
+        return;
+    }
+    if matches!(id, "CloseModalBtn" | "ExtensionClose" | "ModalBackdrop") {
+        manager.confirm = None;
+        manager.picker = false;
+        state.active_modal = ActiveModal::None;
+    } else if id == "ExtensionReload" && !manager.ready() {
+        *manager = Manager::load(&state.project_root, manager.directory.take());
+    } else if !manager.picker && manager.ready() && id.starts_with("Extension") {
+        let result = manager.action(id, state, app);
+        manager.report(result);
+    }
+    state.tools.extensions = Some(manager);
+}
+
+pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &App) {
+    let id = match code {
+        KeyCode::Escape if state.tools.extensions.as_ref().is_some_and(|m| m.confirm.is_some()) => "ExtensionCancel",
+        KeyCode::Escape => "ExtensionClose",
+        KeyCode::ArrowLeft | KeyCode::PageUp => "ExtensionPrev",
+        KeyCode::ArrowRight | KeyCode::PageDown => "ExtensionNext",
+        _ => return,
+    };
+    command(id, state, app);
+}
+
+pub(crate) fn poll(state: &mut EditorState, window: Option<&Window>) {
+    poll_with_picker(state, || window.map_or(Ok(None), crate::external_project_ui::browse_directory));
+}
+
+#[cfg(test)]
+pub(crate) fn use_directory(state: &mut EditorState, directory: PathBuf) {
+    state.tools.extensions = Some(Box::new(Manager::load(&state.project_root, Some(directory))));
+}
+
+pub(crate) fn poll_with_picker(state: &mut EditorState, picker: impl FnOnce() -> Result<Option<PathBuf>, String>) {
+    let Some(manager) = &mut state.tools.extensions else { return; };
+    if !std::mem::take(&mut manager.picker) || state.active_modal != ActiveModal::Extensions || manager.project != state.project_root { return; }
+    let result = picker().and_then(|directory| manager.install(directory));
+    manager.report(result);
+}

@@ -50,7 +50,7 @@ jobs:
       - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics -p me-distribution
       - run: 'cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::'
       - if: runner.os == 'Windows'
-        run: cargo +stable test --locked --lib -p me-script --features lan
+        run: cargo +stable test --locked --lib -p me-script --features lan,editor-extensions
 
   desktop:
     runs-on: ${{ matrix.os }}
@@ -73,7 +73,7 @@ jobs:
         run: cargo +stable check --locked -p me-scene --no-default-features --features devtools-probes,ron-format,physics-2d
       - run: 'cargo +stable test --locked --lib -p me-asset -- packages::'
       - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: packages:: project_checks:: windows_package::tests::windows_vc_runtime_'
-      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli:: headless::animator_state:: code_editor::language:: skin3d_animator_ collapsed_entity_graph_exposes_sidebar_and_transport narrow_sidebar_reveals_controls_errors_and_fixed_play_readout prefab_variant_asset_ open_prefab_source_blocks_project_moves'
+      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli:: headless::animator_state:: code_editor::language:: skin3d_animator_ collapsed_entity_graph_exposes_sidebar_and_transport narrow_sidebar_reveals_controls_errors_and_fixed_play_readout prefab_variant_asset_ open_prefab_source_blocks_project_moves extensions::'
       - if: runner.os == 'Linux'
         run: 'cargo +stable test --locked --lib -p me-scene -p me-scene-importer -- rig_3d skinning_3d::tests::authored_rig skinning_3d::events:: animator_motion_survives_scene_roundtrip invalid_3d_markers_and_tree scripts_roundtrip_every_field_and_rebind_scene_references runtime_prefab_'
       - if: runner.os == 'Linux'

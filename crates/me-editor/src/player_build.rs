@@ -290,7 +290,7 @@ pub(crate) fn wait_before_leave(state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn poll(state: &mut EditorState, window: Option<&Window>) {
-    poll_with_picker(state, || window.map_or(Ok(None), crate::external_project_ui::browse_build_parent));
+    poll_with_picker(state, || window.map_or(Ok(None), crate::external_project_ui::browse_directory));
     windows::poll(state, window);
 }
 

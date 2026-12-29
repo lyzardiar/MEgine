@@ -426,6 +426,10 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     if let Some(m) = arg_value(args, "--modal") {
         editor_state.active_modal = match m {
             "settings" => state::ActiveModal::ProjectSettings,
+            "extensions" => {
+                crate::extensions::open(&mut editor_state, &mut app);
+                state::ActiveModal::Extensions
+            }
             "build" => {
                 crate::build_scenes::open(&mut editor_state, state::ActiveModal::BuildSettings);
                 state::ActiveModal::BuildSettings

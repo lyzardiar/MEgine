@@ -41,7 +41,7 @@ me-audio.workspace = true
 symphonia-core = "0.6.0"
 symphonia-bundle-mp3 = { version = "0.6.0", default-features = false, features = ["mp3"] }
 me-anim.workspace = true
-me-script.workspace = true
+me-script = { workspace = true, features = ["editor-extensions"] }
 me-script-dap.workspace = true
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 base64.workspace = true

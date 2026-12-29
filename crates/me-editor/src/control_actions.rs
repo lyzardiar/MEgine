@@ -418,6 +418,7 @@ fn run_command(
         "Layout_Tall" => state.apply_layout(EditorLayout::Tall),
         "Layout_Wide" => state.apply_layout(EditorLayout::Wide),
         "LayoutProfilesBtn" => crate::state::game_layout::profiles::open(state, app),
+        "ExtensionsBtn" => crate::extensions::open(state, app),
         "SaveCustomLayoutBtn" => state.save_custom_layout(),
         "LoadCustomLayoutBtn" => state.restore_custom_layout(app),
 
