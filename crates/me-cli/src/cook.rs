@@ -112,6 +112,7 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     }
     crate::render_texture_pkg::validate_metadata(&root)?;
     let failed = |message| ProjectError::new("CookFailed", message);
+    me_asset::project_data::validate(&root).map_err(|error| failed(error.to_string()))?;
     let sprites = SpriteAssetIndex::scan(&root).map_err(|err| failed(err.to_string()))?;
     let scenes = PackageScenes::read(&root, false).map_err(|error| failed(error.into()))?;
     let _raw_images = crate::raw_image_pkg::RawImagePack::collect(&root, scenes.iter()).map_err(failed)?;

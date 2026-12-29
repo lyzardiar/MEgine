@@ -83,6 +83,14 @@ fn validate_inventory(project: &Project, files: &assets::Inventory, issues: &mut
     for path in paths {
         if let Some(scene) = record(load_scene(project, &path, &mut prefab_registry), issues) { scenes.push((path, scene)); }
     }
+    if let Some(mut bindings) = record(crate::typed_data::TypedDataBindings::new(&project.root, &project.manifest.script_entry), issues) {
+        for (path, scene) in &mut scenes { record(bindings.check(path, scene), issues); }
+        if let Some(mut prefabs) = record(crate::package_scenes::read_runtime_prefabs(&project.root, prefab_registry), issues) {
+            for (path, scene) in &mut prefabs {
+                if let Some(scene) = scene { record(bindings.check(path, scene), issues); }
+            }
+        }
+    }
     references::check(project, files, &mut scenes, issues);
     let scripts = scripts::check(project, files, &scenes, issues);
     (scenes.len(), files.sidecars, scripts)

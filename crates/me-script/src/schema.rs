@@ -40,6 +40,8 @@ pub struct ScriptFieldSchema {
     pub name: String,
     pub field_type: ScriptFieldType,
     pub default: ScriptFieldValue,
+    /// Required project data schema for a typed asset field.
+    pub data_schema: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,9 +74,11 @@ impl ScriptSchema {
                     format!("Field {}: {reason}", field.name));
                 if entries.next().is_some() { return Err(invalid("duplicate saved field")); }
                 if ScriptFieldType::of(&entry.value) != field.field_type { return Err(invalid("saved value does not match the new Schema type")); }
-                let (value, repaired) = sanitize(&entry.value, &field.default);
-                if repaired { return Err(invalid("saved value violates the new Schema constraints")); }
-                value
+                if field.data_schema.is_some() { entry.value.clone() } else {
+                    let (value, repaired) = sanitize(&entry.value, &field.default);
+                    if repaired { return Err(invalid("saved value violates the new Schema constraints")); }
+                    value
+                }
             } else { field.default.clone() };
             Ok(ScriptFieldEntry { name: field.name.clone(), value })
         }).collect()
@@ -86,6 +90,7 @@ impl ScriptSchema {
         let fields = self.fields.iter().map(|field| {
             let name = field.name.clone();
             let value = match saved.get(name.as_str()).copied() {
+                Some(value) if field.data_schema.is_some() => value.clone(),
                 Some(value) if field.field_type == ScriptFieldType::of(value) => {
                     let (value, repaired) = sanitize(value, &field.default);
                     if repaired { messages.push(format!("Field {name}: invalid saved value repaired for this instance")); }
@@ -154,7 +159,7 @@ pub fn query_script_schema(project_root: &Path, guid: Option<AssetGuid>, path: &
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &LoadedScriptModule) -> rquickjs::Result<ScriptSchema> {
+pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &LoadedScriptModule, phase: &mut crate::ScriptFaultKind) -> rquickjs::Result<ScriptSchema> {
     let exported: Value = behavior.get("fields")?;
     let mut fields = Vec::new();
     if !exported.is_undefined() {
@@ -162,14 +167,31 @@ pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &Load
             .ok_or_else(|| Exception::throw_type(ctx, "behavior fields must be an object"))?;
         for field in declarations.props::<String, Object>() {
             let (name, definition) = field?;
+            let data_schema: Value = definition.get("dataSchema")?;
+            if !data_schema.is_undefined() { *phase = crate::ScriptFaultKind::InvalidDataSchema; }
             if !is_valid_script_field_name(&name) { return Err(Exception::throw_type(ctx, &format!("invalid script field name {name:?}"))); }
             let field_type_name: String = definition.get("type")?;
             let value: Value = definition.get("default")?;
             let (field_type, default) = parse_default(ctx, &field_type_name, value)?;
-            fields.push(ScriptFieldSchema { name, field_type, default });
+            let data_schema = if data_schema.is_undefined() { None } else {
+                Some(data_schema.as_string().ok_or_else(|| Exception::throw_type(ctx, "dataSchema must be a string"))?.to_string()?)
+            };
+            validate_data_schema(field_type, data_schema.as_deref(), &default).map_err(|message| Exception::throw_type(ctx, message))?;
+            *phase = crate::ScriptFaultKind::ModuleEval;
+            fields.push(ScriptFieldSchema { name, field_type, default, data_schema });
         }
     }
     Ok(ScriptSchema { module_specifier: source.module_specifier.clone(), content_blake3: source.content_blake3, fields })
+}
+
+pub(crate) fn validate_data_schema(field_type: ScriptFieldType, schema: Option<&str>, default: &ScriptFieldValue) -> Result<(), &'static str> {
+    let Some(schema) = schema else { return Ok(()); };
+    if field_type != ScriptFieldType::Asset { return Err("dataSchema requires an asset field"); }
+    if !me_asset::project_data::typed::valid_name(schema) { return Err("invalid dataSchema name"); }
+    if let ScriptFieldValue::AssetRef { guid, path } = default {
+        if guid.map_or(!path.is_empty(), |guid| guid.is_zero()) { return Err("typed data asset default requires a nonzero GUID"); }
+    }
+    Ok(())
 }
 
 /// Whether a name can identify an exported script field.

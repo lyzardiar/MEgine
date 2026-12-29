@@ -150,13 +150,14 @@ impl QuickJsVm {
         let awake_budget = crate::debug_watchdog::startup_budget(&source);
         self.with_budget(path, awake_budget, || self.context().with(|ctx| {
             let exported = export_default(&ctx, path)?;
+            let mut phase = ScriptFaultKind::ModuleEval;
             let result = || {
                 let is_class = exported.is_function();
                 let methods = if is_class {
                     let factory = self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?;
                     factory.get::<_, Function>("inspect")?.call::<_, Object>((exported.clone(),))?
                 } else { exported.clone() };
-                let schema = schema::extract(&ctx, &exported, &source)?;
+                let schema = schema::extract(&ctx, &exported, &source, &mut phase)?;
                 let mut hooks = std::array::from_fn(|_| None);
                 for hook in Hook::ALL {
                     let value: Value = methods.get(hook.name())?;
@@ -167,7 +168,7 @@ impl QuickJsVm {
                 }
                 Ok(Behavior { template: Persistent::save(&ctx, exported), is_class, hooks, schema, awake_budget })
             };
-            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
+            result().map_err(|error| js_fault(&ctx, error, path, phase))
         }))
     }
 
@@ -185,7 +186,8 @@ impl QuickJsVm {
             if exported.is_function() {
                 inspect.call::<_, Object>((exported.clone(),)).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))?;
             }
-            schema::extract(&ctx, &exported, &source).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
+            let mut phase = ScriptFaultKind::ModuleEval;
+            schema::extract(&ctx, &exported, &source, &mut phase).map_err(|error| js_fault(&ctx, error, path, phase))
         }));
         Ok((result, sandbox.script.imported.get()))
     }

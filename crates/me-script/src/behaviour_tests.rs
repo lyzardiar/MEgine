@@ -14,6 +14,81 @@ fn marker(world: &mut World, actor: Entity, name: &str) -> ScriptAnimationEventD
 }
 
 #[test]
+fn typed_data_declaration_preserves_js_and_ts_defaults() {
+    let project = Project::new();
+    let guid = "00112233-4455-6677-8899-aabbccddeeff";
+    let path = "assets/Data/old.data.json";
+    project.write("assets/typed.js", &format!(r#"
+        export default {{ fields: {{
+            selected: {{type: "asset", dataSchema: "WeaponStats", default: {{guid: "{guid}", path: "{path}"}}}},
+            missing: {{type: "asset", dataSchema: "WeaponStats"}},
+            empty: {{type: "asset", dataSchema: "WeaponStats", default: {{guid: null, path: ""}}}},
+            ordinary: {{type: "asset", default: {{path: "assets/a.png"}}}},
+        }} }};
+    "#));
+    project.write("assets/typed.ts", &format!(r#"
+        import {{ Behaviour, component, serializeField, type ScriptAssetRef }} from "@mengine/sdk";
+        @component
+        export default class Weapon extends Behaviour {{
+            @serializeField("asset", "WeaponStats") selected: ScriptAssetRef = {{guid: "{guid}", path: "{path}"}};
+            @serializeField('asset', 'WeaponStats') missing?: ScriptAssetRef;
+            @serializeField("asset", "WeaponStats") empty: ScriptAssetRef | null = null;
+            @serializeField("asset") ordinary = {{path: "assets/a.png"}};
+        }}
+    "#));
+    let js = query_script_schema(project.root(), None, "assets/typed.js").unwrap();
+    let ts = query_script_schema(project.root(), None, "assets/typed.ts").unwrap();
+    assert_eq!(js.fields, ts.fields);
+    assert_eq!(js.fields.len(), 4);
+    let selected = &js.fields[0];
+    assert_eq!(selected.data_schema.as_deref(), Some("WeaponStats"));
+    assert_eq!(selected.default, ScriptFieldValue::AssetRef { guid: Some(guid.parse().unwrap()), path: path.into() });
+    for field in &js.fields[1..3] {
+        assert_eq!(field.data_schema.as_deref(), Some("WeaponStats"));
+        assert_eq!(field.default, ScriptFieldValue::AssetRef { guid: None, path: String::new() });
+    }
+    assert_eq!(js.fields[3].data_schema, None);
+    assert_eq!(js.fields[3].default, ScriptFieldValue::AssetRef { guid: None, path: "assets/a.png".into() });
+}
+
+#[test]
+fn typed_data_declaration_rejects_invalid_js_and_ts_contracts() {
+    let project = Project::new();
+    let mut cache = ScriptSchemaCache::new(project.root()).unwrap();
+    for (definition, expected) in [
+        (r#"type: "bool", dataSchema: "WeaponStats""#, "dataSchema requires an asset field"),
+        (r#"type: "asset", dataSchema: null"#, "dataSchema must be a string"),
+        (r#"type: "asset", dataSchema: 1"#, "dataSchema must be a string"),
+        (r#"type: "asset", dataSchema: "Weapon$Stats""#, "invalid dataSchema name"),
+        (r#"type: "asset", dataSchema: "constructor""#, "invalid dataSchema name"),
+        (r#"type: "asset", dataSchema: "WeaponStats", default: { path: "assets/Data/weapons.data.json" }"#, "typed data asset default requires a nonzero GUID"),
+        (r#"type: "asset", dataSchema: "WeaponStats", default: { guid: "00000000-0000-0000-0000-000000000000" }"#, "typed data asset default requires a nonzero GUID"),
+    ] {
+        let path = "assets/invalid.js";
+        project.write(path, &format!("export default {{ fields: {{ weapon: {{ {definition} }} }} }};"));
+        let fault = to_fault(cache.query(None, path).unwrap_err(), path);
+        assert_eq!(fault.kind, ScriptFaultKind::InvalidDataSchema);
+        assert!(fault.message.contains(expected), "{definition}: {fault:?}");
+    }
+    for (args, value, expected) in [
+        (r#""bool", "WeaponStats""#, "true", "dataSchema requires an asset field"),
+        (r#""asset", "WeaponStats", 0"#, "null", "invalid dataSchema name"),
+        (r#""asset", "__proto__""#, "null", "invalid dataSchema name"),
+        (r#""asset", schema"#, "null", "invalid dataSchema name"),
+        (r#""asset", "WeaponStats""#, r#"{ path: "assets/Data/weapons.data.json" }"#, "typed data asset default requires a nonzero GUID"),
+    ] {
+        let path = "assets/invalid.ts";
+        project.write(path, &format!(r#"
+            import {{ Behaviour, component, serializeField }} from "@mengine/sdk";
+            @component
+            export default class Weapon extends Behaviour {{ @serializeField({args}) weapon = {value}; }}
+        "#));
+        let fault = to_fault(cache.query(None, path).unwrap_err(), path);
+        assert!(fault.message.contains(expected), "{args}: {fault:?}");
+    }
+}
+
+#[test]
 fn behaviour_typescript_looks_up_later_slots_and_detaches_stale_handles() {
     let project = Project::new();
     project.write("Counter.js", r#"

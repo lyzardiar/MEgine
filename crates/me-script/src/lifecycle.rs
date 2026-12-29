@@ -1,5 +1,6 @@
 use crate::{
-    PlatformScriptVm, ScriptPhysicsEventCursor3D, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
+    PlatformScriptVm, ScriptPhysicsEventCursor3D, ScriptAssetSources, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptFaultKind, ScriptFieldEntry, ScriptFieldValue,
+    ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSchema, ScriptSlot, ScriptSourceLoader,
     host_api::ScriptTime,
     asset_reads::{COMPLETIONS_PER_UPDATE, CompletionPlan},
     mailbox::{Delivery, Mailbox},
@@ -22,6 +23,21 @@ mod drag_drop;
 mod runtime_entities;
 
 pub(crate) type SlotKey = (Entity, u32);
+
+pub(crate) fn resolve_data_fields(schema: &ScriptSchema, fields: &mut [ScriptFieldEntry], sources: Option<&ScriptAssetSources>) -> Result<(), ScriptFault> {
+    for (definition, field) in schema.fields.iter().zip(fields) {
+        let Some(expected) = &definition.data_schema else { continue; };
+        let invalid = |reason: &str| ScriptFault::new(ScriptFaultKind::ModuleEval, &schema.module_specifier, format!("Field {}: {reason}", field.name));
+        let ScriptFieldValue::AssetRef { guid, path } = &mut field.value else { return Err(invalid("expected a structured data asset reference")); };
+        let Some(sources) = sources else {
+            if guid.is_none() && path.is_empty() { continue; }
+            return Err(invalid("structured script data source is unavailable"));
+        };
+        let canonical = sources.resolve_data_reference(*guid, path, expected).map_err(|reason| invalid(&reason))?;
+        if path.as_str() != canonical { *path = canonical.to_owned(); }
+    }
+    Ok(())
+}
 
 enum SlotCall {
     Skipped,
@@ -172,7 +188,7 @@ impl PlaySession {
             running.execution_priority = slot.execution_priority;
             if running.status.fault.is_some() { continue; }
             let Some((behavior, instance)) = &running.instance else { continue; };
-            let (fields, warnings) = behavior.schema.merged(&slot.fields);
+            let (mut fields, warnings) = behavior.schema.merged(&slot.fields);
             if warnings != running.warnings {
                 for message in &warnings {
                     if !running.warnings.contains(message) {
@@ -181,6 +197,8 @@ impl PlaySession {
                 }
                 running.warnings = warnings;
             }
+            let validation = resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref());
+            let valid_data = validation.is_ok();
             let fields: Vec<_> = fields.into_iter().map(|field| {
                 let entity = match field.value {
                     crate::ScriptFieldValue::EntityRef(reference) => match reference {
@@ -193,14 +211,14 @@ impl PlaySession {
             }).collect();
             let changed: Vec<_> = fields.iter().enumerate().filter(|(index, field)| running.fields.get(*index) != Some(*field))
                 .map(|(_, field)| field.clone()).collect();
-            if !changed.is_empty() {
+            if !valid_data || !changed.is_empty() {
                 let path = &running.origin.script_path;
                 #[cfg(not(target_arch = "wasm32"))]
                 let (slot_vm, mapper) = self.domains.get(&running.status.generation)
                     .map_or((&*vm, None), |domain| (&domain.vm, Some(domain.mapper.clone())));
                 #[cfg(target_arch = "wasm32")]
                 let (slot_vm, mapper) = (&*vm, None);
-                if let Err(fault) = slot_vm.inject_fields(instance, path, &changed) {
+                if let Err(fault) = validation.and_then(|()| slot_vm.inject_fields(instance, path, &changed)) {
                     let origin = origin(world, self.adapter.as_ref(), path, Some(key.0), Some(key.1), "fields");
                     let fault = diagnostics.with_mapper(mapper, |diagnostics| diagnostics.fault(origin.clone(), fault, true, true));
                     running.mark_fault(origin, fault);
@@ -208,7 +226,7 @@ impl PlaySession {
                     if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                 }
             }
-            running.fields = fields;
+            if valid_data { running.fields = fields; }
         }
         order.extend(previous.into_iter().filter(|&key| !selected(key) && !seen.contains(&key) && self.slots.contains_key(&key)));
         self.order = order;
@@ -243,10 +261,16 @@ impl PlaySession {
                 if vm.debugger_stopped() { return; }
                 match result {
                     Ok(behavior) => {
-                        match vm.instantiate(&behavior).and_then(|instance| {
+                        let result = (|| {
+                            if behavior.schema.fields.iter().any(|field| field.data_schema.is_some()) {
+                                let (mut fields, _) = behavior.schema.merged(&slot.fields);
+                                resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref())?;
+                            }
+                            let instance = vm.instantiate(&behavior)?;
                             vm.attach_component(&behavior, &instance, key.0, key.1)?;
                             Ok(instance)
-                        }) {
+                        })();
+                        match result {
                             Ok(instance) => running.instance = Some((behavior, instance)),
                             Err(fault) => {
                                 let fault = diagnostics.fault(running.origin.clone(), fault, true, false);

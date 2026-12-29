@@ -76,7 +76,8 @@ type BehaviourFieldDecorator<Field> = <This extends Behaviour, Value extends Fie
 /** Mark the default TypeScript export as an MEngine component. */
 export declare const component: BehaviourClassDecorator & (() => BehaviourClassDecorator);
 
-/** Expose an instance field to the Inspector. A default initializer must be a literal. */
+/** Expose an instance field to the Inspector. A default initializer must be a literal. An assigned typed asset needs a GUID. */
 export declare const serializeField: BehaviourFieldDecorator<ScriptFieldTypes[keyof ScriptFieldTypes]>
   & (() => BehaviourFieldDecorator<ScriptFieldTypes[keyof ScriptFieldTypes]>)
-  & (<K extends keyof ScriptFieldTypes>(kind: K) => BehaviourFieldDecorator<ScriptFieldTypes[K]>);
+  & (<K extends keyof ScriptFieldTypes>(kind: K) => BehaviourFieldDecorator<ScriptFieldTypes[K]>)
+  & ((kind: "asset", dataSchema: string) => BehaviourFieldDecorator<ScriptAssetRef | TypedAssetFieldDefault>);

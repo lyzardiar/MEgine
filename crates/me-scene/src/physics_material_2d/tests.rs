@@ -3,7 +3,7 @@ use crate::PhysicsMaterial2DPaths;
 use me_asset::{AssetMeta, ImporterKind, physics_material_2d::{PhysicsMaterial2DAsset, cook::{TABLE_PATH, encode_table}, encode}};
 use me_physics::{Collider2D, TilemapCollider2D};
 use me_platform::{MemoryMount, Vfs};
-use me_script::{ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+use me_script::{ScriptAssetSources, ScriptComponents, ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
 use std::{fs, path::PathBuf, sync::Arc};
 
 const ICE: &str = "assets/Ice.pmat2d.ron";
@@ -118,6 +118,63 @@ fn physics_material_2d_refresh_checks_script_references_and_keeps_untyped_assets
     assert_eq!(fields[3].value, material);
     assert_eq!(fields[4].value, ScriptFieldValue::AssetRef { guid: Some(OTHER), path: "assets/Untouched.png".into() });
     assert_eq!(world.resource::<PhysicsMaterial2DRegistry>().get(GUID).unwrap().friction, 0.9);
+}
+
+#[test]
+fn typed_data_guid_survives_a_physics_material_path_hint() {
+    const DATA: &str = "assets/Data/stats.data.json";
+    const DATA_GUID: AssetGuid = AssetGuid([33; 16]);
+    let project = Project::new("typed-data-hint");
+    project.material(ICE, GUID, 0.9);
+    let source = project.0.join(DATA);
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, r#"{"version":1,"schema":"Stats","fields":{"count":"i32"},"values":{"count":1}}"#).unwrap();
+    let meta = AssetMeta { guid: DATA_GUID, ..AssetMeta::for_path(DATA, ImporterKind::Raw) };
+    meta.write(&source).unwrap();
+    let data = ScriptAssetSources::from_project(&project.0).unwrap();
+    let broken = project.0.join("assets/Data/broken.data.json");
+    fs::write(&broken, "{").unwrap();
+    AssetMeta::for_path("assets/Data/broken.data.json", ImporterKind::Raw).write(&broken).unwrap();
+
+    for snapshot in [None, Some(data)] {
+        let mut world = World::new();
+        if let Some(data) = snapshot {
+            fs::remove_file(&source).unwrap();
+            world.insert_resource(data);
+        }
+        let reference = |guid| ScriptFieldValue::AssetRef { guid, path: ICE.into() };
+        let mut slot = ScriptSlot::default();
+        for (name, guid) in [("data", Some(DATA_GUID)), ("oldMaterial", Some(OTHER)), ("pathMaterial", None)] {
+            slot.fields.push(ScriptFieldEntry { name: name.into(), value: reference(guid) });
+        }
+        let entity = world.spawn((ScriptComponents::from_slots(vec![slot], 2), Collider2D { material: Some(DATA_GUID), ..Default::default() },
+            PhysicsMaterial2DPaths { collider: ICE.into(), ..Default::default() })).id();
+        assert_eq!(refresh_world(&mut world, &project.0).len(), 2);
+        let fields = &world.get::<ScriptComponents>(entity).unwrap().slots[0].fields;
+        assert_eq!(fields[0].value, reference(Some(DATA_GUID)));
+        assert_eq!(fields[1].value, reference(Some(GUID)));
+        assert_eq!(fields[2].value, reference(Some(GUID)));
+        assert_eq!(world.get::<Collider2D>(entity).unwrap().material, Some(GUID));
+    }
+}
+
+#[test]
+fn typed_data_index_failure_retains_script_guid_during_material_recovery() {
+    let project = Project::new("typed-index-failure");
+    project.material(ICE, GUID, 0.9);
+    let source = project.0.join("assets/Data/stats.data.json");
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, "{}").unwrap();
+    fs::write(AssetMeta::sidecar_path(&source), "{").unwrap();
+    let mut world = World::new();
+    let reference = ScriptFieldValue::AssetRef { guid: Some(OTHER), path: ICE.into() };
+    let mut slot = ScriptSlot::default();
+    slot.fields.push(ScriptFieldEntry { name: "data".into(), value: reference.clone() });
+    let entity = world.spawn(ScriptComponents::from_slots(vec![slot], 2)).id();
+    let warnings = refresh_world(&mut world, &project.0);
+    assert_eq!(warnings.len(), 1);
+    assert!(warnings[0].contains("retaining script GUID"));
+    assert_eq!(world.get::<ScriptComponents>(entity).unwrap().slots[0].fields[0].value, reference);
 }
 
 #[test]

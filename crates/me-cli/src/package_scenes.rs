@@ -39,9 +39,11 @@ impl PackageScenes {
         let mut enabled = None;
         let mut catalog = None;
         let mut template = None;
+        let mut script_entry = String::new();
         if manifest_path.is_file() {
             let manifest = Project::open(inputs).map_err(|error| error.to_string())?;
             template = manifest.manifest.template;
+            script_entry.clone_from(&manifest.manifest.script_entry);
             if require_startup || manifest.manifest.scenes.is_some() {
                 let list = manifest.scene_list().map_err(settings_error)?;
                 startup = PathBuf::from(&list.catalog.startup().map_err(settings_error)?.path);
@@ -91,6 +93,7 @@ impl PackageScenes {
         let mut nav_index = None;
         let mut materials = crate::physics_material_pack::PhysicsMaterialPack::default();
         let mut material_index = None;
+        let mut typed_data = crate::typed_data::TypedDataBindings::new(project, &script_entry).map_err(|error| error.to_string())?;
         for path in paths {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
                 return Err(corrupt(&path, "enabled scenes share the same binary archive path".into()));
@@ -100,14 +103,19 @@ impl PackageScenes {
             if upgraded { rewritten.insert(path.clone()); }
             me_scene::format::validate_scene_for_restore(&scene)
                 .map_err(|error| corrupt(&path, error.to_string()))?;
+            if typed_data.check(&path, &mut scene).map_err(settings_error)? { rewritten.insert(path.clone()); }
             if require_startup && navigation.bind_scene(project, &path, &mut scene, &mut nav_index).map_err(settings_error)? && is_scene(&path, ".mscene.bin") { rewritten.insert(path.clone()); }
             if materials.bind_scene(project, &path, &mut scene, &mut material_index).map_err(settings_error)? { rewritten.insert(path.clone()); }
             records.insert(path, scene);
         }
-        let mut runtime_prefabs = if require_startup { read_runtime_prefabs(project, registry)? } else { BTreeMap::new() };
+        let mut runtime_prefabs = read_runtime_prefabs(project, registry)?;
         for (path, scene) in &mut runtime_prefabs {
-            if let Some(scene) = scene { materials.bind_scene(project, path, scene, &mut material_index).map_err(settings_error)?; }
+            if let Some(scene) = scene {
+                typed_data.check(path, scene).map_err(settings_error)?;
+                if require_startup { materials.bind_scene(project, path, scene, &mut material_index).map_err(settings_error)?; }
+            }
         }
+        if !require_startup { runtime_prefabs.clear(); }
         Ok(Self { inputs: inputs.to_owned(), template, scene_dir, startup, records, runtime_prefabs, rewritten, navigation, materials, catalog })
     }
 
@@ -147,7 +155,7 @@ impl PackageScenes {
     }
 }
 
-fn read_runtime_prefabs(project: &Path, registry: Option<PrefabSourceRegistry>) -> Result<BTreeMap<PathBuf, Option<SceneAsset>>, String> {
+pub(crate) fn read_runtime_prefabs(project: &Path, registry: Option<PrefabSourceRegistry>) -> Result<BTreeMap<PathBuf, Option<SceneAsset>>, String> {
     let mount = asset_mount(project);
     if fs::symlink_metadata(&mount).is_ok_and(|metadata| reparse(&metadata)) {
         return Err(format!("InvalidPath: project assets cross a reparse point at {}", mount.display()));

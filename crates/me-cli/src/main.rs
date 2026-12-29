@@ -29,6 +29,7 @@ mod scaffold;
 mod script_imports;
 mod sprite_normals;
 mod toolchain_check;
+mod typed_data;
 mod web_build;
 mod web_cook;
 mod web_manifest;

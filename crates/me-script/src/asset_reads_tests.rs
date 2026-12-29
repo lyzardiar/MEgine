@@ -5,6 +5,9 @@ use std::{sync::Arc, time::{Duration, Instant}};
 const DATA: &str = "assets/Data/value.json";
 const TEXT: &str = "assets/Data/value.txt";
 const GUID: &str = "550e8400-e29b-41d4-a716-446655440000";
+const STATS: &str = "assets/Data/moved/stats.data.json";
+const STALE_STATS: &str = "assets/Data/stats.data.json";
+const WEAPON: &str = r#"{"version":1,"schema":"WeaponStats","fields":{"damage":"i32"},"values":{"damage":8}}"#;
 
 fn spawn(world: &mut World, name: &'static str, order: u32, path: &str) -> Entity {
     world.spawn((HierarchyOrder(order), TestScene::new(name, u64::from(order)),
@@ -335,4 +338,126 @@ fn native_project_asset_reads_reject_links() {
     assert_eq!(messages, ["invalidFile", "invalidFile"]);
     #[cfg(windows)]
     assert_eq!(messages, ["invalidFile", "missing"]);
+}
+
+#[test]
+fn typed_data_reads_share_frozen_guid_after_move_and_source_edit() {
+    use me_asset::{AssetMeta, ImporterKind};
+
+    let project = Project::new();
+    let guid = GUID.parse().unwrap();
+    let decoy = WEAPON.replace(":8", ":99");
+    for (path, asset_guid, contents) in [(STATS, guid, WEAPON), (STALE_STATS, AssetGuid::from_hash(b"decoy"), decoy.as_str())] {
+        let source = project.write(path, contents);
+        let meta = AssetMeta { guid: asset_guid, ..AssetMeta::for_path(path, ImporterKind::Raw) };
+        fs::write(AssetMeta::sidecar_path(&source), meta.encode_bin().unwrap()).unwrap();
+    }
+    project.write("read.js", r#"
+        export default {
+            fields: { stats: { type: "asset", dataSchema: "WeaponStats" } },
+            onCanvasClick(ctx) {
+                const { guid, path } = this.stats;
+                ctx.assets.readJson(guid, { onSuccess(value, fresh) {
+                    fresh.setText(path + ":" + value.values.damage);
+                    fresh.log.info("guid");
+                } });
+                ctx.assets.readJson(path, { onError(error, fresh) { fresh.log.info(error.code); } });
+            },
+        };
+    "#);
+    let mut app = app();
+    let first = spawn(&mut app.world, "first", 1, "read.js");
+    let second = spawn(&mut app.world, "second", 2, "read.js");
+    for (entity, hint) in [(first, STALE_STATS), (second, "../invalid.data.json")] {
+        app.world.get_mut::<ScriptComponents>(entity).unwrap().slots[0].fields.push(
+            ScriptFieldEntry { name: "stats".into(), value: ScriptFieldValue::AssetRef { guid: Some(guid), path: hint.into() } });
+    }
+
+    for damage in [8, 26] {
+        app.world.insert_resource(ScriptAssetSources::from_project(project.root()).unwrap());
+        begin_play_session(&mut app.world, ScriptSessionOptions::player(project.root(), None).with_adapter(TestAdapter)).unwrap();
+        if damage == 8 { project.write(STATS, &WEAPON.replace(":8", ":26")); }
+        for entity in [first, second] { call_canvas_entity_click(&mut app.world, entity, 1); }
+        let mut messages = collect(&mut app, |messages| messages.len() >= 4);
+        messages.sort();
+        assert_eq!(messages, ["guid", "guid", "invalidPath", "invalidPath"]);
+        for entity in [first, second] {
+            assert_eq!(app.world.get::<TestScene>(entity).unwrap().text, format!("{STATS}:{damage}"));
+        }
+        end_play_session(&mut app.world);
+    }
+    let saved = &app.world.get::<ScriptComponents>(first).unwrap().slots[0].fields[0].value;
+    assert_eq!(saved, &ScriptFieldValue::AssetRef { guid: Some(guid), path: STALE_STATS.into() });
+}
+
+#[test]
+fn typed_data_bindings_reject_invalid_assignments_and_reload_as_a_group() {
+    const READER: &str = r#"
+        export default {
+            fields: { stats: { type: "asset", dataSchema: "WeaponStats" } },
+            onAwake(ctx) { ctx.log.info("old:awake"); },
+            onCanvasClick(ctx) { ctx.setText(this.stats?.path ?? "empty"); },
+        };
+    "#;
+    let project = Project::new();
+    project.write("reader.js", READER);
+    project.write("invalid.js", READER);
+    let mut app = app();
+    let armor = WEAPON.replace("WeaponStats", "ArmorStats");
+    mount(&mut app, &[(STATS, WEAPON.as_bytes()), (STALE_STATS, armor.as_bytes()), (DATA, b"{}")]);
+    let first = spawn(&mut app.world, "first", 1, "reader.js");
+    let second = spawn(&mut app.world, "second", 2, "reader.js");
+    let reference = |guid, path: &str| ScriptFieldValue::AssetRef { guid, path: path.into() };
+    let bind = |world: &mut World, entity, value| {
+        world.get_mut::<ScriptComponents>(entity).unwrap().slots[0].fields.push(ScriptFieldEntry { name: "stats".into(), value });
+    };
+    bind(&mut app.world, second, reference(Some(AssetGuid::from_hash(STATS.as_bytes())), STALE_STATS));
+    let invalid = [
+        (reference(None, STATS), "requires a GUID"),
+        (reference(Some(AssetGuid::ZERO), ""), "requires a GUID"),
+        (reference(Some(AssetGuid::from_hash(b"missing")), STATS), "not registered"),
+        (reference(Some(AssetGuid::from_hash(STALE_STATS.as_bytes())), STATS), "has schema ArmorStats, expected WeaponStats"),
+        (reference(Some(GUID.parse().unwrap()), STATS), "not structured data"),
+        (ScriptFieldValue::Str(STATS.into()), "expected a structured data asset reference"),
+    ].into_iter().enumerate().map(|(index, (value, reason))| {
+        let entity = spawn(&mut app.world, "invalid", index as u32 + 3, "invalid.js");
+        bind(&mut app.world, entity, value);
+        (entity, reason)
+    }).collect::<Vec<_>>();
+
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    for (entity, reason) in invalid {
+        let status = app.world.non_send::<ScriptHost>().slot_status(entity, 1).unwrap();
+        assert!(!status.awake_called);
+        assert!(status.fault.as_ref().unwrap().message.contains(reason), "{status:?}");
+    }
+    assert_eq!(trace(&mut app.world).iter().filter(|message| *message == "old:awake").count(), 2);
+
+    project.write("reader.js", &READER.replace("WeaponStats", "ArmorStats").replace("old:awake", "candidate:awake").replace("empty", "candidate"));
+    reload(&mut app);
+    let receipts = script_reload_status(&app.world);
+    let failure = receipts.iter().find_map(|receipt| match &receipt.state {
+        ScriptReloadState::Rejected(failure) => Some(failure),
+        _ => None,
+    }).expect("incompatible binding must reject the whole candidate group");
+    assert_eq!(failure.stage, ScriptReloadStage::PrepareSlot);
+    assert_eq!(failure.slot.unwrap().entity, second);
+    assert!(failure.fault.message.contains("has schema WeaponStats, expected ArmorStats"));
+    assert!(!trace(&mut app.world).iter().any(|message| message == "candidate:awake"));
+    for (entity, expected) in [(first, "empty"), (second, STATS)] {
+        assert_eq!(app.world.non_send::<ScriptHost>().slot_status(entity, 1).unwrap().generation, 0);
+        call_canvas_entity_click(&mut app.world, entity, 1);
+        assert_eq!(app.world.get::<TestScene>(entity).unwrap().text, expected);
+    }
+}
+
+#[test]
+fn typed_data_sources_reject_invalid_envelopes_and_conflicting_shapes() {
+    let memory = Arc::new(MemoryMount::new());
+    let entries = [STATS, STALE_STATS].map(|path| (AssetGuid::from_hash(path.as_bytes()), path.to_owned()));
+    memory.insert(STATS, b"{}".to_vec()).unwrap();
+    assert!(matches!(ScriptAssetSources::memory(memory.clone(), [entries[0].clone()]), Err(ScriptAssetReadError::InvalidData)));
+    memory.insert(STATS, WEAPON.as_bytes().to_vec()).unwrap();
+    memory.insert(STALE_STATS, WEAPON.replace("damage", "count").into_bytes()).unwrap();
+    assert!(matches!(ScriptAssetSources::memory(memory, entries), Err(ScriptAssetReadError::InvalidData)));
 }

@@ -111,7 +111,7 @@ impl PlaySession {
                 _ => reference.target(world),
             };
             let result = batch.run_module(&mut candidate, &slot.slot.script_path, |vm| {
-                let staged = vm.prepare_reload_slot(saved, previous, resolve)?;
+                let staged = vm.prepare_reload_slot(saved, previous, self.asset_sources.as_ref(), resolve)?;
                 vm.attach_component(&staged.behavior, &staged.instance, key.0, key.1)?;
                 Ok(staged)
             });

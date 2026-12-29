@@ -1,6 +1,6 @@
 use crate::{LoadedScriptModule, ScriptEntityRef, ScriptFieldSchema, ScriptFieldType, ScriptFieldValue, ScriptSchema};
 use crate::host_api::{MAX_TEXT_BYTES, truncate_utf8};
-use crate::schema::is_valid_script_field_name as valid_field_name;
+use crate::schema::{is_valid_script_field_name as valid_field_name, validate_data_schema};
 use crate::web_value::*;
 use js_sys::{Array, Object};
 use wasm_bindgen::{JsCast, JsValue};
@@ -18,7 +18,13 @@ pub(crate) fn extract(template: &JsValue, source: LoadedScriptModule) -> JsResul
             let definition = get(&declarations, &name)?;
             let kind = string(&get(&definition, "type")?)?;
             let default = parse_default(&kind, &get(&definition, "default")?)?;
-            fields.push(ScriptFieldSchema { name, field_type: ScriptFieldType::of(&default), default });
+            let field_type = ScriptFieldType::of(&default);
+            let data_schema = get(&definition, "dataSchema")?;
+            let data_schema = if data_schema.is_undefined() { None } else {
+                Some(data_schema.as_string().ok_or_else(|| type_error("dataSchema must be a string"))?)
+            };
+            validate_data_schema(field_type, data_schema.as_deref(), &default).map_err(type_error)?;
+            fields.push(ScriptFieldSchema { name, field_type, default, data_schema });
         }
     }
     Ok(ScriptSchema { module_specifier: source.module_specifier, content_blake3: source.content_blake3, fields })

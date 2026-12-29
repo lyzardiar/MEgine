@@ -1,8 +1,9 @@
 //! Main-thread candidate VM boundary. Only Rust-owned values leave a running instance.
 
 use super::{Behavior, Instance, ResolvedField, SlotCallback, VmRuntime};
-use crate::{ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSlot, ScriptSourceLoader, SourceLocation, StackFrameMapper,
-    debug_hook::{DebugRuntime, InstrumentedStackMapper}, diagnostics::js_fault, host_api::exception, loader::ModuleSources, session::to_fault, vm::QuickJsVm};
+use crate::{ScriptAssetSources, ScriptEntityRef, ScriptError, ScriptFault, ScriptFaultKind, ScriptFieldValue, ScriptSlot, ScriptSourceLoader, SourceLocation, StackFrameMapper,
+    debug_hook::{DebugRuntime, InstrumentedStackMapper}, diagnostics::js_fault, host_api::exception, lifecycle::resolve_data_fields,
+    loader::ModuleSources, session::to_fault, vm::QuickJsVm};
 use me_ecs::Entity;
 use rquickjs::{Array, Ctx, Function, IntoJs, Object, Value, object::Property};
 use std::{cell::Cell, collections::BTreeMap, rc::Rc, sync::Arc};
@@ -77,16 +78,16 @@ impl QuickJsVm {
     /// hr-swap calls this inside `ReloadHostBatch::run_module` so caught host
     /// writes and asynchronous module work also poison the whole group.
     pub(crate) fn prepare_reload_slot(&mut self, author: &ScriptSlot, previous: Option<(&Self, &Behavior, &Instance)>,
-        resolve_entity: impl FnMut(ScriptEntityRef) -> Option<Entity>) -> Result<PreparedReloadSlot, ScriptFault>
+        sources: Option<&ScriptAssetSources>, resolve_entity: impl FnMut(ScriptEntityRef) -> Option<Entity>) -> Result<PreparedReloadSlot, ScriptFault>
     {
         let loader = self.script.reload_source.as_ref().expect("prepare requires a reload candidate").clone();
         let gate = self.script.host.read_only_flag();
         let _restore = RestoreReadOnly(&gate, gate.replace(true));
-        self.prepare_slot(loader.as_ref(), author, previous, resolve_entity).inspect_err(|_| self.script.reload_rejected.set(true))
+        self.prepare_slot(loader.as_ref(), author, previous, sources, resolve_entity).inspect_err(|_| self.script.reload_rejected.set(true))
     }
 
     fn prepare_slot(&mut self, loader: &dyn ScriptSourceLoader, author: &ScriptSlot, previous: Option<(&Self, &Behavior, &Instance)>,
-        mut resolve_entity: impl FnMut(ScriptEntityRef) -> Option<Entity>) -> Result<PreparedReloadSlot, ScriptFault>
+        sources: Option<&ScriptAssetSources>, mut resolve_entity: impl FnMut(ScriptEntityRef) -> Option<Entity>) -> Result<PreparedReloadSlot, ScriptFault>
     {
         // Frozen source preflight preserves typed dependency diagnostics, including original TS locations.
         let fault = |error| to_fault(error, &author.script_path);
@@ -96,7 +97,9 @@ impl QuickJsVm {
         let (behavior, _) = self.load_behavior(source);
         let behavior = behavior.map_err(|fault| self.map_reload_fault(fault))?;
         let declaration = self.reload_declaration(&behavior, author)?;
-        let fields: Vec<_> = behavior.schema.merge_for_reload(&author.fields)?.into_iter().map(|field| {
+        let mut fields = behavior.schema.merge_for_reload(&author.fields)?;
+        resolve_data_fields(&behavior.schema, &mut fields, sources)?;
+        let fields: Vec<_> = fields.into_iter().map(|field| {
             let entity = match field.value { ScriptFieldValue::EntityRef(reference) => resolve_entity(reference), _ => None };
             ResolvedField { field, entity }
         }).collect();

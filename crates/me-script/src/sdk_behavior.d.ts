@@ -812,11 +812,12 @@ export interface ScriptFieldTypes {
 }
 type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset"> & {
   entity: number | null;
-  asset: Partial<ScriptAssetRef> | null;
 };
-export type ScriptFieldSchema = {
-  [K in keyof ScriptFieldTypes]: {type: K; default?: ScriptFieldDefaults[K]}
-}[keyof ScriptFieldTypes];
+type TypedAssetFieldDefault = {guid: string; path?: string} | {guid?: null; path?: ""} | null;
+export type ScriptFieldSchema =
+  | {[K in keyof ScriptFieldDefaults]: {type: K; default?: ScriptFieldDefaults[K]; dataSchema?: never}}[keyof ScriptFieldDefaults]
+  | {type: "asset"; default?: Partial<ScriptAssetRef> | null; dataSchema?: never}
+  | {type: "asset"; dataSchema: string; default?: TypedAssetFieldDefault};
 interface BehaviourHooks {
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;

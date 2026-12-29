@@ -21,8 +21,10 @@ pub(super) struct Binding {
 }
 
 impl Binding {
+    pub fn is_script(&self) -> bool { matches!(self.slot, Slot::Script(..)) }
+
     pub fn untyped(&self) -> bool {
-        matches!(self.slot, Slot::Script(_, _)) && !is_material_path(Path::new(&self.hint))
+        self.is_script() && !is_material_path(Path::new(&self.hint))
     }
 
     pub fn update(&self, world: &mut World, guid: AssetGuid, hint: &str) {

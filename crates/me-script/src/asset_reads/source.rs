@@ -1,4 +1,5 @@
 use me_asset::project_data::{MAX_BYTES, MAX_PATH_BYTES, is_data_location};
+use me_asset::project_data::typed::{DataAsset, DataSchemas, is_typed_path};
 use me_base::AssetGuid;
 use me_ecs::Resource;
 use me_platform::{MemoryMount, VfsError, VfsMount};
@@ -29,6 +30,8 @@ pub enum ScriptAssetReadError {
     ReadFailed,
     #[error("Script asset GUID or path appears more than once")]
     DuplicateRegistration,
+    #[error("Structured script data is invalid or conflicts with an existing schema")]
+    InvalidData,
 }
 
 impl ScriptAssetReadError {
@@ -44,6 +47,7 @@ impl ScriptAssetReadError {
             Self::InvalidUtf8 => "invalidUtf8",
             Self::ReadFailed => "readFailed",
             Self::DuplicateRegistration => "duplicateRegistration",
+            Self::InvalidData => "invalidData",
         }
     }
 }
@@ -54,10 +58,49 @@ enum Mount {
     Memory(Arc<MemoryMount>),
 }
 
+enum SourceBytes {
+    #[cfg(not(target_arch = "wasm32"))]
+    Project(Vec<u8>),
+    Memory(Arc<[u8]>),
+}
+
+impl SourceBytes {
+    fn as_slice(&self) -> &[u8] {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Project(bytes) => bytes,
+            Self::Memory(bytes) => bytes,
+        }
+    }
+}
+
+impl Mount {
+    fn read(&self, path: &str) -> Result<SourceBytes, ScriptAssetReadError> {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Project(root) => project::read(root, path).map(SourceBytes::Project),
+            Self::Memory(mount) => {
+                let bytes = mount.read_shared_bytes(path).map_err(|error| match error {
+                    VfsError::NotFound(_) => ScriptAssetReadError::Missing,
+                    _ => ScriptAssetReadError::ReadFailed,
+                })?;
+                if bytes.len() > MAX_BYTES { return Err(ScriptAssetReadError::TooLarge); }
+                Ok(SourceBytes::Memory(bytes))
+            }
+        }
+    }
+}
+
+struct TypedSource {
+    schema: String,
+    bytes: SourceBytes,
+}
+
 #[derive(Default)]
 struct Registered {
     paths: HashSet<String>,
     guids: HashMap<AssetGuid, String>,
+    typed: HashMap<String, TypedSource>,
 }
 
 /// The trusted, read-only data source for a Play session. Hosts register
@@ -73,7 +116,7 @@ struct Source {
 }
 
 impl ScriptAssetSources {
-    /// Snapshot registered identities before Play. The source bytes stay on disk until requested.
+    /// Snapshot registered identities and structured data before Play.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn from_project(root: &Path) -> Result<Self, String> {
         let entries = me_asset::project_data::scan(root).map_err(|error| error.to_string())?;
@@ -93,45 +136,68 @@ impl ScriptAssetSources {
 
     fn new(mount: Mount, entries: impl IntoIterator<Item = (AssetGuid, String)>) -> Result<Self, ScriptAssetReadError> {
         let mut registered = Registered::default();
+        let mut schemas = DataSchemas::default();
         for (guid, path) in entries {
             if guid.is_zero() { return Err(ScriptAssetReadError::InvalidPath); }
-            let path = data_path(&path)?;
-            if !registered.paths.insert(path.clone()) || registered.guids.insert(guid, path).is_some() {
+            check_data_path(&path)?;
+            if !registered.paths.insert(path.clone()) || registered.guids.contains_key(&guid) {
                 return Err(ScriptAssetReadError::DuplicateRegistration);
             }
+            if is_typed_path(&path) {
+                let bytes = mount.read(&path)?;
+                let asset = DataAsset::parse(bytes.as_slice()).map_err(|_| ScriptAssetReadError::InvalidData)?;
+                schemas.register(&asset).map_err(|_| ScriptAssetReadError::InvalidData)?;
+                registered.typed.insert(path.clone(), TypedSource { schema: asset.schema, bytes });
+            }
+            registered.guids.insert(guid, path);
         }
         Ok(Self { source: Arc::new(Source { mount, registered }) })
     }
 
     pub(crate) fn read(&self, reference: &str, kind: AssetReadKind) -> Result<String, ScriptAssetReadError> {
         let path = self.resolve(reference, kind)?;
-        let bytes = match &self.source.mount {
+        if let Some(typed) = self.source.registered.typed.get(path) { return read_text(typed.bytes.as_slice()); }
+        match self.source.mount.read(path)? {
             #[cfg(not(target_arch = "wasm32"))]
-            Mount::Project(root) => project::read(root, &path)?,
-            Mount::Memory(mount) => {
-                let bytes = mount.read_shared_bytes(&path).map_err(|error| match error {
-                    VfsError::NotFound(_) => ScriptAssetReadError::Missing,
-                    _ => ScriptAssetReadError::ReadFailed,
-                })?;
-                if bytes.len() > MAX_BYTES { return Err(ScriptAssetReadError::TooLarge); }
-                bytes.to_vec()
+            SourceBytes::Project(bytes) => {
+                let text = String::from_utf8(bytes).map_err(|_| ScriptAssetReadError::InvalidUtf8)?;
+                if let Some(text) = text.strip_prefix('\u{feff}') { return Ok(text.to_owned()); }
+                Ok(text)
             }
-        };
-        let text = String::from_utf8(bytes).map_err(|_| ScriptAssetReadError::InvalidUtf8)?;
-        if let Some(text) = text.strip_prefix('\u{feff}') { return Ok(text.to_owned()); }
-        Ok(text)
+            SourceBytes::Memory(bytes) => read_text(&bytes),
+        }
     }
 
-    fn resolve(&self, reference: &str, kind: AssetReadKind) -> Result<String, ScriptAssetReadError> {
-        if reference.len() > MAX_PATH_BYTES { return Err(ScriptAssetReadError::InvalidPath); }
-        let path = if let Ok(guid) = reference.parse::<AssetGuid>() {
-            self.source.registered.guids.get(&guid).cloned().ok_or(ScriptAssetReadError::Unregistered)?
-        } else {
-            let path = data_path(reference)?;
-            if !self.source.registered.paths.contains(&path) { return Err(ScriptAssetReadError::Unregistered); }
-            path
+    pub fn contains_typed_guid(&self, guid: AssetGuid) -> bool {
+        let registered = &self.source.registered;
+        registered.guids.get(&guid).is_some_and(|path| registered.typed.contains_key(path))
+    }
+
+    /// Resolve a structured data binding to its registered path. An unassigned binding resolves to an empty path.
+    pub fn resolve_data_reference(&self, guid: Option<AssetGuid>, hint: &str, expected: &str) -> Result<&str, String> {
+        let guid = match guid {
+            None if hint.is_empty() => return Ok(""),
+            Some(guid) if !guid.is_zero() => guid,
+            _ => return Err("a structured data asset requires a GUID".into()),
         };
-        if extension(&path) != Some(kind) { return Err(ScriptAssetReadError::InvalidType); }
+        let registered = &self.source.registered;
+        let path = registered.guids.get(&guid).ok_or_else(|| format!("asset GUID {guid} is not registered"))?;
+        let typed = registered.typed.get(path).ok_or_else(|| format!("asset {path} is not structured data for schema {expected}"))?;
+        if typed.schema != expected { return Err(format!("asset {path} has schema {}, expected {expected}", typed.schema)); }
+        Ok(path)
+    }
+
+    fn resolve(&self, reference: &str, kind: AssetReadKind) -> Result<&str, ScriptAssetReadError> {
+        if reference.len() > MAX_PATH_BYTES { return Err(ScriptAssetReadError::InvalidPath); }
+        let registered = &self.source.registered;
+        let path = if let Ok(guid) = reference.parse::<AssetGuid>() {
+            registered.guids.get(&guid).ok_or(ScriptAssetReadError::Unregistered)?
+        } else {
+            check_data_path(reference)?;
+            if is_typed_path(reference) { return Err(ScriptAssetReadError::InvalidPath); }
+            registered.paths.get(reference).ok_or(ScriptAssetReadError::Unregistered)?
+        };
+        if extension(path) != Some(kind) { return Err(ScriptAssetReadError::InvalidType); }
         Ok(path)
     }
 }
@@ -146,8 +212,13 @@ fn extension(path: &str) -> Option<AssetReadKind> {
     None
 }
 
-fn data_path(path: &str) -> Result<String, ScriptAssetReadError> {
+fn check_data_path(path: &str) -> Result<(), ScriptAssetReadError> {
     if !is_data_location(path) { return Err(ScriptAssetReadError::InvalidPath); }
     extension(path).ok_or(ScriptAssetReadError::InvalidType)?;
-    Ok(path.to_owned())
+    Ok(())
+}
+
+fn read_text(bytes: &[u8]) -> Result<String, ScriptAssetReadError> {
+    let text = std::str::from_utf8(bytes).map_err(|_| ScriptAssetReadError::InvalidUtf8)?;
+    Ok(text.strip_prefix('\u{feff}').unwrap_or(text).to_owned())
 }

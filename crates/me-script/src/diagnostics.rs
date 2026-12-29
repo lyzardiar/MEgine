@@ -11,6 +11,7 @@ pub enum ScriptFaultKind {
     TypeScriptTranspilerUnavailable,
     TsUnsupportedSyntax { feature: &'static str },
     SyntaxError,
+    InvalidDataSchema,
     ModuleEval,
     RuntimeException,
     ExecutionTimeout,

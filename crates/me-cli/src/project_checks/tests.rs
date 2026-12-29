@@ -178,6 +178,136 @@ fn headless_test_indexes_data_without_requiring_valid_contents() {
     assert_eq!(test_command(&[project.root.as_os_str().to_owned()]), Ok(()));
 }
 
+fn typed_data_file(root: &Path, relative: &str, schema: &str, kind: &str, value: serde_json::Value) -> me_base::AssetGuid {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(&path, serde_json::json!({"version": 1, "schema": schema, "fields": {"value": kind}, "values": {"value": value}}).to_string()).unwrap();
+    let meta = AssetMeta::for_path(relative, ImporterKind::Raw);
+    meta.write(&path).unwrap();
+    meta.guid
+}
+
+#[test]
+fn typed_data_scene_validation_preserves_the_saved_guid_and_rewrites_only_working_hints() {
+    use me_script::{ScriptFieldEntry, ScriptFieldValue, ScriptSlot};
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    let moved = "assets/Data/Moved.data.json";
+    let old = "assets/Data/Old.data.json";
+    let wrong = "assets/Data/Other.data.json";
+    let good = typed_data_file(root, moved, "WeaponStats", "i32", 7.into());
+    let other = typed_data_file(root, wrong, "EnemyStats", "i32", 8.into());
+    typed_data_file(root, old, "WeaponStats", "i32", 9.into());
+    let script = "assets/Reader.js";
+    let script_meta = AssetMeta::for_path(script, ImporterKind::Script);
+    fs::write(root.join(script), format!(r#"
+        import {{ Behaviour }} from '@mengine/sdk';
+        export default class Reader extends Behaviour {{
+            static __mengine_component = true;
+            static fields = {{ stats: {{type: 'asset', dataSchema: 'WeaponStats', default: {{guid: '{good}'}}}}, legacy: {{type: 'asset'}} }};
+            constructor() {{ super(); throw Error('constructor ran'); }}
+            onAwake() {{ throw Error('hook ran'); }}
+        }}
+    "#)).unwrap();
+    script_meta.write(&root.join(script)).unwrap();
+    fs::write(root.join(ENTRY), "throw Error('project entry ran');").unwrap();
+
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    let entry = |value| ScriptFieldEntry { name: "stats".into(), value };
+    let reference = |guid, path: &str| ScriptFieldValue::AssetRef { guid, path: path.to_owned() };
+    let legacy = ScriptFieldEntry { name: "legacy".into(), value: reference(None, old) };
+    scene.entities[0].scripts = vec![ScriptSlot { slot_id: 1, script_guid: Some(script_meta.guid), script_path: "assets/OldReader.js".into(),
+        fields: vec![entry(reference(None, "")), legacy.clone()], ..Default::default() }, ScriptSlot { slot_id: 2, ..Default::default() }];
+    for (value, expected) in [
+        (reference(Some(me_base::AssetGuid::from_hash(b"missing typed data")), old), "is not registered"),
+        (reference(Some(other), old), "expected WeaponStats"),
+        (reference(None, old), "requires a GUID"),
+        (ScriptFieldValue::Bool(true), "expected a structured data asset reference"),
+    ] {
+        scene.entities[0].scripts[0].fields[0] = entry(value);
+        me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+        let mut issues = Vec::new();
+        validate(&project, &mut issues);
+        assert!(issues.iter().any(|issue| issue.contains("TypedDataBindingInvalid") && issue.contains("Subject")
+            && issue.contains("slot 1 (assets/Reader.js): field stats") && issue.contains(expected)), "{issues:?}");
+        for require_startup in [false, true] {
+            let error = crate::package_scenes::PackageScenes::read(root, require_startup).err().expect("invalid typed scene binding");
+            assert!(String::from(error).contains(expected));
+        }
+    }
+    for hint in [old, "assets/old.pmat2d.ron"] {
+        let saved = entry(reference(Some(good), hint));
+        scene.entities[0].scripts[0].fields[0] = saved.clone();
+        me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+        let original = fs::read(root.join(SCENE)).unwrap();
+        let mut issues = Vec::new();
+        validate(&project, &mut issues);
+        assert!(issues.is_empty(), "{issues:?}");
+        let package = crate::package_scenes::PackageScenes::read(root, true).unwrap();
+        let (_, record) = package.iter().next().unwrap();
+        assert_eq!(record.entities[0].scripts[0].fields, [entry(reference(Some(good), moved)), legacy.clone()]);
+        assert_eq!(fs::read(root.join(SCENE)).unwrap(), original);
+        assert!(!root.join("Library").exists());
+    }
+    scene.entities[0].scripts[0].fields.remove(0);
+    me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+    let package = crate::package_scenes::PackageScenes::read(root, true).unwrap();
+    assert_eq!(package.iter().next().unwrap().1.entities[0].scripts[0].fields, [legacy]);
+}
+
+#[test]
+fn typed_data_runtime_prefab_errors_preserve_legacy_script_validation() {
+    use me_script::ScriptSlot;
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    let asset = "assets/Data/Other.data.json";
+    let guid = typed_data_file(root, asset, "EnemyStats", "bool", true.into());
+    let reader = "assets/Reader.js";
+    let legacy = "assets/Legacy.js";
+    fs::write(root.join(ENTRY), "throw Error('project entry ran');").unwrap();
+    fs::write(root.join(legacy), "const value = ME.readHostState(); export default {fields: {count: {type: 'i32', default: value}}};").unwrap();
+    fs::write(root.join(reader), format!("export default {{ fields: {{ stats: {{ type: 'asset', dataSchema: 'WeaponStats', default: {{ guid: '{guid}' }} }} }} }};")).unwrap();
+    for path in [reader, legacy] { AssetMeta::for_path(path, ImporterKind::Script).write(&root.join(path)).unwrap(); }
+
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    scene.entities[0].scripts = vec![ScriptSlot { slot_id: 1, script_path: legacy.into(), ..Default::default() }];
+    me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+    let mut issues = Vec::new();
+    validate(&project, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+    let prefab = "assets/Standalone.prefab.ron";
+    scene.entities[0].scripts[0].script_path = reader.into();
+    let prefab_record = me_scene::PrefabAsset { schema_version: scene.schema_version, name: "Standalone".into(), entities: scene.entities };
+    fs::write(root.join(prefab), ron::to_string(&prefab_record).unwrap()).unwrap();
+    AssetMeta::for_path(prefab, ImporterKind::Prefab).write(&root.join(prefab)).unwrap();
+    validate(&project, &mut issues);
+    assert!(issues.iter().any(|issue| issue.contains("Standalone.prefab.ron") && issue.contains("field stats") && issue.contains("expected WeaponStats")), "{issues:?}");
+    for require_startup in [false, true] {
+        let error = crate::package_scenes::PackageScenes::read(root, require_startup).err().expect("invalid runtime Prefab default");
+        assert!(String::from(error).contains("expected WeaponStats"));
+    }
+
+    fs::write(root.join(asset), r#"{"version":1,"schema":"EnemyStats","fields":{"value":"bool"},"values":{"value":7}}"#).unwrap();
+    let error = String::from(crate::package_scenes::PackageScenes::read(root, true).err().expect("malformed runtime Prefab data"));
+    assert!(error.contains(asset) && error.contains("field value does not match Bool"), "{error}");
+    typed_data_file(root, asset, "EnemyStats", "bool", true.into());
+
+    fs::write(root.join(reader), "export default { fields: { stats: {type: 'bool', dataSchema: 'WeaponStats'} } };").unwrap();
+    issues.clear();
+    validate(&project, &mut issues);
+    assert!(issues.iter().any(|issue| issue.contains("Standalone.prefab.ron") && issue.contains("dataSchema requires an asset field")), "{issues:?}");
+}
+
+#[test]
+fn typed_data_cook_rejects_unreferenced_conflicting_schemas_before_writing_cache() {
+    let (_folder, project) = fixture();
+    typed_data_file(&project.root, "assets/Data/A.data.json", "WeaponStats", "bool", true.into());
+    typed_data_file(&project.root, "assets/Data/B.data.json", "WeaponStats", "i32", 7.into());
+    let error = crate::cook::cook_project(&project.root, false).err().expect("conflicting registered schemas");
+    assert!(error.contains("WeaponStats"), "{error}");
+    assert!(!project.root.join("Library/Cache").exists());
+}
+
 #[test]
 fn doctor_rejects_invalid_combinations_before_probing() {
     for args in [

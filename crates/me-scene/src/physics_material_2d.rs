@@ -84,8 +84,10 @@ pub fn refresh_from_index(world: &mut World, index: &MaterialIndex) -> Vec<Strin
     let mut entries = Materials::new();
     let mut warnings = BTreeSet::new();
     let mut resolved = BTreeMap::new();
+    let data_sources = world.get_resource::<me_script::ScriptAssetSources>().cloned();
     for binding in bindings::collect(world) {
         if binding.untyped() && !binding.guid.is_some_and(|g| index.contains_guid(g)) { continue; }
+        if binding.is_script() && binding.guid.is_some_and(|guid| data_sources.as_ref().is_some_and(|data| data.contains_typed_guid(guid))) { continue; }
         let result = resolved.entry((binding.guid, binding.hint.clone())).or_insert_with(||
             index.resolve(binding.guid, &binding.hint).map(|(guid, hint, asset)| (guid, hint, asset.data()))
         );
@@ -93,6 +95,16 @@ pub fn refresh_from_index(world: &mut World, index: &MaterialIndex) -> Vec<Strin
         match result {
             Ok((guid, hint, data)) => {
                 if let Some(old) = binding.guid.filter(|old| *old != *guid) {
+                    if binding.is_script() && data_sources.is_none() {
+                        match index.contains_typed_data_guid(old) {
+                            Ok(false) => {}
+                            Ok(true) => continue,
+                            Err(error) => {
+                                warnings.insert(format!("PhysicsMaterial2D: entity {entity}, retaining script GUID {old} because the data index is unavailable: {error}"));
+                                continue;
+                            }
+                        }
+                    }
                     warnings.insert(format!("PhysicsMaterial2DReboundByPath: entity {entity}, {old} -> {guid} at {hint}"));
                 }
                 binding.update(world, *guid, hint);

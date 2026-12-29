@@ -136,6 +136,7 @@ impl<'a> Lower<'a> {
         let args = self.decorator(decorator, "serializeField").unwrap();
         let annotation = member.child_by_field_name("type").and_then(|node| named(node).into_iter().next());
         let value = member.child_by_field_name("value");
+        let mut data_schema = String::new();
         let kind = match args.as_slice() {
             [] => if let Some(annotation) = annotation { self.field_type(annotation) }
                 else { value.and_then(|value| self.infer_type(value)) },
@@ -145,13 +146,20 @@ impl<'a> Lower<'a> {
                 Some("string") => Some("string"), Some("entity") => Some("entity"), Some("asset") => Some("asset"),
                 _ => None,
             },
-            _ => None,
+            [kind, schema] if quoted(self.text(*kind)) == Some("asset") => {
+                let schema_name = quoted(self.text(*schema)).filter(|name| me_asset::project_data::typed::valid_name(name))
+                    .ok_or_else(|| self.error(*schema, "invalid dataSchema name"))?;
+                data_schema = format!(",dataSchema:\"{schema_name}\"");
+                Some("asset")
+            }
+            [_, _] => return Err(self.error(decorator, "dataSchema requires an asset field")),
+            _ => return Err(self.error(decorator, "invalid dataSchema name")),
         }.ok_or_else(|| self.error(decorator, "unsupported serialized field type"))?;
         let default = if let Some(value) = value {
-            let default = self.default_value(kind, value).ok_or_else(|| self.error(value, "invalid serialized field default"))?;
+            let default = self.default_value(kind, value).ok_or_else(|| self.error(value, if data_schema.is_empty() { "invalid serialized field default" } else { "invalid dataSchema default" }))?;
             format!(",default:{default}")
         } else { String::new() };
-        Ok((name, format!("{{type:\"{kind}\"{default}}}")))
+        Ok((name, format!("{{type:\"{kind}\"{data_schema}{default}}}")))
     }
 
     fn field_type(&self, node: Node<'_>) -> Option<&'static str> {
