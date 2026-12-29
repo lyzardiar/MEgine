@@ -1,8 +1,9 @@
 //! Lossless edits to the authored project manifest's build-scene fields.
 
 use crate::{PROJECT_FILE, Project, ProjectError, ProjectManifest, ProjectSceneEntry, Result, cache_paths::is_reparse_or_symlink, publish::atomic_bytes_checked};
+use crate::ron_fields;
 use serde::Deserialize;
-use std::{cmp::Reverse, fs, ops::Range, path::Path};
+use std::{fs, path::Path};
 
 impl Project {
     pub fn save_build_scene_list(root: &Path, expected: &[u8], scenes: &[ProjectSceneEntry]) -> Result<Vec<u8>> {
@@ -62,30 +63,26 @@ const ANNOTATED: &str = "Scenes contains comments or extension fields. Edit mepr
 fn edit_scene_fields(source: &[u8], original: &ProjectManifest, updated: &ProjectManifest) -> std::result::Result<Vec<u8>, String> {
     if original.scenes == updated.scenes && original.startup_scene == updated.startup_scene { return Ok(source.to_vec()); }
     let source = std::str::from_utf8(source).map_err(|error| error.to_string())?;
-    let fields = top_level_fields(source)?;
+    let fields = ron_fields::top_level_fields(source, ["startup_scene", "scenes"]).map_err(|_| UNSUPPORTED)?;
+    let [startup_scene, scenes] = &fields.values;
     let mut edits = Vec::new();
     if original.startup_scene != updated.startup_scene {
-        let startup = fields.startup_scene.ok_or(UNSUPPORTED)?;
+        let startup = startup_scene.as_ref().ok_or(UNSUPPORTED)?;
         let text = ron::to_string(&updated.startup_scene).map_err(|error| error.to_string())?;
-        edits.push((startup.range, text));
+        edits.push((startup.range.clone(), text));
     }
     if original.scenes != updated.scenes {
         let newline = if source.contains("\r\n") { "\r\n" } else { "\n" };
         let serialized = ron::ser::to_string_pretty(&updated.scenes, ron::ser::PrettyConfig::default())
             .map_err(|error| error.to_string())?.replace('\n', &format!("{newline}    "));
-        if let Some(value) = fields.scenes {
+        if let Some(value) = scenes {
             if value.comment || !plain_scenes(&source[value.range.clone()]) { return Err(ANNOTATED.into()); }
-            edits.push((value.range, serialized));
+            edits.push((value.range.clone(), serialized));
         } else {
-            edits.push((fields.close..fields.close, format!("{newline}    scenes: {serialized},{newline}")));
-            if let Some(end) = fields.missing_comma { edits.push((end..end, ",".into())); }
+            fields.insert(&mut edits, source, "scenes", &serialized);
         }
     }
-    // Apply from right to left to leave every unrelated byte untouched.
-    edits.sort_by_key(|(range, _)| Reverse(range.start));
-    let mut result = source.to_owned();
-    for (range, text) in edits { result.replace_range(range, &text); }
-    Ok(result.into_bytes())
+    Ok(ron_fields::apply(source, edits))
 }
 
 // Rebuilding a list would silently discard data the typed scene rows cannot represent.
@@ -98,155 +95,6 @@ fn plain_scenes(value: &str) -> bool {
         #[serde(rename = "enabled", default)] _enabled: bool,
     }
     ron::from_str::<Option<Vec<PlainScene>>>(value).is_ok() || ron::from_str::<Vec<PlainScene>>(value).is_ok()
-}
-
-type ScanResult<T> = std::result::Result<T, &'static str>;
-
-struct ValueSpan { range: Range<usize>, comment: bool }
-
-#[derive(Default)]
-struct Fields {
-    startup_scene: Option<ValueSpan>,
-    scenes: Option<ValueSpan>,
-    close: usize,
-    missing_comma: Option<usize>,
-}
-
-fn top_level_fields(source: &str) -> ScanResult<Fields> {
-    let mut scan = Scanner { bytes: source.as_bytes(), pos: source.len() - source.trim_start_matches('\u{feff}').len() };
-    scan.trivia()?;
-    while scan.tail().starts_with(b"#![") {
-        scan.pos += 3;
-        scan.value(b']')?;
-        scan.take(b']')?;
-        scan.trivia()?;
-    }
-    if scan.peek() != Some(b'(') {
-        scan.identifier()?;
-        scan.trivia()?;
-    }
-    scan.take(b'(')?;
-    let mut fields = Fields::default();
-    loop {
-        scan.trivia()?;
-        if scan.peek() == Some(b')') { break; }
-        let key = &source[scan.identifier()?];
-        let key = key.strip_prefix("r#").unwrap_or(key);
-        scan.trivia()?;
-        scan.take(b':')?;
-        let value = scan.value(b')')?;
-        let end = value.range.end;
-        let target = match key { "startup_scene" => Some(&mut fields.startup_scene), "scenes" => Some(&mut fields.scenes), _ => None };
-        if let Some(target) = target && target.replace(value).is_some() { return Err(UNSUPPORTED); }
-        match scan.peek() {
-            Some(b',') => { scan.pos += 1; }
-            Some(b')') => { fields.missing_comma = Some(end); break; }
-            _ => return Err(UNSUPPORTED),
-        }
-    }
-    fields.close = scan.pos;
-    scan.take(b')')?;
-    scan.trivia()?;
-    if scan.peek().is_some() { return Err(UNSUPPORTED); }
-    Ok(fields)
-}
-
-struct Scanner<'a> { bytes: &'a [u8], pos: usize }
-
-impl Scanner<'_> {
-    fn tail(&self) -> &[u8] { &self.bytes[self.pos..] }
-    fn peek(&self) -> Option<u8> { self.tail().first().copied() }
-
-    fn take(&mut self, expected: u8) -> ScanResult<()> {
-        if self.peek() != Some(expected) { return Err(UNSUPPORTED); }
-        self.pos += 1;
-        Ok(())
-    }
-
-    fn identifier(&mut self) -> ScanResult<Range<usize>> {
-        let start = self.pos;
-        if self.tail().starts_with(b"r#") { self.pos += 2; }
-        let body = self.pos;
-        while self.peek().is_some_and(|b| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80) { self.pos += 1; }
-        if self.pos == body { return Err(UNSUPPORTED); }
-        Ok(start..self.pos)
-    }
-
-    fn trivia(&mut self) -> ScanResult<Option<usize>> {
-        let mut comment = None;
-        loop {
-            if self.peek().is_some_and(|b| b.is_ascii_whitespace()) { self.pos += 1; }
-            else if self.tail().starts_with(b"//") {
-                comment.get_or_insert(self.pos);
-                while self.peek().is_some_and(|b| b != b'\n' && b != b'\r') { self.pos += 1; }
-            } else if self.tail().starts_with(b"/*") {
-                comment.get_or_insert(self.pos);
-                self.pos += 2;
-                let mut depth = 1;
-                while depth > 0 {
-                    if self.tail().starts_with(b"/*") { depth += 1; self.pos += 2; }
-                    else if self.tail().starts_with(b"*/") { depth -= 1; self.pos += 2; }
-                    else if self.peek().is_some() { self.pos += 1; }
-                    else { return Err(UNSUPPORTED); }
-                }
-            } else { return Ok(comment); }
-        }
-    }
-
-    fn quoted(&mut self, quote: u8) -> ScanResult<()> {
-        self.pos += 1;
-        while let Some(byte) = self.peek() {
-            self.pos += 1;
-            if byte == quote { return Ok(()); }
-            if byte == b'\\' {
-                if self.peek().is_none() { break; }
-                self.pos += 1;
-            }
-        }
-        Err(UNSUPPORTED)
-    }
-
-    fn raw_string(&mut self) -> ScanResult<bool> {
-        if self.peek() != Some(b'r') { return Ok(false); }
-        let hashes = self.tail()[1..].iter().take_while(|&&b| b == b'#').count();
-        if self.tail().get(hashes + 1) != Some(&b'"') { return Ok(false); }
-        self.pos += hashes + 2;
-        while let Some(byte) = self.peek() {
-            self.pos += 1;
-            if byte == b'"' && self.tail().get(..hashes).is_some_and(|suffix| suffix.iter().all(|&b| b == b'#')) {
-                self.pos += hashes;
-                return Ok(true);
-            }
-        }
-        Err(UNSUPPORTED)
-    }
-
-    fn value(&mut self, close: u8) -> ScanResult<ValueSpan> {
-        self.trivia()?;
-        let start = self.pos;
-        let mut end = start;
-        let mut comment = None;
-        let mut stack = Vec::new();
-        loop {
-            comment = comment.or(self.trivia()?);
-            let Some(byte) = self.peek() else { return Err(UNSUPPORTED); };
-            if stack.is_empty() && (byte == close || byte == b',') { break; }
-            if !self.raw_string()? {
-                match byte {
-                    b'"' | b'\'' => { self.quoted(byte)?; end = self.pos; continue; }
-                    b'(' => stack.push(b')'),
-                    b'[' => stack.push(b']'),
-                    b'{' => stack.push(b'}'),
-                    b')' | b']' | b'}' if stack.pop() != Some(byte) => return Err(UNSUPPORTED),
-                    _ => {},
-                }
-                self.pos += 1;
-            }
-            end = self.pos;
-        }
-        if start == end { return Err(UNSUPPORTED); }
-        Ok(ValueSpan { range: start..end, comment: comment.is_some_and(|position| position < end) })
-    }
 }
 
 #[cfg(test)]

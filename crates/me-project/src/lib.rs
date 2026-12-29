@@ -19,12 +19,16 @@ pub mod localization_settings;
 mod paths;
 #[cfg(feature = "ron-format")]
 mod manifest_edit;
+#[cfg(feature = "ron-format")]
+mod ron_fields;
 mod publish;
 mod scene_list;
 mod startup;
 pub mod web_bundle;
 
-pub use environment_settings::{MAX_BACKGROUND_INTENSITY, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
+pub use environment_settings::{MAX_BACKGROUND_INTENSITY, MainLightShadows, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
+#[cfg(all(feature = "ron-format", any(unix, windows)))]
+pub use environment_settings::EnvironmentRevision;
 pub use font_settings::{PROJECT_FONT_SETTINGS_REL_PATH, ProjectFontSettings, ProjectFontSettingsState};
 pub use legacy_environment::{LegacyEnvironment, LegacyHdrSunExclusion, legacy_asset_file, legacy_pack_assets, legacy_scene_assets};
 pub use paths::{Project, ProjectManifest, ProjectTemplate, SceneLocation, asset_entry_visible, asset_mount, contained_file, deserialize_template_opt, relative_path};

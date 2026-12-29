@@ -5,8 +5,27 @@ use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::{fs, path::{Path, PathBuf}};
 
+#[cfg(all(feature = "ron-format", any(unix, windows)))]
+mod revision;
+#[cfg(all(feature = "ron-format", any(unix, windows)))]
+pub use revision::EnvironmentRevision;
+
 pub const PROJECT_ENVIRONMENT_SETTINGS_REL_PATH: &str = "ProjectSettings/EnvironmentSettings.ron";
 pub const MAX_BACKGROUND_INTENSITY: f32 = 16.0;
+
+/// Project override for the directional light atlas and filter. Distance belongs to the scene.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MainLightShadows {
+    pub resolution: u32,
+    pub soft_shadows: bool,
+    pub softness: f32,
+}
+
+impl MainLightShadows {
+    pub fn is_valid(self) -> bool {
+        matches!(self.resolution, 1024 | 2048 | 4096) && (0.2..=2.0).contains(&self.softness)
+    }
+}
 
 fn default_true() -> bool { true }
 fn default_ambient_intensity() -> f32 { 1.0 }
@@ -53,6 +72,8 @@ pub struct ProjectEnvironmentSettings {
     pub fog_color: [f32; 3],
     #[serde(default = "default_fog_density")]
     pub fog_density: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_light_shadows: Option<MainLightShadows>,
 }
 
 impl Default for ProjectEnvironmentSettings {
@@ -73,37 +94,39 @@ impl Default for ProjectEnvironmentSettings {
             fog_enabled: default_fog_enabled(),
             fog_color: default_fog_color(),
             fog_density: default_fog_density(),
+            main_light_shadows: None,
         }
     }
 }
 
 impl ProjectEnvironmentSettings {
+    #[cfg(feature = "ron-format")]
+    pub fn from_ron_bytes(bytes: &[u8]) -> crate::Result<Self> {
+        let invalid = |message: String| crate::ProjectError::new("InvalidEnvironmentSettings", message);
+        let text = std::str::from_utf8(bytes).map_err(|e| invalid(e.to_string()))?;
+        let mut settings: Self = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|e| invalid(e.to_string()))?;
+        settings.background_intensity = settings.background_intensity.filter(|value| value.is_finite());
+        if settings.main_light_shadows.is_some_and(|shadows| !shadows.is_valid()) {
+            return Err(invalid("Main light shadows require a 1024, 2048 or 4096 atlas and softness in 0.2..=2.0".into()));
+        }
+        if !settings.is_valid() { return Err(invalid("Environment settings out of range".into())); }
+        Ok(settings)
+    }
+
     /// Load `ProjectSettings/EnvironmentSettings.ron` if present and valid.
     /// Returns `None` when missing, unreadable, malformed, or out of range.
     #[cfg(feature = "ron-format")]
     pub fn load(project_root: &Path) -> Option<Self> {
         let path = project_root.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
+        let bytes = match fs::read(&path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return None,
             Err(error) => {
                 eprintln!("ProjectEnvironmentSettings: failed to read {}: {error}", path.display());
                 return None;
             }
         };
-        let mut settings: Self = match ron::from_str(text.trim_start_matches('\u{feff}')) {
-            Ok(settings) => settings,
-            Err(error) => {
-                eprintln!("ProjectEnvironmentSettings: failed to parse {}: {error}", path.display());
-                return None;
-            }
-        };
-        settings.background_intensity = settings.background_intensity.filter(|value| value.is_finite());
-        if !settings.is_valid() {
-            eprintln!("ProjectEnvironmentSettings: ignored out-of-range values in {}", path.display());
-            return None;
-        }
-        Some(settings)
+        Self::from_ron_bytes(&bytes).inspect_err(|error| eprintln!("ProjectEnvironmentSettings: {}: {error}", path.display())).ok()
     }
 
     /// Resolve `hdr_texture` as a regular file contained inside `project_root`.
@@ -238,6 +261,7 @@ mod tests {
                 fog_enabled: true,
                 fog_color: [0.2, 0.3, 0.4],
                 fog_density: 0.025,
+                main_light_shadows: None,
             }
         );
         assert_eq!(loaded.resolve_hdr_path(&project), Some(fs::canonicalize(&hdr).unwrap()));
