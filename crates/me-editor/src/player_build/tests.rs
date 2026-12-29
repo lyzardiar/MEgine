@@ -3,6 +3,9 @@ use me_base::AssetGuid;
 use me_project::StagingDir;
 use serde_json::json;
 
+#[path = "tests/desktop.rs"]
+mod desktop_tests;
+
 pub(super) fn staging() -> StagingDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-build-tests");
     fs::create_dir_all(&base).unwrap();
@@ -106,6 +109,7 @@ fn published_player_actions_discard_outdated_result_context() {
     let root = tmp.path().canonicalize().unwrap();
     let mut state = EditorState::for_project(root.clone(), root.join("assets"));
     state.active_modal = ActiveModal::BuildSettings;
+    select_target(&mut state, BuildTarget::WindowsX64);
     let player = root.join("me-player.exe");
     let mut app = crate::build_editor_shell_app(true);
     let publish = |state: &mut EditorState| finish_fixture(state, BuildTarget::WindowsX64, Ok(player.clone()));
@@ -177,13 +181,14 @@ fn windows_export_arguments_preserve_paths_and_do_not_reach_other_targets() {
         exe_name: "霜境 Demo.exe".into(), player: Some("LAN Player/me-player.exe".into()),
         runtimes: vec!["LAN Player/Runtime.dll".into(), "Extra Runtime/Graphics.DLL".into()],
     };
-    for target in [BuildTarget::WindowsX64, BuildTarget::WebWasm, BuildTarget::AndroidApk] {
+    for target in [BuildTarget::WindowsX64, BuildTarget::Linux, BuildTarget::MacOs, BuildTarget::WebWasm, BuildTarget::AndroidApk] {
         let request = Request { project: root.into(), parent: out.into(), target, development: false, single_js: false,
             web_preset: WebEnginePreset::Auto, windows: settings.clone(), manifest: vec![], scenes: vec![] };
         let command = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
         let args = command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>();
         let suffix = match target {
             BuildTarget::WindowsX64 => &["--exe-name", "霜境 Demo.exe", "--player", "LAN Player/me-player.exe", "--runtime", "LAN Player/Runtime.dll", "--runtime", "Extra Runtime/Graphics.DLL"][..],
+            BuildTarget::Linux | BuildTarget::MacOs => &[][..],
             BuildTarget::WebWasm => &["--preset", "auto", "--release"][..],
             BuildTarget::AndroidApk => &["--release"][..],
         };
@@ -250,7 +255,7 @@ fn web_single_js_toggle_keeps_the_three_cards_and_locks_during_build() {
     assert!(state.player_build.web_single_js());
     for width in [360.0, 800.0] {
         let tree = build_editor_ui_tree(&theme, &mut app, &state, width, 400.0);
-        for card in ["BuildTarget_Win", "BuildTarget_Wasm", "BuildTarget_Android"] { assert!(find_rect(&tree, card).is_some()); }
+        for card in [BuildTarget::default().desktop_card(), "BuildTarget_Wasm", "BuildTarget_Android"] { assert!(find_rect(&tree, card).is_some()); }
         let dev = find_rect(&tree, "BuildDevToggle").unwrap();
         let rect = find_rect(&tree, toggle).unwrap();
         let label = find_rect(&tree, "BuildWebSingleJsToggle::lbl").unwrap();
@@ -734,7 +739,7 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
 }
 
 #[test]
-fn windows_snapshot_pins_environment_and_optional_sidecars() {
+fn desktop_snapshot_pins_environment_and_optional_sidecars() {
     let tmp = staging();
     let project = tmp.path().join("Game");
     fs::create_dir_all(project.join("scenes")).unwrap();
@@ -754,7 +759,7 @@ fn windows_snapshot_pins_environment_and_optional_sidecars() {
     fs::write(root.join(environment), r#"(hdr_texture: Some("textures/sky HDR.hdr"))"#).unwrap();
     fs::write(root.join(hdr), b"hdr").unwrap();
     fs::write(root.join(&hdr_meta), b"hdr meta").unwrap();
-    let snapshot = inputs::Snapshot::capture_windows(&root, tmp.path(), b"manifest", std::slice::from_ref(&row)).unwrap();
+    let snapshot = inputs::Snapshot::capture_desktop(&root, tmp.path(), b"manifest", std::slice::from_ref(&row)).unwrap();
     for path in [environment, hdr, &hdr_meta] {
         assert_eq!(fs::read(snapshot.path().join(path)).unwrap(), fs::read(root.join(path)).unwrap());
     }
@@ -762,7 +767,7 @@ fn windows_snapshot_pins_environment_and_optional_sidecars() {
     fs::write(root.join(hdr), b"changed").unwrap();
     assert!(snapshot.verify(&root).unwrap_err().contains("sky HDR.hdr"));
     fs::remove_file(root.join(hdr)).unwrap();
-    assert!(inputs::Snapshot::capture_windows(&root, tmp.path(), b"manifest", &[row]).err().unwrap().contains("sky HDR.hdr"));
+    assert!(inputs::Snapshot::capture_desktop(&root, tmp.path(), b"manifest", &[row]).err().unwrap().contains("sky HDR.hdr"));
 }
 
 #[test]

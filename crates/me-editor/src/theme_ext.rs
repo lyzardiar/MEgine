@@ -397,18 +397,29 @@ pub enum SettingsCategory {
     Scenes,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BuildTarget {
-    #[default]
     WindowsX64,
+    Linux,
+    MacOs,
     WebWasm,
     AndroidApk,
+}
+
+impl Default for BuildTarget {
+    fn default() -> Self {
+        if cfg!(target_os = "linux") { Self::Linux }
+        else if cfg!(target_os = "macos") { Self::MacOs }
+        else { Self::WindowsX64 }
+    }
 }
 
 impl BuildTarget {
     pub fn label(self) -> &'static str {
         match self {
             Self::WindowsX64 => "Windows x64 (Standalone)",
+            Self::Linux => "Linux (Standalone)",
+            Self::MacOs => "macOS (App Bundle)",
             Self::WebWasm => "WebAssembly (WebGPU)",
             Self::AndroidApk => "Android (APK / Vulkan)",
         }
@@ -417,12 +428,33 @@ impl BuildTarget {
     pub fn cli_name(self) -> &'static str {
         match self {
             Self::WindowsX64 => "windows",
+            Self::Linux => "linux",
+            Self::MacOs => "macos",
             Self::WebWasm => "web-wasm",
             Self::AndroidApk => "android-apk",
         }
     }
 
-    pub fn supports_profile(self) -> bool { self != Self::WindowsX64 }
+    pub fn is_desktop(self) -> bool { matches!(self, Self::WindowsX64 | Self::Linux | Self::MacOs) }
+
+    pub fn supports_profile(self) -> bool { !self.is_desktop() }
+
+    pub(crate) fn desktop_card(self) -> &'static str {
+        match self {
+            Self::Linux => "BuildTarget_Linux",
+            Self::MacOs => "BuildTarget_MacOs",
+            _ => "BuildTarget_Win",
+        }
+    }
+
+    pub(crate) fn host_issue(self) -> Option<&'static str> {
+        match self {
+            Self::WindowsX64 if !cfg!(all(windows, target_arch = "x86_64")) => Some("Windows x64 packaging requires a Windows x64 editor."),
+            Self::Linux if !cfg!(all(target_os = "linux", any(target_arch = "x86_64", target_arch = "aarch64"))) => Some("Linux packaging requires a Linux x86_64 or arm64 editor."),
+            Self::MacOs if !cfg!(all(target_os = "macos", any(target_arch = "x86_64", target_arch = "aarch64"))) => Some("macOS packaging requires an Intel or Apple silicon macOS editor."),
+            _ => None,
+        }
+    }
 }
 
 pub const UNITY_TAGS: &[&str] = &[

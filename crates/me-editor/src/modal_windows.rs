@@ -341,10 +341,20 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         let summary = kit::text(tree, "BuildPublished::summary", message, 11.5, pk::HI, FontKind::SansSemibold, Some(mw - 32.0));
         tree.add_child(result, summary);
         let actions = kit::row(tree, "BuildPublished::actions", 24.0, 6.0, [0.0, 0.0]);
-        let reveal = kit::text_btn(tree, state, "BuildRevealPlayer", Some(ic::FOLDER_OPEN), "Show in Explorer", false, 24.0, true, false, pk::TEXT);
+        let (reveal_text, reveal_label) = match state.build_target {
+            BuildTarget::WindowsX64 => ("Show in Explorer", "Show built Player in Explorer"),
+            BuildTarget::MacOs => ("Show in Finder", "Show built Player in Finder"),
+            _ => ("Show in Files", "Show built Player in the file manager"),
+        };
+        let reveal = kit::text_btn(tree, state, "BuildRevealPlayer", Some(ic::FOLDER_OPEN), reveal_text, false, 24.0, true, false, pk::TEXT);
         let copy = kit::text_btn(tree, state, "BuildCopyPlayerPath", None, "Copy Player Path", false, 24.0, true, false, pk::TEXT);
-        tree.get_mut(reveal).unwrap().accessible_label = Some("Show built Player in Explorer".into());
+        tree.get_mut(reveal).unwrap().accessible_label = Some(reveal_label.into());
         tree.get_mut(copy).unwrap().accessible_label = Some("Copy built Player path".into());
+        if matches!(state.build_target, BuildTarget::Linux | BuildTarget::MacOs) {
+            let launch = kit::text_btn(tree, state, "BuildLaunchPlayer", None, "Launch", false, 24.0, true, false, pk::TEXT);
+            tree.get_mut(launch).unwrap().accessible_label = Some("Launch built Player".into());
+            tree.add_child(actions, launch);
+        }
         tree.add_child(actions, reveal);
         tree.add_child(actions, copy);
         tree.add_child(result, actions);
@@ -355,8 +365,9 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     let ph = kit::text(tree, "Build::ph", "PLATFORM TARGET", 10.5, pk::MUTED, FontKind::SansSemibold, None);
     tree.add_child(pane, ph);
     let plat_row = kit::row(tree, "BuildPlatRow", 66.0, 8.0, [0.0, 0.0]);
+    let desktop = BuildTarget::default();
     for (id, glyph, target) in [
-        ("BuildTarget_Win", ic::MONITOR_UP, BuildTarget::WindowsX64),
+        (desktop.desktop_card(), ic::MONITOR_UP, desktop),
         ("BuildTarget_Wasm", ic::GLOBE, BuildTarget::WebWasm),
         ("BuildTarget_Android", ic::GAMEPAD_2, BuildTarget::AndroidApk),
     ] {
@@ -395,6 +406,7 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
     let dev_row = kit::row(tree, "BuildDevRow", 24.0, 8.0, [0.0, 0.0]);
     let profile = match state.build_target {
         BuildTarget::WindowsX64 => "Windows uses the selected Player binary (fixed profile)",
+        BuildTarget::Linux | BuildTarget::MacOs => "Uses the installed Player binary (fixed profile)",
         BuildTarget::WebWasm => "Development Build (debug WebAssembly)",
         BuildTarget::AndroidApk => "Development Build (debuggable APK, debug signing for both profiles)",
     };

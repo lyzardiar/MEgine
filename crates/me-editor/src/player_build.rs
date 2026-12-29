@@ -1,5 +1,6 @@
 //! Build only on an explicit user command. The worker owns the CLI through exit and
 //! validates the published package before the UI can report success.
+mod desktop;
 mod inputs;
 mod package;
 pub(crate) mod windows;
@@ -25,6 +26,7 @@ struct Job {
 
 struct PublishedPlayer {
     project: PathBuf,
+    target: BuildTarget,
     path: PathBuf,
 }
 
@@ -158,10 +160,7 @@ pub(crate) fn blocked(state: &EditorState) -> Option<&str> {
     }
     if let Some(reason) = state.build_scenes.blocked() { return Some(reason); }
     if state.build_target == BuildTarget::WebWasm && let Some(reason) = state.build_scenes.web_startup_issue() { return Some(reason); }
-    if state.build_target == BuildTarget::WindowsX64 && !cfg!(all(windows, target_arch = "x86_64")) {
-        return Some("Windows x64 packaging requires a Windows x64 editor.");
-    }
-    None
+    state.build_target.host_issue()
 }
 
 pub(crate) fn select_target(state: &mut EditorState, target: BuildTarget) {
@@ -191,9 +190,9 @@ pub(crate) fn cycle_web_preset(state: &mut EditorState) {
 }
 
 pub(crate) fn published_player(state: &EditorState) -> Option<&Path> {
-    if state.player_build.running() || state.build_target != BuildTarget::WindowsX64 { return None; }
+    if state.player_build.running() { return None; }
     let published = state.player_build.published.as_ref()?;
-    (published.project == state.project_root).then_some(published.path.as_path())
+    (published.project == state.project_root && published.target == state.build_target).then_some(published.path.as_path())
 }
 
 fn report(state: &mut EditorState, level: &'static str, message: String) {
@@ -238,7 +237,8 @@ pub(crate) fn copy_log_path(state: &mut EditorState) {
 fn published_path_for_action(state: &mut EditorState) -> Option<PathBuf> {
     if state.active_modal != ActiveModal::BuildSettings { return None; }
     let path = published_player(state)?.to_owned();
-    if !path.is_file() {
+    let exists = if state.build_target == BuildTarget::MacOs { path.is_dir() } else { path.is_file() };
+    if !exists {
         state.player_build.published = None;
         report(state, "WARN", format!("Built Player is missing: {}", to_display_path(&path).display()));
         return None;
@@ -251,6 +251,22 @@ pub(crate) fn reveal_player(state: &mut EditorState) {
     match crate::asset_db::file_actions::reveal_in_file_manager(&path) {
         Ok(()) => state.log("INFO", "Requested file manager for the built Player."),
         Err(error) => state.log("WARN", format!("Could not open file manager: {error}")),
+    }
+}
+
+pub(crate) fn launch_player(state: &mut EditorState) {
+    let target = state.build_target;
+    if !matches!(target, BuildTarget::Linux | BuildTarget::MacOs) || target.host_issue().is_some() { return; }
+    let Some(path) = published_path_for_action(state) else { return; };
+    let Some(mut command) = desktop::launch_command(target, &path) else { return; };
+    let executable = if target == BuildTarget::MacOs { path.join(desktop::MAC_PLAYER) } else { path.clone() };
+    let launch = desktop::require_executable(&executable).and_then(|_| command.stdin(Stdio::null()).spawn().map_err(|error| error.to_string()));
+    match launch {
+        Ok(mut child) => {
+            thread::spawn(move || { let _ = child.wait(); });
+            state.log("INFO", format!("Requested Player launch: {}", to_display_path(&path).display()));
+        }
+        Err(error) => report(state, "WARN", format!("Could not launch Player {}: {error}", to_display_path(&path).display())),
     }
 }
 
@@ -311,13 +327,13 @@ fn finish(state: &mut EditorState) {
     match job.worker.join() {
         Ok(Ok(path)) => {
             let message = format!("Built Player: {}", to_display_path(&path).display());
-            if job.target == BuildTarget::WindowsX64 && (job.target != state.build_target || job.project != state.project_root) {
+            if job.target.is_desktop() && (job.target != state.build_target || job.project != state.project_root) {
                 state.log("INFO", message);
                 state.player_build.status.clear();
                 state.player_build.hint = None;
             } else {
-                if job.target == BuildTarget::WindowsX64 {
-                    state.player_build.published = Some(PublishedPlayer { project: job.project, path });
+                if job.target.is_desktop() {
+                    state.player_build.published = Some(PublishedPlayer { project: job.project, target: job.target, path });
                 }
                 report(state, "INFO", message);
             }
@@ -402,9 +418,18 @@ impl Request {
                 BuildFailure::at_stage("[WindowsPlayerUnavailable] The Windows Player is missing or invalid.",
                     "Choose a Windows x64 Player executable or install me-player.exe beside me-cli.exe.", error)
             })?;
+        } else if self.target.is_desktop() {
+            desktop::require_executable(&cli).map_err(|error| {
+                BuildFailure::at_stage("[BuildCliUnavailable] The Player build CLI cannot be executed.",
+                    "Install an executable me-cli matching this Editor version.", error)
+            })?;
+            desktop::require_executable(&cli.with_file_name(desktop::PLAYER)).map_err(|error| {
+                BuildFailure::at_stage("[DesktopPlayerUnavailable] The desktop Player is missing or invalid.",
+                    "Install an executable me-player for this platform and architecture beside me-cli.", error)
+            })?;
         }
         let parent = validate_parent(&root, &self.parent)?;
-        let creator_prepared = if self.target == BuildTarget::WindowsX64 {
+        let creator_prepared = if self.target.is_desktop() {
             // Compile before freezing Build inputs. The generated scripts and sidecars are part of that snapshot.
             me_project::creator_scripts::compile_if_enabled(&root).map_err(|error| {
                 BuildFailure::at_stage(&format!("[{}] Creator compatibility script compilation failed.", error.code),
@@ -416,23 +441,24 @@ impl Request {
                 "Choose a writable output folder outside the project.", error)
         })?;
         let log_path = directory.join("build.log");
-        let output = directory.join("Player");
+        let output_name = desktop::output_name(self.target);
+        let output = directory.join(output_name);
         let capture = match self.target {
-            BuildTarget::WindowsX64 => inputs::Snapshot::capture_windows,
+            BuildTarget::WindowsX64 | BuildTarget::Linux | BuildTarget::MacOs => inputs::Snapshot::capture_desktop,
             BuildTarget::WebWasm => inputs::Snapshot::capture_web,
             BuildTarget::AndroidApk => inputs::Snapshot::capture,
         };
         let inputs = capture(&root, &directory, &self.manifest, &self.scenes)
             .map_err(|error| BuildFailure::at_stage("[BuildInputsUnavailable] Could not capture the saved build inputs.",
                 "Check the scene list, save any edits, and reopen Build Settings before retrying.", error))?;
-        if self.target == BuildTarget::WindowsX64
+        if self.target.is_desktop()
             && me_project::creator_scripts::enabled(&root).map_err(|error| error.to_string())? != creator_prepared
         {
             return Err(BuildFailure::with_hint("[BuildInputsUnavailable] Creator script settings changed while preparing Build.",
                 "Retry the build so the script compilation and captured inputs use the same settings."));
         }
         let pending = me_project::StagingDir::new(&directory).map_err(|e| e.to_string())?;
-        let staged = pending.path().join("Player");
+        let staged = pending.path().join(output_name);
         let mut command = self.command(&cli, &root, inputs.path(), &staged);
         let log = File::create_new(&log_path).map_err(|e| format!("{}: {e}", log_path.display()))?;
         let stderr = log.try_clone().map_err(|e| e.to_string())?;
@@ -456,7 +482,7 @@ impl Request {
         inputs.publish(&root, &staged, &output)
             .map_err(|error| BuildFailure::at_stage("[BuildPublishFailed] Could not publish the Player package.",
                 "Check that the saved build inputs are current and the output folder is writable before retrying.", error))?;
-        Ok(output.join(relative))
+        Ok(if relative.as_os_str().is_empty() { output } else { output.join(relative) })
     }
 
     fn command(&self, cli: &Path, project: &Path, inputs: &Path, output: &Path) -> Command {

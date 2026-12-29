@@ -792,7 +792,7 @@ impl EditorState {
             build_scenes: Default::default(),
             player_build: Default::default(),
             creator_import: Default::default(),
-            build_target: BuildTarget::WindowsX64,
+            build_target: BuildTarget::default(),
             build_dev: true,
             started_at: Instant::now(),
             agent: {

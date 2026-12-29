@@ -45,7 +45,7 @@ impl Snapshot {
         Ok(snapshot)
     }
 
-    pub(super) fn capture_windows(root: &Path, parent: &Path, manifest: &[u8], rows: &[ProjectSceneEntry]) -> Result<Self, String> {
+    pub(super) fn capture_desktop(root: &Path, parent: &Path, manifest: &[u8], rows: &[ProjectSceneEntry]) -> Result<Self, String> {
         let mut snapshot = Self::capture(root, parent, manifest, rows)?;
         for scene in rows {
             let path = me_project::relative_path(Path::new(&scene.path)).map_err(|e| e.to_string())?;

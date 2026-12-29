@@ -2,7 +2,7 @@
 //! successfully without bundling a Player binary).
 mod apk;
 mod web;
-use super::windows;
+use super::{desktop, windows};
 use crate::state::BuildTarget;
 use me_project::{Project, ProjectSceneEntry, RuntimeSceneCatalog, contained_file};
 use serde::Deserialize;
@@ -42,20 +42,13 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, sing
     if expected.is_empty() { return Err("No enabled startup scene.".into()); }
     if single_js && target != BuildTarget::WebWasm { return Err("Single JS requires the Web platform target.".into()); }
     if target == BuildTarget::WindowsX64 {
-        artifact(&root, me_project::PROJECT_FILE)?;
-        artifact(&root, "build-manifest.ron")?;
-        let project = Project::open(&root).map_err(|e| e.to_string())?;
-        let catalog = RuntimeSceneCatalog::from_build(&project).map_err(|e| e.to_string())?.ok_or("Missing packaged scene catalog.")?;
-        let entries = catalog.enabled();
-        if entries.len() != expected.len() || entries.iter().zip(expected).any(|(actual, row)| {
-            actual.guid != row.guid || Path::new(&actual.path) != Path::new(&row.path)
-        }) { return Err("Packaged scene order differs from the saved build list.".into()); }
-        for scene in entries { artifact(&root, scene.load_path())?; }
+        verify_native_scenes(&root, expected)?;
         let player = artifact(&root, &windows.output_name()?)?;
         require_x64_player(&player)?;
         for runtime in &windows.runtimes { artifact(&root, windows::source_name(runtime, "dll")?)?; }
         return Ok(player);
     }
+    if target.is_desktop() { return verify_desktop(&root, target, expected); }
 
     let profile = if development { "debug" } else { "release" };
     if target == BuildTarget::WebWasm { return web::verify(&root, single_js, profile, expected); }
@@ -80,6 +73,43 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, sing
     let apk = artifact(&root, &manifest.apk_file)?;
     manifest.verify_android(&apk)?;
     Ok(apk)
+}
+
+fn verify_native_scenes(root: &Path, expected: &[ProjectSceneEntry]) -> Result<PathBuf, String> {
+    artifact(root, me_project::PROJECT_FILE)?;
+    let manifest = artifact(root, "build-manifest.ron")?;
+    let project = Project::open(root).map_err(|error| error.to_string())?;
+    let catalog = RuntimeSceneCatalog::from_build(&project).map_err(|error| error.to_string())?.ok_or("Missing packaged scene catalog.")?;
+    let entries = catalog.enabled();
+    if entries.len() != expected.len() || entries.iter().zip(expected).any(|(actual, row)| {
+        actual.guid != row.guid || Path::new(&actual.path) != Path::new(&row.path)
+    }) { return Err("Packaged scene order differs from the saved build list.".into()); }
+    for scene in entries { artifact(root, scene.load_path())?; }
+    Ok(manifest)
+}
+
+fn verify_desktop(root: &Path, target: BuildTarget, expected: &[ProjectSceneEntry]) -> Result<PathBuf, String> {
+    #[derive(Deserialize)]
+    struct DesktopManifest { target: String, player_binary: String }
+    let mac = target == BuildTarget::MacOs;
+    let resources = if mac { root.join(desktop::MAC_RESOURCES) } else { root.to_owned() };
+    if mac && resources.canonicalize().map_err(|error| format!("{}: {error}", resources.display()))? != resources {
+        return Err("Expected a regular Contents/Resources directory in the macOS bundle.".into());
+    }
+    let manifest = verify_native_scenes(&resources, expected)?;
+    let text = fs::read_to_string(manifest).map_err(|error| error.to_string())?;
+    let manifest: DesktopManifest = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| error.to_string())?;
+    let binary = if mac { "../MacOS/me-player" } else { desktop::PLAYER };
+    if manifest.target != target.cli_name() || manifest.player_binary != binary {
+        return Err("Packaged target or Player executable differs from Build Settings.".into());
+    }
+    let player = artifact(root, if mac { desktop::MAC_PLAYER } else { desktop::PLAYER })?;
+    desktop::require_executable(&player)?;
+    if mac {
+        artifact(root, "Contents/Info.plist")?;
+        return Ok(root.to_owned());
+    }
+    Ok(player)
 }
 
 #[derive(Deserialize)]
