@@ -244,12 +244,12 @@ impl Plugin for SceneParticlePlugin3D {
     }
 }
 
-#[cfg(feature = "devtools-probes")]
+#[cfg(feature = "render-evidence")]
 pub mod trail_evidence;
 #[cfg(feature = "devtools-probes")]
 pub mod particle_collision_evidence;
 #[cfg(feature = "devtools-probes")]
 pub mod particle_limit_velocity_evidence;
-#[cfg(feature = "devtools-probes")]
+#[cfg(feature = "render-evidence")]
 pub mod particle_subemitter_evidence;
 pub mod toggle_group;
