@@ -220,8 +220,10 @@ fn physics_3d_extended_author_prefab_apply_updates_source_and_preserves_sibling_
     let shape_key = "collider_geometry_3d.shape";
     one(&mut log, &mut world, set_field(left, shape_key, &non_convex));
     let before = fs::read(&asset.path).unwrap();
-    let blocked = preview_prefab_apply(&mut world, &project.0, left, PrefabApplyScope::Field(shape_key.parse().unwrap()));
-    assert!(matches!(blocked, Err(crate::transaction::PrefabApplyError::Unsupported(reason)) if reason.contains("enabled solid convex collider")));
+    assert!(keys(&world, right).contains(enabled_key));
+    let error = preview_prefab_apply(&mut world, &project.0, left, PrefabApplyScope::Field(shape_key.parse().unwrap())).expect_err("enabled sibling accepted a non-convex collider");
+    assert!(matches!(&error, crate::transaction::PrefabApplyError::Field(crate::prefab_diff::PrefabDiffError::InvalidValue(reason))
+        if reason.contains("enabled solid convex collider")), "{error:?}");
     assert_eq!(fs::read(&asset.path).unwrap(), before);
     assert_eq!(world.get::<ColliderGeometry3D>(right), Some(&shape));
     assert!(world.get::<CharacterController3D>(right).unwrap().enabled);

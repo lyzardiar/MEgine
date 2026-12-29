@@ -356,7 +356,7 @@ fn validate_layer(layer: u8) -> Result<(), TxError> {
 pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crate::EntityRecord) -> Result<(), TxError> {
     use me_physics::SerializedBodyBinding;
     if before.layer != after.layer { validate_layer(after.layer)?; }
-    validate_prefab_components(before, after)?;
+    Physics3DAuthoring::from_record(before).validate_change(Physics3DAuthoring::from_record(after), after.stable_id)?;
     if let Some(material) = &after.collider_material_3d {
         if after.collider_3d.is_none() && (before.collider_3d.is_some() || before.collider_material_3d.is_none()) {
             return Err(TxError::MissingCollider3D(after.stable_id));
@@ -536,10 +536,6 @@ impl<'a> Physics3DAuthoring<'a> {
         if !convex { return Err(TxError::InvalidPhysics3DField("enabled character controller requires an enabled solid convex collider")); }
         Ok(())
     }
-}
-
-pub(super) fn validate_prefab_components(before: &crate::EntityRecord, after: &crate::EntityRecord) -> Result<(), TxError> {
-    Physics3DAuthoring::from_record(before).validate_change(Physics3DAuthoring::from_record(after), after.stable_id)
 }
 
 fn validate_character(next: Option<CharacterController3D>, previous: Option<CharacterController3D>) -> Result<(), TxError> {
