@@ -1,4 +1,4 @@
-//! Frozen MSCENE94 through MSCENE96 scene layouts.
+//! Frozen MSCENE94 through MSCENE97 scene layouts.
 
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
@@ -177,7 +177,8 @@ impl From<DirLightV96> for SerializedDirLight {
 }
 
 macro_rules! archive_v94_layout {
-    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?) => {
+    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?
+        $(; [$($extra:ident: $extra_ty:ty),+] $row:ident, $visible:ident => $extra_mesh:expr)?) => {
         archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d $(, $dir_light)?])?
             [SerializedUiInputField] [UiImage] [UiText]
             SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
@@ -195,7 +196,8 @@ macro_rules! archive_v94_layout {
             mesh_textures: Option<MeshTextureRefs>,
             collider_2d_material_path: String,
             tilemap_collider_2d_material_path: String,
-            canvas_renderer: Option<CanvasRendererSettings>);
+            canvas_renderer: Option<CanvasRendererSettings>
+            $($(, $extra: $extra_ty)+)?);
 
         pub(in crate::format) fn $decode(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
             decode_scene_layout!(
@@ -225,14 +227,21 @@ macro_rules! archive_v94_layout {
                 collider_2d_material_path,
                 tilemap_collider_2d_material_path,
                 canvas_renderer
+                $($(, $extra)+)?
             );
             Err(SceneFormatError::Binary(
                 concat!("unrecognized MSCENE", stringify!($version), " entity layout").into(),
             ))
         }
 
-        crate::format::binary::preview::preview_reader!($preview, $archive, $version, UiImage, row =>
-            crate::format::binary::preview::read_option(&row.mesh_textures)?);
+        archive_v94_layout!(@preview_row $preview, $archive, $version, $($row, $visible => $extra_mesh)?);
+    };
+    (@preview_row $preview:ident, $archive:ty, $version:literal,) => {
+        archive_v94_layout!(@preview_row $preview, $archive, $version, row);
+    };
+    (@preview_row $preview:ident, $archive:ty, $version:literal, $row:ident $(, $visible:ident => $extra_mesh:expr)?) => {
+        crate::format::binary::preview::preview_reader!($preview, $archive, $version, UiImage, $row =>
+            crate::format::binary::preview::read_option(&$row.mesh_textures)? $(, $visible => $extra_mesh)?);
     };
 }
 
@@ -241,6 +250,33 @@ archive_v94_layout!(95, EntityV95, SceneV95, ArchivedSceneV95, decode_bin_v95, p
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>);
 archive_v94_layout!(96, EntityV96, SceneV96, ArchivedSceneV96, decode_bin_v96, preview_v96,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, DirLightV96);
+archive_v94_layout!(97, EntityV97, SceneV97, ArchivedSceneV97, decode_bin_v97, preview_v97,
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, DirLightV96;
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>]
+    row, visible_mesh => row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+
+#[test]
+fn mscene97_preview_applies_legacy_fallback_and_checks_inner_version() {
+    let shader = me_scene::MeshSurfaceShaderRef { guid: None, path: "assets/Mesh.fx.wgsl".into() };
+    let mesh = MeshRenderer { enabled: true, cast_shadows: me_render::ShadowCastingMode::On, ..Default::default() };
+    let hidden = MeshRenderer { cast_shadows: me_render::ShadowCastingMode::ShadowsOnly, ..mesh };
+    let mut scene = SceneV97 { schema_version: 97, entities: vec![
+        EntityV97 { stable_id: 1, mesh: Some((&mesh).into()), mesh_surface_shader: Some(shader.clone()), ..Default::default() },
+        EntityV97 { stable_id: 2, mesh: Some((&hidden).into()), mesh_surface_shader: Some(shader), ..Default::default() },
+        EntityV97 { stable_id: 3, particle_modules_3d: Some(Default::default()), ..Default::default() },
+    ], ..Default::default() };
+    let encode = |scene: &SceneV97| {
+        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(scene).unwrap();
+        [binary::SCENE_BIN_MAGIC_V97.as_slice(), payload.as_slice()].concat()
+    };
+    let preview = read_binary_scene_preview(&encode(&scene), 3, || false).unwrap();
+    assert_eq!(preview.iter().map(|row| (row.stable_id, row.unsupported_mesh_components)).collect::<Vec<_>>(), [(1, true), (2, false), (3, true)]);
+    scene.schema_version = 96;
+    let wrong_version = encode(&scene);
+    assert!(decode_scene_bin(&wrong_version).is_err());
+    assert!(matches!(read_binary_scene_preview(&wrong_version, 3, || false), Err(SceneFormatError::UnsupportedVersion(96))));
+}
 
 
 #[test]
@@ -321,7 +357,7 @@ fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
     assert_eq!(row.mesh_textures.as_ref(), Some(&textures));
     assert!(scene.entities[1].particle_system_3d.is_none());
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE97"));
+    assert!(saved.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     assert_eq!(read_binary_scene_preview(&saved, 2, || false).unwrap()[0].mesh_textures.as_ref(), Some(&textures));
     bytes[..8].copy_from_slice(SCENE_BIN_MAGIC);
@@ -380,7 +416,7 @@ fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads
     v96.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
     assert_eq!(decode_scene_bin(&v96).unwrap(), scene);
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE97"));
+    assert!(saved.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(decode_scene_bin(&saved).unwrap().entities[0].dir_light.as_ref(), Some(&authored));
     for file in [&bytes, &v96, &saved] {
         let nodes = read_binary_scene_preview(file, 2, || false).unwrap();

@@ -39,6 +39,8 @@ pub enum TxError {
     #[error("invalid Prefab component {0}")]
     InvalidPrefabComponent(String),
     #[error(transparent)]
+    Rig3D(#[from] crate::RigEditError3D),
+    #[error(transparent)]
     PrefabField(#[from] crate::prefab_diff::PrefabDiffError),
     #[error("parent cycle or self-parenting detected on entity {0}")]
     InvalidParent(u64),

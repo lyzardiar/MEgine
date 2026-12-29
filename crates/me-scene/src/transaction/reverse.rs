@@ -144,6 +144,7 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreAudioListener(entity, value) => audio_transaction::restore_listener(world, entity, value),
         InverseOp::RestoreSharedSpriteSkeleton2D(entity, value) => sprite_skin_2d_transaction::restore_shared(world, entity, value.as_ref()),
         InverseOp::RestoreSpriteIk2D(entity, value) => super::sprite_ik_transaction::restore(world, entity, value.as_ref()),
+        InverseOp::RestoreRig3D(entity, value) => restore_legacy_component(world, entity, value.map(|value| *value)),
         InverseOp::RemoveCreatedSpriteIkTarget(created) => {
             let entity = created.restore_slot(world);
             return apply_inverse_op(world, InverseOp::DespawnSpawned(entity), rollback);

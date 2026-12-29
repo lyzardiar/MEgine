@@ -17,7 +17,7 @@ pub use anim2d::{
     TrackValue2D, TransitionBlend2D, WrapMode2D, shortest_angle_delta_deg,
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
-pub use clip::{AnimationLayer3D, AnimationLayers3D, AvatarMask, RootMotion3D, RootMotionDelta};
+pub use clip::{AnimationLayer3D, AnimationLayers3D, AuthoredRigPlayback3D, AvatarMask, RootMotion3D, RootMotionDelta};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ConditionOp, ParamCondition,

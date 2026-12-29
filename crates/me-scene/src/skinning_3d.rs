@@ -14,7 +14,11 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
 
+mod rig;
 mod sync;
+
+pub use rig::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
+pub(crate) use rig::validate_rig_bindings_for_skin_3d;
 
 pub const UNRESOLVED_MESH: u32 = u32::MAX;
 const CACHE_BYTES: u64 = 4 * 1024 * 1024 * 1024;
@@ -126,8 +130,7 @@ fn use_project(world: &mut World, project: &Path) {
     if assets.mounted.is_none() && assets.project == project { return; }
     let clear_renderer = assets.clear_renderer || assets.models.values().any(|model| model.gpu.is_some());
     *assets = Assets { project: project.to_owned(), clear_renderer, ..Default::default() };
-    let instances: Vec<_> = world.query_filtered::<Entity, With<Assembly>>().iter(world).collect();
-    for entity in instances { invalidate_skinning_instance(world, entity); }
+    invalidate_model_instances(world);
 }
 
 /// Call on document replacement. The next renderer sync releases the previous scene's uploads.
@@ -135,10 +138,14 @@ pub fn replace_skinning_document(world: &mut World, project: &Path) {
     let mut assets = world.get_resource_or_init::<Assets>();
     let clear_renderer = assets.clear_renderer || assets.models.values().any(|model| model.gpu.is_some());
     *assets = Assets { project: project.to_owned(), clear_renderer, ..Default::default() };
+    invalidate_model_instances(world);
 }
 
 /// A legacy scene has already cleared and repopulated its renderer.
-pub fn clear_skinning_document(world: &mut World) { world.remove_resource::<Assets>(); }
+pub fn clear_skinning_document(world: &mut World) {
+    world.remove_resource::<Assets>();
+    invalidate_model_instances(world);
+}
 
 pub fn skinning_project(world: &World) -> Option<&Path> {
     world.get_resource::<Assets>().filter(|assets| assets.mounted.is_none()).map(|assets| assets.project.as_path())
@@ -181,7 +188,12 @@ pub fn stage_gltf_import(world: &mut World, project: &Path, source: &ModelSource
     let key = mesh_key(source, skin_index);
     if assets.models.get(&key).is_some_and(|entry| entry.source.path == source.path && entry.cooked.as_ref().is_ok_and(|model| Arc::ptr_eq(model, &cooked))) { return; }
     assets.index = None;
-    assets.models.insert(key, Model { source: source.clone(), cooked: Ok(cooked), gpu: None, checked_static_pass: 0, deferred_static_pass: 0 });
+    assets.models.insert(key.clone(), Model { source: source.clone(), cooked: Ok(cooked), gpu: None, checked_static_pass: 0, deferred_static_pass: 0 });
+    let affected: Vec<_> = world.query::<(Entity, &SkinnedMesh3D, &Assembly)>().iter(world)
+        .filter(|(_, binding, assembly)| assembly.key.as_ref() == Some(&key) || binding.skin_index == skin_index
+            && (source.guid.is_some_and(|guid| binding.model_guid == Some(guid)) || binding.model_path == source.relative))
+        .map(|(entity, _, _)| entity).collect();
+    for entity in affected { invalidate_skinning_instance(world, entity); }
 }
 
 pub fn imported_skin_binding(source: &ModelSource, skin_index: u32, model: &CookedGltfModel) -> Option<SerializedSkinnedMesh3D> {
@@ -214,12 +226,19 @@ pub fn take_skinning_issues(world: &mut World) -> Vec<SkinningIssue> {
 
 /// After editing the optional controller graph, resample its authored state without ticking.
 pub fn invalidate_skinning_instance(world: &mut World, entity: Entity) {
-    if let Ok(mut entity) = world.get_entity_mut(entity) { entity.remove::<Assembly>(); }
+    if let Ok(mut entity) = world.get_entity_mut(entity) {
+        entity.remove::<Assembly>();
+        rig::clear_authored_rig(&mut entity);
+    }
+}
+
+fn invalidate_model_instances(world: &mut World) {
+    let entities: Vec<_> = world.query_filtered::<Entity, With<Assembly>>().iter(world).collect();
+    for entity in entities { invalidate_skinning_instance(world, entity); }
 }
 
 pub fn restart_skinning_3d(world: &mut World, project: &Path) {
-    let entities: Vec<_> = world.query_filtered::<Entity, With<Assembly>>().iter(world).collect();
-    for entity in entities { invalidate_skinning_instance(world, entity); }
+    invalidate_model_instances(world);
     sync_skinning_3d(world, project, None);
 }
 
@@ -411,20 +430,17 @@ impl Assets {
             }
             Err(error) => assembly.issue(stable_id, "ModelMissing", error, true),
         }
-        let mut entity = world.entity_mut(entity);
-        entity.insert((binding, mesh, assembly, SkinPlayback3D));
-        entity.remove::<(Skeleton, SkinMatrices, AnimatorStateMachine, SkinBindPose3D)>();
-        if let Some((skeleton, mut matrices, mut animator, missing)) = runtime {
-            if !missing {
-                let root = entity.get::<RootMotion3D>().copied();
-                let ik = entity.get::<TwoBoneIk3D>().copied();
-                let mut layers = entity.get_mut::<AnimationLayers3D>();
-                if root.is_some() || ik.is_some() || layers.is_some() {
-                    animator.sample_skin_with_modifiers(&skeleton, &mut matrices, layers.as_deref_mut(), root.as_ref(), ik.as_ref(), 0.0);
-                }
-            }
-            entity.insert((skeleton, matrices, animator));
-            if missing { entity.insert(SkinBindPose3D); }
+        let mut row = world.entity_mut(entity);
+        row.insert((binding, mesh, assembly, SkinPlayback3D));
+        row.remove::<(Skeleton, SkinMatrices, AnimatorStateMachine, SkinBindPose3D)>();
+        rig::clear_authored_rig(&mut row);
+        if let Some((skeleton, matrices, animator, missing)) = runtime {
+            row.insert((skeleton, matrices, animator));
+            if missing { row.insert(SkinBindPose3D); }
+        }
+        let legacy_modifiers = row.contains::<RootMotion3D>() || row.contains::<TwoBoneIk3D>() || row.contains::<AnimationLayers3D>();
+        if !self.sync_authored_rig(world, entity) && legacy_modifiers {
+            rig::resample_modifiers(world, entity);
         }
     }
 
@@ -540,21 +556,30 @@ fn assemble_with_clip_names(
         inverse_bind_matrix: Mat4::from_cols_array_2d(&joint.inverse_bind_matrix),
         rest_pose: JointPose { translation: Vec3::from_array(joint.rest_pose.translation), rotation: Quat::from_array(joint.rest_pose.rotation), scale: Vec3::from_array(joint.rest_pose.scale) },
     }).collect() };
-    let mut animator = AnimatorStateMachine::new(&binding.clip_name);
-    for clip in &skin.clips {
-        let tracks = clip.tracks.iter().map(|track| JointTrack::from_trs_channels(track.joint_index,
-            track.translation.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
-            track.rotation.as_ref().map(|channel| convert_channel(channel, Quat::from_array)),
-            track.scale.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
-        )).collect();
-        animator.add_clip(AnimationClip { name: clip_name(clip), duration: clip.duration, looping: binding.looping, tracks });
-    }
-    animator.configure_playback(&binding.clip_name, binding.playing && binding.enabled && !missing, binding.looping, binding.speed, binding.initial_time);
-    if !missing && let Some(controller) = controller { animator.bind_controller(controller, binding.initial_time); }
+    let mut animator = build_animator(skin, binding, missing, controller, clip_name);
     let mut matrices = SkinMatrices::default();
     animator.sample_skin(&skeleton, &mut matrices);
     if missing { matrices.palette.fill(SkinMatrixGpu::IDENTITY); }
     (skeleton, matrices, animator, missing)
+}
+
+fn build_animator(skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, controller: Option<&mut AnimatorController>, clip_name: impl Fn(&CookedAnimClip) -> String) -> AnimatorStateMachine {
+    let mut animator = AnimatorStateMachine::new(&binding.clip_name);
+    for clip in &skin.clips {
+        animator.add_clip(convert_clip(clip, clip_name(clip), binding.looping));
+    }
+    animator.configure_playback(&binding.clip_name, binding.playing && binding.enabled && !missing, binding.looping, binding.speed, binding.initial_time);
+    if !missing && let Some(controller) = controller { animator.bind_controller(controller, binding.initial_time); }
+    animator
+}
+
+fn convert_clip(clip: &CookedAnimClip, name: String, looping: bool) -> AnimationClip {
+    let tracks = clip.tracks.iter().map(|track| JointTrack::from_trs_channels(track.joint_index,
+        track.translation.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
+        track.rotation.as_ref().map(|channel| convert_channel(channel, Quat::from_array)),
+        track.scale.as_ref().map(|channel| convert_channel(channel, Vec3::from_array)),
+    )).collect();
+    AnimationClip { name, duration: clip.duration, looping, tracks }
 }
 
 fn convert_channel<T, const N: usize>(channel: &CookedAnimChannel<N>, value: impl Fn([f32; N]) -> T) -> JointChannel<T> {

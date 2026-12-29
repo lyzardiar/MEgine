@@ -187,7 +187,7 @@ fn physics_3d_snapshot_prefab_copy_and_delete_undo_share_record_path() {
 }
 
 #[test]
-fn mscene97_roundtrips_authored_physics_shader_and_particle_modules() {
+fn mscene97_imports_authored_physics_shader_and_particle_modules() {
     use me_physics::{CharacterController3D, ColliderGeometry3D, CompoundColliderPart3D};
     use me_scene::{MeshSurfaceShaderRef, PlayWorldSnapshot};
     use me_vfx::SerializedParticleModules3D;
@@ -204,11 +204,42 @@ fn mscene97_roundtrips_authored_physics_shader_and_particle_modules() {
     world.entity_mut(entity).insert((authored_collider(shape), geometry.clone(), controller, MeshRenderer::default(), shader.clone(),
         SerializedParticleSystem3D::default(), modules.clone()));
     let scene = capture_scene_document(&mut world, "Archive");
-    let ron = ron::to_string(&scene).unwrap();
-    assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
-    let bytes = encode_scene_bin(&scene).unwrap();
-    assert!(bytes.starts_with(b"MSCENE97"));
-    assert_eq!(decode_scene_bin(&bytes).unwrap(), scene);
+    assert_eq!(decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), scene);
+    let legacy_ron = ron::to_string(&SceneAsset { schema_version: 97, ..scene.clone() }).unwrap();
+    let mut diagnostics = SceneLoadDiagnostics::default();
+    assert_eq!(decode_scene_ron_with_diagnostics(&legacy_ron, &mut diagnostics).unwrap(), scene);
+    assert_eq!(diagnostics.source_schema_version, 97);
+
+    // Captured from this test's writer in 00a901b0, before MSCENE98.
+    let original = include_bytes!("../../tests/fixtures/mscene97-original.bin");
+    assert!(original.starts_with(binary::SCENE_BIN_MAGIC_V97));
+    let upgraded = decode_scene_bin_with_diagnostics(original, &mut diagnostics).unwrap();
+    assert_eq!((diagnostics.source_schema_version, upgraded.schema_version), (97, SCENE_SCHEMA_VERSION));
+    let [record] = upgraded.entities.as_slice() else { panic!("expected one authored record") };
+    assert_eq!(record.collider_geometry_3d.as_ref(), Some(&geometry));
+    assert_eq!(record.character_controller_3d.as_ref(), Some(&controller));
+    assert_eq!(record.mesh_surface_shader.as_ref(), Some(&shader));
+    assert_eq!(record.particle_modules_3d.as_ref(), Some(&modules));
+    assert!(record.rig_3d.is_none());
+    assert_eq!(upgraded, scene);
+    let preview = read_binary_scene_preview(original, 1, || false).unwrap();
+    assert_eq!(preview[0].stable_id, ACTOR_ID);
+    assert!(preview[0].unsupported_mesh_components);
+    let checks = std::cell::Cell::new(0);
+    assert!(read_binary_scene_preview(original, 1, || { checks.set(checks.get() + 1); checks.get() == 2 }).is_err());
+    assert_eq!(checks.get(), 2);
+    assert!(read_binary_scene_preview(original, 0, || false).is_err());
+    let mut wrong_header = original.to_vec();
+    wrong_header[..8].copy_from_slice(b"MSCENE00");
+    for invalid in [wrong_header.as_slice(), &original[..original.len() - 1]] {
+        assert!(decode_scene_bin(invalid).is_err());
+        assert!(read_binary_scene_preview(invalid, 1, || false).is_err());
+    }
+    assert!(matches!(me_scene::format::decode_scene_bin(original), Err(SceneFormatError::UnsupportedVersion(97))));
+
+    let bytes = encode_scene_bin(&upgraded).unwrap();
+    assert!(bytes.starts_with(b"MSCENE98"));
+    assert_eq!(me_scene::format::decode_scene_bin(&bytes).unwrap(), scene);
     assert!(read_binary_scene_preview(&bytes, 1, || false).unwrap()[0].unsupported_mesh_components);
 
     let play = PlayWorldSnapshot::capture(&mut world, "Play");

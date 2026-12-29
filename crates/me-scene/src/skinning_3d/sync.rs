@@ -16,6 +16,7 @@ impl Assets {
     pub(super) fn sync(&mut self, world: &mut World, mut renderer: Option<&mut SceneRenderer>) -> bool {
         #[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         let first_local_cpu_pass = self.static_pass == 0 && self.mounted.is_none() && self.models.is_empty() && self.index.is_none() && renderer.is_none();
+        let detached = super::rig::clear_detached_rigs(world);
         self.advance_static_pass();
         if let Some(renderer) = renderer.as_deref_mut() && std::mem::take(&mut self.clear_renderer) {
             renderer.clear_custom_assets();
@@ -42,11 +43,11 @@ impl Assets {
         if first_local_cpu_pass && let Some(cache) = cold::cache_for(&self.project, entities.len()) {
             let changed = self.sync_cold(world, &entities, &mut current_issues, &cache);
             self.reported = current_issues;
-            return changed;
+            return changed || detached;
         }
         let changed = self.sync_entities(world, &entities, &mut renderer, &mut current_issues, |_, _| None);
         self.reported = current_issues;
-        changed
+        changed || detached
     }
 
     fn sync_entities(&mut self, world: &mut World, entities: &[Entity], renderer: &mut Option<&mut SceneRenderer>, current_issues: &mut HashSet<IssueKey>, mut prepared: impl FnMut(&SkinMeshKey, &ModelSource) -> Option<CookedGltfModel>) -> bool {
@@ -60,6 +61,8 @@ impl Assets {
                     let binding = binding.clone();
                     self.assemble(world, entity, binding);
                     changed = true;
+                } else {
+                    changed |= self.sync_authored_rig(world, entity);
                 }
             } else if let Some(binding) = row.get::<StaticMesh3D>() {
                 if let Some(assembly) = assembly.filter(|a| a.matches_static(binding)) {

@@ -1,4 +1,4 @@
-//! Versioned binary scene reader and writer (current `MSCENE97` schema only).
+//! Versioned binary scene reader and writer for the current schema.
 
 use super::{
     ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics,
@@ -11,7 +11,7 @@ pub mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE97";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE98";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
@@ -85,6 +85,9 @@ pub fn decode_scene_bin_with_diagnostics(
     };
     let archived = rkyv::access::<ArchivedSceneAsset, rkyv::rancor::Error>(payload)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
+    if !preview::entity_array_reaches_root(archived.entities.as_slice(), archived) {
+        return Err(SceneFormatError::Binary("unexpected scene entity layout".into()));
+    }
     let scene = rkyv::deserialize::<SceneAsset, rkyv::rancor::Error>(archived)
         .map_err(|e| SceneFormatError::Binary(e.to_string()))?;
     if scene.schema_version != SCENE_SCHEMA_VERSION {
@@ -96,11 +99,14 @@ pub fn decode_scene_bin_with_diagnostics(
 #[cfg(test)]
 #[test]
 fn binary_decoder_rejects_legacy_versions() {
+    assert_eq!(format!("MSCENE{SCENE_SCHEMA_VERSION:02}").as_bytes(), SCENE_BIN_MAGIC);
     for (bytes, expected) in [
         (b"MSCENE03".as_slice(), 3),
         (b"MSCENE25".as_slice(), 25),
         (b"MSCENE69".as_slice(), 69),
         (b"MSCENE95".as_slice(), 95),
+        (b"MSCENE96".as_slice(), 96),
+        (b"MSCENE97".as_slice(), 97),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),

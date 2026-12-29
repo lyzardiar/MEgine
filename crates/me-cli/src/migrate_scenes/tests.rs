@@ -36,6 +36,22 @@ fn rejects_typos_and_conflicting_modes_before_opening_a_project() {
 }
 
 #[test]
+fn upgrades_the_original_v97_archive_and_restores_it_byte_for_byte() {
+    let (_scratch, project) = fixture();
+    let original = include_bytes!("../../../me-scene-importer/tests/fixtures/mscene97-original.bin");
+    let path = project.root.join(BIN);
+    fs::write(&path, original).unwrap();
+    let (expected, diagnostics) = load_scene_bin_bytes_with_diagnostics(&path, original).unwrap();
+    assert_eq!(diagnostics.source_schema_version, 97);
+    assert!(expected.entities[0].rig_3d.is_none());
+    let id = run(&project.root, &Options::default()).unwrap().unwrap();
+    assert_eq!(me_scene::load_scene_bin(&path).unwrap(), expected);
+    assert!(run(&project.root, &Options::default()).unwrap().is_none());
+    run(&project.root, &restore(&id)).unwrap();
+    assert_eq!(fs::read(path).unwrap(), original.as_slice());
+}
+
+#[test]
 fn reads_both_old_archives_preserves_current_bytes_and_round_trips_sidecars() {
     let (_scratch, project) = fixture();
     let root = &project.root;

@@ -114,7 +114,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 97;
+pub const SCENE_SCHEMA_VERSION: u32 = 98;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -445,6 +445,8 @@ pub struct EntityRecord {
     pub mesh_surface_shader: Option<crate::MeshSurfaceShaderRef>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rig_3d: Option<crate::SerializedRig3D>,
 }
 
 #[derive(
@@ -711,6 +713,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         particle_system_2d: world.get::<SerializedParticleSystem2D>(e).cloned(),
         particle_system_3d: world.get::<SerializedParticleSystem3D>(e).cloned(),
         particle_modules_3d: world.get::<me_vfx::SerializedParticleModules3D>(e).cloned(),
+        rig_3d: world.get::<crate::SerializedRig3D>(e).cloned(),
         ui_slider: world.get::<UiSlider>(e).cloned().map(|slider| slider.map_bindings(control_binding)),
         ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),

@@ -1,4 +1,4 @@
-//! Convert older scene versions (v2–v95) to the current `SCENE_SCHEMA_VERSION`.
+//! Convert older scene versions (v2–v97) to the current `SCENE_SCHEMA_VERSION`.
 
 use super::{SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics, scene_for_save};
 use std::collections::HashMap;

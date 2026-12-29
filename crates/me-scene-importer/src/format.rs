@@ -84,7 +84,7 @@ pub use crate::preview::read_binary_scene_preview;
 pub use legacy::encode_ppw_v70;
 pub(crate) use legacy::{
     preview_v88, preview_v89, preview_v90, preview_v91, preview_v92, preview_v93, preview_v94,
-    preview_v95, preview_v96,
+    preview_v95, preview_v96, preview_v97,
 };
 pub use ron_io::{
     decode_scene_ron, decode_scene_ron_with_diagnostics, load_scene_ron,

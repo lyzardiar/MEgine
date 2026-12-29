@@ -298,6 +298,8 @@ pub(crate) fn validate_physics(before: &EntityRecord, after: &EntityRecord) -> R
 pub(crate) fn validate_authored_changes(before: &EntityRecord, after: &EntityRecord) -> Result<(), PrefabDiffError> {
     authoring_2d::validate(before, after)?;
     sprite_bindings::validate_ik(before.sprite_ik_2d.as_ref(), after.sprite_ik_2d.as_ref())?;
+    crate::rig_3d::validate_rig_value(before.rig_3d.as_ref(), after.rig_3d.as_ref(), after.skinned_mesh_3d.is_some())
+        .map_err(|error| PrefabDiffError::InvalidValue(error.to_string()))?;
     if let Some(line) = &after.line_renderer_2d && before.line_renderer_2d.as_ref() != Some(line) {
         line.validate().map_err(PrefabDiffError::InvalidValue)?;
     }

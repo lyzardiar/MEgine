@@ -313,6 +313,7 @@ const CORE: &[Component] = &[
     component!(particle_system_3d: enabled, play_on_awake, looping, duration, seed, rate_per_second, bursts, direction, start_speed, lifetime,
         start_size, color_gradient, size_curve, blend_mode, max_particles, shape, spread_degrees, simulation_space, gravity; sprite!(particle_system_3d)),
     component!(particle_modules_3d: mesh_guid, mesh_path, render_mesh, stretch, collision, flipbook;),
+    component!(rig_3d: layers, root_motion, two_bone_ik;),
     component!(grid_2d: layout, cell_size;),
     physics_collider_component!(tilemap_collider_2d, tilemap_collider_2d_material_path: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask),
     component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),

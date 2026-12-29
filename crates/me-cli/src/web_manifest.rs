@@ -456,7 +456,7 @@ mod tests {
         let bundle = bundle_path(Path::new(relative));
         for output in [desktop.join(relative), web.join(&bundle), android.join(&bundle)] {
             let bytes = fs::read(output).unwrap();
-            assert!(bytes.starts_with(b"MSCENE97"));
+            assert!(bytes.starts_with(me_scene::format::SCENE_BIN_MAGIC));
             assert_eq!(me_scene::format::decode_scene_bin(&bytes).unwrap().name, "NewScene2D");
         }
         assert_eq!(fs::read(project.join(relative)).unwrap(), original.as_slice());

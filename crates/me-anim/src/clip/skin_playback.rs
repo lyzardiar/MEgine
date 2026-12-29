@@ -11,6 +11,14 @@ pub struct SkinPlayback3D;
 #[derive(Component, Clone, Copy, Debug, Default)]
 pub struct SkinBindPose3D;
 
+/// Model-bound modifiers derived from a scene's authored rig.
+#[derive(Component, Debug, Default)]
+pub struct AuthoredRigPlayback3D {
+    pub layers: AnimationLayers3D,
+    pub root_motion: Option<RootMotion3D>,
+    pub two_bone_ik: Option<TwoBoneIk3D>,
+}
+
 pub(super) struct ClockAdvance {
     pub start: f64,
     pub end: f64,
@@ -134,6 +142,18 @@ impl AnimatorStateMachine {
     /// Evaluates and writes this instance's palette without advancing either clip clock.
     pub fn sample_skin(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices) {
         self.sample_skin_with_modifiers(skeleton, skin, None, None, None, 0.0);
+    }
+
+    /// Advances a fresh author-configured sampler to a preview time using the fixed-step clocks.
+    pub fn sample_authored_rig_preview(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, rig: &mut AuthoredRigPlayback3D, elapsed: f32) -> RootMotionDelta {
+        let dt = finite(elapsed).max(0.0);
+        let root = rig.root_motion.as_ref();
+        let delta = if self.skin.playing && dt > 0.0 {
+            let (duration, looping) = self.motion_timing(&self.current_state, 0.0, false);
+            self.advance_skin_clocks(dt, duration, looping, root.and_then(|root| root.source(skeleton))).1
+        } else { RootMotionDelta::default() };
+        self.sample_skin_with_modifiers(skeleton, skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
+        delta
     }
 
     /// Samples the base pose and its modifiers. A zero layer step preserves the layer playheads.
@@ -279,10 +299,25 @@ fn state_motion<'a>(controller: &'a AnimatorController, cached_idx: &mut Option<
 }
 
 pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHierarchy, mut query: Query<(
-    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>,
+    Entity, &Skeleton, &mut AnimatorStateMachine, &mut SkinMatrices, Option<&mut AnimatorController>, Option<&mut AnimationLayers3D>, Option<&mut RootMotion3D>, Option<&TwoBoneIk3D>, Option<&mut LocalTransform>, Option<&mut AuthoredRigPlayback3D>,
 ), (With<SkinPlayback3D>, Without<SkinBindPose3D>)>) {
     let dt = time.fixed_step_seconds().max(1e-4);
-    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform) in &mut query {
+    for (entity, skeleton, mut animator, mut skin, mut controller, mut layers, root, ik, transform, rig) in &mut query {
+        if let Some(mut rig) = rig {
+            let rig = &mut *rig;
+            let delta = if hierarchy.is_active(entity) {
+                let root = rig.root_motion.as_ref();
+                let (_, delta) = animator.update_skin_playback(dt, controller.as_deref_mut(), root.and_then(|root| root.source(skeleton)));
+                animator.set_has_skin_modifiers(true);
+                animator.sample_skin_with_modifiers(skeleton, &mut skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
+                delta
+            } else { RootMotionDelta::default() };
+            if let Some(root) = &mut rig.root_motion {
+                root.delta = delta;
+                apply_root_motion(root.apply_to_transform, transform, delta);
+            }
+            continue;
+        }
         if !hierarchy.is_active(entity) {
             publish_root_motion(root, None, RootMotionDelta::default());
             continue;
@@ -299,10 +334,14 @@ pub(crate) fn update_skin_playback_system(time: Res<Time>, hierarchy: SceneHiera
 pub(crate) fn publish_root_motion(root: Option<Mut<RootMotion3D>>, transform: Option<Mut<LocalTransform>>, delta: RootMotionDelta) {
     if let Some(mut root) = root {
         if root.delta != delta { root.delta = delta; }
-        if root.apply_to_transform && delta != RootMotionDelta::default() && let Some(mut transform) = transform {
-            let mut pose = *transform;
-            delta.apply(&mut pose);
-            transform.set_if_neq(pose);
-        }
+        apply_root_motion(root.apply_to_transform, transform, delta);
+    }
+}
+
+fn apply_root_motion(apply: bool, transform: Option<Mut<LocalTransform>>, delta: RootMotionDelta) {
+    if apply && delta != RootMotionDelta::default() && let Some(mut transform) = transform {
+        let mut pose = *transform;
+        delta.apply(&mut pose);
+        transform.set_if_neq(pose);
     }
 }

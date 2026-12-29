@@ -11,7 +11,7 @@ mod root_motion;
 mod skin_playback;
 pub use avatar_mask::{AnimationLayer3D, AnimationLayers3D, AvatarMask};
 pub use root_motion::{RootMotion3D, RootMotionDelta};
-pub use skin_playback::{SkinBindPose3D, SkinPlayback3D};
+pub use skin_playback::{AuthoredRigPlayback3D, SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::{publish_root_motion, update_skin_playback_system};
 
 /// Unity Animation Curve tangent interpolation mode (`Smooth` Hermite, `Linear`, or `Stepped` constant hold).

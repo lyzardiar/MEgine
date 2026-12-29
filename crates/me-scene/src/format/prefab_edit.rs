@@ -274,6 +274,7 @@ pub fn apply_record_patch(
     component!(particle_system_2d);
     component!(particle_system_3d);
     component!(particle_modules_3d);
+    component!(rig_3d);
     canvas.apply_changes(&mut owner, before, after);
     drag_drop.apply_changes(&mut owner, before, after);
     if before.timeline_player != after.timeline_player {

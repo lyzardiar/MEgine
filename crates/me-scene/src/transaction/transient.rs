@@ -33,7 +33,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetLineRenderer2D { entity_bits, .. } | SceneOp::SetScripts { entity_bits, .. }
         | SceneOp::AddSpriteShape2D { entity_bits } | SceneOp::UpdateSpriteShape2D { entity_bits, .. } | SceneOp::RemoveSpriteShape2D { entity_bits }
         | SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::RevertPrefabField { entity_bits, .. }
-        | SceneOp::RevertPrefabComponent { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. }
+        | SceneOp::RevertPrefabComponent { entity_bits, .. } | SceneOp::SetSkinnedMesh3D { entity_bits, .. } | SceneOp::SetRig3D { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. }
         | SceneOp::SetAnimatorController { entity_bits, .. } | SceneOp::Despawn { entity_bits, .. }
         | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }

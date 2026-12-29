@@ -34,6 +34,8 @@ impl TransactionLog {
         let mut staged_lines = HashMap::<Entity, Option<std::borrow::Cow<'_, me_render::LineRenderer2D>>>::new();
         let mut staged_agents = HashMap::<Entity, Option<crate::NavAgent3D>>::new();
         let mut staged_ik = HashMap::<Entity, Option<crate::SerializedSpriteIk2D>>::new();
+        let mut staged_rigs = HashMap::<Entity, Option<std::borrow::Cow<'_, crate::SerializedRig3D>>>::new();
+        let mut staged_skin_bindings = HashMap::<Entity, me_render::SkinnedMesh3D>::new();
         let mut staged_skins = HashMap::<Entity, Option<crate::SerializedSpriteSkin2D>>::new();
         let mut staged_libraries = HashMap::<Entity, Option<me_render::SharedSpriteSkeleton2D>>::new();
         let mut staged_platforms = HashMap::<Entity, Option<OneWayPlatform2D>>::new();
@@ -175,13 +177,29 @@ impl TransactionLog {
                         errors.push(TxError::UnknownEntity(parent.to_bits()).to_string());
                     }
                 }
-                SceneOp::SetSkinnedMesh3D { entity_bits, .. } => {
+                SceneOp::SetSkinnedMesh3D { entity_bits, binding } => {
                     mutations += 1;
                     match entity_from_bits(*entity_bits) {
-                        Ok(entity) if world.get::<me_render::SkinnedMesh3D>(entity).is_some() => {}
+                        Ok(entity) if despawned.contains(&entity) => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
+                        Ok(entity) if world.get::<me_render::SkinnedMesh3D>(entity).is_some() => {
+                            staged_skin_bindings.insert(entity, me_render::SkinnedMesh3D::from(binding.as_ref()));
+                        }
                         Ok(_) => errors.push(TxError::MissingSkinnedMesh3D(*entity_bits).to_string()),
                         Err(error) => errors.push(error.to_string()),
                     }
+                }
+                SceneOp::SetRig3D { entity_bits, value } => {
+                    let result = entity_from_bits(*entity_bits).and_then(|entity| {
+                        if despawned.contains(&entity) || world.get_entity(entity).is_err() { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let before = staged_rigs.get(&entity).map_or_else(|| world.get::<crate::SerializedRig3D>(entity), Option::as_deref);
+                        let skin = staged_skin_bindings.get(&entity).or_else(|| world.get::<me_render::SkinnedMesh3D>(entity));
+                        let next = value.as_deref();
+                        crate::rig_3d::validate_rig_changes(world, entity, before, next, skin)?;
+                        mutations += usize::from(before != next);
+                        staged_rigs.insert(entity, next.map(std::borrow::Cow::Borrowed));
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SetTimelinePlayer { entity_bits, player } => {
                     use crate::format::SerializedTimelinePlayer;
@@ -313,6 +331,28 @@ impl TransactionLog {
                 SceneOp::SetPrefabLinks(links) => {
                     mutations += links.len();
                     if let Err(err) = crate::prefab_instance::validate_live_links(world, links) { errors.push(err.to_string()); }
+                }
+                SceneOp::SetPrefabField { entity_bits, field_key, .. } | SceneOp::RevertPrefabField { entity_bits, field_key }
+                | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if prefab_diff::in_component_scope(field_key, "rig_3d") => {
+                    let result = prefab_transaction::validate_command(world, op).and_then(|()| {
+                        let entity = entity_from_bits(*entity_bits)?;
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let mut before = crate::format::capture_document_record(world, entity).ok_or(TxError::UnknownEntity(*entity_bits))?;
+                        if let Some(rig) = staged_rigs.get(&entity) { before.rig_3d = rig.as_deref().cloned(); }
+                        let skin = staged_skin_bindings.get(&entity).or_else(|| world.get::<me_render::SkinnedMesh3D>(entity));
+                        let key = field_key.parse::<prefab_diff::PrefabFieldId>()?;
+                        let after = if let SceneOp::SetPrefabField { value, .. } = op {
+                            let after = prefab_diff::staged_field(&before, &key, value.as_ref(), true)?;
+                            crate::rig_3d::validate_rig_changes(world, entity, before.rig_3d.as_ref(), after.rig_3d.as_ref(), skin)?;
+                            after
+                        } else {
+                            prefab_transaction::staged_revert_node(world, *entity_bits, &key, matches!(op, SceneOp::RevertPrefabComponent { .. }), &before)?
+                        };
+                        mutations += usize::from(before.rig_3d != after.rig_3d || before.prefab_link != after.prefab_link);
+                        staged_rigs.insert(entity, after.rig_3d.map(std::borrow::Cow::Owned));
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
                 }
                 SceneOp::SetPrefabField { entity_bits, field_key, value } if crate::prefab_diff::in_component_scope(field_key, "nav_agent_3d") => {
                     let result = prefab_transaction::validate_command(world, op).and_then(|()| {

@@ -1,6 +1,7 @@
 use super::{AnimationClip, AnimatorStateMachine, skin_playback::{ClipClock, clip_duration, finite}};
 use crate::{JointPose, Skeleton};
 use me_ecs::{Component, bevy_ecs};
+use std::sync::Arc;
 
 /// Per-joint override weights in skeleton order. Unspecified joints have zero weight.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -41,23 +42,28 @@ pub struct AnimationLayer3D {
     pub playing: bool,
     pub looping: Option<bool>,
     clock: ClipClock,
+    bound_clip: Option<Arc<AnimationClip>>,
 }
 
 impl AnimationLayer3D {
     pub fn new(clip: impl Into<String>, mask: AvatarMask) -> Self {
-        Self { clip: clip.into(), mask, weight: 1.0, speed: 1.0, playing: true, looping: None, clock: ClipClock::default() }
+        Self { clip: clip.into(), mask, weight: 1.0, speed: 1.0, playing: true, looping: None, clock: ClipClock::default(), bound_clip: None }
     }
+
+    /// Binds a layer to a resolved asset clip independently of the base animation names.
+    pub fn bound(clip: Arc<AnimationClip>, mask: AvatarMask) -> Self {
+        let mut layer = Self::new(clip.name.clone(), mask);
+        layer.bound_clip = Some(clip);
+        layer
+    }
+
+    pub fn bound_clip(&self) -> Option<&Arc<AnimationClip>> { self.bound_clip.as_ref() }
+
+    pub fn preserve_playhead(&mut self, previous: &Self) { self.clock = previous.clock; }
 
     pub fn time(&self) -> f32 { self.clock.seconds() as f32 }
 
     pub fn seek(&mut self, time: f32) { self.clock = ClipClock::at(finite(time).max(0.0)); }
-
-    fn sample_time(&mut self, clip: &AnimationClip, dt: f64) -> f32 {
-        let duration = clip_duration(clip);
-        if self.clock.seconds() > duration { self.clock = ClipClock::at(duration); }
-        if self.playing { self.clock.advance(dt * finite(self.speed), duration, self.looping.unwrap_or(clip.looping)); }
-        self.time()
-    }
 }
 
 /// Applies ordered local-pose overrides after base playback and before skinning.
@@ -69,8 +75,11 @@ pub struct AnimationLayers3D {
 impl AnimatorStateMachine {
     pub(super) fn apply_layers(&mut self, layers: &mut AnimationLayers3D, dt: f64) {
         for layer in &mut layers.layers {
-            let Some(clip) = self.clips.get(&layer.clip) else { continue };
-            let time = layer.sample_time(clip, dt);
+            let Some(clip) = layer.bound_clip.as_deref().or_else(|| self.clips.get(&layer.clip)) else { continue };
+            let duration = clip_duration(clip);
+            if layer.clock.seconds() > duration { layer.clock = ClipClock::at(duration); }
+            if layer.playing { layer.clock.advance(dt * finite(layer.speed), duration, layer.looping.unwrap_or(clip.looping)); }
+            let time = layer.time();
             let weight = unit(layer.weight);
             if weight == 0.0 { continue; }
             self.layer_scratch.clone_from(&self.sampled_poses);

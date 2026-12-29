@@ -162,6 +162,7 @@ pub enum SceneOp {
     #[serde(skip)]
     SpawnStaticGltfModel { name: String, mesh: MeshRenderer, binding: crate::skinning_3d::StaticMesh3D, parent: Option<Entity>, triangle_count: usize, #[serde(default)] translation: [f32; 3] },
     SetSkinnedMesh3D { entity_bits: u64, binding: Box<crate::SerializedSkinnedMesh3D> },
+    SetRig3D { entity_bits: u64, value: Option<Box<crate::SerializedRig3D>> },
     #[serde(skip)]
     SetAnimatorMotion3D { entity_bits: u64, state: String, motion: String },
     Spawn {
@@ -336,6 +337,7 @@ enum InverseOp {
     RestoreLightingComponent(Entity, Box<LightingComponentBefore>),
     RestoreSpriteLightMode(Entity, LightMode2D),
     RestoreSpriteIk2D(Entity, Option<crate::SerializedSpriteIk2D>),
+    RestoreRig3D(Entity, Option<Box<crate::SerializedRig3D>>),
     RemoveCreatedSpriteIkTarget(sprite_ik_transaction::CreatedTarget),
     RestoreSpriteSkin2D(Entity, Option<SerializedSpriteSkin2D>),
     RestoreSharedSpriteSkeleton2D(Entity, Option<me_render::sprite_skin::SharedSpriteSkeleton2D>),
@@ -686,6 +688,17 @@ fn apply_single_op(
             let entity = entity.id();
             spawned.push(entity);
             Ok(InverseOp::DespawnSpawned(entity))
+        }
+        SceneOp::SetRig3D { entity_bits, value } => {
+            let entity = entity_from_bits(*entity_bits)?;
+            let next = value.as_deref();
+            let owner = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
+            let before = owner.get::<crate::SerializedRig3D>();
+            crate::rig_3d::validate_rig_changes(world, entity, before, next, owner.get::<me_render::SkinnedMesh3D>())?;
+            if before == next { return Ok(InverseOp::Noop); }
+            let before = before.cloned().map(Box::new);
+            restore_legacy_component(world, entity, next.cloned());
+            Ok(InverseOp::RestoreRig3D(entity, before))
         }
         SceneOp::SetSkinnedMesh3D { entity_bits, binding } => {
             let entity = entity_from_bits(*entity_bits)?;

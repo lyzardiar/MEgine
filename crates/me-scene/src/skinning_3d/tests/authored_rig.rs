@@ -1,0 +1,149 @@
+use super::*;
+use crate::rig_3d::{RigAvatarMask3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, SerializedRig3D};
+use me_anim::{AuthoredRigPlayback3D, RootMotionDelta};
+
+fn joint_ref(path: &[&str]) -> RigJointRef3D {
+    RigJointRef3D { path: path.iter().map(|part| (*part).into()).collect() }
+}
+
+fn runtime(world: &World, entity: Entity) -> &AuthoredRigPlayback3D { world.get::<AuthoredRigPlayback3D>(entity).unwrap() }
+
+#[test]
+fn authored_rig_layer_keys_use_the_right_clip_and_invalid_masks_do_not_expand() {
+    let fixture = Fixture::new();
+    let source = fixture.model("Layers", 1.0);
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    app.world.resource_mut::<me_app::Time>().fixed_dt = 0.25;
+    let mut cooked = load_gltf_import(&mut app.world, &fixture.0, &source, 0).unwrap();
+    let skin = Arc::make_mut(&mut cooked).skin.as_mut().unwrap().as_mut().unwrap();
+    for (index, name, end) in [(1, "Move", 4.0), (2, "animation#0", 2.0)] {
+        let mut clip = skin.clips[0].clone();
+        clip.source_animation_index = index;
+        clip.name = name.into();
+        clip.tracks[0].translation.as_mut().unwrap().values[1][0] = end;
+        skin.clips.push(clip);
+    }
+    stage_gltf_import(&mut app.world, &fixture.0, &source, 0, cooked);
+    let layer = RigLayer3D { clip_key: "animation#0".into(), mask: RigAvatarMask3D { inverted: true, ..Default::default() }, ..Default::default() };
+    let config = SerializedRig3D { layers: vec![layer], ..Default::default() };
+    let binding = SkinnedMesh3D { clip_name: "animation#0".into(), ..binding(&source, 0.0) };
+    let entity = app.world.spawn((LocalTransform::IDENTITY, binding, config.clone())).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    let choices = rig_choices_3d(&app.world, entity).unwrap();
+    assert_eq!(choices.clips.iter().map(|clip| (clip.key.as_str(), clip.label.as_str())).collect::<Vec<_>>(),
+        [("animation#0", "Move"), ("animation#1", "Move"), ("animation#2", "animation#0")]);
+    app.tick_fixed_once();
+    assert_eq!(pose(&app.world, entity), 0.25);
+
+    app.world.get_mut::<SerializedRig3D>(entity).unwrap().layers[0].weight = 0.5;
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(runtime(&app.world, entity).layers.layers[0].time(), 0.25);
+    assert_eq!(app.world.get::<AnimatorStateMachine>(entity).unwrap().current_time, 0.25);
+    assert_eq!(pose(&app.world, entity), 0.375);
+
+    let mut invalid = config.clone();
+    invalid.layers[0].mask.roots.push(joint_ref(&["Missing"]));
+    assert!(validate_rig_bindings_3d(&app.world, entity, Some(&config), &invalid).is_err());
+    let invalid_preview = preview_rig_3d(&app.world, entity, &invalid, 0.25).unwrap();
+    assert_eq!(invalid_preview.matrices.palette[0].cols[3][0], 0.5);
+    assert_eq!(invalid_preview.diagnostics[0].field, "rig_3d.layers[0].mask");
+    let mut empty = config;
+    empty.layers[0].mask.inverted = false;
+    let empty_preview = preview_rig_3d(&app.world, entity, &empty, 0.25).unwrap();
+    assert_eq!(empty_preview.matrices.palette[0].cols[3][0], 0.5);
+    assert!(empty_preview.diagnostics.is_empty());
+}
+
+#[test]
+fn authored_rig_preview_matches_fixed_root_motion_across_loops_and_activation() {
+    let fixture = Fixture::new();
+    let source = fixture.model("Motion", 1.0);
+    for speed in [1.0, -1.0] {
+        let mut app = App::new();
+        app.add_plugin(me_anim::AnimPlugin);
+        app.world.resource_mut::<me_app::Time>().fixed_dt = 0.25;
+        let parent = app.world.spawn((LocalTransform::IDENTITY, SceneActive(true))).id();
+        let root_motion = RigRootMotion3D { enabled: true, joint: joint_ref(&["Root"]), apply_to_transform: true };
+        let config = SerializedRig3D { root_motion: Some(root_motion), ..Default::default() };
+        let binding = SkinnedMesh3D { speed, looping: true, ..binding(&source, 0.25) };
+        let entity = app.world.spawn((LocalTransform::IDENTITY, ParentEntity(parent), binding, config.clone())).id();
+        assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+        let preview = preview_rig_3d(&app.world, entity, &config, 2.5).unwrap();
+        assert_eq!(preview.root_motion.translation, Vec3::X * (speed * 2.5));
+        assert_eq!(preview.matrices.model_space[0], Mat4::IDENTITY);
+        assert_eq!(*app.world.get::<LocalTransform>(entity).unwrap(), LocalTransform::IDENTITY);
+        assert_eq!(app.world.get::<AnimatorStateMachine>(entity).unwrap().current_time, 0.25);
+        for _ in 0..10 { app.tick_fixed_once(); }
+        let transform = app.world.get::<LocalTransform>(entity).unwrap().translation_vec();
+        assert_eq!(transform, preview.root_motion.translation);
+        assert_eq!(preview_rig_3d(&app.world, entity, &config, 2.5).unwrap().root_motion, preview.root_motion);
+        app.world.get_mut::<SceneActive>(parent).unwrap().0 = false;
+        app.tick_fixed_once();
+        assert_eq!(runtime(&app.world, entity).root_motion.unwrap().delta, RootMotionDelta::default());
+        assert_eq!(app.world.get::<LocalTransform>(entity).unwrap().translation_vec(), transform);
+
+        app.world.get_mut::<SerializedRig3D>(entity).unwrap().root_motion.as_mut().unwrap().apply_to_transform = false;
+        assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+        app.world.get_mut::<SceneActive>(parent).unwrap().0 = true;
+        app.tick_fixed_once();
+        assert_eq!(runtime(&app.world, entity).root_motion.unwrap().delta.translation, Vec3::X * (speed * 0.25));
+        assert_eq!(app.world.get::<LocalTransform>(entity).unwrap().translation_vec(), transform);
+    }
+}
+
+#[test]
+fn authored_rig_rebinds_ik_paths_and_preserves_legacy_components_on_cleanup() {
+    let fixture = Fixture::new();
+    let source = fixture.model("Chain", 1.0);
+    let mut world = World::new();
+    let mut cooked = load_gltf_import(&mut world, &fixture.0, &source, 0).unwrap();
+    let skin = Arc::make_mut(&mut cooked).skin.as_mut().unwrap().as_mut().unwrap();
+    for (name, parent) in [("Mid", Some(0)), ("Tip", Some(1)), ("Other", None), ("Other", None)] {
+        let mut joint = skin.joints[0].clone();
+        joint.name = name.into();
+        joint.parent = parent;
+        joint.rest_pose.translation = Vec3::X.to_array();
+        skin.joints.push(joint);
+    }
+    stage_gltf_import(&mut world, &fixture.0, &source, 0, cooked.clone());
+    let ik = RigTwoBoneIk3D { enabled: true, root: joint_ref(&["Root"]), mid: joint_ref(&["Root", "Mid"]), tip: joint_ref(&["Root", "Mid", "Tip"]),
+        target: Vec3::Y.to_array(), pole: Vec3::Z.to_array(), weight: 1.0 };
+    let config = SerializedRig3D { two_bone_ik: Some(ik), ..Default::default() };
+    let legacy = RootMotion3D::new(0);
+    let entity = world.spawn((LocalTransform::IDENTITY, binding(&source, 0.0), config.clone(), legacy)).id();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    let choices = rig_choices_3d(&world, entity).unwrap();
+    assert_eq!(choices.joints.len(), 3);
+    assert_eq!(choices.joints[2].parent, Some(joint_ref(&["Root", "Mid"])));
+    let preview = preview_rig_3d(&world, entity, &config, 0.0).unwrap();
+    assert!(preview.chain_points.unwrap()[2].abs_diff_eq(Vec3::Y, 1e-5));
+    let mut invalid = config.clone();
+    invalid.two_bone_ik.as_mut().unwrap().tip = joint_ref(&["Other"]);
+    assert!(validate_rig_bindings_3d(&world, entity, Some(&config), &invalid).is_err());
+
+    Arc::make_mut(&mut cooked).skin.as_mut().unwrap().as_mut().unwrap().joints[2].name = "Renamed".into();
+    stage_gltf_import(&mut world, &fixture.0, &source, 0, cooked);
+    assert!(world.get::<AuthoredRigPlayback3D>(entity).is_none());
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(runtime(&world, entity).two_bone_ik.is_none());
+    assert!(skinning_issues(&world, entity).iter().any(|issue| issue.code == "RigBinding:rig_3d.two_bone_ik"));
+    let mut edited = config.clone();
+    edited.two_bone_ik.as_mut().unwrap().weight = 0.5;
+    assert!(validate_rig_bindings_3d(&world, entity, Some(&config), &edited).is_ok());
+    edited.two_bone_ik.as_mut().unwrap().tip = joint_ref(&["Root", "Mid", "Renamed"]);
+    assert!(validate_rig_bindings_3d(&world, entity, Some(&config), &edited).is_ok());
+
+    world.entity_mut(entity).remove::<SerializedRig3D>();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(world.get::<AuthoredRigPlayback3D>(entity).is_none());
+    assert!(skinning_issues(&world, entity).is_empty());
+    assert_eq!(world.get::<RootMotion3D>(entity), Some(&legacy));
+    world.entity_mut(entity).insert(edited);
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(runtime(&world, entity).two_bone_ik.is_some());
+    world.entity_mut(entity).remove::<SkinnedMesh3D>();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(world.get::<AuthoredRigPlayback3D>(entity).is_none());
+    assert_eq!(world.get::<RootMotion3D>(entity), Some(&legacy));
+}

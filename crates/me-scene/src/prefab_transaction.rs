@@ -259,6 +259,7 @@ fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabField
     if node.instance_root != entity && matches!(key.as_str(), "parent_id" | "sibling_index") { return Err(TxError::PrefabTopologyLocked(bits)); }
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     let after = crate::prefab_diff::staged_field(&before, &key, value, true)?;
+    crate::rig_3d::validate_rig_changes(world, entity, before.rig_3d.as_ref(), after.rig_3d.as_ref(), world.get::<me_render::SkinnedMesh3D>(entity))?;
     if let Some(settings) = &after.particle_system_2d {
         crate::particle_references::validate_edit(world, entity, before.particle_system_2d.as_ref(), settings, |target| world.get::<me_vfx::ParticleSystem2D>(target))?;
     }
@@ -509,7 +510,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
     { return Ok(None); }
     let bits = match op {
         SceneOp::CreateSpriteIkTarget2D { host_bits, .. } => *host_bits,
-        SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => *entity_bits,
+        SceneOp::SetRig3D { entity_bits, .. } | SceneOp::SetSpriteIk2D { entity_bits, .. } | SceneOp::SetSpriteSkin2D { entity_bits, .. } | SceneOp::SetSharedSpriteSkeleton2D { entity_bits, .. } => *entity_bits,
         SceneOp::SetPrefabField { entity_bits, .. } | SceneOp::SetName { entity_bits, .. } | SceneOp::SetTransform { entity_bits, .. }
         | SceneOp::AddSortingGroup { entity_bits, .. } | SceneOp::UpdateSortingGroup { entity_bits, .. }
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }

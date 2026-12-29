@@ -241,6 +241,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(timeline) = &rec.timeline_player { cmd.insert(timeline.resolve()); }
     if let Some(graph) = &rec.animator_controller { cmd.insert(graph.resolve()); }
     if let Some(binding) = &rec.skinned_mesh_3d { cmd.insert(me_render::SkinnedMesh3D::from(binding)); }
+    if let Some(rig) = &rec.rig_3d { cmd.insert(rig.clone()); }
     if let Some(c) = &rec.camera {
         cmd.insert(*c);
     }
