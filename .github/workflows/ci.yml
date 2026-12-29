@@ -1,0 +1,49 @@
+name: Engine checks
+
+on:
+  pull_request:
+  push:
+    branches: [main, rewrite/v2]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: engine-checks-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
+  PYTHONUTF8: '1'
+  RUST_MIN_STACK: '16777216'
+
+jobs:
+  structure:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - run: python -B scripts/check-arch.py
+      - run: python -B scripts/test_release_windows.py
+
+  core:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --no-self-update
+      - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics
+      - if: runner.os == 'Windows'
+        run: cargo +stable test --locked --lib -p me-script
