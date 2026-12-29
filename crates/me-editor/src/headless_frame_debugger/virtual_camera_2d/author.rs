@@ -165,7 +165,7 @@ impl AuthorReplay {
             json!({"kind": kind, "id": id})
         });
         let runtime_history = world.resource::<TransactionLog>();
-        let history = editor.state.edit_transactions.as_ref().unwrap_or(runtime_history);
+        let history = editor.state.play_restore.edit_transactions.as_ref().unwrap_or(runtime_history);
         let mut row = json!({"operation": operation, "selected_id": selected, "slots": rig.cameras.map(binding_id), "bindings": bindings, "priorities": priorities,
             "blend_ticks": rig.blend_ticks, "undo": history.undo_len(), "redo": history.redo_len(), "dirty": editor.state.scene_dirty, "playing": editor.state.is_playing, "paused": editor.state.is_paused,
             "runtime_undo": editor.state.is_playing.then(|| runtime_history.undo_len()),

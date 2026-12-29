@@ -50,7 +50,7 @@ pub fn build_scene_pane(
         WidgetKind::Panel,
         UiStyle { direction: FlexDir::Column, width: Some(w), height: Some(h), gap: 0.0, corner_radius: 0.0, fill_color: pk::EDITOR, clip_children: true, flex_shrink: 0.0, ..Default::default() },
     );
-    let show_crumb = state.prefab_document.is_some() || state.scene_is_2d;
+    let show_crumb = state.scene_document.prefab_document.is_some() || state.scene_is_2d;
     let crumb_height = if show_crumb {
         let crumb = build_vp_breadcrumb(tree, state, w);
         let h = tree.get(crumb).unwrap().style.height.unwrap_or(CRUMB_H);
@@ -296,7 +296,7 @@ fn build_no_camera_card(tree: &mut UiTree, state: &EditorState, pane_w: f32, are
 }
 
 pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width: f32) -> UiNodeId {
-    let crumb_bg = if state.prefab_document.is_some() { pk::TITLE_PLAY } else { pk::SUB_BAR };
+    let crumb_bg = if state.scene_document.prefab_document.is_some() { pk::TITLE_PLAY } else { pk::SUB_BAR };
     let crumb = kit::row(tree, "SceneBreadcrumb", CRUMB_H, 5.0, [14.0, 8.0]);
     tree.get_mut(crumb).unwrap().style.fill_color = crumb_bg;
     let path = if state.scene_is_2d {
@@ -320,7 +320,7 @@ pub(crate) fn build_vp_breadcrumb(tree: &mut UiTree, state: &EditorState, width:
     } else {
         (width - 22.0).max(0.0)
     };
-    if state.prefab_document.is_some() {
+    if state.scene_document.prefab_document.is_some() {
         let back = kit::text_btn(tree, state, "BackToHostSceneBtn", Some(ic::ARROW_LEFT),
             "Back to Scene", false, 22.0, true, false, pk::PREFAB_BLUE);
         let occupied = tree.get(back).unwrap().style.width.unwrap() + 5.0;

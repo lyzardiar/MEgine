@@ -115,7 +115,7 @@ fn file_open_distinguishes_imported_sun_temple_from_same_named_documents() {
     assert_eq!(editor.app.world.get::<DirectionalLight>(sun).unwrap().intensity, 5.5);
     assert_eq!((editor.state.tools.ambient_intensity, editor.state.tools.ibl_intensity), (0.5, 0.85));
     assert!(matches!(&editor.state.scene_environment_hdr, crate::scene_ops::EnvironmentHdr::Legacy { .. }));
-    assert_eq!(editor.state.recent_scenes.paths, vec![editable, binary]);
+    assert_eq!(editor.state.scene_document.recent_scenes.paths, vec![editable, binary]);
 
     open_scene_picker(&mut editor, "scenes/Exterior.mscene");
     editor.click_with_renderer("SceneOpenConfirm", Some(&mut renderer));
@@ -139,7 +139,7 @@ fn file_open_saves_imported_copy_without_reusing_the_selected_path() {
         me_scene::format::save_scene_ron(&target, &crate::canvas_ops::new_2d_template()).unwrap();
         let target_bytes = fs::read(&target).unwrap();
         editor.state.active_scene_name = "Imported: Lobby".into();
-        editor.state.legacy_scene_source = Some(source.clone());
+        editor.state.scene_document.legacy_scene_source = Some(source.clone());
         editor.state.refresh_assets();
 
         open_scene_picker(&mut editor, "Imported.mscene.ron");
@@ -154,7 +154,7 @@ fn file_open_saves_imported_copy_without_reusing_the_selected_path() {
         let copy_meta = me_asset::AssetMeta::sidecar_path(&copy);
         let meta_bytes = fs::read(&copy_meta).unwrap();
         assert_eq!(me_scene::format::load_scene_ron(&copy).unwrap().name, "Imported: Lobby");
-        assert!(editor.state.legacy_scene_source.is_none());
+        assert!(editor.state.scene_document.legacy_scene_source.is_none());
 
         if remove_target {
             assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
@@ -195,10 +195,10 @@ fn file_open_rechecks_imported_scene_after_leave_without_stopping_play_on_failur
         if let Some(bytes) = replacement { fs::write(&path, bytes).unwrap(); }
         else { fs::remove_file(&path).unwrap(); }
         editor.click("SceneLeaveDiscard");
-        assert!(editor.state.is_playing && editor.state.pre_play_dirty);
+        assert!(editor.state.is_playing && editor.state.play_restore.pre_play_dirty);
         assert!(editor.app.world.get::<SceneName>(runtime).is_some());
         assert_eq!(editor.history(), history);
-        assert!(editor.state.recent_scenes.paths.is_empty());
+        assert!(editor.state.scene_document.recent_scenes.paths.is_empty());
         assert!(editor.state.console_logs.iter().any(|entry| entry.level == "ERR" && entry.message.contains(error)));
     }
 }
@@ -217,7 +217,7 @@ fn file_open_rejects_invalid_targets_before_stopping_play_or_resetting_mixer() {
     editor.state.refresh_assets();
     editor.state.scene_dirty = false;
     editor.state.enter_play_mode_with(&mut editor.app, |_, _, _| Ok(()));
-    assert!(editor.state.is_playing && !editor.state.pre_play_dirty);
+    assert!(editor.state.is_playing && !editor.state.play_restore.pre_play_dirty);
     let runtime = editor.app.world.spawn((SceneName("Play-only entity".into()),)).id();
     assert!(editor.state.mixer.add_snapshot().unwrap());
     let snapshot = editor.state.mixer.selected;
@@ -239,7 +239,7 @@ fn file_open_rejects_invalid_targets_before_stopping_play_or_resetting_mixer() {
         assert!(editor.app.world.get::<SceneName>(runtime).is_some());
         assert_eq!(editor.state.mixer.selected, snapshot);
         assert!(editor.state.mixer.solo.contains(&MixerGroupId::MUSIC));
-        assert!(editor.state.recent_scenes.paths.is_empty());
+        assert!(editor.state.scene_document.recent_scenes.paths.is_empty());
         assert!(editor.state.console_logs.iter().skip(log_count).any(|entry| {
             entry.level == "ERR" && entry.message.contains(expected_error) && entry.message.contains(path.file_name().unwrap().to_str().unwrap())
         }));

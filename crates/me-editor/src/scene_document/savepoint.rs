@@ -36,20 +36,20 @@ impl EditorState {
     /// Called after a successful history change and its edit-mode synchronization.
     /// The caller already marked the scene dirty. Only a proven match clears it.
     pub(crate) fn check_scene_savepoint(&mut self, app: &mut App) {
-        if self.is_playing || self.scene_save_conflict.is_some() {
+        if self.is_playing || self.scene_document.scene_save_conflict.is_some() {
             return;
         }
-        if let Some(document) = &self.prefab_document {
+        if let Some(document) = &self.scene_document.prefab_document {
             self.scene_dirty = !document.at_savepoint(&mut app.world);
             return;
         }
-        let Some(point) = &self.scene_savepoint else {
+        let Some(point) = &self.scene_document.scene_savepoint else {
             return;
         };
-        let Some((path, revision)) = &self.scene_disk_revision else {
+        let Some((path, revision)) = &self.scene_document.scene_disk_revision else {
             return;
         };
-        let Some((meta_path, meta_identity)) = &self.scene_meta_identity else {
+        let Some((meta_path, meta_identity)) = &self.scene_document.scene_meta_identity else {
             return;
         };
         if self.active_scene_path.as_ref() != Some(path) {

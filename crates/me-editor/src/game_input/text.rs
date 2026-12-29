@@ -158,7 +158,7 @@ impl EditorState {
             },
             Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs) => match event {
                 Ime::Preedit(text, cursor) => {
-                    if let Some(draft) = &mut self.scene_save_as { draft.preedit_cursor = cursor; }
+                    if let Some(draft) = &mut self.scene_document.scene_save_as { draft.preedit_cursor = cursor; }
                     self.ime_preedit = text;
                 }
                 Ime::Commit(text) => crate::keyboard::handle_ime_commit(self, &text),

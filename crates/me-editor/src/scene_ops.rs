@@ -29,6 +29,17 @@ fn has_any_entity<T: me_ecs::bevy_ecs::prelude::Component>(world: &me_ecs::World
 }
 use me_ui::DockTab;
 
+#[derive(Default)]
+pub(crate) struct PlayRestoreState {
+    pub(crate) edit_snapshot: Option<(PlayWorldSnapshot, std::collections::HashMap<u64, u64>)>,
+    pub(crate) edit_transactions: Option<TransactionLog>,
+    pub(crate) pre_play_dirty: bool,
+    pub(crate) pre_play_insp_scroll: f32,
+    pub(crate) pre_play_viewport_tab: ViewportTab,
+    pub(crate) pre_play_game_camera: Option<Entity>,
+    pub(crate) pre_play_maximized: Option<Option<DockTab>>,
+}
+
 pub(crate) enum PlayStartup {
     Scripts(me_script::ScriptSessionOptions),
     AnimationEvents,
@@ -184,11 +195,11 @@ impl EditorState {
         me_scene::tilemap_physics::set_tilemap_physics_project(&mut app.world, &self.project_root, self.asset_index_revision);
         sync_bodies_and_colliders_2d(&mut app.world);
         sync_bodies_and_colliders_3d(&mut app.world);
-        self.edit_snapshot = Some((snapshot, authored_ids));
-        self.edit_transactions = app.world.remove_resource::<TransactionLog>();
+        self.play_restore.edit_snapshot = Some((snapshot, authored_ids));
+        self.play_restore.edit_transactions = app.world.remove_resource::<TransactionLog>();
         app.world.insert_resource(TransactionLog::default());
-        self.pre_play_dirty = self.scene_dirty;
-        self.pre_play_insp_scroll = self.insp_scroll;
+        self.play_restore.pre_play_dirty = self.scene_dirty;
+        self.play_restore.pre_play_insp_scroll = self.insp_scroll;
         self.release_game_input();
         self.game_input.pointer.clear();
         self.particle_preview.reset_3d_context(app, self.inspected_entity());
@@ -222,9 +233,9 @@ impl EditorState {
         if let Ok(project) = project {
             crate::play_scene_switch::begin(self, &mut app.world, &project, &scripts);
         }
-        self.pre_play_viewport_tab = self.viewport_tab;
-        self.pre_play_game_camera = crate::game_input::camera::selected(&app.world);
-        self.pre_play_maximized = (self.game_maximize_on_play || self.dock.maximized.as_ref().is_some_and(|tab| tab.id != "game_view"))
+        self.play_restore.pre_play_viewport_tab = self.viewport_tab;
+        self.play_restore.pre_play_game_camera = crate::game_input::camera::selected(&app.world);
+        self.play_restore.pre_play_maximized = (self.game_maximize_on_play || self.dock.maximized.as_ref().is_some_and(|tab| tab.id != "game_view"))
             .then(|| self.dock.maximized.clone());
         self.viewport_tab = ViewportTab::Game;
         if matches!(self.focus_panel, crate::state::FocusPanel::Scene | crate::state::FocusPanel::Game) {
@@ -389,7 +400,7 @@ impl EditorState {
         crate::tile_anim_scene_preview::reset_runtime(app);
         crate::script_ui::end_session(self, app);
         let id_map = self
-            .edit_snapshot
+            .play_restore.edit_snapshot
             .take()
             .map(|(snapshot, authored_ids)| {
                 let restored = snapshot.restore(&mut app.world);
@@ -397,12 +408,12 @@ impl EditorState {
             })
             .unwrap_or_else(|| { reset_physics_worlds(app); Default::default() });
         me_scene::rebind_navmesh_editor_surface_3d(&mut app.world);
-        if let Some(mut transactions) = self.edit_transactions.take() {
+        if let Some(mut transactions) = self.play_restore.edit_transactions.take() {
             transactions.rebind_scene_entities(&id_map);
             app.world.insert_resource(transactions);
         }
         if let Some(subtree) = &mut self.copied_entity { subtree.rebind_scene_entities(&id_map); }
-        let restored_camera = self.pre_play_game_camera.take().and_then(|camera| id_map.get(&camera.to_bits()).copied());
+        let restored_camera = self.play_restore.pre_play_game_camera.take().and_then(|camera| id_map.get(&camera.to_bits()).copied());
         crate::game_input::camera::set(&mut app.world, restored_camera);
         self.remap_scene_selection(&id_map);
         self.tile_brush.set_target(self.tile_brush.target().and_then(|layer| id_map.get(&layer.to_bits()).copied()));
@@ -425,9 +436,9 @@ impl EditorState {
         self.release_game_input();
         self.game_input.frozen = false;
         self.game_input.pointer.clear();
-        self.scene_dirty = self.pre_play_dirty;
-        self.viewport_tab = self.pre_play_viewport_tab;
-        if let Some(previous) = self.pre_play_maximized.take() {
+        self.scene_dirty = self.play_restore.pre_play_dirty;
+        self.viewport_tab = self.play_restore.pre_play_viewport_tab;
+        if let Some(previous) = self.play_restore.pre_play_maximized.take() {
             self.dock.maximized = previous.filter(|tab| self.dock.is_tab_present(&tab.id));
         }
         let (tab, title, sibling) = match self.viewport_tab {
@@ -457,7 +468,7 @@ impl EditorState {
         self.rule_tile.show_inspector = self.rule_tile.play_inspector;
         crate::tile_palette::restore_rule_play_brush(self, app, &id_map);
         self.particle_preview.restore(&id_map);
-        self.insp_scroll = self.pre_play_insp_scroll;
+        self.insp_scroll = self.play_restore.pre_play_insp_scroll;
         crate::inspector_skin2d::refresh_rigs(self, app);
         if std::mem::take(&mut self.pending_prefab_reload) { self.reload_prefab_sources(app); }
         me_scene::physics_material_2d::end_editor_play(&mut app.world);

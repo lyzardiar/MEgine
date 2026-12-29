@@ -11,7 +11,7 @@ pub(crate) fn begin(state: &mut crate::state::EditorState, world: &mut World, pr
             runtime_scripts.project_root = project.root.clone();
             let path = match state.active_scene_path.as_deref() {
                 Some(path) => path.strip_prefix(&project.root).or_else(|_| path.strip_prefix(&state.project_root)).ok(),
-                None => state.legacy_scene_source.as_deref().and_then(|path| path.strip_prefix(&project.root).ok()),
+                None => state.scene_document.legacy_scene_source.as_deref().and_then(|path| path.strip_prefix(&project.root).ok()),
             }.map(|path| path.to_string_lossy().replace('\\', "/")).unwrap_or_default();
             me_scene::scene_switch::begin(world, list.catalog, &path, runtime_scripts, state.asset_index_revision);
         }
@@ -43,7 +43,7 @@ fn play_scene_identity_distinguishes_imported_native_unsaved_and_external_scenes
         (None, Some(external), "", "", None),
     ] {
         state.active_scene_path = document.clone();
-        state.legacy_scene_source = source.clone();
+        state.scene_document.legacy_scene_source = source.clone();
         let mut world = World::new();
         begin(&mut state, &mut world, &project, &scripts);
         let current = &world.resource::<me_script::SceneSwitchQueue>().current;
@@ -51,7 +51,7 @@ fn play_scene_identity_distinguishes_imported_native_unsaved_and_external_scenes
         assert_eq!(current.path, expected_path);
         assert_eq!(current.build_index, expected_index);
         assert_eq!(state.active_scene_path, document);
-        assert_eq!(state.legacy_scene_source, source);
+        assert_eq!(state.scene_document.legacy_scene_source, source);
     }
 }
 

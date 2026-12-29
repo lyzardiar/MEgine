@@ -196,7 +196,7 @@ fn archive(editor: &mut Replay, baseline: &SceneAsset, output: &Path, project: &
 }
 
 fn stop(editor: &mut Replay, baseline: &SceneAsset) -> Result {
-    let history = editor.state.edit_transactions.as_ref().ok_or("missing archived Editor transaction log")?;
+    let history = editor.state.play_restore.edit_transactions.as_ref().ok_or("missing archived Editor transaction log")?;
     let depth = (history.undo_len(), history.redo_len());
     editor.click([880.0, 200.0]);
     editor.tick()?;

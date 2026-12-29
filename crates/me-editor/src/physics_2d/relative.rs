@@ -110,7 +110,7 @@ pub(crate) fn stable_id(world: &World, entity: Entity) -> u64 { scene_record_id(
 pub(super) fn authored_joint(state: &EditorState, world: &World, owner: Entity) -> Option<Joint> {
     use me_scene::SerializedRelativeBodyBinding2D as Saved;
     if !state.is_playing { return world.get::<Joint>(owner).copied(); }
-    let (snapshot, ids) = state.edit_snapshot.as_ref()?;
+    let (snapshot, ids) = state.play_restore.edit_snapshot.as_ref()?;
     let id = *ids.get(&owner.to_bits())?;
     let saved = snapshot.entity_record(id)?.relative_joint_2d?;
     let connected_body = match saved.connected_body {

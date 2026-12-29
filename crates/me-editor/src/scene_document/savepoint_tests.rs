@@ -142,13 +142,13 @@ fn scene_savepoint_conflict_cannot_adopt_an_unsaved_edit_or_clear_the_warning() 
     state.redo(&mut app).unwrap();
     assert!(!state.try_save_current_scene(&mut app));
     state.undo(&mut app).unwrap();
-    assert!(state.scene_dirty && state.scene_save_conflict.is_some());
+    assert!(state.scene_dirty && state.scene_document.scene_save_conflict.is_some());
     state.redo(&mut app).unwrap();
     assert!(state.scene_dirty);
     assert_eq!(fs::read(&path).unwrap(), b"external revision");
     let recovered = state.assets_root.join("scenes/Recovered.mscene.ron");
     assert!(state.try_save_scene_to(&mut app, Some(recovered.clone()), None));
-    assert!(!state.scene_dirty && state.scene_save_conflict.is_none());
+    assert!(!state.scene_dirty && state.scene_document.scene_save_conflict.is_none());
     state.open_scene_document(&recovered, &mut app).unwrap();
     state.select_by_name(&mut app, "Local");
     let reopened = state.selected.unwrap();

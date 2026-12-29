@@ -38,6 +38,23 @@ fn decode_document(path: &Path, bytes: &[u8]) -> Result<(SceneAsset, SceneLoadDi
     load(path, bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))
 }
 
+#[derive(Default)]
+pub(crate) struct SceneDocumentState {
+    pub(crate) legacy_scene_source: Option<PathBuf>,
+    pub(crate) prefab_document: Option<prefab::Document>,
+    pub(crate) opened_scene_title: Option<(PathBuf, String)>,
+    pub(crate) scene_disk_revision: Option<(PathBuf, blake3::Hash)>,
+    pub(crate) scene_meta_identity: Option<(PathBuf, SceneMetaIdentity)>,
+    pub(crate) scene_savepoint: Option<savepoint::Savepoint>,
+    pub(crate) recent_scenes: open_recent::History,
+    pub(crate) scene_open: Option<open_recent::Picker>,
+    pub(crate) scene_save_as: Option<save_as::Draft>,
+    pub(crate) scene_save_conflict: Option<&'static str>,
+    pub(crate) scene_recovery: crate::scene_recovery::Recovery,
+    pub(crate) pending_scene_leave: Option<crate::scene_leave::Pending>,
+    pub(crate) inspector_discard_confirmed: bool,
+}
+
 pub(crate) struct DocumentOrigin {
     pub(crate) path: PathBuf,
     pub(crate) revision: blake3::Hash,
@@ -315,12 +332,12 @@ impl EditorState {
         self.sync_skinning_3d(app, None);
         timer.mark("document_models");
         self.active_scene_path = origin.as_ref().map(|origin| origin.path.clone());
-        self.opened_scene_title = None;
+        self.scene_document.opened_scene_title = None;
         if let Some(DocumentOrigin { path, revision, identity }) = origin {
             self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            self.scene_disk_revision = Some((path.clone(), revision));
-            self.scene_meta_identity = Some((path.clone(), identity));
-            self.opened_scene_title = (!is_binary_scene(&path)).then_some((path, scene.name.clone()));
+            self.scene_document.scene_disk_revision = Some((path.clone(), revision));
+            self.scene_document.scene_meta_identity = Some((path.clone(), identity));
+            self.scene_document.opened_scene_title = (!is_binary_scene(&path)).then_some((path, scene.name.clone()));
         } else {
             let name = scene.name.trim().replace(['/', '\\', ':'], "_");
             self.active_scene_name = format!("{}.mscene.ron", if name.is_empty() { "RecoveredScene" } else { &name });
@@ -341,7 +358,7 @@ impl EditorState {
         crate::inspector_components::physics_3d::report_diagnostics(self, app);
         // Reconciled Prefabs are already unsaved. Never treat their edited state as the file.
         if !self.scene_dirty {
-            self.scene_savepoint = savepoint::Savepoint::loaded(app);
+            self.scene_document.scene_savepoint = savepoint::Savepoint::loaded(app);
         }
         timer.mark("document_savepoint");
         Ok(())
@@ -376,8 +393,8 @@ impl EditorState {
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
         crate::scene_recovery::clear(self);
-        self.prefab_document = None;
-        self.legacy_scene_source = None;
+        self.scene_document.prefab_document = None;
+        self.scene_document.legacy_scene_source = None;
         crate::preview_lighting::reset_scene_environment(self, app);
         self.audio.draft = None;
         self.audio.deferred = None;
@@ -385,9 +402,9 @@ impl EditorState {
         // a cancelled dirty-scene prompt and Play/Stop keep the same document.
         if let Some(clipboard) = &mut self.copied_entity { clipboard.detach_scene(); }
         self.cancel_agent("Stopped because the scene changed. Send a new request for this scene.");
-        self.scene_disk_revision = None;
-        self.scene_meta_identity = None;
-        self.scene_savepoint = None;
+        self.scene_document.scene_disk_revision = None;
+        self.scene_document.scene_meta_identity = None;
+        self.scene_document.scene_savepoint = None;
         self.clear_scene_save_conflict();
         crate::asset_db::scene_refs::clear(self);
         crate::gpu_profiler_ui::clear_history(self);
@@ -517,7 +534,7 @@ impl EditorState {
     }
 
     pub fn save_current_scene(&mut self, app: &mut App) {
-        if !self.is_playing && self.active_scene_path.is_none() && self.legacy_scene_source.is_some() {
+        if !self.is_playing && self.active_scene_path.is_none() && self.scene_document.legacy_scene_source.is_some() {
             save_as::open_imported(self, app);
         } else {
             let _ = self.try_save_current_scene(app);
@@ -525,7 +542,7 @@ impl EditorState {
     }
 
     fn clear_scene_save_conflict(&mut self) {
-        if let Some(message) = self.scene_save_conflict.take() && self.status_message == message {
+        if let Some(message) = self.scene_document.scene_save_conflict.take() && self.status_message == message {
             self.status_message = "Ready".into();
         }
     }
@@ -533,7 +550,7 @@ impl EditorState {
     fn report_scene_save_error(&mut self, relative: &str, error: &io::Error) {
         self.log("ERR", format!("Save {relative} failed: {error}"));
         if let Some(conflict) = error.get_ref().and_then(|cause| cause.downcast_ref::<SceneDiskConflict>()) {
-            self.scene_save_conflict = Some(conflict.0);
+            self.scene_document.scene_save_conflict = Some(conflict.0);
             self.status_message = conflict.0.into();
         }
     }
@@ -549,12 +566,12 @@ impl EditorState {
 
     // Save As publishes a fresh asset. Only an in-place save may depend on the old file.
     fn try_save_scene_to(&mut self, app: &mut App, save_as: Option<PathBuf>, open_target: Option<&Path>) -> bool {
-        if self.prefab_document.is_some() {
+        if self.scene_document.prefab_document.is_some() {
             return save_as.is_none() && prefab::save(self, app);
         }
         let creating = save_as.is_some();
-        let tracked = self.scene_disk_revision.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
-        let tracked_meta = self.scene_meta_identity.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
+        let tracked = self.scene_document.scene_disk_revision.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
+        let tracked_meta = self.scene_document.scene_meta_identity.as_ref().filter(|(path, _)| !creating && self.active_scene_path.as_ref() == Some(path));
         let revision = tracked.map(|(_, revision)| *revision);
         let meta_identity = tracked_meta.map(|(_, identity)| *identity);
         if !self.is_playing && let Some((path, revision)) = tracked {
@@ -581,7 +598,7 @@ impl EditorState {
         self.reload_prefab_sources(app);
         let stem = self.active_scene_name.trim_end_matches(".ron").trim_end_matches(".bin").trim_end_matches(".mscene");
         let path = if let Some(new_path) = save_as { new_path } else if let Some(path) = &self.active_scene_path { path.clone() } else {
-            let file_stem = if self.legacy_scene_source.is_some() { save_as::imported_copy_stem(self, stem) } else { stem };
+            let file_stem = if self.scene_document.legacy_scene_source.is_some() { save_as::imported_copy_stem(self, stem) } else { stem };
             // The selected scene may have disappeared while the confirmation was open.
             match crate::asset_db::creation::available_except(&self.assets_root.join("scenes"), file_stem, "mscene.ron", open_target) {
                 Ok(path) => path,
@@ -592,7 +609,7 @@ impl EditorState {
             path.file_name().and_then(|name| name.to_str()).unwrap_or(stem)
                 .trim_end_matches(".mscene.ron").trim_end_matches(".mscene.bin")
         } else {
-            self.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
+            self.scene_document.opened_scene_title.as_ref().filter(|(opened, _)| self.active_scene_path.as_ref() == Some(opened))
                 .map_or(stem, |(_, title)| title.as_str())
         };
         crate::physics_2d::refresh_auto_anchors(&mut app.world);
@@ -620,10 +637,10 @@ impl EditorState {
         match result {
             Ok(revision) => {
                 self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
-                self.scene_disk_revision = Some((path.clone(), revision));
-                self.scene_meta_identity = Some((path.clone(), read_scene_meta_identity(&path, &relative)));
-                if self.active_scene_path.is_none() && self.legacy_scene_source.take().is_some() {
+                self.scene_document.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), snapshot.name));
+                self.scene_document.scene_disk_revision = Some((path.clone(), revision));
+                self.scene_document.scene_meta_identity = Some((path.clone(), read_scene_meta_identity(&path, &relative)));
+                if self.active_scene_path.is_none() && self.scene_document.legacy_scene_source.take().is_some() {
                     // Rebind the authored environment without clearing the viewport preview.
                     crate::preview_lighting::set_scene_environment(self, me_render::SceneEnvironment::default(), 1.0);
                     self.apply_project_environment_for_scene(&path, None);
@@ -632,7 +649,7 @@ impl EditorState {
                 self.active_scene_path = Some(path);
                 self.clear_scene_save_conflict();
                 self.scene_dirty = false;
-                self.scene_savepoint = savepoint;
+                self.scene_document.scene_savepoint = savepoint;
                 crate::scene_recovery::clear(self);
                 self.refresh_assets();
                 open_recent::remember(self);

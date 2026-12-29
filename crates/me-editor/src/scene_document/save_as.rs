@@ -26,7 +26,7 @@ pub(crate) struct Draft {
 }
 
 fn editable(state: &EditorState) -> bool {
-    state.prefab_document.is_none() && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    state.scene_document.prefab_document.is_none() && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
         && !state.external_projects.routed() && !crate::inspector_panel::prefab::apply::writing(state)
 }
 
@@ -66,7 +66,7 @@ fn open_draft(state: &mut EditorState, app: &mut App, pick_available_name: bool)
     let current = state.active_scene_path.as_deref();
     let extension = if current.is_some_and(is_binary_scene) { ".mscene.bin" } else { ".mscene.ron" };
     let stem = state.active_scene_name.trim_end_matches(extension).trim_end_matches(".mscene");
-    let mut name = if current.is_some() { format!("{stem} Copy") } else if state.legacy_scene_source.is_some() {
+    let mut name = if current.is_some() { format!("{stem} Copy") } else if state.scene_document.legacy_scene_source.is_some() {
         imported_copy_stem(state, stem).to_owned()
     } else { stem.to_owned() };
     let fallback = state.assets_root.join("scenes");
@@ -83,7 +83,7 @@ fn open_draft(state: &mut EditorState, app: &mut App, pick_available_name: bool)
     let error = children.is_err().then_some("Cannot read the project assets folder.");
     let mut edit = TextEdit::default();
     edit.select_all(&name);
-    state.scene_save_as = Some(Draft {
+    state.scene_document.scene_save_as = Some(Draft {
         folder: folder.to_owned(), children: children.unwrap_or_default(), start: 0,
         name, extension, edit, scroll: Default::default(), preedit_cursor: None, error,
     });
@@ -92,7 +92,7 @@ fn open_draft(state: &mut EditorState, app: &mut App, pick_available_name: bool)
 
 pub(super) fn imported_copy_stem<'a>(state: &'a EditorState, title: &'a str) -> &'a str {
     if validate_name(title).is_ok() { return title; }
-    state.legacy_scene_source.as_deref().and_then(Path::file_stem).and_then(|stem| stem.to_str())
+    state.scene_document.legacy_scene_source.as_deref().and_then(Path::file_stem).and_then(|stem| stem.to_str())
         .filter(|stem| validate_name(stem).is_ok()).unwrap_or("Imported Scene")
 }
 
@@ -131,7 +131,7 @@ fn save(state: &mut EditorState, app: &mut App, draft: &Draft) -> Result<(), &'s
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) {
-    let Some(mut draft) = state.scene_save_as.take() else { return; };
+    let Some(mut draft) = state.scene_document.scene_save_as.take() else { return; };
     let mut close = false;
     match id {
         "SceneSaveAsCancel" | "CloseModalBtn" | "ModalBackdrop" => close = true,
@@ -166,12 +166,12 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App) {
         state.ime_preedit.clear();
         state.active_modal = ActiveModal::None;
     } else {
-        state.scene_save_as = Some(draft);
+        state.scene_document.scene_save_as = Some(draft);
     }
 }
 
 pub(crate) fn insert(state: &mut EditorState, text: &str) {
-    let Some(draft) = &mut state.scene_save_as else { return; };
+    let Some(draft) = &mut state.scene_document.scene_save_as else { return; };
     if text.chars().any(char::is_control) || text.len() > 4096 {
         draft.error = Some("Use a single, shorter line of text.");
         return;
@@ -194,7 +194,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
             if let Some(text) = crate::inspector_panel::script_console::paste_text() { insert(state, &text); }
         }
         Some(KeyCode::Backspace | KeyCode::Delete) => {
-            if let Some(draft) = &mut state.scene_save_as
+            if let Some(draft) = &mut state.scene_document.scene_save_as
                 && draft.edit.delete(&mut draft.name, input.code == Some(KeyCode::Backspace), Default::default())
             { draft.error = None; }
         }
@@ -205,7 +205,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
                 KeyCode::Home => TextMove::Home,
                 _ => TextMove::End,
             };
-            if let Some(draft) = &mut state.scene_save_as { draft.edit.move_caret(&draft.name, direction, mods.shift_key()); }
+            if let Some(draft) = &mut state.scene_document.scene_save_as { draft.edit.move_caret(&draft.name, direction, mods.shift_key()); }
         }
         _ if !ctrl && !mods.alt_key() => {
             if let Some(text) = input.text.filter(|s| !s.chars().any(char::is_control)) { insert(state, text); }
@@ -215,7 +215,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 }
 
 pub(crate) fn place_cursor(state: &mut EditorState, tree: &UiTree, x: f32) {
-    if state.ime_preedit.is_empty() && let Some(draft) = &mut state.scene_save_as
+    if state.ime_preedit.is_empty() && let Some(draft) = &mut state.scene_document.scene_save_as
         && let Some(rect) = crate::workspace::find_rect(tree, "SceneSaveAsName::input")
     {
         let offset = kit::text_offset(&draft.name, x - rect.x + draft.scroll.get());
@@ -224,7 +224,7 @@ pub(crate) fn place_cursor(state: &mut EditorState, tree: &UiTree, x: f32) {
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
-    let Some(draft) = &state.scene_save_as else { return; };
+    let Some(draft) = &state.scene_document.scene_save_as else { return; };
     let row = |tree: &mut UiTree, name: &str, h| {
         let row = kit::row(tree, name, h, 6.0, [14.0, 14.0]);
         tree.add_child(parent, row);
@@ -270,7 +270,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
     let hint = draft.error.unwrap_or("Creates a new scene and .meta. Existing files stay unchanged.");
     let message = kit::text_grow(tree, "SceneSaveAsMessage", hint, 12.0, if draft.error.is_some() { pk::ERR } else { pk::TEXT }, FontKind::Sans);
     tree.add_child(info, message);
-    let imported = state.legacy_scene_source.is_some();
+    let imported = state.scene_document.legacy_scene_source.is_some();
     if imported {
         for (index, notice) in LEGACY_NOTICE.into_iter().enumerate() {
             let warning_row = row(tree, &format!("SceneSaveAsLegacy{index}Row"), 20.0);

@@ -91,7 +91,7 @@ fn raw_texture_picker_bounded_pages_keep_identity_and_owner() {
     super::super::command(&id, &mut state, &mut app);
     state.is_playing = false;
     assert!(app.world.get::<UiRawImage>(a).unwrap().texture.is_empty());
-    assert!(state.raw_image_draft.as_ref().is_some_and(|draft| draft.invalid));
+    assert!(state.raw_image.draft.as_ref().is_some_and(|draft| draft.invalid));
     fn render(state: &EditorState, app: &mut App) -> UiTree {
         let mut tree = UiTree::new();
         let frame = tree.spawn("Root", WidgetKind::Panel, UiStyle { width: Some(480.0), height: Some(400.0), ..Default::default() });

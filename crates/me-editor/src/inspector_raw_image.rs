@@ -8,7 +8,8 @@ use crate::theme_ext::pk;
 use crate::inspector_actions::{fields, header, multi_components, transforms::MIXED};
 use crate::state::CompKind::UiRawImage as RAW;
 mod texture;
-pub(crate) use texture::{Textures, drop_asset, drop_project, picker, texture_tip};
+use texture::Textures;
+pub(crate) use texture::{drop_asset, drop_project, picker, texture_tip};
 
 pub(crate) mod texture_picker;
 
@@ -34,6 +35,14 @@ pub(crate) fn add_reason(state: &EditorState, app: &App, entity: Option<Entity>)
     ""
 }
 
+#[derive(Default)]
+pub(crate) struct RawImageInspectorState {
+    pub(crate) picker: Option<texture_picker::Picker>,
+    pub(crate) draft: Option<Draft>,
+    pub(crate) tint_draft: Option<Tint>,
+    textures: std::cell::RefCell<Option<Textures>>,
+}
+
 pub(crate) struct Draft {
     owners: Vec<Entity>,
     edits: [Option<String>; 4],
@@ -47,7 +56,7 @@ pub(crate) struct Tint {
 }
 
 pub(crate) fn stage_tint(state: &mut EditorState, color: [f32; 4], channels: [bool; 4]) -> bool {
-    let Some(draft) = &mut state.raw_image_tint_draft else { return false; };
+    let Some(draft) = &mut state.raw_image.tint_draft else { return false; };
     if UiRawImage::valid_tint(color) {
         for i in 0..4 { if channels[i] { draft.color[i] = color[i]; draft.changed[i] = true; } }
     }
@@ -75,7 +84,7 @@ fn edit_selection(state: &mut EditorState, app: &mut App, change: impl Fn(&mut U
 }
 
 fn uv_text(state: &EditorState, app: &App, index: usize) -> String {
-    if let Some(draft) = &state.raw_image_draft && draft.owners == state.inspected_entities() && let Some(value) = &draft.edits[index] {
+    if let Some(draft) = &state.raw_image.draft && draft.owners == state.inspected_entities() && let Some(value) = &draft.edits[index] {
         return value.clone();
     }
     header::common(state, app, |app, e| app.world.get::<UiRawImage>(e).map(|raw| raw.uv_rect[index]))
@@ -85,11 +94,11 @@ fn uv_text(state: &EditorState, app: &App, index: usize) -> String {
 pub(crate) fn tint_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     match name {
         TINT => {
-            let was_open = state.raw_image_tint_draft.is_some() && state.open_menu == OpenMenu::ColorPicker;
+            let was_open = state.raw_image.tint_draft.is_some() && state.open_menu == OpenMenu::ColorPicker;
             state.close_menus();
             if !was_open && can_edit(state, app) && let Some(entity) = state.active_inspected_entity()
                 && let Some(raw) = app.world.get::<UiRawImage>(entity) {
-                state.raw_image_tint_draft = Some(Tint { owners: state.inspected_entities().to_vec(), color: raw.preview_tint(), changed: [false; 4] });
+                state.raw_image.tint_draft = Some(Tint { owners: state.inspected_entities().to_vec(), color: raw.preview_tint(), changed: [false; 4] });
                 state.color_target = Some(crate::state::ColorTarget::Canvas(crate::canvas_color::CanvasColor::RawImage));
                 state.open_menu = OpenMenu::ColorPicker;
             }
@@ -102,7 +111,7 @@ pub(crate) fn tint_command(name: &str, state: &mut EditorState, app: &mut App) -
 
 pub(crate) fn finish_tint(state: &mut EditorState, app: &mut App, commit: bool) -> bool {
     if state.open_menu != OpenMenu::ColorPicker { return false; }
-    let Some(draft) = state.raw_image_tint_draft.take() else { return false; };
+    let Some(draft) = state.raw_image.tint_draft.take() else { return false; };
     state.color_target = None;
     state.close_menus();
     if commit && draft.owners == state.inspected_entities() { set_tint(state, app, draft.color, draft.changed); }
@@ -111,7 +120,7 @@ pub(crate) fn finish_tint(state: &mut EditorState, app: &mut App, commit: bool) 
 
 pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
     texture_picker::is_choice(name)
-        || (state.open_menu == OpenMenu::ColorPicker && state.raw_image_tint_draft.is_some()
+        || (state.open_menu == OpenMenu::ColorPicker && state.raw_image.tint_draft.is_some()
         && (matches!(name, TINT | APPLY_TINT | CANCEL_TINT) || name.starts_with("ColorSwatch_")))
         || texture_picker::active(state) && matches!(name, "CanvasPickerNext" | "CanvasPickerPrevious")
 }
@@ -146,7 +155,7 @@ pub(crate) fn properties(tree: &mut UiTree, app: &App, state: &EditorState, body
         if let Some(color) = tint { ui::swatch(tree, state, body, TINT, "Tint", color); }
         else {
             let row = insp_widgets::prop_row(tree, body, "OpenColor_UiRawImageRow", "Tint");
-            let field = insp_widgets::picker_field(tree, state, TINT, None, MIXED, state.raw_image_tint_draft.is_some());
+            let field = insp_widgets::picker_field(tree, state, TINT, None, MIXED, state.raw_image.tint_draft.is_some());
             tree.add_child(row, field);
         }
         let row = insp_widgets::checkbox_property(tree, body, "RawImageRaycast_Row", "Raycast Target", 0.0);
@@ -177,7 +186,7 @@ fn uv_fields(tree: &mut UiTree, app: &App, state: &EditorState, body: UiNodeId, 
         } else if enabled { ui::field(tree, state, body, field, label, &values[i], insp_widgets::FIELD_H); }
         else { ui::label(tree, body, field, &format!("{label}  {}", values[i]), pk::TEXT); }
     }
-    if state.raw_image_draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities() && draft.invalid)
+    if state.raw_image.draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities() && draft.invalid)
         || state.inspected_entities().iter().any(|&e| app.world.get::<UiRawImage>(e).is_some_and(|raw| !UiRawImage::valid_uv(raw.uv_rect))) {
         crate::canvas_binding_ui::wrapped_label(tree, body, "RawImageInvalidUv", "Enter a positive UV rectangle within 0–1.", pk::ERR, width);
     }
@@ -193,7 +202,7 @@ pub(crate) fn same_group(state: &EditorState, command: &str) -> bool {
 
 fn capture_field(state: &mut EditorState) {
     if let Some(index) = state.numeric_field.as_deref().and_then(|field| UV.iter().position(|&id| id == field))
-        && !state.canvas_replace_draft && let Some(draft) = &mut state.raw_image_draft {
+        && !state.canvas_replace_draft && let Some(draft) = &mut state.raw_image.draft {
         draft.edits[index] = Some(state.numeric_draft.clone());
     }
 }
@@ -203,7 +212,7 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App) -> bool {
     capture_field(state);
     state.numeric_field = None;
     state.focused_input = FocusedInput::None;
-    let Some(mut draft) = state.raw_image_draft.take() else { return true; };
+    let Some(mut draft) = state.raw_image.draft.take() else { return true; };
     if draft.owners != state.inspected_entities() || !can_edit(state, app) || draft.edits.iter().all(Option::is_none) { return true; }
     let edits = draft.edits.each_ref().map(|text| text.as_ref().map(|v| v.trim().parse::<f32>().unwrap_or(f32::NAN)));
     let updated = |raw: &UiRawImage| std::array::from_fn(|i| edits[i].unwrap_or(raw.uv_rect[i]));
@@ -211,13 +220,13 @@ pub(crate) fn finish(state: &mut EditorState, app: &mut App) -> bool {
         edit_selection(state, app, |raw| raw.uv_rect = updated(raw));
     } else {
         draft.invalid = true;
-        state.raw_image_draft = Some(draft);
+        state.raw_image.draft = Some(draft);
     }
     true
 }
 
 pub(crate) fn cancel(state: &mut EditorState) -> bool {
-    if state.raw_image_draft.take().is_none() { return false; }
+    if state.raw_image.draft.take().is_none() { return false; }
     if state.numeric_field.as_deref().is_some_and(is_field) {
         state.numeric_field = None;
         state.focused_input = FocusedInput::None;
@@ -230,11 +239,11 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
     if texture::command(name, state, app) { return true; }
     if let Some(index) = name.strip_prefix("CanvasEdit_").and_then(|field| UV.iter().position(|&id| id == field)) {
         if !can_edit(state, app) { return true; }
-        if state.raw_image_draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities()) {
+        if state.raw_image.draft.as_ref().is_some_and(|draft| draft.owners == state.inspected_entities()) {
             if state.numeric_field.as_deref() == Some(UV[index]) { return true; }
             capture_field(state);
         } else {
-            state.raw_image_draft = Some(Draft { owners: state.inspected_entities().to_vec(), edits: Default::default(), invalid: false });
+            state.raw_image.draft = Some(Draft { owners: state.inspected_entities().to_vec(), edits: Default::default(), invalid: false });
         }
         state.numeric_draft = uv_text(state, app, index);
         state.numeric_field = Some(UV[index].into());

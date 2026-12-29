@@ -18,7 +18,7 @@ impl Textures {
     }
 
     fn get(state: &EditorState) -> RefMut<'_, Self> {
-        let mut cache = state.raw_image_textures.borrow_mut();
+        let mut cache = state.raw_image.textures.borrow_mut();
         if cache.as_ref().is_none_or(|c| c.root != state.project_root || c.revision != state.asset_index_revision) {
             *cache = Some(Self::scan(state));
         }
@@ -156,7 +156,7 @@ pub(super) fn bind(state: &mut EditorState, app: &mut App, path: &str, expected:
         }
         Err(error) => state.log("WARN", error),
     }
-    *state.raw_image_textures.get_mut() = Some(cache);
+    *state.raw_image.textures.get_mut() = Some(cache);
 }
 
 fn set_texture(state: &mut EditorState, app: &mut App, label: &str, texture: RawImageTexture) {

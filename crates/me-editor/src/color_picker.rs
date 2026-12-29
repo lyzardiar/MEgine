@@ -144,7 +144,7 @@ fn mixed_channels(app: &App, state: &EditorState, rgba: [f32; 4]) -> [bool; 4] {
             for i in 0..4 { mixed[i] |= color[i] != rgba[i]; }
         }
     }
-    if let Some(draft) = &state.raw_image_tint_draft {
+    if let Some(draft) = &state.raw_image.tint_draft {
         for (value, changed) in mixed.iter_mut().zip(draft.changed) { *value &= !changed; }
     }
     mixed
@@ -242,7 +242,7 @@ pub fn current_color(app: &App, state: &EditorState) -> [f32; 4] {
         }
     }
     if let Some((_, color)) = state.canvas_nav.focus_color { return color; }
-    if let Some(draft) = &state.raw_image_tint_draft { return draft.color; }
+    if let Some(draft) = &state.raw_image.tint_draft { return draft.color; }
     if crate::inspector_particle_2d::color_target(state) { return crate::inspector_particle_2d::picker_color(state); }
     match &state.color_target {
         Some(ColorTarget::ImageGradient(endpoint)) => crate::inspector_image_fill::gradient::picker_color(state, *endpoint),
@@ -550,7 +550,7 @@ pub fn attach_color_picker(
     let rgba = current_color(app, state);
     let mixed = mixed_channels(app, state, rgba);
     let particle = crate::inspector_particle_2d::color_target(state);
-    let raw_image = state.raw_image_tint_draft.is_some();
+    let raw_image = state.raw_image.tint_draft.is_some();
     let graphic_effect = matches!(state.color_target, Some(ColorTarget::GraphicEffect(_)));
     let trail = matches!(state.color_target, Some(ColorTarget::Trail(_)));
     let gradient = matches!(state.color_target, Some(ColorTarget::ImageGradient(_)));

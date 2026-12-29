@@ -183,12 +183,12 @@ fn failed_save_stays_in_the_same_scene_until_retry_or_cancel() {
     editor.action("ResetDefaultSceneBtn");
     editor.click("SceneLeaveSave");
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
-    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.is_some());
+    assert!(editor.state.scene_document.pending_scene_leave.as_ref().unwrap().error.is_some());
     assert_eq!((editor.state.selected, editor.history()), (selected, depth));
     assert!(editor.state.scene_dirty && editor.state.window_action.is_none());
     assert_eq!(fs::read(&blocker).unwrap(), b"keep");
     editor.click("CloseModalBtn");
-    assert!(editor.state.pending_scene_leave.is_none());
+    assert!(editor.state.scene_document.pending_scene_leave.is_none());
     editor.exit();
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     assert!(editor.state.window_action.is_none() && editor.state.scene_dirty);
@@ -254,7 +254,7 @@ fn external_edit_blocks_shortcut_and_leave_save_after_stop_until_explicit_reload
     assert!(!editor.state.is_playing);
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
-    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.as_deref().unwrap().contains("changed on disk"));
+    assert!(editor.state.scene_document.pending_scene_leave.as_ref().unwrap().error.as_deref().unwrap().contains("changed on disk"));
     assert!(editor.state.scene_dirty);
     assert_eq!(editor.history(), history);
     editor.action("SceneLeaveCancel");
@@ -270,7 +270,7 @@ fn external_edit_blocks_shortcut_and_leave_save_after_stop_until_explicit_reload
     assert_eq!(editor.history(), history);
     editor.action("ReloadSceneBtn");
     editor.action("SceneLeaveDiscard");
-    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    assert!(!editor.state.scene_dirty && editor.state.scene_document.scene_save_conflict.is_none());
     assert_eq!(editor.history(), 0);
     assert!(!editor.app.world.query::<&SceneName>().iter(&editor.app.world).any(|label| label.0 == "LocalOnly"));
 
@@ -299,11 +299,11 @@ fn deleted_or_replaced_binary_scene_is_not_recreated_or_overwritten() {
     fs::remove_file(&path).unwrap();
     let history = editor.history();
     editor.action("SaveSceneBtn");
-    assert!(editor.state.scene_save_conflict.unwrap().contains("deleted"));
+    assert!(editor.state.scene_document.scene_save_conflict.unwrap().contains("deleted"));
     assert!(!path.exists());
     fs::write(&path, b"external binary bytes").unwrap();
     editor.action("SaveSceneBtn");
-    assert!(editor.state.scene_save_conflict.unwrap().contains("changed"));
+    assert!(editor.state.scene_document.scene_save_conflict.unwrap().contains("changed"));
     assert_eq!(fs::read(&path).unwrap(), b"external binary bytes");
     assert_eq!(fs::read(meta).unwrap(), original_meta);
     assert!(editor.state.scene_dirty);
@@ -315,7 +315,7 @@ fn leaving_play_saves_the_edit_world_and_cancel_keeps_play_running() {
     let mut editor = Editor::dirty();
     let authored = editor.selected();
     editor.state.enter_play_mode(&mut editor.app);
-    assert!(editor.state.is_playing && editor.state.pre_play_dirty);
+    assert!(editor.state.is_playing && editor.state.play_restore.pre_play_dirty);
     let before = editor.state.selected;
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
     assert_ne!(editor.state.selected, before);
@@ -359,7 +359,7 @@ fn startup_and_project_changes_do_not_skip_dirty_mixer_or_scene() {
     assert_eq!(editor.state.active_modal, ActiveModal::AudioMixerLeave);
     editor.key(KeyCode::Enter, ModifiersState::empty());
     assert_eq!(editor.state.active_modal, ActiveModal::BuildSettings);
-    assert!(editor.state.mixer.dirty() && editor.state.pending_scene_leave.is_none());
+    assert!(editor.state.mixer.dirty() && editor.state.scene_document.pending_scene_leave.is_none());
 }
 
 #[test]
@@ -380,7 +380,7 @@ fn save_as_shortcut_recovers_external_edit_with_ime_and_retargets_subsequent_sav
     editor.state.rename_draft = "LocalOnly".into();
     finish_scene_text(&mut editor.state, &mut editor.app);
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
-    assert!(editor.state.scene_save_conflict.is_some());
+    assert!(editor.state.scene_document.scene_save_conflict.is_some());
     let selected = editor.state.selected;
     let history = editor.history();
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL | ModifiersState::SHIFT);
@@ -402,13 +402,13 @@ fn save_as_shortcut_recovers_external_edit_with_ime_and_retargets_subsequent_sav
     assert_eq!(editor.state.active_modal, ActiveModal::None);
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
     assert_eq!(editor.state.active_scene_name, "副本.mscene.ron");
-    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    assert!(!editor.state.scene_dirty && editor.state.scene_document.scene_save_conflict.is_none());
     assert_eq!((editor.state.selected, editor.history()), (selected, history));
     let scene = me_scene::load_scene_ron(&path).unwrap();
     assert_eq!(scene.name, "副本");
     assert!(scene.entities.iter().any(|e| e.name == "LocalOnly"));
     let first_bytes = fs::read(&path).unwrap();
-    assert_eq!(editor.state.scene_disk_revision, Some((path.clone(), blake3::hash(&first_bytes))));
+    assert_eq!(editor.state.scene_document.scene_disk_revision, Some((path.clone(), blake3::hash(&first_bytes))));
     let guid = AssetMeta::read(&path, "", ImporterKind::Scene).unwrap().guid;
     assert!(!guid.is_zero() && guid != old_guid);
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
@@ -469,7 +469,7 @@ fn legacy_save_shows_conversion_notice_and_protects_both_existing_files() {
     fs::write(&occupied, b"older native scene").unwrap();
     fs::write(&reserved, b"reserved sidecar").unwrap();
     editor.state.active_scene_name = "Imported".into();
-    editor.state.legacy_scene_source = Some(source.clone());
+    editor.state.scene_document.legacy_scene_source = Some(source.clone());
 
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     assert_eq!(editor.state.active_modal, ActiveModal::SceneSaveAs);
@@ -481,7 +481,7 @@ fn legacy_save_shows_conversion_notice_and_protects_both_existing_files() {
     assert!(!copy.exists());
     editor.key(KeyCode::Escape, ModifiersState::empty());
     assert!(editor.state.scene_dirty && editor.state.active_scene_path.is_none());
-    assert_eq!(editor.state.legacy_scene_source.as_ref(), Some(&source));
+    assert_eq!(editor.state.scene_document.legacy_scene_source.as_ref(), Some(&source));
 
     editor.action("SaveSceneAsBtn");
     editor.key(KeyCode::Enter, ModifiersState::empty());
@@ -491,14 +491,14 @@ fn legacy_save_shows_conversion_notice_and_protects_both_existing_files() {
     editor.action("SaveSceneBtn");
     editor.click("SceneSaveAsCreate");
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
-    assert!(editor.state.legacy_scene_source.is_none());
+    assert!(editor.state.scene_document.legacy_scene_source.is_none());
     assert_eq!(fs::read(&source).unwrap(), b"legacy");
     assert_eq!(fs::read(&occupied).unwrap(), b"older native scene");
     assert_eq!(fs::read(&reserved).unwrap(), b"reserved sidecar");
     assert!(me_asset::AssetMeta::sidecar_path(&copy).is_file());
 
     editor.state.open_scene_document(&copy, &mut editor.app).unwrap();
-    assert!(editor.state.legacy_scene_source.is_none());
+    assert!(editor.state.scene_document.legacy_scene_source.is_none());
 }
 
 #[test]
@@ -509,7 +509,7 @@ fn legacy_scene_leave_defaults_to_cancel_and_saves_only_after_confirmation() {
     let copy = source.with_extension("mscene.ron");
     fs::write(&source, b"legacy").unwrap();
     editor.state.active_scene_name = "Imported".into();
-    editor.state.legacy_scene_source = Some(source.clone());
+    editor.state.scene_document.legacy_scene_source = Some(source.clone());
 
     editor.exit();
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
@@ -524,7 +524,7 @@ fn legacy_scene_leave_defaults_to_cancel_and_saves_only_after_confirmation() {
     editor.exit();
     editor.click("SceneLeaveSave");
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&copy));
-    assert!(editor.state.legacy_scene_source.is_none());
+    assert!(editor.state.scene_document.legacy_scene_source.is_none());
     assert_eq!(editor.state.window_action, Some(WindowAction::CloseConfirmed));
     assert_eq!(fs::read(&source).unwrap(), b"legacy");
 }
@@ -553,7 +553,7 @@ fn deleted_binary_save_as_preserves_format_and_never_recreates_old_path() {
     editor.state.enter_play_mode(&mut editor.app);
     editor.action("SaveSceneAsBtn");
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL | ModifiersState::SHIFT);
-    assert!(editor.state.is_playing && editor.state.scene_save_as.is_none());
+    assert!(editor.state.is_playing && editor.state.scene_document.scene_save_as.is_none());
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
 }
 
@@ -584,13 +584,13 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     editor.click("SceneOpenRow0");
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
     editor.click("SceneLeaveCancel");
-    assert!(editor.state.recent_scenes.paths.is_empty());
+    assert!(editor.state.scene_document.recent_scenes.paths.is_empty());
     assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, previous_exposure);
     editor.action("OpenSceneBtn");
     editor.input.handle_ime_commit("broken", &mut editor.state);
     editor.key(KeyCode::Enter, ModifiersState::empty());
     editor.action("SceneLeaveDiscard");
-    assert!(editor.state.scene_dirty && editor.state.recent_scenes.paths.is_empty());
+    assert!(editor.state.scene_dirty && editor.state.scene_document.recent_scenes.paths.is_empty());
     assert_eq!((editor.state.selected, editor.history()), previous);
     assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, previous_exposure);
     editor.action("OpenSceneBtn");
@@ -598,7 +598,7 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     editor.click("SceneOpenConfirm");
     editor.action("SceneLeaveDiscard");
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
-    assert_eq!(editor.state.recent_scenes.paths, vec![path.clone()]);
+    assert_eq!(editor.state.scene_document.recent_scenes.paths, vec![path.clone()]);
     assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, 1.5);
     assert!(editor.state.mixer.dirty());
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
@@ -606,17 +606,17 @@ fn open_scene_filters_current_project_and_keeps_dirty_scene_and_history_on_cance
     editor.input.handle_ime_commit("Other", &mut editor.state);
     editor.action("SceneSaveAsCreate");
     let other = folder.join("Other.mscene.ron");
-    assert_eq!(editor.state.recent_scenes.paths, vec![other.clone(), path.clone()]);
+    assert_eq!(editor.state.scene_document.recent_scenes.paths, vec![other.clone(), path.clone()]);
     let mut reopened = EditorState::for_project(editor.state.project_root.clone(), editor.state.assets_root.clone());
     open_recent::enable_history(&mut reopened);
-    assert_eq!(reopened.recent_scenes.paths, vec![other.clone(), path.clone()]);
+    assert_eq!(reopened.scene_document.recent_scenes.paths, vec![other.clone(), path.clone()]);
     fs::write(&environment, "(exposure_ev: -1.5)").unwrap();
     editor.state.open_menu = crate::state::OpenMenu::File;
     editor.click("OpenRecentBtn");
     editor.key(KeyCode::ArrowDown, ModifiersState::empty());
     editor.key(KeyCode::Enter, ModifiersState::empty());
     assert_eq!(editor.state.active_scene_path.as_ref(), Some(&path));
-    assert_eq!(editor.state.recent_scenes.paths, vec![path, other]);
+    assert_eq!(editor.state.scene_document.recent_scenes.paths, vec![path, other]);
     assert_eq!(crate::preview_lighting::viewport_environment(&editor.state).exposure_ev, -1.5);
 }
 
@@ -648,7 +648,7 @@ fn scene_save_rejects_missing_malformed_and_wrong_importer_sidecars_without_losi
         let external_meta = fs::read(&sidecar).ok();
         let history = editor.history();
         editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
-        assert!(editor.state.scene_save_conflict.is_some(), "{external}");
+        assert!(editor.state.scene_document.scene_save_conflict.is_some(), "{external}");
         assert!(editor.state.scene_dirty, "{external}");
         assert_eq!(editor.history(), history, "{external}");
         assert_eq!(fs::read(&path).unwrap(), original_scene, "{external}");
@@ -668,14 +668,14 @@ fn scene_save_rejects_changed_guid_then_reload_rebinds_and_allows_retry() {
     let history = editor.history();
 
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
-    assert!(editor.state.scene_save_conflict.unwrap().contains("GUID changed"));
+    assert!(editor.state.scene_document.scene_save_conflict.unwrap().contains("GUID changed"));
     assert!(editor.state.scene_dirty);
     assert_eq!(editor.history(), history);
     assert_eq!(fs::read(&path).unwrap(), original_scene);
     assert_eq!(fs::read(&sidecar).unwrap(), external_meta);
 
     editor.state.open_scene_document(&path, &mut editor.app).unwrap();
-    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    assert!(!editor.state.scene_dirty && editor.state.scene_document.scene_save_conflict.is_none());
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     assert!(!editor.state.scene_dirty);
@@ -690,7 +690,7 @@ fn tracked_save_allows_import_settings_changes_when_scene_guid_is_preserved() {
     external.texture.max_size = 1024;
     external.write(&path).unwrap();
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
-    assert!(!editor.state.scene_dirty && editor.state.scene_save_conflict.is_none());
+    assert!(!editor.state.scene_dirty && editor.state.scene_document.scene_save_conflict.is_none());
     let saved = me_asset::AssetMeta::read(&path, &editor.state.rel_path(&path), me_asset::ImporterKind::Scene).unwrap();
     assert_eq!(saved.guid, guid);
     assert_eq!(saved.texture.max_size, 1024);
@@ -726,7 +726,7 @@ fn explicit_scene_output_rejects_existing_asset_or_orphan_identity() {
         fs::write(occupied, b"external").unwrap();
         editor.state.active_scene_path = Some(path.clone());
         editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
-        assert!(editor.state.scene_dirty && editor.state.scene_save_conflict.is_some());
+        assert!(editor.state.scene_dirty && editor.state.scene_document.scene_save_conflict.is_some());
         assert_eq!(fs::read(occupied).unwrap(), b"external");
         assert!(!absent.exists());
     }
@@ -740,7 +740,7 @@ fn tracked_scene_without_sidecar_can_receive_its_first_identity_on_save() {
     let sidecar = me_asset::AssetMeta::sidecar_path(&path);
     fs::remove_file(&sidecar).unwrap();
     editor.state.open_scene_document(&path, &mut editor.app).unwrap();
-    assert_eq!(editor.state.scene_meta_identity.as_ref().unwrap().1, crate::state::SceneMetaIdentity::Missing);
+    assert_eq!(editor.state.scene_document.scene_meta_identity.as_ref().unwrap().1, crate::state::SceneMetaIdentity::Missing);
     editor.state.spawn_gameobject("empty", None, &mut editor.app);
     editor.key(KeyCode::KeyS, ModifiersState::CONTROL);
     assert!(!editor.state.scene_dirty);
@@ -778,15 +778,15 @@ fn open_scene_rechecks_the_file_after_leave_and_skips_external_outputs_and_delet
     editor.click("SceneOpenRow0");
     fs::remove_file(&path).unwrap();
     editor.action("SceneLeaveDiscard");
-    assert!(editor.state.scene_dirty && editor.state.recent_scenes.paths.is_empty());
+    assert!(editor.state.scene_dirty && editor.state.scene_document.recent_scenes.paths.is_empty());
     let external = editor.state.project_root.join("Export.mscene.ron");
     editor.state.active_scene_path = Some(external.clone());
     assert!(editor.state.try_save_current_scene(&mut editor.app));
-    assert!(external.is_file() && editor.state.recent_scenes.paths.is_empty());
+    assert!(external.is_file() && editor.state.scene_document.recent_scenes.paths.is_empty());
     editor.state.active_scene_path = None;
     assert!(editor.state.try_save_current_scene(&mut editor.app));
     let local = editor.state.active_scene_path.clone().unwrap();
-    assert_eq!(editor.state.recent_scenes.paths, vec![local.clone()]);
+    assert_eq!(editor.state.scene_document.recent_scenes.paths, vec![local.clone()]);
     editor.action("OpenRecentBtn");
     fs::remove_file(&local).unwrap();
     editor.click("SceneOpenRow0");
@@ -805,11 +805,11 @@ fn open_during_play_keeps_the_running_world_until_the_scene_choice_is_confirmed(
     editor.action("OpenSceneBtn");
     editor.action("SceneOpenConfirm");
     editor.action("SceneLeaveCancel");
-    assert!(editor.state.is_playing && editor.state.recent_scenes.paths.is_empty());
+    assert!(editor.state.is_playing && editor.state.scene_document.recent_scenes.paths.is_empty());
     editor.action("OpenSceneBtn");
     editor.action("SceneOpenConfirm");
     editor.action("SceneLeaveDiscard");
     assert!(!editor.state.is_playing && !editor.state.scene_dirty);
     assert_eq!(editor.state.active_scene_path, Some(path.clone()));
-    assert_eq!(editor.state.recent_scenes.paths, vec![path]);
+    assert_eq!(editor.state.scene_document.recent_scenes.paths, vec![path]);
 }

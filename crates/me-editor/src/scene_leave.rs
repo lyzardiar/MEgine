@@ -69,7 +69,7 @@ fn popup_draft(state: &EditorState, app: &App) -> Option<&'static str> {
             Some(ColorTarget::Trail(_)) if crate::inspector_panel::trail::color_changed(state, app) => Some("Trail Renderer 2D color"),
             Some(ColorTarget::LineRenderer2D) if crate::inspector_panel::line_renderer_2d::color_changed(state, app) => Some("Line Renderer 2D color"),
             Some(ColorTarget::ParticleStart) if crate::inspector_particle_2d::start_color_changed(state, app) => Some("Particle System 2D start color"),
-            _ if state.raw_image_tint_draft.as_ref().is_some_and(|draft| {
+            _ if state.raw_image.tint_draft.as_ref().is_some_and(|draft| {
                 draft.changed.contains(&true)
                     && (state.inspected_entities().is_empty() || state.inspected_entities().iter().any(|&entity| {
                         app.world.get::<me_scene::UiRawImage>(entity).is_none_or(|raw| {
@@ -101,7 +101,7 @@ pub(crate) fn close_transient_menus(state: &mut EditorState) {
     let keep = match state.open_menu {
         OpenMenu::CameraStack2D => crate::inspector_camera_stack_2d::mask_changed(state),
         OpenMenu::ParticleCollisionLayers => true,
-        OpenMenu::ColorPicker => state.raw_image_tint_draft.is_some() || matches!(state.color_target,
+        OpenMenu::ColorPicker => state.raw_image.tint_draft.is_some() || matches!(state.color_target,
             Some(ColorTarget::GraphicEffect(_) | ColorTarget::ImageGradient(_) | ColorTarget::Trail(_)
                 | ColorTarget::LineRenderer2D | ColorTarget::ParticleStart | ColorTarget::ParticleGradient)),
         _ => false,
@@ -112,7 +112,7 @@ pub(crate) fn close_transient_menus(state: &mut EditorState) {
 // Startup and non-interactive loaders do not own a modal. Reject replacement
 // before touching the world unless the active leave request authorized it.
 pub(crate) fn check_replacement(state: &EditorState, app: &App) -> Result<(), String> {
-    if !state.inspector_discard_confirmed && let Some(name) = inspector_draft(state, app) {
+    if !state.scene_document.inspector_discard_confirmed && let Some(name) = inspector_draft(state, app) {
         return Err(format!("{name}: Apply or Cancel in the Inspector before changing scenes."));
     }
     Ok(())
@@ -194,11 +194,11 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
     {
         state.release_game_input();
         state.flush_game_pointer(app);
-        state.pending_scene_leave = Some(Pending { action, previous, prompt: Prompt::Scene, focus: 2, error: None, choices });
+        state.scene_document.pending_scene_leave = Some(Pending { action, previous, prompt: Prompt::Scene, focus: 2, error: None, choices });
         return;
     }
     // A deferred Prefab refresh can make a previously clean edit snapshot dirty at Stop.
-    if animation.is_none() && state.is_playing && !state.pre_play_dirty && state.pending_prefab_reload {
+    if animation.is_none() && state.is_playing && !state.play_restore.pre_play_dirty && state.pending_prefab_reload {
         match &action {
             Action::OpenProjectScene(_) if inspector.is_some() || audio => {}
             Action::OpenProjectScene(path) => {
@@ -211,7 +211,7 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
             _ => { state.exit_play_mode(app); }
         }
     }
-    let dirty = if state.is_playing { state.pre_play_dirty } else { state.scene_dirty };
+    let dirty = if state.is_playing { state.play_restore.pre_play_dirty } else { state.scene_dirty };
     if inspector.is_some() || audio || input_actions || code.is_some() || animation.is_some() || dirty {
         close_transient_menus(state);
         state.release_game_input();
@@ -220,8 +220,8 @@ fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut Edito
             else if let Some((index, path)) = code { Prompt::Code(index, path) }
             else if let Some(doc) = animation { Prompt::Animation(doc, doc.name(state)) } else { Prompt::Scene };
         let focus = if matches!(prompt, Prompt::Inspector(_) | Prompt::InputActions | Prompt::Code(..) | Prompt::Animation(..))
-            || prompt == Prompt::Scene && state.legacy_scene_source.is_some() { 2 } else { 0 };
-        state.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
+            || prompt == Prompt::Scene && state.scene_document.legacy_scene_source.is_some() { 2 } else { 0 };
+        state.scene_document.pending_scene_leave = Some(Pending { action, previous, prompt, focus, error: None, choices });
         state.active_modal = ActiveModal::SceneLeave;
     } else {
         proceed(action, choices, state, app, renderer);
@@ -233,7 +233,7 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
     // cancellation must never consume a discard choice or authorize a retry.
     let replacing = !matches!(action, Action::Project(_) | Action::Exit);
     state.audio.scene_replacement_confirmed = choices.audio_discard && replacing;
-    state.inspector_discard_confirmed = choices.inspector_discard && replacing;
+    state.scene_document.inspector_discard_confirmed = choices.inspector_discard && replacing;
     match action {
         Action::New => state.reset_default_scene_with_renderer(app, renderer),
         Action::New2d => state.new_2d_scene(app),
@@ -257,7 +257,7 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
             state.window_action = Some(WindowAction::CloseConfirmed);
         }
     }
-    state.inspector_discard_confirmed = false;
+    state.scene_document.inspector_discard_confirmed = false;
     state.audio.scene_replacement_confirmed = false;
 }
 
@@ -265,11 +265,11 @@ const CHOICES: [&str; 3] = ["SceneLeaveSave", "SceneLeaveDiscard", "SceneLeaveCa
 pub(super) const MIXER_CHOICES: [&str; 3] = ["MixerLeaveSave", "MixerLeaveDiscard", "MixerLeaveCancel"];
 
 pub(crate) fn mixer_focus(state: &EditorState) -> Option<usize> {
-    state.pending_scene_leave.as_ref().map(|pending| pending.focus)
+    state.scene_document.pending_scene_leave.as_ref().map(|pending| pending.focus)
 }
 
 pub(crate) fn resume_after_mixer(state: &mut EditorState, app: &mut App, accepted: bool) {
-    let Some(mut pending) = state.pending_scene_leave.take() else { return; };
+    let Some(mut pending) = state.scene_document.pending_scene_leave.take() else { return; };
     state.active_modal = pending.previous;
     if accepted {
         pending.choices.mixer_resolved = true;
@@ -283,7 +283,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         return;
     }
     if state.active_modal != ActiveModal::SceneLeave { return; }
-    let Some(mut pending) = state.pending_scene_leave.take() else { return; };
+    let Some(mut pending) = state.scene_document.pending_scene_leave.take() else { return; };
     let save = match id {
         "SceneLeaveCancel" | "CloseModalBtn" | "ModalBackdrop" => {
             state.active_modal = pending.previous;
@@ -291,11 +291,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         }
         "SceneLeaveSave" => true,
         "SceneLeaveDiscard" => false,
-        _ => { state.pending_scene_leave = Some(pending); return; }
+        _ => { state.scene_document.pending_scene_leave = Some(pending); return; }
     };
     if matches!(pending.prompt, Prompt::Inspector(_)) {
         // Save and Ctrl+S cannot publish a staged Inspector edit.
-        if save { state.pending_scene_leave = Some(pending); return; }
+        if save { state.scene_document.pending_scene_leave = Some(pending); return; }
         pending.choices.inspector_discard = true;
         state.active_modal = pending.previous;
         request_with_choices(pending.action, pending.choices, state, app, renderer);
@@ -306,7 +306,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
             pending.choices.audio_discard = true;
         } else if !audio::importer::resolve_dirty(state, app, true) {
             pending.error = Some("Audio import failed. Review the import settings and try again.".into());
-            state.pending_scene_leave = Some(pending);
+            state.scene_document.pending_scene_leave = Some(pending);
             return;
         }
         state.audio.deferred = None;
@@ -318,7 +318,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         if save {
             if let Err(error) = state.code.save(index, &state.project_root, &state.assets_root) {
                 pending.error = Some(error);
-                state.pending_scene_leave = Some(pending);
+                state.scene_document.pending_scene_leave = Some(pending);
                 return;
             }
         } else {
@@ -332,7 +332,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         if save {
             if let Err(error) = state.input_actions.panel.get_mut().save_authoring_draft() {
                 pending.error = Some(error);
-                state.pending_scene_leave = Some(pending);
+                state.scene_document.pending_scene_leave = Some(pending);
                 return;
             }
         } else {
@@ -349,7 +349,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
             if let Err(error) = doc.save(state) {
                 state.log("ERR", &error);
                 pending.error = Some(error);
-                state.pending_scene_leave = Some(pending);
+                state.scene_document.pending_scene_leave = Some(pending);
                 return;
             }
         } else {
@@ -368,9 +368,9 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
             _ => state.try_save_current_scene(app),
         };
         if !saved {
-            pending.error = Some(state.scene_save_conflict.map_or("Scene was not saved. Check the Console and try again.",
+            pending.error = Some(state.scene_document.scene_save_conflict.map_or("Scene was not saved. Check the Console and try again.",
                 |message| if message.contains("Reload Scene") { "Scene changed on disk. Cancel to Save As or Reload Scene." } else { message }).into());
-            state.pending_scene_leave = Some(pending);
+            state.scene_document.pending_scene_leave = Some(pending);
             return;
         }
     }
@@ -383,7 +383,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
     if state.active_modal == ActiveModal::AudioMixerLeave {
         if input.code == Some(KeyCode::Escape) {
             crate::audio_mixer_input::leave_command(MIXER_CHOICES[2], state, app);
-        } else if let Some(pending) = &mut state.pending_scene_leave {
+        } else if let Some(pending) = &mut state.scene_document.pending_scene_leave {
             let writable = state.mixer.writable();
             match input.code {
                 Some(KeyCode::Tab | KeyCode::ArrowLeft | KeyCode::ArrowRight) => {
@@ -404,7 +404,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
         }
         return;
     }
-    let Some(pending) = &mut state.pending_scene_leave else { return; };
+    let Some(pending) = &mut state.scene_document.pending_scene_leave else { return; };
     let id = match input.code {
         Some(KeyCode::Escape) => CHOICES[2],
         Some(KeyCode::KeyS) if mods.control_key() || mods.super_key() => CHOICES[0],
@@ -424,20 +424,20 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 }
 
 pub(crate) fn title(state: &EditorState) -> &'static str {
-    match state.pending_scene_leave.as_ref().map(|pending| &pending.prompt) {
+    match state.scene_document.pending_scene_leave.as_ref().map(|pending| &pending.prompt) {
         Some(Prompt::Inspector(_)) => "Unapplied Inspector Changes",
         Some(Prompt::Animation(Document::Clip(_), _)) => "Unsaved Timeline Clip",
         Some(Prompt::Animation(Document::Controller(_), _)) => "Unsaved Animator Controller",
         Some(Prompt::Audio) => "Unsaved Audio Import Settings",
         Some(Prompt::InputActions) => "Unsaved Input Actions",
         Some(Prompt::Code(..)) => "Unsaved Code",
-        _ if state.prefab_document.is_some() => "Unsaved Prefab Changes",
+        _ if state.scene_document.prefab_document.is_some() => "Unsaved Prefab Changes",
         _ => "Unsaved Scene Changes",
     }
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
-    let Some(pending) = &state.pending_scene_leave else { return; };
+    let Some(pending) = &state.scene_document.pending_scene_leave else { return; };
     let destination = match &pending.action {
         Action::New => "creating a new scene".into(),
         Action::New2d => "creating a new 2D scene".into(),
@@ -459,7 +459,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         }
         Prompt::InputActions => ("InputActions.ron".into(), format!("Save changes before {destination}?"), ["Save", "Discard", "Cancel"]),
         Prompt::Scene => {
-            let save = if state.legacy_scene_source.is_some() && state.active_scene_path.is_none() { "Save Native Copy" } else { "Save" };
+            let save = if state.scene_document.legacy_scene_source.is_some() && state.active_scene_path.is_none() { "Save Native Copy" } else { "Save" };
             (state.active_scene_name.clone(), format!("Save changes before {destination}?"), [save, "Don't Save", "Cancel"])
         }
     };
@@ -485,7 +485,7 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         line("SceneLeavePlay", "Save stops Play and writes the authored asset.", pk::TEXT);
     }
     if state.is_playing && pending.prompt == Prompt::Scene { line("SceneLeavePlay", "Save stops Play and writes the edit scene.", pk::TEXT); }
-    if pending.prompt == Prompt::Scene && state.legacy_scene_source.is_some() {
+    if pending.prompt == Prompt::Scene && state.scene_document.legacy_scene_source.is_some() {
         for (index, notice) in crate::scene_document::save_as::LEGACY_NOTICE.into_iter().enumerate() {
             line(&format!("SceneLeaveLegacy{index}"), notice, pk::HI);
         }

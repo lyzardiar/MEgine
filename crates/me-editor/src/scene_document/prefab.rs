@@ -115,7 +115,7 @@ pub(crate) fn open(
         state.exit_play_mode(app);
     }
     let host = state
-        .prefab_document
+        .scene_document.prefab_document
         .take()
         .map(|old| old.host)
         .unwrap_or_else(|| {
@@ -128,7 +128,7 @@ pub(crate) fn open(
                     dirty: state.scene_dirty,
                     environment: crate::preview_lighting::scene_environment(state),
                     hdr: Box::new(state.scene_environment_hdr.clone()),
-                    legacy_source: state.legacy_scene_source.clone(),
+                    legacy_source: state.scene_document.legacy_scene_source.clone(),
                 }
             }
         });
@@ -169,7 +169,7 @@ pub(crate) fn open(
     state.reset_scene_editor_state(app);
     state.active_scene_name = format!("Prefab · {}", asset.relative);
     state.active_scene_path = None;
-    state.opened_scene_title = None;
+    state.scene_document.opened_scene_title = None;
     if needs_canvas || document.entities[0].ui_canvas.is_some() {
         state.frame_2d_scene();
         if state.canvas_project {
@@ -181,7 +181,7 @@ pub(crate) fn open(
     state.select_entity(Some(root_entity), app);
     app.tick_edit_only();
     let saved = me_scene::format::document_fingerprint(&capture_scene_document(&mut app.world, ""));
-    state.prefab_document = Some(Document {
+    state.scene_document.prefab_document = Some(Document {
         asset,
         revision,
         root,
@@ -202,7 +202,7 @@ fn publish(state: &mut EditorState, app: &mut App) -> Result<(), String> {
         return Err("Stop Play Mode before saving the Prefab source.".into());
     }
     let path = &state
-        .prefab_document
+        .scene_document.prefab_document
         .as_ref()
         .ok_or("No open Prefab")?
         .asset
@@ -210,7 +210,7 @@ fn publish(state: &mut EditorState, app: &mut App) -> Result<(), String> {
     let _pins =
         crate::asset_db::creation::pin_folder(state, path.parent().ok_or("Missing Prefab folder")?)
             .map_err(|e| e.to_string())?;
-    let doc = state.prefab_document.as_mut().unwrap();
+    let doc = state.scene_document.prefab_document.as_mut().unwrap();
     if doc.asset.read_for_apply().map_err(|e| e.to_string())? != doc.revision {
         return Err(
             "Prefab source or sidecar changed on disk. Reopen the source before saving.".into(),
@@ -262,7 +262,7 @@ pub(crate) fn save(state: &mut EditorState, app: &mut App) -> bool {
                 "INFO",
                 format!(
                     "Saved Prefab source: {}",
-                    state.prefab_document.as_ref().unwrap().asset.relative
+                    state.scene_document.prefab_document.as_ref().unwrap().asset.relative
                 ),
             );
             true
@@ -280,7 +280,7 @@ pub(crate) fn close(
     mut renderer: Option<&mut SceneRenderer>,
 ) -> Result<(), String> {
     crate::scene_leave::check_replacement(state, app)?;
-    let Some(doc) = &state.prefab_document else {
+    let Some(doc) = &state.scene_document.prefab_document else {
         return Ok(());
     };
     match &doc.host {
@@ -310,7 +310,7 @@ pub(crate) fn close(
             crate::preview_lighting::set_scene_environment(state, environment, fog_alpha);
             state.set_environment_hdr(hdr, renderer.as_deref_mut());
             state.active_scene_name = scene.name;
-            state.legacy_scene_source = legacy_source;
+            state.scene_document.legacy_scene_source = legacy_source;
             state.active_scene_path = None;
             state.scene_dirty = dirty;
             if is_2d {
@@ -389,13 +389,13 @@ mod tests {
         let (_folder, mut state, mut app, location) = editor();
         state.new_2d_scene(&mut app);
         let source = state.assets_root.join("LegacyHost.mscene");
-        state.legacy_scene_source = Some(source.clone());
+        state.scene_document.legacy_scene_source = Some(source.clone());
         assert!(matches!(state.scene_environment_hdr, EnvironmentHdr::Studio));
 
         open(&mut state, &mut app, &location.path, None, None).unwrap();
-        assert!(state.legacy_scene_source.is_none());
+        assert!(state.scene_document.legacy_scene_source.is_none());
         close(&mut state, &mut app, None).unwrap();
-        assert_eq!(state.legacy_scene_source.as_ref(), Some(&source));
+        assert_eq!(state.scene_document.legacy_scene_source.as_ref(), Some(&source));
         assert!(state.active_scene_path.is_none());
         assert!(matches!(state.scene_environment_hdr, EnvironmentHdr::Studio));
     }
@@ -432,7 +432,7 @@ mod tests {
         let prefab_revision = revision(&renderer);
 
         close(&mut state, &mut app, Some(&mut renderer)).unwrap();
-        assert!(state.prefab_document.is_none());
+        assert!(state.scene_document.prefab_document.is_none());
         assert!(state.active_scene_path.is_none());
         assert_eq!(state.active_scene_name, name);
         assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Legacy { environment, .. } if environment.texture == "host.hdr" && environment.tint() == [0.5, 0.75, 1.0]));
@@ -527,7 +527,7 @@ mod tests {
         close(&mut state, &mut app, None).unwrap();
         assert_eq!(state.active_scene_path, Some(host.clone()));
         assert_eq!(fs::read(host).unwrap(), host_bytes);
-        assert!(state.prefab_document.is_none());
+        assert!(state.scene_document.prefab_document.is_none());
     }
 
     #[test]
@@ -542,7 +542,7 @@ mod tests {
         .concat();
         fs::write(&location.path, &newer).unwrap();
         assert!(!state.try_save_current_scene(&mut app));
-        assert!(state.prefab_document.is_some());
+        assert!(state.scene_document.prefab_document.is_some());
         assert_eq!(location.read_for_apply().unwrap(), (newer, meta));
     }
 }

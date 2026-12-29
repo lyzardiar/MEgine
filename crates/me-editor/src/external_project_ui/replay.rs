@@ -160,7 +160,7 @@ impl Replay {
         })?;
         require(self.state.mixer.dirty(), "fixture did not create a dirty authoring mixer")?;
         self.state.enter_play_mode(&mut self.app);
-        require(self.state.is_playing && self.state.pre_play_dirty, "fixture did not suspend a dirty Play session")?;
+        require(self.state.is_playing && self.state.play_restore.pre_play_dirty, "fixture did not suspend a dirty Play session")?;
         self.key(KeyCode::KeyP, ModifiersState::CONTROL);
         self.key(KeyCode::KeyS, ModifiersState::CONTROL);
         require(self.state.is_playing && self.state.mixer.dirty(), "preview leaked Play or Save shortcut into the native workspace")?;
@@ -177,7 +177,7 @@ impl Replay {
         self.key(KeyCode::Enter, ModifiersState::empty());
         require(self.state.active_modal == ActiveModal::SceneLeave && self.state.mixer.dirty(), "Mixer discard took effect before the scene decision")?;
         self.click("SceneLeaveCancel")?;
-        require(self.ui().active() && self.state.is_playing && self.state.pre_play_dirty && self.state.mixer.dirty()
+        require(self.ui().active() && self.state.is_playing && self.state.play_restore.pre_play_dirty && self.state.mixer.dirty()
             && self.state.window_action.is_none(), "cancelling the scene prompt lost a suspended draft or stopped Play")?;
 
         self.click("Menu_File")?;

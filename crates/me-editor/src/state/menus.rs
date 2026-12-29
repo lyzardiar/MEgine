@@ -15,9 +15,9 @@ impl EditorState {
         if matches!(self.open_menu, OpenMenu::AlbedoTexPick | OpenMenu::NormalTexPick) { self.skin_ui.mesh_menu_owner = None; }
         if crate::inspector_2d::sprite_browser::active(self) { self.ime_preedit.clear(); }
         self.sprite_browser = Default::default();
-        self.raw_image_picker = None;
+        self.raw_image.picker = None;
         self.color_wheel.reset_interaction();
-        if self.raw_image_tint_draft.take().is_some() { self.color_target = None; }
+        if self.raw_image.tint_draft.take().is_some() { self.color_target = None; }
         crate::inspector_standard_control_actions::close_scrollbar_picker(self);
         crate::canvas_layout_actions::aspect::close_picker(self);
         crate::inspector_2d::text_overflow::close_picker(self);

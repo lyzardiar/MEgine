@@ -84,7 +84,7 @@ fn custom_layout_game_preview_roundtrip_menu_updates_render_and_audio() {
         run_command(id, &mut state, &mut app);
     }
     let mode = ron::to_string(&state.dock).unwrap();
-    state.pre_play_maximized = Some(None);
+    state.play_restore.pre_play_maximized = Some(None);
     state.dock.maximized = Some(DockTab::new("game_view", "Game", true));
     run_command("SaveCustomLayoutBtn", &mut state, &mut app);
     let disk = std::fs::read(project.path().join(FILE)).unwrap();

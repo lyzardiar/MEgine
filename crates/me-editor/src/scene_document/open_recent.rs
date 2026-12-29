@@ -56,12 +56,12 @@ pub(crate) fn enable_history(state: &mut EditorState) {
         let path = state.project_root.join(relative);
         if is_scene_document(&path) && checked_file(state, &path).is_ok() && !history.paths.contains(&path) { history.paths.push(path); }
     }
-    state.recent_scenes = history;
+    state.scene_document.recent_scenes = history;
 }
 
 fn persist(state: &mut EditorState) {
-    if !state.recent_scenes.persistent { return; }
-    let entries = state.recent_scenes.paths.iter().map(|path| state.rel_path(path)).collect::<Vec<_>>();
+    if !state.scene_document.recent_scenes.persistent { return; }
+    let entries = state.scene_document.recent_scenes.paths.iter().map(|path| state.rel_path(path)).collect::<Vec<_>>();
     if let Err(error) = crate::project_panel::favorites::save_setting(&state.project_root, FILE, &entries) {
         state.log("WARN", format!("Could not save recent scenes: {error}"));
     }
@@ -70,7 +70,7 @@ fn persist(state: &mut EditorState) {
 pub(super) fn remember(state: &mut EditorState) {
     let Some(path) = state.active_scene_path.clone() else { return; };
     if state.external_projects.routed() || !is_scene_document(&path) || checked_file(state, &path).is_err() { return; }
-    let history = &mut state.recent_scenes.paths;
+    let history = &mut state.scene_document.recent_scenes.paths;
     if history.first() == Some(&path) { return; }
     history.retain(|entry| *entry != path);
     history.insert(0, path);
@@ -81,7 +81,7 @@ pub(super) fn remember(state: &mut EditorState) {
 pub(crate) fn remap(state: &mut EditorState, from: &Path, to: &Path) {
     let mut changed = false;
     let mut seen = std::collections::HashSet::new();
-    state.recent_scenes.paths.retain_mut(|path| {
+    state.scene_document.recent_scenes.paths.retain_mut(|path| {
         if let Ok(tail) = path.strip_prefix(from) {
             *path = if tail.as_os_str().is_empty() { to.to_owned() } else { to.join(tail) };
             changed = true;
@@ -148,7 +148,7 @@ pub(crate) struct Picker {
 impl Picker {
     fn collect(&mut self, state: &EditorState) {
         let mut paths = if self.recent {
-            state.recent_scenes.paths.clone()
+            state.scene_document.recent_scenes.paths.clone()
         } else {
             let mut all: Vec<_> = state.asset_index.iter()
                 .filter(|entry| !entry.is_dir && (is_scene_document(&entry.path) || is_legacy_scene(&entry.path)))
@@ -190,12 +190,12 @@ pub(crate) fn show(state: &mut EditorState, app: &mut App, recent: bool) {
     state.ime_preedit.clear();
     let mut picker = Picker { recent, ..Default::default() };
     picker.collect(state);
-    state.scene_open = Some(picker);
+    state.scene_document.scene_open = Some(picker);
     state.active_modal = ActiveModal::SceneOpen;
 }
 
 pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-    let Some(mut picker) = state.scene_open.take() else { return; };
+    let Some(mut picker) = state.scene_document.scene_open.take() else { return; };
     match id {
         "SceneOpenCancel" | "CloseModalBtn" | "ModalBackdrop" => {
             state.active_modal = ActiveModal::None;
@@ -227,11 +227,11 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut App, renderer
         }
         _ => {}
     }
-    state.scene_open = Some(picker);
+    state.scene_document.scene_open = Some(picker);
 }
 
 pub(crate) fn insert(state: &mut EditorState, text: &str) {
-    let Some(picker) = &mut state.scene_open else { return; };
+    let Some(picker) = &mut state.scene_document.scene_open else { return; };
     if text.is_empty() || text.chars().any(char::is_control) { return; }
     if std::mem::take(&mut picker.replace) { picker.query.clear(); }
     let remaining = 1024usize.saturating_sub(picker.query.chars().count());
@@ -245,7 +245,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
         if input.code == Some(KeyCode::Escape) { state.ime_preedit.clear(); }
         return;
     }
-    let Some(picker) = &mut state.scene_open else { return; };
+    let Some(picker) = &mut state.scene_document.scene_open else { return; };
     let ctrl = mods.control_key() || mods.super_key();
     match input.code {
         Some(KeyCode::Escape) => command("SceneOpenCancel", state, app, renderer),
@@ -269,7 +269,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, mods: ModifiersState, state: &mut E
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
-    let Some(picker) = &state.scene_open else { return; };
+    let Some(picker) = &state.scene_document.scene_open else { return; };
     let row = |tree: &mut UiTree, name: &str, h| {
         let row = kit::row(tree, name, h, 5.0, [12.0, 12.0]);
         tree.add_child(parent, row);

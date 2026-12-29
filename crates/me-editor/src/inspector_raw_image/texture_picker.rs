@@ -32,7 +32,7 @@ pub(super) fn open(state: &mut EditorState) {
     }).collect()).unwrap_or_default();
     static NEXT_SESSION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let session = NEXT_SESSION.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    state.raw_image_picker = Some(Picker { owners: state.inspected_entities().to_vec(), project: state.project_root.clone(), revision: state.asset_index_revision, session, choices, page: Cell::new((0, 0, 0)), window: Cell::new([640.0, 640.0]) });
+    state.raw_image.picker = Some(Picker { owners: state.inspected_entities().to_vec(), project: state.project_root.clone(), revision: state.asset_index_revision, session, choices, page: Cell::new((0, 0, 0)), window: Cell::new([640.0, 640.0]) });
     state.canvas_picker = Some(PICK.into());
     state.canvas_picker_page = 0;
     state.open_menu = OpenMenu::CanvasPicker;
@@ -43,7 +43,7 @@ pub(crate) fn active(state: &EditorState) -> bool {
 }
 
 fn current(state: &EditorState) -> Option<&Picker> {
-    let picker = state.raw_image_picker.as_ref()?;
+    let picker = state.raw_image.picker.as_ref()?;
     (active(state) && picker.owners == state.inspected_entities() && picker.project == state.project_root
         && picker.revision == state.asset_index_revision && picker.owners.iter().all(|&owner| editable(state, owner))).then_some(picker)
 }

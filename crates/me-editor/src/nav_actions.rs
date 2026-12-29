@@ -168,7 +168,7 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
     fields::validate(binding.settings).map_err(|(_, error)| error)?;
     if state.is_playing {
         if !can_repair_in_play(state, app, entity) { return Err("Read-only while playing".into()); }
-        let (snapshot, ids) = state.edit_snapshot.as_ref().ok_or("Missing authored scene snapshot")?;
+        let (snapshot, ids) = state.play_restore.edit_snapshot.as_ref().ok_or("Missing authored scene snapshot")?;
         let id = *ids.get(&entity.to_bits()).ok_or("Missing authored navigation surface")?;
         return me_scene::navigation::repair_scene_navmesh_3d(&mut app.world, &state.project_root, &snapshot.to_scene_asset(), id, &binding,
             |mesh| renderer.and_then(|renderer| renderer.cpu_mesh(mesh)));
@@ -196,7 +196,7 @@ pub(crate) fn bake(state: &mut EditorState, app: &mut App, entity: Entity, rende
 
 pub(crate) fn can_repair_in_play(state: &EditorState, app: &App, entity: Entity) -> bool {
     use me_scene::NavMeshAssetStatus3D::*;
-    state.is_playing && state.edit_snapshot.as_ref().is_some_and(|(_, ids)| ids.contains_key(&entity.to_bits()))
+    state.is_playing && state.play_restore.edit_snapshot.as_ref().is_some_and(|(_, ids)| ids.contains_key(&entity.to_bits()))
         && app.world.get::<NavMeshSurface3D>(entity).is_some_and(|surface| surface.asset_guid.is_some() && !surface.asset_path.is_empty())
         && app.world.get_resource::<NavMeshRegistry3D>().is_some_and(|registry| registry.active_surface == Some(entity)
             && matches!(registry.status, MissingAsset | CorruptNavMesh | UnsupportedVersion))

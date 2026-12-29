@@ -106,7 +106,7 @@ fn imported_native_copy_rebinds_authored_environment_after_publication() {
     for (destination, project_scoped) in [(scoped.join("Copy.mscene.bin"), true), (scenes.join("Legacy_2.mscene.ron"), false)] {
         state.new_2d_scene(&mut app);
         state.active_scene_name = "Legacy.mscene".into();
-        state.legacy_scene_source = Some(source.clone());
+        state.scene_document.legacy_scene_source = Some(source.clone());
         let (authored_environment, fog_alpha) = me_scene_importer::legacy_environment::scene_environment(Some(&environment));
         preview_lighting::set_scene_environment(&mut state, authored_environment, fog_alpha);
         state.set_environment_hdr(EnvironmentHdr::Legacy { asset_root: assets.clone(), environment: environment.clone() }, None);
@@ -121,7 +121,7 @@ fn imported_native_copy_rebinds_authored_environment_after_publication() {
         assert_eq!(fs::read(&occupied).unwrap(), b"existing destination");
         assert!(!root.join("Other.mscene.ron").exists());
         assert!(state.active_scene_path.is_none() && state.scene_dirty);
-        assert_eq!(state.legacy_scene_source.as_deref(), Some(source.as_path()));
+        assert_eq!(state.scene_document.legacy_scene_source.as_deref(), Some(source.as_path()));
         assert!(matches!(&state.scene_environment_hdr, EnvironmentHdr::Legacy { environment, .. }
             if environment.validated_hdr_sun_exclusion() == Ok(Some(([0.25, 0.5], 1.0)))));
 
@@ -133,7 +133,7 @@ fn imported_native_copy_rebinds_authored_environment_after_publication() {
             assert!(!open_target.exists());
         }
         assert_eq!(state.active_scene_path.as_deref(), Some(destination.as_path()));
-        assert!(state.legacy_scene_source.is_none() && !state.scene_dirty);
+        assert!(state.scene_document.legacy_scene_source.is_none() && !state.scene_dirty);
         assert_eq!(warning_count(&state), previous_warnings + 1);
         assert!(state.environment_hdr_pending);
         assert_eq!(preview_lighting::hdr_override(&state), Some(preview.as_path()));
@@ -253,7 +253,7 @@ fn default_editor_auto_converts_legacy_ron_to_v96_on_open() {
         let upgraded = me_scene::load_scene_ron(&path).unwrap();
         assert_eq!(upgraded.schema_version, me_scene::SCENE_SCHEMA_VERSION);
         let upgraded_bytes = fs::read(&path).unwrap();
-        assert_eq!(state.scene_disk_revision.as_ref().unwrap().1, blake3::hash(&upgraded_bytes));
+        assert_eq!(state.scene_document.scene_disk_revision.as_ref().unwrap().1, blake3::hash(&upgraded_bytes));
         let expected_prefix = format!("Auto-converted legacy scene '{rel}' from v{schema} to v{}", me_scene::SCENE_SCHEMA_VERSION);
         assert!(state.console_logs.iter().any(|entry| entry.level == "INFO" && entry.message == expected_prefix));
         assert_eq!(state.status_message, expected_prefix);
@@ -293,7 +293,7 @@ fn default_editor_auto_converts_legacy_bin_to_v96_on_open() {
     assert_eq!(me_scene::load_scene_bin(&path).unwrap().schema_version, me_scene::SCENE_SCHEMA_VERSION);
     assert_eq!(fs::read(AssetMeta::sidecar_path(&path)).unwrap(), meta_bytes);
     assert_eq!(AssetMeta::read(&path, rel, ImporterKind::Scene).unwrap().guid, meta.guid);
-    assert_eq!(state.scene_disk_revision.as_ref().unwrap().1, blake3::hash(&upgraded_bytes));
+    assert_eq!(state.scene_document.scene_disk_revision.as_ref().unwrap().1, blake3::hash(&upgraded_bytes));
     let expected = format!("Auto-converted legacy scene '{rel}' from v69 to v{}", me_scene::SCENE_SCHEMA_VERSION);
     assert!(state.console_logs.iter().any(|entry| entry.level == "INFO" && entry.message == expected));
     assert_eq!(state.status_message, expected);

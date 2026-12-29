@@ -434,7 +434,7 @@ fn run_command(
                 scene_leave::request(SceneAction::EditPrefab(path, Some(guid)), state, app, renderer);
             }
         }
-        "ClosePrefabSourceBtn" | "BackToHostSceneBtn" if state.prefab_document.is_some() =>
+        "ClosePrefabSourceBtn" | "BackToHostSceneBtn" if state.scene_document.prefab_document.is_some() =>
             scene_leave::request(SceneAction::ClosePrefab, state, app, renderer),
         "OpenSceneBtn" | "OpenRecentBtn" => crate::scene_document::open_recent::show(state, app, name == "OpenRecentBtn"),
         "SaveSceneAsBtn" => crate::scene_document::save_as::open(state, app),

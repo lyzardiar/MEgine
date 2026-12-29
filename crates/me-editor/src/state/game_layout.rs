@@ -126,7 +126,7 @@ pub(super) fn load(root: &Path) -> io::Result<CustomLayout> {
 impl EditorState {
     pub fn save_custom_layout(&mut self) {
         let mut dock = self.dock.clone();
-        if let Some(prior) = &self.pre_play_maximized { dock.maximized = prior.clone(); }
+        if let Some(prior) = &self.play_restore.pre_play_maximized { dock.maximized = prior.clone(); }
         if !has_finite_geometry(&dock) {
             self.log("ERR", "Save layout failed: invalid docking geometry");
             return;
@@ -168,8 +168,8 @@ impl EditorState {
         }
         self.dock = saved.dock;
         self.layout = EditorLayout::Custom;
-        if self.pre_play_maximized.is_some() {
-            self.pre_play_maximized = Some(self.dock.maximized.clone());
+        if self.play_restore.pre_play_maximized.is_some() {
+            self.play_restore.pre_play_maximized = Some(self.dock.maximized.clone());
         }
         if let Some(preview) = saved.game {
             preview.install(self);

@@ -52,7 +52,7 @@ fn graph(editor: &mut Editor) -> (PathBuf, AssetGuid) {
 fn prompted(editor: &Editor) -> Document {
     assert_eq!(editor.state.active_modal, ActiveModal::SceneLeave);
     assert!(editor.state.window_action.is_none());
-    let pending = editor.state.pending_scene_leave.as_ref().unwrap();
+    let pending = editor.state.scene_document.pending_scene_leave.as_ref().unwrap();
     let Prompt::Animation(doc, _) = pending.prompt else { panic!("expected an animation prompt") };
     doc
 }
@@ -135,7 +135,7 @@ fn animation_exit_retains_invalid_inactive_event_across_scene_change_save_failur
     assert!(prompted(&editor) == Document::Clip(guid));
     editor.action("SceneLeaveSave");
     assert!(prompted(&editor) == Document::Clip(guid));
-    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.as_ref().unwrap().contains("Review event"));
+    assert!(editor.state.scene_document.pending_scene_leave.as_ref().unwrap().error.as_ref().unwrap().contains("Review event"));
     editor.action("SceneLeaveCancel");
     assert!(editor.state.window_action.is_none());
     select_player(&mut editor, driver);
@@ -181,7 +181,7 @@ fn animation_exit_refuses_changed_controller_after_refresh_and_allows_retry() {
     editor.exit();
     editor.action("SceneLeaveSave");
     assert!(prompted(&editor) == Document::Controller(guid));
-    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.as_ref().unwrap().contains("changed on disk"));
+    assert!(editor.state.scene_document.pending_scene_leave.as_ref().unwrap().error.as_ref().unwrap().contains("changed on disk"));
     assert_eq!(fs::read_to_string(&path).unwrap(), changed);
     editor.action("SceneLeaveCancel");
     assert!(editor.state.window_action.is_none());
@@ -210,7 +210,7 @@ fn animation_exit_play_cancel_then_missing_sidecar_blocks_close() {
     editor.action("SceneLeaveSave");
     assert!(!editor.state.is_playing);
     assert!(prompted(&editor) == Document::Clip(guid));
-    assert!(editor.state.pending_scene_leave.as_ref().unwrap().error.is_some());
+    assert!(editor.state.scene_document.pending_scene_leave.as_ref().unwrap().error.is_some());
     assert_eq!(fs::read(&path).unwrap(), before);
     fs::write(&sidecar, metadata).unwrap();
     editor.action("SceneLeaveSave");

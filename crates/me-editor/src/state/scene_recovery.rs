@@ -30,8 +30,8 @@ struct Source {
 impl Source {
     fn capture(state: &EditorState) -> Option<Self> {
         let path = state.active_scene_path.as_ref()?;
-        let (tracked_path, revision) = state.scene_disk_revision.as_ref()?;
-        let (meta_path, identity) = state.scene_meta_identity.as_ref()?;
+        let (tracked_path, revision) = state.scene_document.scene_disk_revision.as_ref()?;
+        let (meta_path, identity) = state.scene_document.scene_meta_identity.as_ref()?;
         if tracked_path != path || meta_path != path || !path.starts_with(&state.assets_root) {
             return None;
         }
@@ -276,9 +276,9 @@ impl EditorState {
     pub(crate) fn set_scene_recovery_interval(&mut self, interval: Option<Duration>) {
         let interval = interval
             .map(|period| period.clamp(Duration::from_secs(1), Duration::from_secs(24 * 60 * 60)));
-        if self.scene_recovery.interval != interval {
-            self.scene_recovery.interval = interval;
-            self.scene_recovery.next = None;
+        if self.scene_document.scene_recovery.interval != interval {
+            self.scene_document.scene_recovery.interval = interval;
+            self.scene_document.scene_recovery.next = None;
         }
     }
 }
@@ -307,15 +307,15 @@ pub(crate) fn allows_missing_startup(root: &Path, error: &me_project::ProjectErr
 }
 
 fn enable(state: &mut EditorState) {
-    state.scene_recovery.enabled = true;
+    state.scene_document.scene_recovery.enabled = true;
     offer(state);
 }
 
 fn offer(state: &mut EditorState) {
     match find(&state.project_root) {
         Ok(Some(candidate)) => {
-            state.scene_recovery.candidate = Some(candidate);
-            state.scene_recovery.focus_discard = false;
+            state.scene_document.scene_recovery.candidate = Some(candidate);
+            state.scene_document.scene_recovery.focus_discard = false;
             state.active_modal = ActiveModal::SceneRecovery;
         }
         Ok(None) => {}
@@ -327,11 +327,11 @@ fn offer(state: &mut EditorState) {
 }
 
 pub(crate) fn pending(state: &EditorState) -> bool {
-    state.scene_recovery.candidate.is_some()
+    state.scene_document.scene_recovery.candidate.is_some()
 }
 
 pub(crate) fn clear(state: &mut EditorState) {
-    let recovery = &mut state.scene_recovery;
+    let recovery = &mut state.scene_document.scene_recovery;
     recovery.next = None;
     recovery.fingerprint = None;
     recovery.last_write_error = None;
@@ -346,11 +346,11 @@ pub(crate) fn clear(state: &mut EditorState) {
 }
 
 fn authoring(state: &EditorState) -> bool {
-    state.scene_recovery.enabled
+    state.scene_document.scene_recovery.enabled
         && !pending(state)
         && !state.external_projects.routed()
         && !state.is_playing
-        && state.prefab_document.is_none()
+        && state.scene_document.prefab_document.is_none()
 }
 
 pub(crate) fn tick(state: &mut EditorState, app: &mut App, now: Instant, dragging: bool) -> bool {
@@ -358,25 +358,25 @@ pub(crate) fn tick(state: &mut EditorState, app: &mut App, now: Instant, draggin
         return false;
     }
     if !state.scene_dirty {
-        if state.scene_recovery.slot.is_some() {
+        if state.scene_document.scene_recovery.slot.is_some() {
             clear(state);
         }
-        state.scene_recovery.next = None;
+        state.scene_document.scene_recovery.next = None;
         return false;
     }
-    let Some(interval) = state.scene_recovery.interval else {
+    let Some(interval) = state.scene_document.scene_recovery.interval else {
         return false;
     };
-    let due = state.scene_recovery.next.get_or_insert(now + interval);
+    let due = state.scene_document.scene_recovery.next.get_or_insert(now + interval);
     if now < *due || dragging || crate::scene_leave::check_replacement(state, app).is_err() {
         return false;
     }
-    state.scene_recovery.next = Some(now + interval);
+    state.scene_document.scene_recovery.next = Some(now + interval);
     write(state, app)
 }
 
 pub(crate) fn write_before_play(state: &mut EditorState, app: &mut App) {
-    if authoring(state) && state.scene_dirty && state.scene_recovery.interval.is_some() {
+    if authoring(state) && state.scene_dirty && state.scene_document.scene_recovery.interval.is_some() {
         write(state, app);
     }
 }
@@ -384,21 +384,21 @@ pub(crate) fn write_before_play(state: &mut EditorState, app: &mut App) {
 fn write(state: &mut EditorState, app: &mut App) -> bool {
     let result = write_snapshot(state, app);
     let Err(error) = result else {
-        state.scene_recovery.last_write_error = None;
+        state.scene_document.scene_recovery.last_write_error = None;
         return false;
     };
     let message = format!("Scene recovery snapshot failed: {error}");
-    if state.scene_recovery.last_write_error.as_ref() == Some(&message) {
+    if state.scene_document.scene_recovery.last_write_error.as_ref() == Some(&message) {
         return false;
     }
-    state.scene_recovery.last_write_error = Some(message.clone());
+    state.scene_document.scene_recovery.last_write_error = Some(message.clone());
     state.log("WARN", message);
     true
 }
 
 fn write_snapshot(state: &mut EditorState, app: &mut App) -> io::Result<()> {
     let title = state
-        .opened_scene_title
+        .scene_document.opened_scene_title
         .as_ref()
         .filter(|(path, _)| state.active_scene_path.as_ref() == Some(path))
         .map_or_else(
@@ -426,7 +426,7 @@ fn write_snapshot(state: &mut EditorState, app: &mut App) -> io::Result<()> {
         .update(header.as_bytes())
         .update(&bytes)
         .finalize();
-    let recovery = &mut state.scene_recovery;
+    let recovery = &mut state.scene_document.scene_recovery;
     if recovery.fingerprint == Some(fingerprint) {
         return Ok(());
     }
@@ -447,7 +447,7 @@ fn restore(
     app: &mut App,
     renderer: Option<&mut SceneRenderer>,
 ) -> Result<(), String> {
-    let slot = &state.scene_recovery.candidate.as_ref().unwrap().slot;
+    let slot = &state.scene_document.scene_recovery.candidate.as_ref().unwrap().slot;
     let (header, bytes) = (|| -> io::Result<_> {
         let mut reader = slot.reader()?;
         let header = read_header(&mut reader)?;
@@ -465,8 +465,8 @@ fn restore(
         me_scene_importer::format::load_scene_bin_bytes_with_diagnostics(context, &bytes)
             .map_err(|error| error.to_string())?;
     state.restore_recovered_scene(app, origin, scene, diagnostics, header.is_2d, renderer)?;
-    state.scene_recovery.slot = state
-        .scene_recovery
+    state.scene_document.scene_recovery.slot = state
+        .scene_document.scene_recovery
         .candidate
         .take()
         .map(|candidate| candidate.slot);
@@ -492,7 +492,7 @@ pub(crate) fn command(
     let result = match id {
         RESTORE => restore(state, app, renderer),
         DISCARD => state
-            .scene_recovery
+            .scene_document.scene_recovery
             .candidate
             .as_mut()
             .unwrap()
@@ -508,11 +508,11 @@ pub(crate) fn command(
             if id == RESTORE { "restore" } else { "discard" }
         );
         state.log("WARN", &message);
-        state.scene_recovery.error = Some(message);
+        state.scene_document.scene_recovery.error = Some(message);
         return;
     }
-    state.scene_recovery.error = None;
-    state.scene_recovery.candidate = None;
+    state.scene_document.scene_recovery.error = None;
+    state.scene_document.scene_recovery.candidate = None;
     state.active_modal = ActiveModal::None;
     if id == DISCARD {
         offer(state);
@@ -530,10 +530,10 @@ pub(crate) fn key(
     }
     match input.code {
         Some(KeyCode::ArrowLeft | KeyCode::ArrowRight | KeyCode::Tab) => {
-            state.scene_recovery.focus_discard = !state.scene_recovery.focus_discard
+            state.scene_document.scene_recovery.focus_discard = !state.scene_document.scene_recovery.focus_discard
         }
         Some(KeyCode::Enter | KeyCode::NumpadEnter | KeyCode::Space) => command(
-            if state.scene_recovery.focus_discard {
+            if state.scene_document.scene_recovery.focus_discard {
                 DISCARD
             } else {
                 RESTORE
@@ -548,7 +548,7 @@ pub(crate) fn key(
 }
 
 pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
-    let Some(candidate) = &state.scene_recovery.candidate else {
+    let Some(candidate) = &state.scene_document.scene_recovery.candidate else {
         return;
     };
     let mut line = |id: &str, value: &str, color| {
@@ -586,11 +586,11 @@ pub(crate) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, wi
         "Restore the unsaved edits, or discard this snapshot.",
         pk::TEXT,
     );
-    if let Some(error) = &state.scene_recovery.error {
+    if let Some(error) = &state.scene_document.scene_recovery.error {
         line("SceneRecoveryError", error, pk::ERR);
     }
     let row = kit::row(tree, "SceneRecoveryChoices", 42.0, 8.0, [14.0, 14.0]);
-    let discard = state.scene_recovery.focus_discard;
+    let discard = state.scene_document.scene_recovery.focus_discard;
     for (id, label, focus) in [
         (RESTORE, "Restore", !discard),
         (DISCARD, "Discard", discard),

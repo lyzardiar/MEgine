@@ -186,13 +186,13 @@ fn prefab_navigation_inspector_and_breadcrumb_follow_scene_leave() {
     editor.field(101, "sprite.order_in_layer", &9);
     let tree = editor.tree(360.0);
     editor.click(&tree, "OpenInstancePrefabBtn", MouseButton::Left);
-    assert!(editor.state.prefab_document.is_none() && editor.state.pending_scene_leave.is_some());
+    assert!(editor.state.scene_document.prefab_document.is_none() && editor.state.scene_document.pending_scene_leave.is_some());
     crate::scene_leave::command("SceneLeaveCancel", &mut editor.state, &mut editor.app, None);
     assert_eq!(editor.sprite(101).order_in_layer, 9);
     let tree = editor.tree(200.0);
     editor.click(&tree, "OpenInstancePrefabBtn", MouseButton::Left);
     crate::scene_leave::command("SceneLeaveSave", &mut editor.state, &mut editor.app, None);
-    assert!(editor.state.prefab_document.is_some());
+    assert!(editor.state.scene_document.prefab_document.is_some());
     editor.state.scene_is_2d = true;
     for width in [240.0, 560.0] {
         let mut tree = UiTree::new();
@@ -210,7 +210,7 @@ fn prefab_navigation_inspector_and_breadcrumb_follow_scene_leave() {
             editor.click(&tree, "BackToHostSceneBtn", MouseButton::Left);
         }
     }
-    assert!(editor.state.prefab_document.is_none());
+    assert!(editor.state.scene_document.prefab_document.is_none());
     assert_eq!(editor.state.active_scene_path, host);
     assert_eq!(editor.sprite(101).order_in_layer, 9);
 }
@@ -222,14 +222,14 @@ fn prefab_navigation_rechecks_instance_source_identity_after_leave_prompt() {
     editor.field(101, "sprite.order_in_layer", &9);
     let tree = editor.tree(360.0);
     editor.click(&tree, "OpenInstancePrefabBtn", MouseButton::Left);
-    assert!(editor.state.pending_scene_leave.is_some());
+    assert!(editor.state.scene_document.pending_scene_leave.is_some());
     let path = editor.project.asset(SOURCE);
     let original = fs::read(&path).unwrap();
     let mut replacement = me_asset::AssetMeta::for_path(SOURCE, me_asset::ImporterKind::Prefab);
     replacement.guid = me_base::AssetGuid::from_hash(b"E515 same path replacement");
     fs::write(me_asset::AssetMeta::sidecar_path(&path), ron::to_string(&replacement).unwrap()).unwrap();
     crate::scene_leave::command("SceneLeaveDiscard", &mut editor.state, &mut editor.app, None);
-    assert!(editor.state.prefab_document.is_none());
+    assert!(editor.state.scene_document.prefab_document.is_none());
     assert_eq!(editor.sprite(101).order_in_layer, 9);
     assert_eq!(fs::read(path).unwrap(), original);
 }

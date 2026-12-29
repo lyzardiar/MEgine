@@ -45,9 +45,9 @@ fn snapshot(state: &mut EditorState, app: &mut App) -> PathBuf {
     let now = Instant::now();
     state.set_scene_recovery_interval(Some(Duration::from_secs(2)));
     assert!(!tick(state, app, now, false));
-    assert!(state.scene_recovery.slot.is_none());
+    assert!(state.scene_document.scene_recovery.slot.is_none());
     assert!(!tick(state, app, now + Duration::from_secs(2), false));
-    state.scene_recovery.slot.as_ref().unwrap().path.clone()
+    state.scene_document.scene_recovery.slot.as_ref().unwrap().path.clone()
 }
 
 #[test]
@@ -65,7 +65,7 @@ fn timed_recovery_retains_source_and_recovers_as_dirty_until_save() {
     assert!(path.is_file() && state.scene_dirty);
     let first = fs::read(&path).unwrap();
     rename(&mut state, &mut app, "Latest snapshot");
-    let due = state.scene_recovery.next.unwrap();
+    let due = state.scene_document.scene_recovery.next.unwrap();
     tick(&mut state, &mut app, due, true);
     assert_eq!(fs::read(&path).unwrap(), first);
     tick(&mut state, &mut app, due, false);
@@ -106,7 +106,7 @@ fn independent_sessions_and_projects_claim_only_unlocked_snapshots() {
 
     let (mut restart, mut app) = editor(&root);
     assert_eq!(
-        restart.scene_recovery.candidate.as_ref().unwrap().slot.path,
+        restart.scene_document.scene_recovery.candidate.as_ref().unwrap().slot.path,
         first_path
     );
     assert!(find(&root).unwrap().is_none());
@@ -145,7 +145,7 @@ fn corrupt_recovery_and_source_conflicts_preserve_the_available_data() {
     assert!(
         pending(&state) && !state.scene_dirty && path.is_file() && !has_name(&mut app, "Unsaved")
     );
-    assert!(state.scene_recovery.error.is_some());
+    assert!(state.scene_document.scene_recovery.error.is_some());
     fs::write(&path, bytes).unwrap();
     command(RESTORE, &mut state, &mut app, None);
     assert!(state.scene_dirty && has_name(&mut app, "Unsaved"));
@@ -193,11 +193,11 @@ fn disabled_recovery_skips_writes_and_play_keeps_the_authored_snapshot() {
         false,
     );
     write_before_play(&mut state, &mut app);
-    assert!(state.scene_recovery.slot.is_none());
+    assert!(state.scene_document.scene_recovery.slot.is_none());
 
     state.set_scene_recovery_interval(Some(DEFAULT_INTERVAL));
     write_before_play(&mut state, &mut app);
-    let path = state.scene_recovery.slot.as_ref().unwrap().path.clone();
+    let path = state.scene_document.scene_recovery.slot.as_ref().unwrap().path.clone();
     let authored = fs::read(&path).unwrap();
     state.is_playing = true;
     rename(&mut state, &mut app, "Play state");
