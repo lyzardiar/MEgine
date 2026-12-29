@@ -7,6 +7,7 @@ pub mod action_eval;
 pub mod action_model;
 pub mod action_rebind;
 pub mod clipboard;
+pub mod dialog;
 pub mod gamepad;
 pub mod input;
 pub mod text_input;

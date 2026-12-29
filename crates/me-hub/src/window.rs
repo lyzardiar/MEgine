@@ -308,6 +308,14 @@ fn browse(window: &Window, folder: bool, offline_package: bool) -> Result<Option
 }
 
 #[cfg(not(windows))]
-fn browse(_window: &Window, _folder: bool, _offline_package: bool) -> Result<Option<PathBuf>> {
-    Err(ProjectError::new("BrowseUnavailable", "enter the path in the dialog"))
+fn browse(_window: &Window, folder: bool, offline_package: bool) -> Result<Option<PathBuf>> {
+    use me_platform::dialog::{self, Filter, Kind};
+    let (kind, title) = if folder {
+        (Kind::Folder, "Choose a folder")
+    } else if offline_package {
+        (Kind::Open(Some(Filter { label: "MEngine offline package", patterns: &["*.me-engine.zip"] })), "Choose an offline engine package")
+    } else {
+        (Kind::Open(None), "Choose a file")
+    };
+    dialog::choose(kind, title).map_err(|error| ProjectError::new("BrowseFailed", error))
 }

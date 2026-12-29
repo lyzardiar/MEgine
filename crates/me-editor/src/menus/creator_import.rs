@@ -20,7 +20,7 @@ pub(crate) struct ImportState {
 }
 
 pub(crate) fn available(state: &EditorState) -> bool {
-    cfg!(windows) && state.creator_import.events.is_none()
+    (cfg!(windows) || me_platform::dialog::SUPPORTED) && state.creator_import.events.is_none()
 }
 
 pub(crate) fn start(state: &mut EditorState) {
@@ -269,8 +269,14 @@ fn diagnostic_tail(file: &mut std::fs::File) -> io::Result<String> {
 }
 
 #[cfg(not(windows))]
-fn browse(_: Pick) -> Result<Option<PathBuf>, String> {
-    Err("The Creator document picker requires Windows.".into())
+fn browse(pick: Pick) -> Result<Option<PathBuf>, String> {
+    use me_platform::dialog::{self, Filter, Kind};
+    let (kind, title) = match pick {
+        Pick::Selection => (Kind::Open(Some(Filter { label: "Creator assets, package.json or trusted recipe", patterns: &["*.scene", "*.prefab", "package.json", "*.meimport.json"] })), "Import Creator project, scene, Prefab or trusted MEngine recipe"),
+        Pick::Source => (Kind::Folder, "Trusted recipe with native scripts — choose the source Creator project folder"),
+        Pick::Destination => (Kind::Folder, "Choose a parent folder for the new MEngine project"),
+    };
+    dialog::choose(kind, title)
 }
 
 #[cfg(windows)]

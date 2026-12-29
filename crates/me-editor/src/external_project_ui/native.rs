@@ -91,6 +91,12 @@ pub(super) fn browse(window: &Window, kind: Folder) -> Result<Option<PathBuf>, S
 }
 
 #[cfg(not(windows))]
-pub(super) fn browse(_window: &Window, _kind: Folder) -> Result<Option<PathBuf>, String> {
-    Err("Enter the full path in the path field.".into())
+pub(super) fn browse(_window: &Window, kind: Folder) -> Result<Option<PathBuf>, String> {
+    use me_platform::dialog::{self, Filter, Kind};
+    let (kind, title) = match kind {
+        Folder::Native => (Kind::Folder, "Choose a folder"),
+        Folder::External => (Kind::Folder, "Choose an external project folder"),
+        Folder::Export => (Kind::Save { name: "compatibility-report.json", filter: Some(Filter { label: "JSON report", patterns: &["*.json"] }) }, "Export Compatibility Report"),
+    };
+    dialog::choose(kind, title)
 }
