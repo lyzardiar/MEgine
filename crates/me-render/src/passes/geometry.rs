@@ -408,6 +408,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ShadowPassNode {
 
 pub(crate) struct ForwardPbrPassNode {
     pub(crate) pipelines: Arc<SharedPipelines>,
+    pub(crate) surface_pipelines: Vec<Arc<DebugPipeline>>,
     pub(crate) bind_group_cache: Arc<std::sync::Mutex<crate::pbr_pipeline::PbrBindGroupCache>>,
     pub(crate) views: SceneTextureViews,
     pub(crate) mega: Arc<MegaBuffer>,
@@ -456,6 +457,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             &self.views.orm,
             &self.views.emissive,
             &self.views.env_hdr,
+            &self.views.reflection_probe,
             &self.pipelines.env_sampler,
             &self.pipelines.local_shadow_array_view,
             &self.skin_palette,
@@ -534,17 +536,18 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 let mut indirect = self.indirect.as_deref().map(IndexedMeshIndirect::begin_pass);
                 let mut current = None;
                 let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent)
-                    .then_some(ForwardMode::opaque(p.double_sided, msaa && p.alpha_cutout));
-                for (pkt, count, mode) in mesh_runs(&self.draws, variant) {
+                    .then_some((ForwardMode::opaque(p.double_sided, msaa && p.alpha_cutout), p.surface_pipeline));
+                for (pkt, count, (mode, surface)) in mesh_runs(&self.draws, variant) {
                     let skinned = pkt.skin_mesh.is_some();
+                    let state = (mode, skinned, surface);
                     let queued = indirect.as_mut().is_some_and(|batch| {
                         let args = prefixes.as_ref().and_then(|prefix| prefix.indirect_args(pkt.mesh, skinned, pkt.obj_idx, count));
-                        batch.push(&mut pass, &mut totals, current != Some((mode, skinned)), args)
+                        batch.push(&mut pass, &mut totals, current != Some(state), args)
                     });
-                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned);
-                    if current != Some((mode, skinned)) {
+                    let pipeline = surface.map_or_else(|| self.pipelines.forward.get(ctx.gpu, msaa, mode, skinned), |index| self.surface_pipelines[index].as_ref());
+                    if current != Some(state) {
                         pass.set_pipeline(&pipeline.raw);
-                        current = Some((mode, skinned));
+                        current = Some(state);
                     }
                     let alloc = pkt.mesh;
                     let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, prefixes.as_mut());
@@ -566,10 +569,11 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
-                    let pipeline = self.pipelines.forward.get(ctx.gpu, msaa, ForwardMode::Transparent, skinned);
-                    if current != Some(skinned) {
+                    let state = (skinned, pkt.surface_pipeline);
+                    let pipeline = pkt.surface_pipeline.map_or_else(|| self.pipelines.forward.get(ctx.gpu, msaa, ForwardMode::Transparent, skinned), |index| self.surface_pipelines[index].as_ref());
+                    if current != Some(state) {
                         pass.set_pipeline(&pipeline.raw);
-                        current = Some(skinned);
+                        current = Some(state);
                     }
                     let alloc = pkt.mesh;
                     let offsets = bind_mesh_streams(&mut pass, &self.mega, pkt, alloc, None);

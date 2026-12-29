@@ -2,8 +2,11 @@
 use super::{DebugPipeline, mesh_vertex_layouts, pbr_forward_wgsl};
 use me_gpu::{GpuDevice, wgpu};
 use std::sync::OnceLock;
+#[cfg(feature = "surface-shader")]
+#[path = "surface_shader.rs"]
+mod surface_shader;
 
-#[derive(Clone, Copy, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum ForwardMode { Opaque, OpaqueDouble, Cutout, CutoutDouble, Transparent, Wire }
 
 impl ForwardMode {
@@ -33,6 +36,8 @@ pub(crate) struct ForwardPipelines {
     shader: wgpu::ShaderModule,
     layout: wgpu::PipelineLayout,
     variants: [[[OnceLock<DebugPipeline>; 2]; 6]; 2],
+    #[cfg(feature = "surface-shader")]
+    pub(crate) surfaces: surface_shader::SurfacePipelines,
 }
 
 impl ForwardPipelines {
@@ -51,15 +56,15 @@ impl ForwardPipelines {
             bind_group_layouts: &[Some(bgl)],
             immediate_size: 0,
         });
-        Self { shader, layout, variants: Default::default() }
+        Self { shader, layout, variants: Default::default(), #[cfg(feature = "surface-shader")] surfaces: Default::default() }
     }
 
     pub(crate) fn get(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool) -> &DebugPipeline {
         let slot = &self.variants[usize::from(msaa)][mode as usize][usize::from(skinned)];
-        slot.get_or_init(|| self.create(gpu, msaa, mode, skinned))
+        slot.get_or_init(|| self.create(gpu, &self.shader, msaa, mode, skinned, mode.label(skinned)))
     }
 
-    fn create(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool) -> DebugPipeline {
+    fn create(&self, gpu: &GpuDevice, shader: &wgpu::ShaderModule, msaa: bool, mode: ForwardMode, skinned: bool, label: &'static str) -> DebugPipeline {
         use ForwardMode::*;
         let wire = mode == Wire;
         let vertex = match (wire, skinned) {
@@ -75,11 +80,11 @@ impl ForwardPipelines {
             Opaque | OpaqueDouble if msaa => "fs_opaque_msaa",
             _ => "fs_main",
         };
-        DebugPipeline::new(gpu, mode.label(skinned), wgpu::RenderPipelineDescriptor {
+        DebugPipeline::new(gpu, label, wgpu::RenderPipelineDescriptor {
             label: None,
             layout: Some(&self.layout),
             vertex: wgpu::VertexState {
-                module: &self.shader,
+                module: shader,
                 entry_point: Some(vertex),
                 compilation_options: Default::default(),
                 buffers: mesh_vertex_layouts(skinned),
@@ -98,7 +103,7 @@ impl ForwardPipelines {
             }),
             multisample: wgpu::MultisampleState { count: if msaa { 4 } else { 1 }, ..Default::default() },
             fragment: Some(wgpu::FragmentState {
-                module: &self.shader,
+                module: shader,
                 entry_point: Some(fragment),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {

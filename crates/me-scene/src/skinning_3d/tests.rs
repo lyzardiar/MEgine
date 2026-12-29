@@ -127,6 +127,52 @@ fn skinning_3d_roundtrip_guid_relocation_and_independent_instances() {
 }
 
 #[test]
+fn skinned_lod_scene_roundtrip_preserves_member_models_materials_and_playback() {
+    use me_render::{LodGroup, LodMemberRef};
+
+    let fixture = Fixture::new();
+    let models = [fixture.model("Near", 1.0), fixture.model("Far", 1.0)];
+    let colors = [[1.0, 0.0, 0.0, 1.0], [0.0, 0.0, 1.0, 1.0]];
+    let times = [0.25, 0.5];
+    let mut authored = World::new();
+    let owner = authored.spawn(LocalTransform::IDENTITY).id();
+    let mut group = LodGroup::default();
+    let members = [0, 1].map(|index| {
+        let mesh = MeshRenderer { base_color: colors[index], ..Default::default() };
+        let member = authored.spawn((LocalTransform::IDENTITY, ParentEntity(owner), mesh, binding(&models[index], times[index]))).id();
+        group.levels[index].members.push(crate::lod_member_binding(&authored, owner, member).unwrap());
+        member
+    });
+    TransactionLog::default().apply(&mut authored, TransactionBatch::set_lod_group(owner, group)).unwrap();
+    let scene = capture_scene_document(&mut authored, "Skinned LOD");
+    let owner_id = crate::scene_record_id(&authored, owner).unwrap();
+    let member_ids = members.map(|member| crate::scene_record_id(&authored, member).unwrap());
+    let text = ron::to_string(&scene).unwrap();
+    let bytes = crate::format::encode_scene_bin(&scene).unwrap();
+    for loaded in [crate::format::decode_scene_ron(&text).unwrap(), crate::format::decode_scene_bin(&bytes).unwrap()] {
+        let mut app = App::new();
+        app.add_plugin(me_anim::AnimPlugin);
+        let restored = restore_scene_snapshot(&mut app.world, &loaded);
+        let owner = restored[&owner_id];
+        let members = member_ids.map(|id| restored[&id]);
+        assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+        for (index, member) in members.into_iter().enumerate() {
+            let group = app.world.get::<LodGroup>(owner).unwrap();
+            assert_eq!(group.levels[index].members, [LodMemberRef::Resolved { entity: member, stable_id: member_ids[index] }]);
+            assert_eq!(app.world.get::<ParentEntity>(member).unwrap().0, owner);
+            assert_eq!(app.world.get::<SkinnedMesh3D>(member).unwrap().model_guid, models[index].guid);
+            assert_eq!(app.world.get::<MeshRenderer>(member).unwrap().base_color, colors[index]);
+            assert_eq!(pose(&app.world, member), times[index]);
+        }
+        app.tick_fixed_once();
+        assert!(!sync_skinning_3d(&mut app.world, &fixture.0, None));
+        for (index, member) in members.into_iter().enumerate() {
+            assert!((pose(&app.world, member) - times[index] - 1.0 / 60.0).abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
 fn restored_controller_selects_motion_and_takes_conditional_transition() {
     let fixture = Fixture::new();
     let model = fixture.model("Arm", 1.0);

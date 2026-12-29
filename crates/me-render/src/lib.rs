@@ -50,6 +50,7 @@ mod pixel_perfect;
 #[cfg(feature = "assets")]
 mod quad_visuals;
 pub mod post_fx;
+pub mod reflection_probe;
 pub mod primitives;
 #[cfg(all(feature = "vfx", feature = "assets"))]
 pub mod particle_2d_assets;

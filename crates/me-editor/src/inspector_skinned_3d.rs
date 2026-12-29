@@ -6,6 +6,7 @@ use me_app::App;
 use me_asset::{ModelSource, gltf_skin::{CookedGltfModel, CookedSkin, GltfMaterialSummary, SkinDiagnosticCode, cached_cook_gltf_model, gltf_material_summaries}};
 use me_ecs::Entity;
 use me_render::{ExtractedScene, MeshMetadata, MeshRenderer, SceneRenderer, SkinMeshKey, SkinPaletteStatus, SkinnedMesh3D};
+use me_render::pbr_pipeline::PreviewModelSections;
 use me_scene::skinning_3d;
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind, icons::lucide as ic};
 use std::{cell::{Cell, RefCell}, path::{Path, PathBuf}, time::Instant};
@@ -39,6 +40,7 @@ struct Importer {
     mesh_id: Option<u32>,
     gpu_generation: Option<u64>,
     albedo_layer: u32,
+    preview_sections: Option<PreviewModelSections>,
     texture_error: Option<String>,
 }
 
@@ -50,7 +52,7 @@ impl Importer {
         let pose = cooked.skin.as_ref().and_then(|skin| skin.as_ref().ok()).map(skinning_3d::prepare_indexed_skin_preview);
         let materials = gltf_material_summaries(&source.path).map_err(|error| error.to_string());
         let mut importer = Self { source, cooked, materials, pose, clip: 0, playing_since: None,
-            mesh_id: None, gpu_generation: None, albedo_layer: 0, texture_error: None };
+            mesh_id: None, gpu_generation: None, albedo_layer: 0, preview_sections: None, texture_error: None };
         importer.select_clip(0);
         Ok(importer)
     }
@@ -140,9 +142,19 @@ pub(crate) fn sync_preview(state: &EditorState, renderer: &mut SceneRenderer) {
         model.mesh_id = renderer.stage_model_geometry(&key, &model.cooked, name, &model.source.relative);
         model.gpu_generation = Some(generation);
         model.albedo_layer = 0;
+        model.preview_sections = None;
         model.texture_error = None;
         *inspected = None;
-        if model.mesh_id.is_some() && let Some(image) = &model.cooked.material.albedo {
+        if let Some(mesh_id) = model.mesh_id {
+            match renderer.preview_model_sections(mesh_id, &model.cooked) {
+                Ok(sections) => {
+                    model.texture_error = sections.warning().map(str::to_owned);
+                    model.preview_sections = Some(sections);
+                }
+                Err(reason) => model.texture_error = Some(reason.to_owned()),
+            }
+        }
+        if model.mesh_id.is_some() && model.cooked.sections.is_empty() && let Some(image) = &model.cooked.material.albedo {
             match renderer.model_albedo_layer(image) {
                 Ok(layer) => model.albedo_layer = layer,
                 Err(reason) => model.texture_error = Some(reason),
@@ -284,10 +296,11 @@ pub(crate) fn invalidate_importer(state: &EditorState) {
     // An index refresh before the next draw must not make an invalid entry current again.
     if let Some((_, revision, _)) = state.skin_ui.importer.borrow_mut().as_mut() { *revision = None; }
 }
-pub(crate) fn apply_preview_palette(state: &EditorState, scene: &mut ExtractedScene) {
+pub(crate) fn apply_preview_model(state: &EditorState, scene: &mut ExtractedScene) {
     let cache = state.skin_ui.importer.borrow();
-    if let Some((_, _, Ok(model))) = cache.as_ref() && let Some((_, palette, _)) = &model.pose {
-        scene.set_preview_skin_palette(&palette.palette);
+    if let Some((_, _, Ok(model))) = cache.as_ref() {
+        scene.preview_model_sections = model.preview_sections.clone();
+        if let Some((_, palette, _)) = &model.pose { scene.set_preview_skin_palette(&palette.palette); }
     }
 }
 pub(crate) fn importer_palette(state: &EditorState) -> Option<std::cell::Ref<'_, [me_anim::SkinMatrixGpu]>> {
@@ -438,16 +451,24 @@ pub(crate) fn importer_contents(tree: &mut UiTree, state: &EditorState, content:
             3 => {
                 let summary = card(tree, content, "GlbMatSummary", pk::TITLE_BOX);
                 let surface = &model.cooked.material;
-                wrapped(tree, summary, "GlbMatSummary::active", &format!("Preview and new instances: {}", surface.name), width - 12.0, pk::HI);
-                let mode = if surface.blend { "Blend" } else if surface.alpha_cutoff > 0.0 { "Mask" } else { "Opaque" };
-                let [r, g, b] = surface.emissive;
-                wrapped(tree, summary, "GlbMatSummary::surface", &format!("{mode} · Cutoff {:.3} · {} · Emissive ({r:.2}, {g:.2}, {b:.2})", surface.alpha_cutoff,
-                    if surface.double_sided { "Double-sided" } else { "Single-sided" }), width - 12.0, pk::TEXT);
-                if surface.albedo.is_some() {
+                if model.cooked.sections.is_empty() {
+                    wrapped(tree, summary, "GlbMatSummary::active", &format!("Preview and new instances: {}", surface.name), width - 12.0, pk::HI);
+                    let mode = if surface.blend { "Blend" } else if surface.alpha_cutoff > 0.0 { "Mask" } else { "Opaque" };
+                    let [r, g, b] = surface.emissive;
+                    wrapped(tree, summary, "GlbMatSummary::surface", &format!("{mode} · Cutoff {:.3} · {} · Emissive ({r:.2}, {g:.2}, {b:.2})", surface.alpha_cutoff,
+                        if surface.double_sided { "Double-sided" } else { "Single-sided" }), width - 12.0, pk::TEXT);
+                } else {
+                    wrapped(tree, summary, "GlbMatSummary::active", &format!("{} materials across {} primitives",
+                        model.cooked.materials.len(), model.cooked.sections.len()), width - 12.0, pk::HI);
+                }
+                let surfaces = if model.cooked.materials.is_empty() { std::slice::from_ref(surface) } else { &model.cooked.materials };
+                if surfaces.iter().any(|surface| surface.albedo.is_some()) {
                     wrapped(tree, summary, "GlbMatSummary::sampling", "Base map uses UV0, repeat wrapping and the renderer’s filtered sRGB texture array.", width - 12.0, pk::MUTED);
                 }
-                for (index, note) in surface.notes.iter().enumerate() {
-                    wrapped(tree, summary, &format!("GlbMatSummary::note{index}"), note, width - 12.0, SOFT);
+                for (slot, surface) in surfaces.iter().enumerate() {
+                    for (index, note) in surface.notes.iter().enumerate() {
+                        wrapped(tree, summary, &format!("GlbMatSummary::note{slot}_{index}"), note, width - 12.0, SOFT);
+                    }
                 }
                 if let Some(error) = &model.texture_error {
                     wrapped(tree, summary, "GlbMatSummary::mapError", error, width - 12.0, SOFT);

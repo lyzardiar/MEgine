@@ -13,6 +13,7 @@ pub(crate) struct DrawPacket {
     pub obj_idx: u32,
     pub entity: me_ecs::Entity,
     pub mesh_id: u32,
+    pub surface_pipeline: Option<usize>,
     pub texture_layers: [u32; 4],
     pub mesh: MeshAllocation,
     pub wire: MeshAllocation,
@@ -71,6 +72,7 @@ pub(crate) struct SceneTextureViews {
     pub orm: wgpu::TextureView,
     pub emissive: wgpu::TextureView,
     pub env_hdr: wgpu::TextureView,
+    pub reflection_probe: wgpu::TextureView,
     pub material_sampler: wgpu::Sampler,
 }
 

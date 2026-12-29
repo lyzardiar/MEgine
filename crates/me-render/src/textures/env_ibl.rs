@@ -25,10 +25,12 @@ pub fn decode_radiance_hdr_rgba32f(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>),
 
 /// Total byte length of a pre-convolved `Rgba16Float` 11-mip equirectangular HDRI pyramid.
 pub fn prepared_env_hdr_byte_len() -> usize {
-    let mut lw = ENV_HDR_WIDTH;
-    let mut lh = ENV_HDR_HEIGHT;
+    env_hdr_byte_len(ENV_HDR_WIDTH, ENV_HDR_HEIGHT, ENV_HDR_MIPS)
+}
+
+fn env_hdr_byte_len(mut lw: u32, mut lh: u32, mips: u32) -> usize {
     let mut total = 0usize;
-    for _ in 0..ENV_HDR_MIPS {
+    for _ in 0..mips {
         total += (lw * lh * 8) as usize;
         lw = (lw / 2).max(1);
         lh = (lh / 2).max(1);
@@ -128,6 +130,13 @@ pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Ve
 /// The sharp sky retains its RGB and marks covered texels with zero alpha. The lighting mips use an annular sky fill.
 /// Invalid positions or radii outside 0.25 to 5 degrees leave the HDR unmodified.
 pub fn prepare_environment_hdr_f16_with_sun_exclusion(w: u32, h: u32, rgba32f: &[f32], sun_exclusion: Option<([f32; 2], f32)>) -> Option<Vec<u8>> {
+    prepare_hdr_pyramid(w, h, rgba32f, ENV_HDR_WIDTH, sun_exclusion)
+}
+
+pub(crate) fn prepare_hdr_pyramid(w: u32, h: u32, rgba32f: &[f32], width: u32, sun_exclusion: Option<([f32; 2], f32)>) -> Option<Vec<u8>> {
+    let height = width / 2;
+    let mips = width.ilog2() + 1;
+    let byte_len = env_hdr_byte_len(width, height, mips);
     let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
     if len == 0 || rgba32f.len() < len { return None; }
     if len == 4 && sun_exclusion.is_none() {
@@ -135,31 +144,32 @@ pub fn prepare_environment_hdr_f16_with_sun_exclusion(w: u32, h: u32, rgba32f: &
         let [r, g, b, _] = rgba32f.first_chunk::<4>()?.map(clean_hdr_channel);
         let mut texel = Vec::with_capacity(8);
         pack_rgba32f_to_f16_into(&[r, g, b, 1.0], &mut texel);
-        return Some(texel.repeat(prepared_env_hdr_byte_len() / 8));
+        return Some(texel.repeat(byte_len / 8));
     }
-    let mut out = Vec::with_capacity(prepared_env_hdr_byte_len());
-    let mut level = resample_environment_hdr(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_HEIGHT);
+    let mut out = Vec::with_capacity(byte_len);
+    let mut level = resample_environment_hdr(w, h, rgba32f, width, height);
     pack_rgba32f_to_f16_into(&level, &mut out);
-    if let Some((uv, radius_deg)) = sun_exclusion { exclude_hdr_sun_disk(&mut level, &mut out, ENV_HDR_WIDTH, ENV_HDR_HEIGHT, uv, radius_deg); }
+    if let Some((uv, radius_deg)) = sun_exclusion { exclude_hdr_sun_disk(&mut level, &mut out, width, height, uv, radius_deg); }
 
     // Keep the source pyramid independent of the filtered levels. A sharp emitter
     // must contribute its full solid angle to each lobe, even above the f16 limit.
     let mut levels: Vec<Vec<f32>> = Vec::with_capacity(5);
-    let mut width = ENV_HDR_WIDTH;
-    while width > 64 {
-        let next = downsample_hdr_2x2(levels.last().map_or(level.as_slice(), Vec::as_slice), width, width / 2, width / 2, width / 4);
+    let mut source_width = width;
+    while source_width > 64 {
+        let next = downsample_hdr_2x2(levels.last().map_or(level.as_slice(), Vec::as_slice), source_width, source_width / 2, source_width / 2, source_width / 4);
         levels.push(next);
-        width /= 2;
+        source_width /= 2;
     }
     drop(level);
-    let sh9 = project_hdr_sh9_irradiance(&levels[3], 128, 64);
-    for mip in 1..ENV_HDR_MIPS {
-        let w = ENV_HDR_WIDTH >> mip;
-        let h = (ENV_HDR_HEIGHT >> mip).max(1);
+    let sh9 = project_hdr_sh9_irradiance(&levels[levels.len() - 2], 128, 64);
+    for mip in 1..mips {
+        let w = width >> mip;
+        let h = (height >> mip).max(1);
         let pixels = if mip <= 6 {
             // Invert environment_mips() in pbr_forward.wgsl.
             let roughness = (1.7 - (2.89 - 2.8 * mip as f64 / 6.0).sqrt()) / 1.4;
-            let first = [0, 2, 3, 4, 4, 4][mip as usize - 1];
+            let first = [1024u32, 256, 128, 64, 64, 64][mip as usize - 1].min(width / 2);
+            let first = (width / 2 / first).ilog2() as usize;
             prefilter_ggx(&levels[first..], roughness.powi(4), w, h)
         } else {
             evaluate_sh9_equirect(&sh9, w, h)

@@ -204,7 +204,7 @@ pub(crate) fn build_preview_scene(app: &App, state: &EditorState, aspect: f32) -
     if meta.vertex_count == 0 {
         scene.draws.clear();
     } else if glb_focus.is_some() && !material {
-        crate::inspector_skinned_3d::apply_preview_palette(state, &mut scene);
+        crate::inspector_skinned_3d::apply_preview_model(state, &mut scene);
     } else if let Some(palette) = palette {
         scene.set_preview_skin_palette(palette);
     } else if !material

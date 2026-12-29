@@ -26,10 +26,15 @@ pub(super) struct ModelTextures {
     // cannot grow the digest cache past the texture bank's capacity.
     meshes: HashMap<u32, ([u8; 32], Result<u32, String>)>,
     layers: HashMap<[u8; 32], u32>,
+    pub(super) sections: HashMap<u32, super::model_sections::ResidentModelSections>,
 }
 
 impl ModelTextures {
-    pub(super) fn unbind(&mut self, mesh: u32) { self.meshes.remove(&mesh); }
+    #[cfg(feature = "anim")]
+    pub(super) fn unbind(&mut self, mesh: u32) {
+        self.meshes.remove(&mesh);
+        self.sections.remove(&mesh);
+    }
 
     pub(super) fn resolve(&self, mesh: u32, authored: f32) -> f32 {
         if authored != MODEL_SOURCE_ALBEDO as f32 { return authored; }
@@ -55,7 +60,7 @@ impl SceneRenderer {
 
     pub fn bind_model_albedo(&mut self, mesh: u32, image: Option<&ModelAlbedo>) -> Result<(), &str> {
         let Some(image) = image else {
-            self.model_materials.unbind(mesh);
+            self.model_materials.meshes.remove(&mesh);
             return Ok(());
         };
         if mesh as usize >= self.meshes.len() { return Err("Model mesh is unavailable."); }

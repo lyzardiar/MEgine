@@ -169,6 +169,7 @@ impl AlphaTest<'_> {
 fn intersect(
     ray: Ray,
     mesh: &PickMeshData,
+    indices: &[u32],
     draw: &ExtractedMeshDraw,
     posed: Option<&[[f32; 3]]>,
     two_sided: bool,
@@ -211,7 +212,7 @@ fn intersect(
             .get(i as usize)
             .map(|p| Vec3::from_array(*p).as_dvec3())
     };
-    mesh.indices
+    indices
         .as_chunks::<3>()
         .0
         .iter()
@@ -254,7 +255,13 @@ pub fn pick_scene_view<'a>(
                 mesh_slots: 6,
             },
             preview,
-            |id| id < 6,
+            |draw| {
+                if draw.mesh_id >= 6 { return Some(crate::LodMemberIssueKind::MeshUnavailable); }
+                #[cfg(all(feature = "anim", feature = "assets"))]
+                { crate::lod_group::lod_skin_issue(scene, draw, None) }
+                #[cfg(not(all(feature = "anim", feature = "assets")))]
+                { None }
+            },
             |id| LodMeshIdentity(u64::from(id)),
         ),
     });
@@ -284,7 +291,10 @@ pub fn pick_scene_view<'a>(
     let mut depth = ray.far;
     let mut transparent = Vec::new();
     let mut palette_used = 1; // identity at slot zero
+    let mut remaining_sections = MAX_DRAWS;
+    let generation = renderer.map_or(0, SceneRenderer::project_texture_generation);
     for (index, draw) in draws.iter().enumerate() {
+        if remaining_sections == 0 { break; }
         // Shadows-only, locked and frustum-culled draws can still consume the shared
         // palette budget before the Forward pass. Resolve this before filtering.
         let palette = renderer.and_then(|r| {
@@ -298,6 +308,14 @@ pub fn pick_scene_view<'a>(
             palette_used += palette.len();
             Some(palette)
         });
+        let mesh = match renderer {
+            Some(r) => r.cpu_mesh(draw.mesh_id),
+            None => builtins().get(draw.mesh_id as usize),
+        };
+        // Budget resident geometry in submission order before visibility tests.
+        let Some(mesh) = mesh else { continue };
+        let sections = renderer.map(|r| r.model_materials.draw_sections(draw.mesh_id, generation, scene.preview_model_sections.as_ref(), &mut remaining_sections))
+            .into_iter().flatten().chain(renderer.is_none().then_some(None));
         if !allow(draw.entity)
             || draw.render_flags[2].round() as u8 == 3
             || hidden.get(index) == Some(&true)
@@ -308,11 +326,6 @@ pub fn pick_scene_view<'a>(
         {
             continue;
         }
-        let mesh = match renderer {
-            Some(r) => r.cpu_mesh(draw.mesh_id),
-            None => builtins().get(draw.mesh_id as usize),
-        };
-        let Some(mesh) = mesh else { continue };
         let wire = matches!(
             scene.debug_mode,
             DebugViewMode::Wireframe | DebugViewMode::ShadedWireframe
@@ -321,29 +334,6 @@ pub fn pick_scene_view<'a>(
                 .get(draw.mesh_id as usize)
                 .is_some_and(|wire| wire.index_count > 0)
         });
-        let mut alpha = None;
-        if !wire {
-            let mode = scene.debug_mode;
-            if mode == DebugViewMode::Wireframe {
-                continue;
-            }
-            // Plain opaque and Fresnel surfaces need no texture lookup.
-            if !material_contributes(draw, 0.0, mode) {
-                let binding = renderer.map(|r| {
-                    let layer = r.model_materials.resolve(draw.mesh_id, draw.metallic_roughness_model[3]);
-                    (&r.textures, layer.round() as usize)
-                });
-                let max = binding.and_then(|(bank, layer)| bank.albedo_max_alpha.get(layer)).copied().unwrap_or(255);
-                if !material_contributes(draw, f32::from(max) / 255.0, mode) {
-                    continue;
-                }
-                alpha = binding.and_then(|(bank, layer)| Some(AlphaTest {
-                    texels: bank.albedo_pick_alpha.get(layer)?.as_deref()?,
-                    size: bank.albedo_size as usize,
-                    mode,
-                }));
-            }
-        }
         let posed = if let Some(palette) = palette {
             let Some(points) = weights(draw.entity, draw.mesh_id)
                 .and_then(|skin| posed_positions(mesh, skin, palette))
@@ -354,25 +344,37 @@ pub fn pick_scene_view<'a>(
         } else {
             None
         };
-        let blended = draw.is_transparent();
-        let Some(t) = intersect(
-            ray,
-            mesh,
-            draw,
-            posed.as_deref(),
-            wire || blended || draw.tex_extra[3] > 0.5,
-            alpha,
-        ) else {
-            continue;
-        };
-        if t >= depth {
-            continue;
-        }
-        if blended {
-            transparent.push((draw.entity, t));
-        } else {
-            depth = t;
-            opaque = Some((draw.entity, t));
+        for section in sections {
+            let draw = section.map_or(*draw, |section| section.draw(*draw));
+            let Some(indices) = section.map_or(Some(mesh.indices.as_slice()), |section| mesh.indices.get(section.indices())) else { continue; };
+            let mut alpha = None;
+            if !wire {
+                let mode = scene.debug_mode;
+                if mode == DebugViewMode::Wireframe { continue; }
+                // Plain opaque and Fresnel surfaces need no texture lookup.
+                if !material_contributes(&draw, 0.0, mode) {
+                    let binding = renderer.map(|r| {
+                        let layer = r.model_materials.resolve(draw.mesh_id, draw.metallic_roughness_model[3]);
+                        (&r.textures, layer.round() as usize)
+                    });
+                    let max = binding.and_then(|(bank, layer)| bank.albedo_max_alpha.get(layer)).copied().unwrap_or(255);
+                    if !material_contributes(&draw, f32::from(max) / 255.0, mode) { continue; }
+                    alpha = binding.and_then(|(bank, layer)| Some(AlphaTest {
+                        texels: bank.albedo_pick_alpha.get(layer)?.as_deref()?,
+                        size: bank.albedo_size as usize,
+                        mode,
+                    }));
+                }
+            }
+            let blended = draw.is_transparent();
+            let Some(t) = intersect(ray, mesh, indices, &draw, posed.as_deref(), wire || blended || draw.tex_extra[3] > 0.5, alpha) else { continue; };
+            if t >= depth { continue; }
+            if blended {
+                transparent.push((draw.entity, t));
+            } else {
+                depth = t;
+                opaque = Some((draw.entity, t));
+            }
         }
     }
     // Forward draws opaque geometry with Less, then blends in submission order

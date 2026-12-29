@@ -220,6 +220,6 @@ fn scene_pick_surface_alpha_wrap_seams_invalid_inputs_and_same_mesh_layers() {
     mesh.uvs = vec![[0.25; 2]; 4];
     mesh.uvs.extend([[0.75; 2]; 4]);
     let ray = Ray { origin: DVec3::Z, direction: DVec3::NEG_Z, far: 10.0 };
-    assert_eq!(intersect(ray, &mesh, &draw, None, true, None), Some(1.0));
-    assert_eq!(intersect(ray, &mesh, &draw, None, true, Some(alpha)), Some(2.0));
+    assert_eq!(intersect(ray, &mesh, &mesh.indices, &draw, None, true, None), Some(1.0));
+    assert_eq!(intersect(ray, &mesh, &mesh.indices, &draw, None, true, Some(alpha)), Some(2.0));
 }

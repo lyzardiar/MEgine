@@ -256,7 +256,7 @@ mod reimport_tests {
             }],
             clips: Vec::new(),
         };
-        Arc::new(CookedGltfModel { mesh, skin: Some(Ok(skin)), material: Default::default(), warnings: Vec::new() })
+        Arc::new(CookedGltfModel { mesh, skin: Some(Ok(skin)), material: Default::default(), materials: Vec::new(), sections: Vec::new(), warnings: Vec::new() })
     }
 
     #[test]

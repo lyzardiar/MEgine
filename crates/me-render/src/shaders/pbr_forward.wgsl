@@ -21,6 +21,7 @@ struct FrameGlobals {
     csm_splits: vec4<f32>,
     cam_forward: vec4<f32>,
     directional_shadow: vec4<f32>,
+    reflection_probe: vec4<f32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -53,6 +54,7 @@ struct GpuDrawObject {
 @group(0) @binding(11) var env_sampler: sampler;
 @group(0) @binding(12) var local_shadow_array: texture_depth_2d_array;
 @group(0) @binding(13) var<storage, read> skin_matrices: array<mat4x4<f32>>;
+@group(0) @binding(14) var reflection_probe_tex: texture_2d<f32>;
 
 struct VsOut {
     @builtin(position) clip_pos: vec4<f32>,
@@ -595,7 +597,9 @@ fn prepare_surface(in: VsOut) -> ForwardSurface {
     if (albedo_layer > 0) {
         tex_albedo = textureSampleGrad(albedo_array, mat_sampler, in.uv, albedo_layer, duv_dx, duv_dy);
     }
-    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, obj.base_color * tex_albedo);
+    let custom = me_surface_tint(in.uv).rgb;
+    let tint = clamp(select(vec3<f32>(1.0), custom, custom == custom), vec3<f32>(0.0), vec3<f32>(1.0));
+    return ForwardSurface(duv_dx, duv_dy, receiver_plane, world_normal, v, min_alpha, obj.base_color * tex_albedo * vec4<f32>(tint, 1.0));
 }
 
 fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverage: f32, opaque_msaa: bool) -> vec4<f32> {
@@ -746,11 +750,21 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let irr_mip = env_mips.y;
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
-    let env_irradiance = sample_env_hdr(n, irr_mip);
-    let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
-
     let r_dir = reflect(-v, n);
-    let env_spec = sample_env_specular(r_dir, env_mips.x);
+    var env_irradiance = sample_env_hdr(n, irr_mip);
+    var env_spec = sample_env_specular(r_dir, env_mips.x);
+    let probe_radius = globals.reflection_probe.w;
+    if probe_radius > 0.0 {
+        let weight = 1.0 - smoothstep(0.0, 1.0, distance(in.world_pos, globals.reflection_probe.xyz) / probe_radius);
+        if weight > 0.0 {
+            let probe_mips = environment_mips(roughness, textureNumLevels(reflection_probe_tex));
+            let probe_diffuse = textureSampleLevel(reflection_probe_tex, env_sampler, dir_to_equirect_uv(n), probe_mips.y).rgb;
+            let probe_spec = textureSampleLevel(reflection_probe_tex, env_sampler, dir_to_equirect_uv(r_dir), probe_mips.x).rgb;
+            env_irradiance = mix(env_irradiance, probe_diffuse, weight);
+            env_spec = mix(env_spec, probe_spec, weight);
+        }
+    }
+    let ibl_diffuse = kd_ibl * albedo * env_irradiance * globals.amb_ibl.x * total_ao;
     let ibl_spec = env_spec * (f0 * dfg.x + vec3<f32>(dfg.y)) * energy_comp * globals.amb_ibl.y * spec_ao;
 
     var lit = radiance + ibl_diffuse + ibl_spec + emissive;

@@ -206,7 +206,7 @@ mod tests {
     fn packet(obj_idx: u32, slot: usize) -> DrawPacket {
         let mesh = MeshAllocation { vertex_offset_bytes: 0, vertex_count: 3, index_offset_bytes: 0, index_count: 3 };
         DrawPacket {
-            obj_idx, entity: me_ecs::Entity::PLACEHOLDER, mesh_id: obj_idx, texture_layers: [0; 4], mesh, wire: mesh,
+            obj_idx, entity: me_ecs::Entity::PLACEHOLDER, mesh_id: obj_idx, surface_pipeline: None, texture_layers: [0; 4], mesh, wire: mesh,
             skin_mesh: None, skin_info: [0; 4], cast_shadows: 1, shadow_mask: 1 << (MAX_CSM_CASCADES + slot * LOCAL_SHADOW_FACES),
             double_sided: false, alpha_cutout: false, transparent: false, instanceable: true, color_visible: true,
             lod_source: None, geometry_source: None,

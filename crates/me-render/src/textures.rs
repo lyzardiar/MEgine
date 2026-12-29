@@ -7,7 +7,7 @@
 //! scenes like Bistro run 1024x1024 Albedo + 512x512 Normal/ORM cleanly within VRAM budgets.
 
 #[cfg(feature = "env-ibl")]
-mod env_ibl;
+pub(crate) mod env_ibl;
 mod layout;
 mod prepare;
 #[cfg(test)]
@@ -454,34 +454,7 @@ impl MaterialTextureBank {
         if self.environment_is_deferred() {
             (self.env_hdr_texture, self.env_hdr_view) = create_environment_texture(gpu, true);
         }
-        let mut lw = ENV_HDR_WIDTH;
-        let mut lh = ENV_HDR_HEIGHT;
-        let mut off = 0usize;
-        for mip in 0..ENV_HDR_MIPS {
-            let len = (lw * lh * 8) as usize;
-            gpu.queue.write_texture(
-                wgpu::TexelCopyTextureInfo {
-                    texture: &self.env_hdr_texture,
-                    mip_level: mip,
-                    origin: wgpu::Origin3d::ZERO,
-                    aspect: wgpu::TextureAspect::All,
-                },
-                &f16_mip_blob[off..off + len],
-                wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(lw * 8),
-                    rows_per_image: Some(lh),
-                },
-                wgpu::Extent3d {
-                    width: lw,
-                    height: lh,
-                    depth_or_array_layers: 1,
-                },
-            );
-            off += len;
-            lw = (lw / 2).max(1);
-            lh = (lh / 2).max(1);
-        }
+        upload_hdr_pyramid(gpu, &self.env_hdr_texture, f16_mip_blob);
         self.has_custom_environment_hdr = true;
     }
 
@@ -572,6 +545,21 @@ impl MaterialTextureBank {
 
     pub fn emissive_count(&self) -> u32 {
         self.next_emissive_layer
+    }
+}
+
+pub(crate) fn upload_hdr_pyramid(gpu: &GpuDevice, texture: &wgpu::Texture, blob: &[u8]) {
+    let mut offset = 0;
+    for mip in 0..texture.mip_level_count() {
+        let (width, height) = ((texture.width() >> mip).max(1), (texture.height() >> mip).max(1));
+        let end = offset + (width * height * 8) as usize;
+        gpu.queue.write_texture(
+            wgpu::TexelCopyTextureInfo { texture, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+            &blob[offset..end],
+            wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(width * 8), rows_per_image: Some(height) },
+            wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
+        );
+        offset = end;
     }
 }
 

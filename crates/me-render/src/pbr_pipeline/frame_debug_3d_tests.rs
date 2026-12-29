@@ -7,6 +7,9 @@ use me_gpu::{GpuDeviceConfig, OffscreenCaptureTarget};
 mod particles_3d;
 #[path = "directional_opaque_depth_tests.rs"]
 mod directional_opaque_depth;
+#[cfg(feature = "surface-shader")]
+#[path = "surface_shader_tests.rs"]
+mod surface_shader;
 
 #[path = "point_shadow_depth_tests.rs"]
 mod point_shadow_depth;

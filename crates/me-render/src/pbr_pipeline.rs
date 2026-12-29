@@ -21,6 +21,10 @@ mod skinning;
 #[cfg(feature = "assets")]
 mod model_material;
 #[cfg(feature = "assets")]
+mod model_sections;
+#[cfg(feature = "assets")]
+pub use model_sections::PreviewModelSections;
+#[cfg(feature = "assets")]
 pub use model_material::MODEL_SOURCE_ALBEDO;
 #[cfg(not(feature = "assets"))]
 pub const MODEL_SOURCE_ALBEDO: u32 = (1 << 24) - 1;
@@ -82,6 +86,7 @@ struct ForwardBgKey {
     orm: wgpu::TextureView,
     emissive: wgpu::TextureView,
     env_hdr: wgpu::TextureView,
+    reflection_probe: wgpu::TextureView,
     env_sampler: wgpu::Sampler,
     local_shadow_array_view: wgpu::TextureView,
     skin_palette: wgpu::Buffer,
@@ -237,6 +242,7 @@ impl PbrBindGroupCache {
         orm: &wgpu::TextureView,
         emissive: &wgpu::TextureView,
         env_hdr: &wgpu::TextureView,
+        reflection_probe: &wgpu::TextureView,
         env_sampler: &wgpu::Sampler,
         local_shadow_array_view: &wgpu::TextureView,
         skin_palette: &wgpu::Buffer,
@@ -253,6 +259,7 @@ impl PbrBindGroupCache {
                 && &k.orm == orm
                 && &k.emissive == emissive
                 && &k.env_hdr == env_hdr
+                && &k.reflection_probe == reflection_probe
                 && &k.env_sampler == env_sampler
                 && &k.local_shadow_array_view == local_shadow_array_view
                 && &k.skin_palette == skin_palette
@@ -278,6 +285,7 @@ impl PbrBindGroupCache {
                 wgpu::BindGroupEntry { binding: 11, resource: wgpu::BindingResource::Sampler(env_sampler) },
                 wgpu::BindGroupEntry { binding: 12, resource: wgpu::BindingResource::TextureView(local_shadow_array_view) },
                 wgpu::BindGroupEntry { binding: 13, resource: skin_palette.as_entire_binding() },
+                wgpu::BindGroupEntry { binding: 14, resource: wgpu::BindingResource::TextureView(reflection_probe) },
             ],
         });
         let key = ForwardBgKey {
@@ -292,6 +300,7 @@ impl PbrBindGroupCache {
             orm: orm.clone(),
             emissive: emissive.clone(),
             env_hdr: env_hdr.clone(),
+            reflection_probe: reflection_probe.clone(),
             env_sampler: env_sampler.clone(),
             local_shadow_array_view: local_shadow_array_view.clone(),
             skin_palette: skin_palette.clone(),
@@ -483,6 +492,8 @@ impl PbrBindGroupCache {
 /// Complete scene renderer executing Shadow -> HDR Forward+ PBR (Opaque + Glass) -> Depth SSAO
 /// -> 5-Mip Dual-Kawase Bloom -> AgX ToneMap via `RenderGraph`.
 pub struct SceneRenderer {
+    pub(crate) reflection_probe: Option<crate::reflection_probe::ResidentReflectionProbe>,
+    pub(crate) reflection_probe_scene: Option<std::path::PathBuf>,
     pub(crate) gpu: Arc<GpuDevice>,
     pub(crate) frame_debug_resources: Arc<()>,
     pub(crate) frame_2d: Frame2d,
@@ -491,7 +502,7 @@ pub struct SceneRenderer {
     pipelines: Option<Arc<SharedPipelines>>,
     pipeline_format: wgpu::TextureFormat,
     textures: MaterialTextureBank,
-    environment_revision: u64,
+    pub(crate) environment_revision: u64,
     material_sampler_off: OnceLock<wgpu::Sampler>,
     material_sampler_8x: OnceLock<wgpu::Sampler>,
     material_layers: Arc<()>,
@@ -626,6 +637,8 @@ impl SceneRenderer {
             pipelines: None,
             pipeline_format: output_format,
             textures,
+            reflection_probe: None,
+            reflection_probe_scene: None,
             environment_revision,
             material_sampler_off: OnceLock::new(),
             material_sampler_8x: OnceLock::new(),
@@ -777,6 +790,8 @@ impl SceneRenderer {
     /// Reject unresolved layers and the model-source marker (an indirect binding).
     pub fn static_preview_resources(&self, mesh: u32, layers: [f32; 4]) -> Option<[u64; 2]> {
         let allocation = self.meshes.get(mesh as usize)?;
+        #[cfg(feature = "assets")]
+        if self.model_materials.sections.contains_key(&mesh) { return None; }
         #[cfg(all(feature = "anim", feature = "assets"))]
         let is_skinned = self.mesh_skin_joint_count(mesh).is_some();
         #[cfg(not(all(feature = "anim", feature = "assets")))]

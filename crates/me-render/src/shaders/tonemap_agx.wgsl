@@ -20,6 +20,7 @@ struct FrameGlobals {
     csm_splits: vec4<f32>,
     cam_forward: vec4<f32>,
     directional_shadow: vec4<f32>,
+    reflection_probe: vec4<f32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;
@@ -217,6 +218,7 @@ fn fs_tonemap(in: VsOut) -> @location(0) vec4<f32> {
         col = mix(col, globals.fog_color.rgb, sky_fog);
     }
 
+    if ((globals.params.w & 8u) != 0u) { return vec4<f32>(max(col, vec3<f32>(0.0)), 1.0); }
     let bloom_i = globals.env_post.y;
     var bloom = vec3<f32>(0.0);
     if (bloom_i > 0.001) {

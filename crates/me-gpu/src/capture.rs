@@ -24,13 +24,21 @@ impl OffscreenCaptureTarget {
     }
 
     pub fn try_new(gpu: &GpuDevice, width: u32, height: u32) -> Result<Self, GpuError> {
+        Self::with_format(gpu, width, height, wgpu::TextureFormat::Rgba8UnormSrgb)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn try_new_hdr(gpu: &GpuDevice, width: u32, height: u32) -> Result<Self, GpuError> {
+        Self::with_format(gpu, width, height, wgpu::TextureFormat::Rgba16Float)
+    }
+
+    fn with_format(gpu: &GpuDevice, width: u32, height: u32, format: wgpu::TextureFormat) -> Result<Self, GpuError> {
         let limits = gpu.device.limits();
-        let padded_bytes_per_row = width.checked_mul(4).and_then(|row| row.checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
+        let padded_bytes_per_row = width.checked_mul(texel_bytes(format)).and_then(|row| row.checked_next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT));
         let Some(padded_bytes_per_row) = padded_bytes_per_row.filter(|&row| width != 0 && height != 0
             && width.max(height) <= limits.max_texture_dimension_2d && u64::from(row) * u64::from(height) <= limits.max_buffer_size) else {
             return Err(GpuError::Readback(format!("offscreen target {width}×{height} exceeds device limits")));
         };
-        let format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let texture = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-gpu-capture-target"), size: extent(width, height), mip_level_count: 1, sample_count: 1,
             dimension: wgpu::TextureDimension::D2, format,
@@ -43,6 +51,18 @@ impl OffscreenCaptureTarget {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub fn readback_rgba8(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
+        if self.format != wgpu::TextureFormat::Rgba8UnormSrgb { return Err(readback_error("expected RGBA8 capture")); }
+        self.readback(gpu)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn readback_rgba16f(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
+        if self.format != wgpu::TextureFormat::Rgba16Float { return Err(readback_error("expected RGBA16F capture")); }
+        self.readback(gpu)
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn readback(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
         let (buffer, completion) = self.copy_and_map(gpu);
         gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(readback_error)?;
         pollster::block_on(completion).map_err(readback_error)?.map_err(readback_error)?;
@@ -51,6 +71,7 @@ impl OffscreenCaptureTarget {
 
     /// Returns row-major RGBA8. Every request owns its staging buffer, including when canceled.
     pub async fn readback_rgba8_async(&self, gpu: &GpuDevice) -> Result<Vec<u8>, GpuError> {
+        if self.format != wgpu::TextureFormat::Rgba8UnormSrgb { return Err(readback_error("expected RGBA8 capture")); }
         let (buffer, completion) = self.copy_and_map(gpu);
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -70,7 +91,7 @@ impl OffscreenCaptureTarget {
     }
 
     fn unpack(&self, buffer: &wgpu::Buffer) -> Result<Vec<u8>, GpuError> {
-        unpack_texture(buffer, self.width, self.padded_bytes_per_row)
+        unpack_texture(buffer, self.width * texel_bytes(self.format), self.padded_bytes_per_row)
     }
 }
 
@@ -90,15 +111,16 @@ fn copy_texture_and_map(gpu: &GpuDevice, texture: &wgpu::Texture, width: u32, he
     (buffer, complete)
 }
 
-fn unpack_texture(buffer: &wgpu::Buffer, width: u32, padded_bytes_per_row: u32) -> Result<Vec<u8>, GpuError> {
+fn unpack_texture(buffer: &wgpu::Buffer, row_bytes: u32, padded_bytes_per_row: u32) -> Result<Vec<u8>, GpuError> {
     let mapped = buffer.slice(..).get_mapped_range().map_err(readback_error)?;
-    let rgba = tight_rgba8(&mapped, width as usize * 4, padded_bytes_per_row as usize);
+    let rgba = tight_rgba8(&mapped, row_bytes as usize, padded_bytes_per_row as usize);
     drop(mapped);
     buffer.unmap();
     Ok(rgba)
 }
 
 fn extent(width: u32, height: u32) -> wgpu::Extent3d { wgpu::Extent3d { width, height, depth_or_array_layers: 1 } }
+fn texel_bytes(format: wgpu::TextureFormat) -> u32 { if format == wgpu::TextureFormat::Rgba16Float { 8 } else { 4 } }
 fn readback_error(error: impl std::fmt::Debug) -> GpuError { GpuError::Readback(format!("{error:?}")) }
 
 fn tight_rgba8(mapped: &[u8], row_bytes: usize, stride: usize) -> Vec<u8> {

@@ -90,7 +90,7 @@ fn skin3d_importer_samples_each_duplicate_clip_name_by_source_index() {
         click(&tree, &mut input, &mut state, &mut app, &format!("GlbClipRow_{row}"), 0.5);
         click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.5);
         let mut scene = ExtractedScene::material_preview(None, 1.0);
-        apply_preview_palette(&state, &mut scene);
+        apply_preview_model(&state, &mut scene);
         let x = scene.skin_matrices[1].cols[3][0];
         assert!((x - expected).abs() < 1e-4, "Move[{row}] x={x}, expected {expected}");
     }
@@ -863,7 +863,7 @@ fn skin3d_playback_labels_and_signed_speed_edit_once_and_cancel_on_target_change
     let tree = inspector(&app, &state, 320.0, 720.0);
     click(&tree, &mut input, &mut state, &mut app, "Slider_GlbPrevTime", 0.75);
     let mut scene = ExtractedScene::material_preview(None, 1.0);
-    apply_preview_palette(&state, &mut scene);
+    apply_preview_model(&state, &mut scene);
     assert!((scene.skin_matrices[1].cols[3][0] - 0.75).abs() < 1e-4);
     assert_eq!(sampled(&app), 0.0);
     assert_eq!(history(&app), before);

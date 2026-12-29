@@ -137,12 +137,14 @@ impl SceneRenderer {
     /// Prepare this viewport's camera and selected submissions using the current resident meshes.
     pub fn build_lod_view_plan(&self, scene: &ExtractedScene, size: [u32; 2], preview: Option<LodScenePreviewOverride>) -> LodViewPlan {
         let resources = LodPlanResources { generation: Arc::clone(&self.frame_debug_resources), mesh_slots: self.meshes.len() };
-        plan_view(scene, size, self.gpu.device.limits().max_texture_dimension_2d, resources, preview, |id| {
+        plan_view(scene, size, self.gpu.device.limits().max_texture_dimension_2d, resources, preview, |draw| {
+            let id = draw.mesh_id;
             let valid = self.meshes.get(id as usize).is_some_and(|mesh| mesh.vertex_count > 0 && mesh.index_count >= 3);
+            if !valid { return Some(crate::LodMemberIssueKind::MeshUnavailable); }
             #[cfg(all(feature = "anim", feature = "assets"))]
-            { valid && self.mesh_skin_joint_count(id).is_none() }
+            { crate::lod_group::lod_skin_issue(scene, draw, self.mesh_skin_joint_count(id)) }
             #[cfg(not(all(feature = "anim", feature = "assets")))]
-            { valid }
+            { None }
         }, |id| self.lod_mesh_identity(id))
     }
 
@@ -162,7 +164,13 @@ impl SceneRenderer {
             return Ok(None);
         }
         let auto_plan = (plan.is_none() && !scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
-        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug))
+        Ok(self.encode_urp(scene, target, plan.or(auto_plan.as_ref()), debug, false))
+    }
+
+    #[cfg(all(feature = "env-ibl", feature = "ron-format", not(target_arch = "wasm32")))]
+    pub(crate) fn render_urp_probe(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>) {
+        let plan = (!scene.lod_groups.is_empty()).then(|| self.build_lod_view_plan(scene, target.size, None));
+        self.encode_urp(scene, target, plan.as_ref(), None, true);
     }
 
     fn lod_mesh_identity(&self, id: u32) -> LodMeshIdentity {
@@ -192,7 +200,7 @@ impl SceneRenderer {
         LodMeshIdentity(hash)
     }
 
-    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>)
+    fn encode_urp(&mut self, scene: &ExtractedScene, target: FrameTarget<'_>, plan: Option<&LodViewPlan>, mut debug: Option<&mut dyn FrameDebug3d>, linear_capture: bool)
         -> Option<crate::GeometryFrameStats>
     {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
@@ -203,10 +211,15 @@ impl SceneRenderer {
         let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
+        let reflection_probe = self.reflection_probe.as_ref().filter(|_| !linear_capture);
         let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor || !scene.env.background_enabled;
         let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let depth_view = scene.debug_mode == crate::DebugViewMode::Depth;
         let unfiltered_debug = overdraw || depth_view;
+        #[cfg(feature = "surface-shader")]
+        let mut surface_view = scene.surface_shaders.as_deref()
+            .filter(|_| !unfiltered_debug && scene.debug_mode != crate::DebugViewMode::Wireframe)
+            .map(|assignments| pipelines.forward.surfaces.view(assignments));
         let draws = plan.map_or_else(|| &scene.draws[..scene.draws.len().min(MAX_DRAWS)], LodViewPlan::draws);
         let draw_count = draws.len();
         // Keep a sampleable clear depth for the shared bindings and Frame Debugger.
@@ -244,7 +257,7 @@ impl SceneRenderer {
 
         let view_proj_mat = plan.map_or_else(|| scene.frame_projection([width, height], None).view_proj(), |plan| plan.view_proj);
         #[cfg(feature = "vfx")]
-        let particles = if unfiltered_debug { None } else {
+        let particles = if unfiltered_debug || linear_capture { None } else {
             ParticleSubmission3D::prepare(&scene.particle_draws_3d, camera, view_proj_mat, &self.gpu,
                 msaa_samples, &mut self.particle_pipelines_3d, &mut self.frame_2d.textures)
         };
@@ -306,7 +319,7 @@ impl SceneRenderer {
                 gpu_lights.len() as u32,
                 scene.debug_mode as u32,
                 urp.tonemap_mode as u32,
-                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1) | (u32::from(!env.tone_mapping) << 2),
+                u32::from(output_format.is_srgb()) | (u32::from(msaa_4x) << 1) | (u32::from(!env.tone_mapping) << 2) | (u32::from(linear_capture) << 3),
             ],
             urp_params: [
                 urp.texture_mip_bias.clamp(-1.5, 1.0),
@@ -340,6 +353,7 @@ impl SceneRenderer {
                 dir_light.shadow_normal_bias.unwrap_or(-1.0),
                 dir_light.shadow_distance.unwrap_or(0.0),
             ],
+            reflection_probe: reflection_probe.map_or([0.0; 4], |resident| Vec3::from(resident.probe.position).extend(resident.probe.radius).to_array()),
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -362,23 +376,39 @@ impl SceneRenderer {
         let hidden = (scene.debug_mode == crate::DebugViewMode::Lit && !individual_draws).then(|| {
             super::dynamic_occlusion::hidden_draws(draws, &self.mesh_meta, plan, camera.view, view_proj_mat, [width, height])
         });
+        #[cfg(feature = "assets")]
+        let (mut remaining_sections, texture_generation) = (MAX_DRAWS, self.project_texture_generation());
         for (draw_index, d) in draws.iter().enumerate() {
+            #[cfg(feature = "assets")]
+            if remaining_sections == 0 { break; }
             #[cfg(all(feature = "anim", feature = "assets"))]
             let (skin_info, skin_mesh) = self.skin_meshes.resolve(d, &scene.skin_matrices, &mut self.skin_palette);
             #[cfg(not(all(feature = "anim", feature = "assets")))]
             let (skin_info, skin_mesh): ([u32; 4], Option<me_gpu::resources::SkinMeshAllocation>) = ([0; 4], None);
-            if let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) {
-                let lod = plan.and_then(|plan| plan.draw_source(d.entity));
-                #[cfg(all(feature = "anim", feature = "assets"))]
-                let animated = d.skin.is_some() || skin_mesh.is_some();
-                #[cfg(not(all(feature = "anim", feature = "assets")))]
-                let animated = skin_mesh.is_some();
-                let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
-                let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
-                    && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
-                let cast_shadows = d.render_flags[2].round() as u8;
+            let Some(&mesh) = mesh_slots.get(d.mesh_id as usize) else { continue; };
+            let lod = plan.and_then(|plan| plan.draw_source(d.entity));
+            #[cfg(all(feature = "anim", feature = "assets"))]
+            let animated = d.skin.is_some() || skin_mesh.is_some();
+            #[cfg(not(all(feature = "anim", feature = "assets")))]
+            let animated = skin_mesh.is_some();
+            let bounds = Bounds::for_draw(self.pick_meshes.get(d.mesh_id as usize), d.model, animated);
+            let color_visible = lod.map_or_else(|| frustum.intersects(bounds), |(_, visible)| visible)
+                && !hidden.as_ref().is_some_and(|mask| mask.get(draw_index) == Some(&true));
+            let cast_shadows = d.render_flags[2].round() as u8;
+            culled_meshes += usize::from(!color_visible && cast_shadows != 3);
+            let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
+                vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
+            });
+            let mut caster_mask = None;
+            #[cfg(feature = "assets")]
+            let sections = self.model_materials.draw_sections(d.mesh_id, texture_generation, scene.preview_model_sections.as_ref(), &mut remaining_sections);
+            #[cfg(not(feature = "assets"))]
+            let sections = std::iter::once(());
+            for _section in sections {
+                #[cfg(feature = "assets")]
+                let (d, (mesh, wire)) = _section.map_or((*d, (mesh, wire)), |section| (section.draw(*d), section.meshes(mesh, wire)));
                 let transparent = d.is_transparent();
-                let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else {
+                let shadow_mask = if cast_shadows == 0 || transparent || shadow_views == 0 { 0 } else { *caster_mask.get_or_insert_with(|| {
                     // Only the resolved GPU pose can bound a caster. Draw-by-draw captures retain all skin submissions.
                     #[cfg(all(feature = "anim", feature = "assets"))]
                     let shadow_bounds = if skin_mesh.is_some() && !individual_draws {
@@ -391,15 +421,11 @@ impl SceneRenderer {
                     let mask = self.shadow_masks.mask(draw_index, shadow_bounds);
                     culled_shadow_instances += (shadow_views - mask.count_ones()) as usize;
                     mask
-                };
-                culled_meshes += usize::from(!color_visible && cast_shadows != 3);
+                }) };
                 // Only captured draws need stable source slots. Keep off-camera casters in the shared buffer.
                 if !individual_draws && shadow_mask == 0 && (!color_visible || cast_shadows == 3 || (depth_view && transparent)) {
                     continue;
                 }
-                let wire = self.wire_meshes.get(d.mesh_id as usize).copied().unwrap_or(MeshAllocation {
-                    vertex_offset_bytes: 0, vertex_count: 0, index_offset_bytes: 0, index_count: 0,
-                });
                 let mut mr_model = d.metallic_roughness_model;
                 #[cfg(feature = "assets")]
                 { mr_model[3] = self.model_materials.resolve(d.mesh_id, mr_model[3]); }
@@ -418,7 +444,12 @@ impl SceneRenderer {
                 let geometry_source = geometry_evidence.then(|| GeometrySourceEvidence {
                     renderer_stable_id: lod.map(|(source, _)| source.member_stable_id).or(d.stable_id),
                     mesh_identity: lod.map_or_else(|| self.lod_mesh_identity(d.mesh_id), |(source, _)| source.mesh_identity).0,
-                    index_sha256: self.mesh_index_fingerprints[d.mesh_id as usize],
+                    index_sha256: {
+                        let fingerprint = self.mesh_index_fingerprints[d.mesh_id as usize];
+                        #[cfg(feature = "assets")]
+                        let fingerprint = _section.map_or(fingerprint, |section| section.fingerprint);
+                        fingerprint
+                    },
                     color_decision: match (color_visible, cast_shadows, scene.debug_mode) {
                         (false, _, _) => GeometryColorDecision::OutsideFrustum,
                         (_, 3, _) => GeometryColorDecision::ShadowsOnly,
@@ -431,6 +462,20 @@ impl SceneRenderer {
                     obj_idx,
                     entity: d.entity,
                     mesh_id: d.mesh_id,
+                    surface_pipeline: {
+                        #[cfg(feature = "surface-shader")]
+                        {
+                            surface_view.as_mut().filter(|_| color_visible && cast_shadows != 3).and_then(|view| {
+                                use crate::pbr_resources::ForwardMode;
+                                let mode = if transparent { ForwardMode::Transparent } else {
+                                    ForwardMode::opaque(d.tex_extra[3] > 0.5, msaa_4x && d.tex_extra[2] > 0.001)
+                                };
+                                view.packet(&self.gpu, &pipelines.forward, d.entity, msaa_4x, mode, skin_mesh.is_some())
+                            })
+                        }
+                        #[cfg(not(feature = "surface-shader"))]
+                        { None }
+                    },
                     texture_layers: if individual_draws {
                         [mr_model[3], d.emissive[3], d.tex_extra[0], d.tex_extra[1]].map(|layer| layer.round() as u32)
                     } else { [0; 4] },
@@ -444,10 +489,14 @@ impl SceneRenderer {
                     alpha_cutout: d.tex_extra[2] > 0.001,
                     transparent,
                     instanceable: {
+                        #[cfg(feature = "assets")]
+                        let single_section = _section.is_none();
+                        #[cfg(not(feature = "assets"))]
+                        let single_section = true;
                         #[cfg(all(feature = "anim", feature = "assets"))]
-                        { !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent }
+                        { single_section && !individual_draws && d.skin.is_none() && skin_mesh.is_none() && !transparent }
                         #[cfg(not(all(feature = "anim", feature = "assets")))]
-                        { !individual_draws && skin_mesh.is_none() && !transparent }
+                        { single_section && !individual_draws && skin_mesh.is_none() && !transparent }
                     },
                     color_visible,
                     lod_source: lod.map(|(source, _)| source),
@@ -456,6 +505,10 @@ impl SceneRenderer {
                 });
             }
         }
+        #[cfg(feature = "surface-shader")]
+        let surface_pipelines = surface_view.map(|view| view.into_pipelines()).unwrap_or_default();
+        #[cfg(not(feature = "surface-shader"))]
+        let surface_pipelines = Vec::new();
         #[cfg(all(feature = "anim", feature = "assets"))]
         {
             self.skin_meshes.finish_view(preview);
@@ -475,6 +528,7 @@ impl SceneRenderer {
             orm: self.textures.orm_view.clone(),
             emissive: self.textures.emissive_view.clone(),
             env_hdr: self.textures.env_hdr_view.clone(),
+            reflection_probe: reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view).clone(),
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         // A sun-only viewport does not import or write any persistent local layer.
@@ -549,11 +603,11 @@ impl SceneRenderer {
             graph.label_resource(id, "bloom_mip0");
             id
         };
-        let ldr_id = graph.create_transient(tex_desc(
+        let out_id = graph.import_external(tex_desc(width, height, output_format, target_view.texture().usage()));
+        let ldr_id = if linear_capture { out_id } else { graph.create_transient(tex_desc(
             width, height, wgpu::TextureFormat::Rgba16Float,
             color_usage,
-        ));
-        let out_id = graph.import_external(tex_desc(width, height, output_format, target_view.texture().usage()));
+        )) };
         for (id, label) in [
             (shadow_id, "shadow_csm_depth"), (depth_id, "main_depth"), (hdr_id, "hdr_color"),
             (ssao_raw_id, "ssao_raw"), (ssao_id, "ssao_blurred"),
@@ -637,6 +691,7 @@ impl SceneRenderer {
         graph.add_pass(
             Box::new(ForwardPbrPassNode {
                 indirect: indirect.clone(),
+                surface_pipelines,
                 pipelines: Arc::clone(&pipelines),
                 bind_group_cache: Arc::clone(&self.bind_group_cache),
                 views: views.clone(),
@@ -739,16 +794,18 @@ impl SceneRenderer {
             }),
             &tonemap_access,
         );
-        graph.add_pass(
-            Box::new(PostResolvePassNode {
-                pipelines: Arc::clone(&pipelines),
-                bind_group_cache: Arc::clone(&self.bind_group_cache),
-                ldr_id,
-                out_id,
-                output_format,
-            }),
-            &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
-        );
+        if !linear_capture {
+            graph.add_pass(
+                Box::new(PostResolvePassNode {
+                    pipelines: Arc::clone(&pipelines),
+                    bind_group_cache: Arc::clone(&self.bind_group_cache),
+                    ldr_id,
+                    out_id,
+                    output_format,
+                }),
+                &[PassAccess::Read(ldr_id), PassAccess::Write(out_id)],
+            );
+        }
         graph.mark_output(out_id);
 
         let compiled = graph.compile().expect("valid PBR RenderGraph");

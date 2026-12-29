@@ -3,7 +3,7 @@ use crate::record_keys::{assign_document_ids_reserving, record_id};
 use bevy_ecs::prelude::*;
 use me_base::{Affine3A, Vec3};
 use me_ecs::{LocalTransform, ParentEntity};
-use me_render::{LodGroup, LodMemberRef, MeshRenderer, SkinnedMesh3D};
+use me_render::{LodGroup, LodMemberRef, MeshRenderer};
 use std::collections::HashSet;
 
 impl TransactionBatch {
@@ -25,7 +25,6 @@ pub fn valid_lod_thresholds(group: &LodGroup) -> bool {
 
 fn member_transform(world: &World, owner: Entity, member: Entity) -> Result<Affine3A, &'static str> {
     if member == owner { return Err("Requires a strict descendant"); }
-    if world.get::<SkinnedMesh3D>(member).is_some() { return Err("Skinned mesh is unsupported"); }
     if world.get::<MeshRenderer>(member).is_none() { return Err("Missing Mesh Renderer"); }
     let mut relative = Affine3A::IDENTITY;
     let mut visited = HashSet::new();

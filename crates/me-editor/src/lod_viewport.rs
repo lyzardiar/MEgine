@@ -215,7 +215,7 @@ fn member_issue(kind: LodMemberIssueKind) -> &'static str {
         Missing => "member missing",
         NotStrictDescendant => "member outside group",
         OwnedByNearerGroup => "member owned by nearer group",
-        SkinnedMesh => "member uses skinned mesh",
+        SkinUnavailable => "skin stream or pose unavailable",
         Duplicate => "member duplicated",
         MissingMeshRenderer => "MeshRenderer missing",
         MissingWorldTransform => "world transform missing",

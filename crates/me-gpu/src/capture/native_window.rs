@@ -108,7 +108,7 @@ fn readback(gpu: &GpuDevice, texture: &wgpu::Texture) -> Result<Vec<u8>, GpuErro
     let (buffer, completion) = copy_texture_and_map(gpu, texture, width, height, stride);
     gpu.device.poll(wgpu::PollType::wait_indefinitely()).map_err(readback_error)?;
     pollster::block_on(completion).map_err(readback_error)?.map_err(readback_error)?;
-    let mut rgba = unpack_texture(&buffer, width, stride)?;
+    let mut rgba = unpack_texture(&buffer, width * 4, stride)?;
     if matches!(texture.format(), wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb) {
         for pixel in rgba.chunks_exact_mut(4) { pixel.swap(0, 2); }
     }

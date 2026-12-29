@@ -108,6 +108,10 @@ impl ExtractedScene {
             lighting_2d: ExtractedLighting2D::default(),
             #[cfg(feature = "anim")]
             skin_matrices: vec![SkinMatrixGpu::IDENTITY],
+            #[cfg(feature = "assets")]
+            preview_model_sections: None,
+            #[cfg(feature = "surface-shader")]
+            surface_shaders: None,
             lod_groups: Default::default(),
             draws: vec![ExtractedMeshDraw {
                 entity: Entity::PLACEHOLDER,

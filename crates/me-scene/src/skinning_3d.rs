@@ -471,15 +471,18 @@ impl Assets {
             }
             renderer.upload_named_mesh(name, Some(path), &cooked.mesh).map_or((UNRESOLVED_MESH, true), |id| (id, false))
         });
-        if id != UNRESOLVED_MESH && world.get::<MeshRenderer>(entity).is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
+        let material_warning = if id == UNRESOLVED_MESH { None }
+        else if !cooked.sections.is_empty() {
+            renderer.bind_model_sections(id, cooked).err()
+        } else if world.get::<MeshRenderer>(entity).is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
             let result = renderer.bind_model_albedo(id, cooked.material.albedo.as_ref());
-            let reason = result.err().or_else(|| cooked.material.albedo.is_none().then(|| {
+            result.err().or_else(|| cooked.material.albedo.is_none().then(|| {
                 cooked.material.notes.first().map(String::as_str).unwrap_or("This model no longer supplies a base map. Using its color factor.")
-            }));
-            if let Some(reason) = reason && !skinning_issues(world, entity).iter().any(|issue| issue.code == "ModelAlbedoUnavailable") {
-                let stable_id = crate::record_keys::record_id(world, entity);
-                world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "ModelAlbedoUnavailable", reason, false);
-            }
+            }))
+        } else { None };
+        if let Some(reason) = material_warning && !skinning_issues(world, entity).iter().any(|issue| issue.code == "ModelAlbedoUnavailable") {
+            let stable_id = crate::record_keys::record_id(world, entity);
+            world.get_mut::<Assembly>(entity).unwrap().issue(stable_id, "ModelAlbedoUnavailable", reason, false);
         }
         if failed && !skinning_issues(world, entity).iter().any(|issue| issue.code == "MeshUploadFailed") {
             let stable_id = crate::record_keys::record_id(world, entity);

@@ -1,9 +1,9 @@
-//! Authored static mesh LOD and camera-local selection for URP.
+//! Authored mesh LOD and camera-local selection for URP.
 
 use crate::extract::{CameraProjection, ExtractedCamera, ExtractedMeshDraw, MeshRenderer};
 use crate::pbr_resources::MAX_DRAWS;
 #[cfg(all(feature = "anim", feature = "assets"))]
-use crate::SkinnedMesh3D;
+use crate::skinning_3d::SkinPaletteStatus;
 use crate::FrameCamera;
 use glam::DVec3;
 use me_base::Mat4;
@@ -62,7 +62,7 @@ pub enum LodMemberIssueKind {
     Missing,
     NotStrictDescendant,
     OwnedByNearerGroup,
-    SkinnedMesh,
+    SkinUnavailable,
     Duplicate,
     MissingMeshRenderer,
     MissingWorldTransform,
@@ -243,9 +243,6 @@ struct MemberCandidate {
 pub(crate) struct LodQueries<'w, 's> {
     groups: Query<'w, 's, (Entity, &'static LodGroup, Option<&'static WorldTransform>, Option<&'static SceneRecordId>)>,
     nodes: Query<'w, 's, (Option<&'static ParentEntity>, Option<&'static SceneRecordId>)>,
-    #[cfg(all(feature = "anim", feature = "assets"))]
-    renderers: Query<'w, 's, (Option<&'static MeshRenderer>, Option<&'static WorldTransform>, Option<&'static SkinnedMesh3D>)>,
-    #[cfg(not(all(feature = "anim", feature = "assets")))]
     renderers: Query<'w, 's, (Option<&'static MeshRenderer>, Option<&'static WorldTransform>)>,
 }
 
@@ -278,11 +275,6 @@ impl LodQueries<'_, '_> {
         if entity == group { return Err(NotStrictDescendant); }
         self.validate_ancestry(entity, group)?;
         if self.groups.contains(entity) { return Err(OwnedByNearerGroup); }
-        #[cfg(all(feature = "anim", feature = "assets"))]
-        let (renderer, transform, skin) = self.renderers.get(entity).map_err(|_| Missing)?;
-        #[cfg(all(feature = "anim", feature = "assets"))]
-        if skin.is_some() { return Err(SkinnedMesh); }
-        #[cfg(not(all(feature = "anim", feature = "assets")))]
         let (renderer, transform) = self.renderers.get(entity).map_err(|_| Missing)?;
         if !owned.insert(entity) { return Err(Duplicate); }
         let renderer = renderer.ok_or(MissingMeshRenderer)?;
@@ -398,9 +390,19 @@ impl GroupCandidate {
     }
 }
 
+#[cfg(all(feature = "anim", feature = "assets"))]
+pub(crate) fn lod_skin_issue(scene: &crate::ExtractedScene, draw: &ExtractedMeshDraw, joint_count: Option<u16>) -> Option<LodMemberIssueKind> {
+    match (draw.skin, joint_count) {
+        (None, None) => None,
+        (Some(skin), Some(_)) if skin.status() == SkinPaletteStatus::Disabled => None,
+        (Some(skin), Some(joints)) if skin.draw_palette(&scene.skin_matrices, Some(joints)).is_ok_and(|palette| palette.len() == usize::from(joints)) => None,
+        _ => Some(LodMemberIssueKind::SkinUnavailable),
+    }
+}
+
 pub(crate) fn plan_view(
     scene: &crate::ExtractedScene, size: [u32; 2], max_texture_side: u32, resources: LodPlanResources,
-    preview: Option<LodScenePreviewOverride>, mesh_ready: impl Fn(u32) -> bool, mesh_identity: impl Fn(u32) -> LodMeshIdentity,
+    preview: Option<LodScenePreviewOverride>, mesh_issue: impl Fn(&ExtractedMeshDraw) -> Option<LodMemberIssueKind>, mesh_identity: impl Fn(u32) -> LodMeshIdentity,
 ) -> LodViewPlan {
     let mut camera = scene.camera;
     if !scene.lod_groups.is_empty() && !size.contains(&0) && camera.projection == CameraProjection::Perspective
@@ -417,14 +419,21 @@ pub(crate) fn plan_view(
     let candidates: HashMap<_, _> = if scene.lod_groups.is_empty() { HashMap::new() }
         else { scene.draws.iter().filter(|draw| scene.lod_groups.owns(draw.entity)).map(|draw| (draw.entity, draw)).collect() };
     for group in &scene.lod_groups.groups {
-        let selection = group.select(size, frame_camera, projection, preview, |entity| {
+        let mut selection = group.select(size, frame_camera, projection, preview, |entity| {
             let Some(draw) = candidates.get(&entity) else { return Some(LodMemberIssueKind::FilteredByView); };
-            (!mesh_ready(draw.mesh_id)).then_some(LodMemberIssueKind::MeshUnavailable)
+            mesh_issue(draw)
         });
         if let Some(level) = selection.effective_level {
+            let sphere_visible = selection.color_visible.unwrap_or(true);
             for member in &group.levels[level].members {
                 let entity = member.state.expect("usable level owns every member");
-                selected.insert(entity, (plan.selections.len(), member.stable_id));
+                // A deformed mesh can extend past the authored reference sphere.
+                #[cfg(all(feature = "anim", feature = "assets"))]
+                let visible = sphere_visible || candidates[&entity].skin.is_some_and(|skin| skin.status() == SkinPaletteStatus::Skinned);
+                #[cfg(not(all(feature = "anim", feature = "assets")))]
+                let visible = sphere_visible;
+                if !sphere_visible && visible { selection.color_visible = Some(true); }
+                selected.insert(entity, (plan.selections.len(), member.stable_id, visible));
             }
         }
         plan.selections.push(selection);
@@ -433,14 +442,14 @@ pub(crate) fn plan_view(
 
     let mut identities = HashMap::new();
     for &draw in &scene.draws {
-        if let Some(&(index, member_stable_id)) = selected.get(&draw.entity) {
+        if let Some(&(index, member_stable_id, visible)) = selected.get(&draw.entity) {
             let selection = &plan.selections[index];
             let source = LodDrawSource {
                 group_stable_id: selection.group_stable_id, member_stable_id, requested_level: selection.requested_level,
                 effective_level: selection.effective_level.expect("selected member has an effective level"), coverage: selection.coverage,
                 mesh_identity: *identities.entry(draw.mesh_id).or_insert_with(|| mesh_identity(draw.mesh_id)),
             };
-            plan.sources.insert(draw.entity, (source, selection.color_visible.unwrap_or(true)));
+            plan.sources.insert(draw.entity, (source, visible));
         } else if scene.lod_groups.owns(draw.entity) {
             continue;
         }
@@ -491,7 +500,7 @@ mod tests {
 
     fn plan(scene: &ExtractedScene, size: [u32; 2], ready: [bool; 3], preview: Option<LodScenePreviewOverride>) -> LodViewPlan {
         plan_view(scene, size, 8192, LodPlanResources { generation: Arc::new(()), mesh_slots: 4 }, preview,
-            |id| ready[(id - 1) as usize], |id| LodMeshIdentity(u64::from(id) * 10))
+            |draw| (!ready[(draw.mesh_id - 1) as usize]).then_some(LodMemberIssueKind::MeshUnavailable), |id| LodMeshIdentity(u64::from(id) * 10))
     }
 
     #[test]
@@ -650,7 +659,9 @@ mod tests {
         let inactive = spawn(&mut world, 8);
         world.entity_mut(nested).insert(ParentEntity(root));
         world.entity_mut(nested_child).insert(ParentEntity(nested));
-        world.entity_mut(skinned).insert((ParentEntity(root), SkinnedMesh3D::default()));
+        world.entity_mut(skinned).insert(ParentEntity(root));
+        #[cfg(all(feature = "anim", feature = "assets"))]
+        world.entity_mut(skinned).insert(crate::SkinnedMesh3D::default());
         world.entity_mut(muted).insert((ParentEntity(root), MeshRenderer { enabled: false, ..Default::default() }));
         world.entity_mut(inactive).insert((ParentEntity(root), SceneActive(false)));
         world.entity_mut(child).insert(ParentEntity(root));
@@ -668,10 +679,11 @@ mod tests {
         let scene = ExtractedScene { camera: camera(CameraProjection::Perspective, 1.0), lod_groups, draws, ..Default::default() };
         let plan = plan(&scene, [400, 400], [true; 3], None);
         assert_eq!(plan.selection(root).unwrap().levels[1].member_issues.iter().map(|issue| issue.kind).collect::<Vec<_>>(),
-            [Duplicate, OwnedByNearerGroup, OwnedByNearerGroup, NotStrictDescendant, SkinnedMesh, NotStrictDescendant, Missing, Missing, Disabled, Inactive]);
-        assert_eq!(plan.draws().len(), 6);
+            [Duplicate, OwnedByNearerGroup, OwnedByNearerGroup, NotStrictDescendant, NotStrictDescendant, Missing, Missing, Disabled, Inactive]);
+        assert_eq!(plan.draws().len(), 5);
+        assert!(!plan.draws().iter().any(|draw| draw.entity == skinned));
         assert_eq!(plan.draw_source(child).unwrap().0.group_stable_id, Some(1));
         assert_eq!(plan.draw_source(nested_child).unwrap().0.group_stable_id, Some(2));
-        for ordinary in [root, nested, skinned, unrelated] { assert!(plan.draw_source(ordinary).is_none()); }
+        for ordinary in [root, nested, unrelated] { assert!(plan.draw_source(ordinary).is_none()); }
     }
 }

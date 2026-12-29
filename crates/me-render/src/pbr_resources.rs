@@ -51,6 +51,7 @@ pub(crate) struct FrameGlobals {
     pub(crate) csm_splits: [f32; 4],
     pub(crate) cam_forward: [f32; 4],
     pub(crate) directional_shadow: [f32; 4], // strength, depth bias, normal bias (m), authored range (m)
+    pub(crate) reflection_probe: [f32; 4], // center XYZ, radius in meters
 }
 
 #[repr(C, align(16))]
@@ -100,6 +101,10 @@ fn shadow_wgsl() -> String {
 }
 
 fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
+    pbr_forward_with_surface(backend, "fn me_surface_tint(uv: vec2<f32>) -> vec4<f32> { return vec4<f32>(1.0); }")
+}
+
+fn pbr_forward_with_surface(backend: wgpu::Backend, surface: &str) -> String {
     #[cfg(not(target_arch = "wasm32"))]
     let tail = match backend {
         wgpu::Backend::Vulkan | wgpu::Backend::Metal | wgpu::Backend::Dx12 => PBR_POINT_SHADOW_GATHER_WGSL,
@@ -110,12 +115,14 @@ fn pbr_forward_wgsl(backend: wgpu::Backend) -> String {
         let _ = backend;
         PBR_POINT_SHADOW_COMPARE_WGSL
     };
-    let mut wgsl = String::with_capacity(PBR_FORWARD_CORE_WGSL.len() + SKIN_PALETTE_WGSL.len() + tail.len() + 2);
+    let mut wgsl = String::with_capacity(PBR_FORWARD_CORE_WGSL.len() + SKIN_PALETTE_WGSL.len() + tail.len() + surface.len() + 3);
     wgsl.push_str(PBR_FORWARD_CORE_WGSL);
     wgsl.push('\n');
     wgsl.push_str(SKIN_PALETTE_WGSL);
     wgsl.push('\n');
     wgsl.push_str(tail);
+    wgsl.push('\n');
+    wgsl.push_str(surface);
     wgsl
 }
 
@@ -134,6 +141,20 @@ mod tests {
             Statement::Call { function, .. } => can_discard(module, &module.functions[*function].body),
             _ => false,
         })
+    }
+
+    #[cfg(feature = "surface-shader")]
+    #[test]
+    fn custom_surface_hook_validates_for_both_forward_backends() {
+        let program = me_asset::surface_shader::Program::compile(
+            "const RED = 0.7; @fragment fn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(RED, uv.x, 0.0, 0.0); }",
+        ).unwrap();
+        for backend in [wgpu::Backend::Vulkan, wgpu::Backend::Gl] {
+            let source = super::pbr_forward_with_surface(backend, program.hook());
+            let module = wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
+            Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
+                .unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
+        }
     }
 
     #[test]
