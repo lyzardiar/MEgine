@@ -41,6 +41,8 @@
 | 6　`07ddb9a7` 远端 | [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52575656211) 总体失败。5 项通过，macOS 26 在执行步骤前取消，无日志可查。[Android APK](https://github.com/lyzardiar/MEgine/actions/runs/52575656207) 和 [Safari WebGPU](https://github.com/lyzardiar/MEgine/actions/runs/52575656386) 通过。 | `ci/b6-07ddb9a7-summary.json` |
 | 7　`a2ef0351..b07d07ef` 3D 动画 | Windows 按测试名去重，动画 91、场景 71、导入器 86 项通过。Canvas 测试首轮假定 ECS 只有一个实体，退出 101。改为比较操作前后的数量，连同 Prefab 和 2D 覆盖层复测 9/9。旧写入器生成的 v89–91 文件补测 3/3，MSCENE98 和 MEBIN01 原件回读通过。其余命令退出 0。 | `gate/b7-batch-{anim,scene*,importer*}.log`、`../component-runtime/legacy-writers/` |
 | 7　`32a87d04` Animator | 编辑器去重 55 项通过，含单独执行的顶点池回滚。四组本地合计 303 通过，0 失败，0 忽略。Debug 构建和 5 次原生后台截图退出 0，覆盖 1600、873 两种宽度、两类树和事件侧栏。缺失状态退出 1，未生成图片。窄栏浮层遮挡部分卡片左缘。 | `gate/b7-batch-editor*.log`、`visual/b7-motion/runs/20261229-181816-354/`、`root/b7-receipt.json` |
+| 8　`3aaed46b..257bf47c` 工程工作流 | Windows 定向 82 通过、0 失败、0 忽略。LAN 脚本 7 项，四个槽持续有结果时，另一虚拟机的第五槽在下一帧收到回调。Editor 34 项，覆盖变体多选、旧菜单、源路径复用、移动和延迟删除。CLI 15 项。资产包初测 24 通过、1 失败，退出 101。将测试使用的临时目录转成规范路径后，资产包 26/26。最终命令均退出 0。 | `gate/b8-{script-tests,editor-*,cli-*,asset-tests*}.log`、`root/b8-receipt.json` |
+| 8　`257bf47c` 本地包 | Debug CLI 和隔离工程验收退出 0。运行 `node tmp/docs-artifacts/hub_32826711/production/root/b8-packages.mjs target/debug/me-cli.exe`，16 条命令符合预期。高版本依赖冲突时选用兼容版本，干净克隆、离线重建和回滚后 3 份资产与 3 份侧车逐字节相同。更新 1.0.0 → 1.3.0 后回滚，锁文件恢复一致。GUID 和版本冲突各退出 3，非法参数退出 2，未破坏已有文件。 | `root/b8-local-xmrKQ1/result.json`、`gate/b8-cli-build.log` |
 
 <a id="engine-roadmap"></a>
 
