@@ -17,7 +17,7 @@
 - [ ] **Hub 案例模板**　2D 版 Cavern Lantern 已通过 Windows 离线新建、Editor 打开、回放通关及原生导出，保留来源声明与元数据，见[批次 12](../testing-batches.md#production)。TPS 和 Nature 待核对分发许可并完成同项验收。
 - [ ] **受信任分发**　接入受信任的代码签名和时间戳服务，提供标准安装器。干净设备核验发布者、安装、升级、卸载及项目保留。私钥留在签名服务中。
 - [ ] **既有 2D 和音频规格**　逐项核对 RawImage、Canvas Tooltip、Canvas SafeArea、SpriteShape2D 和 Audio Mixer Low-Pass 的实现缺口。按各自规格补齐编辑、序列化、运行与导出回归。
-- [ ] **多层嵌套 Prefab**　验证嵌套引用、覆盖与还原、循环检测、重载和打包后实例一致性。
+- [x] **多层嵌套 Prefab**　普通 Prefab 支持最多 32 条嵌套边。[批次 15](../testing-batches.md#production) 已验证分层覆盖与还原、循环检测、重载、源码和 Windows 包实例一致性。变体仍限单层，不能参与嵌套。
 - [ ] **多轨 Timeline**　验证多轨编排、预览与运行时同步、跳转、停止复位和保存重载。
 - [ ] **wgpu 补丁回收**　按 `third_party/wgpu*` 差异追踪上游修复，逐项移除已合并补丁。在同一设备复测渲染正确性、Profiler 时间戳和帧耗。
 
