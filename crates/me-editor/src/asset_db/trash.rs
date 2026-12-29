@@ -57,6 +57,7 @@ pub(crate) fn dirty_under(state: &EditorState, target: &Path) -> bool {
             .as_ref()
             .is_some_and(|d| d.path.starts_with(target) && d.dirty())
         || state.font_import.dirty_under(target)
+        || crate::inspector_panel::data_asset::dirty_under(state, target)
         || crate::localization_table_ui::dirty_under(state, target)
         || crate::inspector_panel::tile_inspector_actions::draft(state).is_some_and(|d| d.dirty())
         || crate::rule_tile_actions::draft(state).is_some_and(|d| d.dirty())

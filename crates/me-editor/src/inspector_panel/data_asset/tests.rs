@@ -105,6 +105,9 @@ fn typed_data_inspector_keeps_its_draft_and_refuses_replaced_source_or_metadata(
     assert!(command("DataAssetFieldBool_0", &mut state, &mut app));
     let tree = layout(&state, &path, 200.0);
     state.selected_asset = Some(other.clone());
+    assert!(crate::asset_db::trash::dirty_under(&state, &path));
+    assert!(crate::asset_db::trash::dirty_under(&state, path.parent().unwrap()));
+    assert!(!crate::asset_db::trash::dirty_under(&state, &other));
     press(&mut state, &mut app, &tree, "DataAssetSave", 200.0);
     assert_eq!(fs::read(&other).unwrap(), CONTENT);
     assert!(state.script_ui.data_asset.drafts.contains_key(&path));
@@ -122,6 +125,7 @@ fn typed_data_inspector_keeps_its_draft_and_refuses_replaced_source_or_metadata(
     assert!(state.script_ui.data_asset.drafts.contains_key(&path));
     assert!(command("DataAssetReload", &mut state, &mut app));
     assert!(!state.script_ui.data_asset.drafts.contains_key(&path));
+    assert!(!crate::asset_db::trash::dirty_under(&state, &path));
 
     assert!(command("DataAssetFieldBool_0", &mut state, &mut app));
     let mut external_meta = fs::read(&meta).unwrap();

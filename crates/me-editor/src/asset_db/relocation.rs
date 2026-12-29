@@ -185,6 +185,7 @@ pub(super) fn move_asset(
             "The destination asset or its .meta already exists",
         ));
     }
+    creation::data_asset::validate_move(state, source, destination, folder)?;
     let recovery = Recovery::record(state, &receipt)?;
     move_pair(&receipt, recovery, rename_exclusive)?;
     update_paths(state, source, destination, folder);

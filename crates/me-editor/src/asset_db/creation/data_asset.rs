@@ -1,7 +1,7 @@
 //! Author and duplicate native typed project data through the paired Project publisher.
 
 use crate::{menu_engine::{MenuEntry, item_ex}, state::{AssetTypeFilter, EditorState, FocusPanel}};
-use me_asset::{AssetMeta, ImporterKind, project_data::{MAX_BYTES, typed::{self, DataAsset, DataKind}}};
+use me_asset::{AssetMeta, ImporterKind, project_data::{MAX_BYTES, MAX_PATH_BYTES, typed::{self, DataAsset, DataKind}}};
 use me_ui::icons::lucide as ic;
 use std::{fs, io::{Error, ErrorKind, Read, Result}, path::{Path, PathBuf}};
 
@@ -35,6 +35,60 @@ pub(in crate::asset_db) fn validate_rename(state: &EditorState, source: &Path, t
         }
     }
     Ok(())
+}
+
+fn project_relative(root: &Path, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root).ok()?;
+    let components = relative.iter().map(|part| part.to_str()).collect::<Option<Vec<_>>>()?;
+    Some(components.join("/"))
+}
+
+fn data_room(root: &Path, folder: &Path) -> usize {
+    let Some(path) = project_relative(root, folder) else { return 0; };
+    if !typed::is_typed_path(&format!("{path}/x{SUFFIX}")) { return 0; }
+    MAX_PATH_BYTES - path.len() - 1
+}
+
+fn validate_file_move(root: &Path, source: &Path, target: &Path) -> Result<()> {
+    let typed_path = |path| project_relative(root, path).is_some_and(|path| typed::is_typed_path(&path));
+    match (typed_path(source), typed_path(target)) {
+        (true, false) => Err(Error::other(format!("Data Asset must remain at a supported assets/Data path: {}", source.display()))),
+        (false, true) => Err(Error::other(format!("Moving {} would treat it as a Data Asset", source.display()))),
+        _ => Ok(()),
+    }
+}
+
+fn validate_folder_move(root: &Path, source: &Path, target: &Path) -> Result<()> {
+    // Equal budgets preserve classification for every descendant, including long paths.
+    if data_room(root, source) == data_room(root, target) { return Ok(()); }
+    let _folder = me_project::pin_plain_directory(source)?;
+    for entry in fs::read_dir(source)? {
+        let entry = entry?;
+        let path = entry.path();
+        let metadata = fs::symlink_metadata(&path)?;
+        if me_project::cache_paths::is_reparse_or_symlink(&metadata) { continue; }
+        let target = target.join(entry.file_name());
+        if metadata.is_dir() { validate_folder_move(root, &path, &target)?; }
+        else if metadata.is_file() { validate_file_move(root, &path, &target)?; }
+    }
+    Ok(())
+}
+
+pub(in crate::asset_db) fn validate_move(state: &EditorState, source: &Path, target: &Path, folder: bool) -> Result<()> {
+    if !native_mount(state) { return Ok(()); }
+    let touches_data = |path: &Path| path.strip_prefix(&state.assets_root).ok().and_then(|path| path.iter().next())
+        .is_some_and(|part| part.eq_ignore_ascii_case("Data"));
+    if !touches_data(source) && !touches_data(target) { return Ok(()); }
+    let root = state.project_root.as_path();
+    // Resolve existing Windows aliases while retaining the requested final name.
+    #[cfg(windows)]
+    let (actual_root, actual_source, actual_target) = (
+        root.canonicalize()?, source.canonicalize()?,
+        target.parent().expect("pinned Project folder").canonicalize()?.join(target.file_name().expect("Project asset name")),
+    );
+    #[cfg(windows)]
+    let (root, source, target) = (actual_root.as_path(), actual_source.as_path(), actual_target.as_path());
+    if folder { validate_folder_move(root, source, target) } else { validate_file_move(root, source, target) }
 }
 
 fn exact_entry(parent: &Path, name: &str) -> Result<bool> {

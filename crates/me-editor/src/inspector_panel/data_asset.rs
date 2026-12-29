@@ -7,15 +7,13 @@ pub(crate) use input::{active, cancel, command, ime_anchor, ime_owner, key, poin
 pub(crate) use view::build;
 
 use crate::state::EditorState;
-use me_asset::project_data::typed::{self, DataAsset, DataKind};
+use me_asset::project_data::{MAX_BYTES, typed::{self, DataAsset, DataKind, MAX_FIELDS}};
 use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_ui::text_edit::TextEdit;
 use serde_json::Value;
 use std::{cell::{Cell, RefCell}, collections::BTreeMap, io::Read, path::{Path, PathBuf}, rc::Rc};
 
-const MAX_BYTES: usize = 1024 * 1024;
-use typed::MAX_FIELDS;
 const TYPES: [(DataKind, &str); 4] = [
     (DataKind::Bool, "bool"), (DataKind::I32, "i32"), (DataKind::F32, "f32"), (DataKind::String, "string"),
 ];
@@ -145,6 +143,10 @@ impl Form {
 
 pub(crate) fn is_asset(state: &EditorState, path: &Path) -> bool {
     path.starts_with(&state.assets_root) && relative(&state.project_root, path).is_ok()
+}
+
+pub(crate) fn dirty_under(state: &EditorState, target: &Path) -> bool {
+    state.script_ui.data_asset.drafts.iter().any(|(path, draft)| path.starts_with(target) && draft.form != draft.base.form)
 }
 
 fn relative(root: &Path, path: &Path) -> Result<String, String> {
