@@ -25,7 +25,7 @@ pub(crate) fn strip(source: &str, module: &str, file: &str) -> Result<(String, S
         pass.edits.push(Edit { range: 0..'\u{feff}'.len_utf8(), replacement: None });
     }
     pass.scan()?;
-    Ok(emit::render(source, module, file, &pass.tokens, pass.edits))
+    emit::render(source, module, file, &pass.tokens, pass.edits)
 }
 
 pub(crate) fn error_at(source: &str, offset: usize, feature: &'static str) -> StripError {
@@ -107,8 +107,14 @@ impl Strip<'_> {
                 "import" | "export" if !matches!(self.previous(pos), "." | "?.") => {
                     if let Some(end) = self.module_clause(pos)? { pos = end; continue; }
                 }
-                "interface" if self.statement_start(pos) && self.kind(pos + 1) == Some(Kind::Word) => self.interface(pos)?,
-                "type" if self.statement_start(pos) && self.kind(pos + 1) == Some(Kind::Word) => self.type_alias(pos)?,
+                "interface" if self.statement_start(pos) && self.kind(pos + 1) == Some(Kind::Word) => {
+                    pos = self.interface(pos)?;
+                    continue;
+                }
+                "type" if self.statement_start(pos) && self.kind(pos + 1) == Some(Kind::Word) => {
+                    pos = self.type_alias(pos)?;
+                    continue;
+                }
                 "declare" if self.statement_start(pos) && matches!(self.at(pos + 1), "namespace" | "module") => return Err(self.error(pos + 1, "namespace")),
                 "declare" if self.statement_start(pos) && self.kind(pos + 1) == Some(Kind::Word) => return Err(self.error(pos, "ambient declaration")),
                 "const" | "let" | "var" if !matches!(self.previous(pos), "." | "?.") => self.bindings(pos + 1, self.tokens.len(), false, false)?,
@@ -131,7 +137,7 @@ impl Strip<'_> {
         if self.previous(pos) == "export" { pos - 1 } else { pos }
     }
 
-    fn type_alias(&mut self, start: usize) -> Result<(), StripError> {
+    fn type_alias(&mut self, start: usize) -> Result<usize, StripError> {
         let mut pos = start + 2;
         if self.at(pos) == "<" {
             pos = self.angles(pos, true, 0).ok_or_else(|| self.error(pos, "type alias generic parameters"))?;
@@ -142,11 +148,12 @@ impl Strip<'_> {
             return Err(self.error(end, "type alias"));
         }
         self.check_type_span(pos + 1, end)?;
-        self.erase(self.declaration_start(start), end + usize::from(self.at(end) == ";"));
-        Ok(())
+        let end = end + usize::from(self.at(end) == ";");
+        self.erase(self.declaration_start(start), end);
+        Ok(end)
     }
 
-    fn interface(&mut self, start: usize) -> Result<(), StripError> {
+    fn interface(&mut self, start: usize) -> Result<usize, StripError> {
         let mut pos = start + 2;
         if self.at(pos) == "<" {
             pos = self.angles(pos, true, 0).ok_or_else(|| self.error(pos, "interface generic parameters"))?;
@@ -159,8 +166,9 @@ impl Strip<'_> {
         }
         let end = self.after_group(pos).filter(|_| self.at(pos) == "{").ok_or_else(|| self.error(pos, "interface body"))?;
         self.check_type_span(pos + 1, end)?;
-        self.erase(self.declaration_start(start), end + usize::from(self.at(end) == ";"));
-        Ok(())
+        let end = end + usize::from(self.at(end) == ";");
+        self.erase(self.declaration_start(start), end);
+        Ok(end)
     }
 
     fn check_type_span(&self, start: usize, end: usize) -> Result<(), StripError> {

@@ -2,6 +2,43 @@ use super::strip;
 use rquickjs::{Context, Function, Module, Promise, Runtime};
 
 #[test]
+fn exported_type_declarations_erase_nested_types_once() {
+    let alias = r#"export type AvatarPose = Pick<Player, "pos" | "yaw" | "motion" | "hp">;"#;
+    let (js, _) = strip(alias, "types.ts", "types.mjs").unwrap();
+    assert!(js.trim().is_empty(), "{js}");
+
+    let source = concat!(
+        "export type Nested = Pack<Number, Nest<\"🐈\" | \"b\">>; export const result: number = 42;\r\n",
+        "export interface Types { mapper: <T>(value: T) => T; }\r\n",
+        "export const answer = result + 1;\r\n",
+    );
+    let (js, map) = strip(source, "types.ts", "types.mjs").unwrap();
+    assert_eq!(js.matches("\r\n").count(), 3);
+    assert!(js.lines().nth(1).unwrap().trim().is_empty(), "{js}");
+    let col = |text: &str| text[..text.find("result").unwrap()].encode_utf16().count() as u32 + 1;
+    assert_eq!(map.original_position(1, col(&js)), Some((1, col(source))));
+    let runtime = Runtime::new().unwrap();
+    Context::full(&runtime).unwrap().with(|ctx| {
+        let (module, promise) = Module::declare(ctx, "types.mjs", js).and_then(Module::eval).unwrap();
+        promise.finish::<()>().unwrap();
+        assert_eq!(module.get::<_, i32>("result").unwrap(), 42);
+        assert_eq!(module.get::<_, i32>("answer").unwrap(), 43);
+    });
+}
+
+#[test]
+fn conflicting_edits_report_a_source_position() {
+    use super::{Edit, StripError, emit::render};
+
+    let source = "// 🐈\r\nlet value = 1;";
+    let start = source.find("value").unwrap();
+    let edits = vec![Edit { range: start..start + 5, replacement: None },
+        Edit { range: start + 1..start + 5, replacement: Some("renamed".into()) }];
+    assert_eq!(render(source, "input.ts", "input.mjs", &[], edits).unwrap_err(),
+        StripError { line: 2, col: 6, feature: "overlapping TypeScript edits" });
+}
+
+#[test]
 fn behaviour_typescript_get_component_resolves_value_classes() {
     let source = r#"import { Behaviour, component, serializeField } from "@mengine/sdk";
         import Door from "./Door.ts";

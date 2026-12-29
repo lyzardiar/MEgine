@@ -1,12 +1,12 @@
-use super::{Edit, Token, source_lines};
+use super::{Edit, StripError, Token, error_at, source_lines};
 use crate::sourcemap::{Segment, SourceMapV3};
 
-pub(super) fn render(source: &str, module: &str, file: &str, tokens: &[Token<'_>], mut edits: Vec<Edit>) -> (String, SourceMapV3) {
+pub(super) fn render(source: &str, module: &str, file: &str, tokens: &[Token<'_>], mut edits: Vec<Edit>) -> Result<(String, SourceMapV3), StripError> {
     let mut output = Output { js: String::with_capacity(source.len()), lines: vec![Vec::new()], original_col: 0, generated_col: 0 };
     edits.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
     let mut pos = 0;
     for edit in edits {
-        debug_assert!(edit.range.start >= pos, "overlapping TypeScript edits");
+        if edit.range.start < pos { return Err(error_at(source, edit.range.start, "overlapping TypeScript edits")); }
         output.copy(source, pos, edit.range.start, tokens);
         if let Some(replacement) = edit.replacement.as_deref() { output.replace(replacement); }
         output.erase(&source[edit.range.clone()], edit.replacement.is_some());
@@ -14,7 +14,7 @@ pub(super) fn render(source: &str, module: &str, file: &str, tokens: &[Token<'_>
     }
     output.copy(source, pos, source.len(), tokens);
     output.anchor(None);
-    (output.js, SourceMapV3::new(file.into(), module.into(), output.lines))
+    Ok((output.js, SourceMapV3::new(file.into(), module.into(), output.lines)))
 }
 
 struct Output {
