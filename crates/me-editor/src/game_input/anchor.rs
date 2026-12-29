@@ -40,6 +40,9 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
     if state.active_modal == ActiveModal::SceneSaveAs {
         return first_rect(tree, &["SceneSaveAsName::caret", "SceneSaveAsName"]);
     }
+    if crate::player_build::windows::editing(state) {
+        return first_rect(tree, &["BuildWindowsExeName::caret", "BuildWindowsExeName"]);
+    }
     if crate::state::tag_layers::active(state) {
         let slot = crate::state::tag_layers::ime_owner(state)?;
         let id = if slot == 0 { "TagManagerTag" } else { "TagManagerLayer" };

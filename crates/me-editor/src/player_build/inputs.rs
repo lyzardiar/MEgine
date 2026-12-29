@@ -45,6 +45,41 @@ impl Snapshot {
         Ok(snapshot)
     }
 
+    pub(super) fn capture_windows(root: &Path, parent: &Path, manifest: &[u8], rows: &[ProjectSceneEntry]) -> Result<Self, String> {
+        let mut snapshot = Self::capture(root, parent, manifest, rows)?;
+        for scene in rows {
+            let path = me_project::relative_path(Path::new(&scene.path)).map_err(|e| e.to_string())?;
+            let [config, hdr] = me_render::reflection_probe::reflection_probe_paths(&path);
+            if snapshot.copy_optional(root, &config)? {
+                snapshot.copy(root, &hdr)?;
+                snapshot.copy_optional(root, &AssetMeta::sidecar_path(&config))?;
+                snapshot.copy_optional(root, &AssetMeta::sidecar_path(&hdr))?;
+            }
+        }
+        let settings = Path::new(me_project::environment_settings::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+        if snapshot.copy_optional(root, settings)? {
+            snapshot.copy_optional(root, &AssetMeta::sidecar_path(settings))?;
+            let text = fs::read_to_string(snapshot.path().join(settings)).map_err(|error| format!("{}: {error}", settings.display()))?;
+            let environment: me_project::ProjectEnvironmentSettings = ron::from_str(text.trim_start_matches('\u{feff}'))
+                .map_err(|error| format!("{}: {error}", settings.display()))?;
+            if let Some(hdr) = environment.hdr_texture.as_deref().map(str::trim).filter(|path| !path.is_empty()) {
+                let hdr = me_project::relative_path(Path::new(hdr)).map_err(|error| error.to_string())?;
+                snapshot.copy(root, &hdr)?;
+                snapshot.copy_optional(root, &AssetMeta::sidecar_path(&hdr))?;
+            }
+        }
+        snapshot.verify_saved_scenes(root)?;
+        Ok(snapshot)
+    }
+
+    fn copy_optional(&mut self, root: &Path, path: &Path) -> Result<bool, String> {
+        match fs::symlink_metadata(root.join(path)) {
+            Ok(_) => self.copy(root, path).map(|_| true),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!("{}: {error}", path.display())),
+        }
+    }
+
     fn copy(&mut self, root: &Path, path: &Path) -> Result<blake3::Hash, String> {
         let source = open_source(root, path)?;
         let target = self.path().join(path);

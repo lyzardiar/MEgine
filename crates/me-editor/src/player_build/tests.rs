@@ -3,7 +3,7 @@ use me_base::AssetGuid;
 use me_project::StagingDir;
 use serde_json::json;
 
-fn staging() -> StagingDir {
+pub(super) fn staging() -> StagingDir {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-build-tests");
     fs::create_dir_all(&base).unwrap();
     StagingDir::new(&base).unwrap()
@@ -151,7 +151,7 @@ fn command_preserves_paths_and_only_sets_a_supported_profile() {
         (BuildTarget::WebWasm, false, Some("--release")), (BuildTarget::WebWasm, true, Some("--debug")),
         (BuildTarget::AndroidApk, true, Some("--debug")), (BuildTarget::AndroidApk, false, Some("--release")),
     ] {
-        let request = Request { project: root.into(), parent: out.into(), target, development, single_js: false, web_preset: WebEnginePreset::Auto, manifest: vec![], scenes: vec![] };
+        let request = Request { project: root.into(), parent: out.into(), target, development, single_js: false, web_preset: WebEnginePreset::Auto, windows: Default::default(), manifest: vec![], scenes: vec![] };
         let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
         let mut expected = vec!["editor-build", "Scene Inputs", "My Project", "--target", target.cli_name(), "--out", "Player Package"];
         if target == BuildTarget::WebWasm {
@@ -162,11 +162,73 @@ fn command_preserves_paths_and_only_sets_a_supported_profile() {
         assert_eq!(cmd.get_current_dir(), Some(Path::new("Trusted Tools")));
     }
     let request = Request { project: root.into(), parent: out.into(), target: BuildTarget::WebWasm, development: false,
-        single_js: true, web_preset: WebEnginePreset::Game3d, manifest: vec![], scenes: vec![] };
+        single_js: true, web_preset: WebEnginePreset::Game3d, windows: Default::default(), manifest: vec![], scenes: vec![] };
     let cmd = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
     let path = out.join("game.js");
     assert_eq!(cmd.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>(),
         ["editor-build", "Scene Inputs", "My Project", "--target", "web-wasm", "--single-js", "--out", path.to_str().unwrap(), "--preset", "game-3d", "--release"]);
+}
+
+#[test]
+fn windows_export_arguments_preserve_paths_and_do_not_reach_other_targets() {
+    let root = Path::new("My Project");
+    let out = Path::new("Player Package");
+    let settings = windows::Settings {
+        exe_name: "霜境 Demo.exe".into(), player: Some("LAN Player/me-player.exe".into()),
+        runtimes: vec!["LAN Player/Runtime.dll".into(), "Extra Runtime/Graphics.DLL".into()],
+    };
+    for target in [BuildTarget::WindowsX64, BuildTarget::WebWasm, BuildTarget::AndroidApk] {
+        let request = Request { project: root.into(), parent: out.into(), target, development: false, single_js: false,
+            web_preset: WebEnginePreset::Auto, windows: settings.clone(), manifest: vec![], scenes: vec![] };
+        let command = request.command(Path::new("Trusted Tools/me-cli"), root, Path::new("Scene Inputs"), out);
+        let args = command.get_args().map(|arg| arg.to_str().unwrap()).collect::<Vec<_>>();
+        let suffix = match target {
+            BuildTarget::WindowsX64 => &["--exe-name", "霜境 Demo.exe", "--player", "LAN Player/me-player.exe", "--runtime", "LAN Player/Runtime.dll", "--runtime", "Extra Runtime/Graphics.DLL"][..],
+            BuildTarget::WebWasm => &["--preset", "auto", "--release"][..],
+            BuildTarget::AndroidApk => &["--release"][..],
+        };
+        assert_eq!(&args[7..], suffix);
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn windows_export_exe_name_is_saved_from_the_build_settings_input() {
+    use crate::{controls::EditorInputController, keyboard::EditorKeyInput, workspace::{build_editor_ui_tree, find_rect}};
+    use winit::{event::{ElementState, MouseButton}, keyboard::KeyCode};
+
+    let tmp = staging();
+    let root = tmp.path().canonicalize().unwrap();
+    let mut app = crate::build_editor_shell_app(true);
+    let mut state = EditorState::for_project(root.clone(), root.join("assets"));
+    let theme = crate::theme_ext::build_ide_theme();
+    let mut input = EditorInputController::default();
+    open(&mut state);
+    select_target(&mut state, BuildTarget::WindowsX64);
+    let tree = build_editor_ui_tree(&theme, &mut app, &state, 800.0, 720.0);
+    let edit = find_rect(&tree, "BuildWindowsExeName").unwrap();
+    let dialog = find_rect(&tree, "ModalDialog").unwrap();
+    for id in ["BuildWindowsPlayerPick", "BuildWindowsRuntimePick", "RunBuildBtn"] {
+        let rect = find_rect(&tree, id).unwrap();
+        assert!(dialog.contains(rect.x + rect.width * 0.5, rect.y + rect.height * 0.5), "{id}");
+    }
+    input.cursor_px = [edit.x + edit.width * 0.5, edit.y + edit.height * 0.5];
+    for edge in [ElementState::Pressed, ElementState::Released] {
+        input.handle_mouse_button(MouseButton::Left, edge, &tree, &mut state, &mut app, None);
+    }
+    assert!(windows::editing(&state));
+    input.handle_ime_commit("霜境 Demo", &mut state);
+    input.route_key(EditorKeyInput { code: Some(KeyCode::Enter), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
+    assert!(!windows::editing(&state));
+    assert_eq!(state.player_build.windows.settings.output_name().unwrap(), "霜境 Demo.exe");
+
+    let mut reopened = EditorState::for_project(root.clone(), root.join("assets"));
+    open(&mut reopened);
+    assert_eq!(reopened.player_build.windows.settings.output_name().unwrap(), "霜境 Demo.exe");
+    select_target(&mut reopened, BuildTarget::WebWasm);
+    let tree = build_editor_ui_tree(&theme, &mut app, &reopened, 800.0, 720.0);
+    assert!(find_rect(&tree, "BuildWindowsExeName").is_none());
+    assert!(find_rect(&tree, "BuildWindowsRuntimePick").is_none());
 }
 
 #[test]
@@ -289,7 +351,7 @@ fn web_verification_requires_ordered_scenes_profile_and_real_player_files() {
     let expected = [scene("scenes/B.mscene.ron"), scene("scenes/A.mscene.ron")];
     let (mut manifest, payloads) = web_fixture(&expected);
     let write = |value: &serde_json::Value| fs::write(root.join("mengine-web-manifest.json"), value.to_string()).unwrap();
-    let verify = |dev| package::verify(root, BuildTarget::WebWasm, dev, false, &expected);
+    let verify = |dev| package::verify(root, BuildTarget::WebWasm, dev, false, &expected, &Default::default());
     write(&manifest);
     assert!(verify(true).is_err());
     for (path, data) in payloads {
@@ -339,7 +401,7 @@ fn web_single_js_verifies_digest_manifest_scenes_and_embedded_entries() {
         fs::write(&path, source).unwrap();
     };
     let literal = |manifest: &serde_json::Value| serde_json::to_string(&manifest.to_string()).unwrap();
-    let verify = |dev| package::verify(&root, BuildTarget::WebWasm, dev, true, &expected);
+    let verify = |dev| package::verify(&root, BuildTarget::WebWasm, dev, true, &expected, &Default::default());
     assert!(verify(true).is_err());
     write(&manifest.to_string(), &module);
     assert!(verify(true).unwrap_err().contains("manifest literal"));
@@ -361,7 +423,7 @@ fn web_single_js_verifies_digest_manifest_scenes_and_embedded_entries() {
     write(&literal(&manifest), &module);
     assert_eq!(verify(true).unwrap(), path);
     assert!(verify(false).unwrap_err().contains("profile"));
-    assert!(package::verify(&root, BuildTarget::WebWasm, true, false, &expected).is_err());
+    assert!(package::verify(&root, BuildTarget::WebWasm, true, false, &expected, &Default::default()).is_err());
     fs::write(root.join("unexpected.js"), b"extra").unwrap();
     assert!(verify(true).unwrap_err().contains("extra artifact"));
     fs::remove_file(root.join("unexpected.js")).unwrap();
@@ -382,7 +444,7 @@ fn android_requires_a_valid_package_entry_in_the_output_folder() {
     let root = tmp.path();
     let verify = |manifest: &serde_json::Value| {
         fs::write(root.join("mengine-android-manifest.json"), manifest.to_string()).unwrap();
-        package::verify(root, BuildTarget::AndroidApk, false, false, std::slice::from_ref(&row))
+        package::verify(root, BuildTarget::AndroidApk, false, false, std::slice::from_ref(&row), &Default::default())
     };
     assert!(verify(&manifest).is_err());
     let stub = b"PK\x03\x04test";
@@ -669,6 +731,38 @@ fn snapshots_pin_only_enabled_content_and_reject_manifest_scene_or_sidecar_edits
     meta.guid = AssetGuid::from_hash(b"changed GUID");
     meta.write(&scene_path).unwrap();
     assert!(inputs::Snapshot::capture(&root, tmp.path(), b"manifest A", &[row]).is_err());
+}
+
+#[test]
+fn windows_snapshot_pins_environment_and_optional_sidecars() {
+    let tmp = staging();
+    let project = tmp.path().join("Game");
+    fs::create_dir_all(project.join("scenes")).unwrap();
+    fs::create_dir_all(project.join("ProjectSettings")).unwrap();
+    fs::create_dir_all(project.join("textures")).unwrap();
+    let root = project.canonicalize().unwrap();
+    let row = scene("scenes/Start.mscene.ron");
+    let scene_path = root.join(&row.path);
+    let mut meta = me_asset::AssetMeta::for_path(&row.path, me_asset::ImporterKind::Scene);
+    meta.guid = row.guid;
+    fs::write(root.join(me_project::PROJECT_FILE), b"manifest").unwrap();
+    fs::write(&scene_path, b"scene").unwrap();
+    meta.write(&scene_path).unwrap();
+    let environment = Path::new(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    let hdr = Path::new("textures/sky HDR.hdr");
+    let hdr_meta = me_asset::AssetMeta::sidecar_path(hdr);
+    fs::write(root.join(environment), r#"(hdr_texture: Some("textures/sky HDR.hdr"))"#).unwrap();
+    fs::write(root.join(hdr), b"hdr").unwrap();
+    fs::write(root.join(&hdr_meta), b"hdr meta").unwrap();
+    let snapshot = inputs::Snapshot::capture_windows(&root, tmp.path(), b"manifest", std::slice::from_ref(&row)).unwrap();
+    for path in [environment, hdr, &hdr_meta] {
+        assert_eq!(fs::read(snapshot.path().join(path)).unwrap(), fs::read(root.join(path)).unwrap());
+    }
+    assert!(!snapshot.path().join(me_asset::AssetMeta::sidecar_path(environment)).exists());
+    fs::write(root.join(hdr), b"changed").unwrap();
+    assert!(snapshot.verify(&root).unwrap_err().contains("sky HDR.hdr"));
+    fs::remove_file(root.join(hdr)).unwrap();
+    assert!(inputs::Snapshot::capture_windows(&root, tmp.path(), b"manifest", &[row]).err().unwrap().contains("sky HDR.hdr"));
 }
 
 #[test]

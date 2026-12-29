@@ -2,6 +2,7 @@
 //! validates the published package before the UI can report success.
 mod inputs;
 mod package;
+pub(crate) mod windows;
 #[cfg(test)]
 mod tests;
 
@@ -75,6 +76,7 @@ pub(crate) struct BuildState {
     output: Option<PathBuf>,
     web_single_js: bool,
     web_preset: WebEnginePreset,
+    windows: windows::Ui,
     browse_requested: bool,
     log_path: Option<PathBuf>,
     published: Option<PublishedPlayer>,
@@ -126,7 +128,8 @@ impl BuildState {
     pub(crate) fn running(&self) -> bool { self.job.is_some() }
     pub(crate) fn web_single_js(&self) -> bool { self.web_single_js }
     pub(crate) fn web_preset(&self) -> WebEnginePreset { self.web_preset }
-    pub(crate) fn request_folder(&mut self) { self.browse_requested = cfg!(windows) && !self.running(); }
+    pub(crate) fn can_choose_output(&self) -> bool { (cfg!(windows) || me_platform::dialog::SUPPORTED) && !self.running() }
+    pub(crate) fn request_folder(&mut self) { self.browse_requested = self.can_choose_output(); }
     pub(crate) fn has_log(&self) -> bool { self.log_path.is_some() }
     pub(crate) fn hint(&self) -> Option<&str> { self.hint.as_deref() }
 
@@ -163,6 +166,7 @@ pub(crate) fn blocked(state: &EditorState) -> Option<&str> {
 
 pub(crate) fn select_target(state: &mut EditorState, target: BuildTarget) {
     if state.build_target != target {
+        windows::cancel_name(state);
         state.build_target = target;
         if state.player_build.published.take().is_some() {
             state.player_build.status.clear();
@@ -271,6 +275,7 @@ pub(crate) fn wait_before_leave(state: &mut EditorState) -> bool {
 
 pub(crate) fn poll(state: &mut EditorState, window: Option<&Window>) {
     poll_with_picker(state, || window.map_or(Ok(None), crate::external_project_ui::browse_build_parent));
+    windows::poll(state, window);
 }
 
 fn poll_with_picker(state: &mut EditorState, choose: impl FnOnce() -> Result<Option<PathBuf>, String>) {
@@ -323,8 +328,14 @@ fn finish(state: &mut EditorState) {
     }
 }
 
+pub(crate) fn open(state: &mut EditorState) {
+    windows::open(state);
+    crate::build_scenes::open(state, ActiveModal::BuildSettings);
+}
+
 pub(crate) fn start(state: &mut EditorState) {
     if state.active_modal != ActiveModal::BuildSettings || state.player_build.running() { return; }
+    if !windows::commit_name(state) { return; }
     state.player_build.published = None;
     if let Some(reason) = blocked(state) {
         let reason = reason.to_owned();
@@ -339,7 +350,7 @@ pub(crate) fn start(state: &mut EditorState) {
     let (manifest, scenes) = state.build_scenes.saved_build_inputs();
     let request = Request { project: state.project_root.clone(), parent, manifest, scenes,
         target: state.build_target, development: state.build_dev, single_js: state.build_target == BuildTarget::WebWasm && state.player_build.web_single_js,
-        web_preset: state.player_build.web_preset };
+        web_preset: state.player_build.web_preset, windows: state.player_build.windows.settings.clone() };
     let project = request.project.clone();
     let target = request.target;
     let (sender, started) = mpsc::channel();
@@ -363,6 +374,7 @@ struct Request {
     development: bool,
     single_js: bool,
     web_preset: WebEnginePreset,
+    windows: windows::Settings,
 }
 
 impl Request {
@@ -380,9 +392,15 @@ impl Request {
                 "Install or rebuild the Editor and CLI from the same engine version.", error)
         })?;
         if self.target == BuildTarget::WindowsX64 {
-            package::require_x64_player(&cli.with_file_name("me-player.exe")).map_err(|error| {
-                BuildFailure::at_stage("[WindowsPlayerUnavailable] The installed Windows Player is missing or invalid.",
-                    "Install the matching Windows x64 me-player.exe beside me-cli.exe.", error)
+            self.windows.validate().map_err(|error| {
+                BuildFailure::at_stage("[WindowsBuildOptionsInvalid] The Windows export settings are invalid.",
+                    "Review the EXE name, Player and runtime DLL selections in Build Settings.", error)
+            })?;
+            let default_player = cli.with_file_name(windows::DEFAULT_EXE);
+            let player = self.windows.player.as_deref().unwrap_or(&default_player);
+            package::require_x64_player(player).map_err(|error| {
+                BuildFailure::at_stage("[WindowsPlayerUnavailable] The Windows Player is missing or invalid.",
+                    "Choose a Windows x64 Player executable or install me-player.exe beside me-cli.exe.", error)
             })?;
         }
         let parent = validate_parent(&root, &self.parent)?;
@@ -399,7 +417,11 @@ impl Request {
         })?;
         let log_path = directory.join("build.log");
         let output = directory.join("Player");
-        let capture = if self.target == BuildTarget::WebWasm { inputs::Snapshot::capture_web } else { inputs::Snapshot::capture };
+        let capture = match self.target {
+            BuildTarget::WindowsX64 => inputs::Snapshot::capture_windows,
+            BuildTarget::WebWasm => inputs::Snapshot::capture_web,
+            BuildTarget::AndroidApk => inputs::Snapshot::capture,
+        };
         let inputs = capture(&root, &directory, &self.manifest, &self.scenes)
             .map_err(|error| BuildFailure::at_stage("[BuildInputsUnavailable] Could not capture the saved build inputs.",
                 "Check the scene list, save any edits, and reopen Build Settings before retrying.", error))?;
@@ -426,7 +448,7 @@ impl Request {
         if !status.success() {
             return Err(BuildFailure::cli_failed(&log_path, self.target, status));
         }
-        let artifact = package::verify(&staged, self.target, self.development, self.single_js, &self.scenes)
+        let artifact = package::verify(&staged, self.target, self.development, self.single_js, &self.scenes, &self.windows)
             .map_err(|error| BuildFailure::at_stage("[BuildArtifactInvalid] The CLI produced an incomplete or invalid Player package.",
                 "Check the package step in the build log and verify that the CLI matches the Editor version.", error))?;
         let staged_root = staged.canonicalize().map_err(|e| e.to_string())?;
@@ -450,6 +472,7 @@ impl Request {
         if self.target == BuildTarget::WebWasm {
             command.args(["--preset", self.web_preset.slug()]);
         }
+        if self.target == BuildTarget::WindowsX64 { self.windows.args(&mut command); }
         if self.target.supports_profile() {
             command.arg(if self.development { "--debug" } else { "--release" });
         }

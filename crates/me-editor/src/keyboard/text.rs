@@ -5,6 +5,7 @@ use me_app::App;
 
 pub fn push_text(state: &mut EditorState, s: &str) {
     if crate::state::snap_step::text(state, s) { return; }
+    if crate::player_build::windows::text(state, s) { return; }
     if state.active_modal == ActiveModal::SceneOpen { crate::scene_document::open_recent::insert(state, s); return; }
     if state.active_modal == ActiveModal::SceneSaveAs { crate::scene_document::save_as::insert(state, s); return; }
     if crate::modal_windows::blocks_workspace(state) { return; }

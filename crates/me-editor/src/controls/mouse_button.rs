@@ -65,8 +65,9 @@ impl EditorInputController {
             let hit = crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]);
             if crate::state::snap_step::press(state, &hit, button == MouseButton::Left) { return; }
         }
-        if button == MouseButton::Left && btn_state.is_pressed() && state.material_drag.is_some() {
-            self.cancel_sprite_asset_drag(state);
+        if button == MouseButton::Left && btn_state.is_pressed() {
+            if crate::player_build::windows::place_cursor(state, tree, self.cursor_px) { return; }
+            if state.material_drag.is_some() { self.cancel_sprite_asset_drag(state); }
         }
         if crate::modal_windows::blocks_workspace(state) {
             if prefab_slider {

@@ -76,6 +76,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
     if crate::state::tag_layers::command(state, name) { return true; }
     if handle_undo_history_command(name, state, app) { return true; }
     if crate::build_scenes::command(state, app, name) { return true; }
+    if crate::player_build::windows::action(state, name) { return true; }
     // Dynamic prefix handlers for Profiler, Timeline, and Animator
     if crate::gpu_profiler_ui::command(name, state) { return true; }
     if state.tools.prof_view == ProfilerViewMode::Hierarchy
@@ -111,7 +112,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
             state.settings_category = SettingsCategory::QualityUrp;
             state.active_modal = ActiveModal::ProjectSettings;
         }
-        "OpenBuildSettingsBtn" => crate::build_scenes::open(state, ActiveModal::BuildSettings),
+        "OpenBuildSettingsBtn" => crate::player_build::open(state),
         "OpenUndoHistoryBtn" | "Toolbar_UndoHistoryBtn" => {
             state.undo_history_page = history_rows(app).map_or(0, |(undo, redo)| {
                 let position = if undo.is_empty() { redo.len().saturating_sub(1) } else { redo.len() };

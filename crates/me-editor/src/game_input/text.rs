@@ -14,6 +14,7 @@ enum TextOwner {
     ProjectName(u8),
     SceneOpen,
     SceneSaveAs,
+    WindowsBuildName,
     ComponentSearch,
     SpriteSearch(Entity),
     Editor(FocusedInput),
@@ -86,6 +87,7 @@ impl EditorState {
         if self.active_modal == crate::state::ActiveModal::GameResolution { return None; } // ASCII pixel dimensions
         if self.active_modal == crate::state::ActiveModal::SceneOpen { return Some(TextOwner::SceneOpen); }
         if self.active_modal == crate::state::ActiveModal::SceneSaveAs { return Some(TextOwner::SceneSaveAs); }
+        if crate::player_build::windows::editing(self) { return Some(TextOwner::WindowsBuildName); }
         if crate::state::tag_layers::active(self) { return crate::state::tag_layers::ime_owner(self).map(TextOwner::ProjectName); }
         if self.external_projects.routed() { return self.external_projects.ime_active().then_some(TextOwner::ExternalPath); }
         if let Some(channel) = crate::color_picker::wheel::ime_field(self) { return Some(TextOwner::ColorPicker(channel)); }
@@ -161,6 +163,12 @@ impl EditorState {
                 }
                 Ime::Commit(text) => crate::keyboard::handle_ime_commit(self, &text),
                 Ime::Disabled => self.ime_preedit.clear(),
+                Ime::Enabled => unreachable!(),
+            },
+            Some(TextOwner::WindowsBuildName) => match event {
+                Ime::Preedit(text, cursor) => crate::player_build::windows::preedit(self, text, cursor),
+                Ime::Commit(text) => crate::keyboard::handle_ime_commit(self, &text),
+                Ime::Disabled => crate::player_build::windows::preedit(self, String::new(), None),
                 Ime::Enabled => unreachable!(),
             },
             Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {

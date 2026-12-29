@@ -2,6 +2,7 @@
 //! successfully without bundling a Player binary).
 mod apk;
 mod web;
+use super::windows;
 use crate::state::BuildTarget;
 use me_project::{Project, ProjectSceneEntry, RuntimeSceneCatalog, contained_file};
 use serde::Deserialize;
@@ -36,7 +37,7 @@ pub(super) fn require_x64_player(path: &Path) -> Result<(), String> {
     }
 }
 
-pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, single_js: bool, expected: &[ProjectSceneEntry]) -> Result<PathBuf, String> {
+pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, single_js: bool, expected: &[ProjectSceneEntry], windows: &windows::Settings) -> Result<PathBuf, String> {
     let root = output.canonicalize().map_err(|e| format!("Missing package {}: {e}", output.display()))?;
     if expected.is_empty() { return Err("No enabled startup scene.".into()); }
     if single_js && target != BuildTarget::WebWasm { return Err("Single JS requires the Web platform target.".into()); }
@@ -50,8 +51,9 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, sing
             actual.guid != row.guid || Path::new(&actual.path) != Path::new(&row.path)
         }) { return Err("Packaged scene order differs from the saved build list.".into()); }
         for scene in entries { artifact(&root, scene.load_path())?; }
-        let player = artifact(&root, "me-player.exe")?;
+        let player = artifact(&root, &windows.output_name()?)?;
         require_x64_player(&player)?;
+        for runtime in &windows.runtimes { artifact(&root, windows::source_name(runtime, "dll")?)?; }
         return Ok(player);
     }
 

@@ -27,6 +27,7 @@ impl EditorInputController {
             if input.repeat && self.fly_keys.contains(&code) { return; }
         }
         if crate::state::snap_step::key(state, input, self.modifiers) { return; }
+        if crate::player_build::windows::key(state, input, self.modifiers) { return; }
         if crate::modal_windows::blocks_workspace(state) {
             crate::project_panel::marquee::cancel(state);
             state.input_actions.consume_owned_key(&input);
@@ -650,7 +651,7 @@ impl EditorInputController {
         let tool_key = pressed && !repeat && self.modifiers.is_empty() && self.active_drag.is_none();
         let shading_key = tool_key && state.focus_panel == FocusPanel::Scene;
         match code {
-            KeyCode::KeyB if pressed && ctrl && shift => crate::build_scenes::open(state, ActiveModal::BuildSettings),
+            KeyCode::KeyB if pressed && ctrl && shift => crate::player_build::open(state),
             KeyCode::KeyZ if pressed && ctrl && !state.is_playing => { let _ = state.undo(app); }
             KeyCode::KeyY if pressed && ctrl && !state.is_playing => { let _ = state.redo(app); }
             KeyCode::KeyX if pressed && ctrl && scene_shortcuts => state.cut_selected_entity(app),

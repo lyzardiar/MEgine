@@ -64,7 +64,7 @@ pub fn attach_active_modal(
 
     let (title, glyph, mw, mh) = match state.active_modal {
         ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, if state.settings_category == SettingsCategory::AudioMixer { 763.0 } else { 720.0 }, 470.0f32),
-        ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, 540.0f32),
+        ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, if cfg!(windows) && state.build_target == BuildTarget::WindowsX64 { 640.0 } else { 540.0 }),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
         ActiveModal::AssetDelete => ("Move to Project Trash?", ic::TRASH_2, 510.0f32, 260.0f32),
         ActiveModal::AssetReferences => ("Asset References · Saved Files", ic::SEARCH, 700.0f32, 470.0f32),
@@ -394,7 +394,7 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
 
     let dev_row = kit::row(tree, "BuildDevRow", 24.0, 8.0, [0.0, 0.0]);
     let profile = match state.build_target {
-        BuildTarget::WindowsX64 => "Windows uses the installed Player binary (fixed profile)",
+        BuildTarget::WindowsX64 => "Windows uses the selected Player binary (fixed profile)",
         BuildTarget::WebWasm => "Development Build (debug WebAssembly)",
         BuildTarget::AndroidApk => "Development Build (debuggable APK, debug signing for both profiles)",
     };
@@ -430,12 +430,13 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         tree.add_child(pane, preset_row);
     }
 
+    crate::player_build::windows::draw(tree, pane, state);
     let output_row = kit::row(tree, "BuildOutputRow", 26.0, 6.0, [0.0, 0.0]);
     let parent = state.player_build.output_parent(&state.project_root);
     let out = format!("New build folder in {}", parent.map_or_else(|| "(choose a folder)".into(), |p| me_project::cache_paths::display(p)));
     let out_lbl = kit::text_grow(tree, "Build::out", &out, 11.5, pk::MUTED, FontKind::Mono);
     tree.add_child(output_row, out_lbl);
-    if cfg!(windows) && !state.player_build.running() {
+    if state.player_build.can_choose_output() {
         let browse = kit::text_btn(tree, state, "BuildOutputBrowse", None, "Choose Folder", false, 24.0, true, false, pk::TEXT);
         tree.add_child(output_row, browse);
     }
