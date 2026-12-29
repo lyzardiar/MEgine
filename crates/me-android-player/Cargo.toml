@@ -49,3 +49,4 @@ me-app.workspace = true
 me-scene.workspace = true
 me-ecs.workspace = true
 me-script.workspace = true
+me-physics.workspace = true

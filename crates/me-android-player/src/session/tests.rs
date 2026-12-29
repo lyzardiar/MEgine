@@ -1,7 +1,9 @@
 use super::*;
 use me_anim::anim2d::{AnimationClip2D, ClipRef, Track2D, TrackProperty2D, TrackValue2D};
 use me_asset::{AssetMeta, ImporterKind};
+use me_base::Vec3;
 use me_ecs::LocalTransform;
+use me_physics::{Collider3D, ColliderShape3D, PhysicsSettings3D, PhysicsWorld3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
 use me_platform::MemoryMount;
 use me_scene::{SceneName, UiCanvas, UiImage, UiText, animation_2d::{AnimationDriver2D, AnimationPlayer2D, RuntimeAnimationTarget2D}};
 use me_script::{ScriptComponents, ScriptSlot};
@@ -102,4 +104,71 @@ fn packaged_clip_dispatches_f0_once_and_f1_through_quickjs() {
     assert_eq!(text(&app), "enabled|head@0");
     app.tick_fixed_once();
     assert_eq!(text(&app), "enabled|head@0|body@1");
+}
+
+#[test]
+fn packaged_3d_physics_restores_f0_and_dispatches_collision_in_android_session() {
+    use me_physics::{CharacterController3D, ColliderGeometry3D, CompoundColliderPart3D};
+
+    let mut authored = World::new();
+    let settings = PhysicsSettings3D { gravity: [0.0, -12.0, 0.0] };
+    set_physics_settings_3d(&mut authored, settings);
+    authored.spawn((SceneName("Floor".into()), SceneLayer(31), LocalTransform::from_translation(Vec3::NEG_Y * 0.5),
+        Collider3D { restitution: 0.0, ..Default::default() }, ColliderGeometry3D::Compound { parts: vec![CompoundColliderPart3D {
+            shape: ColliderShape3D::Cuboid { half_extents: Vec3::new(3.0, 0.5, 3.0) }, translation: [0.0; 3], rotation: [0.0, 0.0, 0.0, 1.0],
+        }] }));
+    let script_asset = AssetMeta::for_path(SCRIPT, ImporterKind::Script);
+    let controller = CharacterController3D { slope_limit_degrees: 63.0, ..Default::default() };
+    authored.spawn((SceneName("Actor".into()), LocalTransform::from_translation(Vec3::Y * 3.0), UiText::default(),
+        RigidBody3D::default(), Collider3D { restitution: 0.0, ..Default::default() }, controller,
+        ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_guid: Some(script_asset.guid), script_path: SCRIPT.into(), ..Default::default() }], 2)));
+    let snapshot = me_scene::capture_scene_snapshot(&mut authored, "Physics3D");
+    let mount = Arc::new(MemoryMount::new());
+    mount.insert(SCENE, me_scene::format::encode_scene_bin(&snapshot).unwrap()).unwrap();
+    mount.insert(&format!("{SCRIPT}.meta"), ron::to_string(&script_asset).unwrap().into_bytes()).unwrap();
+    mount.insert(SCRIPT, br#"
+        let contacts: number = 0;
+        export default {
+            onEnable(ctx) {
+                const hit = ctx.raycast3D([1,4,0], [0,-2,0], 10, {layerMask: 0x80000000});
+                if (hit === null || hit.toi !== 4) throw Error("missing F0 floor");
+                ctx.setText("F0:" + hit.toi);
+                ctx.setPosition([0,2,0]);
+                ctx.setCollisionMask3D(0x80000000);
+            },
+            onCollisionEnter3D(ctx) {
+                ctx.setText("F0:4|enter:" + (++contacts));
+            },
+        };
+    "#.to_vec()).unwrap();
+    let mut vfs = Vfs::new();
+    vfs.mount(0, mount);
+    let paths = vfs.list_paths().unwrap();
+    let vfs = Arc::new(vfs);
+
+    let mut app = App::new();
+    app.add_plugin(me_app::CorePlugin);
+    add_plugins(&mut app);
+    restore(&mut app.world, &vfs, SCENE).unwrap();
+    begin(&mut app.world, vfs, &paths, SCENE, None).unwrap();
+    let actor = app.world.query::<(me_ecs::Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "Actor").unwrap().0;
+    assert_eq!(app.world.get::<CharacterController3D>(actor), Some(&controller));
+    let height = |app: &App| app.world.get::<LocalTransform>(actor).unwrap().translation[1];
+    let label = |app: &App| app.world.get::<UiText>(actor).unwrap().text.clone();
+    let physics = app.world.resource::<PhysicsWorld3D>();
+    assert_eq!(physics.gravity, settings.effective_gravity());
+    assert_eq!((physics.rigid_body_count(), physics.collider_count()), (1, 2));
+    let hit = physics.raycast(Vec3::Y * 4.0, Vec3::NEG_Y, 4.0).unwrap();
+    assert_eq!(hit.entity, Some(actor));
+    assert!((hit.toi - 1.5).abs() < 1e-5);
+    assert_eq!(label(&app), "F0:4");
+    app.tick_edit_only();
+    assert_eq!(height(&app), 2.0);
+
+    let dt = app.world.resource::<me_app::Time>().fixed_dt.next_up();
+    app.tick(dt);
+    assert!(height(&app) < 2.0);
+    for _ in 1..75 { app.tick(dt); }
+    assert!((0.47..0.53).contains(&height(&app)));
+    assert_eq!(label(&app), "F0:4|enter:1");
 }

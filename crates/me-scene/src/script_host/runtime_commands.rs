@@ -23,6 +23,7 @@ pub(super) fn apply(world: &mut World, entity: Entity, command: ScriptRuntimeCom
             }
         }
         CollisionMask3D(mask) => physics_3d::set_mask(world, entity, mask),
+        MoveCharacter3D(displacement) => { me_physics::move_character_3d(world, entity, me_base::Vec3::from_array(displacement)); }
         Joint3D(command) => joints_3d::apply(world, entity, command),
         BodyVelocity2D(velocity) => {
             if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld2D>() { physics.set_body_velocity(entity, Vec2::from_array(velocity)); }

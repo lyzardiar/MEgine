@@ -21,6 +21,8 @@ mod joints_3d;
 mod runtime_commands;
 mod snapshot_access;
 mod virtual_list;
+#[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
+mod runtime_entities;
 #[cfg(test)]
 mod tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -52,6 +54,22 @@ impl SceneScriptHost {
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
+    #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
+    fn prepare_runtime_prefabs(&self, world: &mut World, project: &std::path::Path) { runtime_entities::begin(world, project); }
+    #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
+    fn teardown_runtime_prefabs(&self, world: &mut World) { runtime_entities::end(world); }
+    #[cfg(all(feature = "ron-format", not(target_arch = "wasm32")))]
+    fn prepare_prefab_spawn(&self, world: &World, path: &str, parent: Option<Entity>, offset: [f32; 3], caller: Option<Entity>) -> Result<me_script::PreparedScriptPrefab, String> {
+        runtime_entities::prepare_spawn(world, path, parent, offset, caller)
+    }
+    fn is_runtime_scene_entity(&self, world: &World, entity: Entity) -> bool { crate::format::authored_scene_entity(world, entity) }
+    fn remove_runtime_entities(&self, world: &mut World, entities: &std::collections::HashSet<Entity>) { crate::scene_switch::resources::remove_scene(world, entities); }
+    fn runtime_structure_changed(&self, world: &mut World) {
+        crate::hierarchy::update_hierarchy_order(world);
+        crate::scene_switch::resources::synchronize(world);
+        me_script::ScriptCanvasLayoutSource::invalidate(world);
+        me_script::ScriptCanvasCoordinates::invalidate(world);
+    }
     fn snapshot_access(&self, world: &World, archetype: &bevy_ecs::archetype::Archetype) -> me_script::ScriptSnapshotAccess {
         snapshot_access::fields(world, archetype)
     }
@@ -514,6 +532,14 @@ impl ScriptHostAdapter for SceneScriptHost {
     }
 
     fn raycast_3d(&self, world: &World, query: me_script::ScriptRayQuery3D) -> Option<me_script::ScriptRayHit3D> { physics_3d::raycast(world, query) }
+
+    fn shape_cast_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D, direction: [f32; 3], max_distance: f32) -> Option<me_script::ScriptShapeCastHit3D> {
+        physics_3d::shape_cast(world, query, direction, max_distance)
+    }
+
+    fn overlap_shape_3d(&self, world: &World, query: me_script::ScriptShapeQuery3D) -> Vec<me_script::ScriptOverlapHit3D> { physics_3d::overlap_shape(world, query) }
+
+    fn get_character_movement_3d(&self, world: &World, entity: Entity) -> Option<me_script::ScriptCharacterMovement3D> { physics_3d::character_movement(world, entity) }
 
     fn get_collision_mask_3d(&self, world: &World, entity: Entity) -> Option<u32> { physics_3d::mask(world, entity) }
 

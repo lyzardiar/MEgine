@@ -260,6 +260,13 @@ pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source
         Some(template) => template.clone(),
         None => upgrade_prefab(prefab.clone())?,
     };
+    let entities = spawn_linked_prefab(world, &prefab, &source, &state, root_offset)?;
+    let mut registry = world.get_resource_or_insert_with(PrefabSourceRegistry::default);
+    if registry.get(&source).is_none() { registry.remember(source, state, prefab); }
+    Ok(entities)
+}
+
+pub(crate) fn spawn_linked_prefab(world: &mut World, prefab: &PrefabAsset, source: &PrefabSourceRef, state: &PrefabSourceState, root_offset: Vec3) -> Result<Vec<Entity>, SceneFormatError> {
     let ids = allocate_instance_ids(world, &prefab.entities);
     let instance_root_id = ids[&prefab.entities[0].stable_id];
     let mut records = prefab.entities.clone();
@@ -272,8 +279,6 @@ pub fn instantiate_linked_prefab(world: &mut World, prefab: &PrefabAsset, source
     }
     records[0].translation = (Vec3::from_array(records[0].translation) + root_offset).to_array();
     let entities = spawn_records(world, &records, SCENE_SCHEMA_VERSION, None, None, None, None)?;
-    let mut registry = world.get_resource_or_insert_with(PrefabSourceRegistry::default);
-    if registry.get(&source).is_none() { registry.remember(source, state.clone(), prefab); }
     let root = entities[&instance_root_id];
     Ok(records.iter().map(|record| {
         let entity = entities[&record.stable_id];

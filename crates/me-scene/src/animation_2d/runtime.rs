@@ -145,12 +145,12 @@ impl AnimationRuntime2D {
 
     /// Run after Play scripts are ready and the host has loaded the motion assets.
     pub fn dispatch_initial_events(world: &mut World) {
-        if world.get_resource::<Self>().is_none_or(|runtime| !runtime.has_event_clips || runtime.initial_events_dispatched || runtime.steps != 0)
+        if world.get_resource::<Self>().is_none_or(|runtime| runtime.initial_events_dispatched || runtime.steps != 0)
             || world.get_non_send::<me_script::ScriptHost>().is_none_or(|host| !host.enabled || host.debugger_stopped()) { return; }
         let pending = world.resource_scope(|world, mut runtime: Mut<Self>| {
             runtime.initial_events_dispatched = true;
             let mut pending = PendingAnimationEvents2D::default();
-            runtime.publish(world, false, Some(&mut pending));
+            if runtime.has_event_clips { runtime.publish(world, false, Some(&mut pending)); }
             pending
         });
         events::dispatch(world, 0, pending);
@@ -447,7 +447,7 @@ fn fixed_step(world: &mut World) {
             runtime.steps += 1;
             runtime.events.delivered.clear();
             let mut pending = PendingAnimationEvents2D::default();
-            let dispatch = runtime.initial_events_dispatched;
+            let dispatch = runtime.initial_events_dispatched && runtime.has_event_clips;
             runtime.publish(world, true, dispatch.then_some(&mut pending));
             (runtime.steps, pending, std::mem::take(&mut runtime.prepared_parts))
         });

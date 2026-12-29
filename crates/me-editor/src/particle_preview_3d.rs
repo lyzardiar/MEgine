@@ -10,7 +10,7 @@ use std::cell::{Cell, RefCell};
 
 fn sync_input(sim: &mut ParticleSimulation3D, target: &Target, config: &ParticleSystem3D) {
     let config = ParticleSystem3D { play_on_awake: false, ..config.clone() };
-    sim.sync_inputs([EmitterInput3D { key: EMITTER, hierarchy_order: target.order, hierarchy_active: target.active, config: &config, world_transform: target.pose }]);
+    sim.sync_inputs_with_modules([(EmitterInput3D { key: EMITTER, hierarchy_order: target.order, hierarchy_active: target.active, config: &config, world_transform: target.pose }, target.modules_3d.as_ref())]);
 }
 
 pub(super) fn sync_pose(sim: &mut ParticleSimulation3D, target: &Target, config: &ParticleSystem3D) -> Option<String> {

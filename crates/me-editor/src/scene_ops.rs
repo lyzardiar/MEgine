@@ -315,6 +315,7 @@ impl EditorState {
         let particle_replay = app.world.contains_resource::<me_vfx::ParticleReplaySeedSource2D>();
         if let Err(error) = me_vfx::initialize_particle_simulation_2d(&mut app.world) { self.log("ERR", error.to_string()); }
         crate::particle_gpu_preview::begin_play(self, app, particle_replay);
+        if let Err(error) = me_scene::particle_modules_3d::sync_project(&mut app.world, &self.project_root, self.asset_index_revision) { self.log("WARN", error); }
         if let Err(error) = me_vfx::initialize_particle_simulation_3d(&mut app.world) { self.log("ERR", error.to_string()); }
         me_scene::camera_follow_2d::begin_play_camera_follow_2d_with_propagate(&mut app.world, false);
         app.tick_edit_only();

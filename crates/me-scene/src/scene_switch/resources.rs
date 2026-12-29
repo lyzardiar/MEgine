@@ -3,13 +3,18 @@ use me_ecs::{Entity, World, bevy_ecs::system::RunSystemOnce};
 use me_physics::{PhysicsEvent3D, PhysicsEvents2D, PhysicsEvents3D, PhysicsWorld2D, PhysicsWorld3D};
 use std::{collections::HashSet, path::Path};
 
-pub(super) fn add_scene(world: &mut World, project: &Path, animations: AnimationAssets2D, entities: &HashSet<Entity>) {
+/// Renderer opt-in for binding assets added by a runtime Prefab between frames.
+#[derive(Default, me_ecs::Resource)]
+pub struct RuntimePrefabRenderChanges(pub Vec<(Vec<Entity>, std::collections::BTreeSet<me_render::sprite_assets::SpriteReference>)>);
+
+pub(crate) fn add_scene(world: &mut World, project: &Path, animations: AnimationAssets2D, entities: &HashSet<Entity>) {
     SpritePartRuntime2D::add_scene(world, project, entities);
     crate::skinning_3d::sync_skinning_3d(world, project, None);
+    if let Err(error) = crate::particle_modules_3d::sync_project(world, project, 0) { tracing::error!(%error); }
     AnimationRuntime2D::add_scene(world, animations);
 }
 
-pub(super) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
+pub(crate) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
     SpritePartRuntime2D::remove_scene(world, entities);
     if let Some(mut audio) = world.get_non_send_mut::<me_audio::AudioEngine>() {
         for &entity in entities { audio.stop_entity_voice(entity); }
@@ -39,7 +44,7 @@ pub(super) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
     if let Some(mut extracted) = world.get_resource_mut::<me_render::ExtractedScene>() { *extracted = Default::default(); }
 }
 
-pub(super) fn synchronize(world: &mut World) {
+pub(crate) fn synchronize(world: &mut World) {
     let _ = world.run_system_once(me_ecs::propagate_transforms_system);
     if world.contains_resource::<PhysicsWorld2D>() { me_physics::sync_bodies_and_colliders_2d(world); }
     if world.contains_resource::<PhysicsWorld3D>() { me_physics::sync_bodies_and_colliders_3d(world); }

@@ -72,6 +72,7 @@ struct Target {
     order: u32,
     record_id: Option<u64>,
     references: Vec<scene::Reference<'static>>,
+    modules_3d: Option<me_vfx::ParticleModules3D>,
 }
 
 impl Target {

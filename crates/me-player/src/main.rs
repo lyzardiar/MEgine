@@ -142,8 +142,10 @@ fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_s
     materials.apply(&mut app.world, project);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
+    me_scene::particle_modules_3d::sync_project(&mut app.world, project, 0)?;
     presentation::prepare_shared_sprite_parts(&mut app.world, project)?;
     tilemap_capture::preflight(project, path, &mut app.world)?;
+    app.world.insert_resource(presentation::InitialReflectionProbeScene(path.to_owned()));
     Ok(())
 }
 

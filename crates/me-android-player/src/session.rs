@@ -9,7 +9,7 @@ use me_script::{ScriptHost, ScriptPlugin, ScriptSessionOptions, VfsScriptSourceL
 use crate::{BootError, BootStage, ErrorCode};
 
 pub(crate) fn add_plugins(app: &mut App) {
-    app.add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::NavigationPlugin3D);
+    app.add_plugin(me_physics::PhysicsPlugin).add_plugin(ScriptPlugin).add_plugin(AnimationPlugin2D).add_plugin(me_scene::NavigationPlugin3D);
 }
 
 pub(crate) fn restore(world: &mut World, vfs: &Vfs, startup: &str) -> Result<(), BootError> {
@@ -43,6 +43,8 @@ pub(crate) fn begin(world: &mut World, vfs: Arc<Vfs>, paths: &[String], startup:
     }
     me_scene::format::start_scene_timelines(world);
     AnimationRuntime2D::dispatch_initial_events(world);
+    // Publish poses edited during startup to the first rendered physics snapshot.
+    me_physics::sync_bodies_and_colliders_3d(world);
     Ok(())
 }
 

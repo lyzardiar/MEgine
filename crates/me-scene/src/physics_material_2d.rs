@@ -10,6 +10,10 @@ mod cooked;
 pub use bindings::has_bindings;
 pub(crate) use cooked::prepare_vfs;
 pub use cooked::RuntimeSource;
+#[cfg(feature = "ron-format")]
+pub const RUNTIME_PREFAB_ALIASES: &str = "physics_materials_2d/runtime-prefab-aliases.ron";
+#[cfg(feature = "ron-format")]
+pub type RuntimePrefabAliases = BTreeMap<(Option<AssetGuid>, String), AssetGuid>;
 #[cfg(test)]
 mod tests;
 

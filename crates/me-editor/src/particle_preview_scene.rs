@@ -155,6 +155,8 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
     let time = app.world.resource::<Time>();
     let (dt, max_steps) = (time.fixed_step_seconds(), time.max_fixed_substeps);
     let owner = state.inspected_entity();
+    if owner.is_some_and(|entity| app.world.get::<ParticleSystem3D>(entity).is_some())
+        && let Err(error) = me_scene::particle_modules_3d::sync_project(&mut app.world, &state.project_root, state.asset_index_revision) { state.log("WARN", error); }
     let collision_draft = owner.and_then(|entity| {
         let config = app.world.get::<ParticleSystem2D>(entity)?;
         crate::inspector_particle_2d::collision::preview_override(state, entity, config.collision)
@@ -175,11 +177,13 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
             let draft = two_d.zip(collision_draft).map(|(config, collision)| ParticleSystem2D { collision, ..config.clone() });
             let two_d = draft.as_ref().or(two_d);
             let three_d = (kind == PreviewKind::ThreeD).then(|| app.world.get::<ParticleSystem3D>(entity).unwrap());
+            let modules_3d = three_d.and_then(|_| app.world.get::<me_vfx::ParticleModules3D>(entity));
             let references = two_d.map_or_else(Vec::new, |config| references(app, config));
             let record_id = app.world.get::<SceneRecordId>(entity).map(|record| record.0);
             let order = app.world.get::<HierarchyOrder>(entity).map_or(u32::MAX, |order| order.0);
             if let Some(target) = &preview.target && target.same_context(entity, has_pose, active, dt)
                 && target.config.two_d() == two_d && same_3d_config(target.config.three_d(), three_d)
+                && target.modules_3d.as_ref() == modules_3d
                 && (three_d.is_some() || target.same_pose(pose))
                 && target.references == references && (references.is_empty() || target.order == order) {
                 if !target.same_pose(pose) { preview.sync_3d_pose(pose, order); }
@@ -189,7 +193,7 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
             } else {
                 let config = two_d.map_or_else(|| Config::ThreeD(three_d.unwrap().clone()), |config| Config::TwoD(config.clone()));
                 let mut target = Target { entity, name: name.to_owned(), config, pose, has_pose, dt, active, error: None,
-                    order, record_id, references: references.into_iter().map(Reference::into_owned).collect() };
+                    order, record_id, references: references.into_iter().map(Reference::into_owned).collect(), modules_3d: modules_3d.cloned() };
                 target.error = match &target.config {
                     Config::TwoD(config) => validate(&target, config),
                     Config::ThreeD(config) => three_d::validate(&target, config),

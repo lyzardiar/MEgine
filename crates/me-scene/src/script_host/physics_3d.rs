@@ -1,13 +1,46 @@
-use me_base::Vec3;
+use me_base::{Quat, Vec3};
 use me_ecs::{Entity, World};
-use me_physics::{Collider3D, PhysicsEvent3D, PhysicsEventKind, PhysicsEvents3D, PhysicsWorld3D, QueryFilter3D};
-use me_script::{ScriptPhysicsEvent3D as Event, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D as Kind, ScriptRayHit3D, ScriptRayQuery3D};
+use me_physics::{Collider3D, ColliderShape3D, PhysicsEvent3D, PhysicsEventKind, PhysicsEvents3D, PhysicsWorld3D, QueryFilter3D};
+use me_script::{ScriptCapsuleAxis3D, ScriptCharacterMovement3D, ScriptOverlapHit3D, ScriptPhysicsEvent3D as Event, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D as Kind, ScriptQueryShape3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptShapeCastHit3D, ScriptShapeQuery3D};
 
 pub(super) fn raycast(world: &World, query: ScriptRayQuery3D) -> Option<ScriptRayHit3D> {
     let physics = world.get_resource::<PhysicsWorld3D>()?;
     let filter = QueryFilter3D { layer_mask: query.layer_mask, include_sensors: query.include_sensors, include_solids: query.include_solids, exclude_entity: query.exclude_entity };
     let hit = physics.raycast_filtered(Vec3::from_array(query.origin), Vec3::from_array(query.direction), query.max_distance, query.solid, filter)?;
     Some(ScriptRayHit3D { entity: hit.entity?, toi: hit.toi, point: hit.point.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+}
+
+fn shape_query(query: ScriptShapeQuery3D) -> (ColliderShape3D, Vec3, Quat, QueryFilter3D) {
+    let shape = match query.shape {
+        ScriptQueryShape3D::Box { half_extents } => ColliderShape3D::Cuboid { half_extents: Vec3::from_array(half_extents) },
+        ScriptQueryShape3D::Sphere { radius } => ColliderShape3D::Ball { radius },
+        ScriptQueryShape3D::Capsule { half_height, radius, axis } => match axis {
+            ScriptCapsuleAxis3D::X => ColliderShape3D::CapsuleX { half_height, radius },
+            ScriptCapsuleAxis3D::Y => ColliderShape3D::CapsuleY { half_height, radius },
+            ScriptCapsuleAxis3D::Z => ColliderShape3D::CapsuleZ { half_height, radius },
+        },
+    };
+    let filter = QueryFilter3D { layer_mask: query.layer_mask, include_sensors: query.include_sensors, include_solids: query.include_solids, exclude_entity: query.exclude_entity };
+    (shape, Vec3::from_array(query.origin), Quat::from_array(query.rotation), filter)
+}
+
+pub(super) fn shape_cast(world: &World, query: ScriptShapeQuery3D, direction: [f32; 3], max_distance: f32) -> Option<ScriptShapeCastHit3D> {
+    let physics = world.get_resource::<PhysicsWorld3D>()?;
+    let (shape, origin, rotation, filter) = shape_query(query);
+    let hit = physics.shape_cast_all(shape, origin, rotation, Vec3::from_array(direction), max_distance, filter)
+        .into_iter().find(|hit| world.get_entity(hit.entity).is_ok())?;
+    Some(ScriptShapeCastHit3D { entity: hit.entity, distance: hit.distance, center: hit.center.to_array(), point: hit.point.to_array(), normal: hit.normal.to_array(), is_sensor: hit.is_sensor })
+}
+
+pub(super) fn overlap_shape(world: &World, query: ScriptShapeQuery3D) -> Vec<ScriptOverlapHit3D> {
+    let Some(physics) = world.get_resource::<PhysicsWorld3D>() else { return Vec::new(); };
+    let (shape, origin, rotation, filter) = shape_query(query);
+    physics.overlap_shape(shape, origin, rotation, filter).into_iter().map(|hit| ScriptOverlapHit3D { entity: hit.entity, is_sensor: hit.is_sensor }).collect()
+}
+
+pub(super) fn character_movement(world: &World, entity: Entity) -> Option<ScriptCharacterMovement3D> {
+    let movement = world.get_resource::<PhysicsWorld3D>()?.character_movement(entity)?;
+    Some(ScriptCharacterMovement3D { translation: movement.translation.to_array(), grounded: movement.grounded, sliding_down_slope: movement.sliding_down_slope })
 }
 
 pub(super) fn mask(world: &World, entity: Entity) -> Option<u32> { world.get::<Collider3D>(entity).map(|collider| collider.collision_mask) }
@@ -170,6 +203,86 @@ mod tests {
         assert_eq!(logs(&mut app.world), ["F0"]);
         app.tick(0.0);
         assert!(logs(&mut app.world).is_empty());
+    }
+
+    struct CharacterModule;
+
+    impl ScriptSourceLoader for CharacterModule {
+        fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+            let source = if path.ends_with("reject.js") { r#"
+                export default { onAwake(ctx) { ctx.moveCharacter3D([4,0,0]); throw Error('discard character move'); } };
+            "# } else { r#"
+                let step = 0;
+                const rotation = [0,0,0,1];
+                const sphere = {kind: 'sphere', radius: 0.25};
+                export default {
+                    onAwake(ctx) {
+                        const sensor = {layerMask: 0x80000000, includeSensors: true, includeSolids: false};
+                        const cast = (options) => ME.shapeCast3D(sphere, [-2,3,0], rotation, [7,0,0], 4, options);
+                        const hit = cast(sensor);
+                        if (!hit?.isSensor || Math.abs(hit.distance - 3.25) > 1e-4 || Math.abs(hit.center[0] - 1.25) > 1e-4 ||
+                            hit.normal[0] > -0.99 || !Object.isFrozen(hit.point) || !Object.isFrozen(hit.entity)) throw Error('F0 shape cast');
+                        if (cast({layerMask: 0x80000000}) !== null || cast({...sensor, excludeEntity: hit.entity}) !== null) throw Error('cast filter');
+                        const overlap = ctx.overlapShape3D({kind: 'box', halfExtents: [0.1,0.1,0.1]}, [2,3,0], rotation, {includeSensors: true});
+                        if (overlap.length !== 2 || !overlap[0].isSensor || overlap[1].isSensor || !Object.isFrozen(overlap[0]) || !Object.isFrozen(overlap)) throw Error('F0 overlap order');
+                        const capsule = {kind: 'capsule', halfHeight: 0.2, radius: 0.1, axis: 'z'};
+                        if (ctx.overlapShape3D(capsule, [0,0,0], rotation).length !== 1 ||
+                            ME.overlapShape3D(capsule, [0,0,0], rotation, {excludeSelf: true}).length !== 0) throw Error('callback owner exclusion');
+                        let threw = false;
+                        try { ME.overlapShape3D(sphere, [0,0,0], [0,0,0,0]); } catch (_) { threw = true; }
+                        if (!threw) throw Error('zero quaternion accepted');
+                        ctx.moveCharacter3D([0.25,0,0]);
+                        ME.moveCharacter3D(ctx.entity, [0.25,0,0]);
+                        if (ctx.getCharacterMovement3D() !== null || ctx.getTransform().position[0] !== 0) throw Error('move escaped staging');
+                        ctx.log.info('shape F0');
+                    },
+                    onFixedUpdate(ctx) {
+                        const movement = ctx.getCharacterMovement3D();
+                        if (++step === 1) {
+                            if (movement !== null) throw Error('fixed result before first step');
+                        } else {
+                            if (Math.abs(movement?.translation[0] - 0.5) > 1e-4 || movement?.grounded !== false ||
+                                movement?.slidingDownSlope !== false || !Object.isFrozen(movement.translation)) throw Error('fixed character result');
+                            ctx.log.info('character moved');
+                        }
+                    },
+                };
+            "# };
+            Ok(LoadedScriptModule { module_specifier: path.into(), source_map_v3: None, content_blake3: [0; 32], executable_js: source.into() })
+        }
+    }
+
+    #[test]
+    fn physics_3d_quickjs_shapes_and_character_work_in_editor_and_player() {
+        for mode in [ScriptSessionMode::Editor, ScriptSessionMode::Player] {
+            let mut app = App::new();
+            app.add_plugin(PhysicsPlugin);
+            app.add_plugin(ScriptPlugin);
+            app.world.spawn((Collider3D { is_sensor: true, ..Default::default() }, SceneLayer(31), HierarchyOrder(2), LocalTransform::from_translation(Vec3::new(2.0, 3.0, 0.0))));
+            app.world.spawn((Collider3D::default(), HierarchyOrder(3), LocalTransform::from_translation(Vec3::new(2.2, 3.0, 0.0))));
+            let actor = app.world.spawn((Collider3D::default(), HierarchyOrder(1), RigidBody3D { kind: BodyKind::KinematicPosition, ..Default::default() },
+                me_physics::CharacterController3D::default(), ScriptComponents::from_slots(vec![
+                    ScriptSlot { slot_id: 1, script_path: "assets/character.js".into(), ..Default::default() },
+                    ScriptSlot { slot_id: 2, script_path: "assets/reject.js".into(), ..Default::default() },
+                ], 3))).id();
+            let options = match mode {
+                ScriptSessionMode::Editor => ScriptSessionOptions::editor(".", None),
+                ScriptSessionMode::Player => ScriptSessionOptions::player(".", None),
+            };
+            let mut options = options.with_adapter(SceneScriptHost);
+            options.loader = Some(Arc::new(CharacterModule));
+            begin_play_session(&mut app.world, options).unwrap();
+            let startup = logs(&mut app.world);
+            assert!(startup.iter().any(|message| message == "shape F0"), "{startup:?}");
+            assert!(app.world.non_send::<ScriptHost>().slot_status(actor, 2).unwrap().fault.is_some());
+            assert_eq!(app.world.get::<LocalTransform>(actor).unwrap().translation, [0.0; 3]);
+            app.tick_fixed_once();
+            assert!((app.world.get::<LocalTransform>(actor).unwrap().translation[0] - 0.5).abs() < 1e-4);
+            app.tick_fixed_once();
+            let fixed = logs(&mut app.world);
+            assert!(fixed.iter().any(|message| message == "character moved"), "{fixed:?}");
+            assert!((app.world.get::<LocalTransform>(actor).unwrap().translation[0] - 0.5).abs() < 1e-4);
+        }
     }
 
     #[test]

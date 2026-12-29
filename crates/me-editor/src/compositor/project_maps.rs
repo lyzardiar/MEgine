@@ -53,6 +53,7 @@ pub(super) struct ProjectMaps {
     worker: Worker,
     wake: Option<Wake>,
     query: Option<(WorldId, MeshQuery)>,
+    surface_shaders: me_scene::mesh_surface_shader::Bindings,
     // A layer of zero is a diagnosed failure. Retry on the next index revision.
     resident: HashMap<MeshTextureRef, [Option<Binding>; 2]>,
     #[cfg(test)]
@@ -256,6 +257,7 @@ impl ProjectMaps {
             }
         }
         if changed { runtime::refresh_extracted_mesh_textures(world); }
+        self.surface_shaders.sync(world, &state.project_root, state.asset_index_revision);
     }
 }
 

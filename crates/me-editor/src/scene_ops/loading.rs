@@ -14,6 +14,13 @@ pub(crate) enum EnvironmentHdr {
 }
 
 impl EditorState {
+    pub(crate) fn sync_reflection_probe(&mut self, app: &App, renderer: &mut SceneRenderer) {
+        let runtime = self.is_playing.then(|| app.world.get_resource::<me_script::SceneSwitchQueue>()).flatten()
+            .filter(|queue| !queue.current.path.is_empty()).map(|queue| self.project_root.join(&queue.current.path));
+        let scene = runtime.as_deref().or(self.active_scene_path.as_deref()).filter(|path| crate::scene_document::is_scene_document(path));
+        if let Err(error) = renderer.sync_scene_reflection_probe(scene) { self.log("WARN", error); }
+    }
+
     pub(crate) fn set_environment_hdr(&mut self, environment: EnvironmentHdr, renderer: Option<&mut SceneRenderer>) {
         self.scene_environment_hdr = environment;
         self.environment_hdr_pending = true;
@@ -153,7 +160,7 @@ impl EditorState {
     pub(crate) fn apply_project_environment_for_scene(
         &mut self,
         scene_path: &std::path::Path,
-        renderer: Option<&mut SceneRenderer>,
+        mut renderer: Option<&mut SceneRenderer>,
     ) {
         let abs_scene = if scene_path.is_absolute() {
             scene_path.to_path_buf()
@@ -167,7 +174,8 @@ impl EditorState {
         } else {
             EnvironmentHdr::Studio
         };
-        self.set_environment_hdr(hdr, renderer);
+        self.set_environment_hdr(hdr, renderer.as_deref_mut());
+        if let Some(renderer) = renderer && let Err(error) = renderer.set_scene_reflection_probe(Some(&abs_scene)) { self.log("WARN", error); }
     }
 
     pub(crate) fn load_launch_scene(&mut self, path: &std::path::Path, standalone: bool, app: &mut App, renderer: Option<&mut SceneRenderer>) -> Result<(), String> {

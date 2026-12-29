@@ -42,6 +42,7 @@ pub struct Presentation {
     assets: Option<Result<SpriteAssets, String>>,
     sprite_masks: SpriteMaskAssets,
     mesh_textures: MeshTextureBindings,
+    surface_shaders: me_scene::mesh_surface_shader::Bindings,
     project: PathBuf,
     render_textures: me_ui_bridge::render_texture::RenderTextureFrame,
     render_texture_index: me_asset::RenderTextureAssetIndex,
@@ -55,6 +56,22 @@ enum PresentationEnvironment {
 }
 
 type SceneSprites = HashMap<(Option<AssetGuid>, u32), HashMap<String, SpriteSample>>;
+
+use me_ecs::bevy_ecs;
+
+#[derive(bevy_ecs::prelude::Resource)]
+pub(crate) struct InitialReflectionProbeScene(pub(crate) PathBuf);
+
+fn sync_reflection_probe(app: &App, renderer: &mut SceneRenderer, project: &Path) {
+    let runtime = app.world.get_resource::<me_script::SceneSwitchQueue>().filter(|queue| !queue.current.path.is_empty())
+        .map(|queue| project.join(&queue.current.path));
+    let scene = runtime.as_deref().or_else(|| app.world.get_resource::<InitialReflectionProbeScene>().map(|scene| scene.0.as_path()));
+    let scene = scene.filter(|path| path.file_name().is_some_and(|name| {
+        let name = name.to_string_lossy();
+        name.ends_with(".mscene.ron") || name.ends_with(".mscene.bin")
+    }));
+    if let Err(error) = renderer.set_scene_reflection_probe(scene) { tracing::warn!(%error, "Scene reflection probe unavailable"); }
+}
 
 fn scene_revision(app: &App) -> u64 { app.world.get_resource::<me_script::SceneSwitchQueue>().map_or(0, |queue| queue.revision) }
 
@@ -117,6 +134,7 @@ impl Presentation {
             if let Some(env) = env { extracted.env = env; } else { extracted.env.emissive_scale = 1.0; }
             PresentationEnvironment::Project(env)
         };
+        sync_reflection_probe(app, &mut renderer, project);
         let scan_rt = needs_render_textures(&mut app.world)
             || app.world.contains_resource::<me_script::SceneSwitchQueue>();
         let render_texture_index = if scan_rt {
@@ -132,10 +150,13 @@ impl Presentation {
         let mut mesh_textures = MeshTextureBindings::default();
         mesh_textures.sync_startup(&mut app.world, &mut renderer, project)?;
         refresh_extracted_mesh_textures(&mut app.world);
+        let mut surface_shaders = me_scene::mesh_surface_shader::Bindings::default();
+        surface_shaders.sync(&mut app.world, project, 0);
         let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
-        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, project: project.to_path_buf(),
+        app.world.init_resource::<me_scene::scene_switch::RuntimePrefabRenderChanges>();
+        Ok(Self { renderer, scene_revision: scene_revision(app), sprites, text, primitives: Vec::new(), screen: None, spans: Vec::new(), assets, sprite_masks: SpriteMaskAssets::default(), mesh_textures, surface_shaders, project: project.to_path_buf(),
             render_textures: Default::default(), render_texture_index, render_texture_index_scanned: scan_rt, environment })
     }
 
@@ -293,6 +314,7 @@ impl Presentation {
         self.commit_scene(app, prepared.expect("scene resources prepared before commit"));
         if kind == me_scene::scene_switch::SceneChangeKind::Single {
             self.restore_project_environment(app);
+            sync_reflection_probe(app, &mut self.renderer, &self.project);
             me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, &self.project, Some(&mut self.renderer)).map_err(|error| error.to_string())?;
         } else {
             // Additive unload clears the extracted snapshot along with the removed draws.
@@ -301,6 +323,7 @@ impl Presentation {
         }
         self.mesh_textures.apply(&mut app.world);
         refresh_extracted_mesh_textures(&mut app.world);
+        self.surface_shaders.sync(&mut app.world, &self.project, 0);
         Ok(true)
     }
 
@@ -378,7 +401,9 @@ impl Presentation {
         mesh_textures.apply(&mut app.world);
         self.mesh_textures = mesh_textures;
         refresh_extracted_mesh_textures(&mut app.world);
+        self.surface_shaders.sync(&mut app.world, &self.project, 0);
         self.restore_project_environment(app);
+        sync_reflection_probe(app, &mut self.renderer, &self.project);
         self.scene_revision = revision;
         Ok(true)
     }
@@ -460,8 +485,10 @@ impl Presentation {
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
         let scene_changed = self.sync_replaced_scene(app)?;
+        let prefab_changed = self.sync_runtime_prefab_assets(app);
         self.mesh_textures.sync(&mut app.world, &mut self.renderer, &self.project)?;
         refresh_extracted_mesh_textures(&mut app.world);
+        self.surface_shaders.sync(&mut app.world, &self.project, 0);
         let particles_3d = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &particles_3d);
         let screen_changed = replanned.is_some();
@@ -492,7 +519,7 @@ impl Presentation {
             }
             let scene = app.world.resource::<ExtractedScene>().clone();
             let frame = app.world.resource::<me_app::Time>().frame_count;
-            if scene_changed || scanned_now {
+            if scene_changed || prefab_changed || scanned_now {
                 me_ui_bridge::render_texture::validate_player(&mut app.world, &self.render_texture_index)?;
                 self.render_textures.invalidate();
             }
@@ -507,11 +534,92 @@ impl Presentation {
                 app.world.insert_resource(PlayerScreenPlan(screen));
             }
         }
-        if (scene_changed || masks_changed || screen_changed || has_rt) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
+        if (scene_changed || prefab_changed || masks_changed || screen_changed || has_rt) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
             app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
         }
         self.prepare_canvas(app, gpu);
         Ok(())
+    }
+
+    fn cache_sprite_reference(&mut self, reference: &SpriteReference) -> Result<LoadedSprite, String> {
+        if let Some(sample) = self.sprite_sample(reference.guid, &reference.path, reference.slice_id) { return Ok(sample.sprite); }
+        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project));
+        let (sprite, atlas) = assets.as_mut().map_err(|error| error.clone())?.resolve_with_binding(&mut self.renderer, reference)?;
+        self.renderer.bind_sprite_asset(sprite);
+        self.sprites.entry((reference.guid, reference.slice_id)).or_default().insert(reference.path.clone(), SpriteSample { sprite, atlas });
+        Ok(sprite)
+    }
+
+    fn sync_runtime_prefab_assets(&mut self, app: &mut App) -> bool {
+        let world = &mut app.world;
+        let Some(mut pending) = world.get_resource_mut::<me_scene::scene_switch::RuntimePrefabRenderChanges>() else { return false; };
+        let mut entities = Vec::new();
+        let mut sprite_refs = BTreeSet::new();
+        for (mut added, sprites) in std::mem::take(&mut pending.0) {
+            added.retain(|&entity| world.get_entity(entity).is_ok());
+            if added.is_empty() { continue; }
+            entities.extend(added);
+            sprite_refs.extend(sprites);
+        }
+        if entities.is_empty() { return false; }
+        let has_sprite_skin = entities.iter().any(|&entity| world.get::<me_render::SpriteSkin2D>(entity).is_some());
+        if has_sprite_skin {
+            SpriteRigAssets2D::sync_with_ids(world, &self.project, me_scene::scene_record_id);
+            if let Some(parts) = world.get_resource::<SpritePartRuntime2D>() { sprite_refs.extend(parts.sprite_references()); }
+        }
+        let mut refresh = has_sprite_skin;
+        if entities.iter().any(|&entity| world.get::<me_render::SkinnedMesh3D>(entity).is_some() || world.get::<me_scene::skinning_3d::StaticMesh3D>(entity).is_some()) {
+            refresh |= me_scene::skinning_3d::sync_skinning_3d(world, &self.project, Some(&mut self.renderer));
+        }
+        let mut normal_keys = BTreeSet::new();
+        if entities.iter().any(|&entity| world.get::<me_ecs::tilemap::Tilemap>(entity).is_some()) {
+            let used_tiles = authored_tile_references(world);
+            let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project));
+            let mut tiles = TileAssets::default();
+            tiles.sync(&self.project, &mut self.renderer, assets, &used_tiles);
+            for reference in used_tiles.keys() { sprite_normals::add_tile_keys(&mut normal_keys, &tiles, reference); }
+        }
+        for entity in entities {
+            if let Some(image) = world.get::<UiImage>(entity) { self.cache_image_sprite(image); }
+            let Some(sprite) = world.get::<SpriteRenderer>(entity) else { continue; };
+            let reference = SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id };
+            if reference.is_empty() { continue; }
+            match self.cache_sprite_reference(&reference) {
+                Ok(sprite) => {
+                    normal_keys.insert(sprite.key);
+                    if reference.guid.is_none() {
+                        world.get_mut::<SpriteRenderer>(entity).expect("spawned SpriteRenderer").sprite_guid = Some(sprite.key.guid);
+                        refresh = true;
+                    }
+                }
+                Err(error) => tracing::warn!(path = %reference.path, %error, "runtime Prefab Sprite is unavailable"),
+            }
+        }
+        for reference in sprite_refs {
+            match self.cache_sprite_reference(&reference) {
+                Ok(sprite) => { normal_keys.insert(sprite.key); }
+                Err(error) => tracing::warn!(path = %reference.path, %error, "runtime Prefab animation or Sprite part is unavailable"),
+            }
+        }
+        if let Some(Ok(assets)) = self.assets.as_mut() { sprite_normals::preflight(&mut self.renderer, assets, normal_keys); }
+        if refresh {
+            app.tick_edit_only();
+            let scene = app.world.resource::<ExtractedScene>();
+            let target = app.world.get_resource::<PlayerScreenPlan>().and_then(|plan| plan.0.as_ref()).map(|screen| screen.plan.target());
+            if let Some(target) = target {
+                let scene = scene.clone();
+                let screen = CanvasScreenPresentation::build(&mut app.world, &scene, target);
+                app.world.insert_resource(PlayerScreenPlan(screen));
+            }
+        }
+        true
+    }
+
+    fn cache_image_sprite(&mut self, image: &UiImage) {
+        let reference = SpriteReference { guid: image.sprite_guid, path: image.sprite_path.clone(), slice_id: image.sprite_slice_id };
+        if !reference.is_empty() && let Err(error) = self.cache_sprite_reference(&reference) {
+            tracing::warn!(path = %reference.path, slice = reference.slice_id, %error, "script Canvas Image uses its missing-source checkerboard");
+        }
     }
 
     fn sync_script_image_sprites(&mut self, world: &mut me_ecs::World) {
@@ -519,21 +627,7 @@ impl Presentation {
         if pending.0.is_empty() { return; }
         // Resolve only the final reference for each changed entity, after callback commit.
         for entity in std::mem::take(&mut pending.0) {
-            let Some(image) = world.get::<UiImage>(entity) else { continue; };
-            let (guid, slice_id) = (image.sprite_guid, image.sprite_slice_id);
-            if self.sprite_sample(guid, &image.sprite_path, slice_id).is_some() { continue; }
-            let reference = SpriteReference { guid, path: image.sprite_path.clone(), slice_id };
-            if reference.is_empty() { continue; }
-            let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project));
-            match assets.as_mut().map_err(|error| error.clone())
-                .and_then(|assets| assets.resolve_with_binding(&mut self.renderer, &reference))
-            {
-                Ok((sprite, atlas)) => {
-                    self.renderer.bind_sprite_asset(sprite);
-                    self.sprites.entry((guid, slice_id)).or_default().insert(reference.path, SpriteSample { sprite, atlas });
-                }
-                Err(error) => tracing::warn!(path = %reference.path, slice = slice_id, %error, "script Canvas Image uses its missing-source checkerboard"),
-            }
+            if let Some(image) = world.get::<UiImage>(entity) { self.cache_image_sprite(image); }
         }
     }
 

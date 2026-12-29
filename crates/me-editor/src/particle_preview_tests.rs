@@ -41,7 +41,7 @@ fn preview(config: ParticleSystem2D, dt: f64) -> ParticlePreview {
     let mut preview = ParticlePreview::default();
     preview.replace_target(Some(Target {
         entity: Entity::from_raw_u32(1).unwrap(), name: "MainEmitter".into(), config: Config::TwoD(config), pose: Mat4::IDENTITY,
-        has_pose: true, dt, active: true, error: None, order: u32::MAX, record_id: None, references: Vec::new(),
+        has_pose: true, dt, active: true, error: None, order: u32::MAX, record_id: None, references: Vec::new(), modules_3d: None,
     }));
     preview
 }

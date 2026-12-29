@@ -6,7 +6,8 @@ use me_script::{ActiveRuntimeScene, PreparedPlaySession, SceneSwitchQueue, Scene
 use std::{collections::HashSet, path::Path};
 
 mod instances;
-mod resources;
+pub(crate) mod resources;
+pub use resources::RuntimePrefabRenderChanges;
 mod sprite_preflight;
 pub use sprite_preflight::{take_checked_animation_sprites, take_checked_sprite_assets};
 #[cfg(all(test, not(target_arch = "wasm32")))]
@@ -28,6 +29,7 @@ struct RuntimeScenes {
     catalog: RuntimeSceneCatalog,
     scripts: ScriptSessionOptions,
     asset_revision: u64,
+    main_generation: u64,
     additive: Option<AdditiveScene>,
 }
 
@@ -35,8 +37,10 @@ pub fn begin(world: &mut World, catalog: RuntimeSceneCatalog, path: &str, script
     let generation = instances::next_generation(world);
     instances::mark_main(world, generation);
     world.insert_resource(SceneSwitchQueue::for_play(active_scene(&catalog, path), &scripts));
-    world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, additive: None });
+    world.insert_non_send(RuntimeScenes { catalog, scripts, asset_revision, main_generation: generation, additive: None });
 }
+
+pub(crate) fn main_generation(world: &World) -> Option<u64> { world.get_non_send::<RuntimeScenes>().map(|runtime| runtime.main_generation) }
 
 fn active_scene(catalog: &RuntimeSceneCatalog, path: &str) -> ActiveRuntimeScene {
     let path = path.replace('\\', "/");
@@ -168,6 +172,7 @@ fn prepare_change(
     let sprite_references = animations.scene_sprite_references(&mut scratch);
     sprite_preflight::validate(&mut scratch, &project, sprite_references, !is_additive).map_err(|error| corrupt(&error))?;
     crate::skinning_3d::preflight_skinning_3d(&mut scratch, &project, None).map_err(|error| corrupt(&error))?;
+    crate::particle_modules_3d::sync_project(&mut scratch, &project, 0).map_err(|error| corrupt(&error))?;
     let active = active_scene(&catalog, &target.path);
     let change = if is_additive {
         let mut slot_options = options;
@@ -280,6 +285,7 @@ fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations:
     materials.apply(world, project);
     let generation = instances::next_generation(world);
     instances::mark_main(world, generation);
+    world.get_non_send_mut::<RuntimeScenes>().expect("scene switch requires an active runtime").main_generation = generation;
     if let Some(mut history) = world.get_resource_mut::<crate::TransactionLog>() { history.clear_scene_history(); }
     if let Some(old) = old_time {
         let mut time = world.resource_mut::<Time>();
@@ -296,6 +302,7 @@ fn replace_scene(world: &mut World, scene: instances::PreparedScene, animations:
     queue.set_tearing_down(false);
     crate::tilemap_physics::set_tilemap_physics_project(world, project, asset_revision);
     crate::skinning_3d::restart_skinning_3d(world, project);
+    if let Err(error) = crate::particle_modules_3d::sync_project(world, project, 0) { tracing::error!(%error); }
     crate::sprite_parts_2d::SpritePartRuntime2D::prepare(world, project);
     me_render::TrailRuntime2D::begin_session(world);
     AnimationRuntime2D::begin(world, animations);

@@ -19,10 +19,12 @@ const ANDROID_VIEW: u64 = 1;
 struct MeshTextures {
     index: crate::boot::MeshTextureIndex,
     bindings: me_scene::mesh_textures::runtime::Bindings,
+    surface_shaders: me_scene::mesh_surface_shader::MountedBindings,
 }
 
 impl MeshTextures {
     fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer) -> Result<(), String> {
+        self.surface_shaders.sync(world);
         let Some(index) = self.index.for_world(world)? else { return Ok(()) };
         self.bindings.sync_index(world, renderer, index)?;
         me_scene::mesh_textures::runtime::refresh_extracted_mesh_textures(world);
@@ -51,7 +53,7 @@ impl Presentation {
     pub fn new(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, boot: BootAssets,
         apk: &me_platform::vfs_android::AndroidAssetMount, legacy_primary_touch: bool) -> Result<Self, BootError> {
         let mut app = App::new();
-        app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
+        app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin)
             .add_plugin(me_scene::camera_follow_2d::CameraFollow2DPlugin).add_plugin(GameUiBridgePlugin)
             .add_plugin(me_anim::AnimPlugin).add_plugin(me_vfx::ParticlePlugin2D).add_plugin(AudioPlugin::default());
         session::add_plugins(&mut app);
@@ -79,6 +81,7 @@ impl Presentation {
         tracing::info!(stage = "sprite_upload", "Android startup progress");
         let sprites = load_sprites(&mut app.world, &mut renderer, Arc::clone(&vfs), &paths, boot.texture_payload).map_err(scene_error)?;
         let mut mesh_textures = MeshTextures {
+            surface_shaders: me_scene::mesh_surface_shader::MountedBindings::new(Arc::clone(&vfs), &paths),
             index: crate::boot::MeshTextureIndex::Pending(vfs, paths),
             bindings: Default::default(),
         };

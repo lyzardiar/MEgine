@@ -1,0 +1,110 @@
+use super::*;
+use crate::{SceneName, save_prefab_subtree, script_host::SceneScriptHost};
+use me_app::App;
+use me_base::AssetGuid;
+use me_script::{LoadedScriptModule, ScriptComponents, ScriptError, ScriptHost, ScriptPlugin, ScriptSessionOptions, ScriptSlot, ScriptSourceLoader,
+    begin_play_session, call_canvas_entity_click, end_play_session, sync_play_session};
+use std::sync::Arc;
+
+const PREFAB: &str = "assets/Prefabs/Drone.prefab.ron";
+
+struct Scripts;
+
+impl ScriptSourceLoader for Scripts {
+    fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
+        let executable_js = if path.ends_with("Spawner.js") { r#"
+            let request, spawned;
+            function check(test, problem) { if (!test) throw new Error(problem); }
+            export default {
+                onCanvasClick(ctx, count) {
+                    if (count === 1) {
+                        check(ctx.instantiatePrefab('../Drone.prefab.ron').reason === 'InvalidPrefabPath', 'unsafe path');
+                        check(ctx.instantiatePrefab('assets/Prefabs/Missing.prefab.ron').reason === 'PrefabMissing', 'missing prefab');
+                        check(ctx.instantiatePrefab('assets/Prefabs/Drone.prefab.ron', { offset: [Infinity, 0, 0] }).reason === 'InvalidPrefabOffset', 'invalid offset');
+                        request = ctx.instantiatePrefab('assets/Prefabs/Drone.prefab.ron', { parent: ctx.entity, offset: [4, 5, 6] });
+                        check(request.ok && ctx.getPrefabSpawnResult(request.requestId) === null, 'spawn should be pending');
+                    } else if (count === 2) {
+                        const result = ME.getPrefabSpawnResult(request.requestId);
+                        check(result?.ok, 'spawn result missing');
+                        spawned = result.entity;
+                        check(ctx.getNodeInfo(spawned).children.length === 1, 'missing child');
+                        check(ME.destroyEntity(spawned).ok, 'destroy rejected');
+                        check(ctx.getNodeInfo(spawned) !== null, 'destroy applied during callback');
+                    } else if (count === 3) {
+                        check(ctx.destroyEntity(spawned).reason === 'TargetMissing', 'stale destroy target');
+                        check(ctx.instantiatePrefab('assets/Prefabs/Drone.prefab.ron', { parent: spawned }).reason === 'ParentMissing', 'stale parent');
+                        ctx.log.info('stale handles rejected');
+                    } else if (count === 4) {
+                        check(ctx.instantiatePrefab('assets/Prefabs/Drone.prefab.ron').ok, 'rollback setup failed');
+                        check(ctx.destroyEntity().ok, 'self destroy setup failed');
+                        throw Error('rollback structure');
+                    }
+                }
+            };
+        "# } else { r#"
+            export default {
+                onAwake(ctx) { ctx.log.info('awake ' + ctx.getNodeInfo().name); },
+                onEnable(ctx) { ctx.log.info('enable ' + ctx.getNodeInfo().name); },
+                onStart(ctx) { ctx.log.info('start ' + ctx.getNodeInfo().name); },
+                onDisable(ctx) { ctx.log.info('disable ' + ctx.getNodeInfo().name); },
+                onDestroy(ctx) {
+                    if (ctx.destroyEntity().reason !== 'UnavailableDuringTeardown') throw Error('teardown allowed a structural write');
+                    ctx.log.info('destroy ' + ctx.getNodeInfo().name);
+                }
+            };
+        "# };
+        Ok(LoadedScriptModule { module_specifier: path.into(), executable_js: executable_js.into(), source_map_v3: None, content_blake3: [1; 32] })
+    }
+}
+
+fn behavior(path: &str) -> ScriptComponents {
+    ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path.into(), ..Default::default() }], 2)
+}
+
+#[test]
+fn runtime_prefab_script_commands_cover_lifecycle_and_rollback() {
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/runtime-prefab-tests");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let mut source = World::new();
+    let root = source.spawn((SceneName("Drone".into()), LocalTransform::IDENTITY, behavior("assets/Drone.js"))).id();
+    source.spawn((SceneName("Child".into()), LocalTransform::IDENTITY, ParentEntity(root), behavior("assets/Drone.js")));
+    save_prefab_subtree(&mut source, root, project.path(), PREFAB).unwrap();
+
+    for options in [ScriptSessionOptions::editor(project.path(), None), ScriptSessionOptions::player(project.path(), None)] {
+        let mut app = App::new();
+        app.add_plugin(ScriptPlugin);
+        let spawner = app.world.spawn((SceneName("Spawner".into()), LocalTransform::IDENTITY, behavior("assets/Spawner.js"))).id();
+        let mut options = options.with_adapter(SceneScriptHost);
+        options.loader = Some(Arc::new(Scripts));
+        begin_play_session(&mut app.world, options).unwrap();
+        call_canvas_entity_click(&mut app.world, spawner, 1);
+        assert_eq!(app.world.query::<&crate::PrefabInstanceNode>().iter(&app.world).count(), 0);
+        sync_play_session(&mut app.world);
+        let root = app.world.query::<(Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "Drone").unwrap().0;
+        let child = app.world.query::<(Entity, &SceneName)>().iter(&app.world).find(|(_, name)| name.0 == "Child").unwrap().0;
+        assert_eq!(app.world.get::<ParentEntity>(root).unwrap().0, spawner);
+        assert_eq!(app.world.get::<ParentEntity>(child).unwrap().0, root);
+        assert_eq!(app.world.get::<LocalTransform>(root).unwrap().translation, [4.0, 5.0, 6.0]);
+        app.tick(0.02);
+        call_canvas_entity_click(&mut app.world, spawner, 2);
+        assert!(app.world.get_entity(root).is_ok());
+        sync_play_session(&mut app.world);
+        assert!(app.world.get_entity(root).is_err());
+        assert!(app.world.get_entity(child).is_err());
+        call_canvas_entity_click(&mut app.world, spawner, 3);
+        let logs = app.world.get_non_send_mut::<ScriptHost>().unwrap().drain_logs();
+        let messages: Vec<_> = logs.iter().map(|log| log.message.as_str()).collect();
+        for event in ["awake Drone", "awake Child", "enable Drone", "enable Child", "start Drone", "start Child", "stale handles rejected"] {
+            assert_eq!(messages.iter().filter(|&&message| message == event).count(), 1, "{messages:?}");
+        }
+        assert_eq!(&messages[messages.len() - 5..messages.len() - 1], ["disable Child", "destroy Child", "disable Drone", "destroy Drone"]);
+        call_canvas_entity_click(&mut app.world, spawner, 4);
+        sync_play_session(&mut app.world);
+        assert!(app.world.get_entity(spawner).is_ok());
+        assert_eq!(app.world.query::<&crate::PrefabInstanceNode>().iter(&app.world).count(), 0);
+        let logs = app.world.get_non_send_mut::<ScriptHost>().unwrap().drain_logs();
+        assert!(logs.iter().any(|log| log.message.contains("rollback structure")), "{logs:?}");
+        end_play_session(&mut app.world);
+    }
+}
