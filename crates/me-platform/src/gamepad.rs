@@ -7,13 +7,21 @@ use std::time::Duration;
 mod windows;
 #[cfg(windows)]
 pub use windows::NativeGamepads;
+#[cfg(target_os = "linux")]
+mod linux;
+#[cfg(target_os = "linux")]
+pub use linux::NativeGamepads;
+#[cfg(target_os = "macos")]
+mod macos;
+#[cfg(target_os = "macos")]
+pub use macos::NativeGamepads;
 
-/// Native input is optional on other platforms. Hosts can still supply synthetic snapshots.
-#[cfg(not(windows))]
+/// Hosts on other platforms can still supply synthetic snapshots.
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 #[derive(Default)]
 pub struct NativeGamepads;
 
-#[cfg(not(windows))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
 impl NativeGamepads {
     pub fn new() -> Self { Self }
     pub fn poll(&mut self) -> &[(GamepadId, GamepadState)] { &[] }
@@ -54,8 +62,12 @@ pub struct GamepadState {
     pub pressed: GamepadButtonSet,
     pub just_pressed: GamepadButtonSet,
     pub just_released: GamepadButtonSet,
-    /// +X points right and +Y points up.
+    /// +X points right and +Y points up on both sticks.
     pub left_stick: Vec2,
+    pub right_stick: Vec2,
+    /// Analog trigger values in the inclusive range 0–1.
+    pub left_trigger: f32,
+    pub right_trigger: f32,
 }
 
 impl GamepadState {
@@ -73,6 +85,15 @@ impl GamepadState {
         self.left_stick = normalize_stick(left_stick);
     }
 
+    #[cfg(any(test, windows, target_os = "linux", target_os = "macos"))]
+    fn update_native(&mut self, pressed: GamepadButtonSet, left_stick: Vec2, right_stick: Vec2, triggers: [f32; 2]) {
+        self.update(pressed, left_stick);
+        self.right_stick = normalize_stick(right_stick);
+        let [left, right] = triggers.map(|value| if value.is_finite() { value.clamp(0.0, 1.0) } else { 0.0 });
+        self.left_trigger = left;
+        self.right_trigger = right;
+    }
+
     /// A disconnected snapshot cancels pending actions. Its release edges are cleanup signals.
     pub fn disconnect(&mut self) {
         self.connected = false;
@@ -80,6 +101,9 @@ impl GamepadState {
         self.just_released.0 |= self.pressed.0;
         self.pressed = GamepadButtonSet::EMPTY;
         self.left_stick = Vec2::ZERO;
+        self.right_stick = Vec2::ZERO;
+        self.left_trigger = 0.0;
+        self.right_trigger = 0.0;
     }
 }
 

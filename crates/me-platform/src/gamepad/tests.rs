@@ -12,13 +12,17 @@ fn synthetic_gamepad_preserves_taps_and_disconnect_cancels_holds() {
     assert_eq!(state.just_released, south);
 
     state.begin_frame();
-    state.update(south, Vec2::splat(f32::MAX));
+    state.update_native(south, Vec2::splat(f32::MAX), Vec2::X, [f32::NAN, 1.5]);
     assert!((state.left_stick.length() - 1.0).abs() < 1e-6);
+    assert_eq!(state.right_stick, Vec2::X);
+    assert_eq!([state.left_trigger, state.right_trigger], [0.0, 1.0]);
     state.begin_frame();
     state.disconnect();
     assert!(!state.connected);
     assert_eq!(state.pressed, GamepadButtonSet::EMPTY);
     assert_eq!(state.left_stick, Vec2::ZERO);
+    assert_eq!(state.right_stick, Vec2::ZERO);
+    assert_eq!([state.left_trigger, state.right_trigger], [0.0, 0.0]);
     assert_eq!(state.just_released, south);
     assert_eq!(state.just_pressed, GamepadButtonSet::EMPTY);
 

@@ -120,7 +120,9 @@ impl NativeGamepads {
             let mut sample = XInputState::default();
             // The output is a writable XINPUT_STATE with the SDK layout.
             if unsafe { XInputGetState(slot as u32, &mut sample) } == 0 {
-                state.update(xinput_buttons(sample.buttons), Vec2::new(signed_axis(sample.left_x), signed_axis(sample.left_y)));
+                let left = Vec2::new(signed_axis(sample.left_x), signed_axis(sample.left_y));
+                let right = Vec2::new(signed_axis(sample.right_x), signed_axis(sample.right_y));
+                state.update_native(xinput_buttons(sample.buttons), left, right, sample.triggers.map(|value| f32::from(value) / 255.0));
             } else if state.connected {
                 state.disconnect();
             } else {
@@ -275,8 +277,8 @@ impl HidDevice {
             if bytes as usize <= self.report_len {
                 // A successful completion gives Rust access to the initialized report.
                 let report = unsafe { std::slice::from_raw_parts(report, bytes as usize) };
-                if let Some((buttons, stick)) = dualsense_report(report, self.bluetooth) {
-                    self.state.update(buttons, stick);
+                if let Some((buttons, left, right, triggers)) = dualsense_report(report, self.bluetooth) {
+                    self.state.update_native(buttons, left, right, triggers);
                 }
             }
         }
@@ -316,7 +318,7 @@ fn xinput_buttons(bits: u16) -> GamepadButtonSet {
     ].into_iter().filter_map(|(bit, button)| (bits & bit != 0).then_some(button)).collect()
 }
 
-fn dualsense_report(report: &[u8], bluetooth: bool) -> Option<(GamepadButtonSet, Vec2)> {
+fn dualsense_report(report: &[u8], bluetooth: bool) -> Option<(GamepadButtonSet, Vec2, Vec2, [f32; 2])> {
     use GamepadButton::*;
     let (axes, buttons) = match *report.first()? {
         0x01 if bluetooth => (1, 5), // Bluetooth's initial, abbreviated report.
@@ -324,7 +326,8 @@ fn dualsense_report(report: &[u8], bluetooth: bool) -> Option<(GamepadButtonSet,
         0x31 => (2, 9),             // Bluetooth extended report.
         _ => return None,
     };
-    let stick = Vec2::new(byte_axis(*report.get(axes)?), -byte_axis(*report.get(axes + 1)?));
+    let left = Vec2::new(byte_axis(*report.get(axes)?), -byte_axis(*report.get(axes + 1)?));
+    let right = Vec2::new(byte_axis(*report.get(axes + 2)?), -byte_axis(*report.get(axes + 3)?));
     let face = *report.get(buttons)?;
     let misc = *report.get(buttons + 1)?;
     let hat = face & 0x0f;
@@ -338,7 +341,9 @@ fn dualsense_report(report: &[u8], bluetooth: bool) -> Option<(GamepadButtonSet,
     ] {
         if down { pressed.insert(button); }
     }
-    Some((pressed, stick))
+    let trigger_offset = if bluetooth && report[0] == 0x01 { buttons + 3 } else { axes + 4 };
+    let triggers = [trigger_offset, trigger_offset + 1].map(|index| f32::from(report.get(index).copied().unwrap_or(0)) / 255.0);
+    Some((pressed, left, right, triggers))
 }
 
 #[cfg(test)]
@@ -366,9 +371,13 @@ mod tests {
             report[0] = id;
             report[axes] = 128;
             report[axes + 1] = 0;
+            report[axes + 2] = 255;
+            report[axes + 3] = 128;
             report[buttons] = 0x31;
             report[buttons + 1] = 0x12;
-            assert_eq!(dualsense_report(&report, bluetooth), Some((expected, Vec2::Y)));
+            let trigger_offset = if bluetooth && id == 0x01 { buttons + 3 } else { axes + 4 };
+            report[trigger_offset + 1] = 255;
+            assert_eq!(dualsense_report(&report, bluetooth), Some((expected, Vec2::Y, Vec2::X, [0.0, 1.0])));
         }
         assert_eq!(dualsense_report(&[0x01], false), None);
     }

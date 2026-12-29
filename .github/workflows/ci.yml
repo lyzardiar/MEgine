@@ -45,5 +45,6 @@ jobs:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics
+      - run: cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::
       - if: runner.os == 'Windows'
         run: cargo +stable test --locked --lib -p me-script
