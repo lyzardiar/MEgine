@@ -16,6 +16,7 @@ mod localization_pack;
 mod navmesh_pack;
 mod package_output;
 mod package_scenes;
+mod packages;
 mod physics_material_pack;
 mod project_checks;
 mod project_data_pack;
@@ -45,6 +46,7 @@ fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
+    println!("  {}", packages::USAGE);
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
@@ -141,6 +143,13 @@ fn main() {
     }
     if os_args == ["--engine-info"] {
         me_project::print_engine_info(me_project::Role::Cli);
+        return;
+    }
+    if os_args.first().is_some_and(|arg| arg == "packages") {
+        if let Err((exit, error)) = packages::run(&os_args[1..]) {
+            eprintln!("{error}");
+            std::process::exit(exit);
+        }
         return;
     }
     if os_args.first().is_some_and(|arg| arg == "build") && os_args[1..].iter().any(|arg| arg == "--help" || arg == "-h") {

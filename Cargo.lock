@@ -2097,6 +2097,7 @@ dependencies = [
  "parking_lot",
  "rkyv",
  "ron",
+ "semver",
  "serde",
  "serde_json",
  "symphonia",

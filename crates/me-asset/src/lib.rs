@@ -28,6 +28,8 @@ pub mod mesh_texture;
 pub mod meta;
 mod model_index;
 pub use model_index::{ModelAssetIndex, ModelSource};
+#[cfg(all(feature = "ron-format", any(windows, unix), not(any(target_arch = "wasm32", target_os = "android"))))]
+pub mod packages;
 pub mod physics_material_2d;
 mod prefab_index;
 pub mod project_data;

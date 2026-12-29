@@ -46,6 +46,7 @@ symphonia = { workspace = true, optional = true }
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 me-jobs.workspace = true
+semver = "1.0.28"
 intel_tex_2.workspace = true
 zstd.workspace = true
 memmap2.workspace = true
