@@ -220,6 +220,8 @@ pub(crate) fn analyze_scene_features<'a>(
             }
             if row.rigid_body_3d.is_some()
                 || row.collider_3d.is_some()
+                || row.collider_geometry_3d.is_some()
+                || row.character_controller_3d.is_some()
                 || row.fixed_joint_3d.is_some()
                 || row.hinge_joint_3d.is_some()
                 || row.collider_material_3d.is_some()
@@ -340,6 +342,10 @@ const SCRIPT_PHYSICS_2D_TOKENS: &[&str] = &[
 const SCRIPT_PHYSICS_3D_TOKENS: &[&str] = &[
     "physics3d",
     "raycast3D",
+    "shapeCast3D",
+    "overlapShape3D",
+    "moveCharacter3D",
+    "getCharacterMovement3D",
     "getCollisionMask3D",
     "setCollisionMask3D",
     "getFixedJoint3D",
@@ -656,6 +662,20 @@ mod tests {
         }
         assert!(!detected.contains("ui"));
         assert!(!detected.contains("script"));
+    }
+
+    #[test]
+    fn web_auto_retains_3d_queries_and_character_movement() {
+        let mut scene = empty_scene();
+        for call in ["ctx.shapeCast3D()", "ctx.overlapShape3D()", "ctx.moveCharacter3D()", "ctx.getCharacterMovement3D()"] {
+            let features = analyze_project_features([&scene], [call], [], 0);
+            assert!(features.contains("script") && features.contains("physics-3d"), "{call}: {features:?}");
+            assert!(!features.contains("physics-2d"));
+        }
+        let mut character = empty_entity(1);
+        character.character_controller_3d = Some(Default::default());
+        scene.entities.push(character);
+        assert!(analyze_project_features([&scene], [], [], 0).contains("physics-3d"));
     }
 
     #[test]

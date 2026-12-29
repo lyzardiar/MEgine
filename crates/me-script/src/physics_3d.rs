@@ -6,6 +6,9 @@ use me_ecs::{Entity, World};
 use rquickjs::{Ctx, Exception, FromJs, Function, Object, Value};
 use std::{cell::Cell, ptr::NonNull};
 
+#[cfg(target_arch = "wasm32")]
+mod web;
+
 /// Distances are world units along the normalized direction.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ScriptRayQuery3D {
@@ -176,14 +179,18 @@ impl RaycastScope {
         self.query(|world, adapter| adapter.raycast_3d(world, query).map(|hit| (hit.entity, hit)))
     }
 
-    #[cfg(target_arch = "wasm32")]
-    pub(crate) fn dispatch_web(&self, value: &wasm_bindgen::JsValue, owner: Option<Entity>) -> crate::web_value::JsResult<wasm_bindgen::JsValue> {
-        use crate::web_value::{array, entity, object};
-        let Some(hit) = self.raycast(parse_ray_web(value, owner)?) else { return Ok(wasm_bindgen::JsValue::NULL); };
-        object([
-            ("entity", entity(hit.entity)), ("toi", hit.toi.into()), ("point", array(hit.point)),
-            ("normal", array(hit.normal)), ("isSensor", hit.is_sensor.into()),
-        ])
+    fn shape_cast(&self, query: ScriptShapeQuery3D, direction: [f32; 3], max_distance: f32) -> Option<ScriptShapeCastHit3D> {
+        self.query(|world, adapter| adapter.shape_cast_3d(world, query, direction, max_distance).map(|hit| (hit.entity, hit)))
+    }
+
+    fn overlap_shape(&self, query: ScriptShapeQuery3D) -> Vec<ScriptOverlapHit3D> {
+        self.read(|world, adapter| {
+            adapter.overlap_shape_3d(world, query).into_iter().filter(|hit| world.get_entity(hit.entity).is_ok()).collect()
+        }).unwrap_or_default()
+    }
+
+    pub(crate) fn character_movement(&self, entity: Entity) -> Option<ScriptCharacterMovement3D> {
+        self.query(|world, adapter| adapter.get_character_movement_3d(world, entity).map(|movement| (entity, movement)))
     }
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -207,13 +214,9 @@ impl RaycastScope {
         if cast {
             let direction = normalize_ray_direction(finite_vector(ctx, request.get("direction")?, "non-finite cast direction")?)
                 .ok_or_else(|| Exception::throw_range(ctx, "cast direction must be nonzero"))?;
-            let distance = request.get::<_, f64>("maxDistance")?;
-            let max_distance = distance as f32;
-            if !max_distance.is_finite() || distance < 0.0 {
-                return Err(Exception::throw_range(ctx, "cast distance must be finite and nonnegative"));
-            }
-            let hit = self.query(|world, adapter| adapter.shape_cast_3d(world, query, direction, max_distance).map(|hit| (hit.entity, hit)));
-            let Some(hit) = hit else { return Ok(Value::new_null(ctx.clone())); };
+            let max_distance = checked_dimension(request.get("maxDistance")?, true)
+                .ok_or_else(|| Exception::throw_range(ctx, "cast distance must be finite and nonnegative"))?;
+            let Some(hit) = self.shape_cast(query, direction, max_distance) else { return Ok(Value::new_null(ctx.clone())); };
             let object = overlap_object(ctx, ScriptOverlapHit3D { entity: hit.entity, is_sensor: hit.is_sensor })?;
             object.set("distance", hit.distance)?;
             object.set("center", array(ctx, hit.center)?)?;
@@ -221,11 +224,8 @@ impl RaycastScope {
             object.set("normal", array(ctx, hit.normal)?)?;
             return Ok(object.into_value());
         }
-        let hits = self.read(|world, adapter| {
-            adapter.overlap_shape_3d(world, query).into_iter().filter(|hit| world.get_entity(hit.entity).is_ok()).collect::<Vec<_>>()
-        }).unwrap_or_default();
         let objects = rquickjs::Array::new(ctx.clone())?;
-        for (index, hit) in hits.into_iter().enumerate() { objects.set(index, overlap_object(ctx, hit)?)?; }
+        for (index, hit) in self.overlap_shape(query).into_iter().enumerate() { objects.set(index, overlap_object(ctx, hit)?)?; }
         Ok(objects.into_value())
     }
 }
@@ -241,28 +241,18 @@ fn overlap_object<'js>(ctx: &Ctx<'js>, hit: ScriptOverlapHit3D) -> rquickjs::Res
 #[cfg(not(target_arch = "wasm32"))]
 fn parse_shape<'js>(ctx: &Ctx<'js>, request: &Object<'js>, owner: Option<Entity>) -> rquickjs::Result<ScriptShapeQuery3D> {
     let shape: Object = request.get("shape")?;
-    let dimension = |key, allow_zero: bool| {
-        let number = shape.get::<_, f64>(key)?;
-        let value = number as f32;
-        if !value.is_finite() || number < 0.0 || !allow_zero && value == 0.0 {
-            return Err(Exception::throw_range(ctx, "invalid shape dimension"));
-        }
-        Ok(value)
+    let dimension = |key, allow_zero| {
+        checked_dimension(shape.get(key)?, allow_zero).ok_or_else(|| Exception::throw_range(ctx, "invalid shape dimension"))
     };
     let shape = match shape.get::<_, String>("kind")?.as_str() {
         "box" => {
             let half_extents = finite_vector(ctx, shape.get("halfExtents")?, "non-finite shape half extents")?;
-            if half_extents.iter().any(|size| *size <= 0.0) { return Err(Exception::throw_range(ctx, "shape half extents must be positive")); }
-            ScriptQueryShape3D::Box { half_extents }
+            box_shape(half_extents).ok_or_else(|| Exception::throw_range(ctx, "shape half extents must be positive"))?
         }
         "sphere" => ScriptQueryShape3D::Sphere { radius: dimension("radius", false)? },
         "capsule" => {
-            let axis = match shape.get::<_, Option<String>>("axis")?.as_deref() {
-                Some("x") => ScriptCapsuleAxis3D::X,
-                None | Some("y") => ScriptCapsuleAxis3D::Y,
-                Some("z") => ScriptCapsuleAxis3D::Z,
-                _ => return Err(Exception::throw_type(ctx, "invalid capsule axis")),
-            };
+            let axis = capsule_axis(shape.get::<_, Option<String>>("axis")?.as_deref())
+                .ok_or_else(|| Exception::throw_type(ctx, "invalid capsule axis"))?;
             ScriptQueryShape3D::Capsule { half_height: dimension("halfHeight", true)?, radius: dimension("radius", false)?, axis }
         }
         _ => return Err(Exception::throw_type(ctx, "invalid 3D query shape")),
@@ -289,11 +279,8 @@ fn parse_ray<'js>(ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>) -> r
     let origin = finite_vector(ctx, request.get("origin")?, "non-finite ray origin")?;
     let direction = normalize_ray_direction(finite_vector(ctx, request.get("direction")?, "non-finite ray direction")?)
         .ok_or_else(|| Exception::throw_range(ctx, "ray direction must be nonzero"))?;
-    let distance = request.get::<_, f64>("maxDistance")?;
-    let max_distance = distance as f32;
-    if !max_distance.is_finite() || distance < 0.0 {
-        return Err(Exception::throw_range(ctx, "ray distance must be finite and nonnegative"));
-    }
+    let max_distance = checked_dimension(request.get("maxDistance")?, true)
+        .ok_or_else(|| Exception::throw_range(ctx, "ray distance must be finite and nonnegative"))?;
     let options: Value = request.get("options")?;
     let mut query = ScriptRayQuery3D { origin, direction, max_distance, solid: true, layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None };
     if options.is_undefined() { return Ok(query); }
@@ -330,6 +317,24 @@ fn checked_mask(value: f64) -> Option<u32> {
     ((0.0..=f64::from(u32::MAX)).contains(&value) && value.fract() == 0.0).then_some(value as u32)
 }
 
+fn checked_dimension(number: f64, allow_zero: bool) -> Option<f32> {
+    let value = number as f32;
+    (value.is_finite() && number >= 0.0 && (allow_zero || value > 0.0)).then_some(value)
+}
+
+fn box_shape(half_extents: [f32; 3]) -> Option<ScriptQueryShape3D> {
+    half_extents.iter().all(|size| *size > 0.0).then_some(ScriptQueryShape3D::Box { half_extents })
+}
+
+fn capsule_axis(axis: Option<&str>) -> Option<ScriptCapsuleAxis3D> {
+    Some(match axis {
+        Some("x") => ScriptCapsuleAxis3D::X,
+        None | Some("y") => ScriptCapsuleAxis3D::Y,
+        Some("z") => ScriptCapsuleAxis3D::Z,
+        _ => return None,
+    })
+}
+
 fn normalize_ray_direction(value: [f32; 3]) -> Option<[f32; 3]> {
     let direction = value.map(f64::from);
     let length = direction.iter().map(|axis| axis * axis).sum::<f64>().sqrt();
@@ -341,38 +346,4 @@ fn entity_exclusion(requested: Option<Entity>, owner: Option<Entity>) -> Result<
         return Err("excludeSelf and excludeEntity must reference the same entity");
     }
     Ok(requested.or(owner))
-}
-
-#[cfg(target_arch = "wasm32")]
-fn parse_ray_web(value: &wasm_bindgen::JsValue, owner: Option<Entity>) -> crate::web_value::JsResult<ScriptRayQuery3D> {
-    use crate::web_value::{boolean, get, parse_entity, range_error, type_error, vector};
-    if !value.is_object() { return Err(type_error("expected a ray request")); }
-    let origin = vector(&get(value, "origin")?)?;
-    let direction = normalize_ray_direction(vector(&get(value, "direction")?)?)
-        .ok_or_else(|| range_error("ray direction must be nonzero"))?;
-    let distance = get(value, "maxDistance")?.as_f64().ok_or_else(|| type_error("expected a number"))?;
-    let max_distance = distance as f32;
-    if !max_distance.is_finite() || distance < 0.0 {
-        return Err(range_error("ray distance must be finite and nonnegative"));
-    }
-    let options = get(value, "options")?;
-    let mut query = ScriptRayQuery3D { origin, direction, max_distance, solid: true, layer_mask: u32::MAX, include_sensors: false, include_solids: true, exclude_entity: None };
-    if options.is_undefined() { return Ok(query); }
-    if !options.is_object() { return Err(type_error("expected ray options")); }
-    let get_bool = |key, default| {
-        let value = get(&options, key)?;
-        if value.is_undefined() { Ok(default) } else { boolean(&value) }
-    };
-    query.solid = get_bool("solid", true)?;
-    query.include_sensors = get_bool("includeSensors", false)?;
-    query.include_solids = get_bool("includeSolids", true)?;
-    let mask = get(&options, "layerMask")?;
-    if !mask.is_undefined() {
-        let mask = mask.as_f64().ok_or_else(|| type_error("expected an unsigned 32-bit mask"))?;
-        query.layer_mask = checked_mask(mask).ok_or_else(|| range_error("mask must be an integer from 0 to 4294967295"))?;
-    }
-    let requested = parse_entity(&get(&options, "excludeEntity")?, None)?;
-    let exclude_self = get_bool("excludeSelf", false)?.then_some(owner).flatten();
-    query.exclude_entity = entity_exclusion(requested, exclude_self).map_err(type_error)?;
-    Ok(query)
 }

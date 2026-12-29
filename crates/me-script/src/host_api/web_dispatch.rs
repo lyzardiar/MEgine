@@ -2,6 +2,8 @@
 
 mod actions;
 mod components;
+#[cfg(test)]
+mod physics_3d_tests;
 
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
 use crate::{CanvasGroupWrite, ScriptLogLevel, web_vm::HostCall};
@@ -121,6 +123,13 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             return Ok(hits.into());
         }
         if op == "raycast3D" { return raycast_scope.dispatch_web(&target, entity); }
+        if matches!(op.as_str(), "shapeCast3D" | "overlapShape3D") {
+            return raycast_scope.dispatch_shape_web(&target, entity, op == "shapeCast3D");
+        }
+        if op == "getCharacterMovement3D" {
+            return parse_entity(&target, entity)?.filter(|entity| snapshot.entities.contains_key(entity))
+                .and_then(|entity| raycast_scope.character_movement(entity)).map_or(Ok(JsValue::NULL), |movement| movement.to_web());
+        }
         if op == "getContacts2D" {
             return crate::contacts_2d::web(&raycast_scope, &target, &value, &notify);
         }
@@ -229,7 +238,7 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
                 ("animation", or_null(animation)),
             ]);
         }
-        let writing = op.starts_with("set") || matches!(op.as_str(), "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
+        let writing = op.starts_with("set") || matches!(op.as_str(), "moveCharacter3D" | "replayAnimation" | "replayAnimationTracked" | "snapCameraFollow" | "consumeCanvasInput");
         let scoped = crate::drag_drop::is_write(&op) || matches!(op.as_str(), "getDragSource" | "getDropZone") || op.contains("CanvasGroup") || op.contains("ImageFill") || op.contains("CameraFollow") || matches!(op.as_str(), "setSliderValue" | "setToggleOn" | "setDropdownValue" | "setDropdownOptions");
         let parsed = if scoped && token == 0 && target.is_undefined() {
             Err(type_error("ME API requires an explicit entity target"))
@@ -358,6 +367,10 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
     let present = target.filter(|target| snapshot.entities.contains_key(target));
     let stable_id = |target| snapshot.entities.get(&target)?.stable_id;
     let command = match op {
+        "moveCharacter3D" => {
+            let displacement = vector(value)?;
+            present.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::MoveCharacter3D(displacement)))
+        }
         op if crate::drag_drop::is_write(op) => {
             use crate::ScriptCanvasDragWrite::*;
             let (command, source) = match op {

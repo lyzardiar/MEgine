@@ -201,6 +201,22 @@ fn overlap_point_2d_rejects_reload_callbacks_even_when_caught() {
 }
 
 #[test]
+fn physics_3d_reload_rejects_live_reads_and_movement_even_when_caught() {
+    for (operation, reason) in [
+        ("ME.shapeCast3D({kind:'sphere', radius:1}, [0,0,0], [0,0,0,1], [1,0,0], 1)", "live 3D physics reads are unavailable"),
+        ("ME.overlapShape3D({kind:'sphere', radius:1}, [0,0,0], [0,0,0,1])", "live 3D physics reads are unavailable"),
+        ("ME.getCharacterMovement3D(target)", "live 3D physics reads are unavailable"),
+        ("ME.moveCharacter3D(target, [1,0,0])", "operation is not supported in a reload host batch"),
+    ] {
+        let (mut world, entity, mut vm) = setup();
+        let mut batch = ReloadHostBatch::new(&mut world, &Adapter);
+        let error = stage(&mut batch, &mut vm, entity, 1, &format!("try {{ {operation}; }} catch (_) {{}}")).unwrap_err();
+        assert!(error.message.contains(reason), "{operation}: {error:?}");
+        assert!(batch.prepare(&mut world, &Adapter, PATH).is_err());
+    }
+}
+
+#[test]
 fn reload_host_missing_component_and_batch_capacity_reject_atomically() {
     let (mut world, entity, mut vm) = setup();
     world.entity_mut(entity).remove::<LocalTransform>();
