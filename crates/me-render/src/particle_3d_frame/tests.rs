@@ -2,7 +2,7 @@ use super::*;
 use crate::extract::CameraProjection;
 
 fn particle(center: Vec3, size: f32, hierarchy_order: u32, ordinal: u64) -> ParticleQuad3D {
-    ParticleQuad3D { center, size, hierarchy_order, ordinal, color: [1.0; 4], sprite: SpriteTexture::default(), blend: ParticleBlendMode::Alpha }
+    ParticleQuad3D { center, size, velocity: Vec3::ZERO, stretch: 0.0, hierarchy_order, ordinal, color: [1.0; 4], sprite: SpriteTexture::default(), blend: ParticleBlendMode::Alpha, mesh: None }
 }
 
 #[test]
@@ -33,6 +33,43 @@ fn billboard_axes_follow_perspective_ortho_and_roll() {
             forward.cross(right).normalize()
         } else { right };
         assert!(world_right.abs_diff_eq(expected, 1e-5));
+    }
+}
+
+#[test]
+fn stretch_and_flipbook_slices_reach_projected_quads() {
+    use me_vfx::{EmitterInput3D, ParticleBurst, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D, ParticleModules3D, ParticleSystem3D};
+    let config = ParticleSystem3D {
+        direction: [1.0, 0.0, 0.0], spread_degrees: 0.0, start_speed: [3.0; 2], start_size: [0.5; 2], gravity: [0.0; 3], lifetime: [2.0; 2],
+        looping: false, rate_per_second: 0.0, bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }], ..Default::default()
+    };
+    let modules = ParticleModules3D { stretch: 0.25, flipbook: ParticleFlipbook2D {
+        enabled: true, mode: ParticleFlipbookMode2D::FixedFps { fps: 4.0 }, frames: [7, 13].map(|sprite_slice_id| ParticleFlipbookFrame2D {
+            sprite_path: "sheet.png".into(), sprite_slice_id, ..Default::default()
+        }).into(), ..Default::default()
+    }, ..Default::default() };
+    let mut simulation = ParticleSimulation3D::new(0.25).unwrap();
+    simulation.sync_inputs_with_modules([(EmitterInput3D { key: 1, hierarchy_order: 0, hierarchy_active: true, config: &config,
+        world_transform: Mat4::from_translation(Vec3::NEG_Z * 2.0) }, Some(&modules))]);
+    let camera = ExtractedCamera::from_pose_ortho(Vec3::ZERO, Vec3::NEG_Z, Vec3::Y, 2.0, 1.0);
+    let vp = camera.proj * camera.view;
+    for slice in [7, 13] {
+        simulation.step();
+        let mut resolutions = 0;
+        let frame = ParticleDrawFrame3D::prepare_resolving(&simulation, ParticleSpritePolicy::Player, |reference| {
+            resolutions += 1;
+            assert_eq!((reference.path.as_str(), reference.slice_id), ("sheet.png", slice));
+            Ok(SpriteTexture { texture: 5, texture_size: [32, 8], rect_px: [slice, 0, 4, 8], ..Default::default() })
+        }).unwrap();
+        let projected = frame.sorted(camera.view, vp);
+        let [quad] = projected.as_slice() else { panic!("expected one projected particle"); };
+        assert_eq!(resolutions, 1);
+        assert_eq!(quad.quad.sprite.texture, 5);
+        assert_eq!(quad.quad.sprite.rect_px, [slice, 0, 4, 8]);
+        assert!((vp.inverse() * quad.right).truncate().abs_diff_eq(Vec3::Y * 0.5, 1e-6));
+        assert!((vp.inverse() * quad.down).truncate().abs_diff_eq(Vec3::X * 1.25, 1e-6));
+        let center = (vp.inverse() * (quad.origin + (quad.right + quad.down) * 0.5)).truncate();
+        assert!(center.abs_diff_eq(quad.quad.center, 1e-6));
     }
 }
 

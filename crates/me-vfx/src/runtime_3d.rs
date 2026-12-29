@@ -3,12 +3,16 @@ use std::collections::HashMap;
 use me_app::Time;
 use me_base::Mat4;
 use me_ecs::bevy_ecs::system::RunSystemOnce;
-use me_ecs::{Entity, HierarchyOrder, Query, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+use me_ecs::{Entity, HierarchyOrder, Query, Res, ResMut, Resource, SceneHierarchy, World, WorldTransform};
+#[cfg(feature = "physics-3d")]
+use me_physics::PhysicsWorld3D;
 
-use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleSimulation3D, ParticleSystem3D};
+#[cfg(feature = "physics-3d")]
+use crate::ParticleCollisionQuery3D;
+use crate::{EmitterInput3D, InvalidParticleFixedStep3D, ParticleModules3D, ParticleSimulation3D, ParticleSystem3D};
 use crate::simulation_3d::SyncMode;
 
-type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem3D, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
+type EmitterQuery<'w, 's> = Query<'w, 's, (Entity, &'static ParticleSystem3D, Option<&'static ParticleModules3D>, Option<&'static HierarchyOrder>, Option<&'static WorldTransform>)>;
 
 #[derive(Clone, Copy)]
 pub enum ParticlePlayback3D { Restart, Stop }
@@ -30,13 +34,13 @@ impl ParticleRuntime3D {
     pub fn simulation(&self) -> &ParticleSimulation3D { &self.simulation }
 
     fn sync(&mut self, emitters: &EmitterQuery<'_, '_>, hierarchy: &SceneHierarchy<'_, '_>, mode: SyncMode) {
-        self.simulation.sync(emitters.iter().map(|(entity, config, order, transform)| EmitterInput3D {
+        self.simulation.sync(emitters.iter().map(|(entity, config, modules, order, transform)| (EmitterInput3D {
             key: entity.to_bits(),
             hierarchy_order: order.map_or(u32::MAX, |order| order.0),
             hierarchy_active: hierarchy.is_active(entity),
             config,
             world_transform: transform.map_or(Mat4::ZERO, WorldTransform::to_mat4),
-        }), mode);
+        }, modules)), mode);
     }
 }
 
@@ -88,9 +92,12 @@ pub fn reset_particle_simulation_3d(world: &mut World) {
 }
 
 /// Register after fixed scripts, physics writeback and scene transform propagation.
-pub fn particle_fixed_update_3d(mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy) {
+pub fn particle_fixed_update_3d(mut runtime: ResMut<ParticleRuntime3D>, emitters: EmitterQuery, hierarchy: SceneHierarchy, #[cfg(feature = "physics-3d")] physics: Option<Res<PhysicsWorld3D>>) {
     runtime.sync(&emitters, &hierarchy, SyncMode::BeforeStep);
     let ParticleRuntime3D { simulation, playback } = &mut *runtime;
     for (entity, command) in playback.drain() { simulation.apply_playback(entity.to_bits(), command); }
+    #[cfg(feature = "physics-3d")]
+    simulation.step_with_collision(physics.as_deref().map(|physics| physics as &dyn ParticleCollisionQuery3D));
+    #[cfg(not(feature = "physics-3d"))]
     simulation.step();
 }

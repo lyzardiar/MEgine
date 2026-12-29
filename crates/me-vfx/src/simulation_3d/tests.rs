@@ -122,7 +122,7 @@ fn particle_3d_fixed_step_only_projects_surviving_integrated_positions() {
     assert!(sim.quads().all(|q| q.center.x == 0.5));
     // The previous center would overflow at the new transform. One particle returns to zero, the other expires.
     let moved = Mat4::from_scale_rotation_translation(Vec3::new(2e38, 1.0, 1.0), Quat::IDENTITY, Vec3::X * 3e38);
-    sim.sync(inputs(moved), SyncMode::BeforeStep);
+    sim.sync(inputs(moved).into_iter().map(|input| (input, None)), SyncMode::BeforeStep);
     sim.step();
     assert_eq!(counts(sim.emitter(1).unwrap().stats), (1, 1, 0, 0, 1));
     assert_eq!(counts(sim.emitter(2).unwrap().stats), (1, 1, 1, 0, 0));

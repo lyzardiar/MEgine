@@ -14,6 +14,7 @@ mod runtime;
 mod script_emit;
 mod sub_emitters;
 mod config_3d;
+mod advanced_3d;
 mod simulation_3d;
 mod runtime_3d;
 
@@ -25,6 +26,7 @@ pub use sub_emitters::*;
 pub use runtime::{ParticlePause2D, ParticlePlugin2D, ParticleRuntime2D, ParticleState2D, get_particle_state_2d, initialize_particle_simulation_2d, particle_fixed_update_2d, reset_particle_simulation_2d};
 pub use script_emit::detach_particle_runtime_target_2d;
 pub use config_3d::{ParticleShape3D, ParticleSystem3D};
+pub use advanced_3d::{ParticleCollision3D, ParticleCollisionQuery3D, ParticleContact3D, ParticleEmissionMesh3D, ParticleModules3D, ParticleRenderMesh3D, SerializedParticleModules3D};
 pub use simulation_3d::{EmitterInput3D, EmitterSnapshot3D, InvalidParticleFixedStep3D, ParticleDiagnostic3D, ParticleSimulation3D, ParticleSnapshot3D, ParticleStats3D, MAX_PARTICLES_PER_SESSION_3D, MAX_PARTICLES_PER_PREVIEW_3D};
 pub use runtime_3d::{ParticlePlayback3D, ParticlePlaybackResult3D, ParticleRuntime3D, begin_particle_playback_3d, check_particle_playback_3d, initialize_particle_simulation_3d, particle_fixed_update_3d, queue_particle_playback_3d, reset_particle_simulation_3d};
 pub use runtime::sync_particle_simulation_2d;

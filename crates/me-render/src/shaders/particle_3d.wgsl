@@ -9,6 +9,7 @@ struct Instance {
     @location(4) uv_rect: vec4<f32>,
     @location(5) uv_clamp: vec4<f32>,
     @location(6) nearest: vec3<u32>,
+    @location(7) forward: vec4<f32>,
 }
 
 struct VertexOut {
@@ -26,6 +27,15 @@ fn vs_main(instance: Instance, @builtin(vertex_index) index: u32) -> VertexOut {
     return VertexOut(
         (instance.origin + instance.down * corner.y) + instance.right * corner.x,
         mix(instance.uv_rect.xy, instance.uv_rect.zw, corner),
+        instance.color, instance.uv_clamp, instance.nearest,
+    );
+}
+
+@vertex
+fn vs_mesh(instance: Instance, @location(8) position: vec3<f32>, @location(9) uv: vec2<f32>) -> VertexOut {
+    return VertexOut(
+        instance.origin + instance.right * position.x + instance.down * position.y + instance.forward * position.z,
+        mix(instance.uv_rect.xy, instance.uv_rect.zw, uv),
         instance.color, instance.uv_clamp, instance.nearest,
     );
 }

@@ -2,9 +2,10 @@ use std::{collections::HashMap, fmt};
 
 use me_base::{AssetGuid, Mat4, Vec3};
 
+use crate::advanced_3d::CollisionStep3D;
 use crate::emission::{EmissionSchedule, quantize_ticks};
 use crate::sampling::{sample_range, sample_unit};
-use crate::{ParticleBlendMode, ParticlePlayback3D, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D, ParticleValidationError, sample_color_gradient, sample_size_curve};
+use crate::{ParticleBlendMode, ParticleCollisionQuery3D, ParticleModules3D, ParticlePlayback3D, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D, ParticleValidationError, sample_color_gradient, sample_size_curve};
 
 pub const MAX_PARTICLES_PER_SESSION_3D: usize = 16_384;
 pub const MAX_PARTICLES_PER_PREVIEW_3D: usize = 4_096;
@@ -62,7 +63,8 @@ pub struct ParticleSnapshot3D<'a> {
     pub hierarchy_order: u32,
     pub ordinal: u64,
     pub center: Vec3,
-    /// Full world-space side length of the square billboard.
+    pub velocity: Vec3,
+    /// World-space billboard side length and uniform mesh scale.
     pub size: f32,
     /// Straight-alpha, linear RGBA.
     pub color: [f32; 4],
@@ -72,6 +74,7 @@ pub struct ParticleSnapshot3D<'a> {
     pub sprite_guid: Option<AssetGuid>,
     pub sprite_path: &'a str,
     pub sprite_slice_id: u32,
+    pub flipbook_frame: Option<u8>,
 }
 
 #[derive(Clone, Copy)]
@@ -79,11 +82,14 @@ pub struct EmitterSnapshot3D<'a> {
     pub key: u64,
     pub hierarchy_order: u32,
     pub config: &'a ParticleSystem3D,
+    pub modules: Option<&'a ParticleModules3D>,
     pub fixed_step: u64,
     pub actual_seed: Option<u32>,
     pub stats: ParticleStats3D,
     pub diagnostic: Option<&'a ParticleDiagnostic3D>,
     particles: &'a [Particle],
+    world_velocity: Option<Mat4>,
+    fixed_dt: f64,
 }
 
 impl<'a> EmitterSnapshot3D<'a> {
@@ -91,19 +97,23 @@ impl<'a> EmitterSnapshot3D<'a> {
     pub fn particles(self) -> impl Iterator<Item = ParticleSnapshot3D<'a>> + 'a {
         self.particles.iter().map(move |particle| {
             let t = (particle.age_ticks as f64 / particle.life_ticks as f64) as f32;
+            let frame_index = self.modules.and_then(|modules| modules.frame(self.config.seed, particle.ordinal, particle.age_ticks, particle.life_ticks, self.fixed_dt));
+            let frame = frame_index.and_then(|index| self.modules?.flipbook.frames.get(index as usize)).filter(|frame| !frame.is_empty());
             ParticleSnapshot3D {
                 emitter_key: self.key,
                 hierarchy_order: self.hierarchy_order,
                 ordinal: particle.ordinal,
                 center: particle.center,
+                velocity: self.world_velocity.map_or(particle.velocity, |world| world.transform_vector3(particle.velocity)),
                 size: particle.start_size * sample_size_curve(&self.config.size_curve, t),
                 color: sample_color_gradient(&self.config.color_gradient, t),
                 age_ticks: particle.age_ticks,
                 life_ticks: particle.life_ticks,
                 blend_mode: self.config.blend_mode,
-                sprite_guid: self.config.sprite_guid,
-                sprite_path: &self.config.sprite_path,
-                sprite_slice_id: self.config.sprite_slice_id,
+                sprite_guid: frame.map_or(self.config.sprite_guid, |frame| frame.sprite_guid),
+                sprite_path: frame.map_or(self.config.sprite_path.as_str(), |frame| frame.sprite_path.as_str()),
+                sprite_slice_id: frame.map_or(self.config.sprite_slice_id, |frame| frame.sprite_slice_id),
+                flipbook_frame: frame_index,
             }
         })
     }
@@ -144,15 +154,19 @@ impl ParticleSimulation3D {
 
     /// Publish the current pose even when the fixed clock is paused.
     pub fn sync_inputs<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput3D<'a>>) {
+        self.sync_inputs_with_modules(inputs.into_iter().map(|input| (input, None)));
+    }
+
+    pub fn sync_inputs_with_modules<'a>(&mut self, inputs: impl IntoIterator<Item = (EmitterInput3D<'a>, Option<&'a ParticleModules3D>)>) {
         self.sync(inputs, SyncMode::Snapshot);
     }
 
-    pub(crate) fn sync<'a>(&mut self, inputs: impl IntoIterator<Item = EmitterInput3D<'a>>, mode: SyncMode) {
+    pub(crate) fn sync<'a>(&mut self, inputs: impl IntoIterator<Item = (EmitterInput3D<'a>, Option<&'a ParticleModules3D>)>, mode: SyncMode) {
         self.sync_generation = self.sync_generation.wrapping_add(1);
         self.order.clear();
-        for input in inputs {
-            let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, self.fixed_dt));
-            emitter.sync(input, self.fixed_dt, self.sync_generation, mode);
+        for (input, modules) in inputs {
+            let emitter = self.emitters.entry(input.key).or_insert_with(|| Emitter::new(input.config, modules, self.fixed_dt));
+            emitter.sync(input, modules, self.fixed_dt, self.sync_generation, mode);
             self.order.push(input.key);
         }
         self.emitters.retain(|_, emitter| emitter.sync_generation == self.sync_generation);
@@ -180,8 +194,13 @@ impl ParticleSimulation3D {
     }
 
     pub fn step(&mut self) {
+        self.step_with_collision(None);
+    }
+
+    pub fn step_with_collision(&mut self, query: Option<&dyn ParticleCollisionQuery3D>) {
         self.fixed_step += 1;
-        let alive: usize = self.emitters.values_mut().map(|emitter| emitter.advance(self.fixed_dt as f32)).sum();
+        let mut collision = CollisionStep3D { query, remaining: self.capacity };
+        let alive: usize = self.order.iter().map(|key| self.emitters.get_mut(key).expect("ordered emitter is synchronized").advance(*key, self.fixed_dt as f32, &mut collision)).sum();
         let mut available = self.capacity - alive;
         for key in &self.order {
             let emitter = self.emitters.get_mut(key).expect("ordered emitter is synchronized");
@@ -189,10 +208,10 @@ impl ParticleSimulation3D {
         }
     }
 
-    pub fn emitter(&self, key: u64) -> Option<EmitterSnapshot3D<'_>> { Some(self.emitters.get(&key)?.snapshot(key)) }
+    pub fn emitter(&self, key: u64) -> Option<EmitterSnapshot3D<'_>> { Some(self.emitters.get(&key)?.snapshot(key, self.fixed_dt)) }
 
     pub fn emitters(&self) -> impl Iterator<Item = EmitterSnapshot3D<'_>> {
-        self.order.iter().map(|key| self.emitters[key].snapshot(*key))
+        self.order.iter().map(|key| self.emitters[key].snapshot(*key, self.fixed_dt))
     }
 
     pub fn quads(&self) -> impl Iterator<Item = ParticleSnapshot3D<'_>> {
@@ -280,6 +299,7 @@ struct Session {
 
 struct Emitter {
     config: ParticleSystem3D,
+    modules: Option<ParticleModules3D>,
     schedule: Result<EmissionSchedule, ParticleDiagnostic3D>,
     pose: Option<Pose>,
     hierarchy_order: u32,
@@ -289,24 +309,26 @@ struct Emitter {
 }
 
 impl Emitter {
-    fn new(config: &ParticleSystem3D, fixed_dt: f64) -> Self {
-        Self { config: config.clone(), schedule: Self::schedule(config, fixed_dt), pose: None, hierarchy_order: 0, sync_generation: 0, diagnostic: None, session: None }
+    fn new(config: &ParticleSystem3D, modules: Option<&ParticleModules3D>, fixed_dt: f64) -> Self {
+        Self { config: config.clone(), modules: modules.cloned(), schedule: Self::schedule(config, modules, fixed_dt), pose: None, hierarchy_order: 0, sync_generation: 0, diagnostic: None, session: None }
     }
 
-    fn schedule(config: &ParticleSystem3D, fixed_dt: f64) -> Result<EmissionSchedule, ParticleDiagnostic3D> {
+    fn schedule(config: &ParticleSystem3D, modules: Option<&ParticleModules3D>, fixed_dt: f64) -> Result<EmissionSchedule, ParticleDiagnostic3D> {
         config.validate().map_err(ParticleDiagnostic3D::InvalidParameters)?;
+        if let Some(modules) = modules { modules.validate().map_err(ParticleDiagnostic3D::InvalidParameters)?; }
         Ok(EmissionSchedule::new(config.duration, &config.bursts, config.rate_per_second, fixed_dt))
     }
 
-    fn sync(&mut self, input: EmitterInput3D<'_>, fixed_dt: f64, sync_generation: u64, mode: SyncMode) {
+    fn sync(&mut self, input: EmitterInput3D<'_>, modules: Option<&ParticleModules3D>, fixed_dt: f64, sync_generation: u64, mode: SyncMode) {
         let was_eligible = self.pose.is_some();
         let moved = self.pose.is_some_and(|pose| pose.world != input.world_transform);
-        let config_changed = &self.config != input.config;
+        let config_changed = &self.config != input.config || self.modules.as_ref() != modules;
         self.sync_generation = sync_generation;
         self.hierarchy_order = input.hierarchy_order;
         if config_changed {
             self.config.clone_from(input.config);
-            self.schedule = Self::schedule(input.config, fixed_dt);
+            self.modules = modules.cloned();
+            self.schedule = Self::schedule(input.config, modules, fixed_dt);
         }
         let active = input.hierarchy_active && input.config.enabled && self.schedule.is_ok();
         if !active { self.pose = None; }
@@ -334,12 +356,14 @@ impl Emitter {
         }
     }
 
-    fn advance(&mut self, dt: f32) -> usize {
+    fn advance(&mut self, key: u64, dt: f32, collision: &mut CollisionStep3D<'_>) -> usize {
         let (Some(session), Some(pose)) = (&mut self.session, &self.pose) else { return 0 };
         self.diagnostic = std::mem::take(&mut session.invalid_on_sync).then_some(ParticleDiagnostic3D::NonFiniteState);
         let local = self.config.simulation_space == ParticleSimulationSpace::Local;
         let delta_v = Vec3::from_array(self.config.gravity) * dt;
         let gravity_offset = delta_v * (0.5 * dt);
+        let collides = self.modules.as_ref().filter(|modules| modules.collision.enabled && collision.query.is_some());
+        let collision_space = collides.and_then(|_| if local { pose.world.try_inverse().map(|inverse| (pose.world, inverse)) } else { Some((Mat4::IDENTITY, Mat4::IDENTITY)) });
         session.fixed_step += 1;
         session.particles.retain_mut(|particle| {
             particle.age_ticks += 1;
@@ -347,8 +371,19 @@ impl Emitter {
                 session.stats.expired += 1;
                 return false;
             }
-            particle.position += particle.velocity * dt + gravity_offset;
+            let previous = particle.position;
+            let delta = particle.velocity * dt + gravity_offset;
+            particle.position += delta;
             particle.velocity += delta_v;
+            if let Some((modules, (world, inverse))) = collides.zip(collision_space) {
+                let age = (particle.age_ticks as f64 / particle.life_ticks as f64) as f32;
+                let radius = particle.start_size * sample_size_curve(&self.config.size_curve, age) * (0.5 * modules.collision.radius_scale);
+                let from = world.transform_point3(previous);
+                if let Some((center, velocity)) = collision.bounce(key, from, world.transform_vector3(delta), world.transform_vector3(particle.velocity), radius, modules.collision) {
+                    particle.position = inverse.transform_point3(center);
+                    particle.velocity = inverse.transform_vector3(velocity);
+                }
+            }
             particle.center = if local { pose.world.transform_point3(particle.position) } else { particle.position };
             if particle.center.is_finite() { return true; }
             session.stats.invalid += 1;
@@ -372,7 +407,8 @@ impl Emitter {
         let local = config.simulation_space == ParticleSimulationSpace::Local;
         session.particles.reserve(accepted as usize);
         for ordinal in first_ordinal..first_ordinal + accepted {
-            let offset = sample_position(config.shape, config.seed, ordinal);
+            let offset = self.modules.as_ref().and_then(|modules| modules.mesh.as_ref()).map_or_else(
+                || sample_position(config.shape, config.seed, ordinal), |mesh| mesh.sample(config.seed, ordinal));
             let center = pose.world.transform_point3(offset);
             if !center.is_finite() {
                 session.stats.invalid += 1;
@@ -397,19 +433,24 @@ impl Emitter {
         added
     }
 
-    fn snapshot(&self, key: u64) -> EmitterSnapshot3D<'_> {
+    fn snapshot(&self, key: u64, fixed_dt: f64) -> EmitterSnapshot3D<'_> {
         EmitterSnapshot3D {
             key,
             hierarchy_order: self.hierarchy_order,
             config: &self.config,
+            modules: self.modules.as_ref(),
             fixed_step: self.session.as_ref().map_or(0, |session| session.fixed_step),
             actual_seed: self.session.as_ref().map(|_| self.config.seed),
             stats: self.session.as_ref().map_or(ParticleStats3D::default(), |session| session.stats),
             diagnostic: self.schedule.as_ref().err().or(self.diagnostic.as_ref()),
             particles: self.session.as_ref().map_or(&[], |session| session.particles.as_slice()),
+            world_velocity: self.pose.filter(|_| self.config.simulation_space == ParticleSimulationSpace::Local).map(|pose| pose.world),
+            fixed_dt,
         }
     }
 }
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod advanced_tests;

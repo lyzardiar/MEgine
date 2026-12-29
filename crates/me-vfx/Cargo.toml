@@ -7,8 +7,9 @@ authors.workspace = true
 description = "MEngine v2 particle effects"
 
 [features]
-default = ["physics-2d"]
+default = ["physics-2d", "physics-3d"]
 physics-2d = ["dep:me-physics", "me-physics/physics-2d"]
+physics-3d = ["dep:me-physics", "me-physics/physics-3d"]
 
 [dependencies]
 bevy_ecs.workspace = true
