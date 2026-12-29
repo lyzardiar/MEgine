@@ -98,6 +98,8 @@ fn standard_control_creation_game_object_slider_roundtrip() {
 #[test]
 fn raw_image_conflicts_protect_mask_repair_and_reverse_mounts() {
     use crate::inspector_2d::inspector_ui_mask_actions as mask;
+    use crate::inspector_actions::multi_components::can_paste_new;
+    use crate::{selection::Selection, state::CompKind};
     use me_scene::{UiButton, UiMask, UiRawImage};
 
     let mut editor = Editor::new();
@@ -118,6 +120,26 @@ fn raw_image_conflicts_protect_mask_repair_and_reverse_mounts() {
     assert!(editor.state.undo(&mut editor.app).is_some());
     assert!(editor.app.world.get::<UiMask>(owner).is_some());
     assert_eq!(editor.app.world.get::<UiRawImage>(owner), Some(&raw));
+    assert!(editor.state.redo(&mut editor.app).is_some());
+
+    editor.state.spawn_gameobject("Empty target", None, &mut editor.app);
+    let empty = editor.selected();
+    editor.state.spawn_gameobject("Mask source", None, &mut editor.app);
+    editor.command(mask::ADD);
+    editor.command(mask::MENU);
+    editor.command("CompCtx_Copy");
+    assert!(matches!(editor.state.copied_multi_component.as_ref(), Some((CompKind::UiMask, _))));
+    editor.state.select_entities(Selection::group(vec![empty, owner]), &editor.app);
+    let tx = editor.undo_len();
+    assert!(!can_paste_new(&editor.state, &editor.app));
+    for id in [mask::ADD, "CompMenu_Transform", "CompCtx_PasteNew"] { editor.command(id); }
+    assert!([empty, owner].into_iter().all(|e| editor.app.world.get::<UiMask>(e).is_none()));
+    assert_eq!(editor.undo_len(), tx);
+
+    editor.state.select_entities(Selection::single(Some(owner)), &editor.app);
+    editor.command("CompMenu_UiRawImage");
+    editor.command("CompCtx_Copy");
+    assert!(matches!(editor.state.copied_multi_component.as_ref(), Some((CompKind::UiRawImage, _))));
 
     for button in [true, false] {
         editor.state.spawn_gameobject("Image owner", None, &mut editor.app);
@@ -129,7 +151,12 @@ fn raw_image_conflicts_protect_mask_repair_and_reverse_mounts() {
         let tx = editor.undo_len();
         editor.command("Add2D_RawImage");
         assert!(editor.app.world.get::<UiRawImage>(owner).is_none());
+        editor.state.select_entities(Selection::group(vec![empty, owner]), &editor.app);
+        assert!(!can_paste_new(&editor.state, &editor.app));
+        for id in ["Add2D_RawImage", "CompMenu_Transform", "CompCtx_PasteNew"] { editor.command(id); }
+        assert!([empty, owner].into_iter().all(|e| editor.app.world.get::<UiRawImage>(e).is_none()));
         assert_eq!(editor.undo_len(), tx);
+        editor.state.select_entities(Selection::single(Some(owner)), &editor.app);
         editor.command("Add2D_Image");
         assert!(editor.app.world.get::<UiImage>(owner).is_some());
         assert_eq!(editor.undo_len(), tx + 1);

@@ -5,7 +5,7 @@ use crate::controls_ctx::hover_name;
 use crate::keyboard::EditorKeyInput;
 use crate::menu_engine::MenuEntry;
 use crate::physics_2d::{self as physics, constant_force as force};
-use crate::state::{EditorState, FocusPanel, FocusedInput, OpenMenu};
+use crate::state::{CompKind, EditorState, FocusPanel, FocusedInput, OpenMenu};
 use crate::workspace::find_rect;
 use me_app::App;
 use me_ecs::{Entity, LocalTransform, SceneRecordId};
@@ -354,7 +354,7 @@ fn reject_input(editor: &mut Editor) -> Result<Value> {
     editor.add(OpenMenu::AddComponent)?;
     editor.seed(SEED);
     editor.state.scene_dirty = false;
-    for (name, error_row, expected) in [(FIELDS[0], "P2ConstantWorldRowError", "X · "), (FIELDS[3], "P2ConstantLocalRowError", "Y · "), (FIELDS[4], "P2ConstantTorqueRowError", "")] {
+    for (name, error_row, expected) in [(FIELDS[0], "P2ConstantWorldRowError", "X: "), (FIELDS[3], "P2ConstantLocalRowError", "Y: "), (FIELDS[4], "P2ConstantTorqueRowError", "")] {
         for text in ["", "invalid", "NaN", "inf", "-inf", "1e100"] {
             for exit in [KeyCode::Escape, KeyCode::Tab] {
                 editor.input(name, text)?;
@@ -386,7 +386,7 @@ fn reopen(editor: &mut Editor) -> Result<Value> {
         let seeded = ConstantForce2D { enabled, ..SEED };
         editor.seed(seeded);
         editor.command("P2BodyMenu")?;
-        require(editor.state.open_menu == OpenMenu::CanvasPicker, "Rigidbody component menu did not open")?;
+        require(editor.state.open_menu == OpenMenu::CompContext && editor.state.context_comp == Some(CompKind::RigidBody2D), "Rigidbody component menu did not open")?;
         editor.command("P2RemoveBody")?;
         editor.state.close_menus();
         require(editor.body().is_none() && editor.value() == Some(seeded) && force::host_issue(&editor.app, &editor.state, editor.entity) == Err(force::MISSING_BODY), "Removing the body did not retain the force")?;

@@ -95,6 +95,10 @@ fn canvas_nav_fields_preserve_hidden_values_and_focused_color_undo() {
     editor.command("UiBtnActionPickBtn");
     editor.command("CanvasPick_UiBtnActionPickBtn_5");
     let tree = editor.inspector(200.0);
+    let view = rect(&tree, "InspectorBody");
+    let toggle = rect(&tree, "UiBtnActionInteractableToggle");
+    editor.state.insp_scroll += (toggle.y + toggle.height - view.y - view.height).max(0.0);
+    let tree = editor.inspector(200.0);
     hit(&tree, "CanvasEdit_ActionTarget");
     hit(&tree, "UiBtnActionInteractableToggle");
     editor.command("CanvasEdit_ActionTarget");

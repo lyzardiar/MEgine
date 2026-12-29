@@ -132,6 +132,7 @@ mod tests {
             assert!(!tree.iter().any(|(_, n)| n.name == "UiBtnScriptHook"));
         }
 
+        app.world.get_mut::<UiButton>(owner).unwrap().on_click = me_scene::ButtonClickBinding::ToggleEntityActive { target_name: "Popup".into() };
         app.world
             .entity_mut(owner)
             .insert(ScriptComponents::from_slots(
@@ -157,7 +158,10 @@ mod tests {
                 10,
             ));
         let tree = button_inspector(&app, &state, owner);
-        assert!(contains_label(&tree, "Built-in Action"));
+        assert!(contains_label(&tree, "On Click ()"));
+        assert!(tree.iter().any(|(_, n)| n.name == "UiBtnActionPickBtn::lbl" &&
+            matches!(&n.kind, WidgetKind::Label { text, .. } if text == "Toggle Entity Active")));
+        assert!(contains_label(&tree, "Popup"));
         assert!(tree.iter().any(|(_, n)| n.name.starts_with("UiBtnScriptHook") &&
             matches!(&n.kind, WidgetKind::Label { text, .. } if text.contains("onCanvasClick"))));
         let id = format!("{SHOW}{}_7", owner.to_bits());

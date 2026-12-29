@@ -28,7 +28,12 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         }
         if matches!(kind, Kind::RigidBody2D | Kind::Collider2D) && app.world.get::<me_physics::CompositeCollider2D>(e).is_some() { return crate::physics_2d::composite::GROUP_CONFLICT; }
         if matches!(kind, Kind::UiImage | Kind::UiButton) && app.world.get::<me_scene::UiRawImage>(e).is_some() { return "Conflicts with Raw Image"; }
-        if kind == Kind::UiRawImage && exists(app, e, Kind::UiImage) { return "Conflicts with Image"; }
+        let reason = match kind {
+            Kind::UiMask => crate::inspector_2d::inspector_ui_mask_actions::add_reason(&app.world, Some(e)),
+            Kind::UiRawImage => crate::inspector_raw_image::add_reason(state, app, Some(e)),
+            _ => "",
+        };
+        if !reason.is_empty() { return reason; }
         if LIGHTS.contains(&kind) && LIGHTS.iter().any(|k| exists(app, e, *k)) { return "Change Light Type"; }
         missing = true;
     }

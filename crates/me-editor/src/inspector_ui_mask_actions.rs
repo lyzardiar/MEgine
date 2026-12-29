@@ -27,7 +27,7 @@ pub(crate) fn add_entry(world: &World, owner: Option<Entity>, enabled: bool) -> 
     item_ex(ADD, Some(SCAN), "Mask", reason, enabled && reason.is_empty(), false)
 }
 
-fn add_reason(world: &World, owner: Option<Entity>) -> &'static str {
+pub(crate) fn add_reason(world: &World, owner: Option<Entity>) -> &'static str {
     let Some(entity) = owner else { return "Select a GameObject"; };
     if world.get::<UiMask>(entity).is_some() { return "Already added"; }
     if world.get::<me_scene::UiRawImage>(entity).is_some() { return "Mask requires Image and conflicts with Raw Image"; }
