@@ -5,7 +5,7 @@
 //! the engine's single `TransactionLog` shared by `me-agent` and `me-editor` (`Ctrl+Z`).
 
 pub mod animation_2d;
-#[cfg(feature = "devtools-probes")]
+#[cfg(all(feature = "devtools-probes", feature = "native-audio"))]
 pub mod spatial_audio_replay;
 #[cfg(feature = "navigation")]
 pub mod navigation;

@@ -116,3 +116,4 @@ jobs:
       - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --features surface-shader,ktx2
       # Project audio pulls in RON without the development replay probes.
       - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --features ron-format
+      - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --no-default-features --features devtools-probes,ron-format,physics-2d

@@ -8,6 +8,7 @@ use std::path::Path;
 pub fn prepare_scene_ron_canonical(path: &Path, scene: &SceneAsset) -> Result<String, SceneFormatError> {
     let mut scene = scene_for_save(scene)?;
     crate::render_texture_binding::refresh_for_save(path, &mut scene);
+    #[cfg(feature = "navigation")]
     crate::navigation::registry::refresh_scene_navmesh_for_save(path, &mut scene);
     Ok(ron::ser::to_string_pretty(scene.as_ref(), ron::ser::PrettyConfig::default())?)
 }
