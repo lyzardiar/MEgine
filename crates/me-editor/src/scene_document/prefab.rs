@@ -42,6 +42,12 @@ impl Document {
     }
 }
 
+pub(crate) fn asset_mutation_reason(state: &EditorState, target: &Path) -> Option<&'static str> {
+    state.scene_document.prefab_document.as_ref()
+        .filter(|doc| doc.asset.path.ancestors().any(|path| me_project::same_absolute_path(path, target)))
+        .map(|_| "Return to Scene before changing the open Prefab source or its folder")
+}
+
 pub(crate) fn selected(state: &EditorState) -> bool {
     !state.is_playing
         && state.project_sprite_slice == 0

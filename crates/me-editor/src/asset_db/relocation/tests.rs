@@ -98,6 +98,88 @@ fn folder_move_and_f2_rename_remap_authored_mesh_texture_hints() {
 }
 
 #[test]
+fn open_prefab_source_blocks_project_moves_and_stale_delete_without_changing_undo() {
+    use crate::{menu_engine::MenuEntry, scene_document::prefab, state::ActiveModal};
+    use me_scene::{SceneName, SceneOp, TransactionBatch};
+
+    let (_stage, mut state) = project();
+    let mut app = crate::build_editor_app(true);
+    state.new_2d_scene(&mut app);
+    assert!(state.try_save_current_scene(&mut app));
+    let bytes = br#"(schema_version: 2, name: "Source", entities: [
+        (stable_id: 1, name: "Root", tag: "", translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0)),
+    ])"#;
+    let source = me_asset::create_prefab_asset(&state.project_root, "assets/Group/Prefabs/Source.prefab.ron", bytes).unwrap();
+    let revision = source.read_for_apply().unwrap();
+    let folder = state.assets_root.join("Group");
+    state.selected_asset = Some(folder.clone());
+    state.begin_rename_selected_asset();
+    let rename_path = state.rename_asset_path.take();
+    let rename_source = state.rename_asset_source.take();
+    assert_eq!(rename_path.as_ref(), Some(&folder));
+    assert!(rename_source.is_some());
+    state.focused_input = crate::state::FocusedInput::None;
+    state.delete_selected_asset(&app);
+    assert_eq!(state.active_modal, ActiveModal::AssetDelete);
+    let pending = state.pending_asset_delete.take().unwrap();
+    state.active_modal = ActiveModal::None;
+
+    prefab::open(&mut state, &mut app, &source.path, source.guid, None).unwrap();
+    let entity = state.selected.unwrap();
+    assert!(state.commit_tx(&mut app, TransactionBatch {
+        label: "Rename Prefab root".into(),
+        ops: vec![SceneOp::SetName { entity_bits: entity.to_bits(), name: "Edited".into() }],
+    }).is_some());
+    assert_eq!(app.world.get::<SceneName>(entity).unwrap().0, "Edited");
+
+    state.selected_asset = Some(folder.clone());
+    state.rename_asset_path = rename_path;
+    state.rename_asset_source = rename_source;
+    state.asset_rename_draft = "Renamed".into();
+    assert!(!state.commit_asset_rename());
+    assert!(!state.assets_root.join("Renamed").exists());
+    state.pending_asset_delete = Some(pending);
+    state.active_modal = ActiveModal::AssetDelete;
+    assert!(trash::command("AssetDeleteConfirm", &mut state, &mut app));
+    assert_eq!(state.active_modal, ActiveModal::None);
+    assert!(state.pending_asset_delete.is_none());
+
+    let move_to = state.assets_root.join("Destination");
+    fs::create_dir(&move_to).unwrap();
+    for (path, is_folder) in [(source.path.as_path(), false), (source.path.parent().unwrap(), true), (folder.as_path(), true)] {
+        state.selected_asset = Some(path.to_owned());
+        let expected = prefab::asset_mutation_reason(&state, path).unwrap();
+        let entries = crate::context_menus::build_project_context_menu(&state);
+        for action in ["AssetRenameBtn", "AssetDelBtn"] {
+            assert!(entries.iter().any(|entry| matches!(entry, MenuEntry::Item { id, enabled: false, shortcut, .. } if id == action && shortcut == expected)));
+        }
+        state.begin_rename_selected_asset();
+        assert!(state.rename_asset_path.is_none());
+        state.delete_selected_asset(&app);
+        assert_eq!(state.active_modal, ActiveModal::None);
+        let destination = move_to.join(path.file_name().unwrap());
+        assert_eq!(move_asset(&mut state, path, &destination, is_folder).unwrap_err().to_string(), expected);
+        assert!(!destination.exists());
+    }
+
+    let sibling = source.path.with_file_name("Sibling.png");
+    fixture(&sibling);
+    let moved = state.assets_root.join("Sibling.png");
+    assert!(move_asset(&mut state, &sibling, &moved, false).unwrap());
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Rename Prefab root"));
+    assert_eq!(app.world.get::<SceneName>(entity).unwrap().0, "Root");
+    assert_eq!(source.read_for_apply().unwrap(), revision);
+    assert!(prefab::save(&mut state, &mut app));
+    assert_eq!(source.read_for_apply().unwrap(), revision);
+    prefab::close(&mut state, &mut app, None).unwrap();
+    let destination = state.assets_root.join("Renamed");
+    assert!(move_asset(&mut state, &folder, &destination, true).unwrap());
+    let moved_source = destination.join("Prefabs/Source.prefab.ron");
+    assert_eq!(fs::read(&moved_source).unwrap(), revision.0);
+    assert_eq!(fs::read(AssetMeta::sidecar_path(&moved_source)).unwrap(), revision.1);
+}
+
+#[test]
 #[cfg(any(windows, unix))]
 fn project_move_rechecks_same_size_edits_without_reading_large_sprite_metadata() {
     use std::{io::Write, time::Instant};

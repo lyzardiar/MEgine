@@ -26,6 +26,9 @@ fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
     if state.project_sprite_slice != 0 {
         return Some("Select the source texture or edit slices in the Sprite Editor");
     }
+    if let Some(reason) = crate::scene_document::prefab::asset_mutation_reason(state, target) {
+        return Some(reason);
+    }
     if state
         .active_scene_path
         .as_ref()
@@ -224,6 +227,12 @@ fn restore_reason(state: &EditorState) -> Option<&'static str> {
         checked: std::time::Instant::now(), reason,
     });
     reason
+}
+
+pub(crate) fn delete_entry(state: &EditorState) -> crate::menu_engine::MenuEntry {
+    let reason = state.selected_asset.as_deref().and_then(|path| blocked(state, path));
+    crate::menu_engine::item_ex("AssetDelBtn", Some(me_ui::icons::lucide::TRASH_2), "Delete...", reason.unwrap_or("Del"),
+        state.selected_asset.is_some() && reason.is_none() && !crate::project_panel::selection::has_foreign_target(state), false)
 }
 
 pub(crate) fn restore_entry(state: &EditorState) -> crate::menu_engine::MenuEntry {

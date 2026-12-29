@@ -1,12 +1,11 @@
 use super::*;
-use crate::{control_actions, controls_ctx::hover_name, menu_engine::MenuEntry, workspace::find_rect};
+use crate::{asset_db::CREATE_PREFAB_VARIANT, control_actions, controls_ctx::hover_name, menu_engine::MenuEntry, workspace::find_rect};
 use me_asset::{AssetMeta, create_prefab_asset};
 use me_base::Vec3;
 use me_project::StagingDir;
 use me_scene::{PrefabInstanceNode, PrefabSourceRef, prefab_diff::PrefabFieldValue, prefab_variant::PrefabVariantDocument};
 use std::fs;
 
-const CREATE: &str = "AssetCreate_PrefabVariant";
 const BASE: &str = "assets/Prefabs/Very Long Base Prefab Name That Wraps In A Narrow Inspector.prefab.ron";
 const PAYLOAD: &str = r#"(schema_version: 2, name: "Base", entities: [
     (stable_id: 1, name: "Root", tag: "", translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0)),
@@ -28,11 +27,21 @@ fn fixture() -> (StagingDir, EditorState) {
     (stage, state)
 }
 
-fn creation(state: &EditorState) -> (bool, String) {
+fn creation_command(state: &EditorState) -> (String, bool, String) {
     crate::context_menus::build_project_context_menu(state).into_iter().find_map(|entry| match entry {
-        MenuEntry::Item { id, enabled, shortcut, .. } if id == CREATE => Some((enabled, shortcut)),
+        MenuEntry::Item { id, enabled, shortcut, .. } if id.starts_with(CREATE_PREFAB_VARIANT) => Some((id, enabled, shortcut)),
         _ => None,
     }).unwrap()
+}
+
+fn creation(state: &EditorState) -> (bool, String) {
+    let (_, enabled, reason) = creation_command(state);
+    (enabled, reason)
+}
+
+fn create(state: &mut EditorState) -> Result<(), String> {
+    let (id, _, _) = creation_command(state);
+    state.create_prefab_variant(id.strip_prefix(CREATE_PREFAB_VARIANT).and_then(|value| value.parse().ok()))
 }
 
 fn layout(app: &App, state: &EditorState) -> UiTree {
@@ -46,7 +55,7 @@ fn layout(app: &App, state: &EditorState) -> UiTree {
 }
 
 fn patched_variant(state: &mut EditorState) -> (std::path::PathBuf, PrefabFieldId) {
-    state.create_prefab_variant().unwrap();
+    create(state).unwrap();
     let path = state.selected_asset.clone().unwrap();
     let mut document = PrefabVariantDocument::from_ron(&fs::read_to_string(&path).unwrap()).unwrap();
     let field: PrefabFieldId = "sprite.order_in_layer".parse().unwrap();
@@ -64,7 +73,7 @@ fn prefab_variant_asset_create_select_instantiate_and_reject_variant_parent() {
     let base_meta = fs::read(AssetMeta::sidecar_path(&base)).unwrap();
     let base_guid = AssetMeta::read(&base, BASE, me_asset::ImporterKind::Prefab).unwrap().guid;
     assert_eq!(creation(&state), (true, String::new()));
-    assert!(control_actions::handle_unity_command(CREATE, &mut state, &mut app, None));
+    assert!(control_actions::handle_unity_command(&creation_command(&state).0, &mut state, &mut app, None));
     let variant = state.selected_asset.clone().unwrap();
     assert_ne!(variant, base);
     assert_eq!(state.current_dir, base.parent().unwrap());
@@ -74,7 +83,7 @@ fn prefab_variant_asset_create_select_instantiate_and_reject_variant_parent() {
     let guid = AssetMeta::read(&variant, &state.rel_path(&variant), me_asset::ImporterKind::Prefab).unwrap().guid;
     assert_ne!(guid, base_guid);
     assert!(!creation(&state).0);
-    assert!(state.create_prefab_variant().is_err());
+    assert!(create(&mut state).is_err());
     assert_eq!(fs::read(&base).unwrap(), PAYLOAD.as_bytes());
     assert_eq!(fs::read(AssetMeta::sidecar_path(&base)).unwrap(), base_meta);
     state.open_prefab_asset(&variant, &mut app, Vec3::ZERO).unwrap();
@@ -93,7 +102,7 @@ fn prefab_variant_asset_reverts_the_inline_scaler_without_removing_canvas_patche
     template.entities[0].rect_transform = Some(Default::default());
     let bytes = ron::to_string(&template).unwrap();
     fs::write(&base, &bytes).unwrap();
-    state.create_prefab_variant().unwrap();
+    create(&mut state).unwrap();
     let path = state.selected_asset.clone().unwrap();
     let read = || PrefabVariantDocument::from_ron(&fs::read_to_string(&path).unwrap()).unwrap();
     let mut doc = read();
@@ -176,6 +185,71 @@ fn prefab_variant_asset_200px_actions_open_shared_confirmation_and_cancel_cleanl
 }
 
 #[test]
+fn prefab_variant_asset_rejects_multi_selection_and_foreign_inspection() {
+    use crate::project_panel::{rows::Cursor, selection};
+
+    let (_stage, mut state) = fixture();
+    let mut app = crate::build_editor_app(true);
+    let base = state.selected_asset.clone().unwrap();
+    let other = create_prefab_asset(&state.project_root, "assets/Prefabs/Other.prefab.ron", PAYLOAD.as_bytes()).unwrap();
+    let base_cursor = Cursor::Asset(base.clone());
+    selection::single(&state, base_cursor.clone());
+    let original_command = creation_command(&state).0;
+    let other_cursor = Cursor::Asset(other.path.clone());
+    selection::modified_click(&mut state, other_cursor.clone(), true, false);
+    assert_eq!(selection::count(&state), 2);
+    assert_eq!(creation(&state), (false, "Select one Base Prefab in Project".into()));
+    assert!(control_actions::handle_unity_command(&original_command, &mut state, &mut app, None));
+    assert_eq!(state.selected_asset.as_ref(), Some(&base));
+
+    selection::modified_click(&mut state, base_cursor, true, false);
+    assert_eq!(selection::count(&state), 1);
+    assert!(!creation(&state).0);
+    assert!(control_actions::handle_unity_command(&original_command, &mut state, &mut app, None));
+    assert_eq!(state.selected_asset.as_ref(), Some(&base));
+    assert_eq!(fs::read_dir(base.parent().unwrap()).unwrap().count(), 4);
+
+    control_actions::inspect_asset(&mut state, other.path.clone());
+    selection::single(&state, other_cursor);
+    let (fresh_command, enabled, _) = creation_command(&state);
+    assert!(enabled);
+    assert_ne!(fresh_command, original_command);
+    assert!(control_actions::handle_unity_command(&original_command, &mut state, &mut app, None));
+    control_actions::handle_unity_command("AssetCreate_PrefabVariant", &mut state, &mut app, None);
+    assert!(state.create_prefab_variant(None).is_err());
+    assert_eq!(state.selected_asset.as_ref(), Some(&other.path));
+    assert_eq!(fs::read_dir(base.parent().unwrap()).unwrap().count(), 4);
+    assert!(control_actions::handle_unity_command(&fresh_command, &mut state, &mut app, None));
+    assert_ne!(state.selected_asset.as_ref(), Some(&other.path));
+}
+
+#[test]
+fn prefab_variant_asset_rejects_moved_base_even_when_original_path_is_reused() {
+    let (_stage, mut state) = fixture();
+    let mut app = crate::build_editor_app(true);
+    let base = state.selected_asset.clone().unwrap();
+    let (original_command, enabled, _) = creation_command(&state);
+    assert!(enabled);
+    let moved_folder = state.assets_root.join("Moved");
+    fs::create_dir(&moved_folder).unwrap();
+    let moved = moved_folder.join(base.file_name().unwrap());
+    fs::rename(&base, &moved).unwrap();
+    fs::rename(AssetMeta::sidecar_path(&base), AssetMeta::sidecar_path(&moved)).unwrap();
+    assert!(!creation(&state).0);
+    assert!(create(&mut state).is_err());
+    create_prefab_asset(&state.project_root, BASE, PAYLOAD.as_bytes()).unwrap();
+
+    assert!(!creation(&state).0);
+    assert!(create(&mut state).is_err());
+    state.refresh_assets();
+    assert!(creation(&state).0);
+    assert!(control_actions::handle_unity_command(&original_command, &mut state, &mut app, None));
+    assert_eq!(state.selected_asset.as_ref(), Some(&base));
+    assert_eq!(fs::read_dir(moved_folder).unwrap().count(), 2);
+    assert_eq!(fs::read_dir(base.parent().unwrap()).unwrap().count(), 2);
+}
+
+#[test]
 fn prefab_variant_asset_rejects_changed_base_identity_and_shows_chain_failure() {
     let (_stage, mut state) = fixture();
     let app = crate::build_editor_app(true);
@@ -186,10 +260,10 @@ fn prefab_variant_asset_rejects_changed_base_identity_and_shows_chain_failure() 
     let mut replacement = AssetMeta::read(&base, BASE, me_asset::ImporterKind::Prefab).unwrap();
     replacement.guid = me_base::AssetGuid::from_hash(b"Prefab base replaced");
     replacement.write(&base).unwrap();
-    assert!(state.create_prefab_variant().is_err());
+    assert!(create(&mut state).is_err());
     assert_eq!(state.selected_asset.as_ref(), Some(&base));
     fs::write(meta, original).unwrap();
-    state.create_prefab_variant().unwrap();
+    create(&mut state).unwrap();
     let path = state.selected_asset.clone().unwrap();
     let variant = state.inspect_prefab_asset(&path).entry.as_ref().unwrap().state.resolved_source().unwrap();
     let mut document = PrefabVariantDocument::from_ron(&fs::read_to_string(&path).unwrap()).unwrap();
@@ -201,5 +275,5 @@ fn prefab_variant_asset_rejects_changed_base_identity_and_shows_chain_failure() 
     assert!(tree.iter().any(|(_, node)| matches!(&node.kind, WidgetKind::Label { text, .. } if text == "PrefabVariantCycle")));
     assert!(find_rect(&tree, RESCAN).is_some());
     assert!(find_rect(&tree, ALL).is_none());
-    assert!(state.create_prefab_variant().is_err());
+    assert!(create(&mut state).is_err());
 }

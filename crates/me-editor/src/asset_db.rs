@@ -14,6 +14,7 @@ use me_scene::{PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, SceneN
 use me_scene::prefab_variant::{PREFAB_VARIANT_SCHEMA_VERSION, PrefabVariantDocument};
 use std::cell::Ref;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 mod project_results;
 pub(crate) use project_results::{Items as ProjectItems, ProjectResults};
@@ -37,6 +38,7 @@ pub(crate) struct PrefabAssetInspection {
     project: PathBuf,
     path: PathBuf,
     revision: u64,
+    generation: u64,
     pub(crate) entry: Option<RegisteredPrefabSource>,
     pub(crate) stored_patches: Option<usize>,
     pub(crate) recovery_base: Option<PathBuf>,
@@ -45,6 +47,8 @@ pub(crate) struct PrefabAssetInspection {
 pub(crate) fn is_prefab_asset(path: &Path) -> bool {
     path.file_name().is_some_and(|name| name.to_string_lossy().ends_with(".prefab.ron"))
 }
+
+pub(crate) const CREATE_PREFAB_VARIANT: &str = "AssetCreate_PrefabVariant_";
 
 impl ProjectSpriteSource {
     fn key(&self, slice_id: u32) -> Option<SpriteKey> {
@@ -107,30 +111,48 @@ impl EditorState {
             let stored_patches = entry.as_ref().filter(|entry| entry.variant_issue.is_some())
                 .and_then(|_| std::fs::read_to_string(path).ok()).and_then(|text| PrefabVariantDocument::from_ron(&text).ok())
                 .map(|document| document.patches.iter().map(|patch| patch.fields.len()).sum());
+            static NEXT: AtomicU64 = AtomicU64::new(1);
             self.prefab_asset_inspection.replace(Some(PrefabAssetInspection {
-                project: self.project_root.clone(), path: path.to_owned(), revision: self.asset_index_revision, entry, stored_patches, recovery_base,
+                project: self.project_root.clone(), path: path.to_owned(), revision: self.asset_index_revision,
+                generation: NEXT.fetch_add(1, Ordering::Relaxed), entry, stored_patches, recovery_base,
             }));
         }
         Ref::map(self.prefab_asset_inspection.borrow(), |cached| cached.as_ref().expect("selected Prefab was inspected"))
     }
 
-    pub(crate) fn prefab_variant_creation_reason(&self, path: &Path) -> Option<&'static str> {
-        if self.is_playing { return Some("Read-only while playing"); }
+    fn prefab_variant_creation_target(&self, path: &Path) -> Result<(PrefabSourceRef, u64), &'static str> {
+        if self.is_playing { return Err("Read-only while playing"); }
+        if self.project_sprite_slice != 0 || self.selected_asset.as_deref() != Some(path) || crate::project_panel::selection::has_foreign_target(self) {
+            return Err("Select one Base Prefab in Project");
+        }
+        if !path.is_file() { return Err("Prefab source unavailable"); }
         let inspected = self.inspect_prefab_asset(path);
-        let Some(entry) = &inspected.entry else { return Some("Prefab source unavailable"); };
-        if entry.variant.is_some() { return Some("A Prefab Variant cannot be a parent"); }
-        if entry.nested.is_some() { return Some("A Prefab with nested instances cannot be a Variant base"); }
-        if entry.template.is_none() { return Some("Prefab source unavailable"); }
-        if entry.state.resolved_source().and_then(|source| source.guid).is_none() { return Some("Base needs a Prefab asset GUID"); }
-        None
+        let entry = inspected.entry.as_ref().ok_or("Prefab source unavailable")?;
+        if entry.variant.is_some() { return Err("A Prefab Variant cannot be a parent"); }
+        if entry.nested.is_some() { return Err("A Prefab with nested instances cannot be a Variant base"); }
+        if entry.template.is_none() { return Err("Prefab source unavailable"); }
+        let expected = entry.state.resolved_source().filter(|source| source.guid.is_some()).ok_or("Base needs a Prefab asset GUID")?;
+        if !AssetMeta::read(path, &expected.path, ImporterKind::Prefab).is_ok_and(|meta| Some(meta.guid) == expected.guid) {
+            return Err("Prefab source changed. Re-scan the Project.");
+        }
+        Ok((expected, inspected.generation))
     }
 
-    pub(crate) fn create_prefab_variant(&mut self) -> Result<(), String> {
+    pub(crate) fn prefab_variant_creation_entry(&self, path: &Path) -> crate::menu_engine::MenuEntry {
+        let (id, reason) = match self.prefab_variant_creation_target(path) {
+            Ok((_, generation)) => (format!("{CREATE_PREFAB_VARIANT}{generation}"), ""),
+            Err(reason) => (CREATE_PREFAB_VARIANT.to_owned(), reason),
+        };
+        crate::menu_engine::item_ex(id, Some(me_ui::icons::lucide::PACKAGE), "Create Prefab Variant", reason, reason.is_empty(), false)
+    }
+
+    pub(crate) fn create_prefab_variant(&mut self, generation: Option<u64>) -> Result<(), String> {
         let path = self.selected_asset.clone().filter(|path| is_prefab_asset(path)).ok_or("Select a Base Prefab")?;
-        if let Some(reason) = self.prefab_variant_creation_reason(&path) { return Err(reason.into()); }
-        let expected = self.inspect_prefab_asset(&path).entry.as_ref().and_then(|entry| entry.state.resolved_source()).ok_or("Prefab source unavailable")?;
+        let (expected, current) = self.prefab_variant_creation_target(&path)?;
+        if generation != Some(current) { return Err("Prefab selection changed. Open the Project menu again.".into()); }
         let index = PrefabAssetIndex::scan(&self.project_root).map_err(|error| error.to_string())?;
         let base = index.resolve_strict(expected.guid, &expected.path).map_err(|error| error.to_string())?;
+        if !me_project::same_absolute_path(&base.path, &path) { return Err("Prefab path changed. Select the source again.".into()); }
         let identity = PrefabSourceRef::from(base);
         let revision = base.read_revision().map_err(|error| error.to_string())?;
         let mut registry = PrefabSourceRegistry::scan(&self.project_root).map_err(|error| error.to_string())?;
@@ -248,12 +270,23 @@ impl EditorState {
         self.project_scroll = 0.0;
     }
 
-    pub(crate) fn project_asset_rename_available(&self) -> bool {
-        self.project_sprite_slice == 0 && self.selected_asset.as_ref().is_some_and(|path| path != &self.assets_root)
+    fn project_asset_rename_reason(&self) -> Option<&'static str> {
+        let Some(path) = self.selected_asset.as_deref() else { return Some("Select an asset to rename"); };
+        if path == self.assets_root.as_path() || self.project_sprite_slice != 0 { return Some("Select an asset to rename"); }
+        crate::scene_document::prefab::asset_mutation_reason(self, path)
+    }
+
+    pub(crate) fn rename_menu_entry(&self) -> crate::menu_engine::MenuEntry {
+        let reason = self.project_asset_rename_reason();
+        crate::menu_engine::item_ex("AssetRenameBtn", Some(me_ui::icons::lucide::PENCIL), "Rename", reason.unwrap_or("F2"),
+            reason.is_none() && !crate::project_panel::selection::has_foreign_target(self), false)
     }
 
     pub fn begin_rename_selected_asset(&mut self) {
-        if !self.project_asset_rename_available() { return; }
+        if let Some(reason) = self.project_asset_rename_reason() {
+            self.log("WARN", reason);
+            return;
+        }
         let Some(ref p) = self.selected_asset else { return };
         let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         self.rename_asset_source = match relocation::MoveSource::capture(self, p) {

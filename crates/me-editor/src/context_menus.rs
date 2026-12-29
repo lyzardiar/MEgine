@@ -195,9 +195,9 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item_ex("AssetRevealBtn", Some(ic::FOLDER_OPEN), "Show in Explorer", "", single, false),
         item_ex("AssetOpenSelectedBtn", Some(ic::IMPORT), if state.selected_asset.as_deref().is_some_and(crate::asset_db::typed_material::is_asset) { "Inspect Material" } else { "Open / Import to Scene" }, "", whole_asset, false),
         item_ex("AssetPlaceSpriteBtn", Some(ic::IMAGE), "Place Sprite in Scene", "", single && state.selected_asset.as_deref().is_some_and(crate::canvas_ops::image_asset), false),
-        item_ex("AssetDelBtn", Some(ic::TRASH_2), "Delete...", "Del", whole_asset && !state.is_playing, false),
+        crate::asset_db::trash::delete_entry(state),
         crate::asset_db::trash::restore_entry(state),
-        item_ex("AssetRenameBtn", Some(ic::PENCIL), "Rename", "F2", single && state.project_asset_rename_available(), false),
+        state.rename_menu_entry(),
         item("AssetCopyPathBtn", Some(ic::LINK), if single { "Copy Asset Path" } else { "Copy Selected Paths" }, "Ctrl+Alt+C"),
         item_ex("AssetAttachToChatBtn", Some(ic::SPARKLES), "Attach to AI Chat", "",
             single && whole_asset && is_file && state.selected_asset.as_deref().is_some_and(crate::asset_db::file_actions::is_text), false),
@@ -218,8 +218,7 @@ pub fn build_project_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     }
     if let Some(path) = state.selected_asset.as_deref().filter(|path| crate::asset_db::is_prefab_asset(path)) {
         entries.insert(4, item_ex("EditPrefabSourceBtn", Some(ic::PACKAGE), "Edit Prefab Source", "", whole_asset && crate::scene_document::prefab::selected(state), false));
-        let reason = state.prefab_variant_creation_reason(path);
-        entries.insert(1, item_ex("AssetCreate_PrefabVariant", Some(ic::PACKAGE), "Create Prefab Variant", reason.unwrap_or_default(), reason.is_none(), false));
+        entries.insert(1, state.prefab_variant_creation_entry(path));
     }
     if let Some(entry) = crate::project_panel::favorites::context_entry(state) { entries.insert(1, entry); }
     entries
