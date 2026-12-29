@@ -6,7 +6,7 @@ use std::fs;
 const SCENE: &str = "assets/scenes/Main.mscene.ron";
 const ENTRY: &str = "scripts/main.ts";
 
-pub(super) fn fixture() -> (StagingDir, Project) {
+pub(crate) fn fixture() -> (StagingDir, Project) {
     let folder = StagingDir::new(&std::env::temp_dir()).unwrap();
     let root = folder.path();
     fs::create_dir_all(root.join("assets/scenes")).unwrap();

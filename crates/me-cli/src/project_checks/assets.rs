@@ -102,7 +102,7 @@ fn read_meta(root: &Path, source: &Path, sidecar: &Path, importer: ImporterKind)
     }).map_err(|error| error.to_string())
 }
 
-fn expected_importer(path: &Path) -> Option<ImporterKind> {
+pub(crate) fn expected_importer(path: &Path) -> Option<ImporterKind> {
     use ImporterKind::*;
     if is_script_asset(path) { return Some(Script); }
     let name = path.file_name()?.to_str()?.to_ascii_lowercase();
@@ -129,6 +129,6 @@ fn expected_importer(path: &Path) -> Option<ImporterKind> {
     ].into_iter().find_map(|(suffixes, importer)| suffixes.iter().any(|suffix| name.ends_with(suffix)).then_some(importer))
 }
 
-fn compatible_importer(expected: ImporterKind, actual: ImporterKind) -> bool {
+pub(crate) fn compatible_importer(expected: ImporterKind, actual: ImporterKind) -> bool {
     expected == actual || expected == ImporterKind::TextureColor && matches!(actual, ImporterKind::TextureNormal | ImporterKind::Sprite)
 }

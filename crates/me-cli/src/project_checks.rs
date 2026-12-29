@@ -1,11 +1,11 @@
 //! Project validation, host export diagnostics and headless script smoke tests.
 
-mod assets;
+pub(crate) mod assets;
 mod migrate_meta;
 mod references;
 mod scripts;
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::package_scenes::{is_scene, read_scene};
 use me_app::{App, CorePlugin};
@@ -14,11 +14,12 @@ use me_project::{Project, relative_path};
 use me_scene::{PrefabSourceRegistry, SceneAsset};
 use std::{collections::BTreeSet, ffi::OsString, path::{Path, PathBuf}};
 
-pub(crate) const USAGE: [&str; 4] = [
+pub(crate) const USAGE: [&str; 5] = [
     "me-cli validate <project>",
     "me-cli doctor [--target web-wasm|android-apk] [--abi <csv>] [--project <dir>]",
     "me-cli test <project> [--frames <count>]",
     "me-cli migrate-meta <project> [--apply]    Preview missing model, texture and audio sidecars",
+    "me-cli migrate-scenes <project> [--include-meta | --restore <backup-id>] [--dry-run]",
 ];
 
 pub(crate) fn run(args: &[OsString]) -> Result<(), i32> {
@@ -28,6 +29,7 @@ pub(crate) fn run(args: &[OsString]) -> Result<(), i32> {
         Some("doctor") => (USAGE[1], doctor),
         Some("test") => (USAGE[2], test_command),
         Some("migrate-meta") => (USAGE[3], migrate_meta::command),
+        Some("migrate-scenes") => (USAGE[4], crate::migrate_scenes::command),
         _ => return Err(2),
     };
     if tail.len() == 1 && (tail[0] == "--help" || tail[0] == "-h") {

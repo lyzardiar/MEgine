@@ -55,7 +55,6 @@ fn print_usage() {
     println!("  {}", web_build::engine_only::USAGE);
     println!("  {}", android_build::USAGE.trim_start_matches("Usage: "));
     println!("  me-cli bench [--scene <dir>] [--out <json>]");
-    println!("  me-cli migrate-scenes <project> [--dry-run]");
     println!("  me-cli agent-serve [--stdio | --http 127.0.0.1:47890 --token <secret>]");
 }
 
@@ -147,7 +146,7 @@ fn main() {
         print_usage();
         return;
     }
-    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test" | "migrate-meta")) {
+    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test" | "migrate-meta" | "migrate-scenes")) {
         if let Err(exit) = project_checks::run(&os_args) {
             std::process::exit(exit);
         }
@@ -347,29 +346,6 @@ fn main() {
                     r.full_stack_1k_avg_ms, r.full_stack_1k_fps
                 );
                 println!("Report saved to {}", out_path.display());
-            })
-        }
-        "migrate-scenes" => {
-            let project = args
-                .get(1)
-                .filter(|arg| !arg.starts_with("--"))
-                .map(PathBuf::from)
-                .ok_or_else(|| "usage: me-cli migrate-scenes <project> [--dry-run]".to_string());
-            let dry_run = args.iter().skip(2).any(|a| a == "--dry-run");
-            project.and_then(|dir| {
-                let s = migrate_scenes::run(&dir, dry_run)?;
-                println!(
-                    "migrate-scenes complete: {} migrated, {} already v{}, {} failed{}",
-                    s.migrated,
-                    s.skipped_current,
-                    me_scene::SCENE_SCHEMA_VERSION,
-                    s.failed,
-                    if dry_run { " (dry-run)" } else { "" },
-                );
-                if s.failed > 0 {
-                    return Err(format!("{} scene(s) failed to migrate", s.failed));
-                }
-                Ok(())
             })
         }
         "agent-serve" => {
