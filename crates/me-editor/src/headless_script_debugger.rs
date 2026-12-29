@@ -79,7 +79,7 @@ fn verify(output: &Path, project: &Path) {
         assert_eq!(points[1]["verified"], true);
         client.request("configurationDone", json!({}));
         ready.send(()).unwrap();
-        scenario(&mut client, &ui_seen);
+        scenario(&mut client, &ui_seen, points[0]["id"].as_u64().expect("breakpoint id"));
         drop(client.event("stopped"));
         assert_site(&client.frames()[0], "DebugMover.ts", 21);
         drop(client);
@@ -133,7 +133,7 @@ fn verify(output: &Path, project: &Path) {
     assert_frame(&mut app, 2);
     await_client(&mut state, &mut app, &received);
     await_client(&mut state, &mut app, &received);
-    assert_eq!(state.console_logs.iter().filter(|log| log.level == "WARN" && log.message.contains("Connection lost; cleared active breakpoints")).count(), 1);
+    assert_eq!(state.console_logs.iter().filter(|log| log.level == "WARN" && log.message.contains("Connection lost; cleared VS Code breakpoints and resumed Play")).count(), 1);
     let mut stopped_at = None;
     tick(&mut state, &mut app, |state, site| ui::keep_alive_with(state, site, |state| {
         if stopped_at.is_none() && can_stop.load(Ordering::Acquire) {
@@ -218,9 +218,10 @@ fn history(app: &App) -> (usize, usize) {
     (log.undo_len(), log.redo_len())
 }
 
-fn scenario(client: &mut Client, ui_seen: &AtomicBool) {
+fn scenario(client: &mut Client, ui_seen: &AtomicBool, first_id: u64) {
     assert_eq!(client.event("thread")["reason"], "started");
     let first = client.event("breakpoint");
+    assert_eq!(first["breakpoint"]["id"], first_id);
     assert_eq!(first["breakpoint"]["line"], 19);
     assert_eq!(first["breakpoint"]["verified"], true);
     assert_eq!(client.event("stopped")["reason"], "breakpoint");

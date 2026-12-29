@@ -482,7 +482,8 @@ impl Bridge {
             ScriptDebugEvent::Response { id, result } => if let Some(reply) = self.pending_inspection.remove(&id) {
                 let _ = reply.send(result);
             } else if let Some(path) = self.pending_points.remove(&id) {
-                if let Ok(DebugResponse::Breakpoints(bindings)) = result { self.publish_points(&path, &bindings); }
+                // A pre-load reply echoes unbound request lines. Module registration publishes the resolved sites.
+                if self.loaded_sources.contains(&path) && let Ok(DebugResponse::Breakpoints(bindings)) = result { self.publish_points(&path, &bindings); }
             } else if let Some(pending) = self.pending.remove(&id) {
                 if let Some(forwarded_at) = pending.forwarded_at && matches!(result, Ok(DebugResponse::Variables(_))) {
                     self.record_variables_timing(forwarded_at);
