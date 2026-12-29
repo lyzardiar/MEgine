@@ -106,6 +106,8 @@ impl ReloadAccess {
 }
 
 impl Invocation {
+    pub(crate) fn is_reload_candidate(&self) -> bool { matches!(self.reload, Some(ReloadAccess::Candidate(_))) }
+
     pub(super) fn stage_reload_write(&mut self, op: Option<&StagedOp>) -> Result<(), &'static str> {
         let Some(overlay) = self.reload.as_ref().and_then(ReloadAccess::overlay) else { return Ok(()); };
         overlay.borrow_mut().stage(op.ok_or("reload write requires a live entity target")?, &self.snapshot)
@@ -127,6 +129,7 @@ pub(crate) struct ReloadHostBatch {
     baseline: Rc<Snapshot>,
     overlay: Rc<RefCell<Overlay>>,
     writes: Vec<StagedOp>,
+    assets: Vec<crate::asset_reads::Transaction>,
     logs: Vec<(ScriptLogOrigin, Vec<(ScriptLogLevel, String)>)>,
     failure: Option<ScriptFault>,
 }
@@ -135,7 +138,7 @@ pub(crate) struct ReloadHostBatch {
 impl ReloadHostBatch {
     pub(crate) fn new(world: &mut World, adapter: &dyn ScriptHostAdapter) -> Self {
         Self { world_id: world.id(), time: ScriptTime::read(world), baseline: Rc::new(Snapshot::capture(world, adapter)),
-            overlay: Rc::default(), writes: Vec::new(), logs: Vec::new(), failure: None }
+            overlay: Rc::default(), writes: Vec::new(), assets: Vec::new(), logs: Vec::new(), failure: None }
     }
 
     /// Run module evaluation, schema extraction or instance preparation with
@@ -148,6 +151,7 @@ impl ReloadHostBatch {
     pub(crate) fn run_callback<T>(&mut self, vm: &mut QuickJsVm, origin: ScriptLogOrigin, run: impl FnOnce(&mut QuickJsVm, u32) -> Result<T, ScriptFault>) -> Result<T, ScriptFault> {
         let (value, invocation) = self.run(vm, &origin.script_path, origin.entity(), ReloadAccess::Candidate(self.overlay.clone()), run)?;
         self.writes.extend(invocation.ops);
+        if !invocation.assets.is_empty() { self.assets.push(invocation.assets); }
         if !invocation.logs.is_empty() { self.logs.push((origin, invocation.logs)); }
         Ok(value)
     }
@@ -166,7 +170,7 @@ impl ReloadHostBatch {
         if world.id() != self.world_id || ScriptTime::read(world) != self.time || Snapshot::capture(world, adapter) != *self.baseline {
             return Err(ScriptFault::new(ScriptFaultKind::RuntimeException, path, "reload host world baseline changed"));
         }
-        Ok(PreparedReloadHostBatch { world, adapter, writes: self.writes, logs: self.logs })
+        Ok(PreparedReloadHostBatch { world, adapter, writes: self.writes, assets: self.assets, logs: self.logs })
     }
 }
 
@@ -175,6 +179,7 @@ pub(crate) struct PreparedReloadHostBatch<'a> {
     world: &'a mut World,
     adapter: &'a dyn ScriptHostAdapter,
     writes: Vec<StagedOp>,
+    assets: Vec<crate::asset_reads::Transaction>,
     logs: Vec<(ScriptLogOrigin, Vec<(ScriptLogLevel, String)>)>,
 }
 
@@ -185,6 +190,7 @@ impl PreparedReloadHostBatch<'_> {
     pub(crate) fn publish(self, diagnostics: &mut ScriptDiagnostics, replace_slots: impl FnOnce(&mut World)) {
         for write in self.writes { write.commit(self.world, self.adapter, None, None); }
         replace_slots(self.world);
+        for transaction in self.assets { transaction.commit(); }
         for (origin, logs) in self.logs { diagnostics.publish_callback_logs(&origin, logs); }
     }
 }

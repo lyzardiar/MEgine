@@ -141,21 +141,37 @@ fn successful_asset_read_reload_revokes_only_the_old_instance() {
     let entity = spawn(&mut app.world, "reload", 1, "reload.js");
     begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
     call_canvas_entity_click(&mut app.world, entity, 1);
-    project.write("reload.js", "export default { onAwake() { throw Error('candidate rejected'); } };");
+    project.write("reload.js", r#"
+        export default {
+            onAwake(ctx) {
+                ctx.assets.readText("assets/Data/value.txt", { onComplete(fresh) { fresh.log.info("rejected"); } });
+            },
+            onStart() { throw Error("candidate rejected"); },
+        };
+    "#);
     let watch = script_reload_watch(&app.world).unwrap();
     assert!(watch.observe(watch.capture()));
     poll_script_reload(&mut app.world);
     app.tick_fixed_once();
-    assert!(script_reload_status(&app.world).iter().any(|receipt| matches!(&receipt.state, ScriptReloadState::Rejected(_))));
-    trace(&mut app.world);
-    let delivered = collect(&mut app, |messages| messages.iter().any(|message| message == "old:1"));
+    assert!(script_reload_status(&app.world).iter().any(|receipt| matches!(&receipt.state,
+        ScriptReloadState::Rejected(failure) if failure.stage == ScriptReloadStage::Start)));
+    // tick_fixed_once also runs ScriptUpdate. Keep any callback delivered on the rejection frame.
+    let mut delivered: Vec<_> = logs(&mut app.world).into_iter().filter(|entry| entry.level == ScriptLogLevel::Info).map(|entry| entry.message).collect();
+    if delivered.is_empty() { delivered = collect(&mut app, |messages| !messages.is_empty()); }
     assert_eq!(delivered, ["old:1"]);
 
     call_canvas_entity_click(&mut app.world, entity, 2);
     project.write("reload.js", r#"
         export default {
+            onAwake(ctx) {
+                this.pending = ctx.assets.readText("assets/Data/value.txt", { onComplete(fresh) { fresh.log.info("canceled"); } });
+                ctx.assets.readText("assets/Data/value.txt", { onSuccess(value, fresh) { fresh.log.info("new:" + value); } });
+            },
+            onStart() {
+                if (!this.pending.cancel() || this.pending.cancel()) throw Error("candidate cancellation");
+            },
             onCanvasClick(ctx) {
-                ctx.assets.readText("assets/Data/value.txt", { onComplete(fresh) { fresh.log.info("new"); } });
+                ctx.assets.readText("assets/Data/value.txt", { onComplete(fresh) { fresh.log.info("click"); } });
             },
         };
     "#);
@@ -164,8 +180,37 @@ fn successful_asset_read_reload_revokes_only_the_old_instance() {
     app.tick_fixed_once();
     assert_eq!(app.world.non_send::<ScriptHost>().slot_status(entity, 1).unwrap().generation, 1);
     call_canvas_entity_click(&mut app.world, entity, 3);
-    let delivered = collect(&mut app, |messages| messages.iter().any(|message| message == "new"));
-    assert_eq!(delivered, ["new"]);
+    let mut delivered = collect(&mut app, |messages| messages.iter().any(|message| message == "click"));
+    app.tick_fixed_once();
+    delivered.extend(trace(&mut app.world));
+    assert_eq!(delivered, ["new:text", "click"]);
+}
+
+#[test]
+fn retiring_slot_cannot_issue_asset_reads_even_when_the_error_is_caught() {
+    let project = Project::new();
+    project.write("retire.js", r#"
+        export default {
+            onDisable(ctx) {
+                try { ctx.assets.readText("assets/Data/value.txt"); } catch (_) {}
+            },
+        };
+    "#);
+    let mut app = app();
+    mount(&mut app, &[(TEXT, b"text")]);
+    spawn(&mut app.world, "reader", 1, "retire.js");
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    project.write("retire.js", "export default { onStart(ctx) { ctx.log.info('active'); } };");
+    let watch = script_reload_watch(&app.world).unwrap();
+    assert!(watch.observe(watch.capture()));
+    poll_script_reload(&mut app.world);
+    app.tick_fixed_once();
+    let receipts = script_reload_status(&app.world);
+    let ScriptReloadState::Applied { generation: 1, retirement_faults, .. } = &receipts[0].state else { panic!("{receipts:?}"); };
+    assert_eq!(retirement_faults.len(), 1);
+    assert_eq!(retirement_faults[0].stage, ScriptReloadStage::RetireDisable);
+    assert!(retirement_faults[0].fault.message.contains("retirement"));
+    assert!(trace(&mut app.world).iter().any(|message| message == "active"));
 }
 
 #[test]

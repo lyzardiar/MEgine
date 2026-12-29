@@ -129,6 +129,7 @@ impl PlaySession {
                 let path = &staged.behavior.schema.module_specifier;
                 let origin = origin(world, adapter.as_ref(), path, Some(entity), Some(slot_id), hook.name());
                 let result = batch.run_callback(&mut candidate, origin, |vm, token| {
+                    vm.script.host.set_asset_slot(slot.key, self.asset_sources.clone(), self.asset_update);
                     vm.script.host.with_raycast(world, adapter.as_ref(), || {
                         vm.call_reload_hook(staged, SlotCallback { args: SlotArgs::Lifecycle(hook), token, entity, slot_id, time })
                     })

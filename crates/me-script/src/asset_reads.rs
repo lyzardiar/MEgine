@@ -164,6 +164,9 @@ pub(crate) struct Transaction {
 }
 
 impl Transaction {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn is_empty(&self) -> bool { self.ops.is_empty() }
+
     pub(crate) fn set_scope(&mut self, queue: &Rc<RefCell<Queue>>, key: SlotKey, sources: Option<ScriptAssetSources>, update: u64) {
         self.scope = Some(Scope { queue: Rc::downgrade(queue), key, sources, update });
     }
@@ -185,11 +188,17 @@ impl Transaction {
         Ok(id)
     }
 
-    fn cancel(&mut self, id: u32) -> bool {
+    fn cancel(&mut self, id: u32, candidate: bool) -> bool {
         let Some(scope) = &self.scope else { return false; };
         let Some(queue) = scope.queue.upgrade() else { return false; };
         if let Some(index) = self.ops.iter().position(|op| matches!(op, Staged::Read(pending, ..) if *pending == id)) {
             self.ops.remove(index);
+            queue.borrow_mut().reservations.remove(&id);
+            return true;
+        }
+        // An earlier initialization hook in this private candidate VM may still own the read.
+        // Removing only its reservation prevents publication from starting any I/O.
+        if candidate && queue.borrow().reservations.get(&id) == Some(&scope.key) {
             queue.borrow_mut().reservations.remove(&id);
             return true;
         }
@@ -239,7 +248,7 @@ pub(crate) fn native<'js>(ctx: &rquickjs::Ctx<'js>, invocation: Option<&mut crat
     use rquickjs::{Exception, FromJs, IntoJs, Persistent};
     if op == "asset.cancel" {
         let id = u32::from_js(ctx, a)?;
-        return invocation.is_some_and(|invocation| invocation.assets.cancel(id)).into_js(ctx);
+        return invocation.is_some_and(|invocation| invocation.assets.cancel(id, invocation.is_reload_candidate())).into_js(ctx);
     }
     let invocation = invocation.ok_or_else(|| Exception::throw_type(ctx, "script asset reads require an active slot callback"))?;
     let reference = String::from_js(ctx, a)?;
@@ -255,7 +264,7 @@ pub(crate) fn web(invocation: Option<&mut crate::host_api::Invocation>, op: &str
     use wasm_bindgen::JsCast;
     if op == "asset.cancel" {
         let id = a.as_f64().filter(|id| id.fract() == 0.0 && (0.0..=f64::from(u32::MAX)).contains(id)).map(|id| id as u32).ok_or_else(|| type_error("expected a script asset request ID"))?;
-        return Ok(invocation.is_some_and(|invocation| invocation.assets.cancel(id)).into());
+        return Ok(invocation.is_some_and(|invocation| invocation.assets.cancel(id, false)).into());
     }
     let invocation = invocation.ok_or_else(|| type_error("script asset reads require an active slot callback"))?;
     let reference = a.as_string().ok_or_else(|| type_error("expected a script asset GUID or path"))?;

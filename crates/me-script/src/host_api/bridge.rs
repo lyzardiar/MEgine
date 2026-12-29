@@ -41,8 +41,8 @@ impl HostBridge {
                 if read_only.get() { return Err(Exception::throw_type(&ctx, "Script asset operations are disabled during debugger evaluation")); }
                 let mut active = current.borrow_mut();
                 let mut invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
-                if let Some(invocation) = invocation.as_deref_mut().filter(|invocation| invocation.reload.is_some()) {
-                    let message = "Script asset operations are forbidden during hot reload";
+                if let Some(invocation) = invocation.as_deref_mut().filter(|invocation| invocation.reload.is_some() && !invocation.is_reload_candidate()) {
+                    let message = "Script asset operations are forbidden during module preparation and retirement";
                     invocation.invalid.get_or_insert_with(|| message.into());
                     return Err(Exception::throw_type(&ctx, message));
                 }
