@@ -5,7 +5,7 @@ use crate::prefab_diff::ROOT_PLACEMENT_KEYS;
 use crate::transaction::prefab_transaction::apply::source_edit::publication_lock;
 #[cfg(feature = "ron-format")]
 use std::io;
-use std::{path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{path::{Path, PathBuf}, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
 
 #[derive(Clone, Debug)]
 pub enum NestedRevertScope {
@@ -21,14 +21,21 @@ pub struct NestedPositionImpact {
     pub inbound_references: Vec<(u64, String, u64)>,
 }
 
+type Revisions = HashMap<me_base::AssetGuid, Arc<(PrefabAssetLocation, Revision)>>;
+
+struct Draft {
+    asset: PrefabAsset,
+    revisions: Mutex<Revisions>,
+}
+
 /// Independent parent-asset edit session. History here uses parent document IDs.
 pub struct NestedPrefabWorkspace {
     project: PathBuf,
     location: PrefabAssetLocation,
     revision: Revision,
-    draft: PrefabAsset,
-    undo: Vec<PrefabAsset>,
-    redo: Vec<PrefabAsset>,
+    draft: Draft,
+    undo: Vec<Draft>,
+    redo: Vec<Draft>,
     reserved_ids: HashSet<u64>,
 }
 
@@ -42,6 +49,12 @@ impl NestedPrefabWorkspace {
         if header(text).map_err(debug)?.base.is_some() { return Err("Nested positions require an ordinary parent Prefab".into()); }
         let draft = upgrade_prefab(asset(text).map_err(debug)?).map_err(|error| error.to_string())?;
         let reserved_ids = draft.entities.iter().map(|record| record.stable_id).collect();
+        let reference = PrefabSourceRef::from(&location);
+        let revisions = match materialize(&index, &reference, draft.clone(), None) {
+            Ok((info, _)) => info.dependencies.into_values().filter_map(|entry| entry.0.guid.map(|guid| (guid, Arc::new(entry)))).collect(),
+            Err(_) => reachable_revisions(&index, &reference, &draft),
+        };
+        let draft = Draft { asset: draft, revisions: Mutex::new(revisions) };
         Ok(Self { project: project.into(), location, revision, draft, undo: Vec::new(), redo: Vec::new(), reserved_ids })
     }
 
@@ -50,20 +63,39 @@ impl NestedPrefabWorkspace {
         Err("RON format disabled in this build".into())
     }
 
-    pub fn authored(&self) -> &PrefabAsset { &self.draft }
+    pub fn authored(&self) -> &PrefabAsset { &self.draft.asset }
 
     pub fn resolve(&self) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
-        self.validate(self.draft.clone())
+        self.resolve_in(&self.index()?)
     }
 
-    fn validate(&self, draft: PrefabAsset) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
-        let index = PrefabAssetIndex::scan(&self.project).map_err(|error| error.to_string())?;
+    fn index(&self) -> Result<PrefabAssetIndex, String> {
+        PrefabAssetIndex::scan(&self.project).map_err(|error| error.to_string())
+    }
+
+    fn resolve_in(&self, index: &PrefabAssetIndex) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
+        let resolved = self.validate(index, self.draft.asset.clone(), None)?;
+        let mut revisions = self.draft.revisions.lock().expect("workspace revisions");
+        *revisions = checked_revisions(&resolved.0, &revisions)?;
+        Ok(resolved)
+    }
+
+    fn validate(&self, index: &PrefabAssetIndex, draft: PrefabAsset, replacement: Option<(&PrefabAssetLocation, &PrefabAsset, &Revision)>) -> Result<(RegisteredNestedPrefab, PrefabAsset), String> {
         let draft = upgrade_prefab(draft).map_err(|error| error.to_string())?;
-        materialize(&index, &PrefabSourceRef::from(&self.location), draft, None).map_err(|error| error.to_string())
+        materialize(index, &PrefabSourceRef::from(&self.location), draft, replacement).map_err(|error| error.to_string())
     }
 
-    fn commit(&mut self, next: PrefabAsset) {
-        if self.draft != next {
+    fn confirm_edit(&mut self, index: &PrefabAssetIndex, next: PrefabAsset, replacement: Option<(&PrefabAssetLocation, &PrefabAsset, &Revision)>) -> Result<(), String> {
+        let (info, next) = self.validate(index, next, replacement)?;
+        let revisions = checked_revisions(&info, self.draft.revisions.get_mut().expect("workspace revisions"))?;
+        self.commit(next, Some(revisions));
+        Ok(())
+    }
+
+    fn commit(&mut self, next: PrefabAsset, revisions: Option<Revisions>) {
+        if self.draft.asset != next {
+            let revisions = revisions.unwrap_or_else(|| self.draft.revisions.get_mut().expect("workspace revisions").clone());
+            let next = Draft { asset: next, revisions: Mutex::new(revisions) };
             self.undo.push(std::mem::replace(&mut self.draft, next));
             self.redo.clear();
         }
@@ -82,7 +114,8 @@ impl NestedPrefabWorkspace {
     }
 
     pub fn set_field(&mut self, member: u64, field: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), String> {
-        let (info, mut next) = self.resolve()?;
+        let index = self.index()?;
+        let (info, mut next) = self.resolve_in(&index)?;
         let inherited = info.inherited_member(member).ok_or("Select a nested member")?;
         let position = info.position_of(member).expect("resolved member");
         if matches!(field.as_str(), "parent_id" | "sibling_index") || field.is_root_placement(position.root_id == member) {
@@ -91,13 +124,12 @@ impl NestedPrefabWorkspace {
         let ids = next.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
         let record = next.entities.iter_mut().find(|record| record.stable_id == member).expect("resolved member");
         edit_member(record, inherited, &ids, field, value).map_err(|error| error.to_string())?;
-        let (_, next) = self.validate(next)?;
-        self.commit(next);
-        Ok(())
+        self.confirm_edit(&index, next, None)
     }
 
     pub fn revert(&mut self, scope: NestedRevertScope) -> Result<(), String> {
-        let (info, mut next) = self.resolve()?;
+        let index = self.index()?;
+        let (info, mut next) = self.resolve_in(&index)?;
         let members: Vec<_> = match &scope {
             NestedRevertScope::Field { member, .. } | NestedRevertScope::Component { member, .. } => vec![*member],
             NestedRevertScope::Position(root) => info.positions.get(root).ok_or("Select a nested position")?.members.values().copied().collect(),
@@ -132,13 +164,12 @@ impl NestedPrefabWorkspace {
             }
             inherit_with_keys(record, inherited, true).map_err(|error| error.to_string())?;
         }
-        let (_, next) = self.validate(next)?;
-        self.commit(next);
-        Ok(())
+        self.confirm_edit(&index, next, None)
     }
 
     pub fn move_position(&mut self, root: u64, host: u64, sibling_index: u32, translation: [f32; 3], anchored_position: [f32; 2]) -> Result<(), String> {
-        let (_, mut next) = self.resolve()?;
+        let index = self.index()?;
+        let (_, mut next) = self.resolve_in(&index)?;
         if !next.entities.iter().any(|record| record.stable_id == host && record.prefab_link.is_none()) {
             return Err("Select an owned parent member as the position host".into());
         }
@@ -149,19 +180,17 @@ impl NestedPrefabWorkspace {
         if let Some(rect) = &mut record.rect_transform { rect.anchored_position = anchored_position; }
         record.prefab_link.as_mut().expect("resolved member").overridden_fields.retain(|key| !ROOT_PLACEMENT_KEYS.contains(&key.as_str()));
         place_position(&mut next, root, old_host, host, sibling_index)?;
-        let (_, next) = self.validate(next)?;
-        self.commit(next);
-        Ok(())
+        self.confirm_edit(&index, next, None)
     }
 
     pub fn removal_impact(&self, root: u64) -> Result<NestedPositionImpact, String> {
-        let grouped = groups(&self.draft.entities);
+        let grouped = groups(&self.draft.asset.entities);
         let members = grouped.get(&root).ok_or("Select a nested position")?;
         let ids: HashSet<_> = members.iter().map(|record| record.stable_id).collect();
         let overrides = members.iter().flat_map(|record| link(record).overridden_fields.iter()
             .filter(|key| !crate::prefab_diff::is_override_metadata(key)).map(|key| (record.stable_id, key.clone()))).collect();
         let mut inbound_references = Vec::new();
-        for record in self.draft.entities.iter().filter(|record| !ids.contains(&record.stable_id)) {
+        for record in self.draft.asset.entities.iter().filter(|record| !ids.contains(&record.stable_id)) {
             if let Some(parent) = record.parent_id.filter(|parent| ids.contains(parent)) {
                 inbound_references.push((record.stable_id, "parent_id".into(), parent));
             }
@@ -178,7 +207,7 @@ impl NestedPrefabWorkspace {
     /// Stage a reference edit before removal, including when the position source is unavailable.
     /// Editing an inner member records the field as a parent override.
     pub fn repair_reference(&mut self, member: u64, field: &PrefabFieldId, value: Option<&PrefabFieldValue>) -> Result<(), String> {
-        let mut next = self.draft.clone();
+        let mut next = self.draft.asset.clone();
         let record = next.entities.iter_mut().find(|record| record.stable_id == member).ok_or("Select a parent member")?;
         let mut cleared = record.clone();
         let mut found = false;
@@ -213,7 +242,7 @@ impl NestedPrefabWorkspace {
         if let Some(link) = &mut record.prefab_link { link.overridden_fields.insert(field.as_str().to_owned()); }
         references_closed(&next.entities).map_err(debug)?;
         let next = upgrade_prefab(next).map_err(|error| error.to_string())?;
-        self.commit(next);
+        self.commit(next, None);
         Ok(())
     }
 
@@ -222,19 +251,20 @@ impl NestedPrefabWorkspace {
         let impact = self.removal_impact(root)?;
         if &impact != confirmed { return Err("Nested position impact changed".into()); }
         if !impact.inbound_references.is_empty() { return Err("Resolve inbound references before removing this position".into()); }
-        let mut next = self.draft.clone();
+        let mut next = self.draft.asset.clone();
         next.entities.retain(|record| record.prefab_link.as_ref().is_none_or(|link| link.instance_root_id != root));
-        self.commit(next);
+        self.commit(next, None);
         Ok(())
     }
 
-    /// Insert a child with fresh parent member IDs and empty override keys.
+    /// Insert an ordinary child with fresh parent member IDs and empty local override keys.
     pub fn insert_position(&mut self, child: &PrefabSourceRef, host: u64, sibling_index: u32, translation: [f32; 3]) -> Result<u64, String> {
-        let index = PrefabAssetIndex::scan(&self.project).map_err(|error| error.to_string())?;
+        let index = self.index()?;
+        self.resolve_in(&index)?;
         let location = index.resolve_strict(child.guid, &child.path).map_err(|error| error.to_string())?;
         if location.guid.is_none() { return Err("Nested source requires a GUID".into()); }
-        let (child, _) = ordinary_child(location).map_err(debug)?;
-        let mut next = self.draft.clone();
+        let (child, revision) = ordinary_child(location).map_err(debug)?;
+        let mut next = self.draft.asset.clone();
         let mut reserved = self.reserved_ids.clone();
         let mut candidate = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|error| error.to_string())?.as_nanos() as u64;
         let ids: HashMap<_, _> = child.entities.iter().map(|record| {
@@ -242,7 +272,7 @@ impl NestedPrefabWorkspace {
             (record.stable_id, candidate)
         }).collect();
         let root = ids[&child.entities[0].stable_id];
-        for mut record in child.entities {
+        for mut record in child.entities.iter().cloned() {
             let member = record.stable_id;
             remap_prefab_record_references(&mut record, &ids);
             record.stable_id = ids[&member];
@@ -254,9 +284,8 @@ impl NestedPrefabWorkspace {
             next.entities.push(record);
         }
         place_position(&mut next, root, None, host, sibling_index)?;
-        let (_, next) = self.validate(next)?;
+        self.confirm_edit(&index, next, Some((location, &child, &revision)))?;
         self.reserved_ids = reserved;
-        self.commit(next);
         Ok(root)
     }
 
@@ -286,7 +315,7 @@ impl NestedPrefabWorkspace {
             recheck().map_err(|error| error.to_string())?;
         }
         self.revision.0 = bytes;
-        self.draft = next;
+        self.draft.asset = next;
         Ok(())
     }
 
@@ -294,6 +323,40 @@ impl NestedPrefabWorkspace {
     pub fn save(&mut self) -> Result<(), String> {
         Err("RON format disabled in this build".into())
     }
+}
+
+fn checked_revisions(info: &RegisteredNestedPrefab, expected: &Revisions) -> Result<Revisions, String> {
+    info.dependencies.values().map(|current| {
+        let guid = current.0.guid.ok_or("Nested source requires a GUID")?;
+        let revision = match expected.get(&guid) {
+            Some(revision) if revision.as_ref() != current => return Err(format!("{} changed during Prefab edit. Reopen the workspace to edit the current source.", current.0.relative)),
+            Some(revision) => Arc::clone(revision),
+            None => Arc::new(current.clone()),
+        };
+        Ok((guid, revision))
+    }).collect()
+}
+
+#[cfg(feature = "ron-format")]
+fn reachable_revisions(index: &PrefabAssetIndex, parent: &PrefabSourceRef, draft: &PrefabAsset) -> Revisions {
+    // A broken position must still open for repair. Capture the readable branches
+    // once, in shallowest-first order, so an unrelated error cannot lose their revisions.
+    let mut pending = std::collections::VecDeque::new();
+    let mut seen: HashSet<_> = parent.guid.into_iter().collect();
+    let mut revisions = Revisions::new();
+    pending.extend(draft.entities.iter().filter_map(|record| record.prefab_link.as_ref()).map(|link| (1, link.source.clone())));
+    while let Some((depth, source)) = pending.pop_front() {
+        let Some(guid) = source.guid else { continue; };
+        if source.path.is_empty() { continue; }
+        let Ok(location) = index.resolve_strict(Some(guid), &source.path) else { continue; };
+        if !seen.insert(guid) { continue; }
+        let Ok((child, revision)) = ordinary_child(location) else { continue; };
+        revisions.insert(guid, Arc::new((location.clone(), revision)));
+        if depth < MAX_NESTED_DEPTH {
+            pending.extend(child.entities.into_iter().filter_map(|record| record.prefab_link).map(|link| (depth + 1, link.source)));
+        }
+    }
+    revisions
 }
 
 fn place_position(asset: &mut PrefabAsset, root: u64, old_host: Option<u64>, host: u64, index: u32) -> Result<(), String> {

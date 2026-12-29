@@ -6,10 +6,10 @@ use crate::prefab_diff::{PrefabDiffError, PrefabDifferenceKind, PrefabFieldId, P
 use crate::prefab_instance::nested;
 use crate::prefab_instance::{RegisteredPrefabSource, RegisteredPrefabVariant, map_references};
 use crate::prefab_variant::{PrefabVariantDocument, PrefabVariantError, PrefabVariantOp};
-use crate::{PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneAsset, upgrade_prefab};
+use crate::{PrefabAsset, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneAsset, SerializedPrefabLink, upgrade_prefab};
 use bevy_ecs::prelude::*;
 use me_asset::{PrefabAssetIndex, PrefabAssetLocation, PrefabIndexError};
-use std::{collections::{HashMap, HashSet}, io, path::Path};
+use std::{collections::{BTreeMap, HashMap, HashSet}, io, path::Path};
 
 #[path = "source_edit.rs"]
 pub(crate) mod source_edit;
@@ -59,6 +59,7 @@ pub struct PrefabApplyPreview {
     impact: PrefabApplyImpact,
     affected_instances: Vec<(u64, String)>,
     affected_sources: Vec<PrefabSourceRef>,
+    involves_nested_sources: bool,
     side: SourceRevision,
     dependencies: Vec<SourceRevision>,
     records: Vec<EntityRecord>,
@@ -77,8 +78,13 @@ impl PrefabApplyPreview {
     pub fn is_variant(&self) -> bool { self.base.is_some() }
     pub fn is_variant_revert(&self) -> bool { self.entity.is_none() }
     pub fn affected_instances(&self) -> &[(u64, String)] { &self.affected_instances }
-    /// The direct source and any linked variants included in this publication.
+    /// The write target and the linked sources refreshed by this publication.
     pub fn affected_sources(&self) -> &[PrefabSourceRef] { &self.affected_sources }
+    pub fn involves_nested_sources(&self) -> bool { self.involves_nested_sources }
+    /// Every source revision protected while publishing or replaying the edit.
+    pub fn guarded_sources(&self) -> impl Iterator<Item = PrefabSourceRef> + '_ {
+        std::iter::once(self.source.clone()).chain(self.dependencies.iter().map(|revision| PrefabSourceRef::from(&revision.location)))
+    }
 
     /// Bind the opened scene's on-disk revision when the editor has a saved scene path.
     pub fn with_scene_file(mut self, path: &Path) -> Result<Self, PrefabApplyError> {
@@ -152,6 +158,9 @@ pub fn commit_prefab_apply_with_refresh(
     if refresh_pending(world, confirmed) { return Err(PrefabApplyError::PendingRefresh); }
     let mut plan = match plan(world, project, confirmed.entity, Some(&confirmed.source), confirmed.revert_member, confirmed.scope.clone()) {
         Err(PrefabApplyError::NoOverrides | PrefabApplyError::Unresolved(_) | PrefabApplyError::Variant(_) | PrefabApplyError::Format(_) | PrefabApplyError::Index(_)) => return Err(PrefabApplyError::Changed),
+        Err(_) if confirmed.involves_nested_sources && PrefabAssetIndex::scan(project).is_ok_and(|index| {
+            std::iter::once(&confirmed.side).chain(&confirmed.dependencies).any(|revision| revision.validate(&index).is_err())
+        }) => return Err(PrefabApplyError::Changed),
         result => result?,
     };
     plan.preview.scene_file = confirmed.scene_file.clone();
@@ -223,7 +232,8 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         return Err(PrefabApplyError::Unresolved(requested.path));
     }
     let revision = SourceRevision::read(target.clone())?;
-    let mut registry = PrefabSourceRegistry::scan(project)?;
+    let mut registry = PrefabSourceRegistry::default();
+    registry.reload_from_index(index.clone(), |_, _| false);
     let loaded = registry.register(&requested).clone();
     let original = loaded.template.as_ref().ok_or_else(|| PrefabApplyError::Unresolved(format!("{} ({:?})", requested.path, loaded.state)))?;
     let variant = loaded.variant.as_ref();
@@ -231,15 +241,9 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         if variant.source != target || variant.source_revision != revision.bytes { return Err(PrefabApplyError::Changed); }
         Some(SourceRevision { location: variant.base.clone(), bytes: variant.base_revision.clone() })
     } else {
-        let text = std::str::from_utf8(&revision.bytes.0).map_err(|error| file_error(&target, io::Error::new(io::ErrorKind::InvalidData, error)))?;
-        let prefab: PrefabAsset = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(SceneFormatError::from)?;
-        let prefab = upgrade_prefab(prefab)?;
+        let prefab = read_prefab_revision(&revision)?;
         if let Some(parent) = &loaded.nested {
-            // Legacy links gain override keys when their children first resolve.
-            if prefab != parent.authored && !nested::materialize(&index, &parent.parent, prefab, None)
-                .is_ok_and(|(disk, _)| disk.authored == parent.authored && disk.dependencies == parent.dependencies) {
-                return Err(PrefabApplyError::Changed);
-            }
+            validate_nested_snapshot(&index, parent, prefab)?;
         } else if prefab != *original {
             return Err(PrefabApplyError::Changed);
         }
@@ -275,29 +279,29 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
             validate_scope(original, next.template.as_ref().expect("prepared variant template"), &items)?;
             (replacement, next)
         } else if let Some(parent) = &loaded.nested {
-            let mut template = template;
+            let mut authored = parent.authored.clone();
             let mut initialized = HashSet::new();
             let ids = original.entities.iter().map(|record| (record.stable_id, record.stable_id)).collect();
             for item in &items {
+                let member = authored.entities.iter_mut().find(|record| record.stable_id == item.source_entity_id).expect("source member");
                 if let Some(position) = parent.position_of(item.source_entity_id) {
                     let inherited = parent.inherited_member(item.source_entity_id).expect("resolved nested member");
                     let original_member = original.entities.iter().find(|record| record.stable_id == item.source_entity_id).expect("source member");
-                    let member = template.entities.iter_mut().find(|record| record.stable_id == item.source_entity_id).expect("source member");
                     if item.field.is_root_placement(position.root_id == item.source_entity_id) {
                         return Err(PrefabApplyError::Unsupported("Nested position is locked in the scene".into()));
                     }
                     if initialized.insert(item.source_entity_id) { member.clone_from(original_member); }
                     nested::edit_member(member, inherited, &ids, &item.field, item.after.as_ref())?;
                     nested_position = Some((position.root_id, position.child.clone()));
+                } else if initialized.insert(item.source_entity_id) {
+                    member.clone_from(template.entities.iter().find(|record| record.stable_id == item.source_entity_id).expect("source member"));
                 }
             }
-            let (info, template) = nested::materialize(&index, &parent.parent, template, None)
+            let (info, template) = nested::materialize(&index, &parent.parent, authored, None)
                 .map_err(|issue| PrefabApplyError::Unsupported(issue.to_string()))?;
             if info.dependencies != parent.dependencies { return Err(PrefabApplyError::Changed); }
             validate_scope(original, &template, &items)?;
-            let bytes = ron::ser::to_string_pretty(&template, ron::ser::PrettyConfig::default()).map_err(SceneFormatError::from)?.into_bytes();
-            let mut info = info;
-            info.authored = template.clone();
+            let bytes = ron::ser::to_string_pretty(&info.authored, ron::ser::PrettyConfig::default()).map_err(SceneFormatError::from)?.into_bytes();
             (bytes, RegisteredPrefabSource { state: source_state(&target, SCENE_SCHEMA_VERSION), template: Some(template), variant: None, variant_issue: None, nested: Some(info), nested_issue: None })
         } else {
             let bytes = ron::ser::to_string_pretty(&template, ron::ser::PrettyConfig::default()).map_err(SceneFormatError::from)?.into_bytes();
@@ -327,13 +331,16 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
     }
 
     let mut locations = vec![target.clone()];
-    let mut dependencies: Vec<_> = base_revision.into_iter().collect();
+    let mut dependencies = BTreeMap::new();
+    if let Some(base) = base_revision { dependencies.insert(base.location.relative.clone(), base); }
     if let Some(nested) = &loaded.nested {
-        dependencies.extend(nested.dependencies.values().map(|(location, bytes)| SourceRevision { location: location.clone(), bytes: bytes.clone() }));
+        for (location, bytes) in nested.dependencies.values() { add_dependency(&mut dependencies, location, bytes)?; }
     }
+    let new_revision = (replacement.clone(), revision.bytes.1.clone());
+    let target_source = PrefabSourceRef::from(&target);
     let mut entries = HashMap::from([(target.clone().relative, (loaded.clone(), next))]);
     let mut links: Vec<_> = before.entities.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| link.source.clone())).collect();
-    links.push(PrefabSourceRef::from(&target));
+    links.push(target_source.clone());
     me_base::sort::sort_unstable_by(&mut links, |left, right| left.path.cmp(&right.path).then_with(|| left.guid.cmp(&right.guid)));
     links.dedup();
     let mut old_entries = Vec::new();
@@ -345,19 +352,23 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
         if !entries.contains_key(&location.relative) && variant.is_none() {
             let child = registry.register(&link).clone();
             if let Some(parent) = &child.nested {
-                let Some((_, previous)) = parent.dependencies.get(&target.relative) else { continue; };
-                if previous != &revision.bytes { return Err(PrefabApplyError::Changed); }
+                let Some((previous_location, previous_bytes)) = parent.dependencies.get(&target.relative) else { continue; };
+                if previous_location != &target || previous_bytes != &revision.bytes { return Err(PrefabApplyError::Changed); }
+                let ancestor = SourceRevision::read_dependency(location.clone())?;
+                validate_nested_snapshot(&index, parent, read_prefab_revision(&ancestor)?)?;
                 let next = &entries[&target.relative].1;
-                let new_revision = (replacement.clone(), revision.bytes.1.clone());
-                let base = next.template.as_ref().expect("prepared child");
+                let base = next.nested.as_ref().map(|nested| &nested.authored).or(next.template.as_ref()).expect("prepared child");
                 let (info, template) = nested::materialize(&index, &parent.parent, parent.authored.clone(), Some((&target, base, &new_revision)))
                     .map_err(|issue| PrefabApplyError::Unsupported(issue.to_string()))?;
+                if info.dependencies.len() != parent.dependencies.len() || info.dependencies.get(&target.relative).is_none_or(|(location, bytes)| location != &target || bytes != &new_revision) {
+                    return Err(PrefabApplyError::Changed);
+                }
                 for (name, (dependency, bytes)) in &parent.dependencies {
                     if name == &target.relative { continue; }
-                    if info.dependencies.get(name) != Some(&(dependency.clone(), bytes.clone())) { return Err(PrefabApplyError::Changed); }
-                    dependencies.push(SourceRevision { location: dependency.clone(), bytes: bytes.clone() });
+                    if info.dependencies.get(name).is_none_or(|(location, current)| location != dependency || current != bytes) { return Err(PrefabApplyError::Changed); }
+                    add_dependency(&mut dependencies, dependency, bytes)?;
                 }
-                dependencies.push(SourceRevision::read(location.clone())?);
+                add_dependency(&mut dependencies, &ancestor.location, &ancestor.bytes)?;
                 locations.push(location.clone());
                 let updated = RegisteredPrefabSource { state: child.state.clone(), template: Some(template), variant: None, variant_issue: None, nested: Some(info), nested_issue: None };
                 entries.insert(location.relative.clone(), (child, updated));
@@ -366,7 +377,7 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
                 if info.base_revision != revision.bytes || info.source != *location { return Err(PrefabApplyError::Changed); }
                 let base = entries[&target.relative].1.template.as_ref().expect("prepared base template");
                 let updated = materialized_entry(info, info.document.clone(), base, None, Some(&replacement))?;
-                dependencies.push(SourceRevision { location: location.clone(), bytes: info.source_revision.clone() });
+                add_dependency(&mut dependencies, location, &info.source_revision)?;
                 locations.push(location.clone());
                 entries.insert(location.relative.clone(), (child, updated));
             }
@@ -376,26 +387,53 @@ fn plan(world: &mut World, project: &Path, entity: Option<Entity>, direct: Optio
             new_entries.push((link, new.clone()));
         }
     }
-    me_base::sort::sort_unstable_by(&mut dependencies, |left, right| left.location.relative.cmp(&right.location.relative));
-    dependencies.dedup();
+    let dependencies: Vec<_> = dependencies.into_values().collect();
     let roots = linked_roots(&before, &index, &locations);
     if entity.is_some() && !roots.contains(&root_id) { return Err(PrefabApplyError::Changed); }
     // A sibling may have explicitly overridden a field to the value now being published.
     // Keep that local intent even if the new template happens to match it.
-    let preserve_sibling_keys = nested_position.is_some() || matches!(scope, PrefabApplyScope::MeshSection(_));
-    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries, preserve_sibling_keys)?;
+    let involves_nested_sources = new_entries.iter().any(|(_, entry)| entry.nested.is_some());
+    let preserve_sibling_keys = involves_nested_sources || matches!(scope, PrefabApplyScope::MeshSection(_));
+    let (after, impact) = reconcile_plan(&before, &roots, root_id, &items, &new_entries, &target_source, preserve_sibling_keys)?;
     let records = affected_records(&before, &roots);
     let affected_instances = records.iter().filter(|record| roots.contains(&record.stable_id)).map(|record| (record.stable_id, record.name.clone())).collect();
     let instance_name = records.iter().find(|record| record.stable_id == root_id).map_or_else(|| original.name.clone(), |record| record.name.clone());
-    let preview = PrefabApplyPreview { entity, revert_member, instance_root_id: root_id, scope, source: PrefabSourceRef::from(&target),
+    let preview = PrefabApplyPreview { entity, revert_member, instance_root_id: root_id, scope, source: target_source,
         base: variant.map(|info| PrefabSourceRef::from(&info.base)), nested_position, source_version, instance_name, items, kept, impact, affected_instances,
-        affected_sources: locations.iter().map(PrefabSourceRef::from).collect(),
+        affected_sources: locations.iter().map(PrefabSourceRef::from).collect(), involves_nested_sources,
         side: revision.clone(), dependencies: dependencies.clone(), records: records.clone(), replacement: replacement.clone(), scene_file: None };
     let edit = PrefabSourceEdit { project: project.to_owned(), dependencies, scene_file: None, locations,
         before: EditSide { source: revision.clone(), records, entries: old_entries },
-        after: EditSide { source: SourceRevision { location: target, bytes: (replacement, revision.bytes.1) }, records: affected_records(&after, &roots), entries: new_entries },
+        after: EditSide { source: SourceRevision { location: target, bytes: new_revision }, records: affected_records(&after, &roots), entries: new_entries },
     };
     Ok(ApplyPlan { preview, edit })
+}
+
+#[cfg(feature = "ron-format")]
+fn read_prefab_revision(revision: &SourceRevision) -> Result<PrefabAsset, PrefabApplyError> {
+    let text = std::str::from_utf8(&revision.bytes.0).map_err(|error| file_error(&revision.location, io::Error::new(io::ErrorKind::InvalidData, error)))?;
+    let prefab = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(SceneFormatError::from)?;
+    Ok(upgrade_prefab(prefab)?)
+}
+
+#[cfg(feature = "ron-format")]
+fn validate_nested_snapshot(index: &PrefabAssetIndex, parent: &nested::RegisteredNestedPrefab, prefab: PrefabAsset) -> Result<(), PrefabApplyError> {
+    // Legacy links gain override keys when their children first resolve.
+    if prefab != parent.authored && !nested::materialize(index, &parent.parent, prefab, None)
+        .is_ok_and(|(disk, _)| disk.authored == parent.authored && disk.dependencies == parent.dependencies) {
+        return Err(PrefabApplyError::Changed);
+    }
+    Ok(())
+}
+
+#[cfg(feature = "ron-format")]
+fn add_dependency(dependencies: &mut BTreeMap<String, SourceRevision>, location: &PrefabAssetLocation, bytes: &nested::Revision) -> Result<(), PrefabApplyError> {
+    if let Some(previous) = dependencies.get(&location.relative) {
+        if &previous.location != location || &previous.bytes != bytes { return Err(PrefabApplyError::Changed); }
+    } else {
+        dependencies.insert(location.relative.clone(), SourceRevision { location: location.clone(), bytes: bytes.clone() });
+    }
+    Ok(())
 }
 
 fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, scope: &PrefabApplyScope, original: &PrefabAsset) -> Result<(Vec<PrefabApplyItem>, Vec<String>, PrefabAsset), PrefabApplyError> {
@@ -453,7 +491,7 @@ fn project_instance_apply(before: &SceneAsset, root_id: u64, selected_id: u64, s
     Ok((items, kept, template))
 }
 
-fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)], preserve_sibling_keys: bool) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
+fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items: &[PrefabApplyItem], entries: &[(PrefabSourceRef, RegisteredPrefabSource)], target: &PrefabSourceRef, preserve_sibling_keys: bool) -> Result<(SceneAsset, PrefabApplyImpact), PrefabApplyError> {
     let mut after = before.clone();
     let chosen: HashSet<_> = items.iter().map(|item| (item.source_entity_id, item.field.as_str())).collect();
     for record in &mut after.entities {
@@ -465,6 +503,12 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
     for (source, entry) in entries {
         staged.remember_entry(source.clone(), entry.clone());
     }
+    let item_member = |link: &SerializedPrefabLink| {
+        let entry = staged.get(&link.source)?;
+        let Some(nested) = entry.nested.as_ref().filter(|nested| &nested.parent != target) else { return Some(link.source_entity_id); };
+        nested.ancestry(link.source_entity_id).into_iter().find(|hop| &hop.child == target).map(|hop| hop.child_member)
+    };
+    let item_members: HashMap<_, _> = before.entities.iter().filter_map(|record| Some((record.stable_id, item_member(record.prefab_link.as_ref()?)?))).collect();
     let report = reconcile_selected_prefabs(&mut after, &mut staged, roots)?;
     if (report.added_entities, report.removed_entities, report.rescued_entities, report.unresolved_instances) != (0, 0, 0, 0) {
         return Err(PrefabApplyError::Unsupported("Prefab membership changed; re-scan the source before applying".into()));
@@ -473,13 +517,13 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
         let previous: HashMap<_, _> = before.entities.iter().filter_map(|record| record.prefab_link.as_ref().map(|link| (record.stable_id, link))).collect();
         for record in &mut after.entities {
             if let Some(link) = &mut record.prefab_link && link.instance_root_id != root_id
-                && roots.contains(&link.instance_root_id) && let Some(old) = previous.get(&record.stable_id)
+                && roots.contains(&link.instance_root_id) && let Some(old) = previous.get(&record.stable_id) && let Some(&member) = item_members.get(&record.stable_id)
             {
-                link.overridden_fields.extend(old.overridden_fields.iter().filter(|key| chosen.contains(&(link.source_entity_id, key.as_str()))).cloned());
+                link.overridden_fields.extend(old.overridden_fields.iter().filter(|key| chosen.contains(&(member, key.as_str()))).cloned());
             }
         }
     }
-    let impact = sibling_impact(before, &after, roots, root_id, items);
+    let impact = sibling_impact(before, &after, roots, root_id, items, &item_members);
     Ok((after, impact))
 }
 
@@ -614,7 +658,7 @@ fn validate_scope(before: &PrefabAsset, after: &PrefabAsset, items: &[PrefabAppl
     Ok(())
 }
 
-fn sibling_impact(before: &SceneAsset, after: &SceneAsset, roots: &HashSet<u64>, chosen_root: u64, items: &[PrefabApplyItem]) -> PrefabApplyImpact {
+fn sibling_impact(before: &SceneAsset, after: &SceneAsset, roots: &HashSet<u64>, chosen_root: u64, items: &[PrefabApplyItem], item_members: &HashMap<u64, u64>) -> PrefabApplyImpact {
     let mut updated = HashSet::new();
     let mut retained = HashSet::new();
     let mut removed = Vec::new();
@@ -622,7 +666,8 @@ fn sibling_impact(before: &SceneAsset, after: &SceneAsset, roots: &HashSet<u64>,
         let (Some(old), Some(new)) = (&before.prefab_link, &after.prefab_link) else { continue; };
         if old.instance_root_id == chosen_root || !roots.contains(&old.instance_root_id) { continue; }
         if before != after { updated.insert(old.instance_root_id); }
-        for item in items.iter().filter(|item| item.source_entity_id == old.source_entity_id) {
+        let Some(member) = item_members.get(&before.stable_id) else { continue; };
+        for item in items.iter().filter(|item| &item.source_entity_id == member) {
             if new.overridden_fields.iter().any(|key| within(item.field.as_str(), key) || within(key, item.field.as_str())) {
                 retained.insert(old.instance_root_id);
             }

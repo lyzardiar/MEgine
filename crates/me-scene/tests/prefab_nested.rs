@@ -15,8 +15,12 @@ const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const YELLOW: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
 const COLOR: &str = "ui_image.color";
 
+#[path = "prefab_nested/apply.rs"]
+mod apply_cases;
 #[path = "prefab_nested/graph.rs"]
 mod graph_cases;
+#[path = "prefab_nested/workspace.rs"]
+mod workspace_cases;
 use graph_cases::container;
 
 struct Scratch(PathBuf);
@@ -416,6 +420,8 @@ fn nested_prefab_capture_projection_revert_apply_and_recovery() {
     log.redo(&mut scene).unwrap();
     assert_eq!(read_colors(&scene, images), [GREEN, BLUE, GREEN, BLUE]);
     log.undo(&mut scene).unwrap();
+    assert!(workspace.resolve().is_err());
+    workspace = NestedPrefabWorkspace::open(project, &parent).unwrap();
     let component = "ui_image".parse().unwrap();
     workspace.revert(NestedRevertScope::Component { member: left_member, component }).unwrap();
     assert!(!workspace.authored().entities.iter().find(|record| record.stable_id == left_member).unwrap().prefab_link.as_ref().unwrap().overridden_fields.contains(COLOR));

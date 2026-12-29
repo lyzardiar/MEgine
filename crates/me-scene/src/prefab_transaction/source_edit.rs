@@ -18,9 +18,14 @@ impl SourceRevision {
         Ok(Self { location, bytes })
     }
 
-    fn validate(&self, index: &PrefabAssetIndex) -> Result<(), PrefabApplyError> {
-        let current = index.resolve(self.location.guid, &self.location.relative).map_err(|_| PrefabApplyError::Changed)?;
-        if current.source != &self.location || self.location.read_revision().ok().as_ref() != Some(&self.bytes) {
+    pub(super) fn read_dependency(location: PrefabAssetLocation) -> Result<Self, PrefabApplyError> {
+        let bytes = location.read_revision().map_err(|_| PrefabApplyError::Changed)?;
+        Ok(Self { location, bytes })
+    }
+
+    pub(super) fn validate(&self, index: &PrefabAssetIndex) -> Result<(), PrefabApplyError> {
+        let current = index.resolve_strict(self.location.guid, &self.location.relative).map_err(|_| PrefabApplyError::Changed)?;
+        if current != &self.location || self.location.read_revision().ok().as_ref() != Some(&self.bytes) {
             return Err(PrefabApplyError::Changed);
         }
         Ok(())
@@ -186,6 +191,7 @@ impl PrefabSourceEdit {
             else if confirmed.is_variant() {
                 if confirmed.entity.is_some() { "Apply Prefab Variant Overrides" } else { "Revert Prefab Variant Overrides" }
             } else if matches!(confirmed.scope(), super::PrefabApplyScope::MeshSection(_)) { "Apply Prefab Mesh Section" }
+            else if confirmed.involves_nested_sources() { "Apply Prefab Overrides" }
             else { return };
         world.get_resource_or_insert_with(TransactionLog::default).record_prefab_source_edit(label.into(), self);
     }
