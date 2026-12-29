@@ -1,0 +1,15 @@
+(
+    schema_version: 1,
+    name: "AndroidPhysics3D",
+    engine_version: "2.0.0-alpha.0",
+    template: Some(Empty),
+    startup_scene: "assets/scenes/Main.mscene.ron",
+    script_entry: "",
+    scenes: Some([
+        (
+            guid: ((18, 217, 102, 197, 171, 164, 78, 115, 136, 205, 234, 198, 143, 211, 7, 43)),
+            path: "assets/scenes/Main.mscene.ron",
+            enabled: true,
+        ),
+    ]),
+)

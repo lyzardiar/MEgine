@@ -9,6 +9,7 @@ on:
       - '.cargo/config*'
       - 'Cargo.toml'
       - 'Cargo.lock'
+      - 'assets/physics-3d-landing/**'
       - 'crates/me-android-player/**'
       - 'crates/me-cli/Cargo.toml'
       - 'crates/me-cli/src/lib.rs'
@@ -97,7 +98,9 @@ jobs:
           cli="$CARGO_TARGET_DIR/debug/me-cli"
           project="$work/Android Smoke"
           output="$work/apk"
-          "$cli" new "$project" --template empty
+          cp -R "$GITHUB_WORKSPACE/assets/physics-3d-landing" "$project"
+          "$cli" validate "$project"
+          "$cli" test "$project" --frames 150
           export ME_ANDROID_RELEASE_KEYSTORE="$work/ci.p12"
           export ME_ANDROID_RELEASE_KEY_ALIAS=mengine-ci
           ME_ANDROID_RELEASE_STORE_PASSWORD=$(openssl rand -hex 16)
@@ -129,6 +132,8 @@ jobs:
           grep -Fix "Signer #1 certificate SHA-256 digest: $expected_cert" "$work/signature.txt"
           unzip -Z1 "$apk" > "$work/apk-entries.txt"
           grep -Fx 'lib/arm64-v8a/libme_android_player.so' "$work/apk-entries.txt"
+          grep -Fx 'assets/mengine/assets/scenes/Main.mscene.bin' "$work/apk-entries.txt"
+          grep -Fx 'assets/mengine/assets/scripts/AndroidPhysics3D.ts' "$work/apk-entries.txt"
           grep -Fx 'META-INF/CERT.SF' "$work/apk-entries.txt"
           grep -Fx 'META-INF/CERT.RSA' "$work/apk-entries.txt"
           "$build_tools/aapt2" dump badging "$apk" > "$work/badging.txt"
