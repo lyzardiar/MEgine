@@ -2,15 +2,15 @@ use me_base::Vec3;
 use me_project::{ProjectError, Result};
 use std::{ffi::OsString, path::Path};
 
-pub(crate) fn run_rig_preview_capture(args: &[OsString]) -> bool {
-    if !args.iter().any(|arg| arg == super::rig_preview::FLAG) { return false; }
-    if let Err(error) = validate_rig_preview_mode(args) { eprintln!("{error}"); std::process::exit(1); }
+pub(crate) fn run_targeted_capture(args: &[OsString]) -> bool {
+    let Some(flag) = [super::rig_preview::FLAG, super::animator_state::FLAG, super::animator_state::SCROLL].into_iter().find(|flag| args.iter().any(|arg| arg == *flag)) else { return false; };
+    if let Err(error) = validate_capture_mode(args, flag) { eprintln!("{error}"); std::process::exit(1); }
     run_capture_or_verify_m3(args)
 }
 
-fn validate_rig_preview_mode(args: &[OsString]) -> Result<()> {
-    if !args.iter().any(|arg| arg == "--capture-editor") { return Err(ProjectError::new("InvalidArgument", "--rig-preview-time requires --capture-editor")); }
-    if args.iter().any(|arg| arg.as_encoded_bytes().starts_with(b"--verify-")) { return Err(ProjectError::new("InvalidArgument", "--rig-preview-time cannot be combined with a dedicated verifier")); }
+fn validate_capture_mode(args: &[OsString], flag: &str) -> Result<()> {
+    if !args.iter().any(|arg| arg == "--capture-editor") { return Err(ProjectError::new("InvalidArgument", format!("{flag} requires --capture-editor"))); }
+    if args.iter().any(|arg| arg.as_encoded_bytes().starts_with(b"--verify-")) { return Err(ProjectError::new("InvalidArgument", format!("{flag} cannot be combined with a dedicated verifier"))); }
     Ok(())
 }
 
@@ -57,8 +57,10 @@ mod tests {
     #[test]
     fn rig_preview_requires_exclusive_editor_capture() {
         let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
-        assert!(validate_rig_preview_mode(&args(&["--capture-editor", "--rig-preview-time", "0.5"])).is_ok());
-        assert!(validate_rig_preview_mode(&args(&["--rig-preview-time", "0.5"])).unwrap_err().to_string().contains("requires --capture-editor"));
-        assert!(validate_rig_preview_mode(&args(&["--capture-editor", "--verify-m3", "--rig-preview-time", "0.5"])).unwrap_err().to_string().contains("dedicated verifier"));
+        for flag in [super::super::rig_preview::FLAG, super::super::animator_state::FLAG] {
+            assert!(validate_capture_mode(&args(&["--capture-editor", flag, "0.5"]), flag).is_ok());
+            assert!(validate_capture_mode(&args(&[flag, "0.5"]), flag).unwrap_err().to_string().contains("requires --capture-editor"));
+            assert!(validate_capture_mode(&args(&["--capture-editor", "--verify-m3", flag, "0.5"]), flag).unwrap_err().to_string().contains("dedicated verifier"));
+        }
     }
 }

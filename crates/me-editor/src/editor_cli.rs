@@ -17,7 +17,7 @@ use crate::{
 
 pub(super) fn run() {
     let mut args_os: Vec<_> = std::env::args_os().skip(1).collect();
-    if headless::run_rig_preview_capture(&args_os) { return; }
+    if headless::run_targeted_capture(&args_os) { return; }
     if args_os.iter().any(|arg| arg == "--import-cocos" || arg == "--import-document" || arg == "--import-to") {
         args_os = external_projects::cocos::native::import(&args_os).unwrap_or_else(|error| {
             eprintln!("Native Cocos import failed: {error}");

@@ -1,6 +1,7 @@
 //! Headless screenshot capture (`--capture-editor`) and M3 full-loop performance verification (`--verify-m3`).
 //! Pass `--scene-perspective` to capture the Scene in perspective after applying `--select`.
 //! Pass `--inspector-scroll <px>` to capture Inspector controls below the first screen.
+//! Pass `--select <entity> --animator-state <state>` to inspect an authored 3D state.
 //! Pass `--open-script <asset-relative>` to capture the Code Editor and `--code-complete` to show its completion list.
 
 use crate::compositor::EditorCompositor;
@@ -21,10 +22,11 @@ use std::{ffi::OsString, path::Path};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod animator_state;
 mod capture_cli;
 mod capture_output;
 mod rig_preview;
-pub(crate) use capture_cli::{run_capture_or_verify_m3, run_rig_preview_capture};
+pub(crate) use capture_cli::{run_capture_or_verify_m3, run_targeted_capture};
 use capture_output::{project_capture_output, save_capture_png};
 
 const MAX_CAPTURE_PROFILER_FRAMES: u32 = 600;
@@ -105,6 +107,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     let capture_args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args = capture_args.as_slice();
     let rig_preview = rig_preview::parse(args)?;
+    let animator = animator_state::parse(args)?;
     let code_complete = args.iter().any(|a| a == "--code-complete");
     let script = arg_value(args, "--open-script").filter(|a| !a.starts_with("--") && !a.is_empty());
     if script.is_none() && (code_complete || args.iter().any(|a| a == "--open-script" || a == "--code-review")) {
@@ -550,6 +553,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         }
     }
     if let Some((name, seconds)) = rig_preview { rig_preview::apply(&mut app, &mut editor_state, name, seconds)?; }
+    else if let Some(target) = animator { target.apply(&mut app, &mut editor_state)?; }
     else if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if let Some(picker) = arg_value(args, "--inspector-picker") {
         match picker {
