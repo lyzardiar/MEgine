@@ -1,0 +1,3 @@
+*.cer binary
+*.p7s binary
+SHA256SUMS.txt text eol=lf

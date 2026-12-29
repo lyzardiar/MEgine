@@ -62,7 +62,7 @@ class ReleaseFilesTest(unittest.TestCase):
         self.enterContext(patch.object(publisher, "ROOT", self.root))
         self.enterContext(patch.object(publisher, "source_commit", return_value=COMMIT))
         (self.root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{VERSION}"\n', encoding="utf-8")
-        self.args = Namespace(revision=None, tag=None)
+        self.args = Namespace(revision=None, tag=None, sign=False)
 
     def test_existing_release_is_preserved(self):
         destination = self.root / "dist/releases" / KEY
@@ -73,16 +73,30 @@ class ReleaseFilesTest(unittest.TestCase):
             publisher.release(self.args)
         self.assertEqual(original.read_bytes(), b"original")
 
-    def test_failed_assembly_cleans_staging_without_publishing(self):
+    def mock_build(self):
         self.enterContext(patch.object(publisher.sys, "platform", "win32"))
         self.enterContext(patch.object(publisher, "output", return_value="host: x86_64-pc-windows-msvc"))
         self.enterContext(patch.object(publisher, "runtime_dll"))
         self.enterContext(patch.object(publisher, "build"))
+        self.enterContext(patch("builtins.print"))
+
+    def test_failed_assembly_cleans_staging_without_publishing(self):
+        self.mock_build()
         self.enterContext(patch.object(publisher, "assemble", side_effect=ValueError("bad manifest")))
-        with patch("builtins.print"), self.assertRaisesRegex(ValueError, "bad manifest"):
+        with self.assertRaisesRegex(ValueError, "bad manifest"):
             publisher.release(self.args)
         self.assertFalse((self.root / "dist/releases" / KEY).exists())
         self.assertEqual(list((self.root / "tmp/docs-artifacts").iterdir()), [])
+
+    def test_signing_failure_never_publishes_unsigned_archives(self):
+        self.mock_build()
+        self.args.sign = True
+        self.enterContext(patch.object(publisher, "assemble"))
+        sign = self.enterContext(patch.object(publisher, "signing", side_effect=RuntimeError("signing failed")))
+        with self.assertRaisesRegex(RuntimeError, "signing failed"):
+            publisher.release(self.args)
+        self.assertEqual(sign.call_args.args[0], "SignPrograms")
+        self.assertFalse((self.root / "dist/releases" / KEY).exists())
 
     def test_archive_and_checksum_scope(self):
         install = self.root / "Test Install"
@@ -99,6 +113,16 @@ class ReleaseFilesTest(unittest.TestCase):
         digest = hashlib.sha256(archive.read_bytes()).hexdigest()
         self.assertEqual(json.loads(index.read_bytes())["artifacts"], {"Hub.zip": {"bytes": archive.stat().st_size, "sha256": digest}})
         self.assertEqual((self.root / "SHA256SUMS.txt").read_text().splitlines(), [f"{digest}  Hub.zip", f"{hashlib.sha256(index.read_bytes()).hexdigest()}  release.json"])
+        self.assertNotIn("signing", json.loads(index.read_bytes()))
+
+    def test_signed_index_pins_the_certificate(self):
+        cert = self.root / "MEngine-CodeSigning.cer"
+        cert.write_bytes(b"public certificate")
+        publisher.write_index(self.root, VERSION, "win-x64-test", COMMIT, [], "rustc", cert)
+        signing = json.loads((self.root / "release.json").read_bytes())["signing"]
+        self.assertEqual(signing["certificate_sha256"], hashlib.sha256(cert.read_bytes()).hexdigest())
+        self.assertEqual(signing["signature"], "SHA256SUMS.txt.p7s")
+        self.assertEqual(signing["authenticode"], ["me-hub.exe", "me-editor.exe", "me-cli.exe", "me-player.exe"])
 
 
 if __name__ == "__main__":

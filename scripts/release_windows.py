@@ -56,6 +56,12 @@ def sha256(path):
         return hashlib.file_digest(file, "sha256").hexdigest()
 
 
+def signing(action, directory):
+    script = ROOT / "scripts/windows_signing.ps1"
+    subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-File", script, "-Action", action, "-Directory", directory],
+                   cwd=ROOT, check=True, timeout=300)
+
+
 def runtime_dll():
     finder = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
     paths = output(finder, "-utf8", "-latest", "-products", "*", "-find",
@@ -151,11 +157,14 @@ def check_player(engine, project, work):
     print("Installed CLI -> Windows build -> Player 8 frames", flush=True)
 
 
-def write_index(folder, version, build_id, commit, archives, rustc):
+def write_index(folder, version, build_id, commit, archives, rustc, certificate=None):
     files = {file.name: {"bytes": file.stat().st_size, "sha256": sha256(file)} for file in archives}
     index = folder / "release.json"
     data = {"version": version, "build_id": build_id, "commit": commit, "target": "x86_64-pc-windows-msvc",
             "rustc": rustc, "player_features": ["lan"], "artifacts": files}
+    if certificate:
+        data["signing"] = {"certificate": certificate.name, "certificate_sha256": sha256(certificate),
+                           "signature": "SHA256SUMS.txt.p7s", "authenticode": [f"{name}.exe" for name in PROGRAMS]}
     index.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8", newline="\n")
     lines = [f"{info['sha256']}  {name}\n" for name, info in files.items()]
     lines.append(f"{sha256(index)}  {index.name}\n")
@@ -191,6 +200,12 @@ def release(args):
         stage.mkdir()
         install = stage / "MEngine"
         assemble(binaries, dll, install, version, build_id, work)
+        certificate = None
+        if args.sign:
+            # Freeze signed bytes before the engine package fingerprints the installation.
+            signing("SignPrograms", install)
+            certificate = stage / "MEngine-CodeSigning.cer"
+            shutil.copyfile(ROOT / "releases/windows" / certificate.name, certificate)
         engine_zip = stage / f"MEngine-Editor-{key}.me-engine.zip"
         hub_zip = stage / f"MEngine-Hub-{key}.zip"
         full_zip = stage / f"MEngine-{key}.zip"
@@ -202,7 +217,10 @@ def release(args):
         check_hub(portable, work / "Portable", engine_zip, bundled=True)
         engine, project = check_hub(standalone, work / "Standalone", engine_zip, bundled=False)
         check_player(engine, project, work)
-        write_index(stage, version, build_id, commit, [full_zip, hub_zip, engine_zip], rustc.splitlines()[0])
+        write_index(stage, version, build_id, commit, [full_zip, hub_zip, engine_zip], rustc.splitlines()[0], certificate)
+        if args.sign:
+            signing("SignManifest", stage)
+            signing("VerifyRelease", stage)
         if source_commit() != commit:
             raise ValueError("Git HEAD changed during the build. Retry on a fixed revision.")
         destination.parent.mkdir(parents=True, exist_ok=True)
@@ -212,6 +230,7 @@ def release(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--sign", action="store_true", help="Sign Windows programs and SHA256SUMS.txt with the MEngine certificate in CurrentUser/My")
     parser.add_argument("--revision", help="Unique build suffix when rebuilding a commit, e.g. rc.2")
     parser.add_argument("--tag", help="Require this tag to equal mengine-v<Cargo version>")
     try:
