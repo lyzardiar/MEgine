@@ -135,7 +135,7 @@ impl Presentation {
             PresentationEnvironment::Legacy { restore_project: true }
         } else {
             let prepared = environment.and_then(|job| job.join().ok()).unwrap_or_else(|| startup.environment(project));
-            let env = prepared.install(&mut renderer, false);
+            let env = prepared.install(&mut app.world, &mut renderer, false);
             startup.mark("environment_upload");
             let mut extracted = app.world.resource_mut::<ExtractedScene>();
             if let Some(env) = env { extracted.env = env; } else { extracted.env.emissive_scale = 1.0; }
@@ -381,7 +381,7 @@ impl Presentation {
     fn restore_project_environment(&mut self, app: &mut App) {
         if let PresentationEnvironment::Legacy { restore_project } = self.environment {
             let env = if restore_project {
-                ProjectEnvironment::load(&self.project).install(&mut self.renderer, true)
+                ProjectEnvironment::load(&self.project).install(&mut app.world, &mut self.renderer, true)
             } else {
                 self.renderer.reset_default_environment();
                 None

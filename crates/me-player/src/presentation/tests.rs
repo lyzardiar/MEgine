@@ -584,6 +584,7 @@ fn player_mesh_textures_bind_cold_and_publish_new_references_before_capture() {
 
 #[test]
 fn player_legacy_environment_changes_only_on_single_scene_switch() {
+    use me_render::{RenderPipelineAsset, ShadowResolution};
     use me_script::{SceneSwitchQueue, SceneSwitchTarget, ScriptSessionOptions};
 
     let gpu = GpuDevice::new_headless(GpuDeviceConfig::default()).unwrap();
@@ -603,7 +604,7 @@ fn player_legacy_environment_changes_only_on_single_scene_switch() {
             write_hdr("project.hdr", [32, 64, 128, 129]);
             let path = root.join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
             fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, r#"(hdr_texture: Some("project.hdr"), ambient_intensity: 0.5)"#).unwrap();
+            fs::write(path, r#"(hdr_texture: Some("project.hdr"), ambient_intensity: 0.5, main_light_shadows: Some((resolution: 2048, soft_shadows: false, softness: 2.0)))"#).unwrap();
         }
 
         let legacy = "Legacy.mscene";
@@ -612,35 +613,46 @@ fn player_legacy_environment_changes_only_on_single_scene_switch() {
         let scripts = ScriptSessionOptions::player(&root, None).with_adapter(me_scene::SceneScriptHost);
         me_scene::scene_switch::begin(&mut app.world, catalog, legacy, scripts, 0);
         crate::begin_player_session(&mut app, &root, None).unwrap();
-        let _canvas = crate::canvas::PlayerCanvas::new(&mut app, 64, 64, 1.0, gpu.device.limits().max_texture_dimension_2d).unwrap();
+        let canvas = crate::canvas::PlayerCanvas::new(&mut app, 64, 64, 1.0, gpu.device.limits().max_texture_dimension_2d).unwrap();
+        let original_pipeline = *app.world.resource::<RenderPipelineAsset>();
         let mut presentation = Presentation::new(&mut app, Arc::clone(&gpu), HEADLESS_FORMAT, &root, Some(&root.join(legacy))).unwrap();
+        canvas.refresh(&mut app);
 
         let lighting = |app: &App| {
             let env = app.world.resource::<ExtractedScene>().env;
             (env.ambient_intensity, env.emissive_scale)
         };
         let hdr_revision = |presentation: &Presentation| presentation.renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
+        let pipeline = |app: &App| app.world.resource::<ExtractedScene>().pipeline;
         let request = |app: &mut App, target| assert!(app.world.resource_mut::<SceneSwitchQueue>().request(target));
         let legacy_revision = hdr_revision(&presentation);
         assert_eq!(legacy_revision, 1);
         assert_eq!(lighting(&app), (0.25, 0.375));
+        assert_eq!(pipeline(&app), original_pipeline);
         for (target, succeeds) in [(SceneSwitchTarget::Index(2), false), (SceneSwitchTarget::AdditiveIndex(1), true), (SceneSwitchTarget::UnloadAdditive, true)] {
             request(&mut app, target);
             assert_eq!(presentation.advance_scene(&mut app).unwrap(), succeeds, "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+            if succeeds { canvas.refresh(&mut app); }
             assert_eq!(lighting(&app), (0.25, 0.375));
             assert_eq!(hdr_revision(&presentation), legacy_revision);
+            assert_eq!(pipeline(&app), original_pipeline);
         }
 
         request(&mut app, SceneSwitchTarget::Index(1));
         assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+        canvas.refresh(&mut app);
         let ambient = if project_hdr { 0.5 } else { me_render::SceneEnvironment::default().ambient_intensity };
+        let expected_pipeline = if project_hdr { RenderPipelineAsset { main_light_shadow_resolution: ShadowResolution::Res2048, soft_shadows: false, shadow_softness: 2.0, ..original_pipeline } } else { original_pipeline };
         assert_eq!(lighting(&app), (ambient, 1.0));
         assert_eq!(hdr_revision(&presentation), legacy_revision + 1);
+        assert_eq!(pipeline(&app), expected_pipeline);
 
         request(&mut app, SceneSwitchTarget::Index(0));
         assert!(presentation.advance_scene(&mut app).unwrap(), "{:?}", app.world.resource::<SceneSwitchQueue>().last_error);
+        canvas.refresh(&mut app);
         assert_eq!(lighting(&app), (ambient, 1.0));
         assert_eq!(hdr_revision(&presentation), legacy_revision + 1);
+        assert_eq!(pipeline(&app), expected_pipeline);
         crate::end_player_session(&mut app);
     }
 }

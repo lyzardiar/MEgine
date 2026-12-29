@@ -1,9 +1,12 @@
-use me_render::{SceneEnvironment, SceneRenderer};
+use me_ecs::World;
+use me_project::MainLightShadows;
+use me_render::{ExtractedScene, RenderPipelineAsset, SceneEnvironment, SceneRenderer};
 use std::{path::Path, thread::{Builder, JoinHandle}};
 
 pub(crate) struct ProjectEnvironment {
     scene: Option<SceneEnvironment>,
     hdr: Option<Vec<u8>>,
+    main_light_shadows: Option<MainLightShadows>,
 }
 
 impl ProjectEnvironment {
@@ -39,10 +42,18 @@ impl ProjectEnvironment {
                 Err(err) => { tracing::warn!(path = %path.display(), %err, "Failed to read project environment HDR"); None }
             }
         });
-        Self { scene: config.as_ref().map(me_scene::project_scene_environment), hdr }
+        Self { scene: config.as_ref().map(me_scene::project_scene_environment), hdr, main_light_shadows: config.and_then(|cfg| cfg.main_light_shadows) }
     }
 
-    pub(super) fn install(self, renderer: &mut SceneRenderer, reset_hdr_on_fallback: bool) -> Option<SceneEnvironment> {
+    fn apply_pipeline(&self, world: &mut World) {
+        let Some(shadows) = self.main_light_shadows else { return; };
+        me_scene::apply_main_light_shadows(&mut world.resource_mut::<RenderPipelineAsset>(), shadows);
+        // Replacement detected during frame preparation may already have extracted this frame.
+        me_scene::apply_main_light_shadows(&mut world.resource_mut::<ExtractedScene>().pipeline, shadows);
+    }
+
+    pub(super) fn install(self, world: &mut World, renderer: &mut SceneRenderer, reset_hdr_on_fallback: bool) -> Option<SceneEnvironment> {
+        self.apply_pipeline(world);
         if let Some(blob) = self.hdr {
             renderer.upload_environment_hdr_f16(&blob);
         } else if reset_hdr_on_fallback {
@@ -56,6 +67,31 @@ impl ProjectEnvironment {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn project_main_light_shadows_reach_first_extract_from_either_startup_path() {
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = project.path();
+        let original = RenderPipelineAsset { shadow_distance: 61.0, additional_light_shadows: true, ..RenderPipelineAsset::from_tier(me_render::UrpQualityTier::Performant) };
+        let check = |prepared: ProjectEnvironment, expected| {
+            let mut app = me_app::App::new();
+            app.add_plugin(me_render::RenderPlugin);
+            app.world.insert_resource(original);
+            app.world.resource_mut::<ExtractedScene>().pipeline.shadow_distance = 17.0;
+            prepared.apply_pipeline(&mut app.world);
+            assert_eq!(app.world.resource::<ExtractedScene>().pipeline.shadow_distance, 17.0);
+            app.tick_edit_only();
+            assert_eq!(app.world.resource::<ExtractedScene>().pipeline, expected);
+        };
+        check(ProjectEnvironment::load(root), original);
+
+        let settings = root.join(me_project::PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+        fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        fs::write(settings, "(main_light_shadows: Some((resolution: 2048, soft_shadows: true, softness: 2.0)))").unwrap();
+        let expected = RenderPipelineAsset { main_light_shadow_resolution: me_render::ShadowResolution::Res2048, soft_shadows: true, shadow_softness: 2.0, ..original };
+        check(ProjectEnvironment::load(root), expected);
+        check(ProjectEnvironment::start(root, false).unwrap().join().unwrap(), expected);
+    }
 
     #[test]
     fn project_hdr_preparation_preserves_lighting_on_missing_or_broken_images() {

@@ -47,7 +47,7 @@ mod control_bindings;
 #[cfg(test)]
 mod scrollbar_tests;
 mod environment_settings;
-pub use environment_settings::{normalized_background_intensity, project_scene_environment};
+pub use environment_settings::{apply_main_light_shadows, normalized_background_intensity, project_scene_environment};
 pub mod format;
 pub mod play_snapshot;
 pub use play_snapshot::{BaseEntityRecord, PlayWorldSnapshot};

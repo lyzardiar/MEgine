@@ -1,7 +1,7 @@
 //! Render settings stored in ProjectSettings/EnvironmentSettings.ron.
 
-use me_project::{MAX_BACKGROUND_INTENSITY, ProjectEnvironmentSettings};
-use me_render::SceneEnvironment;
+use me_project::{MAX_BACKGROUND_INTENSITY, MainLightShadows, ProjectEnvironmentSettings};
+use me_render::{RenderPipelineAsset, SceneEnvironment, ShadowResolution};
 
 pub fn project_scene_environment(cfg: &ProjectEnvironmentSettings) -> SceneEnvironment {
     SceneEnvironment {
@@ -27,9 +27,35 @@ pub fn normalized_background_intensity(value: Option<f32>) -> Option<f32> {
     value.filter(|value| value.is_finite()).map(|value| value.clamp(0.0, MAX_BACKGROUND_INTENSITY))
 }
 
+/// Apply the project's main-light shadow quality. The renderer limits software adapters to a 1024 atlas.
+pub fn apply_main_light_shadows(urp: &mut RenderPipelineAsset, shadows: MainLightShadows) {
+    if !shadows.is_valid() { return; }
+    urp.main_light_shadow_resolution = match shadows.resolution {
+        1024 => ShadowResolution::Res1024,
+        2048 => ShadowResolution::Res2048,
+        4096 => ShadowResolution::Res4096,
+        _ => return,
+    };
+    urp.soft_shadows = shadows.soft_shadows;
+    urp.shadow_softness = shadows.softness;
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn project_main_light_shadows_only_update_the_three_quality_fields() {
+        let original = RenderPipelineAsset { shadow_distance: 23.0, additional_light_shadows: false, ..Default::default() };
+        for (resolution, mapped, soft_shadows, softness) in [(1024, ShadowResolution::Res1024, true, 0.2), (2048, ShadowResolution::Res2048, false, 1.25), (4096, ShadowResolution::Res4096, true, 2.0)] {
+            let mut pipeline = original;
+            apply_main_light_shadows(&mut pipeline, MainLightShadows { resolution, soft_shadows, softness });
+            assert_eq!(pipeline, RenderPipelineAsset { main_light_shadow_resolution: mapped, soft_shadows, shadow_softness: softness, ..original });
+        }
+        let mut pipeline = original;
+        apply_main_light_shadows(&mut pipeline, MainLightShadows { resolution: 2048, soft_shadows: false, softness: f32::NAN });
+        assert_eq!(pipeline, original);
+    }
 
     #[test]
     fn project_environment_preserves_defaults_and_explicit_switches() {

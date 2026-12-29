@@ -218,6 +218,16 @@ struct Manifest {
 #[test]
 fn windows_packages_referenced_native_assets_and_player_and_retires_previous_files() {
     let (work, project, mut scene) = fixture();
+    let environment = format!("\u{feff}(
+    // Project shadow quality
+    hdr_texture: Some({HDR:?}),
+    ambient_intensity: 0.75,
+    background_intensity: Some(NaN),
+    main_light_shadows: Some((resolution: 2048, soft_shadows: false, softness: 2.0)),
+)");
+    write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, environment.replace('\n', "\r\n").as_bytes());
+    let environment_path = project.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    AssetMeta::for_path(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ImporterKind::Raw).write(&environment_path).unwrap();
     let executable = work.path().join("LAN-player.exe");
     let dll = work.path().join("vcruntime140.dll");
     let player = player_pe(b".meabi\0\0", me_scene::format::SCENE_BIN_MAGIC);
@@ -242,18 +252,20 @@ fn windows_packages_referenced_native_assets_and_player_and_retires_previous_fil
     for asset in [SKIN, STATIC, BUFFER, TEXTURE, HDR, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH] {
         assert_eq!(fs::read(package.join(asset)).unwrap(), fs::read(project.join(asset)).unwrap());
         assert!(recorded.native_asset_payload.contains_key(asset));
-        if asset != PROJECT_ENVIRONMENT_SETTINGS_REL_PATH {
-            let meta = format!("{asset}.meta");
-            assert_eq!(fs::read(package.join(&meta)).unwrap(), fs::read(project.join(&meta)).unwrap());
-            assert!(recorded.native_asset_payload.contains_key(&meta));
-        }
+        let meta = format!("{asset}.meta");
+        assert_eq!(fs::read(package.join(&meta)).unwrap(), fs::read(project.join(&meta)).unwrap());
+        assert!(recorded.native_asset_payload.contains_key(&meta));
     }
+    let settings = ProjectEnvironmentSettings::load(&package).unwrap();
+    assert_eq!(settings.background_intensity, None);
+    assert_eq!(settings.main_light_shadows, Some(me_project::MainLightShadows { resolution: 2048, soft_shadows: false, softness: 2.0 }));
     assert!(!package.join(UNUSED).exists());
     assert!(!package.join("me-player.exe").exists());
 
     scene.entities[0].skinned_mesh_3d = None;
     save_scene(&project, &scene);
-    fs::remove_file(project.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH)).unwrap();
+    fs::remove_file(&environment_path).unwrap();
+    fs::remove_file(AssetMeta::sidecar_path(&environment_path)).unwrap();
     write(&package, "notes.txt", b"keep");
     let (_, manifest) = build("Arena.EXE", vec![]).unwrap();
     let recorded: Manifest = ron::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
@@ -419,4 +431,11 @@ fn windows_rejects_unsafe_names_and_authored_paths() {
     write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, br#"(hdr_texture: Some("../outside.hdr"))"#);
     write(work.path(), "outside.hdr", b"outside");
     assert_eq!(collect().err().unwrap().code, "EnvironmentPreflightFailed");
+
+    for (resolution, softness) in [(512, "1.0"), (2048, "0.19"), (2048, "NaN")] {
+        write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, format!("(main_light_shadows: Some((resolution: {resolution}, soft_shadows: true, softness: {softness})))").as_bytes());
+        let error = collect().err().unwrap();
+        assert_eq!(error.code, "EnvironmentPreflightFailed");
+        assert!(error.to_string().contains("Main light shadows"));
+    }
 }

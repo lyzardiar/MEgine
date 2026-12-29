@@ -181,8 +181,7 @@ impl NativeAssets {
             return Ok(());
         };
         let bytes = read(&source)?;
-        let text = std::str::from_utf8(&bytes).map_err(|error| error.to_string())?;
-        let settings: ProjectEnvironmentSettings = ron::from_str(text.trim_start_matches('\u{feff}')).map_err(|error| error.to_string())?;
+        let settings = ProjectEnvironmentSettings::from_ron_bytes(&bytes).map_err(|error| error.to_string())?;
         if let Some(hdr) = settings.hdr_texture.as_deref().map(str::trim).filter(|hdr| !hdr.is_empty()) {
             self.add(inputs, &checked_asset_path(hdr)?)?;
         }
