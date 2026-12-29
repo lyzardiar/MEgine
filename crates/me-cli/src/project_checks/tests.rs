@@ -1,0 +1,78 @@
+use super::*;
+use me_asset::{AssetMeta, ImporterKind};
+use me_project::StagingDir;
+use std::fs;
+
+const SCENE: &str = "assets/scenes/Main.mscene.ron";
+const ENTRY: &str = "scripts/main.ts";
+
+fn fixture() -> (StagingDir, Project) {
+    let folder = StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = folder.path();
+    fs::create_dir_all(root.join("assets/scenes")).unwrap();
+    fs::create_dir_all(root.join("scripts")).unwrap();
+    let mut app = App::new();
+    app.add_plugin(CorePlugin);
+    app.world.spawn((me_scene::SceneName("Subject".into()), me_ecs::LocalTransform::default(), me_ecs::WorldTransform::IDENTITY));
+    let scene = me_scene::capture_scene_document(&mut app.world, "Main");
+    me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+    let scene_meta = AssetMeta::for_path(SCENE, ImporterKind::Scene);
+    scene_meta.write(&root.join(SCENE)).unwrap();
+    let manifest = me_project::ProjectManifest {
+        schema_version: me_project::SCHEMA_VERSION, name: "CLI checks".into(), engine_version: me_project::ENGINE_VERSION.into(),
+        engine_build: None, template: None, startup_scene: SCENE.into(), script_entry: ENTRY.into(),
+        scenes: Some(vec![me_project::ProjectSceneEntry { guid: scene_meta.guid, path: SCENE.into(), enabled: true }]),
+    };
+    fs::write(root.join(me_project::PROJECT_FILE), ron::to_string(&manifest).unwrap()).unwrap();
+    let project = Project::open(root).unwrap();
+    (folder, project)
+}
+
+#[test]
+fn validate_checks_typescript_imports_and_asset_metadata_without_evaluation() {
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    let script = root.join(ENTRY);
+    fs::write(&script, "import { answer } from './dep.js'; const value: number = answer; throw Error('validate must not execute');").unwrap();
+    let mut issues = Vec::new();
+    validate(&project, &mut issues);
+    assert!(issues.iter().any(|issue| issue.contains("import") && issue.contains("dep.js")), "{issues:?}");
+    fs::write(root.join("scripts/dep.js"), "export const answer = 42;").unwrap();
+    issues.clear();
+    assert_eq!(validate(&project, &mut issues), (1, 1, 2));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert!(!root.join("Library").exists());
+
+    fs::write(root.join("assets/missing.png.meta"), "orphan").unwrap();
+    fs::write(root.join("assets/mesh.glb"), "no sidecar").unwrap();
+    fs::write(root.join("assets/bad.mscene.ron"), "invalid scene").unwrap();
+    fs::write(root.join("scripts/dep.js"), "export const answer = ;").unwrap();
+    validate(&project, &mut issues);
+    assert!(issues.iter().any(|issue| issue.contains("orphan asset sidecar")), "{issues:?}");
+    assert!(issues.iter().any(|issue| issue.contains("mesh.glb.meta")), "{issues:?}");
+    assert!(issues.iter().any(|issue| issue.contains("bad.mscene.ron") && !issue.contains(".meta")), "{issues:?}");
+    assert!(issues.iter().any(|issue| issue.contains("dep.js:1:") && issue.contains("syntax")), "{issues:?}");
+}
+
+#[test]
+fn headless_test_runs_frames_and_propagates_script_faults() {
+    let (_folder, project) = fixture();
+    let script = project.root.join(ENTRY);
+    let args = [project.root.as_os_str().to_owned(), "--frames".into(), "2".into()];
+    fs::write(&script, "globalThis.onBatchUpdate = () => 0;").unwrap();
+    assert_eq!(test_command(&args), Ok(()));
+    fs::write(&script, "globalThis.onBatchUpdate = () => { throw Error('frame assertion'); };").unwrap();
+    let scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    assert!(run_scene(&project, &scene, 2).unwrap_err().contains("frame assertion"));
+    assert_eq!(test_command(&args).unwrap_err().0, 5);
+}
+
+#[test]
+fn doctor_rejects_invalid_combinations_before_probing() {
+    for args in [
+        vec!["--target", "desktop"], vec!["--target"], vec!["--abi", "armv7"],
+        vec!["--target", "web-wasm", "--abi", "x86_64"],
+    ] {
+        assert_eq!(doctor(&args.into_iter().map(OsString::from).collect::<Vec<_>>()).unwrap_err().0, 2);
+    }
+}

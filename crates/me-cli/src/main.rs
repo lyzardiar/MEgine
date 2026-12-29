@@ -1,10 +1,11 @@
 //! MEngine v2 Layer-5 CLI (`me-cli`):
-//! `new`, `cook`, `build`, `bench`, and headless `agent-serve` (stdio / loopback HTTP MCP).
+//! Project creation, validation, tests, exports, benchmarks and headless MCP.
 
 mod android_build;
 mod android_payload;
 mod audio_assets;
 mod audio_mixer_pack;
+mod bake_lighting;
 mod bench;
 mod build_cmd;
 mod cook;
@@ -15,6 +16,7 @@ mod navmesh_pack;
 mod package_output;
 mod package_scenes;
 mod physics_material_pack;
+mod project_checks;
 mod render_texture_pkg;
 mod mesh_texture_pkg;
 mod migrate_scenes;
@@ -39,6 +41,8 @@ fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
     println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
+    for usage in project_checks::USAGE { println!("  {usage}"); }
+    println!("  {}", bake_lighting::USAGE);
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
     println!("  me-cli build <project> [--target windows|web-wasm|android-apk] --out <dir>");
     println!("  me-cli build <project> --target web-wasm --out <dir> [--preset auto|full|game-3d|game-2d|minimal-scene] [--features <csv>] [--without <csv>] [--release | --debug] [--scene <path>]");
@@ -138,6 +142,12 @@ fn main() {
         print_usage();
         return;
     }
+    if matches!(os_args.first().and_then(|arg| arg.to_str()), Some("validate" | "doctor" | "test")) {
+        if let Err(exit) = project_checks::run(&os_args) {
+            std::process::exit(exit);
+        }
+        return;
+    }
     if os_args.first().is_some_and(|arg| arg == "new") {
         match scaffold::run(&os_args[1..]) {
             Ok(path) => println!("Created MEngine v2 project at {}", path.display()),
@@ -162,6 +172,7 @@ fn main() {
     };
 
     let result: Result<(), String> = match cmd {
+        "bake-lighting" => bake_lighting::run(&args[1..]),
         "cook" => {
             let dir = args
                 .get(1)
