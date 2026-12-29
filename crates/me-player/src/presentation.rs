@@ -134,8 +134,7 @@ impl Presentation {
             startup.mark("legacy_scene");
             PresentationEnvironment::Legacy { restore_project: true }
         } else {
-            let prepared = environment.and_then(|job| job.join().ok()).unwrap_or_else(|| ProjectEnvironment::load(project));
-            startup.mark("environment_load");
+            let prepared = environment.and_then(|job| job.join().ok()).unwrap_or_else(|| startup.environment(project));
             let env = prepared.install(&mut renderer, false);
             startup.mark("environment_upload");
             let mut extracted = app.world.resource_mut::<ExtractedScene>();

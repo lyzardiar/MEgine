@@ -22,7 +22,7 @@ impl ProjectEnvironment {
         }).ok()
     }
 
-    pub(super) fn load(project: &Path) -> Self {
+    pub(crate) fn load(project: &Path) -> Self {
         let config = me_project::ProjectEnvironmentSettings::load(project);
         let hdr = config.as_ref().and_then(|cfg| {
             let Some(path) = cfg.resolve_hdr_path(project) else {

@@ -1,15 +1,15 @@
 //! Startup timeline for standalone, fixed-frame GPU reports. All lanes share the process clock.
-use crate::args::Options;
+use crate::{args::Options, presentation::ProjectEnvironment};
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{ffi::OsStr, sync::Arc, thread::{self, JoinHandle}, time::Instant};
+use std::{ffi::OsStr, path::Path, sync::Arc, thread::{self, JoinHandle}, time::Instant};
 
 const STARTUP_MODE: &str = "MENGINE_GPU_PROFILE_STARTUP";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
-enum Mode { Serial, Device }
+enum Mode { Serial, Device, Environment, Both }
 
 impl Mode {
     fn parse(value: Option<&OsStr>) -> Result<Self, String> {
@@ -17,7 +17,9 @@ impl Mode {
             None => Ok(Self::Serial),
             Some(v) if v == "serial" => Ok(Self::Serial),
             Some(v) if v == "device" => Ok(Self::Device),
-            _ => Err(format!("{STARTUP_MODE} expects serial or device")),
+            Some(v) if v == "environment" => Ok(Self::Environment),
+            Some(v) if v == "both" => Ok(Self::Both),
+            _ => Err(format!("{STARTUP_MODE} expects serial, device, environment or both")),
         }
     }
 }
@@ -31,6 +33,7 @@ struct Timeline {
     mode: Mode,
     requested: bool,
     device: Option<Job<Result<PreparedDevice, String>>>,
+    environment: Option<Job<ProjectEnvironment>>,
     fallbacks: Vec<&'static str>,
     stages: Vec<Stage>,
     device_stages: Vec<Stage>,
@@ -113,7 +116,7 @@ impl StartupProfile {
         if options.gpu_profile_report.is_none() || options.benchmark_overhead { return Ok(Self::default()); }
         let requested = std::env::var_os(STARTUP_MODE);
         let mode = Mode::parse(requested.as_deref())?;
-        Ok(Self(Some(Timeline { origin, last: origin, mode, requested: requested.is_some(), device: None,
+        Ok(Self(Some(Timeline { origin, last: origin, mode, requested: requested.is_some(), device: None, environment: None,
             fallbacks: Vec::new(), stages: Vec::with_capacity(32), device_stages: Vec::new() })))
     }
 
@@ -123,14 +126,35 @@ impl StartupProfile {
         if let Some(trace) = &mut self.0 { trace.mark_at(name, Instant::now()); }
     }
 
-    pub(crate) fn launch(&mut self, disable_timestamp_query: bool) {
+    pub(crate) fn launch(&mut self, project: &Path, legacy: bool, disable_timestamp_query: bool) {
         let Some(trace) = &mut self.0 else { return };
         let origin = trace.origin;
-        if trace.mode == Mode::Device {
+        if matches!(trace.mode, Mode::Device | Mode::Both) {
             let job = Job::spawn(origin, "device", "device_init", move || prepare_device(origin, "device", disable_timestamp_query));
             trace.device = trace.worker_or_fallback("device", job);
         }
+        if !legacy && matches!(trace.mode, Mode::Environment | Mode::Both) {
+            let project = project.to_owned();
+            let job = Job::spawn(origin, "environment", "environment_load", move || ProjectEnvironment::load(&project));
+            trace.environment = trace.worker_or_fallback("environment", job);
+        }
         self.mark("worker_launch");
+    }
+
+    pub(crate) fn environment(&mut self, project: &Path) -> ProjectEnvironment {
+        if let Some(trace) = &mut self.0 && let Some(job) = trace.environment.take() {
+            let result = job.join();
+            trace.mark_at("environment_wait", Instant::now());
+            if let Ok((stage, prepared)) = result {
+                trace.stages.push(stage);
+                return prepared;
+            }
+            tracing::warn!("Environment worker panicked, loading project lighting synchronously");
+            trace.fallbacks.push("environment");
+        }
+        let prepared = ProjectEnvironment::load(project);
+        self.mark("environment_load");
+        prepared
     }
 
     pub(crate) fn device(&mut self, disable_timestamp_query: bool) -> Result<Arc<GpuDevice>, String> {
@@ -176,7 +200,48 @@ mod tests {
     fn startup_mode_rejects_typos_and_defaults_to_serial() {
         assert_eq!(Mode::parse(None), Ok(Mode::Serial));
         assert_eq!(Mode::parse(Some(OsStr::new("device"))), Ok(Mode::Device));
+        assert_eq!(Mode::parse(Some(OsStr::new("environment"))), Ok(Mode::Environment));
+        assert_eq!(Mode::parse(Some(OsStr::new("both"))), Ok(Mode::Both));
         assert!(Mode::parse(Some(OsStr::new("devices"))).is_err());
+    }
+
+    #[test]
+    fn legacy_skips_project_environment_and_does_not_start_a_device_in_environment_mode() {
+        let mut profile = profile();
+        profile.0.as_mut().unwrap().mode = Mode::Environment;
+        profile.launch(Path::new("unused"), true, true);
+        let trace = profile.0.unwrap();
+        assert!(trace.environment.is_none() && trace.device.is_none());
+    }
+
+    #[test]
+    fn environment_worker_has_its_own_clock_lane_and_main_wait() {
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let mut profile = profile();
+        profile.0.as_mut().unwrap().mode = Mode::Environment;
+        profile.launch(project.path(), false, true);
+        profile.mark("renderer");
+        let _ = profile.environment(project.path());
+        let trace = profile.0.unwrap();
+        assert!(trace.environment.is_none() && trace.device.is_none() && trace.fallbacks.is_empty());
+        let worker = trace.stages.iter().find(|s| s.lane == "environment").unwrap();
+        let wait = trace.stages.iter().find(|s| s.name == "environment_wait").unwrap();
+        assert_eq!((worker.name, wait.lane), ("environment_load", "main"));
+        assert!(worker.start_ms <= worker.end_ms && worker.end_ms <= wait.end_ms);
+        assert_eq!(trace.stages.iter().filter(|s| s.name == "environment_load").count(), 1);
+    }
+
+    #[test]
+    fn failed_environment_worker_reloads_on_main_and_reports_fallback() {
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let mut profile = profile();
+        let trace = profile.0.as_mut().unwrap();
+        trace.environment = Some(Job::spawn(trace.origin, "environment", "environment_load", || panic!("simulated load failure")).unwrap());
+        let _ = profile.environment(project.path());
+        let trace = profile.0.unwrap();
+        assert_eq!(trace.fallbacks, ["environment"]);
+        assert!(trace.stages.iter().all(|stage| stage.lane == "main"));
+        assert_eq!(trace.stages.last().unwrap().name, "environment_load");
     }
 
     #[test]

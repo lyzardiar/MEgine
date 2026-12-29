@@ -891,7 +891,7 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
     profile.mark("activity_lock");
     me_project::creator_scripts::compile_development_player(&project)?;
     profile.mark("script_compile");
-    profile.launch(options.no_gpu_timestamps);
+    profile.launch(&project, scene.as_deref().is_some_and(legacy_scene::is_legacy), options.no_gpu_timestamps);
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
         else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
         else { load_app_scene_profiled(new_player_app(headless), &project, scene.as_deref(), profile) };

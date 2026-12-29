@@ -79,7 +79,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: 'cargo +stable test --locked -p me-render --lib -- hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles render_cpu_profile::tests:: forward_prewarm::'
       - if: runner.os == 'Linux'
-        run: 'cargo +stable test --locked -p me-player --bin me-player -- canvas_replay_control headless_capture::replay_ gpu_profile_runner:: args::tests::gpu_profile_'
+        run: 'cargo +stable test --locked -p me-player --bin me-player -- canvas_replay_control headless_capture::replay_ gpu_profile_runner:: args::tests::gpu_profile_ startup_profile:: presentation::environment::tests::'
       - name: Open a project and start its packaged Player outside the project
         shell: bash
         run: |
