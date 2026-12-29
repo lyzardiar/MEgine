@@ -40,7 +40,7 @@ pub(crate) mod joint_tool;
 
 pub(crate) use actions::{command, creation_entries, component_menu, commit_field, same_group, cancel_field};
 pub(crate) use inspector::{build_inspector, make_readonly};
-pub(crate) use actions::{DIRECTIONS, Field, body_edit, capsule, collider_edit, default_shape, is_attachment, shape_kind};
+pub(crate) use actions::{DIRECTIONS, Field, body_edit, capsule, collider_edit, default_shape, is_attachment};
 pub(crate) use mask_popover::{attach, key as popup_key, press as popup_press, scroll};
 pub(crate) use settings::build_settings;
 pub(crate) use joints::{is_joint_menu_anchor, joint_menu_anchor_for_action, joint_menu_entries, joint_menu_present};
