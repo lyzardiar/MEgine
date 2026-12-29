@@ -126,7 +126,7 @@ fn bad_scene(review: &Review<'_>, fixture: &Fixture, state: &mut State) -> Resul
     let scene = fixture.scene();
     io(&scene, fs::write(&scene, "invalid scene"))?;
     review.click(state, "HubOpenEditorBtn")?;
-    diagnostic(state, &fixture.project.root, "SceneLoadFailed")
+    diagnostic(state, &fixture.project.root, super::CORRUPT_SCENE)
 }
 
 fn diagnostic(state: &mut State, root: &Path, code: &str) -> Result<()> {
@@ -259,8 +259,9 @@ fn paths(review: &mut Review<'_>, fixture: &Fixture) -> Result<()> {
 
     bad_scene(review, fixture, &mut state)?;
     let failure = &state.diagnostics[&fixture.project.root];
-    let receipt = read_receipt(&failure.attempt_dir.as_ref().ok_or_else(|| verify_error("SceneLoadFailed has no attempt directory"))?.join("result.ron"))?;
-    let message = receipt.message.ok_or_else(|| verify_error("SceneLoadFailed has no child message"))?;
+    let receipt = read_receipt(&failure.attempt_dir.as_ref().ok_or_else(|| verify_error("missing scene failure attempt directory"))?.join("result.ron"))?;
+    check(receipt.status == LaunchStatus::Failed && receipt.error_code.as_deref() == Some(super::CORRUPT_SCENE), "unexpected corrupt scene receipt")?;
+    let message = receipt.message.ok_or_else(|| verify_error("missing child scene diagnostic"))?;
     let scene = fixture.scene();
     let absolute = io(&scene, scene.canonicalize())?;
     let tail = message.trim_start_matches(&format!("{}: ", absolute.display()));
@@ -304,10 +305,14 @@ fn keyboard(review: &Review<'_>, fixture: &Fixture) -> Result<()> {
     let scene = fixture.scene();
     let original = io(&scene, fs::read(&scene))?;
     io(&scene, fs::remove_file(&scene))?;
-    row_status(review, &mut state, "StartupSceneMissing")?;
+    let listed = fixture.project.manifest.scenes.is_some();
+    row_status(review, &mut state, if listed { "SceneFileMissing" } else { "StartupSceneMissing" })?;
     review.key(&mut state, NamedKey::Enter, ModifiersState::empty());
-    check(prompt(&state, Prompt::Scene) || state.detail && (state.focus == "HubSceneOverridePickBtn" || state.diagnostics.contains_key(root)),
-        "StartupSceneMissing row Enter did not expose scene recovery")?;
+    if listed {
+        diagnostic(&mut state, root, "SceneFileMissing")?;
+        review.click(&mut state, "HubSceneOverridePickBtn")?;
+    }
+    check(prompt(&state, Prompt::Scene), "missing startup scene did not expose scene recovery")?;
     review.key(&mut state, NamedKey::Escape, ModifiersState::empty());
     io(&scene, fs::write(&scene, original))?;
 
@@ -372,7 +377,7 @@ fn retry(review: &mut Review<'_>, fixture: &mut Fixture) -> Result<()> {
     let relative = override_path.strip_prefix(root).map_err(|err| verify_error(err.to_string()))?;
     io(&default_path, fs::write(&default_path, "invalid scene"))?;
     review.click(&mut state, "HubOpenEditorBtn")?;
-    diagnostic(&mut state, root, "SceneLoadFailed")?;
+    diagnostic(&mut state, root, super::CORRUPT_SCENE)?;
     check(opened_at(&state.store, root)? == previous, "failed default scene advanced recents")?;
     review.click(&mut state, "HubSceneOverridePickBtn")?;
     review.fill(&mut state, "HubPathInput", &override_path.display().to_string())?;

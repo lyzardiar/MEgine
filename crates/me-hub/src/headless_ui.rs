@@ -18,6 +18,8 @@ pub use offline::verify_offline;
 mod pinning;
 pub use pinning::verify_pinning;
 
+const CORRUPT_SCENE: &str = "SceneCorruptOrUnsupported";
+
 pub fn verify(store: Store, output: &Path) -> Result<()> {
     let error = |err: std::io::Error| ProjectError::at("UiVerificationFailed", output, err);
     fs::create_dir_all(output).map_err(error)?;
@@ -130,7 +132,7 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
     let index = state.visible_rows().position(|(_, row)| row.entry.root == external).ok_or_else(|| verify_error("missing imported row"))?;
     review.click(&mut state, &format!("ProjRow_{index}"))?;
     review.click(&mut state, "HubOpenEditorBtn")?;
-    wait(&mut state, |state| state.diagnostics.get(&external).is_some_and(|failure| failure.error.code == "SceneLoadFailed"), "child scene failure")?;
+    wait(&mut state, |state| state.diagnostics.get(&external).is_some_and(|failure| failure.error.code == CORRUPT_SCENE && failure.attempt_dir.is_some()), "child scene failure")?;
     let catalog = state.store.load()?;
     check(catalog.entries[catalog.lookup(&external).expect("registered")].last_opened_at.is_none(), "failed startup reordered the project")?;
     review.capture(&state, "h8-launch-failed")?;
