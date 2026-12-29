@@ -79,9 +79,14 @@ fn valid_label(text: &str) -> bool {
     })
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(transparent)]
-struct Inventory(#[serde(deserialize_with = "bounded_packages")] Vec<Package>);
+#[derive(Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Inventory {
+    // Reinstalling identical bytes in another window must still invalidate session grants.
+    revision: u64,
+    #[serde(deserialize_with = "bounded_packages")]
+    items: Vec<Package>,
+}
 
 fn bounded_packages<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Vec<Package>, D::Error> {
     struct Packages;
@@ -105,27 +110,27 @@ pub(super) struct Registry {
     directory: PathBuf,
     project: PathBuf,
     snapshot: Option<blake3::Hash>,
-    items: Vec<Package>,
+    inventory: Inventory,
 }
 
 impl Registry {
     pub(super) fn load(directory: &Path, project: &Path) -> Result<Self, String> {
         paths::validate_absolute(project)?;
         let project = project.canonicalize().map_err(|error| paths::error(project, error))?;
-        let mut registry = Self { directory: directory.to_owned(), project, snapshot: None, items: Vec::new() };
+        let mut registry = Self { directory: directory.to_owned(), project, snapshot: None, inventory: Inventory::default() };
         let Some(directory) = paths::Directory::open(directory, &registry.project, false)? else { return Ok(registry); };
         let Some(bytes) = read_inventory(&directory)? else { return Ok(registry); };
-        let Inventory(items) = ron::de::from_bytes(&bytes).map_err(|e| paths::error(&directory.path.join(INVENTORY), e))?;
-        for (index, package) in items.iter().enumerate() {
+        let inventory: Inventory = ron::de::from_bytes(&bytes).map_err(|e| paths::error(&directory.path.join(INVENTORY), e))?;
+        for (index, package) in inventory.items.iter().enumerate() {
             package.validate()?;
-            check_duplicate(&items[..index], package)?;
+            check_duplicate(&inventory.items[..index], package)?;
         }
         registry.snapshot = Some(blake3::hash(&bytes));
-        registry.items = items;
+        registry.inventory = inventory;
         Ok(registry)
     }
 
-    pub(super) fn items(&self) -> &[Package] { &self.items }
+    pub(super) fn items(&self) -> &[Package] { &self.inventory.items }
 
     pub(super) fn check(&self) -> Result<(), String> {
         let directory = paths::Directory::open(&self.directory, &self.project, false)?;
@@ -133,21 +138,21 @@ impl Registry {
     }
 
     pub(super) fn install(&mut self, source_dir: &Path) -> Result<usize, String> {
-        if self.items.len() == MAX_PACKAGES { return Err(format!("The extension inventory is full ({MAX_PACKAGES} packages).")); }
+        if self.items().len() == MAX_PACKAGES { return Err(format!("The extension inventory is full ({MAX_PACKAGES} packages).")); }
         let source_dir = paths::Directory::open(source_dir, &self.project, false)?
             .ok_or_else(|| paths::error(source_dir, "extension directory does not exist"))?;
         let package = Package::read(&source_dir)?;
-        check_duplicate(&self.items, &package)?;
-        let index = self.items.len();
-        let mut next = self.items.clone();
+        check_duplicate(self.items(), &package)?;
+        let mut next = self.items().to_vec();
+        let index = next.len();
         next.push(package);
         self.publish(next)?;
         Ok(index)
     }
 
     pub(super) fn remove(&mut self, index: usize) -> Result<(), String> {
-        if index >= self.items.len() { return Err("The selected extension is unavailable.".into()); }
-        let mut next = self.items.clone();
+        if index >= self.items().len() { return Err("The selected extension is unavailable.".into()); }
+        let mut next = self.items().to_vec();
         next.remove(index);
         self.publish(next)
     }
@@ -172,7 +177,8 @@ impl Registry {
             TryLockError::Error(e) => paths::error(&lock_path, e),
         })?;
         self.check_snapshot(Some(&directory))?;
-        let inventory = Inventory(next);
+        let revision = self.inventory.revision.checked_add(1).ok_or("Extension inventory revision exhausted.")?;
+        let inventory = Inventory { revision, items: next };
         let bytes = ron::ser::to_string(&inventory).map_err(|e| paths::error(&path, e))?;
         if bytes.len() > INVENTORY_LIMIT { return Err("The extension inventory exceeds its size limit.".into()); }
         atomic_bytes_checked(&path, &directory.path, bytes.as_bytes(), self.snapshot.is_some(), || {
@@ -180,7 +186,7 @@ impl Registry {
                 .map_err(|e| ProjectError::at("ExtensionInventoryChanged", &path, e))
         }).map_err(|e| e.to_string())?;
         self.snapshot = Some(blake3::hash(bytes.as_bytes()));
-        self.items = inventory.0;
+        self.inventory = inventory;
         Ok(())
     }
 }

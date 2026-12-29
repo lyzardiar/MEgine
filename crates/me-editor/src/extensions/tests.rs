@@ -97,6 +97,9 @@ fn selection_is_bounded_and_preserves_local_values_and_order() {
 fn incompatible_packages_and_failing_commands_never_disable_other_extensions() {
     let mut editor = Editor::new();
     editor.install(editor.source("invalid", 2, &[], "throw 'incompatible';"));
+    editor.action("ExtensionsResult::text");
+    editor.action("ExtensionPrev");
+    editor.action("ExtensionNext");
     assert!(editor.manager().error && editor.manager().message.contains("API 2"));
     assert_eq!(editor.manager().len(), 0);
     editor.install(editor.source("ok", 1, &[], "function run() { return 'ready'; }"));
@@ -120,10 +123,18 @@ fn incompatible_packages_and_failing_commands_never_disable_other_extensions() {
 #[test]
 fn changed_installations_revoke_pending_confirmations_and_existing_grants() {
     let mut editor = Editor::new();
-    editor.install(editor.source("existing", 1, &[], "function run() { return 'old'; }"));
+    let original = editor.source("existing", 1, &[], "function run() { return 'old'; }");
+    editor.install(original.clone());
     editor.enable();
     let user = editor.root.path().join("User");
     let mut other = Registry::load(&user, &editor.state.project_root).unwrap();
+    other.remove(0).unwrap();
+    other.install(&original).unwrap();
+    editor.action("ExtensionRun");
+    assert!(editor.manager().error && !editor.manager().ready() && editor.manager().grants.is_empty());
+    editor.action("ExtensionReload");
+    assert!(!editor.manager().enabled());
+    editor.enable();
     other.remove(0).unwrap();
     other.install(&editor.source("existing", 1, &[], "function run() { return 'replaced'; }")).unwrap();
     editor.action("ExtensionRun");

@@ -91,7 +91,7 @@ fn top_probe_extensions_narrow_install_authorize_run_disable_and_remove() {
     editor.click("ExtensionRun");
     let mut logs = editor.state.console_logs.iter().filter_map(|entry| entry.message.strip_prefix(log_prefix));
     let result = logs.next().expect("extension output in the Console");
-    assert!(result.starts_with("1 selected") && result.contains(&selected_name), "{result}");
+    assert!(result.starts_with("1 selected") && result.contains(selected_name.as_str()), "{result}");
     assert!(logs.next().is_none());
     editor.click("ExtensionDisable");
     assert_eq!(named_label(&editor.tree(), "ExtensionsStatus"), "Disabled");

@@ -32,6 +32,10 @@ impl Fixture {
         fs::create_dir_all(&self.directory).unwrap();
         fs::write(self.inventory(), bytes).unwrap();
     }
+
+    fn write_items(&self, items: Vec<Package>) {
+        self.write_inventory(ron::ser::to_string(&Inventory { revision: 1, items }).unwrap());
+    }
 }
 
 #[test]
@@ -122,11 +126,11 @@ fn restored_inventory_checks_every_package_and_stops_at_the_size_and_count_limit
     let fixture = Fixture::new();
     let mut package = Package { manifest: serde_json::from_str(MANIFEST).unwrap(), source: SOURCE.into() };
     for value in [vec![package.clone(), package.clone()], vec![Package { source: "x".repeat(SOURCE_LIMIT + 1), ..package.clone() }]] {
-        fixture.write_inventory(ron::ser::to_string(&Inventory(value)).unwrap());
+        fixture.write_items(value);
         assert!(Registry::load(&fixture.directory, &fixture.project).is_err());
     }
     package.manifest.permissions.push("unknown.write".into());
-    fixture.write_inventory(ron::ser::to_string(&Inventory(vec![package.clone()])).unwrap());
+    fixture.write_items(vec![package.clone()]);
     assert!(Registry::load(&fixture.directory, &fixture.project).is_err());
     package.manifest.permissions.pop();
     let mut items: Vec<_> = (0..=MAX_PACKAGES).map(|index| {
@@ -134,10 +138,10 @@ fn restored_inventory_checks_every_package_and_stops_at_the_size_and_count_limit
         package.manifest.id = format!("studio.example-{index}");
         package
     }).collect();
-    fixture.write_inventory(ron::ser::to_string(&Inventory(items.clone())).unwrap());
+    fixture.write_items(items.clone());
     assert!(Registry::load(&fixture.directory, &fixture.project).is_err());
     items.pop();
-    fixture.write_inventory(ron::ser::to_string(&Inventory(items)).unwrap());
+    fixture.write_items(items);
     let mut full = fixture.load();
     assert_eq!(full.items().len(), MAX_PACKAGES);
     assert!(full.install(&fixture.source).is_err());
@@ -153,7 +157,11 @@ fn rejects_project_overlap_traversal_and_hard_links() {
     assert!(Registry::load(Path::new("relative"), &fixture.project).is_err());
     let mut registry = fixture.load();
     assert!(registry.install(&fixture.project).is_err());
-    assert!(registry.install(&fixture.project.join("../selected source")).is_err());
+    // PathBuf::join normalizes '..' on verbatim Windows paths. Preserve the raw picker input.
+    let mut input = fixture.project.as_os_str().to_owned();
+    let sep = std::path::MAIN_SEPARATOR;
+    input.push(format!("{sep}..{sep}selected source"));
+    assert!(registry.install(Path::new(&input)).unwrap_err().contains("without parent traversal"));
     let alias = fixture.source.join("alias.js");
     fs::hard_link(fixture.source.join("main.js"), &alias).unwrap();
     assert!(registry.install(&fixture.source).is_err());

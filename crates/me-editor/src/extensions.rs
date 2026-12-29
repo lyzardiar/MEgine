@@ -93,24 +93,34 @@ impl Manager {
         }
     }
 
-    fn action(&mut self, action: &str, state: &mut EditorState, app: &App) -> Result<String, String> {
+    fn confirm(&mut self, confirm: Confirm) -> Result<String, String> {
+        self.confirm = None;
+        self.check()?;
+        let id = self.current().ok_or("No extension selected.")?.manifest.id.clone();
+        if confirm == Confirm::Enable {
+            self.grants.insert(id);
+            return Ok("Enabled for this session. Run the command when ready.".into());
+        }
+        self.grants.remove(&id);
+        self.registry.as_mut().unwrap().remove(self.index)?;
+        self.index = self.index.min(self.len().saturating_sub(1));
+        Ok(format!("Removed {id}. The original folder is unchanged."))
+    }
+
+    fn action(&mut self, action: &str, state: &mut EditorState, app: &App) {
         if let Some(confirm) = self.confirm {
-            if action == "ExtensionCancel" { self.confirm = None; return Ok(String::new()); }
-            if action != "ExtensionConfirm" { return Ok(String::new()); }
-            self.confirm = None;
-            self.check()?;
-            let id = self.current().ok_or("No extension selected.")?.manifest.id.clone();
-            if confirm == Confirm::Enable {
-                self.grants.insert(id);
-                return Ok("Enabled for this session. Run the command when ready.".into());
+            match action {
+                "ExtensionCancel" => self.confirm = None,
+                "ExtensionConfirm" => {
+                    let result = self.confirm(confirm);
+                    self.report(result);
+                }
+                _ => {}
             }
-            self.grants.remove(&id);
-            self.registry.as_mut().unwrap().remove(self.index)?;
-            self.index = self.index.min(self.len().saturating_sub(1));
-            return Ok(format!("Removed {id}. The original folder is unchanged."));
+            return;
         }
         match action {
-            "ExtensionPrev" => self.index = self.index.saturating_sub(1),
+            "ExtensionPrev" if self.index > 0 => self.index -= 1,
             "ExtensionNext" if self.index + 1 < self.len() => self.index += 1,
             "ExtensionInstall" if self.ready() => self.picker = true,
             "ExtensionEnable" if self.current().is_some() && !self.enabled() => self.confirm = Some(Confirm::Enable),
@@ -118,12 +128,16 @@ impl Manager {
             "ExtensionDisable" if self.enabled() => {
                 let id = self.current().unwrap().manifest.id.clone();
                 self.grants.remove(&id);
-                return Ok("Disabled.".into());
+                return self.report(Ok("Disabled.".into()));
             }
-            "ExtensionRun" if self.enabled() => return self.run(state, app),
-            _ => return Ok(self.message.clone()),
+            "ExtensionRun" if self.enabled() => {
+                let result = self.run(state, app);
+                return self.report(result);
+            }
+            _ => return,
         }
-        Ok(String::new())
+        self.message.clear();
+        self.error = false;
     }
 }
 
@@ -178,8 +192,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) {
     } else if id == "ExtensionReload" && !manager.ready() {
         *manager = Manager::load(&state.project_root, manager.directory.take());
     } else if !manager.picker && manager.ready() && id.starts_with("Extension") {
-        let result = manager.action(id, state, app);
-        manager.report(result);
+        manager.action(id, state, app);
     }
     state.tools.extensions = Some(manager);
 }
