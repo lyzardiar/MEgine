@@ -814,6 +814,7 @@ impl SceneRenderer {
         let compiled = graph.compile().expect("valid PBR RenderGraph");
         drop(prepare);
         let encode = Phase::UrpEncode.enter();
+        if encode.is_active() { render_cpu_profile::poll_before_urp_encode(&self.gpu.device); }
         const ENCODER_LABEL: &str = "me-render-frame-encoder";
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),

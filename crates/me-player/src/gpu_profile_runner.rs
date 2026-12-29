@@ -29,13 +29,22 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     }
     let mut run = Run::new(app, device(options.no_gpu_timestamps)?, project, legacy, script, size, true)?;
     let depth = options.gpu_profile_max_in_flight;
-    run.profile_render_cpu = depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
+    let pre_poll = std::env::var_os("MENGINE_GPU_PROFILE_URP_PREPOLL").is_some_and(|value| value == "1");
+    if pre_poll && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("URP pre-poll requires Vulkan".into()); }
+    let trace_queue = pre_poll || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
+    let mut queue_trace = if trace_queue {
+        Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
+    } else { None };
+    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, poll_before_urp_encode: pre_poll };
+    run.profile_render_cpu = trace_queue || depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);
     let mut sync_wait = Duration::ZERO;
     let mut submissions = VecDeque::new();
     let mut waits = 0u64;
+    let loop_start = trace_queue.then(Instant::now);
     for _ in 0..options.frames {
+        let trace_start = queue_trace.as_ref().map(slot_diagnostics::QueueTrace::frame_start);
         let mut sample = run.frame()?;
         // Offscreen diagnostics only. Count waits separately so frame + pacing remains comparable.
         if depth.is_some() {
@@ -50,11 +59,19 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
             sync_wait += sample.pacing_wait;
             waits += 1;
         }
+        if let Some((trace, start)) = queue_trace.as_mut().zip(trace_start) { trace.frame_end(run.frame_no, start, &sample); }
         if cpu_frames.len() == limit { cpu_frames.pop_front(); }
         cpu_frames.push_back((run.frame_no, sample));
     }
+    let queue_report = if let Some((trace, start)) = queue_trace.zip(loop_start) {
+        let drain_start = Instant::now();
+        run.gpu.device.poll(me_gpu::wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })
+            .map_err(|e| format!("GPU trace final drain failed: {e}"))?;
+        Some(trace.continuous_report(pre_poll, drain_start - start, drain_start.elapsed()))
+    } else { None };
     run.drain();
     let mut report = report::continuous(&run, &cpu_frames);
+    if let Some(queue_report) = queue_report { report["queue_trace"] = queue_report; }
     if options.gpu_profile_sync {
         report["pacing"] = json!({ "mode": "synchronous", "waits": waits, "wait_ms": sync_wait.as_secs_f64() * 1000.0 });
     } else if let Some(depth) = depth {
@@ -93,6 +110,7 @@ struct Run {
     profiler: LiveGpuProfiler,
     frame_no: u64,
     profile_render_cpu: bool,
+    cpu_capture_options: render_cpu_profile::CaptureOptions,
     last_submission: Option<me_gpu::wgpu::SubmissionIndex>,
 }
 
@@ -109,7 +127,8 @@ impl Run {
         let mut profiler = LiveGpuProfiler::new();
         profiler.set_recording(live);
         profiler.set_measure_cpu_overhead(live);
-        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0, profile_render_cpu: false, last_submission: None })
+        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0, profile_render_cpu: false,
+            cpu_capture_options: render_cpu_profile::CaptureOptions::default(), last_submission: None })
     }
 
     fn frame(&mut self) -> Result<CpuSample, String> {
@@ -132,7 +151,7 @@ impl Run {
             }
         };
         let (stats, render_cpu) = if self.profile_render_cpu {
-            let (stats, timing, submission) = render_cpu_profile::capture_with_submission(render);
+            let (stats, timing, submission) = render_cpu_profile::capture_with_options(self.cpu_capture_options, render);
             self.last_submission = submission;
             (stats?, Some(timing))
         } else {

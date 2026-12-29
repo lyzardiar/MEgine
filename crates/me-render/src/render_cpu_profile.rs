@@ -1,6 +1,6 @@
 //! Exclusive CPU timings for an opt-in render on the current thread.
 
-use me_gpu::wgpu::{CommandEncoder, Queue, SubmissionIndex};
+use me_gpu::wgpu::{CommandEncoder, Device, PollType, Queue, SubmissionIndex};
 use std::{cell::RefCell, marker::PhantomData, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -59,6 +59,12 @@ pub struct Timings {
     pub render_submissions: u32,
     pub urp_forward_pso_creations: u32,
     pub urp_transient_texture_allocations: u64,
+    pub urp_finish_start_ns: Option<u64>,
+    pub urp_finish_end_ns: Option<u64>,
+    pub urp_finish_calls: u32,
+    pub urp_pre_poll_time: Duration,
+    pub urp_pre_poll_calls: u32,
+    pub urp_pre_poll_errors: u32,
 }
 
 impl Timings {
@@ -72,11 +78,18 @@ impl Timings {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+pub struct CaptureOptions {
+    pub trace_urp_finish: bool,
+    pub poll_before_urp_encode: bool,
+}
+
 struct Active {
     phase: Phase,
     since: Instant,
     timings: Timings,
     last_submission: Option<SubmissionIndex>,
+    options: CaptureOptions,
 }
 
 impl Active {
@@ -99,11 +112,15 @@ pub fn capture<T>(render: impl FnOnce() -> T) -> (T, Timings) {
 
 /// Return the last 2D or URP submission for single-queue offscreen pacing, without an extra submit.
 pub fn capture_with_submission<T>(render: impl FnOnce() -> T) -> (T, Timings, Option<SubmissionIndex>) {
+    capture_with_options(CaptureOptions::default(), render)
+}
+
+pub fn capture_with_options<T>(options: CaptureOptions, render: impl FnOnce() -> T) -> (T, Timings, Option<SubmissionIndex>) {
     struct Restore(Option<Active>);
     impl Drop for Restore {
         fn drop(&mut self) { ACTIVE.with(|slot| { slot.replace(self.0.take()); }); }
     }
-    let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(Active { phase: Phase::Other, since: Instant::now(), timings: Timings::default(), last_submission: None }))));
+    let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(Active { phase: Phase::Other, since: Instant::now(), timings: Timings::default(), last_submission: None, options }))));
     let result = render();
     let (timings, last_submission) = ACTIVE.with_borrow_mut(|slot| {
         let active = slot.as_mut().expect("render CPU capture is active");
@@ -164,13 +181,42 @@ pub(crate) fn record_urp_transient_allocations(allocations: u64) {
 
 pub(crate) enum Submission { Urp, Render2d }
 
+pub(crate) fn poll_before_urp_encode(device: &Device) {
+    if !ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.options.poll_before_urp_encode)) { return; }
+    let start = Instant::now();
+    let failed = device.poll(PollType::Poll).is_err();
+    let elapsed = start.elapsed();
+    ACTIVE.with_borrow_mut(|slot| {
+        if let Some(active) = slot {
+            active.timings.urp_pre_poll_time += elapsed;
+            active.timings.urp_pre_poll_calls += 1;
+            active.timings.urp_pre_poll_errors += u32::from(failed);
+        }
+    });
+}
+
 pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submission) {
     let (finish, submit) = match submission {
         Submission::Urp => (Phase::UrpEncoderFinish, Phase::UrpQueueSubmit),
         Submission::Render2d => (Phase::Render2dEncoderFinish, Phase::Render2dQueueSubmit),
     };
     let finish = finish.enter();
+    #[cfg(not(target_arch = "wasm32"))]
+    let traced_start = (matches!(submission, Submission::Urp) && finish.is_active()
+        && ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.options.trace_urp_finish)))
+        .then(me_gpu::wgpu::wgc::readback_trace::readback_trace_time_ns);
     let commands = encoder.finish();
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(start_ns) = traced_start {
+        let end_ns = me_gpu::wgpu::wgc::readback_trace::readback_trace_time_ns();
+        ACTIVE.with_borrow_mut(|slot| {
+            if let Some(active) = slot {
+                active.timings.urp_finish_start_ns.get_or_insert(start_ns);
+                active.timings.urp_finish_end_ns = Some(end_ns);
+                active.timings.urp_finish_calls += 1;
+            }
+        });
+    }
     drop(finish);
     let submit_scope = submit.enter();
     let index = me_gpu::submit_render_commands(queue, Some(commands));
@@ -188,7 +234,7 @@ mod tests {
     #[test]
     fn nested_phases_are_exclusive_and_restore_prior_phase() {
         let start = Instant::now();
-        let mut active = Active { phase: Phase::Other, since: start, timings: Timings::default(), last_submission: None };
+        let mut active = Active { phase: Phase::Other, since: start, timings: Timings::default(), last_submission: None, options: CaptureOptions::default() };
         let at = |ms| start + Duration::from_millis(ms);
         active.switch(Phase::Composition, at(1));
         active.switch(Phase::UrpEncode, at(3));
@@ -214,7 +260,7 @@ mod tests {
     #[test]
     fn details_preserve_parent_phase_totals() {
         let start = Instant::now();
-        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default(), last_submission: None };
+        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default(), last_submission: None, options: CaptureOptions::default() };
         for (ms, phase) in [
             (1, Phase::PresentationAssetSync), (3, Phase::PresentationParticles), (6, Phase::UrpEncode),
             (7, Phase::UrpForwardPsoCreate), (9, Phase::UrpEncode), (10, Phase::UrpEncoderFinish),

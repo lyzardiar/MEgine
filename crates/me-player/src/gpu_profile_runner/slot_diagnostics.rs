@@ -1,11 +1,12 @@
 //! GP-07 capture metadata. Only the live mode records slot transitions.
 
-use super::{Run, benchmark};
+use super::{CpuSample, Run, benchmark};
 use me_app::Time;
 use me_gpu::wgpu::wgc::readback_trace::{ReadbackEventKind, ReadbackTrace, readback_trace_time_ns};
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Duration;
 
 #[derive(Serialize)]
 struct Segment {
@@ -27,15 +28,27 @@ struct HostFrame {
     frame: u64,
     start_ns: u64,
     end_ns: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    urp: Option<UrpFrame>,
 }
 
-struct QueueTrace {
+#[derive(Serialize)]
+struct UrpFrame {
+    finish_start_ns: Option<u64>,
+    finish_end_ns: Option<u64>,
+    finish_calls: u32,
+    pre_poll_ms: f64,
+    pre_poll_calls: u32,
+    pre_poll_errors: u32,
+}
+
+pub(super) struct QueueTrace {
     native: Arc<ReadbackTrace>,
     host_frames: Vec<HostFrame>,
 }
 
 impl QueueTrace {
-    fn new(run: &Run) -> Option<Self> {
+    pub(super) fn new(run: &Run) -> Option<Self> {
         let probe = run.gpu.device.create_buffer(&me_gpu::wgpu::BufferDescriptor {
             label: Some("gpu-profile-queue-trace"), size: 8, usage: me_gpu::wgpu::BufferUsages::MAP_READ | me_gpu::wgpu::BufferUsages::COPY_DST, mapped_at_creation: false,
         });
@@ -44,6 +57,31 @@ impl QueueTrace {
         native.enable_queue_tracking();
         Some(Self { native,
             host_frames: Vec::with_capacity(benchmark::WARMUP + benchmark::SAMPLES_PER_MODE) })
+    }
+
+    pub(super) fn frame_start(&self) -> u64 { readback_trace_time_ns() }
+
+    pub(super) fn frame_end(&mut self, frame: u64, start_ns: u64, sample: &CpuSample) {
+        let end_ns = readback_trace_time_ns();
+        let urp = sample.render_cpu.map(|timings| UrpFrame {
+            finish_start_ns: timings.urp_finish_start_ns, finish_end_ns: timings.urp_finish_end_ns,
+            finish_calls: timings.urp_finish_calls, pre_poll_ms: timings.urp_pre_poll_time.as_secs_f64() * 1000.0,
+            pre_poll_calls: timings.urp_pre_poll_calls, pre_poll_errors: timings.urp_pre_poll_errors,
+        });
+        self.host_frames.push(HostFrame { frame, start_ns, end_ns, urp });
+    }
+
+    pub(super) fn continuous_report(self, pre_poll: bool, frame_loop: Duration, gpu_drain: Duration) -> Value {
+        let frames = self.host_frames.len();
+        let elapsed = frame_loop + gpu_drain;
+        let (mut report, _) = self.report();
+        report["schema_version"] = json!(1);
+        report["event_columns"] = json!(["time_ns", "kind", "submission_index", "last_observed_fence"]);
+        report["urp_pre_poll_enabled"] = json!(pre_poll);
+        report["frame_loop_ms"] = json!(frame_loop.as_secs_f64() * 1000.0);
+        report["gpu_drain_ms"] = json!(gpu_drain.as_secs_f64() * 1000.0);
+        report["gpu_completed_frames_per_second"] = json!(frames as f64 / elapsed.as_secs_f64());
+        report
     }
 
     fn report(self) -> (Value, bool) {
@@ -80,7 +118,7 @@ impl BenchmarkSlotDiagnostics {
         if let Some(queues) = &mut self.queues && let Some(index) = mode.checked_sub(1) {
             let start_ns = readback_trace_time_ns();
             let sample = run.frame()?;
-            queues[index].host_frames.push(HostFrame { frame: run.frame_no, start_ns, end_ns: readback_trace_time_ns() });
+            queues[index].host_frames.push(HostFrame { frame: run.frame_no, start_ns, end_ns: readback_trace_time_ns(), urp: None });
             Ok(sample)
         } else { run.frame() }
     }
