@@ -207,6 +207,9 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
     review.click(&mut state, "NewProjSamplesTab")?;
     review.clickable(&state, "NewProjCreateOpenBtn")?;
     review.capture(&state, "h11-cavern-lantern-dpi150")?;
+    review.size = [960, 720];
+    review.clickable(&state, "NewProjCreateOpenBtn")?;
+    review.capture(&state, "h11-cavern-lantern-640x480-dpi150")?;
     Ok(())
 }
 
@@ -270,11 +273,20 @@ impl Review<'_> {
 
     fn capture_hover(&mut self, state: &State, name: &str, hover: Option<&str>) -> Result<()> {
         let target = OffscreenCaptureTarget::new(self.gpu, self.size[0], self.size[1]);
-        self.renderer.draw(self.gpu, &shell::build(state, self.size, self.dpi, hover).tree, &target.view, self.size);
+        let layout = shell::build(state, self.size, self.dpi, hover);
+        self.renderer.draw(self.gpu, &layout.tree, &target.view, self.size);
         let pixels = target.readback_rgba8(self.gpu).map_err(|err| verify_error(err.to_string()))?;
         let path: PathBuf = self.root.join(format!("{name}.png"));
         image::save_buffer(&path, &pixels, self.size[0], self.size[1], image::ColorType::Rgba8)
             .map_err(|err| ProjectError::at("UiVerificationFailed", &path, err))?;
+        if layout.actionable("NewProjCreateOpenBtn") {
+            let UiRect { x, y, width, height } = node(&layout, "NewProjCreateOpenBtn")?.computed_rect;
+            let pink = shell::PINK.map(|channel| (channel * 255.0).round() as u8);
+            let filled = pixels.chunks_exact(self.size[0] as usize * 4).skip(y as usize).take(height as usize)
+                .flat_map(|row| row.chunks_exact(4).skip(x as usize).take(width as usize))
+                .filter(|pixel| pixel.iter().zip(pink).all(|(&actual, expected)| actual.abs_diff(expected) <= 16)).count();
+            check(filled as f32 > width * height * 0.5, &format!("{name}: Create & Open fill missing from hit bounds at {} DPI", self.dpi))?;
+        }
         self.shots += 1;
         Ok(())
     }

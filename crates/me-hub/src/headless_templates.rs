@@ -312,6 +312,13 @@ fn sample_project(state: &mut State, parent: &Path, install: &Install, alias: &P
         let layout = shell::build(state, physical, dpi, None);
         let context = "HUB-T12 sample with engine choices and retry message";
         for id in [starters, samples, SAMPLE, CANCEL, CREATE, OPEN] { hits(&layout, center(visible(&layout, id, physical, context)?), id, context)?; }
+        let paint = me_ui::UiPainter::collect(&layout.tree);
+        for id in [samples, OPEN] {
+            let item = node(&layout, id)?;
+            let UiRect { x, y, width, height } = item.computed_rect;
+            check(paint.popup_sdf_rects.iter().any(|rect| rect.bounds == [x, y, width, height] && rect.fill_color == item.style.fill_color),
+                &format!("HUB-T12 {id} paint differs from hit bounds at {dpi} DPI"))?;
+        }
         for id in ["title", "goal", "keyboard", "gamepad"] {
             let id = format!("NewProjSampleGameplay::{id}");
             let area = visible(&layout, &id, physical, context)?;

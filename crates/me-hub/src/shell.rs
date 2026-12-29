@@ -132,7 +132,7 @@ pub fn build(state: &State, size: [u32; 2], dpi: f32, hover: Option<&str>) -> La
     let height = size[1] as f32 / dpi;
     let mut ui = Ui { state, tree: UiTree::new(), actions: vec![], detail_content: None, invalid_input_focus: None, project_offset: state.offset,
         project_rows: HashMap::new(), pin_action: None, modal: false, scale: dpi, hover };
-    ui.tree.set_scale_factor(dpi);
+    // Ui::node and hit testing already use physical pixels. Paint them at the tree's default 1:1 scale.
     let root = ui.node(None, "Hub", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(height), gap: 0.0, fill_color: SHELL, ..Default::default() });
     ui.tree.set_root(root);
     title(&mut ui, root);
@@ -261,6 +261,7 @@ impl Ui<'_> {
         style.gap *= scale;
         style.border_width *= scale;
         style.corner_radius *= scale;
+        style.shadow_blur *= scale;
         style.font_size = if style.font_size == 0.0 { 12.0 * scale } else { style.font_size * scale };
         let id = self.tree.spawn(name, kind, style);
         if let Some(parent) = parent { self.tree.add_child(parent, id); }
