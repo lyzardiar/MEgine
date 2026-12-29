@@ -70,6 +70,10 @@ mod runtime {
     };
 
     impl ColliderGeometry3D {
+        pub(crate) fn supports_body_kind(&self, kind: Option<crate::BodyKind>) -> bool {
+            kind != Some(crate::BodyKind::Dynamic) || !matches!(self, Self::TriMesh { .. })
+        }
+
         pub(crate) fn cook(&self, scale: Vec3) -> Option<SharedShape> {
             let scaled = |point| Vec3::from_array(point) * scale;
             let shape = match self {

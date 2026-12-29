@@ -522,20 +522,24 @@ impl<'a> Physics3DAuthoring<'a> {
             && let Err(error) = next.validate_character_dependencies()
             && (activating || self.validate_character_dependencies().is_ok())
         {
-            return Err(error);
+            return Err(TxError::InvalidPhysics3DField(error));
         }
         Ok(())
     }
 
-    fn validate_character_dependencies(self) -> Result<(), TxError> {
+    fn validate_character_dependencies(self) -> Result<(), &'static str> {
         if !self.body.is_some_and(|body| body.enabled && body.kind == BodyKind::KinematicPosition) {
-            return Err(TxError::InvalidPhysics3DField("enabled character controller requires an enabled kinematic-position rigid body"));
+            return Err("enabled character controller requires an enabled kinematic-position rigid body");
         }
         let convex = self.collider.is_some_and(|collider| collider.enabled && !collider.is_sensor && self.geometry.map_or_else(
             || collider.shape.is_valid(), |geometry| matches!(geometry, ColliderGeometry3D::ConvexHull { .. }) && geometry.is_valid_authoring()));
-        if !convex { return Err(TxError::InvalidPhysics3DField("enabled character controller requires an enabled solid convex collider")); }
+        if !convex { return Err("enabled character controller requires an enabled solid convex collider"); }
         Ok(())
     }
+}
+
+pub(crate) fn character_controller_3d_availability(world: &World, entity: Entity) -> Result<(), &'static str> {
+    Physics3DAuthoring::live(world, entity).validate_character_dependencies()
 }
 
 fn validate_character(next: Option<CharacterController3D>, previous: Option<CharacterController3D>) -> Result<(), TxError> {

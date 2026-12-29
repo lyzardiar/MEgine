@@ -118,6 +118,7 @@ impl MenuOwner {
                 CompKind::Camera => world.get::<me_render::Camera3D>(entity).is_some(),
                 CompKind::RigidBody => world.get::<me_physics::RigidBody3D>(entity).is_some(),
                 CompKind::Collider => world.get::<me_physics::Collider3D>(entity).is_some(),
+                CompKind::CharacterController3D => world.get::<me_physics::CharacterController3D>(entity).is_some(),
                 CompKind::RigidBody2D => world.get::<me_physics::RigidBody2D>(entity).is_some(),
                 CompKind::Collider2D => world.get::<me_physics::Collider2D>(entity).is_some(),
                 CompKind::AudioSource => {
@@ -292,7 +293,7 @@ fn named_action(id: &str) -> Option<&'static str> {
             Some(crate::inspector_camera_follow_2d::MENU)
         }
         "RbKind_Dynamic" | "RbKind_Fixed" | "RbKind_Kinematic" => Some("RbKindPickBtn"),
-        "ColShape_Box" | "ColShape_Sphere" | "ColShape_Capsule" => Some("ColShapePickBtn"),
+        _ if crate::inspector_components::physics_3d::advanced::geometry::is_shape_action(id) => Some("ColShapePickBtn"),
         "LayoutMenu_Reset" | "LayoutMenu_Remove" | "LayoutMenu_BakeToRects" => {
             Some(layout::GROUP_MENU)
         }

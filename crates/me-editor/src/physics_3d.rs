@@ -13,6 +13,8 @@ use crate::workspace::find_rect;
 
 #[path = "physics_3d/actions.rs"]
 mod actions;
+#[path = "physics_3d/advanced.rs"]
+pub(crate) mod advanced;
 #[cfg(test)]
 #[path = "physics_3d/picker_owner_tests.rs"]
 mod picker_owner_tests;
@@ -27,6 +29,8 @@ mod inspector;
 mod mask_popover;
 #[path = "physics_3d/settings.rs"]
 mod settings;
+#[path = "physics_3d/projection.rs"]
+pub(crate) mod projection;
 #[path = "physics_3d/verification.rs"]
 pub(crate) mod verification;
 #[path = "inspector_joints_3d.rs"]
@@ -52,6 +56,8 @@ pub(crate) const SENSOR: [f32; 4] = [56.0 / 255.0, 189.0 / 255.0, 248.0 / 255.0,
 #[derive(Default)]
 pub(crate) struct Physics3dUi {
     draft: Option<actions::Draft>,
+    advanced_draft: Option<advanced::Draft>,
+    geometry_pages: Option<(Vec<Entity>, [usize; 4])>,
     material_page: Option<(Entity, usize)>,
     popup: Option<mask_popover::Popup>,
     pub(crate) keyboard_target: Option<String>,
@@ -71,7 +77,7 @@ pub(crate) fn pointer_focus(name: &str, state: &mut EditorState) -> bool {
 }
 
 pub(crate) fn has_physics(world: &World, entity: Entity) -> bool {
-    world.get::<RigidBody3D>(entity).is_some() || world.get::<Collider3D>(entity).is_some() || world.get::<me_physics::FixedJoint3D>(entity).is_some() || world.get::<me_physics::HingeJoint3D>(entity).is_some()
+    world.get::<RigidBody3D>(entity).is_some() || world.get::<Collider3D>(entity).is_some() || world.get::<me_physics::FixedJoint3D>(entity).is_some() || world.get::<me_physics::HingeJoint3D>(entity).is_some() || world.get::<me_physics::CharacterController3D>(entity).is_some()
 }
 
 fn raw_layer(world: &World, entity: Entity) -> u8 { world.get::<SceneLayer>(entity).map_or(0, |layer| layer.0) }
@@ -142,7 +148,7 @@ pub(crate) fn register_focus(tree: &mut UiTree, state: &EditorState) {
 pub(crate) fn navigate(key: KeyCode, reverse: bool, state: &mut EditorState, app: &mut App) -> bool {
     let settings = settings_focus(state);
     if state.open_menu != OpenMenu::None || (!settings && state.focus_panel != FocusPanel::Inspector) { return false; }
-    if state.focused_input != FocusedInput::None && (state.focused_input != FocusedInput::InspectorCanvas || state.physics_3d_ui.draft.is_none() && !state.numeric_field.as_deref().is_some_and(joints::focusable) && !settings) { return false; }
+    if state.focused_input != FocusedInput::None && (state.focused_input != FocusedInput::InspectorCanvas || state.physics_3d_ui.draft.is_none() && state.physics_3d_ui.advanced_draft.is_none() && !state.numeric_field.as_deref().is_some_and(joints::focusable) && !settings) { return false; }
     if key == KeyCode::Tab {
         let physics_2d_name = state.numeric_field.as_deref().filter(|name| name.starts_with("P2_Gravity_")).map(|name| format!("CanvasEdit_{name}"));
         let current = physics_2d_name.as_deref().or(state.numeric_field.as_deref()).or(state.physics_3d_ui.keyboard_target.as_deref());
@@ -198,37 +204,6 @@ pub(crate) fn report_diagnostics(state: &mut EditorState, app: &mut App) {
     }
 }
 
-fn effective_outline(app: &App, entity: Entity, collider: &Collider3D, selected: bool) -> Option<me_render::ColliderOutline3D> {
-    use me_physics::{ColliderShape3D, effective_collider_3d};
-    use me_render::{ColliderOutline3D as Outline, ColliderOutlineShape3D as Shape};
-    let geometry = effective_collider_3d(&app.world, entity, collider)?;
-    let shape = match geometry.shape {
-        ColliderShape3D::Cuboid { half_extents } => Shape::Box(half_extents),
-        ColliderShape3D::Ball { radius } => Shape::Sphere(radius),
-        capsule => {
-            let (axis, half_height, radius) = actions::capsule(capsule)?;
-            Shape::Capsule { axis, half_height, radius }
-        }
-    };
-    Some(Outline { shape, center: geometry.center, rotation: geometry.rotation, sensor: collider.is_sensor, selected })
-}
-
-/// Scene-only read model. The runtime resolves shape, signed offset, and world rotation.
-pub(crate) fn scene_outlines(app: &App, state: &EditorState) -> std::sync::Arc<[me_render::ColliderOutline3D]> {
-    if state.scene_is_2d || state.scene_is_iso { return Default::default(); }
-    let build = |entity: Entity| {
-        if state.hidden_entities.contains(&entity.to_bits()) || !EditorState::is_entity_active(app, entity) { return None; }
-        let collider = app.world.get::<Collider3D>(entity).filter(|collider| collider.enabled)?;
-        effective_outline(app, entity, collider, state.selected == Some(entity))
-    };
-    let selected = state.selected.and_then(build);
-    let joints = joint_tool::outlines(app, state);
-    if !state.show_gizmos { return selected.into_iter().chain(joints).collect(); }
-    let Some(mut query) = app.world.try_query::<(Entity, &Collider3D)>() else { return Default::default(); };
-    let mut outlines: Vec<_> = query.iter(&app.world).filter(|(entity, _)| Some(*entity) != state.selected)
-        .filter_map(|(entity, _)| build(entity).map(|outline| (entity.to_bits(), outline))).collect();
-    outlines.sort_unstable_by_key(|(entity, _)| *entity);
-    selected.into_iter().chain(outlines.into_iter().map(|(_, outline)| outline)).chain(joints).collect()
-}
+pub(crate) use projection::scene_outlines;
 
 pub(crate) fn drop_joint_body(state: &mut EditorState, app: &mut App, name: &str, entity: Entity) -> bool { joints::drop_body(state, app, name, entity) }

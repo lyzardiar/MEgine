@@ -42,6 +42,7 @@ impl Form<'_> {
             ] { self.numbers(tree, if flat { ids } else { field.ids() }, label); }
             return;
         }
+        let complex = !flat && p3::advanced::geometry::has_any(app, state.inspected_entities());
         if flat {
             let shape = header::common(state, app, |a, e| match a.world.get::<Collider2D>(e).unwrap().shape {
                 ColliderShape2D::Cuboid { .. } => "Box", ColliderShape2D::Ball { .. } => "Circle",
@@ -54,9 +55,13 @@ impl Form<'_> {
                 form.picker(tree, "P2Direction", "Direction", dir, OpenMenu::CanvasPicker);
             }
         } else {
-            let shape = header::common(state, app, |a, e| p3::shape_kind(a.world.get::<Collider3D>(e).unwrap().shape));
-            form.picker(tree, "ColShapePickBtn", "Shape", shape.map(|v| ["Box", "Sphere", "Capsule"][v]), OpenMenu::ColliderShapePick);
-            if shape == Some(2) {
+            let shape = p3::advanced::geometry::shape_label(app, state.inspected_entities());
+            form.picker(tree, "ColShapePickBtn", "Shape", shape, OpenMenu::ColliderShapePick);
+            if complex {
+                let width = crate::insp_widgets::inspector_available_width(tree, sec);
+                p3::advanced::build_multi_geometry(tree, app, state, sec, width);
+            }
+            if !complex && shape == Some("Capsule") {
                 let axis = header::common(state, app, |a, e| p3::capsule(a.world.get::<Collider3D>(e).unwrap().shape).unwrap().0);
                 let row = property_rows(tree, sec, "MultiCapsuleAxis", "Direction", 84.0, 3.0).1;
                 for (i, id) in p3::DIRECTIONS.into_iter().enumerate() {
@@ -74,6 +79,9 @@ impl Form<'_> {
             (&["P2_Friction_0"], p3::Field::Friction, "Friction"),
             (&["P2_Restitution_0"], p3::Field::Bounce, "Bounciness"),
             (&["P2_Density_0"], p3::Field::Density, "Density"),
-        ] { self.numbers(tree, if flat { ids } else { field.ids() }, label); }
+        ] {
+            if complex && matches!(field, p3::Field::Half | p3::Field::Radius | p3::Field::HalfHeight) { continue; }
+            self.numbers(tree, if flat { ids } else { field.ids() }, label);
+        }
     }
 }

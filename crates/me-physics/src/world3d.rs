@@ -234,9 +234,14 @@ impl PhysicsWorld3D {
         if self.diagnostics.insert((entity, code)) { tracing::warn!(?entity, "{message}"); }
     }
 
+    pub(crate) fn cached_geometry_shape(&self, entity: Entity, source: &ColliderGeometry3D, scale: Vec3) -> Option<&Option<SharedShape>> {
+        let entry = self.cooked_geometry.get(&entity)?;
+        (entry.scale == scale && &entry.source == source).then_some(&entry.shape)
+    }
+
     fn cooked_shape(&mut self, world: &World, entity: Entity, changed: Tick, scale: Vec3, kind: Option<BodyKind>) -> Option<SharedShape> {
         let geometry = world.get::<ColliderGeometry3D>(entity)?;
-        if kind == Some(BodyKind::Dynamic) && matches!(geometry, ColliderGeometry3D::TriMesh { .. }) {
+        if !geometry.supports_body_kind(kind) {
             self.warn_once(entity, Diagnostic::DynamicTriMesh, "DynamicTriMesh3D: use convex hull or compound geometry on a dynamic body");
             return None;
         }

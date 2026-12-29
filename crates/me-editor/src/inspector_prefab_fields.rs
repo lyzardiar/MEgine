@@ -35,7 +35,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("aspect_ratio_fitter", "AspectRatioFitter"),
     ("ui_toggle", "UiToggle"), ("ui_dropdown", "UiDropdown"), ("ui_input_field", "UiInputField"), ("ui_scroll_rect", "ScrollRect"), ("ui_rect_mask_2d", "RectMask2D"),
     ("navmesh_surface_3d", "NavSurface3D"), ("navmesh_link_3d", "NavLink3D"), ("nav_agent_3d", "NavAgent3D"),
-    ("rigid_body_3d", "RigidBody"), ("collider_3d", "Collider"),
+    ("rigid_body_3d", "RigidBody"), ("collider_3d", "Collider"), ("character_controller_3d", "CharacterController3D"),
     ("fixed_joint_3d", "FixedJoint3D"), ("hinge_joint_3d", "HingeJoint3D"),
 ];
 
@@ -365,7 +365,7 @@ pub(super) fn destination_fold(key: &str) -> Option<String> {
         return Some(fold.into());
     }
     if matches!(key, "camera_target_texture" | "camera_target_texture.target") { return Some("Fold_Camera".into()); }
-    if matches!(key, "collider_material_3d" | "collider_material_3d.path") { return component_fold("collider_3d"); }
+    if matches!(key, "collider_material_3d" | "collider_material_3d.path" | "collider_geometry_3d" | "collider_geometry_3d.shape") { return component_fold("collider_3d"); }
     if matches!(key, "ui_canvas.scale_mode" | "ui_canvas.reference_resolution" | "ui_canvas.match_width_or_height" | "ui_canvas.scale_factor") { return Some("Fold_CanvasScaler".into()); }
     key.parse::<PrefabFieldId>().ok()?.component_key().and_then(component_fold)
 }
@@ -379,6 +379,8 @@ pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
     if canvas_assets::is_field(key) { return canvas_assets::controls(key); }
     if let Some((_, control)) = AGENT_FIELDS.iter().find(|(field, _)| *field == key) { return vec![format!("{control}@{}", entity.to_bits())]; }
     if key == "collider_material_3d" { return vec!["Btn_Col3dMaterialPick".into()]; }
+    if matches!(key, "collider_geometry_3d" | "collider_geometry_3d.shape") { return vec!["Fold_P3Geometry".into(), "ColShapePickBtn".into()]; }
+    if let Some(ids) = crate::inspector_components::physics_3d::advanced::prefab_controls(key) { return ids; }
     if let Some((_, controls)) = PHYSICS_FIELDS.iter().find(|(field, _)| *field == key) {
         let mut result: Vec<String> = controls.iter().map(ToString::to_string).collect();
         if key.starts_with("fixed_joint_2d.") || key.starts_with("hinge_joint_2d.") {
@@ -434,7 +436,8 @@ pub(super) fn is_whole(key: &str) -> bool {
 }
 
 fn marks_control_directly(key: &str) -> bool {
-    PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
+    key == "collider_geometry_3d.shape" || crate::inspector_components::physics_3d::advanced::prefab_controls(key).is_some()
+        || PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
 }
 
 pub(super) fn supports_list_apply(key: &str) -> bool {
@@ -481,7 +484,7 @@ fn field_row(tree: &UiTree, control: UiNodeId, key: &str, header: bool) -> UiNod
 }
 
 const COMPONENT_HEADER_REVERTS: &[&str] = &["sprite.enabled", "spot_light.enabled", "tilemap.enabled", "tilemap_collider_2d.enabled",
-    "one_way_platform_2d.enabled", "line_renderer_2d.enabled", "particle_system_2d.collision"];
+    "one_way_platform_2d.enabled", "line_renderer_2d.enabled", "particle_system_2d.collision", "character_controller_3d.enabled"];
 
 fn header_field(key: &str) -> bool {
     matches!(key, "active" | "name" | "is_static" | "tag" | "layer") || row_toggle(key) || COMPONENT_HEADER_REVERTS.contains(&key)
@@ -497,6 +500,7 @@ pub(super) fn decorate_field(tree: &mut UiTree, app: &App, state: &EditorState, 
                 let height = tree.get(control).unwrap().style.height.unwrap_or(20.0);
                 strip(tree, control, &name, -2.0, height);
                 hits.push((name, key.into()));
+                if key == "collider_geometry_3d.shape" { break; }
             }
             if key == sprite_bindings::SOLVERS {
                 hits.extend(tree.iter().filter(|(_, item)| sprite_bindings::solver_control(&item.name)).map(|(_, item)| (item.name.clone(), key.into())));
@@ -701,10 +705,13 @@ fn decorate_origins(tree: &mut UiTree, app: &App, state: &EditorState, entity: E
     }).collect::<Vec<_>>();
     let controls = tree.iter().map(|(id, node)| (node.name.clone(), id)).collect::<std::collections::HashMap<_, _>>();
     let keys = FIELDS.iter().chain(PHYSICS_FIELDS).chain(authoring_2d::FIELDS).chain(sprite_bindings::FIELDS).map(|(key, _)| *key)
-        .chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str));
+        .chain(AGENT_FIELDS.iter().map(|(key, _)| *key)).chain(script_keys.iter().map(String::as_str))
+        .chain(me_scene::physics_3d_inspector::COMPONENTS.iter().flat_map(|component| component.fields.iter().map(|field| field.key)));
     let mut occupied = std::collections::HashSet::new();
     let has_canvas = app.world.get::<me_scene::UiCanvas>(entity).is_some();
+    let has_geometry = app.world.get::<me_physics::ColliderGeometry3D>(entity).is_some();
     for key in keys {
+        if key == "collider_geometry_3d.shape" && !has_geometry { continue; }
         if key.starts_with("canvas_scaler.") && has_canvas || key.starts_with("ui_canvas.") && !has_canvas { continue; }
         if entity == node.instance_root && me_scene::prefab_diff::ROOT_PLACEMENT_KEYS.contains(&key) { continue; }
         let Some(control) = field_controls(key, entity).iter().find_map(|name| controls.get(name).copied()) else { continue; };

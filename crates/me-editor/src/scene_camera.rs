@@ -401,6 +401,14 @@ pub(crate) fn pick_scene_mesh(app: &mut App, state: &EditorState, cursor: [f32; 
     pick_mesh_at(app, state, cursor, rect, renderer, true)
 }
 
+pub(crate) fn pick_scene_object(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>) -> Option<me_ecs::RayHit3> {
+    let mesh = pick_scene_mesh(app, state, cursor, rect, renderer).filter(|hit| EditorState::is_entity_active(app, hit.entity));
+    if !rect.width.is_finite() || !rect.height.is_finite() || rect.width < 1.0 || rect.height < 1.0 { return mesh; }
+    let ray = crate::gizmo_drag::scene_ray(state, cursor, rect);
+    let geometry = crate::inspector_components::physics_3d::projection::pick_geometry(app, state, ray, mesh.map_or(10000.0, |hit| hit.distance));
+    geometry.filter(|hit| mesh.is_none_or(|mesh| hit.distance < mesh.distance)).or(mesh)
+}
+
 fn pick_mesh_at(app: &mut App, state: &EditorState, cursor: [f32; 2], rect: me_ui::UiRect, renderer: Option<&me_render::SceneRenderer>, skip_locked: bool) -> Option<me_ecs::RayHit3> {
     // Orthographic Scene views draw the same meshes. Their empty AABB corners
     // must also pass through to objects behind them, including without a GPU.

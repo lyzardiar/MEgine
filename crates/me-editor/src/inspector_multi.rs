@@ -87,6 +87,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         if kind == Kind::UiMask { form.slider(tree, "Slider_MultiMaskCutoff", "Alpha Cutoff"); }
         form.properties(tree, kind);
     }
+    crate::inspector_components::physics_3d::advanced::build_controller(tree, app, state, content, width);
 }
 
 #[derive(Clone, Copy)]

@@ -102,11 +102,11 @@ pub(crate) fn enabled(app: &App, e: Entity, kind: Kind, id: &str) -> bool {
 }
 
 pub(super) fn pick(state: &mut EditorState, app: &mut App, id: &str) -> bool {
+    if p3::advanced::geometry::pick_shape(id, state, app) { return true; }
     let kind = match id {
         "P2KindFixed" | "P2KindDynamic" | "P2KindKinematic" => Kind::RigidBody2D,
         "P2ShapeBox" | "P2ShapeCircle" | "P2ShapeCapsule" | "P2ShapePolygon" | "P2ShapeEdge" | "P2DirectionX" | "P2DirectionY" => Kind::Collider2D,
         "RbKind_Dynamic" | "RbKind_Fixed" | "RbKind_Kinematic" => Kind::RigidBody,
-        "ColShape_Box" | "ColShape_Sphere" | "ColShape_Capsule" => Kind::Collider,
         _ if p3::DIRECTIONS.contains(&id) => Kind::Collider,
         _ => return false,
     };

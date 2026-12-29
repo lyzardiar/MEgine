@@ -177,6 +177,7 @@ pub(crate) fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState,
     if let Some(body) = body { build_body(tree, &form, parent, body); }
     if let Some(collider) = collider { build_collider(tree, &form, parent, entity, collider, body); }
     super::joints::build(tree, &form, parent, entity);
+    super::advanced::build_controller(tree, app, state, parent, width);
     if state.is_playing { telemetry(tree, &form, parent, entity); }
 }
 
@@ -230,9 +231,17 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         form.message(tree, panel, "Card_Phys3dInvalidLayer", &format!("SceneLayer {layer} exceeds 0..31, runtime clamps to Layer 31 (0x80000000)."), WARN);
         if form.editable(true) { form.button(tree, panel, "Btn_Phys3dClampLayer31", "Clamp Entity to Layer 31", true); }
     }
-    let kind = shape_kind(col.shape);
-    form.picker(tree, panel, "ColShapePickBtn", "Shape", ["Box", "Sphere", "Capsule"][kind], col.enabled, OpenMenu::ColliderShapePick);
-    match geometry_issue(form.app, entity, col) {
+    let kind = super::advanced::geometry::shape(form.app, entity).unwrap_or_else(|| shape_kind(col.shape));
+    let advanced = kind >= 3;
+    form.picker(tree, panel, "ColShapePickBtn", "Shape", super::advanced::geometry::SHAPES[kind].1, col.enabled, OpenMenu::ColliderShapePick);
+    if advanced {
+        super::advanced::geometry::build(tree, form, panel);
+        if col.enabled && EditorState::is_entity_active(form.app, entity)
+            && let Err(error) = me_physics::effective_collider_geometry_3d_result(&form.app.world, entity) {
+            form.message(tree, panel, "Card_Phys3dInvalidGeometry", &error.to_string(), pk::ERR);
+        }
+    }
+    match (!advanced).then(|| geometry_issue(form.app, entity, col)).flatten() {
         Some("InvalidColliderShape3D") => {
             form.message(tree, panel, "Card_Phys3dInvalidShape", "Invalid shape · correct highlighted dimensions (min 0.0001)", pk::ERR);
             if form.editable(col.enabled) { form.button(tree, panel, "Btn_Col3dResetShape", "Reset Shape Dimensions", true); }
@@ -243,7 +252,7 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
         }
         None => {}
     }
-    if let Some((axis, _, _)) = capsule(col.shape) {
+    if !advanced && let Some((axis, _, _)) = capsule(col.shape) {
         let row = form.row(tree, panel, "Seg_Col3dCapsuleAxis", "Direction", false);
         tree.get_mut(row).unwrap().name = "Seg_Col3dCapsuleAxis".into();
         for (i, id) in DIRECTIONS.into_iter().enumerate() {
@@ -252,7 +261,10 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
             tree.add_child(row, button);
         }
     }
-    for (field, title) in [(Field::Half, "Half Extents"), (Field::Radius, "Radius"), (Field::HalfHeight, "Segment Half Length"), (Field::Offset, "Offset")] { form.number(tree, panel, field, title); }
+    if !advanced {
+        for (field, title) in [(Field::Half, "Half Extents"), (Field::Radius, "Radius"), (Field::HalfHeight, "Segment Half Length")] { form.number(tree, panel, field, title); }
+    }
+    form.number(tree, panel, Field::Offset, "Offset");
     form.toggle(tree, panel, "ColTriggerToggle", "Is Trigger", col.is_sensor, col.enabled);
     if col.is_sensor { form.message(tree, panel, "Lbl_Col3dSensor", "Sensor · overlap TriggerEvent3D only (no contact impulse)", SENSOR); }
     form.picker(tree, panel, "Col3dMaskBtn", "Collision Mask", &mask_popover::summary(col.collision_mask), col.enabled, OpenMenu::Physics3dLayers);
@@ -273,6 +285,9 @@ fn build_collider(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: 
 }
 
 pub(super) fn geometry_issue(app: &App, entity: Entity, collider: &Collider3D) -> Option<&'static str> {
+    if super::advanced::geometry::has_any(app, &[entity]) {
+        return (collider.enabled && EditorState::is_entity_active(app, entity) && me_physics::effective_collider_geometry_3d_result(&app.world, entity).is_err()).then_some("InvalidColliderGeometry3D");
+    }
     let invalid = [Field::Half, Field::Radius, Field::HalfHeight].into_iter().any(|field| {
         field.read(&app.world, Some(entity)).is_some_and(|(values, _)| values[..field.ids().len()].iter().any(|&value| field.validate(value).is_err()))
     });

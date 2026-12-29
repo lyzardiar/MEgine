@@ -2,6 +2,7 @@
 
 mod archive;
 pub(crate) mod evidence;
+mod inspector_fixture;
 mod runtime;
 
 use crate::{compositor::EditorCompositor, state::{EditorState, GameAspect}};
@@ -15,6 +16,10 @@ use std::{fs, path::Path, sync::Arc};
 const SIDE: &str = "assets/physics-3d-events-layers/scenes/Main.mscene.ron.meta";
 
 pub(crate) fn run_if_requested(args: &[String]) -> Option<Result> {
+    if let Some(index) = args.iter().position(|arg| arg == "--export-physics-3d-inspector") {
+        return Some(args.get(index + 1).filter(|arg| !arg.starts_with("--")).ok_or_else(|| "Missing 3D physics Inspector fixture directory".into())
+            .and_then(|output| inspector_fixture::export(Path::new(output))));
+    }
     let index = args.iter().position(|arg| arg == "--verify-physics-3d")?;
     Some((|| {
         require(args.iter().any(|arg| arg == "--nographics"), || "3D physics verification requires --nographics".into())?;

@@ -164,7 +164,7 @@ fn remember(state: &mut EditorState) {
 }
 
 pub(super) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> bool {
-    if super::joints::begin(name, state, app) { return true; }
+    if super::advanced::begin(name, state, app) || super::joints::begin(name, state, app) { return true; }
     let Some((field, axis)) = Field::parse(name) else { return false; };
     let entity = if field == Field::Gravity { None } else { state.inspected_entity() };
     if state.is_playing || field == Field::Gravity && (state.active_modal != ActiveModal::ProjectSettings || state.settings_category != SettingsCategory::Physics) { return true; }
@@ -184,7 +184,7 @@ pub(super) fn begin_field(name: &str, state: &mut EditorState, app: &App) -> boo
     true
 }
 
-fn clear_focus(state: &mut EditorState) {
+pub(super) fn clear_focus(state: &mut EditorState) {
     state.focused_input = FocusedInput::None;
     state.numeric_field = None;
     state.canvas_replace_draft = false;
@@ -192,14 +192,14 @@ fn clear_focus(state: &mut EditorState) {
 }
 
 pub(crate) fn cancel_field(state: &mut EditorState) -> bool {
-    if super::joints::cancel_field(state) { return true; }
+    if super::advanced::cancel(state) || super::joints::cancel_field(state) { return true; }
     if state.physics_3d_ui.draft.take().is_none() { return false; }
     if state.numeric_field.as_deref().and_then(Field::parse).is_some() { clear_focus(state); }
     true
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App, keep_invalid: bool) -> bool {
-    if super::joints::commit_field(state, app, keep_invalid) { return true; }
+    if super::advanced::commit(state, app, keep_invalid) || super::joints::commit_field(state, app, keep_invalid) { return true; }
     if state.focused_input != FocusedInput::InspectorCanvas || state.numeric_field.as_deref().and_then(Field::parse).is_none() { return false; }
     remember(state);
     let Some(mut draft) = state.physics_3d_ui.draft.take() else { return false; };
@@ -236,7 +236,7 @@ pub(crate) fn capsule(shape: ColliderShape3D) -> Option<(usize, f32, f32)> {
     }
 }
 
-fn capsule_shape(axis: usize, half_height: f32, radius: f32) -> ColliderShape3D {
+pub(super) fn capsule_shape(axis: usize, half_height: f32, radius: f32) -> ColliderShape3D {
     match axis {
         0 => ColliderShape3D::CapsuleX { half_height, radius },
         1 => ColliderShape3D::CapsuleY { half_height, radius },
@@ -271,13 +271,14 @@ pub(crate) fn component_menu(state: &EditorState, app: &App, entity: Option<Enti
         } else { "Select an object" };
         item_ex(id, Some(ic::PACKAGE), title, hint, hint.is_empty(), false)
     }));
+    entries.push(crate::inspector_actions::multi_components::entry(state, app, super::advanced::ADD, ic::PACKAGE, crate::state::CompKind::CharacterController3D));
     submenu("comp-physics3d", Some(ic::PACKAGE), "Physics", entries)
 }
 pub(super) fn focusable(name: &str, settings: bool) -> bool {
     if let Some((field, _)) = Field::parse(name) { return settings == (field == Field::Gravity); }
     if name.starts_with("Btn_Phys3dFallback_") { return settings == name.ends_with("Input_Phys3dGravX"); }
     if settings { return PRESETS.iter().any(|(id, ..)| *id == name); }
-    if super::joints::focusable(name) { return true; }
+    if super::advanced::focusable(name) || super::joints::focusable(name) { return true; }
     matches!(name, "InspLayerBtn" | "Fold_RigidBody" | "Fold_Collider" | "Fold_Phys3dSurface" | "CompMenu_RigidBody" | "CompMenu_Collider"
         | "Chk_Rb3dEnabled" | "Chk_Col3dEnabled" | "RbKindPickBtn" | "ColShapePickBtn" | "Chk_Rb3dCcd" | "Chk_Rb3dAllowSleep" | "ColTriggerToggle" | "Col3dMaskBtn")
         || LOCKS.contains(&name) || DIRECTIONS.contains(&name) || name.starts_with("Btn_Col3d") || name.starts_with("Btn_Phys3d")
@@ -290,7 +291,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App) -> boo
             return true;
         }
     }
-    if super::joints::command(name, state, app) { return true; }
+    if super::advanced::geometry::pick_shape(name, state, app) || super::advanced::command(name, state, app) || super::joints::command(name, state, app) { return true; }
     if begin_field(name, state, app) { return true; }
     if let Some((_, _, gravity)) = PRESETS.iter().find(|(id, ..)| *id == name) {
         if settings(&app.world).gravity != *gravity { commit(state, app, "Set Physics 3D Gravity", SceneOp::SetPhysicsSettings3D(PhysicsSettings3D { gravity: *gravity })); }

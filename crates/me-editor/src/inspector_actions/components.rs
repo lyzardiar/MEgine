@@ -142,6 +142,9 @@ pub(crate) fn add(state: &mut EditorState, app: &mut App, entity: Entity, kind: 
 }
 
 pub(crate) fn remove_reason(state: &EditorState, app: &App, entity: Entity, kind: CompKind) -> &'static str {
+    if kind == CompKind::Collider && app.world.get::<me_physics::ColliderGeometry3D>(entity).is_some() { return "Remove Geometry Data first"; }
+    if matches!(kind, CompKind::RigidBody | CompKind::Collider) && app.world.get::<me_physics::CharacterController3D>(entity).is_some_and(|controller| controller.enabled)
+        && me_scene::physics_3d_inspector::CHARACTER_CONTROLLER_3D.available(&app.world, entity).is_ok() { return "Required by Character Controller"; }
     match kind {
         CompKind::MeshFilter => "Use Remove Mesh Filter + Mesh Renderer on the renderer",
         CompKind::MeshRenderer if app.world.get::<me_render::SkinnedMesh3D>(entity).is_some() => "Skinned Mesh requires a renderer",

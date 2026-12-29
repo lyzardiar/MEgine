@@ -47,6 +47,7 @@ pub(crate) enum Value {
     Camera(Camera3D),
     Body3D(RigidBody3D),
     Collider3D(Collider3D),
+    CharacterController3D(me_physics::CharacterController3D),
     Body2D(RigidBody2D),
     Collider2D(Collider2D),
     AudioSource(Box<SerializedAudioSource>),
@@ -100,6 +101,7 @@ impl Value {
             Kind::Camera => Self::Camera(*world.get(e)?),
             Kind::RigidBody => Self::Body3D(*world.get(e)?),
             Kind::Collider => Self::Collider3D(*world.get(e)?),
+            Kind::CharacterController3D => Self::CharacterController3D(*world.get(e)?),
             Kind::RigidBody2D => Self::Body2D(*world.get(e)?),
             Kind::Collider2D => Self::Collider2D(world.get::<Collider2D>(e)?.clone()),
             Kind::AudioSource => Self::AudioSource(Box::new(audio::actions::authored_source(app, e)?)),
@@ -142,6 +144,7 @@ impl Value {
             Kind::Camera => Self::Camera(Camera3D { active: false, ..Default::default() }),
             Kind::RigidBody => Self::Body3D(Default::default()),
             Kind::Collider => Self::Collider3D(Default::default()),
+            Kind::CharacterController3D => Self::CharacterController3D(Default::default()),
             Kind::RigidBody2D => Self::Body2D(Default::default()),
             Kind::Collider2D => Self::Collider2D(Default::default()),
             Kind::AudioSource => Self::AudioSource(Box::default()),
@@ -205,6 +208,7 @@ impl Value {
             Self::Camera(v) => Edit::Camera(Some(v)),
             Self::Body3D(body) => return SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: Some(body) },
             Self::Collider3D(collider) => return SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: Some(collider) },
+            Self::CharacterController3D(controller) => return SceneOp::SetCharacterController3D { entity_bits: e.to_bits(), controller: Some(controller) },
             Self::Body2D(body) => Edit::RigidBody2D(Some(body)),
             Self::Collider2D(collider) => Edit::Collider2D(Some(collider)),
             Self::AudioSource(value) => return SceneOp::SetAudioSource { entity_bits: e.to_bits(), value: Some(*value) },
@@ -222,7 +226,7 @@ fn requires_rect(kind: Kind) -> bool {
 
 pub(crate) fn supports(kind: Kind) -> bool {
     if matches!(kind, Kind::Standard(_)) { return true; }
-    requires_rect(kind) || matches!(kind, Kind::Transform | Kind::Sprite | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
+    requires_rect(kind) || matches!(kind, Kind::Transform | Kind::Sprite | Kind::MeshFilter | Kind::MeshRenderer | Kind::Material | Kind::DirectionalLight | Kind::PointLight | Kind::SpotLight | Kind::Camera | Kind::RigidBody | Kind::Collider | Kind::CharacterController3D | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener | Kind::Timeline | Kind::Animator)
 }
 
 pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
@@ -247,6 +251,7 @@ pub(crate) fn exists(app: &App, e: Entity, kind: Kind) -> bool {
         Kind::Camera => app.world.get::<Camera3D>(e).is_some(),
         Kind::RigidBody => app.world.get::<RigidBody3D>(e).is_some(),
         Kind::Collider => app.world.get::<Collider3D>(e).is_some(),
+        Kind::CharacterController3D => app.world.get::<me_physics::CharacterController3D>(e).is_some(),
         Kind::RigidBody2D => app.world.get::<RigidBody2D>(e).is_some(),
         Kind::Collider2D => app.world.get::<Collider2D>(e).is_some(),
         Kind::AudioSource => app.world.get::<me_audio::AudioSource>(e).is_some(),
@@ -267,7 +272,7 @@ pub(crate) fn editable(state: &EditorState, e: Entity, kind: Kind) -> bool {
     if state.locked_entities.contains(&e.to_bits()) { return false; }
     if !state.is_playing && !state.is_paused { return true; }
     if kind == Kind::AspectRatioFitter { return !state.is_paused && state.inspected_entities() == [e]; }
-    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
+    !requires_rect(kind) && !matches!(kind, Kind::Standard(_) | Kind::Sprite | Kind::RigidBody | Kind::Collider | Kind::CharacterController3D | Kind::RigidBody2D | Kind::Collider2D | Kind::AudioSource | Kind::AudioListener)
 }
 
 pub(crate) fn can_paste_new(state: &EditorState, app: &App) -> bool {
@@ -296,6 +301,7 @@ pub(crate) fn kind_for_add(id: &str) -> Option<Kind> {
         "AddComp_Light" | "light" | "point_light" => Kind::PointLight,
         "AddComp_SpotLight" | "spot_light" => Kind::SpotLight,
         "AddComp_RigidBody" | "rigidbody" | "rigidbody_static" => Kind::RigidBody,
+        crate::inspector_components::physics_3d::advanced::ADD => Kind::CharacterController3D,
         "AddComp_BoxCollider3D" | "AddComp_SphereCollider3D" | "AddComp_CapsuleCollider3D" | "collider_box" | "collider_sphere" | "collider_capsule" => Kind::Collider,
         "P2AddBody" => Kind::RigidBody2D,
         "P2AddBox" | "P2AddCircle" | "P2AddCapsule" | "P2AddPolygon" | "P2AddEdge" => Kind::Collider2D,
@@ -422,6 +428,7 @@ fn remove_op(e: Entity, kind: Kind) -> Option<SceneOp> {
         Kind::Camera => return Some(SceneOp::RemoveCamera3D { entity_bits: e.to_bits() }),
         Kind::RigidBody => return Some(SceneOp::SetRigidBody3D { entity_bits: e.to_bits(), body: None }),
         Kind::Collider => return Some(SceneOp::SetCollider3D { entity_bits: e.to_bits(), collider: None }),
+        Kind::CharacterController3D => return Some(SceneOp::SetCharacterController3D { entity_bits: e.to_bits(), controller: None }),
         Kind::RigidBody2D => Edit::RigidBody2D(None),
         Kind::Collider2D => Edit::Collider2D(None),
         Kind::AudioSource => return Some(SceneOp::SetAudioSource { entity_bits: e.to_bits(), value: None }),

@@ -15,7 +15,9 @@ fn fixture(app: &mut App) -> me_ecs::Entity {
     )).id()
 }
 
-pub(crate) fn layout(app: &App, state: &EditorState, settings: bool) -> UiTree {
+pub(crate) fn layout(app: &App, state: &EditorState, settings: bool) -> UiTree { layout_at(app, state, settings, 200.0) }
+
+pub(crate) fn layout_at(app: &App, state: &EditorState, settings: bool, width: f32) -> UiTree {
     let mut tree = UiTree::new();
     let root = tree.spawn("Physics3dVerificationRoot", WidgetKind::Panel, UiStyle { width: Some(880.0), height: Some(640.0), ..Default::default() });
     if settings {
@@ -26,9 +28,9 @@ pub(crate) fn layout(app: &App, state: &EditorState, settings: bool) -> UiTree {
         tree.add_child(pane, content);
         tree.add_child(root, pane);
     } else {
-        let inspector = crate::inspector_panel::build_inspector(&mut tree, app, state, 200.0, 640.0);
+        let inspector = crate::inspector_panel::build_inspector(&mut tree, app, state, width, 640.0);
         let style = tree.get(inspector).unwrap().style;
-        tree.set_style(inspector, UiStyle { absolute_pos: Some([680.0, 0.0]), ..style });
+        tree.set_style(inspector, UiStyle { absolute_pos: Some([880.0 - width, 0.0]), ..style });
         tree.add_child(root, inspector);
     }
     tree.set_root(root);

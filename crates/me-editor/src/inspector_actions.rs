@@ -60,6 +60,7 @@ pub fn comp_from_trigger(name: &str) -> Option<CompKind> {
         "CompMenu_Camera" | "Fold_Camera" => Some(CompKind::Camera),
         "CompMenu_RigidBody" | "Fold_RigidBody" => Some(CompKind::RigidBody),
         "CompMenu_Collider" | "Fold_Collider" => Some(CompKind::Collider),
+        crate::inspector_components::physics_3d::advanced::MENU | crate::inspector_components::physics_3d::advanced::FOLD => Some(CompKind::CharacterController3D),
         "P2BodyMenu" | "P2FoldBody" => Some(CompKind::RigidBody2D),
         "P2ColliderMenu" | "P2FoldCollider" => Some(CompKind::Collider2D),
         "CompMenu_AudioSrc" | "Fold_Audio" => Some(CompKind::AudioSource),

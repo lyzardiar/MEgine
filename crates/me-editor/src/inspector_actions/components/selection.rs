@@ -16,6 +16,7 @@ pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: 
         if state.locked_entities.contains(&e.to_bits()) { return "Object is locked"; }
         if app.world.get::<LocalTransform>(e).is_none() { return "Select a GameObject"; }
         if exists(app, e, kind) { continue; }
+        if kind == Kind::CharacterController3D && let Err(reason) = me_scene::physics_3d_inspector::CHARACTER_CONTROLLER_3D.can_add(&app.world, e) { return reason; }
         if kind == Kind::Camera && app.world.get::<me_render::VirtualCamera2D>(e).is_some() { return "Use a separate object for a Camera"; }
         if matches!(kind, Kind::GraphicEffect(_)) && let Some(reason) = crate::inspector_graphic_effects::host_reason(&app.world, Some(e)) { return reason; }
         if kind == Kind::ContentSizeFitter {
@@ -58,7 +59,7 @@ pub(crate) fn replace_reason(state: &EditorState, app: &App, kind: Kind) -> &'st
 pub(crate) fn remove_reason(state: &EditorState, app: &App, kind: Kind) -> &'static str {
     for &e in state.inspected_entities() {
         match kind {
-            Kind::MeshFilter | Kind::MeshRenderer => {
+            Kind::MeshFilter | Kind::MeshRenderer | Kind::RigidBody | Kind::Collider => {
                 let reason = super::super::components::remove_reason(state, app, e, kind);
                 if !reason.is_empty() { return reason; }
             }
@@ -100,6 +101,7 @@ pub(super) fn expand(state: &mut EditorState, kind: Kind) {
         Kind::Camera => state.fold_camera = false,
         Kind::RigidBody => state.fold_rigidbody = false,
         Kind::Collider => state.fold_collider = false,
+        Kind::CharacterController3D => { state.canvas_fields_folded.remove(crate::inspector_components::physics_3d::advanced::FOLD); }
         Kind::RigidBody2D => { state.canvas_fields_folded.remove("P2FoldBody"); }
         Kind::Collider2D => { state.canvas_fields_folded.remove("P2FoldCollider"); }
         Kind::AudioSource => state.fold_audio = false,
@@ -256,7 +258,7 @@ fn toggle(flag: &Flag, state: &mut EditorState, app: &mut App) {
 
 pub(crate) fn multi_command(id: &str, state: &mut EditorState, app: &mut App) -> bool {
     if (id.starts_with("Add2D_") || id.starts_with("AddComp_") || id.starts_with("P2Add")) && let Some(kind) = kind_for_add(id)
-        && (id.starts_with("Add2D_") || matches!(kind, Kind::Standard(_) | Kind::CanvasControl(_)) || targets(state).len() > 1) {
+        && (id.starts_with("Add2D_") || matches!(kind, Kind::Standard(_) | Kind::CanvasControl(_) | Kind::CharacterController3D) || targets(state).len() > 1) {
         let entities = targets(state).to_vec();
         state.close_menus();
         add(state, app, entities, id);

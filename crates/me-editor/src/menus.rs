@@ -20,7 +20,7 @@ use crate::workspace::{find_rect, TITLE_H};
 use me_app::App;
 use crate::state::audio;
 use me_ecs::ParentEntity;
-use me_physics::{BodyKind, Collider3D, RigidBody3D};
+use me_physics::{BodyKind, RigidBody3D};
 use me_render::{ExtractedScene, MeshRenderer, ShadowCastingMode};
 use me_scene::TransactionLog;
 use crate::inspector_actions::header;
@@ -481,15 +481,7 @@ fn attach_local_popover(
         }
         OpenMenu::ColliderShapePick => {
             let editable = crate::inspector_actions::components::menu_blocked(state, app).is_empty();
-            let cur = header::common(state, app, |app, e| app.world.get::<Collider3D>(e).map(|c| crate::inspector_components::physics_3d::shape_kind(c.shape))).flatten();
-            (
-                "ColShapePickBtn",
-                vec![
-                    item_ex("ColShape_Box", Some(ic::BOX), "Box Collider", "", editable, cur == Some(0)),
-                    item_ex("ColShape_Sphere", Some(ic::CIRCLE), "Sphere Collider", "", editable, cur == Some(1)),
-                    item_ex("ColShape_Capsule", Some(ic::SHAPES), "Capsule Collider", "", editable, cur == Some(2)),
-                ],
-            )
+            ("ColShapePickBtn", crate::inspector_components::physics_3d::advanced::geometry::shape_entries(state, app, editable))
         }
         OpenMenu::AudioClipPick => return,
         OpenMenu::AudioBusPick => ("AudioBusPickBtn", audio::Bus::ALL.into_iter().map(|bus| {

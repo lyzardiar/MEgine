@@ -95,6 +95,7 @@ mod body_mass_properties_2d_tests;
 pub mod transaction;
 pub mod physics_material_2d;
 pub mod physics_material_3d;
+pub mod physics_3d_inspector;
 pub mod tilemap_physics;
 #[cfg(feature = "devtools-probes")]
 pub mod rigidbody_2d_interpolation_probe;

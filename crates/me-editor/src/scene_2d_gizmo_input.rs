@@ -204,9 +204,8 @@ impl EditorInputController {
                 state.pick_entity(app, Some(entity), FocusPanel::Scene, extend && ctrl, extend && shift);
                 return;
             }
-            let picked = crate::scene_camera::pick_scene_mesh(app, state, self.cursor_px, rect, renderer)
+            let picked = crate::scene_camera::pick_scene_object(app, state, self.cursor_px, rect, renderer)
                 .map(|hit| hit.entity)
-                .filter(|&e| EditorState::is_entity_active(app, e))
                 .or_else(|| mask.map(|pick| pick.entity));
             state.pick_entity(app, picked, FocusPanel::Scene, extend && ctrl, extend && shift);
         }

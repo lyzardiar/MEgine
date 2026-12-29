@@ -52,6 +52,7 @@ const SECTIONS: &[(CompKind, &str, &str)] = &[
     ),
     (CompKind::RigidBody, "Fold_RigidBody", "InspRbBody"),
     (CompKind::Collider, "Fold_Collider", "InspColBody"),
+    (CompKind::CharacterController3D, crate::inspector_components::physics_3d::advanced::FOLD, crate::inspector_components::physics_3d::advanced::BODY),
     (CompKind::Timeline, "Fold_Timeline", "InspTlBody"),
     (CompKind::Animator, "Fold_Animator", "InspAnimBody"),
     (CompKind::AudioSource, "Fold_Audio", "InspAudioBody"),
@@ -89,9 +90,7 @@ fn defaults() -> Vec<usize> {
 
 fn decode(text: &str) -> Option<Vec<usize>> {
     let keys: Vec<String> = ron::from_str(text).ok()?;
-    if keys.len() != SECTIONS.len() {
-        return None;
-    }
+    if keys.len() != SECTIONS.len() && keys.len() + 1 != SECTIONS.len() { return None; }
     let mut order = Vec::with_capacity(keys.len());
     for id in keys {
         let key = SECTIONS.iter().position(|s| s.1 == id)?;
@@ -99,6 +98,12 @@ fn decode(text: &str) -> Option<Vec<usize>> {
             return None;
         }
         order.push(key);
+    }
+    if order.len() != SECTIONS.len() {
+        let controller = SECTIONS.iter().position(|(kind, ..)| *kind == CompKind::CharacterController3D)?;
+        if order.contains(&controller) { return None; }
+        let collider = order.iter().position(|i| SECTIONS[*i].0 == CompKind::Collider)?;
+        order.insert(collider + 1, controller);
     }
     Some(order)
 }
