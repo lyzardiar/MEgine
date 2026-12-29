@@ -139,7 +139,7 @@ fn legacy(run: &mut Replay<'_>) -> Result {
 }
 
 fn malformed(run: &mut Replay<'_>, archive: &[u8]) -> Result {
-    for (label, bytes) in [("unknown", b"MSCENE99".as_slice()), ("truncated", &archive[..archive.len().min(16)])] {
+    for (label, bytes) in [("unknown", b"MSCENEXX".as_slice()), ("truncated", &archive[..archive.len().min(16)])] {
         let malformed = run.root.join("assets").join(format!("ec08-{label}.mscene.bin"));
         fs::write(&malformed, bytes).map_err(message)?;
         let actual = load_scene_bin(&malformed);

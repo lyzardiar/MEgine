@@ -238,7 +238,7 @@ fn mscene97_imports_authored_physics_shader_and_particle_modules() {
     assert!(matches!(me_scene::format::decode_scene_bin(original), Err(SceneFormatError::UnsupportedVersion(97))));
 
     let bytes = encode_scene_bin(&upgraded).unwrap();
-    assert!(bytes.starts_with(b"MSCENE98"));
+    assert!(bytes.starts_with(SCENE_BIN_MAGIC));
     assert_eq!(me_scene::format::decode_scene_bin(&bytes).unwrap(), scene);
     assert!(read_binary_scene_preview(&bytes, 1, || false).unwrap()[0].unsupported_mesh_components);
 

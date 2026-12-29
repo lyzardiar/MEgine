@@ -21,7 +21,7 @@ fn frame(atlas: AssetGuid, slice: u32) -> TrackValue2D {
 
 fn state(name: &str, clip: Option<ClipRef>) -> AnimatorStateNode {
     AnimatorStateNode { name: name.into(), motion: String::new(), motion_2d: clip, blend_tree_1d: None, blend_tree_2d_directional: None,
-        speed: 1.0, duration: 1.0, looping: true, position: [0.0; 2], bob_amp: 0.0, spin_deg: 0.0 }
+        ..AnimatorStateNode::empty(String::new(), [0.0; 2]) }
 }
 
 fn graph(base: Vec<AnimatorStateNode>, overlay: Vec<AnimatorStateNode>, weight: f32) -> AnimatorController {

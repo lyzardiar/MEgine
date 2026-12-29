@@ -18,6 +18,12 @@ archived_scene!(NavEntityV62, NavSceneV62, UiImageBeforeGradient, SerializedAudi
     navmesh_surface_3d: Option<crate::SerializedNavMeshSurface3D>,
     nav_agent_3d: Option<crate::SerializedNavAgent3D>);
 
+macro_rules! take_legacy_entity_field {
+    ($entity:ident, animator_controller) => { $entity.animator_controller.take().map(Into::into) };
+    ($entity:ident, $field:ident) => { std::mem::take(&mut $entity.$field) };
+}
+pub(super) use take_legacy_entity_field;
+
 macro_rules! decode_scene_layout {
     ($payload:expr, $version:literal, $archived:ty, $scene:ty $(, $field:ident)+) => {
         if let Ok(root) = rkyv::access::<$archived, rkyv::rancor::Error>($payload) {
@@ -27,7 +33,7 @@ macro_rules! decode_scene_layout {
                     schema_version: row.schema_version, name: row.name, physics_2d: row.physics_2d, physics_3d: row.physics_3d,
                     audio_startup_snapshot: row.audio_startup_snapshot,
                     entities: row.entities.into_iter().map(|mut entity| {
-                        $(let $field = std::mem::take(&mut entity.$field);)+
+                        $(let $field = $crate::format::legacy::v62::take_legacy_entity_field!(entity, $field);)+
                         EntityRecord { $($field,)+ ..entity.into() }
                     }).collect(),
                 });

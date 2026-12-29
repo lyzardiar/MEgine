@@ -2,6 +2,7 @@
 
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v73::archive_scene;
+use super::animator::SerializedAnimatorControllerV98;
 use crate::format::*;
 use crate::mesh_textures::MeshTextureRefsV93;
 
@@ -15,7 +16,7 @@ macro_rules! decode_scene_layout_v93 {
                     audio_startup_snapshot: row.audio_startup_snapshot,
                     entities: row.entities.into_iter().map(|mut entity| {
                         let mesh_textures = std::mem::take(&mut entity.mesh_textures).map(Into::into);
-                        $(let $field = std::mem::take(&mut entity.$field);)+
+                        $(let $field = $crate::format::legacy::v62::take_legacy_entity_field!(entity, $field);)+
                         EntityRecord { mesh_textures, $($field,)+ ..entity.into() }
                     }).collect(),
                 });
@@ -34,7 +35,7 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     navmesh_link_3d: Option<crate::NavMeshLink3D>,
     one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayer>,
-    animator_controller: Option<SerializedAnimatorController>,
+    animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
     prefab_audio_tracked: bool,

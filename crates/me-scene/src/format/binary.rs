@@ -11,7 +11,7 @@ pub mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE98";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE99";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;
@@ -107,6 +107,7 @@ fn binary_decoder_rejects_legacy_versions() {
         (b"MSCENE95".as_slice(), 95),
         (b"MSCENE96".as_slice(), 96),
         (b"MSCENE97".as_slice(), 97),
+        (b"MSCENE98".as_slice(), 98),
     ] {
         assert!(matches!(
             decode_scene_bin(bytes),

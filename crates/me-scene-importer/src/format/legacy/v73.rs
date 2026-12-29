@@ -2,6 +2,7 @@
 use super::CameraFollowV72;
 use super::particle_v72::{LimitParticle, ParticleV72, TrailLimitParticle, TrailParticle};
 use super::sprite_renderer::{LegacySpriteRenderer, SpriteRendererV74};
+use super::animator::SerializedAnimatorControllerV98;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v91::{ImageV91, TextV91};
@@ -127,7 +128,7 @@ archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedC
 archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV81, SceneV81,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>);
 
 pub(in crate::format) fn decode_bin_v81(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -140,7 +141,7 @@ pub(in crate::format) fn decode_bin_v81(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV82, SceneV82,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
 
 pub(in crate::format) fn decode_bin_v82(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -153,7 +154,7 @@ pub(in crate::format) fn decode_bin_v82(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(@graphics [ImageV91] [super::v33::TextV83] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV83, SceneV83,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
 
 pub(in crate::format) fn decode_bin_v83(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -166,7 +167,7 @@ pub(in crate::format) fn decode_bin_v83(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(@graphics [ImageV91] [super::v33::TextV85] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV84, SceneV84,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
 
 pub(in crate::format) fn decode_bin_v84(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -179,7 +180,7 @@ pub(in crate::format) fn decode_bin_v84(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(@controls [super::input_field_v84::InputFieldV86] [ImageV91] [super::v33::TextV85] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV85, SceneV85,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
 
 pub(in crate::format) fn decode_bin_v85(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -192,7 +193,7 @@ pub(in crate::format) fn decode_bin_v85(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(@controls [super::input_field_v84::InputFieldV86] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV86, SceneV86,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
 
 pub(in crate::format) fn decode_bin_v86(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -205,7 +206,7 @@ pub(in crate::format) fn decode_bin_v86(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV87, SceneV87,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>);
 
 pub(in crate::format) fn decode_bin_v87(payload: &[u8]) -> Result<SceneAsset, SceneFormatError> {
@@ -218,7 +219,7 @@ pub(in crate::format) fn decode_bin_v87(payload: &[u8]) -> Result<SceneAsset, Sc
 archive_scene!(@controls [super::input_field_v84::InputFieldV92] [ImageV91] [TextV91] SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D, [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
     [spot_light: Option<me_render::SpotLight>,], EntityV88, SceneV88,
     buoyancy_effector_2d: Option<BuoyancyEffector2D>, navmesh_link_3d: Option<crate::NavMeshLink3D>, one_way_platform_2d: Option<OneWayPlatform2D>,
-    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorController>,
+    timeline_player: Option<SerializedTimelinePlayer>, animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>, static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>, prefab_audio_tracked: bool);
 
 crate::format::binary::preview::preview_reader!(preview_v88, ArchivedSceneV88, 88, ImageV91, row =>
@@ -412,7 +413,7 @@ fn v82_frozen_graphics_migrate_with_zero_raycast_padding_and_keep_static_source(
 fn v81_retains_spot_and_collider_material_without_guessing_a_static_source() {
     let old = SceneV81 { schema_version: 81, entities: vec![EntityV81 {
         stable_id: 112, spot_light: Some(Default::default()), collider_material_3d: Some(Default::default()),
-        animator_controller: Some(SerializedAnimatorController::from(&me_anim::AnimatorController::default())),
+        animator_controller: Some(SerializedAnimatorController::from(&me_anim::AnimatorController::default()).try_into().unwrap()),
         timeline_player: Some(SerializedTimelinePlayer { duration: 2.0, looping: true, curve_mode: Default::default(),
             translation_keys: vec![(0.25, [1.0; 3])], rotation_keys: vec![], scale_keys: vec![] }),
         mesh: Some(SerializedMeshRenderer::from(&MeshRenderer { mesh_id: 11, ..Default::default() })), ..Default::default()

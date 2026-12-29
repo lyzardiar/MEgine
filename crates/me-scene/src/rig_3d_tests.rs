@@ -40,7 +40,7 @@ fn rig_3d_unloaded_bindings_round_trip_through_scene_and_play_snapshots() {
     TransactionLog::default().apply(&mut world, batch(vec![set(entity, Some(rig.clone()))])).unwrap();
     let scene = capture_scene_document(&mut world, "Rig");
     let bytes = encode_scene_bin(&scene).unwrap();
-    assert_eq!(&bytes[..8], b"MSCENE98");
+    assert_eq!(&bytes[..8], crate::format::SCENE_BIN_MAGIC);
     let binary = decode_scene_bin(&bytes).unwrap();
     let play = PlayWorldSnapshot::capture(&mut world, "Rig");
     let play_scene = play.to_scene_asset();

@@ -32,6 +32,7 @@ pub fn normalize_current_scene_with_diagnostics(
         }
     }
     super::validate_line_renderers(&scene.entities)?;
+    super::legacy_animation::validate_motions(&scene.entities)?;
     for record in &mut scene.entities {
         if let (Some(mesh), Some(refs)) = (&mut record.mesh, &record.mesh_textures) {
             refs.clear_serialized_layers(mesh);
@@ -69,6 +70,7 @@ pub fn scene_for_save(scene: &SceneAsset) -> Result<Cow<'_, SceneAsset>, SceneFo
         return Err(err);
     }
     super::validate_line_renderers(&scene.entities)?;
+    super::legacy_animation::validate_motions(&scene.entities)?;
     tilemap::validate_grid_sizes_for_save(&scene.entities)?;
     let normalize = scene.entities.iter().any(|record| record.rect_transform.is_some_and(RectTransform::rotation_needs_normalization)
         || record.sprite.as_ref().is_some_and(|sprite| sprite.adaptive_threshold.to_bits() != sprite.effective_adaptive_threshold().to_bits())

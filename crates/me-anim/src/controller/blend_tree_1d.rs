@@ -3,15 +3,15 @@ use serde::{Deserialize, Serialize};
 use std::fmt;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub struct BlendTree1D {
+pub struct BlendTree1D<C = ClipRef> {
     pub parameter: String,
-    pub children: Vec<BlendTreeChild1D>,
+    pub children: Vec<BlendTreeChild1D<C>>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub struct BlendTreeChild1D {
+pub struct BlendTreeChild1D<C = ClipRef> {
     pub threshold: f32,
-    pub clip: ClipRef,
+    pub clip: C,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -55,23 +55,41 @@ impl BlendTreeWeights1D {
 }
 
 impl BlendTree1D {
-    fn validate_rows(&self, parameters: &[AnimatorParam]) -> Result<f32, BlendTreeError1D> {
-        let mut matches = parameters.iter().filter(|param| param.name == self.parameter);
-        let default = match matches.next().map(|param| &param.value) {
-            Some(AnimatorParamValue::Float(value)) if value.is_finite() && !self.parameter.is_empty() && matches.next().is_none() => *value,
-            _ => return Err(BlendTreeError1D::Parameter),
-        };
+    /// Validate stored order and return the authored Float default. Asset resolution is host-owned.
+    pub fn validate(&self, parameters: &[AnimatorParam]) -> Result<f32, BlendTreeError1D> {
+        self.validate_clips(parameters, clip_ref_is_empty)
+    }
+
+    /// Validate and sort an author draft atomically. Returns the old row indices in new order.
+    /// A rejected draft is left intact, and errors reference its original row indices.
+    pub fn canonicalize(&mut self, parameters: &[AnimatorParam]) -> Result<Vec<usize>, BlendTreeError1D> {
+        self.canonicalize_clips(parameters, clip_ref_is_empty)
+    }
+}
+
+pub(super) fn clip_ref_is_empty(clip: &ClipRef) -> bool { clip.guid.is_zero() && clip.path.trim().is_empty() }
+
+pub(super) fn finite_float_parameter(parameters: &[AnimatorParam], name: &str) -> Option<f32> {
+    let mut matches = parameters.iter().filter(|param| param.name == name);
+    match matches.next().map(|param| &param.value) {
+        Some(AnimatorParamValue::Float(value)) if value.is_finite() && !name.is_empty() && matches.next().is_none() => Some(*value),
+        _ => None,
+    }
+}
+
+impl<C> BlendTree1D<C> {
+    fn validate_rows(&self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Result<f32, BlendTreeError1D> {
+        let default = finite_float_parameter(parameters, &self.parameter).ok_or(BlendTreeError1D::Parameter)?;
         if self.children.len() < 2 { return Err(BlendTreeError1D::TooFewChildren); }
         for (row, child) in self.children.iter().enumerate() {
             if !child.threshold.is_finite() { return Err(BlendTreeError1D::NonFiniteThreshold(row)); }
-            if child.clip.guid.is_zero() && child.clip.path.trim().is_empty() { return Err(BlendTreeError1D::EmptyClip(row)); }
+            if clip_is_empty(&child.clip) { return Err(BlendTreeError1D::EmptyClip(row)); }
         }
         Ok(default)
     }
 
-    /// Validate stored order and return the authored Float default. Asset resolution is host-owned.
-    pub fn validate(&self, parameters: &[AnimatorParam]) -> Result<f32, BlendTreeError1D> {
-        let default = self.validate_rows(parameters)?;
+    pub(super) fn validate_clips(&self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Result<f32, BlendTreeError1D> {
+        let default = self.validate_rows(parameters, clip_is_empty)?;
         for (row, pair) in self.children.windows(2).enumerate() {
             if pair[0].threshold == pair[1].threshold { return Err(BlendTreeError1D::DuplicateThreshold(row + 1)); }
             if pair[0].threshold > pair[1].threshold { return Err(BlendTreeError1D::UnsortedThreshold(row + 1)); }
@@ -79,10 +97,8 @@ impl BlendTree1D {
         Ok(default)
     }
 
-    /// Validate and sort an author draft atomically. Returns the old row indices in new order.
-    /// A rejected draft is left intact, and errors reference its original row indices.
-    pub fn canonicalize(&mut self, parameters: &[AnimatorParam]) -> Result<Vec<usize>, BlendTreeError1D> {
-        self.validate_rows(parameters)?;
+    pub(super) fn canonicalize_clips(&mut self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Result<Vec<usize>, BlendTreeError1D> where C: Clone {
+        self.validate_rows(parameters, clip_is_empty)?;
         let mut order: Vec<_> = (0..self.children.len()).collect();
         order.sort_by(|&a, &b| self.children[a].threshold.partial_cmp(&self.children[b].threshold).unwrap());
         for pair in order.windows(2) {

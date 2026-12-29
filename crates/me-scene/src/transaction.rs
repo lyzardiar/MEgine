@@ -762,6 +762,9 @@ fn apply_single_op(
             if previous.map(SerializedAnimatorController::from).as_ref() == controller.as_deref() {
                 return Ok(InverseOp::Noop);
             }
+            if let Some(controller) = controller {
+                controller.validate_motion_3d().map_err(|reason| TxError::InvalidAnimatorMotion(*entity_bits, reason))?;
+            }
             let inverse = InverseOp::RestoreAnimatorController(entity, previous.cloned().map(Box::new));
             restore_legacy_component(world, entity, controller.as_deref().map(SerializedAnimatorController::resolve));
             crate::skinning_3d::invalidate_skinning_instance(world, entity);

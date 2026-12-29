@@ -69,7 +69,7 @@ fn edge_archive_migrates_mscene61_five_shapes() {
     for bytes in [&bytes[..8], &bytes[..bytes.len() / 2], &resaved[..8], &resaved[..resaved.len() / 2]] {
         assert!(matches!(decode_scene_bin(bytes), Err(SceneFormatError::Binary(_))));
     }
-    bytes[..8].copy_from_slice(b"MSCENE99");
+    bytes[..8].copy_from_slice(b"MSCENEXX");
     assert!(matches!(decode_scene_bin(&bytes), Err(SceneFormatError::Binary(reason)) if reason.contains("unknown MSCENE")));
 
     let mut app = App::new();

@@ -1,7 +1,7 @@
-//! Static binary scene preview supporting current (`MSCENE98`) and legacy (`MSCENE88`–`MSCENE97`) archives.
+//! Static binary scene preview supporting current (`MSCENE99`) and legacy (`MSCENE88`–`MSCENE98`) archives.
 
 pub use me_scene::format::binary::preview::{BinaryPreviewNode, read_layout, read_option};
-use crate::format::binary::SCENE_BIN_MAGIC_V97;
+use crate::format::binary::{SCENE_BIN_MAGIC_V97, SCENE_BIN_MAGIC_V98};
 use me_scene::format::{SCENE_BIN_MAGIC, SceneFormatError};
 
 const MAX_BYTES: usize = 512 * 1024;
@@ -17,7 +17,7 @@ const SCENE_BIN_MAGIC_V88: &[u8; 8] = b"MSCENE88";
 
 type Reader = fn(&[u8], usize, &dyn Fn() -> bool) -> Result<Vec<BinaryPreviewNode>, SceneFormatError>;
 
-/// Decode bounded preview fields from current (`MSCENE98`) or legacy (`MSCENE88`–`MSCENE97`) archives.
+/// Decode bounded preview fields from current (`MSCENE99`) or legacy (`MSCENE88`–`MSCENE98`) archives.
 pub fn read_binary_scene_preview(
     bytes: &[u8],
     max_entities: usize,
@@ -37,6 +37,7 @@ pub fn read_binary_scene_preview(
         );
     }
     let read: Reader = match magic {
+        m if m == SCENE_BIN_MAGIC_V98 => crate::format::preview_v98,
         m if m == SCENE_BIN_MAGIC_V97 => crate::format::preview_v97,
         m if m == SCENE_BIN_MAGIC_V96 => crate::format::preview_v96,
         m if m == SCENE_BIN_MAGIC_V95 => crate::format::preview_v95,

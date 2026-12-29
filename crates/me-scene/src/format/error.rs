@@ -23,6 +23,8 @@ pub enum SceneFormatError {
     InvalidPrefab(String),
     #[error("entity {entity} ({name}): invalid line_renderer_2d.{reason}")]
     InvalidLineRenderer2D { entity: u64, name: String, reason: String },
+    #[error("entity {entity}: invalid 3D animator motion: {reason}")]
+    InvalidAnimatorMotion { entity: u64, reason: String },
     #[error("invalid world, owner or content for a transient virtual-list row")]
     InvalidVirtualListRowTarget,
     #[error("entity {entity}: {reason}")]

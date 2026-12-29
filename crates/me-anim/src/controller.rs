@@ -9,6 +9,8 @@ use me_ecs::{bevy_ecs, Component, LocalTransform};
 use serde::{Deserialize, Serialize};
 
 mod blend_tree_1d;
+mod blend_tree_3d;
+pub mod legacy;
 mod override_layer_2d;
 mod sub_state_machine_2d;
 pub use override_layer_2d::OverrideLayer2D;
@@ -16,6 +18,11 @@ pub use sub_state_machine_2d::*;
 mod blend_tree_2d_directional;
 pub use blend_tree_2d_directional::{BlendTree2DDirectional, BlendTreeDirection2D};
 pub use blend_tree_1d::{BlendTree1D, BlendTreeChild1D, BlendTreeError1D, BlendTreeWeights1D};
+pub use blend_tree_3d::BlendTree3D;
+
+/// One normalized state cycle, independent of the lengths of the sampled glTF clips.
+pub const ANIMATION_TICKS_3D: u32 = 1000;
+pub use crate::anim2d::AnimationEventMarker2D as AnimationEvent3D;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub enum AnimatorParamValue {
@@ -95,12 +102,36 @@ pub struct AnimatorStateNode {
     pub position: [f32; 2],
     pub bob_amp: f32,
     pub spin_deg: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub blend_tree_3d: Option<Box<BlendTree3D>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub events_3d: Vec<AnimationEvent3D>,
 }
 
 impl AnimatorStateNode {
     pub fn empty(name: String, position: [f32; 2]) -> Self {
         Self { name, motion: String::new(), motion_2d: None, blend_tree_1d: None, blend_tree_2d_directional: None,
-            speed: 1.0, duration: 1.0, looping: true, position, bob_amp: 0.0, spin_deg: 0.0 }
+            speed: 1.0, duration: 1.0, looping: true, position, bob_amp: 0.0, spin_deg: 0.0, blend_tree_3d: None, events_3d: Vec::new() }
+    }
+
+    pub fn has_motion_3d(&self) -> bool { self.blend_tree_3d.is_some() || !self.events_3d.is_empty() }
+
+    pub fn validate_motion_3d(&self, parameters: &[AnimatorParam]) -> Result<(), String> {
+        if !self.has_motion_3d() { return Ok(()); }
+        if self.motion_2d.is_some() || self.blend_tree_1d.is_some() || self.blend_tree_2d_directional.is_some() {
+            return Err("3D motion cannot share a state with 2D clips".into());
+        }
+        if let Some(tree) = &self.blend_tree_3d {
+            if !self.duration.is_finite() || self.duration <= 0.0 { return Err("3D blend duration must be finite and positive".into()); }
+            tree.validate(parameters)?;
+        }
+        if self.events_3d.len() > crate::anim2d::MAX_CLIP_EVENTS_2D { return Err("Too many 3D animation events".into()); }
+        for (i, marker) in self.events_3d.iter().enumerate() {
+            if marker.slot != 0 { return Err(format!("events_3d[{i}] must target the animator (slot 0)")); }
+            if i != 0 && marker.tick < self.events_3d[i - 1].tick { return Err(format!("events_3d[{i}] is out of order")); }
+            marker.validate(ANIMATION_TICKS_3D).map_err(|error| format!("events_3d[{i}]: {error:?}"))?;
+        }
+        Ok(())
     }
 }
 
@@ -193,6 +224,7 @@ impl AnimatorController {
                     position: [158.0, 92.0],
                     bob_amp: 0.04,
                     spin_deg: 0.0,
+                    blend_tree_3d: None, events_3d: Vec::new(),
                 },
                 AnimatorStateNode {
                     name: "Walk".into(),
@@ -206,6 +238,7 @@ impl AnimatorController {
                     position: [364.0, 32.0],
                     bob_amp: 0.12,
                     spin_deg: 35.0,
+                    blend_tree_3d: None, events_3d: Vec::new(),
                 },
                 AnimatorStateNode {
                     name: "Run".into(),
@@ -219,6 +252,7 @@ impl AnimatorController {
                     position: [568.0, 92.0],
                     bob_amp: 0.22,
                     spin_deg: 95.0,
+                    blend_tree_3d: None, events_3d: Vec::new(),
                 },
                 AnimatorStateNode {
                     name: "Jump".into(),
@@ -232,6 +266,7 @@ impl AnimatorController {
                     position: [364.0, 222.0],
                     bob_amp: 0.65,
                     spin_deg: 180.0,
+                    blend_tree_3d: None, events_3d: Vec::new(),
                 },
             ],
             transitions: vec![
@@ -354,6 +389,10 @@ impl AnimatorController {
             }
             if let Some(tree) = &s.blend_tree_1d { tree.validate(&self.parameters).map_err(|err| err.to_string())?; }
             if let Some(tree) = &s.blend_tree_2d_directional { tree.validate(&self.parameters)?; }
+            if s.has_motion_3d() {
+                if let Some(field) = self.incompatible_3d_extension() { return Err(format!("3D motion cannot use {field}")); }
+                s.validate_motion_3d(&self.parameters).map_err(|error| format!("State '{}': {error}", s.name))?;
+            }
         }
         if !states.contains(self.default_state.as_str()) && !(states.is_empty() && self.default_state.is_empty())
             || !self.current_state.is_empty() && !states.contains(self.current_state.as_str())

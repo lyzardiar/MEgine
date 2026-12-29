@@ -105,6 +105,19 @@ impl From<&AnimatorController> for SerializedAnimatorController {
 }
 
 impl SerializedAnimatorController {
+    pub(crate) fn validate_motion_3d(&self) -> Result<(), String> {
+        if self.override_layer_2d.as_ref().is_some_and(|layer| layer.states.iter().any(AnimatorStateNode::has_motion_3d)) {
+            return Err("3D motion cannot be used in a 2D override layer".into());
+        }
+        for state in self.states.iter().filter(|state| state.has_motion_3d()) {
+            if self.override_layer_2d.is_some() || self.sub_state_machine_2d.is_some() {
+                return Err("3D motion cannot use 2D subgraphs or override layers".into());
+            }
+            state.validate_motion_3d(&self.parameters).map_err(|error| format!("State '{}': {error}", state.name))?;
+        }
+        Ok(())
+    }
+
     pub fn resolve(&self) -> AnimatorController {
         AnimatorController {
             controller_name: self.controller_name.clone(),
@@ -126,6 +139,15 @@ impl SerializedAnimatorController {
             last_bob_y: 0.0,
         }
     }
+}
+
+pub(super) fn validate_motions(records: &[super::EntityRecord]) -> Result<(), super::SceneFormatError> {
+    for record in records {
+        if let Some(controller) = &record.animator_controller {
+            controller.validate_motion_3d().map_err(|reason| super::SceneFormatError::InvalidAnimatorMotion { entity: record.stable_id, reason })?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

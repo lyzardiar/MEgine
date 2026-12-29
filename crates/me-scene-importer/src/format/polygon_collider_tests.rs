@@ -114,7 +114,7 @@ fn polygon_collider_legacy_and_current_reject_unknown_and_truncated_archives() {
         }
     }
     let mut unknown = PC08_BIN.to_vec();
-    unknown[..8].copy_from_slice(b"MSCENE99");
+    unknown[..8].copy_from_slice(b"MSCENEXX");
     assert!(matches!(binary::decode_scene_bin(&unknown), Err(SceneFormatError::Binary(reason)) if reason.contains("unknown MSCENE")));
     let unknown = PC08_RON.replacen("schema_version: 33", "schema_version: 999", 1);
     assert!(matches!(decode_scene_ron(&unknown), Err(SceneFormatError::UnsupportedVersion(999))));

@@ -1,5 +1,6 @@
-//! Frozen MSCENE94 through MSCENE97 scene layouts.
+//! Frozen MSCENE94 through MSCENE98 scene layouts.
 
+use super::animator::SerializedAnimatorControllerV98;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
 use super::v73::archive_scene;
@@ -189,7 +190,7 @@ macro_rules! archive_v94_layout {
             one_way_platform_2d: Option<OneWayPlatform2D>,
             $(#[rkyv(with = rkyv::with::Skip)] $skipped: $skipped_ty,)?
             timeline_player: Option<SerializedTimelinePlayer>,
-            animator_controller: Option<SerializedAnimatorController>,
+            animator_controller: Option<SerializedAnimatorControllerV98>,
             collider_material_3d: Option<me_physics::ColliderMaterial3D>,
             static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
             prefab_audio_tracked: bool,
@@ -255,6 +256,16 @@ archive_v94_layout!(97, EntityV97, SceneV97, ArchivedSceneV97, decode_bin_v97, p
     [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
         mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>]
     row, visible_mesh => row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+archive_v94_layout!(98, EntityV98, SceneV98, ArchivedSceneV98, decode_bin_v98, preview_v98,
+    SerializedParticleSystem3D, one_way_platform_2d_source: Option<OneWayPlatform2D>, SerializedDirLight;
+    [collider_geometry_3d: Option<me_physics::ColliderGeometry3D>, character_controller_3d: Option<me_physics::CharacterController3D>,
+        mesh_surface_shader: Option<me_scene::MeshSurfaceShaderRef>, particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
+        rig_3d: Option<me_scene::SerializedRig3D>]
+    row, visible_mesh => row.rig_3d.is_some() || row.particle_modules_3d.is_some() || (visible_mesh && row.mesh_surface_shader.is_some()));
+
+#[cfg(test)]
+#[path = "v98_tests.rs"]
+mod v98_tests;
 
 #[test]
 fn mscene97_preview_applies_legacy_fallback_and_checks_inner_version() {

@@ -5,6 +5,82 @@ use me_app::App;
 use me_base::AssetGuid;
 use me_ecs::LocalTransform;
 
+fn motion_graph() -> AnimatorController {
+    use me_anim::{AnimationEvent3D, BlendTree3D, anim2d::AnimationEventParam2D, controller::{BlendTree1D, BlendTreeChild1D}};
+    let mut graph = AnimatorController::idle();
+    graph.parameters.push(AnimatorParam { name: "Speed".into(), value: AnimatorParamValue::Float(0.4) });
+    let state = &mut graph.states[0];
+    state.motion = "Default".into();
+    state.blend_tree_3d = Some(Box::new(BlendTree3D::Linear(BlendTree1D { parameter: "Speed".into(), children: vec![
+        BlendTreeChild1D { threshold: 0.0, clip: "Walk".into() }, BlendTreeChild1D { threshold: 1.0, clip: "Run".into() },
+    ] })));
+    state.events_3d = vec![
+        AnimationEvent3D { tick: 150, slot: 0, function: "footstep".into(), param: AnimationEventParam2D::String("left".into()) },
+        AnimationEvent3D { tick: 150, slot: 0, function: "impact".into(), param: AnimationEventParam2D::Float(0.125) },
+    ];
+    graph
+}
+
+#[test]
+fn animator_motion_survives_scene_roundtrip_and_transaction_undo_redo() {
+    let mut world = World::new();
+    let baseline = AnimatorController::idle();
+    let old_ron = ron::to_string(&baseline.states[0]).unwrap();
+    assert!(!old_ron.contains("blend_tree_3d") && !old_ron.contains("events_3d"));
+    assert_eq!(ron::from_str::<AnimatorStateNode>(&old_ron).unwrap(), baseline.states[0]);
+    let entity = world.spawn((LocalTransform::IDENTITY, baseline.clone())).id();
+    let graph = motion_graph();
+    let op = SceneOp::SetAnimatorController { entity_bits: entity.to_bits(), controller: Some(Box::new(SerializedAnimatorController::from(&graph))) };
+    let batch = TransactionBatch { label: "Add tree and markers".into(), ops: vec![op] };
+    let mut log = TransactionLog::default();
+    assert!(log.dry_run(&world, &batch).valid);
+    log.apply(&mut world, batch).unwrap();
+    let scene = capture_scene_document(&mut world, "Motion");
+    let bin = encode_scene_bin(&scene).unwrap();
+    assert_eq!(&bin[..8], b"MSCENE99");
+    for loaded in [decode_scene_ron(&ron::to_string(&scene).unwrap()).unwrap(), decode_scene_bin(&bin).unwrap()] {
+        assert_eq!(loaded, scene);
+        let mut fresh = World::new();
+        let ids = try_restore_scene_snapshot(&mut fresh, &loaded).unwrap();
+        assert_eq!(fresh.get::<AnimatorController>(ids[&loaded.entities[0].stable_id]), Some(&graph));
+    }
+    log.undo(&mut world).unwrap();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&baseline));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+}
+
+#[test]
+fn invalid_3d_markers_and_tree_are_rejected_before_mutation_or_io() {
+    let mut world = World::new();
+    let graph = motion_graph();
+    let entity = world.spawn((LocalTransform::IDENTITY, graph.clone())).id();
+    let mut log = TransactionLog::default();
+    let mut scene = capture_scene_document(&mut world, "Motion");
+    for case in 0..8 {
+        let mut invalid = SerializedAnimatorController::from(&graph);
+        let state = &mut invalid.states[0];
+        match case {
+            0 => state.events_3d[1].tick = 149,
+            1 => state.events_3d[0].slot = 1,
+            2 => state.events_3d[0].function = "onUpdate".into(),
+            3 => state.events_3d[1].tick = 1001,
+            4 => state.duration = 0.0,
+            5 => invalid.parameters[0].value = AnimatorParamValue::Int(1),
+            6 => state.events_3d[1].param = me_anim::anim2d::AnimationEventParam2D::Float(f32::INFINITY),
+            _ => state.events_3d.resize(me_anim::anim2d::MAX_CLIP_EVENTS_2D + 1, state.events_3d[0].clone()),
+        }
+        let op = SceneOp::SetAnimatorController { entity_bits: entity.to_bits(), controller: Some(Box::new(invalid.clone())) };
+        let batch = TransactionBatch { label: "Invalid motion".into(), ops: vec![op] };
+        assert!(!log.dry_run(&world, &batch).valid, "case {case}");
+        assert!(log.apply(&mut world, batch).is_err(), "case {case}");
+        assert_eq!(world.get::<AnimatorController>(entity), Some(&graph));
+        scene.entities[0].animator_controller = Some(invalid);
+        assert!(encode_scene_bin(&scene).is_err(), "case {case}");
+        assert!(decode_scene_ron(&ron::to_string(&scene).unwrap()).is_err(), "case {case}");
+    }
+}
+
 fn timeline() -> TimelinePlayer {
     TimelinePlayer {
         duration: 2.0,

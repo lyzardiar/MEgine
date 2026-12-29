@@ -27,7 +27,7 @@ impl OverrideLayer2D {
             if !valid_graph_name_2d(&state.name) || !names.insert(state.name.as_str()) {
                 return Err(format!("states[{index}].name {:?}: invalid or duplicate state", state.name));
             }
-            if state.blend_tree_1d.is_some() || state.blend_tree_2d_directional.is_some() {
+            if state.has_motion_3d() || state.blend_tree_1d.is_some() || state.blend_tree_2d_directional.is_some() {
                 return Err(format!("states[{index}].motion {:?}: only Clip and empty Motion are supported", state.name));
             }
             if state.motion_2d.is_none() && !state.motion.is_empty() {

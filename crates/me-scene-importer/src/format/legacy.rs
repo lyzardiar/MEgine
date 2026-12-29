@@ -4,6 +4,7 @@ use super::{EntityRecord, SceneAsset, SceneFormatError, SerializedCamera3D};
 use rkyv::{Archive, Deserialize, Serialize};
 
 mod common;
+mod animator;
 mod sprite_renderer;
 mod v3;
 mod v4;
@@ -155,8 +156,8 @@ mod v72;
 pub(super) use v72::decode_bin_v72;
 mod input_field_v84;
 mod v94;
-pub(crate) use v94::{preview_v94, preview_v95, preview_v96, preview_v97};
-pub(super) use v94::{decode_bin_v94, decode_bin_v95, decode_bin_v96, decode_bin_v97};
+pub(crate) use v94::{preview_v94, preview_v95, preview_v96, preview_v97, preview_v98};
+pub(super) use v94::{decode_bin_v94, decode_bin_v95, decode_bin_v96, decode_bin_v97, decode_bin_v98};
 mod v93;
 pub(super) use v93::decode_bin_v93;
 pub(crate) use v93::preview_v93;

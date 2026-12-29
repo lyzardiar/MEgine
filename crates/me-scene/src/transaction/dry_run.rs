@@ -212,7 +212,12 @@ impl TransactionLog {
                 SceneOp::SetAnimatorController { entity_bits, controller } => {
                     use crate::format::SerializedAnimatorController;
                     match Entity::try_from_bits(*entity_bits).filter(|entity| !despawned.contains(entity) && world.get_entity(*entity).is_ok()) {
-                        Some(entity) => mutations += usize::from(world.get::<me_anim::AnimatorController>(entity).map(SerializedAnimatorController::from).as_ref() != controller.as_deref()),
+                        Some(entity) if world.get::<me_anim::AnimatorController>(entity).map(SerializedAnimatorController::from).as_ref() == controller.as_deref() => {}
+                        Some(_) => {
+                            if let Some(controller) = controller && let Err(reason) = controller.validate_motion_3d() {
+                                errors.push(TxError::InvalidAnimatorMotion(*entity_bits, reason).to_string());
+                            } else { mutations += 1; }
+                        }
                         None => errors.push(TxError::UnknownEntity(*entity_bits).to_string()),
                     }
                 }

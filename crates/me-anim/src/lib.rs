@@ -20,7 +20,7 @@ pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode,
 pub use clip::{AnimationLayer3D, AnimationLayers3D, AuthoredRigPlayback3D, AvatarMask, RootMotion3D, RootMotionDelta};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
-    ConditionOp, ParamCondition,
+    ANIMATION_TICKS_3D, AnimationEvent3D, BlendTree3D, ConditionOp, ParamCondition,
 };
 pub use skeleton::{Joint, JointPose, Skeleton, SkinMatrices, SkinMatrixGpu};
 pub use ik3d::TwoBoneIk3D;

@@ -1,23 +1,24 @@
-use super::{AnimatorParam, AnimatorParamValue, ClipRef};
+use super::{AnimatorParam, ClipRef, blend_tree_1d::{clip_ref_is_empty, finite_float_parameter}};
 use serde::{Deserialize, Serialize, Serializer};
 use std::cmp::Ordering;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub struct BlendTree2DDirectional {
+#[serde(bound(deserialize = "C: Deserialize<'de>"))]
+pub struct BlendTree2DDirectional<C = ClipRef> {
     pub parameter_x: String,
     pub parameter_y: String,
-    pub directions: Vec<BlendTreeDirection2D>,
+    pub directions: Vec<BlendTreeDirection2D<C>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub center: Option<ClipRef>,
+    pub center: Option<C>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
-pub struct BlendTreeDirection2D {
+pub struct BlendTreeDirection2D<C = ClipRef> {
     #[serde(serialize_with = "serialize_coordinate")]
     pub x: f32,
     #[serde(serialize_with = "serialize_coordinate")]
     pub y: f32,
-    pub clip: ClipRef,
+    pub clip: C,
 }
 
 fn serialize_coordinate<S: Serializer>(value: &f32, serializer: S) -> Result<S::Ok, S::Error> {
@@ -37,8 +38,32 @@ fn arc(a: Vector, b: Vector) -> f64 {
     if angle < 0.0 { angle + std::f64::consts::TAU } else { angle }
 }
 
-impl BlendTreeDirection2D {
+impl<C> BlendTreeDirection2D<C> {
     fn vector(&self) -> Vector { [f64::from(self.x), f64::from(self.y)] }
+}
+
+enum RowError<'a> {
+    SharedParameter,
+    Parameter(&'static str, &'a str),
+    TooFewDirections,
+    NonFinite(usize),
+    ZeroVector(usize),
+    EmptyCenter,
+    EmptyDirection(usize),
+}
+
+impl RowError<'_> {
+    fn message(self) -> String {
+        match self {
+            Self::SharedParameter => "parameter_x and parameter_y must be distinct".into(),
+            Self::Parameter(field, name) => format!("{field} ({name:?}) must name one Float with a finite author default"),
+            Self::TooFewDirections => "directions must contain at least two rows".into(),
+            Self::NonFinite(row) => format!("directions[{row}] coordinates must be finite"),
+            Self::ZeroVector(row) => format!("directions[{row}] has a zero vector"),
+            Self::EmptyCenter => "center is empty".into(),
+            Self::EmptyDirection(row) => format!("directions[{row}].clip is empty"),
+        }
+    }
 }
 
 impl BlendTree2DDirectional {
@@ -47,25 +72,30 @@ impl BlendTree2DDirectional {
             self.directions.iter().enumerate().map(|(row, direction)| (format!("directions[{row}].clip"), &direction.clip)))
     }
 
-    fn validate_rows(&self, parameters: &[AnimatorParam]) -> Result<[f32; 2], String> {
-        if self.parameter_x == self.parameter_y { return Err("parameter_x and parameter_y must be distinct".into()); }
-        let find_default = |field: &str, name: &str| {
-            let mut matches = parameters.iter().filter(|param| param.name == name);
-            match matches.next().map(|param| &param.value) {
-                Some(AnimatorParamValue::Float(value)) if !name.is_empty() && value.is_finite() && matches.next().is_none() => Ok(*value),
-                _ => Err(format!("{field} ({name:?}) must name one Float with a finite author default")),
-            }
-        };
-        let defaults = [find_default("parameter_x", &self.parameter_x)?, find_default("parameter_y", &self.parameter_y)?];
-        if self.directions.len() < 2 { return Err("directions must contain at least two rows".into()); }
+    pub fn validate(&self, parameters: &[AnimatorParam]) -> Result<[f32; 2], String> {
+        self.validate_clips(parameters, clip_ref_is_empty)
+    }
+
+    pub fn canonicalize(&mut self, parameters: &[AnimatorParam]) -> Result<Vec<usize>, String> {
+        self.canonicalize_clips(parameters, clip_ref_is_empty)
+    }
+}
+
+impl<C> BlendTree2DDirectional<C> {
+    fn validate_rows(&self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Result<[f32; 2], RowError<'_>> {
+        if self.parameter_x == self.parameter_y { return Err(RowError::SharedParameter); }
+        let x = finite_float_parameter(parameters, &self.parameter_x).ok_or(RowError::Parameter("parameter_x", &self.parameter_x))?;
+        let y = finite_float_parameter(parameters, &self.parameter_y).ok_or(RowError::Parameter("parameter_y", &self.parameter_y))?;
+        if self.directions.len() < 2 { return Err(RowError::TooFewDirections); }
         for (row, child) in self.directions.iter().enumerate() {
-            if !child.x.is_finite() || !child.y.is_finite() { return Err(format!("directions[{row}] coordinates must be finite")); }
-            if child.x == 0.0 && child.y == 0.0 { return Err(format!("directions[{row}] has a zero vector")); }
+            if !child.x.is_finite() || !child.y.is_finite() { return Err(RowError::NonFinite(row)); }
+            if child.x == 0.0 && child.y == 0.0 { return Err(RowError::ZeroVector(row)); }
         }
-        for (field, clip) in self.references() {
-            if clip.guid.is_zero() && clip.path.trim().is_empty() { return Err(format!("{field} is empty")); }
+        if self.center.as_ref().is_some_and(&clip_is_empty) { return Err(RowError::EmptyCenter); }
+        if let Some(row) = self.directions.iter().position(|child| clip_is_empty(&child.clip)) {
+            return Err(RowError::EmptyDirection(row));
         }
-        Ok(defaults)
+        Ok([x, y])
     }
 
     fn canonical_order(&self) -> Result<Vec<usize>, String> {
@@ -80,16 +110,16 @@ impl BlendTree2DDirectional {
         Ok(rows)
     }
 
-    pub fn validate(&self, parameters: &[AnimatorParam]) -> Result<[f32; 2], String> {
-        let defaults = self.validate_rows(parameters)?;
+    pub(super) fn validate_clips(&self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Result<[f32; 2], String> {
+        let defaults = self.validate_rows(parameters, clip_is_empty).map_err(RowError::message)?;
         if let Some(row) = self.canonical_order()?.into_iter().enumerate().position(|(a, b)| a != b) {
             return Err(format!("directions[{row}] is out of counterclockwise order"));
         }
         Ok(defaults)
     }
 
-    pub fn canonicalize(&mut self, parameters: &[AnimatorParam]) -> Result<Vec<usize>, String> {
-        self.validate_rows(parameters)?;
+    pub(super) fn canonicalize_clips(&mut self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Result<Vec<usize>, String> where C: Clone {
+        self.validate_rows(parameters, clip_is_empty).map_err(RowError::message)?;
         let rows = self.canonical_order()?;
         self.directions = rows.iter().map(|&row| {
             let mut child = self.directions[row].clone();
@@ -100,29 +130,36 @@ impl BlendTree2DDirectional {
         Ok(rows)
     }
 
-    /// Center first when present, then every direction in stored order.
-    pub fn weights(&self, input: [f32; 2]) -> (Vec<f64>, usize) {
+    pub(super) fn validated_input(&self, parameters: &[AnimatorParam], clip_is_empty: impl Fn(&C) -> bool) -> Option<[f32; 2]> {
+        let input = self.validate_rows(parameters, clip_is_empty).ok()?;
+        self.directions.windows(2).all(|pair| order(pair[0].vector(), pair[1].vector()).is_lt()).then_some(input)
+    }
+
+    /// Occupied slots appear in center-first, stored-direction order.
+    pub(super) fn weight_slots(&self, input: [f32; 2]) -> [Option<(usize, f64)>; 3] {
         let p = input.map(f64::from);
         let offset = usize::from(self.center.is_some());
-        let mut weights = vec![0.0; self.directions.len() + offset];
-        if p == [0.0; 2] {
-            weights[0] = 1.0;
-            return (weights, 0);
-        }
+        if p == [0.0; 2] { return [Some((0, 1.0)), None, None]; }
         let radius = if offset == 0 { 1.0 } else { p[0].hypot(p[1]).min(1.0) };
-        if offset != 0 { weights[0] = 1.0 - radius; }
+        let center = (offset != 0).then_some((0, 1.0 - radius));
         let upper = self.directions.partition_point(|child| order(child.vector(), p).is_lt());
         let right = upper % self.directions.len();
         let right_vector = self.directions[right].vector();
         if cross(p, right_vector) == 0.0 && dot(p, right_vector) > 0.0 {
-            weights[right + offset] = radius;
-        } else {
-            let left = (right + self.directions.len() - 1) % self.directions.len();
-            let a = arc(self.directions[left].vector(), p);
-            let b = arc(p, right_vector);
-            weights[left + offset] = radius * (b / (a + b));
-            weights[right + offset] = radius * (a / (a + b));
+            return [center, Some((right + offset, radius)), None];
         }
+        let left = upper.checked_sub(1).unwrap_or(self.directions.len() - 1);
+        let a = arc(self.directions[left].vector(), p);
+        let b = arc(p, right_vector);
+        let left_slot = Some((left + offset, radius * (b / (a + b))));
+        let right_slot = Some((right + offset, radius * (a / (a + b))));
+        if left <= right { [center, left_slot, right_slot] } else { [center, right_slot, left_slot] }
+    }
+
+    /// Center first when present, then every direction in stored order.
+    pub fn weights(&self, input: [f32; 2]) -> (Vec<f64>, usize) {
+        let mut weights = vec![0.0; self.directions.len() + usize::from(self.center.is_some())];
+        for (index, weight) in self.weight_slots(input).into_iter().flatten() { weights[index] = weight; }
         let dominant = (1..weights.len()).fold(0, |best, index| if weights[index] > weights[best] { index } else { best });
         (weights, dominant)
     }
@@ -131,7 +168,7 @@ impl BlendTree2DDirectional {
 #[cfg(all(test, feature = "ron-format"))]
 mod tests {
     use super::*;
-    use crate::AnimatorController;
+    use crate::{AnimatorController, AnimatorParamValue};
 
     fn tree(points: &[[f32; 2]], center: bool) -> BlendTree2DDirectional {
         let clip = ClipRef { guid: Default::default(), path: "test.anim2d.ron".into() };

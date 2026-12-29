@@ -1,5 +1,6 @@
 //! Final layout before configurable Input Field caret width (MSCENE92).
 
+use super::animator::SerializedAnimatorControllerV98;
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v93::decode_scene_layout_v93;
 use super::v73::archive_scene;
@@ -15,7 +16,7 @@ archive_scene!(@controls @material [physics_material::WithMaterial]
     navmesh_link_3d: Option<crate::NavMeshLink3D>,
     one_way_platform_2d: Option<OneWayPlatform2D>,
     timeline_player: Option<SerializedTimelinePlayer>,
-    animator_controller: Option<SerializedAnimatorController>,
+    animator_controller: Option<SerializedAnimatorControllerV98>,
     collider_material_3d: Option<me_physics::ColliderMaterial3D>,
     static_mesh_3d: Option<crate::skinning_3d::StaticMesh3D>,
     prefab_audio_tracked: bool,

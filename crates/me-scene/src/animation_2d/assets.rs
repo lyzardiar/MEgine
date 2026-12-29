@@ -3,11 +3,16 @@
 use super::{AnimationDriver2D, AnimationPlayer2D};
 use bevy_ecs::prelude::*;
 use me_anim::{anim2d::{AnimationClip2D, ClipRef, ControllerRef, SpriteFrameRef}, controller::{AnimatorController, AnimatorStateNode, AnimatorTransition, BlendTree1D, OverrideLayer2D}};
+use me_anim::controller::legacy::decode_controller_bin;
+pub use me_anim::controller::legacy::encode_controller_bin;
 use me_asset::{AnimationAssetIndex, ImporterKind};
 use me_base::AssetGuid;
 use me_platform::Vfs;
 use me_render::{SceneRenderer, sprite_assets::{LoadedSprite, SpriteAssets, SpriteReference}};
 use std::{collections::{BTreeMap, BTreeSet}, path::Path};
+
+#[cfg(test)]
+mod binary_tests;
 
 #[derive(Default)]
 struct Motions<T> {
@@ -58,27 +63,10 @@ pub fn encode_motion_bin(clip: &AnimationClip2D) -> Result<Vec<u8>, String> {
     clip.encode_bin().map_err(|error| error.to_string())
 }
 
-pub fn encode_controller_bin(controller: &AnimatorController) -> Result<Vec<u8>, String> {
-    let payload = rkyv::to_bytes::<rkyv::rancor::Error>(controller).map_err(|error| error.to_string())?;
-    let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
-    out.extend_from_slice(me_base::MEBIN_MAGIC);
-    out.extend_from_slice(&payload);
-    Ok(out)
-}
-
 impl LoadedController2D {
     fn parse_bytes(bytes: &[u8]) -> Result<Self, String> {
-        if let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) {
-            let mut aligned = rkyv::util::AlignedVec::<16>::new();
-            let payload = if payload.as_ptr().align_offset(16) == 0 {
-                payload
-            } else {
-                aligned.extend_from_slice(payload);
-                aligned.as_slice()
-            };
-            let value: AnimatorController = rkyv::from_bytes::<_, rkyv::rancor::Error>(payload)
-                .map_err(|error| error.to_string())?;
-            return Ok(Self { value, override_error: None });
+        if bytes.starts_with(me_base::MEBIN_MAGIC) {
+            return decode_controller_bin(bytes).map(|value| Self { value, override_error: None });
         }
         #[cfg(feature = "ron-format")]
         {
