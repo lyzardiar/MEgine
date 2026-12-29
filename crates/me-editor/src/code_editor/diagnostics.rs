@@ -1,6 +1,6 @@
 use super::Document;
 use crate::{kit, state::EditorState, theme_ext::pk};
-use me_script::{CachedTsTranspileLoader, ScriptError, ScriptSourceLoader};
+use me_script::{RawJsSourceLoader, ScriptError};
 use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 use std::{io::Read, path::{Path, PathBuf}, process::{Command, Stdio}, sync::mpsc, thread, time::{Duration, Instant}};
 
@@ -193,7 +193,7 @@ fn syntax_check(root: &Path, path: &str, reason: &str) -> Report {
     if !me_asset::is_script_asset(Path::new(path)) {
         return Report { total: 0, diagnostics: Vec::new(), limited: Some(format!("Type checking unavailable · {reason}")) };
     }
-    let result = CachedTsTranspileLoader::new(root).and_then(|loader| loader.load(None, path));
+    let result = RawJsSourceLoader::new(root).and_then(|loader| loader.check_typescript_syntax(path));
     let diagnostics: Vec<_> = result.err().map(|error| {
         let location = if let ScriptError::Fault(fault) = &error { fault.location.as_ref() } else { None };
         Diagnostic { code: None, message: error.to_string(), path: Some(location.map_or(path, |loc| &loc.script_path).into()), line: location.map(|loc| loc.line), column: location.map(|loc| loc.col) }
@@ -216,4 +216,7 @@ fn typescript_check_without_compiler_reports_original_syntax_location() {
     assert_eq!(report.total, 1);
     let diagnostic = &report.diagnostics[0];
     assert_eq!((diagnostic.path.as_deref(), diagnostic.line, diagnostic.column), (Some(path), Some(1), Some(17)));
+    std::fs::write(&file, "export const x: number = 1;").unwrap();
+    assert_eq!(run(stage.path(), &file, path).unwrap().total, 0);
+    assert!(!stage.path().join("Library").exists());
 }

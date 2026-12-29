@@ -101,6 +101,13 @@ impl RawJsSourceLoader {
         Ok(Self { root, indexed: std::sync::OnceLock::new(), event_methods: Default::default(), creator_maps: Default::default() })
     }
 
+    /// Check a saved TypeScript source without emitting a cached artifact.
+    pub fn check_typescript_syntax(&self, rel_path: &str) -> Result<(), ScriptError> {
+        let (path, module) = self.resolve(None, rel_path)?;
+        let contents = read_source(&path, &module)?;
+        cache::compile_source(&module, &contents, None, false).map(|_| ())
+    }
+
     fn script_index(&self, hint: &str) -> Result<&ScriptAssetIndex, ScriptError> {
         let entry = self.indexed.get_or_init(|| {
             ScriptAssetIndex::scan(&self.root).map_err(|error| format!("cannot index project scripts: {error}"))
