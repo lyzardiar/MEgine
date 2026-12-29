@@ -1,6 +1,12 @@
 use super::downsample_box_2x2;
 use crate::{AssetError, cooker::{CookCache, CookKey, CookedTexture, CookedTextureFormat, CookedTextureHeader, MipSlice, load_cooked_texture}};
 
+// intel_tex_2 bundles a C++ ASTC object but does not link its exception runtime.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+#[cfg_attr(target_os = "linux", link(name = "stdc++"))]
+#[cfg_attr(target_os = "macos", link(name = "c++"))]
+unsafe extern "C" {}
+
 /// Cook raw RGBA8 image into BC7 (ultra-fast ISPC SIMD profile) with full mipmap chain.
 pub fn cook_texture_bc7(
     cache: &CookCache,
