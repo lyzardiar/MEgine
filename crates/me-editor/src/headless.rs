@@ -1,6 +1,7 @@
 //! Headless screenshot capture (`--capture-editor`) and M3 full-loop performance verification (`--verify-m3`).
 //! Pass `--scene-perspective` to capture the Scene in perspective after applying `--select`.
 //! Pass `--inspector-scroll <px>` to capture Inspector controls below the first screen.
+//! Pass `--modal settings --quality-scroll <px>` to capture the scrolled Quality panel.
 //! Pass `--select <entity> --animator-state <state>` to inspect an authored 3D state.
 //! Pass `--open-script <asset-relative>` to capture the Code Editor and `--code-complete` to show its completion list.
 
@@ -582,6 +583,9 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     if args.iter().any(|a| a == "--playing") { editor_state.enter_play_mode(&mut app); }
     if let Some(scroll) = arg_value(args, "--inspector-scroll").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()) {
         editor_state.insp_scroll = scroll.max(0.0);
+    }
+    if let Some(scroll) = arg_value(args, "--quality-scroll").and_then(|v| v.parse::<f32>().ok()).filter(|v| v.is_finite()) {
+        editor_state.preview_lighting.quality_scroll.set(scroll.max(0.0));
     }
     if args.iter().any(|a| a == "--scene-perspective") {
         if editor_state.scene_is_2d { crate::control_actions::handle_unity_command("Scene2DBtn", &mut editor_state, &mut app, None); }

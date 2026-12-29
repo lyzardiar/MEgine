@@ -12,7 +12,7 @@ use me_render::{
     UpscalingFilter, UrpQualityTier,
 };
 use me_ui::icons::lucide as ic;
-use me_ui::{FontKind, UiNodeId, UiTree};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 fn pill_row<const N: usize>(
     tree: &mut UiTree,
@@ -64,8 +64,30 @@ pub(crate) fn scroll_quality(state: &mut EditorState, tree: &UiTree, [x, y]: [f3
     if state.active_modal != ActiveModal::ProjectSettings || state.settings_category != SettingsCategory::QualityUrp { return false; }
     if let (Some(pane), Some(content)) = (find_rect(tree, "SettingsPane"), find_rect(tree, "SettingsQualityContent"))
         && pane.contains(x, y) && lines.is_finite() {
-        state.preview_lighting.quality_scroll = (state.preview_lighting.quality_scroll - lines * 32.0).clamp(0.0, (content.height + 24.0 - pane.height).max(0.0));
+        let scroll = &state.preview_lighting.quality_scroll;
+        scroll.set((scroll.get() - lines * 32.0).clamp(0.0, (content.height + 24.0 - pane.height).max(0.0)));
     }
+    true
+}
+
+pub(crate) fn finalize_quality(tree: &mut UiTree, state: &EditorState) -> bool {
+    use crate::state::{ActiveModal, SettingsCategory};
+    if state.active_modal != ActiveModal::ProjectSettings || state.settings_category != SettingsCategory::QualityUrp { return false; }
+    let Some((pane, rect)) = tree.iter().find(|(_, n)| n.name == "SettingsPane").map(|(id, n)| (id, n.computed_rect)) else { return false; };
+    let Some((content, height, style)) = tree.iter().find(|(_, n)| n.name == "SettingsQualityContent").map(|(id, n)| (id, n.computed_rect.height + 24.0, n.style)) else { return false; };
+    let max = (height - rect.height).max(0.0);
+    let offset = &state.preview_lighting.quality_scroll;
+    let scroll = offset.get().clamp(0.0, max);
+    let changed = offset.replace(scroll) != scroll;
+    if changed { tree.set_style(content, UiStyle { absolute_pos: Some([18.0, 12.0 - scroll]), ..style }); }
+    if max <= 0.0 { return changed; }
+    let track = rect.height - 12.0;
+    let thumb = (track * rect.height / height).max(20.0);
+    let mark = tree.spawn("SettingsQualityScroll", WidgetKind::Panel, UiStyle {
+        absolute_pos: Some([rect.width - 9.0, 6.0 + (track - thumb) * scroll / max]), width: Some(3.0), height: Some(thumb),
+        corner_radius: 1.5, fill_color: pk::MUTED, hit_test_transparent: true, ..Default::default()
+    });
+    tree.add_child(pane, mark);
     true
 }
 
@@ -300,7 +322,7 @@ pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
 
 pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if name == "SettingsCat_Quality" || name == "SetCat_Quality" {
-        state.preview_lighting.quality_scroll = 0.0;
+        state.preview_lighting.quality_scroll.set(0.0);
         state.settings_category = crate::state::SettingsCategory::QualityUrp;
         return true;
     }

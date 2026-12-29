@@ -303,7 +303,7 @@ pub(crate) struct History {
     shadow_overrides: shadows::ShadowOverrides,
     project_shadows: Option<me_project::EnvironmentRevision>,
     project_shadows_reload_needed: bool,
-    pub(crate) quality_scroll: f32,
+    pub(crate) quality_scroll: std::cell::Cell<f32>,
     pending: Option<(Gesture, Snapshot, PreviewEnvironment)>,
     undo: VecDeque<(Snapshot, Snapshot)>,
     redo: Vec<(Snapshot, Snapshot)>,

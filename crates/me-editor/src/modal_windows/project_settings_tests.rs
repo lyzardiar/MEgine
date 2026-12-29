@@ -216,7 +216,31 @@ fn quality_short_pane_scroll_reaches_shadow_actions_and_last_row() {
     let saved = me_project::ProjectEnvironmentSettings::load(&editor.state.project_root).unwrap().main_light_shadows.unwrap();
     assert_eq!(saved.resolution, 4096);
     assert!((saved.softness - 1.1).abs() < 1e-5);
-    assert_eq!(editor.state.preview_lighting.quality_scroll, 0.0);
+    assert_eq!(editor.state.preview_lighting.quality_scroll.get(), 0.0);
+}
+
+#[test]
+fn quality_scroll_respects_the_new_viewport_after_resize() {
+    let mut editor = Editor::new([1000.0, 700.0]);
+    editor.settings("SettingsCat_Quality");
+    editor.size = [600.0, 335.0];
+    editor.state.preview_lighting.quality_scroll.set(10000.0);
+    let small = editor.tree();
+    let pane = rect(&small, "SettingsPane");
+    let thumb = rect(&small, "SettingsQualityScroll");
+    assert!((pane.y + pane.height - thumb.y - thumb.height - 6.0).abs() < 0.1);
+    let small_offset = editor.state.preview_lighting.quality_scroll.get();
+    assert!(small_offset > 0.0 && small_offset < 10000.0);
+    hit(&small, "UrpAniso_8x", Some("SettingsPane"), 0.5);
+    editor.size = [1000.0, 700.0];
+    let large = editor.tree();
+    let pane = rect(&large, "SettingsPane");
+    let content = rect(&large, "SettingsQualityContent");
+    let max = (content.height + 24.0 - pane.height).max(0.0);
+    assert!(max < small_offset);
+    assert_eq!(editor.state.preview_lighting.quality_scroll.get(), max);
+    assert!((content.y - pane.y - 12.0 + max).abs() < 0.1);
+    hit(&large, "UrpAniso_8x", Some("SettingsPane"), 0.5);
 }
 
 #[test]

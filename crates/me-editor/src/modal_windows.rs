@@ -251,7 +251,7 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         SettingsCategory::QualityUrp => {
             let width = (mw - nav_w - 37.0).max(144.0);
             let content = tree.spawn("SettingsQualityContent", WidgetKind::Panel, UiStyle {
-                absolute_pos: Some([18.0, 12.0 - state.preview_lighting.quality_scroll]), width: Some(width),
+                absolute_pos: Some([18.0, 12.0 - state.preview_lighting.quality_scroll.get()]), width: Some(width),
                 direction: FlexDir::Column, gap: 6.0, ..Default::default()
             });
             tree.add_child(pane, content);
