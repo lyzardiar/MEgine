@@ -61,8 +61,14 @@ impl ForwardPipelines {
     }
 
     pub(crate) fn get(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool) -> &DebugPipeline {
-        let slot = &self.variants[usize::from(msaa)][mode as usize][usize::from(skinned)];
-        slot.get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, mode.label(skinned))))
+        self.slot(msaa, mode, skinned).get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, mode.label(skinned))))
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn needs_variant(&self, msaa: bool, mode: ForwardMode, skinned: bool) -> bool { self.slot(msaa, mode, skinned).get().is_none() }
+
+    fn slot(&self, msaa: bool, mode: ForwardMode, skinned: bool) -> &OnceLock<DebugPipeline> {
+        &self.variants[usize::from(msaa)][mode as usize][usize::from(skinned)]
     }
 
     fn create(&self, gpu: &GpuDevice, shader: &wgpu::ShaderModule, msaa: bool, mode: ForwardMode, skinned: bool, label: &'static str) -> DebugPipeline {

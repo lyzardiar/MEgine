@@ -15,7 +15,7 @@ use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant
 
 const GENERATION: u64 = 1;
 
-pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options) -> Result<(), String> {
+pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options, process_started: Instant) -> Result<(), String> {
     let path = options.gpu_profile_report.as_deref().ok_or("missing GPU profile report output path")?;
     let size = [options.width, options.height];
     if options.benchmark_overhead {
@@ -31,11 +31,14 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     let depth = options.gpu_profile_max_in_flight;
     let pre_poll = std::env::var_os("MENGINE_GPU_PROFILE_URP_PREPOLL").is_some_and(|value| value == "1");
     if pre_poll && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("URP pre-poll requires Vulkan".into()); }
-    let trace_queue = pre_poll || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
+    let forward_prewarm = std::env::var_os("MENGINE_GPU_PROFILE_URP_PSO_PREWARM").is_some_and(|value| value == "1");
+    if forward_prewarm && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("Forward PSO prewarm requires Vulkan".into()); }
+    let final_rgba_hash = std::env::var_os("MENGINE_GPU_PROFILE_FINAL_RGBA_HASH").is_some_and(|value| value == "1");
+    let trace_queue = pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
     let mut queue_trace = if trace_queue {
         Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
     } else { None };
-    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, poll_before_urp_encode: pre_poll };
+    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, poll_before_urp_encode: pre_poll, prewarm_visible_forward: forward_prewarm };
     run.profile_render_cpu = trace_queue || depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);
@@ -67,11 +70,20 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         let drain_start = Instant::now();
         run.gpu.device.poll(me_gpu::wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })
             .map_err(|e| format!("GPU trace final drain failed: {e}"))?;
-        Some(trace.continuous_report(pre_poll, drain_start - start, drain_start.elapsed()))
+        let completed = Instant::now();
+        let mut report = trace.continuous_report(pre_poll, drain_start - start, completed - drain_start);
+        report["process_entry_to_gpu_complete_ms"] = json!(micros(completed - process_started) / 1000.0);
+        report["forward_prewarm_enabled"] = json!(forward_prewarm);
+        Some(report)
     } else { None };
     run.drain();
     let mut report = report::continuous(&run, &cpu_frames);
     if let Some(queue_report) = queue_report { report["queue_trace"] = queue_report; }
+    if final_rgba_hash {
+        let rgba = run.target.readback_rgba8(&run.gpu).map_err(|e| format!("GPU report RGBA readback failed: {e}"))?;
+        report["final_rgba"] = json!({ "frame_no": run.frame_no, "format": "Rgba8UnormSrgb", "bytes": rgba.len(),
+            "blake3": blake3::hash(&rgba).to_hex().as_str() });
+    }
     if options.gpu_profile_sync {
         report["pacing"] = json!({ "mode": "synchronous", "waits": waits, "wait_ms": sync_wait.as_secs_f64() * 1000.0 });
     } else if let Some(depth) = depth {
@@ -151,7 +163,9 @@ impl Run {
             }
         };
         let (stats, render_cpu) = if self.profile_render_cpu {
-            let (stats, timing, submission) = render_cpu_profile::capture_with_options(self.cpu_capture_options, render);
+            let mut options = self.cpu_capture_options;
+            options.prewarm_visible_forward &= self.frame_no == 1;
+            let (stats, timing, submission) = render_cpu_profile::capture_with_options(options, render);
             self.last_submission = submission;
             (stats?, Some(timing))
         } else {

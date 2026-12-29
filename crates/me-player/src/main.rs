@@ -582,7 +582,7 @@ fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) -> Result<(), St
         .map_err(|err| format!("save {}: {err}", path.display()))
 }
 
-fn run() -> me_project::Result<()> {
+fn run(process_started: Instant) -> me_project::Result<()> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if let Some(index) = args.iter().position(|arg| arg == "--verify-canvas-multi-touch") {
         let Some([fixture, report]) = args.get(index + 1..index + 3).filter(|args| !args.iter().any(|arg| arg.to_string_lossy().starts_with("--"))) else {
@@ -739,7 +739,7 @@ fn run() -> me_project::Result<()> {
         };
     }
     if options.gpu_profile_report.is_some() {
-        if let Err(err) = gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options) {
+        if let Err(err) = gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options, process_started) {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
         return reporter.ready();
@@ -893,7 +893,7 @@ fn publish_failure(reporter: &mut StartupReporter, error: ProjectError) -> me_pr
 }
 
 fn main() -> ExitCode {
-    match run() {
+    match run(Instant::now()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(err) => {
             eprintln!("me-player: {err}");

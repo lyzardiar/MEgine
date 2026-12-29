@@ -65,9 +65,17 @@ pub struct Timings {
     pub urp_pre_poll_time: Duration,
     pub urp_pre_poll_calls: u32,
     pub urp_pre_poll_errors: u32,
+    pub forward_prewarm_workers: u32,
+    pub forward_prewarm_creations: u32,
+    pub forward_prewarm_compile_time: Duration,
+    pub forward_prewarm_join_time: Duration,
+    pub forward_prewarm_failures: u32,
 }
 
 impl Timings {
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn forward_pso_create_time(&self) -> Duration { self.durations[Phase::UrpForwardPsoCreate as usize] }
+
     /// Report the original exclusive phases and their included detail timings.
     pub fn phases(&self) -> impl Iterator<Item = (&'static str, Duration)> + '_ {
         PHASES.into_iter().map(|(phase, name)| {
@@ -82,6 +90,7 @@ impl Timings {
 pub struct CaptureOptions {
     pub trace_urp_finish: bool,
     pub poll_before_urp_encode: bool,
+    pub prewarm_visible_forward: bool,
 }
 
 struct Active {
@@ -176,6 +185,30 @@ impl Drop for Scope {
 pub(crate) fn record_urp_transient_allocations(allocations: u64) {
     ACTIVE.with_borrow_mut(|slot| {
         if let Some(active) = slot { active.timings.urp_transient_texture_allocations += allocations; }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn wants_forward_prewarm() -> bool {
+    ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.options.prewarm_visible_forward))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn record_forward_prewarm(creations: u32, compile_time: Duration, join_time: Duration) {
+    ACTIVE.with_borrow_mut(|slot| {
+        if let Some(active) = slot {
+            active.timings.forward_prewarm_workers += 1;
+            active.timings.forward_prewarm_creations += creations;
+            active.timings.forward_prewarm_compile_time += compile_time;
+            active.timings.forward_prewarm_join_time += join_time;
+        }
+    });
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn record_forward_prewarm_failure() {
+    ACTIVE.with_borrow_mut(|slot| {
+        if let Some(active) = slot { active.timings.forward_prewarm_failures += 1; }
     });
 }
 

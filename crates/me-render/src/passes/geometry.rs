@@ -2,12 +2,29 @@ use super::*;
 use wgpu::util::DrawIndexedIndirectArgs as IndexedMeshArgs;
 use crate::pbr_resources::{ForwardMode, LOCAL_SHADOW_FACES, MAX_CSM_CASCADES, ShadowPassUniform};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod forward_prewarm;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use forward_prewarm::ForwardPrewarm;
+
 const SHADOW_BINDINGS: &[&str] = &["light view-projection", "objects", "albedo texture array", "material sampler", "skin matrices"];
 const FORWARD_BINDINGS: &[&str] = &[
     "frame globals", "objects", "point lights", "shadow_csm_depth", "shadow comparison sampler",
     "albedo texture array", "normal texture array", "material sampler", "ORM texture array",
     "emissive texture array", "environment HDR", "environment sampler", "local shadow array", "skin matrices",
 ];
+
+impl DrawPacket {
+    fn draws_color(&self) -> bool { self.color_visible && self.cast_shadows != 3 }
+
+    fn opaque_forward(&self, msaa: bool) -> Option<(ForwardMode, Option<usize>)> {
+        (self.draws_color() && !self.transparent).then(|| (ForwardMode::opaque(self.double_sided, msaa && self.alpha_cutout), self.surface_pipeline))
+    }
+
+    fn draws_transparent(&self) -> bool { self.draws_color() && self.transparent }
+
+    fn draws_wire(&self) -> bool { self.draws_color() && self.wire.index_count != 0 }
+}
 
 // Each shader indexes its object via instance_index. Never step across a filtered object,
 // a skin stream, a pipeline change or a different mesh, even if later draws match again.
@@ -513,7 +530,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
             if overdraw {
                 let pipelines = self.pipelines.overdraw_pipelines(ctx.gpu);
                 let mut current = None;
-                for packet in self.draws.iter().filter(|packet| packet.color_visible && packet.cast_shadows != 3) {
+                for packet in self.draws.iter().filter(|packet| packet.draws_color()) {
                     let faces = usize::from(packet.double_sided || packet.transparent);
                     let skinned = usize::from(packet.skin_mesh.is_some());
                     let pipeline = &pipelines[faces][skinned];
@@ -535,9 +552,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 let mut prefixes = PassMeshPrefixes::for_pass(&self.mega, ctx.data);
                 let mut indirect = self.indirect.as_deref().map(IndexedMeshIndirect::begin_pass);
                 let mut current = None;
-                let variant = |p: &DrawPacket| (p.color_visible && p.cast_shadows != 3 && !p.transparent)
-                    .then_some((ForwardMode::opaque(p.double_sided, msaa && p.alpha_cutout), p.surface_pipeline));
-                for (pkt, count, (mode, surface)) in mesh_runs(&self.draws, variant) {
+                for (pkt, count, (mode, surface)) in mesh_runs(&self.draws, |packet| packet.opaque_forward(msaa)) {
                     let skinned = pkt.skin_mesh.is_some();
                     let state = (mode, skinned, surface);
                     let queued = indirect.as_mut().is_some_and(|batch| {
@@ -565,7 +580,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 // 2. Transparent glass & decals second (alpha-blended, depth test on, depth write off)
                 let mut current = None;
                 for pkt in self.draws.iter() {
-                    if !pkt.color_visible || pkt.cast_shadows == 3 || !pkt.transparent {
+                    if !pkt.draws_transparent() {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();
@@ -596,7 +611,7 @@ impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardPbrPassNode {
                 if self.particles.is_some() { pass.set_bind_group(0, &bg, &[]); }
                 let mut current = None;
                 for pkt in self.draws.iter() {
-                    if !pkt.color_visible || pkt.cast_shadows == 3 || pkt.wire.index_count == 0 {
+                    if !pkt.draws_wire() {
                         continue;
                     }
                     let skinned = pkt.skin_mesh.is_some();

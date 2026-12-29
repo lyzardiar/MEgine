@@ -512,6 +512,11 @@ impl SceneRenderer {
         let surface_pipelines = surface_view.map(|view| view.into_pipelines()).unwrap_or_default();
         #[cfg(not(feature = "surface-shader"))]
         let surface_pipelines = Vec::new();
+        #[cfg(not(target_arch = "wasm32"))]
+        let forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
+            && !debug.as_ref().is_some_and(|capture| capture.captures_draw_events()) {
+            crate::passes::ForwardPrewarm::start(&self.gpu, &pipelines, &packets, msaa_4x, scene.debug_mode)
+        } else { None };
         #[cfg(all(feature = "anim", feature = "assets"))]
         {
             self.skin_meshes.finish_view(preview);
@@ -812,6 +817,8 @@ impl SceneRenderer {
         graph.mark_output(out_id);
 
         let compiled = graph.compile().expect("valid PBR RenderGraph");
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(worker) = forward_prewarm { worker.join(); }
         drop(prepare);
         let encode = Phase::UrpEncode.enter();
         if encode.is_active() { render_cpu_profile::poll_before_urp_encode(&self.gpu.device); }

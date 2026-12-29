@@ -116,6 +116,11 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             phases.insert("urp_forward_pso_creations".into(), json!(timings.urp_forward_pso_creations));
             phases.insert("urp_transient_texture_allocations".into(), json!(timings.urp_transient_texture_allocations));
             frame["cpu_render_phases"] = Value::Object(phases);
+            if timings.forward_prewarm_workers != 0 || timings.forward_prewarm_failures != 0 {
+                frame["forward_prewarm"] = json!({ "workers": timings.forward_prewarm_workers, "creations": timings.forward_prewarm_creations,
+                    "worker_compile_ms": timings.forward_prewarm_compile_time.as_secs_f64() * 1000.0,
+                    "join_ms": timings.forward_prewarm_join_time.as_secs_f64() * 1000.0, "spawn_failures": timings.forward_prewarm_failures });
+            }
         }
         frame
     }).collect();
