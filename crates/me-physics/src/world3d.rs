@@ -4,7 +4,7 @@ pub use crate::components3d::{BodyKind, Collider3D, ColliderShape3D, RigidBody3D
 pub use crate::queries3d::PhysicsRayHit3D;
 
 use crate::{
-    PhysicsEvents3D, PhysicsSettings3D,
+    ColliderGeometry3D, PhysicsEvents3D, PhysicsSettings3D,
     colliders3d::{collision_groups, collision_types},
     events2d::order_key,
     events3d::{EventCollector3D, Overlaps3D, Transition},
@@ -13,11 +13,15 @@ use crate::{
 };
 use me_app::Time;
 use me_base::{Quat, Vec3};
-use me_ecs::{Entity, LocalTransform, ParentEntity, Resource, World, bevy_ecs};
+use me_ecs::{Entity, LocalTransform, ParentEntity, Resource, World, bevy_ecs, bevy_ecs::change_detection::Tick};
 use rapier3d::prelude::*;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
+mod character;
 mod inputs;
+pub use character::move_character_3d;
+use character::Characters3D;
 use inputs::{PhysicsEntities, PhysicsInputs3D, PhysicsQuery3D};
 
 struct BodyBinding3D {
@@ -26,9 +30,42 @@ struct BodyBinding3D {
     observed_pose: Pose,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone)]
+enum ColliderShapeSpec3D {
+    Primitive(ColliderShape3D),
+    Cooked(SharedShape),
+}
+
+impl PartialEq for ColliderShapeSpec3D {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Primitive(a), Self::Primitive(b)) => a == b,
+            (Self::Cooked(a), Self::Cooked(b)) => Arc::ptr_eq(&a.0, &b.0),
+            _ => false,
+        }
+    }
+}
+
+impl ColliderShapeSpec3D {
+    fn rapier_shape(&self) -> SharedShape {
+        match self {
+            Self::Primitive(shape) => shape.rapier_shape(),
+            Self::Cooked(shape) => shape.clone(),
+        }
+    }
+}
+
+struct CookedCollider3D {
+    source: ColliderGeometry3D,
+    changed: Tick,
+    synced: Tick,
+    scale: Vec3,
+    shape: Option<SharedShape>,
+}
+
+#[derive(Clone, PartialEq)]
 struct ColliderSpec {
-    shape: ColliderShape3D,
+    shape: ColliderShapeSpec3D,
     offset: Vec3,
     groups: InteractionGroups,
     friction: f32,
@@ -78,6 +115,7 @@ struct EntityState {
 enum Diagnostic {
     GravityScale,
     Shape,
+    DynamicTriMesh,
     Scale,
     Layer,
     Pose,
@@ -100,6 +138,8 @@ pub struct PhysicsWorld3D {
     entity_to_body: HashMap<Entity, BodyBinding3D>,
     body_to_entity: HashMap<RigidBodyHandle, Entity>,
     entity_to_collider: HashMap<Entity, ColliderBinding3D>,
+    cooked_geometry: HashMap<Entity, CookedCollider3D>,
+    characters: Characters3D,
     pub(crate) collider_to_entity: HashMap<ColliderHandle, ColliderOwner3D>,
     pub(crate) orders: HashMap<Entity, u32>,
     pub(crate) overlaps: Overlaps3D,
@@ -128,6 +168,8 @@ impl Default for PhysicsWorld3D {
             entity_to_body: HashMap::new(),
             body_to_entity: HashMap::new(),
             entity_to_collider: HashMap::new(),
+            cooked_geometry: HashMap::new(),
+            characters: Characters3D::default(),
             collider_to_entity: HashMap::new(),
             orders: HashMap::new(),
             overlaps: Overlaps3D::default(),
@@ -192,6 +234,27 @@ impl PhysicsWorld3D {
         if self.diagnostics.insert((entity, code)) { tracing::warn!(?entity, "{message}"); }
     }
 
+    fn cooked_shape(&mut self, world: &World, entity: Entity, changed: Tick, scale: Vec3, kind: Option<BodyKind>) -> Option<SharedShape> {
+        let geometry = world.get::<ColliderGeometry3D>(entity)?;
+        if kind == Some(BodyKind::Dynamic) && matches!(geometry, ColliderGeometry3D::TriMesh { .. }) {
+            self.warn_once(entity, Diagnostic::DynamicTriMesh, "DynamicTriMesh3D: use convex hull or compound geometry on a dynamic body");
+            return None;
+        }
+        let synced = world.read_change_tick();
+        let cached = self.cooked_geometry.entry(entity).or_insert_with(|| CookedCollider3D {
+            source: geometry.clone(), changed, synced, scale, shape: geometry.cook(scale),
+        });
+        // Direct world edits and explicit sync calls can share one ECS change tick.
+        if cached.scale != scale || ((cached.changed != changed || cached.synced == changed) && cached.source != *geometry) {
+            *cached = CookedCollider3D { source: geometry.clone(), changed, synced, scale, shape: geometry.cook(scale) };
+        }
+        cached.changed = changed;
+        cached.synced = synced;
+        let shape = cached.shape.clone();
+        if shape.is_none() { self.warn_once(entity, Diagnostic::Shape, "InvalidColliderGeometry3D"); }
+        shape
+    }
+
     fn read_states(
         &mut self,
         world: &World,
@@ -229,9 +292,18 @@ impl PhysicsWorld3D {
                     collider.friction = surface.dynamic_friction;
                     collider.restitution = surface.bounciness;
                 }
-                let Some((shape, offset)) = frame.geometry(collider) else {
+                let Some(offset) = frame.collider_offset(collider) else {
                     self.warn_once(entity, Diagnostic::Shape, "InvalidColliderShape3D");
                     return None;
+                };
+                let shape = if let Some(changed) = input.geometry_changed {
+                    ColliderShapeSpec3D::Cooked(self.cooked_shape(world, entity, changed, frame.signed_scale, body.map(|body| body.kind))?)
+                } else {
+                    let Some(shape) = collider.shape.scaled(frame.scale()) else {
+                        self.warn_once(entity, Diagnostic::Shape, "InvalidColliderShape3D");
+                        return None;
+                    };
+                    ColliderShapeSpec3D::Primitive(shape)
                 };
                 let layer = input.layer;
                 if layer > 31 { self.warn_once(entity, Diagnostic::Layer, "InvalidPhysicsLayer3D: clamping runtime layer to 31"); }
@@ -250,7 +322,7 @@ impl PhysicsWorld3D {
         removed_bodies: &mut Vec<Entity>,
     ) {
         removed_colliders.clear();
-        removed_colliders.extend(self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider).is_none()));
+        removed_colliders.extend(self.entity_to_collider.keys().copied().filter(|entity| states.get(entity).and_then(|state| state.collider.as_ref()).is_none()));
         me_base::sort::sort_unstable_by_key(removed_colliders, |&entity| order_key(&self.orders, entity));
         for &entity in removed_colliders.iter() {
             let binding = self.entity_to_collider.remove(&entity).unwrap();
@@ -304,12 +376,12 @@ impl PhysicsWorld3D {
         true
     }
 
-    fn sync_collider(&mut self, entity: Entity, spec: ColliderSpec, frame: TransformFrame3D) -> bool {
+    fn sync_collider(&mut self, entity: Entity, spec: &ColliderSpec, frame: TransformFrame3D) -> bool {
         let parent = self.body_handle(entity);
         let relative = Pose::from_translation(spec.offset);
         if let Some(binding) = self.entity_to_collider.get_mut(&entity) {
             let handle = binding.handle;
-            let previous = binding.spec;
+            let previous = &binding.spec;
             let reparent = self.collider_set[handle].parent() != parent;
             if reparent { self.collider_set.set_parent(handle, parent, &mut self.rigid_body_set); }
             if previous == spec && !reparent { return false; }
@@ -332,7 +404,7 @@ impl PhysicsWorld3D {
             if spec.restitution != previous.restitution { collider.set_restitution(spec.restitution); }
             if spec.density != previous.density { collider.set_density(spec.density); }
             if reparent || offset_dirty { collider.set_position_wrt_parent(relative); }
-            binding.spec = spec;
+            binding.spec = spec.clone();
             binding.aabb_dirty |= reparent || shape_dirty || offset_dirty;
         } else {
             let pose = if parent.is_some() { relative } else { frame.with_offset(spec.offset) };
@@ -343,7 +415,7 @@ impl PhysicsWorld3D {
                 Some(parent) => self.collider_set.insert_with_parent(collider, parent, &mut self.rigid_body_set),
                 None => self.collider_set.insert(collider),
             };
-            self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec, aabb_dirty: true });
+            self.entity_to_collider.insert(entity, ColliderBinding3D { handle, spec: spec.clone(), aabb_dirty: true });
         }
         let handle = self.entity_to_collider[&entity].handle;
         self.collider_to_entity.insert(handle, ColliderOwner3D { entity, groups: spec.groups, is_sensor: spec.is_sensor });
@@ -372,7 +444,7 @@ impl PhysicsWorld3D {
         for entity in inputs.ordered().map(|input| input.entity) {
             let Some(state) = states.get(&entity) else { continue; };
             if let Some(config) = state.body && self.sync_body(entity, config, state.frame.pose()) { changed.insert(entity); }
-            if let Some(spec) = state.collider && self.sync_collider(entity, spec, state.frame) { changed.insert(entity); }
+            if let Some(spec) = &state.collider && self.sync_collider(entity, spec, state.frame) { changed.insert(entity); }
         }
         wake.extend(self.overlaps.neighbors_to_wake(&changed));
         if dt.is_some() {
@@ -389,6 +461,8 @@ impl PhysicsWorld3D {
         wake.dedup();
         for &entity in &wake { self.wake_body(entity); }
         self.sync_joints_3d(joints, dt.is_some(), transitions);
+        self.prune_characters(world);
+        self.cooked_geometry.retain(|&entity, _| world.get::<ColliderGeometry3D>(entity).is_some());
         self.diagnostics.retain(|(entity, _)| world.get_entity(*entity).is_ok());
         self.scratch.frames = frames;
         self.scratch.previous_frames = previous_frames;
@@ -558,6 +632,7 @@ pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery
         let mut transitions = std::mem::take(&mut physics.scratch.transitions);
         transitions.clear();
         physics.synchronize(world, query, Some(dt), &mut transitions);
+        physics.step_characters(dt);
         let collector = EventCollector3D::default();
         physics.step_rapier_3d(dt, &collector);
         physics.collect_events(collector, &mut transitions);

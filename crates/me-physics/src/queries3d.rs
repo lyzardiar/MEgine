@@ -18,7 +18,7 @@ impl Default for QueryFilter3D {
 }
 
 impl QueryFilter3D {
-    fn accepts(self, owner: ColliderOwner3D) -> bool {
+    pub(crate) fn accepts(self, owner: ColliderOwner3D) -> bool {
         owner.groups.memberships.bits() & self.layer_mask != 0
             && self.exclude_entity != Some(owner.entity)
             && if owner.is_sensor { self.include_sensors } else { self.include_solids }

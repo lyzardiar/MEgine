@@ -7,6 +7,13 @@ use std::collections::HashMap;
 
 const POSE_EPSILON: f32 = 1e-7;
 
+pub(crate) fn normalized_rotation(rotation: Quat) -> Option<Quat> {
+    let values = rotation.to_array();
+    if !rotation.is_finite() { return None; }
+    let largest = values.into_iter().map(f32::abs).fold(0.0, f32::max);
+    (largest > 0.0).then(|| Quat::from_array(values.map(|value| value / largest)).normalize())
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EffectiveCollider3D {
     pub shape: ColliderShape3D,
@@ -16,6 +23,7 @@ pub struct EffectiveCollider3D {
 
 /// The live world geometry shared by simulation and editor outlines.
 pub fn effective_collider_3d(world: &World, entity: Entity, collider: &Collider3D) -> Option<EffectiveCollider3D> {
+    if world.get::<crate::ColliderGeometry3D>(entity).is_some() { return None; }
     let frame = hierarchy_transform(world, entity, &mut HashMap::new());
     if !frame.active || !collider.enabled { return None; }
     let (shape, offset) = frame.geometry(collider.sanitized())?;
@@ -63,11 +71,14 @@ impl TransformFrame3D {
     }
 
     pub fn geometry(self, collider: Collider3D) -> Option<(ColliderShape3D, Vec3)> {
+        let offset = self.collider_offset(collider)?;
+        Some((collider.shape.scaled(self.scale())?, offset))
+    }
+
+    pub fn collider_offset(self, collider: Collider3D) -> Option<Vec3> {
         if !self.valid_pose() || !self.valid_scale() { return None; }
-        let scale = self.scale();
-        let shape = collider.shape.scaled(scale)?;
         let offset = self.signed_scale * Vec3::from_array(collider.offset);
-        self.with_offset(offset).translation.is_finite().then_some((shape, offset))
+        self.with_offset(offset).translation.is_finite().then_some(offset)
     }
 
     pub fn with_offset(self, offset: Vec3) -> Pose {

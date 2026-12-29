@@ -9,6 +9,8 @@ mod material2d;
 pub use material2d::{PhysicsMaterial2DRegistry, effective_surface_material_2d};
 #[cfg(feature = "physics-3d")]
 mod colliders3d;
+mod character3d;
+mod collider_geometry3d;
 mod components2d;
 mod components3d;
 mod composite2d;
@@ -38,6 +40,7 @@ mod queries2d;
 mod queries2d_sweep;
 #[cfg(feature = "physics-3d")]
 mod queries3d;
+mod shape_queries3d;
 pub mod tilemap_contract;
 #[cfg(feature = "physics-2d")]
 mod transforms2d;
@@ -68,6 +71,8 @@ mod joints3d_tests;
 mod one_way2d_tests;
 #[cfg(all(test, feature = "physics-3d"))]
 mod physics_3d_tests;
+#[cfg(all(test, feature = "physics-3d"))]
+mod physics_3d_extended_tests;
 
 mod area_force2d;
 pub use area_force2d::AreaDirectionalForce2D;
@@ -77,6 +82,8 @@ pub use buoyancy_effector2d::{BuoyancyEffector2D, BuoyancyStatus2D, BuoyancySurf
 pub use world2d::{BuoyancyBodySample2D, BuoyancyImmersionSample2D, BuoyancyStepReport2D};
 mod constant_force2d;
 pub use constant_force2d::ConstantForce2D;
+pub use character3d::{CharacterController3D, CharacterMovement3D};
+pub use collider_geometry3d::{ColliderGeometry3D, CompoundColliderPart3D};
 pub use components2d::{Collider2D, ColliderShape2D, MIN_COLLIDER_SIZE_2D, PhysicsSettings2D, RigidBody2D, RigidBodyInterpolation2D, SceneLayer};
 pub use components3d::{BodyKind, Collider3D, ColliderMaterial3D, PhysicsMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D};
 pub use composite2d::{CompositeCollider2D, CompositeMember2D};
@@ -113,6 +120,7 @@ pub use ColliderSlot as ParticleColliderSlot2D;
 pub use queries2d_sweep::{ParticleCollisionLayers2D, ParticleOverlapProjection2D, ParticleSweepHit2D};
 #[cfg(feature = "physics-3d")]
 pub use queries3d::{PhysicsRayHit3D, QueryFilter3D};
+pub use shape_queries3d::{PhysicsOverlapHit3D, PhysicsShapeCastHit3D};
 pub use tilemap_contract::{
     ComputedTileColliderChunks2D, SerializedTilemapCollider2D, TileChunkCollisionShape2D, TileColliderChunk2D, TileColliderGeometryMode, TileColliderProvider2D, TilemapCollider2D,
 };
@@ -137,7 +145,7 @@ pub use world2d::{ContactPoint2D, ContactQuery2D};
 #[cfg(feature = "physics-2d")]
 pub use world2d::{EdgeColliderDiagnostic2D, EdgeColliderIssue2D};
 #[cfg(feature = "physics-3d")]
-pub use world3d::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
+pub use world3d::{PhysicsWorld3D, move_character_3d, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 
 use me_app::{App, Plugin, Stage};
 #[cfg(any(feature = "physics-2d", feature = "physics-3d"))]

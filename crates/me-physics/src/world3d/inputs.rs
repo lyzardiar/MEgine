@@ -1,11 +1,11 @@
-use crate::{Collider3D, ColliderMaterial3D, PhysicsMaterial3D, RigidBody3D, SceneLayer};
-use me_ecs::{Entity, HierarchyOrder, Or, QueryState, With, World};
+use crate::{CharacterController3D, Collider3D, ColliderGeometry3D, ColliderMaterial3D, PhysicsMaterial3D, RigidBody3D, SceneLayer};
+use me_ecs::{DetectChanges, Entity, HierarchyOrder, Or, QueryState, Ref, With, World, bevy_ecs::change_detection::Tick};
 use std::collections::HashMap;
 
 pub(super) type PhysicsEntities = Or<(With<RigidBody3D>, With<Collider3D>)>;
 pub(super) type PhysicsQuery3D = QueryState<(
     Entity, Option<&'static HierarchyOrder>, Option<&'static RigidBody3D>, Option<&'static Collider3D>,
-    Option<&'static SceneLayer>, Option<&'static ColliderMaterial3D>,
+    Option<&'static SceneLayer>, Option<&'static ColliderMaterial3D>, Option<Ref<'static, ColliderGeometry3D>>, Option<&'static CharacterController3D>,
 ), PhysicsEntities>;
 
 pub(super) struct PhysicsInput3D {
@@ -15,23 +15,29 @@ pub(super) struct PhysicsInput3D {
     pub(super) collider: Option<Collider3D>,
     pub(super) layer: u8,
     pub(super) material: Option<PhysicsMaterial3D>,
+    pub(super) geometry_changed: Option<Tick>,
+    pub(super) controller: Option<CharacterController3D>,
 }
 
 #[derive(Default)]
 pub(super) struct PhysicsInputs3D {
     rows: Vec<PhysicsInput3D>,
     sorted: Vec<usize>,
+    pub(super) has_controllers: bool,
 }
 
 impl PhysicsInputs3D {
     pub(super) fn read(&mut self, world: &World, query: &mut PhysicsQuery3D, orders: &mut HashMap<Entity, u32>) {
         let mut count = 0;
         let mut reorder = false;
-        for (entity, order, body, collider, layer, material) in query.iter(world) {
+        self.has_controllers = false;
+        for (entity, order, body, collider, layer, material, geometry, controller) in query.iter(world) {
             let order = order.map_or(u32::MAX, |order| order.0);
             orders.insert(entity, order);
             let row = PhysicsInput3D { entity, order, body: body.copied(), collider: collider.copied(),
-                layer: layer.map_or(0, |layer| layer.0), material: material.and_then(ColliderMaterial3D::effective) };
+                layer: layer.map_or(0, |layer| layer.0), material: material.and_then(ColliderMaterial3D::effective),
+                geometry_changed: geometry.as_ref().map(DetectChanges::last_changed), controller: controller.copied() };
+            self.has_controllers |= controller.is_some_and(|config| config.enabled);
             if let Some(previous) = self.rows.get_mut(count) {
                 reorder |= (previous.entity, previous.order) != (entity, order);
                 *previous = row;

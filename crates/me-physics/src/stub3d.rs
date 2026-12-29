@@ -1,6 +1,6 @@
 //! Lightweight no-op 3D physics stubs compiled when feature `physics-3d` is disabled.
 
-use crate::{Collider3D, ColliderShape3D, JointAngleLimits3D, JointKind3D, PhysicsSettings3D};
+use crate::{CharacterMovement3D, Collider3D, ColliderShape3D, JointAngleLimits3D, JointKind3D, PhysicsOverlapHit3D, PhysicsSettings3D, PhysicsShapeCastHit3D};
 use me_base::{Quat, Vec3};
 use me_ecs::{Entity, Resource, World, bevy_ecs};
 
@@ -96,6 +96,10 @@ impl PhysicsWorld3D {
     pub fn raycast(&self, _: Vec3, _: Vec3, _: f32) -> Option<PhysicsRayHit3D> { None }
     pub fn raycast_filtered(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D) -> Option<PhysicsRayHit3D> { None }
     pub fn raycast_all(&self, _: Vec3, _: Vec3, _: f32, _: bool, _: QueryFilter3D) -> Vec<PhysicsRayHit3D> { Vec::new() }
+    pub fn shape_cast(&self, _: ColliderShape3D, _: Vec3, _: Quat, _: Vec3, _: f32, _: QueryFilter3D) -> Option<PhysicsShapeCastHit3D> { None }
+    pub fn shape_cast_all(&self, _: ColliderShape3D, _: Vec3, _: Quat, _: Vec3, _: f32, _: QueryFilter3D) -> Vec<PhysicsShapeCastHit3D> { Vec::new() }
+    pub fn overlap_shape(&self, _: ColliderShape3D, _: Vec3, _: Quat, _: QueryFilter3D) -> Vec<PhysicsOverlapHit3D> { Vec::new() }
+    pub fn character_movement(&self, _: Entity) -> Option<CharacterMovement3D> { None }
     pub fn joint_gizmo(&self, _: Entity, _: JointKind3D) -> Option<EffectiveJointGizmo3D> { None }
     pub fn fixed_joint_handle(&self, _: Entity) -> Option<()> { None }
     pub fn hinge_joint_handle(&self, _: Entity) -> Option<()> { None }
@@ -106,7 +110,8 @@ impl PhysicsWorld3D {
 pub fn reset_physics_3d(_world: &mut World, _settings: PhysicsSettings3D) {}
 pub fn set_physics_settings_3d(_world: &mut World, _settings: PhysicsSettings3D) {}
 pub fn sync_bodies_and_colliders_3d(_world: &mut World) {}
+pub fn move_character_3d(_world: &mut World, _entity: Entity, _displacement: Vec3) -> bool { false }
 
 pub mod world3d {
-    pub use super::{PhysicsWorld3D, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
+    pub use super::{PhysicsWorld3D, move_character_3d, reset_physics_3d, set_physics_settings_3d, sync_bodies_and_colliders_3d};
 }
