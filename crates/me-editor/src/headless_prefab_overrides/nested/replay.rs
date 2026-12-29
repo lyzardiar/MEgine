@@ -436,12 +436,34 @@ pub(super) fn boundaries(replay: &mut Replay<'_>) -> Result {
     replay.mouse(&format!("EntityRow_{}", selected.to_bits()), MouseButton::Right)?;
     if find(&replay.editor.tree(), "SavePrefabBtn").is_some() { replay.click("SavePrefabBtn")?; }
     replay.key(KeyCode::Escape, false);
-    replay.click("CompMenu_UiImage")?;
-    disabled_action(replay, "CompCtx_ApplyPrefab")?;
-    replay.key(KeyCode::Escape, false);
+    cancel_component_apply(replay)?;
     replay.click(POPUP)?;
     disabled_action(replay, "PrefabPopupApplyAllBtn")?;
     require(replay.editor.scene() == before && replay.fingerprints()? == files, "boundary rejection changed scene or author files")
+}
+
+fn cancel_component_apply(replay: &mut Replay<'_>) -> Result {
+    let scene = replay.editor.scene();
+    let files = replay.fingerprints()?;
+    let history = replay.editor.history_receipt();
+    let position = replay.truth.slots[2].position_id;
+    replay.click("CompMenu_UiImage")?;
+    replay.click("CompCtx_ApplyPrefab")?;
+    confirmation(replay, true)?;
+    let text = replay.text(&["PrefabApplyDetails"]);
+    let tree = replay.editor.tree();
+    require(label(node(&tree, "PrefabApplyConfirm::title")?) == "Apply Component", "expected a component Apply confirmation")?;
+    require(text.contains("Write target P") && text.contains("overrides to write") && text.split_whitespace().collect::<String>().contains(&format!("Position#{position}")),
+        format!("component confirmation omitted the parent target, overrides or position #{position}: {text}"))?;
+    let [x, y] = center(node(&tree, CANCEL)?.computed_rect);
+    let hit = hover_name(&tree, x, y);
+    require(hit == CANCEL, format!("default Cancel center hit {hit:?}"))?;
+    replay.key(KeyCode::Enter, false);
+    require(!editor_apply::writing(&replay.editor.state) && find(&replay.editor.tree(), "PrefabApplyConfirm").is_none(), "default Cancel did not close component Apply")?;
+    let after = replay.fingerprints()?;
+    let after_history = replay.editor.history_receipt();
+    replay.note("component-apply-cancel", json!({"position": position, "cancel_hit": hit, "before": files, "after": after, "history_before": history, "history_after": after_history}));
+    require(replay.editor.scene() == scene && after == files && after_history == history, "cancelling component Apply changed scene, files or history")
 }
 
 pub(super) fn disabled_action(replay: &mut Replay<'_>, id: &str) -> Result {

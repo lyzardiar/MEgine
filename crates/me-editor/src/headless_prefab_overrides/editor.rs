@@ -1,5 +1,5 @@
 use super::{FIXTURE, Result, require};
-use crate::{compositor::EditorCompositor, controls::EditorInputController, controls_ctx::hover_name, keyboard::EditorKeyInput,
+use crate::{compositor::EditorCompositor, controls::EditorInputController, controls_ctx::hover_name, dock_host::DOCK_SPLIT_PX, keyboard::EditorKeyInput,
     state::{EditorState, GameAspect}};
 use me_app::App;
 use me_ecs::Entity;
@@ -35,11 +35,14 @@ impl Editor {
     pub fn layout(&mut self, [width, height]: [u32; 2], inspector: f32) {
         let tabs = |id: &str| Box::new(DockNode::Tabs { tabs: vec![DockTab::new(id, id, true)], active: 0 });
         let left = if width >= 1600 { 275.0 } else { 180.0 };
-        let available = width as f32 - left - 6.0;
+        let after_root_split = width as f32 - DOCK_SPLIT_PX;
+        let available = after_root_split - left - DOCK_SPLIT_PX;
+        // The dock floors the first pane's width. Aim inside its DIP interval.
+        let ratio = |first, span| (first + 0.5) / span;
         let viewport = Box::new(DockNode::Split { axis: SplitAxis::Vertical, ratio: 0.7,
             first: tabs("scene_view"), second: tabs("project") });
-        self.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: left / (width as f32 - 3.0), first: tabs("hierarchy"),
-            second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: (available - inspector) / available,
+        self.state.dock.main = DockNode::Split { axis: SplitAxis::Horizontal, ratio: ratio(left, after_root_split), first: tabs("hierarchy"),
+            second: Box::new(DockNode::Split { axis: SplitAxis::Horizontal, ratio: ratio(available - inspector, available),
                 first: viewport, second: tabs("inspector") }) };
         self.state.dock.maximized = None;
         self.size = [width, height];
