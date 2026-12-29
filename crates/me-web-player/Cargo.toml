@@ -73,5 +73,7 @@ image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }
 me-asset = { workspace = true, default-features = false }
 me-ecs.workspace = true
 me-render = { workspace = true, default-features = false }
-me-scene = { workspace = true, default-features = false }
 me-ui-bridge = { workspace = true, default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+me-scene = { workspace = true, default-features = false, features = ["gltf-import", "native-audio", "ron-format"] }
