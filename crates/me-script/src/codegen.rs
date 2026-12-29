@@ -41,12 +41,12 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
     out.push_str(include_str!("sdk_behavior.d.ts"));
     out.push('\n');
     out.push_str(include_str!("sdk_components.d.ts"));
-    out.push('\n');
 
     let mut types: Vec<&TypeMeta> = registry.iter().collect();
     types.sort_by_key(|t| t.name);
 
     for meta in types {
+        out.push('\n');
         let ts_name = sanitize_ts_ident(meta.name);
         let _ = writeln!(
             out,
@@ -85,7 +85,6 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
             }
             out.push_str("};\n");
         }
-        out.push('\n');
     }
 
     out
@@ -117,6 +116,7 @@ fn field_kind_to_ts(kind: FieldKind) -> &'static str {
 #[test]
 fn behaviour_typescript_sdk_generation_includes_component_declarations() {
     let sdk = generate_sdk_dts(&TypeRegistry::default());
+    assert!(sdk.ends_with('\n') && !sdk.ends_with("\n\n"));
     for declaration in ["export declare class Behaviour extends Component", "export declare class GameObject", "export declare class Transform", "export declare class PrefabPool",
         "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext"] {
         assert_eq!(sdk.matches(declaration).count(), 1, "{declaration}");
