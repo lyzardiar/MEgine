@@ -13,6 +13,10 @@ fn physics_3d_sdk_keeps_mask_overloads_hooks_and_canvas_fill() {
     let target_mask = "setCollisionMask3D(target: EntityId | null, mask: number): void;";
     let owner_mask = "setCollisionMask3D(mask: number): void;";
     assert!(global.contains(target_mask) && context.contains(target_mask) && context.contains(owner_mask) && !global.contains(owner_mask));
+    let target_move = "moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;";
+    let owner_move = "moveCharacter3D(displacement: Readonly<ScriptVec3>): void;";
+    assert!(global.contains(target_move) && context.contains(target_move) && context.contains(owner_move) && !global.contains(owner_move));
+    assert!(global.contains("options?: ScriptShapeQueryOptions3D): ScriptShapeCastHit3D | null;") && global.contains("options?: ScriptShapeQueryOptions3D): readonly ScriptOverlapHit3D[];"));
     for (name, event_type) in [("CollisionEnter", "Collision"), ("CollisionExit", "Collision"), ("TriggerEnter", "Trigger"), ("TriggerExit", "Trigger")] {
         assert!(sdk.contains(&format!("on{name}3D?(ctx: ScriptContext, event: Script{event_type}Event3D): void;")));
     }

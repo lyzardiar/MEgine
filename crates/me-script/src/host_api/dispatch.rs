@@ -32,6 +32,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
     };
     let overlay = reload.as_ref().and_then(super::reload::ReloadAccess::overlay);
     let a = a.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+    if matches!(op, "instantiatePrefab" | "getPrefabSpawnResult" | "destroyEntity") {
+        return super::runtime_entities::dispatch(ctx, current, scope, op, a, b, entity);
+    }
     if matches!(op, "allowOneWayPassThrough" | "clearOneWayPassThrough") {
         let parse = |value: &Value| {
             let object = value.as_object()?;
@@ -301,6 +304,9 @@ pub(super) fn dispatch<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>
         "getSpriteColor" => pending.and_then(|(overlay, entity)| overlay.borrow().get(entity)?.color).or_else(|| state.and_then(|entry| entry.sprite_color))
             .map_or_else(|| Ok(Value::new_null(ctx.clone())), |color| array(ctx, color).map(Array::into_value)),
         "getCollisionMask3D" => or_null(ctx, state.and_then(|entry| entry.collision_mask_3d).map(f64::from)),
+        "getCharacterMovement3D" => target.filter(|_| state.is_some()).and_then(|entity| scope.query(|world, adapter| {
+            adapter.get_character_movement_3d(world, entity).map(|movement| (entity, movement))
+        })).map_or_else(|| Ok(Value::new_null(ctx.clone())), |movement| movement.to_js(ctx)),
         "getSliderValue" => or_null(ctx, state.and_then(|entry| entry.slider_value)),
         "getToggleOn" => or_null(ctx, state.and_then(|entry| entry.toggle_on)),
         "getDropdownValue" => or_null(ctx, state.and_then(|entry| entry.dropdown_value)),
@@ -327,7 +333,7 @@ pub(super) fn is_write(op: &str, value_supplied: bool) -> bool {
     }
     if op.starts_with("localization.") { return op == "localization.setLocale"; }
     value_supplied || op.starts_with("uiText.") || op.starts_with("set") || super::particle_emit::playback_command(op).is_some()
-        || matches!(op, "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
+        || matches!(op, "moveCharacter3D" | "emitParticles2D" | "snapCameraFollow" | "replayAnimation" | "replayAnimationTracked" | "consumeCanvasInput" | "scene.load" | "scene.loadByIndex" | "scene.setSessionValue" | "scene.storageSet" | "scene.storageClear")
 }
 
 fn scene_api<'js>(ctx: &Ctx<'js>, current: &RefCell<Option<Invocation>>, op: &str, value: Value<'js>, session_value: Option<Value<'js>>, snapshot: &Snapshot) -> rquickjs::Result<Value<'js>> {
@@ -450,6 +456,10 @@ fn parse_write<'js>(ctx: &Ctx<'js>, op: &str, target: Option<Entity>, value: Val
     if op == "setCollisionMask3D" {
         let mask = unsigned_mask(ctx, value)?;
         return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::CollisionMask3D(mask))));
+    }
+    if op == "moveCharacter3D" {
+        let displacement = finite_vector(ctx, value, "non-finite character displacement")?;
+        return Ok(target.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::MoveCharacter3D(displacement))));
     }
     let Some(target) = target else { return Ok(None); };
     let operation = match op {

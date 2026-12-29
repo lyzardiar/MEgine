@@ -172,6 +172,11 @@ pub fn install(self, world: &mut World) -> Result<(), ScriptSessionStartError> {
     options.adapter.prepare_physics_3d(world);
     options.adapter.prepare_navigation_3d(world, &options.project_root, options.mode == ScriptSessionMode::Editor);
     #[cfg(not(target_arch = "wasm32"))]
+    {
+        world.init_resource::<crate::host_api::runtime_entities::RuntimeEntityQueue>();
+        options.adapter.prepare_runtime_prefabs(world, &options.project_root);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if options.mode == ScriptSessionMode::Editor && options.loader.is_none() {
         next.hot_reload = Some(crate::hot_reload::PlayHotReload::new(options.project_root, options.script_entry.clone(), world));
     }
@@ -241,7 +246,11 @@ fn shutdown(world: &mut World, host: &mut ScriptHost) {
     if let Some(mut session) = host.session.take() {
         session.stop(world, &mut host.vm, &mut host.diagnostics);
         session.adapter.teardown_navigation_3d(world);
+        #[cfg(not(target_arch = "wasm32"))]
+        session.adapter.teardown_runtime_prefabs(world);
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    world.remove_resource::<crate::host_api::runtime_entities::RuntimeEntityQueue>();
     host.diagnostics.pause_requested = false;
     world.remove_resource::<ScriptGameInput>();
     world.remove_resource::<crate::canvas_sibling_order::CanvasSiblingOrderRevision>();

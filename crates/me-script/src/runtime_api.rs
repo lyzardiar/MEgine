@@ -104,6 +104,7 @@ pub enum ScriptRuntimeCommand {
     AllowOneWayPassThrough2D { platform: Option<Entity>, duration_sec: f32 },
     ClearOneWayPassThrough2D,
     CollisionMask3D(u32),
+    MoveCharacter3D([f32; 3]),
     SpotLight { inner: f32, outer: f32, color: [f32; 3] },
     FixedJointEnabled(bool),
     FixedJointConnectedBody(Option<(Entity, u64)>),

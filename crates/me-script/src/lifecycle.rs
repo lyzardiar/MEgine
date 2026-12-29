@@ -15,6 +15,9 @@ mod reload;
 
 #[path = "lifecycle/drag_drop.rs"]
 mod drag_drop;
+#[cfg(not(target_arch = "wasm32"))]
+#[path = "lifecycle/runtime_entities.rs"]
+mod runtime_entities;
 
 pub(crate) type SlotKey = (Entity, u32);
 
@@ -108,6 +111,8 @@ impl PlaySession {
     }
 
     pub fn synchronize(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {
+        #[cfg(not(target_arch = "wasm32"))]
+        if !self.debugger_stopped(vm) { self.apply_runtime_entities(world, vm, diagnostics); }
         self.synchronize_slots(world, vm, diagnostics, None);
     }
 
@@ -541,6 +546,8 @@ impl PlaySession {
     fn destroy(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey) {
         let Some(slot) = self.slots.get_mut(&key) else { return; };
         let should_destroy = slot.status.awake_called && slot.status.fault.is_none();
+        #[cfg(not(target_arch = "wasm32"))]
+        let previous_runtime_guard = runtime_entities::set_teardown(world, true);
         let previous_guard = world.get_resource_mut::<crate::SceneSwitchQueue>().map(|mut queue| {
             let previous = queue.is_tearing_down();
             queue.set_tearing_down(true);
@@ -558,11 +565,17 @@ impl PlaySession {
         if let Some((previous, mut queue)) = previous_guard.zip(world.get_resource_mut::<crate::SceneSwitchQueue>()) {
             queue.set_tearing_down(previous);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        runtime_entities::set_teardown(world, previous_runtime_guard);
         vm.script.host.invalidate_snapshot();
     }
 
     pub fn destroy_entities(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: &HashSet<Entity>) {
         let order: Vec<_> = self.order.iter().rev().copied().filter(|key| entities.contains(&key.0)).collect();
+        self.destroy_entity_slots(world, vm, diagnostics, entities, order);
+    }
+
+    fn destroy_entity_slots(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, entities: &HashSet<Entity>, order: Vec<SlotKey>) {
         if order.is_empty() { return; }
         for key in order { self.destroy(world, vm, diagnostics, key); }
         self.order.retain(|key| !entities.contains(&key.0));

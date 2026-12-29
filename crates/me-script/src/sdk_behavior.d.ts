@@ -196,17 +196,19 @@ export type ScriptCapsuleOverlapHit2D = Readonly<{
   isSensor: boolean;
 }>;
 
-export interface ScriptRayOptions3D {
+export interface ScriptShapeQueryOptions3D {
   /** Unsigned 32-bit target-layer mask. Defaults to 0xffffffff. */
   layerMask?: number;
   includeSensors?: boolean;
   includeSolids?: boolean;
-  /** An inside origin reports toi = 0 when true, or the exit surface when false. Defaults to true. */
-  solid?: boolean;
   /** In a component callback, exclude ctx.entity. ME uses the same current callback owner. */
   excludeSelf?: boolean;
   /** Optional explicit exclusion. With excludeSelf, this must identify the same entity. */
   excludeEntity?: EntityId | null;
+}
+export interface ScriptRayOptions3D extends ScriptShapeQueryOptions3D {
+  /** An inside origin reports toi = 0 when true, or the exit surface when false. Defaults to true. */
+  solid?: boolean;
 }
 export type ScriptRayHit3D = Readonly<{
   entity: EntityId;
@@ -214,6 +216,22 @@ export type ScriptRayHit3D = Readonly<{
   point: Readonly<ScriptVec3>;
   normal: Readonly<ScriptVec3>;
   isSensor: boolean;
+}>;
+export type ScriptQueryShape3D =
+  | Readonly<{ kind: "box"; halfExtents: Readonly<ScriptVec3> }>
+  | Readonly<{ kind: "sphere"; radius: number }>
+  | Readonly<{ kind: "capsule"; halfHeight: number; radius: number; axis?: "x" | "y" | "z" }>;
+export type ScriptOverlapHit3D = Readonly<{ entity: EntityId; isSensor: boolean }>;
+export type ScriptShapeCastHit3D = ScriptOverlapHit3D & Readonly<{
+  distance: number;
+  center: Readonly<ScriptVec3>;
+  point: Readonly<ScriptVec3>;
+  normal: Readonly<ScriptVec3>;
+}>;
+export type ScriptCharacterMovement3D = Readonly<{
+  translation: Readonly<ScriptVec3>;
+  grounded: boolean;
+  slidingDownSlope: boolean;
 }>;
 /** A copied event ID can outlive its entity. Host reads return null and writes ignore an absent target. */
 export type ScriptCollisionEvent3D = Readonly<{
@@ -377,7 +395,22 @@ export interface ScriptPhysics2D {
   clearOneWayPassThrough(actorEntityId: EntityId): void;
 }
 
+export interface ScriptPrefabSpawnOptions {
+  readonly parent?: EntityId | null;
+  /** Offset added to the root's authored local position. */
+  readonly offset?: ScriptVec3;
+}
+export type ScriptEntityCommandResult = { readonly ok: true } | { readonly ok: false; readonly reason: string };
+export type ScriptPrefabSpawnRequest = { readonly ok: true; readonly requestId: number } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
+export type ScriptPrefabSpawnResult = { readonly ok: true; readonly entity: EntityId } | Extract<ScriptEntityCommandResult, { readonly ok: false }>;
+
 export interface ScriptHostApi {
+  /** Queue a project-relative .prefab.ron source in native Play. The callback must complete successfully. */
+  instantiatePrefab(path: string, options?: ScriptPrefabSpawnOptions): ScriptPrefabSpawnRequest;
+  /** Read a recent prefab spawn result after a lifecycle synchronization. Pending and expired requests return null. */
+  getPrefabSpawnResult(requestId: number): ScriptPrefabSpawnResult | null;
+  /** Queue removal of an entity and its descendants in native Play. In a component callback, an omitted target means self. */
+  destroyEntity(target?: EntityId): ScriptEntityCommandResult;
   readonly physics2d: ScriptPhysics2D;
   resizeRenderTexture(rt: string | ScriptAssetRef | EntityId, width: number, height: number): void;
   getRenderTextureSize(rt?: string | ScriptAssetRef | EntityId): readonly [number, number] | null;
@@ -412,6 +445,10 @@ export interface ScriptHostApi {
   };
   /** Query during a callback. Direction is normalized and toi is measured in world units. By default only solid targets are included. */
   raycast3D(origin: Readonly<ScriptVec3>, direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptRayOptions3D): ScriptRayHit3D | null;
+  /** Native. Sweep at a fixed quaternion orientation [x, y, z, w]. Distance is in world units. Initial overlaps hit at zero. */
+  shapeCast3D(shape: ScriptQueryShape3D, origin: Readonly<ScriptVec3>, rotation: readonly [number, number, number, number], direction: Readonly<ScriptVec3>, maxDistance: number, options?: ScriptShapeQueryOptions3D): ScriptShapeCastHit3D | null;
+  /** Native. Return intersecting colliders in scene order at the supplied pose. */
+  overlapShape3D(shape: ScriptQueryShape3D, origin: Readonly<ScriptVec3>, rotation: readonly [number, number, number, number], options?: ScriptShapeQueryOptions3D): readonly ScriptOverlapHit3D[];
   /** Refresh the main Game view's Canvas geometry for this callback, including staged setText writes. */
   forceUpdateCanvases(): CanvasLayoutFlushResult;
   /** Return the last published Game Canvas hits, front to back, at a physical window pixel. */
@@ -446,6 +483,10 @@ export interface ScriptHostApi {
   /** Stage an unsigned integer 0..0xffffffff. Published on callback success, and used by physics at the next sync. */
   setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
+  /** Native. Stage world-space displacement for an enabled kinematic character. Requests add up before the next fixed step. */
+  moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
+  /** Native. Read the translation and grounding from the last fixed step. Omit the target for the callback owner. */
+  getCharacterMovement3D(target?: EntityId | null): ScriptCharacterMovement3D | null;
   getInput(): ScriptInputSample;
   /** Request relative mouse input and a hidden cursor for this frame in a focused desktop Player. Call from onUpdate. */
   setPointerLock(enabled: boolean): void;
@@ -664,6 +705,8 @@ export interface ScriptContext extends ScriptHostApi {
   setImageFillAmount(target: EntityId | null, amount: number): void;
   setSpotLight(light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(mask: number): void;
+  moveCharacter3D(displacement: Readonly<ScriptVec3>): void;
+  moveCharacter3D(target: EntityId | null, displacement: Readonly<ScriptVec3>): void;
   setSpotLight(target: EntityId | null, light: { innerAngleDeg: number; outerAngleDeg: number; color: [number, number, number] }): void;
   setCollisionMask3D(target: EntityId | null, mask: number): void;
   getDragSource(target?: EntityId | null): DragSourceState | null;

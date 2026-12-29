@@ -137,6 +137,14 @@
             else call(token, "setCameraFollowTarget", args[0], args[1], args[2]);
         };
         return {
+            instantiatePrefab: (path, options) => freeze(call(token, "instantiatePrefab", path, options)),
+            getPrefabSpawnResult(requestId) {
+                const result = call(token, "getPrefabSpawnResult", requestId);
+                if (result === null) return null;
+                if (result.ok) freeze(result.entity);
+                return freeze(result);
+            },
+            destroyEntity: (target = entity) => freeze(call(token, "destroyEntity", target)),
             getColliderRef2D(target) {
                 const [lo, hi] = entityParts(target);
                 const id = call(token, "getColliderRef2D", lo, hi);
@@ -392,6 +400,30 @@
                 freeze(hit.point);
                 freeze(hit.normal);
                 return freeze(hit);
+            },
+            shapeCast3D(shape, origin, rotation, direction, maxDistance, options) {
+                const hit = call(token, "shapeCast3D", { shape, origin, rotation, direction, maxDistance, options });
+                if (hit === null) return null;
+                freeze(hit.entity);
+                freeze(hit.center);
+                freeze(hit.point);
+                freeze(hit.normal);
+                return freeze(hit);
+            },
+            overlapShape3D(shape, origin, rotation, options) {
+                const hits = call(token, "overlapShape3D", { shape, origin, rotation, options });
+                for (const hit of hits) {
+                    freeze(hit.entity);
+                    freeze(hit);
+                }
+                return freeze(hits);
+            },
+            moveCharacter3D: write("moveCharacter3D"),
+            getCharacterMovement3D(target = entity) {
+                const result = call(token, "getCharacterMovement3D", target);
+                if (result === null) return null;
+                freeze(result.translation);
+                return freeze(result);
             },
             getFixedJoint2D: jointRead("getFixedJoint2D"),
             getHingeJoint2D: jointRead("getHingeJoint2D"),

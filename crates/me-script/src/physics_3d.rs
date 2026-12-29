@@ -28,6 +28,61 @@ pub struct ScriptRayHit3D {
     pub is_sensor: bool,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum ScriptQueryShape3D {
+    Box { half_extents: [f32; 3] },
+    Sphere { radius: f32 },
+    Capsule { half_height: f32, radius: f32, axis: ScriptCapsuleAxis3D },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScriptCapsuleAxis3D { X, Y, Z }
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptShapeQuery3D {
+    pub shape: ScriptQueryShape3D,
+    pub origin: [f32; 3],
+    pub rotation: [f32; 4],
+    pub layer_mask: u32,
+    pub include_sensors: bool,
+    pub include_solids: bool,
+    pub exclude_entity: Option<Entity>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptShapeCastHit3D {
+    pub entity: Entity,
+    pub distance: f32,
+    pub center: [f32; 3],
+    pub point: [f32; 3],
+    pub normal: [f32; 3],
+    pub is_sensor: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScriptOverlapHit3D {
+    pub entity: Entity,
+    pub is_sensor: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScriptCharacterMovement3D {
+    pub translation: [f32; 3],
+    pub grounded: bool,
+    pub sliding_down_slope: bool,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl ScriptCharacterMovement3D {
+    pub(crate) fn to_js<'js>(self, ctx: &Ctx<'js>) -> rquickjs::Result<Value<'js>> {
+        let result = Object::new(ctx.clone())?;
+        result.set("translation", array(ctx, self.translation)?)?;
+        result.set("grounded", self.grounded)?;
+        result.set("slidingDownSlope", self.sliding_down_slope)?;
+        Ok(result.into_value())
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScriptPhysicsEventKind3D { Enter, Exit }
 
@@ -144,6 +199,82 @@ impl RaycastScope {
         object.set("isSensor", hit.is_sensor)?;
         Ok(object.into_value())
     }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn dispatch_shape<'js>(&self, ctx: &Ctx<'js>, value: Value<'js>, owner: Option<Entity>, cast: bool) -> rquickjs::Result<Value<'js>> {
+        let request = Object::from_js(ctx, value)?;
+        let query = parse_shape(ctx, &request, owner)?;
+        if cast {
+            let direction = normalize_ray_direction(finite_vector(ctx, request.get("direction")?, "non-finite cast direction")?)
+                .ok_or_else(|| Exception::throw_range(ctx, "cast direction must be nonzero"))?;
+            let distance = request.get::<_, f64>("maxDistance")?;
+            let max_distance = distance as f32;
+            if !max_distance.is_finite() || distance < 0.0 {
+                return Err(Exception::throw_range(ctx, "cast distance must be finite and nonnegative"));
+            }
+            let hit = self.query(|world, adapter| adapter.shape_cast_3d(world, query, direction, max_distance).map(|hit| (hit.entity, hit)));
+            let Some(hit) = hit else { return Ok(Value::new_null(ctx.clone())); };
+            let object = overlap_object(ctx, ScriptOverlapHit3D { entity: hit.entity, is_sensor: hit.is_sensor })?;
+            object.set("distance", hit.distance)?;
+            object.set("center", array(ctx, hit.center)?)?;
+            object.set("point", array(ctx, hit.point)?)?;
+            object.set("normal", array(ctx, hit.normal)?)?;
+            return Ok(object.into_value());
+        }
+        let hits = self.read(|world, adapter| {
+            adapter.overlap_shape_3d(world, query).into_iter().filter(|hit| world.get_entity(hit.entity).is_ok()).collect::<Vec<_>>()
+        }).unwrap_or_default();
+        let objects = rquickjs::Array::new(ctx.clone())?;
+        for (index, hit) in hits.into_iter().enumerate() { objects.set(index, overlap_object(ctx, hit)?)?; }
+        Ok(objects.into_value())
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn overlap_object<'js>(ctx: &Ctx<'js>, hit: ScriptOverlapHit3D) -> rquickjs::Result<Object<'js>> {
+    let object = Object::new(ctx.clone())?;
+    object.set("entity", entity_object(ctx, hit.entity)?)?;
+    object.set("isSensor", hit.is_sensor)?;
+    Ok(object)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_shape<'js>(ctx: &Ctx<'js>, request: &Object<'js>, owner: Option<Entity>) -> rquickjs::Result<ScriptShapeQuery3D> {
+    let shape: Object = request.get("shape")?;
+    let dimension = |key, allow_zero: bool| {
+        let number = shape.get::<_, f64>(key)?;
+        let value = number as f32;
+        if !value.is_finite() || number < 0.0 || !allow_zero && value == 0.0 {
+            return Err(Exception::throw_range(ctx, "invalid shape dimension"));
+        }
+        Ok(value)
+    };
+    let shape = match shape.get::<_, String>("kind")?.as_str() {
+        "box" => {
+            let half_extents = finite_vector(ctx, shape.get("halfExtents")?, "non-finite shape half extents")?;
+            if half_extents.iter().any(|size| *size <= 0.0) { return Err(Exception::throw_range(ctx, "shape half extents must be positive")); }
+            ScriptQueryShape3D::Box { half_extents }
+        }
+        "sphere" => ScriptQueryShape3D::Sphere { radius: dimension("radius", false)? },
+        "capsule" => {
+            let axis = match shape.get::<_, Option<String>>("axis")?.as_deref() {
+                Some("x") => ScriptCapsuleAxis3D::X,
+                None | Some("y") => ScriptCapsuleAxis3D::Y,
+                Some("z") => ScriptCapsuleAxis3D::Z,
+                _ => return Err(Exception::throw_type(ctx, "invalid capsule axis")),
+            };
+            ScriptQueryShape3D::Capsule { half_height: dimension("halfHeight", true)?, radius: dimension("radius", false)?, axis }
+        }
+        _ => return Err(Exception::throw_type(ctx, "invalid 3D query shape")),
+    };
+    let origin = finite_vector(ctx, request.get("origin")?, "non-finite shape origin")?;
+    let rotation: [f32; 4] = finite_vector(ctx, request.get("rotation")?, "non-finite shape rotation")?;
+    if rotation == [0.0; 4] { return Err(Exception::throw_range(ctx, "shape rotation must be nonzero")); }
+    let options: Value = request.get("options")?;
+    let (include_sensors, include_solids, layer_mask, exclude_entity) = if options.is_undefined() { (false, true, u32::MAX, None) } else {
+        parse_query_filter(ctx, &Object::from_js(ctx, options)?, owner, true)?
+    };
+    Ok(ScriptShapeQuery3D { shape, origin, rotation, layer_mask, include_sensors, include_solids, exclude_entity })
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -93,6 +93,7 @@ pub use diagnostics::{ScriptFault, ScriptFaultKind, ScriptLog, ScriptLogLevel, S
 #[cfg(not(target_arch = "wasm32"))]
 pub use diagnostics::{DebugResumeAction, JsStackInspector, ScriptDebugHook};
 pub use host_api::{NoScriptHostAdapter, ScriptFixedRect, ScriptHostAdapter, ScriptOneWaySupport2D, ScriptSnapshotAccess};
+pub use host_api::PreparedScriptPrefab;
 pub use camera_follow::ScriptCameraFollowCommand;
 pub use image_fill::{ScriptImageFillPatch, ScriptImageFillState};
 pub use image_sprite::ScriptImageSprite;
@@ -100,6 +101,7 @@ pub use physics_2d::{ScriptBoxCastHit2D, ScriptBoxCastQuery2D, ScriptCapsuleAxis
 mod contacts_2d;
 pub use contacts_2d::{ScriptContactPoint2D, ScriptContactQuery2D};
 pub use physics_3d::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptPhysicsEventKind3D, ScriptRayHit3D, ScriptRayQuery3D};
+pub use physics_3d::{ScriptCapsuleAxis3D, ScriptCharacterMovement3D, ScriptOverlapHit3D, ScriptQueryShape3D, ScriptShapeCastHit3D, ScriptShapeQuery3D};
 pub use lifecycle::ScriptSlotStatus;
 pub use loader::{LoadedScriptModule, ScriptSourceLoader};
 #[cfg(not(target_arch = "wasm32"))]

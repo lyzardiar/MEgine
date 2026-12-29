@@ -329,6 +329,8 @@ pub(crate) enum StagedOp {
     WebOneShot2D(Entity, f32),
     RequestSceneSwitch(crate::SceneSwitchTarget),
     SceneSession(SceneSessionValues),
+    #[cfg(not(target_arch = "wasm32"))]
+    RuntimeEntity(super::runtime_entities::RuntimeEntityCommand),
 }
 
 impl StagedOp {
@@ -343,7 +345,7 @@ impl StagedOp {
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Audio(_) => None,
+            Self::Audio(_) | Self::RuntimeEntity(_) => None,
             #[cfg(target_arch = "wasm32")]
             Self::WebOneShot2D(..) => None,
             Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
@@ -360,6 +362,8 @@ impl StagedOp {
             }
             Self::Locale(_) => unreachable!("locale writes update the callback snapshot"),
             Self::SceneSession(_) => unreachable!("scene session writes update the callback snapshot"),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::RuntimeEntity(command) => world.resource_mut::<super::runtime_entities::RuntimeEntityQueue>().operations.push(command),
             Self::LocalizedText(entity, write) => {
                 if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
             }

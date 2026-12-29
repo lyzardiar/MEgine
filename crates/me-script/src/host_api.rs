@@ -21,6 +21,8 @@ mod physics2d;
 pub use physics2d::ScriptOneWaySupport2D;
 mod particle_emit;
 mod actions;
+pub(crate) mod runtime_entities;
+pub use runtime_entities::PreparedScriptPrefab;
 pub(crate) use staging::{CommitOutcome, HostBridge, Invocation, ScriptTime};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod reload;
@@ -78,6 +80,16 @@ impl ScriptFixedRect {
 /// Setters are infallible and ignore a missing component.
 /// Callers validate all operations before setters run.
 pub trait ScriptHostAdapter {
+    fn prepare_runtime_prefabs(&self, _world: &mut World, _project: &std::path::Path) {}
+    fn teardown_runtime_prefabs(&self, _world: &mut World) {}
+    fn prepare_prefab_spawn(&self, _world: &World, _path: &str, _parent: Option<Entity>, _offset: [f32; 3], _caller: Option<Entity>) -> Result<PreparedScriptPrefab, String> {
+        Err("UnsupportedHost".into())
+    }
+    fn is_runtime_scene_entity(&self, world: &World, entity: Entity) -> bool { world.get::<me_ecs::LocalTransform>(entity).is_some() }
+    fn remove_runtime_entities(&self, world: &mut World, entities: &std::collections::HashSet<Entity>) {
+        for &entity in entities { world.despawn(entity); }
+    }
+    fn runtime_structure_changed(&self, _world: &mut World) {}
     /// Opt out of provably empty component lookups for this capture only.
     fn snapshot_access(&self, _world: &World, _archetype: &me_ecs::bevy_ecs::archetype::Archetype) -> ScriptSnapshotAccess {
         ScriptSnapshotAccess::ALL
@@ -197,6 +209,9 @@ pub trait ScriptHostAdapter {
     /// Refresh registrations for F0 queries before initial script callbacks.
     fn prepare_physics_3d(&self, _world: &mut World) {}
     fn raycast_3d(&self, _world: &World, _query: ScriptRayQuery3D) -> Option<ScriptRayHit3D> { None }
+    fn shape_cast_3d(&self, _world: &World, _query: crate::ScriptShapeQuery3D, _direction: [f32; 3], _max_distance: f32) -> Option<crate::ScriptShapeCastHit3D> { None }
+    fn overlap_shape_3d(&self, _world: &World, _query: crate::ScriptShapeQuery3D) -> Vec<crate::ScriptOverlapHit3D> { Vec::new() }
+    fn get_character_movement_3d(&self, _world: &World, _entity: Entity) -> Option<crate::ScriptCharacterMovement3D> { None }
     fn get_collision_mask_3d(&self, _world: &World, _entity: Entity) -> Option<u32> { None }
     /// Advance the frame-local cursor and return newly appended events in dispatch order.
     fn physics_events_3d(&self, _world: &World, _cursor: &mut ScriptPhysicsEventCursor3D) -> Vec<ScriptPhysicsEvent3D> { Vec::new() }

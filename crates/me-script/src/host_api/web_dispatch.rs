@@ -76,6 +76,10 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             };
             (invocation.entity, invocation.snapshot.clone())
         };
+        if matches!(op.as_str(), "instantiatePrefab" | "destroyEntity") {
+            return object([("ok", false.into()), ("reason", JsValue::from_str("UnsupportedHost"))]);
+        }
+        if op == "getPrefabSpawnResult" { return Ok(JsValue::NULL); }
         if op == "audio.playOneShot2D" {
             let source = (|| {
                 if target.is_object() {
