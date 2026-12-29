@@ -1,5 +1,5 @@
 use super::{Driver, Editor, Result, Value, center, hit, rect, require};
-use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex};
+use me_asset::{AssetMeta, ImporterKind, ModelAssetIndex, SpriteAssetIndex};
 use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D, SerializedParticleModules3D};
 use serde_json::json;
 use std::{fs, path::Path};
@@ -16,6 +16,7 @@ pub(super) const LAYOUT_FIELDS: [&str; 11] = [
 const ENTITY: &str = "GameCamera";
 const SCENE: &str = "EditorAuthoring";
 const TEXTURE: &str = "assets/textures/Quadrants.png";
+const MESH: &str = "assets/ParticleAuthoringMesh.glb";
 
 pub(in crate::headless_particles_3d) fn verify_cooked_authoring(output: &Path, package: &Path) -> Result {
     let result = (|| -> Result<Value> {
@@ -32,7 +33,15 @@ pub(in crate::headless_particles_3d) fn verify_cooked_authoring(output: &Path, p
         let region = sprite.meta.sprite.region(sprite.dimensions()?, settings.sprite_slice_id)?;
         let authored_sprite = output.join("project").join(&settings.sprite_path);
         require(fs::read(&sprite.path)? == fs::read(&authored_sprite)?, "packaged Sprite differs from the authored source")?;
-        Ok(json!({"archive": archive, "archive_blake3": blake3::hash(&fs::read(&archive)?).to_hex().to_string(), "settings": settings, "sprite_region": region.rect_px}))
+        let modules = cooked.entities.iter().find(|record| record.name == ENTITY).and_then(|record| record.particle_modules_3d.as_ref()).ok_or("archive omitted authoring modules")?;
+        require(modules.mesh_guid.is_some() && modules.mesh_path == MESH && modules.render_mesh, "archive omitted the authored particle mesh binding or Render Mesh")?;
+        let models = ModelAssetIndex::scan(package)?;
+        let model = models.resolve(modules.mesh_guid, &modules.mesh_path)?;
+        let authored_model = output.join("project").join(&modules.mesh_path);
+        let model_bytes = fs::read(&model.path)?;
+        require(model.guid == modules.mesh_guid && model_bytes == fs::read(authored_model)?, "packaged particle model or GUID differs from the authored source")?;
+        Ok(json!({"archive": archive, "archive_blake3": blake3::hash(&fs::read(&archive)?).to_hex().to_string(), "settings": settings, "sprite_region": region.rect_px,
+            "mesh_guid": model.guid, "mesh_path": model.relative, "mesh_blake3": blake3::hash(&model_bytes).to_hex().to_string()}))
     })();
     super::super::write_json(&output.join("p3d-04-cook.json"), &json!({"passed": result.is_ok(), "exit_code": u8::from(result.is_err()),
         "error": result.as_ref().err().map(ToString::to_string), "observations": result.as_ref().ok()}))?;
@@ -185,7 +194,7 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     require(d.config()? == Some(expected.clone()), "Renderer edits did not store blend, budget and Sprite region")?;
     d.one_edit("sprite region", before, rows)?;
 
-    let modules = author_modules(&mut d, asset, expected.sprite_guid, rows)?;
+    let modules = author_modules(&mut d, expected.sprite_guid, rows)?;
     let before = d.editor.history();
     d.click_inspector("Particle3DComponentMenu")?;
     d.click("Particle3DRemove")?;
@@ -227,8 +236,41 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     Ok(())
 }
 
-fn author_modules(d: &mut Driver<'_>, asset: usize, guid: Option<me_base::AssetGuid>, rows: &mut Vec<Value>) -> Result<SerializedParticleModules3D> {
+fn author_modules(d: &mut Driver<'_>, guid: Option<me_base::AssetGuid>, rows: &mut Vec<Value>) -> Result<SerializedParticleModules3D> {
     use me_vfx::{FlipbookWrap2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
+
+    let mesh_path = d.editor.state.project_root.join(MESH);
+    let mesh_bytes = fs::read(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/abyssal-garden/Models/boulder_cluster_a.glb"))?;
+    fs::write(&mesh_path, &mesh_bytes)?;
+    let meta = AssetMeta::for_path(MESH, ImporterKind::GltfMesh);
+    meta.write(&mesh_path)?;
+    d.editor.state.refresh_assets();
+    let sprite = d.editor.state.project_root.join(TEXTURE);
+    let asset = d.editor.state.asset_index.iter().position(|entry| entry.path == sprite).ok_or("sprite disappeared after mesh import")?;
+    let mesh = d.editor.state.asset_index.iter().position(|asset| asset.path == mesh_path).ok_or("particle mesh missing from asset index")?;
+    d.open_group("Particle3DFoldMesh", "Particle3DMesh")?;
+    let before = d.editor.history();
+    d.click_inspector("Particle3DMesh")?;
+    d.click(&format!("CanvasPick_Particle3DMesh_{mesh}"))?;
+    d.one_edit("Bind Mesh", before, rows)?;
+    let mut expected = SerializedParticleModules3D { mesh_guid: Some(meta.guid), mesh_path: MESH.into(), ..Default::default() };
+    require(d.modules()? == Some(expected.clone()), "Mesh picker did not store the selected model GUID and path")?;
+
+    let before = d.editor.history();
+    d.click_inspector("Particle3DRenderMesh")?;
+    d.one_edit("Enable Render Mesh", before, rows)?;
+    expected.render_mesh = true;
+    require(d.modules()? == Some(expected.clone()), "Render Mesh did not store the authoring flag")?;
+    d.sync(0);
+    let entity = d.editor.entity(ENTITY)?;
+    let world = &d.editor.app.world;
+    if let Some(reason) = me_scene::particle_modules_3d::mesh_problem(world, entity) { return Err(format!("particle mesh resolution: {reason}").into()); }
+    let runtime = world.get::<me_vfx::ParticleModules3D>(entity).ok_or("missing runtime particle modules")?;
+    require(runtime.mesh.is_some(), "runtime emission mesh was not built")?;
+    let render = runtime.render_mesh.as_ref().ok_or("runtime render mesh was not built")?;
+    require(!render.vertices().is_empty() && !render.indices().is_empty(), "runtime render mesh has no indexed geometry")?;
+    rows.push(json!({"mesh_guid": meta.guid, "mesh_path": MESH, "mesh_blake3": blake3::hash(&mesh_bytes).to_hex().to_string(),
+        "emission_mesh": true, "render_vertices": render.vertices().len(), "render_indices": render.indices().len()}));
 
     d.open_group("Particle3DFoldStretch", "Particle3DField_stretch")?;
     let before = d.editor.history();
@@ -265,7 +307,7 @@ fn author_modules(d: &mut Driver<'_>, asset: usize, guid: Option<me_base::AssetG
     d.edit(&[("flipbook.mode.fps", "18"), ("flipbook.start_phase", "1")], KeyCode::Enter)?;
     d.one_edit("Flipbook playback", before, rows)?;
 
-    let mut expected = SerializedParticleModules3D { stretch: 0.25, ..Default::default() };
+    expected.stretch = 0.25;
     expected.collision.enabled = true;
     expected.collision.restitution = 0.75;
     expected.collision.radius_scale = 0.5;

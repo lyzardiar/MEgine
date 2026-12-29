@@ -373,7 +373,43 @@ fn inspector_layout(d: &mut Driver, width: f32, height: f32) -> Result<Value> {
         require(r.width >= 20.0 && r.height >= 20.0 && r.x >= inspector.x && r.x + r.width <= inspector.x + inspector.width + 1.0, format!("invalid Inspector field {id} {r:?}"))?;
         fields.push(json!({"name": id, "rect": bounds(r), "center": at, "hit": id}));
     }
-    Ok(json!({"panel": "inspector", "requested_width": width, "height": height, "rect": bounds(inspector), "fields": fields}))
+    let history = d.editor.history();
+    let mut groups = Vec::new();
+    for (group, controls) in [
+        ("Particle3DFoldMesh", &["Particle3DMesh", "Particle3DRenderMesh"][..]),
+        ("Particle3DFoldStretch", &["Particle3DField_stretch"]),
+        ("Particle3DFoldFlipbook", &["Particle3DFlipbookEnabled", "Particle3DFlipbookMode", "Particle3DFlipbookAdd"]),
+        ("Particle3DFoldCollision", &["Particle3DCollisionEnabled", "Particle3DField_collision.restitution"]),
+    ] {
+        let marker = controls[0];
+        let initially_open = rect(&d.tree(), marker).is_ok();
+        if initially_open { d.click_inspector(group)?; }
+        let check = (|| -> Result<Value> {
+            require(rect(&d.tree(), marker).is_err(), format!("{group} did not collapse"))?;
+            let header_y = center(rect(&d.tree(), group)?)[1];
+            d.reveal(group)?;
+            let tree = d.tree();
+            let (header, at) = hit(&tree, group)?;
+            d.click_at(&tree, at);
+            let mut fields = Vec::new();
+            for &id in controls {
+                let before_y = center(rect(&d.tree(), id)?)[1];
+                d.reveal(id)?;
+                let tree = d.tree();
+                let (r, at) = hit(&tree, id)?;
+                require(r.width >= 20.0 && r.height >= 20.0 && r.x >= inspector.x && r.x + r.width <= inspector.x + inspector.width + 1.0,
+                    format!("invalid Inspector module field {id} {r:?}"))?;
+                d.move_to(&tree, at);
+                fields.push(json!({"name": id, "rect": bounds(r), "center": at, "hit": id, "wheel_offset_y": at[1] - before_y}));
+            }
+            Ok(json!({"name": group, "header": bounds(header), "header_wheel_offset_y": at[1] - header_y, "fields": fields}))
+        })();
+        if rect(&d.tree(), marker).is_ok() != initially_open { d.click_inspector(group)?; }
+        groups.push(check?);
+        require(rect(&d.tree(), marker).is_ok() == initially_open, format!("{group} did not return to its initial fold state"))?;
+    }
+    require(d.editor.history() == history, "Inspector module layout changed author history")?;
+    Ok(json!({"panel": "inspector", "requested_width": width, "height": height, "rect": bounds(inspector), "fields": fields, "module_groups": groups}))
 }
 
 pub(super) fn isolation(editor: &mut Editor, rows: &mut Vec<Value>) -> Result {
