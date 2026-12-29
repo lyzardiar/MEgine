@@ -452,6 +452,51 @@ fn typed_data_bindings_reject_invalid_assignments_and_reload_as_a_group() {
 }
 
 #[test]
+fn typed_data_bindings_reject_duplicate_fields_before_construction_and_callbacks() {
+    let project = Project::new();
+    project.write("duplicate.ts", r#"
+        import { Behaviour, component, serializeField, type ScriptAssetRef } from "@mengine/sdk";
+        @component
+        export default class Reader extends Behaviour {
+            @serializeField("asset", "WeaponStats") stats: ScriptAssetRef | null = null;
+            constructor() { super(); throw new Error("constructor ran"); }
+        }
+    "#);
+    project.write("reader.js", r#"
+        export default {
+            fields: { stats: { type: "asset", dataSchema: "WeaponStats" }, label: { type: "string" } },
+            onCanvasClick(ctx) { ctx.setText(this.label); ctx.log.info("clicked"); },
+        };
+    "#);
+    let mut app = app();
+    let initial = spawn(&mut app.world, "initial", 1, "duplicate.ts");
+    let active = spawn(&mut app.world, "active", 2, "reader.js");
+    let field = |name: &str, value| ScriptFieldEntry { name: name.into(), value };
+    let invalid = ScriptFieldValue::Str(STATS.into());
+    let empty = ScriptFieldValue::AssetRef { guid: None, path: String::new() };
+    app.world.get_mut::<ScriptComponents>(initial).unwrap().slots[0].fields = vec![field("stats", invalid.clone()), field("stats", empty.clone())];
+    app.world.get_mut::<ScriptComponents>(active).unwrap().slots[0].fields = vec![
+        field("label", ScriptFieldValue::Str("first".into())),
+        field("label", ScriptFieldValue::Str("last".into())),
+        field("stats", empty),
+    ];
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    let status = app.world.non_send::<ScriptHost>().slot_status(initial, 1).unwrap();
+    assert!(!status.awake_called);
+    assert!(status.fault.as_ref().unwrap().message.contains("Field stats: duplicate saved field"), "{status:?}");
+
+    call_canvas_entity_click(&mut app.world, active, 1);
+    assert_eq!(app.world.get::<TestScene>(active).unwrap().text, "last");
+    assert!(trace(&mut app.world).iter().any(|message| message == "clicked"));
+
+    app.world.get_mut::<ScriptComponents>(active).unwrap().slots[0].fields.insert(0, field("stats", invalid));
+    call_canvas_entity_click(&mut app.world, active, 1);
+    let status = app.world.non_send::<ScriptHost>().slot_status(active, 1).unwrap();
+    assert!(status.fault.as_ref().unwrap().message.contains("Field stats: duplicate saved field"), "{status:?}");
+    assert!(!trace(&mut app.world).iter().any(|message| message == "clicked"));
+}
+
+#[test]
 fn typed_data_sources_reject_invalid_envelopes_and_conflicting_shapes() {
     let memory = Arc::new(MemoryMount::new());
     let entries = [STATS, STALE_STATS].map(|path| (AssetGuid::from_hash(path.as_bytes()), path.to_owned()));

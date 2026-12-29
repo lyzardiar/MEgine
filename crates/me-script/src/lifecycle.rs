@@ -197,7 +197,8 @@ impl PlaySession {
                 }
                 running.warnings = warnings;
             }
-            let validation = resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref());
+            let validation = behavior.schema.validate_data_overrides(&slot.fields)
+                .and_then(|()| resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref()));
             let valid_data = validation.is_ok();
             let fields: Vec<_> = fields.into_iter().map(|field| {
                 let entity = match field.value {
@@ -263,6 +264,7 @@ impl PlaySession {
                     Ok(behavior) => {
                         let result = (|| {
                             if behavior.schema.fields.iter().any(|field| field.data_schema.is_some()) {
+                                behavior.schema.validate_data_overrides(&slot.fields)?;
                                 let (mut fields, _) = behavior.schema.merged(&slot.fields);
                                 resolve_data_fields(&behavior.schema, &mut fields, self.asset_sources.as_ref())?;
                             }

@@ -1,6 +1,6 @@
-use crate::{ScriptFieldEntry, ScriptFieldValue, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path};
+use crate::{ScriptFault, ScriptFieldEntry, ScriptFieldValue, host_api::{MAX_TEXT_BYTES, truncate_utf8}, loader::validate_project_path};
 #[cfg(not(target_arch = "wasm32"))]
-use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptEntityRef, ScriptError, ScriptFault, ScriptSourceLoader, vm::QuickJsVm};
+use crate::{CachedTsTranspileLoader, LoadedScriptModule, ScriptEntityRef, ScriptError, ScriptSourceLoader, vm::QuickJsVm};
 #[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
 #[cfg(not(target_arch = "wasm32"))]
@@ -65,13 +65,25 @@ impl ScriptSchema {
         }
     }
 
+    pub(crate) fn validate_data_overrides(&self, saved: &[ScriptFieldEntry]) -> Result<(), ScriptFault> {
+        for field in self.fields.iter().filter(|field| field.data_schema.is_some()) {
+            if saved.iter().filter(|entry| entry.name == field.name).nth(1).is_some() {
+                return Err(self.invalid_saved_field(&field.name, "duplicate saved field"));
+            }
+        }
+        Ok(())
+    }
+
+    fn invalid_saved_field(&self, name: &str, reason: &str) -> ScriptFault {
+        ScriptFault::new(crate::ScriptFaultKind::ModuleEval, &self.module_specifier, format!("Field {name}: {reason}"))
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn merge_for_reload(&self, saved: &[ScriptFieldEntry]) -> Result<Vec<ScriptFieldEntry>, ScriptFault> {
         self.fields.iter().map(|field| {
             let mut entries = saved.iter().filter(|entry| entry.name == field.name);
             let value = if let Some(entry) = entries.next() {
-                let invalid = |reason| ScriptFault::new(crate::ScriptFaultKind::ModuleEval, &self.module_specifier,
-                    format!("Field {}: {reason}", field.name));
+                let invalid = |reason| self.invalid_saved_field(&field.name, reason);
                 if entries.next().is_some() { return Err(invalid("duplicate saved field")); }
                 if ScriptFieldType::of(&entry.value) != field.field_type { return Err(invalid("saved value does not match the new Schema type")); }
                 if field.data_schema.is_some() { entry.value.clone() } else {
@@ -167,7 +179,12 @@ pub(crate) fn extract<'js>(ctx: &Ctx<'js>, behavior: &Object<'js>, source: &Load
             .ok_or_else(|| Exception::throw_type(ctx, "behavior fields must be an object"))?;
         for field in declarations.props::<String, Object>() {
             let (name, definition) = field?;
-            let data_schema: Value = definition.get("dataSchema")?;
+            let data_schema: Value = definition.get("dataSchema").map_err(|error| {
+                if !error.is_exception() { return error; }
+                let thrown = ctx.catch();
+                if definition.contains_key("dataSchema").unwrap_or(false) { *phase = crate::ScriptFaultKind::InvalidDataSchema; }
+                ctx.throw(thrown)
+            })?;
             if !data_schema.is_undefined() { *phase = crate::ScriptFaultKind::InvalidDataSchema; }
             if !is_valid_script_field_name(&name) { return Err(Exception::throw_type(ctx, &format!("invalid script field name {name:?}"))); }
             let field_type_name: String = definition.get("type")?;

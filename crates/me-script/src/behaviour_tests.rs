@@ -59,6 +59,7 @@ fn typed_data_declaration_rejects_invalid_js_and_ts_contracts() {
         (r#"type: "bool", dataSchema: "WeaponStats""#, "dataSchema requires an asset field"),
         (r#"type: "asset", dataSchema: null"#, "dataSchema must be a string"),
         (r#"type: "asset", dataSchema: 1"#, "dataSchema must be a string"),
+        (r#"type: "asset", get dataSchema() { throw new Error("unreadable schema"); }"#, "unreadable schema"),
         (r#"type: "asset", dataSchema: "Weapon$Stats""#, "invalid dataSchema name"),
         (r#"type: "asset", dataSchema: "constructor""#, "invalid dataSchema name"),
         (r#"type: "asset", dataSchema: "WeaponStats", default: { path: "assets/Data/weapons.data.json" }"#, "typed data asset default requires a nonzero GUID"),
@@ -70,6 +71,20 @@ fn typed_data_declaration_rejects_invalid_js_and_ts_contracts() {
         assert_eq!(fault.kind, ScriptFaultKind::InvalidDataSchema);
         assert!(fault.message.contains(expected), "{definition}: {fault:?}");
     }
+    let path = "assets/legacy.js";
+    project.write(path, r#"
+        const field = new Proxy({type: "asset"}, {
+            get(target, key) {
+                if (key === "dataSchema") throw new Error("legacy property reader");
+                return Reflect.get(target, key);
+            },
+        });
+        export default {fields: {asset: field}};
+    "#);
+    let fault = to_fault(cache.query(None, path).unwrap_err(), path);
+    assert_eq!(fault.kind, ScriptFaultKind::ModuleEval);
+    assert!(fault.message.contains("legacy property reader"), "{fault:?}");
+
     for (args, value, expected) in [
         (r#""bool", "WeaponStats""#, "true", "dataSchema requires an asset field"),
         (r#""asset", "WeaponStats", 0"#, "null", "invalid dataSchema name"),

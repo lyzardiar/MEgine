@@ -10,6 +10,7 @@ use std::{cell::OnceCell, collections::HashMap, path::{Path, PathBuf}, sync::Arc
 pub(crate) struct TypedDataBindings<'a> {
     project: &'a Path,
     scripts: OnceCell<Result<ScriptAssetIndex, me_asset::AssetError>>,
+    loader: Arc<BehaviourSchemaLoader>,
     cache: ScriptSchemaCache,
     schemas: HashMap<String, Result<Vec<ScriptFieldSchema>, ScriptError>>,
     data: OnceCell<Result<ScriptAssetSources, String>>,
@@ -21,8 +22,9 @@ impl<'a> TypedDataBindings<'a> {
         let mut vfs = Vfs::new();
         vfs.mount(0, Arc::new(OsDirectoryMount::new(project)));
         let vfs = VfsScriptSourceLoader::from_vfs(Arc::new(vfs), &[])?;
-        let cache = ScriptSchemaCache::with_loader(Arc::new(BehaviourSchemaLoader { project: project.to_owned(), entry, vfs }));
-        Ok(Self { project, scripts: OnceCell::new(), cache, schemas: HashMap::new(), data: OnceCell::new() })
+        let loader = Arc::new(BehaviourSchemaLoader { project: project.to_owned(), entry, vfs });
+        let cache = ScriptSchemaCache::with_loader(loader.clone());
+        Ok(Self { project, scripts: OnceCell::new(), loader, cache, schemas: HashMap::new(), data: OnceCell::new() })
     }
 
     pub(crate) fn check(&mut self, scene_path: &Path, scene: &mut SceneAsset) -> Result<bool, ProjectError> {
@@ -42,6 +44,7 @@ impl<'a> TypedDataBindings<'a> {
                 let fields = self.schemas.entry(path.clone()).or_insert_with(|| match self.cache.query(None, &path) {
                     Ok(schema) => Ok(schema.fields.into_iter().filter(|field| field.data_schema.is_some()).collect()),
                     Err(error) if invalid_declaration(&error) => Err(error),
+                    Err(error) if self.loader.declares_data(&path) => Err(ScriptError::Js(format!("cannot inspect declared dataSchema: {error}"))),
                     Err(error) => {
                         eprintln!("warning: {path}: could not inspect script fields: {error}");
                         Ok(Vec::new())
@@ -82,6 +85,43 @@ struct BehaviourSchemaLoader {
     project: PathBuf,
     entry: Option<PathBuf>,
     vfs: VfsScriptSourceLoader,
+}
+
+impl BehaviourSchemaLoader {
+    // A legacy module may need host globals. If evaluation failed, inspect its emitted code
+    // without running the project entry or treating comments and string contents as declarations.
+    fn declares_data(&self, path: &str) -> bool {
+        if contained_file(&self.project, Path::new(path), "ScriptMissing").is_err() { return false; }
+        let Ok(module) = self.vfs.load(None, path) else { return false; };
+        let js = module.executable_js;
+        if !js.contains("dataSchema") { return false; }
+        let Some(tree) = crate::script_imports::javascript_parser().ok().and_then(|mut parser| parser.parse(&js, None)) else { return true; };
+        let mut nodes = vec![tree.root_node()];
+        while let Some(node) = nodes.pop() {
+            if node.kind() == "object" {
+                let mut schema = false;
+                let mut typed = false;
+                for property in node.named_children(&mut node.walk()) {
+                    let key = match property.kind() {
+                        "pair" => property.child_by_field_name("key"),
+                        "method_definition" => property.child_by_field_name("name"),
+                        "shorthand_property_identifier" => Some(property),
+                        _ => None,
+                    };
+                    if let Some(key) = key {
+                        match js[key.byte_range()].trim_matches(['\'', '"']) {
+                            "dataSchema" => schema = true,
+                            "type" => typed = true,
+                            _ => {}
+                        }
+                    }
+                }
+                if schema && typed { return true; }
+            }
+            nodes.extend(node.named_children(&mut node.walk()));
+        }
+        false
+    }
 }
 
 impl ScriptSourceLoader for BehaviourSchemaLoader {

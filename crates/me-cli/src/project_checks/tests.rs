@@ -299,6 +299,37 @@ fn typed_data_runtime_prefab_errors_preserve_legacy_script_validation() {
 }
 
 #[test]
+fn typed_data_uninspectable_declarations_fail_without_running_the_project_entry() {
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    let script = "assets/Reader.js";
+    let mut scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
+    scene.entities[0].scripts = vec![me_script::ScriptSlot { slot_id: 1, script_path: script.into(), ..Default::default() }];
+    me_scene::save_scene_ron(&root.join(SCENE), &scene).unwrap();
+    AssetMeta::for_path(script, ImporterKind::Script).write(&root.join(script)).unwrap();
+    fs::write(root.join(ENTRY), "globalThis.entryBooted = true;").unwrap();
+    for (source, expected) in [
+        (format!("import '../{ENTRY}'; export default {{fields: {{stats: {{'type': 'asset', 'dataSchema': 'Stats'}}}}}};"), "cannot inspect declared dataSchema"),
+        ("export default {fields: {stats: {type:'asset', get dataSchema() {throw Error('bad schema');}}}};".into(), "bad schema"),
+        ("ME.readHostState(); export default {fields: {stats: {type:'asset', dataSchema:'Stats'}}};".into(), "cannot inspect declared dataSchema"),
+    ] {
+        fs::write(root.join(script), source).unwrap();
+        let mut issues = Vec::new();
+        validate(&project, &mut issues);
+        assert!(issues.iter().any(|issue| issue.contains("TypedDataBindingInvalid") && issue.contains(expected)), "{issues:?}");
+        for require_startup in [false, true] {
+            let error = crate::package_scenes::PackageScenes::read(root, require_startup).err().expect("uninspectable typed declaration");
+            assert!(String::from(error).contains(expected));
+        }
+    }
+    fs::write(root.join(script), "ME.readHostState(); /* type: 'asset', dataSchema: 'Stats' */ export default {description: 'dataSchema', fields: {flag: {type: 'bool'}}};").unwrap();
+    let mut issues = Vec::new();
+    validate(&project, &mut issues);
+    assert!(issues.is_empty(), "{issues:?}");
+    assert!(!root.join("Library").exists());
+}
+
+#[test]
 fn typed_data_cook_rejects_unreferenced_conflicting_schemas_before_writing_cache() {
     let (_folder, project) = fixture();
     typed_data_file(&project.root, "assets/Data/A.data.json", "WeaponStats", "bool", true.into());
