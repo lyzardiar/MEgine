@@ -41,13 +41,16 @@ pub(super) fn build(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) -> U
     }
     add_tools(tree, root, state, doc, w);
     let search_h = if code.search { add_search(tree, root, state, w) } else { 0.0 };
-    let body_h = (h - TABS - TOOLS - STATUS - search_h).max(0.0);
+    let diagnostics = code.diagnostics.borrow().visible();
+    let diagnostics_h = if diagnostics { super::diagnostics::HEIGHT } else { 0.0 };
+    if diagnostics { super::diagnostics::build(tree, root, state); }
+    let body_h = (h - TABS - TOOLS - STATUS - search_h - diagnostics_h).max(0.0);
     let anchor = text::add(tree, root, state, doc, w, body_h);
     add_status(tree, root, state, doc, w);
     if code.close || code.reload {
         overlays::confirm(tree, root, state, doc, w, h);
     } else if let Some([x, y]) = anchor.filter(|_| !code.items.is_empty()) {
-        overlays::completion(tree, root, state, w, TABS + TOOLS + search_h, body_h, x, y);
+        overlays::completion(tree, root, state, w, TABS + TOOLS + search_h + diagnostics_h, body_h, x, y);
     }
     root
 }
@@ -108,7 +111,8 @@ fn add_tabs(tree: &mut UiTree, root: UiNodeId, state: &EditorState, w: f32) {
 }
 
 fn add_tools(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Document, w: f32) {
-    let compact = w < 510.0;
+    let typescript = doc.ext == "ts";
+    let compact = w < if typescript { 640.0 } else { 510.0 };
     let tools = strip(tree, "CodeToolbar", TOOLS, if compact { 5.0 } else { 8.0 });
     if w >= 285.0 {
         let path = kit::text_grow(tree, "CodePath", &doc.relative, 11.0, pk::MUTED, FontKind::Sans);
@@ -123,7 +127,9 @@ fn add_tools(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Docum
         ("CodeCopilot", ic::SPARKLES, "Copilot", "Open Copilot", false),
         ("CodeClose", ic::X, "Close", "Close file", false),
     ];
-    let box_w = ((w - 30.0) / actions.len() as f32).clamp(1.0, 24.0);
+    let check = ("CodeTypeScriptCheck", ic::FILE_CODE_2, "Check TypeScript", "Check TypeScript", false);
+    let actions = typescript.then_some(check).into_iter().chain(actions);
+    let box_w = ((w - 30.0) / if typescript { 7.0 } else { 6.0 }).clamp(1.0, 24.0);
     for (id, glyph, label, description, active) in actions {
         let tint = if id == "CodeCopilot" || active || id == "CodeSave" && doc.dirty() { pk::ACCENT } else { pk::HI };
         let id = if id == "CodeSave" && state.code.close && !state.code.reload { "CodeToolbar::save" } else { id };

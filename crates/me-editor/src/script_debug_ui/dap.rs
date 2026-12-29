@@ -1,4 +1,4 @@
-use super::{ClientStatus, DebugAction, DebugService, Disconnect, PausedSite};
+use super::{ClientStatus, DebugAction, DebugService, Disconnect, InspectionReply, PausedSite};
 use me_script::{
     CachedTsTranspileLoader, DebugBreakpoint, DebugBreakpointBinding, DebugClient, DebugExceptionMode, DebugHitCondition,
     DebugRequest, DebugResponse, DebugResumeAction, DebugStop, DebugStopReason, DebugTransport, ScriptDebugChannelHook,
@@ -27,12 +27,15 @@ struct Status {
     disconnect: Option<Disconnect>,
     hit: HitClock,
     timings: Option<mpsc::Sender<BridgeTiming>>,
+    local_bindings: HashMap<String, Vec<DebugBreakpointBinding>>,
 }
 
 enum Play {
     Prepare(DebugClient, mpsc::SyncSender<()>),
     Started,
     Stopped,
+    LocalBreakpoints(String, Vec<u32>),
+    Inspect(u64, ScriptDebugCommand, mpsc::Sender<InspectionReply>),
     Shutdown,
 }
 
@@ -92,6 +95,15 @@ impl DebugService for Service {
         Some(rx)
     }
 
+    fn set_local_breakpoints(&self, path: String, lines: Vec<u32>) { self.send_play(Play::LocalBreakpoints(path, lines)); }
+    fn local_breakpoint(&self, path: &str, line: u32) -> Option<DebugBreakpointBinding> {
+        self.status.lock().expect("debug status").local_bindings.get(path)?.iter().find(|binding| binding.requested.line == line).cloned()
+    }
+    fn inspect(&self, pause_id: u64, command: ScriptDebugCommand) -> Option<mpsc::Receiver<InspectionReply>> {
+        let (tx, rx) = mpsc::channel();
+        self.send_play(Play::Inspect(pause_id, command, tx)).then_some(rx)
+    }
+
     fn configure(&self, mut options: ScriptSessionOptions, pause_seen: Rc<Cell<bool>>) -> ScriptSessionOptions {
         let (transport, client) = script_debug_channel();
         let (ready, prepared) = mpsc::sync_channel(0);
@@ -112,7 +124,7 @@ fn editor_hook(transport: DebugTransport, pause_seen: Rc<Cell<bool>>) -> ScriptD
             DebugStopReason::Breakpoint => "Breakpoint", DebugStopReason::Step => "Step", DebugStopReason::Pause => "Pause",
             DebugStopReason::Debugger => "Debugger Stmt", DebugStopReason::Exception => "Exception",
         };
-        let site = PausedSite { location: stop.location.clone(), function: stop.function.clone(), reason, entity: stop.entity };
+        let site = PausedSite { pause_id: stop.pause_id, location: stop.location.clone(), function: stop.function.clone(), reason, entity: stop.entity };
         Some(match super::keep_alive(&site)? {
             DebugAction::Continue => DebugResumeAction::Continue,
             DebugAction::StepOver => DebugResumeAction::StepOver,
@@ -151,6 +163,10 @@ struct Bridge {
     next_request: u64,
     next_point: u32,
     points: HashMap<String, Vec<Point>>,
+    local_points: HashMap<String, Vec<DebugBreakpoint>>,
+    locally_attached: bool,
+    pending_points: HashMap<u64, String>,
+    pending_inspection: HashMap<u64, mpsc::Sender<InspectionReply>>,
     verified: HashMap<String, usize>,
     site_points: HashMap<String, HashMap<u32, Vec<u32>>>,
     loaded_sources: HashSet<String>,
@@ -164,6 +180,7 @@ impl Bridge {
         Self {
             root, endpoint, status, session: None, configured: false, playing: false, vm: None, attach_ack: None, pending: HashMap::new(),
             next_request: 0, next_point: 0, points: HashMap::new(), verified: HashMap::new(), site_points: HashMap::new(), loaded_sources: HashSet::new(),
+            local_points: HashMap::new(), locally_attached: false, pending_points: HashMap::new(), pending_inspection: HashMap::new(),
             exceptions: DebugExceptionMode::None, stopped: None, stop_consumed_at: None,
         }
     }
@@ -175,11 +192,12 @@ impl Bridge {
                     Play::Prepare(vm, ready) => {
                         self.vm = Some(vm);
                         self.attach_ack = None;
-                        if self.session.is_none() { self.send(ScriptDebugCommand::Disconnect, None); }
+                        self.locally_attached = !self.local_points.is_empty();
+                        if self.session.is_none() && !self.locally_attached { self.send(ScriptDebugCommand::Disconnect, None); }
                         else {
                             self.send(ScriptDebugCommand::SetExceptionBreakpoints(self.exceptions), None);
-                            let commands: Vec<_> = self.points.iter().map(|(path, points)| set_points(path.clone(), points)).collect();
-                            for command in commands { self.send(command, None); }
+                            let paths: HashSet<_> = self.points.keys().chain(self.local_points.keys()).cloned().collect();
+                            for path in paths { self.refresh_points(path); }
                         }
                         let _ = ready.send(());
                     }
@@ -191,13 +209,17 @@ impl Bridge {
                         // Play has unwound, so flush its final replies before releasing the VM client.
                         while self.drain_vm() {}
                         self.vm = None;
+                        self.locally_attached = false;
                         self.attach_ack = None;
                         self.stopped = None;
                         self.site_points.clear();
                         self.loaded_sources.clear();
+                        self.pending_points.clear();
+                        self.pending_inspection.clear();
                         let verified = std::mem::take(&mut self.verified);
                         let mut status = self.status.lock().expect("debug status");
                         status.client.breakpoints = 0;
+                        status.local_bindings.clear();
                         *status.hit.lock().expect("debug hit clock") = None;
                         drop(status);
                         for pending in std::mem::take(&mut self.pending).into_values() { self.reply(pending.request, Err("Play ended".into())); }
@@ -211,6 +233,8 @@ impl Bridge {
                             self.emit(dap::DebugEvent::PlayStopped);
                         }
                     }
+                    Play::LocalBreakpoints(path, lines) => self.set_local_points(path, lines),
+                    Play::Inspect(pause_id, command, reply) => self.inspect(pause_id, command, reply),
                     Play::Shutdown => return,
                 }
             }
@@ -239,7 +263,7 @@ impl Bridge {
                 self.session = Some(session);
                 self.send(ScriptDebugCommand::Attach, None);
                 // Stops queued by the previous client precede this acknowledgement on the VM channel.
-                self.attach_ack = self.vm.as_ref().map(|_| self.next_request);
+                if !self.locally_attached { self.attach_ack = self.vm.as_ref().map(|_| self.next_request); }
                 self.status.lock().expect("debug status").client.attached = true;
             }
             dap::EngineMessage::ClientConfigured { session } if self.session == Some(session) => {
@@ -250,14 +274,20 @@ impl Bridge {
             dap::EngineMessage::ClientDisconnected { session, reason } if self.session == Some(session) => {
                 self.session = None;
                 self.configured = false;
-                self.points.clear();
+                let paths = std::mem::take(&mut self.points);
                 self.verified.clear();
                 self.pending.clear();
                 self.attach_ack = None;
                 self.site_points.clear();
-                self.stopped = None;
+                self.pending_inspection.clear();
                 self.exceptions = DebugExceptionMode::None;
-                self.send(ScriptDebugCommand::Disconnect, None);
+                if !self.locally_attached { self.send(ScriptDebugCommand::Disconnect, None); }
+                else {
+                    for path in paths.into_keys() { self.refresh_points(path); }
+                    self.send(ScriptDebugCommand::SetExceptionBreakpoints(self.exceptions), None);
+                    self.send(ScriptDebugCommand::Resume(DebugResumeAction::Continue), None);
+                }
+                self.stopped = None;
                 let mut status = self.status.lock().expect("debug status");
                 status.client.attached = false;
                 status.client.breakpoints = 0;
@@ -337,9 +367,9 @@ impl Bridge {
             }, |old| old.id);
             Point { id, point, error }
         }).collect();
-        let command = set_points(path.clone(), &points);
         if !points.is_empty() { self.points.insert(path.clone(), points.clone()); }
         if self.vm.is_some() {
+            let command = self.points_command(path.clone());
             self.send(command, Some(Pending { request: id, source: Some((path, points)), forwarded_at: None }));
         } else {
             let bindings = self.preview(&path);
@@ -348,15 +378,68 @@ impl Bridge {
         }
     }
 
+    fn combined_points(&self, path: &str) -> Vec<DebugBreakpoint> {
+        let mut points: Vec<_> = self.points.get(path).into_iter().flatten().filter(|point| point.error.is_none()).map(|point| point.point.clone()).collect();
+        for point in self.local_points.get(path).into_iter().flatten() {
+            if !points.contains(point) { points.push(point.clone()); }
+        }
+        points
+    }
+
+    fn points_command(&self, path: String) -> ScriptDebugCommand {
+        let breakpoints = self.combined_points(&path);
+        ScriptDebugCommand::SetBreakpoints { path, breakpoints }
+    }
+
+    fn set_local_points(&mut self, path: String, lines: Vec<u32>) {
+        if lines.is_empty() { self.local_points.remove(&path); }
+        else {
+            if self.vm.is_some() && !self.locally_attached {
+                if self.session.is_none() { self.send(ScriptDebugCommand::Attach, None); }
+                self.locally_attached = true;
+            }
+            self.local_points.insert(path.clone(), lines.into_iter().map(|line| DebugBreakpoint { line, column: None, condition: None, hit_condition: None }).collect());
+        }
+        self.status.lock().expect("debug status").local_bindings.remove(&path);
+        self.refresh_points(path);
+    }
+
+    fn refresh_points(&mut self, path: String) {
+        if self.vm.is_some() {
+            self.send(self.points_command(path.clone()), None);
+            self.pending_points.insert(self.next_request, path);
+        }
+    }
+
+    fn update_bindings(&mut self, path: &str, bindings: &[DebugBreakpointBinding]) {
+        if !self.combined_points(path).iter().eq(bindings.iter().map(|binding| &binding.requested)) { return; }
+        let local: Vec<_> = self.local_points.get(path).into_iter().flatten().filter_map(|point| bindings.iter().find(|binding| binding.requested == *point).cloned()).collect();
+        let mut status = self.status.lock().expect("debug status");
+        if local.is_empty() { status.local_bindings.remove(path); }
+        else { status.local_bindings.insert(path.into(), local); }
+    }
+
+    fn inspect(&mut self, pause_id: u64, command: ScriptDebugCommand, reply: mpsc::Sender<InspectionReply>) {
+        self.drain_vm();
+        if self.stopped.as_ref().is_none_or(|stop| stop.pause_id != pause_id) || self.pending_inspection.len() >= 16 {
+            let _ = reply.send(Err("Script pause is no longer available or the inspection queue is full".into()));
+            return;
+        }
+        let Some(vm) = &self.vm else { return; };
+        self.next_request += 1;
+        let id = self.next_request;
+        if vm.requests.send(DebugRequest { id, command }).is_ok() { self.pending_inspection.insert(id, reply); }
+    }
+
     fn preview(&self, path: &str) -> Vec<DebugBreakpointBinding> {
-        let Some(points) = self.points.get(path) else { return Vec::new(); };
+        let points = self.combined_points(path);
         let module = CachedTsTranspileLoader::new(&self.root).and_then(|loader| loader.load(None, path))
             .and_then(|source| rewrite_script_module(&source, None, 1).map(|out| out.module).map_err(Into::into));
-        points.iter().filter(|point| point.error.is_none()).map(|point| {
-            let site = module.as_ref().ok().and_then(|module| module.resolve(point.point.line, point.point.column));
+        points.into_iter().map(|point| {
+            let site = module.as_ref().ok().and_then(|module| module.resolve(point.line, point.column));
             let message = if site.is_some() { None } else if let Err(error) = &module { Some(error.to_string()) }
-                else { Some(format!("No executable statement at or after line {}", point.point.line)) };
-            DebugBreakpointBinding { requested: point.point.clone(), site_id: None, location: site.map(|site| site.location.clone()), message }
+                else { Some(format!("No executable statement at or after line {}", point.line)) };
+            DebugBreakpointBinding { requested: point, site_id: None, location: site.map(|site| site.location.clone()), message }
         }).collect()
     }
 
@@ -396,13 +479,18 @@ impl Bridge {
     fn vm_event(&mut self, event: ScriptDebugEvent) {
         match event {
             ScriptDebugEvent::Response { id, .. } if self.attach_ack == Some(id) => self.attach_ack = None,
-            ScriptDebugEvent::Response { id, result } => if let Some(pending) = self.pending.remove(&id) {
+            ScriptDebugEvent::Response { id, result } => if let Some(reply) = self.pending_inspection.remove(&id) {
+                let _ = reply.send(result);
+            } else if let Some(path) = self.pending_points.remove(&id) {
+                if let Ok(DebugResponse::Breakpoints(bindings)) = result { self.publish_points(&path, &bindings); }
+            } else if let Some(pending) = self.pending.remove(&id) {
                 if let Some(forwarded_at) = pending.forwarded_at && matches!(result, Ok(DebugResponse::Variables(_))) {
                     self.record_variables_timing(forwarded_at);
                 }
                 let result = result.map(|response| match response {
                     DebugResponse::Breakpoints(bindings) => {
                         let (path, points) = pending.source.expect("breakpoint source");
+                        self.update_bindings(&path, &bindings);
                         dap::Response::Breakpoints(self.bindings(&path, &points, &bindings))
                     }
                     response => convert::response(&self.root, response),
@@ -411,13 +499,8 @@ impl Bridge {
             },
             ScriptDebugEvent::ModuleDeclared(module) => { self.loaded_sources.insert(module.path.clone()); }
             ScriptDebugEvent::ModuleRemoved { path } => { self.loaded_sources.remove(&path); }
-            ScriptDebugEvent::BreakpointsChanged { path, bindings } => {
-                if let Some(points) = self.points.get(&path).cloned()
-                    && points.iter().filter(|point| point.error.is_none()).map(|point| &point.point).eq(bindings.iter().map(|binding| &binding.requested)) {
-                    for point in self.bindings(&path, &points, &bindings) { self.emit(dap::DebugEvent::BreakpointChanged(point)); }
-                }
-            }
-            ScriptDebugEvent::Stopped(stop) if self.session.is_some() && self.attach_ack.is_none() => {
+            ScriptDebugEvent::BreakpointsChanged { path, bindings } => self.publish_points(&path, &bindings),
+            ScriptDebugEvent::Stopped(stop) if (self.session.is_some() || self.locally_attached) && self.attach_ack.is_none() => {
                 {
                     let status = self.status.lock().expect("debug status");
                     self.stop_consumed_at = status.timings.is_some().then(Instant::now);
@@ -427,11 +510,19 @@ impl Bridge {
                 self.stopped = Some(stop);
             }
             ScriptDebugEvent::Resumed { action, .. } => {
+                self.pending_inspection.clear();
                 if self.stopped.take().is_some() && action != DebugResumeAction::Stop { self.emit(dap::DebugEvent::Continued); }
             }
             ScriptDebugEvent::Output(output) => self.emit(dap::DebugEvent::Output { category: dap::OutputCategory::Console, output: format!("{output}\n") }),
             _ => {}
         }
+    }
+
+    fn publish_points(&mut self, path: &str, bindings: &[DebugBreakpointBinding]) {
+        if !self.combined_points(path).iter().eq(bindings.iter().map(|binding| &binding.requested)) { return; }
+        self.update_bindings(path, bindings);
+        let points = self.points.get(path).cloned().unwrap_or_default();
+        for point in self.bindings(path, &points, bindings) { self.emit(dap::DebugEvent::BreakpointChanged(point)); }
     }
 
     fn record_variables_timing(&self, forwarded_at: Instant) {
@@ -466,10 +557,6 @@ impl Bridge {
     fn reply(&self, id: dap::RequestId, result: dap::EngineResult) { let _ = self.endpoint.respond(id, result); }
 }
 
-fn set_points(path: String, points: &[Point]) -> ScriptDebugCommand {
-    ScriptDebugCommand::SetBreakpoints { path, breakpoints: points.iter().filter(|point| point.error.is_none()).map(|point| point.point.clone()).collect() }
-}
-
 fn parse_hit(condition: &str) -> Result<DebugHitCondition, &'static str> {
     let input = condition.trim();
     let (value, mode): (&str, fn(u64) -> DebugHitCondition) = if let Some(value) = input.strip_prefix(">=") { (value, DebugHitCondition::AtLeast) }
@@ -478,7 +565,7 @@ fn parse_hit(condition: &str) -> Result<DebugHitCondition, &'static str> {
     value.trim().parse::<u64>().ok().filter(|n| *n != 0).map(mode).ok_or("Hit count must be N, == N, >= N or % N (N > 0)")
 }
 
-fn project_source(root: &Path, path: &str) -> Option<String> {
+pub(super) fn project_source(root: &Path, path: &str) -> Option<String> {
     let path = root.join(path).canonicalize().ok()?;
     let relative = path.strip_prefix(root).ok()?;
     (path.is_file() && me_asset::is_script_asset(relative)).then(|| relative.to_string_lossy().replace('\\', "/"))

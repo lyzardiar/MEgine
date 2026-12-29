@@ -296,6 +296,7 @@ mod tests {
         state.with_editor_fps_label(start + ms(52), |fps| assert_eq!(fps, Some("20 FPS")));
 
         state.script_debug.paused = Some(crate::script_debug_ui::PausedSite {
+            pause_id: 1,
             location: me_script::SourceLocation { script_path: "assets/DebugMover.ts".into(), line: 21, col: 25 },
             function: "onUpdate".into(), reason: "Breakpoint", entity: None,
         });

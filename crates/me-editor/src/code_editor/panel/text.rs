@@ -18,8 +18,12 @@ pub(in crate::code_editor) fn cell() -> f32 {
 
 pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Document, w: f32, h: f32) -> Option<[f32; 2]> {
     let count = doc.buffer.line_count();
+    let debug = doc.debuggable() && state.script_debug.native_breakpoints();
+    let saved = !doc.dirty();
+    let debug_gutter = if debug { 18.0 } else { 0.0 };
+    let paused_line = state.script_debug.paused.as_ref().filter(|site| saved && site.location.script_path == doc.relative).map(|site| site.location.line);
     let unit = cell();
-    let gutter_w = ((count.ilog10() + 1) as f32 * unit + 24.0).max(43.0).min(w * 0.3);
+    let gutter_w = ((count.ilog10() + 1) as f32 * unit + 24.0 + debug_gutter).max(43.0).min(w * 0.3);
     let body_w = (w - gutter_w - SCROLL).max(0.0);
     let visible = ((h / LINE).floor() as usize).max(1);
     let columns = ((body_w / unit).floor() as usize).max(1);
@@ -48,12 +52,30 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &
         let line = doc.buffer.line(row);
         let start = doc.buffer.line_start(row);
         let active = row == caret_row;
+        let line_number = row as u32 + 1;
+        let paused = paused_line == Some(line_number);
         let composing = active && focus && !state.ime_preedit.is_empty();
         let compose_over_selection = composing && selected.start >= start && selected.end <= start + line.len();
         if active {
             let fill = hex(0x303031);
             mark(tree, gutter, "CodeGutter::current", [0.0, y, (gutter_w - 1.0).max(0.0), LINE], fill);
             mark(tree, body, "CodeBody::current", [0.0, y, body_w, LINE], fill);
+        }
+        if paused { mark(tree, body, "CodeBody::paused", [0.0, y, body_w, LINE], hex(0x463818)); }
+        if debug && gutter_w >= 18.0 {
+            let name = format!("CodeBreakpoint_{line_number}");
+            let point = saved.then(|| state.script_debug.local_breakpoint(&doc.relative, line_number)).flatten();
+            let bound = point.as_ref().and_then(Option::as_ref);
+            let action = if !saved { "Save script before changing breakpoints".into() }
+                else if let Some(binding) = bound {
+                    binding.location.as_ref().map_or_else(|| binding.message.clone().unwrap_or_else(|| "Breakpoint pending".into()), |loc| format!("Breakpoint bound to line {}", loc.line))
+                } else if point.is_some() { "Breakpoint pending VM binding".into() } else { format!("Toggle breakpoint at line {line_number}") };
+            let hit = region(tree, gutter, &name, [0.0, y, 18.0, LINE], pk::CLEAR, false);
+            tree.get_mut(hit).unwrap().accessible_label = Some(action);
+            if paused || point.is_some() || saved && state.hovered == name {
+                let (text, tint) = if paused { ("▶", pk::WARN) } else if bound.is_some_and(|binding| binding.location.is_some()) { ("●", pk::ERR) } else { ("○", pk::ERR) };
+                label(tree, hit, format!("{name}::marker"), text.into(), [2.0, 0.0, 15.0, LINE], TextAlign::Left, tint);
+            }
         }
         label(tree, gutter, format!("CodeGutter::row_{row}"), (row + 1).to_string(), [0.0, y, (gutter_w - 10.0).max(0.0), LINE], TextAlign::Right, if active { pk::HI } else { pk::DIM });
 

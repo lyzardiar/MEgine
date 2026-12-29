@@ -40,6 +40,7 @@ fn tree(state: &EditorState, width: f32) -> UiTree {
 
 fn paused(state: &mut EditorState) {
     state.script_debug.paused = Some(script_debug_ui::PausedSite {
+        pause_id: 1,
         location: SourceLocation { script_path: "assets/Test.ts".into(), line: 1, col: 1 },
         function: "onStart".into(),
         reason: "Breakpoint",

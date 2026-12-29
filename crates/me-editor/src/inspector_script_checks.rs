@@ -242,6 +242,7 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     let queued = state.script_reload.pause_watch().unwrap().next_observation().unwrap();
     assert!(queued.observe(queued.capture()));
     state.script_debug.paused = Some(crate::script_debug_ui::PausedSite {
+        pause_id: 1,
         location: source, function: "onUpdate".into(), reason: "Breakpoint", entity: None,
     });
     assert!(script_ui::dap_reload_pending(&state));

@@ -1,5 +1,5 @@
 use super::{DebugAction, NativePauseFrame, with_pause_callback};
-use crate::{controls::hover_name, native_dock, script_debug_ui::{console, keep_alive_with, paused_click, paused_key}, state::EditorState};
+use crate::{controls::hover_name, external_project_ui::Shortcut, native_dock, script_debug_ui::{console, keep_alive_with, paused_click, paused_key}, state::EditorState};
 use me_app::App;
 use me_ui::UiTree;
 use std::{cell::RefCell, collections::HashMap, ptr, sync::Arc, time::{Duration, Instant}};
@@ -8,7 +8,7 @@ use windows_sys::Win32::{
     Graphics::Gdi::{ScreenToClient, ValidateRect},
     UI::{Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture}, WindowsAndMessaging::*},
 };
-use winit::{dpi::PhysicalSize, keyboard::KeyCode, raw_window_handle::{HasWindowHandle, RawWindowHandle}, window::{CursorGrabMode, Window}};
+use winit::{dpi::PhysicalSize, keyboard::{KeyCode, ModifiersState}, raw_window_handle::{HasWindowHandle, RawWindowHandle}, window::{CursorGrabMode, Window}};
 
 thread_local! { static FALLBACK: RefCell<Option<Fallback>> = const { RefCell::new(None) }; }
 
@@ -30,13 +30,19 @@ pub(super) struct Fallback {
     stop: Option<me_ui::UiRect>,
     resume: Option<me_ui::UiRect>,
     close: Option<me_ui::UiRect>,
+    stop_key: Option<(KeyCode, ModifiersState)>,
     outcome: FallbackOutcome,
 }
 
 impl Fallback {
-    pub(super) fn new(window: Arc<Window>, tree: Option<&UiTree>) -> Option<Self> {
+    pub(super) fn new(window: Arc<Window>, tree: Option<&UiTree>, state: &EditorState) -> Option<Self> {
         let rect = |id| tree.and_then(|tree| crate::workspace::find_rect(tree, id));
-        Some(Self { hwnd: window_handle(&window)?, window, stop: rect("PlayButton"), resume: rect("PauseButton"), close: rect("WinCloseBtn"), outcome: FallbackOutcome::default() })
+        let prefs = &state.external_projects.preferences;
+        let stop_key = if prefs.is_default(Shortcut::Play) { Some((KeyCode::KeyP, ModifiersState::CONTROL)) } else {
+            let mods = ModifiersState::CONTROL | ModifiersState::SHIFT;
+            LETTERS.iter().copied().find(|&key| prefs.shortcut(key, mods) == Some(Shortcut::Play)).map(|key| (key, mods))
+        };
+        Some(Self { hwnd: window_handle(&window)?, window, stop: rect("PlayButton"), resume: rect("PauseButton"), close: rect("WinCloseBtn"), stop_key, outcome: FallbackOutcome::default() })
     }
 
     // Canvas callbacks can run synchronously inside input dispatch. Their non-Send VM and
@@ -65,7 +71,10 @@ impl Fallback {
                 WM_KEYDOWN | WM_SYSKEYDOWN => {
                     let (ctrl, shift, alt) = keys(msg.lParam);
                     if alt && msg.wParam == 0x73 { self.outcome.close = true; Some(DebugAction::Stop) }
-                    else if msg.lParam & (1 << 30) == 0 { key_code(msg.wParam).and_then(|key| super::super::action_for_key(key, ctrl, shift, alt)) }
+                    else if msg.lParam & (1 << 30) == 0 { key_code(msg.wParam).and_then(|key| {
+                        if self.stop_key == Some((key, super::super::modifiers(ctrl, shift, alt))) { Some(DebugAction::Stop) }
+                        else { super::super::action_for_key(key, ctrl, shift, alt) }
+                    }) }
                     else { None }
                 }
                 WM_LBUTTONDOWN => {
@@ -152,8 +161,9 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
             let shell = shell.get_or_insert_with(|| FrozenShell::new(state));
             let pending = crate::script_ui::dap_reload_pending(state);
             let reload_changed = std::mem::replace(&mut reload_pending, pending) != pending;
-            redraw |= reload_changed;
-            if entered || reload_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
+            let debug_changed = state.script_debug.inspection.poll(state.script_debug.service.as_deref());
+            redraw |= reload_changed || debug_changed;
+            if entered || reload_changed || debug_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));
             redraw |= changed;
             if state.script_debug.action.is_some() || size.contains(&0) || !native_dock::window_can_acquire(window) { return; }
@@ -264,7 +274,7 @@ fn handle(msg: MSG, hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut Ed
             let (ctrl, shift, alt) = keys(msg.lParam);
             if alt && msg.wParam == 0x73 { *close = true; state.script_debug.action = Some(DebugAction::Stop); return true; }
             paused_key(state, key_code(msg.wParam), None, ctrl, shift, alt, (msg.lParam & (1 << 30)) != 0);
-            if state.focused_input == crate::state::FocusedInput::ConsoleSearch && !ctrl && !alt
+            if (state.focused_input == crate::state::FocusedInput::ConsoleSearch || state.script_debug.inspection.editing) && !ctrl && !alt
                 && !matches!(key_code(msg.wParam), Some(KeyCode::Backspace | KeyCode::Enter | KeyCode::Escape)) {
                 unsafe { TranslateMessage(&msg); }
             }
@@ -290,12 +300,17 @@ fn keys(lparam: isize) -> (bool, bool, bool) {
     (down(0x11), down(0x10), down(0x12) || (lparam & (1 << 29)) != 0)
 }
 
+const LETTERS: [KeyCode; 26] = [
+    KeyCode::KeyA, KeyCode::KeyB, KeyCode::KeyC, KeyCode::KeyD, KeyCode::KeyE, KeyCode::KeyF, KeyCode::KeyG, KeyCode::KeyH, KeyCode::KeyI, KeyCode::KeyJ, KeyCode::KeyK, KeyCode::KeyL, KeyCode::KeyM,
+    KeyCode::KeyN, KeyCode::KeyO, KeyCode::KeyP, KeyCode::KeyQ, KeyCode::KeyR, KeyCode::KeyS, KeyCode::KeyT, KeyCode::KeyU, KeyCode::KeyV, KeyCode::KeyW, KeyCode::KeyX, KeyCode::KeyY, KeyCode::KeyZ,
+];
+
 fn key_code(key: usize) -> Option<KeyCode> {
+    if (0x41..=0x5A).contains(&key) { return Some(LETTERS[key - 0x41]); }
     Some(match key {
         0x08 => KeyCode::Backspace, 0x0D => KeyCode::Enter, 0x1B => KeyCode::Escape, 0x20 => KeyCode::Space, 0x2E => KeyCode::Delete,
         0x21 => KeyCode::PageUp, 0x22 => KeyCode::PageDown, 0x23 => KeyCode::End, 0x24 => KeyCode::Home,
-        0x26 => KeyCode::ArrowUp, 0x28 => KeyCode::ArrowDown, 0x43 => KeyCode::KeyC, 0x46 => KeyCode::KeyF,
-        0x4E => KeyCode::KeyN, 0x4F => KeyCode::KeyO, 0x50 => KeyCode::KeyP, 0x53 => KeyCode::KeyS, 0x56 => KeyCode::KeyV, 0x59 => KeyCode::KeyY, 0x5A => KeyCode::KeyZ,
+        0x26 => KeyCode::ArrowUp, 0x28 => KeyCode::ArrowDown,
         0x74 => KeyCode::F5, 0x79 => KeyCode::F10, 0x7A => KeyCode::F11,
         _ => return None,
     })

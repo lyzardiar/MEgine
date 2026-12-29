@@ -19,7 +19,7 @@ impl Drop for Fixture {
 }
 
 pub(super) fn site() -> PausedSite {
-    PausedSite { location: SourceLocation { script_path: "assets/DebugMover.ts".into(), line: 21, col: 25 }, function: "onUpdate".into(), reason: "Breakpoint", entity: None }
+    PausedSite { pause_id: 1, location: SourceLocation { script_path: "assets/DebugMover.ts".into(), line: 21, col: 25 }, function: "onUpdate".into(), reason: "Breakpoint", entity: None }
 }
 
 fn rect(tree: &UiTree, id: &str) -> UiRect { find_rect(tree, id).unwrap_or_else(|| panic!("missing {id}")) }

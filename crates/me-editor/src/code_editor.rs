@@ -1,5 +1,6 @@
 //! Project text documents share the native dock, keyboard and IME pipeline.
 mod buffer;
+mod diagnostics;
 mod file;
 mod input;
 mod language;
@@ -35,6 +36,8 @@ pub(crate) struct Workspace {
     choice: usize,
     viewport: Cell<(usize, usize)>,
     drag: Option<bool>,
+    diagnostics: std::cell::RefCell<diagnostics::Check>,
+    pub(crate) diagnostics_redraw: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
 }
 
 pub(crate) fn build(tree: &mut me_ui::UiTree, state: &EditorState, w: f32, h: f32) -> me_ui::UiNodeId {
@@ -63,6 +66,41 @@ pub(crate) fn open(state: &mut EditorState, path: &Path) {
     show(state);
 }
 
+pub(crate) fn breakpoint_click(state: &mut EditorState, name: &str) -> bool {
+    let Some(line) = name.strip_prefix("CodeBreakpoint_").and_then(|line| line.parse::<u32>().ok()) else { return false; };
+    let Some(doc) = state.code.docs.get(state.code.active).filter(|doc| doc.debuggable()) else { return false; };
+    if line == 0 || line as usize > doc.buffer.line_count() { return false; }
+    state.code.status = if doc.dirty() { "Save this script before changing breakpoints".into() } else {
+        state.script_debug.toggle_breakpoint(&state.project_root, &doc.relative, line, state.is_playing)
+    };
+    true
+}
+
+pub(crate) fn open_script_location(state: &mut EditorState, location: &me_script::SourceLocation) -> bool {
+    let Some((_, relative)) = crate::script_debug_ui::source_file(state, &location.script_path) else { return false; };
+    let path = state.project_root.join(relative);
+    jump(state, &path, location.line, location.col)
+}
+
+fn jump(state: &mut EditorState, path: &Path, line: u32, column: u32) -> bool {
+    open(state, path);
+    let Some(doc) = state.code.current().filter(|doc| doc.path == path) else { return false; };
+    if doc.dirty() { state.code.status = "Save or reload the source to jump to its saved location".into(); return true; }
+    let row = (line.saturating_sub(1) as usize).min(doc.buffer.line_count() - 1);
+    let offset = utf16_byte_offset(doc.buffer.line(row), column.saturating_sub(1) as usize);
+    doc.buffer.set(doc.buffer.line_start(row) + offset, false);
+    state.code.reveal();
+    true
+}
+
+fn utf16_byte_offset(line: &str, mut units: usize) -> usize {
+    for (offset, ch) in line.char_indices() {
+        if units < ch.len_utf16() { return offset; }
+        units -= ch.len_utf16();
+    }
+    line.len()
+}
+
 pub(crate) fn show_completions(state: &mut EditorState) {
     if let Some(doc) = state.code.current() {
         doc.buffer.set(doc.buffer.text.len(), false);
@@ -86,7 +124,10 @@ impl Workspace {
 
     pub(crate) fn save(&mut self, index: usize, project: &Path, assets: &Path) -> Result<(), String> {
         let doc = self.docs.get_mut(index).ok_or("Document closed")?;
-        doc.save(project, assets)
+        let changed = doc.ext == "ts" && doc.dirty();
+        doc.save(project, assets)?;
+        if changed { self.diagnostics.get_mut().invalidate(); }
+        Ok(())
     }
 
     fn activate(&mut self, index: usize) {
@@ -196,7 +237,10 @@ fn discard(state: &mut EditorState) {
     let Some(doc) = state.code.docs.get(index) else { return };
     if state.code.reload {
         match Document::load(state, &doc.path) {
-            Ok(fresh) => state.code.docs[index] = fresh,
+            Ok(fresh) => {
+                if fresh.ext == "ts" { state.code.diagnostics.get_mut().invalidate(); }
+                state.code.docs[index] = fresh;
+            }
             Err(error) => { state.code.status = error; return; }
         }
     } else if state.code.close {

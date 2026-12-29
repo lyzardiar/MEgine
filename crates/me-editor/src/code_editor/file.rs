@@ -48,6 +48,8 @@ impl Document {
         })
     }
 
+    pub(super) fn debuggable(&self) -> bool { me_asset::is_script_asset(&self.path) }
+
     pub(super) fn room(&self) -> usize { MAX_BYTES.saturating_sub(self.bom_len + self.buffer.text.len()) }
 
     pub(super) fn dirty(&self) -> bool {

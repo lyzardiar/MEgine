@@ -406,6 +406,7 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         }
         self.editor_state.game_window_focus(&mut self.app, window.has_focus());
         font_watcher::start_native(&mut self.editor_state, &self.app, Self::background_redraw(&window));
+        self.editor_state.code.diagnostics_redraw = Some(Arc::new(Self::background_redraw(&window)));
         me_render::MaterialTextureBank::prewarm_studio_environment();
         let size = window.inner_size();
         let (gpu, surface) = match GpuDevice::new_for_surface(GpuDeviceConfig { disable_timestamp_query: self.disable_timestamp_query, ..Default::default() }, Arc::clone(&window)) {

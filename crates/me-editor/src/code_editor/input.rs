@@ -211,6 +211,7 @@ pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32
         focus(state);
         return true;
     }
+    if !state.code.close && !state.code.reload && (super::breakpoint_click(state, name) || super::diagnostics::command(state, name)) { return true; }
     let code = &mut state.code;
     if code.docs.is_empty() { return false; }
     if code.close || code.reload {
