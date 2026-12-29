@@ -84,6 +84,10 @@ impl Editor {
     }
 
     pub fn reveal(&mut self, id: &str) -> Result<UiTree> {
+        self.reveal_with_margin(id, 2.0)
+    }
+
+    pub fn reveal_with_margin(&mut self, id: &str, margin: f32) -> Result<UiTree> {
         let tree = self.tree();
         let target = node(&tree, id)?;
         let mut ancestor = target.parent;
@@ -91,8 +95,8 @@ impl Editor {
             if parent.name == "InspectorBody" {
                 let body = parent.computed_rect;
                 let target = target.computed_rect;
-                let down = bottom(target) + 2.0 - bottom(body);
-                let up = target.y - body.y - 2.0;
+                let down = bottom(target) + margin - bottom(body);
+                let up = target.y - body.y - margin;
                 if down > 0.0 || up < 0.0 {
                     let scroll = self.state.prefab_ui.reveal_scroll.take().unwrap_or(self.state.insp_scroll);
                     self.state.insp_scroll = (scroll + down.max(0.0) + up.min(0.0)).max(0.0);

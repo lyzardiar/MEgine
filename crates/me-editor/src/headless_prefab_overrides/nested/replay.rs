@@ -616,7 +616,12 @@ pub(super) fn multi_level(replay: &mut Replay<'_>) -> Result {
         let origin = format!("PrefabNestedAsset::Origin{parent_member}");
         let inherited = format!("PrefabNestedAsset::Hop{parent_member}/");
         let field = format!("PrefabNestedAsset::Field{parent_member}/{COLOR}");
-        replay.editor.reveal(&parent_revert)?;
+        let tree = replay.editor.reveal_with_margin(&parent_revert, 18.0)?;
+        let body = node(&tree, "InspectorBody")?.computed_rect;
+        let button = node(&tree, &parent_revert)?.computed_rect;
+        require(button.x >= body.x && button.x + button.width <= body.x + body.width
+            && button.y >= body.y + 6.0 && button.y + button.height <= body.y + body.height - 6.0,
+            format!("{width} px workspace clipped the Revert Field button"))?;
         let workspace = replay.visible_text("InspectorBody", &[&origin, &inherited, &field, &format!("{parent_revert}::lbl")])?;
         require(workspace.contains("C2 → C → P") && workspace.contains("P override") && workspace.contains("Revert Field to Child")
             && workspace.replace(' ', "").contains(&leaf.path), format!("{width} px workspace omitted multi-level ownership: {workspace}"))?;
