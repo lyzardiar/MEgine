@@ -401,7 +401,7 @@ impl SceneRenderer {
             });
             let mut caster_mask = None;
             #[cfg(feature = "assets")]
-            let sections = self.model_materials.draw_sections(d.mesh_id, texture_generation, scene.preview_model_sections.as_ref(), &mut remaining_sections);
+            let sections = self.model_materials.draw_sections(d, texture_generation, scene.preview_model_sections.as_ref(), &mut remaining_sections);
             #[cfg(not(feature = "assets"))]
             let sections = std::iter::once(());
             for _section in sections {

@@ -314,7 +314,7 @@ pub fn pick_scene_view<'a>(
         };
         // Budget resident geometry in submission order before visibility tests.
         let Some(mesh) = mesh else { continue };
-        let sections = renderer.map(|r| r.model_materials.draw_sections(draw.mesh_id, generation, scene.preview_model_sections.as_ref(), &mut remaining_sections))
+        let sections = renderer.map(|r| r.model_materials.draw_sections(draw, generation, scene.preview_model_sections.as_ref(), &mut remaining_sections))
             .into_iter().flatten().chain(renderer.is_none().then_some(None));
         if !allow(draw.entity)
             || draw.render_flags[2].round() as u8 == 3

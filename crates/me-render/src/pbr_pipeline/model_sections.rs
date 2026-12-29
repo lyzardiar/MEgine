@@ -68,10 +68,15 @@ fn section_allocation(mut allocation: MeshAllocation, start: u32, count: u32) ->
 
 impl super::model_material::ModelTextures {
     pub(super) fn draw_sections<'a>(
-        &'a self, mesh: u32, generation: u64, preview: Option<&'a PreviewModelSections>, remaining: &mut usize,
+        &'a self, draw: &ExtractedMeshDraw, generation: u64, preview: Option<&'a PreviewModelSections>, remaining: &mut usize,
     ) -> impl Iterator<Item = Option<&'a ResidentSection>> + use<'a> {
+        // A project base map replaces the whole surface for this instance. The
+        // same geometry can still use its glTF slots on another entity or in Project.
+        let mesh = draw.mesh_id;
+        let albedo = draw.metallic_roughness_model[3];
+        let source = albedo == 0.0 || albedo == super::MODEL_SOURCE_ALBEDO as f32;
         let resident = preview.filter(|model| model.mesh == mesh && model.generation == generation)
-            .map(|model| model.resident.as_ref()).or_else(|| self.sections.get(&mesh));
+            .map(|model| model.resident.as_ref()).or_else(|| if source { self.sections.get(&mesh) } else { None });
         let sections = resident.map_or(&[][..], |model| model.sections.as_slice());
         let count = sections.len().max(1).min(*remaining);
         *remaining -= count;
@@ -162,6 +167,24 @@ mod tests {
     }
 
     #[test]
+    fn project_base_map_keeps_entity_tint_and_one_draw_without_changing_shared_slots() {
+        let mut textures = ModelTextures::default();
+        let material = MeshRenderer { albedo_tex: 9, base_color: [1.0, 0.25, 0.09, 1.0], ..Default::default() };
+        let mut draw = crate::ExtractedScene::material_preview(Some(material), 1.0).draws[0];
+        textures.sections.insert(draw.mesh_id, ResidentModelSections { sections: vec![section(0, 0), section(3, 1)], warning: None });
+        let mut remaining = 3;
+        let mut draws = textures.draw_sections(&draw, 1, None, &mut remaining).map(|slot| slot.map_or(draw, |slot| slot.draw(draw)));
+        let surface = draws.next().unwrap();
+        assert_eq!(surface.base_color, material.base_color);
+        assert_eq!(surface.metallic_roughness_model[3], 9.0);
+        assert!(draws.next().is_none());
+        assert_eq!(remaining, 2);
+        draw.metallic_roughness_model[3] = super::super::MODEL_SOURCE_ALBEDO as f32;
+        assert_eq!(textures.draw_sections(&draw, 1, None, &mut remaining).flatten().count(), 2);
+        assert_eq!(remaining, 0);
+    }
+
+    #[test]
     fn section_budget_truncates_in_order_and_preview_bindings_are_view_local() {
         let mut textures = ModelTextures::default();
         let resident = ResidentModelSections { sections: vec![section(0, 1), section(3, 0)], warning: None };
@@ -169,7 +192,9 @@ mod tests {
         let preview = PreviewModelSections { mesh: 7, generation: 1,
             resident: Arc::new(ResidentModelSections { sections: vec![section(0, 0), section(3, 1)], warning: None }),
         };
-        let slots = |generation, preview, remaining: &mut usize| textures.draw_sections(7, generation, preview, remaining)
+        let mut draw = crate::ExtractedScene::material_preview(None, 1.0).draws[0];
+        draw.mesh_id = 7;
+        let slots = |generation, preview, remaining: &mut usize| textures.draw_sections(&draw, generation, preview, remaining)
             .map(|section| section.unwrap().range.material_slot).collect::<Vec<_>>();
         let mut remaining = 1;
         assert_eq!(slots(1, Some(&preview), &mut remaining), [0]);
