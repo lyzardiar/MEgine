@@ -11,24 +11,49 @@ const ROW: f32 = 17.0;
 pub(super) fn wrap(text: &str, width: f32) -> Vec<String> {
     let mut result = Vec::new();
     for paragraph in text.lines() {
-        let mut line = String::new();
-        for word in paragraph.split_whitespace() {
-            let candidate = if line.is_empty() { word.to_owned() } else { format!("{line} {word}") };
-            if kit::measure(&candidate, 11.0, FontKind::Sans) <= width - 2.0 { line = candidate; continue; }
-            if !line.is_empty() { result.push(std::mem::take(&mut line)); }
-            if kit::measure(word, 11.0, FontKind::Sans) <= width - 2.0 { line.push_str(word); continue; }
-            for ch in word.chars() {
-                line.push(ch);
-                if line.len() > ch.len_utf8() && kit::measure(&line, 11.0, FontKind::Sans) > width - 2.0 {
-                    line.pop();
-                    result.push(std::mem::take(&mut line));
-                    line.push(ch);
-                }
-            }
-        }
-        if !line.is_empty() { result.push(line); }
+        wrap_parts(&mut result, paragraph.split_whitespace(), " ", width);
     }
     result
+}
+
+fn wrap_path(path: &str, width: f32) -> Vec<String> {
+    let mut result = Vec::new();
+    wrap_parts(&mut result, path.split_inclusive(['/', '\\']), "", width);
+    result
+}
+
+fn wrap_parts<'a>(result: &mut Vec<String>, parts: impl Iterator<Item = &'a str>, separator: &str, width: f32) {
+    let fits = |s: &str| kit::measure(s, 11.0, FontKind::Sans) <= width - 2.0;
+    let mut line = String::new();
+    for part in parts {
+        if !line.is_empty() {
+            let candidate = format!("{line}{separator}{part}");
+            if fits(&candidate) { line = candidate; continue; }
+            result.push(std::mem::take(&mut line));
+        }
+        if fits(part) { line.push_str(part); continue; }
+        for ch in part.chars() {
+            line.push(ch);
+            if line.len() > ch.len_utf8() && !fits(&line) {
+                line.pop();
+                result.push(std::mem::take(&mut line));
+                line.push(ch);
+            }
+        }
+    }
+    if !line.is_empty() { result.push(line); }
+}
+
+#[test]
+fn prefab_apply_paths_prefer_folders_and_preserve_filenames_that_fit() {
+    for name in ["BannerUnit.prefab.ron", "Banner  Variant.prefab.ron"] {
+        let width = kit::measure(name, 11.0, FontKind::Sans) + 2.0;
+        let path = format!("assets/{}\\Prefabs/{name}", "长目录".repeat(12));
+        let lines = wrap_path(&path, width);
+        assert_eq!(lines.concat(), path);
+        assert_eq!(lines.last().unwrap(), name);
+        assert!(lines.iter().all(|s| kit::measure(s, 11.0, FontKind::Sans) <= width - 2.0));
+    }
 }
 
 pub(super) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, color: [f32; 4], width: f32) -> UiNodeId {
@@ -40,18 +65,19 @@ pub(super) fn text(tree: &mut UiTree, parent: UiNodeId, id: &str, value: &str, c
 
 fn details(app: &App, session: &Session, width: f32) -> Vec<(String, [f32; 4])> {
     let mut details = Vec::new();
-    let mut line = |text: &str, color| details.extend(wrap(text, width).into_iter().map(|text| (text, color)));
-    line(if session.nested.is_some() { "Write target P · Ctrl+C to copy" } else { "Write target · Ctrl+C to copy" }, pk::MUTED);
-    line(&session.source.path, pk::HI);
+    let mut append = |lines: Vec<String>, color| details.extend(lines.into_iter().map(|text| (text, color)));
+    append(wrap(if session.nested.is_some() { "Write target P · Ctrl+C to copy" } else { "Write target · Ctrl+C to copy" }, width), pk::MUTED);
+    append(wrap_path(&session.source.path, width), pk::HI);
     if let Some((id, name, child)) = &session.nested {
-        line(&format!("{name} · Position #{id}"), pk::HI);
-        line("Inherited source C", pk::MUTED);
-        line(&child.path, pk::HI);
+        append(wrap(&format!("{name} · Position #{id}"), width), pk::HI);
+        append(wrap("Inherited source C", width), pk::MUTED);
+        append(wrap_path(&child.path, width), pk::HI);
     }
     if let Some(base) = &session.base {
-        line("Base path", pk::MUTED);
-        line(&base.path, pk::HI);
+        append(wrap("Base path", width), pk::MUTED);
+        append(wrap_path(&base.path, width), pk::HI);
     }
+    let mut line = |text: &str, color| append(wrap(text, width), color);
     let target = session.target_name(app);
     let target_kind = if session.is_variant_revert() { "Variant" } else { "Instance" };
     line(&format!("{target_kind} · {target}"), pk::MUTED);
