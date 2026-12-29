@@ -352,7 +352,8 @@ impl Driver<'_> {
             let tree = self.tree();
             let [x, y] = center(rect(&tree, id)?);
             let body = rect(&tree, "InspectorBody")?;
-            if body.contains(x, y) { return Ok(()); }
+            // A center on the bottom edge can belong to the status bar.
+            if body.contains(x, y) && super::hover_name(&tree, x, y) == id { return Ok(()); }
             let target = center(body);
             let delta = target[1] - y;
             require(delta.abs() < previous_distance, format!("Inspector wheel could not reveal {id} at ({x}, {y}) in {body:?}"))?;
