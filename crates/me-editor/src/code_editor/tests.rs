@@ -85,14 +85,22 @@ impl Editor {
 }
 
 fn model_reply(editor: &mut Editor, tool: &str, answer: &str) -> serde_json::Value {
+    model_message(editor, Some(tool), serde_json::json!({"content": answer}))
+}
+
+fn model_message(editor: &mut Editor, tool: Option<&str>, message: serde_json::Value) -> serde_json::Value {
     use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener, time::{Duration, Instant}};
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let url = format!("http://{}/v1", server.local_addr().unwrap());
     editor.state.agent_ui.code.model = Some(me_agent::code_chat::Config::new(&url, "mock").unwrap());
-    editor.click(tool);
-    assert!(!editor.state.agent_busy());
-    editor.click("AgentSendBtn");
+    if let Some(tool) = tool {
+        editor.click(tool);
+        assert!(!editor.state.agent_busy());
+        editor.click("AgentSendBtn");
+    } else {
+        editor.state.send_agent_draft(&mut editor.app, None);
+    }
     assert!(editor.state.agent_busy(), "{}", editor.state.agent_ui.status);
     let deadline = Instant::now() + Duration::from_secs(8);
     let mut stream = loop {
@@ -112,14 +120,47 @@ fn model_reply(editor: &mut Editor, tool: &str, answer: &str) -> serde_json::Val
     }
     let mut request = vec![0; length];
     reader.read_exact(&mut request).unwrap();
-    let body = serde_json::json!({"choices":[{"message":{"content":answer}}]}).to_string();
+    let body = serde_json::json!({"choices":[{"message":message}]}).to_string();
     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-    while editor.state.agent_busy() {
+    while editor.state.agent_busy() && editor.state.agent_ui.approval.is_none() {
         assert!(Instant::now() < deadline);
         editor.state.step_agent_if_running(&mut editor.app, None);
         std::thread::sleep(Duration::from_millis(5));
     }
     serde_json::from_slice(&request).unwrap()
+}
+
+#[test]
+fn model_scene_edits_require_current_approval_and_never_send_local_history() {
+    use me_agent::{AgentMode, TurnRole};
+    use serde_json::json;
+    let mut editor = Editor::new();
+    let session = editor.state.agent.sessions.active_mut();
+    session.mode = AgentMode::Agent;
+    session.push_turn(TurnRole::User, "private local history", Vec::new(), None);
+    let before = editor.app.world.resource::<TransactionLog>().undo_len();
+    for action in ["cancel", "change scene", "accept"] {
+        editor.state.agent_draft = "/scene create a cube".into();
+        let request = model_message(&mut editor, None, json!({"tool_calls":[{"type":"function","function":{
+            "name":"spawn_primitive","arguments":json!({"shape":"cube","name":"Block","position":[1,2,3]}).to_string()
+        }}]}));
+        assert_eq!(request["messages"].as_array().unwrap().len(), 2);
+        assert_eq!(request["messages"][1]["content"], "create a cube");
+        assert!(!request.to_string().contains("private local history"));
+        let id = editor.state.agent_ui.approval.as_ref().expect("scene edit approval").id;
+        assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), before);
+        let path = editor.state.active_scene_path.clone();
+        match action {
+            "cancel" => editor.state.cancel_agent("Cancelled"),
+            "change scene" => editor.state.active_scene_path = Some("different.mscene.ron".into()),
+            _ => {}
+        }
+        editor.state.approve_agent(id, &mut editor.app, None);
+        editor.state.active_scene_path = path;
+        assert!(!editor.state.agent_busy());
+        assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), before + usize::from(action == "accept"));
+    }
+    assert!(editor.state.scene_dirty);
 }
 
 #[test]

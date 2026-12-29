@@ -96,7 +96,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         label(tree, body, "AgentPrivacy", if attached { "Sends attached code and recent messages" } else { "Sends recent messages to this model" }, pk::WARN);
         context_rows += 2;
     } else if code.setup {
-        for (i, text) in ["Set these before starting MEgine", "ME_COPILOT_BASE_URL (include /v1)", "ME_COPILOT_MODEL", "ME_COPILOT_API_KEY (optional)"].iter().enumerate() {
+        for (i, text) in ["Configure Copilot in Preferences, or set", "ME_COPILOT_BASE_URL (include /v1)", "ME_COPILOT_MODEL", "ME_COPILOT_API_KEY (optional)"].iter().enumerate() {
             label(tree, body, &format!("AgentSetup_{i}"), text, pk::TEXT);
         }
         context_rows += 4;
@@ -143,7 +143,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         let tips = if attached {
             ["Work with this code", "Explain or review the attached scope.", "Fix lists changes for review.", "Ctrl+Z undoes an accepted edit."]
         } else if model {
-            ["Ask the model", "Attach a file or select code with Ctrl+I.", "Edit mode lets you preview changes.", "Send shares the scope shown above."]
+            ["Ask the model", "Attach a file or select code with Ctrl+I.", "Edit mode lets you preview changes.", "Agent mode · /scene add a cube"]
         } else {
             ["Local tools", "/perf    Inspect frame performance", "/schema    Explore components", "Ctrl+I    Ask about selected code"]
         };

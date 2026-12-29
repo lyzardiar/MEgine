@@ -297,14 +297,13 @@ pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
     if state.code.items.first().is_some_and(|item| item.model) { state.code.items.clear(); }
     match name {
         "AgentProvider" => {
-            let code = &mut state.agent_ui.code;
-            if std::mem::take(&mut code.setup) { state.agent_ui.status.clear(); return true; }
-            code.history_start = state.agent.sessions.active().turns.len();
-            if code.model.take().is_some() { state.agent_ui.status = "Using local tools.".into(); }
+            if std::mem::take(&mut state.agent_ui.code.setup) { state.agent_ui.status.clear(); return true; }
+            state.agent_ui.code.history_start = state.agent.sessions.active().turns.len();
+            if state.agent_ui.code.model.take().is_some() { state.agent_ui.status = "Using local tools.".into(); }
             else {
-                match Config::from_env() {
-                    Ok(config) => { code.model = Some(config); state.agent_ui.status.clear(); }
-                    Err(error) => { state.agent_ui.status = error; code.setup = true; }
+                match state.copilot_config() {
+                    Ok(config) => { state.agent_ui.code.model = Some(config); state.agent_ui.status.clear(); }
+                    Err(error) => { state.agent_ui.status = error; state.agent_ui.code.setup = true; }
                 }
             }
         }
