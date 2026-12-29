@@ -67,6 +67,9 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
     if crate::component_search::active(state.open_menu) {
         return first_rect(tree, &["AddCompSearchInput::caret", crate::component_search::INPUT]);
     }
+    if crate::inspector_panel::data_asset::ime_owner(state).is_some() {
+        return crate::inspector_panel::data_asset::ime_anchor(tree, state);
+    }
     if let Some(field) = crate::inspector_font_ui::ime_field(state) {
         return rect_of(tree, field);
     }

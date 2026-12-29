@@ -13,7 +13,7 @@ use winit::keyboard::KeyCode;
 #[path = "script_context_guard.rs"]
 mod script_context_guard;
 
-enum Choice { Empty, Create, None, Asset(PathBuf), Entity(Entity), TypeScript(usize) }
+enum Choice { Empty, Create, None, Asset(PathBuf), Data(me_base::AssetGuid, String), Entity(Entity), TypeScript(usize) }
 
 struct Row {
     id: String,
@@ -48,7 +48,7 @@ pub(crate) fn open_typescript(state: &mut EditorState, output: &str, anchor: &st
     let (entity, slot) = owner.unwrap_or((Entity::PLACEHOLDER, 0));
     state.open_menu = OpenMenu::ScriptAssetPick;
     state.script_ui.popup = Some(script_ui::Popup {
-        picker: Picker::TypeScript, modules: Some(modules), anchor: anchor.into(), entity, slot,
+        picker: Picker::TypeScript, data: None, modules: Some(modules), anchor: anchor.into(), entity, slot,
         field: None, query: String::new(), scroll: 0, selected: 0,
     });
     state.focused_input = FocusedInput::ScriptMenuSearch;
@@ -81,7 +81,14 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
     } else if matches("None", "") {
         out.push(Row { id: "ScriptPick_None".into(), text: "None".into(), detail: String::new(), choice: Choice::None });
     }
-    if picker == Picker::Entity {
+    if let Some(data) = &popup.data {
+        for (guid, path) in &data.rows {
+            let (dir, name) = path.rsplit_once('/').unwrap_or(("", path));
+            if matches(name, path) {
+                out.push(Row { id: format!("ScriptPick_Data_{guid}"), text: name.into(), detail: dir.into(), choice: Choice::Data(*guid, path.clone()) });
+            }
+        }
+    } else if picker == Picker::Entity {
         let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world)
             .filter(|&(entity, _)| actions::scene_owner(app, entity))
             .map(|(entity, name)| (entity, name.0.clone(), me_scene::record_id(&app.world, entity))).collect();
@@ -133,6 +140,10 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_loc
     }
     if !actions::require_scene_owner(state, app, popup.entity) { return; }
     if matches!(popup.picker, Picker::Entity | Picker::Asset) && state.inspected_entity() != Some(popup.entity) { return; }
+    if popup.picker == Picker::Asset {
+        let Some((declared, _)) = popup.field.as_ref().and_then(|target| actions::field(state, app, target)) else { return };
+        if declared.data_schema.as_ref() != popup.data.as_ref().map(|data| &data.schema) { return; }
+    }
     if matches!(popup.picker, Picker::Add | Picker::Script)
         && !crate::inspector_actions::components::edit_lock(state, popup.entity).is_empty() { return; }
     match (popup.picker, choice) {
@@ -143,6 +154,9 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_loc
         (Picker::Script, Choice::None) => actions::swap_script(state, app, popup.entity, popup.slot, None, String::new()),
         (Picker::Entity, Choice::Entity(entity)) => if let Some(target) = popup.field { assets::assign_entity(state, app, &target, Some(entity)); },
         (Picker::Entity, Choice::None) => if let Some(target) = popup.field { assets::assign_entity(state, app, &target, None); },
+        (Picker::Asset, Choice::Data(guid, path)) => if let Some(target) = popup.field {
+            actions::set_field(state, app, &target, Some(me_script::ScriptFieldValue::AssetRef { guid: Some(guid), path }), "set_script_field");
+        },
         (Picker::Asset, Choice::Asset(path)) => if let Some(target) = popup.field { assets::assign_asset(state, app, &target, Some(&path)); },
         (Picker::Asset, Choice::None) => if let Some(target) = popup.field { assets::assign_asset(state, app, &target, None); },
         _ => {}
@@ -205,6 +219,7 @@ pub(crate) fn attach_popup(tree: &mut UiTree, root: UiNodeId, state: &EditorStat
     let hint = match popup.picker {
         Picker::TypeScript => "TypeScript file, member, :line:column or Player error",
         Picker::Entity => "Search GameObjects",
+        Picker::Asset if popup.data.is_some() => &popup.data.as_ref().unwrap().schema,
         _ => "Search assets",
     };
     let search = kit::search_box(tree, "ScriptMenuSearchInput", &popup.query, hint, true, &state.ime_preedit);

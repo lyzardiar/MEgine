@@ -1,4 +1,5 @@
 //! Publish complete Project assets without replacing a file or an orphan sidecar.
+pub(crate) mod data_asset;
 pub(crate) mod os_drop;
 pub(crate) mod physics_material_2d;
 use super::trash::pin_asset_parents;
@@ -27,6 +28,10 @@ const COMPOUND: &[(&str, Option<Kind>)] = &[
 pub(super) fn classify(path: &Path) -> Result<(&str, &str, Option<Kind>)> {
     let name = path.file_name().and_then(|s| s.to_str()).ok_or_else(|| Error::other("Invalid asset name"))?;
     let lower = name.to_ascii_lowercase();
+    if path.to_str().is_some_and(me_asset::project_data::typed::is_typed_path) {
+        let split = name.len() - data_asset::SUFFIX.len();
+        return Ok((&name[..split], &name[split..], Some(Kind::Raw)));
+    }
     if let Some(&(suffix, kind)) = COMPOUND.iter().filter(|(suffix, _)| lower.ends_with(*suffix)).max_by_key(|(suffix, _)| suffix.len()) {
         return Ok((&name[..name.len() - suffix.len()], &name[name.len() - suffix.len()..], kind));
     }
@@ -210,6 +215,8 @@ fn publish(path: &Path, mut source: impl Read, meta: Option<&[u8]>) -> Result<()
 }
 
 pub(super) fn duplicate(state: &EditorState, source: &Path) -> Result<PathBuf> {
+    let relative = state.rel_path(source);
+    if data_asset::native_mount(state) && me_asset::project_data::typed::is_typed_path(&relative) && !source.is_dir() { return data_asset::duplicate(state, source, &relative); }
     let _parents = pin_asset_parents(state, source)?;
     let file = me_project::open_plain_file(source, false, false)?;
     let (stem, suffix, kind) = classify(source)?;

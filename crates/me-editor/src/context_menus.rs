@@ -1,7 +1,7 @@
 //! All 6 Unity-aligned right-click / kebab (`⋮`) context menus with real cascading submenus:
 //! 1. `HierContext`: Cut/Copy/Paste/Paste As Child, Rename/Dup/Del, Select Children, Unparent,
 //!    Create Empty / Empty Parent / Empty Child, `3D Object ▸`, `Light ▸`, `Audio ▸`, `Animation ▸`, `Camera`, `Save As Prefab...`
-//! 2. `ProjectContext`: `Create ▸` (8 templates), Show in Explorer, Open/Import, Delete, Rename (F2),
+//! 2. `ProjectContext`: `Create ▸`, Show in Explorer, Open/Import, Delete, Rename (F2),
 //!    Copy Path, Duplicate, Reimport, Refresh, Find References In Scene, Properties
 //! 3. `CompContext`: Reset, Copy Component, Paste Component Values, Remove Component, Expand/Collapse All
 //! 4. `SceneContext`: Hit selection header, Frame Selected, Move/Align to View, `Create Here ▸`, `Shading ▸`, Reset Camera
@@ -57,6 +57,7 @@ pub fn create_asset_entries(is_playing: bool) -> Vec<MenuEntry> {
         item_ex("AssetCreate_TsScript", Some(ic::FILE_CODE_2), "TS Script (.ts)", "", !is_playing, false),
         submenu("assets-create-rendering", Some(ic::IMAGE), "Rendering", vec![item_ex("AssetCreate_RenderTexture", Some(ic::IMAGE), "Render Texture", if is_playing { crate::render_texture_actions::PLAY_NOTICE } else { "" }, !is_playing, false)]),
         item("AssetCreate_Material", Some(ic::CIRCLE), "Material (.mat.ron)", ""),
+        crate::asset_db::creation::data_asset::menu_entry(is_playing),
         submenu("assets-create-localization", Some(ic::GLOBE), "Localization", vec![item_ex("Menu_CreateStringTable", Some(ic::GLOBE), "String Table", "", !is_playing, false)]),
         item("AssetCreate_Shader", Some(ic::SPARKLES), "Surface Preview Shader (.wgsl)", ""),
         MenuEntry::Separator,

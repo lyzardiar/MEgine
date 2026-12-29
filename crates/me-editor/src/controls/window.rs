@@ -38,6 +38,7 @@ impl EditorInputController {
     }
 
     pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
+        if crate::inspector_panel::data_asset::pointer(tree, self.cursor_px, button, btn_state, state, app) { return true; }
         if crate::physics_material_2d::asset::pointer(tree, self.cursor_px, button, btn_state, state, app) { return true; }
         if crate::rig_3d::pointer(state, app, tree, self.cursor_px, button, btn_state,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.code.debugger.paused.is_none()
@@ -154,6 +155,7 @@ impl EditorInputController {
     pub(crate) fn handle_window_focus_lost(&mut self, state: &mut EditorState, app: &mut App) {
         self.cancel_dock_tab(state);
         crate::inspector_2d::text_edit::finish(state, app);
+        crate::inspector_panel::data_asset::cancel(state);
         crate::physics_material_2d::asset::cancel(state, app);
         crate::state::snap_step::cancel(state);
         crate::project_panel::marquee::cancel(state);

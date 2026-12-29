@@ -107,6 +107,7 @@ impl EditorState {
         self.enter_play_mode_with(app, |_, app, scripts| me_script::begin_play_session(&mut app.world, scripts))
     }
     pub(crate) fn enter_play_mode_with(&mut self, app: &mut App, start_scripts: impl FnOnce(&mut Self, &mut App, me_script::ScriptSessionOptions) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::inspector_panel::data_asset::cancel(self);
         crate::physics_material_2d::asset::cancel(self, app);
         let mut start_scripts = Some(start_scripts);
         self.enter_play_mode_dispatching(app, |state, app, stage| match stage {

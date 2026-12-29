@@ -11,6 +11,8 @@ use std::{path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
 #[cfg(test)]
 #[path = "script_terminal_picker.rs"]
 mod script_terminal_picker;
+#[path = "inspector_script_data_tests.rs"]
+mod typed_data;
 
 struct Fixture(PathBuf);
 

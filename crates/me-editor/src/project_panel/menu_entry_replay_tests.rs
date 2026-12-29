@@ -232,6 +232,27 @@ fn project_create_typescript_selects_and_renames_a_new_pair() {
 }
 
 #[test]
+fn typed_data_menu_creates_selects_and_preserves_existing_registrations() {
+    let mut ui = Project::new();
+    let root = ui.state.project_root.clone();
+    fs::write(root.join(me_project::PROJECT_FILE), r#"(name: "Stats", engine_version: "1.0.0", startup_scene: "Scene.mscene.ron")"#).unwrap();
+    ui.assets_create();
+    ui.click("AssetCreate_DataAsset");
+    let first = root.join("assets/Data/NewData.data.json");
+    assert_eq!(ui.state.selected_asset.as_deref(), Some(first.as_path()), "{}", ui.state.status_message);
+    let original = fs::read(&first).unwrap();
+    ui.click("ProjCreateBtn");
+    ui.click("AssetCreate_DataAsset");
+    let second = root.join("assets/Data/NewData_2.data.json");
+    assert_eq!(ui.state.selected_asset.as_deref(), Some(second.as_path()));
+    assert_eq!(fs::read(&first).unwrap(), original);
+    let rows = me_asset::project_data::typed::catalog(&root).unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_ne!(rows[0].guid, rows[1].guid);
+    assert_ne!(rows[0].asset.schema, rows[1].asset.schema);
+}
+
+#[test]
 fn project_create_render_texture_reloads_the_authored_descriptor() {
     let mut ui = Project::new();
     let blocked = ui

@@ -259,10 +259,10 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
     } else { parent };
     let narrow = width < 260.0;
     let axes: &[f32] = match value { Value::Vec2(values) => values, Value::Vec3(values) => values, _ => &[] };
-    let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, field.field_type.as_str(), narrow, changed, if narrow && !axes.is_empty() { 22.0 * axes.len() as f32 + (axes.len() - 1) as f32 * 2.0 } else { 24.0 });
+    let row = property(tree, parent, &format!("ScriptProperty_{id}_{name}"), name, field.data_schema.as_deref().unwrap_or(field.field_type.as_str()), narrow, changed, if narrow && !axes.is_empty() { 22.0 * axes.len() as f32 + (axes.len() - 1) as f32 * 2.0 } else { 24.0 });
     let target = FieldTarget { entity, slot: id, name: name.clone(), axis: None };
     let input = target.id();
-    let authored = actions::scene_owner(app, entity);
+    let authored = actions::scene_owner(app, entity) && !(state.is_playing && field.data_schema.is_some());
     let editable = authored && (!state.is_playing || !mismatch);
     if !axes.is_empty() {
         let group = tree.spawn(format!("{input}::axes"), WidgetKind::Panel, UiStyle { direction: if narrow { FlexDir::Column } else { FlexDir::Row }, width: Some(0.0), flex_grow: 1.0, gap: 2.0, ..Default::default() });
@@ -308,10 +308,11 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                 button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), Some(if narrow { 22.0 } else { 54.0 }), entity.is_some());
             }
             Value::AssetRef { guid, path } => {
-                let resolved = assets::resolve_asset(state, *guid, path);
+                let resolved = super::script_data::resolve(state, field.data_schema.as_deref(), *guid, path);
                 let filename = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
                 let broken = resolved.is_none() && (guid.is_some() || !path.is_empty());
-                let text = if broken { format!("Missing Asset ({filename})") } else { resolved.as_deref().and_then(Path::file_name).map_or_else(|| "None (Asset)".into(), |name| name.to_string_lossy().into_owned()) };
+                let kind = field.data_schema.as_deref().unwrap_or("Asset");
+                let text = if broken { format!("Missing {kind} ({filename})") } else { resolved.as_deref().and_then(Path::file_name).map_or_else(|| format!("None ({kind})"), |name| name.to_string_lossy().into_owned()) };
                 if editable && !state.locked_entities.contains(&target.entity.to_bits()) {
                     tree.get_mut(row).unwrap().name = assets::asset_drop_marker(target.entity);
                 }

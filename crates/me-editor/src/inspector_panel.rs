@@ -11,6 +11,7 @@ pub(crate) mod trail;
 #[path = "inspector_line_renderer_2d.rs"]
 pub(crate) mod line_renderer_2d;
 mod directional_shadow;
+pub(crate) mod data_asset;
 pub(crate) mod point_shadow;
 #[path = "tile_inspector_actions.rs"]
 pub(crate) mod tile_inspector_actions;
@@ -33,6 +34,8 @@ pub(crate) mod script_input;
 pub(crate) mod script_console;
 #[path = "inspector_script_assets.rs"]
 pub(crate) mod script_assets;
+#[path = "inspector_script_data.rs"]
+mod script_data;
 #[path = "inspector_script_actions.rs"]
 pub(crate) mod script_actions;
 #[path = "script_ui_state.rs"]
@@ -116,6 +119,9 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
     }
     if let Some(panel) = nested_asset::build(tree, state, w, h) { return panel; }
     if let Some(asset_path) = asset_lock::selected_preview(state) {
+        if data_asset::is_asset(state, asset_path) {
+            return data_asset::build(tree, state, asset_path, w, h);
+        }
         if me_asset::physics_material_2d::is_material_path(asset_path) {
             return crate::physics_material_2d::asset::build(tree, app, state, asset_path, w, h);
         }

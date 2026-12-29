@@ -41,6 +41,7 @@ pub(crate) enum Picker { Add, Script, Entity, Asset, TypeScript }
 
 pub(crate) struct Popup {
     pub picker: Picker,
+    pub(super) data: Option<super::script_data::Choices>,
     pub modules: Option<super::script::creator_source::dependencies::Index>,
     pub anchor: String,
     pub entity: Entity,
@@ -53,6 +54,8 @@ pub(crate) struct Popup {
 
 #[derive(Default)]
 pub(crate) struct ScriptUiState {
+    pub(crate) data_asset: crate::inspector_panel::data_asset::Authoring,
+    pub(super) data_catalog: super::script_data::Cache,
     pub(super) creator_sources: RefCell<super::script::creator_source::Cache>,
     schema: RefCell<SchemaState>,
     event_methods: RefCell<Option<(std::path::PathBuf, me_script::RawJsSourceLoader)>>,
@@ -94,7 +97,7 @@ pub(crate) struct SchemaRead {
 }
 
 impl ScriptUiState {
-    pub fn invalidate_assets(&mut self) { self.schema.get_mut().cache = None; self.schema.get_mut().loader = None; *self.event_methods.get_mut() = None; *self.creator_sources.get_mut() = Default::default(); }
+    pub fn invalidate_assets(&mut self) { self.data_catalog.invalidate(); self.schema.get_mut().cache = None; self.schema.get_mut().loader = None; *self.event_methods.get_mut() = None; *self.creator_sources.get_mut() = Default::default(); }
 
     pub fn event_methods(&self, root: &Path, guid: Option<AssetGuid>, path: &str) -> Result<Arc<[String]>, ScriptError> {
         self.with_event_source(root, |loader| loader.event_methods(guid, path))

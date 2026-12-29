@@ -297,7 +297,9 @@ impl EditorState {
             }
         };
         self.rename_asset_path = Some(p.clone());
-        self.asset_rename_draft = if let Some((ext, _)) = authored::format(p).filter(|_| p.is_file()) {
+        self.asset_rename_draft = if p.is_file() && creation::data_asset::native_mount(self) && me_asset::project_data::typed::is_typed_path(&self.rel_path(p)) {
+            name[..name.len() - creation::data_asset::SUFFIX.len()].to_owned()
+        } else if let Some((ext, _)) = authored::format(p).filter(|_| p.is_file()) {
             name[..name.len() - ext.len()].to_owned()
         } else if crate::localization_actions::is_table(p) { crate::localization_actions::table_stem(&name).to_owned() } else if me_asset::SpriteRig2DAsset::is_asset_path(p) { name.trim_end_matches(".spriterig.ron").to_owned() } else { name };
         self.focused_input = FocusedInput::ProjectRename;
@@ -314,9 +316,13 @@ impl EditorState {
             return false;
         }
         let folder = source.is_dir();
-        let result = relocation::rename_name(&source, &self.asset_rename_draft, folder)
+        let relative = self.rel_path(&source);
+        let typed = !folder && creation::data_asset::native_mount(self) && me_asset::project_data::typed::is_typed_path(&relative);
+        let name_source = if typed { Path::new(&relative) } else { &source };
+        let result = relocation::rename_name(name_source, &self.asset_rename_draft, folder)
             .and_then(|name| {
                 let target = source.with_file_name(name);
+                if typed { creation::data_asset::validate_rename(self, &source, &target)?; }
                 let changed = relocation::move_asset(self, &source, &target, folder)?;
                 Ok((target, changed))
             });
@@ -382,6 +388,7 @@ impl EditorState {
 
     pub fn create_asset_file(&mut self, kind: &str) {
         if kind == "script" { crate::inspector_panel::script_assets::create(self, false); return; }
+        if kind == "data_asset" { creation::data_asset::create_and_select(self); return; }
         let base = if self.current_dir.is_dir() { &self.current_dir } else { &self.assets_root };
         let (stem, ext, content) = match kind {
             "folder" => ("NewFolder", "", ""),

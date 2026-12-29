@@ -61,7 +61,7 @@ pub(crate) fn schema(state: &EditorState, slot: &ScriptSlot) -> Option<ScriptSch
     state.script_ui.schema(&state.project_root, slot.script_guid, &slot.script_path, None).result.ok()
 }
 
-fn field(state: &EditorState, app: &App, target: &FieldTarget) -> Option<(ScriptFieldSchema, Value)> {
+pub(super) fn field(state: &EditorState, app: &App, target: &FieldTarget) -> Option<(ScriptFieldSchema, Value)> {
     let slot = slot(app, target.entity, target.slot)?;
     let declared = schema(state, slot)?.fields.into_iter().find(|field| field.name == target.name)?;
     let value = saved(slot, &target.name).filter(|value| ScriptFieldType::of(value) == declared.field_type).unwrap_or(&declared.default).clone();
@@ -119,8 +119,12 @@ fn write_value(slot: &mut ScriptSlot, name: &str, value: Option<Value>) {
     } else { slot.fields.retain(|field| field.name != name); }
 }
 
-pub(crate) fn set_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, value: Option<Value>, label: &str) {
+pub(crate) fn set_field(state: &mut EditorState, app: &mut App, target: &FieldTarget, mut value: Option<Value>, label: &str) {
     let Some((declared, _)) = field(state, app, target) else { return };
+    if let Some(schema) = &declared.data_schema {
+        if state.is_playing || state.locked_entities.contains(&target.entity.to_bits()) { return; }
+        if let Some(value) = &mut value && !super::script_data::accept(state, schema, value) { return; }
+    }
     if state.is_playing && slot(app, target.entity, target.slot).and_then(|slot| saved(slot, &target.name)).is_some_and(|value| ScriptFieldType::of(value) != declared.field_type) { return; }
     if value.as_ref().is_some_and(|value| ScriptFieldType::of(value) != declared.field_type) { return; }
     if value.is_some() && slot(app, target.entity, target.slot).and_then(|slot| saved(slot, &target.name)) == value.as_ref() { return; }
@@ -308,9 +312,14 @@ pub(crate) fn begin_color(state: &mut EditorState, app: &App, target: FieldTarge
 
 pub(crate) fn open_picker(state: &mut EditorState, app: &App, picker: Picker, anchor: &str, entity: Entity, slot: u32, field: Option<FieldTarget>) {
     if !require_scene_owner(state, app, entity) { return; }
+    let data = if picker == Picker::Asset {
+        let Some((declared, _)) = field.as_ref().and_then(|target| self::field(state, app, target)) else { return };
+        if declared.field_type != ScriptFieldType::Asset || (state.is_playing && declared.data_schema.is_some()) { return; }
+        declared.data_schema.map(|schema| super::script_data::choices(state, schema))
+    } else { None };
     state.close_menus();
     state.open_menu = if picker == Picker::Entity { OpenMenu::ScriptEntityPick } else { OpenMenu::ScriptAssetPick };
-    state.script_ui.popup = Some(Popup { picker, modules: None, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0 });
+    state.script_ui.popup = Some(Popup { picker, data, modules: None, anchor: anchor.into(), entity, slot, field, query: String::new(), scroll: 0, selected: 0 });
     state.focused_input = FocusedInput::ScriptMenuSearch;
 }
 
@@ -350,8 +359,14 @@ pub(crate) fn slot_action(state: &mut EditorState, app: &mut App, entity: Entity
         "MoveUp" => move_slot(state, app, entity, id, -1),
         "MoveDown" => move_slot(state, app, entity, id, 1),
         "Copy" => state.script_ui.copied = Some(slot),
-        "PasteNew" => { if let Some(slot) = state.script_ui.copied.clone() { add_slot(state, app, entity, slot); } }
-        "PasteValues" if !state.is_playing => if let Some(copied) = state.script_ui.copied.clone() {
+        "PasteNew" => if let Some(mut copied) = state.script_ui.copied.clone() {
+            let mut fields = std::mem::take(&mut copied.fields);
+            if !super::script_data::prepare_paste(state, &copied, &mut fields) { return; }
+            copied.fields = fields;
+            add_slot(state, app, entity, copied);
+        }
+        "PasteValues" if !state.is_playing => if let Some(mut copied) = state.script_ui.copied.clone() {
+            if !super::script_data::prepare_paste(state, &slot, &mut copied.fields) { return; }
             edit_slot(state, app, entity, id, "paste_script_values", |slots, i| {
                 for field in copied.fields { write_value(&mut slots[i], &field.name, Some(field.value)); }
             });
@@ -401,12 +416,12 @@ pub(crate) fn trigger_field(state: &mut EditorState, app: &mut App, entity: Enti
     }
     for (prefix, action) in [("ScriptFieldReset_", "reset"), ("ScriptFieldAdopt_", "adopt"), ("ScriptFieldPing_", "locate"), ("ScriptInc_", "+"), ("ScriptDec_", "-")] {
         let Some(target) = FieldTarget::parse(entity, id, prefix) else { continue };
-        let Some((_, value)) = field(state, app, &target) else { return true };
+        let Some((declared, value)) = field(state, app, &target) else { return true };
         match (action, value) {
             ("reset", _) => set_field(state, app, &target, None, "reset_script_field"),
             ("adopt", _) if !state.is_playing => set_field(state, app, &target, None, "adopt_script_field"),
             ("locate", Value::EntityRef(reference)) => if let Some(entity) = reference_entity(app, reference) { super::script_console::reveal_entity(state, app, entity, None); },
-            ("locate", Value::AssetRef { guid, path }) => if let Some(path) = assets::resolve_asset(state, guid, &path) { assets::locate(state, &state.rel_path(&path)); },
+            ("locate", Value::AssetRef { guid, path }) => if let Some(path) = super::script_data::resolve(state, declared.data_schema.as_deref(), guid, &path) { assets::locate(state, &state.rel_path(&path)); },
             ("+" | "-", Value::I32(value)) => set_field(state, app, &target, Some(Value::I32(value.saturating_add(if action == "+" { 1 } else { -1 }))), "set_script_field"),
             _ => {}
         }

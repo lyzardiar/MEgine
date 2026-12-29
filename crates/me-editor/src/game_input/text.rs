@@ -18,6 +18,7 @@ enum TextOwner {
     WindowsBuildName,
     ComponentSearch,
     SpriteSearch(Entity),
+    DataAsset(u64),
     Editor(FocusedInput),
     FontPanel(&'static str),
     ExternalPath,
@@ -100,7 +101,8 @@ impl EditorState {
             return crate::inspector_2d::sprite_browser::search_owner(self).map(TextOwner::SpriteSearch);
         }
         if crate::component_search::active(self.open_menu) { return Some(TextOwner::ComponentSearch); }
-        crate::inspector_font_ui::ime_field(self).map(TextOwner::FontPanel)
+        crate::inspector_panel::data_asset::ime_owner(self).map(TextOwner::DataAsset)
+            .or_else(|| crate::inspector_font_ui::ime_field(self).map(TextOwner::FontPanel))
             .or_else(|| (self.focused_input != FocusedInput::None).then_some(TextOwner::Editor(self.focused_input)))
     }
 
@@ -112,6 +114,7 @@ impl EditorState {
         if !focused {
             self.game_input.actions.modifiers = Default::default();
             crate::inspector_panel::tile_inspector_actions::input::suspend(self);
+            crate::inspector_panel::data_asset::cancel(self);
             self.ime_preedit.clear();
             self.game_input.held_keys.clear();
             self.release_game_input();
@@ -174,6 +177,7 @@ impl EditorState {
                 Ime::Disabled => crate::player_build::windows::preedit(self, String::new(), None),
                 Ime::Enabled => unreachable!(),
             },
+            Some(TextOwner::DataAsset(owner)) => crate::inspector_panel::data_asset::route_ime(self, owner, event),
             Some(TextOwner::ComponentSearch | TextOwner::Editor(_) | TextOwner::FontPanel(_)) => match event {
                 Ime::Preedit(text, cursor) => {
                     if self.open_menu == crate::state::OpenMenu::AddComponent { self.component_search.preedit_cursor = cursor; }
@@ -224,6 +228,9 @@ impl EditorState {
             self.ime_preedit.clear();
             if matches!(previous, Some(TextOwner::ColorPicker(_))) {
                 self.color_wheel.clear_ime();
+            }
+            if matches!(previous, Some(TextOwner::DataAsset(_))) && !matches!(owner, Some(TextOwner::DataAsset(_))) {
+                crate::inspector_panel::data_asset::cancel(self);
             }
         }
         (previous, owner)

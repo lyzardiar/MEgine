@@ -239,7 +239,7 @@ fn run_command(
             return crate::project_panel::selection::block_single_action(state, "This command");
         }
     }
-    if crate::physics_material_2d::asset::command(name, state, app) { return true; }
+    if crate::inspector_panel::data_asset::command(name, state, app) || crate::physics_material_2d::asset::command(name, state, app) { return true; }
     if crate::inspector_lod_group::command(name, state, app) { return true; }
     if crate::viewport_tabs::scene_path::command(name, state, app) { return true; }
     if crate::viewport_scene::gizmo_types::toggle(state, name) { return true; }
@@ -482,6 +482,7 @@ fn run_command(
         "AssetCreate_Material" => state.create_asset_file("material"),
         "AssetCreate_Shader" => state.create_asset_file("shader"),
         "AssetCreate_Script" => state.create_asset_file("script"),
+        crate::asset_db::creation::data_asset::COMMAND => state.create_asset_file("data_asset"),
         "AssetCreate_TsScript" => { crate::inspector_panel::script_assets::create_ts(state, app); }
         "AssetCreate_Prefab" => state.create_asset_file("prefab"),
         id if let Some(generation) = id.strip_prefix(crate::asset_db::CREATE_PREFAB_VARIANT) => {

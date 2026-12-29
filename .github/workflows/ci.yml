@@ -71,16 +71,16 @@ jobs:
       - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
       - if: runner.os == 'Linux'
         run: cargo +stable check --locked -p me-scene --no-default-features --features devtools-probes,ron-format,physics-2d
-      - run: 'cargo +stable test --locked --lib -p me-asset -- packages::'
+      - run: 'cargo +stable test --locked --lib -p me-asset -- packages:: project_data::typed'
       - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: packages:: project_checks:: windows_package::tests::windows_vc_runtime_ cavern_lantern'
       - name: Verify project templates and Hub retries
         run: |
           cargo +stable test --locked -p me-project --test template_manifest
           cargo +stable test --locked -p me-cli --test project_templates -- cavern_lantern pixel_template_preserves_source_imports empty_template_is_camera_only
           cargo +stable test --locked -p me-hub --bin me-hub -- cavern_lantern template_headless_checks_use_native_ui_routes older_cli_and_scaffold_io_failures
-      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli:: headless::animator_state:: code_editor::language:: skin3d_animator_ collapsed_entity_graph_exposes_sidebar_and_transport narrow_sidebar_reveals_controls_errors_and_fixed_play_readout prefab_variant_asset_ open_prefab_source_blocks_project_moves extensions:: top_probe_narrow_title_controls'
+      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli:: headless::animator_state:: code_editor::language:: skin3d_animator_ collapsed_entity_graph_exposes_sidebar_and_transport narrow_sidebar_reveals_controls_errors_and_fixed_play_readout prefab_variant_asset_ open_prefab_source_blocks_project_moves extensions:: top_probe_narrow_title_controls typed_data_ asset_db::creation::data_asset::tests'
       - if: runner.os == 'Linux'
-        run: 'cargo +stable test --locked --lib -p me-scene -p me-scene-importer -- rig_3d skinning_3d::tests::authored_rig skinning_3d::events:: animator_motion_survives_scene_roundtrip invalid_3d_markers_and_tree scripts_roundtrip_every_field_and_rebind_scene_references runtime_prefab_'
+        run: 'cargo +stable test --locked --lib -p me-scene -p me-scene-importer -- rig_3d skinning_3d::tests::authored_rig skinning_3d::events:: animator_motion_survives_scene_roundtrip invalid_3d_markers_and_tree scripts_roundtrip_every_field_and_rebind_scene_references runtime_prefab_ typed_data_'
       - if: runner.os == 'Linux'
         run: 'cargo +stable test --locked -p me-render --lib -- hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles render_cpu_profile::tests:: forward_prewarm::'
       - if: runner.os == 'Linux'
