@@ -1,7 +1,7 @@
 use super::conv;
 use crate::finish_trace::{self, Scope as FinishScope, Stage as FinishStage};
 use arrayvec::ArrayVec;
-use ash::vk;
+use ash::vk::{self, Handle as _};
 use core::{mem, ops::Range};
 use hashbrown::hash_map::Entry;
 
@@ -174,7 +174,8 @@ impl crate::CommandEncoder for super::CommandEncoder {
     type A = super::Api;
 
     unsafe fn begin_encoding(&mut self, label: crate::Label) -> Result<(), crate::DeviceError> {
-        if self.free.is_empty() {
+        let free_before = self.free.len();
+        if free_before == 0 {
             let vk_info = vk::CommandBufferAllocateInfo::default()
                 .command_pool(self.raw)
                 .command_buffer_count(ALLOCATION_GRANULARITY);
@@ -198,7 +199,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         let vk_info = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        finish_trace::measure(FinishStage::VkCommandBufferBegin, || unsafe { self.device.raw.begin_command_buffer(raw, &vk_info) })
+        finish_trace::measure_vk_begin(self.raw.as_raw(), free_before, self.free.len(), || unsafe { self.device.raw.begin_command_buffer(raw, &vk_info) })
             .map_err(super::map_host_device_oom_err)?;
         self.active = raw;
 

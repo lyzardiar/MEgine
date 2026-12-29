@@ -9,7 +9,7 @@ use benchmark::{Samples, Traffic};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_render::{FrameTarget, gpu_profiler::{FrameGpuState, GpuDropReason, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
-use me_render::render_cpu_profile::{self, Phase};
+use me_render::render_cpu_profile::{self, FinishTraceMode, Phase};
 use serde_json::json;
 use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -34,13 +34,18 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     let forward_prewarm = std::env::var_os("MENGINE_GPU_PROFILE_URP_PSO_PREWARM").is_some_and(|value| value == "1");
     if forward_prewarm && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("Forward PSO prewarm requires Vulkan".into()); }
     let final_rgba_hash = std::env::var_os("MENGINE_GPU_PROFILE_FINAL_RGBA_HASH").is_some_and(|value| value == "1");
-    let trace_finish = std::env::var_os("MENGINE_GPU_PROFILE_FINISH_TRACE").is_some_and(|value| value == "1");
+    let trace_finish = match std::env::var_os("MENGINE_GPU_PROFILE_FINISH_TRACE").as_deref().and_then(std::ffi::OsStr::to_str) {
+        Some("1") => Some(FinishTraceMode::Full),
+        Some("outer") => Some(FinishTraceMode::Outer),
+        Some("begin") => Some(FinishTraceMode::Begin),
+        _ => None,
+    };
     let trace_queue = pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
     let mut queue_trace = if trace_queue {
         Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
     } else { None };
     run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, trace_finish, poll_before_urp_encode: pre_poll, prewarm_visible_forward: forward_prewarm };
-    run.profile_render_cpu = trace_queue || trace_finish || depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
+    run.profile_render_cpu = trace_queue || trace_finish.is_some() || depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);
     let mut sync_wait = Duration::ZERO;
@@ -79,7 +84,14 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     } else { None };
     run.drain();
     let mut report = report::continuous(&run, &cpu_frames);
-    if trace_finish { report["finish_trace_schema_version"] = json!(1); }
+    if let Some(mode) = trace_finish {
+        report["finish_trace_schema_version"] = json!(1);
+        match mode {
+            FinishTraceMode::Full => {}
+            FinishTraceMode::Outer => report["finish_trace_mode"] = json!("outer"),
+            FinishTraceMode::Begin => report["finish_trace_mode"] = json!("begin"),
+        }
+    }
     if let Some(queue_report) = queue_report { report["queue_trace"] = queue_report; }
     if final_rgba_hash {
         let rgba = run.target.readback_rgba8(&run.gpu).map_err(|e| format!("GPU report RGBA readback failed: {e}"))?;

@@ -144,9 +144,22 @@ fn finish_submission(submission: &FinishSubmission) -> Value {
     let stages: serde_json::Map<String, Value> = submission.stages().map(|(name, totals)| {
         (name.to_owned(), json!({ "calls": totals.calls, "wall_ns": totals.wall_ns, "thread_cycles": totals.thread_cycles }))
     }).collect();
-    json!({
+    let mut summary = json!({
         "calls": submission.totals.calls, "start_ns": submission.start_ns, "end_ns": submission.end_ns,
         "wall_ns": submission.totals.wall_ns, "thread_id": submission.thread_id, "thread_cycles": submission.totals.thread_cycles,
         "stages": stages,
-    })
+    });
+    if let Some(begin) = submission.vk_begin() {
+        let times = |sample: me_gpu::wgpu::wgc::finish_trace::BeginTimes| {
+            json!({ "calls": sample.calls, "wall_ns": sample.wall_ns, "max_wall_ns": sample.max_wall_ns })
+        };
+        let mut detail = times(begin.total);
+        detail["refill_calls"] = json!(begin.refill_calls);
+        detail["first_free_count"] = json!(begin.first_free_count);
+        detail["from_refill"] = times(begin.from_refill);
+        detail["already_free"] = times(begin.already_free);
+        detail["unclassified"] = times(begin.unclassified);
+        summary["vk_begin"] = detail;
+    }
+    summary
 }

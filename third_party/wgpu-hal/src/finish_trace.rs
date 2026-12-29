@@ -34,8 +34,14 @@ pub fn measure<T>(stage: Stage, work: impl FnOnce() -> T) -> T {
     work()
 }
 
+#[cfg(not(all(feature = "finish-trace", not(target_arch = "wasm32"))))]
+#[inline]
+pub fn measure_vk_begin<T>(_: u64, _: usize, _: usize, work: impl FnOnce() -> T) -> T {
+    work()
+}
+
 #[cfg(all(feature = "finish-trace", not(target_arch = "wasm32")))]
-pub use native::{capture, Capture, Scope, Totals};
+pub use native::{capture, measure_vk_begin, BeginTimes, Capture, Mode, Scope, Totals, VkBeginTotals};
 
 #[cfg(not(all(feature = "finish-trace", not(target_arch = "wasm32"))))]
 #[derive(Debug)]
@@ -112,10 +118,53 @@ mod native {
         }
     }
 
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub enum Mode {
+        Full,
+        Outer,
+        Begin,
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct BeginTimes {
+        pub calls: u32,
+        pub wall_ns: u64,
+        pub max_wall_ns: u64,
+    }
+
+    impl BeginTimes {
+        fn add(&mut self, other: Self) {
+            self.calls += other.calls;
+            self.wall_ns += other.wall_ns;
+            self.max_wall_ns = self.max_wall_ns.max(other.max_wall_ns);
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, Default)]
+    pub struct VkBeginTotals {
+        pub total: BeginTimes,
+        pub first_free_count: usize,
+        pub refill_calls: u32,
+        pub from_refill: BeginTimes,
+        pub already_free: BeginTimes,
+        pub unclassified: BeginTimes,
+    }
+
+    impl VkBeginTotals {
+        fn add(&mut self, other: Self) {
+            self.total.add(other.total);
+            self.refill_calls += other.refill_calls;
+            self.from_refill.add(other.from_refill);
+            self.already_free.add(other.already_free);
+            self.unclassified.add(other.unclassified);
+        }
+    }
+
     #[derive(Clone, Debug, Default)]
     pub struct Capture {
         pub thread_id: Option<u32>,
         pub thread_cycles: Option<u64>,
+        pub vk_begin: Option<VkBeginTotals>,
         stages: [Totals; STAGES.len()],
     }
 
@@ -127,16 +176,58 @@ mod native {
             })
         }
 
-        pub fn add_stages(&mut self, other: &Self) {
+        pub fn add_details(&mut self, other: &Self) {
             for (total, sample) in self.stages.iter_mut().zip(other.stages) {
                 total.add(sample);
+            }
+            if let Some(sample) = other.vk_begin {
+                if let Some(total) = self.vk_begin.as_mut() {
+                    total.add(sample);
+                } else {
+                    self.vk_begin = Some(sample);
+                }
             }
         }
     }
 
+    #[derive(Clone, Copy)]
+    enum BufferSource {
+        FromRefill,
+        AlreadyFree,
+        Unclassified,
+    }
+
     struct Active {
+        mode: Mode,
         classify_render_pass: fn(Option<&str>) -> Stage,
         capture: Capture,
+        last_begin: Option<(u64, usize, BufferSource)>,
+    }
+
+    impl Active {
+        fn record_vk_begin(&mut self, pool: u64, free_before: usize, free_after: usize, wall_ns: u64) {
+            // The free list is LIFO. Carry provenance only along an uninterrupted
+            // sequence of pops from the same native command pool in this finish.
+            let source = if free_before == 0 {
+                BufferSource::FromRefill
+            } else {
+                match self.last_begin {
+                    None => BufferSource::AlreadyFree,
+                    Some((last_pool, remaining, source)) if last_pool == pool && remaining == free_before => source,
+                    _ => BufferSource::Unclassified,
+                }
+            };
+            self.last_begin = Some((pool, free_after, source));
+            let begin = self.capture.vk_begin.get_or_insert_with(|| VkBeginTotals { first_free_count: free_before, ..Default::default() });
+            let sample = BeginTimes { calls: 1, wall_ns, max_wall_ns: wall_ns };
+            begin.refill_calls += u32::from(free_before == 0);
+            begin.total.add(sample);
+            match source {
+                BufferSource::FromRefill => begin.from_refill.add(sample),
+                BufferSource::AlreadyFree => begin.already_free.add(sample),
+                BufferSource::Unclassified => begin.unclassified.add(sample),
+            }
+        }
     }
 
     std::thread_local! {
@@ -144,19 +235,20 @@ mod native {
     }
 
     /// Captures scopes on the calling thread and restores any enclosing capture.
-    pub fn capture<T>(classify_render_pass: fn(Option<&str>) -> Stage, work: impl FnOnce() -> T) -> (T, Capture) {
+    pub fn capture<T>(mode: Mode, classify_render_pass: fn(Option<&str>) -> Stage, work: impl FnOnce() -> T) -> (T, Capture) {
         struct Restore(Option<Active>);
         impl Drop for Restore {
             fn drop(&mut self) {
                 ACTIVE.with(|slot| slot.replace(self.0.take()));
             }
         }
-        let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(Active { classify_render_pass, capture: Capture::default() }))));
+        let active = (mode != Mode::Outer).then(|| Active { mode, classify_render_pass, capture: Capture::default(), last_begin: None });
+        let _restore = Restore(ACTIVE.with(|slot| slot.replace(active)));
         let thread_id = thread_counters::id();
         let cycle_start = thread_counters::cycles();
         let result = work();
         let thread_cycles = cycle_delta(cycle_start);
-        let mut capture = ACTIVE.with(|slot| slot.take().expect("finish trace is active").capture);
+        let mut capture = ACTIVE.with(|slot| slot.take().map_or_else(Capture::default, |active| active.capture));
         capture.thread_id = thread_id;
         capture.thread_cycles = thread_cycles;
         (result, capture)
@@ -172,16 +264,37 @@ mod native {
 
     impl Scope {
         #[inline]
+        fn stage(stage: Stage) -> (Stage, Option<u64>, Instant) {
+            (stage, thread_counters::cycles(), Instant::now())
+        }
+
+        #[inline]
         pub fn enter(stage: Stage) -> Self {
-            let active = ACTIVE.with_borrow(Option::is_some);
-            Self(active.then(|| (stage, thread_counters::cycles(), Instant::now())), PhantomData)
+            let full = ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.mode == Mode::Full));
+            Self(full.then(|| Self::stage(stage)), PhantomData)
         }
 
         #[inline]
         pub fn render_pass(label: Option<&str>) -> Self {
-            let classify = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.classify_render_pass));
-            Self(classify.map(|classify| (classify(label), thread_counters::cycles(), Instant::now())), PhantomData)
+            let classify = ACTIVE.with_borrow(|slot| slot.as_ref().filter(|active| active.mode == Mode::Full).map(|active| active.classify_render_pass));
+            Self(classify.map(|classify| Self::stage(classify(label))), PhantomData)
         }
+    }
+
+    #[inline]
+    pub fn measure_vk_begin<T>(pool: u64, free_before: usize, free_after: usize, work: impl FnOnce() -> T) -> T {
+        let mode = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.mode));
+        if mode == Some(Mode::Begin) {
+            let start = Instant::now();
+            let result = work();
+            let wall_ns = start.elapsed().as_nanos() as u64;
+            ACTIVE.with_borrow_mut(|slot| {
+                if let Some(active) = slot { active.record_vk_begin(pool, free_before, free_after, wall_ns); }
+            });
+            return result;
+        }
+        let _scope = Scope((mode == Some(Mode::Full)).then(|| Scope::stage(Stage::VkCommandBufferBegin)), PhantomData);
+        work()
     }
 
     impl Drop for Scope {
@@ -240,9 +353,9 @@ mod native {
         fn scopes_record_only_in_the_active_capture() {
             let disabled = Scope::enter(Stage::CoreReplay);
             assert!(disabled.0.is_none());
-            let (_, outer) = capture(|_| Stage::RenderPassOther, || {
+            let (_, outer) = capture(Mode::Full, |_| Stage::RenderPassOther, || {
                 let _scope = Scope::enter(Stage::CoreReplay);
-                let (_, inner) = capture(|_| Stage::RenderPassForward, || {
+                let (_, inner) = capture(Mode::Full, |_| Stage::RenderPassForward, || {
                     let _pass = Scope::render_pass(Some("label"));
                 });
                 assert_eq!(inner.stages().map(|(name, total)| (name, total.calls)).collect::<alloc::vec::Vec<_>>(), [("render_pass_forward", 1)]);
@@ -261,6 +374,59 @@ mod native {
             total.add(Totals { calls: 1, wall_ns: 20, thread_cycles: None });
             total.add(Totals { calls: 1, wall_ns: 30, thread_cycles: Some(55) });
             assert_eq!((total.calls, total.wall_ns, total.thread_cycles), (3, 60, None));
+        }
+
+        #[test]
+        fn modes_record_separate_detail_and_restore_after_unwind() {
+            fn classify(_: Option<&str>) -> Stage { Stage::RenderPassOther }
+            let (_, full) = capture(Mode::Full, classify, || {
+                let (_, outer) = capture(Mode::Outer, classify, || {
+                    assert!(Scope::enter(Stage::CoreReplay).0.is_none());
+                    let value = measure_vk_begin(1, 0, 15, || 7);
+                    assert_eq!(value, 7);
+                });
+                assert!(outer.stages().next().is_none() && outer.vk_begin.is_none());
+                let unwind = std::panic::catch_unwind(|| {
+                    capture(Mode::Begin, classify, || measure_vk_begin(1, 0, 15, || panic!("stop")));
+                });
+                assert!(unwind.is_err());
+                measure_vk_begin(1, 0, 15, || {});
+            });
+            assert!(full.vk_begin.is_none());
+            assert_eq!(full.stages().map(|(name, totals)| (name, totals.calls)).collect::<alloc::vec::Vec<_>>(), [("vk_command_buffer_begin", 1)]);
+            assert!(Scope::enter(Stage::CoreReplay).0.is_none());
+        }
+
+        #[test]
+        fn begin_tracks_refills_and_marks_discontinuous_provenance() {
+            let (_, capture) = capture(Mode::Begin, |_| Stage::RenderPassOther, || {
+                assert!(Scope::enter(Stage::CoreReplay).0.is_none());
+                assert!(Scope::render_pass(None).0.is_none());
+                measure_vk_begin(1, 1, 0, || {});
+                measure_vk_begin(1, 0, 15, || {});
+                measure_vk_begin(1, 15, 14, || {});
+                measure_vk_begin(2, 15, 14, || {});
+                measure_vk_begin(1, 14, 13, || {});
+                measure_vk_begin(1, 0, 15, || {});
+            });
+            assert!(capture.stages().next().is_none());
+            let stats = capture.vk_begin.unwrap();
+            assert_eq!((stats.total.calls, stats.first_free_count, stats.refill_calls), (6, 1, 2));
+            assert_eq!((stats.already_free.calls, stats.from_refill.calls, stats.unclassified.calls), (1, 3, 2));
+            assert_eq!(stats.total.wall_ns, stats.already_free.wall_ns + stats.from_refill.wall_ns + stats.unclassified.wall_ns);
+            assert_eq!(stats.total.max_wall_ns, stats.already_free.max_wall_ns.max(stats.from_refill.max_wall_ns).max(stats.unclassified.max_wall_ns));
+        }
+
+        #[test]
+        fn begin_details_merge_preserves_initial_free_count_and_maximum() {
+            let first = BeginTimes { calls: 1, wall_ns: 10, max_wall_ns: 10 };
+            let second = BeginTimes { calls: 2, wall_ns: 70, max_wall_ns: 55 };
+            let mut left = Capture { vk_begin: Some(VkBeginTotals { total: first, first_free_count: 5, already_free: first, ..Default::default() }), ..Default::default() };
+            let right = Capture { vk_begin: Some(VkBeginTotals { total: second, refill_calls: 1, from_refill: second, ..Default::default() }), ..Default::default() };
+            left.add_details(&right);
+            let stats = left.vk_begin.unwrap();
+            assert_eq!((stats.total.calls, stats.total.wall_ns, stats.total.max_wall_ns), (3, 80, 55));
+            assert_eq!((stats.first_free_count, stats.refill_calls, stats.already_free.calls, stats.from_refill.calls), (5, 1, 1, 2));
         }
     }
 }

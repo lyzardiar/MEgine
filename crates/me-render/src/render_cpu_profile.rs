@@ -3,6 +3,8 @@
 use me_gpu::wgpu::{CommandEncoder, Device, PollType, Queue, SubmissionIndex};
 #[cfg(not(target_arch = "wasm32"))]
 use me_gpu::wgpu::wgc::{finish_trace, readback_trace::readback_trace_time_ns};
+#[cfg(not(target_arch = "wasm32"))]
+pub use me_gpu::wgpu::wgc::finish_trace::Mode as FinishTraceMode;
 use std::{cell::RefCell, marker::PhantomData, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -96,6 +98,7 @@ pub struct FinishSubmission {
 #[cfg(not(target_arch = "wasm32"))]
 impl FinishSubmission {
     pub fn stages(&self) -> impl Iterator<Item = (&'static str, finish_trace::Totals)> + '_ { self.stages.stages() }
+    pub fn vk_begin(&self) -> Option<&finish_trace::VkBeginTotals> { self.stages.vk_begin.as_ref() }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -107,7 +110,7 @@ impl FinishTrace {
             entry.end_ns = end_ns;
             if entry.thread_id != capture.thread_id { entry.thread_id = None; }
             entry.totals.add(totals);
-            entry.stages.add_stages(&capture);
+            entry.stages.add_details(&capture);
         } else {
             *entry = Some(FinishSubmission { start_ns, end_ns, thread_id: capture.thread_id, totals, stages: capture });
         }
@@ -131,7 +134,8 @@ impl Timings {
 #[derive(Clone, Copy, Default)]
 pub struct CaptureOptions {
     pub trace_urp_finish: bool,
-    pub trace_finish: bool,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub trace_finish: Option<FinishTraceMode>,
     pub poll_before_urp_encode: bool,
     pub prewarm_visible_forward: bool,
 }
@@ -295,15 +299,15 @@ pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submiss
 fn finish_encoder(encoder: CommandEncoder, submission: Submission) -> me_gpu::wgpu::CommandBuffer {
     let options = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.options).unwrap_or_default());
     let trace_urp = matches!(submission, Submission::Urp) && options.trace_urp_finish;
-    if !trace_urp && !options.trace_finish { return encoder.finish(); }
+    if !trace_urp && options.trace_finish.is_none() { return encoder.finish(); }
 
     let finish = || {
         let start_ns = readback_trace_time_ns();
         let commands = encoder.finish();
         (commands, start_ns, readback_trace_time_ns())
     };
-    let ((commands, start_ns, end_ns), detail) = if options.trace_finish {
-        let (result, capture) = finish_trace::capture(classify_finish_pass, finish);
+    let ((commands, start_ns, end_ns), detail) = if let Some(mode) = options.trace_finish {
+        let (result, capture) = finish_trace::capture(mode, classify_finish_pass, finish);
         (result, Some(capture))
     } else { (finish(), None) };
 
@@ -340,11 +344,11 @@ mod tests {
     #[test]
     fn finish_trace_groups_submission_totals_and_passes() {
         use finish_trace::Stage;
-        let (_, urp) = finish_trace::capture(classify_finish_pass, || {
+        let (_, urp) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {
             let _shadow = finish_trace::Scope::render_pass(Some("shadow_local_pass[0]"));
             let _forward = finish_trace::Scope::render_pass(Some("forward_pbr_pass"));
         });
-        let (_, render_2d) = finish_trace::capture(classify_finish_pass, || {
+        let (_, render_2d) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {
             finish_trace::measure(Stage::CoreReplay, || {});
         });
         let mut trace = FinishTrace::default();
