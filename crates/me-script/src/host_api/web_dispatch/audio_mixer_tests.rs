@@ -177,7 +177,7 @@ pub fn run_audio_mixer_web_bridge() -> Result<(), JsValue> {
     app.world.insert_non_send(modules);
     let mut options = ScriptSessionOptions::player(".", Some(PATH.into())).with_adapter(Adapter { peer });
     options.loader = Some(Arc::new(SourceLoader));
-    begin_play_session(&mut app.world, options).map_err(js_error)?;
+    begin_play_session(&mut app.world, options).map_err(|error| JsValue::from_str(&error.to_string()))?;
     call_canvas_global_callback(&mut app.world, actor, "empty", 1).map_err(js_error)?;
     app.world.insert_resource(Mixer { volume: 1.0, muted: false, snapshot: DEFAULT, transitioning: false, commands: vec![] });
     let error = call_canvas_global_callback(&mut app.world, actor, "fail", 1).unwrap_err();
