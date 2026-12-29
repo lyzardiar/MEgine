@@ -42,11 +42,37 @@ fn signed_limits_and_motor() {
         let angular_speed = physics(&app).hinge_angular_speed_deg(actor).unwrap();
         assert!(angular_speed * speed.signum() > 20.0, "motor speed {angular_speed}, target {speed}");
         for _ in 0..70 { app.tick_fixed_once(); }
-        let angle = physics(&app).hinge_angle_deg(actor).unwrap();
-        let angular_speed = physics(&app).hinge_angular_speed_deg(actor).unwrap();
-        assert!((angle - limit).abs() < 0.6 && angular_speed.abs() < 2.0, "angle {angle}, speed {angular_speed}, limit {limit}");
-        assert_eq!(physics(&app).hinge_joint_handle(actor), Some(handle));
+        let world = physics(&app);
+        let start_angle = world.hinge_angle_deg(actor).unwrap();
+        let dt = world.integration_parameters.dt;
+        let substep_dt = dt / world.integration_parameters.num_solver_iterations as f32;
+        let body = &world.rigid_body_set[world.body_handle(actor).unwrap()];
+        let inertia = body.mass_properties().local_mprops.principal_inertia().x;
+        // Just inside the stop, Rapier can apply one full motor impulse before activating the unilateral limit.
+        let motor_step_speed = (hinge.motor.max_torque * substep_dt / inertia).to_degrees();
+        const SETTLED_FRAMES: usize = 32;
+        let mut angle = start_angle;
+        for _ in 0..SETTLED_FRAMES {
+            app.tick_fixed_once();
+            angle = physics(&app).hinge_angle_deg(actor).unwrap();
+            let angular_speed = physics(&app).hinge_angular_speed_deg(actor).unwrap();
+            assert!((angle - limit).abs() < 0.6 && angular_speed.abs() < motor_step_speed + 2.0,
+                "angle {angle}, speed {angular_speed}, limit {limit}, one substep {motor_step_speed}");
+        }
+        let drift_speed = (angle - start_angle).abs() / (dt * SETTLED_FRAMES as f32);
+        assert!(drift_speed < 2.0, "angle {angle}, drift {drift_speed}, limit {limit}");
         achieved[index] = angle;
+
+        app.world.get_mut::<HingeJoint3D>(actor).unwrap().motor.target_speed_deg = 0.0;
+        for _ in 0..8 { app.tick_fixed_once(); }
+        assert!(physics(&app).hinge_angular_speed_deg(actor).unwrap().abs() < 2.0);
+        app.world.get_mut::<HingeJoint3D>(actor).unwrap().use_motor = false;
+        for _ in 0..8 {
+            app.tick_fixed_once();
+            let angular_speed = physics(&app).hinge_angular_speed_deg(actor).unwrap();
+            assert!(angular_speed.abs() < 2.0, "unpowered hinge speed {angular_speed}, limit {limit}");
+        }
+        assert_eq!(physics(&app).hinge_joint_handle(actor), Some(handle));
     }
 
     let mut unpowered = Vec::new();
