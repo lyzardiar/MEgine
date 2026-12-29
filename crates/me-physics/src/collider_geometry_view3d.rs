@@ -196,7 +196,8 @@ mod runtime {
 #[cfg(all(test, feature = "physics-3d"))]
 mod tests {
     use super::*;
-    use crate::{Collider3D, ColliderGeometry3D, ColliderShape3D, CompoundColliderPart3D, PhysicsWorld3D, RigidBody3D, sync_bodies_and_colliders_3d};
+    use crate::{Collider3D, ColliderGeometry3D, ColliderShape3D, CompoundColliderPart3D, PhysicsPlugin, PhysicsWorld3D, RigidBody3D, sync_bodies_and_colliders_3d};
+    use me_app::App;
     use me_base::Quat;
     use me_ecs::{LocalTransform, ParentEntity, SceneActive};
 
@@ -206,13 +207,14 @@ mod tests {
 
     #[test]
     fn mirrored_mesh_matches_runtime_and_sees_edits_before_sync() {
-        let mut world = World::new();
-        world.init_resource::<PhysicsWorld3D>();
+        let mut app = App::new();
+        app.add_plugin(PhysicsPlugin);
+        let world = &mut app.world;
         let collider = Collider3D { offset: [0.25, 0.0, 0.0], ..Default::default() };
         let entity = world.spawn((collider, mesh(), LocalTransform::from_trs(Vec3::ZERO, Quat::IDENTITY, Vec3::new(-2.0, 1.0, 1.0)))).id();
-        sync_bodies_and_colliders_3d(&mut world);
+        sync_bodies_and_colliders_3d(world);
         let origin = Vec3::new(-1.0, 0.25, 2.0);
-        let geometry = effective_collider_geometry_3d_result(&world, entity).unwrap();
+        let geometry = effective_collider_geometry_3d_result(world, entity).unwrap();
         let runtime_hit = world.resource::<PhysicsWorld3D>().raycast(origin, Vec3::NEG_Z, 3.0).unwrap();
         assert_eq!(runtime_hit.entity, Some(entity));
         assert_eq!(geometry.ray_toi(origin, Vec3::NEG_Z, 3.0), Some(runtime_hit.toi));
@@ -224,7 +226,7 @@ mod tests {
         let mut edited = world.get_mut::<ColliderGeometry3D>(entity).unwrap();
         let ColliderGeometry3D::TriMesh { vertices, .. } = &mut *edited else { unreachable!(); };
         for vertex in vertices { vertex[0] += 4.0; }
-        let changed = effective_collider_geometry_3d_result(&world, entity).unwrap();
+        let changed = effective_collider_geometry_3d_result(world, entity).unwrap();
         assert_eq!(changed.ray_toi(origin, Vec3::NEG_Z, 3.0), None);
         assert_eq!(changed.ray_toi(origin - Vec3::X * 8.0, Vec3::NEG_Z, 3.0), Some(2.0));
     }
