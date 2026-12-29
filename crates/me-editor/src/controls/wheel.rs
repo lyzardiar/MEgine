@@ -40,6 +40,7 @@ impl EditorInputController {
         if tree.is_some_and(|tree| self.wheel_frame_debugger_graph(tree, delta, state)) { return; }
         let scroll = match delta { MouseScrollDelta::LineDelta(_, y) => y, MouseScrollDelta::PixelDelta(p) => p.y as f32 / 36.0 };
         if tree.is_some_and(|tree| crate::menu_engine::native::wheel(tree, state, self.cursor_px, scroll)) { return; }
+        if tree.is_some_and(|tree| crate::urp_settings::scroll_quality(state, tree, self.cursor_px, scroll)) { return; }
         if crate::inspector_2d::sprite_browser::wheel(state, scroll) { return; }
         if crate::color_picker::wheel::active(state) { return; }
         if tree.is_some_and(|tree| crate::component_search::wheel(state, app, tree, self.cursor_px, scroll) || crate::inspector_skin2d::swap::wheel(state, app, tree, self.cursor_px, scroll)) { return; }

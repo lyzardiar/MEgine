@@ -157,6 +157,69 @@ fn hit(tree: &UiTree, name: &str, region: Option<&str>, fraction: f32) -> [f32; 
 }
 
 #[test]
+fn quality_pointer_only_commits_main_light_shadows_on_explicit_save() {
+    use me_project::{PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, ProjectEnvironmentSettings};
+    use me_render::{RenderPipelineAsset, ShadowResolution};
+    let mut editor = Editor::new([1000.0, 700.0]);
+    crate::preview_lighting::restore(&mut editor.state, &mut editor.app);
+    let root = editor.state.project_root.clone();
+    let path = root.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH);
+    let history = editor.history();
+    editor.settings("SettingsCat_Quality");
+    editor.click("UrpTier_Low");
+    editor.click("UrpShadow_2048");
+    editor.click("UrpSoftShadowsBtn");
+    let tree = editor.tree();
+    editor.click_tree(&tree, hit(&tree, "Slider_UrpShadowSoftness", Some("SettingsPane"), 0.75));
+    let preview = *editor.app.world.resource::<RenderPipelineAsset>();
+    assert_eq!(preview.main_light_shadow_resolution, ShadowResolution::Res2048);
+    assert!(preview.soft_shadows && (preview.shadow_softness - 1.55).abs() < 1e-5);
+    editor.click("RenderPreviewUndo");
+    assert_eq!(editor.app.world.resource::<RenderPipelineAsset>().shadow_softness, 0.45);
+    editor.click("RenderPreviewRedo");
+    assert_eq!(*editor.app.world.resource::<RenderPipelineAsset>(), preview);
+    assert!(!path.exists());
+    editor.click("SaveProjectShadows");
+    let saved = fs::read(&path).unwrap();
+    let shadows = ProjectEnvironmentSettings::load(&root).unwrap().main_light_shadows.unwrap();
+    assert_eq!((shadows.resolution, shadows.soft_shadows, shadows.softness), (2048, true, preview.shadow_softness));
+    editor.click("UrpShadow_4096");
+    assert_eq!(editor.app.world.resource::<RenderPipelineAsset>().main_light_shadow_resolution, ShadowResolution::Res4096);
+    editor.click("ReloadProjectShadows");
+    assert_eq!(*editor.app.world.resource::<RenderPipelineAsset>(), preview);
+    editor.click("RenderPreviewUndo");
+    assert_eq!(editor.app.world.resource::<RenderPipelineAsset>().main_light_shadow_resolution, ShadowResolution::Res4096);
+    assert_eq!(fs::read(&path).unwrap(), saved);
+    assert_eq!(editor.history(), history);
+}
+
+#[test]
+fn quality_short_pane_scroll_reaches_shadow_actions_and_last_row() {
+    use winit::event::MouseScrollDelta;
+    let mut editor = Editor::new([1000.0, 700.0]);
+    crate::preview_lighting::restore(&mut editor.state, &mut editor.app);
+    editor.settings("SettingsCat_Quality");
+    editor.size = [600.0, 335.0];
+    for id in ["UrpShadow_4096", "Slider_UrpShadowSoftness", "SaveProjectShadows", "UrpAniso_8x", "UrpTier_Low"] {
+        let tree = editor.tree();
+        let pane = rect(&tree, "SettingsPane");
+        let center = [pane.x + 0.5 * pane.width, pane.y + 0.5 * pane.height];
+        let target = rect(&tree, id);
+        let lines = (center[1] - target.y - 0.5 * target.height) / 32.0;
+        editor.move_pointer(&tree, center);
+        editor.input.handle_wheel(MouseScrollDelta::LineDelta(0.0, lines), Some(&tree), &mut editor.state, &mut editor.app);
+        let tree = editor.tree();
+        let button = rect(&tree, id);
+        assert!(pane.contains(button.x + 0.5, button.y + 0.5) && pane.contains(button.x + button.width - 0.5, button.y + button.height - 0.5), "{id}: {button:?} clipped by {pane:?}");
+        editor.click_tree(&tree, hit(&tree, id, Some("SettingsPane"), 0.5));
+    }
+    let saved = me_project::ProjectEnvironmentSettings::load(&editor.state.project_root).unwrap().main_light_shadows.unwrap();
+    assert_eq!(saved.resolution, 4096);
+    assert!((saved.softness - 1.1).abs() < 1e-5);
+    assert_eq!(editor.state.preview_lighting.quality_scroll, 0.0);
+}
+
+#[test]
 fn project_settings_navigation_hits_each_page_at_standard_and_short_heights() {
     use SettingsCategory::{AudioMixer, InputActions, Localization, Physics, QualityUrp, Scenes, TagsLayers, TextFonts, Time};
     let categories = [

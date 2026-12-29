@@ -8,6 +8,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{kit, state::EditorState, theme_ext::pk};
 
+mod shadows;
+pub(crate) use shadows::{bind_project_shadows, project_shadow_status, set_pipeline};
+
 const FILE: &str = "Library/EditorLayouts/render-preview.ron";
 const MAX_BYTES: u64 = 16 * 1024;
 const HISTORY_LIMIT: usize = 64;
@@ -30,6 +33,8 @@ struct Snapshot {
     pipeline: RenderPipelineAsset,
     #[serde(default)]
     shadow_distance: PreviewShadowDistance,
+    #[serde(default)]
+    main_light_shadows: Option<shadows::ShadowOverrides>,
 }
 
 #[derive(Deserialize)]
@@ -205,11 +210,14 @@ impl PreviewEnvironment {
 
 impl Snapshot {
     fn capture(state: &EditorState, app: &App) -> Self {
+        let mut pipeline = app.world.get_resource::<RenderPipelineAsset>().copied().unwrap_or_default();
+        shadows::apply(&mut pipeline, None, Default::default());
         Self {
             environment_overrides: state.preview_lighting.environment_overrides,
             hdr_override: state.preview_lighting.hdr_override.clone(),
-            pipeline: app.world.get_resource::<RenderPipelineAsset>().copied().unwrap_or_default(),
+            pipeline,
             shadow_distance: shadow_distance_override(state).map_or(PreviewShadowDistance::Scene, PreviewShadowDistance::Override),
+            main_light_shadows: Some(state.preview_lighting.shadow_overrides),
         }
     }
 
@@ -220,7 +228,14 @@ impl Snapshot {
         } else {
             EnvironmentOverrides::default()
         };
-        Self { environment_overrides, hdr_override: None, pipeline: legacy.pipeline, shadow_distance: legacy.shadow_distance }
+        Self { environment_overrides, hdr_override: None, pipeline: legacy.pipeline, shadow_distance: legacy.shadow_distance, main_light_shadows: None }
+    }
+
+    fn migrate_shadows(&mut self) {
+        if self.main_light_shadows.is_none() {
+            self.main_light_shadows = Some(shadows::ShadowOverrides::from_legacy(self.pipeline));
+            shadows::apply(&mut self.pipeline, None, Default::default());
+        }
     }
 
     fn install(&self, state: &mut EditorState, app: &mut App) {
@@ -248,6 +263,8 @@ impl Snapshot {
             PreviewShadowDistance::Scene => None,
             PreviewShadowDistance::Override(distance) => Some(distance),
         };
+        state.preview_lighting.shadow_overrides = self.main_light_shadows.unwrap_or_default();
+        shadows::apply(&mut pipeline, shadows::project_shadows(state), state.preview_lighting.shadow_overrides);
         app.world.insert_resource(pipeline);
     }
 
@@ -258,12 +275,13 @@ impl Snapshot {
             (urp.cas_sharpness, 0.0, 1.0),
             (urp.texture_mip_bias, -1.0, 0.5),
             (urp.shadow_distance, 1.0, 128.0),
-            (urp.shadow_softness, 0.0, 1.0),
+            (urp.shadow_softness, 0.2, 2.0),
             (urp.ssao_intensity, 0.0, 1.5),
             (urp.ssao_direct_lighting_strength, 0.0, 1.0),
         ];
         valid_fields.into_iter().all(|(value, min, max)| (min..=max).contains(&value))
             && self.environment_overrides.is_valid()
+            && self.main_light_shadows.is_none_or(shadows::ShadowOverrides::is_valid)
             && (64..=2048).contains(&urp.max_texture_size)
             && match self.shadow_distance {
                 PreviewShadowDistance::Legacy | PreviewShadowDistance::Scene => true,
@@ -282,6 +300,10 @@ pub(crate) struct History {
     scene_environment: Option<PreviewEnvironment>,
     hdr_override: Option<PathBuf>,
     shadow_distance_override: Option<f32>,
+    shadow_overrides: shadows::ShadowOverrides,
+    project_shadows: Option<me_project::EnvironmentRevision>,
+    project_shadows_reload_needed: bool,
+    pub(crate) quality_scroll: f32,
     pending: Option<(Gesture, Snapshot, PreviewEnvironment)>,
     undo: VecDeque<(Snapshot, Snapshot)>,
     redo: Vec<(Snapshot, Snapshot)>,
@@ -300,11 +322,15 @@ pub(crate) fn restore(state: &mut EditorState, app: &mut App) {
         }).map_err(io::Error::other)
     })();
     match result {
-        Ok(settings) if settings.is_valid() => settings.install(state, app),
-        Ok(_) => state.log("WARN", "Ignored out-of-range render preview settings"),
+        Ok(mut settings) => {
+            settings.migrate_shadows();
+            if settings.is_valid() { settings.install(state, app); }
+            else { state.log("WARN", "Ignored out-of-range render preview settings"); }
+        }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {}
         Err(error) => state.log("WARN", format!("Could not restore render preview settings: {error}")),
     }
+    bind_project_shadows(state, app);
 }
 
 pub(crate) fn scene_environment(state: &EditorState) -> (SceneEnvironment, f32) {
@@ -388,7 +414,8 @@ pub(crate) fn clear_hdr_override(state: &mut EditorState) {
 
 fn save(state: &mut EditorState, before: &Snapshot, settings: &Snapshot) {
     if !state.preview_lighting.enabled || (before.environment_overrides == settings.environment_overrides
-        && before.pipeline == settings.pipeline && before.shadow_distance == settings.shadow_distance) { return; }
+        && before.pipeline == settings.pipeline && before.shadow_distance == settings.shadow_distance
+        && before.main_light_shadows == settings.main_light_shadows) { return; }
     let result = (|| -> io::Result<()> {
         let text = ron::to_string(settings).map_err(io::Error::other)?;
         layout_file::write(&state.project_root, FILE, &text)
@@ -440,13 +467,20 @@ pub(crate) fn is_slider(id: &str) -> bool {
         "Slider_LightAmbient" | "Slider_FogDensity" | "Slider_IblIntensity" | "Slider_ExposureEv" | "Slider_BackgroundGain"
         | "Slider_BloomIntensity" | "Slider_BloomThreshold" | "Slider_SsaoRadius"
         | "Slider_UrpRenderScale" | "Slider_UrpCasSharp" | "Slider_UrpMipBias"
-        | "Slider_UrpShadowDist" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
+        | "Slider_UrpShadowDist" | "Slider_UrpShadowSoftness" | "Slider_UrpSsaoIntensity" | "Slider_UrpSsaoDirect")
 }
 
 pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -> bool {
     if !is_slider(id) { return false; }
     if !t.is_finite() { return true; }
     let t = t.clamp(0.0, 1.0);
+    if id == "Slider_UrpShadowSoftness" {
+        if let Some(mut pipeline) = app.world.get_resource::<RenderPipelineAsset>().copied() {
+            pipeline.shadow_softness = (0.2 + t * 1.8).clamp(0.2, 2.0);
+            set_pipeline(state, app, pipeline, false);
+        }
+        return true;
+    }
     change(state, app, |state, app| match id {
         "Slider_LightAmbient" => state.tools.ambient_intensity = t * 3.0,
         "Slider_FogDensity" => state.tools.fog_density = t * 0.15,
@@ -468,6 +502,8 @@ pub(crate) fn slider(state: &mut EditorState, app: &mut App, id: &str, t: f32) -
 
 pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str) -> bool {
     match id {
+        "SaveProjectShadows" => shadows::save_project(state, app),
+        "ReloadProjectShadows" => shadows::reload_project(state, app),
         "RenderPreviewUndo" => {
             if let Some(entry) = state.preview_lighting.undo.pop_back() {
                 entry.0.install(state, app);

@@ -72,6 +72,7 @@ pub fn attach_active_modal(
     );
 
     let (title, glyph, mw, mh) = match state.active_modal {
+        ActiveModal::ProjectSettings if state.settings_category == SettingsCategory::QualityUrp => ("Project Settings", ic::SETTINGS, 720.0, 600.0),
         ActiveModal::ProjectSettings => ("Project Settings", ic::SETTINGS, if state.settings_category == SettingsCategory::AudioMixer { 763.0 } else { 720.0 }, 470.0f32),
         ActiveModal::BuildSettings => ("Build Settings", ic::PACKAGE, 620.0f32, if cfg!(windows) && state.build_target == BuildTarget::WindowsX64 { 640.0 } else { 540.0 }),
         ActiveModal::UndoHistory => ("Undo History", ic::HISTORY, 460.0f32, 430.0f32),
@@ -248,7 +249,13 @@ fn build_project_settings(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &E
         SettingsCategory::TextFonts => crate::font_settings_ui::build(tree, pane, app, state, (mw - nav_w - 37.0).max(144.0)),
         SettingsCategory::Localization => crate::localization_settings_ui::build(tree, pane, app, state),
         SettingsCategory::QualityUrp => {
-            crate::urp_settings::build_urp_project_settings(tree, pane, app, state);
+            let width = (mw - nav_w - 37.0).max(144.0);
+            let content = tree.spawn("SettingsQualityContent", WidgetKind::Panel, UiStyle {
+                absolute_pos: Some([18.0, 12.0 - state.preview_lighting.quality_scroll]), width: Some(width),
+                direction: FlexDir::Column, gap: 6.0, ..Default::default()
+            });
+            tree.add_child(pane, content);
+            crate::urp_settings::build_urp_project_settings(tree, content, app, state);
         }
         SettingsCategory::Physics => {
             let width = (mw - nav_w - 37.0).max(144.0);

@@ -145,6 +145,9 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         dpi_scale,
     });
     let mut editor_state = crate::project_startup::editor_state(project);
+    if project_assets.is_some() {
+        crate::preview_lighting::bind_project_shadows(&mut editor_state, &mut app);
+    }
     if let Some(scale) = ui_scale {
         editor_state.ui_scale_factor = scale;
     }

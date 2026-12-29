@@ -107,7 +107,10 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         // Modals
         "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::TagsLayers => crate::state::tag_layers::open(state),
         "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" if state.settings_category == SettingsCategory::Scenes => crate::build_scenes::open(state, ActiveModal::ProjectSettings),
-        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" => state.active_modal = ActiveModal::ProjectSettings,
+        "OpenProjectSettingsBtn" | "Toolbar_SettingsBtn" => {
+            state.preview_lighting.quality_scroll = 0.0;
+            state.active_modal = ActiveModal::ProjectSettings;
+        }
         crate::inspector_panel::point_shadow::SETTINGS => {
             state.settings_category = SettingsCategory::QualityUrp;
             state.active_modal = ActiveModal::ProjectSettings;

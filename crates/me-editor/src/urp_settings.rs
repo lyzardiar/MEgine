@@ -22,12 +22,26 @@ fn pill_row<const N: usize>(
     label: &str,
     options: [(&str, &str, bool); N],
 ) {
-    let row = kit::row(tree, row_id, 24.0, 5.0, [0.0, 0.0]);
+    let quality = tree.get(parent).is_some_and(|node| node.name == "SettingsQualityContent");
+    let width = if quality { inspector_available_width(tree, parent) } else { f32::INFINITY };
+    let mut row = kit::row(tree, row_id, 24.0, 5.0, [0.0, 0.0]);
+    let mut used = 0.0;
     if !label.is_empty() {
-        let lbl = kit::text(tree, format!("{row_id}::lbl"), label, 11.5, pk::TEXT, FontKind::Sans, Some(108.0));
-        tree.add_child(row, lbl);
+        let caption = if quality { crate::inspector_style::label_width(width) } else { 108.0 };
+        let buttons: f32 = options.iter().map(|(_, text, _)| kit::text_btn_width(text, false, false) + 5.0).sum();
+        let stack = quality && (caption + buttons > width || kit::measure(label, 11.5, FontKind::Sans) > caption);
+        let lbl = kit::text(tree, format!("{row_id}::lbl"), label, 11.5, pk::TEXT, FontKind::Sans, (!stack).then_some(caption));
+        tree.add_child(if stack { parent } else { row }, lbl);
+        if !stack { used = caption + 5.0; }
     }
-    for (id, text, active) in options {
+    for (index, (id, text, active)) in options.into_iter().enumerate() {
+        let button = kit::text_btn_width(text, false, false);
+        if index > 0 && used + button > width {
+            tree.add_child(parent, row);
+            row = kit::row(tree, format!("{row_id}::more{index}"), 24.0, 5.0, [0.0, 0.0]);
+            used = 0.0;
+        }
+        used += button + 5.0;
         let b = kit::text_btn(
             tree,
             state,
@@ -43,6 +57,37 @@ fn pill_row<const N: usize>(
         tree.add_child(row, b);
     }
     tree.add_child(parent, row);
+}
+
+pub(crate) fn scroll_quality(state: &mut EditorState, tree: &UiTree, [x, y]: [f32; 2], lines: f32) -> bool {
+    use crate::{state::{ActiveModal, SettingsCategory}, workspace::find_rect};
+    if state.active_modal != ActiveModal::ProjectSettings || state.settings_category != SettingsCategory::QualityUrp { return false; }
+    if let (Some(pane), Some(content)) = (find_rect(tree, "SettingsPane"), find_rect(tree, "SettingsQualityContent"))
+        && pane.contains(x, y) && lines.is_finite() {
+        state.preview_lighting.quality_scroll = (state.preview_lighting.quality_scroll - lines * 32.0).clamp(0.0, (content.height + 24.0 - pane.height).max(0.0));
+    }
+    true
+}
+
+fn shadow_actions(tree: &mut UiTree, pane: UiNodeId, app: &App, state: &EditorState) {
+    let (status, save, reload) = crate::preview_lighting::project_shadow_status(state, app);
+    let width = inspector_available_width(tree, pane);
+    let row = kit::row(tree, "UrpRow_ShadowActions", 24.0, 6.0, [0.0, 0.0]);
+    let label = kit::text(tree, "UrpShadowStatus", status, 11.5, pk::MUTED, FontKind::Sans, None);
+    let compact = width < 365.0;
+    if compact { tree.add_child(pane, label); }
+    else { tree.add_child(row, label); }
+    let space = kit::spacer(tree, "UrpShadowActions::space");
+    tree.add_child(row, space);
+    for (id, text, enabled) in [
+        ("ReloadProjectShadows", "Reload", reload),
+        ("SaveProjectShadows", if width < 200.0 { "Save" } else { "Save to Project" }, save),
+    ] {
+        let button = kit::text_btn(tree, state, id, None, text, false, 22.0, true, false, if enabled { pk::TEXT } else { pk::MUTED });
+        if !enabled { tree.get_mut(button).unwrap().style.hit_test_transparent = true; }
+        tree.add_child(row, button);
+    }
+    tree.add_child(pane, row);
 }
 
 /// Build the `Edit > Project Settings > Quality (URP)` inspector pane modeled after Unity URP.
@@ -101,18 +146,27 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
     slider_row(tree, pane, "Slider_UrpCasSharp", "CAS Sharpness", urp.cas_sharpness, 0.0, 1.0);
     slider_row(tree, pane, "Slider_UrpMipBias", "Mip LOD Bias", urp.texture_mip_bias, -1.0, 0.5);
 
+    let line = kit::hline(tree, "UrpShadows::line");
+    tree.add_child(pane, line);
+    let title = kit::text(tree, "UrpShadows::heading", "Main Light Shadows", 12.0, pk::HI, FontKind::SansSemibold, None);
+    tree.add_child(pane, title);
     pill_row(
         tree,
         pane,
         state,
         "UrpRow_ShadowRes",
-        "Main Shadow",
+        "Resolution",
         [
             ("UrpShadow_1024", "1024", urp.main_light_shadow_resolution == ShadowResolution::Res1024),
             ("UrpShadow_2048", "2048", urp.main_light_shadow_resolution == ShadowResolution::Res2048),
-            ("UrpShadow_4096", "4096 (4K)", urp.main_light_shadow_resolution == ShadowResolution::Res4096),
+            ("UrpShadow_4096", "4096", urp.main_light_shadow_resolution == ShadowResolution::Res4096),
+            ("UrpSoftShadowsBtn", "Soft Shadows", urp.soft_shadows),
         ],
     );
+    slider_row(tree, pane, "Slider_UrpShadowSoftness", "Softness", urp.shadow_softness, 0.2, 2.0);
+    shadow_actions(tree, pane, app, state);
+    let line = kit::hline(tree, "UrpScenePreview::line");
+    tree.add_child(pane, line);
 
     let preview_distance = crate::preview_lighting::shadow_distance_override(state);
     let shadow_distance = preview_distance
@@ -124,16 +178,10 @@ pub fn build_urp_project_settings(tree: &mut UiTree, pane: UiNodeId, app: &App, 
         tree.add_child(pane, clear);
     }
 
-    let flags = kit::row(tree, "UrpRow_Flags", 24.0, 8.0, [0.0, 0.0]);
-    for (id, txt, on) in [
-        ("UrpSoftShadowsBtn", "Soft Shadows", urp.soft_shadows),
+    pill_row(tree, pane, state, "UrpRow_Flags", "Preview", [
         ("UrpLocalShadowsBtn", "8-Light Shadows", urp.additional_light_shadows),
         ("UrpSsaoFullBtn", "Full-Res SSAO", urp.ssao_full_resolution),
-    ] {
-        let b = kit::text_btn(tree, state, id, None, txt, false, 22.0, true, on, if on { pk::PINK } else { pk::TEXT });
-        tree.add_child(flags, b);
-    }
-    tree.add_child(pane, flags);
+    ]);
 
     pill_row(
         tree,
@@ -252,6 +300,7 @@ pub fn apply_urp_slider(id: &str, t: f32, app: &mut App) -> bool {
 
 pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) -> bool {
     if name == "SettingsCat_Quality" || name == "SetCat_Quality" {
+        state.preview_lighting.quality_scroll = 0.0;
         state.settings_category = crate::state::SettingsCategory::QualityUrp;
         return true;
     }
@@ -296,6 +345,6 @@ pub fn handle_urp_command(name: &str, state: &mut EditorState, app: &mut App) ->
         }
         _ => return false,
     }
-    crate::preview_lighting::change(state, app, |_, app| app.world.insert_resource(urp));
+    crate::preview_lighting::set_pipeline(state, app, urp, name.starts_with("UrpTier_"));
     true
 }
