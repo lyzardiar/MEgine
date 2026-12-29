@@ -1,0 +1,36 @@
+//! Authored shader references and optional validation of portable PBR hooks.
+use me_base::AssetGuid;
+use std::path::Path;
+
+#[cfg(feature = "surface-shader")]
+mod index;
+#[cfg(feature = "surface-shader")]
+mod program;
+#[cfg(feature = "surface-shader")]
+pub use index::{Index, Source};
+#[cfg(feature = "surface-shader")]
+pub use program::{MAX_BYTES, Program, validate};
+
+pub fn is_shader(path: &str) -> bool {
+    Path::new(path).extension().is_some_and(|extension| extension.eq_ignore_ascii_case("wgsl"))
+}
+
+pub fn validate_reference(guid: Option<AssetGuid>, hint: &str) -> Result<(), String> {
+    if guid.is_some_and(|id| id.is_zero()) || hint.is_empty() && guid.is_none() || !hint.is_empty() && !is_shader(hint) {
+        return Err(format!("Invalid surface shader reference: {hint}"));
+    }
+    if !hint.is_empty() { normalize(hint, true)?; }
+    Ok(())
+}
+
+fn normalize(path: &str, flat: bool) -> Result<String, String> {
+    let path = path.replace('\\', "/");
+    me_project::relative_path(Path::new(&path)).map_err(|error| error.to_string())?;
+    let root = path.split('/').next().unwrap_or_default();
+    if (!flat && root != "assets") || path.split('/').any(|part| part.starts_with('.'))
+        || ["Library", "target", "tmp", "ProjectSettings"].iter().any(|dir| root.eq_ignore_ascii_case(dir))
+    {
+        return Err(format!("Invalid surface shader path: {path}"));
+    }
+    Ok(path)
+}

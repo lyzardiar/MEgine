@@ -13,6 +13,8 @@ gltf-import = ["dep:gltf"]
 audio-decode = ["dep:symphonia"]
 font = ["dep:ttf-parser"]
 navigation = ["dep:me-nav"]
+surface-shader = ["dep:naga"]
+ktx2 = ["dep:basisu"]
 image-png = ["image/png"]
 image-jpeg = ["image/jpeg"]
 image-webp = ["image/webp"]
@@ -25,7 +27,9 @@ me-project = { workspace = true, default-features = false }
 me-base.workspace = true
 me-platform = { workspace = true, default-features = false }
 bytemuck.workspace = true
+basisu = { version = "=0.1.1", default-features = false, features = ["std"], optional = true }
 blake3.workspace = true
+naga = { version = "30.0.2", features = ["wgsl-in", "wgsl-out"], optional = true }
 rkyv.workspace = true
 ron = { workspace = true, optional = true }
 serde.workspace = true

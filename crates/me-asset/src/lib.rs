@@ -23,6 +23,7 @@ mod font_fixture_builder;
 pub mod gltf_skin;
 pub mod thumbnail;
 pub mod material;
+pub mod surface_shader;
 pub mod mesh_texture;
 pub mod meta;
 mod model_index;
@@ -60,6 +61,8 @@ pub use cooker::{
     load_cooked_mesh, load_cooked_texture, CookCache, CookKey,
 };
 pub use me_base::{CookedMesh, CookedTexture, CookedTextureFormat, CookedVertex, MipSlice};
+#[cfg(feature = "ktx2")]
+pub use cooker::{KTX2_IDENTIFIER, Ktx2Target, transcode_ktx2};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub use cooker::{cook_texture_bc5_normal, cook_texture_bc7};
 pub use material::{AlphaMode, MaterialAsset, ShadingModel};

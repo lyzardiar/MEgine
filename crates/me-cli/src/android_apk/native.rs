@@ -11,7 +11,7 @@ const CARGO_HINT: &str = "Inspect me-android-player compiler and linker diagnost
 const ELF_HINT: &str = "Rebuild with NDK r27c and -Wl,-z,max-page-size=16384 -Wl,-z,common-page-size=16384.";
 const NEEDED_HINT: &str = "Link third-party libraries statically and use only Android API 26 public system libraries or the verified NDK libc++_shared.so.";
 
-pub(super) fn build(tools: &AndroidToolchain, abis: &[AndroidAbi], profile: AndroidProfile, jni: &Path) -> Result<Vec<AndroidNativeLibInfo>> {
+pub(super) fn build(tools: &AndroidToolchain, abis: &[AndroidAbi], profile: AndroidProfile, jni: &Path, ktx2: bool) -> Result<Vec<AndroidNativeLibInfo>> {
     fs::create_dir_all(&tools.target).map_err(AndroidBuildError::io)?;
     // Keep the shared artifact stable until this build snapshots it into the Gradle tree.
     let _lock = build_lock(&tools.target.join(".mengine-android-player.lock"))?;
@@ -20,7 +20,7 @@ pub(super) fn build(tools: &AndroidToolchain, abis: &[AndroidAbi], profile: Andr
         let directory = jni.join(abi.name());
         fs::create_dir(&directory).map_err(AndroidBuildError::io)?;
         let triple = abi.triple();
-        let mut cargo = cargo_command(tools, abi, profile);
+        let mut cargo = cargo_command(tools, abi, profile, ktx2);
         run(&mut cargo, 5, "AndroidCargoBuildFailed", CARGO_HINT)?;
         let artifact = tools.target.join(triple).join(profile.name()).join(PLAYER_LIB);
         let player = directory.join(PLAYER_LIB);
@@ -40,7 +40,7 @@ pub(super) fn build(tools: &AndroidToolchain, abis: &[AndroidAbi], profile: Andr
     Ok(libraries)
 }
 
-fn cargo_command(tools: &AndroidToolchain, abi: AndroidAbi, profile: AndroidProfile) -> Command {
+fn cargo_command(tools: &AndroidToolchain, abi: AndroidAbi, profile: AndroidProfile, ktx2: bool) -> Command {
     let triple = abi.triple();
     let target = format!("--target={triple}{MIN_SDK}");
     let prefix = format!("CARGO_TARGET_{}", triple.replace('-', "_").to_ascii_uppercase());
@@ -51,6 +51,7 @@ fn cargo_command(tools: &AndroidToolchain, abi: AndroidAbi, profile: AndroidProf
     let flags = ["-C", &format!("link-arg={target}"), "-C", "link-arg=-Wl,-z,max-page-size=16384", "-C", "link-arg=-Wl,-z,common-page-size=16384"];
     let mut cargo = command("cargo");
     cargo.current_dir(&tools.workspace).args(["build", "-p", "me-android-player", "--lib", "--target", triple, "--locked", "--offline", "--message-format=short", "-q"]);
+    if ktx2 { cargo.args(["--features", "ktx2"]); }
     if profile == AndroidProfile::Release { cargo.arg("--release"); }
     if env::var_os("CARGO_TARGET_DIR").is_some_and(|path| Path::new(&path).is_relative()) {
         // Preserve the queue's directory when Cargo changes working directory to the engine.

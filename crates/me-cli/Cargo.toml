@@ -8,6 +8,9 @@ license.workspace = true
 name = "me-cli"
 path = "src/main.rs"
 
+[features]
+ktx2 = ["me-asset/ktx2"]
+
 [dependencies]
 me-project.workspace = true
 me-base            = { workspace = true }

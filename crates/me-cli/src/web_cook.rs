@@ -1,5 +1,35 @@
-//! Raw RGBA8 cache and VFS package payload shared by Web and Android.
+//! Sprite cache and VFS package payload shared by Web and Android.
 use std::{fs, path::{Path, PathBuf}};
+
+#[cfg(feature = "ktx2")]
+mod basis;
+
+pub(crate) enum SpriteCodec {
+    Rgba8,
+    #[cfg(feature = "ktx2")]
+    Ktx2(basis::BasisEncoder),
+}
+
+impl SpriteCodec {
+    pub(crate) fn configured() -> Result<Self, String> {
+        let Some(program) = std::env::var_os("ME_BASISU_BIN") else { return Ok(Self::Rgba8); };
+        #[cfg(feature = "ktx2")]
+        { basis::BasisEncoder::open(&PathBuf::from(program)).map(Self::Ktx2) }
+        #[cfg(not(feature = "ktx2"))]
+        {
+            let _ = program;
+            Err("ME_BASISU_BIN requires me-cli built with --features ktx2".into())
+        }
+    }
+
+    pub(crate) fn stage(&self, cache: &me_asset::CookCache, output: &Path, source: &Path, srgb: bool) -> Result<String, String> {
+        match self {
+            Self::Rgba8 => stage_sprite(cache, output, source, srgb),
+            #[cfg(feature = "ktx2")]
+            Self::Ktx2(encoder) => encoder.stage(output, source, srgb),
+        }
+    }
+}
 
 pub(crate) fn web_cache_root(project: &Path) -> Result<PathBuf, String> {
     raw_cache_root(project, "WebCache")

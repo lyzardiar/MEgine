@@ -176,7 +176,7 @@ impl GpuDevice {
         );
         let want_bindless = !browser && !mobile_gl && (!mobile || want_non_uniform)
             && avail.contains(wgpu::Features::TEXTURE_BINDING_ARRAY);
-        let want_bc = !browser && !mobile && avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
+        let want_bc = avail.contains(wgpu::Features::TEXTURE_COMPRESSION_BC);
         let want_ts = !mobile_gl && !config.disable_timestamp_query && avail.contains(wgpu::Features::TIMESTAMP_QUERY);
         let want_mdi = !browser && !mobile_gl && avail.contains(wgpu::Features::MULTI_DRAW_INDIRECT_COUNT);
 
@@ -190,6 +190,9 @@ impl GpuDevice {
         }
         if want_bc {
             required_features |= wgpu::Features::TEXTURE_COMPRESSION_BC;
+        }
+        if browser || mobile {
+            required_features |= avail & (wgpu::Features::TEXTURE_COMPRESSION_ETC2 | wgpu::Features::TEXTURE_COMPRESSION_ASTC);
         }
         if want_ts {
             required_features |= wgpu::Features::TIMESTAMP_QUERY;

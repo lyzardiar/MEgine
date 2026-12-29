@@ -16,6 +16,7 @@ physics-2d = ["me-physics/physics-2d", "me-vfx/physics-2d"]
 physics-3d = ["me-physics/physics-3d", "me-vfx/physics-3d"]
 font = ["me-asset/font"]
 animation = ["me-render/anim"]
+surface-shader = ["me-render/surface-shader"]
 navigation = ["me-render/nav", "dep:me-nav", "me-asset/navigation", "me-script/navigation"]
 vfx = ["me-render/vfx"]
 audio = []
@@ -56,6 +57,9 @@ me-render = { workspace = true, default-features = false, features = ["editor-gi
 
 [target.'cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))'.dependencies]
 me-jobs.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+me-render = { workspace = true, default-features = false, features = ["surface-shader"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 web-time = "1.1.0"

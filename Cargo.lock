@@ -351,6 +351,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "basisu"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fa6599689dacf7411a7b8529925ab952ead3fa57a1566dc06fc17f85bbe7c65d"
+dependencies = [
+ "portable-atomic",
+]
+
+[[package]]
 name = "bevy_ecs"
 version = "0.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2071,6 +2080,7 @@ dependencies = [
 name = "me-asset"
 version = "2.0.0-alpha.0"
 dependencies = [
+ "basisu",
  "blake3",
  "bytemuck",
  "etagere",
@@ -2083,6 +2093,7 @@ dependencies = [
  "me-platform",
  "me-project",
  "memmap2",
+ "naga",
  "parking_lot",
  "rkyv",
  "ron",
@@ -2419,11 +2430,13 @@ dependencies = [
  "me-nav",
  "me-platform",
  "me-vfx",
+ "pollster",
  "rkyv",
  "ron",
  "serde",
  "sha2",
  "tracing",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

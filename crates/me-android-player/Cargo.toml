@@ -9,6 +9,9 @@ description = "MEngine Android NativeActivity runtime"
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[features]
+ktx2 = ["me-render/ktx2"]
+
 [dependencies]
 me-base.workspace = true
 me-platform.workspace = true

@@ -40,6 +40,8 @@ pub struct WebManifest {
     pub files: Vec<WebFileEntry>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub font_payload: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub sprite_payload: BTreeMap<String, String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -85,6 +87,14 @@ impl WebManifest {
         for (path, hash) in &self.font_payload {
             if !self.file(path).is_some_and(|file| file.required && file.vfs && &file.blake3 == hash) {
                 return Err(ManifestError::new(Some(path), "required font is missing or has a different hash"));
+            }
+        }
+        for (source, payload) in &self.sprite_payload {
+            self.require_startup_file(source)?;
+            self.require_startup_file(&format!("{source}.meta"))?;
+            self.require_startup_file(payload)?;
+            if !payload.starts_with("Library/Cache/") || !(payload.ends_with(".mcook") || payload.ends_with(".ktx2")) {
+                return Err(ManifestError::new(Some(payload), "expected a cooked Sprite cache file"));
             }
         }
         self.validate_scenes()

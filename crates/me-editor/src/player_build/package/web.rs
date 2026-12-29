@@ -155,7 +155,7 @@ mod tests {
             schema_version: 1, project_name: String::new(), engine_version: String::new(), build_id: String::new(),
             target: "web-wasm".into(), graphics_api: "webgpu".into(), startup_scene: String::new(), startup_build_index: None, script_entry: None,
             total_bytes: files.iter().map(|file| file.bytes).sum(), required_bytes: files.iter().filter(|file| file.required).map(|file| file.bytes).sum(),
-            scenes: Vec::new(), files, font_payload: Default::default(),
+            scenes: Vec::new(), files, font_payload: Default::default(), sprite_payload: Default::default(),
         };
         verify_module(&path, &manifest)
     }

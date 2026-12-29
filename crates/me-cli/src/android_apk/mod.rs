@@ -13,8 +13,8 @@ mod zip;
 pub use manifest::{AndroidAssetEntry, AndroidBuildManifest, AndroidNativeLibInfo, AndroidSceneEntry};
 pub use toolchain::{AndroidToolchain, preflight, preflight_for_cli, preflight_for_project, probe_host_libclang};
 
-use serde::Serialize;
-use std::{fmt, fs, io, path::{Path, PathBuf}};
+use serde::{Deserialize, Serialize};
+use std::{collections::BTreeMap, fmt, fs, io, path::{Path, PathBuf}};
 
 const ACTIVITY: &str = "com.mengine.player.MEngineActivity";
 const PLAYER_LIB: &str = "libme_android_player.so";
@@ -130,10 +130,11 @@ pub fn package(toolchain: &AndroidToolchain, request: &AndroidPackageRequest<'_>
         return Err(AndroidBuildError::new(4, "AndroidRustTargetMissing", "requested ABIs differ from preflight", "Run preflight with the same ABIs before packaging."));
     }
     validate_stage(request)?;
+    let ktx2 = uses_ktx2(request.payload)?;
     let gradle = gradle::project_root(request.project)?;
     let _lock = build_lock(&gradle.join(".mengine-build.lock"))?;
     let (assets, jni_libs) = gradle::prepare(&gradle, toolchain, request)?;
-    let native_libs = native::build(toolchain, &abis, request.profile, &jni_libs)?;
+    let native_libs = native::build(toolchain, &abis, request.profile, &jni_libs, ktx2)?;
     let apk_assets = manifest::collect_assets(&assets)?;
     let unsigned = gradle::assemble(&gradle, toolchain, request.profile)?;
 
@@ -153,6 +154,15 @@ pub fn package(toolchain: &AndroidToolchain, request: &AndroidPackageRequest<'_>
         return Err(AndroidBuildError::io(error));
     }
     Ok(AndroidPackage { apk: staged_apk, manifest_path: staged_manifest, manifest })
+}
+
+fn uses_ktx2(payload: &Path) -> Result<bool> {
+    #[derive(Deserialize)]
+    struct Manifest { #[serde(default)] texture_payload: BTreeMap<String, String> }
+    let path = payload.join("build-manifest.ron");
+    let text = fs::read_to_string(&path).map_err(AndroidBuildError::io)?;
+    let manifest: Manifest = ron::from_str(&text).map_err(|error| AndroidBuildError::io(format!("{}: {error}", path.display())))?;
+    Ok(manifest.texture_payload.values().any(|path| path.ends_with(".ktx2")))
 }
 
 fn validate_stage(request: &AndroidPackageRequest<'_>) -> Result<()> {

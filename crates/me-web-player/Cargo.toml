@@ -10,6 +10,8 @@ description = "MEngine WebGPU Player entry point"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+ktx2 = ["me-render/ktx2"]
+surface-shader = ["me-scene/surface-shader"]
 default = ["full"]
 full = ["physics-2d", "physics-3d", "ui", "font", "audio", "animation", "navigation", "vfx", "script", "image-png", "image-jpeg", "image-webp"]
 game-3d = ["physics-3d", "animation", "audio", "script", "vfx", "image-png", "image-jpeg", "image-webp"]

@@ -7,12 +7,14 @@ authors.workspace = true
 description = "MEngine v2 Layer-3 scene renderer: ECS extract + Forward+ PBR + 4-CSM + AgX + debug_views wired directly into me-gpu RenderGraph"
 
 [features]
+ktx2 = ["assets", "me-asset/ktx2"]
 default = ["full"]
-full = ["anim", "nav", "vfx", "assets", "env-ibl", "editor-gizmos", "ron-format", "image-png", "image-jpeg", "image-webp", "image-hdr"]
+full = ["anim", "nav", "vfx", "assets", "surface-shader", "env-ibl", "editor-gizmos", "ron-format", "image-png", "image-jpeg", "image-webp", "image-hdr"]
 anim = ["dep:me-anim"]
 nav = ["dep:me-nav", "me-asset?/navigation"]
 vfx = ["dep:me-vfx"]
 assets = ["dep:me-asset", "dep:me-platform"]
+surface-shader = ["assets", "me-asset/surface-shader", "dep:pollster", "dep:wasm-bindgen-futures"]
 image-png = ["assets", "me-asset/image-png"]
 image-jpeg = ["assets", "me-asset/image-jpeg"]
 image-webp = ["assets", "me-asset/image-webp"]
@@ -41,6 +43,12 @@ rkyv.workspace = true
 tracing.workspace = true
 ron = { workspace = true, optional = true }
 sha2 = "0.10"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pollster = { workspace = true, optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen-futures = { version = "=0.4.80", optional = true }
 
 [dev-dependencies]
 me-asset = { workspace = true, default-features = false, features = ["gltf-import"] }

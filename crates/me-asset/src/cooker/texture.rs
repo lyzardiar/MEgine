@@ -2,6 +2,10 @@ use super::{ArchivedCookedTextureHeader, CookCache, CookKey, CookedTexture, Cook
 use crate::AssetError;
 use std::path::Path;
 
+#[cfg(feature = "ktx2")]
+mod ktx2;
+#[cfg(feature = "ktx2")]
+pub use ktx2::{KTX2_IDENTIFIER, Ktx2Target, transcode_ktx2};
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 mod native;
 #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]

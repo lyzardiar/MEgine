@@ -4,6 +4,7 @@ use super::{AtlasPageTexture, LoadedSprite, LoadedSpriteAlpha, SpriteReference, 
 use crate::SceneRenderer;
 use me_asset::{AssetError, AssetMeta, CookedTexture, CookedTextureFormat, ImporterKind, SpriteKey, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::AssetGuid;
+use me_gpu::wgpu::Features;
 use me_platform::{Vfs, vfs::normalize_virtual_path};
 use std::{collections::{HashMap, hash_map::Entry}, sync::Arc};
 
@@ -64,7 +65,7 @@ impl VfsSpriteAssets {
     pub fn load_page_with_alpha(&mut self, renderer: &mut SceneRenderer, cooked_path: &str) -> Result<(AtlasPageTexture, Arc<[u8]>), String> {
         let path = checked_path(cooked_path)?;
         if let (Some(&page), Some(alpha)) = (self.pages.get(&path), self.alpha_pages.get(&path)) { return Ok((page, alpha.clone())); }
-        let cooked = self.read_texture(&path)?;
+        let cooked = self.read_texture(&path, Features::empty(), renderer.gpu.device.limits().max_texture_dimension_2d)?;
         if !valid_rgba8_mips(&cooked) { return Err(format!("invalid packaged Sprite Alpha page {path}")); }
         let page = match self.pages.entry(path.clone()) {
             Entry::Occupied(page) => *page.get(),
@@ -86,18 +87,18 @@ impl VfsSpriteAssets {
             let region = settings.region_for_geometry(page.size, key.slice_id).map_err(|error| format!("Sprite {path}: {error}"))?;
             return Ok(LoadedSprite { key, texture: describe(page, region, region.rect_px) });
         }
-        let cooked = self.read_texture(&cooked_path)?;
+        let cooked = self.texture_for_device(&cooked_path, renderer)?;
         let region = settings.region_for_geometry([cooked.width, cooked.height], key.slice_id).map_err(|error| format!("Sprite {path}: {error}"))?;
         let page = renderer.upload_sprite_page(None, &cooked)?;
         self.pages.insert(cooked_path, page);
         Ok(LoadedSprite { key, texture: describe(page, region, region.rect_px) })
     }
 
-    /// Upload a packaged atlas page through the same checked RGBA8 residency path.
+    /// Upload a packaged atlas page through the same checked residency path.
     pub fn load_page(&mut self, renderer: &mut SceneRenderer, cooked_path: &str) -> Result<AtlasPageTexture, String> {
         let path = checked_path(cooked_path)?;
         if let Some(&page) = self.pages.get(&path) { return Ok(page); }
-        let cooked = self.read_texture(&path)?;
+        let cooked = self.texture_for_device(&path, renderer)?;
         let page = renderer.upload_sprite_page(None, &cooked)?;
         self.pages.insert(path, page);
         Ok(page)
@@ -115,10 +116,30 @@ impl VfsSpriteAssets {
         if self.by_path.contains_key(&path) { Ok(path) } else { Err(format!("missing packaged Sprite {path}")) }
     }
 
-    fn read_texture(&self, path: &str) -> Result<CookedTexture, String> {
+    fn texture_for_device(&self, path: &str, renderer: &SceneRenderer) -> Result<CookedTexture, String> {
+        let device = &renderer.gpu.device;
+        self.read_texture(path, device.features(), device.limits().max_texture_dimension_2d)
+    }
+
+    fn read_texture(&self, path: &str, features: Features, max_dimension: u32) -> Result<CookedTexture, String> {
         let bytes = self.vfs.read_bytes(path).map_err(|error| format!("Sprite texture {path}: {error}"))?;
+        #[cfg(feature = "ktx2")]
+        if bytes.starts_with(me_asset::KTX2_IDENTIFIER) {
+            return me_asset::transcode_ktx2(&bytes, transcode_target(features), max_dimension).map_err(|error| format!("Sprite texture {path}: {error}"));
+        }
+        #[cfg(not(feature = "ktx2"))]
+        let _ = (features, max_dimension);
         (self.decode)(&bytes).map_err(|error| format!("Sprite texture {path}: {error}"))
     }
+}
+
+#[cfg(feature = "ktx2")]
+fn transcode_target(features: Features) -> me_asset::Ktx2Target {
+    use me_asset::Ktx2Target::*;
+    if features.contains(Features::TEXTURE_COMPRESSION_ASTC) { Astc4x4 }
+    else if features.contains(Features::TEXTURE_COMPRESSION_BC) { Bc7 }
+    else if features.contains(Features::TEXTURE_COMPRESSION_ETC2) { Etc2 }
+    else { Rgba8 }
 }
 
 fn checked_path(path: &str) -> Result<String, String> {
@@ -127,14 +148,28 @@ fn checked_path(path: &str) -> Result<String, String> {
 }
 
 pub(super) fn valid_rgba8_mips(cooked: &CookedTexture) -> bool {
+    valid_page(cooked, Features::empty())
+}
+
+pub(super) fn valid_page(cooked: &CookedTexture, features: Features) -> bool {
+    use CookedTextureFormat::*;
+    let compressed = match cooked.format {
+        Rgba8Srgb | Rgba8Unorm => false,
+        Bc7RgbaSrgb | Bc7RgbaUnorm if features.contains(Features::TEXTURE_COMPRESSION_BC) => true,
+        Etc2Rgba8Srgb | Etc2Rgba8Unorm if features.contains(Features::TEXTURE_COMPRESSION_ETC2) => true,
+        Astc4x4RgbaSrgb | Astc4x4RgbaUnorm if features.contains(Features::TEXTURE_COMPRESSION_ASTC) => true,
+        _ => return false,
+    };
+    if compressed && (!cooked.width.is_multiple_of(4) || !cooked.height.is_multiple_of(4)) { return false; }
     let longest = cooked.width.max(cooked.height);
-    if cooked.width == 0 || cooked.height == 0 || !matches!(cooked.format, CookedTextureFormat::Rgba8Srgb | CookedTextureFormat::Rgba8Unorm)
+    if cooked.width == 0 || cooked.height == 0
         || cooked.mips.is_empty() || cooked.mips.len() > longest.ilog2() as usize + 1 { return false; }
     let mut cursor = 0usize;
     for (level, mip) in cooked.mips.iter().enumerate() {
         let width = (cooked.width >> level).max(1);
         let height = (cooked.height >> level).max(1);
-        let expected = (u64::from(width) * u64::from(height)).checked_mul(4);
+        let expected = if compressed { (u64::from(width.div_ceil(4)) * u64::from(height.div_ceil(4))).checked_mul(16) }
+            else { (u64::from(width) * u64::from(height)).checked_mul(4) };
         if mip.width != width || mip.height != height || mip.offset as usize != cursor || Some(u64::from(mip.byte_len)) != expected { return false; }
         let Some(end) = cursor.checked_add(mip.byte_len as usize) else { return false; };
         cursor = end;
@@ -167,12 +202,27 @@ mod tests {
         let assets = VfsSpriteAssets::from_vfs(Arc::new(vfs), [(paths[0], paths[1])], decode).unwrap();
         let reference = SpriteReference { guid: Some(meta.guid), path: "assets/Old.png".into(), slice_id: 0 };
         assert_eq!(assets.source_path(&reference).unwrap(), paths[0]);
-        let mut texture = assets.read_texture(paths[1]).unwrap();
+        let mut texture = assets.read_texture(paths[1], Features::empty(), 2048).unwrap();
         assert!(valid_rgba8_mips(&texture));
         texture.mips[1].offset = 15;
         assert!(!valid_rgba8_mips(&texture));
         assert!(assets.source_path(&SpriteReference { guid: Some(AssetGuid::from_hash(b"other")), path: paths[0].into(), slice_id: 0 }).unwrap_err().contains("expected"));
         assert!(checked_path("C:/Sprite.png").is_err());
         assert!(checked_path("../Sprite.png").is_err());
+    }
+
+    #[test]
+    fn compressed_pages_need_a_supported_format_and_complete_mip_blocks() {
+        use CookedTextureFormat::*;
+        for (format, feature) in [(Bc7RgbaSrgb, Features::TEXTURE_COMPRESSION_BC),
+            (Etc2Rgba8Unorm, Features::TEXTURE_COMPRESSION_ETC2), (Astc4x4RgbaSrgb, Features::TEXTURE_COMPRESSION_ASTC)] {
+            let mips = [4, 2, 1].into_iter().enumerate().map(|(i, n)| MipSlice { width: n, height: n, offset: i as u32 * 16, byte_len: 16 }).collect();
+            let mut page = CookedTexture { width: 4, height: 4, format, mips, data: vec![0; 48] };
+            assert!(valid_page(&page, feature));
+            assert!(!valid_rgba8_mips(&page));
+            page.data.truncate(36);
+            page.mips[2].byte_len = 4;
+            assert!(!valid_page(&page, feature));
+        }
     }
 }

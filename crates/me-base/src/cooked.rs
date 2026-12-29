@@ -13,6 +13,10 @@ pub enum CookedTextureFormat {
     Bc5RgUnorm,
     Rgba8Srgb,
     Rgba8Unorm,
+    Etc2Rgba8Srgb,
+    Etc2Rgba8Unorm,
+    Astc4x4RgbaSrgb,
+    Astc4x4RgbaUnorm,
 }
 
 #[derive(Clone, Copy, Debug, Archive, RkyvSerialize, RkyvDeserialize)]

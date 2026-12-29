@@ -614,8 +614,8 @@ impl SceneRenderer {
         if cooked.width == 0 || cooked.height == 0 || cooked.width.max(cooked.height) > limit {
             return Err(format!("Sprite texture {}x{} exceeds device bounds 1..={limit}", cooked.width, cooked.height));
         }
-        if !vfs::valid_rgba8_mips(cooked) {
-            return Err(format!("invalid Sprite RGBA8 mip payload for {}x{}", cooked.width, cooked.height));
+        if !vfs::valid_page(cooked, self.gpu.device.features()) {
+            return Err(format!("invalid or unsupported Sprite {:?} mip payload for {}x{}", cooked.format, cooked.width, cooked.height));
         }
         let reusable = self.reusable_sprite_slot(previous);
         let table = self.frame_2d.textures.get_or_insert_with(|| BindlessTextureTable::new(&self.gpu, 128));

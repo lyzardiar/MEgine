@@ -5,6 +5,7 @@ use crate::package_scenes::PackageScenes;
 use me_scene::SceneAsset;
 use crate::build_cmd::BuildError;
 use crate::cook::{CookSummary, cook_web_sprites, cook_with_sprites};
+use crate::web_cook::SpriteCodec;
 use me_asset::{AssetMeta, SpriteAssetIndex, SpriteAtlasCatalog};
 use me_base::AssetGuid;
 use serde::{Deserialize, Serialize};
@@ -88,6 +89,7 @@ impl SpritePayload {
             None => (SpriteAtlasCatalog::open(project, &self.sprites), SpriteAtlasCatalog::index_path(project)),
         };
         let catalog = catalog.map_err(|error| error.to_string())?;
+        let mut normal_guids: BTreeSet<_> = normal_keys.iter().map(|key| key.guid).collect();
         let mut atlases: BTreeSet<_> = keys.into_iter().chain(normal_keys).filter_map(|key| catalog.lookup(key).map(|(manifest, _)| manifest.atlas_guid)).collect();
         let mut pending: Vec<_> = atlases.iter().copied().collect();
         while let Some(guid) = pending.pop() {
@@ -97,14 +99,17 @@ impl SpritePayload {
             for entry in &manifest.entries {
                 let source = self.sprites.resolve(Some(entry.key.guid), "").map_err(|error| format!("{author}: {error}"))?;
                 sources.insert(source.relative.clone());
-                if let Some(normal) = summary.sprite_normals.include(entry.key, &mut sources)
-                    && let Some((atlas, _)) = catalog.lookup(normal) && atlases.insert(atlas.atlas_guid) {
-                    pending.push(atlas.atlas_guid);
+                if let Some(normal) = summary.sprite_normals.include(entry.key, &mut sources) {
+                    normal_guids.insert(normal.guid);
+                    if let Some((atlas, _)) = catalog.lookup(normal) && atlases.insert(atlas.atlas_guid) {
+                        pending.push(atlas.atlas_guid);
+                    }
                 }
             }
         }
         let cache = self.web_cache.as_ref().map(|root| me_asset::CookCache::new(root, 4 * 1024 * 1024 * 1024))
             .transpose().map_err(|error| error.to_string())?;
+        let codec = if cache.is_some() { SpriteCodec::configured()? } else { SpriteCodec::Rgba8 };
         let mut web_textures = BTreeMap::new();
         for relative in sources {
             let source = project.join(&relative);
@@ -112,7 +117,8 @@ impl SpritePayload {
             copy_file(&source, &target)?;
             copy_file(&AssetMeta::sidecar_path(&source), &AssetMeta::sidecar_path(&target))?;
             if let Some(cache) = &cache && let Ok(sprite) = self.sprites.resolve(None, &relative) {
-                let cooked = crate::web_cook::stage_sprite(cache, output, &target, sprite.meta.sprite.srgb)
+                let codec = if normal_guids.contains(&sprite.meta.guid) { &SpriteCodec::Rgba8 } else { &codec };
+                let cooked = codec.stage(cache, output, &target, sprite.meta.sprite.srgb)
                     .map_err(|error| format!("{relative}: {error}"))?;
                 web_textures.insert(relative, cooked);
             }

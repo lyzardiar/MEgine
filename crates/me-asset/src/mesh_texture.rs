@@ -190,7 +190,7 @@ fn normalized(path: &str, flat: bool) -> Result<String, String> {
     Ok(path)
 }
 
-fn native_root(project: &Path) -> Result<PathBuf, String> {
+pub(crate) fn native_root(project: &Path) -> Result<PathBuf, String> {
     let meta = project.symlink_metadata().map_err(|e| e.to_string())?;
     if !meta.is_dir() || crate::file::is_link(&meta) {
         return Err(format!("Invalid project root: {}", project.display()));
@@ -260,7 +260,7 @@ impl Storage {
     }
 }
 
-fn read_native(root: &Path, path: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
+pub(crate) fn read_native(root: &Path, path: &str, limit: usize) -> Result<Option<Vec<u8>>, String> {
     let relative = Path::new(path);
     let error = |e: std::io::Error| format!("{path}: {e}");
     let mut parent = root.to_owned();

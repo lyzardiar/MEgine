@@ -397,6 +397,10 @@ impl BindlessTextureTable {
             CookedTextureFormat::Bc5RgUnorm => (wgpu::TextureFormat::Bc5RgUnorm, 16u32),
             CookedTextureFormat::Rgba8Srgb => (wgpu::TextureFormat::Rgba8UnormSrgb, 4u32),
             CookedTextureFormat::Rgba8Unorm => (wgpu::TextureFormat::Rgba8Unorm, 4u32),
+            CookedTextureFormat::Etc2Rgba8Srgb => (wgpu::TextureFormat::Etc2Rgba8UnormSrgb, 16),
+            CookedTextureFormat::Etc2Rgba8Unorm => (wgpu::TextureFormat::Etc2Rgba8Unorm, 16),
+            CookedTextureFormat::Astc4x4RgbaSrgb => (wgpu::TextureFormat::Astc { block: wgpu::AstcBlock::B4x4, channel: wgpu::AstcChannel::UnormSrgb }, 16),
+            CookedTextureFormat::Astc4x4RgbaUnorm => (wgpu::TextureFormat::Astc { block: wgpu::AstcBlock::B4x4, channel: wgpu::AstcChannel::Unorm }, 16),
         };
         let tex = gpu.device.create_texture(&wgpu::TextureDescriptor {
             label: Some("me-gpu-cooked-tex"),
@@ -437,11 +441,8 @@ impl BindlessTextureTable {
                         mip.height
                     }),
                 },
-                wgpu::Extent3d {
-                    width: mip.width,
-                    height: mip.height,
-                    depth_or_array_layers: 1,
-                },
+                // BC, ETC2 and ASTC copies span whole blocks, including the 2x2 and 1x1 mip tail.
+                wgpu::Extent3d { width: mip.width, height: mip.height, depth_or_array_layers: 1 }.physical_size(format),
             );
         }
         let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
