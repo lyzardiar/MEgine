@@ -166,7 +166,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let split = tree.spawn(
         "AnimatorSplit",
         WidgetKind::Panel,
-        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(content_h), flex_shrink: 0.0, ..Default::default() },
+        UiStyle { direction: FlexDir::Row, width: Some(w), height: Some(content_h), gap: 0.0, flex_shrink: 0.0, ..Default::default() },
     );
 
     if show_side {

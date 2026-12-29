@@ -103,13 +103,15 @@ fn skin3d_animator_responsive_panes_keep_graph_and_parameters_reachable() {
     let mut editor = Replay::new();
     {
         let mut controller = editor.app.world.get_mut::<AnimatorController>(editor.entity).unwrap();
-        controller.states[0].position = [156.0, 48.0];
-        controller.states[1].position = [156.0, 146.0];
-        controller.exit_pos = [12.0, 292.0];
+        controller.states[0].position = [172.0, 32.0];
+        controller.states[1].position = [172.0, 112.0];
+        controller.entry_pos = [20.0, 36.0];
+        controller.any_state_pos = [20.0, 116.0];
+        controller.exit_pos = [20.0, 196.0];
     }
     let toggle = "Btn_AnimatorSkin3dSidebar";
     let history = editor.history();
-    for width in [200.0, 320.0, 381.0, 513.0, 520.0, 640.0, 720.0] {
+    for width in [200.0, 320.0, 381.0, 512.0, 513.0, 519.0, 520.0, 640.0, 720.0] {
         editor.state.skin_ui.sidebar = false;
         let graph = editor.graph_at(width);
         for id in ["AnimSaveAssetBtn", "AnimExportCopyBtn", "AnimLiveLinkBtn", "AnimAddStateBtn", "AnimResetViewBtn"] {
@@ -133,13 +135,20 @@ fn skin3d_animator_responsive_panes_keep_graph_and_parameters_reachable() {
         let graph = editor.graph_at(width);
         let side = rect(&graph, "AnimatorSidebar");
         let field = rect(&graph, "Input_AnimGraphName_0");
-        assert_eq!(hover_name(&graph, field.x + field.width * 0.5, field.y + field.height * 0.5), "Input_AnimGraphName_0");
+        let cursor = [side.x + side.width * 0.5, side.y + side.height * 0.5];
+        let lines = (cursor[1] - field.y - field.height * 0.5) / 66.0;
+        crate::controls_ctx::route_wheel_scroll(cursor, winit::event::MouseScrollDelta::LineDelta(0.0, lines), Some(&graph), &mut editor.state, &mut editor.app);
+        let graph = editor.graph_at(width);
+        let field = rect(&graph, "Input_AnimGraphName_0");
+        assert!(field.x >= side.x && field.x + field.width <= side.x + side.width && field.y >= side.y && field.y + field.height <= side.y + side.height, "{width} {field:?} {side:?}");
+        assert_eq!(hover_name(&graph, field.x + field.width * 0.5, field.y + field.height * 0.5), "Input_AnimGraphName_0", "{width} {field:?}");
         if width < 513.0 {
             assert_eq!((side.x, side.width), (0.0, width));
             assert!(find_rect(&graph, "AnimatorCanvas").is_none());
         } else {
             let canvas = rect(&graph, "AnimatorCanvas");
             assert_eq!(canvas.x, side.x + side.width + 1.0);
+            assert_eq!(canvas.x + canvas.width, width);
             assert!(canvas.width >= 312.0);
             if width == 720.0 { assert_eq!(side.width, 228.0); }
             for id in ["AnimNode_Entry::box", "AnimNode_Any::box", "AnimNode_Exit::box", "AnimState_0", "AnimState_1"] {

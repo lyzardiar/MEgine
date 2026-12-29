@@ -226,6 +226,8 @@ fn narrow_sidebar_reveals_controls_errors_and_fixed_play_readout() {
     let rect = |name| find_rect(&ui, name).unwrap_or_else(|| panic!("missing {name}"));
     let view = rect("AnimatorSidebar");
     assert!((view.width - 200.0).abs() < 0.02, "{view:?}");
+    let canvas = rect("AnimatorCanvas");
+    assert_eq!((canvas.x, canvas.width), (201.0, 180.0));
     let bad = rect("AnimBtClip_1");
     assert!(contains(view, bad), "{view:?} / {bad:?}");
     assert!(contains(view, rect("AnimBt::error")));
