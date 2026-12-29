@@ -67,7 +67,9 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
       - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_'
-      - run: 'cargo +stable test --locked -p me-editor --bin me-editor player_build::tests::desktop_tests::'
+      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding'
+      - if: runner.os == 'Linux'
+        run: cargo +stable test --locked -p me-render --lib hdr_single_texel_is_constant_at_all_levels
       - name: Open a project and start its packaged Player outside the project
         shell: bash
         run: |
