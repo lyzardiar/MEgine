@@ -41,15 +41,17 @@ impl Replay {
         replay
     }
 
-    fn graph(&mut self) -> UiTree {
+    fn graph(&mut self) -> UiTree { self.graph_at(200.0) }
+
+    fn graph_at(&mut self, width: f32) -> UiTree {
         let mut tree = UiTree::new();
-        let root = animator_panel::build_animator_body(&mut tree, &self.app, &self.state, 200.0, 420.0);
+        let root = animator_panel::build_animator_body(&mut tree, &self.app, &self.state, width, 420.0);
         tree.set_root(root);
-        tree.compute_layout(200.0, 420.0);
-        if blend::layout(&mut tree, &self.state) { tree.compute_layout(200.0, 420.0); }
+        tree.compute_layout(width, 420.0);
+        if blend::layout(&mut tree, &self.state) { tree.compute_layout(width, 420.0); }
         if self.state.open_menu != OpenMenu::None {
-            crate::menus::attach_active_popover(&mut tree, root, &mut self.app, &self.state, 200.0, 420.0);
-            tree.compute_layout(200.0, 420.0);
+            crate::menus::attach_active_popover(&mut tree, root, &mut self.app, &self.state, width, 420.0);
+            tree.compute_layout(width, 420.0);
         }
         tree
     }
@@ -97,6 +99,70 @@ impl Replay {
 }
 
 #[test]
+fn skin3d_animator_responsive_panes_keep_graph_and_parameters_reachable() {
+    let mut editor = Replay::new();
+    {
+        let mut controller = editor.app.world.get_mut::<AnimatorController>(editor.entity).unwrap();
+        controller.states[0].position = [156.0, 48.0];
+        controller.states[1].position = [156.0, 146.0];
+        controller.exit_pos = [12.0, 292.0];
+    }
+    let toggle = "Btn_AnimatorSkin3dSidebar";
+    let history = editor.history();
+    for width in [200.0, 320.0, 381.0, 513.0, 520.0, 640.0, 720.0] {
+        editor.state.skin_ui.sidebar = false;
+        let graph = editor.graph_at(width);
+        for id in ["AnimSaveAssetBtn", "AnimExportCopyBtn", "AnimLiveLinkBtn", "AnimAddStateBtn", "AnimResetViewBtn"] {
+            let button = rect(&graph, id);
+            assert!(button.x >= 0.0 && button.x + button.width <= width && button.width >= 21.0, "{width} {id} {button:?}");
+            assert_eq!(hover_name(&graph, button.x + button.width * 0.5, button.y + button.height * 0.5), id, "{width} {id}");
+        }
+        if width < 320.0 {
+            for (id, label) in [("AnimSaveAssetBtn", "Save As"), ("AnimExportCopyBtn", "Export Copy")] {
+                assert!(graph.iter().any(|(_, node)| node.name == id && node.accessible_label.as_deref() == Some(label)));
+            }
+        }
+        if width < 520.0 {
+            assert_eq!(rect(&graph, "AnimatorCanvas").width, width);
+            assert!(find_rect(&graph, "AnimatorSidebar").is_none());
+            click(&graph, &mut editor.input, &mut editor.state, &mut editor.app, toggle, 0.5);
+        } else {
+            assert!(find_rect(&graph, toggle).is_none());
+            assert!(find_rect(&graph, "AnimTab_Layers").is_some());
+        }
+        let graph = editor.graph_at(width);
+        let side = rect(&graph, "AnimatorSidebar");
+        let field = rect(&graph, "Input_AnimGraphName_0");
+        assert_eq!(hover_name(&graph, field.x + field.width * 0.5, field.y + field.height * 0.5), "Input_AnimGraphName_0");
+        if width < 513.0 {
+            assert_eq!((side.x, side.width), (0.0, width));
+            assert!(find_rect(&graph, "AnimatorCanvas").is_none());
+        } else {
+            let canvas = rect(&graph, "AnimatorCanvas");
+            assert_eq!(canvas.x, side.x + side.width + 1.0);
+            assert!(canvas.width >= 312.0);
+            if width == 720.0 { assert_eq!(side.width, 228.0); }
+            for id in ["AnimNode_Entry::box", "AnimNode_Any::box", "AnimNode_Exit::box", "AnimState_0", "AnimState_1"] {
+                let node = rect(&graph, id);
+                assert!(node.x >= canvas.x && node.x + node.width <= canvas.x + canvas.width, "{width} {id} {node:?}");
+                assert!(node.y >= canvas.y && node.y + node.height <= canvas.y + canvas.height, "{width} {id} {node:?}");
+                let hit = graph.hit_test(node.x + node.width * 0.5, node.y + node.height * 0.5).and_then(|id| graph.get(id)).unwrap();
+                assert!(hit.name.starts_with(id.trim_end_matches("::box")), "{width} {id} {}", hit.name);
+            }
+            click(&graph, &mut editor.input, &mut editor.state, &mut editor.app, "AnimState_1", 0.5);
+            assert_eq!(editor.state.tools.anim_selected, AnimatorSelection::State(1));
+        }
+        if width < 520.0 {
+            click(&graph, &mut editor.input, &mut editor.state, &mut editor.app, toggle, 0.5);
+            let graph = editor.graph_at(width);
+            assert_eq!(rect(&graph, "AnimatorCanvas").width, width);
+            assert!(find_rect(&graph, "AnimatorSidebar").is_none());
+        }
+    }
+    assert_eq!(editor.history(), history);
+}
+
+#[test]
 fn skin3d_animator_authoring_replays_blend_trees_and_undo_in_narrow_sidebar() {
     let mut editor = Replay::new();
     editor.graph();
@@ -111,7 +177,7 @@ fn skin3d_animator_authoring_replays_blend_trees_and_undo_in_narrow_sidebar() {
     assert_eq!(editor.state.menu_navigation.focus.as_deref(), Some(linear.as_str()));
     editor.key(KeyCode::Enter);
     assert!(editor.state.scene_dirty);
-    assert!(editor.graph().iter().any(|(_, node)| node.name == "AnimState_0::m" && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "1D Blend Tree")));
+    assert!(editor.graph_at(520.0).iter().any(|(_, node)| node.name == "AnimState_0::m" && matches!(&node.kind, WidgetKind::Label { text, .. } if text == "1D Blend Tree")));
     editor.field("Input_Anim3dPeriod", "2.25");
     editor.pick("Pick_Anim3dParamX", "Turn");
     editor.click("Btn_Anim3dAdd");

@@ -19,7 +19,9 @@ use me_ui::icons::lucide as ic;
 use me_ui::{Align, FlexDir, FontKind, TextAlign, UiNodeId, UiStyle, UiTree, WidgetKind};
 
 const BAR_H: f32 = 30.0;
+const SIDE_MIN_W: f32 = 200.0;
 const SIDE_W: f32 = 228.0;
+const SKIN_CANVAS_MIN_W: f32 = 312.0;
 const NODE_W: f32 = 124.0;
 const NODE_H: f32 = 48.0;
 const SPEC_W: f32 = 114.0;
@@ -79,7 +81,9 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let skin3d = !is_2d && crate::animator_skin3d_ext::entity_controller(app, e);
     let skin_compact = !is_2d && w < 520.0;
     let layers_compact = is_2d && w < 381.0;
-    let split_toolbar = w < 520.0;
+    let layers_only = layers_compact && state.animator2d.layer.compact_sidebar;
+    let side_only = layers_only || skin_compact && state.skin_ui.sidebar && w < SIDE_MIN_W + 1.0 + SKIN_CANVAS_MIN_W;
+    let split_toolbar = w < if is_2d { 520.0 } else { 640.0 };
     let graph = doc::graph(state, app).expect("selected Controller");
     let live = if state.is_playing && state.tools.anim_live_link && is_2d { doc::live_controller(state, app, &graph) } else { None };
     let ctrl = live.as_ref().unwrap_or(&graph);
@@ -88,7 +92,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let compact = w < 680.0;
     let narrow = !is_2d && w < 381.0;
     let bar = kit::row(tree, "AnimatorBar", BAR_H, if layers_compact { 3.0 } else { 5.0 }, if layers_compact { [4.0, 4.0] } else { [8.0, 8.0] });
-    crate::animator_skin3d_ext::sidebar_tabs(tree, state, bar, skin_compact);
+    crate::animator_skin3d_ext::sidebar_tabs(tree, state, bar, skin_compact, side_only);
     let secondary = if split_toolbar { kit::row(tree, if layers_compact { "AnimatorCompactBar" } else { "AnimatorGraphBar" }, BAR_H, 4.0, [8.0, 8.0]) } else { bar };
     if !split_toolbar {
         let v1 = kit::vsep(tree, "AnimatorBar::v1", 16.0);
@@ -127,7 +131,16 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
     let add_s = kit::text_btn(tree, state, "AnimAddStateBtn", (!layers_compact).then_some(ic::PLUS), if narrow { "State" } else { "Add State" }, false, 21.0, true, false, pk::PINK);
     let rst_v = kit::icon_btn(tree, state, "AnimResetViewBtn", ic::CROSSHAIR, 22.0, 12.5, false, pk::TEXT);
-    let save_b = kit::text_btn(tree, state, "AnimSaveAssetBtn", (!layers_compact && !narrow).then_some(ic::SAVE), if is_2d { "Save" } else { "Save As" }, false, 21.0, true, false, pk::TEXT);
+    let file_button = |tree: &mut UiTree, id: &str, icon, label: &str, lead| {
+        if !is_2d && w < 320.0 {
+            let button = kit::icon_btn(tree, state, id, icon, 24.0, 14.0, false, pk::TEXT);
+            tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+            button
+        } else {
+            kit::text_btn(tree, state, id, lead, label, false, 21.0, true, false, pk::TEXT)
+        }
+    };
+    let save_b = file_button(tree, "AnimSaveAssetBtn", ic::SAVE, if is_2d { "Save" } else { "Save As" }, (!layers_compact && !narrow).then_some(ic::SAVE));
     for b in [live_b, add_s, rst_v, save_b] {
         if state.is_playing && (b == add_s || b == save_b) { continue; }
         if split_toolbar && b == save_b {
@@ -137,7 +150,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         } else if !layers_compact || b == add_s || b == live_b && state.is_playing { tree.add_child(secondary, b); }
     }
     if !is_2d && !state.is_playing {
-        let export = kit::text_btn(tree, state, "AnimExportCopyBtn", None, "Export Copy", false, 21.0, true, false, pk::TEXT);
+        let export = file_button(tree, "AnimExportCopyBtn", ic::COPY_PLUS, "Export Copy", None);
         tree.add_child(bar, export);
     }
     tree.add_child(root, bar);
@@ -147,9 +160,9 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     // 2. Main Split: Left Parameters/Layers + Mini-Inspector | Right Blueprint Canvas
     let content_h = (h - if split_toolbar { 2.0 * BAR_H + 1.0 } else { BAR_H + 1.0 }).max(24.0);
-    let side_only = layers_compact && state.animator2d.layer.compact_sidebar;
-    let show_side = side_only || !layers_compact && !skin_compact && (w >= 520.0 || is_2d);
-    let side_w = if side_only { w } else if show_side { SIDE_W.min((w - 181.0).max(200.0)) } else { 0.0 };
+    let show_side = if is_2d { !layers_compact || layers_only } else { !skin_compact || state.skin_ui.sidebar };
+    let min_canvas_w = if is_2d { 180.0 } else { SKIN_CANVAS_MIN_W };
+    let side_w = if side_only { w } else { (w - 1.0 - min_canvas_w).clamp(SIDE_MIN_W, SIDE_W) };
     let split = tree.spawn(
         "AnimatorSplit",
         WidgetKind::Panel,
@@ -157,7 +170,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     );
 
     if show_side {
-        let side = build_animator_sidebar(tree, app, state, ctrl, authored, skin3d.then_some(e), side_w, content_h, side_only);
+        let side = build_animator_sidebar(tree, app, state, ctrl, authored, skin3d.then_some(e), side_w, content_h, layers_only);
         tree.add_child(split, side);
         if !side_only {
             let vs = tree.spawn("AnimatorSplit::v", WidgetKind::Panel, UiStyle { width: Some(1.0), height: Some(content_h), fill_color: pk::LINE, flex_shrink: 0.0, ..Default::default() });
@@ -169,11 +182,6 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
         let canvas_w = (w - if show_side { side_w + 1.0 } else { 0.0 }).max(180.0);
         let canvas = build_graph_canvas(tree, state, ctrl, skin3d, canvas_w, content_h);
         tree.add_child(split, canvas);
-    }
-    if skin_compact && state.skin_ui.sidebar {
-        let sidebar = build_animator_sidebar(tree, app, state, ctrl, authored, skin3d.then_some(e), SIDE_W.min(w), content_h, false);
-        crate::animator_skin3d_ext::float_sidebar(tree, sidebar);
-        tree.add_child(split, sidebar);
     }
     tree.add_child(root, split);
     root

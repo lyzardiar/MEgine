@@ -36,9 +36,9 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
     true
 }
 
-pub(crate) fn sidebar_tabs(tree: &mut UiTree, state: &EditorState, bar: UiNodeId, compact: bool) {
+pub(crate) fn sidebar_tabs(tree: &mut UiTree, state: &EditorState, bar: UiNodeId, compact: bool, side_only: bool) {
     if compact {
-        ui::button(tree, state, bar, "Btn_AnimatorSkin3dSidebar", "Params / State ▾", 106.0, state.skin_ui.sidebar, pk::TEXT);
+        ui::button(tree, state, bar, "Btn_AnimatorSkin3dSidebar", if side_only { "Graph" } else { "Params / State" }, 106.0, state.skin_ui.sidebar, pk::TEXT);
         return;
     }
     for (id, label, tab) in [("AnimTab_Params", "Parameters", AnimatorSidebarTab::Parameters), ("AnimTab_Layers", "Layers", AnimatorSidebarTab::Layers)] {
@@ -46,10 +46,6 @@ pub(crate) fn sidebar_tabs(tree: &mut UiTree, state: &EditorState, bar: UiNodeId
         let button = kit::text_btn(tree, state, id, None, label, false, 21.0, true, active, if active { pk::PINK } else { pk::MUTED });
         tree.add_child(bar, button);
     }
-}
-
-pub(crate) fn float_sidebar(tree: &mut UiTree, node: UiNodeId) {
-    tree.set_style(node, UiStyle { absolute_pos: Some([0.0, 0.0]), popup: true, border_width: 1.0, border_color: pk::INPUT_BORDER, ..tree.get(node).unwrap().style });
 }
 
 pub(crate) fn motion_picker(tree: &mut UiTree, app: &App, state: &EditorState, side: UiNodeId, entity: Entity, node: &AnimatorStateNode, width: f32) {

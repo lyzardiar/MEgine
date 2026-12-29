@@ -291,7 +291,7 @@ pub(crate) fn tooltip(tree: &mut UiTree, root: UiNodeId, state: &EditorState, [w
     let sidebar = crate::workspace::find_rect(tree, "AnimatorSidebar");
     let focus = state.animator2d.blend.focus.as_deref().filter(|_| state.focus_panel == FocusPanel::Animator);
     let candidate = [Some(state.hovered.as_str()), focus].into_iter().flatten().find_map(|id| {
-        let graph_label = id == "AnimatorGraphTitle" || id.starts_with("AnimState_");
+        let graph_label = matches!(id, "AnimatorGraphTitle" | "AnimSaveAssetBtn" | "AnimExportCopyBtn") || id.starts_with("AnimState_");
         let full_layer_label = graph_label || matches!(id, "AnimSelectedStateName" | "AnimSelectedTransitionName" | "Field_AnimLayerStateName" | "AnimLayerConditionParam");
         let caption_label = matches!(id, crate::animator_override_layers::BASE | crate::animator_override_layers::OVERRIDE)
             || id == "AnimBtDirCenter" || id.starts_with("AnimBtDirClip_") || id.starts_with("AnimBtDirAxis_");
