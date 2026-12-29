@@ -46,7 +46,7 @@ jobs:
         with:
           persist-credentials: false
       - run: rustup toolchain install stable --profile minimal --no-self-update
-      - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics
+      - run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics -p me-distribution
       - run: 'cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::'
       - if: runner.os == 'Windows'
         run: cargo +stable test --locked --lib -p me-script
@@ -71,7 +71,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: cargo +stable check --locked -p me-scene --no-default-features --features devtools-probes,ron-format,physics-2d
       - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: project_checks::'
-      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding'
+      - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli::'
+      - if: runner.os == 'Linux'
+        run: cargo +stable test --locked --lib -p me-scene -p me-scene-importer -- rig_3d skinning_3d::tests::authored_rig scripts_roundtrip_every_field_and_rebind_scene_references
       - if: runner.os == 'Linux'
         run: cargo +stable test --locked -p me-render --lib -- hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles
       - name: Open a project and start its packaged Player outside the project
