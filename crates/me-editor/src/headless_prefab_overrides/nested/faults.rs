@@ -1,7 +1,6 @@
 use super::*;
 use super::replay::disabled_action;
-use me_asset::ImporterKind;
-use me_scene::{PrefabSourceRegistry, prefab_instance::nested::{NestedPrefabFailure as Failure, NestedPrefabIssue, scene_position}};
+use me_scene::{PrefabSourceRegistry, SerializedPrefabLink, prefab_instance::nested::{MAX_NESTED_DEPTH, NestedPrefabFailure as Failure, NestedPrefabIssue, scene_position}};
 
 pub(super) const MODES: [&str; 8] = ["self-cycle", "two-cycle", "depth", "variant-source", "missing", "foreign-guid", "illegal-path", "topology"];
 
@@ -18,7 +17,7 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
     let before = replay.fingerprints()?;
     let extra = inject(replay, mode)?;
     let injected = replay.fingerprints()?;
-    let extra_digest = extra.as_ref().map(|path| asset_pair(path)).transpose()?;
+    let extra_digest = asset_pairs(&extra)?;
     replay.rescan()?;
     let registry = replay.editor.app.world.resource::<PrefabSourceRegistry>();
     let source = replay.truth.assets["P"].source();
@@ -34,23 +33,28 @@ pub(super) fn check(replay: &mut Replay<'_>, mode: &str) -> Result {
         | (Failure::GuidConflict(_), "foreign-guid") | (Failure::InvalidPath(_), "illegal-path") | (Failure::Topology(_), "topology") => true,
         _ => false,
     };
-    let expected_child = match mode {
-        "self-cycle" => source.clone(),
-        "illegal-path" => PrefabSourceRef { guid: None, path: "../../outside.prefab.ron".into() },
+    let outer_position = replay.truth.slots[0].position_id;
+    let c = replay.truth.assets["C"].source();
+    let (expected_parent, expected_position, expected_child) = match mode {
+        "self-cycle" => (source.clone(), outer_position, source.clone()),
+        "two-cycle" => (c, replay.truth.child_reference.target, source.clone()),
+        "depth" => (depth_source(MAX_NESTED_DEPTH - 2), depth_member(MAX_NESTED_DEPTH - 1), depth_source(MAX_NESTED_DEPTH - 1)),
+        "illegal-path" => (source.clone(), outer_position, PrefabSourceRef { guid: None, path: "../../outside.prefab.ron".into() }),
         "variant-source" => {
             let path = format!("{PACK}/Prefabs/V.prefab.ron");
-            PrefabSourceRef { guid: Some(AssetGuid::from_hash(path.as_bytes())), path }
+            (source.clone(), outer_position, PrefabSourceRef { guid: Some(AssetGuid::from_hash(path.as_bytes())), path })
         }
-        _ => replay.truth.assets["C"].source(),
+        _ => (source.clone(), outer_position, c),
     };
-    require(reason && issue.parent.guid == source.guid && issue.parent.path == source.path
-        && issue.position == replay.truth.slots[0].position_id && issue.child == expected_child, format!("unexpected {mode} diagnostic: {issue}"))?;
-    require(scene_position(&replay.editor.app.world, selected).and_then(|position| position.issue).is_some(), "nested Inspector lost the failed position identity")?;
+    require(reason && issue.parent == expected_parent && issue.position == expected_position && issue.child == expected_child,
+        format!("unexpected {mode} diagnostic: {issue}"))?;
+    require(scene_position(&replay.editor.app.world, selected).is_some_and(|position| position.issue.is_some() && position.ancestry.is_empty()),
+        "nested Inspector lost the failed position identity or kept a resolved ancestry")?;
     require(replay.editor.scene().entities == scene.entities, "fault changed materialized values, stable IDs or override keys")?;
-    require(after_scan == injected && extra.as_ref().map(|path| asset_pair(path)).transpose()? == extra_digest, "fault rescan wrote author files")?;
+    require(after_scan == injected && asset_pairs(&extra)? == extra_digest, "fault rescan wrote author files")?;
     let ui = invalid_feedback(replay, selected_id, &issue);
     fs::write(&parent, p_bytes)?;
-    if let Some(path) = extra {
+    for path in extra {
         fs::remove_file(AssetMeta::sidecar_path(&path))?;
         fs::remove_file(path)?;
     }
@@ -109,7 +113,11 @@ fn asset_pair(path: &Path) -> Result<[String; 2]> {
     Ok([blake3::hash(&data).to_hex().to_string(), blake3::hash(&meta).to_hex().to_string()])
 }
 
-fn inject(replay: &Replay<'_>, mode: &str) -> Result<Option<PathBuf>> {
+fn asset_pairs(paths: &[PathBuf]) -> Result<Vec<[String; 2]>> {
+    paths.iter().map(|path| asset_pair(path)).collect()
+}
+
+fn inject(replay: &Replay<'_>, mode: &str) -> Result<Vec<PathBuf>> {
     let parent_path = replay.asset_path("P");
     let child_path = replay.asset_path("C");
     let parent_ref = replay.truth.assets["P"].source();
@@ -147,27 +155,62 @@ fn inject(replay: &Replay<'_>, mode: &str) -> Result<Option<PathBuf>> {
             };
             for link in parent.entities.iter_mut().filter_map(|row| row.prefab_link.as_mut()) { link.source = source.clone(); }
             write_prefab(&parent_path, &parent)?;
-            return Ok(extra);
+            return Ok(extra.into_iter().collect());
         }
-        "two-cycle" | "depth" => {
-            let mut extra = None;
-            let source = if mode == "two-cycle" { parent_ref } else {
-                let path = child_path.with_file_name("D.prefab.ron");
-                let (path_hint, meta) = new_source(replay, &path)?;
-                write_prefab(&path, &child)?;
-                extra = Some(path);
-                PrefabSourceRef { guid: Some(meta.guid), path: path_hint }
-            };
-            for mut member in parent.entities.into_iter().filter(|row| row.prefab_link.as_ref().is_some_and(|link| link.instance_root_id == replay.truth.slots[0].position_id)) {
-                member.prefab_link.as_mut().unwrap().source = source.clone();
-                child.entities.push(member);
-            }
+        "two-cycle" => {
+            let graphic = child.entities.iter_mut().find(|row| row.stable_id == replay.truth.child_reference.target).ok_or("missing C image")?;
+            graphic.prefab_link = Some(SerializedPrefabLink { source: parent_ref, instance_root_id: graphic.stable_id,
+                source_entity_id: parent.entities[0].stable_id, overridden_fields: Default::default() });
             write_prefab(&child_path, &child)?;
-            return Ok(extra);
         }
+        "depth" => return inject_depth(replay, &child_path, child),
         _ => return Err(format!("unknown fault {mode}").into()),
     }
-    Ok(None)
+    Ok(Vec::new())
+}
+
+fn depth_member(index: usize) -> u64 { 1000 + index as u64 }
+
+fn depth_source(index: usize) -> PrefabSourceRef {
+    let path = format!("{PACK}/Prefabs/Depth-{index:02}.prefab.ron");
+    PrefabSourceRef { guid: Some(AssetGuid::from_hash(path.as_bytes())), path }
+}
+
+fn inject_depth(replay: &Replay<'_>, child_path: &Path, mut child: PrefabAsset) -> Result<Vec<PathBuf>> {
+    let mut paths = Vec::new();
+    let mut subtree: Option<(PrefabSourceRef, Vec<EntityRecord>)> = None;
+    for index in (0..MAX_NESTED_DEPTH).rev() {
+        let expected = depth_source(index);
+        let path = replay.project.join(&expected.path);
+        let mut root = child.entities[0].clone();
+        root.stable_id = depth_member(index);
+        let mut entities = vec![root];
+        if let Some((source, rows)) = subtree {
+            let host = entities[0].stable_id;
+            attach(&mut entities, host, 0, source, rows);
+        }
+        let document = PrefabAsset { schema_version: child.schema_version, name: format!("Depth {index}"), entities };
+        let source = publish_prefab(replay, &path, &document)?;
+        require(source == expected, "depth fixture path or GUID mismatch")?;
+        paths.push(path);
+        subtree = Some((source, document.entities));
+    }
+    let (source, rows) = subtree.ok_or("depth fixture is empty")?;
+    let root = child.entities[0].stable_id;
+    attach(&mut child.entities, root, 2, source, rows);
+    write_prefab(child_path, &child)?;
+    Ok(paths)
+}
+
+fn attach(entities: &mut Vec<EntityRecord>, host: u64, order: u32, source: PrefabSourceRef, mut rows: Vec<EntityRecord>) {
+    let position = rows[0].stable_id;
+    rows[0].parent_id = Some(host);
+    rows[0].sibling_index = order;
+    for row in &mut rows {
+        row.prefab_link = Some(SerializedPrefabLink { source: source.clone(), instance_root_id: position,
+            source_entity_id: row.stable_id, overridden_fields: Default::default() });
+    }
+    entities.extend(rows);
 }
 
 fn new_source(replay: &Replay<'_>, path: &Path) -> Result<(String, AssetMeta)> {

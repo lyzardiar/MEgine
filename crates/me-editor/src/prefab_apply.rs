@@ -50,7 +50,7 @@ pub(crate) fn reset_scene(state: &mut EditorState) {
 }
 
 pub(crate) fn history_published(state: &mut EditorState, label: &str) {
-    if matches!(label, "Apply Prefab Variant Overrides" | "Revert Prefab Variant Overrides" | "Apply Prefab Mesh Section") {
+    if matches!(label, "Apply Prefab Variant Overrides" | "Revert Prefab Variant Overrides" | "Apply Prefab Mesh Section" | "Apply Nested Prefab Field" | "Apply Prefab Overrides") {
         state.prefab_ui.apply.success = None;
         state.refresh_assets();
     }
@@ -115,8 +115,7 @@ fn guid(node: &PrefabInstanceNode) -> Option<AssetGuid> {
 fn pending_key(state: &EditorState, guid: AssetGuid) -> Option<AssetGuid> {
     if state.prefab_ui.apply.pending.contains_key(&guid) { return Some(guid); }
     state.prefab_ui.apply.pending.iter().filter_map(|(&key, pending)| {
-        (pending.confirmed.base_source().guid == Some(guid)
-            || pending.confirmed.affected_sources().iter().any(|source| source.guid == Some(guid))).then_some(key)
+        pending.confirmed.guarded_sources().any(|source| source.guid == Some(guid)).then_some(key)
     }).min()
 }
 
@@ -216,7 +215,7 @@ fn preview(state: &EditorState, app: &mut App, session: &mut Session) -> Result<
         Target::Instance { owner, .. } => preview_prefab_apply(&mut app.world, &state.project_root, *owner, session.scope.clone()),
         Target::Variant { member, .. } => preview_prefab_variant_revert(&mut app.world, &state.project_root, &session.source, *member, session.scope.clone()),
     }?;
-    let track_scene = next.is_variant() || matches!(next.scope(), PrefabApplyScope::MeshSection(_));
+    let track_scene = next.is_variant() || next.involves_nested_sources() || matches!(next.scope(), PrefabApplyScope::MeshSection(_));
     let next = if track_scene && let Some(path) = &state.active_scene_path { next.with_scene_file(path)? } else { next };
     session.source = next.source().clone();
     session.base = next.is_variant().then(|| next.base_source().clone());

@@ -26,7 +26,7 @@ use crate::{kit, state::{CompKind, EditorState, FocusPanel, OpenMenu}, theme_ext
 use me_app::App;
 use me_ecs::{Entity, HierarchyOrder, ParentEntity};
 use me_scene::{EntityRecord, PrefabInstanceNode, PrefabSourceRef, PrefabSourceRegistry, PrefabSourceState, SceneName, prefab_diff::PrefabFieldId, prefab_instance::{PrefabVariantSourceFailure, RegisteredPrefabSource, RegisteredPrefabVariant}};
-use me_scene::prefab_instance::nested::{NestedPrefabFailure, scene_position};
+use me_scene::prefab_instance::nested::{NestedPrefabFailure, NestedPrefabHop, scene_position};
 use me_ui::{Align, FlexDir, FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
 use me_ui::icons::lucide as ic;
 use std::path::{Component, Path, PathBuf};
@@ -299,7 +299,12 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     if (is_variant || nested_parent) && !resolved(node) && !confirming { wide_button(tree, state, banner, apply::RESCAN, "Re-scan", width, pad, !state.is_playing); }
     if let Some(issue) = nested_issue {
         wrapped_notice(tree, banner, "PrefabNestedIssue", &format!("Position #{} · {}", issue.position, nested_failure_label(&issue.failure)), pk::ERR, width, pad);
-        wrapped_notice(tree, banner, "PrefabNestedIssueChild", &format!("C: {}", issue.child.path), pk::MUTED, width, pad);
+        let descendant_issue = issue.parent.path != path;
+        if descendant_issue {
+            wrapped_notice(tree, banner, "PrefabNestedIssueParent", &format!("Owning Prefab: {}", issue.parent.path), pk::MUTED, width, pad);
+        }
+        let label = if descendant_issue { "Child" } else { "C" };
+        wrapped_notice(tree, banner, "PrefabNestedIssueChild", &format!("{label}: {}", issue.child.path), pk::MUTED, width, pad);
     }
     if is_variant {
         wrapped_notice(tree, banner, "PrefabVariantPath", &format!("Variant: {path}"), pk::MUTED, width, pad);
@@ -337,17 +342,40 @@ pub(crate) fn build_banner(tree: &mut UiTree, app: &App, state: &EditorState, co
     }
     if let Some(position) = position {
         wrapped_notice(tree, banner, "PrefabNestedPosition", &format!("{} · Position #{}", position.name, position.position_id), pk::HI, width, pad);
-        wrapped_notice(tree, banner, "PrefabNestedOrigin", "C → P → Scene", pk::PREFAB_BLUE, width, pad);
-        wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
-        wrapped_notice(tree, banner, "PrefabNestedChildPath", &format!("C: {}", position.child.path), pk::MUTED, width, pad);
+        if position.ancestry.len() < 2 {
+            if position.ancestry.len() == 1 { wrapped_notice(tree, banner, "PrefabNestedOrigin", "C → P → Scene", pk::PREFAB_BLUE, width, pad); }
+            wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
+            wrapped_notice(tree, banner, "PrefabNestedChildPath", &format!("C: {}", position.child.path), pk::MUTED, width, pad);
+        } else {
+            let origin = nested_origin(position.ancestry.len(), "P → Scene");
+            wrapped_notice(tree, banner, "PrefabNestedOrigin", &origin, pk::PREFAB_BLUE, width, pad);
+        }
         wide_button(tree, state, banner, "PrefabSelectNestedChildBtn", "Select C", width, pad, prefab_ops::nested_child_path(state, &position).is_some());
         wide_button(tree, state, banner, "PrefabRevertNestedPositionBtn", "Revert Position Overrides to P", width, pad, prefab_ops::can_revert_position(state, app, node, &position));
+        if position.ancestry.len() > 1 {
+            wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {}", position.parent.path), pk::MUTED, width, pad);
+            for (index, hop) in position.ancestry.iter().enumerate() {
+                wrapped_notice(tree, banner, &format!("PrefabNestedHop{index}"), &nested_hop(index, hop), pk::MUTED, width, pad);
+            }
+        }
         wrapped_notice(tree, banner, "PrefabNestedLock", "Scene structure and position root placement are locked", pk::MUTED, width, pad);
     } else if nested_parent {
         wrapped_notice(tree, banner, "PrefabNestedParentPath", &format!("P: {path}"), pk::MUTED, width, pad);
     }
     let divider = kit::hline(tree, "InspPrefabBanner::divider");
     tree.add_child(banner, divider);
+}
+
+pub(super) fn nested_origin(depth: usize, target: &str) -> String {
+    (0..depth).rev().map(nested_layer).chain(std::iter::once(target.to_owned())).collect::<Vec<_>>().join(" → ")
+}
+
+fn nested_layer(index: usize) -> String {
+    if index == 0 { "C".into() } else { format!("C{}", index + 1) }
+}
+
+pub(super) fn nested_hop(index: usize, hop: &NestedPrefabHop) -> String {
+    format!("{} · Position #{} · Member #{}\n{}", nested_layer(index), hop.position_id, hop.child_member, hop.child.path)
 }
 
 fn nested_failure_label(failure: &NestedPrefabFailure) -> &'static str {

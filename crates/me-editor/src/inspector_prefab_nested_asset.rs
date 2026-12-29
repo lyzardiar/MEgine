@@ -175,7 +175,7 @@ impl Panel<'_> {
                 .filter(|key| !me_scene::prefab_diff::is_override_metadata(key)).count();
             self.lines("Stored", &format!("Stored ({count})"), pk::WARN);
             self.lines("Issue", issue, pk::WARN);
-            self.lines("Blocked", "Save and Revert require healthy sources. Re-scan or remove the affected position.", pk::WARN);
+            self.lines("Blocked", "Save and Revert require healthy sources. Re-scan repaired links. If a source changed, cancel and reopen the workspace.", pk::WARN);
         }
         if let Some(form) = &session.form {
             self.form(form, session.message.as_ref());
@@ -196,12 +196,13 @@ impl Panel<'_> {
             self.lines("Hosts", &format!("Parent hosts · {}", hosts.join(", ")), pk::MUTED);
         }
         for (root, members) in positions {
-            let source = session.effective.as_ref().ok().and_then(|(info, _)| info.positions.get(&root)).map(|position| position.child.path.as_str());
-            self.position(root, &members, source, can_edit, editable);
+            let nested = session.effective.as_ref().ok().map(|(info, _)| info);
+            self.position(root, &members, nested, can_edit, editable);
         }
     }
 
-    fn position(&mut self, root: u64, members: &[&EntityRecord], source: Option<&str>, can_edit: bool, can_repair: bool) {
+    fn position(&mut self, root: u64, members: &[&EntityRecord], nested: Option<&RegisteredNestedPrefab>, can_edit: bool, can_repair: bool) {
+        let source = nested.and_then(|info| info.positions.get(&root)).map(|position| position.child.path.as_str());
         let record = members.iter().find(|record| record.stable_id == root);
         let link = record.unwrap_or(&members[0]).prefab_link.as_ref().unwrap();
         let name = record.map_or("Missing root", |record| record.name.as_str());
@@ -218,13 +219,22 @@ impl Panel<'_> {
             let id = member.stable_id;
             self.lines(&format!("Member{id}"), &format!("{} · Member {id}", member.name), pk::HI);
             self.action(&format!("{EDIT}{id}"), "Edit Member Field…", can_edit);
+            let ancestry = nested.map(|info| info.ancestry(id)).unwrap_or_default();
+            let deep = ancestry.len() > 1;
+            if deep {
+                self.lines(&format!("Origin{id}"), &prefab::nested_origin(ancestry.len(), "P"), pk::PREFAB_BLUE);
+                for (index, hop) in ancestry.iter().enumerate() {
+                    self.lines(&format!("Hop{id}/{index}"), &prefab::nested_hop(index, hop), pk::MUTED);
+                }
+            }
             let mut components = BTreeSet::new();
             for key in &member.prefab_link.as_ref().unwrap().overridden_fields {
                 if me_scene::prefab_diff::is_override_metadata(key) { continue; }
                 let Ok(field) = parse_field(key) else { continue };
                 if let Some(component) = field.inspector_component() { components.insert(component.to_owned()); }
                 if field.is_root_placement(id == root) { continue; }
-                self.lines(&format!("Field{id}/{key}"), key, pk::MUTED);
+                let label = if deep { format!("P override · {key}") } else { key.clone() };
+                self.lines(&format!("Field{id}/{key}"), &label, pk::MUTED);
                 self.action(&format!("{FIELD}{id}/{key}"), "Revert Field to Child", can_edit);
             }
             for key in components {
@@ -428,6 +438,7 @@ fn run_action(id: &str, state: &mut EditorState, app: &mut App) -> bool {
                     Err(error) if id == SAVE => (format!("Saved Parent Prefab. Scene refresh failed. {error}"), true),
                     Err(error) => (error, true),
                     Ok(()) if id == SAVE => (format!("Saved {}", session.source.path), false),
+                    Ok(()) if session.effective.is_err() => ("Source check failed. Workspace edits are preserved.".into(), true),
                     Ok(()) => ("Re-scanned Prefab sources".into(), false),
                 });
             } else {

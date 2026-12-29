@@ -517,3 +517,94 @@ pub(super) fn feedback(replay: &mut Replay<'_>) -> Result {
     }
     require(errors.is_empty(), errors.join("\n"))
 }
+
+pub(super) fn multi_level(replay: &mut Replay<'_>) -> Result {
+    const LEAF_NAME: &str = "DeepGraphicWithAnAssetNameLongEnoughToWrapAtBothInspectorWidths.prefab.ron";
+    const LEAF_MEMBER: u64 = 71;
+    const C_COLOR: [f32; 4] = [0.25, 0.5, 0.75, 1.0];
+    const P_COLOR: [f32; 4] = [0.0, 1.0, 0.0, 1.0];
+    const SELECT_CHILD: &str = "PrefabSelectNestedChildBtn";
+    const REVERT_POSITION: &str = "PrefabRevertNestedPositionBtn";
+    let child_path = replay.asset_path("C");
+    let parent_path = replay.asset_path("P");
+    let leaf_path = child_path.with_file_name(LEAF_NAME);
+    let member = replay.truth.child_reference.target;
+    let parent = replay.truth.assets["P"].source();
+    let child = replay.truth.assets["C"].source();
+    let mut c = load_prefab(&child_path)?;
+    let mut graphic = row(&c.entities, member)?.clone();
+    (graphic.stable_id, graphic.parent_id) = (LEAF_MEMBER, None);
+    let leaf = publish_prefab(replay, &leaf_path, &PrefabAsset { schema_version: c.schema_version, name: "Deep Graphic".into(), entities: vec![graphic] })?;
+    let linked = c.entities.iter_mut().find(|record| record.stable_id == member).ok_or("C image missing")?;
+    linked.ui_image.as_mut().ok_or("C image missing")?.color = C_COLOR;
+    linked.prefab_link = Some(me_scene::SerializedPrefabLink { source: leaf.clone(), instance_root_id: member,
+        source_entity_id: LEAF_MEMBER, overridden_fields: [COLOR.to_owned()].into() });
+    write_prefab(&child_path, &c)?;
+    let files = replay.fingerprints()?;
+    let leaf_bytes = fs::read(&leaf_path)?;
+    let leaf_meta = fs::read(AssetMeta::sidecar_path(&leaf_path))?;
+    let target = replay.image(2)?;
+    replay.editor.select(target)?;
+    replay.rescan()?;
+    let original = replay.snapshot("multi-level-identities")?;
+    for (index, slot) in replay.truth.slots.iter().enumerate() {
+        let stable_id = mapped(slot, member)?;
+        let entity = replay.editor.entity(stable_id)?;
+        let position = scene_position(&replay.editor.app.world, entity).ok_or("missing deep position")?;
+        let signature = position.ancestry.iter().map(|hop| (hop.position_id, &hop.child, hop.child_member)).collect::<Vec<_>>();
+        require(position.issue.is_none() && signature == [(slot.position_id, &child, member), (member, &leaf, LEAF_MEMBER)],
+            format!("{} has wrong multi-level ancestry: {:?}", slot.slot, position.ancestry))?;
+        let expected_origin = match index { 0 => "P", 2 => "Instance", _ => "C" };
+        let origin = crate::inspector_panel::prefab::origin_label(&replay.editor.app, entity, COLOR);
+        require(origin == expected_origin, format!("{} color owner changed: {origin}", slot.slot))?;
+        if index % 2 == 1 {
+            require(row(&original.entities, stable_id)?.ui_image.as_ref().is_some_and(|image| image.color == C_COLOR), "P lost the effective C override")?;
+        }
+    }
+    let outer_position = replay.truth.slots[2].position_id;
+    let parent_member = replay.truth.slots[0].child_to_parent[&member];
+    let parent_revert = format!("PrefabNestedAssetRevertField_{parent_member}/{COLOR}");
+    for (size, width) in [([1600, 900], 360.0), ([880, 640], 200.0)] {
+        replay.editor.layout(size, width);
+        replay.editor.select(target)?;
+        let source = replay.visible_text("InspectorBody", &["PrefabNestedOrigin", "PrefabNestedParentPath", "PrefabNestedHop", "PrefabRevertNestedPositionBtn::lbl"])?;
+        let paths = source.replace(' ', "");
+        require(source.contains("C2 → C → P → Scene") && source.contains(&format!("Position #{outer_position}"))
+            && source.contains(&format!("Position #{member}")) && source.contains(&format!("Member #{LEAF_MEMBER}"))
+            && paths.contains(&parent.path) && paths.contains(&child.path) && paths.contains(&leaf.path)
+            && source.contains("Overrides to P"), format!("{width} px Inspector omitted multi-level provenance: {source}"))?;
+        replay.note("multi-level-source", json!({"width": width, "text": source}));
+        replay.frame("multi-level-source", size, width)?;
+        let before = replay.editor.history();
+        replay.click(REVERT_POSITION)?;
+        replay.editor.history_is(before[0] + 1, 0, true)?;
+        replay.color_key(2, false)?;
+        let reverted = replay.editor.scene();
+        require(row(&reverted.entities, target)?.ui_image.as_ref().is_some_and(|image| image.color == P_COLOR), "scene Revert skipped the owning P override")?;
+        for record in original.entities.iter().filter(|record| record.stable_id != target) {
+            require(row(&reverted.entities, record.stable_id)? == record, "scene Revert changed an unrelated nested member")?;
+        }
+        replay.history(KeyCode::KeyZ)?;
+        require(replay.editor.scene() == original, "multi-level scene Revert did not undo atomically")?;
+        replay.click(SELECT_CHILD)?;
+        require(replay.editor.state.selected_asset.as_deref() == Some(child_path.as_path()), "Select C skipped the immediate child")?;
+        replay.select_asset(&parent_path)?;
+        replay.click(PARENT_OPEN)?;
+        let origin = format!("PrefabNestedAsset::Origin{parent_member}");
+        let inherited = format!("PrefabNestedAsset::Hop{parent_member}/");
+        let field = format!("PrefabNestedAsset::Field{parent_member}/{COLOR}");
+        replay.editor.reveal(&parent_revert)?;
+        let workspace = replay.visible_text("InspectorBody", &[&origin, &inherited, &field, &format!("{parent_revert}::lbl")])?;
+        require(workspace.contains("C2 → C → P") && workspace.contains("P override") && workspace.contains("Revert Field to Child")
+            && workspace.replace(' ', "").contains(&leaf.path), format!("{width} px workspace omitted multi-level ownership: {workspace}"))?;
+        replay.note("multi-level-workspace", json!({"width": width, "text": workspace}));
+        replay.frame("multi-level-workspace", size, width)?;
+        replay.click(&parent_revert)?;
+        require(!replay.text(&[&field]).contains(COLOR), "parent draft Revert left the local override")?;
+        replay.click(PARENT_UNDO)?;
+        require(replay.text(&[&field]).contains(COLOR), "workspace Undo lost the parent override")?;
+        replay.click(PARENT_CLOSE)?;
+    }
+    require(replay.fingerprints()? == files && fs::read(&leaf_path)? == leaf_bytes
+        && fs::read(AssetMeta::sidecar_path(&leaf_path))? == leaf_meta, "multi-level Inspector replay wrote author files")
+}

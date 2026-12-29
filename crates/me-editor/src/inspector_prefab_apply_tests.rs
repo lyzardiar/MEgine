@@ -218,7 +218,7 @@ fn prefab_nested_component_writes_two_fields_only_to_the_selected_parent_positio
 }
 
 #[test]
-fn prefab_nested_scene_confirmation_binds_both_sources_at_200px() {
+fn prefab_nested_scene_confirmation_binds_scene_and_both_sources_at_200px() {
     let mut editor = nested_inspector();
     let parent = editor.project.asset(NESTED_PARENT);
     let child = editor.project.asset(NESTED_CHILD);
@@ -232,16 +232,18 @@ fn prefab_nested_scene_confirmation_binds_both_sources_at_200px() {
     let details = text(&card, "PrefabApplyDetails::");
     assert!(details.contains("Write target P") && details.contains("Position #20") && details.contains("Inherited source C"));
 
-    for changed in [&parent, &child] {
+    let files = [&parent, &child, &scene];
+    for changed in files {
         let mut bytes = fs::read(changed).unwrap();
         bytes.push(b'\n');
         fs::write(changed, bytes).unwrap();
-        let before = [&parent, &child].map(|path| fs::read(path).unwrap());
+        let before = files.map(|path| fs::read(path).unwrap());
         confirm(&mut editor);
-        assert_eq!([&parent, &child].map(|path| fs::read(path).unwrap()), before);
+        assert_eq!(files.map(|path| fs::read(path).unwrap()), before);
         assert_eq!(me_scene::capture_scene_document(&mut editor.app.world, ""), snapshot);
         assert_eq!(editor.undo_len(), history);
         assert_eq!(editor.state.prefab_ui.keyboard.as_deref(), Some(apply::CANCEL));
+        if changed == &scene { fs::write(&scene, &scene_bytes).unwrap(); }
         click(&mut editor, apply::REVIEW);
     }
     let child_bytes = fs::read(&child).unwrap();

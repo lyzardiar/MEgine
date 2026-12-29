@@ -1,10 +1,10 @@
-//! Single-level nested Prefab acceptance against a disposable copy of the shared fixture.
+//! Nested Prefab acceptance against a disposable copy of the shared fixture.
 
 mod faults;
 mod replay;
 
 use super::{Editor, Result, evidence_dir, require};
-use me_asset::AssetMeta;
+use me_asset::{AssetMeta, ImporterKind};
 use me_base::AssetGuid;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use me_scene::{EntityRecord, PrefabAsset, PrefabSourceRef, SceneAsset};
@@ -145,7 +145,7 @@ fn verify(requested: &Path, fixture: &Path) -> Result {
             for (id, run) in [("PN-01", replay::roundtrip as fn(&mut Replay<'_>) -> Result), ("PN-02-scene", replay::scene_revert),
                 ("PN-02-parent", replay::parent_revert), ("PN-02-parent-component", replay::parent_component),
                 ("PN-02-parent-position", replay::parent_position), ("PN-03", replay::apply), ("PN-03-conflicts", replay::conflicts),
-                ("PN-03-boundaries", replay::boundaries), ("PN-07", replay::feedback)] {
+                ("PN-03-boundaries", replay::boundaries), ("PN-07", replay::feedback), ("PN-08-multi-level", replay::multi_level)] {
                 report.run(id, |report| {
                     let mut replay = Replay::new(report, &truth, gpu.clone(), &output, fixture, id)?;
                     run(&mut replay)?;
@@ -239,4 +239,12 @@ fn load_prefab(path: &Path) -> Result<PrefabAsset> { Ok(ron::de::from_bytes(&fs:
 fn write_prefab(path: &Path, prefab: &PrefabAsset) -> Result {
     fs::write(path, ron::ser::to_string_pretty(prefab, ron::ser::PrettyConfig::default())?)?;
     Ok(())
+}
+
+fn publish_prefab(replay: &Replay<'_>, path: &Path, prefab: &PrefabAsset) -> Result<PrefabSourceRef> {
+    let relative = replay.editor.state.rel_path(path);
+    let meta = AssetMeta::for_path(&relative, ImporterKind::Prefab);
+    write_prefab(path, prefab)?;
+    meta.write(path)?;
+    Ok(PrefabSourceRef { guid: Some(meta.guid), path: relative })
 }
