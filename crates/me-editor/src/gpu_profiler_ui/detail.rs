@@ -281,7 +281,7 @@ fn compare(a: Option<f64>, b: Option<f64>, descending: bool) -> std::cmp::Orderi
 
 fn summary(state: &EditorState, no: u64, target: Target, frame: &Ready) -> String {
     let target = target_name(target);
-    let pct = frame.span_ms.map_or_else(|| "N/A".into(), |span| format!("{:.1}%", span * f64::from(state.profiler_target_fps) * 0.1));
+    let pct = frame.span_ms.map_or_else(|| "N/A".into(), |span| format!("{:.1}%", span * f64::from(state.frame_timing.profiler_target_fps) * 0.1));
     format!("{target} #{no} · Active Span {} ({pct}) · Pass Sum {} · Bubble {} · Envelope {}",
         ms(frame.span_ms), ms(frame.sum_ms), ms(frame.bubble_ms), ms(frame.envelope_ms))
 }

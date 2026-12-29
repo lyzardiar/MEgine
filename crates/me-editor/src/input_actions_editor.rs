@@ -101,7 +101,7 @@ fn settings_active(state: &EditorState) -> bool {
 }
 
 pub(crate) fn inspector_selected(state: &EditorState) -> bool {
-    state.script_debug.paused.is_none() && !state.inspector_locked
+    state.code.debugger.paused.is_none() && !state.inspector_locked
         && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Inspector | FocusPanel::InputActions)
         && state.selected_asset.as_ref().is_some_and(|path| *path == state.project_root.join(INPUT_ACTIONS_PATH))
 }

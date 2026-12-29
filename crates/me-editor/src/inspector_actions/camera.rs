@@ -12,7 +12,7 @@ mod tests;
 mod pixel_tests;
 
 pub(crate) fn editable(state: &EditorState, app: &App, owner: Entity) -> bool {
-    !state.locked_entities.contains(&owner.to_bits()) && state.script_debug.paused.is_none()
+    !state.locked_entities.contains(&owner.to_bits()) && state.code.debugger.paused.is_none()
         && app.world.get::<Camera3D>(owner).is_some() && app.world.get::<VirtualCamera2D>(owner).is_none_or(|camera| !camera.enabled)
 }
 

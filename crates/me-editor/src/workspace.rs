@@ -567,7 +567,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
         tree.set_style(play, UiStyle { border_width: 1.0, border_color: pk::HI, ..tree.get(play).unwrap().style });
     }
     let sep1 = kit::vsep(tree, "PlayTransportPill::s1", 22.0);
-    let pause_active = state.is_paused || state.script_debug.paused.is_some();
+    let pause_active = state.is_paused || state.code.debugger.paused.is_some();
     let pause = toolbar_btn(
         tree,
         state,
@@ -579,7 +579,7 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
         true,
         0.0,
         false,
-        if state.script_debug.paused.is_some() { pk::WARN } else { pk::ACCENT_FILL },
+        if state.code.debugger.paused.is_some() { pk::WARN } else { pk::ACCENT_FILL },
         pk::TEXT,
     );
     let sep2 = kit::vsep(tree, "PlayTransportPill::s2", 22.0);

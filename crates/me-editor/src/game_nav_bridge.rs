@@ -101,7 +101,7 @@ impl EditorInputController {
 }
 
 impl EditorState {
-    pub(crate) fn game_live(&self) -> bool { self.is_playing && !self.external_projects.active() && !self.is_paused && self.script_debug.paused.is_none() && !self.tools.frame_dbg.frozen(2) }
+    pub(crate) fn game_live(&self) -> bool { self.is_playing && !self.external_projects.active() && !self.is_paused && self.code.debugger.paused.is_none() && !self.tools.frame_dbg.frozen(2) }
 
     pub(crate) fn game_captured(&self) -> bool { self.game_live() && self.game_capture_owned() }
 
@@ -150,7 +150,7 @@ impl EditorState {
     pub(crate) fn sync_game_lifecycle(&mut self, app: &mut App) {
         if self.game_input.captured && (!self.game_capture_owned() || !self.dock.is_tab_active("game_view")) { self.release_game_input(); }
         let frozen = self.sync_particle_play_pause();
-        let ordinary_pause = self.is_paused && self.script_debug.paused.is_none() && !self.tools.frame_dbg.frozen(2);
+        let ordinary_pause = self.is_paused && self.code.debugger.paused.is_none() && !self.tools.frame_dbg.frozen(2);
         if (frozen || self.game_input.frozen) && (!ordinary_pause || self.game_input.actions.listening(&app.world)) {
             self.game_input.canvas_tab_shift = None;
         }

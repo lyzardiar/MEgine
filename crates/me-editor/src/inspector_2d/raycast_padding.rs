@@ -39,7 +39,7 @@ fn identify(field: &str) -> Option<(Graphic, usize)> {
 }
 
 fn editable(state: &EditorState, world: &me_ecs::World, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && !crate::inspector_2d_actions::object_locked(state, world, entity)
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none() && !crate::inspector_2d_actions::object_locked(state, world, entity)
 }
 
 fn parse(draft: &str) -> Option<f32> { draft.trim().parse::<f32>().ok().filter(|value| value.is_finite()) }

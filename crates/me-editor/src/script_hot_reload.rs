@@ -151,7 +151,7 @@ fn observe(mailbox: Arc<Mailbox>, root: std::path::PathBuf) {
 }
 
 pub(crate) fn poll(state: &mut EditorState, app: &mut App) {
-    let gate = if state.script_debug.paused.is_some() || state.script_debug.action == Some(DebugAction::Stop) {
+    let gate = if state.code.debugger.paused.is_some() || state.code.debugger.action == Some(DebugAction::Stop) {
         ScriptReloadGate::DebuggerPaused
     } else if state.tools.frame_dbg.frozen(state.tools.frame_dbg.target.id()) {
         ScriptReloadGate::FrameDebuggerFrozen
@@ -169,38 +169,38 @@ pub(crate) fn before_manual_step(state: &mut EditorState, app: &mut App) {
 
 fn poll_with_gate(state: &mut EditorState, app: &mut App, gate: ScriptReloadGate) {
     let Some(watch) = state.is_playing.then(|| script_reload_watch(&app.world)).flatten() else {
-        state.script_reload.stop();
+        state.code.hot_reload.stop();
         return;
     };
     watch.set_gate(gate);
     // Keep the checkpoint for an outcome which has not reached the Console yet.
-    if script_reload_completion(&app.world) == state.script_reload.console_completion {
-        state.script_reload.console_checkpoint = Some(state.console_checkpoint());
+    if script_reload_completion(&app.world) == state.code.hot_reload.console_completion {
+        state.code.hot_reload.console_checkpoint = Some(state.console_checkpoint());
     }
-    if let Err(error) = state.script_reload.sync(watch) {
+    if let Err(error) = state.code.hot_reload.sync(watch) {
         state.log("ERR", format!("Cannot start script reload observer: {error}"));
     }
     poll_script_reload(&mut app.world);
     let stale = script_reload_status(&app.world).iter().any(|receipt|
         matches!(receipt.state, ScriptReloadState::Pending(ScriptReloadPendingReason::SourceChanged | ScriptReloadPendingReason::SlotsChanged)));
-    if stale && !state.script_reload.stale && let Some(worker) = &state.script_reload.worker { worker.request(Request::Reconcile); }
-    state.script_reload.stale = stale;
+    if stale && !state.code.hot_reload.stale && let Some(worker) = &state.code.hot_reload.worker { worker.request(Request::Reconcile); }
+    state.code.hot_reload.stale = stale;
 }
 
 pub(crate) fn before_console_diagnostics(state: &mut EditorState, app: &App) {
     let Some(completion) = script_reload_completion(&app.world) else { return; };
-    if state.script_reload.console_completion.replace(completion) == Some(completion) { return; }
-    if state.console_clear_on_reload && let Some(checkpoint) = state.script_reload.console_checkpoint {
+    if state.code.hot_reload.console_completion.replace(completion) == Some(completion) { return; }
+    if state.console_auto_clear.reload && let Some(checkpoint) = state.code.hot_reload.console_checkpoint {
         state.clear_console_before(checkpoint);
     }
 }
 
 pub(crate) fn focus_changed(state: &mut EditorState) {
-    if let Some(worker) = &state.script_reload.worker { worker.request(Request::Recheck); }
+    if let Some(worker) = &state.code.hot_reload.worker { worker.request(Request::Recheck); }
 }
 
 pub(crate) fn retry(state: &mut EditorState, app: &mut App) {
-    state.script_reload.failed_worker = None;
+    state.code.hot_reload.failed_worker = None;
     poll(state, app);
-    if let Some(worker) = &state.script_reload.worker { worker.request(Request::Retry); }
+    if let Some(worker) = &state.code.hot_reload.worker { worker.request(Request::Retry); }
 }

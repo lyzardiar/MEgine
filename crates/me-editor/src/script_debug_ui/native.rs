@@ -33,7 +33,7 @@ pub(crate) fn with_pause_callback<F: FnMut(&PausedSite) -> Option<DebugAction>, 
 }
 
 pub(crate) fn route_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent, play_wake: bool) {
-    let watch = runner.editor_state.script_reload.pause_watch();
+    let watch = runner.editor_state.code.hot_reload.pause_watch();
     with_reload_watch(watch, || dispatch_window_event(runner, event_loop, event, play_wake));
 }
 
@@ -50,16 +50,16 @@ fn reload_gate(gate: ScriptReloadGate) {
 
 fn dispatch_window_event(runner: &mut crate::NativeEditorRunner, event_loop: &ActiveEventLoop, event: WindowEvent, play_wake: bool) {
     #[cfg(windows)]
-    if runner.editor_state.script_debug.port().is_some()
+    if runner.editor_state.code.debugger.port().is_some()
         && let Some(window) = runner.window.clone()
         && let Some(fallback) = windows::Fallback::new(window, runner.last_tree.as_ref(), &runner.editor_state) {
         let outcome = fallback.run(|| runner.handle_window_event_with_play_wake(event_loop, event, play_wake));
-        if outcome.waited || runner.editor_state.script_debug.reload_gate() == Some(me_script::ScriptReloadGate::DebuggerPaused) {
+        if outcome.waited || runner.editor_state.code.debugger.reload_gate() == Some(me_script::ScriptReloadGate::DebuggerPaused) {
             runner.editor_state.release_game_input();
             runner.controls.finish_gizmo_drag(&mut runner.editor_state, &mut runner.app, false);
             runner.controls.finish_transform_scrub(&mut runner.editor_state, &mut runner.app, false);
             runner.controls.active_drag = None;
-            if outcome.stop { runner.editor_state.script_debug.action = Some(DebugAction::Stop); }
+            if outcome.stop { runner.editor_state.code.debugger.action = Some(DebugAction::Stop); }
             super::frame_unwound(&mut runner.editor_state, &mut runner.app);
             runner.last_frame_instant = Instant::now();
             runner.sync_game_text_window();
@@ -104,11 +104,11 @@ pub(crate) fn keep_alive(site: &PausedSite) -> Option<DebugAction> {
 
 impl NativePauseFrame<'_> {
     pub(crate) fn advance(&mut self, state: &mut EditorState, app: &mut App, now: Instant) -> bool {
-        if state.script_debug.action == Some(DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::poll_debugger) {
+        if state.code.debugger.action == Some(DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::poll_debugger) {
             return super::frame_unwound(state, app);
         }
         script_hot_reload::poll(state, app);
-        if let Some(request) = state.script_debug.take_play_request() {
+        if let Some(request) = state.code.debugger.take_play_request() {
             if !state.is_playing {
                 use crate::scene_ops::PlayStartup;
                 state.enter_play_mode_dispatching(app, |state, app, stage| self.run(state, || match stage {
@@ -119,7 +119,7 @@ impl NativePauseFrame<'_> {
                     }
                 }));
             }
-            if request == PlayRequest::Step && state.script_debug.action != Some(DebugAction::Stop) {
+            if request == PlayRequest::Step && state.code.debugger.action != Some(DebugAction::Stop) {
                 state.step_play_frame_with(app, |state, app| {
                     self.compositor.canvas.advance_scene(app, state, &mut self.compositor.scene_renderer);
                     self.run(state, || app.tick_fixed_once());
@@ -127,7 +127,7 @@ impl NativePauseFrame<'_> {
             }
         } else {
             advance_clock_frame_with_edit(state, app, now, |state, app, dt| {
-                if state.script_debug.port().is_some() { self.run(state, || app.tick_with_scopes(dt, app_stage_scope)); }
+                if state.code.debugger.port().is_some() { self.run(state, || app.tick_with_scopes(dt, app_stage_scope)); }
                 else { app.tick_with_scopes(dt, app_stage_scope); }
             }, |app| app.tick_edit_only_with_scopes(app_stage_scope));
         }
@@ -138,7 +138,7 @@ impl NativePauseFrame<'_> {
     }
 
     pub(crate) fn run<T>(&mut self, state: &mut EditorState, tick: impl FnOnce() -> T) -> T {
-        let watch = state.script_reload.pause_watch();
+        let watch = state.code.hot_reload.pause_watch();
         with_reload_watch(watch, || {
             #[cfg(windows)]
             { windows::run(self, state, tick) }

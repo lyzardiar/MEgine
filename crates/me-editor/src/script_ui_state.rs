@@ -161,7 +161,7 @@ pub(crate) const RELOAD_RETRY: &str = "ScriptReloadRetryBtn";
 pub(crate) const DAP_RELOAD_PENDING: &str = "Pending · Debugger breakpoint";
 
 pub(crate) fn dap_reload_pending(state: &EditorState) -> bool {
-    state.is_playing && state.script_debug.paused.is_some() && (state.script_debug.reload_pending() || state.script_reload.has_queued_observation()
+    state.is_playing && state.code.debugger.paused.is_some() && (state.code.debugger.reload_pending() || state.code.hot_reload.has_queued_observation()
         || state.script_ui.reload.iter().any(|receipt| matches!(receipt.state, ScriptReloadState::Pending(_))))
 }
 
@@ -174,7 +174,7 @@ pub(crate) fn retryable_reload(receipt: &ScriptReloadReceipt) -> bool {
 }
 
 pub(crate) fn reload_retry_available(state: &EditorState) -> bool {
-    state.is_playing && state.script_debug.paused.is_none()
+    state.is_playing && state.code.debugger.paused.is_none()
         && !state.script_ui.reload.iter().any(|receipt| matches!(receipt.state, ScriptReloadState::Pending(_)))
         && state.script_ui.reload.iter().any(retryable_reload)
 }

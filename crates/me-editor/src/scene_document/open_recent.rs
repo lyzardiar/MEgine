@@ -92,7 +92,7 @@ pub(crate) fn remap(state: &mut EditorState, from: &Path, to: &Path) {
 }
 
 fn allowed(state: &EditorState) -> bool {
-    !state.external_projects.routed() && state.script_debug.paused.is_none()
+    !state.external_projects.routed() && state.code.debugger.paused.is_none()
         && !crate::inspector_panel::prefab::apply::writing(state)
         && (state.assets_root == state.project_root || state.assets_root == state.project_root.join("assets"))
 }

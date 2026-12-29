@@ -130,7 +130,7 @@ pub fn handle_tool_command(name: &str, state: &mut EditorState, app: &mut App) -
         "ProfView_Timeline" => state.tools.prof_view = ProfilerViewMode::Timeline,
         "ProfView_Bars" => state.tools.prof_view = ProfilerViewMode::Flat,
         "ProfTargetBtn" => {
-            state.profiler_target_fps = if (state.profiler_target_fps - 60.0).abs() < 1.0 { 120.0 } else { 60.0 };
+            state.frame_timing.profiler_target_fps = if (state.frame_timing.profiler_target_fps - 60.0).abs() < 1.0 { 120.0 } else { 60.0 };
         }
 
         // Timeline & Animation Window
@@ -288,7 +288,7 @@ fn handle_undo_history_command(name: &str, state: &mut EditorState, app: &mut Ap
         return true;
     }
     let Some(payload) = name.strip_prefix("UndoHistJump_") else { return false; };
-    if state.active_modal != ActiveModal::UndoHistory || state.is_playing || state.script_debug.paused.is_some() { return true; }
+    if state.active_modal != ActiveModal::UndoHistory || state.is_playing || state.code.debugger.paused.is_some() { return true; }
     let mut parts = payload.split('_');
     let (Some(direction), Some(id), Some(version), None) = (parts.next(), parts.next(), parts.next(), parts.next()) else { return true; };
     let (Ok(target), Ok(version)) = (id.parse::<u64>(), u64::from_str_radix(version, 16)) else { return true; };
@@ -297,7 +297,7 @@ fn handle_undo_history_command(name: &str, state: &mut EditorState, app: &mut Ap
     match direction {
         "undo" if undo.iter().any(|(id, _)| *id == target) => {
             while undo.last().is_some_and(|(id, _)| *id != target) {
-                if state.is_playing || state.script_debug.paused.is_some() { return true; }
+                if state.is_playing || state.code.debugger.paused.is_some() { return true; }
                 let Some(moved) = undo.pop() else { return true; };
                 if state.undo(app).is_none() { return true; }
                 redo.push(moved);
@@ -306,7 +306,7 @@ fn handle_undo_history_command(name: &str, state: &mut EditorState, app: &mut Ap
         }
         "redo" if redo.iter().any(|(id, _)| *id == target) => {
             while !redo.is_empty() {
-                if state.is_playing || state.script_debug.paused.is_some() { return true; }
+                if state.is_playing || state.code.debugger.paused.is_some() { return true; }
                 let Some(moved) = redo.pop() else { return true; };
                 if state.redo(app).is_none() { return true; }
                 let reached = moved.0 == target;

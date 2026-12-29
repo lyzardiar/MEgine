@@ -20,7 +20,7 @@ pub(crate) struct PendingDelete {
 }
 
 fn blocked(state: &EditorState, target: &Path) -> Option<&'static str> {
-    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+    if state.is_playing || state.is_paused || state.code.debugger.paused.is_some() {
         return Some("Exit Play Mode before deleting assets");
     }
     if state.project_sprite_slice != 0 {
@@ -199,7 +199,7 @@ pub(crate) struct RestoreProbe {
 
 fn restore_gate(state: &EditorState) -> Option<&'static str> {
     if state.active_modal != ActiveModal::None { return Some("Close dialog"); }
-    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { return Some("Stop Play"); }
+    if state.is_playing || state.is_paused || state.code.debugger.paused.is_some() { return Some("Stop Play"); }
     if crate::project_panel::selection::is_multi(state) || crate::project_panel::selection::has_foreign_target(state) {
         return Some("Single selection");
     }

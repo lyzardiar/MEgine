@@ -554,10 +554,10 @@ fn windows_build_button_runs_packaged_player() {
     let reopen = || EditorState::for_project(project.clone(), project.join("assets"));
     let mut prefs = reopen();
     action(&mut prefs, "ConsoleClearOnBuildBtn");
-    assert!(prefs.console_clear_on_build);
+    assert!(prefs.console_auto_clear.build);
     drop(prefs);
     let mut state = reopen();
-    assert!(state.console_clear_on_build);
+    assert!(state.console_auto_clear.build);
     action(&mut state, "OpenBuildSettingsBtn");
     action(&mut state, "Target_Win64");
     let saw = |state: &EditorState, text: &str| state.console_logs.iter().any(|line| line.message.contains(text));
@@ -828,9 +828,9 @@ fn console_auto_clear_build_requires_cli_start_and_preserves_new_diagnostics() {
     let root = project.path().to_owned();
     for (enabled, launched) in [(true, false), (false, true), (true, true)] {
         let mut state = EditorState::for_project(root.clone(), root.join("assets"));
-        state.console_clear_on_build = enabled;
+        state.console_auto_clear.build = enabled;
         state.log("INFO", "before request");
-        let checkpoint = state.console_clear_on_build.then(|| state.console_checkpoint());
+        let checkpoint = state.console_auto_clear.build.then(|| state.console_checkpoint());
         let (send, started) = mpsc::channel();
         let worker = thread::spawn(move || {
             if launched { send.send(PathBuf::from("build.log")).unwrap(); }

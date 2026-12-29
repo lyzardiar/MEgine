@@ -78,7 +78,7 @@ pub(crate) fn active(state: &EditorState) -> bool {
 }
 
 fn writable(state: &EditorState) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && state.project_root == state.tag_layers.root && state.tag_layers.invalid.is_none()
 }
 

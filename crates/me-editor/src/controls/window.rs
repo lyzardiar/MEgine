@@ -46,7 +46,7 @@ impl EditorInputController {
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::inspector_2d::adaptive::release(state, app, self.cursor_px[0]) { return true; }
         if button == MouseButton::Left && !btn_state.is_pressed() && crate::physics_2d::area_force::finish_number_drag(state, app, self.cursor_px[0]) { return true; }
         if crate::nav_actions::link::input::pointer(state, app, tree, self.cursor_px, button, btn_state,
-            self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.script_debug.paused.is_none(),
+            self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.code.debugger.paused.is_none(),
             renderer) { return true; }
         self.button_sprite_shape(tree, state, app, button, btn_state) || self.ik_inspector_pointer(button, btn_state, tree, state, app) || self.ik2d_pointer(button, btn_state, tree, state, app)
     }
@@ -100,7 +100,7 @@ impl EditorInputController {
     pub(crate) fn finish_transform_scrub(&mut self, state: &mut EditorState, app: &mut App, commit: bool) {
         if !matches!(self.active_drag, Some(ActiveDrag::ScrubTransform(_))) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.take() {
-            if commit && state.script_debug.paused.is_none() {
+            if commit && state.code.debugger.paused.is_none() {
                 drag.finish(state, app, self.cursor_px[0]);
             } else if drag.restore(app) {
                 state.sync_after_scene_edit(app);

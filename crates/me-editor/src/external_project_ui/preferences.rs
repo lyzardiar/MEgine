@@ -200,13 +200,13 @@ pub(super) fn command(name: &str, state: &mut EditorState) -> bool {
             }
             saved.copilot = Some(Copilot { endpoint, model });
             ui.error = persist(ui, saved).err();
-            if ui.error.is_none() { ui.preferences.api_key = key; ui.preferences.reset_copilot_draft(); state.agent_ui.code.model = None; }
+            if ui.error.is_none() { ui.preferences.api_key = key; ui.preferences.reset_copilot_draft(); state.agent.ui.code.model = None; }
             return true;
         }
         "PrefCopilotReset" => {
             saved.copilot = None;
             ui.error = persist(ui, saved).err();
-            if ui.error.is_none() { ui.preferences.api_key.clear(); ui.preferences.reset_copilot_draft(); state.agent_ui.code.model = None; }
+            if ui.error.is_none() { ui.preferences.api_key.clear(); ui.preferences.reset_copilot_draft(); state.agent.ui.code.model = None; }
             return true;
         }
         _ => return false,

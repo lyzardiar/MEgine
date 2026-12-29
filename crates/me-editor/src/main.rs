@@ -359,7 +359,7 @@ impl NativeEditorRunner {
     fn needs_continuous_redraw(&self) -> bool {
         let s = &self.editor_state;
         (s.is_playing && !s.is_paused)
-            || s.profiler_recording && self.profiler_output_drawable()
+            || s.frame_timing.profiler_recording && self.profiler_output_drawable()
             || !self.controls.fly_keys.is_empty()
             || self.controls.active_drag.is_some()
             || s.dock_drag.is_some() || s.prefab_drag.is_some() || s.material_drag.is_some()
@@ -373,7 +373,7 @@ impl NativeEditorRunner {
             || (!s.is_playing && s.scene_is_2d && s.dock.is_tab_active("scene_view") && !s.tools.frame_dbg.frozen(0)
                 && tile_anim_scene_preview::view_clock(s, &self.app, state::ViewportTab::Scene).is_some())
             || s.agent_busy() || s.asset_refresh.running() || s.player_build.running()
-            || s.script_debug.reload_pending() || s.script_debug.paused.is_some()
+            || s.code.debugger.reload_pending() || s.code.debugger.paused.is_some()
             || s.tools.frame_dbg.status == tool_state::frame_debugger_actions::Status::Armed
     }
     fn fail_startup(&mut self, event_loop: &ActiveEventLoop, error: me_project::ProjectError) {
@@ -661,7 +661,7 @@ impl NativeEditorRunner {
                 if external_project_ui::render_window(self) { self.editor_state.suspend_present_timing(&mut self.last_present); return; }
                 self.editor_state.poll_asset_refresh(&mut self.app);
                 self.sync_game_host_dpi();
-                if !play_wake && self.editor_state.profiler_start_pending {
+                if !play_wake && self.editor_state.frame_timing.profiler_start_pending {
                     let drawable = self.profiler_output_drawable();
                     self.editor_state.start_pending_profiler(drawable);
                 }
@@ -698,7 +698,7 @@ impl NativeEditorRunner {
                     comp.canvas.poll_render_texture_index(&mut self.editor_state, now);
                     comp.canvas.native_previews.tick(&mut self.editor_state, now);
                     sprite_slice_editor::removal::poll(&mut self.editor_state, &mut self.app, Some(&mut comp.scene_renderer));
-                    let mut cpu_profile = (self.editor_state.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
+                    let mut cpu_profile = (self.editor_state.frame_timing.profiler_recording && self.editor_state.dock.is_tab_present("profiler"))
                         .then(|| CpuStageTimer::new_native(cpu_t0));
                     if self.editor_state.game_live() {
                         comp.canvas.advance_scene(&mut self.app, &mut self.editor_state, &mut comp.scene_renderer);
@@ -860,7 +860,7 @@ impl NativeEditorRunner {
                         if let Some(profiler_page) = profiler_page {
                             let state = &self.editor_state;
                             tracing::trace!(target: "me_editor::slow_frame", frame_no = state.tools.prof_frame_counter, interval_ms, cpu_ms,
-                                acquire_ms = acquire.as_secs_f32() * 1000.0, fps = state.frame_rate_fps, recording = state.profiler_recording,
+                                acquire_ms = acquire.as_secs_f32() * 1000.0, fps = state.frame_timing.fps, recording = state.frame_timing.profiler_recording,
                                 visible = dock_host::panel_visible(state, "profiler"), gpu_tab = state.tools.gpu_profiler.gpu_tab,
                                 profiler_page, profiler_compact_timeline = state.tools.gpu_profiler.compact_timeline,
                                 primary_presented, floating_present_count, "editor present");
@@ -952,7 +952,7 @@ fn run_editor(args: &[std::ffi::OsString]) -> me_project::Result<()> {
         err
     })?;
     state.bind_native_chat_history();
-    state.script_debug.enable_native_controls();
+    state.code.debugger.enable_native_controls();
     let mut app = build_editor_app(false);
     preview_lighting::restore(&mut state, &mut app);
     if let Err(error) = state.mixer.sync(&mut app) { state.log("WARN", error); }

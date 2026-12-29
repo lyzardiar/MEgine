@@ -20,9 +20,6 @@ pub use crate::theme_ext::{
     OpenMenu, PreviewMode, SettingsCategory, ViewportTab, UNITY_LAYERS, UNITY_TAGS,
 };
 use crate::tool_state::ToolWindowState;
-use me_agent::{
-    AgentKernel, AgentOrchestrator, AgentSandboxConfig,
-};
 use me_base::{AssetGuid, Vec3};
 use me_ecs::{Entity, LocalTransform};
 use me_render::{DebugViewMode, GizmoAxis, GizmoMode, MeshMetadata};
@@ -92,8 +89,6 @@ pub struct EditorState {
     pub(crate) font_watcher: crate::font_watcher::Watcher,
     pub(crate) font_ui: crate::inspector_font_ui::FontUi,
     pub(crate) localization_authoring: crate::localization_actions::Authoring,
-    pub(crate) script_debug: crate::script_debug_ui::ScriptDebugUiState,
-    pub(crate) script_reload: crate::script_hot_reload::ScriptReloadEditorState,
     pub(crate) script_ui: crate::inspector_panel::script_ui::ScriptUiState,
     pub dock: DockWorkspace,
     pub(crate) native_docks: crate::native_dock::Layout,
@@ -329,7 +324,6 @@ pub struct EditorState {
     pub asset_search: String,
     pub project_search: String,
     pub console_search: String,
-    pub agent_draft: String,
     pub ime_preedit: String,
 
     pub collapsed_nodes: HashSet<u64>,
@@ -386,9 +380,7 @@ pub struct EditorState {
     pub console_show_timestamp: bool,
     pub(crate) console_page_rows: Cell<usize>,
     pub console_collapse: bool,
-    pub console_clear_on_play: bool,
-    pub(crate) console_clear_on_build: bool,
-    pub(crate) console_clear_on_reload: bool,
+    pub(crate) console_auto_clear: crate::console_panel::auto_clear::Preferences,
     console_log_count: u64,
     pub console_error_pause: bool,
     // log() has no App. Complete world-side cancellation at the diagnostics boundary.
@@ -396,10 +388,7 @@ pub struct EditorState {
     pub(crate) console_lookup: Option<crate::console_panel::Lookup>,
     pub console_selected: Option<usize>,
     pub console_logs: VecDeque<ConsoleEntry>,
-    pub frame_ms_history: VecDeque<f32>,
-    pub profiler_recording: bool,
-    pub(crate) profiler_start_pending: bool,
-    pub profiler_target_fps: f32,
+    pub(crate) frame_timing: frame_timing::FrameTiming,
     pub tools: ToolWindowState,
     pub(crate) preview_lighting: crate::preview_lighting::History,
     pub(crate) scene_environment_hdr: crate::scene_ops::EnvironmentHdr,
@@ -419,18 +408,9 @@ pub struct EditorState {
     pub build_dev: bool,
     started_at: Instant,
 
-    pub agent: AgentOrchestrator,
-    pub(crate) agent_ui: agent::AgentUi,
+    pub(crate) agent: agent::AgentState,
     pub(crate) code: crate::code_editor::Workspace,
-    pub agent_kernel: AgentKernel,
-    pub show_sessions_drawer: bool,
     pub status_message: String,
-    pub last_frame_ms: f32,
-    pub render_cpu_ms: f32,
-    pub frame_rate_fps: f32,
-    frame_rate_window: frame_timing::FrameRateWindow,
-    primary_fps_stale: bool,
-    frame_status_label: std::cell::RefCell<frame_timing::StatusLabel>,
 }
 
 impl Default for EditorState {
@@ -466,7 +446,7 @@ impl EditorState {
 
     fn for_project_inner(root: PathBuf, assets_root: PathBuf, windowed: bool) -> Self {
         let snap_increment = snap_step::load(&root);
-        let console_clears = crate::console_panel::auto_clear::Preferences::load(&root);
+        let console_auto_clear = crate::console_panel::auto_clear::Preferences::load(&root);
         let project_bookmarks = crate::project_panel::favorites::Bookmarks::load(&root);
         let (project_two_column, project_zoom) = crate::project_panel::split::load_view(&root);
         let (dock, layout, game) = match game_layout::load(&root) {
@@ -689,8 +669,6 @@ impl EditorState {
             hier_scroll: 0.0,
             assets_scroll: 0.0,
             project_scroll: 0.0,
-            script_debug: Default::default(),
-            script_reload: Default::default(),
             script_ui: Default::default(),
             console_scroll: 0.0,
             insp_scroll: 0.0,
@@ -709,7 +687,6 @@ impl EditorState {
             asset_search: String::new(),
             project_search: String::new(),
             console_search: String::new(),
-            agent_draft: String::new(),
             ime_preedit: String::new(),
             collapsed_nodes: HashSet::new(),
             hidden_entities: HashSet::new(),
@@ -764,19 +741,14 @@ impl EditorState {
             console_show_timestamp: true,
             console_page_rows: Cell::new(1),
             console_collapse: false,
-            console_clear_on_play: console_clears.play,
-            console_clear_on_build: console_clears.build,
-            console_clear_on_reload: console_clears.reload,
+            console_auto_clear,
             console_log_count: 0,
             console_error_pause: false,
             console_pause_pending: false,
             console_lookup: None,
             console_selected: None,
             console_logs: VecDeque::with_capacity(256),
-            frame_ms_history: VecDeque::with_capacity(64),
-            profiler_recording: true,
-            profiler_start_pending: false,
-            profiler_target_fps: 60.0,
+            frame_timing: Default::default(),
             tools: ToolWindowState::default(),
             preview_lighting: Default::default(),
             scene_environment_hdr: Default::default(),
@@ -795,22 +767,9 @@ impl EditorState {
             build_target: BuildTarget::default(),
             build_dev: true,
             started_at: Instant::now(),
-            agent: {
-                let mut agent = AgentOrchestrator::new();
-                agent.sessions.active_mut().mode = me_agent::AgentMode::Ask;
-                agent
-            },
-            agent_ui: Default::default(),
+            agent: Default::default(),
             code: Default::default(),
-            agent_kernel: AgentKernel::new(AgentSandboxConfig::default()),
-            show_sessions_drawer: false,
             status_message: "Ready".into(),
-            last_frame_ms: 0.0,
-            render_cpu_ms: 0.0,
-            frame_rate_fps: 0.0,
-            frame_rate_window: Default::default(),
-            primary_fps_stale: false,
-            frame_status_label: Default::default(),
         };
         if let Some(game) = game { game.install(&mut s); }
         let root_dir = s.assets_root.clone();

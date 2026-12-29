@@ -53,7 +53,7 @@ fn profiler_cpu_details_separate_history_from_editor_fps() {
     }
     check(&state, 880.0, "Frame #5 · 8.00 ms · Editor 32 FPS");
     assert!(command("ProfRecordBtn", &mut state));
-    assert!(!state.profiler_recording);
+    assert!(!state.frame_timing.profiler_recording);
     check(&state, 880.0, "Paused #5 · 8.00 ms · Editor 32 FPS");
 
     assert!(command("ProfCpuBar_4", &mut state));
@@ -64,7 +64,7 @@ fn profiler_cpu_details_separate_history_from_editor_fps() {
     check(&state, 880.0, "No frame · Editor 32 FPS");
 
     assert!(command("ProfCurrentBtn", &mut state));
-    assert!(state.profiler_recording && state.tools.prof_selected_frame_no.is_none());
+    assert!(state.frame_timing.profiler_recording && state.tools.prof_selected_frame_no.is_none());
     check(&state, 880.0, "Frame #5 · 8.00 ms · Editor 32 FPS");
 }
 

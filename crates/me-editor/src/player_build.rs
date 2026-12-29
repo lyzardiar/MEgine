@@ -370,7 +370,7 @@ pub(crate) fn start(state: &mut EditorState) {
     let project = request.project.clone();
     let target = request.target;
     let (sender, started) = mpsc::channel();
-    let clear_before = state.console_clear_on_build.then(|| state.console_checkpoint());
+    let clear_before = state.console_auto_clear.build.then(|| state.console_checkpoint());
     let label = format!("Preparing {} build from the saved scenes…", request.target.cli_name());
     match thread::Builder::new().name("player-build".into()).spawn(move || request.run(sender)) {
         Ok(worker) => {

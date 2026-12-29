@@ -56,7 +56,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     tree.add_child(parent, section);
 
     let editable = edit_allowed(state, base);
-    let read_only_session = state.is_playing || state.is_paused || state.script_debug.paused.is_some();
+    let read_only_session = state.is_playing || state.is_paused || state.code.debugger.paused.is_some();
     let Some(stack) = stack else {
         let can_add = add_allowed(state, app, base);
         let add = button(tree, state, ADD, "Add Camera Stack 2D", Some(ic::PLUS), width, can_add);
@@ -125,7 +125,7 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
 }
 
 fn readonly(tree: &mut UiTree, section: UiNodeId, state: &EditorState, width: f32) {
-    let paused = state.is_paused || state.script_debug.paused.is_some();
+    let paused = state.is_paused || state.code.debugger.paused.is_some();
     status(tree, section, "CameraStack2D_ReadOnly", if paused { "Read only · Paused" } else { "Read only · Play" }, ic::LOCK, pk::MUTED, width);
 }
 

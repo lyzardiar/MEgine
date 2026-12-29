@@ -14,7 +14,7 @@ fn fixture() -> EditorState {
     for no in 1..=14 {
         state.tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(4.0), Default::default()));
     }
-    state.profiler_recording = true;
+    state.frame_timing.profiler_recording = true;
     state.tools.gpu_profiler.mode = Mode::Hardware;
     state
 }
@@ -185,7 +185,7 @@ fn profiler_keyboard_uses_the_visible_focus_after_resize() {
     let r = rect_for(&tree, hidden);
     assert!(press(&tree, [r.x + r.width * 0.5, r.y + r.height * 0.5], hidden, &mut state, &mut app));
     assert_eq!(state.tools.gpu_profiler.focus, hidden);
-    let budget = state.profiler_target_fps;
+    let budget = state.frame_timing.profiler_target_fps;
 
     let tree = layout(&state, &app, 480.0);
     assert!(find_named_rect(&tree, hidden).is_none());
@@ -194,7 +194,7 @@ fn profiler_keyboard_uses_the_visible_focus_after_resize() {
     assert_eq!(active.style.border_color, pk::PINK);
     assert!(key(KeyCode::Enter, &mut state, &mut app, false));
     assert_eq!(state.tools.gpu_profiler.focus, "ProfDetailTab_Cpu");
-    assert_eq!(state.profiler_target_fps, budget);
+    assert_eq!(state.frame_timing.profiler_target_fps, budget);
 
     state.tools.gpu_profiler.focus = hidden.into();
     let mut short = UiTree::new();
@@ -203,15 +203,15 @@ fn profiler_keyboard_uses_the_visible_focus_after_resize() {
     short.compute_layout(260.0, 120.0);
     assert!(focused_node(&short, &state).is_none());
     assert!(!key(KeyCode::Enter, &mut state, &mut app, false));
-    assert_eq!(state.profiler_target_fps, budget);
+    assert_eq!(state.frame_timing.profiler_target_fps, budget);
     assert!(key(KeyCode::Space, &mut state, &mut app, false));
-    assert!(!state.profiler_recording);
+    assert!(!state.frame_timing.profiler_recording);
 
     state.tools.gpu_profiler.focus.clear();
     let tree = layout(&state, &app, 480.0);
     assert!(focused_node(&tree, &state).is_none());
     assert!(key(KeyCode::Space, &mut state, &mut app, false));
-    assert!(state.profiler_recording);
+    assert!(state.frame_timing.profiler_recording);
 }
 
 mod cpu_scope;
@@ -292,13 +292,13 @@ fn profiler_cpu_records_only_observed_stages_and_clear_leaves_no_sample() {
     assert!(state.tools.prof_frames.is_empty());
     assert!(state.tools.gpu_profiler.frames.is_empty());
     assert!(state.tools.prof_selected_frame_no.is_none());
-    assert!(!state.profiler_recording);
+    assert!(!state.frame_timing.profiler_recording);
     assert!(!state.tools.gpu_profiler.complete(epoch, 22, Frame::Ready(ready())));
     let tree = layout(&state, &app, 880.0);
     rect_for(&tree, "ProfCpuEmpty");
     assert!(find_named_rect(&tree, "ProfScope_Redraw").is_none());
     assert!(command("ProfCurrentBtn", &mut state));
-    assert!(state.profiler_recording);
+    assert!(state.frame_timing.profiler_recording);
 }
 
 #[test]
@@ -416,7 +416,7 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
     state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(ready()));
     assert!(key(KeyCode::KeyG, &mut state, &mut app, false));
     assert!(command("ProfNextFrameBtn", &mut state));
-    assert!(state.profiler_recording && state.tools.prof_selected_frame_no.is_none());
+    assert!(state.frame_timing.profiler_recording && state.tools.prof_selected_frame_no.is_none());
     let tree = layout(&state, &app, 880.0);
     for id in ["ProfRecordBtn", "ProfPrevFrameBtn", "ProfNextFrameBtn", "ProfCurrentBtn", "ProfClearBtn",
         "ProfTargetViewportBtn", "ProfInspectFrameDbgBtn", "ProfMod_Gpu", "ProfGpuSort_Calls", "ProfGpuSort_Share", "ProfGpuSort_Ms",
@@ -439,11 +439,11 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
     assert_eq!(state.tools.gpu_profiler.focus, "ProfTargetViewportBtn");
     assert!(key(KeyCode::ArrowLeft, &mut state, &mut app, true));
     assert_eq!(state.tools.prof_selected_frame_no, Some(4));
-    assert!(!state.profiler_recording);
+    assert!(!state.frame_timing.profiler_recording);
     assert!(key(KeyCode::ArrowRight, &mut state, &mut app, false));
     assert_eq!(state.tools.prof_selected_frame_no, Some(5));
     assert!(key(KeyCode::Escape, &mut state, &mut app, false));
-    assert!(state.profiler_recording);
+    assert!(state.frame_timing.profiler_recording);
     assert!(key(KeyCode::KeyC, &mut state, &mut app, false));
     let tree = layout(&state, &app, 880.0);
     hit(&tree, "ProfScope_Redraw", 20.0);
@@ -453,7 +453,7 @@ fn gpu_profiler_narrow_dock_hit_testing_and_keyboard() {
     controls.handle_mouse_button(winit::event::MouseButton::Left, winit::event::ElementState::Pressed, &tree, &mut state, &mut app, None);
     assert_eq!(state.focus_panel, FocusPanel::Profiler);
     controls.route_key(crate::keyboard::EditorKeyInput { code: Some(KeyCode::Space), pressed: true, repeat: false, text: None }, &mut state, &mut app, None);
-    assert!(!state.profiler_recording);
+    assert!(!state.frame_timing.profiler_recording);
     let tree = layout(&state, &app, 420.0);
     assert!(rect_for(&tree, "ProfMod_Gpu").width >= 20.0);
     println!("GPU-UE-10 880x640/180: lanes 26+26, header 20, data 46, two 22 px rows; centers, scrolling, Esc and step verified");
@@ -470,7 +470,7 @@ fn gpu_profiler_native_escape_closes_popups_before_resuming_frozen_history() {
     state.open_dock_panel("profiler", "Profiler", &["project"]);
     state.tools.gpu_profiler.record(14, Target::Game, Frame::Ready(ready()));
     assert!(command("ProfGpuBar_14", &mut state));
-    assert!(!state.profiler_recording);
+    assert!(!state.frame_timing.profiler_recording);
 
     let escape = |controls: &mut EditorInputController, state: &mut EditorState, app: &mut me_app::App| {
         for (pressed, repeat) in [(true, false), (true, true), (false, false)] {
@@ -495,14 +495,14 @@ fn gpu_profiler_native_escape_closes_popups_before_resuming_frozen_history() {
         assert_eq!(state.tools.gpu_profiler.focus, opener);
         assert_eq!(state.focus_panel, FocusPanel::Profiler);
         assert_eq!(state.tools.prof_selected_frame_no, Some(14));
-        assert!(!state.profiler_recording);
+        assert!(!state.frame_timing.profiler_recording);
         let tree = layout(&state, &app, 880.0);
         assert!(find_named_rect(&tree, "ProfPopupBackdrop").is_none());
         hit(&tree, "ProfClearBtn", 20.0);
     }
 
     escape(&mut controls, &mut state, &mut app);
-    assert!(state.profiler_recording);
+    assert!(state.frame_timing.profiler_recording);
     assert_eq!(state.tools.prof_selected_frame_no, None);
     assert_eq!(state.tools.gpu_profiler.focus, "ProfCurrentBtn");
 }

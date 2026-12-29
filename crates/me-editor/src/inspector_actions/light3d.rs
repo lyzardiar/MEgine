@@ -121,7 +121,7 @@ pub(super) fn set_spot(state: &mut EditorState, app: &mut App, entity: Entity, l
 }
 
 fn editable(state: &EditorState, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !state.locked_entities.contains(&entity.to_bits())
 }
 

@@ -49,7 +49,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     let gap = if narrow || single_pane && w < 434.0 { 2.0 } else { 4.0 };
     let bar = kit::row(tree, "ProfilerBar", BAR_H, gap, [4.0, 4.0]);
     tree.set_style(bar, UiStyle { fill_color: pk::SUB_BAR, ..tree.get(bar).unwrap().style });
-    let fps = state.profiler_target_fps.max(1.0);
+    let fps = state.frame_timing.profiler_target_fps.max(1.0);
     let budget_ms = 1000.0 / fps;
     if narrow { narrow_toolbar(tree, bar, state, w, single_pane); }
     else { toolbar(tree, bar, state, compact, single_pane); }
@@ -58,7 +58,7 @@ pub fn build_profiler_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
     }
     if w >= 650.0 {
         let status = gpu_ui::status(state, sample);
-        let tint = if selected.is_some() { pk::WARN } else if state.profiler_recording { pk::OK } else { pk::MUTED };
+        let tint = if selected.is_some() { pk::WARN } else if state.frame_timing.profiler_recording { pk::OK } else { pk::MUTED };
         let badge = kit::text_grow(tree, "ProfilerBar::status", &status, 10.0, tint, FontKind::Mono);
         tree.set_style(badge, UiStyle { ellipsis: true, text_align: TextAlign::Right, ..tree.get(badge).unwrap().style });
         tree.add_child(bar, badge);
@@ -113,7 +113,7 @@ fn toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, compact: bool,
         let node = kit::vsep(tree, id, 16.0);
         tree.add_child(bar, node);
     };
-    gpu_ui::button(tree, bar, state, "ProfRecordBtn", if state.profiler_recording { "● Record" } else { "Paused" }, 58.0, 22.0, state.profiler_recording);
+    gpu_ui::button(tree, bar, state, "ProfRecordBtn", if state.frame_timing.profiler_recording { "● Record" } else { "Paused" }, 58.0, 22.0, state.frame_timing.profiler_recording);
     sep(tree, "ProfilerBar::s1");
     for (id, title, width, active) in [("ProfPrevFrameBtn", "◄", 22.0, false), ("ProfNextFrameBtn", "►", 22.0, false), ("ProfCurrentBtn", "Current", 51.0, state.tools.prof_selected_frame_no.is_some())] {
         gpu_ui::button(tree, bar, state, id, title, width, 22.0, active);
@@ -139,7 +139,7 @@ fn narrow_toolbar(tree: &mut UiTree, bar: UiNodeId, state: &EditorState, width: 
         tree.add_child(bar, node);
         room -= 24.0;
     };
-    let recording = state.profiler_recording;
+    let recording = state.frame_timing.profiler_recording;
     icon("ProfRecordBtn", if recording { "Pause recording" } else { "Record" }, if recording { ic::PAUSE } else { ic::CIRCLE }, recording, if recording { pk::ERR } else { pk::TEXT });
     if single_pane {
         let chart = state.tools.gpu_profiler.compact_timeline;

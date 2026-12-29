@@ -146,7 +146,7 @@ fn target<'a>(state: &'a EditorState, app: &App, view: UiRect) -> Result<(Target
 }
 
 fn view_hit(tree: &UiTree, cursor: [f32; 2], state: &EditorState) -> Option<UiRect> {
-    if state.active_modal != ActiveModal::None || state.open_menu != OpenMenu::None || state.tools.frame_dbg.frozen(0) || state.game_capture_owned() || state.script_debug.paused.is_some() { return None; }
+    if state.active_modal != ActiveModal::None || state.open_menu != OpenMenu::None || state.tools.frame_dbg.frozen(0) || state.game_capture_owned() || state.code.debugger.paused.is_some() { return None; }
     let hit = tree.hit_test(cursor[0], cursor[1])?;
     let (name, _) = resolve_hit(tree, hit)?;
     let scene = name == "scene_view" || scene::handle_id(&name).is_some() || name.starts_with("P2Handle_");

@@ -42,7 +42,7 @@ impl EditorState {
 
     /// Returns true only when the temporary view choice changed. The selected group is the only write target.
     pub(crate) fn set_lod_scene_preview(&mut self, app: &me_app::App, group: Entity, mode: LodScenePreviewMode) -> bool {
-        if self.is_playing || self.is_paused || self.script_debug.paused.is_some() || self.scene_is_2d
+        if self.is_playing || self.is_paused || self.code.debugger.paused.is_some() || self.scene_is_2d
             || self.selected != Some(group) || self.locked_entities.contains(&group.to_bits()) { return false; }
         let Some(component) = app.world.get::<LodGroup>(group) else { return false; };
         let preview = match mode {
@@ -88,7 +88,7 @@ impl EditorState {
     }
 
     pub(crate) fn lod_preview_override(&self) -> Option<LodScenePreviewOverride> {
-        if self.scene_is_2d || self.script_debug.paused.is_some()
+        if self.scene_is_2d || self.code.debugger.paused.is_some()
             || self.selected.is_some_and(|owner| self.locked_entities.contains(&owner.to_bits())) { return None; }
         self.lod_views.preview.filter(|preview| !self.is_playing && !self.is_paused && self.selected == Some(match *preview {
             LodScenePreviewOverride::Level { group, .. } | LodScenePreviewOverride::Cull { group } => group,

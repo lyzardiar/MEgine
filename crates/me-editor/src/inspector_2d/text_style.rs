@@ -23,7 +23,7 @@ fn line_owner(id: &str) -> Option<u64> {
 }
 
 fn can_decorate(state: &EditorState, world: &World, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !crate::inspector_2d_actions::object_locked(state, world, entity) && world.get::<me_scene::TransientSceneEntity>(entity).is_none()
 }
 

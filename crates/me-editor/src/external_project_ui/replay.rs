@@ -241,7 +241,7 @@ fn scene_leave_native_picker_waits_for_save_cancel_or_explicit_discard() -> Resu
     assert!(me_project::same_directory(&next.state.project_root, &destination));
     assert_eq!(next.state.active_scene_path, Some(destination.join(NATIVE_PICKER_SCENE)));
     assert!(next.state.asset_index.iter().any(|entry| entry.path.ends_with(NATIVE_PICKER_SCENE)));
-    assert!(next.state.profiler_recording && !next.state.profiler_start_pending);
+    assert!(next.state.frame_timing.profiler_recording && !next.state.frame_timing.profiler_start_pending);
     Ok(())
 }
 
@@ -282,14 +282,14 @@ fn native_picker_starts_profiler_on_first_drawable_panel() -> Result<(), String>
     let mut state = EditorState::for_project(root.to_path_buf(), root.join("assets"));
     let mut next = native::prepare(&mut state, &destination, false).ok_or("native project switch could not be prepared")?;
     assert!(!crate::dock_host::panel_visible(&next.state, "profiler"));
-    assert!(!next.state.profiler_recording && next.state.profiler_start_pending);
+    assert!(!next.state.frame_timing.profiler_recording && next.state.frame_timing.profiler_start_pending);
     next.state.start_pending_profiler(false);
-    assert!(!next.state.profiler_recording && next.state.profiler_start_pending);
+    assert!(!next.state.frame_timing.profiler_recording && next.state.frame_timing.profiler_start_pending);
     next.state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
     let drawable = crate::dock_host::panel_visible_on(&next.state, "profiler", true, |_| false);
     assert!(drawable);
     next.state.start_pending_profiler(drawable);
-    assert!(next.state.profiler_recording && !next.state.profiler_start_pending);
+    assert!(next.state.frame_timing.profiler_recording && !next.state.frame_timing.profiler_start_pending);
     Ok(())
 }
 

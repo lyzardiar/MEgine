@@ -32,7 +32,7 @@ fn local_xy(world: &World, entity: Entity) -> Option<[f32; 2]> {
 }
 
 fn editable(state: &EditorState, world: &World, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !object_locked(state, world, entity)
 }
 

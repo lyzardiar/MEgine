@@ -51,7 +51,7 @@ fn open(project: &Path) -> (EditorState, App) {
     state.open_project_assets_dir(project.join("assets"));
     state.apply_layout(EditorLayout::TwoByThree);
     state.game_maximize_on_play = false;
-    state.console_clear_on_play = true;
+    state.console_auto_clear.play = true;
     let mut app = crate::build_editor_app(true);
     state.open_scene_document(Path::new(SCENE), &mut app).expect("open debugger scene");
     state.select_by_name(&mut app, "DebugActor");
@@ -61,7 +61,7 @@ fn open(project: &Path) -> (EditorState, App) {
 fn verify(output: &Path, project: &Path) {
     let (mut state, mut app) = open(project);
     let port = checks::launch(&mut state, project);
-    let hit = state.script_debug.last_hit().unwrap();
+    let hit = state.code.debugger.last_hit().unwrap();
     let paused = Arc::new(AtomicBool::new(false));
     let can_stop = Arc::new(AtomicBool::new(false));
     let (ready, received) = mpsc::channel();
@@ -114,7 +114,7 @@ fn verify(output: &Path, project: &Path) {
     });
 
     assert!(received.recv_timeout(DEADLINE).is_ok());
-    assert_eq!(state.script_debug.phase(false), ui::SessionPhase::AttachedEdit);
+    assert_eq!(state.code.debugger.phase(false), ui::SessionPhase::AttachedEdit);
     state.enter_play_mode(&mut app);
     let mut shell = crate::build_editor_shell_app(true);
     state.game_input.captured = true;
@@ -156,7 +156,7 @@ fn verify(output: &Path, project: &Path) {
     assert_frame(&mut app, 0);
 
     assert!(latency_ready.recv_timeout(DEADLINE).is_ok());
-    let bridge_timings = state.script_debug.measure_bridge_latency().unwrap();
+    let bridge_timings = state.code.debugger.measure_bridge_latency().unwrap();
     state.enter_play_mode(&mut app);
     for _ in 0..21 { tick(&mut state, &mut app, |_, _| None); }
     let samples = driver.join().expect("DAP verification client");

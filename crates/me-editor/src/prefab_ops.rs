@@ -43,14 +43,14 @@ pub(super) fn resolved(node: &PrefabInstanceNode) -> bool {
 }
 
 pub(crate) fn revertible(state: &EditorState, entity: Entity, node: &PrefabInstanceNode) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
         && !state.locked_entities.contains(&node.instance_root.to_bits())
         && !state.locked_entities.contains(&entity.to_bits())
 }
 
 fn source_revertible(state: &EditorState, node: &PrefabInstanceNode) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && resolved(node) && apply::pending_reason(state, node).is_none() && !apply::writing(state)
 }
 
@@ -69,12 +69,12 @@ pub(crate) fn can_revert_instance(state: &EditorState, app: &App, node: &PrefabI
 
 pub(crate) fn can_unpack(state: &EditorState, app: &App, node: &PrefabInstanceNode) -> bool {
     // A missing or invalid source must remain recoverable by unpacking its stored scene members.
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !apply::writing(state) && locked_members(state, app, node.instance_root).next().is_none()
 }
 
 pub(crate) fn instance_editable(state: &EditorState, app: &App, root: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !apply::writing(state) && locked_members(state, app, root).next().is_none()
 }
 

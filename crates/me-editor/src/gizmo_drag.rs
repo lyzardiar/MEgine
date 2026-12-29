@@ -140,7 +140,7 @@ pub(crate) fn visible_owner(state: &EditorState, app: &App, entity: Entity) -> b
 
 pub(crate) fn handles_visible(state: &EditorState, app: &App, entity: Entity) -> bool {
     visible_owner(state, app, entity) && state.gizmo_mode != GizmoMode::View && !state.rect_tool && state.tile_brush.mode().is_none()
-        && (!state.multi_selected() || !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && (!state.scene_is_2d || state.gizmo_mode == GizmoMode::Translate))
+        && (!state.multi_selected() || !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none() && (!state.scene_is_2d || state.gizmo_mode == GizmoMode::Translate))
         && !state.tools.frame_dbg.frozen(0)
         && !crate::inspector_components::physics_3d::joint_tool::tool_active(state)
         && !crate::polygon_vertices::is_editing(state, app, entity)
@@ -490,7 +490,7 @@ impl crate::controls::EditorInputController {
         let Some(ActiveDrag::Gizmo(drag)) = self.active_drag.as_mut() else { return false; };
         if !drag.current_target(state, app) {
             self.finish_gizmo_drag(state, app, false);
-        } else if state.script_debug.paused.is_none() && drag.batch.is_some() {
+        } else if state.code.debugger.paused.is_none() && drag.batch.is_some() {
             if let Some(delta) = translate_delta(drag, self.cursor_px, self.modifiers.control_key(), state)
                 && let Some(batch) = drag.batch.as_mut()
                 && !batch.preview(&mut app.world, delta)
@@ -498,7 +498,7 @@ impl crate::controls::EditorInputController {
                 self.finish_gizmo_drag(state, app, false);
                 state.status_message = "The selection cannot represent that move in its parent coordinate spaces.".into();
             }
-        } else if state.script_debug.paused.is_none() {
+        } else if state.code.debugger.paused.is_none() {
             apply_gizmo_drag(drag, self.cursor_px, self.modifiers.control_key(), state, app);
             if let Some(live) = app.world.get::<LocalTransform>(drag.owner) { drag.preview = *live; }
         }
@@ -525,7 +525,7 @@ impl crate::controls::EditorInputController {
         if !matches!(self.active_drag, Some(ActiveDrag::Gizmo(_))) { return; }
         let Some(ActiveDrag::Gizmo(drag)) = self.active_drag.take() else { return; };
         let same_mode = drag.started_in_play == state.is_playing;
-        let valid = drag.current_target(state, app) && state.script_debug.paused.is_none();
+        let valid = drag.current_target(state, app) && state.code.debugger.paused.is_none();
         let (owner, initial, preview) = (drag.owner, drag.initial, drag.preview);
         state.hovered_gizmo_axis = None;
         if let Some(batch) = drag.batch {

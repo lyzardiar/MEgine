@@ -95,15 +95,15 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
         use crate::state::input_actions_editor::{Surface, build};
         return build(tree, app, state, Surface::Inspector, w, h);
     }
-    if state.script_debug.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
+    if state.code.debugger.paused.is_none() && crate::inspector_skin2d::swap::asset_selected(state) && let Some(path) = &state.selected_asset
         && let Some(body) = crate::inspector_skin2d::swap::asset(tree, state, path, w, h) { return body; }
-    if state.script_debug.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
+    if state.code.debugger.paused.is_none() && crate::inspector_skin2d::selected(state) && let Some(path) = &state.selected_asset {
         return crate::inspector_skin2d::asset(tree, state, path, w, h);
     }
-    if state.script_debug.paused.is_none() && crate::inspector_panel::tile_inspector_actions::is_selected(state) && let Some(path) = &state.selected_asset {
+    if state.code.debugger.paused.is_none() && crate::inspector_panel::tile_inspector_actions::is_selected(state) && let Some(path) = &state.selected_asset {
         return crate::inspector_panel::tile_inspector_ui::build(tree, state, path, w, h);
     }
-    if state.script_debug.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
+    if state.code.debugger.paused.is_none() && crate::rule_tile_actions::is_selected(state) && let Some(path) = &state.selected_asset {
         return crate::rule_tile_ui::build(tree, state, path, w, h);
     }
     if crate::rule_tile_variant::is_selected(state) && let Some(path) = &state.selected_asset {
@@ -160,7 +160,7 @@ pub fn build_inspector(tree: &mut UiTree, app: &App, state: &EditorState, w: f32
 
     let lock_h = crate::script_debug_ui::inspector_lock(tree, outer, state, w);
     let mut room = h - lock_h;
-    if sel.is_some() && state.is_playing && state.script_debug.paused.is_none() {
+    if sel.is_some() && state.is_playing && state.code.debugger.paused.is_none() {
         let preview_header = mesh_comp.map_or(0.0, |_| PreviewDrawerLayout::new(state, w, 0.0, false).height());
         room -= play_notice(tree, outer, state, w, room - preview_header);
     }

@@ -233,7 +233,7 @@ impl Probe {
         use crate::tool_state::{CpuStage, CpuStageTimer, ProfilerCounters};
 
         let start = Instant::now();
-        let mut cpu_profile = self.state.profiler_recording.then(|| CpuStageTimer::new(start));
+        let mut cpu_profile = self.state.frame_timing.profiler_recording.then(|| CpuStageTimer::new(start));
         self.app.tick_edit_only();
         if let Some(profile) = &mut cpu_profile { profile.finish_stage(CpuStage::Update, Instant::now()); }
         let tree = self.tree();

@@ -133,7 +133,7 @@ impl EditorState {
         crate::inspector_panel::prefab::apply::blur(self);
         crate::inspector_components::physics_3d::joint_tool::cancel(self, app);
         if self.is_playing || audio::importer::guard(self, audio::importer::Deferred::Play) { return 0.0; }
-        if self.console_clear_on_play { self.clear_console(); }
+        if self.console_auto_clear.play { self.clear_console(); }
         if let Err(error) = me_project::creator_scripts::compile_if_enabled(&self.project_root) {
             self.log("ERR", error.to_string());
             return 0.0;
@@ -229,7 +229,7 @@ impl EditorState {
                 None
             }
         };
-        let scripts = self.script_debug.configure(me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost));
+        let scripts = self.code.debugger.configure(me_script::ScriptSessionOptions::editor(&self.project_root, script_entry).with_adapter(me_scene::SceneScriptHost));
         if let Ok(project) = project {
             crate::play_scene_switch::begin(self, &mut app.world, &project, &scripts);
         }
@@ -255,7 +255,7 @@ impl EditorState {
         app.world.insert_resource(self.particle_pause_2d.clone());
         if let Err(error) = self.game_input.actions.start(app, &self.project_root) { self.log("WARN", error); }
         self.input_actions.sync_runtime(app);
-        self.script_debug.play_changed(true);
+        self.code.debugger.play_changed(true);
         crate::inspector_virtual_list_actions::hide_play_templates(&mut app.world);
         self.prepare_startup_game_layout(app);
         me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
@@ -270,7 +270,7 @@ impl EditorState {
                 false
             }
         };
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) {
+        if self.code.debugger.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) {
             me_vfx::reset_particle_simulation_2d(&mut app.world);
             me_vfx::reset_particle_simulation_3d(&mut app.world);
             return 0.0;
@@ -281,7 +281,7 @@ impl EditorState {
         crate::inspector_anim2d::blend::reset(self);
         crate::timeline_2d_actions::begin_play(self, app);
         if script_ready && let Err(error) = run(self, app, PlayStartup::AnimationEvents) { self.log("ERR", error.to_string()); }
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) {
+        if self.code.debugger.action == Some(crate::script_debug_ui::DebugAction::Stop) || app.world.get_non_send::<me_script::ScriptHost>().is_some_and(me_script::ScriptHost::debugger_stopped) {
             me_vfx::reset_particle_simulation_2d(&mut app.world);
             me_vfx::reset_particle_simulation_3d(&mut app.world);
             return 0.0;
@@ -339,7 +339,7 @@ impl EditorState {
     }
 
     pub fn step_play_frame(&mut self, app: &mut App) {
-        if self.script_debug.queue_play_request(crate::script_debug_ui::PlayRequest::Step) { return; }
+        if self.code.debugger.queue_play_request(crate::script_debug_ui::PlayRequest::Step) { return; }
         self.step_play_frame_with(app, |_, app| app.tick_fixed_once());
     }
 
@@ -357,7 +357,7 @@ impl EditorState {
         audio::lifecycle(app, Lifecycle::BeforeStep);
         tick(self, app);
         audio::lifecycle(app, Lifecycle::AfterStep);
-        if self.script_debug.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }
+        if self.code.debugger.action == Some(crate::script_debug_ui::DebugAction::Stop) { return; }
         crate::script_ui::consume_diagnostics(self, app);
         self.play_step_count += 1;
         crate::inspector_skin2d::swap::observe(self, app);
@@ -368,7 +368,7 @@ impl EditorState {
         crate::inspector_2d::adaptive::cancel(self);
         crate::canvas_layout_actions::aspect::cancel_ratio(self);
         if crate::canvas_layout_actions::aspect::picked(self) { self.close_menus(); }
-        self.script_reload.stop();
+        self.code.hot_reload.stop();
         crate::inspector_canvas_control_actions::cancel_range_previews(self, app);
         crate::lighting_2d_input::finish(self, app, false);
         self.sprite_normal_preview.drag = None;
@@ -430,7 +430,7 @@ impl EditorState {
         self.is_playing = false;
         crate::localization_preview::install(self, &mut app.world);
         self.tile_preview_clock.hold();
-        self.script_debug.play_changed(false);
+        self.code.debugger.play_changed(false);
         self.set_play_paused(false);
         app.world.remove_resource::<me_vfx::ParticlePause2D>();
         self.play_clock = None;

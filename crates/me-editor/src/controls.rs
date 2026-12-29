@@ -226,7 +226,7 @@ impl EditorInputController {
         }
         if self.move_gizmo_to_cursor(state, app) { return; }
         if let Some(ActiveDrag::ScrubTransform(drag)) = self.active_drag.as_mut() {
-            if state.script_debug.paused.is_some() || !drag.preview(state, app, x) {
+            if state.code.debugger.paused.is_some() || !drag.preview(state, app, x) {
                 self.finish_transform_scrub(state, app, false);
             }
             return;
@@ -239,7 +239,7 @@ impl EditorInputController {
         if crate::state::audio::overlay::gizmos::motion(state, app, tree, self.cursor_px, self.modifiers.shift_key()) { return; }
         if self.move_particle_input(tree, state) { return; }
         if self.move_weight_brush(tree, state, app) { return; }
-        if state.script_debug.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
+        if state.code.debugger.paused.is_some() || self.motion_polygon_vertices(tree, state, app) { return; }
         if crate::inspector_panel::line_renderer_2d::scene::motion(state, app, tree, self.cursor_px,
             self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key(), self.modifiers.shift_key()) { return; }
         if crate::nav_actions::scrub_motion(state, x, self.modifiers.shift_key()) || crate::inspector_panel::trail::motion(state, x) || crate::inspector_image_fill::gradient::motion(state, x) { return; }

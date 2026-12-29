@@ -187,7 +187,7 @@ impl EditorState {
                 .get::<me_scene::SceneName>(e)
                 .map(|n| n.0.clone())
                 .unwrap_or_else(|| format!("Entity#{}", e.index()));
-            self.agent.sessions.active_mut().attach(me_agent::ContextAttachment::Entity {
+            self.agent.orchestrator.sessions.active_mut().attach(me_agent::ContextAttachment::Entity {
                 name: name.clone(),
                 entity_bits: e.to_bits(),
             });

@@ -415,7 +415,7 @@ fn build_tabs_group(
         }
         "copilot" => {
             let n = kit::icon_btn(tree, state, "AgentNewChatBtn", ic::PLUS, 20.0, 12.5, false, pk::TEXT);
-            let hst = kit::icon_btn(tree, state, "AgentHistoryBtn", ic::HISTORY, 20.0, 12.0, state.show_sessions_drawer, pk::TEXT);
+            let hst = kit::icon_btn(tree, state, "AgentHistoryBtn", ic::HISTORY, 20.0, 12.0, state.agent.show_sessions_drawer, pk::TEXT);
             tree.add_child(bar, n);
             tree.add_child(bar, hst);
         }

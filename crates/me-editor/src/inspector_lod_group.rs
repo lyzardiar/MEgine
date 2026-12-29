@@ -63,7 +63,7 @@ impl State {
 }
 
 fn editable(state: &EditorState, owner: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && state.inspected_entity() == Some(owner) && !state.locked_entities.contains(&owner.to_bits())
 }
 

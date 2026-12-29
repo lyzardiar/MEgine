@@ -40,7 +40,7 @@ pub(in super::super) fn begin_copy(state: &mut EditorState, kind: CompKind) {
 pub(crate) fn record_copy(state: &mut EditorState, app: &App, owner: Entity, kind: CompKind) {
     begin_copy(state, kind);
     let world = &app.world;
-    let authored = !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && world.get::<TransientSceneEntity>(owner).is_none();
+    let authored = !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none() && world.get::<TransientSceneEntity>(owner).is_none();
     let unavailable = if !authored {
         Some("Copy an authored component in Edit mode")
     } else if matches!(kind, CompKind::MeshFilter | CompKind::MeshRenderer)

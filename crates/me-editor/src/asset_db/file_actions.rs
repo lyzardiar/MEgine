@@ -31,7 +31,7 @@ pub(crate) fn edit(state: &mut EditorState, path: &Path, open: impl FnOnce(&Path
 
 pub(crate) fn attach(state: &mut EditorState) {
     if state.agent_busy() {
-        state.agent_ui.status = "Finish or stop the current request before changing attachments.".into();
+        state.agent.ui.status = "Finish or stop the current request before changing attachments.".into();
         return;
     }
     let Some(file) = state.selected_asset.as_deref().filter(|path| text_path(state, path).is_some()) else {
@@ -41,7 +41,7 @@ pub(crate) fn attach(state: &mut EditorState) {
     let file = file.to_owned();
     let path = state.rel_path(&file);
     crate::code_editor::assistant::attach_file(state, &file);
-    if state.agent_ui.code.context.iter().any(|target| target.relative == path) { state.agent.sessions.active_mut().attach(ContextAttachment::File { path }); }
+    if state.agent.ui.code.context.iter().any(|target| target.relative == path) { state.agent.orchestrator.sessions.active_mut().attach(ContextAttachment::File { path }); }
     state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]);
 }
 
@@ -136,7 +136,7 @@ mod tests {
         std::fs::write(&path, "// text").unwrap();
         let mut state = EditorState::for_project(stage.path().to_owned(), assets.clone());
         state.selected_asset = Some(path.clone());
-        let before = state.agent.sessions.active().attachments.len();
+        let before = state.agent.orchestrator.sessions.active().attachments.len();
         let mut opened = false;
         edit(&mut state, &path, |actual| {
             assert_eq!(actual, path.canonicalize().unwrap());
@@ -144,7 +144,7 @@ mod tests {
             true
         });
         assert!(opened);
-        assert_eq!(state.agent.sessions.active().attachments.len(), before);
+        assert_eq!(state.agent.orchestrator.sessions.active().attachments.len(), before);
         edit(&mut state, &assets.join("missing.js"), |_| panic!("missing file dispatched"));
         // Joining onto a Windows verbatim path normalizes ".." before the editor sees it.
         let mut raw = assets.as_os_str().to_owned();
@@ -154,7 +154,7 @@ mod tests {
         assert!(traversal.components().any(|part| part == std::path::Component::ParentDir));
         edit(&mut state, traversal, |_| panic!("unexpected path"));
         attach(&mut state);
-        assert_eq!(state.agent.sessions.active().attachments.len(), before + 1);
+        assert_eq!(state.agent.orchestrator.sessions.active().attachments.len(), before + 1);
         state.copy_path_with(|text| text == "assets/角色 & UI.js");
         assert_eq!(state.clipboard_text, "assets/角色 & UI.js");
         state.selected_asset = None;

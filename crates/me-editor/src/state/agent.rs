@@ -1,13 +1,29 @@
 //! Local scene tools and optional code chat share the same native conversation.
 
 use super::EditorState;
-use me_agent::{AgentHost, AgentMode, AgentRunState, StepOutcome, TurnRole};
+use me_agent::{AgentHost, AgentKernel, AgentMode, AgentOrchestrator, AgentRunState, AgentSandboxConfig, StepOutcome, TurnRole};
 use me_app::App;
 use me_render::SceneRenderer;
 use me_scene::TransactionLog;
 use std::collections::HashMap;
 
 mod history;
+
+pub(crate) struct AgentState {
+    pub(crate) orchestrator: AgentOrchestrator,
+    pub(crate) ui: AgentUi,
+    pub(crate) kernel: AgentKernel,
+    pub(crate) draft: String,
+    pub(crate) show_sessions_drawer: bool,
+}
+
+impl Default for AgentState {
+    fn default() -> Self {
+        let mut orchestrator = AgentOrchestrator::new();
+        orchestrator.sessions.active_mut().mode = AgentMode::Ask;
+        Self { orchestrator, ui: Default::default(), kernel: AgentKernel::new(AgentSandboxConfig::default()), draft: String::new(), show_sessions_drawer: false }
+    }
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ChatErase {
@@ -51,183 +67,183 @@ fn checkpoint(app: &App) -> Option<(Option<u64>, usize, usize)> {
 
 impl EditorState {
     pub(crate) fn bind_native_chat_history(&mut self) {
-        self.agent = me_agent::AgentOrchestrator::new();
-        self.agent.sessions = history::empty_sessions();
-        self.agent_ui = AgentUi::default();
-        self.agent_draft.clear();
-        self.show_sessions_drawer = false;
+        self.agent.orchestrator = me_agent::AgentOrchestrator::new();
+        self.agent.orchestrator.sessions = history::empty_sessions();
+        self.agent.ui = AgentUi::default();
+        self.agent.draft.clear();
+        self.agent.show_sessions_drawer = false;
         match history::Binding::open(&self.project_root) {
             Ok((binding, sessions)) => {
-                if let Some(sessions) = sessions { self.agent.sessions = sessions; }
-                self.agent_ui.history = Some(binding);
+                if let Some(sessions) = sessions { self.agent.orchestrator.sessions = sessions; }
+                self.agent.ui.history = Some(binding);
             }
-            Err(e) => self.agent_ui.history_error = format!("Saved chats unavailable: {e}"),
+            Err(e) => self.agent.ui.history_error = format!("Saved chats unavailable: {e}"),
         }
     }
 
-    pub(crate) fn chat_history_available(&self) -> bool { self.agent_ui.history.is_some() }
+    pub(crate) fn chat_history_available(&self) -> bool { self.agent.ui.history.is_some() }
 
     pub(crate) fn saves_chat_history(&self) -> bool {
-        self.agent_ui.history.as_ref().is_some_and(|h| h.enabled)
+        self.agent.ui.history.as_ref().is_some_and(|h| h.enabled)
     }
 
     fn write_chat_history(&mut self, sessions: Option<&me_agent::AgentSessionStore>) -> bool {
-        let Some(history) = &mut self.agent_ui.history else { return false };
+        let Some(history) = &mut self.agent.ui.history else { return false };
         match history.save(&self.project_root, sessions, false) {
-            Ok(()) => { self.agent_ui.history_error.clear(); true }
-            Err(e) => { self.agent_ui.history_error = format!("Chat history not saved: {e}"); false }
+            Ok(()) => { self.agent.ui.history_error.clear(); true }
+            Err(e) => { self.agent.ui.history_error = format!("Chat history not saved: {e}"); false }
         }
     }
 
     pub(crate) fn persist_chat_history(&mut self) {
         let running = self.agent_busy();
-        if let Some(history) = &mut self.agent_ui.history && history.enabled {
-            match history.save(&self.project_root, Some(&self.agent.sessions), running) {
-                Ok(()) => self.agent_ui.history_error.clear(),
-                Err(e) => self.agent_ui.history_error = format!("Chat history not saved: {e}"),
+        if let Some(history) = &mut self.agent.ui.history && history.enabled {
+            match history.save(&self.project_root, Some(&self.agent.orchestrator.sessions), running) {
+                Ok(()) => self.agent.ui.history_error.clear(),
+                Err(e) => self.agent.ui.history_error = format!("Chat history not saved: {e}"),
             }
         }
     }
 
     pub(crate) fn toggle_chat_history(&mut self) {
-        if self.agent_busy() || !self.show_sessions_drawer { return; }
+        if self.agent_busy() || !self.agent.show_sessions_drawer { return; }
         if self.saves_chat_history() {
-            self.agent_ui.pending_erase = Some(ChatErase::SavedCopy);
+            self.agent.ui.pending_erase = Some(ChatErase::SavedCopy);
             return;
         }
-        if self.agent_ui.pending_erase.is_none() { self.set_chat_saving(true); }
+        if self.agent.ui.pending_erase.is_none() { self.set_chat_saving(true); }
     }
 
     pub(crate) fn confirm_stop_chat_saving(&mut self) {
-        if self.agent_busy() || !self.show_sessions_drawer || !self.saves_chat_history()
-            || self.agent_ui.pending_erase != Some(ChatErase::SavedCopy) { return; }
-        self.agent_ui.pending_erase = None;
+        if self.agent_busy() || !self.agent.show_sessions_drawer || !self.saves_chat_history()
+            || self.agent.ui.pending_erase != Some(ChatErase::SavedCopy) { return; }
+        self.agent.ui.pending_erase = None;
         self.set_chat_saving(false);
     }
 
     fn set_chat_saving(&mut self, enabled: bool) {
-        let Some(history) = &mut self.agent_ui.history else { return };
-        match history.save(&self.project_root, enabled.then_some(&self.agent.sessions), false) {
+        let Some(history) = &mut self.agent.ui.history else { return };
+        match history.save(&self.project_root, enabled.then_some(&self.agent.orchestrator.sessions), false) {
             Ok(()) => {
-                self.agent_ui.history_error.clear();
-                self.agent_ui.status = if !enabled { "Saved copy erased. Chats stay in this window." }
+                self.agent.ui.history_error.clear();
+                self.agent.ui.status = if !enabled { "Saved copy erased. Chats stay in this window." }
                     else { "Sent conversations are saved in this project's Library." }.into();
             }
-            Err(e) => self.agent_ui.history_error = format!("Chat history setting unchanged: {e}"),
+            Err(e) => self.agent.ui.history_error = format!("Chat history setting unchanged: {e}"),
         }
     }
 
     pub(crate) fn clear_chat_history(&mut self) {
-        if self.agent_busy() || !self.show_sessions_drawer
-            || self.agent_ui.pending_erase != Some(ChatErase::Conversations) { return; }
-        self.agent_ui.pending_erase = None;
+        if self.agent_busy() || !self.agent.show_sessions_drawer
+            || self.agent.ui.pending_erase != Some(ChatErase::Conversations) { return; }
+        self.agent.ui.pending_erase = None;
         let sessions = history::empty_sessions();
         if self.saves_chat_history() && !self.write_chat_history(Some(&sessions)) { return; }
-        self.agent.sessions = sessions;
-        self.agent_draft.clear();
-        self.agent_ui.drafts.clear();
+        self.agent.orchestrator.sessions = sessions;
+        self.agent.draft.clear();
+        self.agent.ui.drafts.clear();
         self.code.review = None;
-        self.agent_ui.code = Default::default();
-        self.agent_ui.history_page = 0;
-        self.agent_ui.session_page = 0;
-        self.agent_ui.attachment_page = 0;
-        self.agent_ui.status = "Cleared conversations in this window.".into();
+        self.agent.ui.code = Default::default();
+        self.agent.ui.history_page = 0;
+        self.agent.ui.session_page = 0;
+        self.agent.ui.attachment_page = 0;
+        self.agent.ui.status = "Cleared conversations in this window.".into();
     }
 
     pub(crate) fn toggle_chat_drawer(&mut self) {
-        self.show_sessions_drawer = !self.show_sessions_drawer;
-        self.agent_ui.pending_erase = None;
-        if self.show_sessions_drawer {
-            let active = self.agent.sessions.sessions.iter().position(|s| s.id == self.agent.sessions.active_id).unwrap_or(0);
-            self.agent_ui.session_page = active / crate::agent_panel::SESSIONS_PER_PAGE;
+        self.agent.show_sessions_drawer = !self.agent.show_sessions_drawer;
+        self.agent.ui.pending_erase = None;
+        if self.agent.show_sessions_drawer {
+            let active = self.agent.orchestrator.sessions.sessions.iter().position(|s| s.id == self.agent.orchestrator.sessions.active_id).unwrap_or(0);
+            self.agent.ui.session_page = active / crate::agent_panel::SESSIONS_PER_PAGE;
             if self.focused_input == super::FocusedInput::AgentPrompt { self.focused_input = super::FocusedInput::None; }
         }
     }
 
-    pub(crate) fn agent_busy(&self) -> bool { self.agent.run_state == AgentRunState::Running || self.agent_ui.code.request.is_some() }
+    pub(crate) fn agent_busy(&self) -> bool { self.agent.orchestrator.run_state == AgentRunState::Running || self.agent.ui.code.request.is_some() }
 
     pub(crate) fn send_agent_draft(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        if self.submit_agent_prompt(self.agent_draft.clone(), app, renderer) { self.agent_draft.clear(); self.agent_ui.code.select_draft = false; }
+        if self.submit_agent_prompt(self.agent.draft.clone(), app, renderer) { self.agent.draft.clear(); self.agent.ui.code.select_draft = false; }
     }
 
     pub fn submit_agent_prompt(&mut self, prompt: String, app: &mut App, renderer: Option<&mut SceneRenderer>) -> bool {
         if prompt.trim().is_empty() { return false; }
         if self.is_playing {
-            self.agent_ui.status = "Stop Play to use local AI Chat.".into();
+            self.agent.ui.status = "Stop Play to use local AI Chat.".into();
             return false;
         }
         if self.agent_busy() {
-            self.agent_ui.status = "Finish or stop the current request. Your draft is still here.".into();
+            self.agent.ui.status = "Finish or stop the current request. Your draft is still here.".into();
             return false;
         }
-        if prompt.split_whitespace().next() == Some("/scene") && let Some(config) = &self.agent_ui.code.model {
-            if self.agent.sessions.active().mode != AgentMode::Agent || !self.agent_ui.code.context.is_empty() {
-                self.agent_ui.status = "Use Agent mode and detach code for a scene request.".into();
+        if prompt.split_whitespace().next() == Some("/scene") && let Some(config) = &self.agent.ui.code.model {
+            if self.agent.orchestrator.sessions.active().mode != AgentMode::Agent || !self.agent.ui.code.context.is_empty() {
+                self.agent.ui.status = "Use Agent mode and detach code for a scene request.".into();
                 return false;
             }
             let request = match config.start_scene(prompt.trim_start()["/scene".len()..].trim()) {
                 Ok(request) => request,
-                Err(error) => { self.agent_ui.status = error; return false; }
+                Err(error) => { self.agent.ui.status = error; return false; }
             };
-            let session = self.agent.sessions.active_mut();
+            let session = self.agent.orchestrator.sessions.active_mut();
             let before = checkpoint(app);
             let turn = session.push_turn(TurnRole::User, prompt, Vec::new(), before.map(|(_, depth, _)| depth));
-            self.agent_ui.scene_request = Some(SceneRequest { session: session.id.clone(), turn, checkpoint: before, path: self.active_scene_path.clone() });
-            self.agent_ui.code.request = Some(request);
-            self.agent_ui.status = "Planning a local scene action…".into();
-            self.agent_ui.history_page = 0;
+            self.agent.ui.scene_request = Some(SceneRequest { session: session.id.clone(), turn, checkpoint: before, path: self.active_scene_path.clone() });
+            self.agent.ui.code.request = Some(request);
+            self.agent.ui.status = "Planning a local scene action…".into();
+            self.agent.ui.history_page = 0;
             self.persist_chat_history();
             return true;
         }
         if let Some(result) = crate::code_editor::assistant::submit(self, &prompt) {
-            if let Err(error) = result { self.agent_ui.status = error; return false; }
+            if let Err(error) = result { self.agent.ui.status = error; return false; }
             self.persist_chat_history();
             return true;
         }
         let mut host = AgentHost { app, renderer };
-        self.agent.submit_or_steer(prompt, &mut host);
+        self.agent.orchestrator.submit_or_steer(prompt, &mut host);
         self.review_or_run(host.app, host.renderer);
         true
     }
 
     fn review_or_run(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        self.agent_ui.history_page = 0;
-        let edits: Vec<_> = self.agent.pending_scene_edits(&self.agent_kernel).into_iter().map(str::to_owned).collect();
+        self.agent.ui.history_page = 0;
+        let edits: Vec<_> = self.agent.orchestrator.pending_scene_edits(&self.agent.kernel).into_iter().map(str::to_owned).collect();
         if edits.is_empty() {
             self.run_agent(app, renderer, 12);
         } else {
-            self.agent_ui.approval_sequence += 1;
-            self.agent_ui.approval = Some(Approval { id: self.agent_ui.approval_sequence, edits, checkpoint: checkpoint(app), path: self.active_scene_path.clone() });
-            self.agent_ui.status = "Review the scene edits before applying them.".into();
+            self.agent.ui.approval_sequence += 1;
+            self.agent.ui.approval = Some(Approval { id: self.agent.ui.approval_sequence, edits, checkpoint: checkpoint(app), path: self.active_scene_path.clone() });
+            self.agent.ui.status = "Review the scene edits before applying them.".into();
         }
         self.persist_chat_history();
     }
 
     pub(crate) fn approve_agent(&mut self, id: u64, app: &mut App, renderer: Option<&mut SceneRenderer>) {
-        let Some(approval) = self.agent_ui.approval.as_ref().filter(|approval| approval.id == id) else { return; };
+        let Some(approval) = self.agent.ui.approval.as_ref().filter(|approval| approval.id == id) else { return; };
         if self.is_playing || !self.agent_busy() || approval.checkpoint != checkpoint(app) || approval.path != self.active_scene_path {
             self.cancel_agent("Scene or play state changed. Send the request again to review a new plan.");
             return;
         }
-        self.agent_ui.approval = None;
+        self.agent.ui.approval = None;
         self.run_agent(app, renderer, 12);
         self.persist_chat_history();
     }
 
     pub(crate) fn cancel_agent(&mut self, reason: &str) {
         if !self.agent_busy() { return; }
-        self.agent_ui.scene_request = None;
-        let reason = if self.agent_ui.code.request.take().is_some() { "Model request stopped." }
-            else { self.agent.cancel_run(); reason };
-        self.agent_ui.approval = None;
-        self.agent_ui.status = reason.into();
-        self.agent.sessions.active_mut().push_turn(me_agent::TurnRole::System, reason, Vec::new(), None);
+        self.agent.ui.scene_request = None;
+        let reason = if self.agent.ui.code.request.take().is_some() { "Model request stopped." }
+            else { self.agent.orchestrator.cancel_run(); reason };
+        self.agent.ui.approval = None;
+        self.agent.ui.status = reason.into();
+        self.agent.orchestrator.sessions.active_mut().push_turn(me_agent::TurnRole::System, reason, Vec::new(), None);
         self.persist_chat_history();
     }
 
     fn run_agent(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>, steps: usize) {
         let before = checkpoint(app);
-        self.agent.run_to_completion(&self.agent_kernel, &mut AgentHost { app, renderer }, steps);
+        self.agent.orchestrator.run_to_completion(&self.agent.kernel, &mut AgentHost { app, renderer }, steps);
         self.update_agent_result(app, before);
     }
 
@@ -237,7 +253,7 @@ impl EditorState {
             app.tick_edit_only();
             self.check_scene_savepoint(app);
         }
-        self.agent_ui.status = match self.agent.run_state {
+        self.agent.ui.status = match self.agent.orchestrator.run_state {
             AgentRunState::Running => "Running local tools…",
             AgentRunState::Completed => "Finished. See tool results in the conversation.",
             AgentRunState::Cancelled => "Stopped. Completed scene edits remain in scene Undo history.",
@@ -246,42 +262,42 @@ impl EditorState {
     }
 
     pub fn step_agent_if_running(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>) -> StepOutcome {
-        if !self.agent_busy() || self.agent_ui.approval.is_some() { return StepOutcome::Idle; }
+        if !self.agent_busy() || self.agent.ui.approval.is_some() { return StepOutcome::Idle; }
         if self.is_playing {
             self.cancel_agent("Stopped while Play is active.");
             return StepOutcome::Cancelled;
         }
-        if self.agent_ui.scene_request.is_some() {
+        if self.agent.ui.scene_request.is_some() {
             use me_agent::code_chat::Completion;
-            let Some(response) = self.agent_ui.code.request.as_mut().and_then(|req| req.poll_completion()) else { return StepOutcome::Idle; };
-            self.agent_ui.code.request = None;
-            let request = self.agent_ui.scene_request.take().unwrap();
-            let session = self.agent.sessions.active();
+            let Some(response) = self.agent.ui.code.request.as_mut().and_then(|req| req.poll_completion()) else { return StepOutcome::Idle; };
+            self.agent.ui.code.request = None;
+            let request = self.agent.ui.scene_request.take().unwrap();
+            let session = self.agent.orchestrator.sessions.active();
             if request.session != session.id || session.mode != AgentMode::Agent || session.turns.last().map(|t| t.id) != Some(request.turn)
                 || request.path != self.active_scene_path || request.checkpoint != checkpoint(app)
             {
-                self.agent_ui.status = "Scene or chat changed. Request the scene action again.".into();
+                self.agent.ui.status = "Scene or chat changed. Request the scene action again.".into();
                 return StepOutcome::Cancelled;
             }
             let result = response.and_then(|completion| match completion {
                 Completion::Text(text) => Ok(Some(text)),
-                Completion::Scene(proposal) => self.agent.stage_scene_tool(proposal, request.checkpoint.map_or(0, |c| c.1)).map(|_| None),
+                Completion::Scene(proposal) => self.agent.orchestrator.stage_scene_tool(proposal, request.checkpoint.map_or(0, |c| c.1)).map(|_| None),
             });
             match result {
                 Ok(None) => self.review_or_run(app, renderer),
                 Ok(Some(answer)) => {
-                    self.agent.sessions.active_mut().push_turn(TurnRole::Assistant, answer, Vec::new(), None);
-                    self.agent_ui.status.clear();
+                    self.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::Assistant, answer, Vec::new(), None);
+                    self.agent.ui.status.clear();
                     self.persist_chat_history();
                 }
-                Err(error) => { self.agent_ui.status = error; }
+                Err(error) => { self.agent.ui.status = error; }
             }
             return if self.agent_busy() { StepOutcome::Idle } else { StepOutcome::Completed };
         }
-        if self.agent_ui.code.request.is_some() { return crate::code_editor::assistant::poll(self); }
+        if self.agent.ui.code.request.is_some() { return crate::code_editor::assistant::poll(self); }
         let before = checkpoint(app);
         let mut host = AgentHost { app, renderer };
-        let outcome = self.agent.step_once(&self.agent_kernel, &mut host);
+        let outcome = self.agent.orchestrator.step_once(&self.agent.kernel, &mut host);
         self.update_agent_result(app, before);
         self.persist_chat_history();
         outcome
@@ -289,30 +305,30 @@ impl EditorState {
 
     pub(crate) fn open_agent_session(&mut self, id: Option<&str>) {
         if self.agent_busy() { return; }
-        let old = self.agent.sessions.active_id.clone();
+        let old = self.agent.orchestrator.sessions.active_id.clone();
         if id == Some(old.as_str()) {
-            self.show_sessions_drawer = false;
-            self.agent_ui.pending_erase = None;
+            self.agent.show_sessions_drawer = false;
+            self.agent.ui.pending_erase = None;
             return;
         }
-        if id.is_none() && self.agent.sessions.sessions.len() >= me_agent::session::MAX_STORED_SESSIONS {
-            self.agent_ui.status = "The 40-session limit is reached. Select an existing session.".into();
+        if id.is_none() && self.agent.orchestrator.sessions.sessions.len() >= me_agent::session::MAX_STORED_SESSIONS {
+            self.agent.ui.status = "The 40-session limit is reached. Select an existing session.".into();
             return;
         }
         if let Some(id) = id {
-            if !self.agent.sessions.switch_to(id) { return; }
+            if !self.agent.orchestrator.sessions.switch_to(id) { return; }
         } else {
-            self.agent.sessions.new_session("mengine/local-agent").mode = AgentMode::Ask;
+            self.agent.orchestrator.sessions.new_session("mengine/local-agent").mode = AgentMode::Ask;
         }
         self.code.review = None;
-        self.agent_ui.code = Default::default();
-        self.agent_ui.drafts.insert(old, std::mem::take(&mut self.agent_draft));
-        self.agent_draft = self.agent_ui.drafts.remove(&self.agent.sessions.active_id).unwrap_or_default();
-        self.agent_ui.history_page = 0;
-        self.agent_ui.attachment_page = 0;
-        self.agent_ui.status.clear();
-        self.agent_ui.pending_erase = None;
-        self.show_sessions_drawer = false;
+        self.agent.ui.code = Default::default();
+        self.agent.ui.drafts.insert(old, std::mem::take(&mut self.agent.draft));
+        self.agent.draft = self.agent.ui.drafts.remove(&self.agent.orchestrator.sessions.active_id).unwrap_or_default();
+        self.agent.ui.history_page = 0;
+        self.agent.ui.attachment_page = 0;
+        self.agent.ui.status.clear();
+        self.agent.ui.pending_erase = None;
+        self.agent.show_sessions_drawer = false;
         self.persist_chat_history();
     }
 }
@@ -325,7 +341,7 @@ mod tests {
     fn agent_read_only_and_denied_turns_preserve_the_scene_dirty_flag() {
         let mut state = EditorState::default();
         let mut app = crate::build_editor_app(true);
-        state.agent.sessions.active_mut().mode = AgentMode::Ask;
+        state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Ask;
         state.scene_dirty = false;
         state.submit_agent_prompt("/perf".into(), &mut app, None);
         assert!(!state.scene_dirty);
@@ -340,18 +356,18 @@ mod tests {
     fn native_agent_approves_mutations_and_preserves_busy_or_play_drafts() {
         let mut state = EditorState::default();
         let mut app = crate::build_editor_app(true);
-        state.agent.sessions.active_mut().mode = AgentMode::Edit;
-        state.agent_draft = "/spawn cube".into();
+        state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+        state.agent.draft = "/spawn cube".into();
         let before = checkpoint(&app);
         state.send_agent_draft(&mut app, None);
-        let approval = state.agent_ui.approval.as_ref().unwrap().id;
+        let approval = state.agent.ui.approval.as_ref().unwrap().id;
         assert_eq!(state.step_agent_if_running(&mut app, None), StepOutcome::Idle);
         assert_eq!(checkpoint(&app), before);
-        state.agent_draft = "next draft".into();
+        state.agent.draft = "next draft".into();
         state.send_agent_draft(&mut app, None);
-        assert_eq!(state.agent_draft, "next draft");
+        assert_eq!(state.agent.draft, "next draft");
         state.open_agent_session(None);
-        assert_eq!(state.agent.sessions.sessions.len(), 1);
+        assert_eq!(state.agent.orchestrator.sessions.sessions.len(), 1);
         state.approve_agent(approval + 1, &mut app, None);
         assert_eq!(checkpoint(&app), before);
         state.approve_agent(approval, &mut app, None);
@@ -359,28 +375,28 @@ mod tests {
         assert!(state.scene_dirty);
         state.is_playing = true;
         state.send_agent_draft(&mut app, None);
-        assert_eq!(state.agent_draft, "next draft");
+        assert_eq!(state.agent.draft, "next draft");
     }
 
     #[test]
     fn native_agent_stops_unapproved_edits_and_restores_each_session_draft() {
         let mut state = EditorState::default();
         let mut app = crate::build_editor_app(true);
-        state.agent.sessions.active_mut().mode = AgentMode::Agent;
-        let first = state.agent.sessions.active_id.clone();
-        state.agent_draft = "first session draft".into();
+        state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Agent;
+        let first = state.agent.orchestrator.sessions.active_id.clone();
+        state.agent.draft = "first session draft".into();
         state.open_agent_session(None);
-        let second = state.agent.sessions.active_id.clone();
-        state.agent_draft = "another draft".into();
+        let second = state.agent.orchestrator.sessions.active_id.clone();
+        state.agent.draft = "another draft".into();
         state.open_agent_session(Some(&first));
-        assert_eq!(state.agent_draft, "first session draft");
+        assert_eq!(state.agent.draft, "first session draft");
         let before = checkpoint(&app);
         assert!(state.submit_agent_prompt("/spawn sphere".into(), &mut app, None));
-        let approval = state.agent_ui.approval.as_ref().unwrap().id;
+        let approval = state.agent.ui.approval.as_ref().unwrap().id;
         state.cancel_agent("Cancelled in test");
         state.approve_agent(approval, &mut app, None);
         assert_eq!(checkpoint(&app), before);
         state.open_agent_session(Some(&second));
-        assert_eq!(state.agent_draft, "another draft");
+        assert_eq!(state.agent.draft, "another draft");
     }
 }

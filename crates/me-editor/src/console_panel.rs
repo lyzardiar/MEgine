@@ -290,9 +290,9 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let actions = [
         ("ConsoleClearBtn", "Clear", ic::TRASH_2, false),
         ("ConsoleCollapseBtn", "Collapse", ic::COPY_MINUS, state.console_collapse),
-        (auto_clear::PLAY, "Clear on Play", ic::PLAY, state.console_clear_on_play),
-        (auto_clear::BUILD, "Clear on Build", ic::PACKAGE, state.console_clear_on_build),
-        (auto_clear::RELOAD, auto_clear::RELOAD_LABEL, ic::REFRESH_CW, state.console_clear_on_reload),
+        (auto_clear::PLAY, "Clear on Play", ic::PLAY, state.console_auto_clear.play),
+        (auto_clear::BUILD, "Clear on Build", ic::PACKAGE, state.console_auto_clear.build),
+        (auto_clear::RELOAD, auto_clear::RELOAD_LABEL, ic::REFRESH_CW, state.console_auto_clear.reload),
         ("ConsoleErrorPauseBtn", "Error Pause", ic::PAUSE, state.console_error_pause),
     ];
     let filters = [
@@ -318,7 +318,7 @@ pub fn build_console_body(tree: &mut UiTree, app: &App, state: &EditorState, w: 
     let actions_row = kit::row(tree, "ConsoleToolbar::actions", BAR_H, gap, [pad; 2]);
     tree.add_child(toolbar, actions_row);
     for (idx, (id, label, icon, active)) in actions.into_iter().enumerate() {
-        let locked = state.script_debug.paused.is_some() && id != "ConsoleCollapseBtn";
+        let locked = state.code.debugger.paused.is_some() && id != "ConsoleCollapseBtn";
         let button = if icon_actions {
             flat_toolbar_btn(tree, state, id, icon, None, action_icon_w, active, locked)
         } else {

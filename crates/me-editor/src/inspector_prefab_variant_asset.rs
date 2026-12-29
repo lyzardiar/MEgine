@@ -21,7 +21,7 @@ const LOCATE: &str = "PrefabVariantAssetLocateBase";
 const RESCAN: &str = "PrefabVariantAssetRescan";
 
 pub(crate) fn selected(state: &EditorState) -> Option<&Path> {
-    if state.inspector_locked || state.script_debug.paused.is_some()
+    if state.inspector_locked || state.code.debugger.paused.is_some()
         || !(matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets) || state.focus_panel == FocusPanel::Inspector && state.prefab_asset_focus)
     { return None; }
     state.selected_asset.as_deref().filter(|path| is_prefab_asset(path))

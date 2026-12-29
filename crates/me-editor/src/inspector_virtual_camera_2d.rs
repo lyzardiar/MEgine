@@ -124,7 +124,7 @@ fn reason(key: &str) -> &str {
 }
 
 fn can_edit(state: &EditorState, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && !state.locked_entities.contains(&entity.to_bits())
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none() && !state.locked_entities.contains(&entity.to_bits())
 }
 
 fn binding_id(binding: Binding) -> Option<u64> {

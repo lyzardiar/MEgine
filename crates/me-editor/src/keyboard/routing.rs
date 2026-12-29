@@ -545,7 +545,7 @@ impl EditorInputController {
                 Some(KeyCode::Backspace) => {
                     match state.focused_input {
                         FocusedInput::CodeEditor => {}
-                        FocusedInput::AgentPrompt => { state.agent_draft.pop(); }
+                        FocusedInput::AgentPrompt => { state.agent.draft.pop(); }
                         FocusedInput::HierarchySearch => { state.hierarchy_search.pop(); hierarchy_search::reset_scroll(state); }
                         FocusedInput::HierarchyRename => { state.rename_draft.pop(); }
                         FocusedInput::ProjectRename => { state.asset_rename_draft.pop(); }

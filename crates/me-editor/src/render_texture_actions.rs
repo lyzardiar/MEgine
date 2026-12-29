@@ -130,7 +130,7 @@ fn apply(state: &mut EditorState) -> Result<(), Box<dyn std::error::Error>> {
 }
 
 pub(crate) fn edit_allowed(state: &EditorState, entity: Entity) -> bool {
-    !state.is_playing && state.script_debug.paused.is_none() && !state.locked_entities.contains(&entity.to_bits())
+    !state.is_playing && state.code.debugger.paused.is_none() && !state.locked_entities.contains(&entity.to_bits())
 }
 
 fn write_binding(state: &mut EditorState, app: &mut App, entity: Entity, picker: &str, reference: RenderTextureRef, main: bool) {

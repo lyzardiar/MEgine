@@ -24,27 +24,27 @@ impl ScriptDebugUiState {
 }
 
 pub(super) fn command(state: &mut EditorState, name: &str) -> bool {
-    if !state.script_debug.native || state.open_menu != OpenMenu::ScriptDebugPopover { return false; }
+    if !state.code.debugger.native || state.open_menu != OpenMenu::ScriptDebugPopover { return false; }
     if name == "DbgShowBreakpoints" {
-        state.script_debug.breakpoint_start = Some(0);
-        state.script_debug.inspection.editing = false;
+        state.code.debugger.breakpoint_start = Some(0);
+        state.code.debugger.inspection.editing = false;
         return true;
     }
-    if state.script_debug.breakpoint_start.is_none() { return false; }
+    if state.code.debugger.breakpoint_start.is_none() { return false; }
     if name == "DbgBreakpointBack" {
-        state.script_debug.breakpoint_start = None;
+        state.code.debugger.breakpoint_start = None;
         return true;
     }
     if let Some(start) = name.strip_prefix("DbgBreakpointPrev_").or_else(|| name.strip_prefix("DbgBreakpointNext_")).and_then(|start| start.parse().ok()) {
-        state.script_debug.breakpoint_start = Some(start);
+        state.code.debugger.breakpoint_start = Some(start);
         return true;
     }
     let remove = name.starts_with(REMOVE);
     let Some((line, path)) = name.strip_prefix(if remove { REMOVE } else { JUMP }).and_then(|key| key.split_once('/')) else { return false };
     let Ok(line) = line.parse() else { return false };
     if remove {
-        if state.script_debug.remove_local_breakpoint(path, line) { state.status_message = format!("Breakpoint removed · {path}:{line}"); }
-    } else if state.script_debug.local_points.get(path).is_some_and(|lines| lines.contains(&line)) {
+        if state.code.debugger.remove_local_breakpoint(path, line) { state.status_message = format!("Breakpoint removed · {path}:{line}"); }
+    } else if state.code.debugger.local_points.get(path).is_some_and(|lines| lines.contains(&line)) {
         if !crate::code_editor::open_script_location(state, &SourceLocation { script_path: path.into(), line, col: 1 }) {
             state.status_message = format!("Script source unavailable · {path}:{line}");
         }
@@ -63,8 +63,8 @@ pub(super) struct List { start: usize, rows: usize, total: usize }
 
 impl List {
     pub(super) fn new(state: &EditorState, height: f32) -> Option<Self> {
-        let start = state.script_debug.breakpoint_start?;
-        let total: usize = state.script_debug.local_points.values().map(|lines| lines.len()).sum();
+        let start = state.code.debugger.breakpoint_start?;
+        let total: usize = state.code.debugger.local_points.values().map(|lines| lines.len()).sum();
         let rows = ((height - 40.0) / 25.0).floor().clamp(1.0, 6.0) as usize;
         Some(Self { start: start.min(total.saturating_sub(1)), rows, total })
     }
@@ -91,7 +91,7 @@ impl List {
             let text = kit::text(tree, "DbgBreakpointsEmpty", "No editor breakpoints", 11.0, pk::MUTED, FontKind::Sans, Some(width));
             tree.add_child(menu, text);
         }
-        let points = state.script_debug.local_points.iter().flat_map(|(path, lines)| lines.iter().map(move |line| (path, line)));
+        let points = state.code.debugger.local_points.iter().flat_map(|(path, lines)| lines.iter().map(move |line| (path, line)));
         for (path, line) in points.skip(self.start).take(self.rows) {
             let row = kit::row(tree, format!("DbgBreakpointRow_{line}/{path}"), 22.0, 3.0, [0.0; 2]);
             let label = match path.rsplit_once('/') {

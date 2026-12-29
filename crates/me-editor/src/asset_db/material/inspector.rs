@@ -224,7 +224,7 @@ fn reload(state: &mut EditorState, refresh: bool) {
 
 pub(crate) fn path(state: &EditorState) -> Option<&Path> {
     let path = state.material_assets.open.as_deref()?;
-    (!state.inspector_locked && state.script_debug.paused.is_none() && state.selected_asset.as_deref() == Some(path)
+    (!state.inspector_locked && state.code.debugger.paused.is_none() && state.selected_asset.as_deref() == Some(path)
         && matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::Inspector)).then_some(path)
 }
 

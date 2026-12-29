@@ -211,7 +211,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &mut me_app::App) 
     let Some(path) = state.selected_asset.clone().filter(|path| supports(path)) else {
         return true;
     };
-    if state.inspector_locked || state.script_debug.paused.is_some() {
+    if state.inspector_locked || state.code.debugger.paused.is_some() {
         return true;
     }
     if id == control("Edit", &path) {

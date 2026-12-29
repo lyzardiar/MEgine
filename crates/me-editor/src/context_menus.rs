@@ -392,7 +392,7 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
 pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
     use crate::console_panel::auto_clear;
     let visible = crate::console_panel::detail_entry(state);
-    let unlocked = state.script_debug.paused.is_none();
+    let unlocked = state.code.debugger.paused.is_none();
     vec![
         item_ex("ConsoleCopyMsgBtn", Some(ic::COPY), "Copy Message", "Ctrl+C", visible.is_some(), false),
         item_ex("ConsoleCopyFullBtn", Some(ic::CLIPBOARD), "Copy With Timestamp", "", visible.is_some(), false),
@@ -401,9 +401,9 @@ pub fn build_console_context_menu(state: &EditorState) -> Vec<MenuEntry> {
         item_ex("ConsoleTimestampBtn", None, "Show Timestamp", "", true, state.console_show_timestamp),
         item_ex("ConsoleClearBtn", Some(ic::TRASH_2), "Clear Console", "", !state.console_logs.is_empty() && unlocked, false),
         MenuEntry::Separator,
-        item_ex(auto_clear::PLAY, None, "Clear on Play", "", unlocked, state.console_clear_on_play),
-        item_ex(auto_clear::BUILD, None, "Clear on Build", "", unlocked, state.console_clear_on_build),
-        item_ex(auto_clear::RELOAD, None, auto_clear::RELOAD_LABEL, auto_clear::RELOAD_SCOPE, unlocked, state.console_clear_on_reload),
+        item_ex(auto_clear::PLAY, None, "Clear on Play", "", unlocked, state.console_auto_clear.play),
+        item_ex(auto_clear::BUILD, None, "Clear on Build", "", unlocked, state.console_auto_clear.build),
+        item_ex(auto_clear::RELOAD, None, auto_clear::RELOAD_LABEL, auto_clear::RELOAD_SCOPE, unlocked, state.console_auto_clear.reload),
     ]
 }
 

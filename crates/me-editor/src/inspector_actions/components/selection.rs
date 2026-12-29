@@ -7,7 +7,7 @@ pub(crate) fn targets(state: &EditorState) -> &[Entity] {
 
 pub(super) fn reason(state: &EditorState, app: &App, entities: &[Entity], kind: Kind) -> &'static str {
     if entities.is_empty() { return "Select a GameObject"; }
-    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { return "Read-only while playing"; }
+    if state.is_playing || state.is_paused || state.code.debugger.paused.is_some() { return "Read-only while playing"; }
     if !supports(kind) || matches!(kind, Kind::Transform | Kind::Material) { return "Cannot add separately"; }
     let mut missing = false;
     for &e in entities {

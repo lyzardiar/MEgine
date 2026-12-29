@@ -290,7 +290,7 @@ fn gpu_profiler_stationary_hover_tracks_clicked_frame_through_history_scroll() {
     let mut state = EditorState::default();
     let mut app = crate::build_editor_app(true);
     let mut controls = EditorInputController::default();
-    state.profiler_recording = true;
+    state.frame_timing.profiler_recording = true;
     for no in 1..=300 {
         state.tools.push_profiler_frame(ProfilerFrameSample::new(no, CpuStageTimes::first_stage(4.0), Default::default()));
     }

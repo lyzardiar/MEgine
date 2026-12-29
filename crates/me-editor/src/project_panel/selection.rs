@@ -113,7 +113,7 @@ pub(super) fn keyboard_active(state: &EditorState) -> bool {
     state.focus_panel == FocusPanel::Project && state.focused_input == crate::state::FocusedInput::None
         && state.open_menu == crate::state::OpenMenu::None && state.submenu_id.is_none()
         && state.active_modal == crate::state::ActiveModal::None && !state.is_playing
-        && state.script_debug.paused.is_none() && !super::marquee::active(state)
+        && state.code.debugger.paused.is_none() && !super::marquee::active(state)
 }
 
 pub(crate) fn release(state: &mut EditorState, app: &mut me_app::App, key: KeyCode) {

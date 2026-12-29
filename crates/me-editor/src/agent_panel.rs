@@ -14,10 +14,10 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         direction: FlexDir::Column, width: Some(w), height: Some(h), clip_children: true,
         pad: Some([6.0, 4.0, 6.0, 4.0]), gap: 3.0, flex_shrink: 0.0, ..Default::default()
     });
-    let session = state.agent.sessions.active();
+    let session = state.agent.orchestrator.sessions.active();
     let width = (w - 16.0).max(1.0);
     let busy = state.agent_busy();
-    let code = &state.agent_ui.code;
+    let code = &state.agent.ui.code;
     let reviewing = !code.changes.is_empty();
     let attached = !code.context.is_empty();
     let model = code.model.is_some();
@@ -27,12 +27,12 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         AgentMode::Edit | AgentMode::Agent => "Approve scene edits",
     };
     let header = row(tree, body, "AgentPanelHeader");
-    button(tree, state, header, "AgentPanelHistoryBtn", if state.show_sessions_drawer { "Back" } else { "Chats" }, true);
+    button(tree, state, header, "AgentPanelHistoryBtn", if state.agent.show_sessions_drawer { "Back" } else { "Chats" }, true);
     button(tree, state, header, "AgentPanelNewChatBtn", "New", !busy);
-    button(tree, state, header, "AgentProvider", if model { "Use local" } else if code.setup { "Hide setup" } else { "Use model" }, !busy && !reviewing && !state.show_sessions_drawer);
+    button(tree, state, header, "AgentProvider", if model { "Use local" } else if code.setup { "Hide setup" } else { "Use model" }, !busy && !reviewing && !state.agent.show_sessions_drawer);
 
-    if state.show_sessions_drawer {
-        if let Some(choice) = state.agent_ui.pending_erase {
+    if state.agent.show_sessions_drawer {
+        if let Some(choice) = state.agent.ui.pending_erase {
             // Place confirmation above the session list so it is reachable in a short drawer.
             let (question, detail, action, title) = match choice {
                 crate::state::ChatErase::SavedCopy => (
@@ -51,14 +51,14 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
             button(tree, state, confirm, action, title, !busy);
             return body;
         }
-        let total = state.agent.sessions.sessions.len();
-        let page = state.agent_ui.session_page.min(total.saturating_sub(1) / SESSIONS_PER_PAGE);
+        let total = state.agent.orchestrator.sessions.sessions.len();
+        let page = state.agent.ui.session_page.min(total.saturating_sub(1) / SESSIONS_PER_PAGE);
         let from = page * SESSIONS_PER_PAGE;
         let nav = row(tree, body, "AgentSessionsNav");
         button(tree, state, nav, "AgentNewerSessions", "Newer", page != 0);
         button(tree, state, nav, "AgentOlderSessions", "Older", from + SESSIONS_PER_PAGE < total);
         label(tree, nav, "AgentSessionPage", &format!("{}/{}", page + 1, total.div_ceil(SESSIONS_PER_PAGE).max(1)), pk::MUTED);
-        for entry in state.agent.sessions.sessions.iter().skip(from).take(SESSIONS_PER_PAGE) {
+        for entry in state.agent.orchestrator.sessions.sessions.iter().skip(from).take(SESSIONS_PER_PAGE) {
             let name = if entry.title.is_empty() { "New chat" } else { entry.title.as_str() };
             let title = if entry.id == session.id { format!("Current · {name}") } else { name.into() };
             let id = format!("SessionSwitch_{}", entry.id);
@@ -70,10 +70,10 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         button(tree, state, prefs, "AgentToggleSave",
             if state.saves_chat_history() { "Stop saving…" } else { "Save locally" }, !busy && state.chat_history_available());
         button(tree, state, prefs, "AgentClearChats", "Clear…", !busy);
-        if !state.agent_ui.history_error.is_empty() {
-            label(tree, body, "AgentHistoryError", &state.agent_ui.history_error, pk::WARN);
-        } else if !state.agent_ui.status.is_empty() {
-            label(tree, body, "AgentStatus", &state.agent_ui.status, pk::INFO);
+        if !state.agent.ui.history_error.is_empty() {
+            label(tree, body, "AgentHistoryError", &state.agent.ui.history_error, pk::WARN);
+        } else if !state.agent.ui.status.is_empty() {
+            label(tree, body, "AgentStatus", &state.agent.ui.status, pk::INFO);
         }
         return body;
     }
@@ -82,7 +82,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     label(tree, mode, "AgentModePermissions", mode_help, pk::MUTED);
 
     let mut approval_rows = 0;
-    if let Some(approval) = &state.agent_ui.approval {
+    if let Some(approval) = &state.agent.ui.approval {
         label(tree, body, "AgentApprovalHeading", "Review the planned scene edits", pk::WARN);
         for (index, edit) in approval.edits.iter().enumerate() {
             label(tree, body, &format!("AgentApprovalStep_{index}"), edit, pk::TEXT);
@@ -102,7 +102,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         context_rows += 4;
     }
     if !model && !session.attachments.is_empty() && !attached && !reviewing {
-        let page = state.agent_ui.attachment_page.min(session.attachments.len() - 1);
+        let page = state.agent.ui.attachment_page.min(session.attachments.len() - 1);
         let context = row(tree, body, "AgentContextRow");
         button(tree, state, context, "AgentContextPrevious", "‹", page > 0);
         button(tree, state, context, "AgentContextNext", "›", page + 1 < session.attachments.len());
@@ -130,14 +130,14 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         context_rows += 1;
     }
 
-    let status = if !state.agent_ui.history_error.is_empty() { &state.agent_ui.history_error } else if state.is_playing { "Stop Play to use local AI Chat." } else { &state.agent_ui.status };
+    let status = if !state.agent.ui.history_error.is_empty() { &state.agent.ui.history_error } else if state.is_playing { "Stop Play to use local AI Chat." } else { &state.agent.ui.status };
     if !status.is_empty() { label(tree, body, "AgentStatus", status, pk::INFO); }
     let base = COMPOSER_HEIGHT + 110.0 + (approval_rows + context_rows) as f32 * 25.0;
     let per_page = (((h - base - 65.0) / 25.0).floor() as usize).clamp(1, 6);
     let reserved = if reviewing { base + 25.0 * (1 + per_page.min(code.changes.len())) as f32 } else { base };
     let rows = ((h - reserved) / 19.0).floor().max(1.0) as usize;
     let columns = (width / 8.5).floor().max(1.0) as usize;
-    let (lines, has_older) = history_lines(&session.turns, rows, state.agent_ui.history_page, columns);
+    let (lines, has_older) = history_lines(&session.turns, rows, state.agent.ui.history_page, columns);
     let msgs = kit::grow_col(tree, "AgentMessages", pk::CLEAR);
     if session.turns.is_empty() && rows >= 4 {
         let tips = if attached {
@@ -157,9 +157,9 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     }
     if !session.turns.is_empty() {
         let nav = row(tree, msgs, "AgentHistoryNav");
-        if has_older || state.agent_ui.history_page > 0 {
+        if has_older || state.agent.ui.history_page > 0 {
             button(tree, state, nav, "AgentOlderTurns", "Older", has_older);
-            button(tree, state, nav, "AgentNewerTurns", "Newer", state.agent_ui.history_page != 0);
+            button(tree, state, nav, "AgentNewerTurns", "Newer", state.agent.ui.history_page != 0);
         }
         if session.turns.iter().any(|turn| turn.role == TurnRole::Assistant) {
             button(tree, state, nav, "AgentCopyReply", "Copy reply", !busy);
@@ -170,7 +170,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     if reviewing { changed_files(tree, state, body, width, per_page); }
     let focused = state.focused_input == FocusedInput::AgentPrompt;
     let input = tree.spawn("AgentPromptInput", WidgetKind::TextInput {
-        value: state.agent_draft.clone(), placeholder: if model { "Ask Copilot…" } else if attached { "/explain, /review, /fix" } else if reviewing { "Attach code for another edit" } else { "/perf, /schema, /spawn cube" }.into(), focused,
+        value: state.agent.draft.clone(), placeholder: if model { "Ask Copilot…" } else if attached { "/explain, /review, /fix" } else if reviewing { "Attach code for another edit" } else { "/perf, /schema, /spawn cube" }.into(), focused,
         ime_preedit: if focused { state.ime_preedit.clone() } else { String::new() },
     }, UiStyle {
         height: Some(32.0), flex_shrink: 0.0, fill_color: if focused && code.select_draft { pk::HOVER } else { pk::COMPOSER },
@@ -179,7 +179,7 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
     });
     tree.add_child(body, input);
     let bar = row(tree, body, "AgentComposerBar");
-    if let Some(approval) = &state.agent_ui.approval {
+    if let Some(approval) = &state.agent.ui.approval {
         button(tree, state, bar, &format!("AgentApprove_{}", approval.id), "Apply edits", !state.is_playing);
         button(tree, state, bar, "AgentStopBtn", "Cancel", true);
     } else if busy {
@@ -188,13 +188,13 @@ pub fn build_chat_panel(tree: &mut UiTree, state: &EditorState, w: f32, h: f32) 
         button(tree, state, bar, "AgentCodeAttach", if attached { "Add / refresh" } else { "Attach code" }, state.code.has_document());
         if !model && !attached && !reviewing && width > 225.0 { button(tree, state, bar, "AgentAttachBtn", "Scene", true); }
         if model && code.context.len() == 1 { button(tree, state, bar, "AgentSuggest", "Suggest", true); }
-        button(tree, state, bar, "AgentSendBtn", "Send", !state.is_playing && !state.agent_draft.trim().is_empty());
+        button(tree, state, bar, "AgentSendBtn", "Send", !state.is_playing && !state.agent.draft.trim().is_empty());
     }
     body
 }
 
 fn changed_files(tree: &mut UiTree, state: &EditorState, body: UiNodeId, width: f32, per_page: usize) {
-    let code = &state.agent_ui.code;
+    let code = &state.agent.ui.code;
     let count = code.changes.len();
     let pages = count.div_ceil(per_page);
     let page = code.changes_page.min(pages - 1);
@@ -354,7 +354,7 @@ mod tests {
         std::fs::create_dir(&assets).unwrap();
         let mut state = EditorState::for_project(project.path().into(), assets);
         state.bind_native_chat_history();
-        state.agent_draft = "unsent".into();
+        state.agent.draft = "unsent".into();
         let mut app = me_app::App::new();
         let mut tap = |state: &mut EditorState, action: &str, height| {
             let tree = panel(state, 168.0, height);
@@ -373,10 +373,10 @@ mod tests {
         tap(&mut state, "AgentToggleSave", 300.0);
         tap(&mut state, "AgentStopSavingConfirm", 120.0);
         assert!(!state.saves_chat_history());
-        assert_eq!(state.agent_draft, "unsent");
+        assert_eq!(state.agent.draft, "unsent");
         tap(&mut state, "AgentClearChats", 300.0);
         tap(&mut state, "AgentClearConfirm", 120.0);
-        assert!(state.agent_draft.is_empty());
+        assert!(state.agent.draft.is_empty());
     }
 
     #[test]
@@ -389,41 +389,41 @@ mod tests {
         let mut state = EditorState::for_project(project.path().into(), assets);
         let mut app = me_app::App::new();
         for _ in 1..8 { state.open_agent_session(None); }
-        let ids: Vec<_> = state.agent.sessions.sessions.iter().map(|s| s.id.clone()).collect();
+        let ids: Vec<_> = state.agent.orchestrator.sessions.sessions.iter().map(|s| s.id.clone()).collect();
         let width = 168.0;
         let height = 300.0;
         for (i, id) in ids.iter().enumerate() {
             let tree = panel(&state, width, height);
             click(&tree, &mut state, &mut app, "AgentPanelHistoryBtn", width);
-            for _ in state.agent_ui.session_page..i / SESSIONS_PER_PAGE {
+            for _ in state.agent.ui.session_page..i / SESSIONS_PER_PAGE {
                 let tree = panel(&state, width, height);
                 click(&tree, &mut state, &mut app, "AgentOlderSessions", width);
             }
             let tree = panel(&state, width, height);
             click(&tree, &mut state, &mut app, &format!("SessionSwitch_{id}"), width);
-            assert_eq!(&state.agent.sessions.active_id, id);
-            assert!(!state.show_sessions_drawer);
+            assert_eq!(&state.agent.orchestrator.sessions.active_id, id);
+            assert!(!state.agent.show_sessions_drawer);
         }
 
         for label in ["甲".repeat(80), "乙".repeat(80), "丙".repeat(80)] {
-            state.agent.sessions.active_mut().attach(me_agent::ContextAttachment::File { path: label });
+            state.agent.orchestrator.sessions.active_mut().attach(me_agent::ContextAttachment::File { path: label });
         }
         for _ in 0..2 {
             let tree = panel(&state, width, height);
             click(&tree, &mut state, &mut app, "AgentContextNext", width);
         }
-        let session = state.agent.sessions.active();
+        let session = state.agent.orchestrator.sessions.active();
         let stale = chip_action_id(&session.id, 1, &session.attachments[1]);
         let current = chip_action_id(&session.id, 2, &session.attachments[2]);
         crate::control_actions::route_dynamic_click(&stale, false, &mut state, &mut app, None);
-        assert_eq!(state.agent.sessions.active().attachments.len(), 3);
+        assert_eq!(state.agent.orchestrator.sessions.active().attachments.len(), 3);
         let tree = panel(&state, width, height);
         click(&tree, &mut state, &mut app, &current, width);
-        assert_eq!(state.agent_ui.attachment_page, 1);
-        assert_eq!(state.agent.sessions.active().attachments.len(), 2);
+        assert_eq!(state.agent.ui.attachment_page, 1);
+        assert_eq!(state.agent.orchestrator.sessions.active().attachments.len(), 2);
         let tree = panel(&state, width, height);
         click(&tree, &mut state, &mut app, "AgentContextPrevious", width);
-        assert_eq!(state.agent_ui.attachment_page, 0);
+        assert_eq!(state.agent.ui.attachment_page, 0);
     }
 
     #[test]

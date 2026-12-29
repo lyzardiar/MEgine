@@ -98,7 +98,7 @@ fn metadata(path: &Path) -> Result<Option<fs::Metadata>> {
 }
 
 fn blocked(state: &EditorState, source: &Path) -> Option<&'static str> {
-    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+    if state.is_playing || state.is_paused || state.code.debugger.paused.is_some() {
         return Some("Exit Play Mode before moving or renaming assets");
     }
     if trash::dirty_under(state, source) {

@@ -29,7 +29,7 @@ fn editable(state: &EditorState) -> Result<(), &'static str> {
     if state.active_modal != ActiveModal::None || state.external_projects.routed() || state.open_menu != OpenMenu::None {
         return Err("Close the dialog or menu and drop files into the native Project view.");
     }
-    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() {
+    if state.is_playing || state.is_paused || state.code.debugger.paused.is_some() {
         return Err("Stop Play mode before importing files.");
     }
     if state.assets_root != state.project_root && state.assets_root != state.project_root.join("assets") {

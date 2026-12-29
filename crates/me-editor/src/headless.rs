@@ -219,12 +219,12 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         editor_state.submenu_id = Some(sub.to_owned());
     }
     if args.iter().any(|a| a == "--float-profiler") {
-        editor_state.frame_rate_fps = 240.0;
-        editor_state.render_cpu_ms = 1.18;
+        editor_state.frame_timing.fps = 240.0;
+        editor_state.frame_timing.render_cpu_ms = 1.18;
         for i in 0..48 {
             let phase = i as f32 * 0.28;
             let sample = 1.6 + (phase.sin() * 0.5 + 0.5) * 3.8 + if i == 28 { 9.1 } else { 0.0 };
-            editor_state.frame_ms_history.push_back(sample);
+            editor_state.frame_timing.samples.push_back(sample);
         }
         let _ = editor_state.dock.float_existing_tab("r011", 2, [302.0, 290.0], [442.0, 282.0]);
     }
@@ -247,7 +247,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     if args.iter().any(|a| a == "--console-demo") {
         editor_state.open_dock_panel("console", "Console", &["project"]);
         editor_state.console_collapse = true;
-        editor_state.console_clear_on_play = true;
+        editor_state.console_auto_clear.play = true;
         editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
         editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
         editor_state.log("WARN", "Shader fallback applied for unbaked lightmap");
@@ -257,12 +257,12 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     if record > 0 {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
         editor_state.dock.set_split_ratio("r01", 0.46);
-        editor_state.profiler_recording = true;
+        editor_state.frame_timing.profiler_recording = true;
     }
     if demo {
         editor_state.open_dock_panel("profiler", "Profiler", &["project", "console"]);
-        editor_state.frame_rate_fps = 144.0;
-        editor_state.render_cpu_ms = 2.4;
+        editor_state.frame_timing.fps = 144.0;
+        editor_state.frame_timing.render_cpu_ms = 2.4;
         use crate::gpu_profiler_ui as gpu_ui;
         use crate::profiler_cpu::{Details, Scope};
         use crate::theme_ext::{hex, pk};
@@ -290,7 +290,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
             let sub = (1.24 + 0.30 * (p * 0.85 + 1.4).sin() + ss).max(0.3);
             let pres = (0.32 + 0.06 * (p * 1.5).sin() + spr).max(0.08);
             let total = upd + ui + prep + acq + sub + pres;
-            editor_state.frame_ms_history.push_back(total);
+            editor_state.frame_timing.samples.push_back(total);
 
             let mut details = Details::default();
             let ws = ui * 0.44;
@@ -348,7 +348,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         }
         if args.iter().any(|a| a == "--prof-freeze") {
             editor_state.dock.set_split_ratio("r01", 0.43);
-            editor_state.profiler_recording = false;
+            editor_state.frame_timing.profiler_recording = false;
             editor_state.tools.prof_selected_frame_no = editor_state.tools.prof_frames.get(238).map(|frame| frame.frame_no);
         }
         if args.iter().any(|a| a == "--prof-timeline") {
@@ -679,7 +679,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
             editor_state.tools.push_profiler_frame(sample);
             record -= 1;
             if record == 0 {
-                editor_state.profiler_recording = false;
+                editor_state.frame_timing.profiler_recording = false;
                 editor_state.tools.prof_selected_frame_no = Some(frame_no);
                 // The last query is asynchronous. Only the offscreen capture drains it,
                 // after the timed region so the wait cannot inflate a CPU stage.
@@ -774,23 +774,23 @@ fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App) {
     let prompt = "spawn red cube & ground snap";
     let depth = |app: &me_app::App| app.world.resource::<TransactionLog>().undo_len();
     let before = depth(app);
-    assert_eq!(state.agent.sessions.active().mode, AgentMode::Ask);
+    assert_eq!(state.agent.orchestrator.sessions.active().mode, AgentMode::Ask);
     assert!(state.submit_agent_prompt(prompt.into(), app, None));
-    assert_eq!(state.agent.run_state, AgentRunState::Completed);
-    assert!(state.agent_ui.approval.is_none());
+    assert_eq!(state.agent.orchestrator.run_state, AgentRunState::Completed);
+    assert!(state.agent.ui.approval.is_none());
     assert_eq!(depth(app), before);
     assert_eq!(cube_y(app), None);
 
-    state.agent.sessions.active_mut().mode = AgentMode::Edit;
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
     assert!(state.submit_agent_prompt(prompt.into(), app, None));
-    let approval = state.agent_ui.approval.as_ref().expect("review the edit plan");
+    let approval = state.agent.ui.approval.as_ref().expect("review the edit plan");
     assert_eq!(approval.edits.len(), 2);
     let id = approval.id;
     assert_eq!(depth(app), before);
     assert_eq!(cube_y(app), None);
     state.approve_agent(id, app, None);
-    assert!(state.agent_ui.approval.is_none());
-    assert_eq!(state.agent.run_state, AgentRunState::Completed);
+    assert!(state.agent.ui.approval.is_none());
+    assert_eq!(state.agent.orchestrator.run_state, AgentRunState::Completed);
     assert_eq!(depth(app), before + 2);
     let snapped = cube_y(app).expect("approved spawn");
     assert!(snapped.is_finite() && snapped < 2.0, "expected a grounded cube");
@@ -808,7 +808,7 @@ fn verify_local_edit(state: &mut EditorState, app: &mut me_app::App) {
     state.undo(app).expect("undo spawn");
     assert_eq!(depth(app), before);
     assert_eq!(cube_y(app), None);
-    state.agent.sessions.active_mut().mode = AgentMode::Ask;
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Ask;
 }
 
 pub fn run_m3_verification() {
@@ -830,11 +830,11 @@ pub fn run_m3_verification() {
     let ui_snap = Arc::new(RwLock::new(UiAutomationSnapshot::capture(&ui_tree)));
 
     editor_state
-        .agent_kernel
+        .agent.kernel
         .register_provider(Box::new(UiAutomationToolProvider { snapshot: Arc::clone(&ui_snap) }));
     {
         let mut host = AgentHost { app: &mut app, renderer: None };
-        let ui_res = editor_state.agent_kernel.dispatch("ui.tree", json!({}), &mut host).unwrap();
+        let ui_res = editor_state.agent.kernel.dispatch("ui.tree", json!({}), &mut host).unwrap();
         assert!(ui_res["nodeCount"].as_u64().unwrap() >= 40);
     }
     verify_local_edit(&mut editor_state, &mut app);

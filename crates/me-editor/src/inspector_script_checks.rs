@@ -124,7 +124,7 @@ fn error_pause_releases_game_edges_and_freezes_particles_for_logs_and_exceptions
     assert!(!app.world.contains_resource::<ParticlePause2D>());
     state.log("ERR", "outside Play");
     assert!(!state.is_paused);
-    state.console_clear_on_play = true;
+    state.console_auto_clear.play = true;
     state.enter_play_mode(&mut app);
     assert!(state.is_playing && !state.is_paused && state.console_error_pause);
     assert!(!state.console_logs.iter().any(|entry| entry.message == "outside Play"));
@@ -239,9 +239,9 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     assert!(label.unwrap().contains("停止后重新 Play 生效"));
     assert!(!retry && !script_ui::reload_retry_available(&state));
     state.script_ui.reload = previous;
-    let queued = state.script_reload.pause_watch().unwrap().next_observation().unwrap();
+    let queued = state.code.hot_reload.pause_watch().unwrap().next_observation().unwrap();
     assert!(queued.observe(queued.capture()));
-    state.script_debug.paused = Some(crate::script_debug_ui::PausedSite {
+    state.code.debugger.paused = Some(crate::script_debug_ui::PausedSite {
         pause_id: 1,
         location: source, function: "onUpdate".into(), reason: "Breakpoint", entity: None,
     });
@@ -249,7 +249,7 @@ fn hot_reload_feedback_tracks_active_generation_mapped_failure_and_retry() {
     assert_eq!(crate::script_debug_ui::paused_height(&state, 419.0), 68.0);
     assert_eq!(console_status(&state), (Some(script_ui::DAP_RELOAD_PENDING.to_owned()), false));
     assert!(!script_ui::reload_retry_available(&state));
-    state.script_reload.stop();
+    state.code.hot_reload.stop();
     me_script::end_play_session(&mut app.world);
     script_ui::end_session(&mut state, &mut app);
     assert!(state.script_ui.reload.is_empty() && !script_ui::reload_retry_available(&state));

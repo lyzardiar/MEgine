@@ -76,19 +76,19 @@ impl Snapshot {
 pub(crate) fn attach(state: &mut EditorState) {
     if state.agent_busy() { return; }
     state.open_dock_panel("copilot", "AI Chat", &["inspector", "lighting"]);
-    state.show_sessions_drawer = false;
+    state.agent.show_sessions_drawer = false;
     state.focused_input = FocusedInput::AgentPrompt;
     state.code.items.clear();
     let result = state.code.docs.get(state.code.active).ok_or_else(|| "Open a script in Code first.".to_owned()).and_then(Snapshot::capture);
     match result {
         Ok(target) => {
-            let context = &mut state.agent_ui.code.context;
+            let context = &mut state.agent.ui.code.context;
             if let Some(old) = context.iter_mut().find(|s| s.path == target.path) { *old = target; }
             else if context.len() < 4 { context.push(target); }
-            else { state.agent_ui.status = "Remove a file before adding another (4 max).".into(); return; }
-            state.agent_ui.status.clear();
+            else { state.agent.ui.status = "Remove a file before adding another (4 max).".into(); return; }
+            state.agent.ui.status.clear();
         }
-        Err(error) => state.agent_ui.status = error,
+        Err(error) => state.agent.ui.status = error,
     }
 }
 
@@ -97,15 +97,15 @@ pub(crate) fn attach_file(state: &mut EditorState, path: &std::path::Path) {
     super::open(state, path);
     if state.code.docs.get(state.code.active).is_some_and(|doc| doc.path == path) { attach(state); }
     else {
-        state.agent_ui.status = state.code.status.clone();
+        state.agent.ui.status = state.code.status.clone();
     }
 }
 
 pub(crate) fn capture_review(state: &mut EditorState, paths: &[PathBuf]) -> me_project::Result<()> {
-    state.agent_ui.code = Chat::default();
+    state.agent.ui.code = Chat::default();
     for path in paths { attach_file(state, path); }
-    state.agent.sessions.active_mut().mode = AgentMode::Edit;
-    if let Some(Ok(())) = submit(state, "/fix") && let Some(first) = state.agent_ui.code.changes.first() {
+    state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit;
+    if let Some(Ok(())) = submit(state, "/fix") && let Some(first) = state.agent.ui.code.changes.first() {
         let open = format!("AgentCodeOpen_{}", first.id);
         action(state, &open);
         if current(state).is_some() { return Ok(()); }
@@ -118,8 +118,8 @@ fn editing(mode: AgentMode) -> bool { matches!(mode, AgentMode::Edit | AgentMode
 fn read_only(prompt: &str) -> bool { matches!(prompt.split_whitespace().next(), Some("/explain" | "/review")) }
 
 fn messages(state: &EditorState, prompt: &str) -> Vec<(String, String)> {
-    let code = &state.agent_ui.code;
-    let session = state.agent.sessions.active();
+    let code = &state.agent.ui.code;
+    let session = state.agent.orchestrator.sessions.active();
     let instruction = match session.mode {
         _ if read_only(prompt) => "Explain or review the code. Do not propose file replacements.",
         AgentMode::Ask => "Answer questions. Do not propose file replacements.",
@@ -182,7 +182,7 @@ fn replacement(answer: &str, original: &str) -> Option<String> {
 }
 
 fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String)>) {
-    let code = &state.agent_ui.code;
+    let code = &state.agent.ui.code;
     let mut changes = Vec::new();
     let mut stale = false;
     let mut original = None;
@@ -201,24 +201,24 @@ fn finish(state: &mut EditorState, mut answer: String, edits: Vec<(usize, String
     }
     if answer.is_empty() { answer = if changes.is_empty() { "No changes to review." } else { "Changes ready for review." }.into(); }
     if !changes.is_empty() {
-        let code = &mut state.agent_ui.code;
+        let code = &mut state.agent.ui.code;
         code.context.clear();
         code.changes_page = 0;
         code.changes.splice(0..0, changes);
     }
-    let turn = state.agent.sessions.active_mut().push_turn(TurnRole::Assistant, answer, Vec::new(), None);
-    state.agent_ui.code.original_reply = original.map(|text| (turn, text));
-    state.agent_ui.history_page = 0;
-    state.agent_ui.status = if stale { "Code changed. Reattach to retry.".into() } else { String::new() };
+    let turn = state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::Assistant, answer, Vec::new(), None);
+    state.agent.ui.code.original_reply = original.map(|text| (turn, text));
+    state.agent.ui.history_page = 0;
+    state.agent.ui.status = if stale { "Code changed. Reattach to retry.".into() } else { String::new() };
 }
 
 pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(), String>> {
     let command = prompt.split_whitespace().next()?;
-    let code = &state.agent_ui.code;
+    let code = &state.agent.ui.code;
     let local = code.model.is_none();
     if local && command == "/complete" { return Some(Err("Choose Use model for AI suggestions. Ctrl+Space works offline.".into())); }
     if local && !matches!(command, "/explain" | "/review" | "/fix") { return None; }
-    let can_edit = editing(state.agent.sessions.active().mode);
+    let can_edit = editing(state.agent.orchestrator.sessions.active().mode);
     if matches!(command, "/fix" | "/complete") && !can_edit { return Some(Err("Choose Edit or Agent for code changes.".into())); }
     if command == "/complete" && code.context.len() != 1 { return Some(Err("Attach one file for a suggestion.".into())); }
     if code.context.iter().map(|s| s.source.len()).sum::<usize>() > CONTEXT_LIMIT { return Some(Err("Attach up to 64 KiB in total.".into())); }
@@ -239,9 +239,9 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
             (if can_edit && !read_only(prompt) { Reply::Edit } else { Reply::Answer }, messages(state, prompt))
         };
         let request = match config.start(payload) { Ok(request) => request, Err(error) => return Some(Err(error)) };
-        state.agent_ui.code.reply = reply;
-        state.agent_ui.code.request = Some(request);
-        state.agent_ui.status = "Waiting for model…".into();
+        state.agent.ui.code.reply = reply;
+        state.agent.ui.code.request = Some(request);
+        state.agent.ui.status = "Waiting for model…".into();
         None
     } else if !code.context.is_empty() {
         let mut answers = Vec::new();
@@ -256,31 +256,31 @@ pub(crate) fn submit(state: &mut EditorState, prompt: &str) -> Option<Result<(),
         }
         Some((answers.join("\n"), edits))
     } else { return Some(Err("Open Code and attach a file or selection.".into())); };
-    state.agent.sessions.active_mut().push_turn(TurnRole::User, prompt, Vec::new(), None);
-    state.agent_ui.history_page = 0;
+    state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::User, prompt, Vec::new(), None);
+    state.agent.ui.history_page = 0;
     if let Some((answer, change)) = response { finish(state, answer, change); }
     Some(Ok(()))
 }
 
 pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
-    let Some(result) = state.agent_ui.code.request.as_mut().and_then(Request::poll) else { return StepOutcome::Idle };
-    state.agent_ui.code.request = None;
+    let Some(result) = state.agent.ui.code.request.as_mut().and_then(Request::poll) else { return StepOutcome::Idle };
+    state.agent.ui.code.request = None;
     match result {
         Ok(answer) => {
-            let reply = std::mem::take(&mut state.agent_ui.code.reply);
-            let change = if matches!(reply, Reply::Edit) && editing(state.agent.sessions.active().mode) {
-                let sources: Vec<_> = state.agent_ui.code.context.iter().map(|s| s.source.as_str()).collect();
+            let reply = std::mem::take(&mut state.agent.ui.code.reply);
+            let change = if matches!(reply, Reply::Edit) && editing(state.agent.orchestrator.sessions.active().mode) {
+                let sources: Vec<_> = state.agent.ui.code.context.iter().map(|s| s.source.as_str()).collect();
                 replacements(&answer, &sources).unwrap_or_default()
             } else { Vec::new() };
             let suggestion = if let Reply::Suggest(caret) = reply { Some(suggest::present(state, caret, &answer)) } else { None };
             finish(state, answer, change);
             if let Some(result) = suggestion {
-                state.agent_ui.status = result.err().unwrap_or_default();
+                state.agent.ui.status = result.err().unwrap_or_default();
             }
         }
         Err(error) => {
-            state.agent.sessions.active_mut().push_turn(TurnRole::System, &error, Vec::new(), None);
-            state.agent_ui.status = error;
+            state.agent.orchestrator.sessions.active_mut().push_turn(TurnRole::System, &error, Vec::new(), None);
+            state.agent.ui.status = error;
         }
     }
     state.persist_chat_history();
@@ -288,42 +288,42 @@ pub(crate) fn poll(state: &mut EditorState) -> StepOutcome {
 }
 
 pub(crate) fn action(state: &mut EditorState, name: &str) -> bool {
-    if state.agent_busy() || state.show_sessions_drawer { return false; }
+    if state.agent_busy() || state.agent.show_sessions_drawer { return false; }
     if review::action(state, name) { return true; }
     if let Some(i) = name.strip_prefix("AgentCodeDetach_").and_then(|s| s.parse::<usize>().ok()) {
-        if i < state.agent_ui.code.context.len() { state.agent_ui.code.context.remove(i); state.agent_ui.status.clear(); }
+        if i < state.agent.ui.code.context.len() { state.agent.ui.code.context.remove(i); state.agent.ui.status.clear(); }
         return true;
     }
     if state.code.items.first().is_some_and(|item| item.model) { state.code.items.clear(); }
     match name {
         "AgentProvider" => {
-            if std::mem::take(&mut state.agent_ui.code.setup) { state.agent_ui.status.clear(); return true; }
-            state.agent_ui.code.history_start = state.agent.sessions.active().turns.len();
-            if state.agent_ui.code.model.take().is_some() { state.agent_ui.status = "Using local tools.".into(); }
+            if std::mem::take(&mut state.agent.ui.code.setup) { state.agent.ui.status.clear(); return true; }
+            state.agent.ui.code.history_start = state.agent.orchestrator.sessions.active().turns.len();
+            if state.agent.ui.code.model.take().is_some() { state.agent.ui.status = "Using local tools.".into(); }
             else {
                 match state.copilot_config() {
-                    Ok(config) => { state.agent_ui.code.model = Some(config); state.agent_ui.status.clear(); }
-                    Err(error) => { state.agent_ui.status = error; state.agent_ui.code.setup = true; }
+                    Ok(config) => { state.agent.ui.code.model = Some(config); state.agent.ui.status.clear(); }
+                    Err(error) => { state.agent.ui.status = error; state.agent.ui.code.setup = true; }
                 }
             }
         }
         "AgentCodeAttach" => attach(state),
         "AgentExplain" | "AgentReview" | "AgentFix" | "AgentSuggest" => {
-            if state.agent_ui.code.context.is_empty() { attach(state); }
-            if state.agent_ui.code.context.is_empty() { return true; }
+            if state.agent.ui.code.context.is_empty() { attach(state); }
+            if state.agent.ui.code.context.is_empty() { return true; }
             let cmd = match name { "AgentExplain" => "/explain", "AgentReview" => "/review", "AgentSuggest" => "/complete", _ => "/fix" };
-            if matches!(name, "AgentFix" | "AgentSuggest") { state.agent.sessions.active_mut().mode = AgentMode::Edit; }
-            state.agent_ui.code.select_draft = false;
-            let draft = state.agent_draft.trim_start();
+            if matches!(name, "AgentFix" | "AgentSuggest") { state.agent.orchestrator.sessions.active_mut().mode = AgentMode::Edit; }
+            state.agent.ui.code.select_draft = false;
+            let draft = state.agent.draft.trim_start();
             let (head, rest) = draft.split_once(' ').unwrap_or((draft, ""));
             let rest = if matches!(head, "/explain" | "/review" | "/fix" | "/complete") { rest } else { draft };
-            state.agent_draft = format!("{cmd} {rest}");
+            state.agent.draft = format!("{cmd} {rest}");
             state.focused_input = FocusedInput::AgentPrompt;
         }
         "AgentCopyReply" => {
-            if let Some(turn) = state.agent.sessions.active().turns.iter().rev().find(|turn| turn.role == TurnRole::Assistant) {
-                let reply = state.agent_ui.code.original_reply.as_ref().filter(|(id, _)| *id == turn.id).map_or(&turn.content, |(_, text)| text);
-                state.agent_ui.status = if script_console::copy_clipboard(reply) { "Copied reply." } else { "Copy failed." }.into();
+            if let Some(turn) = state.agent.orchestrator.sessions.active().turns.iter().rev().find(|turn| turn.role == TurnRole::Assistant) {
+                let reply = state.agent.ui.code.original_reply.as_ref().filter(|(id, _)| *id == turn.id).map_or(&turn.content, |(_, text)| text);
+                state.agent.ui.status = if script_console::copy_clipboard(reply) { "Copied reply." } else { "Copy failed." }.into();
             }
         }
         _ => return false,

@@ -144,7 +144,7 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
     let mut redraw = true;
     let mut reload_pending = false;
     with_pause_callback(|site| {
-        let entered = editor.script_debug.paused.as_ref() != Some(site);
+        let entered = editor.code.debugger.paused.as_ref() != Some(site);
         if entered {
             let _ = window.set_cursor_grab(CursorGrabMode::None);
             window.set_cursor_visible(true);
@@ -161,12 +161,12 @@ pub(super) fn run<T>(frame: &mut NativePauseFrame<'_>, editor: &mut EditorState,
             let shell = shell.get_or_insert_with(|| FrozenShell::new(state));
             let pending = crate::script_ui::dap_reload_pending(state);
             let reload_changed = std::mem::replace(&mut reload_pending, pending) != pending;
-            let debug_changed = state.script_debug.inspection.poll(state.script_debug.service.as_deref());
+            let debug_changed = state.code.debugger.inspection.poll(state.code.debugger.service.as_deref());
             redraw |= reload_changed || debug_changed;
             if entered || reload_changed || debug_changed || tree.is_none() || size != [frame.config.width, frame.config.height] { shell.rebuild(&mut tree, state, size); }
             let changed = tree.as_ref().is_some_and(|tree| pump(hwnd, &mut input, tree, state, size, frame.close));
             redraw |= changed;
-            if state.script_debug.action.is_some() || size.contains(&0) || !native_dock::window_can_acquire(window) { return; }
+            if state.code.debugger.action.is_some() || size.contains(&0) || !native_dock::window_can_acquire(window) { return; }
             if redraw {
                 if changed { shell.rebuild(&mut tree, state, size); }
                 native_dock::resize_surface(frame.gpu, frame.surface, frame.config, PhysicalSize::new(size[0], size[1]), Some(window), None, frame.acquire_retry);
@@ -211,7 +211,7 @@ impl FrozenShell {
         let selected = state.selected;
         let locked = state.locked_entity;
         let flash = state.script_ui.hierarchy_flash;
-        let requested = map(state.script_debug.select_after_pause);
+        let requested = map(state.code.debugger.select_after_pause);
         state.selected = requested.or_else(|| map(selected));
         state.locked_entity = map(locked);
         if let Some(entity) = requested { state.script_ui.hierarchy_flash = Some((entity, Instant::now())); }
@@ -230,14 +230,14 @@ fn pump(hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut EditorState, s
     for _ in 0..48 {
         if start.elapsed() >= Duration::from_millis(3) || unsafe { PeekMessageW(&mut msg, hwnd, 0, 0, PM_REMOVE) } == 0 { break; }
         changed |= handle(msg, hwnd, input, tree, state, size, close);
-        if state.script_debug.action.is_some() { break; }
+        if state.code.debugger.action.is_some() { break; }
     }
     changed
 }
 
 fn handle(msg: MSG, hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut EditorState, size: [u32; 2], close: &mut bool) -> bool {
     match msg.message {
-        WM_CLOSE | WM_QUIT => { *close = true; state.script_debug.action = Some(DebugAction::Stop); }
+        WM_CLOSE | WM_QUIT => { *close = true; state.code.debugger.action = Some(DebugAction::Stop); }
         WM_PAINT => { unsafe { ValidateRect(hwnd, ptr::null()); } }
         WM_MOUSEMOVE => {
             input.cursor = coordinates(msg.lParam);
@@ -255,7 +255,7 @@ fn handle(msg: MSG, hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut Ed
             match name.as_str() {
                 "WinMinBtn" => { unsafe { ShowWindow(hwnd, SW_MINIMIZE); } }
                 "WinMaxBtn" => { unsafe { ShowWindow(hwnd, if IsZoomed(hwnd) == 0 { SW_MAXIMIZE } else { SW_RESTORE }); } }
-                "WinCloseBtn" => { *close = true; state.script_debug.action = Some(DebugAction::Stop); }
+                "WinCloseBtn" => { *close = true; state.code.debugger.action = Some(DebugAction::Stop); }
                 _ if input.begin_drag(hwnd, msg.pt, size, matches!(name.as_str(), "TitleBar" | "TitleDragArea")) => {}
                 _ => {
                     let double = state.register_click(&name) || msg.message == WM_LBUTTONDBLCLK;
@@ -272,9 +272,9 @@ fn handle(msg: MSG, hwnd: HWND, input: &mut Input, tree: &UiTree, state: &mut Ed
         }
         WM_KEYDOWN | WM_SYSKEYDOWN => {
             let (ctrl, shift, alt) = keys(msg.lParam);
-            if alt && msg.wParam == 0x73 { *close = true; state.script_debug.action = Some(DebugAction::Stop); return true; }
+            if alt && msg.wParam == 0x73 { *close = true; state.code.debugger.action = Some(DebugAction::Stop); return true; }
             paused_key(state, key_code(msg.wParam), None, ctrl, shift, alt, (msg.lParam & (1 << 30)) != 0);
-            if (state.focused_input == crate::state::FocusedInput::ConsoleSearch || state.script_debug.inspection.editing) && !ctrl && !alt
+            if (state.focused_input == crate::state::FocusedInput::ConsoleSearch || state.code.debugger.inspection.editing) && !ctrl && !alt
                 && !matches!(key_code(msg.wParam), Some(KeyCode::Backspace | KeyCode::Enter | KeyCode::Escape)) {
                 unsafe { TranslateMessage(&msg); }
             }
@@ -373,9 +373,9 @@ fn native_window_stop_arrives_while_script_hook_blocks() {
     let _destroy = Destroy(hwnd);
     let mut shell = FrozenShell::new(&state);
     let mut tree = None;
-    state.script_debug.paused = Some(site());
+    state.code.debugger.paused = Some(site());
     shell.rebuild(&mut tree, &mut state, [880, 640]);
-    state.script_debug.paused = None;
+    state.code.debugger.paused = None;
     let tree = tree.unwrap();
     let stop = crate::workspace::find_rect(&tree, "PlayButton").unwrap();
     let (x, y) = ((stop.x + stop.width * 0.5) as i32, (stop.y + stop.height * 0.5) as i32);

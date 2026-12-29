@@ -34,8 +34,8 @@ fn native_breakpoint_list_navigates_pages_and_removes_only_local_points() {
     let mut app = crate::build_editor_shell_app(true);
     let theme = Theme::default();
     let service = Rc::new(Service::default());
-    state.script_debug.service = Some(Box::new(service.clone()));
-    state.script_debug.native = true;
+    state.code.debugger.service = Some(Box::new(service.clone()));
+    state.code.debugger.native = true;
     assert!(command(&mut state, "StatusDebugPill"));
     let tree = build_editor_ui_tree(&theme, &mut app, &state, 1280.0, 720.0);
     assert!(command(&mut state, &hit(&tree, "DbgShowBreakpoints")));
@@ -47,7 +47,7 @@ fn native_breakpoint_list_navigates_pages_and_removes_only_local_points() {
     fs::create_dir(fixture.0.join("assets/nested")).unwrap();
     for (path, lines) in [(second, &[7, 3][..]), (first, &[10, 6, 4, 5, 3, 2][..])] {
         fs::write(fixture.0.join(path), &code).unwrap();
-        for &line in lines { assert!(state.script_debug.toggle_breakpoint(&fixture.0, path, line, false).starts_with("Breakpoint set")); }
+        for &line in lines { assert!(state.code.debugger.toggle_breakpoint(&fixture.0, path, line, false).starts_with("Breakpoint set")); }
     }
     crate::code_editor::open(&mut state, &fixture.0.join(second));
     crate::code_editor::insert(&mut state, "unsaved ");
@@ -59,8 +59,8 @@ fn native_breakpoint_list_navigates_pages_and_removes_only_local_points() {
     assert_eq!(text(&tree, "CodeStatus::position"), "Ln 2, Col 1");
 
     let paused = site();
-    state.script_debug.paused = Some(paused.clone());
-    state.script_debug.inspection.open = true;
+    state.code.debugger.paused = Some(paused.clone());
+    state.code.debugger.inspection.open = true;
     paused_click(&mut state, "DbgBreakpointBack", false);
     let (width, height) = (264.0, 215.0);
     let tree = build_editor_ui_tree(&theme, &mut app, &state, width, height);
@@ -83,11 +83,11 @@ fn native_breakpoint_list_navigates_pages_and_removes_only_local_points() {
     let tree = build_editor_ui_tree(&theme, &mut app, &state, width, height);
     paused_click(&mut state, &hit(&tree, &format!("{REMOVE}7/{second}")), false);
     assert_eq!(*service.points.borrow(), vec![(second.into(), vec![7]), (second.into(), vec![])]);
-    assert!(state.script_debug.local_breakpoint(first, 2).is_some());
-    assert!(state.script_debug.local_breakpoint(second, 7).is_none());
-    assert_eq!(state.script_debug.paused.as_ref(), Some(&paused));
-    assert_eq!(state.script_debug.action, None);
-    assert_eq!(state.script_debug.client().breakpoints, 2);
+    assert!(state.code.debugger.local_breakpoint(first, 2).is_some());
+    assert!(state.code.debugger.local_breakpoint(second, 7).is_none());
+    assert_eq!(state.code.debugger.paused.as_ref(), Some(&paused));
+    assert_eq!(state.code.debugger.action, None);
+    assert_eq!(state.code.debugger.client().breakpoints, 2);
     paused_click(&mut state, "DbgBreakpointBack", false);
     let tree = build_editor_ui_tree(&theme, &mut app, &state, width, height);
     assert!(find_rect(&tree, "DbgLocalsTitle").is_some());

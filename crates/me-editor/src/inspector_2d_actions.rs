@@ -769,7 +769,7 @@ pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
 }
 
 fn auto_size_editable(state: &EditorState, world: &World, entity: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none() && !object_locked(state, world, entity)
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none() && !object_locked(state, world, entity)
         && !matches!(text_overflow::input_role(world, entity), Some(text_overflow::InputRole::Body(_)))
 }
 

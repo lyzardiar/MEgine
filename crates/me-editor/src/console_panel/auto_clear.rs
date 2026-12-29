@@ -33,20 +33,13 @@ pub(crate) const RELOAD_LABEL: &str = "Clear on Compile/Reload";
 pub(crate) const RELOAD_SCOPE: &str = "Play mode script changes";
 
 pub(crate) fn toggle(state: &mut EditorState, command: &str) {
-    let mut prefs = Preferences {
-        play: state.console_clear_on_play,
-        build: state.console_clear_on_build,
-        reload: state.console_clear_on_reload,
-    };
+    let prefs = &mut state.console_auto_clear;
     match command {
         PLAY => prefs.play = !prefs.play,
         BUILD => prefs.build = !prefs.build,
         RELOAD => prefs.reload = !prefs.reload,
         _ => return,
     }
-    state.console_clear_on_play = prefs.play;
-    state.console_clear_on_build = prefs.build;
-    state.console_clear_on_reload = prefs.reload;
     if let Err(error) = prefs.save(&state.project_root) {
         state.log("WARN", format!("Console settings are active for this session only: {error}"));
     }

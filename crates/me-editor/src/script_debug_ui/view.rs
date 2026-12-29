@@ -19,24 +19,24 @@ struct Pill {
 }
 
 fn pill(state: &EditorState, width: f32) -> Pill {
-    let port = state.script_debug.port().unwrap_or(state.script_debug.requested_port);
-    let client = state.script_debug.client();
+    let port = state.code.debugger.port().unwrap_or(state.code.debugger.requested_port);
+    let client = state.code.debugger.client();
     let compact = width < 1100.0;
     let tiny = width < 900.0;
     let attached = |label| if tiny { format!(":{port}") } else if compact { format!("DAP :{port} ({})", client.breakpoints) }
         else { format!("{label} (:{port} · {} BPs)", client.breakpoints) };
-    let (label, glyph, fill, color, border) = match state.script_debug.phase(state.is_playing) {
+    let (label, glyph, fill, color, border) = match state.code.debugger.phase(state.is_playing) {
         SessionPhase::Disabled => ("Debug: Off".into(), ic::TERMINAL, pk::CLEAR, pk::MUTED, 0.0),
         SessionPhase::ListeningIdle => (if tiny { format!(":{port}") } else if compact { format!("DAP :{port}") } else { format!("Debug :{port} (Waiting)") }, ic::CIRCLE, LISTENING_BG, pk::INFO, 1.0),
         SessionPhase::AttachedEdit => (attached("VS Code"), ic::CIRCLE, ATTACHED_BG, pk::OK, 1.0),
         SessionPhase::RunningPlay if client.attached => (attached("Debugging"), ic::CIRCLE, ATTACHED_BG, pk::OK, 1.0),
         SessionPhase::RunningPlay => (if compact { format!(":{port}") } else { format!("Debug Armed (:{port})") }, ic::CIRCLE, LISTENING_BG, pk::INFO, 1.0),
         SessionPhase::PausedAtSite => {
-            let line = state.script_debug.paused.as_ref().unwrap().location.line;
+            let line = state.code.debugger.paused.as_ref().unwrap().location.line;
             (if tiny { format!(":{line}") } else if compact { format!("BP :{line}") } else { format!("DAP :{port} · PAUSED (:{line})") }, ic::PAUSE, PAUSED_PILL, pk::WARN, 1.5)
         }
         SessionPhase::PortConflict => {
-            let busy = state.script_debug.bind_error.as_ref().is_some_and(|(kind, _)| *kind == std::io::ErrorKind::AddrInUse);
+            let busy = state.code.debugger.bind_error.as_ref().is_some_and(|(kind, _)| *kind == std::io::ErrorKind::AddrInUse);
             (if tiny { format!(":{port}") } else if busy { format!("Port {port} Busy") } else { format!("Port {port} Error") }, ic::TRIANGLE_ALERT, ERROR_BG, pk::ERR, 1.0)
         }
     };
@@ -58,8 +58,8 @@ pub(crate) fn build_status_pill(tree: &mut UiTree, state: &EditorState, width: f
 pub(crate) fn play_badge(tree: &mut UiTree, state: &EditorState, w: f32) -> Option<UiNodeId> {
     const CAPTURED: &str = "PLAYING · Game Input (Esc to release)";
     let narrow = w < 900.0;
-    let input_hint = w >= 1100.0 && !state.is_paused && state.script_debug.paused.is_none();
-    let (label, tint) = if let Some(site) = &state.script_debug.paused {
+    let input_hint = w >= 1100.0 && !state.is_paused && state.code.debugger.paused.is_none();
+    let (label, tint) = if let Some(site) = &state.code.debugger.paused {
         (if narrow { "BP".into() } else { format!("BREAKPOINT · {}:{}", filename(site), site.location.line) }, pk::WARN)
     } else if state.is_playing {
         let label = if state.is_paused { "PAUSED" } else if narrow { "PLAY" } else if !input_hint { "PLAYING" }
@@ -82,12 +82,12 @@ pub(crate) fn play_badge(tree: &mut UiTree, state: &EditorState, w: f32) -> Opti
 }
 
 pub(crate) fn paused_height(state: &EditorState, width: f32) -> f32 {
-    if state.script_debug.paused.is_none() { return 0.0; }
+    if state.code.debugger.paused.is_none() { return 0.0; }
     (if width < 420.0 { 48.0 } else { 28.0 }) + if crate::script_ui::dap_reload_pending(state) { 20.0 } else { 0.0 }
 }
 
 pub(crate) fn build_paused_banner(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, width: f32) {
-    let Some(site) = &state.script_debug.paused else { return };
+    let Some(site) = &state.code.debugger.paused else { return };
     let pending = crate::script_ui::dap_reload_pending(state);
     let stacked = width < 420.0;
     let height = (if stacked { 48.0 } else { 28.0 }) + if pending { 20.0 } else { 0.0 };
@@ -142,7 +142,7 @@ pub(crate) fn build_paused_banner(tree: &mut UiTree, parent: UiNodeId, state: &E
 }
 
 pub(crate) fn inspector_lock(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, w: f32) -> f32 {
-    let Some(site) = &state.script_debug.paused else { return 0.0 };
+    let Some(site) = &state.code.debugger.paused else { return 0.0 };
     let card = crate::inspector_panel::script::column(tree, "InspectorScriptDebugLock", 2.0, 8.0);
     tree.set_style(card, UiStyle { fill_color: PAUSED_BG, border_color: pk::WARN, border_width: 1.0, flex_shrink: 0.0, ..tree.get(card).unwrap().style });
     let text = format!("Paused at script breakpoint ({}:{}) — Scene & Inspector edits locked until Continue or Stop", filename(site), site.location.line);
@@ -158,15 +158,15 @@ pub(crate) fn inspector_lock(tree: &mut UiTree, parent: UiNodeId, state: &Editor
 
 pub(crate) fn attach_popover(tree: &mut UiTree, root: UiNodeId, state: &EditorState, width: f32, height: f32) {
     let Some(anchor) = crate::workspace::find_rect(tree, "StatusDebugPill") else { return };
-    let port = state.script_debug.port();
-    let client = state.script_debug.client();
-    let paused = state.script_debug.paused.is_some();
-    let error = state.script_debug.bind_error.as_ref();
+    let port = state.code.debugger.port();
+    let client = state.code.debugger.client();
+    let paused = state.code.debugger.paused.is_some();
+    let error = state.code.debugger.bind_error.as_ref();
     let conflict = error.is_some_and(|(kind, _)| *kind == std::io::ErrorKind::AddrInUse);
-    let inspection = paused && state.script_debug.inspection.open;
+    let inspection = paused && state.code.debugger.inspection.open;
     let available = (height - crate::workspace::STATUS_H - 8.0).max(0.0);
     let breakpoints = super::breakpoints::List::new(state, available);
-    let native = state.script_debug.native_breakpoints();
+    let native = state.code.debugger.native_breakpoints();
     let w = (width - 8.0).max(0.0).min(if inspection || breakpoints.is_some() { 380.0 } else { 272.0 });
     let inner = (w - 18.0).max(0.0);
     let entry_w = (inner * 0.5 - 2.0).clamp(0.0, 96.0);
@@ -200,7 +200,7 @@ pub(crate) fn attach_popover(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
         tree.add_child(header, entry);
     }
     tree.add_child(menu, header);
-    let toggle = format!("{} Server · 127.0.0.1:{}", if port.is_some() { "Disable" } else { "Enable" }, port.unwrap_or(state.script_debug.requested_port));
+    let toggle = format!("{} Server · 127.0.0.1:{}", if port.is_some() { "Disable" } else { "Enable" }, port.unwrap_or(state.code.debugger.requested_port));
     let add = |tree: &mut UiTree, id, icon, label, enabled| {
         let node = button(tree, state, id, Some(icon), label, inner, 22.0, pk::TEXT, pk::INPUT, enabled);
         tree.add_child(menu, node);

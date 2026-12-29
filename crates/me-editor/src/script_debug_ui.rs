@@ -213,7 +213,7 @@ pub(crate) fn open_startup(state: &mut EditorState, port: Option<u16>) {
 }
 
 fn bind(state: &mut EditorState, port: u16) {
-    match state.script_debug.enable(&state.project_root, port) {
+    match state.code.debugger.enable(&state.project_root, port) {
         Ok(port) => state.log("INFO", format!("Script debugger listening on 127.0.0.1:{port}")),
         Err(err) => state.push_console("ERR", format!("Script debugger could not listen on 127.0.0.1:{port} · {err}"), None, false),
     }
@@ -257,13 +257,13 @@ pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Op
     let stop = shortcut == Some(Shortcut::Play) || prefs.is_default(Shortcut::Play) && key == Some(KeyCode::KeyP) && mods == ModifiersState::CONTROL;
     let maximize = shortcut == Some(Shortcut::Maximize) || prefs.is_default(Shortcut::Maximize) && key == Some(KeyCode::Space) && mods == ModifiersState::SHIFT;
     if !repeat {
-        if stop { state.script_debug.action = Some(DebugAction::Stop); return; }
-        if let Some(action) = key.and_then(|key| action_for_key(key, ctrl, shift, alt)) { state.script_debug.action = Some(action); return; }
-        if maximize && matches!(state.focused_input, FocusedInput::None | FocusedInput::CodeEditor) && !state.script_debug.inspection.editing { state.toggle_maximize_focused_panel(); return; }
+        if stop { state.code.debugger.action = Some(DebugAction::Stop); return; }
+        if let Some(action) = key.and_then(|key| action_for_key(key, ctrl, shift, alt)) { state.code.debugger.action = Some(action); return; }
+        if maximize && matches!(state.focused_input, FocusedInput::None | FocusedInput::CodeEditor) && !state.code.debugger.inspection.editing { state.toggle_maximize_focused_panel(); return; }
     }
     if shortcut == Some(Shortcut::Save) { state.status_message = LOCKED.into(); return; }
-    if state.script_debug.inspection.editing {
-        state.script_debug.inspection.key(state.script_debug.service.as_deref(), key, text, ctrl, alt, repeat);
+    if state.code.debugger.inspection.editing {
+        state.code.debugger.inspection.key(state.code.debugger.service.as_deref(), key, text, ctrl, alt, repeat);
         if key == Some(KeyCode::Escape) { state.close_menus(); }
         return;
     }
@@ -286,7 +286,7 @@ pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Op
 }
 
 pub(crate) fn guard_key(state: &mut EditorState, input: &crate::keyboard::EditorKeyInput<'_>, modifiers: winit::keyboard::ModifiersState) -> bool {
-    if state.script_debug.paused.is_none() { return false; }
+    if state.code.debugger.paused.is_none() { return false; }
     if input.pressed { paused_key(state, input.code, input.text, modifiers.control_key(), modifiers.shift_key(), modifiers.alt_key(), input.repeat); }
     true
 }
@@ -294,12 +294,12 @@ pub(crate) fn guard_key(state: &mut EditorState, input: &crate::keyboard::Editor
 pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
     if state.open_menu == OpenMenu::ConsoleContext { state.close_menus(); }
     if let Some(action) = action_for_click(name) {
-        if action != DebugAction::Detach || state.script_debug.client().attached { state.script_debug.action = Some(action); }
+        if action != DebugAction::Detach || state.code.debugger.client().attached { state.code.debugger.action = Some(action); }
         return;
     }
     if command(state, name) { return; }
     if crate::code_editor::breakpoint_click(state, name) { return; }
-    state.script_debug.inspection.editing = false;
+    state.code.debugger.inspection.editing = false;
     if console::jump_command(state, name, alt) || console::pause_click(state, name) { return; }
     if let Some((path, index)) = crate::control_actions::parse_dock_tab_id(name, "DockTab_") {
         state.close_menus();
@@ -319,7 +319,7 @@ pub(crate) fn paused_click(state: &mut EditorState, name: &str, alt: bool) {
 }
 
 pub(crate) fn guard_mouse(state: &mut EditorState, button: MouseButton, phase: ElementState, tree: &me_ui::UiTree, cursor: [f32; 2]) -> bool {
-    if state.script_debug.paused.is_none() { return false; }
+    if state.code.debugger.paused.is_none() { return false; }
     if phase.is_pressed() && button == MouseButton::Left { paused_click(state, &crate::controls_ctx::hover_name(tree, cursor[0], cursor[1]), false); }
     if phase.is_pressed() && button == MouseButton::Right { console::paused_context(tree, state, cursor); }
     true
@@ -331,32 +331,32 @@ pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
 
 pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
     if breakpoints::command(state, name) { return true; }
-    let paused = state.script_debug.paused.is_some();
-    if paused && state.script_debug.inspection.click(state.script_debug.service.as_deref(), name) {
+    let paused = state.code.debugger.paused.is_some();
+    if paused && state.code.debugger.inspection.click(state.code.debugger.service.as_deref(), name) {
         state.focused_input = FocusedInput::None;
         return true;
     }
     match name {
         "StatusDebugPill" | "DbgOpenPopoverBtn" => {
-            state.script_debug.breakpoint_start = None;
-            state.script_debug.inspection.editing = false;
-            state.script_debug.inspection.open = false;
+            state.code.debugger.breakpoint_start = None;
+            state.code.debugger.inspection.editing = false;
+            state.code.debugger.inspection.open = false;
             let open = name == "DbgOpenPopoverBtn" || state.open_menu != OpenMenu::ScriptDebugPopover;
             state.close_menus();
             if open { state.open_menu = OpenMenu::ScriptDebugPopover; }
         }
         "DbgShowInspection" | "DbgShowService" if paused => {
-            state.script_debug.inspection.open = name == "DbgShowInspection";
-            state.script_debug.inspection.editing = false;
+            state.code.debugger.inspection.open = name == "DbgShowInspection";
+            state.code.debugger.inspection.editing = false;
         }
         "DbgToggleServiceBtn" | "DbgBindDynamicPortBtn" | "DbgWriteLaunchJsonBtn" | "DbgRebuildCacheBtn" if paused => state.status_message = LOCKED.into(),
         "DbgToggleServiceBtn" => {
-            if state.script_debug.port().is_some() { state.script_debug.disable(); state.log("INFO", "Script debugger disabled"); }
-            else { bind(state, state.script_debug.requested_port); }
+            if state.code.debugger.port().is_some() { state.code.debugger.disable(); state.log("INFO", "Script debugger disabled"); }
+            else { bind(state, state.code.debugger.requested_port); }
         }
-        "DbgBindDynamicPortBtn" => if state.script_debug.bind_error.as_ref().is_some_and(|(kind, _)| *kind == io::ErrorKind::AddrInUse) { bind(state, 0); },
+        "DbgBindDynamicPortBtn" => if state.code.debugger.bind_error.as_ref().is_some_and(|(kind, _)| *kind == io::ErrorKind::AddrInUse) { bind(state, 0); },
         "DbgWriteLaunchJsonBtn" => {
-            let port = state.script_debug.port().unwrap_or_else(|| if state.script_debug.requested_port == 0 { DEFAULT_PORT } else { state.script_debug.requested_port });
+            let port = state.code.debugger.port().unwrap_or_else(|| if state.code.debugger.requested_port == 0 { DEFAULT_PORT } else { state.code.debugger.requested_port });
             state.status_message = match files::write_launch(&state.project_root, port) {
                 Ok(()) => format!("Updated .vscode/launch.json (debugServer: {port})"),
                 Err(err) => format!("Could not update .vscode/launch.json · {err}"),
@@ -379,17 +379,17 @@ pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
             };
         }
         "DbgOpenProjectInVscBtn" => navigation::open_project(state),
-        "DbgCopyEndpointBtn" => if let Some(port) = state.script_debug.port() { navigation::copy(state, &format!("127.0.0.1:{port}")); },
-        "DbgDetachClientBtn" => if state.script_debug.client().attached && let Some(service) = &state.script_debug.service { service.detach(); },
-        "DbgPausedLocBtn" => if let Some(site) = state.script_debug.paused.clone() {
-            state.script_debug.select_after_pause = site.entity;
+        "DbgCopyEndpointBtn" => if let Some(port) = state.code.debugger.port() { navigation::copy(state, &format!("127.0.0.1:{port}")); },
+        "DbgDetachClientBtn" => if state.code.debugger.client().attached && let Some(service) = &state.code.debugger.service { service.detach(); },
+        "DbgPausedLocBtn" => if let Some(site) = state.code.debugger.paused.clone() {
+            state.code.debugger.select_after_pause = site.entity;
             if site.entity.is_some() {
                 state.open_dock_panel("hierarchy", "Hierarchy", &["scene_view"]);
                 state.hierarchy_search.clear();
                 state.fold_hierarchy = false;
             }
             if !crate::code_editor::open_script_location(state, &site.location) { open_source(state, &site.location); }
-            state.script_debug.inspection.editing = false;
+            state.code.debugger.inspection.editing = false;
         },
         _ => return false,
     }
@@ -397,7 +397,7 @@ pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
 }
 
 pub(crate) fn refresh_client(state: &mut EditorState) {
-    if let Some(disconnect) = state.script_debug.service.as_ref().and_then(|service| service.take_disconnect()) {
+    if let Some(disconnect) = state.code.debugger.service.as_ref().and_then(|service| service.take_disconnect()) {
         let (level, message) = match disconnect {
             Disconnect::Requested => ("INFO", "[Debugger] VS Code detached; execution resumed"),
             Disconnect::Lost => ("WARN", "[Debugger] Connection lost; cleared VS Code breakpoints and resumed Play"),
@@ -407,24 +407,24 @@ pub(crate) fn refresh_client(state: &mut EditorState) {
 }
 
 pub(crate) fn frame_unwound(state: &mut EditorState, app: &mut me_app::App) -> bool {
-    let paused_at_site = state.script_debug.pause_seen.replace(false);
-    let waited = std::mem::take(&mut state.script_debug.waited) || paused_at_site;
-    state.script_debug.paused = None;
-    state.script_debug.inspection.clear_pause();
+    let paused_at_site = state.code.debugger.pause_seen.replace(false);
+    let waited = std::mem::take(&mut state.code.debugger.waited) || paused_at_site;
+    state.code.debugger.paused = None;
+    state.code.debugger.inspection.clear_pause();
     if state.open_menu == OpenMenu::ScriptDebugPopover && waited { state.close_menus(); }
-    state.script_debug.reload_pending = false;
+    state.code.debugger.reload_pending = false;
     let host = app.world.get_non_send::<me_script::ScriptHost>();
     let remote_stop = host.is_some_and(|host| host.poll_debugger());
-    state.script_debug.debugger_gate = host.and_then(me_script::ScriptHost::debugger_reload_gate).filter(|gate| *gate == ScriptReloadGate::DebuggerStep);
-    if state.script_debug.action.take() == Some(DebugAction::Stop) || remote_stop {
+    state.code.debugger.debugger_gate = host.and_then(me_script::ScriptHost::debugger_reload_gate).filter(|gate| *gate == ScriptReloadGate::DebuggerStep);
+    if state.code.debugger.action.take() == Some(DebugAction::Stop) || remote_stop {
         state.exit_play_mode(app);
-        if state.script_debug.client().attached { state.status_message = "Stopped Play Mode (VS Code connection retained)".into(); }
+        if state.code.debugger.client().attached { state.status_message = "Stopped Play Mode (VS Code connection retained)".into(); }
     } else {
-        if state.is_playing && state.script_debug.port().is_some() && state.script_debug.reload_watch.is_none()
+        if state.is_playing && state.code.debugger.port().is_some() && state.code.debugger.reload_watch.is_none()
             && let Some(watch) = me_script::script_reload_watch(&app.world) {
-            state.script_debug.set_reload_watch(watch);
+            state.code.debugger.set_reload_watch(watch);
         }
-        if let Some(entity) = state.script_debug.select_after_pause.take() {
+        if let Some(entity) = state.code.debugger.select_after_pause.take() {
             crate::inspector_panel::script_console::reveal_entity(state, app, entity, None);
         }
     }
@@ -439,30 +439,30 @@ pub(crate) fn frame_unwound(state: &mut EditorState, app: &mut me_app::App) -> b
 // Usable by the integration harness without a native HWND.
 #[allow(dead_code)]
 pub(crate) fn keep_alive_with(state: &mut EditorState, site: &PausedSite, pump: impl FnOnce(&mut EditorState)) -> Option<DebugAction> {
-    if state.script_debug.paused.as_ref() != Some(site) {
-        state.script_debug.waited = true;
+    if state.code.debugger.paused.as_ref() != Some(site) {
+        state.code.debugger.waited = true;
         state.release_game_input();
         if state.focused_input != FocusedInput::ConsoleSearch { state.focused_input = FocusedInput::None; }
         state.close_menus();
-        state.script_debug.paused = Some(site.clone());
-        state.script_debug.inspection.begin_pause(state.script_debug.service.as_deref(), site.pause_id);
-        if state.script_debug.local_points.contains_key(&site.location.script_path) || !state.script_debug.local_points.is_empty() && site.reason == "Step" {
+        state.code.debugger.paused = Some(site.clone());
+        state.code.debugger.inspection.begin_pause(state.code.debugger.service.as_deref(), site.pause_id);
+        if state.code.debugger.local_points.contains_key(&site.location.script_path) || !state.code.debugger.local_points.is_empty() && site.reason == "Step" {
             crate::code_editor::open_script_location(state, &site.location);
             state.open_menu = OpenMenu::ScriptDebugPopover;
-            state.script_debug.breakpoint_start = None;
-            state.script_debug.inspection.open = true;
+            state.code.debugger.breakpoint_start = None;
+            state.code.debugger.inspection.open = true;
         }
         state.sync_particle_play_pause();
     }
-    state.script_debug.reload_pending |= state.script_debug.reload_watch.as_ref().is_some_and(ScriptReloadWatch::has_queued_observation);
+    state.code.debugger.reload_pending |= state.code.debugger.reload_watch.as_ref().is_some_and(ScriptReloadWatch::has_queued_observation);
     pump(state);
-    let action = state.script_debug.action.take();
-    if action == Some(DebugAction::Detach) && let Some(service) = &state.script_debug.service { service.detach(); }
-    if action == Some(DebugAction::Stop) { state.script_debug.action = action; }
+    let action = state.code.debugger.action.take();
+    if action == Some(DebugAction::Detach) && let Some(service) = &state.code.debugger.service { service.detach(); }
+    if action == Some(DebugAction::Stop) { state.code.debugger.action = action; }
     if action.is_some() {
         if action != Some(DebugAction::Detach) {
-            state.script_debug.paused = None;
-            state.script_debug.inspection.clear_pause();
+            state.code.debugger.paused = None;
+            state.code.debugger.inspection.clear_pause();
         }
         if action != Some(DebugAction::Stop) { state.sync_particle_play_pause(); }
     }

@@ -93,7 +93,7 @@ fn model_message(editor: &mut Editor, tool: Option<&str>, message: serde_json::V
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     server.set_nonblocking(true).unwrap();
     let url = format!("http://{}/v1", server.local_addr().unwrap());
-    editor.state.agent_ui.code.model = Some(me_agent::code_chat::Config::new(&url, "mock").unwrap());
+    editor.state.agent.ui.code.model = Some(me_agent::code_chat::Config::new(&url, "mock").unwrap());
     if let Some(tool) = tool {
         editor.click(tool);
         assert!(!editor.state.agent_busy());
@@ -101,7 +101,7 @@ fn model_message(editor: &mut Editor, tool: Option<&str>, message: serde_json::V
     } else {
         editor.state.send_agent_draft(&mut editor.app, None);
     }
-    assert!(editor.state.agent_busy(), "{}", editor.state.agent_ui.status);
+    assert!(editor.state.agent_busy(), "{}", editor.state.agent.ui.status);
     let deadline = Instant::now() + Duration::from_secs(8);
     let mut stream = loop {
         if let Ok((stream, _)) = server.accept() { break stream; }
@@ -122,7 +122,7 @@ fn model_message(editor: &mut Editor, tool: Option<&str>, message: serde_json::V
     reader.read_exact(&mut request).unwrap();
     let body = serde_json::json!({"choices":[{"message":message}]}).to_string();
     write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
-    while editor.state.agent_busy() && editor.state.agent_ui.approval.is_none() {
+    while editor.state.agent_busy() && editor.state.agent.ui.approval.is_none() {
         assert!(Instant::now() < deadline);
         editor.state.step_agent_if_running(&mut editor.app, None);
         std::thread::sleep(Duration::from_millis(5));
@@ -135,19 +135,19 @@ fn model_scene_edits_require_current_approval_and_never_send_local_history() {
     use me_agent::{AgentMode, TurnRole};
     use serde_json::json;
     let mut editor = Editor::new();
-    let session = editor.state.agent.sessions.active_mut();
+    let session = editor.state.agent.orchestrator.sessions.active_mut();
     session.mode = AgentMode::Agent;
     session.push_turn(TurnRole::User, "private local history", Vec::new(), None);
     let before = editor.app.world.resource::<TransactionLog>().undo_len();
     for action in ["cancel", "change scene", "accept"] {
-        editor.state.agent_draft = "/scene create a cube".into();
+        editor.state.agent.draft = "/scene create a cube".into();
         let request = model_message(&mut editor, None, json!({"tool_calls":[{"type":"function","function":{
             "name":"spawn_primitive","arguments":json!({"shape":"cube","name":"Block","position":[1,2,3]}).to_string()
         }}]}));
         assert_eq!(request["messages"].as_array().unwrap().len(), 2);
         assert_eq!(request["messages"][1]["content"], "create a cube");
         assert!(!request.to_string().contains("private local history"));
-        let id = editor.state.agent_ui.approval.as_ref().expect("scene edit approval").id;
+        let id = editor.state.agent.ui.approval.as_ref().expect("scene edit approval").id;
         assert_eq!(editor.app.world.resource::<TransactionLog>().undo_len(), before);
         let path = editor.state.active_scene_path.clone();
         match action {
@@ -174,12 +174,12 @@ fn model_suggestion_uses_the_attached_cursor_and_needs_explicit_acceptance() {
     let input: serde_json::Value = serde_json::from_str(request["messages"][1]["content"].as_str().unwrap()).unwrap();
     assert_eq!(input["prefix"], "const speed = ");
     assert_eq!(input["suffix"], "");
-    assert!(crate::workspace::find_rect(&editor.tree(), "CodeSuggestion").is_some(), "{}", editor.state.agent_ui.status);
+    assert!(crate::workspace::find_rect(&editor.tree(), "CodeSuggestion").is_some(), "{}", editor.state.agent.ui.status);
     editor.key(KeyCode::Escape, PLAIN);
     assert!(editor.state.code.items.is_empty());
     assert!(!editor.document().dirty());
     model_reply(&mut editor, "AgentReview", answer);
-    assert!(editor.state.agent_ui.code.changes.is_empty());
+    assert!(editor.state.agent.ui.code.changes.is_empty());
     assert!(editor.state.code.items.is_empty());
     model_reply(&mut editor, "AgentSuggest", answer);
     editor.key(KeyCode::Tab, PLAIN);
@@ -200,15 +200,15 @@ fn copilot_keyboard_and_buttons_preview_then_apply_without_writing_the_file() {
     editor.text("replace draft");
     editor.key(KeyCode::KeyA, CTRL);
     editor.text("检查空格");
-    assert_eq!(editor.state.agent_draft, "检查空格");
+    assert_eq!(editor.state.agent.draft, "检查空格");
     editor.click("AgentReview");
     editor.key(KeyCode::Enter, PLAIN);
-    assert!(editor.state.agent_ui.code.changes.is_empty());
-    assert!(editor.state.agent.sessions.active().turns.last().unwrap().content.contains("trailing"));
+    assert!(editor.state.agent.ui.code.changes.is_empty());
+    assert!(editor.state.agent.orchestrator.sessions.active().turns.last().unwrap().content.contains("trailing"));
     editor.click("AgentFix");
     editor.click("AgentSendBtn");
-    assert_eq!(editor.state.agent_ui.code.changes.len(), 1);
-    let id = editor.state.agent_ui.code.changes[0].id.clone();
+    assert_eq!(editor.state.agent.ui.code.changes.len(), 1);
+    let id = editor.state.agent.ui.code.changes[0].id.clone();
     assert_eq!(editor.document().buffer.text, before);
     assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_none());
     editor.click(&format!("AgentCodeOpen_{id}"));
@@ -239,9 +239,9 @@ fn copilot_reviews_each_attached_file_in_code_and_applies_only_the_accepted_edit
     let request = model_reply(&mut editor, "AgentFix", answer);
     let prompt = request["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
     assert!(prompt.contains("alpha.ts") && prompt.contains("beta.ts") && prompt.contains("/* unsaved */"));
-    assert_eq!(editor.state.agent_ui.code.changes.len(), 2, "{}", editor.state.agent_ui.status);
-    let id_a = editor.state.agent_ui.code.changes[0].id.clone();
-    let id_b = editor.state.agent_ui.code.changes[1].id.clone();
+    assert_eq!(editor.state.agent.ui.code.changes.len(), 2, "{}", editor.state.agent.ui.status);
+    let id_a = editor.state.agent.ui.code.changes[0].id.clone();
+    let id_b = editor.state.agent.ui.code.changes[1].id.clone();
     assert_ne!(id_a, id_b);
     assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_none());
 
@@ -260,21 +260,21 @@ fn copilot_reviews_each_attached_file_in_code_and_applies_only_the_accepted_edit
     assert_eq!(fs::read_to_string(&path_b).unwrap(), before_b);
     editor.key(KeyCode::Escape, PLAIN);
     assert!(crate::workspace::find_rect(&editor.tree(), "CodeReviewBody").is_none());
-    assert_eq!(editor.state.agent_ui.code.changes.len(), 2);
+    assert_eq!(editor.state.agent.ui.code.changes.len(), 2);
     assert_eq!(editor.document().path, path_b);
 
     editor.click(&format!("AgentCodeOpen_{id_b}"));
     editor.click(&format!("CodeReviewReject_{id_b}"));
     assert_eq!(editor.document().buffer.text, dirty_b);
-    assert_eq!(editor.state.agent_ui.code.changes.len(), 1);
-    assert_eq!(editor.state.agent_ui.code.changes[0].id, id_a);
+    assert_eq!(editor.state.agent.ui.code.changes.len(), 1);
+    assert_eq!(editor.state.agent.ui.code.changes[0].id, id_a);
     assert!(crate::workspace::find_rect(&editor.tree(), &format!("AgentCodeOpen_{id_b}")).is_none());
 
     editor.click(&format!("AgentCodeOpen_{id_a}"));
     editor.click(&format!("CodeReviewApply_{id_a}"));
     assert_eq!(editor.document().path, path_a);
     assert_eq!(editor.document().buffer.text, "const alpha = 10;\n");
-    assert!(editor.state.agent_ui.code.changes.is_empty());
+    assert!(editor.state.agent.ui.code.changes.is_empty());
     assert_eq!(fs::read_to_string(&path_a).unwrap(), before_a);
     assert_eq!(fs::read_to_string(&path_b).unwrap(), before_b);
     editor.key(KeyCode::KeyZ, CTRL);
@@ -295,8 +295,8 @@ fn copilot_hunk_controls_follow_hover_and_apply_only_the_chosen_change() {
     editor.key(KeyCode::KeyI, CTRL);
     let answer = "```ts\nconst first = 10;\nconst shared = 0;\nconst second = 20;\n```";
     model_reply(&mut editor, "AgentFix", answer);
-    assert_eq!(editor.state.agent_ui.code.changes.len(), 1, "{}", editor.state.agent_ui.status);
-    let id = editor.state.agent_ui.code.changes[0].id.clone();
+    assert_eq!(editor.state.agent.ui.code.changes.len(), 1, "{}", editor.state.agent.ui.status);
+    let id = editor.state.agent.ui.code.changes[0].id.clone();
     editor.click(&format!("AgentCodeOpen_{id}"));
 
     let second = format!("CodeHunk_{id}_1");
@@ -341,15 +341,15 @@ fn copilot_hunk_controls_follow_hover_and_apply_only_the_chosen_change() {
     move_cursor(&mut editor, &tree, x, row_center(&tree, "CodeReviewNumber_4_1"));
     editor.click(&apply_second);
     assert_eq!(editor.document().buffer.text, partial);
-    assert_eq!(editor.state.agent_ui.code.changes.len(), 1);
-    let remaining = editor.state.agent_ui.code.changes[0].id.clone();
+    assert_eq!(editor.state.agent.ui.code.changes.len(), 1);
+    let remaining = editor.state.agent.ui.code.changes[0].id.clone();
     assert_ne!(remaining, id);
-    assert_eq!(editor.state.agent_ui.code.changes[0].diff.hunks.len(), 1);
+    assert_eq!(editor.state.agent.ui.code.changes[0].diff.hunks.len(), 1);
     let tree = editor.tree();
     let hot_zone = find(&tree, &format!("CodeHunk_{remaining}_0")).expect("missing remaining hunk");
     move_cursor(&mut editor, &tree, hot_zone.x + hot_zone.width * 0.25, hot_zone.y + hot_zone.height * 0.5);
     editor.click(&format!("CodeHunkReject_{remaining}_0"));
-    assert!(editor.state.agent_ui.code.changes.is_empty());
+    assert!(editor.state.agent.ui.code.changes.is_empty());
     assert_eq!(editor.document().buffer.text, partial);
     assert_eq!(fs::read_to_string(&path).unwrap(), before);
     editor.key(KeyCode::KeyZ, CTRL);
@@ -433,6 +433,18 @@ fn tab_clicks_and_shortcuts_route_completion_and_definition_to_active_document()
     editor.key(KeyCode::ArrowRight, PLAIN);
     editor.key(KeyCode::F12, PLAIN);
     assert_eq!(editor.document().buffer.position(), (0, "const ".len()));
+}
+
+#[test]
+fn closing_the_last_document_keeps_project_debugger_state() {
+    let mut editor = Editor::new();
+    editor.open("close.js", "let value = 1;\n");
+    editor.state.code.debugger.action = Some(crate::script_debug_ui::DebugAction::Continue);
+
+    super::request_close(&mut editor.state, false);
+
+    assert!(!editor.state.code.has_document());
+    assert!(matches!(editor.state.code.debugger.action, Some(crate::script_debug_ui::DebugAction::Continue)));
 }
 
 #[test]

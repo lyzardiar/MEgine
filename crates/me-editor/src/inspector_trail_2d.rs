@@ -329,7 +329,7 @@ pub(crate) fn popup_entries(state: &EditorState, app: &App, id: &str) -> Vec<Men
 fn menu_owner(state: &EditorState, app: &App) -> Option<Entity> {
     let entity = owner(state, app)?;
     (state.open_menu == OpenMenu::CanvasPicker && state.canvas_picker.as_deref() == Some(MENU)
-        && state.script_debug.paused.is_none() && (state.inspector_locked || state.selected_asset.is_none())
+        && state.code.debugger.paused.is_none() && (state.inspector_locked || state.selected_asset.is_none())
         && state.trail_inspector.menu_owner == Some((entity, state.is_playing))
         && state.active_modal == crate::state::ActiveModal::None
         && app.world.get::<TrailRenderer2D>(entity).is_some()).then_some(entity)

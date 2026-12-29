@@ -89,7 +89,7 @@ impl EditorInputController {
         }
         if !event.is_pressed() || button != MouseButton::Right || !self.modifiers.control_key() || self.modifiers.alt_key()
             || self.active_drag.is_some() || self.space_held || state.open_menu != crate::state::OpenMenu::None
-            || state.active_modal != crate::state::ActiveModal::None || state.script_debug.paused.is_some() { return false; }
+            || state.active_modal != crate::state::ActiveModal::None || state.code.debugger.paused.is_some() { return false; }
         if crate::controls_ctx::hover_name(tree, self.cursor_px[0], self.cursor_px[1]) != "scene_view" { return false; }
         crate::controls_ctx::find_named_rect(tree, "scene_view").is_some_and(|rect| shape::press(state, app, self.cursor_px, rect, true))
     }

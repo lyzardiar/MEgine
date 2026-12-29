@@ -8,7 +8,7 @@ fn freeze(state: &mut EditorState, frame: u64) {
         state.tools.gpu_profiler.table_scroll = 0;
         state.tools.gpu_profiler.cpu_scroll = 0;
     }
-    state.profiler_recording = false;
+    state.frame_timing.profiler_recording = false;
     state.tools.prof_selected_frame_no = Some(frame);
 }
 
@@ -32,7 +32,7 @@ fn step(state: &mut EditorState, delta: isize) {
 
 fn follow(state: &mut EditorState) {
     state.tools.prof_selected_frame_no = None;
-    state.profiler_recording = true;
+    state.frame_timing.profiler_recording = true;
 }
 
 fn close_popup(view: &mut View) -> bool {
@@ -55,7 +55,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState) -> bool {
     }
     let view = &mut state.tools.gpu_profiler;
     match name {
-        "ProfRecordBtn" => if state.profiler_recording { state.profiler_recording = false; } else { follow(state); },
+        "ProfRecordBtn" => if state.frame_timing.profiler_recording { state.frame_timing.profiler_recording = false; } else { follow(state); },
         "ProfCurrentBtn" => follow(state),
         "ProfPrevFrameBtn" => step(state, -1),
         "ProfNextFrameBtn" => step(state, 1),

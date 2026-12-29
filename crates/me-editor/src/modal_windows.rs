@@ -522,7 +522,7 @@ fn build_undo_history(tree: &mut UiTree, dlg: UiNodeId, app: &App, state: &Edito
         .get_resource::<TransactionLog>()
         .map(|l| (l.undo_labels(), l.redo_labels()))
         .unwrap_or_default();
-    let locked = state.is_playing || state.script_debug.paused.is_some() || app.world.get_resource::<TransactionLog>().is_none();
+    let locked = state.is_playing || state.code.debugger.paused.is_some() || app.world.get_resource::<TransactionLog>().is_none();
     let fingerprint = history_fingerprint(&undo_labels, &redo_labels);
     let total = undo_labels.len() + redo_labels.len();
     let pages = total.max(1).div_ceil(UNDO_HISTORY_PAGE_SIZE);

@@ -39,7 +39,7 @@ fn tree(state: &EditorState, width: f32) -> UiTree {
 }
 
 fn paused(state: &mut EditorState) {
-    state.script_debug.paused = Some(script_debug_ui::PausedSite {
+    state.code.debugger.paused = Some(script_debug_ui::PausedSite {
         pause_id: 1,
         location: SourceLocation { script_path: "assets/Test.ts".into(), line: 1, col: 1 },
         function: "onStart".into(),
@@ -168,7 +168,7 @@ fn status_counts_reveal_latest_error_or_warning_without_resetting_compatible_fil
     assert_eq!(state.console_search, "LAST");
     assert!(!state.console_show_warn && !state.console_show_info);
     assert_eq!(detail_entry(&state).unwrap().message, "last warning");
-    assert!(state.script_debug.action.is_none());
+    assert!(state.code.debugger.action.is_none());
 }
 
 #[test]
@@ -258,8 +258,8 @@ fn paused_console_context_search_and_copy_respect_debug_lock() {
         script_debug_ui::paused_click(&mut state, id, false);
     }
     assert_eq!(state.console_logs.len(), 2);
-    assert!(!state.console_error_pause && !state.console_clear_on_play);
-    assert!(!state.console_clear_on_build && !state.console_clear_on_reload);
+    assert!(!state.console_error_pause && !state.console_auto_clear.play);
+    assert!(!state.console_auto_clear.build && !state.console_auto_clear.reload);
     script_debug_ui::paused_key(&mut state, Some(KeyCode::KeyF), None, true, false, false, false);
     assert_eq!(state.focused_input, FocusedInput::ConsoleSearch);
     script_debug_ui::paused_key(&mut state, None, Some("无结果"), false, false, false, false);
@@ -268,7 +268,7 @@ fn paused_console_context_search_and_copy_respect_debug_lock() {
     assert_eq!(state.status_message, "No visible console message to copy");
     script_debug_ui::paused_key(&mut state, Some(KeyCode::Escape), None, false, false, false, false);
     assert_eq!(detail_entry(&state).unwrap().message, "visible");
-    assert!(state.script_debug.action.is_none());
+    assert!(state.code.debugger.action.is_none());
 }
 
 #[test]
@@ -381,7 +381,7 @@ fn console_jump_missing_problem_and_eviction_never_use_unrelated_tail() {
     paused(&mut state);
     script_debug_ui::paused_click(&mut state, "ConsoleBackBtn", false);
     assert_eq!(detail_entry(&state).unwrap().message, "new record");
-    assert!(state.script_debug.action.is_none());
+    assert!(state.code.debugger.action.is_none());
 }
 
 #[test]
@@ -437,7 +437,7 @@ fn console_auto_clear_preferences_round_trip_independently_from_narrow_toolbar()
     let root = project.path();
     let mut state = EditorState::for_project(root.into(), root.join("assets"));
     state.open_dock_panel("console", "Console", &["project"]);
-    assert!(!state.console_clear_on_play && !state.console_clear_on_build && !state.console_clear_on_reload);
+    assert!(!state.console_auto_clear.play && !state.console_auto_clear.build && !state.console_auto_clear.reload);
     let mut app = crate::build_editor_app(true);
     let mut input = EditorInputController::default();
     let mut click = |state: &mut EditorState, id| {
@@ -455,18 +455,18 @@ fn console_auto_clear_preferences_round_trip_independently_from_narrow_toolbar()
     click(&mut state, auto_clear::RELOAD);
     click(&mut state, auto_clear::BUILD);
     let mut reopened = EditorState::for_project(root.into(), root.join("assets"));
-    assert!(reopened.console_clear_on_play && reopened.console_clear_on_reload);
-    assert!(!reopened.console_clear_on_build && !reopened.console_error_pause);
+    assert!(reopened.console_auto_clear.play && reopened.console_auto_clear.reload);
+    assert!(!reopened.console_auto_clear.build && !reopened.console_error_pause);
     let entries = build_console_context_menu(&reopened);
     for (name, on) in [(auto_clear::PLAY, true), (auto_clear::BUILD, false), (auto_clear::RELOAD, true)] {
         assert!(entries.iter().any(|item| matches!(item, MenuEntry::Item { id, enabled: true, checked, .. } if id == name && *checked == on)));
     }
     let other = auto_clear_project();
     reopened = EditorState::for_project(other.path().into(), other.path().join("assets"));
-    assert!(!reopened.console_clear_on_play && !reopened.console_clear_on_build && !reopened.console_clear_on_reload);
+    assert!(!reopened.console_auto_clear.play && !reopened.console_auto_clear.build && !reopened.console_auto_clear.reload);
     std::fs::write(root.join("Library/EditorLayouts/console.ron"), vec![b' '; 257]).unwrap();
     reopened = EditorState::for_project(root.into(), root.join("assets"));
-    assert!(!reopened.console_clear_on_play && !reopened.console_clear_on_build && !reopened.console_clear_on_reload);
+    assert!(!reopened.console_auto_clear.play && !reopened.console_auto_clear.build && !reopened.console_auto_clear.reload);
 }
 
 #[test]
@@ -500,7 +500,7 @@ fn console_auto_clear_play_only_clears_accepted_entry_before_startup_errors() {
     let project = auto_clear_project();
     let root = project.path();
     let mut state = EditorState::for_project(root.into(), root.join("assets"));
-    state.console_clear_on_play = true;
+    state.console_auto_clear.play = true;
     state.log("INFO", "from Edit");
     let mut app = crate::build_editor_app(true);
     state.enter_play_mode_with(&mut app, |_, _, _| Err(me_script::ScriptError::Js("Play startup diagnostic".into()).into()));

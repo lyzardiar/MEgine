@@ -286,7 +286,7 @@ impl EditorInputController {
         }
         if button != MouseButton::Left || !event.is_pressed() || self.active_drag.is_some() || self.space_held || !enabled(state)
             || state.is_playing || state.open_menu != crate::state::OpenMenu::None || state.active_modal != crate::state::ActiveModal::None
-            || state.script_debug.paused.is_some() || state.skin2d.brush.active() || state.tile_brush.mode().is_some() { return false; }
+            || state.code.debugger.paused.is_some() || state.skin2d.brush.active() || state.tile_brush.mode().is_some() { return false; }
         let point = Vec2::from_array(self.cursor_px);
         let Some((name, viewport)) = hit(tree, point) else { return false };
         let rotate = name.starts_with(ROTATE);

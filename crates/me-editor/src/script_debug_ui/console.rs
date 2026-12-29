@@ -57,7 +57,7 @@ pub(crate) fn detail_actions(tree: &mut UiTree, app: &App, state: &EditorState, 
     let ide = top.as_ref().map_or_else(|| "IDE".into(), |source| if compact { format!("IDE :{}", source.line) }
         else if source.col == 0 { format!("VS Code :{}:?", source.line) }
         else { format!("VS Code :{}:{}", source.line, source.col) });
-    let paused = state.script_debug.paused.is_some();
+    let paused = state.code.debugger.paused.is_some();
     let target_exists = top.as_ref().is_some_and(|source| navigation::navigable_source(state, &source.script_path).is_some());
     let actions = [
         ("ConsoleOpenIdeBtn", ic::FILE_CODE_2, ide.as_str(), target_exists),

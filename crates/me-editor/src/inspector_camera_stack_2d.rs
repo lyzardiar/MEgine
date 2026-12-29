@@ -59,7 +59,7 @@ struct Drag {
 }
 
 fn edit_allowed(state: &EditorState, base: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && state.inspected_entity() == Some(base) && !state.locked_entities.contains(&base.to_bits())
 }
 

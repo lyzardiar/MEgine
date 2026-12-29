@@ -91,25 +91,25 @@ impl Change {
 
 pub(in crate::code_editor) fn current(state: &EditorState) -> Option<&Change> {
     let id = state.code.review.as_ref()?;
-    state.agent_ui.code.changes.iter().find(|c| &c.id == id)
+    state.agent.ui.code.changes.iter().find(|c| &c.id == id)
 }
 
 pub(in crate::code_editor) fn current_mut(state: &mut EditorState) -> Option<&mut Change> {
     let id = state.code.review.as_ref()?;
-    state.agent_ui.code.changes.iter_mut().find(|c| &c.id == id)
+    state.agent.ui.code.changes.iter_mut().find(|c| &c.id == id)
 }
 
 fn reveal(state: &mut EditorState, id: &str) {
-    let Some(pos) = state.agent_ui.code.changes.iter().position(|c| c.id == id) else { return };
-    let path = state.agent_ui.code.changes[pos].target.path.clone();
+    let Some(pos) = state.agent.ui.code.changes.iter().position(|c| c.id == id) else { return };
+    let path = state.agent.ui.code.changes[pos].target.path.clone();
     if !state.code.docs.iter().any(|d| d.path == path) { open(state, &path); }
-    let index = match state.agent_ui.code.changes[pos].target.index(state) {
+    let index = match state.agent.ui.code.changes[pos].target.index(state) {
         Ok(index) => index,
-        Err(_) => { state.agent_ui.status = "File changed. Reject and reattach it.".into(); return; }
+        Err(_) => { state.agent.ui.status = "File changed. Reject and reattach it.".into(); return; }
     };
     state.code.activate(index);
     state.code.review = Some(id.to_owned());
-    state.agent_ui.status.clear();
+    state.agent.ui.status.clear();
     show(state);
 }
 
@@ -122,16 +122,16 @@ pub(in crate::code_editor) fn decide_hunk(state: &mut EditorState, id: &str, hun
 }
 
 fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool) {
-    if state.agent_busy() || accept && (state.is_playing || !editing(state.agent.sessions.active().mode)) { return; }
-    let Some(pos) = state.agent_ui.code.changes.iter().position(|c| c.id == id) else { return };
-    let change = &state.agent_ui.code.changes[pos];
+    if state.agent_busy() || accept && (state.is_playing || !editing(state.agent.orchestrator.sessions.active().mode)) { return; }
+    let Some(pos) = state.agent.ui.code.changes.iter().position(|c| c.id == id) else { return };
+    let change = &state.agent.ui.code.changes[pos];
     if hunk.is_some_and(|i| i >= change.diff.hunks.len()) { return; }
     let partial = hunk.filter(|_| change.diff.hunks.len() > 1);
     if accept || partial.is_some() {
         let mut target = change.target.clone();
         let index = match target.index(state) {
             Ok(index) => index,
-            Err(error) => { state.agent_ui.status = error; return; }
+            Err(error) => { state.agent.ui.status = error; return; }
         };
         let doc = &mut state.code.docs[index];
         let (old, new) = match partial {
@@ -141,7 +141,7 @@ fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool)
         let mut remaining = change.replacement.clone();
         if accept {
             if new.len() > doc.room() + old.len() {
-                state.agent_ui.status = crate::code_editor::file::TOO_LARGE.into();
+                state.agent.ui.status = crate::code_editor::file::TOO_LARGE.into();
                 return;
             }
             let start = target.range.start;
@@ -161,8 +161,8 @@ fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool)
             next.hunk = i.min(next.diff.hunks.len() - 1);
             next.focus_hunk(state.code.viewport.get());
             state.code.review = Some(next.id.clone());
-            state.agent_ui.code.changes[pos] = next;
-            state.agent_ui.status.clear();
+            state.agent.ui.code.changes[pos] = next;
+            state.agent.ui.status.clear();
             return;
         }
         if accept {
@@ -172,17 +172,17 @@ fn resolve(state: &mut EditorState, id: &str, hunk: Option<usize>, accept: bool)
         }
     }
     if state.code.review.as_deref() == Some(id) { state.code.review = None; }
-    state.agent_ui.code.changes.remove(pos);
-    state.agent_ui.history_page = 0;
-    state.agent_ui.status = if accept { "Accepted in Code · Ctrl+Z to undo" } else { "Change rejected." }.into();
+    state.agent.ui.code.changes.remove(pos);
+    state.agent.ui.history_page = 0;
+    state.agent.ui.status = if accept { "Accepted in Code · Ctrl+Z to undo" } else { "Change rejected." }.into();
 }
 
 pub(super) fn action(state: &mut EditorState, name: &str) -> bool {
     if let Some(id) = name.strip_prefix("AgentCodeOpen_") { reveal(state, id); }
     else if let Some(id) = name.strip_prefix("AgentCodeApply_") { decide(state, id, true); }
     else if let Some(id) = name.strip_prefix("AgentCodeReject_") { decide(state, id, false); }
-    else if name == "AgentChangesPrev" { state.agent_ui.code.changes_page = state.agent_ui.code.changes_page.saturating_sub(1); }
-    else if name == "AgentChangesNext" { state.agent_ui.code.changes_page += 1; }
+    else if name == "AgentChangesPrev" { state.agent.ui.code.changes_page = state.agent.ui.code.changes_page.saturating_sub(1); }
+    else if name == "AgentChangesNext" { state.agent.ui.code.changes_page += 1; }
     else { return false; }
     true
 }

@@ -210,7 +210,7 @@ pub(crate) fn open(state: &mut EditorState, path: &Path) {
 }
 
 fn editable(state: &EditorState) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
 }
 
 fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Entity>, explicit: Option<&str>) {

@@ -218,7 +218,7 @@ fn attach_local_popover(
                 MenuEntry::Separator,
                 submenu("edit-script-debugger", Some(ic::TERMINAL), "Script Debugger", vec![
                     item("DbgOpenPopoverBtn", Some(ic::TERMINAL), "Session Settings", ""),
-                    item("DbgToggleServiceBtn", Some(ic::CHECK), if state.script_debug.port().is_some() { "Disable Server" } else { "Enable Server" }, ""),
+                    item("DbgToggleServiceBtn", Some(ic::CHECK), if state.code.debugger.port().is_some() { "Disable Server" } else { "Enable Server" }, ""),
                     item("DbgWriteLaunchJsonBtn", Some(ic::FILE_CODE_2), "Generate / Update launch.json", ""),
                 ]),
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),

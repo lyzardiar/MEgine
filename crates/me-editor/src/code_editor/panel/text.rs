@@ -18,10 +18,10 @@ pub(in crate::code_editor) fn cell() -> f32 {
 
 pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &Document, w: f32, h: f32) -> Option<[f32; 2]> {
     let count = doc.buffer.line_count();
-    let debug = doc.debuggable() && state.script_debug.native_breakpoints();
+    let debug = doc.debuggable() && state.code.debugger.native_breakpoints();
     let saved = !doc.dirty();
     let debug_gutter = if debug { 18.0 } else { 0.0 };
-    let paused_line = state.script_debug.paused.as_ref().filter(|site| saved && site.location.script_path == doc.relative).map(|site| site.location.line);
+    let paused_line = state.code.debugger.paused.as_ref().filter(|site| saved && site.location.script_path == doc.relative).map(|site| site.location.line);
     let unit = cell();
     let gutter_w = ((count.ilog10() + 1) as f32 * unit + 24.0 + debug_gutter).max(43.0).min(w * 0.3);
     let body_w = (w - gutter_w - SCROLL).max(0.0);
@@ -64,7 +64,7 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &
         if paused { mark(tree, body, "CodeBody::paused", [0.0, y, body_w, LINE], hex(0x463818)); }
         if debug && gutter_w >= 18.0 {
             let name = format!("CodeBreakpoint_{line_number}");
-            let point = saved.then(|| state.script_debug.local_breakpoint(&doc.relative, line_number)).flatten();
+            let point = saved.then(|| state.code.debugger.local_breakpoint(&doc.relative, line_number)).flatten();
             let bound = point.as_ref().and_then(Option::as_ref);
             let action = if !saved { "Save script before changing breakpoints".into() }
                 else if let Some(binding) = bound {

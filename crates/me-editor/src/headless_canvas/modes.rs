@@ -45,7 +45,7 @@ pub(super) fn verify(output: &Path) -> VerifyResult {
     editor.app.world.resource_mut::<RenderPipelineAsset>().render_scale = 1.0;
     editor.state.open_scene_document(&main, &mut editor.app)?;
     editor.state.apply_layout(EditorLayout::TwoByThree);
-    editor.state.console_clear_on_play = false;
+    editor.state.console_auto_clear.play = false;
     let slot = game::slot([1280, 720]);
     editor.state.sync_game_slot(&mut editor.app, slot);
     println!("Canvas modes adapter={} format={:?}", editor.gpu.adapter.get_info().name, editor.target.format);

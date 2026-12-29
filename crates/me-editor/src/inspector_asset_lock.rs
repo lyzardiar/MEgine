@@ -39,7 +39,7 @@ fn open_asset(state: &EditorState, path: &Path) -> Option<File> {
 
 pub(crate) fn selected_preview(state: &EditorState) -> Option<&Path> {
     (!state.inspector_locked
-        && state.script_debug.paused.is_none()
+        && state.code.debugger.paused.is_none()
         && (matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets | FocusPanel::SpriteAssetInspector | FocusPanel::SpriteEditor)
             || state.anim2d.read_only && state.selected.is_none()))
         .then(|| state.selected_asset.as_deref())

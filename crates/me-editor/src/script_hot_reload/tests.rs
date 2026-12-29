@@ -60,7 +60,7 @@ impl Replay {
 
     fn wait_queued(&self) {
         let start = Instant::now();
-        while !self.state.script_reload.has_queued_observation() {
+        while !self.state.code.hot_reload.has_queued_observation() {
             assert!(start.elapsed() < DEADLINE, "background observer made no revision available");
             thread::sleep(Duration::from_millis(10));
         }
@@ -152,11 +152,11 @@ fn editor_script_reload_observes_delete_create_and_retry_and_discards_old_sessio
     replay.state.toggle_pause();
     replay.write(4);
     replay.wait_pending(ScriptReloadPendingReason::Gate(ScriptReloadGate::EditorPaused));
-    let ticket = replay.state.script_reload.pause_watch().unwrap().next_observation().unwrap();
+    let ticket = replay.state.code.hot_reload.pause_watch().unwrap().next_observation().unwrap();
     let revision = ticket.capture();
     replay.state.exit_play_mode(&mut replay.app);
     assert!(!ticket.observe(revision) && ticket.next_observation().is_none());
-    assert!(!replay.state.script_reload.has_queued_observation());
+    assert!(!replay.state.code.hot_reload.has_queued_observation());
     assert!(!replay.state.is_playing && replay.state.scene_dirty);
     assert_eq!(replay.x(), 2.0);
     let restored = replay.entity();
@@ -165,7 +165,7 @@ fn editor_script_reload_observes_delete_create_and_retry_and_discards_old_sessio
     assert_eq!(replay.app.world.get::<ScriptComponents>(restored).unwrap().slots[0].fields[0].value, ScriptFieldValue::I32(7));
 
     replay.play();
-    assert_ne!(replay.state.script_reload.pause_watch().unwrap().session, ticket.session);
+    assert_ne!(replay.state.code.hot_reload.pause_watch().unwrap().session, ticket.session);
     replay.app.tick_fixed_once();
     assert_eq!((replay.generation(), replay.x()), (0, 30.0));
     replay.state.exit_play_mode(&mut replay.app);
@@ -174,7 +174,7 @@ fn editor_script_reload_observes_delete_create_and_retry_and_discards_old_sessio
 #[test]
 fn console_auto_clear_reload_ignores_pending_and_preserves_rejection_diagnostics() {
     let mut replay = Replay::new();
-    replay.state.console_clear_on_reload = true;
+    replay.state.console_auto_clear.reload = true;
     replay.state.console_error_pause = true;
     replay.state.log("INFO", "before recompile");
     fs::remove_file(replay.project.path().join(SCRIPT)).unwrap();

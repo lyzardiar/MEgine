@@ -38,6 +38,8 @@ pub(crate) struct Workspace {
     drag: Option<bool>,
     diagnostics: std::cell::RefCell<diagnostics::Check>,
     pub(crate) diagnostics_redraw: Option<std::sync::Arc<dyn Fn() + Send + Sync>>,
+    pub(crate) debugger: crate::script_debug_ui::ScriptDebugUiState,
+    pub(crate) hot_reload: crate::script_hot_reload::ScriptReloadEditorState,
 }
 
 pub(crate) fn build(tree: &mut me_ui::UiTree, state: &EditorState, w: f32, h: f32) -> me_ui::UiNodeId {
@@ -71,7 +73,7 @@ pub(crate) fn breakpoint_click(state: &mut EditorState, name: &str) -> bool {
     let Some(doc) = state.code.docs.get(state.code.active).filter(|doc| doc.debuggable()) else { return false; };
     if line == 0 || line as usize > doc.buffer.line_count() { return false; }
     state.code.status = if doc.dirty() { "Save this script before changing breakpoints".into() } else {
-        state.script_debug.toggle_breakpoint(&state.project_root, &doc.relative, line, state.is_playing)
+        state.code.debugger.toggle_breakpoint(&state.project_root, &doc.relative, line, state.is_playing)
     };
     true
 }

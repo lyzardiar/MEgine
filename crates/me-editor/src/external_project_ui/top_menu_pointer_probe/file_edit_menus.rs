@@ -275,7 +275,7 @@ fn top_probe_edit_debugger_opens_session_settings_and_generates_project_launch_j
 
     // Request an OS-selected local port so parallel test processes need no fixed port.
     let root = editor.state.project_root.clone();
-    editor.state.script_debug.enable(&root, 0).unwrap();
+    editor.state.code.debugger.enable(&root, 0).unwrap();
     editor.menu("Menu_Edit", OpenMenu::Edit);
     editor.branch("edit-script-debugger");
     assert_eq!(
@@ -283,13 +283,13 @@ fn top_probe_edit_debugger_opens_session_settings_and_generates_project_launch_j
         "Disable Server"
     );
     editor.row(FLYOUT, "DbgToggleServiceBtn");
-    assert!(editor.state.script_debug.port().is_none());
+    assert!(editor.state.code.debugger.port().is_none());
     editor.menu("Menu_Edit", OpenMenu::Edit);
     editor.branch("edit-script-debugger");
     editor.row(FLYOUT, "DbgToggleServiceBtn");
     let port = editor
         .state
-        .script_debug
+        .code.debugger
         .port()
         .expect("enable server via Edit");
     assert_ne!(port, 0);
@@ -305,7 +305,7 @@ fn top_probe_edit_debugger_opens_session_settings_and_generates_project_launch_j
     editor.menu("Menu_Edit", OpenMenu::Edit);
     editor.branch("edit-script-debugger");
     editor.row(FLYOUT, "DbgToggleServiceBtn");
-    assert!(editor.state.script_debug.port().is_none());
+    assert!(editor.state.code.debugger.port().is_none());
 }
 
 #[test]

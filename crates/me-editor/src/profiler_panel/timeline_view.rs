@@ -184,7 +184,7 @@ pub(super) fn build(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, sa
     tree.add_child(parent, body);
 
     if footer_h > 0.0 {
-        let budget_ms = 1000.0 / state.profiler_target_fps.max(1.0);
+        let budget_ms = 1000.0 / state.frame_timing.profiler_target_fps.max(1.0);
         let pct = 100.0 * sample.total_ms / budget_ms;
         let fbar = kit::row(tree, "ProfTimelineFooter", footer_h, 4.0, [8.0, 8.0]);
         tree.set_style(fbar, UiStyle { fill_color: pk::ZEBRA, ..tree.get(fbar).unwrap().style });

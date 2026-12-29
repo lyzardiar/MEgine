@@ -5,13 +5,13 @@ use std::{cell::RefCell, net::{Ipv4Addr, TcpListener}, rc::Rc};
 pub(super) fn launch(state: &mut EditorState, project: &Path) -> u16 {
     let conflict = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
     let occupied = conflict.local_addr().unwrap().port();
-    assert_eq!(state.script_debug.phase(false), ui::SessionPhase::Disabled);
-    assert_eq!(state.script_debug.enable(project, occupied).unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
-    assert_eq!(state.script_debug.phase(false), ui::SessionPhase::PortConflict);
+    assert_eq!(state.code.debugger.phase(false), ui::SessionPhase::Disabled);
+    assert_eq!(state.code.debugger.enable(project, occupied).unwrap_err().kind(), std::io::ErrorKind::AddrInUse);
+    assert_eq!(state.code.debugger.phase(false), ui::SessionPhase::PortConflict);
     assert!(ui::command(state, "DbgBindDynamicPortBtn"));
-    let port = state.script_debug.port().unwrap();
+    let port = state.code.debugger.port().unwrap();
     assert_ne!(port, occupied);
-    assert_eq!(state.script_debug.phase(false), ui::SessionPhase::ListeningIdle);
+    assert_eq!(state.code.debugger.phase(false), ui::SessionPhase::ListeningIdle);
     let session = fs::read_to_string(project.join("Library/Temp/dap-session.json")).unwrap();
     let metadata: Value = serde_json::from_str(&session).unwrap();
     assert_eq!(metadata["host"], "127.0.0.1");
@@ -32,7 +32,7 @@ pub(super) fn launch(state: &mut EditorState, project: &Path) -> u16 {
 
 pub(super) fn geometry(shell: &mut App, state: &mut EditorState) {
     assert!(!state.game_input.captured);
-    assert_eq!(state.script_debug.phase(true), ui::SessionPhase::PausedAtSite);
+    assert_eq!(state.code.debugger.phase(true), ui::SessionPhase::PausedAtSite);
     ui::paused_click(state, "InspectorWriteProbe", false);
     assert!(state.status_message.contains("Continue or Stop"));
     let old_dock = state.dock.clone();
@@ -169,7 +169,7 @@ pub(super) fn faults(project: &Path, state: &mut EditorState, app: &mut App) {
     assert!(ui::command(state, "DbgRebuildCacheBtn"));
     assert!(map.exists());
 
-    state.script_debug.enable(project, 0).unwrap();
+    state.code.debugger.enable(project, 0).unwrap();
     state.enter_play_mode(app);
     state.step_play_frame(app);
     let origin = state.console_logs.iter().find(|log| log.message.contains("MappedProbe")).and_then(|log| log.origin.as_ref()).expect("mapped instrumented exception");
@@ -221,7 +221,7 @@ pub(super) fn vscode(project: &Path) {
     assert!(!state.is_playing, "VS Code did not terminate Play");
     assert_frame(&mut app, 0);
     let disconnected = Instant::now();
-    while state.script_debug.phase(false) == ui::SessionPhase::AttachedEdit {
+    while state.code.debugger.phase(false) == ui::SessionPhase::AttachedEdit {
         assert!(disconnected.elapsed() < DEADLINE, "VS Code did not disconnect after Stop");
         thread::sleep(Duration::from_millis(10));
     }

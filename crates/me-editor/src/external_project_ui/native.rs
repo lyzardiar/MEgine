@@ -34,7 +34,7 @@ pub(super) fn prepare(state: &mut EditorState, root: &Path, headless: bool) -> O
         }
         if scene_path.is_none() && !headless { next.select_by_name(&mut app, "HeroSphere"); }
         if !headless {
-            next.script_debug.enable_native_controls();
+            next.code.debugger.enable_native_controls();
             next.defer_profiler_start();
         }
         next.apply_camera_to_world(&mut app);

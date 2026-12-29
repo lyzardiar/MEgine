@@ -237,7 +237,7 @@ fn percentiles(sorted: &[f64]) -> [Option<f64>; 2] {
 
 pub(crate) fn clear_history(state: &mut EditorState) {
     state.tools.live_gpu_profiler.clear();
-    state.frame_ms_history.clear();
+    state.frame_timing.samples.clear();
     state.tools.prof_frames.clear();
     state.tools.prof_selected_frame_no = None;
     state.tools.gpu_profiler.clear();
@@ -278,12 +278,12 @@ pub(crate) fn card_value(state: &EditorState) -> String {
 pub(crate) fn status(state: &EditorState, cpu: Option<&crate::tool_state::ProfilerFrameSample>) -> String {
     let view = &state.tools.gpu_profiler;
     let Some(cpu) = cpu else {
-        return if state.profiler_recording { "Waiting for first frame" } else { "Paused · Empty" }.into();
+        return if state.frame_timing.profiler_recording { "Waiting for first frame" } else { "Paused · Empty" }.into();
     };
     let gpu = view.selected_row(state.tools.prof_selected_frame_no)
         .map_or_else(|| "N/A".into(), |(no, row)| format!("#{no} {}", frame_value(row)));
     let mode = if cpu.demo { "DEMO" } else if state.tools.prof_selected_frame_no.is_some() { "FROZEN" }
-        else if state.profiler_recording { "LIVE" } else { "PAUSED" };
+        else if state.frame_timing.profiler_recording { "LIVE" } else { "PAUSED" };
     format!("{mode} CPU #{} ({:.2} ms) · GPU {gpu}", cpu.frame_no, cpu.total_ms)
 }
 
@@ -500,7 +500,7 @@ pub(crate) fn tabs(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, cpu
         if available < 96.0 { return; }
         let mut summary = cpu.map_or_else(|| "No frame".into(), |sample| {
             let prefix = if available < 144.0 { "" } else if state.tools.prof_selected_frame_no.is_some() { "Selected " }
-                else if state.profiler_recording { "Frame " } else { "Paused " };
+                else if state.frame_timing.profiler_recording { "Frame " } else { "Paused " };
             format!("{prefix}#{} · {:.2} ms", sample.frame_no, sample.total_ms)
         });
         if available >= 280.0 {
@@ -527,7 +527,7 @@ pub(crate) fn details(tree: &mut UiTree, parent: UiNodeId, state: &EditorState, 
         let (ready_frame_no, ready_target, ready_gpu_ms) = ready.unwrap_or((0, "None", -1.0));
         let cpu = tools.prof_frames.back().filter(|sample| !sample.demo);
         tracing::trace!(target: "me_editor::native_profiler", host_frame_no = tools.prof_frame_counter,
-            recording = state.profiler_recording, mode = ?view.mode, ready_frame_no, ready_target, ready_gpu_ms,
+            recording = state.frame_timing.profiler_recording, mode = ?view.mode, ready_frame_no, ready_target, ready_gpu_ms,
             gpu_history = view.frames.len(), cpu_history = tools.prof_frames.len(), visible_pass_rows = view.visible_rows.get().min(view.row_count.get()),
             cpu_frame_no = cpu.map_or(0, |sample| sample.frame_no),
             ui_ms = cpu.and_then(|sample| sample.times.stage_ms(crate::tool_state::CpuStage::Ui)).unwrap_or(-1.0), "editor gpu details");

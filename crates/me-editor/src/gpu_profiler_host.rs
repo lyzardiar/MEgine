@@ -37,7 +37,7 @@ pub(crate) struct Submission {
 }
 
 fn session_open(state: &EditorState) -> bool {
-    !state.profiler_start_pending && state.dock.is_tab_present("profiler")
+    !state.frame_timing.profiler_start_pending && state.dock.is_tab_present("profiler")
 }
 
 pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_>, paint: &PaintOutput, output: [u32; 2], capture: Option<u32>, replay: Option<u32>) -> Submission {
@@ -56,7 +56,7 @@ pub(crate) fn prepare(state: &mut EditorState, generation: u64, draws: &Draws<'_
     let id = target.id();
     let disposition = disposition(if target == Target::Game { game } else { scene }, capture == Some(id), replay == Some(id));
     Submission { target, frame_no: state.tools.prof_frame_counter, disposition,
-        open: session_open(state), recording: state.profiler_recording }
+        open: session_open(state), recording: state.frame_timing.profiler_recording }
 }
 
 fn shared_target(target: Target) -> TargetViewport {
@@ -86,7 +86,7 @@ pub(crate) fn poll_idle(state: &mut EditorState, gpu: &GpuDevice) -> bool {
         live.close(gpu);
     } else {
         let Some(generation) = tools.gpu_profiler.device_generation else { return false };
-        live.set_recording(state.profiler_recording);
+        live.set_recording(state.frame_timing.profiler_recording);
         if live.in_flight_count() == 0 { return false; }
         // Readbacks are harvested at most once per host frame. Idle ticks submit no samples.
         let frame_no = tools.prof_frame_counter;
@@ -236,11 +236,11 @@ mod tests {
         let hidden = submission(&mut state);
         assert!(!hidden.open && !hidden.recording);
         state.record_frame_timing(1.0, 16.0);
-        assert!(state.frame_ms_history.is_empty());
+        assert!(state.frame_timing.samples.is_empty());
 
         crate::control_actions::handle_unity_command("Win_Profiler", &mut state, &mut app, None);
         assert!(crate::dock_host::panel_visible(&state, "profiler"));
-        assert!(state.profiler_start_pending);
+        assert!(state.frame_timing.profiler_start_pending);
         let not_drawn = submission(&mut state);
         assert!(!not_drawn.open && !not_drawn.recording);
         state.start_pending_profiler(true);
@@ -248,7 +248,7 @@ mod tests {
         let switched = submission(&mut state);
         assert!(switched.open && switched.recording);
         state.record_frame_timing(2.0, 16.0);
-        assert_eq!(state.frame_ms_history.back(), Some(&2.0));
+        assert_eq!(state.frame_timing.samples.back(), Some(&2.0));
 
         state.tools.prof_frames.push_back(crate::tool_state::ProfilerFrameSample::new(3, Default::default(), Default::default()));
         for action in ["ProfRecordBtn", "ProfCpuBar_3"] {
@@ -357,7 +357,7 @@ mod tests {
             let compositor = EditorCompositor::new(Arc::clone(&gpu), output.format);
             let mut state = EditorState::default();
             state.open_dock_panel("profiler", "Profiler", &["project"]);
-            state.profiler_recording = true;
+            state.frame_timing.profiler_recording = true;
             let mut scene = ExtractedScene::default();
             scene.camera.projection = me_render::CameraProjection::Orthographic;
             scene.camera.clear_flags = me_render::CameraClearFlags::SolidColor;
@@ -421,7 +421,7 @@ mod tests {
         assert_eq!(host.live().frame(7).unwrap().identity.target, TargetViewport::Game);
         assert_eq!(host.state.tools.gpu_profiler.frame_target(7), Some(Target::Game));
         assert_eq!(host.state.tools.gpu_profiler.frame_target(8), Some(Target::Scene));
-        host.state.profiler_recording = false;
+        host.state.frame_timing.profiler_recording = false;
         let writes = host.live().counters().io.query_writes_encoded;
         for no in 9..=12 { host.frame(no, false, 880); }
         assert_eq!(host.live().in_flight_count(), 0);
@@ -435,7 +435,7 @@ mod tests {
         host.frame(1, true, 880);
         host.frame(2, true, 880);
         host.state.tools.prof_frame_counter = 3;
-        host.state.profiler_recording = false;
+        host.state.frame_timing.profiler_recording = false;
         let writes = host.live().counters().io.query_writes_encoded;
         assert!(matches!(host.state.tools.gpu_profiler.frame(2), Some(Frame::Pending)));
         assert!(!host.state.tools.gpu_profiler.gpu_tab);

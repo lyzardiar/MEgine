@@ -91,7 +91,7 @@ pub(crate) fn can_paste(state: &EditorState, kind: CompKind) -> bool {
 }
 
 pub(crate) fn edit_lock(state: &EditorState, entity: Entity) -> &'static str {
-    if state.is_playing || state.is_paused || state.script_debug.paused.is_some() { "Read-only while playing" }
+    if state.is_playing || state.is_paused || state.code.debugger.paused.is_some() { "Read-only while playing" }
     else if state.locked_entities.contains(&entity.to_bits()) { "GameObject is locked" }
     else { "" }
 }

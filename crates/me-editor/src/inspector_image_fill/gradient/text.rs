@@ -19,7 +19,7 @@ pub(super) fn control(id: &str) -> bool {
 }
 
 pub(crate) fn editable(state: &EditorState, world: &World, owner: Entity) -> bool {
-    !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !crate::inspector_2d_actions::object_locked(state, world, owner)
         && world.get::<me_scene::TransientSceneEntity>(owner).is_none()
         && crate::inspector_2d::text_overflow::input_role(world, owner).is_none()

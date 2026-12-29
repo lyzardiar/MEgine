@@ -564,7 +564,7 @@ mod tests {
             ));
         }
         assert!(crate::tool_actions::handle_tool_command("ProfBar_5", &mut state, &mut app));
-        assert!(!state.profiler_recording);
+        assert!(!state.frame_timing.profiler_recording);
         assert_eq!(state.tools.prof_selected_frame_no, state.tools.prof_frames.get(5).map(|frame| frame.frame_no));
     }
 

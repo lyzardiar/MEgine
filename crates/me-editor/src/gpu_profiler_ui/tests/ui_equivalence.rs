@@ -15,7 +15,7 @@ const FOOTER_HEIGHT: f32 = 68.0;
 
 fn frozen_state() -> EditorState {
     let mut state = EditorState::default();
-    state.profiler_recording = false;
+    state.frame_timing.profiler_recording = false;
     for frame in 1..14 {
         state.tools.push_profiler_frame(ProfilerFrameSample::new(frame, CpuStageTimes::first_stage(4.0), Default::default()));
     }

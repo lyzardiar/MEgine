@@ -138,7 +138,7 @@ impl Editor {
         state.game_maximize_on_play = false;
         state.show_grid = false;
         state.show_gizmos = false;
-        state.console_clear_on_play = false;
+        state.console_auto_clear.play = false;
         let mut app = crate::build_editor_app(true);
         app.insert_resource(crate::game_input::GameViewportMetrics { texture_limit: gpu.device.limits().max_texture_dimension_2d, dpi_scale: 1.0 });
         require(app.world.resource::<Time>().fixed_step_seconds() == 1.0 / 60.0, "fixture requires exactly 60 Hz")?;

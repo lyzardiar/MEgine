@@ -145,7 +145,7 @@ pub(crate) fn key(state: &mut EditorState, input: EditorKeyInput<'_>, modifiers:
                 return true;
             }
             Some(Tab | Enter | NumpadEnter) if !shift && (!code.items[code.choice].model || key == Some(Tab)) => {
-                if code.items[code.choice].model { state.agent_ui.code.context.clear(); }
+                if code.items[code.choice].model { state.agent.ui.code.context.clear(); }
                 code.accept(code.choice);
                 return true;
             }
@@ -226,7 +226,7 @@ pub(crate) fn press(state: &mut EditorState, tree: &UiTree, name: &str, xy: [f32
     }
     let index = |prefix| name.strip_prefix(prefix).and_then(|n| n.parse::<usize>().ok());
     if let Some(i) = index("CodeCompletion_") {
-        if code.items.get(i).is_some_and(|item| item.model) { state.agent_ui.code.context.clear(); }
+        if code.items.get(i).is_some_and(|item| item.model) { state.agent.ui.code.context.clear(); }
         code.accept(i);
     }
     else {

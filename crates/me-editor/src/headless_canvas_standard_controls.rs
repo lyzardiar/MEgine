@@ -113,7 +113,7 @@ fn verify(output: &Path) -> VerifyResult {
     let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
     editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
     editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
-    editor.state.console_clear_on_play = false;
+    editor.state.console_auto_clear.play = false;
 
     authoring::creation_and_persistence(&mut editor, &project, &output)?;
     println!("Canvas standard Editor group 1: menu templates, RON/BIN, sidecar, diagnostic dedup PASS");

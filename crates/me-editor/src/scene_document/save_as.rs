@@ -26,7 +26,7 @@ pub(crate) struct Draft {
 }
 
 fn editable(state: &EditorState) -> bool {
-    state.scene_document.prefab_document.is_none() && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+    state.scene_document.prefab_document.is_none() && !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
         && !state.external_projects.routed() && !crate::inspector_panel::prefab::apply::writing(state)
 }
 

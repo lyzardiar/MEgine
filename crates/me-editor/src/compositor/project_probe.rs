@@ -560,7 +560,7 @@ fn project_inspector_preview_reuses_during_scene_gpu_profiling() {
     run.state.open_dock_panel("profiler", "Profiler", &["project"]);
     assert!(run.state.dock.is_tab_active("profiler"));
     run.state.tools.gpu_profiler.requested = Target::Scene;
-    run.state.profiler_recording = true;
+    run.state.frame_timing.profiler_recording = true;
 
     let (_, first) = render(&mut run, false);
     let (first_reuse, cached) = render(&mut run, true);

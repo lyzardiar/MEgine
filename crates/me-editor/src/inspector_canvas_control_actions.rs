@@ -295,7 +295,7 @@ fn event_field<'i, 's>(input: &'i UiInputField, id: &'s str) -> Option<(&'i Inpu
 
 pub(crate) fn event_editable(state: &EditorState, e: Entity) -> bool {
     state.inspected_entities().contains(&e) && !state.inspected_entities().iter().any(|target| state.locked_entities.contains(&target.to_bits()))
-        && !state.is_playing && !state.is_paused && state.script_debug.paused.is_none()
+        && !state.is_playing && !state.is_paused && state.code.debugger.paused.is_none()
 }
 
 pub(crate) fn caret_width_editable(state: &EditorState, world: &World, e: Entity) -> bool {

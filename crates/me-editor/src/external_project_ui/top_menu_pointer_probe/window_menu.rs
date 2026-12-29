@@ -165,7 +165,7 @@ fn top_probe_profiler_menu_and_rolling_history_follow_pointer_input() {
     let click_frame = frame(total - 7);
     editor.click(&format!("ProfCpuBar_{click_frame}"));
     assert_eq!(editor.state.tools.prof_selected_frame_no, Some(click_frame));
-    assert!(!editor.state.profiler_recording && !editor.state.profiler_needs_redraw());
+    assert!(!editor.state.frame_timing.profiler_recording && !editor.state.profiler_needs_redraw());
     editor.click("ProfCurrentBtn");
     assert_eq!(editor.state.tools.prof_selected_frame_no, None);
     assert!(editor.state.profiler_needs_redraw());
@@ -177,7 +177,7 @@ fn top_probe_profiler_menu_and_rolling_history_follow_pointer_input() {
     editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
     editor.input.handle_wheel(MouseScrollDelta::LineDelta(3.0, 0.0), Some(&tree), &mut editor.state, &mut editor.app);
     assert_eq!(editor.state.tools.prof_selected_frame_no, Some(wheel_frame));
-    assert!(!editor.state.profiler_recording && !editor.state.profiler_needs_redraw());
+    assert!(!editor.state.frame_timing.profiler_recording && !editor.state.profiler_needs_redraw());
     editor.click("ProfRecordBtn");
     assert_eq!(editor.state.tools.prof_selected_frame_no, None);
     assert!(editor.state.profiler_needs_redraw());
@@ -186,7 +186,7 @@ fn top_probe_profiler_menu_and_rolling_history_follow_pointer_input() {
     editor.branch("win-panels");
     editor.row(FLYOUT, "Win_Project");
     assert!(editor.state.dock.is_tab_active("project"));
-    assert!(editor.state.profiler_recording && !editor.state.profiler_needs_redraw());
+    assert!(editor.state.frame_timing.profiler_recording && !editor.state.profiler_needs_redraw());
     open(&mut editor);
     assert!(editor.state.profiler_needs_redraw());
 }

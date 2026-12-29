@@ -17,7 +17,7 @@ fn ticks(editor: &mut Probe, count: u32) -> Result {
 pub(super) fn setup(editor: &mut Probe, scene: &str, with_debugger: bool) -> Result {
     editor.load(scene)?;
     editor.workspace(FULL, 280.0, with_debugger);
-    editor.state.profiler_recording = true;
+    editor.state.frame_timing.profiler_recording = true;
     editor.state.tools.prof_selected_frame_no = None;
     editor.state.tools.gpu_profiler.requested = Target::Game;
     if crate::workspace::find_rect(&editor.tree(), "ProfPopupBackdrop").is_some() {
@@ -402,7 +402,7 @@ pub(super) fn compact(editor: &mut Probe) -> Result<Value> {
     require(crate::workspace::find_rect(&tree, "ProfTargetVp_Game").is_none()
         && editor.state.focus_panel == FocusPanel::Profiler, "GP-08 Esc did not close the popup and return focus")?;
     editor.key(KeyCode::Home, ModifiersState::empty());
-    require(editor.state.tools.prof_selected_frame_no.is_none() && editor.state.profiler_recording, "GP-08 Home did not restore live follow")?;
+    require(editor.state.tools.prof_selected_frame_no.is_none() && editor.state.frame_timing.profiler_recording, "GP-08 Home did not restore live follow")?;
     Ok(json!({"host": COMPACT, "panel_height": panel.height, "visible_pass_rows": rows.len(), "frame_no": ready,
         "centre_hits": 4, "keyboard": ["Left", "Right", "C", "G", "Esc", "Home"]}))
 }

@@ -106,7 +106,7 @@ impl DebugService for Rc<MockService> {
 
 fn mock(state: &mut EditorState, attached: bool) -> Rc<MockService> {
     let service = Rc::new(MockService { port: 9229, attached: Cell::new(attached), lifecycle: Cell::new(None), event: Cell::new(None) });
-    state.script_debug.service = Some(Box::new(service.clone()));
+    state.code.debugger.service = Some(Box::new(service.clone()));
     service
 }
 
@@ -116,7 +116,7 @@ fn six_states_conflict_session_metadata_and_explicit_jsonc_merge() {
     let mut state = fixture.state();
     let session = fixture.0.join("Library/Temp/dap-session.json");
     let launch = fixture.0.join(".vscode/launch.json");
-    let phase = |state: &EditorState| state.script_debug.phase(state.is_playing);
+    let phase = |state: &EditorState| state.code.debugger.phase(state.is_playing);
     let assert_pill = |state: &EditorState, fill, color, label: &str| {
         let mut tree = UiTree::new();
         let pill = build_status_pill(&mut tree, state, 1600.0);
@@ -134,7 +134,7 @@ fn six_states_conflict_session_metadata_and_explicit_jsonc_merge() {
     assert_pill(&state, view::ERROR_BG, pk::ERR, "Busy");
     assert!(!session.exists() && !launch.exists());
     command(&mut state, "DbgBindDynamicPortBtn");
-    let actual = state.script_debug.port().unwrap();
+    let actual = state.code.debugger.port().unwrap();
     assert_ne!(actual, port);
     assert_eq!(phase(&state), SessionPhase::ListeningIdle);
     assert_pill(&state, crate::theme_ext::hex(0x1C2634), pk::INFO, "Waiting");
@@ -174,7 +174,7 @@ fn six_states_conflict_session_metadata_and_explicit_jsonc_merge() {
     assert_pill(&state, crate::theme_ext::hex(0x1B2E24), pk::OK, "Debugging");
     service.attached.set(false);
     assert_pill(&state, crate::theme_ext::hex(0x1C2634), pk::INFO, "Debug Armed");
-    state.script_debug.paused = Some(site());
+    state.code.debugger.paused = Some(site());
     assert_eq!(phase(&state), SessionPhase::PausedAtSite);
     assert_pill(&state, crate::theme_ext::hex(0x3A2B14), pk::WARN, "PAUSED");
     drop(state);
@@ -189,9 +189,9 @@ fn hot_reload_feedback_keeps_latched_dap_pending_visible() {
     let fixture = Fixture::new();
     let mut state = fixture.state();
     state.is_playing = true;
-    state.script_debug.paused = Some(site());
+    state.code.debugger.paused = Some(site());
     assert!(!crate::script_ui::dap_reload_pending(&state));
-    state.script_debug.reload_pending = true;
+    state.code.debugger.reload_pending = true;
 
     for (width, height) in [(419.0, 68.0), (620.0, 48.0)] {
         let mut tree = UiTree::new();
@@ -209,7 +209,7 @@ fn hot_reload_feedback_keeps_latched_dap_pending_visible() {
     tree.set_root(root);
     assert!(inspector_lock(&mut tree, root, &state, 200.0) > 0.0);
     assert!(tree.iter().any(|(_, node)| node.name.starts_with("InspectorScriptDebugLock::reload")));
-    state.script_debug.paused = None;
+    state.code.debugger.paused = None;
     assert!(!crate::script_ui::dap_reload_pending(&state));
 }
 
@@ -220,9 +220,9 @@ fn viewport_console_and_inspector_geometry_and_bindings() {
     let mut app = crate::build_editor_app(true);
     state.select_by_name(&mut app, "HeroSphere");
     state.is_playing = true;
-    state.script_debug.paused = Some(site());
+    state.code.debugger.paused = Some(site());
     state.gpu_label = "Vulkan · Test".into();
-    state.frame_rate_fps = 60.0;
+    state.frame_timing.fps = 60.0;
     mock(&mut state, true);
     for source in ["DebugMover.ts", "MathHelper.js"] { fs::write(fixture.0.join("assets").join(source), "export default {};").unwrap(); }
     state.push_console("ERR", "RangeError: Step overflow".into(), Some(me_script::ScriptLogOrigin {
@@ -405,7 +405,7 @@ fn paused_keys_detach_and_snapshot_stop_preserve_identity_and_history() {
     assert_eq!(keep_alive_with(&mut state, &site(), |state| paused_click(state, "DbgDetachClientBtn", false)), Some(DebugAction::Detach));
     assert!(frame_unwound(&mut state, &mut app));
     assert!(state.is_playing);
-    assert_eq!(state.script_debug.phase(true), SessionPhase::RunningPlay);
+    assert_eq!(state.code.debugger.phase(true), SessionPhase::RunningPlay);
     assert_eq!(state.console_logs.iter().filter(|entry| entry.message.contains("VS Code detached")).count(), 1);
     service.event.set(Some(Disconnect::Lost));
     frame_unwound(&mut state, &mut app);
@@ -423,8 +423,8 @@ fn paused_keys_detach_and_snapshot_stop_preserve_identity_and_history() {
     assert!(frame_unwound(&mut state, &mut app));
     assert!(!state.is_playing && state.scene_dirty);
     assert_eq!(service.lifecycle.get(), Some(false));
-    assert_eq!(state.script_debug.phase(false), SessionPhase::AttachedEdit);
-    assert_eq!(state.script_debug.client().breakpoints, 2);
+    assert_eq!(state.code.debugger.phase(false), SessionPhase::AttachedEdit);
+    assert_eq!(state.code.debugger.client().breakpoints, 2);
     let selected = state.selected.unwrap();
     assert_eq!(app.world.get::<me_scene::SceneName>(selected).unwrap().0, "Edited Hero");
     assert_eq!(app.world.get::<me_ecs::LocalTransform>(selected).unwrap().translation, local.translation);

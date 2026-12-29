@@ -9,7 +9,7 @@ const MOVED_LINE: u32 = 16;
 pub(super) fn verify(report: &mut Report, stop: bool) {
     let mut replay = Replay::open(report, if stop { "HR06-dap-stop" } else { "HR06-dap-resume" });
     let authored = author_state(&mut replay);
-    let port = replay.state.script_debug.enable(&replay.project, 0).expect("bind loopback DAP");
+    let port = replay.state.code.debugger.enable(&replay.project, 0).expect("bind loopback DAP");
     let b = replay.path("B.ts");
     let step = replay.path("step.ts");
     let requested = Arc::new(AtomicBool::new(false));
@@ -96,8 +96,8 @@ pub(super) fn verify(report: &mut Report, stop: bool) {
     replay.quiet();
     baseline.send(()).unwrap();
     replay.tick_with(|state, site| dap::keep_alive_with(state, site, |state| {
-        if requested.load(Ordering::Acquire) && state.script_reload.has_queued_observation() {
-            assert_eq!(state.script_debug.reload_gate(), Some(me_script::ScriptReloadGate::DebuggerPaused));
+        if requested.load(Ordering::Acquire) && state.code.hot_reload.has_queued_observation() {
+            assert_eq!(state.code.debugger.reload_gate(), Some(me_script::ScriptReloadGate::DebuggerPaused));
             queued.store(true, Ordering::Release);
         }
     }));

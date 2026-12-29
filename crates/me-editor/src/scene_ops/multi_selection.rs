@@ -56,7 +56,7 @@ impl EditorState {
 
     pub(crate) fn selected_roots(&self, app: &App) -> Result<Vec<Entity>, &'static str> {
         if !self.multi_selected() { return Err("Select multiple GameObjects."); }
-        if self.is_playing || self.is_paused || self.script_debug.paused.is_some() {
+        if self.is_playing || self.is_paused || self.code.debugger.paused.is_some() {
             return Err("Stop Play before moving multiple GameObjects.");
         }
         let selected: HashSet<_> = self.selected_entities().iter().copied().collect();

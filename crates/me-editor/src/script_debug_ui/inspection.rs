@@ -123,7 +123,7 @@ fn receive(request: &mut Request) -> Option<InspectionReply> {
 }
 
 pub(super) fn build(tree: &mut UiTree, menu: UiNodeId, state: &EditorState, width: f32) {
-    let panel = &state.script_debug.inspection;
+    let panel = &state.code.debugger.inspection;
     let add = |tree: &mut UiTree, id, text: &str, tint| {
         let node = kit::text(tree, id, text, 11.0, tint, FontKind::Mono, Some(width));
         tree.add_child(menu, node);
@@ -135,7 +135,7 @@ pub(super) fn build(tree: &mut UiTree, menu: UiNodeId, state: &EditorState, widt
         let btn = view::button(tree, state, id, None, label, 44.0, 22.0, pk::TEXT, pk::INPUT, enabled && panel.locals_request.is_none());
         tree.add_child(row, btn);
     }
-    if state.script_debug.native_breakpoints() {
+    if state.code.debugger.native_breakpoints() {
         let entry = super::breakpoints::entry(tree, state, (width - 128.0).clamp(22.0, 96.0));
         tree.add_child(row, entry);
     }
@@ -188,7 +188,7 @@ fn native_script_breakpoint_reads_locals_and_evaluates_watch() {
   }
 };
 ").unwrap();
-    state.script_debug.native = true;
+    state.code.debugger.native = true;
     crate::code_editor::open(&mut state, &path);
     let tree = crate::workspace::build_editor_ui_tree(&me_ui::Theme::default(), &mut app, &state, 1280.0, 720.0);
     let point = find_rect(&tree, "CodeBreakpoint_4").unwrap();
@@ -196,13 +196,13 @@ fn native_script_breakpoint_reads_locals_and_evaluates_watch() {
     let target = crate::controls_ctx::hover_name(&tree, cursor[0], cursor[1]);
     assert_eq!(target, "CodeBreakpoint_4");
     assert!(crate::code_editor::press(&mut state, &tree, &target, cursor, false, false));
-    assert!(state.script_debug.local_breakpoint(relative, 4).is_some());
+    assert!(state.code.debugger.local_breakpoint(relative, 4).is_some());
     state.select_by_name(&mut app, "HeroSphere");
     let entity = state.selected.unwrap();
     app.world.entity_mut(entity).insert(ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: relative.into(), ..Default::default() }], 2));
-    let options = state.script_debug.configure(ScriptSessionOptions::editor(&fixture.0, None));
+    let options = state.code.debugger.configure(ScriptSessionOptions::editor(&fixture.0, None));
     me_script::begin_play_session(&mut app.world, options).unwrap();
-    state.script_debug.play_changed(true);
+    state.code.debugger.play_changed(true);
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut verified = false;
     let mut submitted = false;
@@ -210,8 +210,8 @@ fn native_script_breakpoint_reads_locals_and_evaluates_watch() {
     with_pause_callback(|site| keep_alive_with(&mut state, site, |state| {
         assert!(Instant::now() < deadline, "Timed out reading native script inspection");
         assert_eq!((site.location.script_path.as_str(), site.location.line), (relative, 4));
-        state.script_debug.inspection.poll(state.script_debug.service.as_deref());
-        if !submitted && state.script_debug.inspection.locals.iter().any(|var| var.name == "answer" && var.value == "21") {
+        state.code.debugger.inspection.poll(state.code.debugger.service.as_deref());
+        if !submitted && state.code.debugger.inspection.locals.iter().any(|var| var.name == "answer" && var.value == "21") {
             paused_key(state, Some(KeyCode::Space), None, false, true, false, false);
             assert_eq!(state.dock.maximized.as_ref().map(|tab| tab.id.as_str()), Some("code_editor"));
             paused_key(state, Some(KeyCode::Space), None, false, true, false, false);
@@ -223,13 +223,13 @@ fn native_script_breakpoint_reads_locals_and_evaluates_watch() {
             paused_key(state, Some(KeyCode::Enter), None, false, false, false, false);
             submitted = true;
         }
-        if let Some(watch) = &state.script_debug.inspection.result {
+        if let Some(watch) = &state.code.debugger.inspection.result {
             assert_eq!(watch.as_ref().unwrap().value, "42");
             verified = true;
-            state.script_debug.action = Some(DebugAction::Continue);
+            state.code.debugger.action = Some(DebugAction::Continue);
         }
     }), || script_update_system(&mut app.world));
     assert!(verified, "Native debugger did not reach the configured breakpoint");
-    assert!(state.script_debug.inspection.locals.is_empty());
-    state.script_debug.play_changed(false);
+    assert!(state.code.debugger.inspection.locals.is_empty());
+    state.code.debugger.play_changed(false);
 }

@@ -75,7 +75,7 @@ fn live_entity(app: &App, entry: &ConsoleEntry) -> Option<Entity> {
 pub(crate) fn can_select(app: &App, entry: &ConsoleEntry) -> bool { live_entity(app, entry).is_some() }
 
 pub(crate) fn activate_origin(state: &mut EditorState, app: &mut App, entry: &ConsoleEntry) {
-    if state.script_debug.paused.is_some() { return; }
+    if state.code.debugger.paused.is_some() { return; }
     let Some(origin) = &entry.origin else { return };
     if let Some(entity) = live_entity(app, entry) {
         let slot = origin.slot_id.filter(|id| slot_module(state, app, entity, *id).as_deref() == Some(origin.script_path.as_str()));
@@ -114,7 +114,7 @@ pub(crate) fn command(state: &mut EditorState, app: &mut App, id: &str, double: 
         return true;
     }
     if !matches!(id, "ConsoleSelectOriginBtn" | "ConsoleLocateScriptBtn") { return false; }
-    if state.script_debug.paused.is_some() { return true; }
+    if state.code.debugger.paused.is_some() { return true; }
     let entry = crate::console_panel::detail_entry(state).cloned();
     let Some(entry) = entry else { return true };
     let Some(origin) = &entry.origin else { return true };

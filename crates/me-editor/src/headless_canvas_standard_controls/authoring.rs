@@ -327,7 +327,7 @@ fn standard_controls_save_reopen_and_replay() {
         let texture_limit = editor.gpu.device.limits().max_texture_dimension_2d;
         editor.app.world.insert_resource(GameViewportMetrics { texture_limit, dpi_scale: 1.0 });
         editor.app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
-        editor.state.console_clear_on_play = false;
+        editor.state.console_auto_clear.play = false;
 
         println!("Canvas standard save/reopen evidence: {}", output.display());
         creation_and_persistence(&mut editor, &project, &output)?;

@@ -84,7 +84,7 @@ impl Editor {
         state.project_root = project.to_owned();
         state.open_project_assets_dir(project.join("assets"));
         state.game_maximize_on_play = false;
-        state.console_clear_on_play = true;
+        state.console_auto_clear.play = true;
         let mut app = crate::build_editor_app(true);
         state.open_scene_document(Path::new(scene), &mut app).unwrap();
         state.select_by_name(&mut app, "P");

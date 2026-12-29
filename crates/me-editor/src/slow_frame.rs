@@ -311,7 +311,7 @@ impl Timing {
         });
         slow_log.record(SlowRecord {
             timing: *self, target, ended: redraw_end,
-            profiler_recording: state.profiler_recording, profiler_gpu_tab: gpu.gpu_tab,
+            profiler_recording: state.frame_timing.profiler_recording, profiler_gpu_tab: gpu.gpu_tab,
             profiler_cpu_view: state.tools.prof_view, profiler_selected_frame_no: state.tools.prof_selected_frame_no,
             profiler_latest_cpu_frame_no: state.tools.prof_frames.back().map(|frame| frame.frame_no),
             profiler_gpu_mode: gpu.mode, profiler_gpu_sample: gpu_sample,
@@ -357,7 +357,7 @@ impl Timing {
             ime_sync_ms = ?between(tail.redraw_scheduled, Some(redraw_end)),
             hud_main_fps = ?hud.main_fps, hud_game_fps = ?hud.game_fps,
             hud_cpu_frame = ?hud.cpu_frame, hud_profiler_status = ?hud.profiler_status,
-            profiler_recording = state.profiler_recording, profiler_selected_frame_no = ?state.tools.prof_selected_frame_no,
+            profiler_recording = state.frame_timing.profiler_recording, profiler_selected_frame_no = ?state.tools.prof_selected_frame_no,
             profiler_latest_cpu_frame_no = ?state.tools.prof_frames.back().map(|frame| frame.frame_no),
             "slow editor frame");
         next_redraw_seed

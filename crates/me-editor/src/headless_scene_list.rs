@@ -62,7 +62,7 @@ fn verify(output: &Path, fixture_only: bool) -> Result {
         variant(&sandbox)?;
         let (mut state, mut app, _) = open_project_scene(Project::open(&sandbox)?, (case != "sandbox").then_some(Path::new(OUTPOST)))?;
         state.game_aspect = GameAspect::Free;
-        state.console_clear_on_play = true;
+        state.console_auto_clear.play = true;
         app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         Ok(Verification::with_editor(app, state, [880, 640], gpu.clone()))
     };

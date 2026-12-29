@@ -26,7 +26,7 @@ fn editable(state: &EditorState, world: &World, entity: Entity) -> bool {
         && crate::inspector_panel::asset_lock::selected_preview(state).is_none()
         && !state.is_playing
         && !state.is_paused
-        && state.script_debug.paused.is_none()
+        && state.code.debugger.paused.is_none()
         && world.get::<TransientSceneEntity>(entity).is_none()
         && !object_locked(state, world, entity)
 }

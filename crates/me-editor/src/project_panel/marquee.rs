@@ -82,7 +82,7 @@ fn available(state: &EditorState) -> bool {
         && state.submenu_id.is_none()
         && !crate::modal_windows::blocks_workspace(state)
         && !state.game_capture_owned()
-        && state.script_debug.paused.is_none()
+        && state.code.debugger.paused.is_none()
 }
 
 fn matches_view(gesture: &Marquee, state: &EditorState, generation: u64) -> bool {

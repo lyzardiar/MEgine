@@ -100,7 +100,7 @@ fn playback(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId,
     if let Some(emitter) = app.world.get_resource::<ParticleRuntime3D>().and_then(|runtime| runtime.simulation().emitter(entity.to_bits())) {
         note(tree, parent, "Particle3DPlayCount", &format!("Live Particles: {}", emitter.stats.alive), width, pk::MUTED, false);
     }
-    if allowed && (state.is_paused || state.script_debug.paused.is_some()) {
+    if allowed && (state.is_paused || state.code.debugger.paused.is_some()) {
         note(tree, parent, "Particle3DPlayPaused", "Commands apply on the next fixed step.", width, pk::MUTED, false);
     }
 }

@@ -86,7 +86,7 @@ impl Slot {
 
 pub(crate) fn is_asset(path: &Path) -> bool { RuleTileVariantAsset::is_asset_path(path) }
 
-pub(crate) fn read_only(state: &EditorState) -> bool { state.is_playing || state.is_paused || state.script_debug.paused.is_some() }
+pub(crate) fn read_only(state: &EditorState) -> bool { state.is_playing || state.is_paused || state.code.debugger.paused.is_some() }
 
 pub(crate) fn is_selected(state: &EditorState) -> bool {
     !state.inspector_locked && (state.rule_tile.show_inspector || matches!(state.focus_panel, FocusPanel::Project | FocusPanel::Assets))

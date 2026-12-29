@@ -78,7 +78,7 @@ impl Replay {
         state.apply_layout(EditorLayout::TwoByThree);
         state.game_aspect = GameAspect::Ratio16x9;
         state.game_maximize_on_play = false;
-        state.console_clear_on_play = true;
+        state.console_auto_clear.play = true;
         let mut app = crate::build_editor_app(true);
         app.world.resource_mut::<me_render::RenderPipelineAsset>().render_scale = 1.0;
         state.open_scene_document(Path::new(MAIN), &mut app)?;

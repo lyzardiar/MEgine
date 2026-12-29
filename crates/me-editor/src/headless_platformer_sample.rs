@@ -172,7 +172,7 @@ impl Editor {
         let mut state = EditorState::for_project(project.clone(), project.join("assets"));
         state.game_aspect = GameAspect::Free;
         state.game_maximize_on_play = false;
-        state.console_clear_on_play = true;
+        state.console_auto_clear.play = true;
         Ok(Self { app, state, input: EditorInputController::default(), gpu, compositor, target, tree: UiTree::new(), pad: GamepadState::default(), size: SIZE })
     }
 
