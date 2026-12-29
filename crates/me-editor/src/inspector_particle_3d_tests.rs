@@ -90,6 +90,107 @@ fn project_editor() -> (Editor, PathBuf, Project) {
 }
 
 #[test]
+fn particle_3d_module_multiedit_validates_and_commits_as_one_transaction() {
+    use me_vfx::SerializedParticleModules3D;
+
+    let mut editor = Editor::new(EditorState::default());
+    let first = editor.state.selected.unwrap();
+    editor.app.world.entity_mut(first).insert((ParticleSystem3D::default(), SerializedParticleModules3D { stretch: 0.2, ..Default::default() }));
+    let second = editor.app.world.spawn((me_ecs::LocalTransform::IDENTITY, me_ecs::WorldTransform::IDENTITY,
+        ParticleSystem3D::default(), SerializedParticleModules3D { stretch: 0.4, ..Default::default() })).id();
+    editor.state.pick_object(&mut editor.app, Some(second), FocusPanel::Hierarchy, true, false);
+    assert_eq!(editor.state.inspected_entities(), &[first, second]);
+    let read = |editor: &Editor| [first, second].map(|entity| editor.app.world.get::<SerializedParticleModules3D>(entity).unwrap().clone());
+    let original = read(&editor);
+    let before = editor.history();
+
+    editor.click("Particle3DFoldCollision");
+    editor.group(&[("collision.restitution", "0.75"), ("collision.radius_scale", "-1")]);
+    assert_eq!(read(&editor), original);
+    assert_eq!(editor.history(), before);
+    assert!(editor.state.particle_3d_inspector.issue.is_some());
+    editor.key(KeyCode::Escape);
+
+    editor.group(&[("collision.restitution", "0.75"), ("collision.radius_scale", "0.5")]);
+    let changed = original.clone().map(|mut value| {
+        value.collision.restitution = 0.75;
+        value.collision.radius_scale = 0.5;
+        value
+    });
+    assert_eq!(read(&editor), changed);
+    assert_eq!(editor.history(), (before.0 + 1, 0));
+    editor.state.undo(&mut editor.app).unwrap();
+    assert_eq!(read(&editor), original);
+    editor.state.redo(&mut editor.app).unwrap();
+    assert_eq!(read(&editor), changed);
+}
+
+#[test]
+fn particle_3d_mesh_drop_uses_project_guid_and_refreshes_after_move() {
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_vfx::{ParticleModules3D, SerializedParticleModules3D};
+
+    let (mut editor, _, project) = project_editor();
+    let assets = project.0.join("assets");
+    let mesh = assets.join("ParticleMesh.glb");
+    let relative = "assets/ParticleMesh.glb";
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/abyssal-garden/Models/boulder_cluster_a.glb");
+    fs::copy(source, &mesh).unwrap();
+    let meta = AssetMeta::for_path(relative, ImporterKind::GltfMesh);
+    editor.state.refresh_assets();
+    editor.command(ADD_INSP);
+    let owner = editor.state.selected.unwrap();
+    editor.click("Particle3DFoldMesh");
+    let before = editor.history();
+    let drag = |editor: &mut Editor| {
+        let (tree, drop_point) = editor.center(advanced::MESH);
+        let row = tree.iter().find_map(|(_, node)| (node.name.starts_with("ProjItem_")
+            && crate::canvas_ops::project_drag_asset(&editor.state, &node.name).is_some_and(|asset| asset.path == mesh)).then(|| node.name.clone())).unwrap();
+        let rect = find_rect(&tree, &row).unwrap();
+        editor.mouse(&tree, [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5], ElementState::Pressed);
+        editor.mouse(&tree, drop_point, ElementState::Released);
+    };
+
+    drag(&mut editor);
+    assert_eq!(editor.history(), before);
+    assert!(editor.app.world.get::<SerializedParticleModules3D>(owner).is_none());
+    assert!(editor.state.particle_3d_inspector.issue.is_some());
+    meta.write(&mesh).unwrap();
+    editor.state.refresh_assets();
+    drag(&mut editor);
+    let authored = editor.app.world.get::<SerializedParticleModules3D>(owner).unwrap().clone();
+    assert_eq!((authored.mesh_guid, authored.mesh_path.as_str()), (Some(meta.guid), relative));
+    assert_eq!(editor.history(), (before.0 + 1, 0));
+
+    let sync = |editor: &mut Editor| me_scene::particle_modules_3d::sync_project(&mut editor.app.world, &editor.state.project_root, editor.state.asset_index_revision);
+    sync(&mut editor).unwrap();
+    let moved = assets.join("MovedParticleMesh.glb");
+    fs::rename(AssetMeta::sidecar_path(&mesh), AssetMeta::sidecar_path(&moved)).unwrap();
+    fs::rename(&mesh, &moved).unwrap();
+    editor.state.refresh_assets();
+    sync(&mut editor).unwrap();
+    assert!(editor.app.world.get::<ParticleModules3D>(owner).unwrap().mesh.is_some());
+    assert_eq!(editor.app.world.get::<SerializedParticleModules3D>(owner), Some(&authored));
+
+    let other = project.0.join("OtherProject");
+    fs::create_dir_all(other.join("assets")).unwrap();
+    let other_mesh = other.join(relative);
+    fs::copy(&moved, &other_mesh).unwrap();
+    AssetMeta::for_path("assets/DifferentIdentity.glb", ImporterKind::GltfMesh).write(&other_mesh).unwrap();
+    let revision = editor.state.asset_index_revision;
+    assert!(me_scene::particle_modules_3d::sync_project(&mut editor.app.world, &other, revision).is_err());
+    assert!(editor.app.world.get::<ParticleModules3D>(owner).unwrap().mesh.is_none());
+    sync(&mut editor).unwrap();
+    assert!(editor.app.world.get::<ParticleModules3D>(owner).unwrap().mesh.is_some());
+
+    fs::remove_file(AssetMeta::sidecar_path(&moved)).unwrap();
+    editor.state.refresh_assets();
+    assert!(sync(&mut editor).is_err());
+    assert!(me_scene::particle_modules_3d::mesh_problem(&editor.app.world, owner).is_some());
+    assert!(editor.app.world.get::<ParticleModules3D>(owner).unwrap().mesh.is_none());
+}
+
+#[test]
 fn particle_3d_creation_menu_spawns_an_undoable_standalone_emitter() {
     let mut editor = Editor::new(EditorState::default());
     let selected = editor.state.selected.unwrap();

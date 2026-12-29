@@ -88,6 +88,7 @@ pub(super) fn build(tree: &mut UiTree, app: &App, state: &EditorState, content: 
         form.properties(tree, kind);
     }
     crate::inspector_components::physics_3d::advanced::build_controller(tree, app, state, content, width);
+    crate::inspector_particle_3d::build_advanced(tree, app, state, content, width);
 }
 
 #[derive(Clone, Copy)]

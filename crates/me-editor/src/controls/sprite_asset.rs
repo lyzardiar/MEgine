@@ -34,7 +34,9 @@ pub(super) fn owners(state: &EditorState, tree: &UiTree, path: &Path) -> Option<
     let raw = (crate::canvas_ops::image_asset(path) || path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("tga") || ext.eq_ignore_ascii_case("bmp")))
         && tree.iter().any(|(_, node)| node.name == crate::inspector_raw_image::PICK);
     let script = crate::inspector_panel::script_assets::asset_drop_owner(tree, state).is_some();
-    (sprite || font || raw || script).then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
+    let particle_mesh = crate::inspector_skinned_3d::is_model(path)
+        && tree.iter().any(|(_, node)| node.name == crate::inspector_particle_3d::advanced::MESH);
+    (sprite || font || raw || script || particle_mesh).then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
 }
 
 pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>, owners: Option<Owners>) {
@@ -189,6 +191,7 @@ pub(super) fn finish_drag(
         {
             return;
         }
+        if crate::inspector_particle_3d::advanced::drop_mesh(state, app, &hit, &path, inspector.as_ref(), source.as_deref()) { return; }
         if let Some(drag) = asset_drag && super::material_drop::drop_asset(drag, state, app, renderer.as_deref_mut(), tree, cursor_px, &hit, &path) { return; }
         if crate::physics_2d::material::finish_drop(state, app, &hit, &path, material_owner) { return; }
         if crate::asset_db::typed_material::drop_asset(state, app, &hit, &path) { return; }

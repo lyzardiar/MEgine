@@ -127,7 +127,11 @@ pub(super) fn apply_inverse_op(world: &mut World, inv: InverseOp, rollback: bool
         InverseOp::RestoreLodGroup(entity, previous) => lod_group_transaction::restore(world, entity, previous),
         InverseOp::RestoreCamera3D(entity, previous) => if let Ok(mut owner) = world.get_entity_mut(entity) { owner.insert(previous); },
         InverseOp::RestoreParticle(entity, previous) => particle_2d_transaction::restore(world, entity, previous),
-        InverseOp::RestoreParticle3D(entity, previous) => particle_3d::restore(world, entity, previous.map(|value| *value)),
+        InverseOp::RestoreParticle3D(entity, previous, modules) => {
+            particle_3d::restore(world, entity, previous.map(|value| *value));
+            particle_3d::restore_modules(world, entity, modules.map(|value| *value));
+        }
+        InverseOp::RestoreParticleModules3D(entity, previous) => particle_3d::restore_modules(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreTrail(entity, previous) => trail_2d_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreSpriteShape2D(entity, previous) => super::sprite_shape_transaction::restore(world, entity, previous.map(|value| *value)),
         InverseOp::RestoreNavMeshSurface3D(entity, previous) => nav_3d::restore_surface(world, entity, previous),

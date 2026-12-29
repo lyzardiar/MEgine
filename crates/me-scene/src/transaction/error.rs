@@ -88,6 +88,8 @@ pub enum TxError {
     ParticleAlreadyAttached(u64),
     #[error("entity {0} has no Particle System 2D")]
     MissingParticleComponent(u64),
+    #[error("entity {0} has no Particle System 3D")]
+    MissingParticle3DComponent(u64),
     #[error("entity {0} already has Trail Renderer 2D")]
     TrailAlreadyAttached(u64),
     #[error("entity {0} has no Trail Renderer 2D")]

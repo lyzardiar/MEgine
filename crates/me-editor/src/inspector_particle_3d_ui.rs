@@ -1,6 +1,6 @@
 //! Responsive Inspector rows, shared curve graph and keyboard focus geometry.
 
-use super::{BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SPACE, SPACES, TEXTURE, TITLE, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, sprite_ref, writable};
+use super::{BLEND, FOLDS, Issue, MENU, PLAY_RESTART, PLAY_STOP, PREVIEW, SHAPE, SHAPES, SPACE, SPACES, TEXTURE, TITLE, advanced, dual, fields, playback_allowed, preview_name, selected_kind, shape_index, sprite_ref, writable};
 use crate::canvas_preview::{SpriteAssetProblem, resolve_sprite_source};
 use crate::insp_widgets::{component_header_checkable, compact_inspector_section, disable_checkbox, field_box, picker_field, section_body};
 use crate::inspector_particle_2d::{curve::{Curve, graph_named}, ui::{button, note}};
@@ -20,6 +20,7 @@ fn issue_group(field: &str) -> usize {
         "bursts" | "rate_per_second" => 2,
         "key" | "size_curve" | "color_gradient" => 3,
         "sprite_path" | "max_particles" => 4,
+        "mesh_path" | "stretch" | "flipbook" | "collision" | "modules" => 5,
         _ => 1,
     }
 }
@@ -88,6 +89,51 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
         if let Some(issue) = issue.filter(|issue| !issue.field.starts_with("bursts[")) {
             note(form.tree, body, &format!("{id}::issue"), &issue.description(), form.width, pk::ERR, true);
         }
+    }
+    build_advanced(tree, app, state, parent, width);
+}
+
+pub(crate) fn build_advanced(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNodeId, width: f32) {
+    let Some(values) = advanced::values(state, app) else { return; };
+    let inspector = &state.particle_3d_inspector;
+    let editable = advanced::editable(state, app);
+    let invalid = values.iter().find_map(|value| value.validate().err().map(Issue::from));
+    let mesh_problem = state.inspected_entities().iter().find_map(|&entity| me_scene::particle_modules_3d::mesh_problem(&app.world, entity));
+    let issue = inspector.issue.as_ref().filter(|issue| issue_group(&issue.field) == 5).or(invalid.as_ref());
+    for (index, (key, title)) in advanced::GROUP.into_iter().enumerate() {
+        let id = format!("Particle3DFold{key}");
+        let open = inspector.module_folds[index];
+        let field = ["mesh_path", "stretch", "flipbook", "collision"][index];
+        let issue = issue.filter(|issue| issue.field.starts_with(field) || index == 0 && issue.field == "modules");
+        let warning = issue.is_some() || index == 0 && mesh_problem.is_some();
+        crate::insp_widgets::group_header(tree, state, parent, &id, warning.then_some((ic::TRIANGLE_ALERT, pk::WARN)), title, open, None);
+        if !open { continue; }
+        let body = section_body(tree, &format!("{id}::body"));
+        compact_inspector_section(tree, body, width);
+        let [left, _, right, _] = tree.get(body).unwrap().style.padding_sides();
+        tree.add_child(parent, body);
+        let mut form = Form { tree, state, parent: body, width: width - left - right, panel_width: width, editable, issue };
+        match key {
+            "Mesh" => {
+                let row = form.row(advanced::MESH, "Model", false);
+                let name = advanced::agreed(&values, |value| (value.mesh_guid, value.mesh_path.clone())).map(|(guid, path)| {
+                    if guid.is_none() && path.is_empty() { "None (Emitter Shape)".into() }
+                    else { crate::canvas_preview::sprite_reference_label(guid, &path) }
+                }).unwrap_or_else(|| "—".into());
+                form.pick(row, advanced::MESH, &name, Some((ic::HEXAGON, pk::IC_MESH)));
+                form.toggle(advanced::DRAW_MESH, "Render Mesh", advanced::agreed(&values, |value| value.render_mesh));
+                if let Some(reason) = mesh_problem { note(form.tree, body, "Particle3DMesh::warning", reason, form.width, pk::WARN, true); }
+            }
+            "Stretch" => form.module_number(&values, advanced::STRETCH, "Velocity Scale", " s"),
+            "Collision" => {
+                form.toggle(advanced::COLLISION, "Enabled", advanced::agreed(&values, |value| value.collision.enabled));
+                form.module_number(&values, advanced::LAYERS, "Layer Mask", "");
+                form.module_number(&values, advanced::BOUNCE, "Restitution", "");
+                form.module_number(&values, advanced::RADIUS, "Radius Scale", "×");
+            }
+            _ => form.flipbook(&values),
+        }
+        if let Some(issue) = issue { note(form.tree, body, &format!("{id}::issue"), &issue.description(), form.width, pk::ERR, true); }
     }
 }
 
@@ -168,6 +214,47 @@ impl Form<'_> {
     fn number(&mut self, field: &str, title: &str, value: impl ToString, unit: &str) {
         let row = self.row(field, title, false);
         self.input(row, field, "", &value.to_string(), unit, self.editable);
+    }
+
+    fn module_number(&mut self, values: &[me_vfx::SerializedParticleModules3D], field: &str, title: &str, unit: &str) {
+        let value = advanced::agreed(values, |value| advanced::read(value, field)).flatten();
+        self.number(field, title, value.as_deref().unwrap_or("—"), if value.is_some() { unit } else { "" });
+    }
+
+    fn toggle(&mut self, id: &str, title: &str, checked: Option<bool>) {
+        let row = self.row(id, title, false);
+        let control = crate::insp_widgets::checkbox_value(self.tree, id, checked, self.editable);
+        self.tree.add_child(row, control);
+    }
+
+    fn flipbook(&mut self, values: &[me_vfx::SerializedParticleModules3D]) {
+        self.toggle(advanced::FLIPBOOK, "Enabled", advanced::agreed(values, |value| value.flipbook.enabled));
+        let mode = advanced::agreed(values, advanced::mode);
+        let row = self.row(advanced::MODE, "Playback", false);
+        self.pick(row, advanced::MODE, mode.map_or("—", |index| advanced::MODE_NAMES[index]), None);
+        match mode {
+            Some(0) => self.module_number(values, advanced::CYCLES, "Cycles", ""),
+            Some(1) => self.module_number(values, advanced::FPS, "Frame Rate", " fps"),
+            _ => {}
+        }
+        let phase = advanced::agreed(values, advanced::phase);
+        let row = self.row(advanced::PHASE, "Start Phase", false);
+        self.pick(row, advanced::PHASE, phase.map_or("—", |index| advanced::PHASE_NAMES[index]), None);
+        if phase == Some(0) { self.module_number(values, advanced::START, "Start Frame", ""); }
+        self.toggle(advanced::WRAP, "Clamp", advanced::agreed(values, |value| value.flipbook.wrap == me_vfx::FlipbookWrap2D::Clamp));
+        if let Some(frames) = advanced::agreed(values, |value| value.flipbook.frames.clone()) {
+            for (index, frame) in frames.iter().enumerate() {
+                let id = format!("{}{index}", advanced::FRAME);
+                let row = self.row(&id, &format!("Frame {index}"), false);
+                let reference = me_render::sprite_assets::SpriteReference { guid: frame.sprite_guid, path: frame.sprite_path.clone(), slice_id: frame.sprite_slice_id };
+                self.pick(row, &id, &super::texture_name(&reference), None);
+                button(self.tree, self.state, row, &format!("{}{index}", advanced::DELETE_FRAME), "Remove", self.editable);
+            }
+        } else {
+            note(self.tree, self.parent, "Particle3DFlipbook::mixed", "Selected emitters have different frames.", self.width, pk::MUTED, true);
+        }
+        button(self.tree, self.state, self.parent, advanced::ADD_FRAME, "+ Frame",
+            self.editable && values.iter().all(|value| value.flipbook.frames.len() < me_vfx::MAX_PARTICLE_FLIPBOOK_FRAMES));
     }
 
     fn vector<T: ToString, const N: usize>(&mut self, field: &str, label: &str, markers: [&str; N], values: [T; N], unit: &str) {

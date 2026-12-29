@@ -511,6 +511,14 @@ impl PhysicsWorld3D {
         false
     }
 
+    /// Update an independent query world from the author scene, without stepping bodies or publishing events.
+    pub fn sync_query_scene(&mut self, world: &mut World) -> bool {
+        let mut query = world.query_filtered::<_, PhysicsEntities>();
+        self.synchronize(world, &mut query, None, &mut Vec::new());
+        self.refresh_queries();
+        !self.scratch.changed.is_empty() || !self.scratch.moved.is_empty()
+    }
+
     fn refresh_queries(&mut self) {
         let mut handles = std::mem::take(&mut self.scratch.refresh_handles);
         handles.clear();
@@ -624,11 +632,7 @@ pub fn reset_physics_3d(world: &mut World, settings: PhysicsSettings3D) {
 
 /// Register or refresh bodies, colliders and joints at F0 without stepping or publishing events.
 pub fn sync_bodies_and_colliders_3d(world: &mut World) {
-    let mut query = world.query_filtered::<_, PhysicsEntities>();
-    world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld3D>| {
-        physics.synchronize(world, &mut query, None, &mut Vec::new());
-        physics.refresh_queries();
-    });
+    world.resource_scope(|world, mut physics: me_ecs::Mut<PhysicsWorld3D>| { physics.sync_query_scene(world); });
 }
 
 pub(crate) fn step_physics_3d_system(world: &mut World, query: &mut PhysicsQuery3D) {

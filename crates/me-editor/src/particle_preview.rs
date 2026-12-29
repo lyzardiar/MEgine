@@ -2,7 +2,7 @@
 
 use me_base::Mat4;
 use me_ecs::Entity;
-use me_physics::ParticleQuerySnapshot2D;
+use me_physics::{ParticleQuerySnapshot2D, PhysicsWorld3D};
 use me_vfx::{ParticleQuad2D, ParticleSeed, ParticleSimulation2D, ParticleSimulation3D, ParticleStats2D, ParticleStats3D, ParticleSystem2D, ParticleSystem3D};
 use std::cell::OnceCell;
 use std::collections::HashMap;
@@ -127,10 +127,10 @@ impl Simulation {
         match self { Self::ThreeD(sim) => Some(sim), _ => None }
     }
 
-    fn step(&mut self, collision: Option<&ParticleQuerySnapshot2D>) {
+    fn step(&mut self, collision: Option<&ParticleQuerySnapshot2D>, collision_3d: Option<three_d::Collision<'_>>) {
         match self {
             Self::TwoD(sim) => scene::step(sim, collision),
-            Self::ThreeD(sim) => sim.step(),
+            Self::ThreeD(sim) => sim.step_with_collision(collision_3d.as_ref().map(|query| query as &dyn me_vfx::ParticleCollisionQuery3D)),
         }
     }
 }
@@ -167,6 +167,7 @@ struct Replay {
 pub(crate) struct ParticlePreview {
     target: Option<Target>,
     collision_query: Option<ParticleQuerySnapshot2D>,
+    collision_query_3d: Option<Box<PhysicsWorld3D>>,
     refresh_after_stop: bool,
     completed: Option<Rc<CompletedFrame>>,
     mode: Playback,
@@ -359,7 +360,8 @@ impl ParticlePreview {
     fn fixed_step(&mut self) {
         // Dragging pauses playback, leaving its retained snapshot immutable.
         let completed = Rc::get_mut(self.completed.as_mut().unwrap()).expect("exclusive live preview");
-        completed.simulation.step(self.collision_query.as_ref());
+        let collision = self.collision_query_3d.as_deref().zip(self.target.as_ref()).map(|(physics, target)| three_d::Collision { physics, entity: target.entity });
+        completed.simulation.step(self.collision_query.as_ref(), collision);
         completed.quads = Default::default();
         completed.frame += 1;
         let frame = completed.frame;
@@ -454,7 +456,8 @@ impl ParticlePreview {
         let deadline = Instant::now() + REPLAY_TIME_PER_UPDATE;
         for _ in 0..max_steps {
             if replay.simulated == replay.target { break; }
-            replay.simulation.step(self.collision_query.as_ref());
+            let collision = self.collision_query_3d.as_deref().zip(self.target.as_ref()).map(|(physics, target)| three_d::Collision { physics, entity: target.entity });
+            replay.simulation.step(self.collision_query.as_ref(), collision);
             replay.simulated += 1;
             if Instant::now() >= deadline { break; }
         }

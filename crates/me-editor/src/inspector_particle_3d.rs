@@ -1,5 +1,7 @@
 //! Persistent author controls and transient drafts for 3D particle emitters.
 
+#[path = "inspector_particle_3d_advanced.rs"]
+pub(crate) mod advanced;
 #[path = "inspector_particle_3d_fields.rs"]
 mod fields;
 #[path = "inspector_particle_3d_ui.rs"]
@@ -46,6 +48,9 @@ fn shape_index(shape: ParticleShape3D) -> usize {
 
 pub(crate) struct Inspector {
     pub(super) folds: [bool; 5],
+    module_folds: [bool; 4],
+    module_picker: Option<advanced::EditStamp>,
+    module_draft: Option<advanced::EditStamp>,
     text: BTreeMap<String, String>,
     scrub: Option<fields::Scrub>,
     curve: Option<Curve>,
@@ -62,7 +67,7 @@ pub(crate) struct Inspector {
 
 impl Default for Inspector {
     fn default() -> Self {
-        Self { folds: [true, true, true, false, true], text: BTreeMap::new(), scrub: None, curve: None, issue: None,
+        Self { folds: [true, true, true, false, true], module_folds: [false; 4], module_picker: None, module_draft: None, text: BTreeMap::new(), scrub: None, curve: None, issue: None,
             focus: None, order: RefCell::default(), reveal: Cell::default(), curve_reveal: Cell::default(), curve_scroll: Cell::default(), curve_bounds: Cell::default(),
             curve_scroll_max: Cell::default(), texture_diagnostic: None }
     }
@@ -122,6 +127,7 @@ pub(crate) fn discard(state: &mut EditorState) {
     fields::cancel(state);
     let inspector = &mut state.particle_3d_inspector;
     inspector.curve = None;
+    inspector.module_picker = None;
     inspector.scrub = None;
     inspector.issue = None;
     inspector.focus = None;
@@ -230,11 +236,12 @@ pub(crate) fn picker_entries(state: &EditorState, app: &App, picker: &str) -> Op
                 item_ex(format!("CanvasPick_{PREVIEW}_{index}"), None, preview_name(kind), "", !state.is_playing, current == Some(kind))
             }).collect()
         }
-        _ => return None,
+        _ => return advanced::picker_entries(state, app, picker),
     })
 }
 
 pub(crate) fn handle(name: &str, state: &mut EditorState, app: &mut App) -> bool {
+    if advanced::handle(name, state, app) { return true; }
     if name == CREATE {
         if !state.is_playing {
             state.create_particle_3d(app);
@@ -380,7 +387,7 @@ fn reveal_renderer_field(state: &mut EditorState, field: &str) {
 }
 
 pub(crate) use fields::{finish, keep_text_focus};
-pub(crate) use ui::{attach, build, register_focus, reveal, scroll};
+pub(crate) use ui::{attach, build, build_advanced, register_focus, reveal, scroll};
 
 pub(crate) fn captured_button(button: MouseButton, event: ElementState, tree: &UiTree, cursor: [f32; 2], state: &mut EditorState, app: &mut App) -> bool {
     if event == ElementState::Released && button == MouseButton::Left && fields::release(state, app) { return true; }

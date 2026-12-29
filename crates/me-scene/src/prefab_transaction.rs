@@ -294,6 +294,9 @@ fn validate_after(world: &World, entity: Entity, before: &EntityRecord, after: &
     if before.particle_system_3d != after.particle_system_3d && let Some(particle) = &after.particle_system_3d {
         particle.validate().map_err(|source| TxError::InvalidParticle3DSettings { entity: entity.to_bits(), source })?;
     }
+    if before.particle_modules_3d != after.particle_modules_3d {
+        super::particle_3d::validate_modules(entity.to_bits(), after.particle_modules_3d.as_ref(), after.particle_system_3d.is_some())?;
+    }
     if before.grid_2d != after.grid_2d && let Some(grid) = after.grid_2d {
         me_ecs::tilemap::Grid2D::from(grid).validate().map_err(|error| super::tilemap_transaction::invalid(entity, error))?;
     }
@@ -516,7 +519,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::RemoveSortingGroup { entity_bits } | SceneOp::ReorderSibling { entity_bits, .. }
         | SceneOp::WrapWithSpawnedParent { entity_bits, .. } | SceneOp::ReparentToSpawned { entity_bits, .. }
         | SceneOp::ReparentEntity { entity_bits, .. } | SceneOp::SetParent { entity_bits, .. } | SceneOp::SetMeshMaterial { entity_bits, .. } | SceneOp::SetMeshColor { entity_bits, .. } | SceneOp::EditParticle2D { entity_bits, .. }
-        | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
+        | SceneOp::EditTrail2D { entity_bits, .. } | SceneOp::SetParticle3D { entity_bits, .. } | SceneOp::SetParticleModules3D { entity_bits, .. } | SceneOp::SetNavMeshLink3D { entity_bits, .. } | SceneOp::SetNavMeshSurface3D { entity_bits, .. }
         | SceneOp::SetNavAgent3D { entity_bits, .. } | SceneOp::SetTimelinePlayer { entity_bits, .. } | SceneOp::SetAnimatorController { entity_bits, .. }
         | SceneOp::SetAnimatorMotion3D { entity_bits, .. } | SceneOp::SetLineRenderer2D { entity_bits, .. }
         | SceneOp::SetAudioSource { entity_bits, .. } | SceneOp::SetAudioListener { entity_bits, .. }

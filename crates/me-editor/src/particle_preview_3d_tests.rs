@@ -85,6 +85,62 @@ fn p3d_preview_transport_uses_scene_pool_and_fixed_frames() {
 }
 
 #[test]
+fn p3d_preview_collision_uses_author_geometry_in_step_play_and_seek() {
+    use me_physics::{Collider3D, ColliderShape3D};
+    use me_vfx::{ParticleCollision3D, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D, SerializedParticleModules3D};
+
+    let (mut state, mut app, emitter, now) = world(false);
+    let dt = app.world.resource::<Time>().fixed_step_seconds();
+    let ground = app.world.spawn((LocalTransform { translation: [0.0, -0.75, 0.0], ..Default::default() },
+        Collider3D { shape: ColliderShape3D::Cuboid { half_extents: Vec3::new(4.0, 0.5, 4.0) }, ..Default::default() })).id();
+    let frame = |slice| ParticleFlipbookFrame2D { sprite_path: "assets/atlas.png".into(), sprite_slice_id: slice, ..Default::default() };
+    let modules = SerializedParticleModules3D {
+        collision: ParticleCollision3D { enabled: true, restitution: 1.0, radius_scale: 0.0, ..Default::default() },
+        flipbook: ParticleFlipbook2D { enabled: true, frames: vec![frame(1), frame(2)], mode: ParticleFlipbookMode2D::FixedFps { fps: 20.0 }, ..Default::default() },
+        ..Default::default()
+    };
+    app.world.entity_mut(emitter).insert((Collider3D::default(), modules.to_runtime(None), modules, ParticleSystem3D {
+        direction: [0.0, -1.0, 0.0], bursts: vec![ParticleBurst { time_seconds: 0.0, count: 1 }], rate_per_second: 0.0,
+        start_speed: [12.0; 2], looping: false, ..Default::default()
+    }));
+    app.tick_edit_only();
+    sync(&mut state, &mut app, now);
+    let sample = |state: &EditorState, app: &App, frame| {
+        let snapshot = completed(state, app);
+        assert_eq!(snapshot.fixed_step, frame);
+        let particle = snapshot.particles().next().unwrap();
+        (particle.center, particle.velocity, particle.flipbook_frame)
+    };
+    for _ in 0..2 { button(&mut state, &mut app, Control::Step, 230.0); }
+    let before_contact = sample(&state, &app, 2);
+    assert!((-0.25..0.0).contains(&before_contact.0.y) && before_contact.1.y < 0.0, "the emitter must exclude its own collider");
+    for _ in 0..2 { button(&mut state, &mut app, Control::Step, 230.0); }
+    let stepped = sample(&state, &app, 4);
+    assert!(stepped.0.y > -0.25 && stepped.1.y > 0.0);
+    assert!(stepped.2.is_some());
+
+    button(&mut state, &mut app, Control::Restart, 230.0);
+    button(&mut state, &mut app, Control::Play, 230.0);
+    sync(&mut state, &mut app, now);
+    sync(&mut state, &mut app, now + Duration::from_secs_f64(4.1 * dt));
+    assert_eq!(sample(&state, &app, 4), stepped);
+    button(&mut state, &mut app, Control::Play, 230.0);
+    go_to(&mut state, &mut app, "F4");
+    sync(&mut state, &mut app, now + Duration::from_secs_f64(4.1 * dt));
+    assert_eq!(sample(&state, &app, 4), stepped);
+
+    app.world.get_mut::<LocalTransform>(ground).unwrap().translation[1] = -4.0;
+    app.tick_edit_only();
+    sync(&mut state, &mut app, now + Duration::from_secs_f64(4.1 * dt));
+    assert!(scene_simulation_3d(&state, &app, 0).is_none());
+    go_to(&mut state, &mut app, "F4");
+    sync(&mut state, &mut app, now + Duration::from_secs_f64(4.1 * dt));
+    let moved = sample(&state, &app, 4);
+    assert!(moved.0.y < -0.25 && moved.1.y < 0.0);
+    assert_eq!(moved.2, stepped.2);
+}
+
+#[test]
 fn p3d_preview_seek_supersedes_and_cancels_without_exposing_work() {
     let (mut state, mut app, _, now) = world(false);
     go_to(&mut state, &mut app, "F2");

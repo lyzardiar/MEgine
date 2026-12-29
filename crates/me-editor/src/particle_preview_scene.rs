@@ -11,7 +11,7 @@ use me_render::particle_2d_assets::{ParticleSpriteState, append_particle_quads};
 use me_render::particle_2d_frame::ParticleDrawFrame2D;
 use me_render::{World2dDrawKind, World2dOrder, world_sort_key};
 use me_scene::SceneName;
-use me_physics::ParticleQuerySnapshot2D;
+use me_physics::{ParticleQuerySnapshot2D, PhysicsSettings3D};
 use me_vfx::{EmitterInput2D, EmitterTrails2D, ParticleDiagnostic2D, ParticleQuad2D, ParticleSimulation2D, ParticleSimulation3D, ParticleSystem2D, ParticleSystem3D};
 use std::borrow::Cow;
 use std::time::Instant;
@@ -238,6 +238,18 @@ pub(crate) fn sync(state: &mut EditorState, app: &mut App, now: Instant) {
         }
     } else {
         preview.collision_query = None;
+    }
+    if preview.target.as_ref().and_then(|target| target.modules_3d.as_ref()).is_some_and(|modules| modules.collision.enabled)
+        && app.world.contains_resource::<PhysicsSettings3D>() {
+        if refresh_after_stop { preview.collision_query_3d = None; }
+        let changed = preview.collision_query_3d.get_or_insert_with(Default::default).sync_query_scene(&mut app.world);
+        if changed && !refresh_after_stop && (preview.completed.is_some() || preview.replay.is_some()) && let Some(target) = preview.target.take() {
+            let snapshot = preview.collision_query_3d.take();
+            preview.replace_target(Some(target));
+            preview.collision_query_3d = snapshot;
+        }
+    } else {
+        preview.collision_query_3d = None;
     }
     if visible && preview.input.focus.is_some() && (state.focus_panel != FocusPanel::Scene || state.active_modal != ActiveModal::None) {
         input::blur(preview);

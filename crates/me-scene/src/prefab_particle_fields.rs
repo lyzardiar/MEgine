@@ -142,6 +142,47 @@ mod tests {
     use me_vfx::{ParticleFlipbookFrame2D, ParticleFlipbookMode2D, ParticleSubEmitterSlot2D, ParticleSubEmitterTarget2D};
 
     #[test]
+    fn particle_prefab_3d_module_edits_preserve_other_overrides() {
+        use crate::{PrefabInstanceNode, PrefabSourceRef, prefab_diff::PrefabFieldValue};
+        use me_vfx::{ParticleSystem3D, SerializedParticleModules3D};
+        use std::collections::BTreeSet;
+
+        let mut prefab: PrefabAsset = ron::from_str(r#"(
+            schema_version: 20, name: "Particle",
+            entities: [(stable_id: 42, name: "Emitter", tag: "", parent_id: None,
+                translation: (0.0, 0.0, 0.0), rotation: (0.0, 0.0, 0.0, 1.0), scale: (1.0, 1.0, 1.0),
+            )],
+        )"#).unwrap();
+        prefab.entities[0].particle_system_3d = Some(ParticleSystem3D::default());
+        let mut original = SerializedParticleModules3D::default();
+        original.flipbook.mode = ParticleFlipbookMode2D::Static;
+        prefab.entities[0].particle_modules_3d = Some(original.clone());
+        let source = PrefabSourceRef { guid: None, path: "assets/Emitter.prefab.ron".into() };
+        let mut world = World::new();
+        let owner = crate::instantiate_linked_prefab(&mut world, &prefab, source.clone(), me_base::Vec3::NEG_X).unwrap()[0];
+        let peer = crate::instantiate_linked_prefab(&mut world, &prefab, source, me_base::Vec3::X).unwrap()[0];
+        let entity_bits = owner.to_bits();
+        let mut log = TransactionLog::default();
+        let batch = |op| TransactionBatch { label: "Particle modules".into(), ops: vec![op] };
+        let stretch = "particle_modules_3d.stretch";
+        let collision = "particle_modules_3d.collision";
+        let mut changed = SerializedParticleModules3D { stretch: 0.25, ..original.clone() };
+        log.apply(&mut world, batch(SceneOp::SetParticleModules3D { entity_bits, settings: Some(Box::new(changed.clone())) })).unwrap();
+        assert_eq!(world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields, BTreeSet::from([stretch.to_owned()]));
+        changed.collision.enabled = true;
+        log.apply(&mut world, batch(SceneOp::SetPrefabField { entity_bits, field_key: collision.into(), value: Some(PrefabFieldValue::new(&changed.collision).unwrap()) })).unwrap();
+        assert_eq!(world.get::<SerializedParticleModules3D>(owner), Some(&changed));
+        assert_eq!(world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields, BTreeSet::from([stretch.to_owned(), collision.to_owned()]));
+        assert_eq!(world.get::<SerializedParticleModules3D>(peer), Some(&original));
+
+        log.apply(&mut world, batch(SceneOp::RevertPrefabField { entity_bits, field_key: stretch.into() })).unwrap();
+        assert_eq!(world.get::<SerializedParticleModules3D>(owner), Some(&SerializedParticleModules3D { stretch: original.stretch, ..changed.clone() }));
+        assert_eq!(world.get::<PrefabInstanceNode>(owner).unwrap().overridden_fields, BTreeSet::from([collision.to_owned()]));
+        log.undo(&mut world).unwrap();
+        assert_eq!(world.get::<SerializedParticleModules3D>(owner), Some(&changed));
+    }
+
+    #[test]
     fn particle_prefab_flipbook_overrides_are_compound_and_undoable() {
         let mut prefab: PrefabAsset = ron::from_str(r#"(
             schema_version: 20, name: "Particle",

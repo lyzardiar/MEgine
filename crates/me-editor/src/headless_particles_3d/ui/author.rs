@@ -1,6 +1,6 @@
 use super::{Driver, Editor, Result, Value, center, hit, rect, require};
 use me_asset::{AssetMeta, ImporterKind, SpriteAssetIndex};
-use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D};
+use me_vfx::{ParticleBlendMode, ParticleBurst, ParticleShape3D, ParticleSimulationSpace, ParticleSystem3D, SerializedParticleModules3D};
 use serde_json::json;
 use std::{fs, path::Path};
 use winit::{event::ElementState, keyboard::{KeyCode, ModifiersState}};
@@ -185,26 +185,27 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     require(d.config()? == Some(expected.clone()), "Renderer edits did not store blend, budget and Sprite region")?;
     d.one_edit("sprite region", before, rows)?;
 
+    let modules = author_modules(&mut d, asset, expected.sprite_guid, rows)?;
     let before = d.editor.history();
     d.click_inspector("Particle3DComponentMenu")?;
     d.click("Particle3DRemove")?;
-    require(d.config()?.is_none(), "Remove Component did not clear the component")?;
+    require(d.config()?.is_none() && d.modules()?.is_none(), "Remove Component did not clear the emitter and its modules")?;
     d.one_edit("remove component", before, rows)?;
     d.undo();
-    require(d.config()? == Some(expected.clone()), "Undo Remove Component did not restore all fields")?;
+    require(d.config()? == Some(expected.clone()) && d.modules()? == Some(modules.clone()), "Undo Remove Component did not restore all fields")?;
     d.redo();
-    require(d.config()?.is_none(), "Redo Remove Component did not clear the component")?;
+    require(d.config()?.is_none() && d.modules()?.is_none(), "Redo Remove Component did not clear the emitter and its modules")?;
     d.undo();
     d.key(KeyCode::KeyS, ModifiersState::CONTROL, None);
     require(!d.editor.state.scene_dirty, "production scene save left the document dirty")?;
     let saved = me_scene::load_scene_ron(&author)?;
-    let config = saved.entities.iter().find(|entity| entity.name == ENTITY).and_then(|entity| entity.particle_system_3d.as_ref());
-    require(config == Some(&expected), "saved scene lost Particle System 3D author fields")?;
+    let record = saved.entities.iter().find(|entity| entity.name == ENTITY).ok_or("saved scene omitted the emitter entity")?;
+    require(record.particle_system_3d.as_ref() == Some(&expected) && record.particle_modules_3d.as_ref() == Some(&modules), "saved scene lost Particle System 3D author fields")?;
     let binary = d.editor.output.join("EditorAuthoring.mscene.bin");
     me_scene::save_scene_bin(&binary, &saved)?;
     require(me_scene::load_scene_bin(&binary)? == saved, "binary scene roundtrip changed the authored scene")?;
     d.editor.open(SCENE)?;
-    require(d.config()? == Some(expected.clone()), "production reopen lost fields")?;
+    require(d.config()? == Some(expected.clone()) && d.modules()? == Some(modules.clone()), "production reopen lost fields")?;
     d.editor.select(ENTITY)?;
     d.click("PlayButton")?;
     require(d.editor.state.is_playing, "global Play did not start")?;
@@ -213,7 +214,7 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     d.click("StepButton")?;
     d.click("PlayButton")?;
     require(!d.editor.state.is_playing, "global Stop did not end Play")?;
-    require(d.config()? == Some(expected), "global Stop failed to restore the pre-Play fields and region")?;
+    require(d.config()? == Some(expected) && d.modules()? == Some(modules.clone()), "global Stop failed to restore the pre-Play fields")?;
     // The copied legacy fixture only builds its startup scene until this saved scene is included.
     let project = me_project::Project::open(&d.editor.state.project_root)?;
     let startup = project.scene_list()?.catalog.startup()?.clone();
@@ -222,11 +223,68 @@ pub(in crate::headless_particles_3d) fn authoring(editor: &mut Editor, rows: &mu
     let scenes = manifest.scenes.get_or_insert_with(|| vec![me_project::ProjectSceneEntry { guid: startup.guid, path: startup.path, enabled: true }]);
     if let Some(previous) = scenes.iter_mut().find(|scene| scene.path == entry.path) { *previous = entry; } else { scenes.push(entry); }
     me_project::atomic_ron(&project.root.join(me_project::PROJECT_FILE), &manifest, true)?;
-    rows.push(json!({"author_roundtrip": "saved RON, binary archive, reopened and restored Play snapshot", "scene": format!("project/assets/scenes/{SCENE}.mscene.ron"), "binary": "EditorAuthoring.mscene.bin", "settings": d.config()?}));
+    rows.push(json!({"author_roundtrip": "saved RON, binary archive, reopened and restored Play snapshot", "scene": format!("project/assets/scenes/{SCENE}.mscene.ron"), "binary": "EditorAuthoring.mscene.bin", "settings": d.config()?, "modules": modules}));
     Ok(())
 }
 
+fn author_modules(d: &mut Driver<'_>, asset: usize, guid: Option<me_base::AssetGuid>, rows: &mut Vec<Value>) -> Result<SerializedParticleModules3D> {
+    use me_vfx::{FlipbookWrap2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D};
+
+    d.open_group("Particle3DFoldStretch", "Particle3DField_stretch")?;
+    let before = d.editor.history();
+    d.edit(&[("stretch", "0.25")], KeyCode::Enter)?;
+    d.one_edit("Stretch", before, rows)?;
+    d.open_group("Particle3DFoldCollision", "Particle3DCollisionEnabled")?;
+    let before = d.editor.history();
+    d.click_inspector("Particle3DCollisionEnabled")?;
+    d.one_edit("Enable Collision", before, rows)?;
+    let before = d.editor.history();
+    d.edit(&[("collision.restitution", "0.75"), ("collision.radius_scale", "0.5"), ("collision.layer_mask", "5")], KeyCode::Enter)?;
+    d.one_edit("Collision parameters", before, rows)?;
+
+    d.open_group("Particle3DFoldFlipbook", "Particle3DFlipbookEnabled")?;
+    for (picker, option) in [
+        ("Particle3DFlipbookAdd", format!("{asset}-1")), ("Particle3DFlipbookAdd", format!("{asset}-1")),
+        ("Particle3DFlipbookAdd", asset.to_string()), ("Particle3DFlipbookFrame1", asset.to_string()),
+        ("Particle3DFlipbookMode", "1".into()),
+    ] {
+        let before = d.editor.history();
+        d.click_inspector(picker)?;
+        d.click(&format!("CanvasPick_{picker}_{option}"))?;
+        d.one_edit(picker, before, rows)?;
+    }
+    let before = d.editor.history();
+    d.click_inspector("Particle3DFlipbookDelete2")?;
+    d.one_edit("Remove Flipbook frame", before, rows)?;
+    for toggle in ["Particle3DFlipbookEnabled", "Particle3DFlipbookWrap"] {
+        let before = d.editor.history();
+        d.click_inspector(toggle)?;
+        d.one_edit(toggle, before, rows)?;
+    }
+    let before = d.editor.history();
+    d.edit(&[("flipbook.mode.fps", "18"), ("flipbook.start_phase", "1")], KeyCode::Enter)?;
+    d.one_edit("Flipbook playback", before, rows)?;
+
+    let mut expected = SerializedParticleModules3D { stretch: 0.25, ..Default::default() };
+    expected.collision.enabled = true;
+    expected.collision.restitution = 0.75;
+    expected.collision.radius_scale = 0.5;
+    expected.collision.layer_mask = 5;
+    expected.flipbook.enabled = true;
+    expected.flipbook.wrap = FlipbookWrap2D::Clamp;
+    expected.flipbook.mode = ParticleFlipbookMode2D::FixedFps { fps: 18.0 };
+    expected.flipbook.start_phase = me_vfx::FlipbookStartPhase2D::FixedFrame(1);
+    expected.flipbook.frames = [1, 0].map(|sprite_slice_id| ParticleFlipbookFrame2D { sprite_guid: guid, sprite_path: TEXTURE.into(), sprite_slice_id }).to_vec();
+    require(d.modules()? == Some(expected.clone()), "Inspector did not store the advanced particle modules")?;
+    Ok(expected)
+}
+
 impl Driver<'_> {
+    fn modules(&mut self) -> Result<Option<SerializedParticleModules3D>> {
+        let entity = self.editor.entity(ENTITY)?;
+        Ok(self.editor.app.world.get::<SerializedParticleModules3D>(entity).cloned())
+    }
+
     fn config(&mut self) -> Result<Option<ParticleSystem3D>> {
         let entity = self.editor.entity(ENTITY)?;
         Ok(self.editor.app.world.get::<ParticleSystem3D>(entity).cloned())

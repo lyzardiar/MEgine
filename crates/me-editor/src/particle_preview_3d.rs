@@ -5,8 +5,18 @@ use crate::{state::{EditorState, FocusPanel}, theme_ext::pk, workspace::find_rec
 use me_app::App;
 use me_render::sprite_assets::SpriteReference;
 use me_ui::{UiStyle, UiTree};
-use me_vfx::{EmitterInput3D, ParticleDiagnostic3D, ParticleSimulation3D, ParticleSystem3D};
+use me_physics::PhysicsWorld3D;
+use me_vfx::{ParticleCollisionQuery3D, ParticleContact3D, EmitterInput3D, ParticleDiagnostic3D, ParticleSimulation3D, ParticleSystem3D};
 use std::cell::{Cell, RefCell};
+
+/// Preview simulations use a stable private key. Sweep against scene entity identities.
+pub(super) struct Collision<'a> { pub(super) physics: &'a PhysicsWorld3D, pub(super) entity: me_ecs::Entity }
+
+impl ParticleCollisionQuery3D for Collision<'_> {
+    fn sweep(&self, _key: u64, from: me_base::Vec3, direction: me_base::Vec3, distance: f32, radius: f32, layers: u32) -> Option<ParticleContact3D> {
+        self.physics.sweep(self.entity.to_bits(), from, direction, distance, radius, layers)
+    }
+}
 
 fn sync_input(sim: &mut ParticleSimulation3D, target: &Target, config: &ParticleSystem3D) {
     let config = ParticleSystem3D { play_on_awake: false, ..config.clone() };

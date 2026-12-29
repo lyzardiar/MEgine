@@ -39,6 +39,7 @@ impl TransactionLog {
         let mut staged_skins = HashMap::<Entity, Option<crate::SerializedSpriteSkin2D>>::new();
         let mut staged_libraries = HashMap::<Entity, Option<me_render::SharedSpriteSkeleton2D>>::new();
         let mut staged_platforms = HashMap::<Entity, Option<OneWayPlatform2D>>::new();
+        let mut staged_particle_modules_3d = HashMap::<Entity, Option<&me_vfx::SerializedParticleModules3D>>::new();
         let mut staged_particles_3d = HashMap::<Entity, Option<&me_vfx::ParticleSystem3D>>::new();
         let mut staged_particles = HashMap::<Entity, Option<me_vfx::ParticleSystem2D>>::new();
         let mut preview = batch.ops.iter().any(|op| is_tile_patch(op) || matches!(op, SceneOp::SpawnTilemap { .. } | SceneOp::SetGridCellSize { .. } | SceneOp::SetGridLayout { .. }))
@@ -262,6 +263,20 @@ impl TransactionLog {
                         if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
                         let next = settings.as_deref();
                         let previous = staged_particles_3d.insert(entity, next).unwrap_or_else(|| world.get::<me_vfx::ParticleSystem3D>(entity));
+                        let removed_modules = next.is_none() && staged_particle_modules_3d.insert(entity, None)
+                            .unwrap_or_else(|| world.get::<me_vfx::SerializedParticleModules3D>(entity)).is_some();
+                        mutations += usize::from(previous != next || removed_modules);
+                        Ok(())
+                    });
+                    if let Err(error) = result { errors.push(error.to_string()); }
+                }
+                SceneOp::SetParticleModules3D { entity_bits, settings } => {
+                    let result = super::particle_3d::validate(world, *entity_bits, None).and_then(|entity| {
+                        if despawned.contains(&entity) { return Err(TxError::UnknownEntity(*entity_bits)); }
+                        let emitter = staged_particles_3d.get(&entity).copied().unwrap_or_else(|| world.get::<me_vfx::ParticleSystem3D>(entity));
+                        let next = settings.as_deref();
+                        super::particle_3d::validate_modules(*entity_bits, next, emitter.is_some())?;
+                        let previous = staged_particle_modules_3d.insert(entity, next).unwrap_or_else(|| world.get::<me_vfx::SerializedParticleModules3D>(entity));
                         mutations += usize::from(previous != next);
                         Ok(())
                     });
