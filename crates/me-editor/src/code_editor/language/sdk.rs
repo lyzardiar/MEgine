@@ -14,6 +14,7 @@ pub(super) struct Sdk {
     pub globals: Vec<Member>,
     pub types: Vec<String>,
     sections: BTreeMap<String, Vec<Member>>,
+    constructors: BTreeMap<String, Member>,
     parents: BTreeMap<String, Vec<String>>,
 }
 
@@ -35,6 +36,8 @@ impl Sdk {
             None
         }).flatten()
     }
+
+    pub fn constructor(&self, name: &str) -> Option<&Member> { self.constructors.get(name) }
 
     pub fn namespace(&self, chain: &[&str], local: impl FnOnce(&str) -> Option<String>) -> Option<String> {
         let (first, parts) = chain.split_first()?;
@@ -83,7 +86,9 @@ impl Sdk {
                 sections.push((indent, String::new()));
             } else if let Some((_, parent)) = sections.last() {
                 if let Some(mut member) = parse_member(text) {
-                    if parent.is_empty() {
+                    if member.label == "constructor" {
+                        if !parent.is_empty() { sdk.constructors.insert(parent.clone(), member); }
+                    } else if parent.is_empty() {
                         sdk.globals.push(member);
                     } else {
                         let nested = member.call.is_none() && member.child.is_empty() && (text.ends_with('{') || text.contains("<{"));
@@ -115,7 +120,7 @@ fn declaration(text: &str) -> Option<(&str, &str, bool, bool)> {
 }
 
 fn parse_member(text: &str) -> Option<Member> {
-    if ["static ", "private ", "protected ", "constructor("].into_iter().any(|prefix| text.starts_with(prefix)) { return None; }
+    if ["static ", "private ", "protected "].into_iter().any(|prefix| text.starts_with(prefix)) { return None; }
     let text = text.strip_prefix("public ").unwrap_or(text);
     let text = text.strip_prefix("abstract ").unwrap_or(text);
     let text = text.strip_prefix("readonly ").or_else(|| text.strip_prefix("const ")).unwrap_or(text);
@@ -183,13 +188,16 @@ export declare abstract class Base {
 interface Hooks {
   onUpdate?(ctx: Context): void;
 }
-export declare class Child extends Base {}
+export declare class Child extends Base {
+  constructor(source: string | Ref, capacity: number);
+}
 export interface Child extends Hooks {}
 export type Old<T extends Record<string, string>> = Hooks & {
   fields?: T;
 };
 "#);
     assert_eq!(sdk.types, ["Base", "Child", "Old"]);
+    assert_eq!(sdk.constructor("Child").unwrap().call.as_deref(), Some("source: string | Ref, capacity: number"));
     let child: Vec<_> = sdk.members("Child").map(|member| (member.label.as_str(), member.call.as_deref())).collect();
     assert_eq!(child, [("position", None), ("visit", Some("visitor: T")), ("onUpdate", Some("ctx: Context"))]);
     assert_eq!(sdk.members("Old").map(|member| member.label.as_str()).collect::<Vec<_>>(), ["fields", "onUpdate"]);

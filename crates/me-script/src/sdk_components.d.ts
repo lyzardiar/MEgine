@@ -49,6 +49,26 @@ export declare class Behaviour extends Component {
 
 export interface Behaviour extends BehaviourHooks {}
 
+/** Native Play pool owned by one script slot. Author the prefab root inactive to avoid a visible spawn frame. */
+export declare class PrefabPool {
+  constructor(source: string | ScriptAssetRef, capacity: number, options?: ScriptPrefabSpawnOptions);
+  readonly capacity: number;
+  readonly ready: boolean;
+  readonly pending: number;
+  readonly available: number;
+  readonly activeCount: number;
+  readonly error: string | null;
+  /** Poll completed spawns and queue up to budget new ones. Ready includes objects currently on loan. */
+  warm(ctx: ScriptContext, budget?: number): boolean;
+  /** Activate one idle root. Return this exact handle to release it. */
+  acquire(ctx: ScriptContext): EntityId | null;
+  release(ctx: ScriptContext, lease: EntityId): boolean;
+  /** Return all active loans. Callers reset their own gameplay state. */
+  reset(ctx: ScriptContext): void;
+  /** Permanently close the pool. Poll until outstanding spawns and deferred removals are drained. */
+  dispose(ctx: ScriptContext): boolean;
+}
+
 type BehaviourClass<T extends Behaviour> = new () => T;
 type BehaviourClassDecorator = <T extends Behaviour>(value: BehaviourClass<T>, context: ClassDecoratorContext<BehaviourClass<T>>) => void;
 type BehaviourFieldDecorator<Field> = <This extends Behaviour, Value extends Field | undefined>(value: undefined, context: ClassFieldDecoratorContext<This, Value>) => void;

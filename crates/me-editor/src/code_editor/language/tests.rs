@@ -71,6 +71,66 @@ fn completion_sdk_components_keeps_object_behaviour_callbacks() {
 }
 
 #[test]
+fn completion_sdk_messages_and_timers() {
+    let send = pick("ctx.sendE|", "js", "sendEvent");
+    assert!(send.detail.contains("target: EntityId, slotId: number, name: string, data?: ScriptMessageData"));
+    assert_eq!(send.insert, "sendEvent()");
+    let timer = pick("ctx.setT|imer(1)", "ts", "setTimer");
+    assert!(timer.detail.contains("repeat?: boolean, data?: ScriptMessageData"));
+    assert!(timer.detail.ends_with("number | null"));
+    assert_eq!(timer.insert, "setTimer");
+    assert_eq!(pick("ctx.cancelT|", "js", "cancelTimer").detail, "cancelTimer(id: number): boolean");
+    let legacy = pick("export default {\n  onEv|\n}", "js", "onEvent");
+    assert!(legacy.insert.starts_with("onEvent(ctx, event) {"));
+    assert!(legacy.insert.ends_with("},"));
+    let native = pick("import { Behaviour as Base } from '@mengine/sdk'; class Actor extends Base {\n  onTim|\n}", "ts", "onTimer");
+    assert!(native.detail.contains("timer: ScriptTimerEvent"));
+    assert!(native.insert.starts_with("onTimer(ctx, timer) {"));
+    assert!(native.insert.ends_with('}'));
+    assert_eq!(pick("export default { onEvent(host, message) { host.sendE| } }", "js", "sendEvent").insert, "sendEvent()");
+    assert_eq!(pick("export default { onEvent(host, message) { message.source.lo| } }", "js", "lo").detail, "lo: number");
+    assert_eq!(pick("export default { onEvent(host, message) { message.sourceSlotI| } }", "js", "sourceSlotId").detail, "sourceSlotId: number");
+    assert_eq!(pick("import { Behaviour } from '@mengine/sdk'; class Actor extends Behaviour { onTimer(host, fired) { fired.i| } }", "ts", "id").detail, "id: number");
+    assert_eq!(pick("function handle(fired: ScriptTimerEvent) { fired.da| }", "ts", "data").detail, "data: ScriptMessageData");
+    for text in ["const fake = { onEvent(host, data) { data.| } };", "class Fake { onTimer(host, data) { data.| } }", "ME.sendE|"] {
+        let caret = text.find('|').unwrap();
+        assert!(complete(&text.replacen('|', "", 1), caret, "js", true).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn completion_sdk_prefab_pool() {
+    let import = pick("import { Prefa| } from '@mengine/sdk';", "js", "PrefabPool");
+    assert!(import.detail.contains("source: string | ScriptAssetRef, capacity: number, options?: ScriptPrefabSpawnOptions"));
+    assert_eq!(import.insert, "PrefabPool");
+    let prefix = "import { PrefabPool as Pool } from '@mengine/sdk';";
+    let make = pick(&format!("{prefix} const worldPool = new Po|"), "js", "Pool");
+    assert_eq!((make.insert.as_str(), make.cursor), ("Pool()", "Pool(".len()));
+    assert_eq!(pick(&format!("{prefix} const pool = new Po|ol('actor', 5);"), "ts", "Pool").insert, "Pool");
+    for member in ["warm", "acquire", "release", "reset", "dispose", "ready", "capacity", "pending", "available", "activeCount", "error"] {
+        let item = pick(&format!("{prefix} const worldPool = new Pool('actor', 5); worldPool.{member}|"), "js", member);
+        let method = matches!(member, "warm" | "acquire" | "release" | "reset" | "dispose");
+        assert_eq!(item.insert, if method { format!("{member}()") } else { member.to_owned() });
+    }
+    assert_eq!(pick("import type { PrefabPool as Pool } from '@mengine/sdk'; let cache: Pool; cache.av|", "ts", "available").detail, "available: number");
+    assert_eq!(pick(&format!("{prefix} class Actor {{ private pool = new Pool('actor', 5); onStart() {{ this.pool.pre| }} }}"), "ts", "pending").detail, "pending: number");
+    assert_eq!(pick(&format!("{prefix} class Actor {{ private pool!: Pool; onStart() {{ this.pool.acq| }} }}"), "ts", "acquire").insert, "acquire()");
+    for text in [
+        "const pool = {}; pool.|",
+        "const pool = new PrefabPool('actor', 5); pool.|",
+        "import PrefabPool from '@mengine/sdk'; const pool = new PrefabPool('actor', 5); pool.|",
+        "import { PrefabPool } from './local'; const pool = new PrefabPool(); pool.|",
+        "import type { PrefabPool } from '@mengine/sdk'; const pool = new PrefabPool(); pool.|",
+        "class PrefabPool {} const pool: PrefabPool = new PrefabPool(); pool.|",
+        "import { PrefabPool } from '@mengine/sdk'; class Actor { static pool = new PrefabPool(); onStart() { this.pool.| } }",
+        "import { PrefabPool } from '@mengine/sdk'; function local(PrefabPool) { const pool = new PrefabPool(); pool.| }",
+    ] {
+        let caret = text.find('|').unwrap();
+        assert!(complete(&text.replacen('|', "", 1), caret, "ts", true).is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn completion_replaces_whole_utf8_word_and_preserves_snippet_caret() {
     let text = "const 角色速度 = 1; 角色x;";
     let start = text.rfind("角色").unwrap();

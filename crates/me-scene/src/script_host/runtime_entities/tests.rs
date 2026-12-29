@@ -12,7 +12,30 @@ struct Scripts;
 
 impl ScriptSourceLoader for Scripts {
     fn load(&self, _: Option<AssetGuid>, path: &str) -> Result<LoadedScriptModule, ScriptError> {
-        let executable_js = if path.ends_with("Spawner.js") { r#"
+        let executable_js = if path.ends_with("Pool.js") { r#"
+            import { PrefabPool } from "@mengine/sdk";
+            const pool = new PrefabPool({guid:null, path:"assets/Prefabs/Drone.prefab.ron"}, 1, {offset:[7, 0, 0]});
+            let first;
+            export default {
+                onCanvasClick(ctx, count) {
+                    if (count === 1) {
+                        if (pool.warm(ctx) || pool.pending !== 1 || pool.acquire(ctx)) throw Error("expected deferred spawn");
+                    } else if (count === 2) {
+                        if (!pool.warm(ctx, 0) || pool.available !== 1) throw Error(pool.error ?? "pool did not fill");
+                        first = pool.acquire(ctx);
+                        if (!first || pool.acquire(ctx) || !pool.ready) throw Error("capacity exceeded");
+                    } else if (count === 3) {
+                        if (!ctx.getNodeInfo(first)?.active || !pool.release(ctx, first)) throw Error("inactive loan");
+                    } else if (count === 4) {
+                        if (ctx.getNodeInfo(first)?.active !== false) throw Error("loan still active");
+                        const again = pool.acquire(ctx);
+                        if (!again || again.lo !== first.lo || again.hi !== first.hi || pool.release(ctx, first)) throw Error("recycled loan");
+                        if (!pool.dispose(ctx) || pool.acquire(ctx)) throw Error("pool did not close");
+                        ctx.log.info("pool drained");
+                    }
+                }
+            };
+        "# } else if path.ends_with("Spawner.js") { r#"
             let request, spawned;
             function check(test, problem) { if (!test) throw new Error(problem); }
             export default {
@@ -59,6 +82,34 @@ impl ScriptSourceLoader for Scripts {
 
 fn behavior(path: &str) -> ScriptComponents {
     ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: path.into(), ..Default::default() }], 2)
+}
+
+#[test]
+fn runtime_prefab_pool_reuses_one_root_and_destroys_its_children() {
+    let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/runtime-prefab-tests");
+    std::fs::create_dir_all(&artifacts).unwrap();
+    let project = me_project::StagingDir::new(&artifacts.canonicalize().unwrap()).unwrap();
+    let mut source = World::new();
+    let root = source.spawn((SceneName("Drone".into()), LocalTransform::IDENTITY)).id();
+    source.spawn((SceneName("Child".into()), LocalTransform::IDENTITY, ParentEntity(root)));
+    save_prefab_subtree(&mut source, root, project.path(), PREFAB).unwrap();
+    for options in [ScriptSessionOptions::editor(project.path(), None), ScriptSessionOptions::player(project.path(), None)] {
+        let mut app = App::new();
+        app.add_plugin(ScriptPlugin);
+        let owner = app.world.spawn((SceneName("Pool".into()), LocalTransform::IDENTITY, behavior("assets/Pool.js"))).id();
+        let mut options = options.with_adapter(SceneScriptHost);
+        options.loader = Some(Arc::new(Scripts));
+        begin_play_session(&mut app.world, options).unwrap();
+        for step in 1..=4 {
+            call_canvas_entity_click(&mut app.world, owner, step);
+            sync_play_session(&mut app.world);
+            let logs = app.world.get_non_send_mut::<ScriptHost>().unwrap().drain_logs();
+            let names = app.world.query::<&SceneName>().iter(&app.world).filter(|name| name.0 == "Drone" || name.0 == "Child").count();
+            assert_eq!(names, if step == 4 { 0 } else { 2 }, "step {step}: {logs:?}");
+            if step == 4 { assert!(logs.iter().any(|log| log.message == "pool drained"), "{logs:?}"); }
+        }
+        end_play_session(&mut app.world);
+    }
 }
 
 #[test]

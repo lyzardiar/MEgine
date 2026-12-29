@@ -16,6 +16,9 @@ pub(crate) const SDK_CONSTANTS: [(&str, u32); 6] = [
 /// Engine-owned module shared by the native loader and both Web package formats.
 pub static BEHAVIOUR_SDK_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
     let mut module = String::from(include_str!("behaviour_sdk.js"));
+    module.push('\n');
+    module.push_str(include_str!("sdk_pool.js"));
+    module.push('\n');
     for (name, value) in SDK_CONSTANTS { let _ = writeln!(module, "export const {name} = {value};"); }
     module
 });
@@ -114,8 +117,9 @@ fn field_kind_to_ts(kind: FieldKind) -> &'static str {
 #[test]
 fn behaviour_typescript_sdk_generation_includes_component_declarations() {
     let sdk = generate_sdk_dts(&TypeRegistry::default());
-    for declaration in ["export declare class Behaviour extends Component", "export declare class GameObject", "export declare class Transform",
+    for declaration in ["export declare class Behaviour extends Component", "export declare class GameObject", "export declare class Transform", "export declare class PrefabPool",
         "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext"] {
         assert_eq!(sdk.matches(declaration).count(), 1, "{declaration}");
     }
+    assert_eq!(BEHAVIOUR_SDK_JS.matches("export class PrefabPool").count(), 1);
 }

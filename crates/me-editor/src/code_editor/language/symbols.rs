@@ -6,7 +6,7 @@ pub(super) struct Symbol {
     pub index: usize,
     pub detail: &'static str,
     pub scope: usize,
-    pub callback: Option<usize>,
+    pub callback: Option<(usize, usize)>,
 }
 
 pub(super) struct Symbols {
@@ -62,7 +62,7 @@ impl Symbols {
         index
     }
 
-    fn declare(&mut self, index: usize, detail: &'static str, scope: usize, callback: Option<usize>) {
+    fn declare(&mut self, index: usize, detail: &'static str, scope: usize, callback: Option<(usize, usize)>) {
         if self.declarations.last().is_none_or(|symbol| symbol.index != index) {
             self.declarations.push(Symbol { index, detail, scope, callback });
         }
@@ -109,17 +109,17 @@ impl Symbols {
         if method { self.declare(name, "Local function", self.scopes[open], None); }
         let mut i = open + 1;
         let mut at_start = true;
-        let mut first = true;
+        let mut position = 0;
         while i < close {
             if at(tokens, i) == "," { at_start = true; }
             else if at_start && word(tokens, i) {
-                self.declare(i, "Parameter", body, (first && method).then_some(name));
-                first = false;
+                self.declare(i, "Parameter", body, method.then_some((name, position)));
+                position += 1;
                 at_start = false;
             } else if self.pairs[i] != NONE {
                 i = self.pairs[i];
+                position += usize::from(at_start);
                 at_start = false;
-                first = false;
             }
             i += 1;
         }
@@ -160,14 +160,37 @@ impl Symbols {
     }
 
     pub fn inside_behaviour(&self, tokens: &[Lexeme<'_>], caret: usize) -> bool {
-        let brace = self.scopes[tokens.partition_point(|token| token.range.start < caret)];
+        self.behaviour_member(tokens, tokens.partition_point(|token| token.range.start < caret))
+    }
+
+    pub fn behaviour_member(&self, tokens: &[Lexeme<'_>], index: usize) -> bool {
+        let brace = self.scopes[index];
         at(tokens, brace.wrapping_sub(1)) == "default" && at(tokens, brace.wrapping_sub(2)) == "export"
     }
 
-    pub(super) fn this_class_base(&self, tokens: &[Lexeme<'_>], caret: usize) -> Option<usize> {
+    pub fn inside_class(&self, tokens: &[Lexeme<'_>], caret: usize) -> bool {
+        let brace = self.scopes[tokens.partition_point(|token| token.range.start < caret)];
+        self.classes.iter().any(|&(body, _)| body == brace)
+    }
+
+    pub fn this_class_base(&self, tokens: &[Lexeme<'_>], caret: usize) -> Option<usize> {
+        self.this_class(tokens, caret)?.1
+    }
+
+    pub fn this_field(&self, tokens: &[Lexeme<'_>], caret: usize, name: &str) -> Option<Symbol> {
+        let (body, _) = self.this_class(tokens, caret)?;
+        let index = (body + 1..self.pairs[body].min(tokens.len())).find(|&i| {
+            if self.scopes[i] != body || at(tokens, i) != name || !matches!(at(tokens, i + 1), ":" | "=" | "?" | "!") { return false; }
+            let modifiers = tokens[..i].iter().rev().take_while(|t| matches!(t.text, "public" | "protected" | "private" | "readonly" | "declare" | "override" | "static"));
+            !modifiers.clone().any(|t| t.text == "static") && matches!(at(tokens, i.saturating_sub(modifiers.count() + 1)), "{" | "}" | ";")
+        })?;
+        Some(Symbol { index, detail: "Field", scope: body, callback: None })
+    }
+
+    fn this_class(&self, tokens: &[Lexeme<'_>], caret: usize) -> Option<(usize, Option<usize>)> {
         let mut scope = self.scopes[tokens.partition_point(|token| token.range.start < caret)];
         while scope != NONE {
-            if let Some(&(_, base)) = self.classes.iter().find(|&&(body, _)| body == scope) { return base; }
+            if let Some(&class) = self.classes.iter().find(|&&(body, _)| body == scope) { return Some(class); }
             let parent = self.scopes[scope];
             if at(tokens, scope.wrapping_sub(1)) == "static"
                 || self.callable_bodies.iter().any(|&(body, method)| body == scope && (!method || !self.classes.iter().any(|&(class, _)| class == parent))) {

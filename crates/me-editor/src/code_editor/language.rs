@@ -165,7 +165,12 @@ fn script_members(results: &mut Matches<'_>, path: &[&str], tokens: &[Lexeme<'_>
             Some(declared_type(sdk, tokens, symbols, symbol).unwrap_or_default())
         } else { script_root(tokens, symbols, caret, name).map(str::to_owned) }
     };
-    if let Some(section) = sdk.namespace(path, local) {
+    let field = match path {
+        ["this", name, ..] => symbols.this_field(tokens, caret, name).and_then(|field| declared_type(sdk, tokens, symbols, &field)),
+        _ => None,
+    };
+    let section = if field.as_deref() == Some("PrefabPool") { sdk.namespace(&path[1..], |_| field) } else { sdk.namespace(path, local) };
+    if let Some(section) = section {
         for member in sdk.members(&section) { results.member(member, existing_call); }
     }
     let standard = match path {
@@ -189,26 +194,51 @@ fn script_root<'a>(tokens: &[Lexeme<'a>], symbols: &Symbols, caret: usize, name:
     if name != "this" { return None; }
     let base = symbols.this_class_base(tokens, caret)?;
     let symbol = symbols.find(tokens, tokens[base].text, tokens[base].range.start)?;
+    let class = sdk_import(tokens, symbol, false)?;
+    matches!(class, "Behaviour" | "Component").then_some(class)
+}
+
+fn sdk_import<'a>(tokens: &[Lexeme<'a>], symbol: &Symbol, allow_type: bool) -> Option<&'a str> {
     if symbol.detail != "Import" { return None; }
     let index = symbol.index;
     let imported = if at(tokens, index.wrapping_sub(1)) == "as" { index.checked_sub(2)? } else { index };
-    let class = at(tokens, imported);
-    if !matches!(class, "Behaviour" | "Component") || at(tokens, imported.wrapping_sub(1)) == "type" { return None; }
-    let statement = (0..imported).rev().find(|&i| at(tokens, i) == "import")?;
-    if at(tokens, statement + 1) == "type" { return None; }
+    let previous = at(tokens, imported.wrapping_sub(1));
+    if !matches!(previous, "{" | "," | "type") || previous == "type" && !allow_type { return None; }
+    let statement = (0..imported).rev().take_while(|&i| at(tokens, i) != ";").find(|&i| at(tokens, i) == "import")?;
+    if !allow_type && at(tokens, statement + 1) == "type" { return None; }
     let from = (index + 1..tokens.len()).take_while(|&i| at(tokens, i) != ";")
         .find(|&i| at(tokens, i) == "from" && tokens.get(i + 1).is_some_and(|token| token.kind == Kind::String))?;
-    matches!(at(tokens, from + 1), "'@mengine/sdk'" | "\"@mengine/sdk\"").then_some(class)
+    matches!(at(tokens, from + 1), "'@mengine/sdk'" | "\"@mengine/sdk\"").then_some(tokens[imported].text)
 }
 
 fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &Symbol) -> Option<String> {
     let index = symbol.index;
-    let next = index + if at(tokens, index + 1) == "?" { 2 } else { 1 };
-    if at(tokens, next) == ":" { return Some(at(tokens, next + 1).to_owned()); }
-    if let Some(callback) = symbol.callback && sdk.members("BehaviourModule").any(|m| m.label == tokens[callback].text) {
-        return Some("ScriptContext".to_owned());
+    let next = index + if matches!(at(tokens, index + 1), "?" | "!") { 2 } else { 1 };
+    let caret = tokens[index].range.start;
+    if at(tokens, next) == ":" {
+        let name = at(tokens, next + 1);
+        if let Some(binding) = symbols.find(tokens, name, caret) {
+            if sdk_import(tokens, binding, true) == Some("PrefabPool") { return Some("PrefabPool".to_owned()); }
+            if name == "PrefabPool" { return None; }
+        }
+        return Some(name.to_owned());
+    }
+    if let Some((callback, position)) = symbol.callback {
+        let name = at(tokens, callback);
+        if position == 0 || position == 1 && matches!(name, "onEvent" | "onTimer") && (symbols.behaviour_member(tokens, callback)
+            || script_root(tokens, symbols, tokens[symbol.scope].range.end, "this") == Some("Behaviour")) {
+            if let Some(ty) = sdk.members("BehaviourModule").find(|m| m.label == name).and_then(|m| m.call.as_deref())
+                .and_then(|args| args.split(',').nth(position)).and_then(|arg| arg.split_once(':')).map(|(_, ty)| ty.trim()) {
+                return Some(ty.to_owned());
+            }
+        }
     }
     if at(tokens, next) != "=" { return None; }
+    if at(tokens, next + 1) == "new" {
+        let name = at(tokens, next + 2);
+        let binding = symbols.find(tokens, name, caret)?;
+        return (at(tokens, next + 3) == "(" && sdk_import(tokens, binding, false) == Some("PrefabPool")).then(|| "PrefabPool".to_owned());
+    }
     let mut chain = vec![at(tokens, next + 1)];
     let mut end = next + 2;
     while at(tokens, end) == "." && tokens.get(end + 1).is_some_and(|token| token.kind == Kind::Word) {
@@ -223,18 +253,39 @@ fn script_words(results: &mut Matches<'_>, text: &str, tokens: &[Lexeme<'_>], sy
     let sdk = Sdk::current();
     for member in &sdk.globals { results.word(&member.label, &member.detail, 3); }
     let previous = at(tokens, index.wrapping_sub(1));
-    if ext == "ts" && (matches!(previous, ":" | "as" | "satisfies" | "extends" | "implements") || results.prefix.chars().next().is_some_and(char::is_uppercase)) {
-        for name in &sdk.types { results.word(name, "MEngine SDK type", 4); }
+    if let Some(constructor) = sdk.constructor("PrefabPool") {
+        let detail = format!("PrefabPool{}", &constructor.detail["constructor".len()..]);
+        if previous == "new" {
+            for symbol in symbols.visible(tokens, caret).filter(|symbol| sdk_import(tokens, symbol, false) == Some("PrefabPool")) {
+                let name = tokens[symbol.index].text;
+                if symbols.find(tokens, name, caret).is_some_and(|binding| binding.index == symbol.index) {
+                    if text[results.range.end..].trim_start().starts_with('(') { results.word(name, &detail, 0); }
+                    else { results.add(name, &detail, format!("{name}()"), name.len() + 1, 0); }
+                }
+            }
+        } else if previous != "as" && symbols.declarations.iter().any(|symbol| symbol.index == index && sdk_import(tokens, symbol, true).is_some()) {
+            results.word("PrefabPool", &detail, 0);
+        }
+    }
+    let type_context = matches!(previous, ":" | "as" | "satisfies" | "extends" | "implements");
+    if ext == "ts" && (type_context || results.prefix.chars().next().is_some_and(char::is_uppercase)) {
+        for name in &sdk.types {
+            if name != "PrefabPool" || type_context { results.word(name, "MEngine SDK type", 4); }
+        }
     }
     let before = &text[..caret];
     let after = text[results.range.end..].trim_start();
     let line = before.rsplit(['\n', '\r']).next().unwrap_or(before);
     let indent = &line[..line.len() - line.trim_start_matches([' ', '\t']).len()];
-    if symbols.inside_behaviour(tokens, caret) && matches!(previous, "{" | ",") {
-        for member in sdk.members("BehaviourModule") {
+    let object_hook = matches!(previous, "{" | ",") && symbols.inside_behaviour(tokens, caret);
+    let class_hook = matches!(previous, "{" | "}" | ";") && symbols.inside_class(tokens, caret)
+        && script_root(tokens, symbols, caret, "this") == Some("Behaviour");
+    if object_hook || class_hook {
+        for member in sdk.members("BehaviourModule").filter(|m| object_hook || matches!(m.label.as_str(), "onEvent" | "onTimer")) {
             if let Some(args) = &member.call && !after.starts_with('(') {
                 let params = args.split(", ").filter_map(|arg| arg.split_once(':').map(|(name, _)| name.trim_end_matches('?'))).collect::<Vec<_>>().join(", ");
-                results.snippet(&member.label, &member.detail, &format!("{}({params}) {{", member.label), "},", indent, 0);
+                let tail = if class_hook { "}" } else { "}," };
+                results.snippet(&member.label, &member.detail, &format!("{}({params}) {{", member.label), tail, indent, 0);
             } else { results.word(&member.label, &member.detail, 5); }
         }
     }
