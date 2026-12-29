@@ -3,16 +3,20 @@
 use crate::{DropdownOption, SceneName, UiCanvas, UiDropdown, UiImage, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
 #[cfg(not(target_arch = "wasm32"))]
-use me_audio::{AudioEngine, AudioSource, MixerCurve, MixerGroupId, MixerGroupRef};
-#[cfg(not(target_arch = "wasm32"))]
+use me_audio::{AudioEngine, MixerCurve};
+#[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
+use me_audio::{AudioSource, MixerGroupId, MixerGroupRef};
+#[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
 use me_base::AssetGuid;
 use me_ecs::{Entity, SceneRecordId, World, bevy_ecs::world::EntityRef};
 use me_physics::{FixedJoint2D, HingeJoint2D, PhysicsEventKind, PhysicsEvents2D, PhysicsWorld2D, RigidBody2D, RuntimeBodyBinding};
 use me_render::SpriteRenderer;
 use me_script::localization_api::{BindingWrite, Param};
 use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
+#[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
+use me_script::{ScriptAudioCommand, ScriptAudioGroup};
 #[cfg(not(target_arch = "wasm32"))]
-use me_script::{ScriptAudioCommand, ScriptAudioCurve, ScriptAudioGroup, ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
+use me_script::{ScriptAudioCurve, ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
 
 mod drag_drop;
 mod physics_2d_queries;
@@ -51,6 +55,12 @@ impl SceneScriptHost {
     pub fn publish_canvas_drop_count(world: &mut World, zone: Entity, count: u32) {
         world.get_resource_or_insert_with(drag_drop::CanvasDropRuntimeCounts::default).0.insert(zone, count);
     }
+}
+
+#[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
+fn set_source_output_group(world: &mut World, entity: Entity, group: Option<ScriptAudioGroup>) {
+    let next = group.map(|group| MixerGroupRef { id: MixerGroupId(group.id), name_hint: group.name });
+    if let Some(mut source) = world.get_mut::<AudioSource>(entity) && source.output_group != next { source.output_group = next; }
 }
 
 impl ScriptHostAdapter for SceneScriptHost {
@@ -174,8 +184,32 @@ impl ScriptHostAdapter for SceneScriptHost {
         Some((name.into(), id.0, engine.is_snapshot_transitioning()))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(target_arch = "wasm32", feature = "audio"))]
+    fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
+        let (id, name) = world.get_resource::<crate::WebMixer>()?.resolve_group(key)?;
+        Some(ScriptAudioGroup { id: id.0, name: name.to_owned() })
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "audio"))]
+    fn audio_group_state(&self, world: &World, id: AssetGuid) -> Option<(f32, bool)> {
+        world.get_resource::<crate::WebMixer>()?.group_state(MixerGroupId(id))
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "audio"))]
+    fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> {
+        Some(world.get_resource::<crate::WebMixer>()?.resolve_snapshot(key)?.0)
+    }
+
+    #[cfg(all(target_arch = "wasm32", feature = "audio"))]
+    fn active_audio_snapshot(&self, world: &World) -> Option<(String, AssetGuid, bool)> {
+        let (id, name, transitioning) = world.get_resource::<crate::WebMixer>()?.active_snapshot();
+        Some((name.to_owned(), id.0, transitioning))
+    }
+
+    #[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
     fn audio_source_group(&self, world: &World, entity: Entity) -> Option<Option<AssetGuid>> {
+        #[cfg(target_arch = "wasm32")]
+        world.get_resource::<crate::WebMixer>()?;
         Some(world.get::<AudioSource>(entity)?.output_group.as_ref().map(|group| group.id.0))
     }
 
@@ -207,11 +241,25 @@ impl ScriptHostAdapter for SceneScriptHost {
         }
     }
 
+    #[cfg(all(target_arch = "wasm32", feature = "audio"))]
+    fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
+        if let ScriptAudioCommand::SetSourceGroup(entity, group) = command {
+            set_source_output_group(world, entity, group);
+            return;
+        }
+        let Some(mut mixer) = world.get_resource_mut::<crate::WebMixer>() else { return; };
+        match command {
+            ScriptAudioCommand::SetVolume(id, volume, fade) => mixer.set_volume(MixerGroupId(id), volume, fade),
+            ScriptAudioCommand::SetMute(id, muted, fade) => mixer.set_mute(MixerGroupId(id), muted, fade),
+            ScriptAudioCommand::Transition(id, duration, curve) => mixer.transition(me_audio::MixerSnapshotId(id), duration, curve),
+            ScriptAudioCommand::SetSourceGroup(..) => unreachable!("source group handled before borrowing WebMixer"),
+        }
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
         if let ScriptAudioCommand::SetSourceGroup(entity, group) = command {
-            let next = group.map(|group| MixerGroupRef { id: MixerGroupId(group.id), name_hint: group.name });
-            if let Some(mut source) = world.get_mut::<AudioSource>(entity) && source.output_group != next { source.output_group = next; }
+            set_source_output_group(world, entity, group);
             return;
         }
         let shot = if let ScriptAudioCommand::PlayOneShot2D(entity, _)

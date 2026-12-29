@@ -1,35 +1,60 @@
-use me_audio::{AudioBus, MixerGroupId, MixerSnapshotId};
-use me_project::audio_mixer::{AudioMixerAsset, MixerGroupDef};
+use me_audio::{AudioBus, MixerGroupId};
+use me_project::audio_mixer::MixerGroupDef;
+use me_scene::{WebGainRamp, WebMixer};
 use std::collections::BTreeMap;
 use wasm_bindgen::JsValue;
 use web_sys::{AudioContext, AudioNode, BiquadFilterType, GainNode};
 
 pub(super) struct Mixer {
-    groups: BTreeMap<MixerGroupId, GainNode>,
+    groups: BTreeMap<MixerGroupId, GroupNodes>,
     nodes: Vec<AudioNode>,
 }
 
+struct GroupNodes {
+    input: GainNode,
+    gain: GainNode,
+    scheduled: Option<WebGainRamp>,
+}
+
 impl Mixer {
-    pub(super) fn new(context: &AudioContext, asset: &AudioMixerAsset, initial_snapshot: Option<MixerSnapshotId>) -> Result<Self, JsValue> {
+    pub(super) fn new(context: &AudioContext, state: &WebMixer) -> Result<Self, JsValue> {
         let mut mixer = Self { groups: BTreeMap::new(), nodes: Vec::new() };
+        let asset = state.asset();
         let order = asset.topological_order().map_err(|error| JsValue::from_str(&error.to_string()))?;
-        let snapshot = asset.snapshots.iter().find(|snapshot| Some(snapshot.id) == initial_snapshot)
-            .or_else(|| asset.snapshots.iter().find(|snapshot| snapshot.id == asset.default_snapshot));
+        let now = context.current_time();
         for id in order {
             let group = asset.groups.iter().find(|group| group.id == id).expect("validated mixer group");
             let input = context.create_gain()?;
             let gain = context.create_gain()?;
-            let state = snapshot.and_then(|snapshot| snapshot.overrides.get(&id));
-            let volume = state.map_or(group.volume, |state| state.volume);
-            let muted = state.and_then(|state| state.muted).unwrap_or(group.muted);
-            gain.gain().set_value(if muted { 0.0 } else { volume });
+            gain.gain().set_value(state.gain(id).value(now));
             mixer.insert_effects(context, group, input.clone().into(), &gain)?;
-            if let Some(parent) = group.output { gain.connect_with_audio_node(&mixer.groups[&parent])?; }
+            if let Some(parent) = group.output { gain.connect_with_audio_node(&mixer.groups[&parent].input)?; }
             else { gain.connect_with_audio_node(&context.destination())?; }
-            mixer.nodes.push(gain.into());
-            mixer.groups.insert(id, input);
+            mixer.nodes.push(gain.clone().into());
+            mixer.groups.insert(id, GroupNodes { input, gain, scheduled: None });
         }
+        mixer.sync_gains(state, context.current_time())?;
         Ok(mixer)
+    }
+
+    pub(super) fn sync_gains(&mut self, state: &WebMixer, now: f64) -> Result<(), JsValue> {
+        for (&id, nodes) in &mut self.groups {
+            let ramp = state.gain(id);
+            if nodes.scheduled == Some(ramp) { continue; }
+            let gain = nodes.gain.gain();
+            gain.cancel_scheduled_values(now)?;
+            gain.set_value_at_time(ramp.value(now), now)?;
+            if ramp.end() > now {
+                // Use browser automation so a fade keeps running between frames.
+                let segments = if ramp.linear() { 1 } else { 64 };
+                for segment in 1..=segments {
+                    let time = if segment == segments { ramp.end() } else { now + (ramp.end() - now) * f64::from(segment) / f64::from(segments) };
+                    gain.linear_ramp_to_value_at_time(ramp.value(time), time)?;
+                }
+            }
+            nodes.scheduled = Some(ramp);
+        }
+        Ok(())
     }
 
     pub(super) fn input(&self, bus: AudioBus, explicit: Option<MixerGroupId>) -> &GainNode {
@@ -37,7 +62,7 @@ impl Mixer {
             AudioBus::Master => MixerGroupId::MASTER, AudioBus::Music => MixerGroupId::MUSIC,
             AudioBus::Sfx => MixerGroupId::SFX, AudioBus::Ui => MixerGroupId::UI,
         });
-        self.groups.get(&id).unwrap_or(&self.groups[&MixerGroupId::MASTER])
+        &self.groups.get(&id).unwrap_or(&self.groups[&MixerGroupId::MASTER]).input
     }
 
     fn insert_effects(&mut self, context: &AudioContext, group: &MixerGroupDef, mut current: AudioNode, output: &GainNode) -> Result<(), JsValue> {

@@ -164,6 +164,7 @@ impl Runner {
         #[cfg(feature = "audio")]
         if let Some(audio) = self.audio.take() {
             self.frame.app.world.remove_resource::<me_scene::WebOneShotAudio>();
+            self.frame.app.world.remove_resource::<me_scene::WebMixer>();
             drop(audio);
         }
         hooks::stop_input(&self.input, &mut self.frame.app.world, &self.canvas);
@@ -284,8 +285,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     if options.physics_read_replay {
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires devtools-probes feature"));
     }
-    let vfs = Arc::new(vfs);
-    let frame = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::clone(&vfs), &mounted_paths, manifest, startup,
+    let frame::LoadedGameFrame { frame, #[cfg(feature = "audio")] audio } = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, manifest, startup,
         manifest.script_entry.clone(), scripts, viewport, options.physics_read_replay)?;
     sequence += 1;
     let snapshot_seq = sequence;
@@ -299,12 +299,6 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
         "error_code": null, "message": null, "failed_asset": null, "error_detail": null,
     });
     let initial_steps = options.frames.unwrap_or(0);
-    #[cfg(feature = "audio")]
-    let (frame, audio) = {
-        let mut frame = frame;
-        let audio = audio::WebAudio::load(&mut frame.app.world, vfs, &manifest.files)?;
-        (frame, audio)
-    };
     let mut runner = Runner { browser, frame, bundle, canvas, window, options, report, rendered: 0, steps: 0,
         input: Default::default(), input_listeners: None,
         #[cfg(feature = "audio")]

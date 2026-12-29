@@ -4,12 +4,12 @@ mod voice;
 
 use self::{buffers::{BufferState, Buffers}, mixer::Mixer, voice::{Play, Voice}};
 use super::BootFailure;
-use me_audio::{AudioSource, MixerSnapshotId, sanitize_pitch};
+use me_audio::{AudioSource, sanitize_pitch};
 use me_base::Vec3;
 use me_ecs::{Entity, Query, SceneHierarchy, World, WorldTransform, bevy_ecs::system::SystemState};
 use me_platform::Vfs;
 use me_project::{audio_mixer::AudioMixerAsset, web_bundle::{audio::{WEB_AUDIO_PACK, WebAudioPack}, manifest::WebFileEntry}};
-use me_scene::{SceneStartupSnapshot, WebClipId, WebOneShotAudio, resolve_scene_audio_listener};
+use me_scene::{SceneStartupSnapshot, WebClipId, WebMixer, WebOneShotAudio, resolve_scene_audio_listener};
 use std::{collections::HashSet, sync::Arc};
 use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
@@ -24,8 +24,6 @@ pub(super) struct WebAudio {
     unavailable: bool,
     running: bool,
     buffers: Buffers,
-    asset: AudioMixerAsset,
-    startup_snapshot: Option<MixerSnapshotId>,
     mixer: Option<Mixer>,
     sources: SystemState<(Sources, SceneHierarchy<'static, 'static>)>,
     awake: HashSet<Entity>,
@@ -53,8 +51,9 @@ impl WebAudio {
         let present = WebOneShotAudio::install_with_assets(world, pack.clips.keys().copied());
         if !present && entry.is_none() { return Ok(None); }
         let startup_snapshot = world.get_resource::<SceneStartupSnapshot>().map(|snapshot| snapshot.0);
+        world.insert_resource(WebMixer::new(pack.mixer, startup_snapshot));
         Ok(Some(Self {
-            context: None, unavailable: false, running: false, buffers: Buffers::new(pack.clips, vfs), asset: pack.mixer, startup_snapshot, mixer: None,
+            context: None, unavailable: false, running: false, buffers: Buffers::new(pack.clips, vfs), mixer: None,
             sources: SystemState::new(world), awake: HashSet::new(), pending: Vec::new(), voices: Vec::new(),
         }))
     }
@@ -71,10 +70,13 @@ impl WebAudio {
     pub(super) fn prepare(&mut self, world: &mut World) {
         let Some(context) = &self.context else { return; };
         let running = context.state() == AudioContextState::Running;
-        if running && self.mixer.is_none() && !self.unavailable {
-            match Mixer::new(context, &self.asset, self.startup_snapshot) {
-                Ok(mixer) => self.mixer = Some(mixer),
-                Err(error) => { self.unavailable = true; web_sys::console::warn_2(&JsValue::from_str("Audio Mixer initialization failed"), &error); }
+        if let Some(mut state) = world.get_resource_mut::<WebMixer>() {
+            state.flush(context.current_time());
+            if running && self.mixer.is_none() && !self.unavailable {
+                match Mixer::new(context, &state) {
+                    Ok(mixer) => self.mixer = Some(mixer),
+                    Err(error) => { self.unavailable = true; web_sys::console::warn_2(&JsValue::from_str("Audio Mixer initialization failed"), &error); }
+                }
             }
         }
         let running = running && self.mixer.is_some();
@@ -87,6 +89,13 @@ impl WebAudio {
     }
 
     pub(super) fn play_pending(&mut self, world: &mut World) {
+        if let Some(mut state) = world.get_resource_mut::<WebMixer>() {
+            let now = self.context.as_ref().map_or(0.0, |context| context.current_time());
+            state.flush(now);
+            if let Some(mixer) = &mut self.mixer && let Err(error) = mixer.sync_gains(&state, now) {
+                web_sys::console::warn_2(&JsValue::from_str("Audio Mixer fader update failed"), &error);
+            }
+        }
         if !self.running { return; }
         let (Some(context), Some(mixer)) = (&self.context, &self.mixer) else { return; };
         let listener = resolve_scene_audio_listener(world);

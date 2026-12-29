@@ -41,7 +41,30 @@ def named_id(settings, name):
     return matches[0]
 
 
-def stage_project(project):
+RUNTIME_PROBE = """export default {
+    onAwake(ctx) {
+        globalThis.__audioAwake = ctx.audio.getActiveSnapshot();
+        globalThis.__audioWrite = ctx.audio.setGroupMuted("Ui", true, 0);
+    },
+    onEnable(ctx) { globalThis.__audioEnabled = ctx.audio.isGroupMuted("Ui"); },
+    onUpdate(ctx) {
+        const audio = ctx.audio;
+        const action = globalThis.__audioAction;
+        globalThis.__audioAction = null;
+        if (action === "transition") globalThis.__audioAccepted = audio.transitionToSnapshot("CombatFocus", 0.8, "smoothstep");
+        if (action === "mute") globalThis.__audioAccepted = audio.setGroupMuted("Sfx", true, 0.05);
+        if (action === "route") globalThis.__audioAccepted = audio.setSourceOutputGroup("Music") && audio.setGroupVolume("Music", 0.5, 0.05);
+        globalThis.__audioState = {
+            snapshot: audio.getActiveSnapshot(), id: audio.getActiveSnapshotId(),
+            moving: audio.isSnapshotTransitioning(), muted: audio.isGroupMuted("Sfx"),
+            volume: audio.getGroupVolume("Music"), route: audio.getSourceOutputGroup()
+        };
+    }
+};
+"""
+
+
+def stage_project(project, runtime):
     shutil.copytree(FIXTURE, project)
     replace = DRIVER.replace_once
     mixer_path = project / MIXER
@@ -69,6 +92,14 @@ def stage_project(project):
         path = scene_path(name)
         guid = "((" + ", ".join(map(str, uuid5(NAMESPACE_URL, "mengine-webgpu-audio:" + name).bytes)) + "))"
         text = replace(scene, 'name: "MixerVerify",', f'name: "{name}",\n    audio_startup_snapshot: Some({named_id(mixer, name)}),')
+        if runtime and name == "Default":
+            script = "assets/Scripts/MixerProbe.ts"
+            script_id = "((" + ", ".join(map(str, uuid5(NAMESPACE_URL, script).bytes)) + "))"
+            (project / script).parent.mkdir(parents=True, exist_ok=True)
+            (project / script).write_text(RUNTIME_PROBE, encoding="utf-8")
+            (project / (script + ".meta")).write_text(f"(schema_version: 2, guid: {script_id}, importer: Script)\n", encoding="utf-8")
+            slot = f'scripts: [(slot_id: 1, enabled: true, script_guid: Some({script_id}), script_path: "{script}", fields: [])],'
+            text = replace(text, 'name: "Weapons",', 'name: "Weapons", ' + slot)
         (project / path).write_text(text, encoding="utf-8")
         (project / (path + ".meta")).write_text(f"(schema_version: 2, guid: {guid}, importer: Scene)\n", encoding="utf-8")
         rows.append(f'(guid: {guid}, path: "{path}", enabled: true)')
@@ -185,7 +216,43 @@ def inspect_package(bundle):
     return manifest, scenes, labels
 
 
-def observe(cdp, name, ready, packaged_scene, manifest, row):
+def runtime_checks(cdp, tick, row):
+    # Drive the exported component. Observe actual stereo output independently of its API reads.
+    actions = row["runtime"] = {}
+    row["startupMixer"] = cdp.evaluate("[globalThis.__audioAwake, globalThis.__audioWrite, globalThis.__audioEnabled]")
+    WEB.exact(row["startupMixer"], ["Default", True, True], "mixer before Awake and Enable")
+    initial = cdp.evaluate("globalThis.__audioState")
+    WEB.require(initial and initial["snapshot"] == "Default" and not initial["moving"], "Missing initial script state")
+    for action, target in (("transition", (0.50, 0.10)), ("mute", (0.00, 0.10)), ("route", (0.25, 0.20))):
+        cdp.evaluate(f"globalThis.__audioAccepted = false; globalThis.__audioAction = '{action}'")
+        windows = actions[action] = []
+        deadline = time.monotonic() + min(6, cdp.remaining())
+        while time.monotonic() < deadline:
+            WEB.exact(cdp.evaluate(tick)["status"], "Ready", "mixer script tick")
+            value = cdp.evaluate("({state: __audioState, accepted: __audioAccepted, tap: __mengineAudioProbe().taps[0]})")
+            WEB.require(value["accepted"], f"Script rejected {action}")
+            tap = value["tap"]
+            windows.append(value)
+            if not value["state"]["moving"] and tap["time"] >= windows[0]["tap"]["time"] + 0.12 and all(
+                abs(channel[metric] - goal) <= 0.008
+                for channel, goal in zip(tap["pcm"], target, strict=True) for metric in ("mean", "rms")
+            ):
+                break
+            time.sleep(0.025)
+        else:
+            raise RuntimeError(f"Unexpected {action} mixer output, expected {target}, got {windows[-1:]}")
+        state = windows[-1]["state"]
+        WEB.require(state["snapshot"] == "CombatFocus" and state["id"] and state["id"] != initial["id"], "Incorrect snapshot")
+        WEB.exact(state["muted"], action != "transition", "Sfx mute")
+        if action == "transition":
+            WEB.require(any(w["state"]["moving"] and 0.27 < w["tap"]["pcm"][0]["mean"] < 0.48 for w in windows),
+                        "No intermediate gain during snapshot transition")
+        if action == "route":
+            WEB.require(state["route"] and state["route"] != initial["route"] and state["volume"] == 0.5, "Source reroute failed")
+    WEB.exact(len(cdp.evaluate("__mengineAudioProbe().starts")), 3, "live routing must not restart clips")
+
+
+def observe(cdp, name, ready, packaged_scene, manifest, row, runtime):
     report = ready["report"]
     WEB.exact((report["build_id"], report["startup_scene"]), (manifest["build_id"], packaged_scene), "running bundle and scene")
     WEB.require(report["adapter_info"] and report["session_id"] and not report["gpu_errors"], "Missing healthy WebGPU launch evidence")
@@ -237,6 +304,8 @@ def observe(cdp, name, ready, packaged_scene, manifest, row):
         for channel, target in zip(window["pcm"], CASES[name], strict=True):
             WEB.require(channel["samples"] == 1024 and all(abs(channel[k] - target) <= 0.008 for k in ("mean", "rms")),
                         f"{name} mixer output {window['pcm']} differs from expected stereo {CASES[name]}")
+    if runtime and name == "Default":
+        runtime_checks(cdp, tick, row)
 
 
 def verify(args):
@@ -261,7 +330,7 @@ def verify(args):
                 source = source.replace("LEFT_WAV", json.dumps(CLIPS[0])).replace("RIGHT_WAV", json.dumps(CLIPS[1]))
                 state = WEB.visit(browser, work / name, bundle, [320, 180], args.timeout, evidence, row, False,
                     before_navigate=lambda cdp, _: cdp.call("Page.addScriptToEvaluateOnNewDocument", {"source": source}),
-                    after_ready=lambda cdp, state: observe(cdp, name, state, scenes[scene], manifest, row))
+                    after_ready=lambda cdp, state: observe(cdp, name, state, scenes[scene], manifest, row, args.runtime))
                 WEB.exact(state["report"]["status"], "Ready", f"{name} boot")
         receipt["status"] = "passed"
     except Exception as error:
@@ -278,11 +347,12 @@ def main():
     mode.add_argument("--bundle", type=Path, help="Existing directory export of the prepared project with audio enabled")
     parser.add_argument("--out", type=Path, help="Fresh evidence directory under the task artifact directory")
     parser.add_argument("--browser", help="Chrome, Edge or Chromium executable")
+    parser.add_argument("--runtime", action="store_true", help="Include the TypeScript mixer probe during both preparation and verification")
     parser.add_argument("--timeout", type=float, default=75, help="Per-scene browser deadline in seconds")
     args = parser.parse_args()
     try:
         if args.prepare:
-            stage_project(artifact_path(args.prepare))
+            stage_project(artifact_path(args.prepare), args.runtime)
         elif args.out and args.timeout > 0:
             verify(args)
         else:

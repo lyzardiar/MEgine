@@ -363,7 +363,13 @@ const SCRIPT_AUDIO_TOKENS: &[&str] = &[
     "getClipDuration2D",
     "getGroupVolume",
     "setGroupVolume",
+    "isGroupMuted",
+    "setGroupMuted",
+    "getActiveSnapshot",
+    "isSnapshotTransitioning",
     "transitionToSnapshot",
+    "getSourceOutputGroup",
+    "setSourceOutputGroup",
 ];
 
 const SCRIPT_NAVIGATION_TOKENS: &[&str] = &[
@@ -676,6 +682,17 @@ mod tests {
         character.character_controller_3d = Some(Default::default());
         scene.entities.push(character);
         assert!(analyze_project_features([&scene], [], [], 0).contains("physics-3d"));
+    }
+
+    #[test]
+    fn web_auto_retains_mixer_calls_through_a_local_binding() {
+        let scene = empty_scene();
+        for method in ["getGroupVolume", "setGroupVolume", "isGroupMuted", "setGroupMuted", "getActiveSnapshot", "getActiveSnapshotId",
+            "isSnapshotTransitioning", "transitionToSnapshot", "getSourceOutputGroup", "setSourceOutputGroup"] {
+            let script = format!("const mixer = ctx.audio; mixer.{method}();");
+            let features = analyze_project_features([&scene], [script.as_str()], [], 0);
+            assert!(features.contains("script") && features.contains("audio"), "{method}: {features:?}");
+        }
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! The browser player consumes committed, detached 2D one-shots.
+//! Browser audio resources used by the scene script host and player.
 use bevy_ecs::prelude::Resource;
 use me_audio::{AudioBus, AudioClipRef, AudioSource, MixerGroupId, VOICE_LIMIT, sanitize_pitch};
 use me_base::AssetGuid;
@@ -6,6 +6,10 @@ use me_ecs::{Entity, World};
 use std::collections::BTreeSet;
 
 pub use me_audio::BuiltInAudioClip;
+#[cfg(feature = "audio")]
+mod mixer;
+#[cfg(all(feature = "audio", target_arch = "wasm32"))]
+pub use mixer::{WebGainRamp, WebMixer};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WebOneShot {

@@ -38,6 +38,12 @@ use crate::{bundle::WebManifest, material_budget};
 mod skinned;
 mod static_meshes;
 
+pub(super) struct LoadedGameFrame {
+    pub frame: GameFrame,
+    #[cfg(feature = "audio")]
+    pub audio: Option<super::audio::WebAudio>,
+}
+
 pub(super) struct GameFrame {
     pub app: App,
     #[cfg(feature = "font")]
@@ -69,7 +75,7 @@ pub(super) struct GameFrame {
 impl GameFrame {
     #[allow(clippy::too_many_arguments)]
     pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], manifest: &WebManifest, scene_path: &str,
-        script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<Self, BootFailure> {
+        script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<LoadedGameFrame, BootFailure> {
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
@@ -168,6 +174,8 @@ impl GameFrame {
         input_actions::begin(&mut app.world, &vfs).map_err(|error| {
             BootFailure::new("ScriptInitFailed", "scene_restore", error).asset(me_platform::action_model::INPUT_ACTIONS_PATH)
         })?;
+        #[cfg(feature = "audio")]
+        let audio = super::audio::WebAudio::load(&mut app.world, Arc::clone(&vfs), &manifest.files)?;
         let startup = (|| {
             #[cfg(feature = "script")]
             {
@@ -206,7 +214,7 @@ impl GameFrame {
             return Err(error);
         }
 
-        Ok(Self {
+        let frame = Self {
             app,
             #[cfg(feature = "font")]
             font_epoch,
@@ -229,7 +237,8 @@ impl GameFrame {
             #[cfg(feature = "ui")]
             render_texture_index,
             mesh_textures,
-        })
+        };
+        Ok(LoadedGameFrame { frame, #[cfg(feature = "audio")] audio })
     }
 
     pub fn stop(&mut self) {
