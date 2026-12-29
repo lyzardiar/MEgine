@@ -3,11 +3,11 @@ use me_asset::{ScriptAssetIndex, is_script_asset};
 use std::{collections::BTreeSet, fs, io::ErrorKind, path::Path};
 use tree_sitter::{Node, Parser};
 
-/// Nested projects put template scripts beside the asset mount. Flat projects may index them twice.
+/// Only nested projects keep template scripts outside the asset mount.
 pub(crate) fn project_scripts(root: &Path) -> Result<BTreeSet<String>, String> {
     let mut paths = ScriptAssetIndex::source_files(root).map_err(|error| error.to_string())?
         .into_iter().map(|(relative, _)| relative).collect();
-    collect_conventional_scripts(root, &root.join("scripts"), &mut paths)?;
+    if me_project::asset_mount(root) != root { collect_conventional_scripts(root, &root.join("scripts"), &mut paths)?; }
     Ok(paths)
 }
 

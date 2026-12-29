@@ -364,17 +364,26 @@ fn packaged_scene(output: &Path, relative: PathBuf) -> PathBuf {
 }
 
 pub(crate) fn copy_script_with_meta(project: &Path, source: &Path, output: &Path) -> Result<(), String> {
+    stage_script_with_meta(project, source, output, None)
+}
+
+pub(crate) fn stage_script_with_meta(project: &Path, source: &Path, output: &Path, javascript: Option<&str>) -> Result<(), String> {
     let meta = AssetMeta::sidecar_path(source);
     if meta.is_file() && !meta.canonicalize().is_ok_and(|path| path.starts_with(project)) {
         return Err(format!("script sidecar resolves outside the project: {}", meta.display()));
     }
-    copy_asset_with_meta(source, output)
+    stage_asset_with_meta(source, output, javascript.map(str::as_bytes))
 }
 
 pub(crate) fn copy_asset_with_meta(source: &Path, output: &Path) -> Result<(), String> {
+    stage_asset_with_meta(source, output, None)
+}
+
+fn stage_asset_with_meta(source: &Path, output: &Path, contents: Option<&[u8]>) -> Result<(), String> {
     let copy = |from: &Path, to: &Path| std::fs::copy(from, to).map_err(|err| format!("{}: {err}", from.display()));
     if let Some(parent) = output.parent() { std::fs::create_dir_all(parent).map_err(|err| err.to_string())?; }
-    copy(source, output)?;
+    if let Some(bytes) = contents { std::fs::write(output, bytes).map_err(|err| format!("{}: {err}", output.display()))?; }
+    else { copy(source, output)?; }
     let meta = AssetMeta::sidecar_path(source);
     if meta.is_file() { copy(&meta, &AssetMeta::sidecar_path(output))?; }
     Ok(())

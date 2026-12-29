@@ -1,6 +1,6 @@
 //! Assemble the authenticated browser package using the production Web Player.
 
-use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::copy_script_with_meta, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
+use crate::{audio_mixer_pack::AudioMixerPack, font_pack::FontPack, package_output::stage_web_package, sprite_normals::SpritePayload,
     toolchain_check::WebToolchain, web_manifest::ScenePlan};
 use std::{collections::BTreeSet, fmt, fs, io::ErrorKind, path::{Component, Path, PathBuf}};
 
@@ -254,15 +254,9 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
     summary.font_bytes = fonts.bytes();
     plan.materials.publish(&crate::web_cook::web_cache_root(&root).map_err(asset_error)?).map_err(asset_error)?;
     let assemble = |stage: &Path| -> Result<_, WebBuildError> {
-        let mut script_paths = Vec::new();
-        for (relative, source) in scripts {
-            copy_script_with_meta(&root, &source, &stage.join(&relative)).map_err(WebBuildError::io)?;
-            if options.single_js { script_paths.push(relative); }
-        }
-        if !script_paths.is_empty() {
-            modules::relink(stage, &script_paths).map_err(|error| WebBuildError::new(3, "ScriptPreflightFailed", error,
-                "Use relative ES module imports with literal paths to packaged scripts."))?;
-        }
+        let paths = modules::stage_scripts(&root, stage, &scripts, options.single_js).map_err(|error| WebBuildError::new(3,
+            "ScriptPreflightFailed", error, "Check TypeScript syntax and relative ES module imports."))?;
+        plan.remap_web_scripts(&paths);
         meshes.stage(&root, stage).map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
         skinned.stage(inputs, stage).map_err(|error| WebBuildError::scene("SkinnedMeshPreflightFailed", error))?;
         plan.archive(&root, stage, options.profile)?;
@@ -340,15 +334,26 @@ fn scripts(root: &Path, entry: &str) -> Result<Vec<(String, PathBuf)>, WebBuildE
     if !entry.is_empty() {
         let path = me_project::relative_path(Path::new(entry)).map_err(|error| script_error(error.to_string()))?;
         let relative = crate::web_manifest::slash(&path);
-        if !matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) || !files.contains(&relative) {
+        if !files.contains(&relative) {
             return Err(script_error(format!("missing or unsupported script entry: {entry}")));
         }
     }
-    files.into_iter().filter(|path| path.ends_with(".js") || path.ends_with(".mjs")).map(|relative| {
+    files.into_iter().map(|relative| {
         let source = crate::font_pack::regular_source(root, Path::new(&relative)).map_err(script_error)?
             .ok_or_else(|| script_error(format!("missing script: {relative}")))?;
         Ok((relative, source))
     }).collect()
+}
+
+#[test]
+fn web_scripts_keep_flat_project_spelling_once() {
+    let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+    let root = project.path();
+    for dir in ["scenes", "Scripts"] { fs::create_dir(root.join(dir)).unwrap(); }
+    let entry = "Scripts/MixerProbe.ts";
+    fs::write(root.join(entry), "export default {};").unwrap();
+    let files = scripts(root, entry).unwrap();
+    assert_eq!(files.iter().map(|(path, _)| path.as_str()).collect::<Vec<_>>(), [entry]);
 }
 
 #[test]

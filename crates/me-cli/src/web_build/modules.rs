@@ -1,24 +1,41 @@
-use crate::{font_pack::regular_source, script_imports::{ModuleImport, javascript_parser, literal_specifier, module_import, resolve_import}, web_manifest::slash};
-use std::{collections::BTreeSet, fs, path::Path};
+use crate::{build_cmd::copy_script_with_meta, script_imports::{ModuleImport, javascript_parser, literal_specifier, module_import, resolve_import}, web_manifest::slash};
+use me_platform::vfs::{OsDirectoryMount, Vfs};
+use me_script::{ScriptSourceLoader, VfsScriptSourceLoader};
+use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, sync::Arc};
 use tree_sitter::{Node, Parser};
 
-pub(super) fn relink(stage: &Path, scripts: &[String]) -> Result<(), String> {
-    let known: BTreeSet<_> = scripts.iter().map(String::as_str).collect();
-    let mut parser = javascript_parser()?;
+pub(super) fn stage_scripts(root: &Path, stage: &Path, scripts: &[(String, PathBuf)], single: bool) -> Result<BTreeMap<String, String>, String> {
+    let known: BTreeSet<_> = scripts.iter().map(|(path, _)| path.as_str()).collect();
+    let mut paths = BTreeMap::new();
+    let mut outputs = BTreeSet::new();
     for &relative in &known {
+        let name = if Path::new(relative).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) {
+            paths.entry(relative.to_owned()).or_insert_with(|| format!("{relative}.js")).as_str()
+        } else { relative };
+        if !outputs.insert(name.to_ascii_lowercase()) { return Err(format!("conflicting Web script output: {name}")); }
+    }
+    if !single && paths.is_empty() {
+        for (relative, source) in scripts { copy_script_with_meta(root, source, &stage.join(relative))?; }
+        return Ok(paths);
+    }
+    let mut vfs = Vfs::new();
+    vfs.mount(0, Arc::new(OsDirectoryMount::new(root)));
+    let loader = VfsScriptSourceLoader::from_vfs(Arc::new(vfs), &[]).map_err(|error| error.to_string())?;
+    let mut parser = javascript_parser()?;
+    for (relative, file) in scripts {
         let invalid = || format!("{relative}: expected a normalized packaged script path");
         let path = me_project::relative_path(Path::new(relative)).map_err(|_| invalid())?;
-        if slash(&path) != relative || !matches!(path.extension().and_then(|ext| ext.to_str()), Some("js" | "mjs")) { return Err(invalid()); }
-        let path = regular_source(stage, &path)?.ok_or_else(|| format!("{relative}: missing packaged script"))?;
-        let mut source = fs::read_to_string(&path).map_err(|error| format!("{relative}: {error}"))?;
-        if rewrite(&mut parser, relative, &mut source, &known)? {
-            fs::write(path, source).map_err(|error| format!("{relative}: {error}"))?;
-        }
+        if slash(&path) != *relative || !me_asset::is_script_asset(&path) { return Err(invalid()); }
+        let output = stage.join(paths.get(relative).unwrap_or(relative));
+        let mut source = loader.load(None, relative).map_err(|error| format!("{relative}: {error}"))?.executable_js;
+        let changed = rewrite(&mut parser, relative, &mut source, &known, &paths, single)?;
+        let compiled = (changed || paths.contains_key(relative)).then_some(source.as_str());
+        crate::build_cmd::stage_script_with_meta(root, file, &output, compiled)?;
     }
-    Ok(())
+    Ok(paths)
 }
 
-fn rewrite(parser: &mut Parser, relative: &str, source: &mut String, known: &BTreeSet<&str>) -> Result<bool, String> {
+fn rewrite(parser: &mut Parser, relative: &str, source: &mut String, known: &BTreeSet<&str>, paths: &BTreeMap<String, String>, single: bool) -> Result<bool, String> {
     let tree = parser.parse(source.as_str(), None).ok_or_else(|| format!("{relative}: could not parse JavaScript source"))?;
     if tree.root_node().has_error() { return Err(format!("{relative}: invalid JavaScript source")); }
 
@@ -38,8 +55,10 @@ fn rewrite(parser: &mut Parser, relative: &str, source: &mut String, known: &BTr
         let specifier = literal_specifier(&source[range.clone()]).map_err(|error| format!("{relative}: {error}"))?;
         let target = resolve_import(relative, specifier)?;
         if !known.contains(target.as_str()) { return Err(format!("{relative}: missing packaged module {target:?} for import {specifier:?}")); }
-        let bare = serde_json::to_string(&format!("@mengine/{target}")).map_err(|error| format!("{relative}: {error}"))?;
-        replacements.push((range, bare));
+        let name = if single { format!("@mengine/{}", paths.get(&target).unwrap_or(&target)) }
+            else if paths.contains_key(&target) { format!("{specifier}.js") }
+            else { continue };
+        replacements.push((range, serde_json::to_string(&name).map_err(|error| format!("{relative}: {error}"))?));
     }
 
     let changed = !replacements.is_empty();
@@ -65,6 +84,36 @@ fn literal_argument(arguments: Node<'_>) -> Option<Node<'_>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+
+    #[test]
+    fn web_typescript_preserves_identity_and_links_both_package_formats() {
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = &project.path().canonicalize().unwrap();
+        fs::create_dir(root.join("scripts")).unwrap();
+        let main = "scripts/Game.ts";
+        fs::write(root.join(main), "import { flag } from './Flags.ts'; export const ready: boolean = !!flag;").unwrap();
+        fs::write(root.join("scripts/Game.ts.meta"), "identity").unwrap();
+        fs::write(root.join("scripts/Flags.ts"), "export const flag: boolean = true;").unwrap();
+        fs::write(root.join("scripts/Entry.js"), "export const start = () => import('./Game.ts');").unwrap();
+        let scripts = super::super::scripts(root, main).unwrap();
+        for single in [false, true] {
+            let output = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+            let stage = output.path();
+            let paths = stage_scripts(root, stage, &scripts, single).unwrap();
+            assert_eq!(paths[main], "scripts/Game.ts.js");
+            assert!(!stage.join(main).exists());
+            assert_eq!(fs::read_to_string(stage.join("scripts/Game.ts.js.meta")).unwrap(), "identity");
+            let js = fs::read_to_string(stage.join(&paths[main])).unwrap();
+            assert!(js.contains("!!flag") && !js.contains("boolean"), "{js}");
+            let prefix = if single { "@mengine/scripts/" } else { "./" };
+            assert!(js.contains(&format!("{prefix}Flags.ts.js")));
+            assert!(fs::read_to_string(stage.join("scripts/Entry.js")).unwrap().contains(&format!("{prefix}Game.ts.js")));
+        }
+        fs::write(root.join("scripts/Game.ts.js"), "").unwrap();
+        let output = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        assert!(stage_scripts(root, output.path(), &super::super::scripts(root, main).unwrap(), false).unwrap_err().contains("conflicting"));
+    }
 
     #[test]
     fn single_file_modules_relink_static_dynamic_and_cyclic_imports() {
@@ -81,13 +130,14 @@ export const main = () => import(/* keep */ `../辅助 脚本.js`);
         fs::write(stage.path().join(main), source).unwrap();
         fs::write(stage.path().join(peer), "import { main } from './nested/Main.mjs'; export const peer = () => main;").unwrap();
 
-        relink(stage.path(), &[main.into(), peer.into()]).unwrap();
+        let output = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        stage_scripts(stage.path(), output.path(), &super::super::scripts(stage.path(), main).unwrap(), true).unwrap();
 
-        let rewritten = fs::read_to_string(stage.path().join(main)).unwrap();
+        let rewritten = fs::read_to_string(output.path().join(main)).unwrap();
         assert!(rewritten.starts_with("// import '../bad.js';\nconst text = \"import './bad.js'\";"));
         assert_eq!(rewritten.matches("\"@mengine/scripts/辅助 脚本.js\"").count(), 3);
         assert!(rewritten.contains("import(/* keep */ \"@mengine/scripts/辅助 脚本.js\")"));
-        let rewritten = fs::read_to_string(stage.path().join(peer)).unwrap();
+        let rewritten = fs::read_to_string(output.path().join(peer)).unwrap();
         assert!(rewritten.contains("import { main } from \"@mengine/scripts/nested/Main.mjs\";"));
     }
 
@@ -107,7 +157,7 @@ export const main = () => import(/* keep */ `../辅助 脚本.js`);
             ("const main = () => import(`./${path}.js`);", "dynamic import requires a literal module path"),
         ] {
             let mut text = source.to_owned();
-            let error = rewrite(&mut parser, "scripts/Main.mjs", &mut text, &known).unwrap_err();
+            let error = rewrite(&mut parser, "scripts/Main.mjs", &mut text, &known, &BTreeMap::new(), true).unwrap_err();
             assert!(error.starts_with("scripts/Main.mjs:"), "{error}");
             assert!(error.contains(expected), "{error}");
             assert_eq!(text, source);

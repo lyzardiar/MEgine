@@ -49,7 +49,7 @@ RUNTIME_PROBE = """export default {
     onEnable(ctx) { globalThis.__audioEnabled = ctx.audio.isGroupMuted("Ui"); },
     onUpdate(ctx) {
         const audio = ctx.audio;
-        const action = globalThis.__audioAction;
+        const action: string | null = globalThis.__audioAction;
         globalThis.__audioAction = null;
         if (action === "transition") globalThis.__audioAccepted = audio.transitionToSnapshot("CombatFocus", 0.8, "smoothstep");
         if (action === "mute") globalThis.__audioAccepted = audio.setGroupMuted("Sfx", true, 0.05);
@@ -93,7 +93,8 @@ def stage_project(project, runtime):
         guid = "((" + ", ".join(map(str, uuid5(NAMESPACE_URL, "mengine-webgpu-audio:" + name).bytes)) + "))"
         text = replace(scene, 'name: "MixerVerify",', f'name: "{name}",\n    audio_startup_snapshot: Some({named_id(mixer, name)}),')
         if runtime and name == "Default":
-            script = "assets/Scripts/MixerProbe.ts"
+            # Keep the fixture's flat asset mount so clips/ remains indexed.
+            script = "Scripts/MixerProbe.ts"
             script_id = "((" + ", ".join(map(str, uuid5(NAMESPACE_URL, script).bytes)) + "))"
             (project / script).parent.mkdir(parents=True, exist_ok=True)
             (project / script).write_text(RUNTIME_PROBE, encoding="utf-8")
@@ -181,7 +182,7 @@ OBSERVER = r"""(() => {
 })();"""
 
 
-def inspect_package(bundle):
+def inspect_package(bundle, runtime):
     manifest = WEB.load(bundle / WEB.MANIFEST)
     WEB.exact((manifest["target"], manifest["graphics_api"]), ("web-wasm", "webgpu"), "package target")
     scenes = {entry["source_path"]: entry["bundle_path"] for entry in manifest["scenes"]}
@@ -195,6 +196,11 @@ def inspect_package(bundle):
         WEB.require(entry["required"] and entry["vfs"] and entry["bytes"] == (bundle / path).stat().st_size > 0,
                     f"Missing or invalid required VFS audio file: {path}")
 
+    if runtime:
+        WEB.require("script" in manifest["engine_features"], "Missing script support")
+        required("Scripts/MixerProbe.ts.js")
+        required("Scripts/MixerProbe.ts.js.meta")
+        WEB.require("Scripts/MixerProbe.ts" not in files, "Unexpected TypeScript source in the browser package")
     index = f"{MIXER_DIR}/index.json"
     required(index)
     clips = {str(UUID(bytes=bytes(key))): value for key, value in WEB.load(bundle / index)["clips"]}
@@ -315,7 +321,7 @@ def verify(args):
     output.mkdir(parents=True, exist_ok=False)
     receipt = {"bundle": str(bundle), "status": "failed", "cases": []}
     try:
-        manifest, scenes, labels = inspect_package(bundle)
+        manifest, scenes, labels = inspect_package(bundle, args.runtime)
         receipt["manifest_sha256"] = WEB.sha(bundle / WEB.MANIFEST)
         receipt["wasm_sha256"] = WEB.sha(bundle / WEB.WASM)
         browser = WEB.browser_path(args.browser)

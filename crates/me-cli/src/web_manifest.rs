@@ -142,6 +142,18 @@ impl ScenePlan {
     pub(crate) fn records(&self) -> impl Iterator<Item = (&Path, &me_scene::SceneAsset)> { self.scenes.iter().map(|scene| (scene.path.as_path(), &scene.asset)) }
     pub(crate) fn startup(&self) -> &Path { &self.startup }
     pub(crate) fn script_entry(&self) -> &str { &self.project.script_entry }
+    pub(super) fn remap_web_scripts(&mut self, paths: &BTreeMap<String, String>) {
+        if paths.is_empty() { return; }
+        if let Some(entry) = paths.get(&self.project.script_entry) { self.project.script_entry.clone_from(entry); }
+        for scene in &mut self.scenes {
+            for slot in scene.asset.entities.iter_mut().flat_map(|entity| &mut entity.scripts) {
+                if let Some(path) = paths.get(&slot.script_path.replace('\\', "/")) {
+                    slot.script_path.clone_from(path);
+                    scene.rewritten = true;
+                }
+            }
+        }
+    }
     pub(crate) fn project_name(&self) -> &str { &self.project.name }
     pub(crate) fn assets(&self) -> impl Iterator<Item = &me_scene::SceneAsset> { self.scenes.iter().map(|scene| &scene.asset) }
 
