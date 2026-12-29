@@ -38,6 +38,9 @@
 | 6　`07ddb9a7` 发行包 | 同一 UI 工程对照 `95c52057`，脚本回调裁剪后 Wasm 4,382,818 B（−210,810），gzip9 1,344,404 B（−62,966），目录减少 214,298 B。脚本包保留双数据和两份侧车。25 项清单复算全过，非法 JSON、无效 UTF-8、超限均退出 3 且无成品。未运行浏览器。 | `ecosystem/b6-web/final-07ddb9a7/{result,manifest-verify,wasm-symbols}.json` |
 | 6　Scene 对照 | 常规回放 12 次退出 0。4 次长寿命碰撞回放保存第 7 帧后触发固定结束断言，退出 1。独立像素复算 4/4 通过。网格轮廓填充率 95.8% → 63.4%，拉伸宽度 13 → 38 px。第 7 帧命中组比静止基线高 7 px，未命中组低 15.5 px。红绿帧分别与固定切片逐像素相同。 | `visual/b6-final-scenes/{run-v5,pixel-compare}.json` |
 | 6　Canvas | 原生控件、值回调和 EventTrigger 共 15/15，退出 0。Wasm 依赖树核对通过。单开 UI 保留桥接，单开脚本不引入 UI，组合启用脚本回调。 | `gate/b6-ui-*.log` |
+| 6　`07ddb9a7` 远端 | [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52575656211) 总体失败。5 项通过，macOS 26 在执行步骤前取消，无日志可查。[Android APK](https://github.com/lyzardiar/MEgine/actions/runs/52575656207) 和 [Safari WebGPU](https://github.com/lyzardiar/MEgine/actions/runs/52575656386) 通过。 | `ci/b6-07ddb9a7-summary.json` |
+| 7　`a2ef0351..b07d07ef` 3D 动画 | Windows 按测试名去重，动画 91、场景 71、导入器 86 项通过。Canvas 测试首轮假定 ECS 只有一个实体，退出 101。改为比较操作前后的数量，连同 Prefab 和 2D 覆盖层复测 9/9。旧写入器生成的 v89–91 文件补测 3/3，MSCENE98 和 MEBIN01 原件回读通过。其余命令退出 0。 | `gate/b7-batch-{anim,scene*,importer*}.log`、`../component-runtime/legacy-writers/` |
+| 7　`32a87d04` Animator | 编辑器去重 55 项通过，含单独执行的顶点池回滚。四组本地合计 303 通过，0 失败，0 忽略。Debug 构建和 5 次原生后台截图退出 0，覆盖 1600、873 两种宽度、两类树和事件侧栏。缺失状态退出 1，未生成图片。窄栏浮层遮挡部分卡片左缘。 | `gate/b7-batch-editor*.log`、`visual/b7-motion/runs/20261229-181816-354/`、`root/b7-receipt.json` |
 
 <a id="engine-roadmap"></a>
 
