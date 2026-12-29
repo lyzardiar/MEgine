@@ -61,6 +61,7 @@ fn set_live(app: &mut App, e: Entity, value: Value) {
         Value::Camera(v) => set!(me_render::Camera3D, v),
         Value::Body3D(v) => set!(me_physics::RigidBody3D, v),
         Value::Collider3D(v) => set!(me_physics::Collider3D, v),
+        Value::CharacterController3D(v) => set!(me_physics::CharacterController3D, v),
         Value::Body2D(v) => set!(me_physics::RigidBody2D, v),
         Value::Collider2D(v) => set!(me_physics::Collider2D, v),
         // Only numeric source fields are previewed. Keep the live clip handle and playback requests intact.

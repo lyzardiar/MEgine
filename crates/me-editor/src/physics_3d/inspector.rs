@@ -293,7 +293,7 @@ pub(super) fn geometry_issue(app: &App, entity: Entity, collider: &Collider3D) -
     });
     if invalid { return Some("InvalidColliderShape3D"); }
     if !collider.enabled || !EditorState::is_entity_active(app, entity) { return None; }
-    super::effective_outline(app, entity, collider, false).is_none().then_some("DegenerateColliderScale3D")
+    super::projection::effective_outline(app, entity, collider, false).is_none().then_some("DegenerateColliderScale3D")
 }
 
 fn telemetry(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, entity: Entity) {

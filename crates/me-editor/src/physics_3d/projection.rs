@@ -5,7 +5,7 @@ use me_ecs::{Entity, RayHit3, spatial_bvh::Ray3};
 use me_physics::{Collider3D, ColliderGeometry3D, effective_collider_geometry_3d};
 use me_render::{ColliderOutline3D as Outline, ColliderOutlineShape3D as Shape};
 
-fn effective_outline(app: &App, entity: Entity, collider: &Collider3D, selected: bool) -> Option<me_render::ColliderOutline3D> {
+pub(super) fn effective_outline(app: &App, entity: Entity, collider: &Collider3D, selected: bool) -> Option<me_render::ColliderOutline3D> {
     use me_physics::{ColliderShape3D, effective_collider_3d};
     let geometry = effective_collider_3d(&app.world, entity, collider)?;
     let shape = match geometry.shape {

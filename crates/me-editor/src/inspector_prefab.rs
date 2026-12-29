@@ -535,6 +535,7 @@ fn component_kind_key(kind: CompKind) -> Option<String> {
         CompKind::Light2D => "light_2d", CompKind::ShadowCaster2D => "shadow_caster_2d",
         CompKind::RigidBody2D => "rigid_body_2d", CompKind::Collider2D => "collider_2d",
         CompKind::RigidBody => "rigid_body_3d", CompKind::Collider => "collider_3d", CompKind::NavAgent3D => "nav_agent_3d",
+        CompKind::CharacterController3D => me_scene::physics_3d_inspector::CHARACTER_CONTROLLER_3D.key,
         CompKind::NavSurface3D => "navmesh_surface_3d",
         CompKind::NavLink3D => "navmesh_link_3d",
         CompKind::ScriptSlot(slot) => return Some(format!("scripts.{slot}")),
