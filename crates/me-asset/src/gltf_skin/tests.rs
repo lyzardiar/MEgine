@@ -517,10 +517,38 @@ fn resolves_only_the_material_of_the_cooked_primitives_and_reopens_external_base
     assert_eq!(cook_gltf_model(&fixture.gltf(), 0).unwrap().material.albedo.unwrap().digest, embedded.digest);
     // An implicit default on one primitive counts as a distinct material.
     fixture.document["meshes"][0]["primitives"][1].as_object_mut().unwrap().remove("material");
-    let merged = cook_gltf_model(&fixture.glb(), 0).unwrap().material;
-    assert!(merged.notes.iter().any(|text| text.contains("multiple materials")));
-    assert!(merged.albedo.is_none());
-    assert_ne!(merged.base_color, first.base_color);
+    let merged = cook_gltf_model(&fixture.glb(), 0).unwrap();
+    let sections = |model: &CookedGltfModel| model.sections.iter()
+        .map(|section| (section.first_index, section.index_count, section.material_slot)).collect::<Vec<_>>();
+    assert_eq!(sections(&merged), [(0, 3, 0), (3, 3, 1)]);
+    assert_eq!(merged.materials[0].name, "Paint");
+    assert_eq!(merged.materials[1].name, ModelMaterial::default().name);
+    assert!(merged.materials[1].albedo.is_none());
+
+    fixture.document["meshes"][0]["primitives"][1]["material"] = Value::from(0);
+    fixture.document["images"] = json(r#"[{"uri":"paint%20base.png"}]"#);
+    let path = fixture.gltf();
+    let cold = cached_cook_gltf_model(&cache, &path, 0).unwrap();
+    save([230, 14, 88, 200]);
+    let warm = cached_cook_gltf_model(&cache, &path, 0).unwrap();
+    assert_eq!(sections(&warm), sections(&cold));
+    assert_eq!(warm.mesh.indices, [2, 0, 1, 5, 3, 4]);
+    assert_eq!(warm.materials[1].base_color, [0.0, 1.0, 0.0, 1.0]);
+    let digest = warm.materials[0].albedo.as_ref().unwrap().digest;
+    assert_ne!(digest, cold.materials[0].albedo.as_ref().unwrap().digest);
+    let vertices = warm.skin.as_ref().unwrap().as_ref().unwrap().vertices.clone();
+
+    let payload = PrecompiledGltfModel::encode_bin(warm).unwrap();
+    assert_eq!(PrecompiledGltfModel::albedo_count(&payload), Some(1));
+    let decoded = PrecompiledGltfModel::decode_bin(&payload).unwrap();
+    assert_eq!(sections(&decoded), sections(&cold));
+    assert_eq!(decoded.materials[0].albedo.as_ref().unwrap().digest, digest);
+    assert_eq!(decoded.materials[0].alpha_cutoff, 0.37);
+    assert_eq!(decoded.materials[1].base_color, [0.0, 1.0, 0.0, 1.0]);
+    let decoded_vertices = &decoded.skin.as_ref().unwrap().as_ref().unwrap().vertices;
+    assert_eq!(bytemuck::cast_slice::<_, u8>(decoded_vertices), bytemuck::cast_slice::<_, u8>(&vertices));
+    fixture.document["meshes"][0]["primitives"][1]["mode"] = Value::from(5);
+    assert!(cook_gltf_model(&fixture.gltf(), 0).unwrap_err().to_string().contains("triangle primitives"));
 }
 
 #[test]

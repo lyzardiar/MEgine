@@ -10,8 +10,7 @@ pub(super) mod cold;
 pub fn cached_cook_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> Result<CookedGltfModel, AssetError> {
     let (bytes, source) = Source::read(path)?;
     let key = key_for(&bytes, &source, skin_index);
-    if let Ok(mut model) = load(cache, key, skin_index) {
-        model.material = source.material(skin_index);
+    if let Ok(mut model) = load(cache, key, skin_index) && model.restore_materials(&source, skin_index) {
         return Ok(model);
     }
     cook_and_write(cache, source, key, skin_index)
@@ -26,7 +25,7 @@ pub fn reimport_gltf_model(cache: &CookCache, path: &Path, skin_index: u32) -> R
 }
 
 fn key_for(bytes: &[u8], source: &Source, skin_index: u32) -> CookKey {
-    let mut settings = *b"gltf_mesh_v7\0\0\0\0";
+    let mut settings = *b"gltf_mesh_v8\0\0\0\0";
     settings[12..].copy_from_slice(&skin_index.to_le_bytes());
     let dependencies: Vec<_> = source.buffers.iter().enumerate().map(|(index, data)| {
         let mut hasher = blake3::Hasher::new();

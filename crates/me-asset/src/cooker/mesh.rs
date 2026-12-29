@@ -50,6 +50,24 @@ pub fn cook_glb_mesh_with_albedo(bytes: &[u8]) -> Result<(CookedMesh, Option<Vec
 
 #[cfg(feature = "gltf-import")]
 fn cook_glb_static(bytes: &[u8], include_albedo: bool) -> Result<(CookedMesh, Option<Vec<u8>>), AssetError> {
+    let (document, buffers, vertex_count, index_count) = read_static_glb(bytes)?;
+    let mesh = cook_gltf_geometry(document.meshes(), &buffers, |_, _| {});
+    validate_static_geometry(&mesh, vertex_count, index_count)?;
+    let albedo = include_albedo.then(|| crate::gltf_skin::static_albedo(document, buffers)).flatten();
+    Ok((mesh, albedo))
+}
+
+/// Cook a standalone static GLB with the primitive material sections used by Player.
+#[cfg(feature = "gltf-import")]
+pub fn cook_glb_static_model(bytes: &[u8]) -> Result<crate::gltf_skin::CookedGltfModel, AssetError> {
+    let (document, buffers, vertex_count, index_count) = read_static_glb(bytes)?;
+    let model = crate::gltf_skin::cook_static_model(document, buffers)?;
+    validate_static_geometry(&model.mesh, vertex_count, index_count)?;
+    Ok(model)
+}
+
+#[cfg(feature = "gltf-import")]
+fn read_static_glb(bytes: &[u8]) -> Result<(gltf::Document, Vec<gltf::buffer::Data>, u32, u32), AssetError> {
     use gltf::{accessor::{DataType, Dimensions}, mesh::{Mode, Semantic}};
 
     let invalid = |message: &str| AssetError::Gltf(message.into());
@@ -107,14 +125,17 @@ fn cook_glb_static(bytes: &[u8], include_albedo: bool) -> Result<(CookedMesh, Op
     }
     if index_count == 0 { return Err(invalid("GLB has no triangle geometry")); }
 
-    let mesh = cook_gltf_geometry(document.meshes(), &buffers, |_, _| {});
+    Ok((document, buffers, vertex_count, index_count))
+}
+
+#[cfg(feature = "gltf-import")]
+fn validate_static_geometry(mesh: &CookedMesh, vertex_count: u32, index_count: u32) -> Result<(), AssetError> {
     let finite_vertices = mesh.vertices.iter().all(|v| v.position.into_iter().chain(v.normal).chain(v.uv).chain(v.tangent).all(f32::is_finite));
     let finite_bounds = [mesh.aabb_min, mesh.aabb_max, mesh.sphere_center].into_iter().flatten().all(f32::is_finite) && mesh.sphere_radius.is_finite();
     if mesh.vertices.len() != vertex_count as usize || mesh.indices.len() != index_count as usize || !finite_vertices || !finite_bounds {
-        return Err(invalid("GLB contains unreadable or non-finite geometry"));
+        return Err(AssetError::Gltf("GLB contains unreadable or non-finite geometry".into()));
     }
-    let albedo = include_albedo.then(|| crate::gltf_skin::static_albedo(document, buffers)).flatten();
-    Ok((mesh, albedo))
+    Ok(())
 }
 
 #[cfg(feature = "gltf-import")]
@@ -139,7 +160,7 @@ fn valid_glb_accessor(accessor: &gltf::Accessor<'_>) -> bool {
 pub(crate) fn cook_gltf_geometry<'a>(
     meshes: impl Iterator<Item = gltf::Mesh<'a>>,
     buffers: &[gltf::buffer::Data],
-    mut record_vertices: impl FnMut(usize, usize),
+    mut record_primitive: impl FnMut(std::ops::Range<usize>, std::ops::Range<usize>),
 ) -> CookedMesh {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
@@ -154,7 +175,6 @@ pub(crate) fn cook_gltf_geometry<'a>(
             };
             let base = vertices.len() as u32;
             let pos_vec: Vec<[f32; 3]> = positions.collect();
-            record_vertices(vertices.len(), pos_vec.len());
             let norm_vec: Vec<[f32; 3]> = reader
                 .read_normals()
                 .map(|it| it.collect())
@@ -173,6 +193,7 @@ pub(crate) fn cook_gltf_geometry<'a>(
             } else {
                 (0..pos_vec.len() as u32).collect()
             };
+            record_primitive(vertices.len()..vertices.len() + pos_vec.len(), indices.len()..indices.len() + prim_indices.len());
             if !has_tangents {
                 compute_uv_tangents(&pos_vec, &norm_vec, &uv_vec, &prim_indices, &mut tan_vec);
             }

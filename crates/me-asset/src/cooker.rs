@@ -15,7 +15,7 @@ mod web_tests;
 pub use cache::CookCache;
 pub(crate) use cache::{read_mcook_parts, write_mcook};
 #[cfg(feature = "gltf-import")]
-pub use mesh::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_gltf_mesh, cook_gltf_mesh_uncached};
+pub use mesh::{cook_glb_mesh, cook_glb_mesh_with_albedo, cook_glb_static_model, cook_gltf_mesh, cook_gltf_mesh_uncached};
 pub use mesh::{decode_cooked_mesh_bytes, encode_cooked_mesh_bytes, load_cooked_mesh};
 #[cfg(feature = "gltf-import")]
 pub(crate) use mesh::cook_gltf_geometry;

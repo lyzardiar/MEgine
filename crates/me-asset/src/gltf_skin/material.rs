@@ -1,4 +1,4 @@
-//! Resolve one PBR material for the primitives that this cooked mesh actually contains.
+//! Resolve PBR materials for the primitives that this cooked mesh contains.
 #[cfg(feature = "gltf-import")]
 use super::Source;
 #[cfg(feature = "gltf-import")]
@@ -70,7 +70,7 @@ fn bounded_reader(bytes: &[u8], format: image::ImageFormat) -> image::ImageReade
     reader
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 pub struct ModelMaterial {
     pub name: String,
     pub base_color: [f32; 4],
@@ -80,6 +80,7 @@ pub struct ModelMaterial {
     pub alpha_cutoff: f32,
     pub blend: bool,
     pub double_sided: bool,
+    #[rkyv(with = rkyv::with::Skip)]
     pub albedo: Option<ModelAlbedo>,
     pub notes: Vec<String>,
 }
@@ -101,23 +102,31 @@ impl ModelMaterial {
 
 #[cfg(feature = "gltf-import")]
 impl Source {
-    pub(super) fn material(&self, skin_index: u32) -> ModelMaterial {
+    pub(super) fn material_slots(&self, skin_index: u32) -> (Vec<ModelMaterial>, Vec<u32>) {
         let root = self.document.as_json();
         let (bound, _) = self.bound_meshes(skin_index);
         let whole_document = !bound.contains(&true);
         let primitives = root.meshes.iter().enumerate().filter(|(i, _)| whole_document || bound[*i])
             .flat_map(|(_, mesh)| mesh.primitives.iter());
-        let mut chosen = None;
-        let mut has_uv = true;
+        let mut slots = HashMap::new();
+        let mut sources = Vec::new();
+        let mut primitive_slots = Vec::new();
         for primitive in primitives {
             let material = primitive.material.map(|index| index.value());
-            if chosen.is_some_and(|old| old != material) {
-                return ModelMaterial::fallback("Merged geometry uses multiple materials. Submesh material draws are unavailable.");
-            }
-            chosen = Some(material);
-            has_uv &= primitive.attributes.contains_key(&Valid(json::mesh::Semantic::TexCoords(0)));
+            let slot = *slots.entry(material).or_insert_with(|| {
+                let slot = sources.len();
+                sources.push((material, true));
+                slot
+            });
+            sources[slot].1 &= primitive.attributes.contains_key(&Valid(json::mesh::Semantic::TexCoords(0)));
+            primitive_slots.push(slot as u32);
         }
-        let Some(index) = chosen.flatten() else { return ModelMaterial::default(); };
+        (sources.into_iter().map(|(material, has_uv)| self.material(material, has_uv)).collect(), primitive_slots)
+    }
+
+    fn material(&self, index: Option<usize>, has_uv: bool) -> ModelMaterial {
+        let Some(index) = index else { return ModelMaterial::default(); };
+        let root = self.document.as_json();
         let Some(source) = root.materials.get(index) else { return ModelMaterial::fallback("Invalid primitive material reference."); };
         let pbr = &source.pbr_metallic_roughness;
         let mut mat = ModelMaterial {

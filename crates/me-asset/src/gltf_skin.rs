@@ -19,6 +19,8 @@ mod animation;
 mod cache;
 mod material;
 pub use material::{ModelAlbedo, ModelMaterial};
+mod precompiled;
+pub use precompiled::PrecompiledGltfModel;
 #[cfg(feature = "gltf-import")]
 mod skeleton;
 #[cfg(all(test, feature = "gltf-import"))]
@@ -82,9 +84,52 @@ pub struct CookedGltfModel {
     // material even on a warm geometry cache hit, without archiving its pixels.
     #[rkyv(with = rkyv::with::Skip)]
     pub material: ModelMaterial,
+    #[rkyv(with = rkyv::with::Skip)]
+    pub materials: Vec<ModelMaterial>,
+    pub sections: Vec<GltfMaterialSection>,
     pub mesh: CookedMesh,
     pub skin: Option<Result<CookedSkin, SkinDiagnostic>>,
     pub warnings: Vec<SkinDiagnostic>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Archive, Serialize, Deserialize)]
+pub struct GltfMaterialSection {
+    pub first_index: u32,
+    pub index_count: u32,
+    pub material_slot: u32,
+}
+
+impl CookedGltfModel {
+    pub fn valid_material_sections(&self) -> bool {
+        if self.sections.is_empty() { return self.materials.is_empty(); }
+        let mut end = 0;
+        for section in &self.sections {
+            if section.first_index != end || section.index_count == 0 || !section.index_count.is_multiple_of(3)
+                || section.material_slot as usize >= self.materials.len() { return false; }
+            let Some(next) = end.checked_add(section.index_count) else { return false; };
+            end = next;
+        }
+        self.materials.len() > 1 && end as usize == self.mesh.indices.len()
+    }
+
+    #[cfg(feature = "gltf-import")]
+    fn set_materials(&mut self, mut materials: Vec<ModelMaterial>) {
+        if materials.len() <= 1 {
+            self.material = materials.pop().unwrap_or_default();
+        } else {
+            self.material = materials[0].clone();
+            self.materials = materials;
+        }
+    }
+
+    #[cfg(feature = "gltf-import")]
+    fn restore_materials(&mut self, source: &Source, skin_index: u32) -> bool {
+        let (materials, slots) = source.material_slots(skin_index);
+        if materials.len() > 1 && (self.sections.len() != slots.len()
+            || self.sections.iter().zip(slots).any(|(section, slot)| section.material_slot != slot)) { return false; }
+        self.set_materials(materials);
+        self.valid_material_sections()
+    }
 }
 
 #[derive(Clone, Debug, Archive, Serialize, Deserialize)]
@@ -186,49 +231,6 @@ impl SkinDiagnosticLocation {
     }
 }
 
-/// Self-contained precompiled glTF model payload for zero-`gltf` Web runtimes.
-#[derive(Clone, Debug, Archive, Serialize, Deserialize)]
-pub struct PrecompiledGltfModel {
-    pub model: CookedGltfModel,
-    pub albedo_bytes: Option<Vec<u8>>,
-}
-
-impl PrecompiledGltfModel {
-    pub fn encode_bin(&self) -> Result<Vec<u8>, AssetError> {
-        let payload = rkyv::to_bytes::<rkyv::rancor::Error>(self)
-            .map_err(|err| AssetError::CorruptCooked(err.to_string()))?;
-        let mut out = Vec::with_capacity(me_base::MEBIN_MAGIC.len() + payload.len());
-        out.extend_from_slice(me_base::MEBIN_MAGIC);
-        out.extend_from_slice(&payload);
-        Ok(out)
-    }
-
-    pub fn decode_bin(bytes: &[u8]) -> Result<CookedGltfModel, AssetError> {
-        let Some(payload) = bytes.strip_prefix(me_base::MEBIN_MAGIC) else {
-            return Err(AssetError::CorruptCooked("missing MEBIN01 header for precompiled model".into()));
-        };
-        let mut aligned = rkyv::util::AlignedVec::<16>::new();
-        let payload = if payload.as_ptr().align_offset(16) == 0 {
-            payload
-        } else {
-            aligned.extend_from_slice(payload);
-            aligned.as_slice()
-        };
-        let mut bundle: Self = rkyv::from_bytes::<Self, rkyv::rancor::Error>(payload)
-            .map_err(|err| AssetError::CorruptCooked(err.to_string()))?;
-        if !valid_mesh(&bundle.model.mesh) {
-            return Err(AssetError::CorruptCooked("invalid precompiled model geometry or bounds".into()));
-        }
-        if let Some(encoded) = bundle.albedo_bytes.take() {
-            match ModelAlbedo::from_encoded(encoded) {
-                Ok(albedo) => bundle.model.material.albedo = Some(albedo),
-                Err(error) => bundle.model.material.notes.push(format!("Base map unavailable: {error}. Using the base-color factor.")),
-            }
-        }
-        Ok(bundle.model)
-    }
-}
-
 /// Cook the given skin and its bound meshes. A static document uses skin index 0.
 /// Invalid skins still return the available static geometry in mesh bind space.
 #[cfg(feature = "gltf-import")]
@@ -277,7 +279,14 @@ struct Source {
 #[cfg(feature = "gltf-import")]
 pub(crate) fn static_albedo(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Option<Vec<u8>> {
     let source = Source { directory: None, document, buffers };
-    source.material(0).albedo?.into_validated_bytes()
+    let (mut materials, _) = source.material_slots(0);
+    if materials.len() != 1 { return None; }
+    materials.pop()?.albedo?.into_validated_bytes()
+}
+
+#[cfg(feature = "gltf-import")]
+pub(crate) fn cook_static_model(document: gltf::Document, buffers: Vec<gltf::buffer::Data>) -> Result<CookedGltfModel, AssetError> {
+    Source { directory: None, document, buffers }.cook(0)
 }
 
 #[cfg(feature = "gltf-import")]
@@ -354,7 +363,11 @@ impl Source {
             self.validate_geometry(*mesh_index, primitive)?;
         }
         let mut spans = Vec::with_capacity(primitives.len());
-        let mesh = cook_gltf_geometry(meshes(), &self.buffers, |first, count| spans.push((first, count)));
+        let mut index_spans = Vec::with_capacity(primitives.len());
+        let mesh = cook_gltf_geometry(meshes(), &self.buffers, |vertices, indices| {
+            spans.push((vertices.start, vertices.len()));
+            index_spans.push(indices);
+        });
         if !valid_mesh(&mesh) {
             return Err(AssetError::Gltf("invalid static glTF geometry or bounds".into()));
         }
@@ -371,7 +384,24 @@ impl Source {
         } else {
             Some(self.cook_skin(location, &primitives, &spans, &mut warnings))
         };
-        Ok(CookedGltfModel { material: self.material(skin_index), mesh, skin, warnings })
+        let (materials, slots) = self.material_slots(skin_index);
+        let mut sections = Vec::new();
+        if materials.len() > 1 {
+            if primitives.iter().any(|(mesh, primitive)| json.meshes[*mesh].primitives[primitive.index()].mode
+                != gltf::json::validation::Checked::Valid(gltf::mesh::Mode::Triangles)) {
+                return Err(AssetError::Gltf("glTF material sections must use triangle primitives".into()));
+            }
+            if mesh.indices.len() > u32::MAX as usize || slots.len() != index_spans.len() {
+                return Err(AssetError::Gltf("invalid glTF material index ranges".into()));
+            }
+            sections.extend(index_spans.into_iter().zip(slots).map(|(indices, material_slot)| GltfMaterialSection {
+                first_index: indices.start as u32, index_count: indices.len() as u32, material_slot,
+            }));
+        }
+        let mut model = CookedGltfModel { material: ModelMaterial::default(), materials: Vec::new(), sections, mesh, skin, warnings };
+        model.set_materials(materials);
+        if !model.valid_material_sections() { return Err(AssetError::Gltf("invalid glTF material index ranges".into())); }
+        Ok(model)
     }
 
     fn cook_skin(

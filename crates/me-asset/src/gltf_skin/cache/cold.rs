@@ -63,7 +63,7 @@ impl StaticModelCache {
             if !valid_mesh(&model.mesh) { return Err(corrupt("glTF cache contains invalid geometry")); }
             Ok(model)
         }).ok()?;
-        model.material = source.material(0);
+        if !model.restore_materials(&source, 0) { return None; }
         Some(PreparedStaticModel { path: path.to_owned(), source_hash: blake3::hash(&bytes), model })
     }
 }
