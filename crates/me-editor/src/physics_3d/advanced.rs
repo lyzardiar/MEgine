@@ -130,7 +130,7 @@ pub(super) fn numbers(tree: &mut UiTree, form: &Form<'_>, parent: UiNodeId, pref
         if !allowed { make_readonly(tree, control); }
         if axes > 1 {
             let color = if allowed { [pk::AXIS_X, pk::AXIS_Y, pk::AXIS_Z, pk::MUTED][axis] } else { pk::MUTED };
-            let axis_label = kit::text(tree, format!("{id}::axis"), suffix, 10.5, color, FontKind::SansSemibold, Some(10.0));
+            let axis_label = kit::text(tree, format!("{id}::axis"), suffix, 10.5, color, FontKind::SansSemibold, None);
             tree.add_child(control, axis_label);
         }
         let value = if focused {

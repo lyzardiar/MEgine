@@ -149,3 +149,46 @@ fn physics_3d_advanced_native_controls_at_both_widths() {
         }
     }
 }
+
+#[test]
+fn physics_3d_compound_quaternion_axes_fit_at_both_widths() {
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::default();
+    let entity = spawn(&mut app, "Compound", BodyKind::Fixed, 0.0);
+    state.select_entity(Some(entity), &app);
+    state.focus_panel = FocusPanel::Inspector;
+    use_shape(&mut state, &mut app, "ColShape_Compound");
+    state.fold_rigidbody = true;
+
+    for (width, min_hit_width) in [(200.0, 150.0), (368.0, 74.0)] {
+        state.insp_scroll = 0.0;
+        let tree = layout_at(&app, &state, false, width);
+        let bounds = find_rect(&tree, "InspectorBody").unwrap();
+        let w = find_rect(&tree, "Input_P3Geometry_Rotation_0_W").unwrap();
+        state.insp_scroll = (w.y - bounds.y - bounds.height * 0.5).max(0.0);
+        let tree = layout_at(&app, &state, false, width);
+        let bounds = find_rect(&tree, "InspectorBody").unwrap();
+        let mut previous: Option<me_ui::UiRect> = None;
+        for (axis, expected) in [("X", "0"), ("Y", "0"), ("Z", "0"), ("W", "1")] {
+            let id = format!("Input_P3Geometry_Rotation_0_{axis}");
+            let field = visible_hit(&tree, bounds, &id, min_hit_width).unwrap();
+            if let Some(previous) = previous {
+                if width < 240.0 { assert!(previous.y + previous.height <= field.y + 0.01); }
+                else { assert!(previous.x + previous.width <= field.x + 0.01); }
+            }
+            previous = Some(field);
+
+            let mut right = field.x;
+            for (suffix, expected) in [("axis", axis), ("value", expected)] {
+                let name = format!("{id}::{suffix}");
+                let (_, label) = tree.iter().find(|(_, node)| node.name == name).unwrap();
+                let WidgetKind::Label { text, font_size } = &label.kind else { panic!("{name} is not a label") };
+                let rect = label.computed_rect;
+                assert_eq!(text, expected);
+                assert!(rect.width >= kit::measure(text, *font_size, label.style.font), "{name} clips at {width}px: {rect:?}");
+                assert!(rect.x + 0.01 >= right && rect.x + rect.width <= field.x + field.width + 0.01, "{name} overlaps at {width}px: {rect:?}");
+                right = rect.x + rect.width;
+            }
+        }
+    }
+}
