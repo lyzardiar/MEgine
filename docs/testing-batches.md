@@ -7907,12 +7907,16 @@ $out = 'tmp/docs-artifacts/testing-batches/particles-2d-subemitters/se03-step-bu
 - 本地回执为 `tmp/docs-artifacts/script-play-hot-reload/fixture-receipt.json`，SHA-256 为 `7cce20a497d597b9258ec749a8b19226b99223e7db994c544a74766031dddd64`，内含探针命令、二进制及输入指纹、退出码和日志路径。
 - 待 `task_e5d2b23a` 固定同源 Release 候选，通过正常固定步运行 HR-01～06，并与 `task_7b760de8` 对账暂停、失败反馈、DAP 重绑和 Stop 恢复。重点核验候选的原子发布、共享全局组门控、暂存动画重播拒绝、诊断合并，以及停在 F2 的 TS 调试栈有效性。[隔离操作与观察约定](../assets/script-play-hot-reload/README.md)
 
-## Hub 离线发行包生成（`task_c9229478`）
+## Hub 离线发行包生成（`task_c9229478`、`hub_32826711`）
+
+- Windows x64 一键发布工具 `f8e3e3ff` 和 [GitHub Actions 工作流](../.github/workflows/windows-release.yml) `8e3c4b02`。本机候选用引擎源码 `9396a72f`、Rust 1.100.1 MSVC，版本 `2.0.0-alpha.0`，四个程序的构建号均为 `win-x64-9396a72fc977`。运行 `npm run test:release` 通过 8/8，`npm run release:windows` 退出 0。错误版本标签和重复发布到已有目录均按预期退出 1。新候选可用 `-- --revision rc.2` 指定后缀。
+- 完整包和独立 Hub 解压后在隔离目录各建一个 3D 项目，SDK 声明存在，两个项目均由 Hub 启动无窗口 Editor 并收到 Ready。独立 Hub 首次导入为 Installed，两种安装路径重复导入均为 AlreadyInstalled。已安装的 CLI 导出 Windows 游戏，Player 字节匹配并完成 8 帧无窗口音频采集。核对三个归档的 9／4／10 个条目，工作流校验步骤对三个 ZIP 和 `release.json` 的 SHA-256 复算 4/4 通过。
+- [安装与发布入口](../README.md#windows-editor-and-hub-releases)。本机回执为 `tmp/docs-artifacts/hub_32826711/editor-hub-release/receipt.json`。工作流已做本地静态检查，未在 GitHub 托管机运行或创建发布草稿。本次限本机单构建无窗口路径，未复测前台操作、独立断网环境和下文 `task_43064184` 的双构建异常恢复矩阵。
 
 - `crates/me-project/examples/me-engine-package.rs`、`crates/me-project/Cargo.toml`、`Cargo.lock`。按 `docs/designs/native-hub-offline-engine-install.md` §1 读取已构建安装根的 `me-engine.ron`，无窗口核对 Editor、CLI 和声明的 Player。运行 `cargo run --locked -p me-project --example me-engine-package -- <安装根> <输出目录>/engine.me-engine.zip`。输出目录须存在且位于安装根之外，生成器以独占重命名发布 ZIP，成功时输出 RON 回执。
 - ZIP 依 UTF-8 路径字节序写入载荷，最后写根清单 `me-engine-package.ron`。`files` 条目字段为 `path`、`size`、`blake3`。复算 `payload_fingerprint` 时，将 ASCII `MENGINE-OFFLINE-PAYLOAD-V1` 与一个零字节、文件数（LE u32），以及按同序排列的各条目串接后求 BLAKE3。每条目的编码依次为 UTF-8 路径字节数（LE u32）、路径字节、解压字节数（LE u64）、32 字节二进制摘要。
 - `cargo build --locked --offline -p me-project --example me-engine-package --message-format=short` 退出 0。`crew-build -- python -B tmp/docs-artifacts/testing-batches/hub-offline-package/task_c9229478/smoke.py` 使用同版本两个无窗口角色夹具，4 个正例、12 个拒绝分支通过。独立复算 A／B 的 7／6 个文件，核对原样重打包逐字节一致、改压缩方式和条目顺序后载荷指纹一致，以及输入树保持不变。拒绝分支覆盖缺角色、构建／版本／平台／角色不符、超时、路径越界、Junction 和已有输出保护。`tmp/docs-artifacts/testing-batches/hub-offline-package/task_c9229478/run/report.json` SHA-256 `058576587a6644e7421facd487548fc9873cb352fab5116864936dd2ea12bd03`。
-- 待 `task_43064184` 固定同版本双 build ID 的真实 Release Editor／CLI／Player，生成 A／B 两包并以冻结 Hub 执行 HI-01～04。重点核对实际发行文件、两套角色版本报告、生成端与导入端的指纹一致性及重压缩幂等。证据目录为 `tmp/docs-artifacts/testing-batches/hub-offline-package/`。
+- 同版本双构建 A／B 的固定候选和 HI-01～07 分项结果见下文「Hub 离线安装固定 Release 验收（task_43064184）」。证据目录为 `tmp/docs-artifacts/testing-batches/hub-offline-package/`。
 
 ## Canvas 遮罩 Player 同帧失焦（`task_caf3f237`）
 
