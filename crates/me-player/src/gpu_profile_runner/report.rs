@@ -94,6 +94,7 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         };
         let mut frame = json!({ "frame_no": frame_no, "target": "Player", "session_epoch": row.map(|row| row.identity.session_epoch),
             "device_generation": row.map(|row| row.identity.device_generation), "cpu_frame_ms": micros(sample.frame) / 1000.0,
+            "cpu_pacing_wait_ms": micros(sample.pacing_wait) / 1000.0,
             "cpu_render_submit_ms": micros(sample.render_submit) / 1000.0, "profiler_cpu_overhead_us": sample.direct_us,
             "geometry": sample.geometry.map(|g| json!({
                 "mesh_draws": g.mesh_draws, "mesh_instances": g.mesh_instances, "mesh_triangles": g.mesh_triangles,

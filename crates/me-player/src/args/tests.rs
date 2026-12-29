@@ -257,6 +257,9 @@ fn gpu_profile_accepts_offscreen_frames_and_explicit_disable() {
     let options = parse(&["--gpu-profile-report", "live.json"]).unwrap().unwrap();
     assert!(options.is_headless() && !options.benchmark_overhead && !options.gpu_profile_sync);
     assert_eq!(options.frames, 180);
+    assert_eq!(options.gpu_profile_max_in_flight, None);
+    let bounded = parse(&["--gpu-profile-report", "bounded.json", "--gpu-profile-max-in-flight", "3"]).unwrap().unwrap();
+    assert_eq!(bounded.gpu_profile_max_in_flight, Some(3));
     let sync = parse(&["--gpu-profile-report", "paced.json", "--gpu-profile-sync", "--frames", "12"]).unwrap().unwrap();
     assert!(sync.is_headless() && sync.gpu_profile_sync && sync.frames == 12);
     let options = parse(&["--gpu-profile-report", "disabled.json", "--nographics", "--no-gpu-timestamps", "--frames", "3"]).unwrap().unwrap();
@@ -271,6 +274,11 @@ fn gpu_profile_rejects_ambiguous_or_empty_measurements() {
     for (args, expected) in [
         (&["--benchmark-overhead"][..], "requires --gpu-profile-report"),
         (&["--gpu-profile-sync"][..], "requires --gpu-profile-report"),
+        (&["--gpu-profile-max-in-flight", "2"][..], "requires --gpu-profile-report"),
+        (&["--gpu-profile-report", "test.json", "--gpu-profile-max-in-flight", "0"][..], "positive integer"),
+        (&["--gpu-profile-report", "test.json", "--gpu-profile-max-in-flight", "4294967295"][..], "history capacity"),
+        (&["--gpu-profile-report", "test.json", "--gpu-profile-max-in-flight", "2", "--gpu-profile-sync"][..], "without --gpu-profile-sync"),
+        (&["--gpu-profile-report", "test.json", "--gpu-profile-max-in-flight", "2", "--benchmark-overhead"][..], "without --gpu-profile-sync"),
         (&["--gpu-profile-report", "paced.json", "--benchmark-overhead", "--gpu-profile-sync"][..], "without --benchmark-overhead"),
         (&["--gpu-profile-report", ""][..], "requires a JSON output path"),
         (&["--gpu-profile-report", "live.json", "--frames", "0"][..], "requires at least one frame"),

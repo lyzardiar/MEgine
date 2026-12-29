@@ -1,6 +1,6 @@
 //! Exclusive CPU timings for an opt-in render on the current thread.
 
-use me_gpu::wgpu::{CommandEncoder, Queue};
+use me_gpu::wgpu::{CommandEncoder, Queue, SubmissionIndex};
 use std::{cell::RefCell, marker::PhantomData, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -76,6 +76,7 @@ struct Active {
     phase: Phase,
     since: Instant,
     timings: Timings,
+    last_submission: Option<SubmissionIndex>,
 }
 
 impl Active {
@@ -92,18 +93,24 @@ thread_local! {
 
 /// Capture exclusive wall time inside the render closure, including CPU waits.
 pub fn capture<T>(render: impl FnOnce() -> T) -> (T, Timings) {
+    let (result, timings, _) = capture_with_submission(render);
+    (result, timings)
+}
+
+/// Return the last 2D or URP submission for single-queue offscreen pacing, without an extra submit.
+pub fn capture_with_submission<T>(render: impl FnOnce() -> T) -> (T, Timings, Option<SubmissionIndex>) {
     struct Restore(Option<Active>);
     impl Drop for Restore {
         fn drop(&mut self) { ACTIVE.with(|slot| { slot.replace(self.0.take()); }); }
     }
-    let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(Active { phase: Phase::Other, since: Instant::now(), timings: Timings::default() }))));
+    let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(Active { phase: Phase::Other, since: Instant::now(), timings: Timings::default(), last_submission: None }))));
     let result = render();
-    let timings = ACTIVE.with_borrow_mut(|slot| {
+    let (timings, last_submission) = ACTIVE.with_borrow_mut(|slot| {
         let active = slot.as_mut().expect("render CPU capture is active");
         active.switch(Phase::Other, Instant::now());
-        active.timings
+        (active.timings, active.last_submission.take())
     });
-    (result, timings)
+    (result, timings, last_submission)
 }
 
 pub struct Scope(Option<Phase>, PhantomData<*const ()>);
@@ -165,8 +172,13 @@ pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submiss
     let finish = finish.enter();
     let commands = encoder.finish();
     drop(finish);
-    let _submit = submit.enter();
-    me_gpu::submit_render_commands(queue, Some(commands));
+    let submit_scope = submit.enter();
+    let index = me_gpu::submit_render_commands(queue, Some(commands));
+    if submit_scope.is_active() {
+        ACTIVE.with_borrow_mut(|slot| {
+            if let Some(active) = slot { active.last_submission = Some(index); }
+        });
+    }
 }
 
 #[cfg(test)]
@@ -176,7 +188,7 @@ mod tests {
     #[test]
     fn nested_phases_are_exclusive_and_restore_prior_phase() {
         let start = Instant::now();
-        let mut active = Active { phase: Phase::Other, since: start, timings: Timings::default() };
+        let mut active = Active { phase: Phase::Other, since: start, timings: Timings::default(), last_submission: None };
         let at = |ms| start + Duration::from_millis(ms);
         active.switch(Phase::Composition, at(1));
         active.switch(Phase::UrpEncode, at(3));
@@ -202,7 +214,7 @@ mod tests {
     #[test]
     fn details_preserve_parent_phase_totals() {
         let start = Instant::now();
-        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default() };
+        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default(), last_submission: None };
         for (ms, phase) in [
             (1, Phase::PresentationAssetSync), (3, Phase::PresentationParticles), (6, Phase::UrpEncode),
             (7, Phase::UrpForwardPsoCreate), (9, Phase::UrpEncode), (10, Phase::UrpEncoderFinish),
