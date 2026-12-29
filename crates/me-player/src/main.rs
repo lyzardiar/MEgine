@@ -737,11 +737,17 @@ fn run(process_started: Instant) -> me_project::Result<()> {
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
     let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
-    let mut profile = StartupProfile::start(&options, process_started);
+    let mut profile = match StartupProfile::start(&options, process_started) {
+        Ok(profile) => profile,
+        Err(error) => return publish_failure(&mut reporter, ProjectError::new("InvalidArgument", error)),
+    };
     profile.mark("arguments");
     let PlayerStartup { mut app, project, scene, legacy, script_entry, canvas_project } = match prepare_player_startup_profiled(&options, &mut reporter, overrides_dir, options.is_headless(), &mut profile) {
         Ok(prepared) => prepared,
-        Err(err) => return publish_failure(&mut reporter, err),
+        Err(err) => {
+            drop(profile);
+            return publish_failure(&mut reporter, err);
+        }
     };
     if let Some(output) = &options.audio_capture {
         let trace = options.audio_capture_actions.as_deref().zip(options.audio_capture_report.as_deref());
@@ -885,6 +891,7 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
     profile.mark("activity_lock");
     me_project::creator_scripts::compile_development_player(&project)?;
     profile.mark("script_compile");
+    profile.launch(options.no_gpu_timestamps);
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
         else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
         else { load_app_scene_profiled(new_player_app(headless), &project, scene.as_deref(), profile) };

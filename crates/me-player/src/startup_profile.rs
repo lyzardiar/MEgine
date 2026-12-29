@@ -3,7 +3,24 @@ use crate::args::Options;
 use me_gpu::{GpuDevice, GpuDeviceConfig};
 use serde::Serialize;
 use serde_json::{Value, json};
-use std::{sync::Arc, time::Instant};
+use std::{ffi::OsStr, sync::Arc, thread::{self, JoinHandle}, time::Instant};
+
+const STARTUP_MODE: &str = "MENGINE_GPU_PROFILE_STARTUP";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode { Serial, Device }
+
+impl Mode {
+    fn parse(value: Option<&OsStr>) -> Result<Self, String> {
+        match value {
+            None => Ok(Self::Serial),
+            Some(v) if v == "serial" => Ok(Self::Serial),
+            Some(v) if v == "device" => Ok(Self::Device),
+            _ => Err(format!("{STARTUP_MODE} expects serial or device")),
+        }
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct StartupProfile(Option<Timeline>);
@@ -11,8 +28,50 @@ pub(crate) struct StartupProfile(Option<Timeline>);
 struct Timeline {
     origin: Instant,
     last: Instant,
+    mode: Mode,
+    requested: bool,
+    device: Option<Job<Result<PreparedDevice, String>>>,
+    fallbacks: Vec<&'static str>,
     stages: Vec<Stage>,
     device_stages: Vec<Stage>,
+}
+
+// Dropping a JoinHandle detaches the thread. Drain it on early exits before releasing the project.
+struct Job<T>(Option<JoinHandle<(Stage, T)>>);
+
+impl<T: Send + 'static> Job<T> {
+    fn spawn(origin: Instant, lane: &'static str, name: &'static str, work: impl FnOnce() -> T + Send + 'static) -> std::io::Result<Self> {
+        thread::Builder::new().name(format!("player-{lane}")).spawn(move || {
+            let start = Instant::now();
+            let value = work();
+            (Stage::new(name, lane, origin, start, Instant::now()), value)
+        }).map(|handle| Self(Some(handle)))
+    }
+
+    fn join(mut self) -> thread::Result<(Stage, T)> { self.0.take().unwrap().join() }
+}
+
+impl<T> Drop for Job<T> {
+    fn drop(&mut self) {
+        if let Some(handle) = self.0.take() { let _ = handle.join(); }
+    }
+}
+
+struct PreparedDevice {
+    gpu: Arc<GpuDevice>,
+    stages: Vec<Stage>,
+}
+
+fn prepare_device(origin: Instant, lane: &'static str, disable_timestamp_query: bool) -> Result<PreparedDevice, String> {
+    let config = GpuDeviceConfig { disable_timestamp_query, ..Default::default() };
+    let mut stages = Vec::with_capacity(4);
+    let mut last = Instant::now();
+    let gpu = GpuDevice::new_headless_profiled(config, |name| {
+        let now = Instant::now();
+        stages.push(Stage::new(name, lane, origin, last, now));
+        last = now;
+    }).map_err(|error| format!("initialize GPU profiler device: {error}"))?;
+    Ok(PreparedDevice { gpu, stages })
 }
 
 #[derive(Serialize)]
@@ -32,6 +91,17 @@ impl Stage {
 }
 
 impl Timeline {
+    fn worker_or_fallback<T>(&mut self, lane: &'static str, job: std::io::Result<Job<T>>) -> Option<Job<T>> {
+        match job {
+            Ok(job) => Some(job),
+            Err(error) => {
+                tracing::warn!(%error, lane, "Startup worker unavailable, preparing synchronously");
+                self.fallbacks.push(lane);
+                None
+            }
+        }
+    }
+
     fn mark_at(&mut self, name: &'static str, at: Instant) {
         self.stages.push(Stage::new(name, "main", self.origin, self.last, at));
         self.last = at;
@@ -39,26 +109,44 @@ impl Timeline {
 }
 
 impl StartupProfile {
-    pub(crate) fn start(options: &Options, origin: Instant) -> Self {
-        if options.gpu_profile_report.is_none() || options.benchmark_overhead { return Self::default(); }
-        Self(Some(Timeline { origin, last: origin, stages: Vec::with_capacity(32), device_stages: Vec::new() }))
+    pub(crate) fn start(options: &Options, origin: Instant) -> Result<Self, String> {
+        if options.gpu_profile_report.is_none() || options.benchmark_overhead { return Ok(Self::default()); }
+        let requested = std::env::var_os(STARTUP_MODE);
+        let mode = Mode::parse(requested.as_deref())?;
+        Ok(Self(Some(Timeline { origin, last: origin, mode, requested: requested.is_some(), device: None,
+            fallbacks: Vec::new(), stages: Vec::with_capacity(32), device_stages: Vec::new() })))
     }
+
+    pub(crate) fn requested(&self) -> bool { self.0.as_ref().is_some_and(|trace| trace.requested) }
 
     pub(crate) fn mark(&mut self, name: &'static str) {
         if let Some(trace) = &mut self.0 { trace.mark_at(name, Instant::now()); }
     }
 
+    pub(crate) fn launch(&mut self, disable_timestamp_query: bool) {
+        let Some(trace) = &mut self.0 else { return };
+        let origin = trace.origin;
+        if trace.mode == Mode::Device {
+            let job = Job::spawn(origin, "device", "device_init", move || prepare_device(origin, "device", disable_timestamp_query));
+            trace.device = trace.worker_or_fallback("device", job);
+        }
+        self.mark("worker_launch");
+    }
+
     pub(crate) fn device(&mut self, disable_timestamp_query: bool) -> Result<Arc<GpuDevice>, String> {
         let trace = self.0.as_mut().expect("continuous GPU report");
-        let config = GpuDeviceConfig { disable_timestamp_query, ..Default::default() };
-        let mut last = trace.last;
-        let gpu = GpuDevice::new_headless_profiled(config, |name| {
-            let now = Instant::now();
-            trace.device_stages.push(Stage::new(name, "main", trace.origin, last, now));
-            last = now;
-        }).map_err(|error| format!("initialize GPU profiler device: {error}"))?;
-        self.mark("device_init");
-        Ok(gpu)
+        let prepared = if let Some(job) = trace.device.take() {
+            let (stage, result) = job.join().map_err(|_| "GPU initialization worker panicked")?;
+            trace.mark_at("device_wait", Instant::now());
+            trace.stages.push(stage);
+            result?
+        } else {
+            let result = prepare_device(trace.origin, "main", disable_timestamp_query)?;
+            trace.mark_at("device_init", Instant::now());
+            result
+        };
+        trace.device_stages = prepared.stages;
+        Ok(prepared.gpu)
     }
 
     // Serialize after the final fence. Don't charge JSON construction to startup or the frame loop.
@@ -67,7 +155,7 @@ impl StartupProfile {
         trace.mark_at("profile_setup", loop_start);
         report["process_entry_to_gpu_complete_ms"] = json!(ms(trace.origin, completed));
         report["startup"] = json!({
-            "schema_version": 1, "mode": "serial", "before_loop_ms": ms(trace.origin, loop_start),
+            "schema_version": 1, "mode": trace.mode, "fallbacks": trace.fallbacks, "before_loop_ms": ms(trace.origin, loop_start),
             "stages": trace.stages, "device_stages": trace.device_stages,
         });
     }
@@ -78,15 +166,66 @@ mod tests {
     use super::*;
     use std::time::Duration;
 
+    fn profile() -> StartupProfile {
+        let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
+        options.gpu_profile_report = Some("report.json".into());
+        StartupProfile::start(&options, Instant::now()).unwrap()
+    }
+
+    #[test]
+    fn startup_mode_rejects_typos_and_defaults_to_serial() {
+        assert_eq!(Mode::parse(None), Ok(Mode::Serial));
+        assert_eq!(Mode::parse(Some(OsStr::new("device"))), Ok(Mode::Device));
+        assert!(Mode::parse(Some(OsStr::new("devices"))).is_err());
+    }
+
+    #[test]
+    fn unavailable_worker_falls_back_and_reports_the_lane() {
+        let mut profile = profile();
+        let trace = profile.0.as_mut().unwrap();
+        trace.device = trace.worker_or_fallback("device", Err(std::io::Error::other("thread unavailable")));
+        assert!(trace.device.is_none());
+        assert_eq!(trace.fallbacks, ["device"]);
+    }
+
+    #[test]
+    fn worker_error_and_panic_are_not_retried_on_another_device() {
+        for panic in [false, true] {
+            let mut profile = profile();
+            let trace = profile.0.as_mut().unwrap();
+            trace.device = Some(Job::spawn(trace.origin, "device", "device_init", move || {
+                assert!(!panic, "simulated driver panic");
+                Err("unavailable".to_owned())
+            }).unwrap());
+            let error = profile.device(true).err().unwrap();
+            assert_eq!(error, if panic { "GPU initialization worker panicked" } else { "unavailable" });
+            assert!(profile.0.unwrap().device.is_none());
+        }
+    }
+
+    #[test]
+    fn early_scene_failure_drains_worker_before_releasing_activity() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut profile = profile();
+        let trace = profile.0.as_mut().unwrap();
+        trace.device = Some(Job::spawn(trace.origin, "device", "device_init", move || {
+            tx.send(()).unwrap();
+            Err("secondary error".into())
+        }).unwrap());
+        drop(profile);
+        rx.try_recv().unwrap();
+        assert!(matches!(rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Disconnected)));
+    }
+
     #[test]
     fn only_continuous_gpu_reports_collect_startup() {
         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
         let origin = Instant::now();
-        assert!(StartupProfile::start(&options, origin).0.is_none());
+        assert!(StartupProfile::start(&options, origin).unwrap().0.is_none());
         options.gpu_profile_report = Some("report.json".into());
-        assert!(StartupProfile::start(&options, origin).0.is_some());
+        assert!(StartupProfile::start(&options, origin).unwrap().0.is_some());
         options.benchmark_overhead = true;
-        assert!(StartupProfile::start(&options, origin).0.is_none());
+        assert!(StartupProfile::start(&options, origin).unwrap().0.is_none());
     }
 
     #[test]
@@ -94,7 +233,7 @@ mod tests {
         let mut options = Options::parse(std::iter::empty()).unwrap().unwrap();
         options.gpu_profile_report = Some("report.json".into());
         let origin = Instant::now();
-        let mut profile = StartupProfile::start(&options, origin);
+        let mut profile = StartupProfile::start(&options, origin).unwrap();
         let at = |us| origin + Duration::from_micros(us);
         profile.0.as_mut().unwrap().mark_at("arguments", at(500));
         profile.0.as_mut().unwrap().mark_at("project", at(1750));

@@ -43,7 +43,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         Some("begin") => Some(FinishTraceMode::Begin),
         _ => None,
     };
-    let trace_queue = pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
+    let trace_queue = startup.requested() || pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
     let mut queue_trace = if trace_queue {
         Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
     } else { None };
