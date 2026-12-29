@@ -14,11 +14,11 @@
 | TS 原生加载 | 组件版复用 Windows Release Player，无窗口运行 8 帧，加载全部 18 个模块。Player 缓存与 Node 去除类型后的脚本忽略空白后逐行一致。在 Node 中仅用 Player 缓存回放同一组测试，29/29 通过。Player 和回放退出码均为 0。当前引擎可能把前缀 `!!` 误读为非空断言，Demo 使用显式布尔判断。 | `../tps-components/native/run-GkDMKj/receipt.json`、`../tps-components/native/run-GkDMKj/cache-replay.stdout.log` |
 | 桌面输入和传输 | `me-script` 6/6、`me-platform` 1/1、`me-player` 1/1。覆盖锁定期间的鼠标相对位移、按钮和失焦、回环收发、满房、异常帧和 QuickJS 解析连接编号后回传。 | `build/script-peer-fix.stdout.log`、`build/platform-input-test.stdout.log`、`build/player-peer-fix.stdout.log` |
 | Windows 四开 | 调整切窗回锁位置前的 Release 版在同一台机器上启动 4 个进程，房主与第 4 位玩家均显示同一份 4/4 名单，3 条 TCP 回环连接已建立。 | `build/four-live-tcp.json`、`build/four-live-host-frames/frame-0003.png`、`build/four-live-client3-frames/frame-0002.png` |
-| Windows 发布包 | TS 迁移版复用启用 `lan` 的 x64 Release Player。ZIP 解压后 1,409 个文件与交付目录逐个哈希一致，589 份模型均带元数据。包内包含 5 份 `.ts` 与对应 `.ts.meta`，不含手写 JS、SDK 声明或开发工具。新旧包 1,397 个文件相同，只有脚本、元数据和两份场景文件变化。 | `../tps-ts/native/candidate-v2-integrity.json`、`../tps-ts/archive-diff.json` |
+| Windows 发布包 | 在主仓 `cac88484` 执行 `node demos/godot-tps-demo/build-arena.mjs --out dist/TPSArena-Components`，复用启用 LAN 的 x64 Release Player。ZIP 解压后 1,435 个文件与交付目录逐个哈希一致，18 个脚本及元数据与源码一致。与 TS 迁移版相比，全部变更均在 `assets/Scripts/`。从包外空目录启动解压后的 EXE，未指定项目路径，自动定位场景并无窗口运行 8 帧，加载全部 18 个模块。打包和启动退出码均为 0。 | `../tps-components-win/receipt.json`、`../tps-components-win/archive-diff.json` |
 | Windows 双开 | 从 TS 迁移版 ZIP 解压目录启动两个进程。双方通过 `127.0.0.1:39841` 连接，完成 1 分钟对局。客机左键开火，双方排名一致，客机 1 杀 0 死、房主 0 杀 1 死。两个进程均正常退出。 | `../tps-ts/native/retest/` 下的 `room-tcp.json`、`room-exits.json`、`client-frames/frame-0008.png`、`host-frames/frame-0005.png` |
 | 解压版单机和鼠标 | TS 迁移版实测开局可见同款换色机器人，右键精瞄正常，单独左右移动鼠标可改变准星指向。原版已测失焦释放、恢复焦点后锁定到客户区中心，以及 149 个新增 Canvas 节点的菜单、输入、排名和再战。 | `../tps-ts/native/retest/robot-turn.log`、`robot-turn-frames/frame-0002.png` 至 `frame-0004.png`、`final-solo-frames/frame-0004.png`。原版见 `build/final-pointer.json`、`check-hud-release.log` |
 
-组件版尚未重新打包，Windows 前台操作、双开对战和编辑器 Play 待批次验证。跨物理机局域网、防火墙和多网卡环境、原生四人完整对局仍待测。40 杀与 3、5、10 分钟结算已通过脚本模拟。
+组件版的 Windows 前台操作、双开对战和编辑器 Play 待批次验证。跨物理机局域网、防火墙和多网卡环境、原生四人完整对局仍待测。40 杀与 3、5、10 分钟结算已通过脚本模拟。
 
 <a id="editor-code-chat"></a>
 
