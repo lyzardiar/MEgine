@@ -204,8 +204,7 @@ def release(args):
         if args.sign:
             # Freeze signed bytes before the engine package fingerprints the installation.
             signing("SignPrograms", install)
-            certificate = stage / "MEngine-CodeSigning.cer"
-            shutil.copyfile(ROOT / "releases/windows" / certificate.name, certificate)
+            certificate = ROOT / "releases/windows/MEngine-CodeSigning.cer"
         engine_zip = stage / f"MEngine-Editor-{key}.me-engine.zip"
         hub_zip = stage / f"MEngine-Hub-{key}.zip"
         full_zip = stage / f"MEngine-{key}.zip"

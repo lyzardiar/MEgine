@@ -123,7 +123,7 @@ if ((Split-Path $root -Leaf) -cmatch '^mengine-v(.+)$' -and !$keyName.StartsWith
 Write-Output "SHA256SUMS.txt verified against MEngine certificate $pin"
 if ($Action -eq 'VerifyManifest') { return }
 $index = Get-Content -LiteralPath "$root/release.json" -Raw -Encoding utf8 | ConvertFrom-Json
-if ($index.signing.certificate_sha256 -ne $pin -or (Get-FileHash -LiteralPath "$root/MEngine-CodeSigning.cer").Hash -ne $pin) {
+if ($index.signing.certificate_sha256 -ne $pin) {
     throw 'Release certificate mismatch.'
 }
-Write-Output 'Verified three archives, release.json and the public certificate.'
+Write-Output 'Verified three archives and release.json against the repository certificate.'

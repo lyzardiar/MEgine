@@ -98,6 +98,32 @@ class ReleaseFilesTest(unittest.TestCase):
         self.assertEqual(sign.call_args.args[0], "SignPrograms")
         self.assertFalse((self.root / "dist/releases" / KEY).exists())
 
+    def test_signed_release_only_stages_six_downloads(self):
+        self.mock_build()
+        self.args.sign = True
+        cert = self.root / "releases/windows/MEngine-CodeSigning.cer"
+        cert.parent.mkdir(parents=True)
+        cert.write_bytes(b"public certificate")
+
+        def assemble(binaries, dll, install, version, build_id, work):
+            install.mkdir()
+            for name in publisher.HUB_FILES:
+                (install / name).touch()
+            (install.parent / f"MEngine-Editor-{KEY}.me-engine.zip").touch()
+
+        def sign(action, folder):
+            if action == "SignManifest":
+                (folder / "SHA256SUMS.txt.p7s").touch()
+
+        self.enterContext(patch.object(publisher, "assemble", side_effect=assemble))
+        self.enterContext(patch.object(publisher, "signing", side_effect=sign))
+        self.enterContext(patch.object(publisher, "check_hub", return_value=(None, None)))
+        self.enterContext(patch.object(publisher, "check_player"))
+        publisher.release(self.args)
+        downloads = {p.name for p in (self.root / "dist/releases" / KEY).iterdir() if p.is_file()}
+        self.assertEqual(downloads, {f"MEngine-{KEY}.zip", f"MEngine-Hub-{KEY}.zip", f"MEngine-Editor-{KEY}.me-engine.zip",
+                                     "release.json", "SHA256SUMS.txt", "SHA256SUMS.txt.p7s"})
+
     def test_archive_and_checksum_scope(self):
         install = self.root / "Test Install"
         install.mkdir()
