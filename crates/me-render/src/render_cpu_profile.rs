@@ -1,8 +1,8 @@
 //! Exclusive CPU timings for an opt-in render on the current thread.
 
-use me_gpu::wgpu::{CommandEncoder, Device, PollType, Queue, SubmissionIndex};
+use me_gpu::wgpu::{CommandEncoder, CommandEncoderDescriptor, Device, PollType, Queue, SubmissionIndex};
 #[cfg(not(target_arch = "wasm32"))]
-use me_gpu::wgpu::wgc::{finish_trace, readback_trace::readback_trace_time_ns};
+use me_gpu::wgpu::wgc::{encoder_pool, finish_trace, readback_trace::readback_trace_time_ns};
 #[cfg(not(target_arch = "wasm32"))]
 pub use me_gpu::wgpu::wgc::finish_trace::Mode as FinishTraceMode;
 use std::{cell::RefCell, marker::PhantomData, time::{Duration, Instant}};
@@ -76,6 +76,30 @@ pub struct Timings {
     pub forward_prewarm_failures: u32,
     #[cfg(not(target_arch = "wasm32"))]
     pub finish_trace: Option<Box<FinishTrace>>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub vk_pool_reuse: Option<Box<VkPoolReuse>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Default)]
+pub struct VkPoolReuse {
+    pub urp: encoder_pool::Sample,
+    pub render_2d: encoder_pool::Sample,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl VkPoolReuse {
+    fn record(&mut self, submission: Submission, sample: encoder_pool::Sample) {
+        if sample.calls == 0 { return; }
+        let total = match submission { Submission::Urp => &mut self.urp, Submission::Render2d => &mut self.render_2d };
+        total.calls += sample.calls;
+        total.hits += sample.hits;
+        total.empty += sample.empty;
+        total.larger_available += sample.larger_available;
+        total.smaller_available += sample.smaller_available;
+        total.chosen_free = sample.chosen_free;
+        total.lifo_free = sample.lifo_free;
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -140,6 +164,9 @@ pub struct CaptureOptions {
     pub prewarm_visible_forward: bool,
     /// For an already enabled first-frame worker, wait at the Forward node instead of graph compilation.
     pub join_at_forward: bool,
+    /// None keeps the normal allocator. Some(false) observes LIFO, Some(true) enables selection.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub vk_pool_reuse: Option<bool>,
 }
 
 struct Active {
@@ -192,6 +219,21 @@ pub struct Scope(Option<Phase>, PhantomData<*const ()>);
 
 impl Scope {
     pub(crate) fn is_active(&self) -> bool { self.0.is_some() }
+
+    pub(crate) fn create_encoder(&self, device: &Device, label: Option<&str>, submission: Submission) -> CommandEncoder {
+        let create = || device.create_command_encoder(&CommandEncoderDescriptor { label });
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.is_active() && let Some(enabled) = ACTIVE.with_borrow(|slot| slot.as_ref()?.options.vk_pool_reuse) {
+            let (encoder, sample) = encoder_pool::capture(matches!(submission, Submission::Urp), enabled, create);
+            ACTIVE.with_borrow_mut(|slot| {
+                if let Some(active) = slot { active.timings.vk_pool_reuse.get_or_insert_with(Box::default).record(submission, sample); }
+            });
+            return encoder;
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = submission;
+        create()
+    }
 
     #[must_use]
     pub fn enter_detail(&self, phase: Phase) -> Scope {
@@ -346,6 +388,22 @@ fn classify_finish_pass(label: Option<&str>) -> finish_trace::Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pool_reuse_keeps_submission_totals_and_last_capacity_separate() {
+        use encoder_pool::Sample;
+        assert!(CaptureOptions::default().vk_pool_reuse.is_none());
+        assert!(capture(|| {}).1.vk_pool_reuse.is_none());
+        let mut trace = VkPoolReuse::default();
+        trace.record(Submission::Urp, Sample { calls: 1, empty: 1, ..Default::default() });
+        trace.record(Submission::Render2d, Sample { calls: 1, smaller_available: 1, chosen_free: 6, lifo_free: 7, hits: 1, ..Default::default() });
+        trace.record(Submission::Urp, Sample { calls: 1, larger_available: 1, chosen_free: 9, lifo_free: 4, hits: 1, ..Default::default() });
+        trace.record(Submission::Urp, Sample::default());
+        let (u, d) = (trace.urp, trace.render_2d);
+        assert_eq!((u.calls, u.hits, u.empty, u.larger_available, u.smaller_available, u.chosen_free, u.lifo_free), (2, 1, 1, 1, 0, 9, 4));
+        assert_eq!((d.calls, d.hits, d.empty, d.larger_available, d.smaller_available, d.chosen_free, d.lifo_free), (1, 1, 0, 0, 1, 6, 7));
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

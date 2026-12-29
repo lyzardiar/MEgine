@@ -1154,6 +1154,11 @@ impl Drop for CommandEncoder {
 }
 
 impl CommandEncoder {
+    #[doc(hidden)]
+    pub fn free_command_buffer_count(&self) -> usize {
+        self.free.len()
+    }
+
     /// # Safety
     ///
     /// - The command buffer handle must not be manually destroyed

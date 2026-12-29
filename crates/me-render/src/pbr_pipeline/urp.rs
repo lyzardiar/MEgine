@@ -830,9 +830,7 @@ impl SceneRenderer {
         let encode = Phase::UrpEncode.enter();
         if encode.is_active() { render_cpu_profile::poll_before_urp_encode(&self.gpu.device); }
         const ENCODER_LABEL: &str = "me-render-frame-encoder";
-        let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-            label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
-        });
+        let mut encoder = encode.create_encoder(&self.gpu.device, self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)), render_cpu_profile::Submission::Urp);
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
         let allocations_before = encode.is_active().then(|| self.pool.probe_allocations());
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);

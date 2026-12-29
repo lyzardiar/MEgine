@@ -35,6 +35,14 @@ impl CommandAllocator {
         queue: &dyn hal::DynQueue,
     ) -> Result<Box<dyn hal::DynCommandEncoder>, hal::DeviceError> {
         let mut free_encoders = self.free_encoders.lock();
+        #[cfg(all(vulkan, feature = "std", not(target_arch = "wasm32")))]
+        if let Some(index) = crate::encoder_pool::select(
+            &free_encoders,
+            || device.as_any().is::<hal::vulkan::Device>(),
+            |encoder| encoder.as_any().downcast_ref::<hal::vulkan::CommandEncoder>().map_or(0, hal::vulkan::CommandEncoder::free_command_buffer_count),
+        ) {
+            return Ok(free_encoders.swap_remove(index));
+        }
         match free_encoders.pop() {
             Some(encoder) => Ok(encoder),
             None => unsafe {

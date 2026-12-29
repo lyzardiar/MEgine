@@ -117,6 +117,9 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             phases.insert("urp_forward_pso_creations".into(), json!(timings.urp_forward_pso_creations));
             phases.insert("urp_transient_texture_allocations".into(), json!(timings.urp_transient_texture_allocations));
             frame["cpu_render_phases"] = Value::Object(phases);
+            if let (Some(enabled), Some(trace)) = (run.cpu_capture_options.vk_pool_reuse, timings.vk_pool_reuse.as_deref()) {
+                frame["vk_pool_reuse"] = json!({ "enabled": enabled, "urp": pool_sample(trace.urp), "render_2d": pool_sample(trace.render_2d) });
+            }
             if timings.forward_prewarm_workers != 0 || timings.forward_prewarm_failures != 0 {
                 frame["forward_prewarm"] = json!({ "mode": if run.cpu_capture_options.join_at_forward { "late" } else { "early" },
                     "workers": timings.forward_prewarm_workers, "creations": timings.forward_prewarm_creations,
@@ -139,6 +142,17 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         "window": { "valid_count": window.valid_count, "ready_count": window.ready_count, "dropped_count": window.dropped_count,
             "drop_rate_pct": window.drop_rate_pct, "min": window.min, "mean": window.mean, "p50": window.p50, "p95": window.p95, "max": window.max }
     })
+}
+
+fn pool_sample(sample: wgpu::wgc::encoder_pool::Sample) -> Value {
+    json!({ "calls": sample.calls, "hits": sample.hits, "empty": sample.empty, "larger_available": sample.larger_available,
+        "smaller_available": sample.smaller_available, "chosen_free": sample.chosen_free, "lifo_free": sample.lifo_free })
+}
+
+#[test]
+fn pool_sample_preserves_availability_and_actual_choice() {
+    let sample = wgpu::wgc::encoder_pool::Sample { calls: 7, hits: 2, empty: 1, larger_available: 3, smaller_available: 4, chosen_free: 9, lifo_free: 6 };
+    assert_eq!(pool_sample(sample), json!({ "calls": 7, "hits": 2, "empty": 1, "larger_available": 3, "smaller_available": 4, "chosen_free": 9, "lifo_free": 6 }));
 }
 
 fn finish_submission(submission: &FinishSubmission) -> Value {
