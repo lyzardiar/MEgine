@@ -262,7 +262,7 @@ pub(crate) fn paused_key(state: &mut EditorState, key: Option<KeyCode>, text: Op
     if !repeat {
         if stop { state.script_debug.action = Some(DebugAction::Stop); return; }
         if let Some(action) = key.and_then(|key| action_for_key(key, ctrl, shift, alt)) { state.script_debug.action = Some(action); return; }
-        if maximize && state.focused_input == FocusedInput::None && !state.script_debug.inspection.editing { state.toggle_maximize_focused_panel(); return; }
+        if maximize && matches!(state.focused_input, FocusedInput::None | FocusedInput::CodeEditor) && !state.script_debug.inspection.editing { state.toggle_maximize_focused_panel(); return; }
     }
     if shortcut == Some(Shortcut::Save) { state.status_message = LOCKED.into(); return; }
     if state.script_debug.inspection.editing {

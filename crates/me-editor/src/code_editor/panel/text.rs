@@ -70,7 +70,7 @@ pub(super) fn add(tree: &mut UiTree, root: UiNodeId, state: &EditorState, doc: &
                 else if let Some(binding) = bound {
                     binding.location.as_ref().map_or_else(|| binding.message.clone().unwrap_or_else(|| "Breakpoint pending".into()), |loc| format!("Breakpoint bound to line {}", loc.line))
                 } else if point.is_some() { "Breakpoint pending VM binding".into() } else { format!("Toggle breakpoint at line {line_number}") };
-            let hit = region(tree, gutter, &name, [0.0, y, 18.0, LINE], pk::CLEAR, false);
+            let hit = region(tree, viewport, &name, [0.0, y, 18.0, LINE], pk::CLEAR, false);
             tree.get_mut(hit).unwrap().accessible_label = Some(action);
             if paused || point.is_some() || saved && state.hovered == name {
                 let (text, tint) = if paused { ("▶", pk::WARN) } else if bound.is_some_and(|binding| binding.location.is_some()) { ("●", pk::ERR) } else { ("○", pk::ERR) };

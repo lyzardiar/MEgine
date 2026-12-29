@@ -208,6 +208,10 @@ fn native_script_breakpoint_reads_locals_and_evaluates_watch() {
         assert_eq!((site.location.script_path.as_str(), site.location.line), (relative, 4));
         state.script_debug.inspection.poll(state.script_debug.service.as_deref());
         if !submitted && state.script_debug.inspection.locals.iter().any(|var| var.name == "answer" && var.value == "21") {
+            paused_key(state, Some(KeyCode::Space), None, false, true, false, false);
+            assert_eq!(state.dock.maximized.as_ref().map(|tab| tab.id.as_str()), Some("code_editor"));
+            paused_key(state, Some(KeyCode::Space), None, false, true, false, false);
+            assert!(state.dock.maximized.is_none());
             let tree = crate::workspace::build_editor_ui_tree(&me_ui::Theme::default(), &mut shell, state, 1280.0, 720.0);
             assert!(find_rect(&tree, "DbgLocal0").is_some());
             paused_click(state, "DbgWatchInput", false);
