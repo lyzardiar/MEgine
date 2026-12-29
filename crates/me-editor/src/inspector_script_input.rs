@@ -82,10 +82,12 @@ fn choices(state: &EditorState, app: &mut App) -> Vec<Row> {
         out.push(Row { id: "ScriptPick_None".into(), text: "None".into(), detail: String::new(), choice: Choice::None });
     }
     if picker == Picker::Entity {
-        let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world).map(|(entity, name)| (entity, name.0.clone())).collect();
-        entities.sort_by(|(a, an), (b, bn)| an.cmp(bn).then(a.to_bits().cmp(&b.to_bits())));
-        for (entity, name) in entities {
-            let detail = format!("#{}", entity.to_bits());
+        let mut entities: Vec<_> = app.world.query::<(Entity, &me_scene::SceneName)>().iter(&app.world)
+            .filter(|&(entity, _)| actions::scene_owner(app, entity))
+            .map(|(entity, name)| (entity, name.0.clone(), me_scene::record_id(&app.world, entity))).collect();
+        entities.sort_by(|(a, an, ai), (b, bn, bi)| an.cmp(bn).then(ai.cmp(bi)).then(a.to_bits().cmp(&b.to_bits())));
+        for (entity, name, stable_id) in entities {
+            let detail = format!("#{stable_id}");
             if matches(&name, &detail) { out.push(Row { id: format!("ScriptPick_Entity_{}", entity.to_bits()), text: name, detail, choice: Choice::Entity(entity) }); }
         }
     } else {
@@ -130,6 +132,7 @@ fn apply_choice(state: &mut EditorState, app: &mut App, choice: Choice, copy_loc
         return;
     }
     if !actions::require_scene_owner(state, app, popup.entity) { return; }
+    if matches!(popup.picker, Picker::Entity | Picker::Asset) && state.inspected_entity() != Some(popup.entity) { return; }
     if matches!(popup.picker, Picker::Add | Picker::Script)
         && !crate::inspector_actions::components::edit_lock(state, popup.entity).is_empty() { return; }
     match (popup.picker, choice) {

@@ -390,10 +390,13 @@ fn script_inspector_routes_picker_and_drag_drops() {
 
     let drop = |state: &mut EditorState, app: &mut App, id: String| {
         let mut tree = UiTree::new();
-        let hit = tree.spawn(id, WidgetKind::Panel, UiStyle { width: Some(200.0), height: Some(30.0), ..Default::default() });
-        tree.set_root(hit);
+        let style = UiStyle { width: Some(200.0), height: Some(30.0), ..Default::default() };
+        let root = tree.spawn(assets::asset_drop_marker(entity), WidgetKind::Panel, style);
+        let hit = tree.spawn(id, WidgetKind::Panel, style);
+        tree.set_root(root);
+        tree.add_child(root, hit);
         tree.compute_layout(200.0, 30.0);
-        assets::drop_asset(&tree, state, app, [100.0, 15.0], &path)
+        assets::drop_asset(&tree, state, app, [100.0, 15.0], &path, Some(entity))
     };
     assert!(drop(&mut state, &mut app, format!("HierRow_{}", other.to_bits())));
     assert!(actions::slot(&app, other, 1).is_some());
@@ -409,6 +412,68 @@ fn script_inspector_routes_picker_and_drag_drops() {
     let target = super::script_ui::FieldTarget { entity, slot: 1, name: "target".into(), axis: None };
     assets::assign_entity(&mut state, &mut app, &target, Some(other));
     assert!(matches!(actions::saved(actions::slot(&app, entity, 1).unwrap(), "target"), Some(ScriptFieldValue::EntityRef(reference)) if reference.target(&app.world) == Some(other)));
+}
+
+#[test]
+fn project_pointer_binds_script_asset_to_the_displayed_inspector() {
+    use crate::controls::EditorInputController;
+    use me_asset::{AssetMeta, ImporterKind};
+    use me_ecs::{LocalTransform, WorldTransform};
+    use me_scene::{SceneName, TransactionLog};
+    use winit::event::{ElementState, MouseButton};
+
+    let fixture = Fixture::new();
+    std::fs::write(fixture.0.join("assets/Reference.mjs"), r#"export default { fields: { asset: { type: "asset" } } };"#).unwrap();
+    let mut app = crate::build_editor_app(true);
+    let mut state = EditorState::for_project(fixture.0.clone(), fixture.0.join("assets"));
+    let mut spawn = |name: &str| app.world.spawn((LocalTransform::IDENTITY, WorldTransform::IDENTITY, SceneName(name.into()),
+        ScriptComponents::from_slots(vec![ScriptSlot { slot_id: 1, script_path: "assets/Reference.mjs".into(), ..Default::default() }], 2))).id();
+    let owner = spawn("First owner");
+    let other = spawn("Second owner");
+    state.select_entity(Some(owner), &app);
+    let mut pointer = EditorInputController::default();
+    let mut mouse = |app: &mut App, state: &mut EditorState, tree: &UiTree, id: &str, edge| {
+        let r = rect(tree, id);
+        let [x, y] = [r.x + r.width * 0.5, r.y + r.height * 0.5];
+        assert_eq!(controls_ctx::hover_name(tree, x, y), id);
+        pointer.handle_cursor_moved(x, y, Some(tree), state, app);
+        pointer.handle_mouse_button(MouseButton::Left, edge, tree, state, app, None);
+    };
+    let saved = |app: &App, entity| actions::saved(actions::slot(app, entity, 1).unwrap(), "asset").cloned();
+    let transactions = |app: &App| app.world.resource::<TransactionLog>().undo_len();
+    let field = "ScriptField_Asset_1_asset";
+    let before = transactions(&app);
+    for (index, (relative, importer, bytes)) in [
+        ("assets/Reference.txt", ImporterKind::Raw, b"Reference".as_slice()),
+        ("assets/Reference.wav", ImporterKind::Audio, b"RIFF\x26\x00\x00\x00WAVEfmt \x10\x00\x00\x00\x01\x00\x01\x00\x40\x1f\x00\x00\x80\x3e\x00\x00\x02\x00\x10\x00data\x02\x00\x00\x00\x00\x00".as_slice()),
+    ].into_iter().enumerate() {
+        let path = fixture.0.join(relative);
+        std::fs::write(&path, bytes).unwrap();
+        let guid = AssetMeta::load_or_create(&path, relative, importer).unwrap().guid;
+        state.refresh_assets();
+        let item = state.project_items().iter().position(|item| item.path == path).unwrap();
+        let item = format!("ProjItem_{item}");
+        let tree = crate::workspace::layout_published_workspace(&mut app, &state, 1600.0, 1080.0);
+        let previous = saved(&app, owner);
+        mouse(&mut app, &mut state, &tree, &item, ElementState::Pressed);
+        assert_eq!(state.inspected_entity(), Some(owner));
+        mouse(&mut app, &mut state, &tree, field, ElementState::Released);
+        let expected = Some(ScriptFieldValue::AssetRef { guid: Some(guid), path: relative.into() });
+        assert_eq!(saved(&app, owner), expected);
+        assert_eq!(transactions(&app), before + index + 1);
+        assert_eq!(state.undo(&mut app).as_deref(), Some("set_script_field"));
+        assert_eq!(saved(&app, owner), previous);
+        assert_eq!(state.redo(&mut app).as_deref(), Some("set_script_field"));
+        assert_eq!(saved(&app, owner), expected);
+
+        mouse(&mut app, &mut state, &tree, &item, ElementState::Pressed);
+        state.select_entity(Some(other), &app);
+        mouse(&mut app, &mut state, &tree, field, ElementState::Released);
+        assert_eq!(saved(&app, owner), expected);
+        assert_eq!(saved(&app, other), None);
+        assert_eq!(transactions(&app), before + index + 1);
+        state.select_entity(Some(owner), &app);
+    }
 }
 
 #[test]
@@ -435,6 +500,13 @@ fn hierarchy_pointer_assigns_script_entity_reference_to_the_displayed_inspector(
     let owner = spawn("Script owner", 0, true);
     let source = spawn("Reference", 1, false);
     let other = spawn("Another script owner", 2, true);
+    let same_name = spawn("Reference", 3, false);
+    let unrelated_id = same_name.to_bits();
+    app.world.entity_mut(source).insert(me_ecs::SceneRecordId(unrelated_id));
+    app.world.entity_mut(same_name).insert(me_ecs::SceneRecordId(901));
+    let transient = app.world.spawn((LocalTransform::IDENTITY, SceneName("Transient reference".into()), me_scene::TransientSceneEntity)).id();
+    let no_transform = app.world.spawn(SceneName("Named service".into())).id();
+    assert_eq!(actions::entity_ref(&app, me_script::ScriptEntityRef::Entity(unrelated_id)), Some(source));
     state.select_entity(Some(owner), &app);
 
     let mut input = EditorInputController::default();
@@ -452,9 +524,24 @@ fn hierarchy_pointer_assigns_script_entity_reference_to_the_displayed_inspector(
     };
     let transactions = |app: &App| app.world.resource::<TransactionLog>().undo_len();
     let initial = transactions(&app);
+    let field_target = super::script_ui::FieldTarget { entity: owner, slot: 1, name: "target".into(), axis: None };
+    for candidate in [transient, no_transform] { assets::assign_entity(&mut state, &mut app, &field_target, Some(candidate)); }
+    assert_eq!(target(&app, owner), None);
+    assert_eq!(transactions(&app), initial);
     let source_row = format!("EntityRow_{}", source.to_bits());
     let other_row = format!("EntityRow_{}", other.to_bits());
     let field = "ScriptField_Entity_1_target";
+
+    let _ = layout(&mut app, &state);
+    assert!(super::script_input::press(&mut state, &mut app, field, [0.0, 0.0], false));
+    let row = |entity: Entity| format!("ScriptPick_Entity_{}", entity.to_bits());
+    let popup = layout(&mut app, &state);
+    assert!(find_rect(&popup, &row(source)).is_some() && find_rect(&popup, &row(same_name)).is_some());
+    assert!(find_rect(&popup, &row(transient)).is_none() && find_rect(&popup, &row(no_transform)).is_none());
+    super::script_input::update_search(&mut state, &format!("#{unrelated_id}"));
+    let popup = layout(&mut app, &state);
+    assert!(find_rect(&popup, &row(source)).is_some() && find_rect(&popup, &row(same_name)).is_none());
+    state.close_menus();
 
     let tree = layout(&mut app, &state);
     mouse(&mut app, &mut state, &tree, &source_row, ElementState::Pressed);

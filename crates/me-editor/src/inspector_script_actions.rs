@@ -329,8 +329,14 @@ pub(crate) fn focus(state: &mut EditorState, id: &str) {
 
 fn reference_entity(app: &App, reference: ScriptEntityRef) -> Option<Entity> {
     match reference {
-        ScriptEntityRef::Bound { .. } => reference.target(&app.world),
-        ScriptEntityRef::Entity(id) => Entity::try_from_bits(id).filter(|entity| app.world.get::<me_scene::SceneName>(*entity).is_some()),
+        ScriptEntityRef::Bound { .. } => reference.target(&app.world).filter(|&entity| scene_owner(app, entity)),
+        ScriptEntityRef::Entity(id) => {
+            #[allow(deprecated)]
+            let mut matches = app.world.iter_entities().map(|row| row.id())
+                .filter(|&entity| scene_owner(app, entity) && me_scene::record_id(&app.world, entity) == id);
+            let entity = matches.next()?;
+            matches.next().is_none().then_some(entity)
+        }
         _ => None,
     }
 }

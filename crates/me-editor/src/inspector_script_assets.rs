@@ -193,6 +193,7 @@ pub(crate) fn attach(state: &mut EditorState, app: &mut App, entity: Entity, slo
 }
 
 pub(crate) fn assign_asset(state: &mut EditorState, app: &mut App, target: &FieldTarget, path: Option<&Path>) {
+    if state.locked_entities.contains(&target.entity.to_bits()) { return; }
     let (guid, path) = if let Some(path) = path {
         let relative = state.rel_path(path);
         if safe_asset(state, &relative).is_none() {
@@ -205,23 +206,37 @@ pub(crate) fn assign_asset(state: &mut EditorState, app: &mut App, target: &Fiel
 }
 
 pub(crate) fn assign_entity(state: &mut EditorState, app: &mut App, target: &FieldTarget, entity: Option<Entity>) {
-    use me_scene::SceneName;
+    if state.locked_entities.contains(&target.entity.to_bits()) { return; }
     let reference = match entity {
-        Some(entity) if app.world.get::<SceneName>(entity).is_some() => ScriptEntityRef::bind_stable(entity, me_scene::scene_record_id(&app.world, entity).unwrap_or(entity.to_bits())),
+        Some(entity) if super::script_actions::scene_owner(app, entity) => ScriptEntityRef::bind_stable(entity, me_scene::record_id(&app.world, entity)),
         Some(_) => return,
         None => ScriptEntityRef::Unassigned,
     };
     set_field(state, app, target, Some(ScriptFieldValue::EntityRef(reference)), "set_script_field");
 }
 
-pub(crate) fn drop_asset(tree: &UiTree, state: &mut EditorState, app: &mut App, cursor: [f32; 2], path: &Path) -> bool {
+pub(crate) fn asset_drop_marker(owner: Entity) -> String { format!("ScriptAssetDropOwner::{}", owner.to_bits()) }
+
+pub(crate) fn asset_drop_owner(tree: &UiTree, state: &EditorState) -> Option<Entity> {
+    let owner = state.inspected_entity()?;
+    let marker = asset_drop_marker(owner);
+    tree.iter().any(|(_, node)| node.name == marker).then_some(owner)
+}
+
+pub(crate) fn drop_asset(tree: &UiTree, state: &mut EditorState, app: &mut App, cursor: [f32; 2], path: &Path, drag_owner: Option<Entity>) -> bool {
     let [x, y] = cursor;
     let hit = hover_name(tree, x, y);
-    if let Some(entity) = state.inspected_entity() {
-        if let Some(target) = FieldTarget::parse(entity, &hit, "ScriptField_Asset_") {
+    if hit.starts_with("ScriptField_Asset_") {
+        if let Some(owner) = drag_owner.filter(|owner| Some(*owner) == state.inspected_entity())
+            && region_at(tree, x, y, &[&asset_drop_marker(owner)]).is_some()
+            && let Some(target) = FieldTarget::parse(owner, &hit, "ScriptField_Asset_")
+            && !state.script_ui.folded_slots.contains(&(owner, target.slot))
+        {
             assign_asset(state, app, &target, Some(path));
-            return true;
         }
+        return true;
+    }
+    if let Some(entity) = state.inspected_entity() {
         if attachable(path) && let Some(slot) = hit.strip_prefix("ScriptAssetPick_").and_then(|id| id.parse().ok()) {
             attach(state, app, entity, Some(slot), path);
             return true;

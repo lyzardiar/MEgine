@@ -33,7 +33,8 @@ pub(super) fn owners(state: &EditorState, tree: &UiTree, path: &Path) -> Option<
     let font = crate::font_importer::recognizes(path) && tree.iter().any(|(_, node)| node.name == "UiTextFontPickBtn");
     let raw = (crate::canvas_ops::image_asset(path) || path.extension().and_then(|ext| ext.to_str()).is_some_and(|ext| ext.eq_ignore_ascii_case("tga") || ext.eq_ignore_ascii_case("bmp")))
         && tree.iter().any(|(_, node)| node.name == crate::inspector_raw_image::PICK);
-    (sprite || font || raw).then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
+    let script = crate::inspector_panel::script_assets::asset_drop_owner(tree, state).is_some();
+    (sprite || font || raw || script).then(|| (state.inspected_entities().to_vec(), state.asset_index_revision))
 }
 
 pub(super) fn drop_sprite(tree: &UiTree, state: &mut EditorState, app: &mut App, [x, y]: [f32; 2], hit: &str, path: &Path, key: Option<me_asset::SpriteKey>, owners: Option<Owners>) {
@@ -197,6 +198,8 @@ pub(super) fn finish_drag(
         if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
             && crate::inspector_panel::tile_inspector_actions::input::drop_asset(state, tree, cursor_px, &path, key) { return; }
         if crate::inspector_font_ui::drop_asset(state, app, &hit, &path, inspector.as_ref()) || drop_rig(tree, state, app, cursor_px, &hit, &path) { return; }
+        let script_owner = inspector.as_ref().filter(|(owners, revision)| *revision == state.asset_index_revision && owners.as_slice() == state.inspected_entities())
+            .and_then(|_| state.inspected_entity());
         if region_at(tree, x, y, &["SpriteAtlasMembers"]).is_some() {
             if let Some(key) = key {
                 crate::sprite_atlas_ui::add_entry(state, me_asset::SpriteAtlasEntry::Sprite { guid: key.guid, path: state.rel_path(&path), slice_id: key.slice_id });
@@ -204,7 +207,7 @@ pub(super) fn finish_drag(
                 crate::sprite_atlas_ui::add(state, &path, (!folder).then_some(0));
             }
         } else if !folder && !key.is_some_and(|key| key.slice_id != 0 && !state.project_slice_is_current(&path, key))
-            && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, cursor_px, &path)
+            && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, cursor_px, &path, script_owner)
             && !crate::timeline_2d_actions::drop_motion(state, app, &hit, &path)
             && !crate::skinning_3d::drop_gltf_model(tree, state, app, renderer.as_deref_mut(), cursor_px, &hit, &path) && crate::canvas_ops::image_asset(&path) {
             drop_sprite(tree, state, app, cursor_px, &hit, &path, key.filter(|key| key.slice_id != 0), inspector);

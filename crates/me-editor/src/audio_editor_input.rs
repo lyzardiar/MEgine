@@ -481,7 +481,10 @@ impl AssetPointer {
         if !self.valid(state, app, &hit) || !self.path.is_file() {
             state.status_message = "Audio drop cancelled because the selection or Project contents changed".into();
         } else if self.dragged(point) {
-            if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &hit, &self.path, false, source) {
+            let script_owner = (self.owners.as_ref() == state.inspected_entities()).then(|| state.inspected_entity()).flatten();
+            if !crate::asset_db::relocation::drop_in_project(tree, state, app, point, &hit, &self.path, false, source)
+                && !crate::inspector_panel::script_assets::drop_asset(tree, state, app, point, &self.path, script_owner)
+            {
                 drop_asset(tree, point, state, app, &self.path);
             }
         } else if crate::canvas_ops::project_drag_asset(state, &hit).is_some_and(|asset| asset.path == self.path) {

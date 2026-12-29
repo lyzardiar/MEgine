@@ -70,3 +70,47 @@ fn references_mut(slots: &mut [ScriptSlot]) -> impl Iterator<Item = &mut ScriptE
         _ => None,
     })
 }
+
+#[cfg(all(test, feature = "ron-format"))]
+#[test]
+fn script_snapshot_and_scene_formats_preserve_reference_identity() {
+    use super::{capture_scene_document, capture_scene_snapshot, decode_scene_bin, decode_scene_ron, encode_scene_bin, restore_scene_snapshot};
+    use crate::SceneName;
+    use me_base::AssetGuid;
+    use me_ecs::{LocalTransform, SceneRecordId, World};
+    use me_script::ScriptFieldEntry;
+
+    let mut world = World::new();
+    let target = world.spawn((LocalTransform::IDENTITY, SceneName("Reference".into()), SceneRecordId(202))).id();
+    world.spawn((LocalTransform::IDENTITY, SceneName("Reference".into()), SceneRecordId(303)));
+    let asset = ScriptFieldValue::AssetRef { guid: Some(AssetGuid([7; 16])), path: "assets/Reference.wav".into() };
+    let missing = ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(404));
+    let owner = world.spawn((LocalTransform::IDENTITY, SceneRecordId(101), ScriptComponents::from_slots(vec![
+        ScriptSlot { slot_id: 1, fields: vec![
+            ScriptFieldEntry { name: "target".into(), value: ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(target, 202)) },
+            ScriptFieldEntry { name: "asset".into(), value: asset.clone() },
+            ScriptFieldEntry { name: "missing".into(), value: missing.clone() },
+        ], ..Default::default() },
+    ], 2))).id();
+
+    let snapshot = capture_scene_snapshot(&mut world, "Script references");
+    let document = capture_scene_document(&mut world, "Script references");
+    let from_bin = decode_scene_bin(&encode_scene_bin(&document).unwrap()).unwrap();
+    let from_ron = decode_scene_ron(&ron::to_string(&document).unwrap()).unwrap();
+    for (scene, owner_id, target_id) in [
+        (snapshot, owner.to_bits(), target.to_bits()), (from_bin, 101, 202), (from_ron, 101, 202),
+    ] {
+        let owner_record = scene.entities.iter().find(|record| record.stable_id == owner_id).unwrap();
+        assert_eq!(owner_record.scripts[0].fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(target_id)));
+        let mut restored = World::new();
+        restored.spawn_empty();
+        let live = restore_scene_snapshot(&mut restored, &scene);
+        let target = live[&target_id];
+        assert_eq!(crate::scene_record_id(&restored, live[&owner_id]), Some(101));
+        assert_eq!(crate::scene_record_id(&restored, target), Some(202));
+        let fields = &restored.get::<ScriptComponents>(live[&owner_id]).unwrap().slots[0].fields;
+        assert_eq!(fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::bind_stable(target, 202)));
+        assert_eq!(fields[1].value, asset);
+        assert_eq!(fields[2].value, missing);
+    }
+}

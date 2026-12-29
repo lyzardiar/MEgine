@@ -297,7 +297,7 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                 let entity = actions::entity_ref(app, *reference);
                 let stable = match reference { ScriptEntityRef::Unassigned => None, ScriptEntityRef::Entity(id) | ScriptEntityRef::Missing(id) | ScriptEntityRef::Bound { stable_id: id, .. } => Some(*id) };
                 let text = match (entity, stable) {
-                    (Some(entity), Some(id)) => format!("{} (#{id})", actions::entity_name(app, entity)),
+                    (Some(entity), _) => format!("{} (#{})", actions::entity_name(app, entity), me_scene::record_id(&app.world, entity)),
                     (_, Some(id)) => format!("Missing Entity (stable #{id})"),
                     _ => "None (Entity)".into(),
                 };
@@ -312,6 +312,9 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                 let filename = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or(path);
                 let broken = resolved.is_none() && (guid.is_some() || !path.is_empty());
                 let text = if broken { format!("Missing Asset ({filename})") } else { resolved.as_deref().and_then(Path::file_name).map_or_else(|| "None (Asset)".into(), |name| name.to_string_lossy().into_owned()) };
+                if editable && !state.locked_entities.contains(&target.entity.to_bits()) {
+                    tree.get_mut(row).unwrap().name = assets::asset_drop_marker(target.entity);
+                }
                 picker(tree, state, row, &format!("ScriptField_Asset_{id}_{name}"), &text, broken, editable, None);
                 button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), Some(if narrow { 22.0 } else { 54.0 }), resolved.is_some());
             }
