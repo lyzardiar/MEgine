@@ -91,11 +91,7 @@ pub(crate) fn parse(text: &str) -> Result<MaterialAsset, String> {
             asset.schema_version
         ));
     }
-    if asset.surface_shader.is_some() {
-        return Err(
-            "Custom surface shaders are unavailable for Mesh Renderer material assets.".into(),
-        );
-    }
+    if let Some(path) = &asset.surface_shader { me_asset::surface_shader::validate_reference(None, path)?; }
     if [
         asset.base_color_texture,
         asset.normal_texture,
@@ -224,18 +220,16 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             return Err("Stop Play mode or resume the editor before applying a material.".into());
         }
         let entity = target.ok_or("Select a GameObject with a Mesh Renderer.")?;
-        if legacy {
-            let reason = crate::inspector_actions::components::blocked(state, app, entity);
-            if !reason.is_empty() { return Err(reason.into()); }
-            if state.prefab_drag.is_some() { return Err("Finish the current Inspector edit first.".into()); }
-        }
+        let reason = crate::inspector_actions::components::blocked(state, app, entity);
+        if !reason.is_empty() { return Err(reason.into()); }
+        if state.prefab_drag.is_some() { return Err("Finish the current Inspector edit first.".into()); }
         let current = app
             .world
             .get::<MeshRenderer>(entity)
             .copied()
             .ok_or("The target has no Mesh Renderer.")?;
         let (text, stamp) = read_text(state, path)?;
-        let next = if let Some(command) = explicit {
+        let (next, shader) = if let Some(command) = explicit {
             let digest = blake3::hash(text.as_bytes());
             let confirmed = state.material_asset_inspection.borrow().as_ref().is_some_and(|displayed| {
                 displayed.matches(state, path) && matches!(displayed.scope,
@@ -246,28 +240,32 @@ fn apply(state: &mut EditorState, app: &mut App, path: &Path, target: Option<Ent
             }
             let factors = legacy::inspect(&text)?;
             if !factors.mapped()? { return Err("Source texture slots changed.".into()); }
-            factors.merge(current)?
+            (factors.merge(current)?, None)
         } else if legacy {
-            legacy::parse(&text)?.merge(current)?
+            (legacy::parse(&text)?.merge(current)?, None)
         } else {
-            material(&parse(&text)?, current)
+            let asset = parse(&text)?;
+            let shader = asset.surface_shader.as_deref().map(|path| crate::inspector_actions::material::resolve_surface_shader(state, path)).transpose()?;
+            (material(&asset, current), shader)
         };
-        Ok::<_, String>((entity, next))
+        Ok::<_, String>((entity, next, shader))
     })();
     if explicit.is_some() && result.is_err() { state.material_asset_inspection.take(); }
     match result {
-        Ok((entity, material)) => {
+        Ok((entity, material, shader)) => {
             let op = SceneOp::SetMeshMaterial {
                 entity_bits: entity.to_bits(),
                 material: Box::new(material),
                 textures: app.world.get::<me_scene::MeshTextureRefs>(entity).cloned(),
             };
+            let mut ops = vec![op];
+            if !legacy { ops.push(crate::canvas_ops::edit_op(entity, me_scene::CanvasComponentEdit::MeshSurfaceShader(shader))); }
             let _ = state.commit_tx(
                 app,
                 TransactionBatch {
                     label: if explicit.is_some() { "Apply Factors Only" }
                         else if legacy { "Apply Legacy Material Factors" } else { "Apply Typed Material" }.into(),
-                    ops: vec![op],
+                    ops,
                 },
             );
         }

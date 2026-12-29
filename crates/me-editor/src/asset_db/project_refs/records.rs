@@ -65,6 +65,9 @@ fn visit_geometry(record: &EntityRecord, emit: &mut impl FnMut(&str, Option<Asse
             }
         }
     }
+    if let Some(shader) = &record.mesh_surface_shader {
+        emit("Surface Shader", shader.guid, &shader.path, 0);
+    }
     if let Some(surface) = &record.navmesh_surface_3d {
         emit("NavMesh", surface.asset_guid, &surface.asset_path, 0);
     }

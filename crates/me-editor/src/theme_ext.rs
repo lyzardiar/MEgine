@@ -295,6 +295,7 @@ pub enum OpenMenu {
     AddComponent,
     MeshPick,
     ShaderPick,
+    SurfaceShaderPick,
     ShadowModePick,
     LightTypePick,
     MaterialPick,

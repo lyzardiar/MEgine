@@ -879,6 +879,7 @@ impl EditorInputController {
             "TimelinePickBtn" => Some(OpenMenu::AnimationPick(crate::state::CompKind::Timeline)),
             "AnimatorPickBtn" => Some(OpenMenu::AnimationPick(crate::state::CompKind::Animator)),
             "CycleShaderBtn" => Some(OpenMenu::ShaderPick),
+            "SurfaceShaderPickBtn" => Some(OpenMenu::SurfaceShaderPick),
             "ShadowModePickBtn" => Some(OpenMenu::ShadowModePick),
             "AlbedoTexPickBtn" => Some(OpenMenu::AlbedoTexPick),
             "NormalTexPickBtn" => Some(OpenMenu::NormalTexPick),
@@ -908,9 +909,7 @@ impl EditorInputController {
                 other => other,
             };
             if crate::component_search::active(m) { crate::component_search::reset(state); }
-            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick) {
-                state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity));
-            }
+            if matches!(m, OpenMenu::MeshPick | OpenMenu::ShadowModePick | OpenMenu::ShaderPick | OpenMenu::SurfaceShaderPick) { state.skin_ui.mesh_menu_owner = state.inspected_entity().map(|entity| (m, entity)); }
             state.submenu_id = None;
             state.menu_navigation.reset();
             state.open_menu = if state.open_menu == m { OpenMenu::None } else { m };

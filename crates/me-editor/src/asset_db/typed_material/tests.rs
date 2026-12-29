@@ -149,6 +149,42 @@ fn typed_inspector_and_drop_bind_to_the_correct_mesh_and_roundtrip_history() {
 }
 
 #[test]
+fn typed_surface_shader_applies_atomically_and_can_be_cleared() {
+    let (_stage, mut state) = project();
+    let shader = "assets/Tint.wgsl";
+    fs::write(state.assets_root.join("Tint.wgsl"), "@fragment fn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }").unwrap();
+    fs::write(state.assets_root.join("Invalid.wgsl"), "invalid shader").unwrap();
+    let mut app = crate::build_editor_app(true);
+    let original = MeshRenderer::default();
+    let e = app.world.spawn((LocalTransform::IDENTITY, original.clone())).id();
+    state.select_entity(Some(e), &app);
+    let material = MaterialAsset { surface_shader: Some(shader.into()), roughness: 0.2, ..Default::default() };
+    let bound = fixture(&state, "Tint.mmat.ron", &material);
+    let rejected = fixture(&state, "Invalid.mmat.ron", &MaterialAsset { surface_shader: Some("assets/Invalid.wgsl".into()), roughness: 0.8, ..Default::default() });
+    let clear = fixture(&state, "Clear.mmat.ron", &MaterialAsset::default());
+
+    assert!(drop_asset(&mut state, &mut app, &drop_name(e), &bound));
+    assert_eq!(app.world.get::<MeshRenderer>(e).unwrap().roughness, 0.2);
+    assert_eq!(app.world.get::<me_scene::MeshSurfaceShaderRef>(e).unwrap().path, shader);
+    let undo_len = app.world.resource::<me_scene::TransactionLog>().undo_len();
+    assert!(drop_asset(&mut state, &mut app, &drop_name(e), &rejected));
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), undo_len);
+    assert_eq!(app.world.get::<MeshRenderer>(e).unwrap().roughness, 0.2);
+    assert_eq!(app.world.get::<me_scene::MeshSurfaceShaderRef>(e).unwrap().path, shader);
+
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Typed Material"));
+    assert_eq!(app.world.get::<MeshRenderer>(e), Some(&original));
+    assert!(app.world.get::<me_scene::MeshSurfaceShaderRef>(e).is_none());
+    assert_eq!(state.redo(&mut app).as_deref(), Some("Apply Typed Material"));
+    assert_eq!(app.world.get::<me_scene::MeshSurfaceShaderRef>(e).unwrap().path, shader);
+
+    assert!(drop_asset(&mut state, &mut app, &drop_name(e), &clear));
+    assert!(app.world.get::<me_scene::MeshSurfaceShaderRef>(e).is_none());
+    assert_eq!(state.undo(&mut app).as_deref(), Some("Apply Typed Material"));
+    assert_eq!(app.world.get::<me_scene::MeshSurfaceShaderRef>(e).unwrap().path, shader);
+}
+
+#[test]
 fn invalid_or_unsupported_typed_materials_do_not_change_the_scene() {
     let (_stage, mut state) = project();
     let mut app = crate::build_editor_app(true);
@@ -168,7 +204,7 @@ fn invalid_or_unsupported_typed_materials_do_not_change_the_scene() {
             ..Default::default()
         },
         MaterialAsset {
-            surface_shader: Some("assets/custom.wgsl".into()),
+            surface_shader: Some("../custom.wgsl".into()),
             ..Default::default()
         },
         MaterialAsset {

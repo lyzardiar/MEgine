@@ -389,6 +389,7 @@ fn attach_local_popover(
             }).collect();
             ("CycleShaderBtn", entries)
         }
+        OpenMenu::SurfaceShaderPick => ("SurfaceShaderPickBtn", crate::inspector_actions::material::surface_shader_entries(state, app)),
         OpenMenu::LightTypePick => {
             use crate::state::CompKind;
             let kind = state.context_comp.unwrap_or(CompKind::DirectionalLight);
@@ -593,7 +594,7 @@ fn attach_local_popover(
 
 fn mesh_material_popup_marker(state: &EditorState) -> Option<String> {
     let (menu, owner) = state.skin_ui.mesh_menu_owner?;
-    (matches!(menu, OpenMenu::ShaderPick | OpenMenu::ShadowModePick)
+    (matches!(menu, OpenMenu::ShaderPick | OpenMenu::ShadowModePick | OpenMenu::SurfaceShaderPick)
         && state.open_menu == menu && state.inspected_entity() == Some(owner))
         .then(|| format!("MeshMaterialPopup::{menu:?}::{}", owner.to_bits()))
 }
@@ -601,13 +602,15 @@ fn mesh_material_popup_marker(state: &EditorState) -> Option<String> {
 pub(crate) fn mesh_material_item_current(tree: &UiTree, state: &mut EditorState, name: &str) -> bool {
     let menu = if name.starts_with("Shader_") {
         OpenMenu::ShaderPick
+    } else if name.starts_with("SurfaceShader_") {
+        OpenMenu::SurfaceShaderPick
     } else if name.starts_with("ShadowMode_") {
         OpenMenu::ShadowModePick
     } else {
         return true;
     };
     if state.open_menu != menu { return false; }
-    if crate::asset_db::material_inspector::active(state) || state.inspected_entities().len() > 1 {
+    if menu != OpenMenu::SurfaceShaderPick && (crate::asset_db::material_inspector::active(state) || state.inspected_entities().len() > 1) {
         return true;
     }
     let Some(marker) = mesh_material_popup_marker(state) else {

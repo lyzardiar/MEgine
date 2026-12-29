@@ -163,6 +163,12 @@ pub fn build_unity_mesh_sections(
         let sec = section_body(tree, "InspMaterialBody");
         tree.add_child(content, sec);
         material_properties(tree, state, sec, mr, maps);
+        let binding = app.world.get::<me_scene::MeshSurfaceShaderRef>(e);
+        let value = binding.map_or("None", |shader| if shader.path.is_empty() { "Assigned Shader" } else { &shader.path });
+        let row = prop_row(tree, sec, "SurfaceShaderRow", "Custom Surface Shader");
+        let field = picker_field(tree, state, "SurfaceShaderPickBtn", Some((ic::FILE_CODE_2, pk::IC_MESH)), value, state.open_menu == OpenMenu::SurfaceShaderPick);
+        if !crate::inspector_actions::material::editable(state, app, e) { tree.get_mut(field).unwrap().kind = WidgetKind::Panel; }
+        tree.add_child(row, field);
     }
 }
 

@@ -6,7 +6,7 @@ use crate::{
 };
 use me_gpu::{
     BlitParams, GpuDevice, OffscreenCaptureTarget, ViewportBlitRenderer,
-    wgpu::{self, naga},
+    wgpu,
 };
 use me_ui::{FontKind, PaintOutput, UiNodeId, UiRect, UiStyle, UiTree, WidgetKind};
 use std::{
@@ -40,90 +40,7 @@ struct VertexOut {
 }
 ";
 
-fn validate(source: &str) -> Result<(), String> {
-    use naga::{Binding, Expression, ScalarKind, ShaderStage, Statement, TypeInner, VectorSize};
-    if source.len() as u64 > MAX_BYTES {
-        return Err("Shader source exceeds 16 KiB.".into());
-    }
-    let module =
-        naga::front::wgsl::parse_str(source).map_err(|error| error.emit_to_string(source))?;
-    let [entry] = module.entry_points.as_slice() else {
-        return Err("Expected one fragment entry named fs_custom.".into());
-    };
-    let f = &entry.function;
-    let [uv] = f.arguments.as_slice() else {
-        return Err("Expected @location(2) uv: vec2<f32>.".into());
-    };
-    let Some(color) = &f.result else {
-        return Err("Expected @location(0) vec4<f32> output.".into());
-    };
-    let vector = |ty, size| {
-        matches!(&module.types[ty].inner,
-        TypeInner::Vector { size: widths, scalar } if *widths == size && scalar.kind == ScalarKind::Float && scalar.width == 4)
-    };
-    if entry.name != "fs_custom"
-        || entry.stage != ShaderStage::Fragment
-        || !matches!(uv.binding, Some(Binding::Location { location: 2, .. }))
-        || !vector(uv.ty, VectorSize::Bi)
-        || !matches!(color.binding, Some(Binding::Location { location: 0, .. }))
-        || !vector(color.ty, VectorSize::Quad)
-    {
-        return Err(
-            "Use @fragment fn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32>."
-                .into(),
-        );
-    }
-    if !module.global_variables.is_empty()
-        || !module.overrides.is_empty()
-        || !module.functions.is_empty()
-        || !f.local_variables.is_empty()
-        || f.expressions.len() + module.global_expressions.len() > 256
-        || module.types.len() > 64
-        || module
-            .types
-            .iter()
-            .any(|(_, ty)| !matches!(ty.inner, TypeInner::Scalar(_) | TypeInner::Vector { .. }))
-        || !f
-            .body
-            .iter()
-            .all(|stmt| matches!(stmt, Statement::Emit(_) | Statement::Return { .. }))
-    {
-        return Err("Preview permits at most 256 scalar/vector expressions and let values. Resources, var, calls and control flow are unavailable.".into());
-    }
-    if !f
-        .expressions
-        .iter()
-        .chain(module.global_expressions.iter())
-        .all(|(_, e)| {
-            matches!(
-                e,
-                Expression::Literal(_)
-                    | Expression::Constant(_)
-                    | Expression::ZeroValue(_)
-                    | Expression::Compose { .. }
-                    | Expression::AccessIndex { .. }
-                    | Expression::Splat { .. }
-                    | Expression::Swizzle { .. }
-                    | Expression::FunctionArgument(_)
-                    | Expression::Unary { .. }
-                    | Expression::Binary { .. }
-                    | Expression::Select { .. }
-                    | Expression::Relational { .. }
-                    | Expression::Math { .. }
-                    | Expression::As { .. }
-            )
-        })
-    {
-        return Err("Preview permits only scalar and vector value expressions.".into());
-    }
-    naga::valid::Validator::new(
-        naga::valid::ValidationFlags::all(),
-        naga::valid::Capabilities::empty(),
-    )
-    .validate(&module)
-    .map_err(|error| error.emit_to_string(source))?;
-    Ok(())
-}
+use me_asset::surface_shader::validate;
 
 fn bake(gpu: &GpuDevice, text: &str) -> Result<OffscreenCaptureTarget, String> {
     validate(text)?;
@@ -628,7 +545,7 @@ pub(crate) fn build(
                 .join("\n")
         ),
         Some(s) if s.successful => "Compiled successfully.".into(),
-        _ => "Compile to preview fs_custom. No material or scene binding.".into(),
+        _ => "Compile to preview fs_custom. Select this file under Custom Surface Shader on a Mesh Renderer.".into(),
     };
     let height = kit::wrapped_text_height(&status, 11.5, FontKind::Mono, inner).max(19.0);
     let message = tree.spawn(

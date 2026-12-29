@@ -17,6 +17,44 @@ pub(crate) fn editable(state: &EditorState, app: &App, owner: Entity) -> bool {
         && app.world.get::<MeshRenderer>(owner).is_some()
 }
 
+pub(crate) fn resolve_surface_shader(state: &EditorState, path: &str) -> Result<me_scene::MeshSurfaceShaderRef, String> {
+    let source = me_asset::surface_shader::Index::scan(&state.project_root)?.resolve(None, path)?;
+    Ok(me_scene::MeshSurfaceShaderRef { guid: source.guid, path: source.path })
+}
+
+pub(crate) fn surface_shader_entries(state: &EditorState, app: &App) -> Vec<crate::menu_engine::MenuEntry> {
+    use crate::menu_engine::item_ex;
+    let Some(owner) = state.inspected_entity().filter(|&owner| editable(state, app, owner)) else { return Vec::new() };
+    let current = app.world.get::<me_scene::MeshSurfaceShaderRef>(owner);
+    let prefix = format!("SurfaceShader_{}_{}_", owner.to_bits(), state.asset_index_revision);
+    let mut entries = vec![item_ex(format!("{prefix}None"), None, "None", "", true, current.is_none())];
+    for (index, asset) in state.asset_index.iter().enumerate().filter(|(_, asset)| !asset.is_dir && asset.ext.eq_ignore_ascii_case("wgsl")) {
+        let path = state.rel_path(&asset.path);
+        let selected = current.is_some_and(|shader| shader.path == path);
+        entries.push(item_ex(format!("{prefix}{index}"), None, path, "", true, selected));
+    }
+    entries
+}
+
+fn surface_shader_command(state: &mut EditorState, app: &mut App, owner: Entity, name: &str) -> bool {
+    if !name.starts_with("SurfaceShader_") { return false; }
+    if !mesh_renderer::accept_menu(state, OpenMenu::SurfaceShaderPick) || !editable(state, app, owner) || state.prefab_drag.is_some() { return true; }
+    let prefix = format!("SurfaceShader_{}_{}_", owner.to_bits(), state.asset_index_revision);
+    let Some(key) = name.strip_prefix(&prefix) else { return true };
+    let shader = if key == "None" {
+        None
+    } else {
+        let Some(asset) = key.parse::<usize>().ok().and_then(|index| state.asset_index.get(index))
+            .filter(|asset| !asset.is_dir && asset.ext.eq_ignore_ascii_case("wgsl")) else { return true };
+        match resolve_surface_shader(state, &state.rel_path(&asset.path)) {
+            Ok(shader) => Some(shader),
+            Err(error) => { state.log("ERR", error); return true; }
+        }
+    };
+    crate::canvas_ops::edit_components(state, app, owner, "Set Custom Surface Shader", [CanvasComponentEdit::MeshSurfaceShader(shader)]);
+    true
+}
+
 fn commit(state: &mut EditorState, app: &mut App, owner: Entity, field: Field) {
     let label = match field {
         Field::Shader(_) => "Set Shader",
@@ -100,6 +138,7 @@ pub(crate) fn set_project_map(state: &mut EditorState, app: &mut App, owner: Ent
 }
 
 pub(super) fn command(state: &mut EditorState, app: &mut App, owner: Entity, name: &str) -> bool {
+    if surface_shader_command(state, app, owner, name) { return true; }
     if name == "MaterialTransparent" {
         if let Some(transparent) = app.world.get::<MeshRenderer>(owner).map(|mesh| mesh.transparent) {
             edit(state, app, owner, Field::Transparent(!transparent));
