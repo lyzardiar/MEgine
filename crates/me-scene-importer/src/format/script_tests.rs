@@ -35,8 +35,9 @@ fn replace_scripts(log: &mut TransactionLog, world: &mut World, entity: Entity, 
 #[test]
 fn scripts_roundtrip_every_field_and_rebind_scene_references() {
     let mut world = World::new();
-    let owner = world.spawn((LocalTransform::IDENTITY, SiblingIndex(0))).id();
-    let target = world.spawn((LocalTransform::IDENTITY, SiblingIndex(1))).id();
+    let (owner_id, target_id) = (42, 99);
+    let owner = world.spawn((LocalTransform::IDENTITY, SiblingIndex(0), SceneRecordId(owner_id))).id();
+    let target = world.spawn((LocalTransform::IDENTITY, SiblingIndex(1), SceneRecordId(target_id))).id();
     let missing = world.spawn(LocalTransform::IDENTITY).id();
     let saved_missing_id = 873;
     let guid = AssetGuid::from_hash(b"script");
@@ -63,8 +64,9 @@ fn scripts_roundtrip_every_field_and_rebind_scene_references() {
     world.despawn(missing);
     let replacement = world.spawn(LocalTransform::IDENTITY).id();
     assert_ne!(replacement, missing);
-    let scene = capture_scene_snapshot(&mut world, "Scripts");
+    let scene = capture_scene_document(&mut world, "Scripts");
     assert_eq!(scene.entities[0].scripts_next_slot_id, Some(3));
+    assert_eq!(scene.entities[0].scripts[0].fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::Entity(target_id)));
     assert_eq!(scene.entities[0].scripts[0].fields[1].value, ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(saved_missing_id)));
     assert!(scene.entities[1].scripts.is_empty() && scene.entities[1].scripts_next_slot_id.is_none());
 
@@ -83,22 +85,26 @@ fn scripts_roundtrip_every_field_and_rebind_scene_references() {
     assert_eq!(loaded, scene);
 
     let restored = restore_scene_snapshot(&mut world, &loaded);
-    let new_owner = restored[&owner.to_bits()];
-    let new_target = restored[&target.to_bits()];
+    let new_owner = restored[&owner_id];
+    let new_target = restored[&target_id];
     assert_ne!(new_target, target);
     assert_eq!(reference(&world, new_owner, 0).target(&world), Some(new_target));
     assert_eq!(reference(&world, new_owner, 1), ScriptEntityRef::Missing(saved_missing_id));
     world.despawn(new_target);
-    let recaptured = capture_scene_snapshot(&mut world, "Scripts");
-    assert_eq!(recaptured.entities[0].scripts[0].fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(target.to_bits())));
+    let recaptured = capture_scene_document(&mut world, "Scripts");
+    assert_eq!(recaptured.entities[0].scripts[0].fields[0].value, ScriptFieldValue::EntityRef(ScriptEntityRef::Missing(target_id)));
 
     world.get_mut::<ScriptComponents>(new_owner).unwrap().slots.clear();
-    let cleared = capture_scene_snapshot(&mut world, "Cleared");
+    let snapshot = capture_scene_snapshot(&mut world, "Cleared");
+    assert_eq!(snapshot.entities.iter().find(|row| row.stable_id == new_owner.to_bits()).unwrap().snapshot_record_id, Some(owner_id));
+    let cleared = capture_scene_document(&mut world, "Cleared");
     save_scene_ron(&ron, &cleared).unwrap();
     save_scene_bin(&bin, &cleared).unwrap();
     assert_eq!(load_scene_ron(&ron).unwrap(), cleared);
-    let reloaded = restore_scene_snapshot(&mut world, &load_scene_bin(&bin).unwrap());
-    let mut scripts = world.get_mut::<ScriptComponents>(reloaded[&new_owner.to_bits()]).unwrap();
+    let loaded = load_scene_bin(&bin).unwrap();
+    assert_eq!(loaded, cleared);
+    let reloaded = restore_scene_snapshot(&mut world, &loaded);
+    let mut scripts = world.get_mut::<ScriptComponents>(reloaded[&owner_id]).unwrap();
     assert!(scripts.slots.is_empty());
     assert_eq!(scripts.add_slot(ScriptSlot::default()), Some(3));
     std::fs::remove_file(ron).unwrap();
