@@ -885,6 +885,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &w
         next.state.game_window_focus(&mut next.app, window.has_focus());
     }
     crate::scene_recovery::clear(&mut runner.editor_state);
+    next.state.code.diagnostics_redraw = runner.editor_state.code.diagnostics_redraw.take();
     runner.editor_state = next.state;
     runner.app = next.app;
     runner.startup_reporter = next.reporter;
