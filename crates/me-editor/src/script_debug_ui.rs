@@ -1,5 +1,6 @@
 //! Editor-side script debugger session and command boundary.
 
+mod breakpoints;
 mod console;
 mod dap;
 mod files;
@@ -20,7 +21,7 @@ pub(crate) use view::{attach_popover, build_paused_banner, build_status_pill, in
 
 use crate::{external_project_ui::Shortcut, state::{EditorState, FocusPanel, FocusedInput}, theme_ext::OpenMenu};
 use me_script::{DebugBreakpointBinding, DebugResponse, ScriptDebugCommand, ScriptReloadGate, ScriptReloadWatch, ScriptSessionOptions, SourceLocation};
-use std::{cell::Cell, collections::{BTreeSet, HashMap}, io, path::Path, rc::Rc, sync::mpsc};
+use std::{cell::Cell, collections::{BTreeMap, BTreeSet}, io, path::Path, rc::Rc, sync::mpsc};
 use winit::event::{ElementState, MouseButton};
 use winit::keyboard::{KeyCode, ModifiersState};
 
@@ -92,14 +93,15 @@ pub(crate) struct ScriptDebugUiState {
     reload_pending: bool,
     native: bool,
     play_request: Option<PlayRequest>,
-    local_points: HashMap<String, BTreeSet<u32>>,
+    local_points: BTreeMap<String, BTreeSet<u32>>,
+    breakpoint_start: Option<usize>,
     inspection: inspection::Panel,
 }
 
 impl Default for ScriptDebugUiState {
     fn default() -> Self {
         Self { factory: dap::bind, service: None, session_file: None, requested_port: DEFAULT_PORT, bind_error: None, paused: None, action: None, select_after_pause: None, waited: false,
-            pause_seen: Rc::default(), debugger_gate: None, reload_watch: None, reload_pending: false, native: false, play_request: None, local_points: HashMap::new(), inspection: inspection::Panel::default() }
+            pause_seen: Rc::default(), debugger_gate: None, reload_watch: None, reload_pending: false, native: false, play_request: None, local_points: BTreeMap::new(), breakpoint_start: None, inspection: inspection::Panel::default() }
     }
 }
 
@@ -153,20 +155,15 @@ impl ScriptDebugUiState {
     pub(crate) fn toggle_breakpoint(&mut self, root: &Path, path: &str, line: u32, playing: bool) -> String {
         if !self.native { return "Native script debugging is unavailable in this editor".into(); }
         let Some(path) = dap::project_source(&root.canonicalize().unwrap_or_else(|_| root.to_owned()), path) else { return "Script source is outside the project or unavailable".into() };
-        let removing = self.local_points.get(&path).is_some_and(|lines| lines.contains(&line));
-        if !removing {
-            if self.local_points.get(&path).map_or(self.local_points.len() >= 256, |lines| lines.len() >= 512) { return "Too many script breakpoints or source files".into(); }
-            if self.service.is_none() {
-                if playing { return "Stop Play to enable script debugging".into(); }
-                if let Err(error) = self.enable(root, 0) { return format!("Could not enable script debugging · {error}"); }
-            }
+        if self.remove_local_breakpoint(&path, line) { return format!("Breakpoint removed · {path}:{line}"); }
+        if self.local_points.get(&path).map_or(self.local_points.len() >= 256, |lines| lines.len() >= 512) { return "Too many script breakpoints or source files".into(); }
+        if self.service.is_none() {
+            if playing { return "Stop Play to enable script debugging".into(); }
+            if let Err(error) = self.enable(root, 0) { return format!("Could not enable script debugging · {error}"); }
         }
-        let lines = self.local_points.entry(path.clone()).or_default();
-        if removing { lines.remove(&line); } else { lines.insert(line); }
-        let lines: Vec<_> = lines.iter().copied().collect();
-        if lines.is_empty() { self.local_points.remove(&path); }
-        if let Some(service) = &self.service { service.set_local_breakpoints(path.clone(), lines); }
-        format!("Breakpoint {} · {path}:{line}", if removing { "removed" } else { "set" })
+        self.local_points.entry(path.clone()).or_default().insert(line);
+        self.publish_local_breakpoints(&path);
+        format!("Breakpoint set · {path}:{line}")
     }
 
     pub(crate) fn reload_gate(&self) -> Option<ScriptReloadGate> {
@@ -333,6 +330,7 @@ pub(crate) fn keep_menu(state: &EditorState, name: &str) -> bool {
 }
 
 pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
+    if breakpoints::command(state, name) { return true; }
     let paused = state.script_debug.paused.is_some();
     if paused && state.script_debug.inspection.click(state.script_debug.service.as_deref(), name) {
         state.focused_input = FocusedInput::None;
@@ -340,6 +338,7 @@ pub(crate) fn command(state: &mut EditorState, name: &str) -> bool {
     }
     match name {
         "StatusDebugPill" | "DbgOpenPopoverBtn" => {
+            state.script_debug.breakpoint_start = None;
             state.script_debug.inspection.editing = false;
             state.script_debug.inspection.open = false;
             let open = name == "DbgOpenPopoverBtn" || state.open_menu != OpenMenu::ScriptDebugPopover;
@@ -450,6 +449,7 @@ pub(crate) fn keep_alive_with(state: &mut EditorState, site: &PausedSite, pump: 
         if state.script_debug.local_points.contains_key(&site.location.script_path) || !state.script_debug.local_points.is_empty() && site.reason == "Step" {
             crate::code_editor::open_script_location(state, &site.location);
             state.open_menu = OpenMenu::ScriptDebugPopover;
+            state.script_debug.breakpoint_start = None;
             state.script_debug.inspection.open = true;
         }
         state.sync_particle_play_pause();

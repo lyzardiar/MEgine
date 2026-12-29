@@ -164,33 +164,51 @@ pub(crate) fn attach_popover(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
     let error = state.script_debug.bind_error.as_ref();
     let conflict = error.is_some_and(|(kind, _)| *kind == std::io::ErrorKind::AddrInUse);
     let inspection = paused && state.script_debug.inspection.open;
-    let w = if inspection { (width - 8.0).clamp(132.0, 380.0) } else { 272.0 };
-    let h = if inspection { 226.0 } else if paused { 270.0 } else { 244.0 } + if error.is_some() { 18.0 } else { 0.0 } + if conflict { 26.0 } else { 0.0 };
+    let available = (height - crate::workspace::STATUS_H - 8.0).max(0.0);
+    let breakpoints = super::breakpoints::List::new(state, available);
+    let native = state.script_debug.native_breakpoints();
+    let w = (width - 8.0).max(0.0).min(if inspection || breakpoints.is_some() { 380.0 } else { 272.0 });
+    let inner = (w - 18.0).max(0.0);
+    let entry_w = (inner * 0.5 - 2.0).clamp(0.0, 96.0);
+    let h = breakpoints.as_ref().map_or_else(|| {
+        (if inspection { 226.0 } else if paused { 270.0 } else { 244.0 }) + if error.is_some() { 18.0 } else { 0.0 } + if conflict { 26.0 } else { 0.0 }
+    }, super::breakpoints::List::height).min(available);
     let menu = tree.spawn("OpenMenu::ScriptDebugPopover", WidgetKind::Panel, UiStyle {
         width: Some(w), height: Some(h), absolute_pos: Some([anchor.x.clamp(4.0, (width - w - 4.0).max(4.0)), height - crate::workspace::STATUS_H - h - 4.0]),
         direction: FlexDir::Column, gap: 3.0, pad: Some([9.0, 8.0, 9.0, 8.0]), fill_color: pk::TITLE_BOX, border_color: pk::INPUT_BORDER,
         border_width: 1.0, corner_radius: 6.0, overlay: true, clip_children: true, ..Default::default()
     });
+    if let Some(list) = breakpoints {
+        list.build(tree, menu, state, inner);
+        tree.add_child(root, menu);
+        return;
+    }
     if inspection {
-        super::inspection::build(tree, menu, state, w - 18.0);
-        let settings = button(tree, state, "DbgShowService", Some(ic::TERMINAL), "Debugger Settings", w - 18.0, 22.0, pk::TEXT, pk::INPUT, true);
+        super::inspection::build(tree, menu, state, inner);
+        let settings = button(tree, state, "DbgShowService", Some(ic::TERMINAL), "Debugger Settings", inner, 22.0, pk::TEXT, pk::INPUT, true);
         tree.add_child(menu, settings);
-        let detach = button(tree, state, "DbgDetachClientBtn", Some(ic::X), "Disconnect VS Code Client", w - 18.0, 22.0, pk::TEXT, pk::INPUT, client.attached);
+        let detach = button(tree, state, "DbgDetachClientBtn", Some(ic::X), "Disconnect VS Code Client", inner, 22.0, pk::TEXT, pk::INPUT, client.attached);
         if client.attached { tree.add_child(menu, detach); }
         tree.add_child(root, menu);
         return;
     }
-    let title = kit::text(tree, "ScriptDebugPopover::title", "Script Debugger (Local Loopback DAP)", 12.0, pk::TEXT, FontKind::SansSemibold, None);
-    tree.add_child(menu, title);
+    let title = kit::text_grow(tree, "ScriptDebugPopover::title", if native { "Script Debugger" } else { "Script Debugger (Local Loopback DAP)" }, 12.0, pk::TEXT, FontKind::SansSemibold);
+    let header = kit::row(tree, "ScriptDebugPopover::header", 22.0, 4.0, [0.0; 2]);
+    tree.add_child(header, title);
+    if native {
+        let entry = super::breakpoints::entry(tree, state, entry_w);
+        tree.add_child(header, entry);
+    }
+    tree.add_child(menu, header);
     let toggle = format!("{} Server · 127.0.0.1:{}", if port.is_some() { "Disable" } else { "Enable" }, port.unwrap_or(state.script_debug.requested_port));
     let add = |tree: &mut UiTree, id, icon, label, enabled| {
-        let node = button(tree, state, id, Some(icon), label, 252.0, 22.0, pk::TEXT, pk::INPUT, enabled);
+        let node = button(tree, state, id, Some(icon), label, inner, 22.0, pk::TEXT, pk::INPUT, enabled);
         tree.add_child(menu, node);
     };
     if paused { add(tree, "DbgShowInspection", ic::FILE_CODE_2, "Inspect Locals and Watch", true); }
     add(tree, "DbgToggleServiceBtn", if port.is_some() { ic::CHECK } else { ic::TERMINAL }, &toggle, !paused);
     if let Some((_, error)) = error {
-        let info = kit::text(tree, "ScriptDebugPopover::bindError", error, 10.5, pk::ERR, FontKind::Sans, Some(250.0));
+        let info = kit::text(tree, "ScriptDebugPopover::bindError", error, 10.5, pk::ERR, FontKind::Sans, Some(inner));
         tree.add_child(menu, info);
     }
     if conflict { add(tree, "DbgBindDynamicPortBtn", ic::REFRESH_CW, "Use Free OS Port (:0)", !paused); }
@@ -201,13 +219,14 @@ pub(crate) fn attach_popover(tree: &mut UiTree, root: UiNodeId, state: &EditorSt
         ("session", "Session · Library/Temp/dap-session.json".into()),
         ("latency", format!("Hook {probe} · DAP 4-Step p95 {dap}")),
     ] {
-        let node = kit::text(tree, format!("ScriptDebugPopover::{id}"), &label, 10.5, pk::MUTED, FontKind::Sans, Some(252.0));
+        let node = kit::text(tree, format!("ScriptDebugPopover::{id}"), &label, 10.5, pk::MUTED, FontKind::Sans, Some(inner));
         tree.add_child(menu, node);
     }
     add(tree, "DbgWriteLaunchJsonBtn", ic::FILE_CODE_2, "Generate / Update .vscode/launch.json", !paused);
     let inline = kit::row(tree, "ScriptDebugPopover::inline", 22.0, 4.0, [0.0; 2]);
-    let open = button(tree, state, "DbgOpenProjectInVscBtn", Some(ic::ARROW_RIGHT), "Open Project in VS Code", 163.0, 22.0, pk::TEXT, pk::INPUT, true);
-    let copy = button(tree, state, "DbgCopyEndpointBtn", Some(ic::COPY), "Endpoint", 85.0, 22.0, pk::TEXT, pk::INPUT, port.is_some());
+    let copy_w = (inner * 0.35).min(85.0);
+    let open = button(tree, state, "DbgOpenProjectInVscBtn", Some(ic::ARROW_RIGHT), "Open Project in VS Code", (inner - copy_w - 4.0).max(0.0), 22.0, pk::TEXT, pk::INPUT, true);
+    let copy = button(tree, state, "DbgCopyEndpointBtn", Some(ic::COPY), "Endpoint", copy_w, 22.0, pk::TEXT, pk::INPUT, port.is_some());
     tree.add_child(inline, open);
     tree.add_child(inline, copy);
     tree.add_child(menu, inline);

@@ -135,6 +135,10 @@ pub(super) fn build(tree: &mut UiTree, menu: UiNodeId, state: &EditorState, widt
         let btn = view::button(tree, state, id, None, label, 44.0, 22.0, pk::TEXT, pk::INPUT, enabled && panel.locals_request.is_none());
         tree.add_child(row, btn);
     }
+    if state.script_debug.native_breakpoints() {
+        let entry = super::breakpoints::entry(tree, state, (width - 128.0).clamp(22.0, 96.0));
+        tree.add_child(row, entry);
+    }
     tree.add_child(menu, row);
     if let Some(error) = &panel.locals_error { add(tree, "DbgLocalsError", error, pk::ERR); }
     else if panel.locals_request.is_some() { add(tree, "DbgLocalsLoading", "Reading paused frame…", pk::MUTED); }
