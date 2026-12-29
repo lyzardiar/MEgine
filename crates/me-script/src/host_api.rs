@@ -3,9 +3,7 @@ use crate::runtime_api::{ScriptBodyMassProperties2D, ScriptBodyMotion2D, ScriptF
 
 use crate::{ScriptPhysicsEvent3D, ScriptPhysicsEventCursor3D, ScriptRayHit3D, ScriptRayQuery3D, ScriptFixedJoint3D, ScriptHingeJoint3D};
 use me_ecs::{Entity, World, bevy_ecs::world::EntityRef};
-#[cfg(not(target_arch = "wasm32"))]
 use crate::{ScriptAudioCommand, ScriptAudioGroup};
-#[cfg(not(target_arch = "wasm32"))]
 use me_base::AssetGuid;
 #[cfg(not(target_arch = "wasm32"))]
 use rquickjs::{Array, Ctx, Error, Exception, Object, object::Property};
@@ -54,7 +52,6 @@ fn point_velocity(scope: &crate::physics_3d::RaycastScope, entity: Entity, point
 
 #[cfg(not(target_arch = "wasm32"))]
 mod bridge;
-#[cfg(not(target_arch = "wasm32"))]
 mod audio_mixer;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use bridge::context_object;
@@ -108,18 +105,12 @@ pub trait ScriptHostAdapter {
     fn commit_particle_emit_2d(&self, _world: &mut World, _entity: Entity, _target: me_vfx::ParticleScriptEmitTarget2D, _count: u32) {}
     fn entity_deactivated(&self, _world: &mut World, _entity: Entity) {}
 
-    #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_group(&self, _world: &World, _key: &str) -> Option<ScriptAudioGroup> { None }
-    #[cfg(not(target_arch = "wasm32"))]
     fn audio_group_state(&self, _world: &World, _id: AssetGuid) -> Option<(f32, bool)> { None }
-    #[cfg(not(target_arch = "wasm32"))]
     fn resolve_audio_snapshot(&self, _world: &World, _key: &str) -> Option<AssetGuid> { None }
-    #[cfg(not(target_arch = "wasm32"))]
     fn active_audio_snapshot(&self, _world: &World) -> Option<(String, AssetGuid, bool)> { None }
     /// `None` means no AudioSource; `Some(None)` means its explicit route is clear.
-    #[cfg(not(target_arch = "wasm32"))]
     fn audio_source_group(&self, _world: &World, _entity: Entity) -> Option<Option<AssetGuid>> { None }
-    #[cfg(not(target_arch = "wasm32"))]
     fn apply_audio_command(&self, _world: &mut World, _command: ScriptAudioCommand) {}
     #[cfg(not(target_arch = "wasm32"))]
     fn audio_voice_state(&self, _world: &World, _voice: &crate::ScriptVoice) -> crate::ScriptVoiceState {

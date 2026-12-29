@@ -323,7 +323,6 @@ pub(crate) enum StagedOp {
     VirtualList(Entity, crate::virtual_list_api::VirtualListCommand),
     ScrollRect(crate::ScriptScrollRectBinding, [f64; 2]),
     Runtime(Entity, ScriptRuntimeCommand),
-    #[cfg(not(target_arch = "wasm32"))]
     Audio(crate::ScriptAudioCommand),
     #[cfg(target_arch = "wasm32")]
     WebOneShot2D(Entity, f32),
@@ -344,8 +343,9 @@ impl StagedOp {
             Self::LocalizedText(entity, _) | Self::SortingGroup(entity, _) | Self::CanvasGroup(entity, _) | Self::CanvasDrag(entity, _) | Self::ImageFill(entity, _) | Self::Position(entity, _) | Self::Transform(entity, _) | Self::Text(entity, _)
             | Self::SpriteOrder(entity, _) | Self::SpriteColor(entity, _) | Self::Active(entity, _) | Self::Canvas(entity, _, _) | Self::Runtime(entity, _)
             | Self::EmitParticles2D(entity, ..) | Self::ParticlePlayback3D(entity, _) => Some(*entity),
+            Self::Audio(_) => None,
             #[cfg(not(target_arch = "wasm32"))]
-            Self::Audio(_) | Self::RuntimeEntity(_) => None,
+            Self::RuntimeEntity(_) => None,
             #[cfg(target_arch = "wasm32")]
             Self::WebOneShot2D(..) => None,
             Self::SceneSession(_) | Self::RequestSceneSwitch(_) | Self::Locale(_) | Self::LocalizationDiagnostic(_) | Self::ResizeRenderTexture(..) => None,
@@ -367,7 +367,6 @@ impl StagedOp {
             Self::LocalizedText(entity, write) => {
                 if adapter.apply_localized_text(world, entity, write) && let Some(changed) = layout_changed { *changed = true; }
             }
-            #[cfg(not(target_arch = "wasm32"))]
             Self::Audio(command) => adapter.apply_audio_command(world, command),
             #[cfg(target_arch = "wasm32")]
             Self::WebOneShot2D(entity, volume_scale) => adapter.apply_web_one_shot_2d(world, entity, volume_scale),

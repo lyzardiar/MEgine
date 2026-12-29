@@ -179,7 +179,7 @@
                 clearLocalizationParams: (target = entity) => call(token, "uiText.clearLocalizationParams", target),
             }),
             input: actionInput(token),
-            audio: nativeHost ? freeze({
+            audio: freeze({
                 getGroupVolume: (group) => call(token, "audio.getGroupVolume", group),
                 isGroupMuted: (group) => call(token, "audio.isGroupMuted", group),
                 setGroupVolume: (group, volume, fadeSeconds) => call(token, "audio.setGroupVolume", group, volume, fadeSeconds),
@@ -188,22 +188,24 @@
                 getActiveSnapshotId: () => call(token, "audio.getActiveSnapshotId"),
                 isSnapshotTransitioning: () => call(token, "audio.isSnapshotTransitioning"),
                 transitionToSnapshot: (snapshot, durationSeconds, curve) => call(token, "audio.transitionToSnapshot", snapshot, durationSeconds, curve),
-                getClipDuration2D: (target) => call(token, "audio.getClipDuration2D", target),
+                ...(nativeHost ? { getClipDuration2D: (target) => call(token, "audio.getClipDuration2D", target) } : {}),
                 playOneShot2D: (target, volumeScale) => call(token, "audio.playOneShot2D", target, volumeScale),
-                playVoice2D: (target, slot, volume = 1, loop = false) => typeof loop === "boolean" &&
-                    call(token, loop ? "audio.loopVoice2D" : "audio.playVoice2D", target, slot, volume),
-                updateVoice2D: (slot, volume, loop) => call(token, "audio.updateVoice2D", slot, volume, loop),
-                pauseVoice2D: (slot) => call(token, "audio.pauseVoice2D", slot),
-                resumeVoice2D: (slot) => call(token, "audio.resumeVoice2D", slot),
-                stopVoice2D: (slot) => call(token, "audio.stopVoice2D", slot),
-                getVoiceState2D: (slot) => call(token, "audio.getVoiceState2D", slot),
+                ...(nativeHost ? {
+                    playVoice2D: (target, slot, volume = 1, loop = false) => typeof loop === "boolean" &&
+                        call(token, loop ? "audio.loopVoice2D" : "audio.playVoice2D", target, slot, volume),
+                    updateVoice2D: (slot, volume, loop) => call(token, "audio.updateVoice2D", slot, volume, loop),
+                    pauseVoice2D: (slot) => call(token, "audio.pauseVoice2D", slot),
+                    resumeVoice2D: (slot) => call(token, "audio.resumeVoice2D", slot),
+                    stopVoice2D: (slot) => call(token, "audio.stopVoice2D", slot),
+                    getVoiceState2D: (slot) => call(token, "audio.getVoiceState2D", slot),
+                } : {}),
                 getSourceOutputGroup: (target) => call(token, "audio.getSourceOutputGroup", target),
                 setSourceOutputGroup(...args) {
                     if (args.length === 1) return call(token, "audio.setSourceOutputGroup", undefined, args[0]);
                     if (args.length === 2) return call(token, "audio.setSourceOutputGroup", args[0], args[1]);
                     return false;
                 },
-            }) : freeze({ playOneShot2D: (target, volumeScale) => call(token, "audio.playOneShot2D", target, volumeScale) }),
+            }),
             storage: freeze({
                 getItem: key => call(token, "scene.storageGet", key),
                 setItem: (key, value) => call(token, "scene.storageSet", key, value),

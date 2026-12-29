@@ -3,6 +3,8 @@
 mod actions;
 mod components;
 #[cfg(test)]
+mod audio_mixer_tests;
+#[cfg(test)]
 mod physics_3d_tests;
 
 use super::{HostBridge, LOGS_PER_FRAME, MAX_TEXT_BYTES, staging::{EntitySnapshot, Snapshot, StagedOp}, truncate_utf8};
@@ -100,6 +102,9 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
             invocation.staged_web_one_shots += 1;
             invocation.ops.push(StagedOp::WebOneShot2D(source, gain as f32));
             return Ok(true.into());
+        }
+        if let Some(op) = op.strip_prefix("audio.") {
+            return super::audio_mixer::dispatch_web(&current, &raycast_scope, entity, op, [&target, &value, &notify]);
         }
         if matches!(op.as_str(), "allowOneWayPassThrough" | "clearOneWayPassThrough") {
             let actor = parse_entity(&target, None).ok().flatten();
