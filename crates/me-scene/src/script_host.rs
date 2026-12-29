@@ -63,7 +63,9 @@ impl ScriptHostAdapter for SceneScriptHost {
         runtime_entities::prepare_spawn(world, path, parent, offset, caller)
     }
     fn is_runtime_scene_entity(&self, world: &World, entity: Entity) -> bool { crate::format::authored_scene_entity(world, entity) }
+    #[cfg(not(target_arch = "wasm32"))]
     fn remove_runtime_entities(&self, world: &mut World, entities: &std::collections::HashSet<Entity>) { crate::scene_switch::resources::remove_scene(world, entities); }
+    #[cfg(not(target_arch = "wasm32"))]
     fn runtime_structure_changed(&self, world: &mut World) {
         crate::hierarchy::update_hierarchy_order(world);
         crate::scene_switch::resources::synchronize(world);
