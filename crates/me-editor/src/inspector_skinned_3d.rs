@@ -657,6 +657,7 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     let row = field(tree, body, "Skin3dTime", if state.is_playing { "Progress" } else { "Initial Time (s)" }, w);
     let label = if state.is_playing { format!("{time:.2}/{duration:.2}s · F{}", (time * 60.0).round()) } else { format!("{time:.2}s / {duration:.2}s") };
     slider(tree, row, "Slider_Skin3dTime", time, duration, &label, editable && duration > 0.0);
+    crate::rig_3d::build(tree, app, state, body, entity, width);
     let draw = app.world.get_resource::<ExtractedScene>().and_then(|scene| scene.draws.iter().find(|draw| draw.entity == entity));
     let mesh = app.world.get::<MeshRenderer>(entity).map(|mesh| mesh.mesh_id).filter(|&id| id != skinning_3d::UNRESOLVED_MESH);
     let count = app.world.get::<Skeleton>(entity).map_or(0, |skeleton| skeleton.joints.len());

@@ -666,6 +666,7 @@ pub(crate) fn pixel_camera_value(input: &str) -> Option<u32> {
 }
 
 pub(crate) fn commit_field(state: &mut EditorState, app: &mut App) {
+    if crate::rig_3d::finish_field(state, app, false) { return; }
     if crate::inspector_2d::text_edit::finish(state, app) { return; }
     if rect_scale::finish(state, app) { return; }
     if crate::inspector_2d::shared_order_invalid(state)

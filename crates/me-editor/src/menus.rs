@@ -128,6 +128,10 @@ fn attach_local_popover(
             let id = state.canvas_picker.as_deref().unwrap();
             (id, crate::inspector_panel::line_renderer_2d::popup_entries(state, app, id))
         }
+        OpenMenu::CanvasPicker if state.canvas_picker.as_deref().is_some_and(|id| id.starts_with("Rig3d")) => {
+            let Some((anchor, entries)) = crate::rig_3d::picker_entries(state, app, win_h) else { return };
+            (anchor, entries)
+        },
         OpenMenu::CanvasPicker => {
             if crate::inspector_2d::sprite_browser::active(state) {
                 return crate::inspector_2d::sprite_browser::attach(tree, root, state, [win_w, win_h]);

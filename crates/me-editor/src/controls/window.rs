@@ -27,7 +27,7 @@ impl crate::NativeEditorRunner {
 impl EditorInputController {
     pub(super) fn authoring_motion(&mut self, tree: Option<&UiTree>, state: &mut EditorState, app: &mut App) -> bool {
         let x = self.cursor_px[0];
-        if crate::physics_material_2d::asset::motion(state, app, x) { return true; }
+        if crate::rig_3d::motion(state, app, tree, self.cursor_px) || crate::physics_material_2d::asset::motion(state, app, x) { return true; }
         self.move_frame_debugger_picker(tree, state);
         crate::nav_actions::link::input::motion(state, app, self.cursor_px, self.modifiers.control_key())
             || crate::inspector_2d::adaptive::motion(state, app, x)
@@ -39,6 +39,9 @@ impl EditorInputController {
 
     pub(super) fn authoring_pointer(&mut self, button: MouseButton, btn_state: ElementState, tree: &UiTree, state: &mut EditorState, app: &mut App, renderer: Option<&SceneRenderer>) -> bool {
         if crate::physics_material_2d::asset::pointer(tree, self.cursor_px, button, btn_state, state, app) { return true; }
+        if crate::rig_3d::pointer(state, app, tree, self.cursor_px, button, btn_state,
+            self.active_drag.is_none() && !self.space_held && !self.modifiers.alt_key() && state.tile_brush.mode().is_none() && state.code.debugger.paused.is_none()
+            && !crate::inspector_components::physics_3d::joint_tool::tool_active(state)) { return true; }
         if button == MouseButton::Left && btn_state.is_pressed() {
             crate::inspector_lod_group::before_press(tree, self.cursor_px, state, app);
         }
@@ -55,6 +58,11 @@ impl EditorInputController {
         let viewport = tree.and_then(|tree| crate::workspace::find_rect(tree, "scene_view"));
         self.active_drag = crate::rect_tool::update(&mut drag, cursor, self.modifiers.shift_key(), self.modifiers.control_key(), state, app, viewport)
             .then_some(super::ActiveDrag::Rect(drag));
+    }
+
+    pub(crate) fn refresh_scene_drags(&mut self, state: &mut EditorState, app: &mut App, tree: &me_ui::UiTree) -> bool {
+        crate::rig_3d::refresh(state, app, tree);
+        self.refresh_rect_drag(state, app, tree)
     }
 
     pub(crate) fn refresh_rect_drag(&mut self, state: &EditorState, app: &mut App, tree: &me_ui::UiTree) -> bool {
@@ -217,6 +225,8 @@ impl EditorInputController {
         } else if matches!(self.active_drag, Some(super::ActiveDrag::Slider { ref id, .. }) if id.starts_with("Slider_Color")) {
             self.active_drag = None;
         }
+        crate::rig_3d::cancel_drag(state);
+        crate::rig_3d::finish_field(state, app, true);
         crate::inspector_components::physics_3d::joint_tool::finish(state, app, false);
         crate::inspector_panel::prefab::apply::blur(state);
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; }

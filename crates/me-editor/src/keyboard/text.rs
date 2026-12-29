@@ -96,7 +96,7 @@ pub(crate) fn finish_text_focus(state: &mut EditorState, app: &mut App) {
     if crate::inspector_panel::tile_inspector_actions::input::commit_text(state) || crate::rule_tile_actions::commit_text(state) { return; }
     if crate::inspector_particle_2d::fields::finish(state, app, false) { return; }
     if crate::inspector_particle_3d::finish(state, app, false) { return; }
-    if crate::inspector_components::physics_3d::commit_field(state, app, false) { return; }
+    if crate::rig_3d::finish_field(state, app, false) || crate::inspector_components::physics_3d::commit_field(state, app, false) { return; }
     if crate::physics_2d::commit_field(state, app, false) { return; }
     match state.focused_input {
         FocusedInput::HierarchyRename => state.commit_rename(app),

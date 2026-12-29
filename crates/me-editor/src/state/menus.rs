@@ -45,6 +45,7 @@ impl EditorState {
         self.component_menu_owner = None;
         self.skin2d.joint_picker = None;
         self.skin2d.rig_picker = None;
+        crate::rig_3d::close_picker(self);
         self.open_menu = OpenMenu::None;
         self.inline_sprite_inspector.close_picker();
         self.event_trigger_picker = None;

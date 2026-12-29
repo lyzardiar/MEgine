@@ -57,6 +57,9 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         .unwrap_or_else(|| gizmo_drag::gizmo_scale(state));
     let (navmesh_gizmo, mut nav_agent_gizmo) = crate::nav_actions::overlays(app, state);
     if let Some(gizmo) = nav_agent_gizmo.as_mut() && gizmo.path.as_ref().is_some_and(|path| !path.result.link_spans.is_empty()) { gizmo.path = None; }
+    let mut physics_outlines = crate::inspector_components::physics_3d::scene_outlines(app, state);
+    let rig_outlines = crate::rig_3d::outlines(app, state);
+    if !rig_outlines.is_empty() { physics_outlines = physics_outlines.iter().copied().chain(rig_outlines).collect(); }
     ViewportOverlayConfig {
         navmesh_gizmo,
         nav_agent_gizmo,
@@ -79,7 +82,7 @@ pub(crate) fn overlay_cfg(app: &App, state: &EditorState) -> ViewportOverlayConf
         camera_frame,
         camera_pos: cam_pos,
         clip_pixels: None,
-        physics_outlines: crate::inspector_components::physics_3d::scene_outlines(app, state),
+        physics_outlines,
         lod_reference: None,
     }
 }
@@ -92,8 +95,10 @@ pub(crate) fn build_mesh_pick_scene(app: &App, state: &EditorState, aspect: f32)
         EditorState::is_entity_active(app, draw.entity) && !state.hidden_entities.contains(&draw.entity.to_bits())
             && app.world.get::<MeshRenderer>(draw.entity).is_some_and(|mesh| mesh.enabled && mesh.mesh_id == draw.mesh_id)
     }).collect();
-    ExtractedScene { aspect, camera: state.build_scene_camera(aspect), debug_mode: app.world.resource::<ExtractedScene>().debug_mode,
-        draws, lod_groups: extracted.lod_groups.clone(), skin_matrices: extracted.skin_matrices.clone(), ..Default::default() }
+    let mut scene = ExtractedScene { aspect, camera: state.build_scene_camera(aspect), debug_mode: app.world.resource::<ExtractedScene>().debug_mode,
+        draws, lod_groups: extracted.lod_groups.clone(), skin_matrices: extracted.skin_matrices.clone(), ..Default::default() };
+    crate::rig_3d::apply_scene_preview(&mut scene, state, app);
+    scene
 }
 
 pub(crate) fn authored_shadow_distance(app: &App) -> Option<f32> {
@@ -145,6 +150,7 @@ pub(crate) fn build_viewport_scene(app: &App, state: &EditorState, is_scene_view
     let mut last_parent = None;
     scene.draws.retain(|draw| draw_is_active(app, draw.entity, &mut last_parent) && (!is_scene_view || !state.hidden_entities.contains(&draw.entity.to_bits())));
     if is_scene_view {
+        crate::rig_3d::apply_scene_preview(&mut scene, state, app);
         scene.debug_mode = app.world.resource::<ExtractedScene>().debug_mode;
         scene.sprites.retain(|sprite| !state.hidden_entities.contains(&sprite.entity.to_bits()));
         scene.sprite_shapes_2d.retain(|shape| !state.hidden_entities.contains(&shape.entity().to_bits()));

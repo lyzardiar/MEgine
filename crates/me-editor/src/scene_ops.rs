@@ -116,6 +116,7 @@ impl EditorState {
         })
     }
     pub(crate) fn enter_play_mode_dispatching(&mut self, app: &mut App, mut run: impl FnMut(&mut Self, &mut App, PlayStartup) -> Result<(), me_script::ScriptSessionStartError>) -> f64 {
+        crate::rig_3d::reset(self);
         crate::color_picker::cancel_canvas_picker(app, self);
         crate::inspector_sorting_group::actions::cancel(self, app);
         crate::inspector_2d::adaptive::cancel(self);

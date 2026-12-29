@@ -118,6 +118,7 @@ impl EditorInputController {
     }
 
     pub(crate) fn dismiss_editor_escape(&mut self, state: &mut EditorState, app: &mut App) -> bool {
+        if crate::rig_3d::cancel_drag(state) || crate::rig_3d::finish_field(state, app, true) { return true; }
         if crate::animator_override_layers::key(KeyCode::Escape, state, app) || crate::animator_override_preview::cancel_draft(state) { return true; }
         if crate::skinning_3d::finish_slider(state, app, None, false) { self.active_drag = None; return true; }
         if crate::legacy_animation::cancel_drag(state) { self.active_drag = None; return true; }

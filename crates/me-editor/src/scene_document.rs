@@ -395,6 +395,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::rig_3d::reset(self);
         crate::scene_recovery::clear(self);
         self.scene_document.prefab_document = None;
         self.scene_document.legacy_scene_source = None;
@@ -589,6 +590,7 @@ impl EditorState {
         crate::color_picker::cancel_canvas_picker(app, self);
         crate::controls::scene_2d_gizmo_input::cancel_sprite_shape(self, app);
         if crate::inspector_ik2d::cancel(self, app) | crate::scene_ik2d_overlay::finish(self, app, false) { return false; }
+        crate::rig_3d::reset(self);
         if self.is_playing {
             self.log("WARN", "Cannot save scene during Play Mode; exit Play Mode first");
             return false;

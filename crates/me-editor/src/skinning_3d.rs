@@ -77,6 +77,7 @@ impl EditorState {
     pub fn rebind_skinned_mesh_3d(&mut self, app: &mut App, renderer: Option<&mut SceneRenderer>, entity: Entity, path: &Path, skin_index: u32) -> Result<(), String> {
         if let Some(reason) = read_only(self, entity) { return Err(reason.into()); }
         let mut binding = app.world.get::<SkinnedMesh3D>(entity).map(SerializedSkinnedMesh3D::from).ok_or("entity has no SkinnedMesh3D")?;
+        crate::rig_3d::reset(self);
         let source = ModelSource::from_file(&self.project_root, &self.absolute_scene_path(path))?;
         let cooked = skinning_3d::load_gltf_import(&mut app.world, &self.project_root, &source, skin_index)?;
         match &cooked.skin {
@@ -93,6 +94,7 @@ impl EditorState {
 
     pub fn reimport_skinned_model_3d(&mut self, app: &mut App, renderer: &mut SceneRenderer, path: &Path) -> Result<(), String> {
         let source = ModelSource::from_file(&self.project_root, &self.absolute_scene_path(path))?;
+        crate::rig_3d::reset(self);
         if self.tools.frame_dbg.session.is_some() { self.close_frame_debugger(Some("Model reimport requested")); }
         skinning_3d::reimport_skinning_model(&mut app.world, &self.project_root, renderer, &source)?;
         ui::invalidate_importer(self);
@@ -321,7 +323,7 @@ pub(crate) fn edit_slider(state: &mut EditorState, app: &mut App, name: &str, fr
         fraction * duration
     } else { -4.0 + 8.0 * fraction };
     if state.skin_ui.draft == Some((entity, time, value)) { return true; }
-    if time { sample_scrub(app, entity, value); }
+    if time && app.world.get::<me_scene::SerializedRig3D>(entity).is_none() { sample_scrub(app, entity, value); }
     state.skin_ui.draft = Some((entity, time, value));
     true
 }
@@ -342,7 +344,7 @@ pub(crate) fn finish_slider(state: &mut EditorState, app: &mut App, renderer: Op
     if commit && state.inspected_entity() == Some(entity) && read_only(state, entity).is_none() {
         let label = if time { binding.initial_time = value; "Scrub Skin Initial Time" } else { binding.speed = value; "Set Skin Speed" };
         if let Err(error) = state.edit_skinned_mesh_3d(app, renderer, entity, binding, label) { state.log("ERR", error); }
-    } else if time && !state.is_playing { sample_scrub(app, entity, binding.initial_time); }
+    } else if time && !state.is_playing && app.world.get::<me_scene::SerializedRig3D>(entity).is_none() { sample_scrub(app, entity, binding.initial_time); }
     true
 }
 

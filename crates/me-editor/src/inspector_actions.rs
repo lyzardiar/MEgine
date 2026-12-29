@@ -132,7 +132,7 @@ pub fn handle_inspector_command(
     if animator::command(state, app, name) { return true; }
     if light3d::clear_shadow(name, state, app) { return true; }
     if crate::inspector_raw_image::tint_command(name, state, app) { return true; }
-    if crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
+    if crate::rig_3d::command(name, state, app) || crate::skinning_3d::command(name, state, app, renderer.as_deref_mut()) { return true; }
     if (name.starts_with("CompMenu_") || crate::inspector_canvas_control_actions::Control::ALL.iter().any(|k| k.menu_id() == name))
         && let Some(kind) = comp_from_trigger(name)
     {

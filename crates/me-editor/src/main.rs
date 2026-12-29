@@ -146,6 +146,7 @@ mod inspector_panel;
 mod inspector_style;
 mod input_actions_panel;
 mod inspector_skinned_3d;
+mod rig_3d;
 use inspector_panel::script_ui;
 mod inspector_tilemap;
 mod keyboard;
@@ -779,7 +780,7 @@ impl NativeEditorRunner {
                     if let Some(timing) = &mut frame_timing { timing.ui_started = Some(Instant::now()); }
                     let mut tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);
                     let ik_cancelled = scene_ik2d_overlay::cancel_if_hidden(&mut self.editor_state, &mut self.app, &tree);
-                    if self.controls.refresh_rect_drag(&self.editor_state, &mut self.app, &tree) || ik_cancelled {
+                    if self.controls.refresh_scene_drags(&mut self.editor_state, &mut self.app, &tree) || ik_cancelled {
                         tree = self.editor_state.layout_live_viewport_tree(&mut self.app, [cfg.width, cfg.height]);
                     }
                     let mut paint = comp.collect_ui_paint(&tree);

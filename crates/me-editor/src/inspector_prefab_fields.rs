@@ -25,7 +25,7 @@ pub(super) const COMPONENTS: &[(&str, &str)] = &[
     ("mesh", "Mesh"), ("dir_light", "DirLight"), ("point_light", "PointLight"),
     ("spot_light", "SpotLight"), ("camera", "Camera"),
     ("audio_source", "Audio"), ("audio_listener", "AudioLst"),
-    ("timeline", "Timeline"), ("animator", "Animator"),
+    ("timeline", "Timeline"), ("animator", "Animator"), ("rig_3d", "Rig3D"),
     ("light_2d", "Light2D"), ("shadow_caster_2d", "ShadowCaster2D"), ("tilemap", "Tilemap"),
     ("grid_2d", "Grid2D"), ("sprite_shape_2d", "SpriteShape2D"),
     ("sprite_ik_2d", "SpriteIk2D"), ("sprite_skin_2d", "SpriteSkin2D"), ("shared_sprite_skeleton_2d", "SkinSwapRoot"),
@@ -361,6 +361,7 @@ const MESH_FOLDS: [(&str, super::PrefabMeshSection); 3] = [
 ];
 
 pub(super) fn destination_fold(key: &str) -> Option<String> {
+    if crate::rig_3d::prefab_anchor(key).is_some() { return Some(crate::rig_3d::FOLD.into()); }
     if let Some((fold, _)) = MESH_FOLDS.into_iter().find(|(_, section)| section.fields().contains(&key)) {
         return Some(fold.into());
     }
@@ -376,6 +377,7 @@ pub(super) fn panel_target(name: &str) -> bool {
 }
 
 pub(super) fn field_controls(key: &str, entity: Entity) -> Vec<String> {
+    if let Some(anchor) = crate::rig_3d::prefab_anchor(key) { return vec![anchor.into()]; }
     if canvas_assets::is_field(key) { return canvas_assets::controls(key); }
     if let Some((_, control)) = AGENT_FIELDS.iter().find(|(field, _)| *field == key) { return vec![format!("{control}@{}", entity.to_bits())]; }
     if key == "collider_material_3d" { return vec!["Btn_Col3dMaterialPick".into()]; }
@@ -436,7 +438,7 @@ pub(super) fn is_whole(key: &str) -> bool {
 }
 
 fn marks_control_directly(key: &str) -> bool {
-    key == "collider_geometry_3d.shape" || crate::inspector_components::physics_3d::advanced::prefab_controls(key).is_some()
+    crate::rig_3d::prefab_anchor(key).is_some() || key == "collider_geometry_3d.shape" || crate::inspector_components::physics_3d::advanced::prefab_controls(key).is_some()
         || PHYSICS_FIELDS.iter().chain(sprite_bindings::FIELDS).any(|(field, _)| *field == key) || AGENT_FIELDS.iter().any(|(field, _)| *field == key)
 }
 
