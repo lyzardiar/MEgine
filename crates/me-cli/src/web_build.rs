@@ -6,6 +6,7 @@ use std::{collections::BTreeSet, fmt, fs, io::ErrorKind, path::{Component, Path,
 
 pub(crate) mod engine_only;
 pub(crate) mod features;
+mod audio;
 mod modules;
 mod precompile;
 mod single;
@@ -239,6 +240,8 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
     let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(&root, plan.records())
         .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
+    let surface_shaders = crate::surface_shader_pack::SurfaceShaderPack::collect(&root, plan.records())
+        .map_err(|error| WebBuildError::scene(&error.code, error.message))?;
     let meshes = static_meshes::StaticMeshes::collect(&root, plan.records())
         .map_err(|error| WebBuildError::scene("StaticMeshPreflightFailed", error))?;
     let inputs = crate::editor_scenes::root(&root);
@@ -277,12 +280,33 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         if let Some(path) = maps.keys().find(|path| path.starts_with("pkg/")) {
             return Err(WebBuildError::io(format!("Mesh texture outside the Web VFS: {path}")));
         }
+        let shaders = surface_shaders.stage(&root, stage).map_err(WebBuildError::io)?;
+        if let Some(path) = shaders.keys().find(|path| path.starts_with("pkg/")) {
+            return Err(WebBuildError::io(format!("Surface shader outside the Web VFS: {path}")));
+        }
         let auto_detected = if options.preset == features::EnginePreset::Auto {
             features::analyze_staged_features(stage, plan.assets(), fonts.count()).map_err(WebBuildError::io)?
         } else {
             Default::default()
         };
-        let resolved_features = options.resolve_features(&auto_detected, &fonts)?;
+        let mut resolved_features = options.resolve_features(&auto_detected, &fonts)?;
+        if sprite_payload.values().any(|path| path.ends_with(".ktx2")) {
+            if options.without_features.iter().any(|feature| feature == "ktx2") {
+                return Err(WebBuildError::new(2, "RequiredEngineFeatureExcluded", "KTX2 Sprite payload requires ktx2", "Allow ktx2 or unset ME_BASISU_BIN."));
+            }
+            if let Err(index) = resolved_features.binary_search_by(|feature| feature.as_str().cmp("ktx2")) {
+                resolved_features.insert(index, "ktx2".into());
+            }
+        }
+        if !shaders.is_empty() {
+            if options.without_features.iter().any(|feature| feature == "surface-shader") {
+                return Err(WebBuildError::new(2, "RequiredEngineFeatureExcluded", "Surface shader payload requires surface-shader", "Allow surface-shader or clear the authored bindings."));
+            }
+            if let Err(index) = resolved_features.binary_search_by(|feature| feature.as_str().cmp("surface-shader")) {
+                resolved_features.insert(index, "surface-shader".into());
+            }
+        }
+        if resolved_features.iter().any(|feature| feature == "audio") { audio::stage(&root, stage, plan.assets(), &mixer)?; }
         let bindings = compile(options.profile, &resolved_features)?;
         bindings(stage)?;
         if options.profile == Profile::Release {

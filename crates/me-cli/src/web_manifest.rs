@@ -30,11 +30,15 @@ impl SelectedScene {
             paths.extend(["json", "rgba16f"].map(|ext| format!("{PROJECT_ENVIRONMENT_KEY}.environment.{ext}")));
         }
         for row in &self.asset.entities {
-            let Some(model) = &row.static_mesh_3d else { continue };
-            let Some(key) = static_mesh_key(&model.model_path, model.model_guid).map_err(path_error)? else { continue };
-            paths.insert(format!("{STATIC_MESH_DIR}/{key}.mcook"));
-            if row.mesh.as_ref().is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
-                paths.insert(format!("{STATIC_MESH_DIR}/{key}.albedo"));
+            if let Some(model) = &row.static_mesh_3d && let Some(key) = static_mesh_key(&model.model_path, model.model_guid).map_err(path_error)? {
+                paths.insert(format!("{STATIC_MESH_DIR}/{key}.mcook"));
+                if row.mesh.as_ref().is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO) {
+                    paths.insert(format!("{STATIC_MESH_DIR}/{key}.albedo"));
+                }
+            }
+            if let Some(modules) = row.particle_system_3d.as_ref().and(row.particle_modules_3d.as_ref())
+                && let Some(key) = static_mesh_key(&modules.mesh_path, modules.mesh_guid).map_err(path_error)? {
+                paths.insert(format!("{STATIC_MESH_DIR}/{key}.mcook"));
             }
         }
         Ok(paths)
@@ -127,7 +131,7 @@ impl ScenePlan {
         let mut materials = crate::physics_material_pack::PhysicsMaterialPack::default();
         let mut material_index = None;
         for scene in &mut scenes {
-            scene.rewritten = navigation.bind_scene(root, &scene.path, &mut scene.asset, &mut index)
+            scene.rewritten |= navigation.bind_scene(root, &scene.path, &mut scene.asset, &mut index)
                 .map_err(path_error)? && is_scene(&scene.path, ".mscene.bin");
             scene.rewritten |= materials.bind_scene(root, &scene.path, &mut scene.asset, &mut material_index).map_err(path_error)?;
         }
@@ -325,15 +329,16 @@ fn checked_scene(root: &Path, inputs: &Path, path: &Path, expected: Option<Asset
     if meta.importer != ImporterKind::Scene || meta.guid.is_zero() || expected.is_some_and(|guid| guid != meta.guid) {
         return Err(WebBuildError::scene("SceneGuidMismatch", format!("unexpected scene sidecar identity: {}", path.display())));
     }
-    let (asset, environment) = if orca {
+    let (asset, environment, rewritten) = if orca {
         let (asset, settings, hdr) = me_scene_importer::legacy_pbr::import_web(root, &path, &source).map_err(scene_error)?;
-        (asset, Some((settings, hdr)))
+        (asset, Some((settings, hdr)), false)
     } else {
-        (read_scene(root, &path, &source, registry).map_err(scene_error)?, None)
+        let (asset, upgraded) = read_scene(root, &path, &source, registry).map_err(scene_error)?;
+        (asset, None, upgraded)
     };
     me_scene::format::try_restore_scene_snapshot(&mut me_ecs::World::new(), &asset)
         .map_err(|error| scene_error(format!("{}: {error}", path.display())))?;
-    Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar, environment, rewritten: false })
+    Ok(SelectedScene { path, guid: meta.guid, build_index, asset, sidecar, environment, rewritten })
 }
 
 #[derive(Serialize)]
@@ -419,6 +424,30 @@ mod tests {
         write(stage, BINDINGS_JS, b"js");
         let path = plan.manifest(stage, &FontPack::default(), Default::default(), &BTreeSet::new(), Profile::Release).unwrap();
         me_project::web_bundle::manifest::WebManifest::checked(serde_json::from_slice(&fs::read(path).unwrap())).unwrap()
+    }
+
+    #[test]
+    fn legacy_mscene96_sources_are_recooked_for_desktop_web_and_android() {
+        let work = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let project = work.path().join("project");
+        let relative = "assets/scenes/Camera.mscene.bin";
+        add_scenes(&project, &[relative]);
+        let original = include_bytes!("../../me-scene/tests/fixtures/legacy-v96.bin");
+        write(&project, relative, original);
+        let project = project.canonicalize().unwrap();
+        let desktop = work.path().join("desktop");
+        crate::package_scenes::PackageScenes::read(&project, true).unwrap().archive(&project, &desktop).unwrap();
+        let web = work.path().join("web");
+        ScenePlan::read_from(&project, &project, None, false).unwrap().archive(&project, &web, Profile::Release).unwrap();
+        let android = work.path().join("android");
+        ScenePlan::read_from(&project, &project, None, true).unwrap().archive_android(&project, &android, BTreeMap::new()).unwrap();
+        let bundle = bundle_path(Path::new(relative));
+        for output in [desktop.join(relative), web.join(&bundle), android.join(&bundle)] {
+            let bytes = fs::read(output).unwrap();
+            assert!(bytes.starts_with(b"MSCENE97"));
+            assert_eq!(me_scene::format::decode_scene_bin(&bytes).unwrap().name, "NewScene2D");
+        }
+        assert_eq!(fs::read(project.join(relative)).unwrap(), original.as_slice());
     }
 
     #[test]

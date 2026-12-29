@@ -32,7 +32,7 @@ use wasm_bindgen::JsValue;
 #[cfg(feature = "script")]
 use super::input_actions;
 use super::{BootFailure, evidence};
-use crate::{bundle::WebFileEntry, material_budget};
+use crate::{bundle::WebManifest, material_budget};
 
 #[cfg(feature = "animation")]
 mod skinned;
@@ -68,7 +68,7 @@ pub(super) struct GameFrame {
 
 impl GameFrame {
     #[allow(clippy::too_many_arguments)]
-    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], manifest_files: &[WebFileEntry], scene_path: &str,
+    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], manifest: &WebManifest, scene_path: &str,
         script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<Self, BootFailure> {
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
@@ -117,9 +117,11 @@ impl GameFrame {
         };
         let (environment, hdr) = static_meshes::read_environment(&vfs, scene_path).map_err(scene_error)?;
         let static_models = static_meshes::model_entities(&mut app.world, scene_path).map_err(scene_error)?;
+        #[cfg(feature = "vfx")]
+        me_scene::particle_modules_3d::sync_mounted(&mut app.world, &vfs).map_err(scene_error)?;
         let material_layers = if gpu.caps.is_software { None } else {
             let static_albedos = static_models.values().filter_map(|model| model.albedo.as_deref()).collect();
-            material_budget::startup_layers(&mut app.world, manifest_files, &vfs, &static_albedos, gpu.device.limits().max_texture_array_layers)
+            material_budget::startup_layers(&mut app.world, &manifest.files, &vfs, &static_albedos, gpu.device.limits().max_texture_array_layers)
         };
         let mut renderer = SceneRenderer::with_web_startup(Arc::clone(&gpu), format, material_layers, hdr.as_deref()).map_err(scene_error)?;
         let initial_material_capacity = renderer.remaining_material_texture_layers();
@@ -131,6 +133,7 @@ impl GameFrame {
             &mut renderer,
             Arc::clone(&vfs),
             mounted_paths,
+            &manifest.sprite_payload,
             #[cfg(feature = "animation")] &animations,
         )?;
         let mut mesh_textures = super::mesh_textures::MountedMeshTextures::new(Arc::clone(&vfs), mounted_paths);
@@ -203,10 +206,6 @@ impl GameFrame {
             return Err(error);
         }
 
-        #[cfg(feature = "audio")]
-        if !manifest_files.iter().any(|file| file.path == me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH) {
-            me_scene::WebOneShotAudio::install_if_present(&mut app.world);
-        }
         Ok(Self {
             app,
             #[cfg(feature = "font")]

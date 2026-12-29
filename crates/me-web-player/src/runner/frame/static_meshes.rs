@@ -15,12 +15,30 @@ pub(super) struct Model {
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn mount(world: &mut World, renderer: &mut me_render::SceneRenderer, vfs: &Vfs, models: BTreeMap<String, Model>) -> Result<Vec<(u32, String)>, String> {
+#[derive(Default)]
+pub(super) struct MountedMaterials {
+    albedos: Vec<(u32, String)>,
+    models: Vec<(u32, me_asset::gltf_skin::CookedGltfModel)>,
+}
+
+#[cfg(target_arch = "wasm32")]
+pub(super) fn mount(world: &mut World, renderer: &mut me_render::SceneRenderer, vfs: &Vfs, models: BTreeMap<String, Model>) -> Result<MountedMaterials, String> {
+    use me_asset::gltf_skin::PrecompiledGltfModel;
+
     let mut mounted = Vec::with_capacity(models.len());
     for (model_path, model) in models {
         let path = format!("{STATIC_MESH_DIR}/{model_path}.mcook");
         let bytes = vfs.read_shared_bytes(&path).map_err(|error| format!("read {path}: {error}"))?;
-        let mesh = me_asset::decode_cooked_mesh_bytes(&bytes).map_err(|error| format!("decode {path}: {error}"))?;
+        let decoded = |error| format!("decode {path}: {error}");
+        let sections = bytes.starts_with(me_base::MEBIN_MAGIC).then(|| PrecompiledGltfModel::decode_bin(&bytes)).transpose().map_err(decoded)?;
+        let geometry;
+        let mesh = if let Some(model) = &sections {
+            if model.skin.is_some() { return Err(format!("{path}: static model contains a skin")); }
+            &model.mesh
+        } else {
+            geometry = me_asset::decode_cooked_mesh_bytes(&bytes).map_err(decoded)?;
+            &geometry
+        };
         if mesh.vertices.is_empty() || mesh.indices.is_empty() {
             return Err(format!("{path}: cooked mesh has no indexed geometry"));
         }
@@ -28,28 +46,34 @@ pub(super) fn mount(world: &mut World, renderer: &mut me_render::SceneRenderer, 
             return Err(format!("{path}: cooked mesh index is outside the vertex array"));
         }
         let name = std::path::Path::new(&model_path).file_stem().and_then(|name| name.to_str()).unwrap_or("Model").to_owned();
-        let mesh_id = renderer.upload_named_mesh(name, Some(model_path), &mesh)
+        let mesh_id = renderer.upload_named_mesh(name, Some(model_path), mesh)
             .ok_or_else(|| format!("upload {path}: GPU mesh allocation failed"))?;
-        mounted.push((mesh_id, model));
+        mounted.push((mesh_id, model, sections));
     }
 
-    let mut albedos = Vec::new();
-    for (mesh_id, model) in mounted {
+    let mut materials = MountedMaterials::default();
+    for (mesh_id, model, sections) in mounted {
         for entity in model.entities {
             world.get_mut::<MeshRenderer>(entity).expect("queried mesh renderer").mesh_id = mesh_id;
         }
-        if let Some(path) = model.albedo { albedos.push((mesh_id, path)); }
+        if let Some(sections) = sections { materials.models.push((mesh_id, sections)); }
+        else if let Some(path) = model.albedo { materials.albedos.push((mesh_id, path)); }
     }
-    Ok(albedos)
+    Ok(materials)
 }
 
 #[cfg(target_arch = "wasm32")]
-pub(super) fn bind_albedos(renderer: &mut me_render::SceneRenderer, vfs: &Vfs, albedos: Vec<(u32, String)>) {
-    for (mesh_id, path) in albedos {
+pub(super) fn bind_albedos(renderer: &mut me_render::SceneRenderer, vfs: &Vfs, materials: MountedMaterials) {
+    for (mesh_id, path) in materials.albedos {
         let result = read_model_albedo(vfs, &path)
             .and_then(|image| image.ok_or_else(|| "Embedded Base Map is missing. Using the base-color factor.".into()))
             .and_then(|image| renderer.bind_model_albedo(mesh_id, Some(&image)).map_err(str::to_owned));
         if let Err(error) = result { web_sys::console::warn_1(&format!("[MEngine] {path}: {error}").into()); }
+    }
+    for (mesh_id, model) in materials.models {
+        if let Err(error) = renderer.bind_model_sections(mesh_id, &model) {
+            web_sys::console::warn_1(&format!("[MEngine] Static mesh {mesh_id}: {error}").into());
+        }
     }
 }
 

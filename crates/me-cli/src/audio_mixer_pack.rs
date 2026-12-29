@@ -1,7 +1,7 @@
 //! Validate the project's mixer once and stage the same text in the package root.
 
 use crate::web_build::WebBuildError;
-use me_project::audio_mixer::{PROJECT_AUDIO_MIXER_REL_PATH, read_mixer_ron};
+use me_project::audio_mixer::{AudioMixerAsset, PROJECT_AUDIO_MIXER_REL_PATH, read_mixer_ron};
 use std::{fs, io, path::Path};
 
 pub(crate) struct AudioMixerPack(Option<String>);
@@ -19,5 +19,10 @@ impl AudioMixerPack {
         let path = root.join(PROJECT_AUDIO_MIXER_REL_PATH);
         fs::create_dir_all(path.parent().expect("mixer package path has a parent"))?;
         fs::write(path, text)
+    }
+
+    pub(crate) fn web_asset(&self) -> Result<Option<AudioMixerAsset>, WebBuildError> {
+        self.0.as_deref().map(AudioMixerAsset::from_ron).transpose()
+            .map_err(|error| WebBuildError::scene("AudioMixerPreflightFailed", error.to_string()))
     }
 }

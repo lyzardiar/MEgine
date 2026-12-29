@@ -1,5 +1,6 @@
 //! Bound Web material uploads by the verified package, including deferred files.
 use crate::bundle::WebFileEntry;
+use me_asset::gltf_skin::PrecompiledGltfModel;
 use me_ecs::{World, bevy_ecs::{entity_disabling::Disabled, query::Allow}};
 use me_platform::Vfs;
 use me_render::{MeshRenderer, pbr_pipeline::MODEL_SOURCE_ALBEDO};
@@ -38,11 +39,16 @@ fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, static_albedos: &HashSe
     let mut images = HashSet::new();
     let mut models = HashMap::new();
     let mut static_maps = HashSet::new();
+    let mut static_models = HashMap::new();
     for file in files.iter().filter(|file| file.vfs) {
         if is_material_image(&file.path) {
             images.insert(file.blake3.as_str());
         } else if static_albedos.contains(file.path.as_str()) && vfs.exists(&file.path) {
             static_maps.insert(file.blake3.as_str());
+        } else if file.path.strip_prefix(me_project::web_bundle::STATIC_MESH_DIR).is_some_and(|path| path.starts_with('/') && path.ends_with(".mcook"))
+            && let Ok(bytes) = vfs.read_shared_bytes(&file.path)
+            && let Some(maps) = PrecompiledGltfModel::albedo_count(&bytes) {
+            static_models.insert(file.blake3.as_str(), maps);
         } else if let Some((_, ext)) = file.path.rsplit_once('.') {
             if ext.eq_ignore_ascii_case("glb") || ext.eq_ignore_ascii_case("gltf") {
                 let images = models.entry(file.blake3.as_str()).or_insert(None);
@@ -57,7 +63,8 @@ fn non_default_layers(files: &[WebFileEntry], vfs: &Vfs, static_albedos: &HashSe
     let external = u32::try_from(images.len()).ok()?;
     let embedded = models.into_values().try_fold(0u32, |total, images| total.checked_add(images?));
     let priority = priority_layers(external, embedded, device_max);
-    reserve_static_layers(priority, u32::try_from(static_maps.len()).ok()?, device_max)
+    let static_maps = static_models.into_values().fold(u32::try_from(static_maps.len()).ok()?, u32::saturating_add);
+    reserve_static_layers(priority, static_maps, device_max)
 }
 
 fn priority_layers(external: u32, embedded: Option<u32>, device_max: u32) -> Option<[u32; 4]> {

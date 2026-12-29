@@ -65,17 +65,12 @@ impl SkinnedMeshes {
                         validate_features(&bytes, binding.skin_index).map_err(&failure)?;
                         let skin = cooked.skin.as_ref().ok_or_else(|| failure("model has no matching skin".into()))?
                             .as_ref().map_err(|error| failure(error.to_string()))?;
-                        if let Some(note) = cooked.material.notes.iter().find(|note| note.starts_with("Base map unavailable:") || note.starts_with("Metallic-roughness map unavailable:")) {
+                        let materials = if cooked.materials.is_empty() { std::slice::from_ref(&cooked.material) } else { cooked.materials.as_slice() };
+                        if let Some(note) = materials.iter().flat_map(|material| &material.notes).find(|note| note.starts_with("Base map unavailable:") || note.starts_with("Metallic-roughness map unavailable:")) {
                             return Err(failure(note.clone()));
                         }
-                        let albedo_bytes = if let Some(albedo) = cooked.material.albedo.as_ref() {
-                            albedo.decode().map_err(&failure)?;
-                            Some(albedo.encoded_bytes().to_vec())
-                        } else {
-                            None
-                        };
                         let clip_names = skin.clips.iter().map(|clip| clip.name.clone()).collect();
-                        let mebin = PrecompiledGltfModel { model: cooked, albedo_bytes }.encode_bin()
+                        let mebin = PrecompiledGltfModel::encode_bin(cooked)
                             .map_err(|error| failure(error.to_string()))?;
                         model.skins.insert(binding.skin_index, clip_names);
                         model.precompiled.insert(binding.skin_index, mebin);

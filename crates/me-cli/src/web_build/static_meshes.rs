@@ -1,7 +1,7 @@
 //! Cook static GLB dependencies before assembling the browser package.
 
 use crate::font_pack::{regular_source, reparse};
-use me_asset::{AssetMeta, ModelAssetIndex, ModelSource, cook_glb_mesh, cook_glb_mesh_with_albedo, encode_cooked_mesh_bytes};
+use me_asset::{AssetMeta, ModelAssetIndex, ModelSource, cook_glb_static_model, encode_cooked_mesh_bytes, gltf_skin::PrecompiledGltfModel};
 use me_base::AssetGuid;
 use me_project::web_bundle::STATIC_MESH_DIR as CACHE;
 use me_scene::SceneAsset;
@@ -38,13 +38,16 @@ impl StaticMeshes {
         let mut project = None;
         let mut sources = BTreeMap::new();
         for (scene_path, scene) in scenes {
-            for row in &scene.entities {
-                let Some(reference) = &row.static_mesh_3d else { continue };
-                let guid = reference.model_guid.filter(|guid| !guid.is_zero());
-                let context = |detail: String| format!("{}: entity {} ({}) static model {:?}: {detail}",
-                    scene_path.display(), row.stable_id, row.name, reference.model_path);
-                let Some(key) = me_project::web_bundle::static_mesh_key(&reference.model_path, guid).map_err(|error| context(error.to_string()))? else { continue };
-                let wants_albedo = row.mesh.as_ref().is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO);
+            for (row, guid, hint, wants_albedo) in scene.entities.iter().flat_map(|row| {
+                let model = row.static_mesh_3d.as_ref().map(|reference| (row, reference.model_guid, reference.model_path.as_str(),
+                    row.mesh.as_ref().is_some_and(|mesh| mesh.albedo_tex == me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO)));
+                let particle = row.particle_system_3d.as_ref().and(row.particle_modules_3d.as_ref())
+                    .map(|reference| (row, reference.mesh_guid, reference.mesh_path.as_str(), false));
+                [model, particle].into_iter().flatten()
+            }) {
+                let guid = guid.filter(|guid| !guid.is_zero());
+                let context = |detail: String| format!("{}: entity {} ({}) static model {hint:?}: {detail}", scene_path.display(), row.stable_id, row.name);
+                let Some(key) = me_project::web_bundle::static_mesh_key(hint, guid).map_err(|error| context(error.to_string()))? else { continue };
                 if let Some(binding) = meshes.bindings.get_mut(&key) && binding.guids.contains(&guid) {
                     binding.wants_albedo |= wants_albedo;
                     continue;
@@ -71,12 +74,15 @@ impl StaticMeshes {
         let albedo_sources: BTreeSet<_> = meshes.bindings.values().filter(|binding| binding.wants_albedo).map(|binding| binding.source.as_str()).collect();
         for (path, (source, context)) in sources {
             let (bytes, fingerprint) = read_model(&root, &source).map_err(|error| format!("{context}{error}"))?;
-            let (mesh, albedo) = if albedo_sources.contains(path.as_str()) {
-                cook_glb_mesh_with_albedo(&bytes)
+            let model = cook_glb_static_model(&bytes).map_err(|error| format!("{context}{error}"))?;
+            let (cooked, albedo) = if model.sections.is_empty() {
+                let albedo = model.material.albedo.filter(|albedo| albedo_sources.contains(path.as_str()) && albedo.decode().is_ok())
+                    .map(|albedo| albedo.encoded_bytes().to_vec());
+                (encode_cooked_mesh_bytes(&model.mesh), albedo)
             } else {
-                cook_glb_mesh(&bytes).map(|mesh| (mesh, None))
-            }.map_err(|error| format!("{context}{error}"))?;
-            let cooked = encode_cooked_mesh_bytes(&mesh).map_err(|error| format!("{context}{error}"))?;
+                (PrecompiledGltfModel::encode_bin(model), None)
+            };
+            let cooked = cooked.map_err(|error| format!("{context}{error}"))?;
             meshes.models.insert(path, Model { fingerprint, cooked, albedo });
         }
         Ok(meshes)
@@ -171,7 +177,7 @@ fn read_plain(path: &Path) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
     use image::ImageEncoder;
-    use me_asset::{ImporterKind, decode_cooked_mesh_bytes};
+    use me_asset::{ImporterKind, cook_glb_mesh, cook_glb_mesh_with_albedo, decode_cooked_mesh_bytes};
     use me_project::StagingDir;
     use me_scene::skinning_3d::StaticMesh3D;
     use serde_json::json;
@@ -284,6 +290,33 @@ mod tests {
         let mut mesh = me_scene::format::SerializedMeshRenderer::from(&me_render::MeshRenderer::default());
         mesh.albedo_tex = me_render::pbr_pipeline::MODEL_SOURCE_ALBEDO;
         mesh
+    }
+
+    #[test]
+    fn web_particle_mesh_stages_guid_only_geometry() {
+        let fixture = Fixture::new(false);
+        let source = fixture.root.join(MOUNTED);
+        let model_meta = AssetMeta::for_path(MOUNTED, ImporterKind::GltfMesh);
+        model_meta.write(&source).unwrap();
+        let mut scene = scene();
+        scene.schema_version = me_scene::SCENE_SCHEMA_VERSION;
+        let row = &mut scene.entities[0];
+        row.particle_system_3d = Some(Default::default());
+        let modules = row.particle_modules_3d.insert(Default::default());
+        modules.mesh_guid = Some(model_meta.guid);
+        modules.render_mesh = true;
+        let key = format!("by-guid/{}", model_meta.guid);
+        let pack = fixture.collect(&scene).unwrap();
+        pack.stage(&fixture.root, &fixture.stage).unwrap();
+        let bytes = fs::read(fixture.cache(&key)).unwrap();
+        assert!(!fixture.albedo(&key).exists());
+        let mount = std::sync::Arc::new(me_platform::MemoryMount::new());
+        mount.insert(&format!("{CACHE}/{key}.mcook"), bytes).unwrap();
+        let mut vfs = me_platform::Vfs::new();
+        vfs.mount(0, mount);
+        let mut world = me_ecs::World::new();
+        me_scene::format::try_restore_scene_snapshot(&mut world, &scene).unwrap();
+        me_scene::particle_modules_3d::sync_mounted(&mut world, &vfs).unwrap();
     }
 
     #[test]
@@ -413,6 +446,36 @@ mod tests {
         assert!(!fixture.cache(FLAT).is_file());
         scene.entities[0].static_mesh_3d.as_mut().unwrap().model_path = "Assets/Models/tree.glb".into();
         assert!(fixture.collect(&scene).is_err());
+    }
+
+    #[test]
+    fn stages_static_model_sections_with_source_materials() {
+        let fixture = Fixture::new(false);
+        let (mut model, bin) = triangle_parts([0, 1, 2]);
+        let primitives = model["meshes"][0]["primitives"].as_array_mut().unwrap();
+        primitives[0]["material"] = json!(0);
+        let mut second = primitives[0].clone();
+        second["material"] = json!(1);
+        primitives.push(second);
+        model["materials"] = json!([
+            { "pbrMetallicRoughness": { "baseColorFactor": [1.0, 0.0, 0.0, 1.0] } },
+            { "pbrMetallicRoughness": { "baseColorFactor": [0.0, 1.0, 0.0, 0.5] }, "alphaMode": "BLEND", "doubleSided": true }
+        ]);
+        fs::write(fixture.root.join(MOUNTED), glb(&model, bin)).unwrap();
+        let mut scene = scene();
+        scene.entities[0].static_mesh_3d = Some(StaticMesh3D { model_guid: None, model_path: MOUNTED.into() });
+        fixture.collect(&scene).unwrap().stage(&fixture.root, &fixture.stage).unwrap();
+
+        let bytes = fs::read(fixture.cache(MOUNTED)).unwrap();
+        let cooked = PrecompiledGltfModel::decode_bin(&bytes).unwrap();
+        assert_eq!(PrecompiledGltfModel::albedo_count(&bytes), Some(0));
+        assert_eq!(cooked.mesh.indices, [0, 1, 2, 3, 4, 5]);
+        assert_eq!(cooked.sections.iter().map(|section| (section.first_index, section.index_count, section.material_slot)).collect::<Vec<_>>(),
+            [(0, 3, 0), (3, 3, 1)]);
+        assert_eq!(cooked.materials[0].base_color, [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(cooked.materials[1].base_color, [0.0, 1.0, 0.0, 0.5]);
+        assert!(cooked.materials[1].blend && cooked.materials[1].double_sided);
+        assert!(!fixture.albedo(MOUNTED).exists());
     }
 
     #[test]

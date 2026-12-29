@@ -11,6 +11,8 @@ pub(super) struct MountedMeshTextures {
     paths: Vec<String>,
     index: Option<Index>,
     bindings: Bindings,
+    #[cfg(feature = "surface-shader")]
+    surface_shaders: me_scene::mesh_surface_shader::MountedBindings,
 }
 
 fn is_texture_file(path: &str) -> bool {
@@ -20,11 +22,15 @@ fn is_texture_file(path: &str) -> bool {
 
 impl MountedMeshTextures {
     pub fn new(vfs: Arc<Vfs>, paths: &[String]) -> Self {
+        #[cfg(feature = "surface-shader")]
+        let surface_shaders = me_scene::mesh_surface_shader::MountedBindings::new(Arc::clone(&vfs), paths);
         Self { vfs, paths: paths.iter().filter(|path| is_texture_file(path)).cloned().collect(),
-            index: None, bindings: Bindings::default() }
+            index: None, bindings: Bindings::default(), #[cfg(feature = "surface-shader")] surface_shaders }
     }
 
     pub fn mounted_file(&mut self, path: &str) {
+        #[cfg(feature = "surface-shader")]
+        self.surface_shaders.mounted_file(path);
         if !is_texture_file(path) { return; }
         if !self.paths.iter().any(|item| item == path) { self.paths.push(path.to_owned()); }
         // Even an already mounted optional file can be replaced by the host.
@@ -40,6 +46,8 @@ impl MountedMeshTextures {
     }
 
     pub fn sync(&mut self, world: &mut World, renderer: &mut SceneRenderer) -> Result<(), String> {
+        #[cfg(feature = "surface-shader")]
+        self.surface_shaders.sync(world);
         if !self.ensure_index(world)? { return Ok(()); }
         self.bindings.sync_index(world, renderer, self.index.as_ref().unwrap())?;
         // The frame may already have been extracted when a script spawned a Prefab.

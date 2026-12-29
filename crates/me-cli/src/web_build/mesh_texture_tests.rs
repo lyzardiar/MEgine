@@ -236,6 +236,66 @@ fn mesh_texture_packages_resolve_moved_and_inherited_maps_without_source() {
 }
 
 #[test]
+fn custom_surface_payload_is_selective_and_enables_the_web_feature() {
+    const SHADER: &str = "assets/scenes/Used.wgsl";
+    const UNUSED: &str = "assets/scenes/Unused.wgsl";
+    const SOURCE: &str = "@fragment fn fs_custom(@location(2) uv: vec2<f32>) -> @location(0) vec4<f32> { return vec4<f32>(uv, 0.0, 1.0); }";
+    let mut fixture = Fixture::new();
+    let output = fixture.work.path();
+    for path in [SHADER, UNUSED] { fs::write(fixture.root.join(path), SOURCE).unwrap(); }
+    let meta = AssetMeta::for_path(SHADER, ImporterKind::Shader);
+    meta.write(&fixture.root.join(SHADER)).unwrap();
+    let bindings = |stage: &Path| {
+        fs::create_dir_all(stage.join("pkg")).map_err(WebBuildError::io)?;
+        fs::write(stage.join(BINDINGS_WASM), b"\0asm\x01\0\0\0").map_err(WebBuildError::io)?;
+        fs::write(stage.join(BINDINGS_JS), "export {};").map_err(WebBuildError::io)
+    };
+    let mut args = fixture.args();
+    args.extend(["--preset".into(), "minimal-scene".into()]);
+    run_with_features(&args, |_, features| {
+        assert!(!features.iter().any(|feature| feature == "surface-shader"));
+        Ok(bindings)
+    }).unwrap();
+    assert!(!output.join("web").join(SHADER).exists());
+
+    fixture.scene.entities[0].mesh_surface_shader = Some(me_scene::MeshSurfaceShaderRef {
+        guid: Some(meta.guid), path: "assets/Old.wgsl".into(),
+    });
+    me_scene::save_scene_ron(&fixture.root.join(SCENE), &fixture.scene).unwrap();
+    fixture.windows().unwrap();
+    run_with_features(&args, |_, features| {
+        assert!(features.iter().any(|feature| feature == "surface-shader"));
+        Ok(bindings)
+    }).unwrap();
+    let android = output.join("android");
+    fs::create_dir_all(&android).unwrap();
+    let cache = web_cook::raw_cache_root(&fixture.root, "AndroidCache").unwrap();
+    AndroidPayload::preflight(&fixture.root, None, None).unwrap().stage(&fixture.root, &android, cache).unwrap();
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(output.join("web/mengine-web-manifest.json")).unwrap()).unwrap();
+    let index = fs::read_to_string(android.join("asset-index.ron")).unwrap();
+    let sidecar = format!("{SHADER}.meta");
+    let metadata = meta.encode_bin().unwrap();
+    for (path, bytes) in [(SHADER, SOURCE.as_bytes()), (&sidecar, metadata.as_slice())] {
+        let hash = blake3::hash(bytes).to_hex().to_string();
+        for package in [output.join("win"), output.join("web"), android.clone()] {
+            assert_eq!(fs::read(package.join(path)).unwrap(), bytes);
+            assert!(!package.join(UNUSED).exists());
+        }
+        let entry = manifest["files"].as_array().unwrap().iter().find(|file| file["path"] == path).unwrap();
+        assert_eq!(entry["blake3"], hash);
+        assert_eq!(entry["required"], true);
+        assert_eq!(entry["vfs"], true);
+        assert!(index.contains(path) && index.contains(&hash));
+    }
+
+    args.extend(["--without".into(), "surface-shader".into()]);
+    let error = run_with_features(&args, |_, _| -> Result<fn(&Path) -> Result<(), WebBuildError>, _> {
+        panic!("compiled with an excluded required feature")
+    }).unwrap_err();
+    assert_eq!(error.code, "RequiredEngineFeatureExcluded");
+}
+
+#[test]
 fn mesh_texture_broken_references_fail_before_compilation_or_publication() {
     let f = Fixture::new();
     let fail = || {

@@ -1,119 +1,147 @@
-use std::{cell::Cell, rc::Rc};
+mod buffers;
+mod mixer;
+mod voice;
 
-use me_ecs::World;
-use me_scene::{BuiltInAudioClip, WebOneShot, WebOneShotAudio};
-use wasm_bindgen::{JsCast, prelude::*};
+use self::{buffers::{BufferState, Buffers}, mixer::Mixer, voice::{Play, Voice}};
+use super::BootFailure;
+use me_audio::{AudioSource, MixerSnapshotId, sanitize_pitch};
+use me_base::Vec3;
+use me_ecs::{Entity, Query, SceneHierarchy, World, WorldTransform, bevy_ecs::system::SystemState};
+use me_platform::Vfs;
+use me_project::{audio_mixer::AudioMixerAsset, web_bundle::{audio::{WEB_AUDIO_PACK, WebAudioPack}, manifest::WebFileEntry}};
+use me_scene::{SceneStartupSnapshot, WebClipId, WebOneShotAudio, resolve_scene_audio_listener};
+use std::{collections::HashSet, sync::Arc};
+use wasm_bindgen::JsValue;
 use wasm_bindgen_futures::{JsFuture, spawn_local};
-use web_sys::{AudioBuffer, AudioBufferSourceNode, AudioContext, AudioContextState, AudioScheduledSourceNode, GainNode};
+use web_sys::{AudioContext, AudioContextState};
 
 const MAX_VOICES: usize = 16;
 
-#[derive(Default)]
+type Sources = Query<'static, 'static, (Entity, Option<&'static WorldTransform>, &'static mut AudioSource)>;
+
 pub(super) struct WebAudio {
     context: Option<AudioContext>,
     unavailable: bool,
     running: bool,
-    buffers: Vec<(BuiltInAudioClip, AudioBuffer)>,
+    buffers: Buffers,
+    asset: AudioMixerAsset,
+    startup_snapshot: Option<MixerSnapshotId>,
+    mixer: Option<Mixer>,
+    sources: SystemState<(Sources, SceneHierarchy<'static, 'static>)>,
+    awake: HashSet<Entity>,
+    pending: Vec<Play>,
     voices: Vec<Voice>,
 }
 
 impl WebAudio {
+    pub(super) fn load(world: &mut World, vfs: Arc<Vfs>, files: &[WebFileEntry]) -> Result<Option<Self>, BootFailure> {
+        let entry = files.iter().find(|file| file.path == WEB_AUDIO_PACK);
+        let pack = if let Some(entry) = entry {
+            let error = |message: String| BootFailure::new("InvalidWebAudioPack", "asset_preload", message).asset(WEB_AUDIO_PACK);
+            if !entry.required || !entry.vfs { return Err(error("Audio index must be a required VFS entry".into())); }
+            let bytes = vfs.read_shared_bytes(WEB_AUDIO_PACK).map_err(|reason| error(reason.to_string()))?;
+            let pack: WebAudioPack = serde_json::from_slice(&bytes).map_err(|reason| error(reason.to_string()))?;
+            pack.validate().map_err(error)?;
+            for (guid, clip) in &pack.clips {
+                let path = clip.path(*guid);
+                if !files.iter().any(|file| file.path == path && file.required && file.vfs && file.bytes > 0) || !vfs.exists(&path) {
+                    return Err(BootFailure::new("AssetMissing", "asset_preload", "Packaged audio clip is missing from the required VFS").asset(&path));
+                }
+            }
+            pack
+        } else { WebAudioPack { mixer: AudioMixerAsset::builtin_default(), clips: Default::default() } };
+        let present = WebOneShotAudio::install_with_assets(world, pack.clips.keys().copied());
+        if !present && entry.is_none() { return Ok(None); }
+        let startup_snapshot = world.get_resource::<SceneStartupSnapshot>().map(|snapshot| snapshot.0);
+        Ok(Some(Self {
+            context: None, unavailable: false, running: false, buffers: Buffers::new(pack.clips, vfs), asset: pack.mixer, startup_snapshot, mixer: None,
+            sources: SystemState::new(world), awake: HashSet::new(), pending: Vec::new(), voices: Vec::new(),
+        }))
+    }
+
     pub(super) fn resume(&mut self) {
         if self.unavailable { return; }
         if self.context.is_none() {
             self.context = AudioContext::new().ok();
             self.unavailable = self.context.is_none();
         }
-        if let Some(context) = &self.context && context.state() != AudioContextState::Running {
-            ignore_rejection(context.resume());
-        }
+        if let Some(context) = &self.context && context.state() != AudioContextState::Running { ignore_rejection(context.resume()); }
     }
 
     pub(super) fn prepare(&mut self, world: &mut World) {
         let Some(context) = &self.context else { return; };
         let running = context.state() == AudioContextState::Running;
+        if running && self.mixer.is_none() && !self.unavailable {
+            match Mixer::new(context, &self.asset, self.startup_snapshot) {
+                Ok(mixer) => self.mixer = Some(mixer),
+                Err(error) => { self.unavailable = true; web_sys::console::warn_2(&JsValue::from_str("Audio Mixer initialization failed"), &error); }
+            }
+        }
+        let running = running && self.mixer.is_some();
         if running != self.running {
             self.running = running;
             if let Some(mut queue) = world.get_resource_mut::<WebOneShotAudio>() { queue.set_enabled(running); }
-            if !running { self.voices.clear(); }
+            if !running { self.pending.retain(|play| play.entity.is_some()); }
         }
-        if running { self.voices.retain(|voice| !voice.ended.get()); }
+        if running { self.voices.retain(|voice| !voice.ended()); }
     }
 
     pub(super) fn play_pending(&mut self, world: &mut World) {
         if !self.running { return; }
-        let Some(context) = &self.context else { return; };
-        let Some(mut queue) = world.get_resource_mut::<WebOneShotAudio>() else { return; };
-        for shot in queue.drain() {
-            if self.voices.len() == MAX_VOICES { break; }
-            if !shot.gain.is_finite() || shot.gain <= 0.0 || !shot.pitch.is_finite() || shot.pitch <= 0.0 { continue; }
-            if let Ok(buffer) = cached_buffer(context, &mut self.buffers, shot.clip)
-                && let Ok(voice) = Voice::start(context, buffer, shot)
-            {
-                self.voices.push(voice);
+        let (Some(context), Some(mixer)) = (&self.context, &self.mixer) else { return; };
+        let listener = resolve_scene_audio_listener(world);
+        let (mut sources, hierarchy) = self.sources.get_mut(world);
+        let active = |entity| hierarchy.is_active(entity) && sources.get(entity).is_ok();
+        self.voices.retain(|voice| voice.request.entity.is_none_or(active));
+        self.pending.retain(|request| request.entity.is_none_or(active));
+        self.awake.retain(|&entity| active(entity));
+        for (entity, transform, mut source) in &mut sources {
+            let requested = source.play_requested;
+            if requested { source.play_requested = false; }
+            if !hierarchy.is_active(entity) { continue; }
+            let first = self.awake.insert(entity);
+            let Some(clip) = WebClipId::from_source(&source) else { continue; };
+            let (gain, pan) = source.effective_gain_pan(&listener, transform.map_or(Vec3::ZERO, WorldTransform::translation));
+            let play = Play { entity: Some(entity), clip, gain, pan, pitch: sanitize_pitch(source.pitch) as f32,
+                bus: source.bus, group: source.output_group.as_ref().map(|group| group.id), looping: source.looping, loop_region: source.loop_region };
+            if requested || (first && source.play_on_awake) {
+                self.voices.retain(|voice| voice.request.entity != Some(entity));
+                self.pending.retain(|request| request.entity != Some(entity));
+                if self.pending.len() + self.voices.len() < MAX_VOICES { self.pending.push(play); }
+            } else if let Some(request) = self.pending.iter_mut().find(|request| request.entity == Some(entity)) {
+                *request = play;
+            } else if let Some(voice) = self.voices.iter_mut().find(|voice| voice.request.entity == Some(entity)) {
+                if voice.request.clip == play.clip { let _ = voice.update(mixer, play); }
             }
         }
+        if let Some(mut queue) = world.get_resource_mut::<WebOneShotAudio>() {
+            let room = MAX_VOICES.saturating_sub(self.voices.len() + self.pending.len());
+            self.pending.extend(queue.drain().take(room).map(|shot| Play { entity: None, clip: shot.clip, gain: shot.gain, pan: 0.0,
+                pitch: shot.pitch, bus: shot.bus, group: shot.group, looping: false, loop_region: None }));
+        }
+        self.buffers.collect();
+        self.pending.retain(|play| match self.buffers.get(context, play.clip) {
+            BufferState::Loading => true,
+            BufferState::Failed => false,
+            BufferState::Ready(buffer, rate, frames) => {
+                match Voice::start(context, mixer, &buffer, rate, frames, *play) {
+                    Ok(voice) => self.voices.push(voice),
+                    Err(error) => web_sys::console::warn_2(&JsValue::from_str("Audio Source playback failed"), &error),
+                }
+                false
+            }
+        });
     }
 }
 
 impl Drop for WebAudio {
     fn drop(&mut self) {
         self.voices.clear();
-        self.buffers.clear();
+        self.mixer.take();
         if let Some(context) = self.context.take() { ignore_rejection(context.close()); }
     }
 }
 
 fn ignore_rejection(promise: Result<js_sys::Promise, JsValue>) {
     if let Ok(promise) = promise { spawn_local(async move { let _ = JsFuture::from(promise).await; }); }
-}
-
-fn cached_buffer<'a>(context: &AudioContext, buffers: &'a mut Vec<(BuiltInAudioClip, AudioBuffer)>, clip: BuiltInAudioClip) -> Result<&'a AudioBuffer, JsValue> {
-    if let Some(index) = buffers.iter().position(|(key, _)| *key == clip) { return Ok(&buffers[index].1); }
-    let pcm = clip.pcm();
-    let buffer = context.create_buffer(2, pcm.frames.len() as u32, pcm.sample_rate as f32)?;
-    let mut channel: Vec<_> = pcm.frames.iter().map(|frame| frame.left).collect();
-    buffer.copy_to_channel(&channel, 0)?;
-    for (sample, frame) in channel.iter_mut().zip(pcm.frames.iter()) { *sample = frame.right; }
-    buffer.copy_to_channel(&channel, 1)?;
-    buffers.push((clip, buffer));
-    Ok(&buffers.last().unwrap().1)
-}
-
-struct Voice {
-    source: AudioBufferSourceNode,
-    gain: GainNode,
-    ended: Rc<Cell<bool>>,
-    _on_ended: Closure<dyn FnMut()>,
-}
-
-impl Voice {
-    fn start(context: &AudioContext, buffer: &AudioBuffer, shot: WebOneShot) -> Result<Self, JsValue> {
-        let source = context.create_buffer_source()?;
-        let gain = context.create_gain()?;
-        let ended = Rc::new(Cell::new(false));
-        let mark_ended = Rc::clone(&ended);
-        let on_ended = Closure::<dyn FnMut()>::new(move || mark_ended.set(true));
-        source.set_onended(Some(on_ended.as_ref().unchecked_ref()));
-        let voice = Self { source, gain, ended, _on_ended: on_ended };
-        voice.source.set_buffer(Some(buffer));
-        voice.source.playback_rate().set_value(shot.pitch);
-        voice.gain.gain().set_value(shot.gain);
-        voice.source.connect_with_audio_node(&voice.gain)?;
-        voice.gain.connect_with_audio_node(&context.destination())?;
-        voice.source.start()?;
-        Ok(voice)
-    }
-}
-
-impl Drop for Voice {
-    fn drop(&mut self) {
-        self.source.set_onended(None);
-        if !self.ended.get() {
-            let source: &AudioScheduledSourceNode = self.source.as_ref();
-            let _ = source.stop();
-        }
-        let _ = self.source.disconnect();
-        let _ = self.gain.disconnect();
-    }
 }

@@ -20,7 +20,7 @@ pub use audio::{SceneStartupSnapshot, SerializedAudioListener, SerializedAudioSo
 #[cfg(any(target_arch = "wasm32", test))]
 mod web_audio;
 #[cfg(target_arch = "wasm32")]
-pub use web_audio::{BuiltInAudioClip, WebOneShot, WebOneShotAudio};
+pub use web_audio::{BuiltInAudioClip, WebClipId, WebOneShot, WebOneShotAudio};
 mod canvas;
 mod canvas_image_gradient;
 mod canvas_group;

@@ -26,7 +26,29 @@ fn manifest() -> WebManifest {
         schema_version: 1, project_name: "Font Acceptance".into(), engine_version: "2.0.0-alpha.0".into(),
         build_id: "web-wasm-debug-aabbccddeeff0011".into(), target: "web-wasm".into(), graphics_api: "webgpu".into(),
         startup_scene: STARTUP.into(), startup_build_index: Some(0), script_entry: None, total_bytes: files.iter().map(|file| file.bytes).sum(),
-        required_bytes: files.iter().filter(|file| file.required).map(|file| file.bytes).sum(), scenes, files, font_payload: Default::default(),
+        required_bytes: files.iter().filter(|file| file.required).map(|file| file.bytes).sum(), scenes, files, font_payload: Default::default(), sprite_payload: Default::default(),
+    }
+}
+
+#[test]
+fn sprite_payload_requires_mounted_source_sidecar_and_cache() {
+    let mut value = manifest();
+    let parse = |value: &WebManifest| WebBundleBuilder::new(&serde_json::to_string(value).unwrap());
+    assert!(parse(&value).is_ok());
+    const SPRITE: &str = "assets/dot.png";
+    const CACHE: &str = "Library/Cache/01/dot.ktx2";
+    value.sprite_payload.insert(SPRITE.into(), CACHE.into());
+    for path in [SPRITE, CACHE, "assets/dot.png.meta"] {
+        assert!(parse(&value).is_err());
+        value.files.push(WebFileEntry { path: path.into(), bytes: 1, blake3: "0".repeat(64), required: true, vfs: true });
+        value.files.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        value.total_bytes += 1;
+        value.required_bytes += 1;
+    }
+    assert!(parse(&value).is_ok());
+    for path in [WASM_MODULE, "../path.ktx2", STARTUP] {
+        value.sprite_payload.insert(SPRITE.into(), path.into());
+        assert!(parse(&value).is_err());
     }
 }
 

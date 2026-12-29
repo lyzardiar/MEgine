@@ -1,30 +1,53 @@
 //! The browser player consumes committed, detached 2D one-shots.
 use bevy_ecs::prelude::Resource;
-use me_audio::{AudioClipRef, AudioSource, VOICE_LIMIT, sanitize_pitch};
+use me_audio::{AudioBus, AudioClipRef, AudioSource, MixerGroupId, VOICE_LIMIT, sanitize_pitch};
+use me_base::AssetGuid;
 use me_ecs::{Entity, World};
+use std::collections::BTreeSet;
 
 pub use me_audio::BuiltInAudioClip;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WebOneShot {
-    pub clip: BuiltInAudioClip,
+    pub clip: WebClipId,
     pub gain: f32,
     pub pitch: f32,
+    pub bus: AudioBus,
+    pub group: Option<MixerGroupId>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum WebClipId { BuiltIn(BuiltInAudioClip), Asset(AssetGuid) }
+
+impl WebClipId {
+    pub fn from_source(source: &AudioSource) -> Option<Self> {
+        match &source.clip {
+            AudioClipRef::None => BuiltInAudioClip::from_name(&source.clip_id).map(Self::BuiltIn),
+            AudioClipRef::BuiltIn(name) => BuiltInAudioClip::from_name(name).map(Self::BuiltIn),
+            AudioClipRef::Asset { guid, .. } => Some(Self::Asset(*guid)),
+        }
+    }
 }
 
 #[derive(Default, Resource)]
 pub struct WebOneShotAudio {
     enabled: bool,
+    assets: BTreeSet<AssetGuid>,
     pending: Vec<WebOneShot>,
 }
 
 impl WebOneShotAudio {
     pub fn install_if_present(world: &mut World) -> bool {
+        Self::install_with_assets(world, [])
+    }
+
+    pub fn install_with_assets(world: &mut World, assets: impl IntoIterator<Item = AssetGuid>) -> bool {
         let Some(component) = world.component_id::<AudioSource>() else { return false; };
+        let assets: BTreeSet<_> = assets.into_iter().collect();
         let present = world.archetypes().iter().filter(|archetype| archetype.contains(component))
             .flat_map(|archetype| archetype.entities())
-            .any(|row| world.get::<AudioSource>(row.id()).and_then(supported_clip).is_some());
-        if present { world.get_resource_or_init::<Self>(); }
+            .any(|row| world.get::<AudioSource>(row.id()).and_then(WebClipId::from_source).is_some_and(|clip| available(clip, &assets)));
+        if present { world.insert_resource(Self { assets, ..Default::default() }); }
         present
     }
 
@@ -38,16 +61,15 @@ impl WebOneShotAudio {
     fn has_room(&self, staged: usize) -> bool { self.enabled && staged < VOICE_LIMIT - self.pending.len() }
 }
 
-fn supported_clip(source: &AudioSource) -> Option<BuiltInAudioClip> {
-    if source.spatial || source.output_group.is_some() { return None; }
-    let AudioClipRef::BuiltIn(name) = &source.clip else { return None; };
-    BuiltInAudioClip::from_name(name)
+fn available(clip: WebClipId, assets: &BTreeSet<AssetGuid>) -> bool {
+    match clip { WebClipId::BuiltIn(_) => true, WebClipId::Asset(guid) => assets.contains(&guid) }
 }
 
-fn source(world: &World, entity: Entity) -> Option<(&AudioSource, BuiltInAudioClip)> {
+fn source(world: &World, entity: Entity) -> Option<(&AudioSource, WebClipId)> {
     let source = world.get::<AudioSource>(entity)?;
-    let clip = supported_clip(source)?;
-    crate::audio_listener::listener_hierarchy_active(world, entity).then_some((source, clip))
+    let clip = WebClipId::from_source(source)?;
+    let queue = world.get_resource::<WebOneShotAudio>()?;
+    (!source.spatial && available(clip, &queue.assets) && crate::audio_listener::listener_hierarchy_active(world, entity)).then_some((source, clip))
 }
 
 pub(super) fn can_stage(world: &World, entity: Entity, staged: usize) -> bool {
@@ -60,7 +82,8 @@ pub(super) fn enqueue(world: &mut World, entity: Entity, volume_scale: f32) {
     let gain = source.one_shot_2d_gain(volume_scale);
     if gain <= 0.0 { return; }
     let pitch = sanitize_pitch(source.pitch) as f32;
-    world.resource_mut::<WebOneShotAudio>().pending.push(WebOneShot { clip, gain, pitch });
+    let shot = WebOneShot { clip, gain, pitch, bus: source.bus, group: source.output_group.as_ref().map(|group| group.id) };
+    world.resource_mut::<WebOneShotAudio>().pending.push(shot);
 }
 
 #[cfg(test)]
@@ -85,7 +108,7 @@ mod tests {
         for _ in 0..=VOICE_LIMIT { enqueue(&mut world, entity, 0.5); }
         assert!(!can_stage(&world, entity, 0));
         let events: Vec<_> = world.resource_mut::<WebOneShotAudio>().drain().collect();
-        assert_eq!(events, vec![WebOneShot { clip: BuiltInAudioClip::Beep, gain: 0.25, pitch: 4.0 }; VOICE_LIMIT]);
+        assert_eq!(events, vec![WebOneShot { clip: WebClipId::BuiltIn(BuiltInAudioClip::Beep), gain: 0.25, pitch: 4.0, bus: AudioBus::Sfx, group: None }; VOICE_LIMIT]);
         enqueue(&mut world, entity, 1.0);
         let mut queue = world.resource_mut::<WebOneShotAudio>();
         queue.set_enabled(false);

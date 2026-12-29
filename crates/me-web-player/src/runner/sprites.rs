@@ -5,13 +5,15 @@ use me_asset::{AssetError, AssetMeta, CookedTexture, ImporterKind};
 use me_asset::{CookedTextureFormat, MipSlice};
 use me_base::AssetGuid;
 use me_ecs::World;
+#[cfg(feature = "vfx")]
+use me_ecs::bevy_ecs::{entity_disabling::Disabled, query::Allow};
 use me_platform::Vfs;
 use me_render::{SceneRenderer, SpriteRenderer, SpriteTexture, sprite_assets::{SpriteReference, VfsSpriteAssets}};
 #[cfg(feature = "animation")]
 use me_scene::animation_2d::AnimationAssets2D;
 use me_scene::UiImage;
 #[cfg(feature = "vfx")]
-use me_vfx::ParticleSystem3D;
+use me_vfx::{ParticleSystem3D, SerializedParticleModules3D};
 
 use super::BootFailure;
 
@@ -29,6 +31,7 @@ pub(super) fn load(
     renderer: &mut SceneRenderer,
     vfs: Arc<Vfs>,
     paths: &[String],
+    payloads: &std::collections::BTreeMap<String, String>,
     #[cfg(feature = "animation")] animations: &AnimationAssets2D,
 ) -> Result<SpriteSamples, BootFailure> {
     let mut references: BTreeSet<_> = world.query::<&UiImage>().iter(world)
@@ -36,8 +39,12 @@ pub(super) fn load(
     references.extend(world.query::<&SpriteRenderer>().iter(world).filter(|sprite| sprite.enabled)
         .map(|sprite| SpriteReference { guid: sprite.sprite_guid, path: sprite.sprite_path.clone(), slice_id: sprite.sprite_slice_id }));
     #[cfg(feature = "vfx")]
-    references.extend(world.query::<&ParticleSystem3D>().iter(world)
+    references.extend(world.query_filtered::<&ParticleSystem3D, Allow<Disabled>>().iter(world)
         .map(|particle| SpriteReference { guid: particle.sprite_guid, path: particle.sprite_path.clone(), slice_id: particle.sprite_slice_id }));
+    #[cfg(feature = "vfx")]
+    references.extend(world.query_filtered::<(&ParticleSystem3D, &SerializedParticleModules3D), Allow<Disabled>>().iter(world)
+        .filter(|(_, modules)| modules.flipbook.is_active()).flat_map(|(_, modules)| &modules.flipbook.frames)
+        .map(|frame| SpriteReference { guid: frame.sprite_guid, path: frame.sprite_path.clone(), slice_id: frame.sprite_slice_id }));
     #[cfg(feature = "animation")]
     references.extend(animations.sprite_references().iter().cloned());
     references.retain(|reference| !reference.is_empty());
@@ -51,7 +58,7 @@ pub(super) fn load(
         let sidecar = format!("{path}.meta");
         let bytes = vfs.read_bytes(&sidecar).ok()?;
         let meta = AssetMeta::parse_bytes(&bytes).ok()?;
-        (meta.importer == ImporterKind::Sprite).then_some((path, path))
+        (meta.importer == ImporterKind::Sprite).then_some((path, payloads.get(path).unwrap_or(path)))
     });
     // A loose source in the package can serve as the RGBA8 fallback. Residency and slicing still use the shared renderer.
     let mut assets = VfsSpriteAssets::from_vfs(Arc::clone(&vfs), textures, decode)

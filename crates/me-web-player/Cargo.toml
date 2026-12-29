@@ -23,7 +23,7 @@ physics-3d = ["dep:me-physics", "me-physics/physics-3d", "me-scene/physics-3d"]
 ui = ["dep:me-ui", "dep:me-ui-bridge"]
 font = ["ui", "me-ui/browser-font"]
 font-assets = ["font", "me-ui-bridge/font"]
-audio = ["me-scene/audio"]
+audio = ["dep:me-audio", "me-scene/audio"]
 animation = ["dep:me-anim", "me-render/anim", "me-scene/animation"]
 navigation = ["me-render/nav", "me-scene/navigation"]
 vfx = ["dep:me-vfx", "me-render/vfx", "me-scene/vfx"]
@@ -57,6 +57,7 @@ me-ui = { workspace = true, default-features = false, optional = true }
 me-ui-bridge = { workspace = true, default-features = false, optional = true }
 me-physics = { workspace = true, default-features = false, optional = true }
 me-vfx = { workspace = true, default-features = false, optional = true }
+me-audio = { workspace = true, default-features = false, optional = true }
 me-anim = { workspace = true, default-features = false, optional = true }
 base64 = { workspace = true, optional = true }
 futures-channel = "=0.3.34"
@@ -65,7 +66,7 @@ js-sys = "=0.3.107"
 ron = { workspace = true, optional = true }
 wasm-bindgen = "=0.2.130"
 wasm-bindgen-futures = "=0.4.80"
-web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
+web-sys = { version = "=0.3.107", features = ["AudioBuffer", "AudioBufferSourceNode", "AudioContext", "AudioContextState", "AudioDestinationNode", "AudioNode", "AudioParam", "AudioScheduledSourceNode", "BiquadFilterNode", "BiquadFilterType", "ConvolverNode", "DelayNode", "DynamicsCompressorNode", "StereoPannerNode", "GainNode", "CssStyleDeclaration", "CustomEvent", "CustomEventInit", "Document", "DomRect", "Element", "Event", "EventTarget", "HtmlCanvasElement", "HtmlElement", "KeyboardEvent", "MouseEvent", "Performance", "PointerEvent", "Window", "console"] }
 
 [dev-dependencies]
 image = { workspace = true, features = ["png", "jpeg", "hdr", "tga", "webp"] }

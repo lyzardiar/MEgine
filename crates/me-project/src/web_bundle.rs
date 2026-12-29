@@ -1,5 +1,6 @@
 //! Shared header for the single-file Web export. The editor can inspect it without running project JavaScript.
 pub mod manifest;
+pub mod audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod hdr;
 #[cfg(not(target_arch = "wasm32"))]

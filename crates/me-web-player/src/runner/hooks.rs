@@ -448,7 +448,14 @@ fn resume_audio(player: Option<&Weak<RefCell<Runner>>>, event: &Event) {
 fn resume_audio(_player: Option<&Weak<RefCell<Runner>>>, _event: &Event) {}
 
 #[cfg(not(feature = "ui"))]
-fn install_pointer_queue(_input: &Rc<RefCell<PointerQueue>>, _window: &Window, _canvas: &HtmlCanvasElement, _listeners: &mut InputListeners, _audio_player: Option<&Weak<RefCell<Runner>>>) -> Result<(), JsValue> {
+fn install_pointer_queue(_input: &Rc<RefCell<PointerQueue>>, window: &Window, canvas: &HtmlCanvasElement, listeners: &mut InputListeners, audio_player: Option<&Weak<RefCell<Runner>>>) -> Result<(), JsValue> {
+    if let Some(audio_player) = audio_player {
+        for (target, name) in [(canvas.as_ref(), "pointerdown"), (window.as_ref(), "keydown")] {
+            let audio_player = audio_player.clone();
+            let callback = Closure::<dyn FnMut(Event)>::new(move |event: Event| resume_audio(Some(&audio_player), &event));
+            listeners.listen(target, name, callback.into_js_value())?;
+        }
+    }
     Ok(())
 }
 

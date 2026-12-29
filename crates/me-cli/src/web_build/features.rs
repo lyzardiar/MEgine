@@ -18,6 +18,8 @@ pub(crate) const VALID_FEATURES: &[&str] = &[
     "image-jpeg",
     "image-webp",
     "image-hdr",
+    "ktx2",
+    "surface-shader",
     "ron-format",
     "devtools-probes",
     "png-capture",
@@ -297,6 +299,9 @@ pub(crate) fn analyze_scene_features<'a>(
             }
             if row.particle_system_3d.is_some() {
                 features.insert("vfx".to_owned());
+                if row.particle_modules_3d.as_ref().is_some_and(|modules| modules.collision.enabled) {
+                    features.insert("physics-3d".to_owned());
+                }
             }
             if !row.scripts.is_empty() {
                 features.insert("script".to_owned());

@@ -140,6 +140,56 @@ fn args(fixture: &Fixture, output: &Path) -> Vec<String> {
         "--out".into(), output.to_string_lossy().into_owned(), "--debug".into()]
 }
 
+#[cfg(feature = "ktx2")]
+#[test]
+#[ignore = "requires ME_BASISU_BIN pointing to a Basis Universal encoder"]
+fn basisu_stages_web_and_android_sprite_payloads() {
+    use crate::android_payload::AndroidPayload;
+    use me_asset::{KTX2_IDENTIFIER, Ktx2Target, transcode_ktx2};
+    assert!(std::env::var_os("ME_BASISU_BIN").is_some());
+    let fixture = Fixture::new();
+    let project = fixture.project.canonicalize().unwrap();
+    let normal = "assets/frames/Direct_normal.png";
+    image::RgbaImage::from_pixel(4, 4, image::Rgba([128, 128, 255, 255])).save(project.join(normal)).unwrap();
+    let mut normal_meta = AssetMeta::for_path(normal, ImporterKind::Sprite);
+    normal_meta.sprite.srgb = false;
+    normal_meta.write(&project.join(normal)).unwrap();
+    let direct = project.join(DIRECT_SPRITE);
+    let mut direct_meta = AssetMeta::read(&direct, DIRECT_SPRITE, ImporterKind::Sprite).unwrap();
+    direct_meta.sprite.normal_map_guid = Some(normal_meta.guid);
+    direct_meta.sprite.normal_map_path = normal.into();
+    direct_meta.write(&direct).unwrap();
+
+    let web = fixture.stage.path().join("ktx2-web");
+    super::run_with_features(&args(&fixture, &web), |_, features| {
+        assert!(features.iter().any(|feature| feature == "ktx2"));
+        Ok(staged_bindings)
+    }).unwrap();
+    let android = fixture.stage.path().join("ktx2-android");
+    fs::create_dir(&android).unwrap();
+    let cache = crate::web_cook::raw_cache_root(&project, "AndroidCache").unwrap();
+    AndroidPayload::preflight(&project, Some(Path::new(STARTUP)), None).unwrap().stage(&project, &android, cache).unwrap();
+
+    let web_manifest: IndexedFiles = serde_json::from_slice(&fs::read(web.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    #[derive(Deserialize)]
+    struct AndroidManifest { texture_payload: BTreeMap<String, String> }
+    let android_manifest: AndroidManifest = ron::from_str(&fs::read_to_string(android.join("build-manifest.ron")).unwrap()).unwrap();
+    let expected = &web_manifest.sprite_payload[DIRECT_SPRITE];
+    assert_eq!(expected, &android_manifest.texture_payload[DIRECT_SPRITE]);
+    let indexed = web_manifest.files.iter().find(|file| file.path == *expected).unwrap();
+    assert!(indexed.vfs && indexed.required);
+    for (output, payload) in [(&web, &web_manifest.sprite_payload), (&android, &android_manifest.texture_payload)] {
+        assert!(payload[DIRECT_SPRITE].ends_with(".ktx2"));
+        let bytes = fs::read(output.join(&payload[DIRECT_SPRITE])).unwrap();
+        assert!(bytes.starts_with(KTX2_IDENTIFIER));
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), indexed.blake3);
+        let texture = transcode_ktx2(&bytes, Ktx2Target::Rgba8, 4).unwrap();
+        assert_eq!((texture.width, texture.height, texture.mips.len()), (4, 4, 1));
+        assert_eq!(fs::read(output.join(DIRECT_SPRITE)).unwrap(), fs::read(&direct).unwrap());
+        assert!(payload[normal].ends_with(".mcook"));
+    }
+}
+
 #[path = "single_tests.rs"]
 mod single_tests;
 
@@ -163,6 +213,48 @@ fn web_audio_mixer_is_required_vfs_content_from_preflight() {
     assert!(file.required && file.vfs);
     assert_eq!(file.blake3, blake3::hash(original.as_bytes()).to_hex().as_str());
     assert_eq!(fs::read(output.join(relative)).unwrap(), original.as_bytes());
+}
+
+#[test]
+fn web_audio_packages_guid_resolved_wav_and_mixer_snapshot() {
+    use me_audio::AudioClipRef;
+    use me_project::{audio_mixer::{AudioMixerAsset, MixerGroupId, MixerGroupOverride}, web_bundle::audio::{WEB_AUDIO_PACK, WebAudioPack}};
+    let fixture = Fixture::new();
+    let source = "assets/motions/Track.wav";
+    let wave = b"RIFF\x28\0\0\0WAVEfmt \x10\0\0\0\x01\0\x01\0\x40\x1f\0\0\x80\x3e\0\0\x02\0\x10\0data\x04\0\0\0\0\0\xff\x3f";
+    fs::write(fixture.project.join(source), wave).unwrap();
+    let guid = fixture.sidecar(source, ImporterKind::Audio);
+    let unused = "assets/motions/Unreferenced.wav";
+    fs::write(fixture.project.join(unused), b"intentionally invalid and unused").unwrap();
+    let unused_guid = fixture.sidecar(unused, ImporterKind::Audio);
+    let scene_path = fixture.project.join(STARTUP);
+    let mut scene: SceneAsset = ron::from_str(&fs::read_to_string(&scene_path).unwrap()).unwrap();
+    scene.entities[0].audio_source = Some(me_scene::SerializedAudioSource { clip: AudioClipRef::Asset { guid, path: "assets/motions/OldName.wav".into() }, ..Default::default() });
+    save_scene_ron(&scene_path, &scene).unwrap();
+    let mut mixer = AudioMixerAsset::builtin_default();
+    mixer.snapshots[0].overrides.insert(MixerGroupId::SFX, MixerGroupOverride { volume: 0.25, muted: Some(true) });
+    mixer.save(&fixture.project).unwrap();
+    let output = fixture.stage.path().join("audio-output");
+    super::run_with_features(&args(&fixture, &output), |_, features| {
+        assert!(features.iter().any(|feature| feature == "audio"));
+        Ok(staged_bindings)
+    }).unwrap();
+    let pack_path = output.join(WEB_AUDIO_PACK);
+    let original_index = fs::read(&pack_path).unwrap();
+    let index: WebAudioPack = serde_json::from_slice(&original_index).unwrap();
+    index.validate().unwrap();
+    assert_eq!(index.mixer, mixer);
+    assert!(!index.clips.contains_key(&unused_guid));
+    let clip = index.clips[&guid];
+    assert_eq!((clip.sample_rate, clip.frames), (8000, 2));
+    let clip_path = clip.path(guid);
+    assert_eq!(fs::read(output.join(&clip_path)).unwrap(), wave);
+    let manifest: IndexedFiles = serde_json::from_slice(&fs::read(output.join("mengine-web-manifest.json")).unwrap()).unwrap();
+    assert!(manifest.files.iter().any(|file| file.path == clip_path && file.required && file.vfs));
+    fs::write(fixture.project.join(source), b"broken audio").unwrap();
+    let error = run_with_bindings::<fn(&Path) -> Result<(), WebBuildError>>(&args(&fixture, &output), |_| panic!("invalid audio must fail before bindings")).unwrap_err();
+    assert_eq!(error.code, "WebAudioPreflightFailed");
+    assert_eq!(fs::read(pack_path).unwrap(), original_index);
 }
 
 #[test]
