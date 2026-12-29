@@ -116,6 +116,28 @@ fn serialize_display_path<S: Serializer>(path: &Path, serializer: S) -> std::res
 }
 
 #[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
+impl Project {
+    /// Identify the missing native scene from a failed default scene resolution.
+    pub fn missing_native_startup_path(&self, error: &ProjectError) -> Option<PathBuf> {
+        use std::{fs, io::ErrorKind};
+        if !matches!(error.code.as_str(), "SceneFileMissing" | "StartupSceneMissing") { return None; }
+        let relative = crate::relative_path(error.path.as_deref()?.strip_prefix(to_display_path(&self.root)).ok()?).ok()?;
+        let name = relative.file_name()?.to_str()?;
+        if !name.ends_with(".mscene.ron") && !name.ends_with(".mscene.bin") { return None; }
+        let path = self.root.join(&relative);
+        if !matches!(fs::symlink_metadata(&path), Err(err) if err.kind() == ErrorKind::NotFound) { return None; }
+        for parent in path.ancestors().skip(1) {
+            match fs::symlink_metadata(parent) {
+                Ok(_) => return parent.canonicalize().ok().filter(|actual| actual.starts_with(&self.root) && actual.is_dir()).map(|_| relative),
+                Err(err) if err.kind() == ErrorKind::NotFound => continue,
+                Err(_) => return None,
+            }
+        }
+        None
+    }
+}
+
+#[cfg(all(not(target_arch = "wasm32"), feature = "ron-format"))]
 pub struct StartupReporter {
     path: Option<PathBuf>,
     report: LaunchReport,
@@ -146,8 +168,12 @@ impl StartupReporter {
     pub fn requested(&self) -> bool { self.path.is_some() }
 
     pub fn resolved(&mut self, project: &Project, scene: &SceneLocation) -> Result<()> {
+        self.resolved_relative(project, &scene.relative)
+    }
+
+    pub fn resolved_relative(&mut self, project: &Project, scene: &Path) -> Result<()> {
         self.report.project.clone_from(&project.root);
-        self.report.scene.clone_from(&scene.relative);
+        scene.clone_into(&mut self.report.scene);
         if self.requested() && !project.manifest.matches(ENGINE_VERSION, BUILD_ID) {
             return Err(ProjectError::new("VersionMismatch", format!("requires {} {:?}; running {ENGINE_VERSION} [{BUILD_ID}]", project.manifest.engine_version, project.manifest.engine_build)));
         }

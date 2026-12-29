@@ -22,6 +22,25 @@ pub(super) fn resolve_scene(project: &Project, override_path: Option<&Path>, rol
     if role == Role::Player { project.player_scene(override_path) } else { project.scene(override_path, role, headless) }
 }
 
+struct LaunchScene {
+    relative: PathBuf,
+    pass_explicit: bool,
+}
+
+fn launch_scene(project: &Project, request: &Request) -> Result<LaunchScene> {
+    match resolve_scene(project, request.scene.as_deref(), request.role, request.headless) {
+        Ok(scene) => Ok(LaunchScene { relative: scene.relative, pass_explicit: true }),
+        Err(error) => {
+            if request.role == Role::Editor && !request.headless && request.scene.is_none()
+                && let Some(relative) = project.missing_native_startup_path(&error) {
+                // Let the Editor check recovery while preserving the expected receipt path.
+                return Ok(LaunchScene { relative, pass_explicit: false });
+            }
+            Err(error)
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct Failure {
     #[serde(flatten)]
@@ -44,7 +63,7 @@ pub struct Attempt {
     store: Store,
     request: Request,
     project: Project,
-    scene: SceneLocation,
+    scene: PathBuf,
     expected: EngineInfo,
     pub dir: PathBuf,
     child: Child,
@@ -76,7 +95,7 @@ fn usable_child_working_dir(path: &Path) -> bool {
 impl Attempt {
     pub fn start(store: Store, request: Request, timeout: Duration) -> std::result::Result<Self, Failure> {
         let project = Project::open(&request.root)?;
-        let scene = resolve_scene(&project, request.scene.as_deref(), request.role, request.headless)?;
+        let scene = launch_scene(&project, &request)?;
         let lock = project_lock(&store, &project.root)?;
         let (install, executable) = select(&store, &project, request.engine.as_deref(), request.role)?;
         let cache_lock = SharedProjectLock::acquire(&project.root, ActiveRole::Hub, "Launch")
@@ -91,8 +110,9 @@ impl Attempt {
         if request.headless { hide_console(&mut command); }
         // CreateProcessW limits the working directory even when an extended-length path is valid as an argument.
         if usable_child_working_dir(&project.root) { command.current_dir(&project.root); }
-        command.arg("--project").arg(&project.root)
-            .arg("--scene").arg(&scene.relative).arg("--hub-result").arg(dir.join("result.ron"))
+        command.arg("--project").arg(&project.root);
+        if scene.pass_explicit { command.arg("--scene").arg(&scene.relative); }
+        command.arg("--hub-result").arg(dir.join("result.ron"))
             .env(HUB_READY_ACK, "1")
             .stdin(Stdio::null()).stdout(stdout).stderr(stderr);
         if request.headless {
@@ -103,7 +123,7 @@ impl Attempt {
             }
         }
         let child = command.spawn().map_err(|err| failure("SpawnFailed", err))?;
-        Ok(Self { store, request, project, scene, expected, dir, child, _lock: lock, cache_lock: Some(cache_lock), deadline: Instant::now() + timeout, finished: false })
+        Ok(Self { store, request, project, scene: scene.relative, expected, dir, child, _lock: lock, cache_lock: Some(cache_lock), deadline: Instant::now() + timeout, finished: false })
     }
 
     pub fn poll(&mut self) -> Poll {
@@ -163,7 +183,7 @@ impl Attempt {
         let report: LaunchReport = ron::from_str(&text).map_err(|err| self.failure("InvalidLaunchReceipt", err.to_string()))?;
         if report.schema_version != SCHEMA_VERSION || report.pid != self.child.id() || report.role != self.expected.role
             || report.engine_version != self.expected.engine_version || report.build_id != self.expected.build_id
-            || !report.matches_paths(&self.project.root, &self.scene.relative)
+            || !report.matches_paths(&self.project.root, &self.scene)
         {
             return Err(self.failure("InvalidLaunchReceipt", format!("unexpected receipt from {}", display(&path))));
         }
@@ -248,5 +268,42 @@ mod tests {
             assert_eq!(resolve_scene(&project, Some(Path::new(path)), Role::Player, true).unwrap_err().code, code);
         }
         assert_eq!(resolve_scene(&project, Some(&project.root.join("Main.mscene")), Role::Player, false).unwrap_err().code, "InvalidRelativePath");
+    }
+
+    #[test]
+    fn recovery_launch_uses_only_the_missing_native_default_of_windowed_editor() {
+        let (_directory, mut project) = legacy_scene_fixture();
+        let mut request = Request { root: project.root.clone(), role: Role::Editor, engine: None, scene: None, headless: false };
+        assert!(launch_scene(&project, &request).unwrap().pass_explicit);
+        let guid = project.scene_list().unwrap().catalog.startup().unwrap().guid;
+        fs::remove_file(project.root.join("Main.mscene")).unwrap();
+        assert_eq!(launch_scene(&project, &request).err().unwrap().code, "StartupSceneMissing");
+
+        project.manifest.scenes = Some(vec![me_project::ProjectSceneEntry {
+            guid, path: "assets/scenes/./Main.mscene.ron".into(), enabled: true,
+        }]);
+        let selected = launch_scene(&project, &request).unwrap();
+        assert_eq!(selected.relative, Path::new("assets/scenes/Main.mscene.ron"));
+        assert!(!selected.pass_explicit);
+        request.scene = Some(selected.relative.clone());
+        assert_eq!(launch_scene(&project, &request).err().unwrap().code, "StartupSceneMissing");
+        request.scene = None;
+        request.headless = true;
+        assert_eq!(launch_scene(&project, &request).err().unwrap().code, "SceneFileMissing");
+        request.role = Role::Player;
+        for headless in [false, true] {
+            request.headless = headless;
+            assert_eq!(launch_scene(&project, &request).err().unwrap().code, "SceneFileMissing");
+        }
+
+        request.role = Role::Editor;
+        request.headless = false;
+        fs::create_dir_all(project.root.join(&selected.relative)).unwrap();
+        assert_eq!(launch_scene(&project, &request).err().unwrap().code, "SceneFileMissing");
+        let entry = &mut project.manifest.scenes.as_mut().unwrap()[0];
+        entry.path = "assets/scenes/Missing.json".into();
+        assert_eq!(launch_scene(&project, &request).err().unwrap().code, "SceneFileMissing");
+        project.manifest.scenes.as_mut().unwrap()[0].enabled = false;
+        assert_eq!(launch_scene(&project, &request).err().unwrap().code, "NoEnabledStartupScene");
     }
 }

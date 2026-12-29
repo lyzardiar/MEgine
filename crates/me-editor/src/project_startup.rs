@@ -100,8 +100,12 @@ impl Startup {
             let project = Project::open(&path)?;
             let location = match project.scene(scene.as_deref(), Role::Editor, nographics) {
                 Ok(location) => location,
-                Err(error) if !capture && !nographics && !reporter.requested() && scene.is_none()
-                    && crate::scene_recovery::allows_missing_startup(&project.root, &error) => {
+                Err(error) if !capture && !nographics && scene.is_none() => {
+                    if reporter.requested() {
+                        let Some(relative) = project.missing_native_startup_path(&error) else { return Err(error); };
+                        reporter.resolved_relative(&project, &relative)?;
+                    }
+                    if !crate::scene_recovery::allows_missing_startup(&project.root, &error) { return Err(error); }
                     eprintln!("{error}");
                     reporter.acquire_project_activity(&project.root)?;
                     return Ok((Some(project), None));
@@ -168,6 +172,58 @@ pub(crate) fn run_headless(mut state: crate::state::EditorState, scene: Option<P
 mod tests {
     use super::*;
     use std::path::Path;
+
+    #[test]
+    fn hub_recovery_startup_reports_the_default_scene_and_requires_a_snapshot() {
+        use me_project::{BUILD_ID, ENGINE_VERSION, HUB_READY_ACK_EXTENSION, LaunchReport, LaunchStatus, PROJECT_FILE, StagingDir};
+        use std::fs;
+
+        let fixture = StagingDir::new(&std::env::temp_dir()).unwrap();
+        let root = fixture.path().canonicalize().unwrap();
+        let relative = Path::new("assets/scenes/开场.mscene.ron");
+        let manifest = format!(r#"(name: "Recovery", engine_version: {ENGINE_VERSION:?}, startup_scene: "assets/scenes/./开场.mscene.ron")"#);
+        fs::write(root.join(PROJECT_FILE), &manifest).unwrap();
+        let direct = vec!["--project".into(), root.clone().into_os_string()];
+        let hub_args = |receipt: &Path| [direct.clone(), vec!["--hub-result".into(), receipt.as_os_str().to_owned()]].concat();
+        let report = |receipt: &Path| ron::from_str::<LaunchReport>(&fs::read_to_string(receipt).unwrap()).unwrap();
+
+        let missing = root.join("missing.ron");
+        assert_eq!(Startup::parse(&hub_args(&missing)).err().unwrap().code, "StartupSceneMissing");
+        let failed = report(&missing);
+        assert!(failed.matches_paths(&root, relative));
+        assert_eq!((failed.status, failed.error_code.as_deref()), (LaunchStatus::Failed, Some("StartupSceneMissing")));
+
+        let folder = root.join("Library/SceneRecovery");
+        fs::create_dir_all(&folder).unwrap();
+        let snapshot = folder.join("0123456789abcdef0123456789abcdef.snapshot");
+        fs::write(snapshot.with_extension("lock"), []).unwrap();
+        let mut bytes = b"(version:1,name:\"Recovered\",source:None,is_2d:false)\n".to_vec();
+        let scene = me_scene::capture_scene_document(&mut me_app::App::new().world, "Recovered");
+        bytes.extend(me_scene::format::encode_scene_bin(&scene).unwrap());
+        fs::write(&snapshot, bytes).unwrap();
+
+        let ready = root.join("ready.ron");
+        fs::write(ready.with_extension(HUB_READY_ACK_EXTENSION), []).unwrap();
+        let mut startup = Startup::parse(&hub_args(&ready)).unwrap();
+        assert!(startup.scene.is_none() && startup.reporter.requested());
+        let (_, holders) = me_project::active_lock::probe_active_sessions(&root).unwrap();
+        assert!(holders.iter().any(|holder| holder.pid == std::process::id() && holder.role == Role::Editor.into() && holder.operation == "Run"));
+        startup.reporter.ready().unwrap();
+        let ready = report(&ready);
+        assert_eq!((ready.status, ready.build_id.as_str()), (LaunchStatus::Ready, BUILD_ID));
+        assert!(ready.matches_paths(&root, relative));
+        assert!(!ready.matches_paths(&root, Path::new("assets/scenes/Other.mscene.ron")));
+        drop(startup);
+
+        let mut explicit = hub_args(&root.join("explicit.ron"));
+        explicit.extend([OsString::from("--scene"), relative.as_os_str().to_owned()]);
+        let mut headless = hub_args(&root.join("headless.ron"));
+        headless.push("--nographics".into());
+        for args in [explicit, headless] {
+            assert_eq!(Startup::parse(&args).err().unwrap().code, "StartupSceneMissing");
+        }
+        assert_eq!(Startup::parse_capture(&direct).err().unwrap().code, "StartupSceneMissing");
+    }
 
     #[test]
     fn native_play_requires_a_window_and_preserves_profiler_options() {
