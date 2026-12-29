@@ -52,7 +52,7 @@ fn snapshot_mass_properties_tracks_the_last_publication() {
     assert!(host.get_body_mass_properties_2d(&app.world, body).is_none());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
 #[test]
 fn one_shot_2d_checks_source_and_parent_again_at_commit() {
     let host = SceneScriptHost;
@@ -80,7 +80,7 @@ fn one_shot_2d_checks_source_and_parent_again_at_commit() {
     assert!(host.audio_clip_duration_2d(&world, actor).is_none());
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
 #[test]
 fn controlled_2d_binds_source_only_at_play_and_tracks_native_completion() {
     let host = SceneScriptHost;

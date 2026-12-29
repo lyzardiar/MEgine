@@ -87,10 +87,19 @@ pub fn read_target(project: &Path, relative: &Path) -> me_project::Result<SceneA
 
 pub fn preflight_particle_textures(world: &mut World, renderer: &mut me_render::SceneRenderer,
     assets: &mut Option<Result<me_render::sprite_assets::SpriteAssets, String>>, project: &Path) -> Result<(), String> {
-    let mut query = world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem2D)>();
-    let emitters = query.iter(world);
-    me_render::particle_2d_frame::warm_particle_sprites(renderer, assets, project, emitters,
-        me_render::particle_2d_assets::ParticleSpritePolicy::Editor).map_err(|error| error.to_string())
+    #[cfg(feature = "vfx")]
+    {
+        let mut query = world.query::<(me_ecs::Entity, &me_vfx::ParticleSystem2D)>();
+        let emitters = query.iter(world);
+        me_render::particle_2d_frame::warm_particle_sprites(renderer, assets, project, emitters,
+            me_render::particle_2d_assets::ParticleSpritePolicy::Editor).map_err(|error| error.to_string())
+    }
+    #[cfg(not(feature = "vfx"))]
+    {
+        // Scene records retain particle data without a renderer that consumes their textures.
+        let _ = (world, renderer, assets, project);
+        Ok(())
+    }
 }
 
 pub fn apply_pending(

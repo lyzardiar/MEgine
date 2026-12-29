@@ -34,6 +34,6 @@ pub(crate) fn collect_audio_listener_frame_system(world: &mut World) {
     world.resource_mut::<ListenerFrame>().0 = listener;
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "native-audio", feature = "audio"))]
 #[path = "audio_listener_tests.rs"]
 mod tests;

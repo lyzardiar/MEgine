@@ -7,14 +7,14 @@ use me_ecs::SceneRecordId;
 use me_render::{MeshRenderer, SceneRenderer, SkinMeshKey, SkinnedMesh3D, pbr_pipeline::MODEL_SOURCE_ALBEDO};
 use std::collections::HashSet;
 
-#[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+#[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
 mod cold;
 
 type ModelSyncFilter = Or<(With<SkinnedMesh3D>, (With<StaticMesh3D>, With<MeshRenderer>))>;
 
 impl Assets {
     pub(super) fn sync(&mut self, world: &mut World, mut renderer: Option<&mut SceneRenderer>) -> bool {
-        #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        #[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         let first_local_cpu_pass = self.static_pass == 0 && self.mounted.is_none() && self.models.is_empty() && self.index.is_none() && renderer.is_none();
         self.advance_static_pass();
         if let Some(renderer) = renderer.as_deref_mut() && std::mem::take(&mut self.clear_renderer) {
@@ -38,7 +38,7 @@ impl Assets {
             crate::record_keys::assign_document_ids(world);
         }
         let mut current_issues = HashSet::new();
-        #[cfg(all(not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+        #[cfg(all(feature = "gltf-import", not(target_arch = "wasm32"), any(target_os = "windows", target_os = "macos", target_os = "linux")))]
         if first_local_cpu_pass && let Some(cache) = cold::cache_for(&self.project, entities.len()) {
             let changed = self.sync_cold(world, &entities, &mut current_issues, &cache);
             self.reported = current_issues;

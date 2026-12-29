@@ -2,7 +2,7 @@
 
 use crate::{DropdownOption, SceneName, UiCanvas, UiDropdown, UiImage, UiSlider, UiText, UiToggle, animation_2d::AnimationRuntime2D, normalize_dropdown_value, normalize_slider, record_keys::record_id};
 use me_base::Vec2;
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
 use me_audio::{AudioEngine, MixerCurve};
 #[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
 use me_audio::{AudioSource, MixerGroupId, MixerGroupRef};
@@ -15,7 +15,7 @@ use me_script::localization_api::{BindingWrite, Param};
 use me_script::{ScriptFixedRect, CanvasControlCommand, CanvasControlValue, CanvasValueChange, ScriptBodyMotion2D, ScriptFixedJoint2D, ScriptHingeJoint2D, ScriptHostAdapter, ScriptImageFillPatch, ScriptImageFillState, ScriptOneWaySupport2D, ScriptRuntimeCommand};
 #[cfg(any(not(target_arch = "wasm32"), feature = "audio"))]
 use me_script::{ScriptAudioCommand, ScriptAudioGroup};
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
 use me_script::{ScriptAudioCurve, ScriptVoice, ScriptVoiceAction, ScriptVoiceState};
 
 mod drag_drop;
@@ -29,7 +29,7 @@ mod virtual_list;
 mod runtime_entities;
 #[cfg(test)]
 mod tests;
-#[cfg(all(test, not(target_arch = "wasm32")))]
+#[cfg(all(test, not(target_arch = "wasm32"), feature = "native-audio"))]
 mod audio_tests;
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod ignore_collision_tests;
@@ -158,26 +158,26 @@ impl ScriptHostAdapter for SceneScriptHost {
     fn get_drop_zone(&self, world: &World, entity: Entity) -> Option<me_script::ScriptDropZoneState> { drag_drop::zone(world, entity) }
     fn apply_canvas_drag(&self, world: &mut World, entity: Entity, write: me_script::ScriptCanvasDragWrite) -> bool { drag_drop::write(world, entity, write) }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn resolve_audio_group(&self, world: &World, key: &str) -> Option<ScriptAudioGroup> {
         let group = world.get_non_send::<AudioEngine>()?.mixer_group(key)?;
         Some(ScriptAudioGroup { id: group.id.0, name: group.name_hint })
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn audio_group_state(&self, world: &World, id: AssetGuid) -> Option<(f32, bool)> {
         let engine = world.get_non_send::<AudioEngine>()?;
         let id = MixerGroupId(id);
         Some((engine.mixer_group_volume(id)?, engine.mixer_group_muted(id)?))
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn resolve_audio_snapshot(&self, world: &World, key: &str) -> Option<AssetGuid> {
         let (id, _) = world.get_non_send::<AudioEngine>()?.mixer_snapshot(key)?;
         Some(id.0)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn active_audio_snapshot(&self, world: &World) -> Option<(String, AssetGuid, bool)> {
         let engine = world.get_non_send::<AudioEngine>()?;
         let (id, name) = engine.active_mixer_snapshot();
@@ -223,14 +223,14 @@ impl ScriptHostAdapter for SceneScriptHost {
         crate::web_audio::enqueue(world, entity, volume_scale);
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn audio_clip_duration_2d(&self, world: &World, entity: Entity) -> Option<f64> {
         let source = world.get::<AudioSource>(entity)?;
         if source.spatial || !crate::audio_listener::listener_hierarchy_active(world, entity) { return None; }
         world.get_non_send::<AudioEngine>()?.source_clip_duration(source)
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn audio_voice_state(&self, world: &World, key: &ScriptVoice) -> ScriptVoiceState {
         let state = world.get_non_send::<AudioEngine>()
             .and_then(|engine| engine.controlled_voice(&key.owner, key.slot));
@@ -256,7 +256,12 @@ impl ScriptHostAdapter for SceneScriptHost {
         }
     }
 
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(all(not(target_arch = "wasm32"), not(feature = "native-audio")))]
+    fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
+        if let ScriptAudioCommand::SetSourceGroup(entity, group) = command { set_source_output_group(world, entity, group); }
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), feature = "native-audio"))]
     fn apply_audio_command(&self, world: &mut World, command: ScriptAudioCommand) {
         if let ScriptAudioCommand::SetSourceGroup(entity, group) = command {
             set_source_output_group(world, entity, group);

@@ -175,7 +175,9 @@ pub use transaction::{
 
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};
 use bevy_ecs::schedule::{IntoScheduleConfigs, common_conditions::{any_with_component, resource_exists}};
-use me_vfx::{ParticleRuntime2D, ParticleRuntime3D, ParticleSystem2D, ParticleSystem3D, particle_fixed_update_2d, particle_fixed_update_3d};
+use me_vfx::ParticleSystem3D;
+#[cfg(feature = "vfx")]
+use me_vfx::{ParticleRuntime2D, ParticleRuntime3D, ParticleSystem2D, particle_fixed_update_2d, particle_fixed_update_3d};
 
 pub struct ScenePlugin;
 

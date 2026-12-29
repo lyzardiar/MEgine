@@ -16,6 +16,7 @@ pub(crate) fn add_scene(world: &mut World, project: &Path, animations: Animation
 
 pub(crate) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
     SpritePartRuntime2D::remove_scene(world, entities);
+    #[cfg(feature = "native-audio")]
     if let Some(mut audio) = world.get_non_send_mut::<me_audio::AudioEngine>() {
         for &entity in entities { audio.stop_entity_voice(entity); }
     }
@@ -26,6 +27,7 @@ pub(crate) fn remove_scene(world: &mut World, entities: &HashSet<Entity>) {
     crate::hierarchy::update_hierarchy_order(world);
     AnimationRuntime2D::remove_scene(world, entities);
     synchronize(world);
+    #[cfg(feature = "physics-3d")]
     if let Some(mut physics) = world.get_resource_mut::<PhysicsWorld3D>() { physics.forget_scene_entities(entities); }
     if world.contains_resource::<me_render::TrailRuntime2D>() { let _ = world.run_system_once(me_render::trail_2d::prune_trail_history); }
     let keep = |a, b| !entities.contains(&a) && !entities.contains(&b);
