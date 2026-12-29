@@ -550,7 +550,7 @@ impl SceneRenderer {
             clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, color, target.depth);
         }
         if let Some(debug) = debug { debug.end_submit(&mut encoder); }
-        render_cpu_profile::submit(&gpu.queue, encoder);
+        render_cpu_profile::submit(&gpu.queue, encoder, render_cpu_profile::Submission::Render2d);
         stats
     }
 }

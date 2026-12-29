@@ -816,7 +816,11 @@ impl SceneRenderer {
             label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
         });
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
+        let allocations_before = encode.is_active().then(|| self.pool.probe_allocations());
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);
+        if let Some(before) = allocations_before {
+            render_cpu_profile::record_urp_transient_allocations(self.pool.probe_allocations() - before);
+        }
         if let Some(capture) = debug.as_deref_mut() {
             capture.end_submit(&mut encoder);
         }
@@ -824,7 +828,7 @@ impl SceneRenderer {
         // All passes use disjoint ranges of this renderer's buffer. The queue orders
         // this upload before the current submission and after previous camera submissions.
         if let Some(indirect) = indirect { Phase::IndirectUpload.measure(|| indirect.upload(&self.gpu.queue)); }
-        render_cpu_profile::submit(&self.gpu.queue, encoder);
+        render_cpu_profile::submit(&self.gpu.queue, encoder, render_cpu_profile::Submission::Urp);
         let _cleanup = Phase::UrpCleanup.enter();
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();

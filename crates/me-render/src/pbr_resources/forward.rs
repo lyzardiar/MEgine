@@ -1,5 +1,6 @@
 //! Compile a forward variant on its first visible draw, sharing the module and layout across sample counts.
 use super::{DebugPipeline, mesh_vertex_layouts, pbr_forward_wgsl};
+use crate::render_cpu_profile::Phase;
 use me_gpu::{GpuDevice, wgpu};
 use std::sync::OnceLock;
 #[cfg(feature = "surface-shader")]
@@ -61,7 +62,7 @@ impl ForwardPipelines {
 
     pub(crate) fn get(&self, gpu: &GpuDevice, msaa: bool, mode: ForwardMode, skinned: bool) -> &DebugPipeline {
         let slot = &self.variants[usize::from(msaa)][mode as usize][usize::from(skinned)];
-        slot.get_or_init(|| self.create(gpu, &self.shader, msaa, mode, skinned, mode.label(skinned)))
+        slot.get_or_init(|| Phase::UrpForwardPsoCreate.measure(|| self.create(gpu, &self.shader, msaa, mode, skinned, mode.label(skinned))))
     }
 
     fn create(&self, gpu: &GpuDevice, shader: &wgpu::ShaderModule, msaa: bool, mode: ForwardMode, skinned: bool, label: &'static str) -> DebugPipeline {

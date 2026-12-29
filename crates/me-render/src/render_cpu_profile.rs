@@ -1,9 +1,9 @@
 //! Exclusive CPU timings for an opt-in render on the current thread.
 
 use me_gpu::wgpu::{CommandEncoder, Queue};
-use std::{cell::RefCell, time::{Duration, Instant}};
+use std::{cell::RefCell, marker::PhantomData, time::{Duration, Instant}};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Other,
     ProfilerBegin,
@@ -16,6 +16,15 @@ pub enum Phase {
     QueueSubmit,
     UrpCleanup,
     ProfilerFinish,
+    PresentationAssetSync,
+    PresentationParticles,
+    PresentationRenderTextures,
+    PresentationCanvas,
+    UrpForwardPsoCreate,
+    UrpEncoderFinish,
+    UrpQueueSubmit,
+    Render2dEncoderFinish,
+    Render2dQueueSubmit,
 }
 
 const PHASES: [(Phase, &str); 11] = [
@@ -32,15 +41,34 @@ const PHASES: [(Phase, &str); 11] = [
     (Phase::ProfilerFinish, "profiler_finish_ms"),
 ];
 
+const DETAIL_PHASES: [(Phase, Phase, &str); 9] = [
+    (Phase::PresentationAssetSync, Phase::PresentationPrepare, "presentation_asset_sync_ms"),
+    (Phase::PresentationParticles, Phase::PresentationPrepare, "presentation_particles_ms"),
+    (Phase::PresentationRenderTextures, Phase::PresentationPrepare, "presentation_render_textures_ms"),
+    (Phase::PresentationCanvas, Phase::PresentationPrepare, "presentation_canvas_ms"),
+    (Phase::UrpForwardPsoCreate, Phase::UrpEncode, "urp_forward_pso_create_ms"),
+    (Phase::UrpEncoderFinish, Phase::EncoderFinish, "urp_encoder_finish_ms"),
+    (Phase::UrpQueueSubmit, Phase::QueueSubmit, "urp_queue_submit_ms"),
+    (Phase::Render2dEncoderFinish, Phase::EncoderFinish, "render_2d_encoder_finish_ms"),
+    (Phase::Render2dQueueSubmit, Phase::QueueSubmit, "render_2d_queue_submit_ms"),
+];
+
 #[derive(Clone, Copy, Default)]
 pub struct Timings {
-    durations: [Duration; PHASES.len()],
+    durations: [Duration; PHASES.len() + DETAIL_PHASES.len()],
     pub render_submissions: u32,
+    pub urp_forward_pso_creations: u32,
+    pub urp_transient_texture_allocations: u64,
 }
 
 impl Timings {
+    /// Report the original exclusive phases and their included detail timings.
     pub fn phases(&self) -> impl Iterator<Item = (&'static str, Duration)> + '_ {
-        PHASES.into_iter().map(|(phase, name)| (name, self.durations[phase as usize]))
+        PHASES.into_iter().map(|(phase, name)| {
+            let details = DETAIL_PHASES.iter().filter(|(_, parent, _)| *parent == phase)
+                .map(|(detail, _, _)| self.durations[*detail as usize]).sum::<Duration>();
+            (name, self.durations[phase as usize] + details)
+        }).chain(DETAIL_PHASES.into_iter().map(|(phase, _, name)| (name, self.durations[phase as usize])))
     }
 }
 
@@ -78,7 +106,16 @@ pub fn capture<T>(render: impl FnOnce() -> T) -> (T, Timings) {
     (result, timings)
 }
 
-pub(crate) struct Scope(Option<Phase>);
+pub struct Scope(Option<Phase>, PhantomData<*const ()>);
+
+impl Scope {
+    pub(crate) fn is_active(&self) -> bool { self.0.is_some() }
+
+    #[must_use]
+    pub fn enter_detail(&self, phase: Phase) -> Scope {
+        if self.is_active() { phase.enter() } else { Scope(None, PhantomData) }
+    }
+}
 
 impl Phase {
     pub fn measure<T>(self, work: impl FnOnce() -> T) -> T {
@@ -87,14 +124,18 @@ impl Phase {
     }
 
     #[must_use]
-    pub(crate) fn enter(self) -> Scope {
+    pub fn enter(self) -> Scope {
         Scope(ACTIVE.with_borrow_mut(|slot| {
             let active = slot.as_mut()?;
             let previous = active.phase;
             active.switch(self, Instant::now());
-            if matches!(self, Phase::QueueSubmit) { active.timings.render_submissions += 1; }
+            match self {
+                Phase::QueueSubmit | Phase::UrpQueueSubmit | Phase::Render2dQueueSubmit => active.timings.render_submissions += 1,
+                Phase::UrpForwardPsoCreate => active.timings.urp_forward_pso_creations += 1,
+                _ => {}
+            }
             Some(previous)
-        }))
+        }), PhantomData)
     }
 }
 
@@ -108,11 +149,23 @@ impl Drop for Scope {
     }
 }
 
-pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder) {
-    let finish = Phase::EncoderFinish.enter();
+pub(crate) fn record_urp_transient_allocations(allocations: u64) {
+    ACTIVE.with_borrow_mut(|slot| {
+        if let Some(active) = slot { active.timings.urp_transient_texture_allocations += allocations; }
+    });
+}
+
+pub(crate) enum Submission { Urp, Render2d }
+
+pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submission) {
+    let (finish, submit) = match submission {
+        Submission::Urp => (Phase::UrpEncoderFinish, Phase::UrpQueueSubmit),
+        Submission::Render2d => (Phase::Render2dEncoderFinish, Phase::Render2dQueueSubmit),
+    };
+    let finish = finish.enter();
     let commands = encoder.finish();
     drop(finish);
-    let _submit = Phase::QueueSubmit.enter();
+    let _submit = submit.enter();
     me_gpu::submit_render_commands(queue, Some(commands));
 }
 
@@ -144,5 +197,44 @@ mod tests {
         });
         assert_eq!(outer.render_submissions, 1);
         assert!(Phase::QueueSubmit.enter().0.is_none());
+    }
+
+    #[test]
+    fn details_preserve_parent_phase_totals() {
+        let start = Instant::now();
+        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default() };
+        for (ms, phase) in [
+            (1, Phase::PresentationAssetSync), (3, Phase::PresentationParticles), (6, Phase::UrpEncode),
+            (7, Phase::UrpForwardPsoCreate), (9, Phase::UrpEncode), (10, Phase::UrpEncoderFinish),
+            (14, Phase::UrpQueueSubmit), (15, Phase::Render2dEncoderFinish), (17, Phase::Render2dQueueSubmit), (20, Phase::Other),
+        ] {
+            active.switch(phase, start + Duration::from_millis(ms));
+        }
+        let phases = active.timings.phases().collect::<std::collections::HashMap<_, _>>();
+        let ms = |name| phases[name].as_millis();
+        assert_eq!(ms("presentation_prepare_ms"), 6);
+        assert_eq!(ms("presentation_asset_sync_ms"), 2);
+        assert_eq!(ms("presentation_particles_ms"), 3);
+        assert_eq!(ms("urp_encode_ms"), 4);
+        assert_eq!(ms("urp_forward_pso_create_ms"), 2);
+        assert_eq!(ms("encoder_finish_ms"), ms("urp_encoder_finish_ms") + ms("render_2d_encoder_finish_ms"));
+        assert_eq!(ms("queue_submit_ms"), ms("urp_queue_submit_ms") + ms("render_2d_queue_submit_ms"));
+        assert_eq!(PHASES.iter().map(|(_, name)| ms(*name)).sum::<u128>(), 20);
+    }
+
+    #[test]
+    fn details_count_capture_events_once() {
+        let parent = Phase::PresentationPrepare.enter();
+        assert!(!parent.enter_detail(Phase::PresentationAssetSync).is_active());
+        let (_, timings) = capture(|| {
+            Phase::UrpForwardPsoCreate.measure(|| {});
+            Phase::UrpQueueSubmit.measure(|| {});
+            Phase::Render2dQueueSubmit.measure(|| {});
+            record_urp_transient_allocations(3);
+            record_urp_transient_allocations(2);
+        });
+        assert_eq!(timings.render_submissions, 2);
+        assert_eq!(timings.urp_forward_pso_creations, 1);
+        assert_eq!(timings.urp_transient_texture_allocations, 5);
     }
 }

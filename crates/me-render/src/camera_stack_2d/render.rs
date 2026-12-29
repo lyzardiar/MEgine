@@ -184,7 +184,7 @@ impl SceneRenderer {
                 let _ = color;
             }
             if let Some(trace) = &mut debug { trace.end_submit(&mut encoder); }
-            render_cpu_profile::submit(&gpu.queue, encoder);
+            render_cpu_profile::submit(&gpu.queue, encoder, render_cpu_profile::Submission::Render2d);
         }
         Ok(stats)
     }
@@ -200,7 +200,7 @@ impl SceneRenderer {
         if let Some(trace) = debug { trace.begin_submit(label); }
         let (draws, effects) = self.frame_2d.paint_canvas(gpu, &mut encoder, target, CanvasPaint::Ordered(canvas), debug);
         if let Some(trace) = debug { trace.end_submit(&mut encoder); }
-        render_cpu_profile::submit(&gpu.queue, encoder);
+        render_cpu_profile::submit(&gpu.queue, encoder, render_cpu_profile::Submission::Render2d);
         CameraStackCanvasStats2D { draws, effects }
     }
 }

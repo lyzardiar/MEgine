@@ -112,6 +112,8 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             let mut phases: serde_json::Map<String, Value> = timings.phases()
                 .map(|(name, time)| (name.to_owned(), json!(time.as_secs_f64() * 1000.0))).collect();
             phases.insert("render_submissions".into(), json!(timings.render_submissions));
+            phases.insert("urp_forward_pso_creations".into(), json!(timings.urp_forward_pso_creations));
+            phases.insert("urp_transient_texture_allocations".into(), json!(timings.urp_transient_texture_allocations));
             frame["cpu_render_phases"] = Value::Object(phases);
         }
         frame

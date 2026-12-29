@@ -484,11 +484,15 @@ impl Presentation {
     pub(crate) fn glyph_upload_count(&self) -> u64 { self.text.upload_count() }
 
     pub(crate) fn prepare_frame(&mut self, app: &mut App, gpu: &GpuDevice) -> Result<(), String> {
+        let profile = Phase::PresentationPrepare.enter();
+        let asset_sync = profile.enter_detail(Phase::PresentationAssetSync);
         let scene_changed = self.sync_replaced_scene(app)?;
         let prefab_changed = self.sync_runtime_prefab_assets(app);
         self.mesh_textures.sync(&mut app.world, &mut self.renderer, &self.project)?;
         refresh_extracted_mesh_textures(&mut app.world);
         self.surface_shaders.sync(&mut app.world, &self.project, 0);
+        drop(asset_sync);
+        let particle_prep = profile.enter_detail(Phase::PresentationParticles);
         let particles_3d = self.prepare_particles_3d(app)?;
         let replanned = Self::replan_particle_screen(app, &particles_3d);
         let screen_changed = replanned.is_some();
@@ -496,13 +500,20 @@ impl Presentation {
             CanvasScreenPresentation::report_diagnostics(&mut app.world, Some(&screen));
             app.world.insert_resource(PlayerScreenPlan(Some(screen)));
         }
+        drop(particle_prep);
+        let asset_sync = profile.enter_detail(Phase::PresentationAssetSync);
         self.renderer.sync_sprite_shape_assets(&mut app.world, &mut self.assets, &self.project);
         let masks_changed = self.sync_canvas_mask_assets(app);
+        drop(asset_sync);
+        let particle_prep = profile.enter_detail(Phase::PresentationParticles);
         let particles = ParticleDrawFrame2D::prepare(app.world.resource::<ExtractedParticles2D>(), &mut self.renderer, &mut self.assets,
             &self.project, ParticleSpritePolicy::Player, |_| true).map_err(|err| err.to_string())?;
+        drop(particle_prep);
+        let asset_sync = profile.enter_detail(Phase::PresentationAssetSync);
         let references = app.world.resource::<ExtractedScene>().sprite_masks.iter().map(|mask| mask.authored.reference());
         self.sprite_masks.sync(&self.project, &mut self.renderer, &mut self.assets, references, SceneRenderer::bind_sprite_mask_sample,
             |warning| tracing::debug!("{warning}"));
+        drop(asset_sync);
         let clock = tile_animation_clock(&app.world);
         {
             let mut scene = app.world.resource_mut::<ExtractedScene>();
@@ -510,6 +521,7 @@ impl Presentation {
             scene.particle_draws_3d = particles_3d;
             scene.tilemaps.set_animation_clock(Some(clock));
         }
+        let render_textures = profile.enter_detail(Phase::PresentationRenderTextures);
         let has_rt = needs_render_textures(&mut app.world);
         if has_rt || app.world.contains_resource::<me_render::RenderTextureFrameState>() {
             let scanned_now = has_rt && !self.render_texture_index_scanned;
@@ -534,6 +546,8 @@ impl Presentation {
                 app.world.insert_resource(PlayerScreenPlan(screen));
             }
         }
+        drop(render_textures);
+        let _canvas = profile.enter_detail(Phase::PresentationCanvas);
         if (scene_changed || prefab_changed || masks_changed || screen_changed || has_rt) && let Some(view) = app.world.resource::<CanvasRuntime>().frame().view() {
             app.world.resource_scope(|world, mut canvas: me_ecs::Mut<CanvasRuntime>| layout_canvas(world, &mut canvas, view));
         }
@@ -648,7 +662,7 @@ impl Presentation {
     pub(crate) fn render_profiled(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>,
         sink: &mut me_render::gpu_profiler::LiveGpuTimingSink<'_>,
     ) -> Result<me_render::Frame2dStats, String> {
-        Phase::PresentationPrepare.measure(|| self.prepare_frame(app, gpu))?;
+        self.prepare_frame(app, gpu)?;
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         if let Some(screen) = &self.screen {
             let scene = app.world.resource::<ExtractedScene>();
@@ -663,7 +677,7 @@ impl Presentation {
     }
 
     pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
-        Phase::PresentationPrepare.measure(|| self.prepare_frame(app, gpu))?;
+        self.prepare_frame(app, gpu)?;
         let scene = app.world.resource::<ExtractedScene>();
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         if let Some(screen) = &self.screen {
