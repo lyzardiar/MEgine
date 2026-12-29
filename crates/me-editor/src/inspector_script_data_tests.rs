@@ -77,6 +77,28 @@ fn typed_data_pointer_drop_checks_schema_and_survives_undo_redo_and_reopen() {
 }
 
 #[test]
+fn typed_data_locate_fits_between_picker_and_reset_across_inspector_widths() {
+    let (_project, app, state, owner, _) = setup();
+    for width in [235.0, 260.0, 319.0, 320.0, 350.0, 400.0] {
+        let mut tree = UiTree::new();
+        let root = tree.spawn("InspectorBody", WidgetKind::Panel, UiStyle { width: Some(width), height: Some(720.0), ..Default::default() });
+        tree.set_root(root);
+        script::build(&mut tree, &app, &state, root, owner, width);
+        tree.compute_layout(width, 720.0);
+        let picker = rect(&tree, FIELD);
+        let locate = rect(&tree, "ScriptFieldPing_1_stats");
+        let reset = rect(&tree, "ScriptFieldReset_1_stats");
+        assert!(picker.width >= 20.0 && picker.x + picker.width <= locate.x && locate.x + locate.width <= reset.x && reset.x + reset.width <= width + 0.5, "{width}: {picker:?} {locate:?} {reset:?}");
+        if width < 320.0 {
+            assert!((locate.width - 22.0).abs() < 0.5, "{width}: {locate:?}");
+        } else {
+            let label = rect(&tree, "ScriptFieldPing_1_stats::lbl");
+            assert!(label.width >= crate::kit::measure("Locate", 12.0, me_ui::FontKind::Sans) && label.x + label.width <= locate.x + locate.width, "{width}: {label:?} {locate:?}");
+        }
+    }
+}
+
+#[test]
 fn typed_data_picker_filters_rows_rechecks_guid_and_rejects_missing_registration() {
     let (project, mut app, mut state, owner, guid) = setup();
     let path = project.0.join(BOW);

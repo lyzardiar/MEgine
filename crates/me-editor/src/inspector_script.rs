@@ -272,6 +272,10 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
             input_box(tree, state, group, DraftTarget::Field(target), &fmt_num(*value), Some(axis), false, editable);
         }
     } else {
+        let locate = |tree: &mut UiTree, enabled| {
+            let compact = width < 320.0;
+            button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if compact { "" } else { "Locate" }, Some(ic::SEARCH), compact.then_some(22.0), enabled);
+        };
         match value {
             Value::Vec2(_) | Value::Vec3(_) => unreachable!(),
             Value::Bool(value) => toggle(tree, state, row, &input, *value, 16.0, authored),
@@ -305,7 +309,7 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                     tree.get_mut(row).unwrap().name = assets::entity_drop_marker(target.entity);
                 }
                 picker(tree, state, row, &format!("ScriptField_Entity_{id}_{name}"), &text, stable.is_some() && entity.is_none(), editable, Some(ic::CROSSHAIR));
-                button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), Some(if narrow { 22.0 } else { 54.0 }), entity.is_some());
+                locate(tree, entity.is_some());
             }
             Value::AssetRef { guid, path } => {
                 let resolved = super::script_data::resolve(state, field.data_schema.as_deref(), *guid, path);
@@ -317,7 +321,7 @@ fn build_field(tree: &mut UiTree, app: &App, state: &EditorState, parent: UiNode
                     tree.get_mut(row).unwrap().name = assets::asset_drop_marker(target.entity);
                 }
                 picker(tree, state, row, &format!("ScriptField_Asset_{id}_{name}"), &text, broken, editable, None);
-                button(tree, state, row, &format!("ScriptFieldPing_{id}_{name}"), if narrow { "" } else { "Locate" }, Some(ic::SEARCH), Some(if narrow { 22.0 } else { 54.0 }), resolved.is_some());
+                locate(tree, resolved.is_some());
             }
         }
     }
