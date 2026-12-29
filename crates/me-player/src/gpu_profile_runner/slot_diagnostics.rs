@@ -63,7 +63,7 @@ impl QueueTrace {
 
     pub(super) fn frame_end(&mut self, frame: u64, start_ns: u64, sample: &CpuSample) {
         let end_ns = readback_trace_time_ns();
-        let urp = sample.render_cpu.map(|timings| UrpFrame {
+        let urp = sample.render_cpu.as_ref().map(|timings| UrpFrame {
             finish_start_ns: timings.urp_finish_start_ns, finish_end_ns: timings.urp_finish_end_ns,
             finish_calls: timings.urp_finish_calls, pre_poll_ms: timings.urp_pre_poll_time.as_secs_f64() * 1000.0,
             pre_poll_calls: timings.urp_pre_poll_calls, pre_poll_errors: timings.urp_pre_poll_errors,

@@ -73,6 +73,8 @@ pub mod command;
 mod conv;
 pub mod device;
 pub mod error;
+#[doc(hidden)]
+pub use hal::finish_trace;
 pub mod global;
 pub mod hub;
 pub mod id;

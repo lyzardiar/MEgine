@@ -13,6 +13,7 @@ use hashbrown::hash_map::Entry;
 use parking_lot::{Mutex, RwLock};
 
 use super::{conv, descriptor::DescriptorCounts, RawTlasInstance};
+use crate::finish_trace::{self, Scope as FinishScope, Stage as FinishStage};
 use crate::TlasInstance;
 
 impl super::DeviceShared {
@@ -77,9 +78,14 @@ impl super::DeviceShared {
         &self,
         key: super::RenderPassKey,
     ) -> Result<vk::RenderPass, crate::DeviceError> {
-        Ok(match self.render_passes.lock().entry(key) {
+        let mut cache = finish_trace::measure(FinishStage::VkRenderPassCacheLock, || self.render_passes.lock());
+        let lookup = FinishScope::enter(FinishStage::VkRenderPassCacheLookup);
+        let entry = cache.entry(key);
+        lookup.stop();
+        Ok(match entry {
             Entry::Occupied(e) => *e.get(),
             Entry::Vacant(e) => {
+                let _miss = FinishScope::enter(FinishStage::VkRenderPassCacheMiss);
                 let super::RenderPassKey {
                     ref colors,
                     ref depth_stencil,

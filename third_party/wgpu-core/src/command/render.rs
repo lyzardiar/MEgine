@@ -1,5 +1,6 @@
 use alloc::{borrow::Cow, sync::Arc, vec::Vec};
 use core::{convert::Infallible, fmt, num::NonZeroU32, ops::Range, str};
+use hal::finish_trace::{Scope as FinishScope, Stage as FinishStage};
 use parking_lot::Mutex;
 use smallvec::SmallVec;
 
@@ -2296,6 +2297,8 @@ pub(super) fn encode_render_pass(
     occlusion_query_set: Option<Arc<QuerySet>>,
     multiview_mask: Option<NonZeroU32>,
 ) -> Result<(), RenderPassError> {
+    let _pass = FinishScope::render_pass(base.label.as_deref());
+    let setup = FinishScope::enter(FinishStage::RenderPassSetup);
     let pass_scope = PassErrorScope::Pass;
 
     let device = parent_state.device;
@@ -2314,7 +2317,7 @@ pub(super) fn encode_render_pass(
         .open_pass(base.label.as_deref())
         .map_pass_err(pass_scope)?;
 
-    let (scope, pending_discard_init_fixups, mut pending_query_resets) = {
+    let (scope, pending_discard_init_fixups, mut pending_query_resets, _finalize) = {
         let mut pending_query_resets = QueryResetMap::new();
         let mut pending_discard_init_fixups = SurfacesInDiscardState::new();
 
@@ -2392,6 +2395,8 @@ pub(super) fn encode_render_pass(
             active_pipeline_statistics_query: None,
         };
 
+        setup.stop();
+        let commands = FinishScope::enter(FinishStage::RenderPassCommands);
         for command in base.commands.drain(..) {
             match command {
                 ArcRenderCommand::SetBindGroup {
@@ -2679,6 +2684,8 @@ pub(super) fn encode_render_pass(
             }
         }
 
+        commands.stop();
+        let finalize = FinishScope::enter(FinishStage::RenderPassFinalize);
         if *state.pass.base.debug_scope_depth > 0 {
             Err(
                 RenderPassErrorInner::DebugGroupError(DebugGroupError::MissingPop)
@@ -2714,7 +2721,7 @@ pub(super) fn encode_render_pass(
         let pending_discard_init_fixups = state.pass.pending_discard_init_fixups;
 
         parent_state.raw_encoder.close().map_pass_err(pass_scope)?;
-        (trackers, pending_discard_init_fixups, pending_query_resets)
+        (trackers, pending_discard_init_fixups, pending_query_resets, finalize)
     };
 
     let encoder = &mut parent_state.raw_encoder;

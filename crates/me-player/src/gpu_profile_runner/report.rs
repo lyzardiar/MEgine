@@ -1,6 +1,6 @@
 use super::{CpuSample, Run, Traffic, micros};
 use me_gpu::{GpuDevice, wgpu};
-use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, GpuProfilerCounters, LiveGpuProfiler, LiveGpuTimingMode}};
+use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, GpuProfilerCounters, LiveGpuProfiler, LiveGpuTimingMode}, render_cpu_profile::FinishSubmission};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
@@ -70,7 +70,8 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         Some(LiveGpuTimingMode::Hardware { timestamp_period_ns, supports_compute_timestamps }) => Some((timestamp_period_ns, supports_compute_timestamps)),
         _ => None,
     };
-    let frames: Vec<_> = cpu.iter().map(|&(frame_no, sample)| {
+    let frames: Vec<_> = cpu.iter().map(|(frame_no, sample)| {
+        let frame_no = *frame_no;
         let row = profiler.frame(frame_no);
         let gpu = row.and_then(|row| match row.gpu_state { FrameGpuState::Ready(report) => Some(report), _ => None });
         let passes: Vec<_> = row.into_iter().flat_map(|row| row.passes.iter()).map(|pass| {
@@ -109,7 +110,7 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             "gpu_bubble_ms": gpu.and_then(|r| r.gpu_bubble_ms), "truncated_passes": gpu.map(|r| r.truncated_passes),
             "culled_graph_passes": row.map(|r| r.culled_passes),
             "culled_graph_nodes": row.map(|r| r.culled_nodes.iter().map(|name| name.as_str()).collect::<Vec<_>>()), "passes": passes });
-        if let Some(timings) = sample.render_cpu {
+        if let Some(timings) = &sample.render_cpu {
             let mut phases: serde_json::Map<String, Value> = timings.phases()
                 .map(|(name, time)| (name.to_owned(), json!(time.as_secs_f64() * 1000.0))).collect();
             phases.insert("render_submissions".into(), json!(timings.render_submissions));
@@ -120,6 +121,10 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
                 frame["forward_prewarm"] = json!({ "workers": timings.forward_prewarm_workers, "creations": timings.forward_prewarm_creations,
                     "worker_compile_ms": timings.forward_prewarm_compile_time.as_secs_f64() * 1000.0,
                     "join_ms": timings.forward_prewarm_join_time.as_secs_f64() * 1000.0, "spawn_failures": timings.forward_prewarm_failures });
+            }
+            if let Some(trace) = timings.finish_trace.as_deref() {
+                frame["finish_trace"] = json!({ "urp": trace.urp.as_ref().map(finish_submission),
+                    "render_2d": trace.render_2d.as_ref().map(finish_submission) });
             }
         }
         frame
@@ -132,5 +137,16 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         "target_size": run.canvas.target_size(), "counters": counters(profiler).json(), "frames": frames,
         "window": { "valid_count": window.valid_count, "ready_count": window.ready_count, "dropped_count": window.dropped_count,
             "drop_rate_pct": window.drop_rate_pct, "min": window.min, "mean": window.mean, "p50": window.p50, "p95": window.p95, "max": window.max }
+    })
+}
+
+fn finish_submission(submission: &FinishSubmission) -> Value {
+    let stages: serde_json::Map<String, Value> = submission.stages().map(|(name, totals)| {
+        (name.to_owned(), json!({ "calls": totals.calls, "wall_ns": totals.wall_ns, "thread_cycles": totals.thread_cycles }))
+    }).collect();
+    json!({
+        "calls": submission.totals.calls, "start_ns": submission.start_ns, "end_ns": submission.end_ns,
+        "wall_ns": submission.totals.wall_ns, "thread_id": submission.thread_id, "thread_cycles": submission.totals.thread_cycles,
+        "stages": stages,
     })
 }

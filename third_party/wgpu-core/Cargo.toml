@@ -84,7 +84,7 @@ serde = [
 ]
 spirv = ["naga/spv-in"]
 static-dxc = ["wgpu-hal/static-dxc"]
-std = []
+std = ["wgpu-hal/finish-trace"]
 strict_asserts = ["wgpu-types/strict_asserts"]
 trace = [
     "serde",

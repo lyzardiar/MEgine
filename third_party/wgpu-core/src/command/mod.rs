@@ -32,6 +32,7 @@ use alloc::{borrow::ToOwned as _, boxed::Box, string::String, sync::Arc, vec::Ve
 use core::convert::Infallible;
 use core::mem::{self, ManuallyDrop};
 use core::{ops, panic};
+use hal::finish_trace::{self, Stage as FinishStage};
 
 #[cfg(feature = "serde")]
 pub(crate) use self::encoder_command::serde_object_reference_struct;
@@ -1135,7 +1136,8 @@ impl CommandEncoder {
         cmd_buf_data: &mut CommandBufferMutable,
     ) -> Result<(), CommandEncoderError> {
         device.check_is_valid()?;
-        let snatch_guard = device.snatchable_lock.read();
+        let snatch_guard = finish_trace::measure(FinishStage::SnatchLock, || device.snatchable_lock.read());
+        let _replay = finish_trace::Scope::enter(FinishStage::CoreReplay);
         let mut debug_scope_depth = 0;
 
         if cmd_buf_data.encoder.api == EncodingApi::Raw {
@@ -1224,7 +1226,7 @@ impl CommandEncoder {
                             "Begin encoding compute pass with '{}' label",
                             pass.label.as_deref().unwrap_or("")
                         );
-                        let res = compute::encode_compute_pass(&mut state, pass, timestamp_writes);
+                        let res = finish_trace::measure(FinishStage::ComputePass, || compute::encode_compute_pass(&mut state, pass, timestamp_writes));
                         match res.as_ref() {
                             Err(err) => {
                                 api_log!("Finished encoding compute pass ({err:?})")
@@ -1361,7 +1363,7 @@ impl CommandEncoder {
         self: &Arc<Self>,
         desc: &wgt::CommandBufferDescriptor<Label>,
     ) -> (Arc<CommandBuffer>, Option<CommandEncoderError>) {
-        let status = self.data.lock().finish();
+        let status = finish_trace::measure(FinishStage::EncoderDataLock, || self.data.lock()).finish();
 
         let res = match status {
             CommandEncoderStatus::Finished(mut cmd_buf_data) => {
@@ -1842,10 +1844,10 @@ impl Global {
         profiling::scope!("CommandEncoder::finish");
 
         let hub = &self.hub;
-        let cmd_enc = hub.command_encoders.get(encoder_id);
+        let cmd_enc = finish_trace::measure(FinishStage::EncoderLookup, || hub.command_encoders.get(encoder_id));
 
         let (cmd_buf, opt_error) = cmd_enc.finish(desc);
-        let cmd_buf_id = hub.command_buffers.prepare(id_in).assign(cmd_buf);
+        let cmd_buf_id = finish_trace::measure(FinishStage::CommandBufferPublish, || hub.command_buffers.prepare(id_in).assign(cmd_buf));
 
         (
             cmd_buf_id,

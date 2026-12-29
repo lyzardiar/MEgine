@@ -51,6 +51,7 @@ ignored = ["cfg_aliases"]
 
 [features]
 device_lost_panic = []
+finish-trace = []
 dx12 = [
     "dep:arrayvec",
     "dep:bit-set",

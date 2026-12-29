@@ -1,4 +1,5 @@
 use super::conv;
+use crate::finish_trace::{self, Scope as FinishScope, Stage as FinishStage};
 use arrayvec::ArrayVec;
 use ash::vk;
 use core::{mem, ops::Range};
@@ -56,9 +57,13 @@ impl super::CommandEncoder {
         &mut self,
         key: super::FramebufferKey,
     ) -> Result<vk::Framebuffer, crate::DeviceError> {
-        Ok(match self.framebuffers.entry(key) {
+        let lookup = FinishScope::enter(FinishStage::VkFramebufferCacheLookup);
+        let entry = self.framebuffers.entry(key);
+        lookup.stop();
+        Ok(match entry {
             Entry::Occupied(e) => *e.get(),
             Entry::Vacant(e) => {
+                let _miss = FinishScope::enter(FinishStage::VkFramebufferCacheMiss);
                 let super::FramebufferKey {
                     raw_pass,
                     ref attachment_views,
@@ -173,12 +178,12 @@ impl crate::CommandEncoder for super::CommandEncoder {
             let vk_info = vk::CommandBufferAllocateInfo::default()
                 .command_pool(self.raw)
                 .command_buffer_count(ALLOCATION_GRANULARITY);
-            let cmd_buf_vec = unsafe {
+            let cmd_buf_vec = finish_trace::measure(FinishStage::VkCommandBufferAllocate, || unsafe {
                 self.device
                     .raw
                     .allocate_command_buffers(&vk_info)
-                    .map_err(super::map_host_device_oom_err)?
-            };
+                    .map_err(super::map_host_device_oom_err)
+            })?;
             self.free.extend(cmd_buf_vec);
         }
         let raw = self.free.pop().unwrap();
@@ -193,7 +198,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
 
         let vk_info = vk::CommandBufferBeginInfo::default()
             .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
-        unsafe { self.device.raw.begin_command_buffer(raw, &vk_info) }
+        finish_trace::measure(FinishStage::VkCommandBufferBegin, || unsafe { self.device.raw.begin_command_buffer(raw, &vk_info) })
             .map_err(super::map_host_device_oom_err)?;
         self.active = raw;
 
@@ -203,7 +208,7 @@ impl crate::CommandEncoder for super::CommandEncoder {
     unsafe fn end_encoding(&mut self) -> Result<super::CommandBuffer, crate::DeviceError> {
         let raw = self.active;
         self.active = vk::CommandBuffer::null();
-        unsafe { self.device.raw.end_command_buffer(raw) }.map_err(map_err)?;
+        finish_trace::measure(FinishStage::VkCommandBufferEnd, || unsafe { self.device.raw.end_command_buffer(raw) }).map_err(map_err)?;
         fn map_err(err: vk::Result) -> crate::DeviceError {
             // We don't use VK_KHR_video_encode_queue
             // VK_ERROR_INVALID_VIDEO_STD_PARAMETERS_KHR
@@ -994,21 +999,19 @@ impl crate::CommandEncoder for super::CommandEncoder {
             self.device
                 .raw
                 .cmd_set_scissor(self.active, 0, &[render_area]);
-            self.device.raw.cmd_begin_render_pass(
-                self.active,
-                &vk_info,
-                vk::SubpassContents::INLINE,
-            );
         };
+        finish_trace::measure(FinishStage::VkRenderPassBegin, || unsafe {
+            self.device.raw.cmd_begin_render_pass(self.active, &vk_info, vk::SubpassContents::INLINE);
+        });
 
         self.bind_point = vk::PipelineBindPoint::GRAPHICS;
 
         Ok(())
     }
     unsafe fn end_render_pass(&mut self) {
-        unsafe {
+        finish_trace::measure(FinishStage::VkRenderPassEnd, || unsafe {
             self.device.raw.cmd_end_render_pass(self.active);
-        }
+        });
 
         // After all other commands but before debug marker, so this is still seen as part of this pass.
         self.write_pass_end_timestamp_if_requested();

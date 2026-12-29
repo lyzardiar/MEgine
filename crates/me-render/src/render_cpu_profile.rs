@@ -1,6 +1,8 @@
 //! Exclusive CPU timings for an opt-in render on the current thread.
 
 use me_gpu::wgpu::{CommandEncoder, Device, PollType, Queue, SubmissionIndex};
+#[cfg(not(target_arch = "wasm32"))]
+use me_gpu::wgpu::wgc::{finish_trace, readback_trace::readback_trace_time_ns};
 use std::{cell::RefCell, marker::PhantomData, time::{Duration, Instant}};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -53,7 +55,7 @@ const DETAIL_PHASES: [(Phase, Phase, &str); 9] = [
     (Phase::Render2dQueueSubmit, Phase::QueueSubmit, "render_2d_queue_submit_ms"),
 ];
 
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Default)]
 pub struct Timings {
     durations: [Duration; PHASES.len() + DETAIL_PHASES.len()],
     pub render_submissions: u32,
@@ -70,6 +72,46 @@ pub struct Timings {
     pub forward_prewarm_compile_time: Duration,
     pub forward_prewarm_join_time: Duration,
     pub forward_prewarm_failures: u32,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub finish_trace: Option<Box<FinishTrace>>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug, Default)]
+pub struct FinishTrace {
+    pub urp: Option<FinishSubmission>,
+    pub render_2d: Option<FinishSubmission>,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Debug)]
+pub struct FinishSubmission {
+    pub start_ns: u64,
+    pub end_ns: u64,
+    pub thread_id: Option<u32>,
+    pub totals: finish_trace::Totals,
+    stages: finish_trace::Capture,
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FinishSubmission {
+    pub fn stages(&self) -> impl Iterator<Item = (&'static str, finish_trace::Totals)> + '_ { self.stages.stages() }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl FinishTrace {
+    fn record(&mut self, submission: Submission, start_ns: u64, end_ns: u64, capture: finish_trace::Capture) {
+        let entry = match submission { Submission::Urp => &mut self.urp, Submission::Render2d => &mut self.render_2d };
+        let totals = finish_trace::Totals { calls: 1, wall_ns: end_ns - start_ns, thread_cycles: capture.thread_cycles };
+        if let Some(entry) = entry {
+            entry.end_ns = end_ns;
+            if entry.thread_id != capture.thread_id { entry.thread_id = None; }
+            entry.totals.add(totals);
+            entry.stages.add_stages(&capture);
+        } else {
+            *entry = Some(FinishSubmission { start_ns, end_ns, thread_id: capture.thread_id, totals, stages: capture });
+        }
+    }
 }
 
 impl Timings {
@@ -89,6 +131,7 @@ impl Timings {
 #[derive(Clone, Copy, Default)]
 pub struct CaptureOptions {
     pub trace_urp_finish: bool,
+    pub trace_finish: bool,
     pub poll_before_urp_encode: bool,
     pub prewarm_visible_forward: bool,
 }
@@ -134,7 +177,7 @@ pub fn capture_with_options<T>(options: CaptureOptions, render: impl FnOnce() ->
     let (timings, last_submission) = ACTIVE.with_borrow_mut(|slot| {
         let active = slot.as_mut().expect("render CPU capture is active");
         active.switch(Phase::Other, Instant::now());
-        (active.timings, active.last_submission.take())
+        (std::mem::take(&mut active.timings), active.last_submission.take())
     });
     (result, timings, last_submission)
 }
@@ -235,21 +278,9 @@ pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submiss
     };
     let finish = finish.enter();
     #[cfg(not(target_arch = "wasm32"))]
-    let traced_start = (matches!(submission, Submission::Urp) && finish.is_active()
-        && ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.options.trace_urp_finish)))
-        .then(me_gpu::wgpu::wgc::readback_trace::readback_trace_time_ns);
+    let commands = if finish.is_active() { finish_encoder(encoder, submission) } else { encoder.finish() };
+    #[cfg(target_arch = "wasm32")]
     let commands = encoder.finish();
-    #[cfg(not(target_arch = "wasm32"))]
-    if let Some(start_ns) = traced_start {
-        let end_ns = me_gpu::wgpu::wgc::readback_trace::readback_trace_time_ns();
-        ACTIVE.with_borrow_mut(|slot| {
-            if let Some(active) = slot {
-                active.timings.urp_finish_start_ns.get_or_insert(start_ns);
-                active.timings.urp_finish_end_ns = Some(end_ns);
-                active.timings.urp_finish_calls += 1;
-            }
-        });
-    }
     drop(finish);
     let submit_scope = submit.enter();
     let index = me_gpu::submit_render_commands(queue, Some(commands));
@@ -260,9 +291,74 @@ pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submiss
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn finish_encoder(encoder: CommandEncoder, submission: Submission) -> me_gpu::wgpu::CommandBuffer {
+    let options = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.options).unwrap_or_default());
+    let trace_urp = matches!(submission, Submission::Urp) && options.trace_urp_finish;
+    if !trace_urp && !options.trace_finish { return encoder.finish(); }
+
+    let finish = || {
+        let start_ns = readback_trace_time_ns();
+        let commands = encoder.finish();
+        (commands, start_ns, readback_trace_time_ns())
+    };
+    let ((commands, start_ns, end_ns), detail) = if options.trace_finish {
+        let (result, capture) = finish_trace::capture(classify_finish_pass, finish);
+        (result, Some(capture))
+    } else { (finish(), None) };
+
+    ACTIVE.with_borrow_mut(|slot| {
+        if let Some(active) = slot {
+            if trace_urp {
+                active.timings.urp_finish_start_ns.get_or_insert(start_ns);
+                active.timings.urp_finish_end_ns = Some(end_ns);
+                active.timings.urp_finish_calls += 1;
+            }
+            if let Some(capture) = detail {
+                active.timings.finish_trace.get_or_insert_with(Box::default).record(submission, start_ns, end_ns, capture);
+            }
+        }
+    });
+    commands
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn classify_finish_pass(label: Option<&str>) -> finish_trace::Stage {
+    use finish_trace::Stage;
+    match label.unwrap_or_default() {
+        "forward_pbr_pass" | "overdraw_count_pass" => Stage::RenderPassForward,
+        label if label.starts_with("shadow_") => Stage::RenderPassShadow,
+        _ => Stage::RenderPassOther,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn finish_trace_groups_submission_totals_and_passes() {
+        use finish_trace::Stage;
+        let (_, urp) = finish_trace::capture(classify_finish_pass, || {
+            let _shadow = finish_trace::Scope::render_pass(Some("shadow_local_pass[0]"));
+            let _forward = finish_trace::Scope::render_pass(Some("forward_pbr_pass"));
+        });
+        let (_, render_2d) = finish_trace::capture(classify_finish_pass, || {
+            finish_trace::measure(Stage::CoreReplay, || {});
+        });
+        let mut trace = FinishTrace::default();
+        trace.record(Submission::Urp, 10, 20, urp.clone());
+        trace.record(Submission::Render2d, 21, 22, render_2d);
+        trace.record(Submission::Urp, 23, 30, urp);
+        let urp = trace.urp.unwrap();
+        assert_eq!((urp.start_ns, urp.end_ns, urp.totals.calls, urp.totals.wall_ns), (10, 30, 2, 17));
+        assert_eq!(urp.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(),
+            [("render_pass_shadow", 2), ("render_pass_forward", 2)]);
+        let render_2d = trace.render_2d.unwrap();
+        assert_eq!((render_2d.totals.calls, render_2d.totals.wall_ns), (1, 1));
+        assert_eq!(render_2d.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(), [("core_replay", 1)]);
+    }
 
     #[test]
     fn nested_phases_are_exclusive_and_restore_prior_phase() {

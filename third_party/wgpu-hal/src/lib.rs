@@ -242,9 +242,9 @@ extern crate alloc;
 #[allow(unused_extern_crates)]
 extern crate naga_types as nt;
 extern crate wgpu_types as wgt;
-// Each of these backends needs `std` in some fashion; usually `std::thread` functions.
-#[cfg(any(dx12, gles_with_std, metal, vulkan))]
-#[macro_use]
+// The native backends and finish diagnostics use `std` for thread-local state.
+#[cfg(any(dx12, gles_with_std, metal, vulkan, all(feature = "finish-trace", not(target_arch = "wasm32"))))]
+#[cfg_attr(any(dx12, gles_with_std, metal, vulkan), macro_use)]
 extern crate std;
 
 /// DirectX12 API internals.
@@ -264,6 +264,8 @@ pub mod noop;
 pub mod vulkan;
 
 pub mod auxil;
+#[doc(hidden)]
+pub mod finish_trace;
 pub mod api {
     #[cfg(dx12)]
     pub use super::dx12::Api as Dx12;
