@@ -94,6 +94,26 @@ fn validate_checks_typescript_imports_and_asset_metadata_without_evaluation() {
 }
 
 #[test]
+fn validate_resolves_only_the_exact_builtin_sdk_specifier() {
+    let (_folder, project) = fixture();
+    let script = project.root.join(ENTRY);
+    let args = [project.root.as_os_str().to_owned()];
+    fs::write(&script, "import { GameObject } from '@mengine/sdk'; export const sdk = () => import('@mengine/sdk');").unwrap();
+    assert_eq!(validate_command(&args), Ok(()));
+    let mut issues = Vec::new();
+    assert_eq!(validate(&project, &mut issues), (1, 1, 1));
+    assert!(issues.is_empty(), "{issues:?}");
+    assert!(!project.root.join("Library").exists());
+
+    for specifier in ["@mengine/SDK", "@mengine/sdk.js", "@mengine/sdk/extra"] {
+        fs::write(&script, format!("import '{specifier}';")).unwrap();
+        issues.clear();
+        validate(&project, &mut issues);
+        assert!(issues.iter().any(|issue| issue.contains("expected a relative module import") && issue.contains(specifier)), "{issues:?}");
+    }
+}
+
+#[test]
 fn missing_particle_mesh_guid_is_reported_by_validate_and_exports() {
     let (_folder, project) = fixture();
     let root = &project.root;

@@ -763,10 +763,7 @@ type ScriptFieldDefaults = Omit<ScriptFieldTypes, "entity" | "asset"> & {
 export type ScriptFieldSchema = {
   [K in keyof ScriptFieldTypes]: {type: K; default?: ScriptFieldDefaults[K]}
 }[keyof ScriptFieldTypes];
-export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record<string, ScriptFieldSchema>> = {
-  fields?: F;
-  /** Own runtime data properties eligible for migration during Editor Play reload. */
-  reloadState?: Record<string, "boolean" | "number" | "string">;
+interface BehaviourHooks {
   onAwake?(ctx: ScriptContext): void;
   onEnable?(ctx: ScriptContext): void;
   onStart?(ctx: ScriptContext): void;
@@ -800,6 +797,12 @@ export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record
   onVirtualListRowValueChanged?(ctx: ScriptContext, event: VirtualRowValueChanged): void;
   onDisable?(ctx: ScriptContext): void;
   onDestroy?(ctx: ScriptContext): void;
+}
+
+export type BehaviourModule<F extends Record<string, ScriptFieldSchema> = Record<string, ScriptFieldSchema>> = BehaviourHooks & {
+  fields?: F;
+  /** Own runtime data properties eligible for migration during Editor Play reload. */
+  reloadState?: Record<string, "boolean" | "number" | "string">;
 } & ThisType<{[K in keyof F]: ScriptFieldTypes[F[K]["type"]]} & Record<string, unknown>>;
 
 export type ScriptLanEvent = [kind: "open" | "data" | "close" | "error", peerId: number, data: string];

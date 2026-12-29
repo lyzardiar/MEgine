@@ -1,0 +1,401 @@
+use super::{Edit, StripError, enum_number, error_at};
+use crate::callback::Hook;
+use crate::schema::is_valid_script_field_name;
+use std::{collections::{HashMap, HashSet}, ops::Range};
+use tree_sitter::{Node, Parser};
+
+pub(super) fn lower(source: &str) -> Result<(Option<String>, Vec<Edit>), StripError> {
+    if !source.contains("@mengine/sdk") || source.match_indices('@').nth(1).is_none() { return Ok((None, Vec::new())); }
+    let mut parser = Parser::new();
+    parser.set_language(&tree_sitter_typescript::LANGUAGE_TYPESCRIPT.into())
+        .map_err(|_| error_at(source, 0, "TypeScript component grammar"))?;
+    let Some(tree) = parser.parse(source, None) else { return Ok((None, Vec::new())); };
+    let root = tree.root_node();
+    let imports = imports(root, source);
+    let mut pass = Lower { source, imports, edits: Vec::new() };
+    for export in named(root).into_iter().filter(|node| node.kind() == "export_statement" && has(*node, "default")) {
+        let Some(class) = export.child_by_field_name("declaration").or_else(|| export.child_by_field_name("value"))
+            .filter(|node| matches!(node.kind(), "class" | "class_declaration")) else { continue; };
+        pass.component(root, export, class)?;
+    }
+    if pass.edits.is_empty() { return Ok((None, pass.edits)); }
+    let mut masked = source.to_owned();
+    for edit in pass.edits.iter().filter(|edit| edit.replacement.is_none()) {
+        // Keep both the byte offsets used by the lexer and its UTF-16 diagnostics.
+        let padding: String = source[edit.range.clone()].chars().map(|ch| match ch {
+            '\r' => "\r", '\n' => "\n", '\u{2028}' => "\u{2028}", '\u{2029}' => "\u{2029}",
+            ch => match ch.len_utf8() { 1 => " ", 2 => "\u{a0}", 3 => "\u{2000}", _ => "\u{a0}\u{a0}" },
+        }).collect();
+        masked.replace_range(edit.range.clone(), &padding);
+    }
+    Ok((Some(masked), pass.edits))
+}
+
+#[derive(Clone, Copy)]
+struct Import<'a> { sdk: Option<&'a str>, value: bool }
+
+fn imports<'a>(root: Node<'_>, source: &'a str) -> HashMap<&'a str, Import<'a>> {
+    let mut imports = HashMap::new();
+    for statement in named(root).into_iter().filter(|node| node.kind() == "import_statement") {
+        let Some(module) = statement.child_by_field_name("source") else { continue; };
+        let Some(clause) = child(statement, "import_clause") else { continue; };
+        let sdk = matches!(text(source, module), "'@mengine/sdk'" | "\"@mengine/sdk\"");
+        let value = !has(statement, "type") && !has(statement, "typeof");
+        for item in named(clause) {
+            match item.kind() {
+                "identifier" => { imports.insert(text(source, item), Import { sdk: None, value }); }
+                "named_imports" => {
+                    for specifier in named(item) {
+                        let Some(name) = specifier.child_by_field_name("name") else { continue; };
+                        let local = specifier.child_by_field_name("alias").unwrap_or(name);
+                        let imported = text(source, name);
+                        let value = value && !has(specifier, "type") && !has(specifier, "typeof");
+                        imports.insert(text(source, local), Import { sdk: sdk.then_some(imported.trim_matches(['\'', '"'])), value });
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    imports
+}
+
+struct Lower<'a> {
+    source: &'a str,
+    imports: HashMap<&'a str, Import<'a>>,
+    edits: Vec<Edit>,
+}
+
+impl<'a> Lower<'a> {
+    fn text(&self, node: Node<'_>) -> &'a str { text(self.source, node) }
+    fn sdk_value(&self, node: Node<'_>, name: &str) -> bool {
+        node.kind() == "identifier" && self.imports.get(self.text(node)).is_some_and(|import| import.value && import.sdk == Some(name))
+    }
+    fn error(&self, node: Node<'_>, feature: &'static str) -> StripError { error_at(self.source, node.start_byte(), feature) }
+    fn erase(&mut self, node: Node<'_>) { self.edits.push(Edit { range: node.byte_range(), replacement: None }); }
+    fn insert(&mut self, at: usize, text: String) { self.edits.push(Edit { range: at..at, replacement: Some(text) }); }
+
+    fn decorator<'tree>(&self, node: Node<'tree>, name: &str) -> Option<Vec<Node<'tree>>> {
+        let expression = named(node).into_iter().next()?;
+        if self.sdk_value(expression, name) { return Some(Vec::new()); }
+        if expression.kind() != "call_expression" || expression.child_by_field_name("type_arguments").is_some()
+            || !self.sdk_value(expression.child_by_field_name("function")?, name) { return None; }
+        Some(named(expression.child_by_field_name("arguments")?))
+    }
+
+    fn component(&mut self, root: Node<'_>, export: Node<'_>, class: Node<'_>) -> Result<(), StripError> {
+        let mut decorators = named(export).into_iter().chain(named(class))
+            .filter(|node| node.kind() == "decorator" && self.decorator(*node, "component").is_some());
+        let Some(decorator) = decorators.next() else { return Ok(()); };
+        if let Some(duplicate) = decorators.next() { return Err(self.error(duplicate, "duplicate component decorator")); }
+        if !self.decorator(decorator, "component").unwrap().is_empty() { return Err(self.error(decorator, "component decorator arguments")); }
+        let extends = child(class, "class_heritage").and_then(|heritage| child(heritage, "extends_clause"));
+        let base = extends.and_then(|clause| clause.child_by_field_name("value"));
+        if !base.is_some_and(|base| self.sdk_value(base, "Behaviour")) { return Err(self.error(decorator, "component must extend SDK Behaviour")); }
+        let Some(body) = class.child_by_field_name("body") else { return Err(self.error(decorator, "component class body")); };
+        self.erase(decorator);
+
+        let members = named(body);
+        let mut metadata = String::from(" static [\"__mengine_component\"] = true; static fields = {");
+        for &member in &members {
+            let name = self.member_name(member);
+            if has(member, "static") && name.is_some_and(|name| name == "fields" || name.starts_with("__mengine_")) {
+                return Err(self.error(member, "reserved component metadata"));
+            }
+            if member.kind() == "decorator" && self.decorator(member, "serializeField").is_some() {
+                return Err(self.error(member, "serializeField requires an instance field"));
+            }
+            if member.kind() != "public_field_definition" { continue; }
+            if !has(member, "static") && name.is_some_and(lifecycle) {
+                return Err(self.error(member, "component lifecycle must be a method"));
+            }
+            let mut decorators = named(member).into_iter()
+                .filter(|node| node.kind() == "decorator" && self.decorator(*node, "serializeField").is_some());
+            let Some(decorator) = decorators.next() else { continue; };
+            if let Some(duplicate) = decorators.next() { return Err(self.error(duplicate, "duplicate serializeField decorator")); }
+            let (name, field) = self.field(member, decorator)?;
+            if members.iter().any(|&other| other != member && !has(other, "static") && self.member_name(other) == Some(name)) {
+                return Err(self.error(decorator, "duplicate serialized field"));
+            }
+            self.erase(decorator);
+            metadata.push_str(&format!("\"{name}\":{field},"));
+        }
+        metadata.push_str("}; ");
+        self.insert(body.start_byte() + 1, metadata);
+        self.component_calls(root, &members)
+    }
+
+    fn field(&self, member: Node<'_>, decorator: Node<'_>) -> Result<(&'a str, String), StripError> {
+        let bad_name = || self.error(decorator, "invalid serialized field name");
+        let name = member.child_by_field_name("name").filter(|node| node.kind() == "property_identifier").ok_or_else(bad_name)?;
+        let name = self.text(name);
+        if !is_valid_script_field_name(name) || name.starts_with("__mengine_") || reserved(name) { return Err(bad_name()); }
+        if ["static", "declare", "abstract", "accessor"].into_iter().any(|kind| has(member, kind)) {
+            return Err(self.error(decorator, "serializeField requires an instance field"));
+        }
+        let args = self.decorator(decorator, "serializeField").unwrap();
+        let annotation = member.child_by_field_name("type").and_then(|node| named(node).into_iter().next());
+        let value = member.child_by_field_name("value");
+        let kind = match args.as_slice() {
+            [] => if let Some(annotation) = annotation { self.field_type(annotation) }
+                else { value.and_then(|value| self.infer_type(value)) },
+            [kind] => match quoted(self.text(*kind)) {
+                Some("bool") => Some("bool"), Some("i32") => Some("i32"), Some("f32") => Some("f32"),
+                Some("vec2") => Some("vec2"), Some("vec3") => Some("vec3"), Some("color") => Some("color"),
+                Some("string") => Some("string"), Some("entity") => Some("entity"), Some("asset") => Some("asset"),
+                _ => None,
+            },
+            _ => None,
+        }.ok_or_else(|| self.error(decorator, "unsupported serialized field type"))?;
+        let default = if let Some(value) = value {
+            let default = self.default_value(kind, value).ok_or_else(|| self.error(value, "invalid serialized field default"))?;
+            format!(",default:{default}")
+        } else { String::new() };
+        Ok((name, format!("{{type:\"{kind}\"{default}}}")))
+    }
+
+    fn field_type(&self, node: Node<'_>) -> Option<&'static str> {
+        match node.kind() {
+            "predefined_type" => match self.text(node) { "number" => Some("f32"), "boolean" => Some("bool"), "string" => Some("string"), _ => None },
+            "type_identifier" => match self.imports.get(self.text(node)).and_then(|import| import.sdk)? {
+                "ScriptVec2" => Some("vec2"), "ScriptVec3" => Some("vec3"), "ScriptRgba" => Some("color"),
+                "EntityId" | "Entity" | "ScriptEntityRef" => Some("entity"), "ScriptAssetRef" => Some("asset"), _ => None,
+            },
+            "union_type" => {
+                let terms = named(node);
+                if terms.len() != 2 { return None; }
+                let [first, second] = terms[..] else { return None; };
+                let actual = if self.text(first) == "null" { second } else if self.text(second) == "null" { first } else { return None; };
+                self.field_type(actual).filter(|kind| matches!(*kind, "entity" | "asset"))
+            }
+            "readonly_type" => self.field_type(named(node).into_iter().next()?),
+            "tuple_type" => {
+                let items = named(node);
+                if items.iter().any(|&item| self.field_type(item) != Some("f32")) { return None; }
+                vector_type(items.len())
+            }
+            _ => None,
+        }
+    }
+
+    fn infer_type(&self, node: Node<'_>) -> Option<&'static str> {
+        match node.kind() {
+            "number" | "unary_expression" if self.number(node).is_some() => Some("f32"),
+            "true" | "false" => Some("bool"),
+            "string" => Some("string"),
+            "array" => vector_type(named(node).len()),
+            _ => None,
+        }
+    }
+
+    fn number(&self, node: Node<'_>) -> Option<(String, f64)> {
+        if node.kind() == "unary_expression" {
+            let sign = self.text(node.child_by_field_name("operator")?);
+            let literal = node.child_by_field_name("argument")?;
+            if !matches!(sign, "+" | "-") || literal.kind() != "number" { return None; }
+            let (source, number) = self.number(literal)?;
+            return Some((format!("{sign}{source}"), if sign == "-" { -number } else { number }));
+        }
+        if node.kind() != "number" { return None; }
+        let literal = self.text(node);
+        if literal.starts_with('0') && literal.as_bytes().get(1).is_some_and(u8::is_ascii_digit) { return None; }
+        enum_number(literal).filter(|number| number.is_finite()).map(|number| (literal.to_owned(), number))
+    }
+
+    fn default_value(&self, kind: &str, node: Node<'_>) -> Option<String> {
+        match kind {
+            "bool" if matches!(node.kind(), "true" | "false") => Some(self.text(node).to_owned()),
+            "string" => self.string(node),
+            "i32" => self.number(node).filter(|(_, n)| (i32::MIN as f64..=i32::MAX as f64).contains(n) && n.fract() == 0.0).map(|(s, _)| s),
+            "f32" => self.number(node).filter(|(_, n)| (*n as f32).is_finite()).map(|(s, _)| s),
+            "vec2" | "vec3" | "color" if node.kind() == "array" => {
+                let items = named(node);
+                let mut cursor = node.walk();
+                // Reject elisions, including a leading or extra trailing comma.
+                let mut item = true;
+                for child in node.children(&mut cursor).filter(|node| !matches!(node.kind(), "[" | "]" | "comment")) {
+                    if (child.kind() != ",") != item { return None; }
+                    item = !item;
+                }
+                if vector_type(items.len()) != Some(kind) { return None; }
+                let items = items.into_iter().map(|item| self.default_value("f32", item)).collect::<Option<Vec<_>>>()?;
+                Some(format!("[{}]", items.join(",")))
+            }
+            "entity" | "asset" if node.kind() == "null" => Some("null".into()),
+            "entity" => self.number(node).filter(|(_, n)| (0.0..=9_007_199_254_740_991.0).contains(n) && n.fract() == 0.0).map(|(s, _)| s),
+            "asset" if node.kind() == "object" => {
+                let mut values = Vec::new();
+                let mut keys = HashSet::new();
+                for pair in named(node) {
+                    if pair.kind() != "pair" { return None; }
+                    let key = self.text(pair.child_by_field_name("key")?);
+                    let key = quoted(key).unwrap_or(key);
+                    if !matches!(key, "guid" | "path") || !keys.insert(key) { return None; }
+                    let value = pair.child_by_field_name("value")?;
+                    let value = if key == "guid" && value.kind() == "null" { "null".into() } else { self.string(value)? };
+                    values.push(format!("{key}:{value}"));
+                }
+                Some(format!("{{{}}}", values.join(",")))
+            }
+            _ => None,
+        }
+    }
+
+    fn string(&self, node: Node<'_>) -> Option<String> {
+        let source = self.text(node);
+        (node.kind() == "string" && !source.contains(['\r', '\n', '\u{2028}', '\u{2029}'])).then(|| source.to_owned())
+    }
+
+    fn member_name(&self, member: Node<'_>) -> Option<&'a str> {
+        let node = member.child_by_field_name("name")?;
+        if node.kind() == "computed_property_name" { return quoted(self.text(child(node, "string")?)); }
+        let name = self.text(node);
+        Some(quoted(name).unwrap_or(name))
+    }
+
+    fn component_calls(&mut self, root: Node<'_>, members: &[Node<'_>]) -> Result<(), StripError> {
+        if !self.source.contains("getComponent") { return Ok(()); }
+        let shadows = |name| members.iter().any(|&member| !has(member, "static") && self.member_name(member) == Some(name));
+        let own_getter = shadows("getComponent");
+        let own_object = shadows("gameObject");
+        let mut stack: Vec<_> = members.iter().rev().filter(|&&member| !has(member, "static")).filter_map(|member| match member.kind() {
+            "method_definition" => member.child_by_field_name("body"),
+            "public_field_definition" => member.child_by_field_name("value"),
+            _ => None,
+        }).collect();
+        let mut bindings = None;
+        while let Some(node) = stack.pop() {
+            if new_this(node) { continue; }
+            stack.extend(named(node).into_iter().rev());
+            let Some((args, types)) = lookup_call(self.source, node, own_getter, own_object) else { continue; };
+            let [target] = named(types)[..] else { return Err(self.error(types, "getComponent requires one runtime class type")); };
+            let name = self.text(target);
+            let bindings = bindings.get_or_insert_with(|| local_bindings(root, self.source));
+            let bound = bindings.get(name).and_then(|entries| entries.iter()
+                .filter(|(range, _)| range.contains(&target.start_byte()))
+                .min_by_key(|(range, class)| (range.len(), *class))).map(|(_, class)| *class);
+            if target.kind() != "type_identifier" || !bound.unwrap_or_else(|| self.imports.get(name).is_some_and(|import| import.value)) {
+                return Err(self.error(target, "getComponent type has no runtime class binding"));
+            }
+            self.insert(args.start_byte() + 1, name.to_owned());
+        }
+        Ok(())
+    }
+}
+
+fn lookup_call<'tree>(source: &str, node: Node<'tree>, own_getter: bool, own_object: bool) -> Option<(Node<'tree>, Node<'tree>)> {
+    if node.kind() != "call_expression" { return None; }
+    let function = node.child_by_field_name("function")?;
+    if function.kind() != "member_expression" || text(source, function.child_by_field_name("property")?) != "getComponent" { return None; }
+    let receiver = function.child_by_field_name("object")?;
+    let is_entity = receiver.kind() == "member_expression"
+        && receiver.child_by_field_name("object").is_some_and(|node| node.kind() == "this")
+        && receiver.child_by_field_name("property").is_some_and(|node| text(source, node) == "gameObject");
+    if !((receiver.kind() == "this" && !own_getter) || (is_entity && !own_object)) { return None; }
+    let args = node.child_by_field_name("arguments").filter(|node| node.kind() == "arguments" && named(*node).is_empty())?;
+    Some((args, node.child_by_field_name("type_arguments")?))
+}
+
+type LocalBindings<'a> = HashMap<&'a str, Vec<(Range<usize>, bool)>>;
+
+fn local_bindings<'a>(root: Node<'_>, source: &'a str) -> LocalBindings<'a> {
+    let mut out = HashMap::new();
+    let mut stack = vec![root];
+    while let Some(node) = stack.pop() {
+        stack.extend(named(node));
+        let start = node.parent().unwrap_or(root);
+        let (pattern, scope, is_class) = match node.kind() {
+            "class_declaration" | "abstract_class_declaration" | "class" => {
+                let scope = if node.kind() == "class" && start.kind() != "export_statement" { node } else { lexical_scope(start) };
+                (node.child_by_field_name("name"), scope, start.kind() != "ambient_declaration")
+            }
+            "function_expression" | "generator_function" => (node.child_by_field_name("name"), node, false),
+            "function_declaration" | "generator_function_declaration" | "interface_declaration" | "type_alias_declaration"
+            | "enum_declaration" | "function_signature" => (node.child_by_field_name("name"), lexical_scope(start), false),
+            "variable_declarator" => {
+                let scope = if start.kind() == "variable_declaration" { function_scope(start) } else { lexical_scope(start) };
+                (node.child_by_field_name("name"), scope, false)
+            }
+            "required_parameter" | "optional_parameter" if start.kind() == "formal_parameters" => {
+                (node.child_by_field_name("pattern").or_else(|| node.child_by_field_name("name")), start.parent().unwrap_or(start), false)
+            }
+            "type_parameter" => (node.child_by_field_name("name"), start.parent().unwrap_or(start), false),
+            "arrow_function" => (node.child_by_field_name("parameter"), node, false),
+            "catch_clause" => (node.child_by_field_name("parameter"), node, false),
+            "for_in_statement" if node.child_by_field_name("kind").is_some() => {
+                let scope = if has(node, "var") { function_scope(start) } else { node };
+                (node.child_by_field_name("left"), scope, false)
+            }
+            _ => continue,
+        };
+        if let Some(pattern) = pattern { add_pattern(&mut out, source, pattern, scope, is_class); }
+    }
+    out
+}
+
+fn add_pattern<'a>(out: &mut LocalBindings<'a>, source: &'a str, pattern: Node<'_>, scope: Node<'_>, is_class: bool) {
+    let mut pending = vec![pattern];
+    while let Some(part) = pending.pop() {
+        match part.kind() {
+            "identifier" | "type_identifier" | "shorthand_property_identifier_pattern" => {
+                out.entry(text(source, part)).or_default().push((scope.byte_range(), is_class));
+            }
+            "array_pattern" | "object_pattern" | "rest_pattern" => pending.extend(named(part)),
+            "assignment_pattern" | "object_assignment_pattern" => pending.extend(part.child_by_field_name("left")),
+            "pair_pattern" => pending.extend(part.child_by_field_name("value")),
+            _ => {}
+        }
+    }
+}
+
+fn lexical_scope(mut node: Node<'_>) -> Node<'_> {
+    while !matches!(node.kind(), "program" | "statement_block" | "switch_body" | "for_statement" | "for_in_statement") {
+        let Some(parent) = node.parent() else { break; };
+        node = parent;
+    }
+    node
+}
+
+fn function_scope(mut node: Node<'_>) -> Node<'_> {
+    while node.kind() != "program" && node.kind() != "arrow_function" && !new_this(node) {
+        let Some(parent) = node.parent() else { break; };
+        node = parent;
+    }
+    node
+}
+
+fn new_this(node: Node<'_>) -> bool {
+    matches!(node.kind(), "function_expression" | "function_declaration" | "generator_function" | "generator_function_declaration"
+        | "method_definition" | "class" | "class_declaration" | "abstract_class_declaration")
+}
+
+fn named(node: Node<'_>) -> Vec<Node<'_>> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).filter(|node| node.kind() != "comment").collect()
+}
+
+fn child<'tree>(node: Node<'tree>, kind: &str) -> Option<Node<'tree>> {
+    let mut cursor = node.walk();
+    node.named_children(&mut cursor).find(|node| node.kind() == kind)
+}
+
+fn has(node: Node<'_>, kind: &str) -> bool {
+    let mut cursor = node.walk();
+    node.children(&mut cursor).any(|node| node.kind() == kind)
+}
+
+fn text<'a>(source: &'a str, node: Node<'_>) -> &'a str { &source[node.byte_range()] }
+
+fn quoted(text: &str) -> Option<&str> { text.strip_prefix('"').and_then(|text| text.strip_suffix('"')).or_else(|| text.strip_prefix('\'').and_then(|text| text.strip_suffix('\''))) }
+
+fn reserved(name: &str) -> bool {
+    matches!(name, "entity" | "gameObject" | "transform" | "ctx" | "slotId" | "getComponent" | "getComponents" | "fields" | "reloadState" | "constructor" | "__proto__") || lifecycle(name)
+}
+
+fn vector_type(length: usize) -> Option<&'static str> {
+    match length { 2 => Some("vec2"), 3 => Some("vec3"), 4 => Some("color"), _ => None }
+}
+
+fn lifecycle(name: &str) -> bool {
+    matches!(name, "onHotReload" | "onBeforeHotReload") || Hook::ALL.into_iter().any(|hook| hook.name() == name)
+}

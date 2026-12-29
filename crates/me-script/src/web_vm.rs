@@ -58,6 +58,11 @@ pub struct WebJsVm {
     pub(crate) context: Function,
     pub(crate) global_api: JsValue,
     pub(crate) clone_behavior: Function,
+    pub(crate) inspect_behavior: Function,
+    pub(crate) has_component_method: Function,
+    pub(crate) scope_component_handler: Function,
+    pub(crate) attach_component_instance: Function,
+    pub(crate) detach_component_instance: Function,
     pub(crate) ignore_promise: Function,
     pub(crate) has_own: Function,
     pub(crate) freeze: Function,
@@ -85,9 +90,15 @@ impl WebJsVm {
         let ignore_promise = get(&bridge, "ignorePromise")?.dyn_into()?;
         let has_own = get(&bridge, "hasOwn")?.dyn_into()?;
         let freeze = get(&bridge, "freeze")?.dyn_into()?;
-        let clone_behavior = js_sys::eval(include_str!("clone_behavior.js"))?.dyn_into()?;
+        let clone_behavior = js_sys::eval(include_str!("clone_behavior.js"))?.dyn_into::<Function>()?;
+        let inspect_behavior = get(&clone_behavior, "inspect")?.dyn_into()?;
+        let has_component_method = get(&clone_behavior, "hasMethod")?.dyn_into()?;
+        let scope_component_handler = get(&clone_behavior, "scope")?.dyn_into()?;
+        let attach_component_instance = get(&clone_behavior, "attach")?.dyn_into()?;
+        let detach_component_instance = get(&clone_behavior, "detach")?.dyn_into()?;
         Ok(Self {
-            script, modules: WebJsModules::default(), entry: None, bridge, context, global_api, clone_behavior, ignore_promise, has_own, freeze,
+            script, modules: WebJsModules::default(), entry: None, bridge, context, global_api, clone_behavior, inspect_behavior,
+            has_component_method, scope_component_handler, attach_component_instance, detach_component_instance, ignore_promise, has_own, freeze,
             _host_call: host_call, packed: Vec::new(), writeback: Uint8Array::new_with_length(0), commands: Vec::new(),
         })
     }
@@ -113,14 +124,7 @@ impl WebJsVm {
         let capacity = count.checked_mul(TRANSFORM_CMD_STRIDE_BYTES).and_then(|len| u32::try_from(len).ok())
             .ok_or_else(|| ScriptError::Js("command ring exceeds ArrayBuffer capacity".into()))?;
         let global = js_sys::global();
-        for (name, value) in [
-            ("ME_OP_SET_LOCAL_TRANSFORM", u32::from(me_ecs::OP_SET_LOCAL_TRANSFORM)),
-            ("ME_OP_SET_LOCAL_POSITION", u32::from(me_ecs::OP_SET_LOCAL_POSITION)),
-            ("ME_PACKED_TRANSFORM_STRIDE", std::mem::size_of::<PackedEntityTransform>() as u32),
-            ("ME_CMD_TRANSFORM_PAYLOAD_BYTES", std::mem::size_of::<me_ecs::SetTransformCommand>() as u32),
-            ("ME_CMD_POSITION_PAYLOAD_BYTES", std::mem::size_of::<me_ecs::SetPositionCommand>() as u32),
-            ("ME_CMD_TRANSFORM_STRIDE", TRANSFORM_CMD_STRIDE_BYTES as u32),
-        ] { set(&global, name, value).map_err(to_fault)?; }
+        for (name, value) in crate::codegen::SDK_CONSTANTS { set(&global, name, value).map_err(to_fault)?; }
         let input = Uint8Array::from(bytemuck::cast_slice::<PackedEntityTransform, u8>(&self.packed));
         if self.writeback.length() != capacity { self.writeback = Uint8Array::new_with_length(capacity); }
         let output = &self.writeback;

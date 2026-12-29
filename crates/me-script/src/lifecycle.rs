@@ -228,7 +228,10 @@ impl PlaySession {
                 if vm.debugger_stopped() { return; }
                 match result {
                     Ok(behavior) => {
-                        match vm.instantiate(&behavior) {
+                        match vm.instantiate(&behavior).and_then(|instance| {
+                            vm.attach_component(&behavior, &instance, key.0, key.1)?;
+                            Ok(instance)
+                        }) {
                             Ok(instance) => running.instance = Some((behavior, instance)),
                             Err(fault) => {
                                 let fault = diagnostics.fault(running.origin.clone(), fault, true, false);
@@ -561,7 +564,15 @@ impl PlaySession {
         if should_destroy {
             self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Destroy));
         }
-        self.slots.remove(&key);
+        if let Some(slot) = self.slots.remove(&key) && let Some((behavior, instance)) = slot.instance {
+            #[cfg(not(target_arch = "wasm32"))]
+            let slot_vm = self.domains.get(&slot.status.generation).map_or(&*vm, |domain| &domain.vm);
+            #[cfg(target_arch = "wasm32")]
+            let slot_vm = &*vm;
+            if let Err(fault) = slot_vm.detach_component(&behavior, &instance, key.0, key.1) {
+                diagnostics.fault(slot.origin, fault, true, false);
+            }
+        }
         if let Some((previous, mut queue)) = previous_guard.zip(world.get_resource_mut::<crate::SceneSwitchQueue>()) {
             queue.set_tearing_down(previous);
         }

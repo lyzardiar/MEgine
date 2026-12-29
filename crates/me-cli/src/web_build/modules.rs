@@ -1,44 +1,58 @@
-use crate::{build_cmd::copy_script_with_meta, script_imports::{ModuleImport, javascript_parser, literal_specifier, module_import, resolve_import}, web_manifest::slash};
+use crate::{script_imports::{ModuleImport, javascript_parser, literal_specifier, module_import, resolve_import}, web_manifest::slash};
 use me_platform::vfs::{OsDirectoryMount, Vfs};
-use me_script::{ScriptSourceLoader, VfsScriptSourceLoader};
-use std::{collections::{BTreeMap, BTreeSet}, path::{Path, PathBuf}, sync::Arc};
+use me_script::{BEHAVIOUR_SDK_JS, BEHAVIOUR_SDK_MODULE, ScriptSourceLoader, VfsScriptSourceLoader};
+use std::{collections::{BTreeMap, BTreeSet}, fs, io::Write, path::{Path, PathBuf}, sync::Arc};
 use tree_sitter::{Node, Parser};
+
+pub(super) const WEB_SDK_PATH: &str = "Library/Cache/web_builtin/behaviour-sdk.js";
 
 pub(super) fn stage_scripts(root: &Path, stage: &Path, scripts: &[(String, PathBuf)], single: bool) -> Result<BTreeMap<String, String>, String> {
     let known: BTreeSet<_> = scripts.iter().map(|(path, _)| path.as_str()).collect();
     let mut paths = BTreeMap::new();
     let mut outputs = BTreeSet::new();
+    let builtin = WEB_SDK_PATH.to_ascii_lowercase();
+    let builtin_descendants = format!("{builtin}/");
     for &relative in &known {
         let name = if Path::new(relative).extension().is_some_and(|ext| ext.eq_ignore_ascii_case("ts")) {
             paths.entry(relative.to_owned()).or_insert_with(|| format!("{relative}.js")).as_str()
         } else { relative };
-        if !outputs.insert(name.to_ascii_lowercase()) { return Err(format!("conflicting Web script output: {name}")); }
-    }
-    if !single && paths.is_empty() {
-        for (relative, source) in scripts { copy_script_with_meta(root, source, &stage.join(relative))?; }
-        return Ok(paths);
+        let folded = name.to_ascii_lowercase();
+        if folded == builtin || folded.starts_with(&builtin_descendants) || !outputs.insert(folded) {
+            return Err(format!("conflicting Web script output: {name}"));
+        }
     }
     let mut vfs = Vfs::new();
     vfs.mount(0, Arc::new(OsDirectoryMount::new(root)));
     let loader = VfsScriptSourceLoader::from_vfs(Arc::new(vfs), &[]).map_err(|error| error.to_string())?;
     let mut parser = javascript_parser()?;
+    let mut uses_sdk = false;
     for (relative, file) in scripts {
         let invalid = || format!("{relative}: expected a normalized packaged script path");
         let path = me_project::relative_path(Path::new(relative)).map_err(|_| invalid())?;
         if slash(&path) != *relative || !me_asset::is_script_asset(&path) { return Err(invalid()); }
         let output = stage.join(paths.get(relative).unwrap_or(relative));
         let mut source = loader.load(None, relative).map_err(|error| format!("{relative}: {error}"))?.executable_js;
-        let changed = rewrite(&mut parser, relative, &mut source, &known, &paths, single)?;
+        let (changed, imports_sdk) = rewrite(&mut parser, relative, &mut source, &known, &paths, single)?;
+        uses_sdk |= imports_sdk;
         let compiled = (changed || paths.contains_key(relative)).then_some(source.as_str());
         crate::build_cmd::stage_script_with_meta(root, file, &output, compiled)?;
+    }
+    if uses_sdk {
+        let path = stage.join(WEB_SDK_PATH);
+        fs::create_dir_all(path.parent().expect("built-in module directory"))
+            .and_then(|()| fs::File::create_new(&path)?.write_all(BEHAVIOUR_SDK_JS.as_bytes()))
+            .map_err(|error| format!("{WEB_SDK_PATH}: {error}"))?;
     }
     Ok(paths)
 }
 
-fn rewrite(parser: &mut Parser, relative: &str, source: &mut String, known: &BTreeSet<&str>, paths: &BTreeMap<String, String>, single: bool) -> Result<bool, String> {
+fn rewrite(parser: &mut Parser, relative: &str, source: &mut String, known: &BTreeSet<&str>, paths: &BTreeMap<String, String>, single: bool) -> Result<(bool, bool), String> {
+    let link_project = single || !paths.is_empty();
+    if !link_project && !source.contains(BEHAVIOUR_SDK_MODULE) { return Ok((false, false)); }
     let tree = parser.parse(source.as_str(), None).ok_or_else(|| format!("{relative}: could not parse JavaScript source"))?;
-    if tree.root_node().has_error() { return Err(format!("{relative}: invalid JavaScript source")); }
+    if link_project && tree.root_node().has_error() { return Err(format!("{relative}: invalid JavaScript source")); }
 
+    let mut uses_sdk = false;
     let mut replacements = Vec::new();
     let mut nodes = vec![tree.root_node()];
     while let Some(node) = nodes.pop() {
@@ -47,24 +61,39 @@ fn rewrite(parser: &mut Parser, relative: &str, source: &mut String, known: &BTr
         let Some(import) = module_import(node) else { continue; };
         let value = match import {
             ModuleImport::Static(value) => value,
-            ModuleImport::Dynamic(arguments) => arguments.and_then(literal_argument).ok_or_else(|| {
-                format!("{relative}:{}: dynamic import requires a literal module path", node.start_position().row + 1)
-            })?,
+            ModuleImport::Dynamic(arguments) => match arguments.and_then(literal_argument) {
+                Some(value) => value,
+                None if !link_project => continue,
+                None => return Err(format!("{relative}:{}: dynamic import requires a literal module path", node.start_position().row + 1)),
+            },
         };
         let range = value.byte_range();
-        let specifier = literal_specifier(&source[range.clone()]).map_err(|error| format!("{relative}: {error}"))?;
-        let target = resolve_import(relative, specifier)?;
-        if !known.contains(target.as_str()) { return Err(format!("{relative}: missing packaged module {target:?} for import {specifier:?}")); }
-        let name = if single { format!("@mengine/{}", paths.get(&target).unwrap_or(&target)) }
+        let specifier = literal_specifier(&source[range.clone()]);
+        if !link_project && !matches!(specifier, Ok(BEHAVIOUR_SDK_MODULE)) { continue; }
+        let specifier = specifier.map_err(|error| format!("{relative}: {error}"))?;
+        let name = if let Some(target) = resolve_import(relative, specifier)? {
+            if !link_project { continue; }
+            if !known.contains(target.as_str()) { return Err(format!("{relative}: missing packaged module {target:?} for import {specifier:?}")); }
+            if single { format!("@mengine/{}", paths.get(&target).unwrap_or(&target)) }
             else if paths.contains_key(&target) { format!("{specifier}.js") }
-            else { continue };
+            else { continue }
+        } else {
+            uses_sdk = true;
+            if single { format!("@mengine/{WEB_SDK_PATH}") }
+            else {
+                let depth = relative.bytes().filter(|&ch| ch == b'/').count();
+                let prefix = if depth == 0 { "./".to_owned() } else { "../".repeat(depth) };
+                format!("{prefix}{WEB_SDK_PATH}")
+            }
+        };
         replacements.push((range, serde_json::to_string(&name).map_err(|error| format!("{relative}: {error}"))?));
     }
 
+    if uses_sdk && tree.root_node().has_error() { return Err(format!("{relative}: invalid JavaScript source")); }
     let changed = !replacements.is_empty();
     replacements.sort_unstable_by_key(|(range, _)| range.start);
     for (range, bare) in replacements.into_iter().rev() { source.replace_range(range, &bare); }
-    Ok(changed)
+    Ok((changed, uses_sdk))
 }
 
 fn literal_argument(arguments: Node<'_>) -> Option<Node<'_>> {
@@ -92,7 +121,7 @@ mod tests {
         let root = &project.path().canonicalize().unwrap();
         fs::create_dir(root.join("scripts")).unwrap();
         let main = "scripts/Game.ts";
-        fs::write(root.join(main), "import { flag } from './Flags.ts'; export const ready: boolean = !!flag;").unwrap();
+        fs::write(root.join(main), "import type { GameObject } from '@mengine/sdk'; import { flag } from './Flags.ts'; export const ready: boolean = !!flag;").unwrap();
         fs::write(root.join("scripts/Game.ts.meta"), "identity").unwrap();
         fs::write(root.join("scripts/Flags.ts"), "export const flag: boolean = true;").unwrap();
         fs::write(root.join("scripts/Entry.js"), "export const start = () => import('./Game.ts');").unwrap();
@@ -103,6 +132,7 @@ mod tests {
             let paths = stage_scripts(root, stage, &scripts, single).unwrap();
             assert_eq!(paths[main], "scripts/Game.ts.js");
             assert!(!stage.join(main).exists());
+            assert!(!stage.join(WEB_SDK_PATH).exists());
             assert_eq!(fs::read_to_string(stage.join("scripts/Game.ts.js.meta")).unwrap(), "identity");
             let js = fs::read_to_string(stage.join(&paths[main])).unwrap();
             assert!(js.contains("!!flag") && !js.contains("boolean"), "{js}");
@@ -113,6 +143,17 @@ mod tests {
         fs::write(root.join("scripts/Game.ts.js"), "").unwrap();
         let output = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
         assert!(stage_scripts(root, output.path(), &super::super::scripts(root, main).unwrap(), false).unwrap_err().contains("conflicting"));
+    }
+
+    #[test]
+    fn web_rejects_project_output_at_the_reserved_sdk_path() {
+        let project = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let output = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        for name in [WEB_SDK_PATH.to_ascii_uppercase(), format!("{WEB_SDK_PATH}/nested.js")] {
+            let scripts = [(name.clone(), project.path().join(&name))];
+            let error = stage_scripts(project.path(), output.path(), &scripts, false).unwrap_err();
+            assert_eq!(error, format!("conflicting Web script output: {name}"));
+        }
     }
 
     #[test]

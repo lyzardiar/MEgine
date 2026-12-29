@@ -25,6 +25,8 @@ mod hot_reload_tests;
 mod canvas_control_tests;
 #[path = "typescript_tests.rs"]
 mod typescript_tests;
+#[path = "behaviour_tests.rs"]
+mod behaviour_tests;
 
 #[path = "sorting_group_tests.rs"]
 mod sorting_group_tests;

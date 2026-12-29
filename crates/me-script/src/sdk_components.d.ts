@@ -1,0 +1,62 @@
+export type ComponentConstructor<T extends Component | Transform = Component | Transform> = abstract new (...args: never[]) => T;
+
+export declare class Transform {
+  constructor(gameObject: GameObject);
+  readonly gameObject: GameObject;
+  local: ScriptTransform;
+  position: ScriptVec3;
+  rotation: ScriptRgba;
+  scale: ScriptVec3;
+}
+
+export declare class GameObject {
+  private constructor();
+  readonly entity: EntityId;
+  readonly transform: Transform;
+  readonly ctx: ScriptContext;
+  active: boolean;
+  readonly name: string | null;
+  readonly parent: GameObject | null;
+  readonly children: GameObject[];
+  resolve(entity: EntityId): GameObject;
+  resolve(entity: EntityId | null | undefined): GameObject | null;
+  /** MEngine compiles the zero-argument form on this.gameObject in a decorated Behaviour. */
+  getComponent<T extends Component | Transform>(): T | null;
+  getComponent<T extends Component | Transform>(type: ComponentConstructor<T>, slotId?: number): T | null;
+  getComponents<T extends Component | Transform>(type: ComponentConstructor<T>): T[];
+  destroy(): ScriptEntityCommandResult;
+}
+
+export declare abstract class Component {
+  /** The runtime binds the object and slot after the constructor returns. */
+  readonly gameObject: GameObject;
+  readonly slotId: number;
+  readonly entity: EntityId;
+  readonly transform: Transform;
+  readonly ctx: ScriptContext;
+  /** MEngine compiles the zero-argument form on this in a decorated Behaviour. */
+  getComponent<T extends Component | Transform>(): T | null;
+  getComponent<T extends Component | Transform>(type: ComponentConstructor<T>, slotId?: number): T | null;
+  getComponents<T extends Component | Transform>(type: ComponentConstructor<T>): T[];
+}
+
+export declare class Behaviour extends Component {
+  /** JavaScript subclasses set this own static property to true. The TypeScript compiler sets it for @component. */
+  static __mengine_component?: boolean;
+  static fields?: Record<string, ScriptFieldSchema>;
+  static reloadState?: BehaviourModule["reloadState"];
+}
+
+export interface Behaviour extends BehaviourHooks {}
+
+type BehaviourClass<T extends Behaviour> = new () => T;
+type BehaviourClassDecorator = <T extends Behaviour>(value: BehaviourClass<T>, context: ClassDecoratorContext<BehaviourClass<T>>) => void;
+type BehaviourFieldDecorator<Field> = <This extends Behaviour, Value extends Field | undefined>(value: undefined, context: ClassFieldDecoratorContext<This, Value>) => void;
+
+/** Mark the default TypeScript export as an MEngine component. */
+export declare const component: BehaviourClassDecorator & (() => BehaviourClassDecorator);
+
+/** Expose an instance field to the Inspector. A default initializer must be a literal. */
+export declare const serializeField: BehaviourFieldDecorator<ScriptFieldTypes[keyof ScriptFieldTypes]>
+  & (() => BehaviourFieldDecorator<ScriptFieldTypes[keyof ScriptFieldTypes]>)
+  & (<K extends keyof ScriptFieldTypes>(kind: K) => BehaviourFieldDecorator<ScriptFieldTypes[K]>);

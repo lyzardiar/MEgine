@@ -4,6 +4,44 @@ use crate::{ScriptError, SourceLocation};
 const MOVER: &str = "assets/script-debugger-mvp/Scripts/DebugMover.ts";
 const HELPER: &str = "assets/script-debugger-mvp/Scripts/MathHelper.js";
 
+#[test]
+fn behaviour_typescript_inspector_reads_static_defaults_without_construction() {
+    let project = Project::new();
+    let path = "assets/Dial.ts";
+    let source = r#"import { Behaviour as Component, component as register, serializeField as field } from "@mengine/sdk";
+        import type { EntityId, ScriptAssetRef, ScriptVec2 as Vec2, ScriptRgba } from "@mengine/sdk";
+        @register()
+        export default class Dial extends Component {
+            @field() speed: number = -2.5;
+            @field("i32") steps: number = 0x7;
+            @field ready = true;
+            @field offset: Vec2 = [1, /* comment */ -2,];
+            @field tint: ScriptRgba = [0, 0.5, 1, 1];
+            @field label: string = "仪表 🐈";
+            @field target: EntityId | null = null;
+            @field icon: ScriptAssetRef | null = { path: "assets/icon.png", guid: null };
+            constructor() { super(); throw new Error("Inspector executed the constructor"); }
+        }"#.replace('\n', "\r\n");
+    project.write(path, &source);
+    let module = CachedTsTranspileLoader::new(project.root()).unwrap().load(None, path).unwrap();
+    assert_eq!(source.matches("\r\n").count(), module.executable_js.matches("\r\n").count());
+    let schema = ScriptSchemaCache::new(project.root()).unwrap().query(None, path).unwrap();
+    let expected = [
+        ("speed", ScriptFieldValue::F32(-2.5)),
+        ("steps", ScriptFieldValue::I32(7)),
+        ("ready", ScriptFieldValue::Bool(true)),
+        ("offset", ScriptFieldValue::Vec2([1.0, -2.0])),
+        ("tint", ScriptFieldValue::Color([0.0, 0.5, 1.0, 1.0])),
+        ("label", ScriptFieldValue::Str("仪表 🐈".into())),
+        ("target", ScriptFieldValue::EntityRef(ScriptEntityRef::Unassigned)),
+        ("icon", ScriptFieldValue::AssetRef { guid: None, path: "assets/icon.png".into() }),
+    ];
+    for (name, default) in expected {
+        assert_eq!(schema.fields.iter().find(|field| field.name == name).unwrap().default, default, "{name}");
+    }
+    assert_eq!(schema.fields.len(), 8);
+}
+
 fn fixture(project: &Project) {
     for (path, source, meta) in [
         (MOVER, include_str!("../../../assets/script-debugger-mvp/Scripts/DebugMover.ts"), include_str!("../../../assets/script-debugger-mvp/Scripts/DebugMover.ts.meta")),

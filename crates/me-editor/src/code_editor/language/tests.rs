@@ -22,6 +22,55 @@ fn completion_uses_real_hosts_and_nested_signatures() {
 }
 
 #[test]
+fn completion_sdk_components_resolves_class_members_and_generic_calls() {
+    let plain = "import { Behaviour } from '@mengine/sdk'; export default class Actor extends Behaviour { onStart() { ";
+    let aliased = "import { Behaviour as Base } from '@mengine/sdk'; @component export default class Actor extends Base { onStart() { ";
+    let complete_class = |prefix, fragment, label, ext| pick(&format!("{prefix}{fragment} }} }}"), ext, label);
+    assert_eq!(complete_class(plain, "this.ga|", "gameObject", "js").detail, "gameObject: GameObject");
+    assert_eq!(complete_class(plain, "this.gameObject.parent?.na|", "name", "js").insert, "name");
+    assert_eq!(complete_class(aliased, "this.transform.po|", "position", "ts").detail, "position: ScriptVec3");
+    let item = complete_class(aliased, "this.gameObject.getComponen|", "getComponent", "ts");
+    assert!(item.detail.contains("type: ComponentConstructor<T>"));
+    assert_eq!((item.insert.as_str(), item.cursor), ("getComponent()", "getComponent(".len()));
+    assert_eq!(complete_class(aliased, "this.getComponen|<Transform>()", "getComponent", "ts").insert, "getComponent");
+    assert_eq!(complete_class(aliased, "const owner = this.gameObject; owner.tr|", "transform", "ts").insert, "transform");
+    assert_eq!(complete_class(aliased, "this.ctx.input.isActionP|", "isActionPressed", "ts").insert, "isActionPressed()");
+    assert_eq!(pick("let object: GameObject; object.getComponen|", "ts", "getComponent").insert, "getComponent()");
+    assert_eq!(pick("let component: Component; component.tra|", "ts", "transform").insert, "transform");
+    assert_eq!(pick("class Test extends Beha| {}", "ts", "Behaviour").insert, "Behaviour");
+}
+
+#[test]
+fn completion_sdk_components_keeps_this_in_its_own_scope() {
+    let prefix = "import { Behaviour } from '@mengine/sdk'; class Actor extends Behaviour {";
+    let arrow = format!("{prefix} update<T>(value: T) {{ return () => {{ this.transform.po| }} }} }}");
+    assert_eq!(pick(&arrow, "ts", "position").insert, "position");
+    for (header, fragment) in [
+        (prefix, "update() { function nested() { this.transform.| } } }"),
+        (prefix, "update() { function nested<T>() { this.transform.| } } }"),
+        (prefix, "update() { const nested = { method() { this.gameObject.| } }; } }"),
+        (prefix, "update() { class Inner { method() { this.transform.| } } } }"),
+        (prefix, "static update() { this.gameObject.| } }"),
+        ("import { Behaviour } from './local'; class Actor extends Behaviour {", "update() { this.gameObject.| } }"),
+        ("import { type Behaviour } from '@mengine/sdk'; class Actor extends Behaviour {", "update() { this.gameObject.| } }"),
+        ("class Behaviour {} class Actor extends Behaviour {", "update() { this.gameObject.| } }"),
+    ] {
+        let text = format!("{header}{fragment}");
+        let caret = text.find('|').unwrap();
+        assert!(complete(&text.replacen('|', "", 1), caret, "ts", true).is_empty(), "{text}");
+    }
+}
+
+#[test]
+fn completion_sdk_components_keeps_object_behaviour_callbacks() {
+    let text = "export default { fields: { speed: { type: 'f32' } },\n  onStar|\n};";
+    assert!(pick(text, "ts", "onStart").insert.starts_with("onStart(ctx) {"));
+    let text = "export default { fields: { speed: { type: 'f32' } }, onUpdate(host, dt) { host.audio.playO| } };";
+    assert_eq!(pick(text, "js", "playOneShot2D").insert, "playOneShot2D()");
+    assert_eq!(pick("export default { fields: { speed: { type: 'f32' } }, onUpdate() { this.spe| } };", "js", "speed").insert, "speed");
+}
+
+#[test]
 fn completion_replaces_whole_utf8_word_and_preserves_snippet_caret() {
     let text = "const 角色速度 = 1; 角色x;";
     let start = text.rfind("角色").unwrap();

@@ -72,9 +72,10 @@ fn imports(project: &Project, loader: &dyn ScriptSourceLoader, parser: &mut Pars
         };
         if let Some(value) = value {
             let specifier = literal_specifier(&source[value.byte_range()]).map_err(|error| format!("{path}: {error}"))?;
-            let dependency = resolve_import(path, specifier)?;
-            project_file(&project.root, Path::new(&dependency)).map_err(|error| format!("{path}: import {specifier:?}: {error}"))?;
-            imports.push(dependency);
+            if let Some(dependency) = resolve_import(path, specifier)? {
+                project_file(&project.root, Path::new(&dependency)).map_err(|error| format!("{path}: import {specifier:?}: {error}"))?;
+                imports.push(dependency);
+            }
         }
         nodes.extend(node.named_children(&mut node.walk()));
     }

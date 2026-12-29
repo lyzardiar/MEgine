@@ -4,7 +4,7 @@ use me_base::AssetGuid;
 use std::{collections::HashMap, fs::{self, File, OpenOptions}, io::{self, Read, Write}, path::{Path, PathBuf}, sync::{Arc, RwLock, atomic::{AtomicU64, Ordering}}};
 
 /// Increment whenever the emitted JavaScript or map changes for the same TS input.
-const TRANSPILER_REV: &[u8] = b"mengine-ts-strip-3\0";
+const TRANSPILER_REV: &[u8] = b"mengine-ts-strip-4\0";
 const CACHE_DIGEST_FIELD: &str = ",\"x_mengine_blake3\":\"";
 
 /// Project script loader shared by Editor, Player and schema evaluation.

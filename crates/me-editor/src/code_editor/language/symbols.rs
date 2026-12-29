@@ -13,6 +13,8 @@ pub(super) struct Symbols {
     pub declarations: Vec<Symbol>,
     scopes: Vec<usize>,
     pairs: Vec<usize>,
+    classes: Vec<(usize, Option<usize>)>,
+    callable_bodies: Vec<(usize, bool)>,
 }
 
 fn at<'a>(tokens: &[Lexeme<'a>], i: usize) -> &'a str { tokens.get(i).map_or("", |token| token.text) }
@@ -20,7 +22,7 @@ fn word(tokens: &[Lexeme<'_>], i: usize) -> bool { tokens.get(i).is_some_and(|to
 
 impl Symbols {
     pub fn scan(tokens: &[Lexeme<'_>]) -> Self {
-        let mut index = Self { declarations: Vec::new(), scopes: Vec::with_capacity(tokens.len()), pairs: vec![NONE; tokens.len()] };
+        let mut index = Self { declarations: Vec::new(), scopes: Vec::with_capacity(tokens.len()), pairs: vec![NONE; tokens.len()], classes: Vec::new(), callable_bodies: Vec::new() };
         let mut stack = Vec::new();
         let mut scope = NONE;
         for (i, token) in tokens.iter().enumerate() {
@@ -46,13 +48,14 @@ impl Symbols {
             let detail = match token.text {
                 "let" | "const" | "var" => "Local variable",
                 "function" | "fn" => "Local function",
-                "class" | "enum" | "interface" | "type" | "struct" | "trait" | "namespace" | "mod" => "Local type",
+                "class" if at(tokens, i.wrapping_sub(1)) != "." => { index.class_body(tokens, i); "Local type" }
+                "enum" | "interface" | "type" | "struct" | "trait" | "namespace" | "mod" => "Local type",
                 "(" => { index.parameters(tokens, i); continue; }
                 "import" => { index.imports(tokens, i); continue; }
                 _ => continue,
             };
             let next = i + if at(tokens, i + 1) == "*" { 2 } else { 1 };
-            if word(tokens, next) && at(tokens, i.wrapping_sub(1)) != "." {
+            if word(tokens, next) && at(tokens, i.wrapping_sub(1)) != "." && !(token.text == "class" && at(tokens, next) == "extends") {
                 index.declare(next, detail, index.scopes[i], None);
             }
         }
@@ -65,12 +68,30 @@ impl Symbols {
         }
     }
 
+    fn class_body(&mut self, tokens: &[Lexeme<'_>], class: usize) {
+        let (mut i, mut angles, mut base) = (class + 1, 0, None);
+        while i < tokens.len() {
+            match at(tokens, i) {
+                "{" if angles == 0 => { self.classes.push((i, base)); break; }
+                "extends" if angles == 0 => { base = word(tokens, i + 1).then_some(i + 1); }
+                "<" => angles += 1,
+                ">" if angles != 0 && at(tokens, i - 1) != "=" => angles -= 1,
+                ";" | "}" | ":" | "=" if angles == 0 => break,
+                _ => {}
+            }
+            i = self.pairs[i].checked_add(1).unwrap_or(i + 1);
+        }
+    }
+
     fn parameters(&mut self, tokens: &[Lexeme<'_>], open: usize) {
         let close = self.pairs[open];
         if close == NONE { return; }
-        let name = open.wrapping_sub(1);
+        let name = callable_name(tokens, open);
         let method = word(tokens, name) && !matches!(at(tokens, name), "if" | "for" | "while" | "switch" | "with" | "function" | "return" | "throw" | "catch")
             && at(tokens, name.wrapping_sub(1)) != ".";
+        let before = name.wrapping_sub(1);
+        let function = matches!(at(tokens, name), "function" | "catch") || at(tokens, before) == "function"
+            || at(tokens, before) == "*" && at(tokens, before.wrapping_sub(1)) == "function";
         let mut body = close + 1;
         if at(tokens, body) == ":" {
             let Some(found) = (body + 1..tokens.len()).take(32).find(|&i| matches!(at(tokens, i), "{" | ";" | "=" | "}")) else { return; };
@@ -78,7 +99,13 @@ impl Symbols {
         }
         let arrow = at(tokens, body) == "=" && at(tokens, body + 1) == ">";
         if arrow { body += 2; }
-        if at(tokens, body) != "{" || !(method || arrow || matches!(at(tokens, name), "function" | "catch")) { return; }
+        if at(tokens, body) != "{" || !(method || arrow || function) { return; }
+        if !arrow && at(tokens, name) != "catch" {
+            let static_method = tokens[..name.min(tokens.len())].iter().rev()
+                .take_while(|token| matches!(token.text, "static" | "async" | "get" | "set" | "public" | "private" | "protected" | "override" | "*"))
+                .any(|token| token.text == "static");
+            self.callable_bodies.push((body, method && !function && !static_method));
+        }
         if method { self.declare(name, "Local function", self.scopes[open], None); }
         let mut i = open + 1;
         let mut at_start = true;
@@ -137,6 +164,20 @@ impl Symbols {
         at(tokens, brace.wrapping_sub(1)) == "default" && at(tokens, brace.wrapping_sub(2)) == "export"
     }
 
+    pub(super) fn this_class_base(&self, tokens: &[Lexeme<'_>], caret: usize) -> Option<usize> {
+        let mut scope = self.scopes[tokens.partition_point(|token| token.range.start < caret)];
+        while scope != NONE {
+            if let Some(&(_, base)) = self.classes.iter().find(|&&(body, _)| body == scope) { return base; }
+            let parent = self.scopes[scope];
+            if at(tokens, scope.wrapping_sub(1)) == "static"
+                || self.callable_bodies.iter().any(|&(body, method)| body == scope && (!method || !self.classes.iter().any(|&(class, _)| class == parent))) {
+                return None;
+            }
+            scope = parent;
+        }
+        None
+    }
+
     pub fn instance_fields<'a>(&self, tokens: &'a [Lexeme<'a>], caret: usize) -> impl Iterator<Item = (usize, &'a str)> {
         let mut brace = self.scopes[tokens.partition_point(|token| token.range.start < caret)];
         while brace != NONE && !(at(tokens, brace.wrapping_sub(1)) == "default" && at(tokens, brace.wrapping_sub(2)) == "export") {
@@ -156,4 +197,21 @@ impl Symbols {
     fn property(&self, tokens: &[Lexeme<'_>], index: usize) -> bool {
         word(tokens, index) && matches!(at(tokens, index.wrapping_sub(1)), "{" | ",") && matches!(at(tokens, index + 1), ":" | "(" | "," | "}")
     }
+}
+
+fn callable_name(tokens: &[Lexeme<'_>], open: usize) -> usize {
+    let name = open.wrapping_sub(1);
+    if at(tokens, name) != ">" { return name; }
+    let mut depth = 1;
+    for i in (0..name).rev() {
+        match at(tokens, i) {
+            ">" if at(tokens, i.wrapping_sub(1)) != "=" => depth += 1,
+            "<" => {
+                depth -= 1;
+                if depth == 0 { return i.wrapping_sub(1); }
+            }
+            _ => {}
+        }
+    }
+    name
 }

@@ -392,6 +392,7 @@ pub(crate) struct DebugModuleLoader {
 
 impl rquickjs::loader::Loader for DebugModuleLoader {
     fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str, _attributes: Option<rquickjs::loader::ImportAttributes<'js>>) -> rquickjs::Result<Module<'js, Declared>> {
+        if name == crate::BEHAVIOUR_SDK_MODULE { return Module::declare(ctx.clone(), name, crate::BEHAVIOUR_SDK_JS.as_str()); }
         let source = self.sources.borrow().get(name).cloned().ok_or_else(|| rquickjs::Error::new_loading(name))?;
         let debug = self.debug.upgrade().ok_or_else(|| rquickjs::Error::new_loading(name))?;
         debug.declare(ctx, name, &source)

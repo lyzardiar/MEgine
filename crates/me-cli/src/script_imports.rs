@@ -57,7 +57,9 @@ pub(crate) fn literal_specifier(raw: &str) -> Result<&str, String> {
         .ok_or_else(|| format!("unsupported script module specifier {raw:?}"))
 }
 
-pub(crate) fn resolve_import(base: &str, import: &str) -> Result<String, String> {
+/// Resolve a project dependency. The built-in SDK has no project source or identity.
+pub(crate) fn resolve_import(base: &str, import: &str) -> Result<Option<String>, String> {
+    if import == me_script::BEHAVIOUR_SDK_MODULE { return Ok(None); }
     if !import.starts_with("./") && !import.starts_with("../") { return Err(format!("{base}: expected a relative module import, got {import:?}")); }
     let (parent, _) = base.rsplit_once('/').unwrap_or(("", base));
     let mut parts: Vec<_> = parent.split('/').filter(|part| !part.is_empty()).collect();
@@ -69,5 +71,5 @@ pub(crate) fn resolve_import(base: &str, import: &str) -> Result<String, String>
             _ => parts.push(part),
         }
     }
-    Ok(parts.join("/"))
+    Ok(Some(parts.join("/")))
 }

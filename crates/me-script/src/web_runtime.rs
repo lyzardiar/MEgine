@@ -5,11 +5,13 @@ use crate::callback::{Hook, ResolvedField, SlotArgs, SlotCallback};
 use crate::runtime_api::PAD_BUTTONS;
 use crate::web_value::*;
 use js_sys::{Array, Function, Object, Promise, Reflect};
+use me_ecs::Entity;
 use wasm_bindgen::{JsCast, JsValue};
 
 #[derive(Clone)]
 pub(crate) struct Behavior {
     template: JsValue,
+    is_class: bool,
     hooks: [Option<Function>; Hook::ALL.len()],
     pub schema: ScriptSchema,
 }
@@ -30,7 +32,7 @@ impl WebJsVm {
         let path = source.module_specifier.clone();
         let result = (|| {
             let namespace = self.modules.resolve(&source)?;
-            behavior(&namespace, source).map_err(|error| fault(error, &path, ScriptFaultKind::ModuleEval))
+            behavior(&namespace, source, &self.inspect_behavior).map_err(|error| fault(error, &path, ScriptFaultKind::ModuleEval))
         })();
         (result, false)
     }
@@ -38,6 +40,18 @@ impl WebJsVm {
     pub(crate) fn instantiate(&self, behavior: &Behavior) -> Result<Instance, ScriptFault> {
         self.clone_behavior.call1(&JsValue::UNDEFINED, &behavior.template)
             .map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::ModuleEval))
+    }
+
+    pub(crate) fn attach_component(&self, behavior: &Behavior, instance: &Instance, target: Entity, slot_id: u32) -> Result<(), ScriptFault> {
+        if !behavior.is_class { return Ok(()); }
+        self.attach_component_instance.call4(&JsValue::UNDEFINED, instance, &behavior.template, &entity(target), &slot_id.into())
+            .map(|_| ()).map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::RuntimeException))
+    }
+
+    pub(crate) fn detach_component(&self, behavior: &Behavior, instance: &Instance, target: Entity, slot_id: u32) -> Result<(), ScriptFault> {
+        if !behavior.is_class { return Ok(()); }
+        self.detach_component_instance.call3(&JsValue::UNDEFINED, instance, &entity(target), &slot_id.into())
+            .map(|_| ()).map_err(|error| fault(error, &behavior.schema.module_specifier, ScriptFaultKind::RuntimeException))
     }
 
     pub(crate) fn inject_fields(&self, instance: &Instance, path: &str, fields: &[ResolvedField]) -> Result<(), ScriptFault> {
@@ -58,7 +72,10 @@ impl WebJsVm {
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback<'_>) -> Result<bool, ScriptFault> {
         let run = || {
             let function = if let Some(name) = callback.args.named_function() {
-                if !self.has_own.call2(&self.bridge, instance, &name.into())?.as_bool().unwrap_or(false) { return Ok(false); }
+                let exists = if behavior.is_class {
+                    self.has_component_method.call2(&JsValue::UNDEFINED, instance, &name.into())?
+                } else { self.has_own.call2(&self.bridge, instance, &name.into())? };
+                if exists.as_bool() != Some(true) { return Ok(false); }
                 let handler = get(instance, name)?;
                 if handler.is_null() || handler.is_undefined() { return Ok(false); }
                 if matches!(callback.args, SlotArgs::CanvasTrigger { .. }) && !handler.is_function() { return Ok(false); }
@@ -70,6 +87,7 @@ impl WebJsVm {
             let time = callback.time;
             let time = object([("dt", time.dt.into()), ("fixedDt", time.fixed_dt.into()), ("elapsed", time.elapsed.into()), ("frame", (time.frame as f64).into())])?;
             let context = self.context.call4(&self.bridge, &callback.token.into(), &entity(callback.entity), &callback.slot_id.into(), &time)?;
+            let function = if behavior.is_class { self.scope_component_handler.call2(&JsValue::UNDEFINED, &function, &context)?.dyn_into()? } else { function };
             if let SlotArgs::Animation { param, context: event, .. } = callback.args {
                 let param = animation_param(param);
                 let player = self.freeze.call1(&self.bridge, &entity(event.player))?;
@@ -198,15 +216,14 @@ fn function(value: JsValue) -> JsResult<Option<Function>> {
     }
 }
 
-fn behavior(namespace: &JsValue, source: LoadedScriptModule) -> JsResult<Behavior> {
+fn behavior(namespace: &JsValue, source: LoadedScriptModule, inspect: &Function) -> JsResult<Behavior> {
     let template = get(namespace, "default")?;
-    if !template.is_object() || Array::is_array(&template) || template.is_function() {
-        return Err(type_error("expected a default behavior object"));
-    }
+    let is_class = template.is_function();
+    let hooks_source = inspect.call1(&JsValue::UNDEFINED, &template)?;
     let mut hooks = std::array::from_fn(|_| None);
-    for hook in Hook::ALL { hooks[hook as usize] = function(get(&template, hook.name())?)?; }
+    for hook in Hook::ALL { hooks[hook as usize] = function(get(&hooks_source, hook.name())?)?; }
     let schema = crate::web_schema::extract(&template, source)?;
-    Ok(Behavior { template, hooks, schema })
+    Ok(Behavior { template, is_class, hooks, schema })
 }
 
 pub(crate) fn fault(error: JsValue, path: &str, phase: ScriptFaultKind) -> ScriptFault {

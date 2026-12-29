@@ -107,7 +107,8 @@ impl Matches<'_> {
     fn member(&mut self, member: &Member, existing_call: bool) {
         if let Some(args) = &member.call && !existing_call {
             let cursor = member.label.len() + if args.is_empty() { 2 } else { 1 };
-            self.add(&member.label, &member.detail, format!("{}()", member.label), cursor, 0);
+            let generic_without_args = args.is_empty() && member.detail[member.label.len()..].starts_with('<');
+            self.add(&member.label, &member.detail, format!("{}()", member.label), cursor, u8::from(generic_without_args));
         } else { self.word(&member.label, &member.detail, 0); }
     }
 
@@ -143,7 +144,8 @@ pub(crate) fn complete(text: &str, caret: usize, ext: &str, explicit: bool) -> V
     let word = word.unwrap_or_else(|| tokens.partition_point(|token| token.range.start < caret));
     let symbols = Symbols::scan(&tokens);
     if let Some(path) = receiver(&tokens, word) {
-        let existing_call = text[results.range.end..].trim_start().starts_with('(');
+        let suffix = text[results.range.end..].trim_start();
+        let existing_call = suffix.starts_with('(') || ext == "ts" && sdk::after_type_arguments(suffix).is_some_and(|tail| tail.trim_start().starts_with('('));
         if script(ext) { script_members(&mut results, &path, &tokens, &symbols, caret, existing_call); }
         for (_, name) in local_members(&path, &tokens, &symbols, caret) { results.word(name, "Local member", 1); }
     } else {
@@ -160,8 +162,8 @@ fn script_members(results: &mut Matches<'_>, path: &[&str], tokens: &[Lexeme<'_>
     let sdk = Sdk::current();
     let local = |name: &str| {
         if let Some(symbol) = symbols.find(tokens, name, caret) {
-            Some(declared_type(sdk, tokens, symbol).unwrap_or_default())
-        } else { (name == "ctx").then(|| "ScriptContext".to_owned()) }
+            Some(declared_type(sdk, tokens, symbols, symbol).unwrap_or_default())
+        } else { script_root(tokens, symbols, caret, name).map(str::to_owned) }
     };
     if let Some(section) = sdk.namespace(path, local) {
         for member in sdk.members(&section) { results.member(member, existing_call); }
@@ -182,7 +184,24 @@ fn script_members(results: &mut Matches<'_>, path: &[&str], tokens: &[Lexeme<'_>
     }
 }
 
-fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbol: &Symbol) -> Option<String> {
+fn script_root<'a>(tokens: &[Lexeme<'a>], symbols: &Symbols, caret: usize, name: &str) -> Option<&'a str> {
+    if name == "ctx" { return Some("ScriptContext"); }
+    if name != "this" { return None; }
+    let base = symbols.this_class_base(tokens, caret)?;
+    let symbol = symbols.find(tokens, tokens[base].text, tokens[base].range.start)?;
+    if symbol.detail != "Import" { return None; }
+    let index = symbol.index;
+    let imported = if at(tokens, index.wrapping_sub(1)) == "as" { index.checked_sub(2)? } else { index };
+    let class = at(tokens, imported);
+    if !matches!(class, "Behaviour" | "Component") || at(tokens, imported.wrapping_sub(1)) == "type" { return None; }
+    let statement = (0..imported).rev().find(|&i| at(tokens, i) == "import")?;
+    if at(tokens, statement + 1) == "type" { return None; }
+    let from = (index + 1..tokens.len()).take_while(|&i| at(tokens, i) != ";")
+        .find(|&i| at(tokens, i) == "from" && tokens.get(i + 1).is_some_and(|token| token.kind == Kind::String))?;
+    matches!(at(tokens, from + 1), "'@mengine/sdk'" | "\"@mengine/sdk\"").then_some(class)
+}
+
+fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &Symbol) -> Option<String> {
     let index = symbol.index;
     let next = index + if at(tokens, index + 1) == "?" { 2 } else { 1 };
     if at(tokens, next) == ":" { return Some(at(tokens, next + 1).to_owned()); }
@@ -197,7 +216,7 @@ fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbol: &Symbol) -> Option<St
         end += 2;
     }
     if at(tokens, end) == "(" { return None; }
-    sdk.namespace(&chain, |name| (name == "ctx").then(|| "ScriptContext".to_owned()))
+    sdk.namespace(&chain, |name| script_root(tokens, symbols, tokens[index].range.start, name).map(str::to_owned))
 }
 
 fn script_words(results: &mut Matches<'_>, text: &str, tokens: &[Lexeme<'_>], symbols: &Symbols, caret: usize, index: usize, ext: &str) {

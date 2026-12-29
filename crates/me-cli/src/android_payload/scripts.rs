@@ -43,8 +43,8 @@ pub(super) fn collect<'a>(root: &Path, entry: &str, scenes: impl Iterator<Item =
         }
         let mut nodes = vec![tree.root_node()];
         while let Some(node) = nodes.pop() {
-            if let Some(import) = import_path(node, &text)? {
-                pending.push(resolve_import(&relative, import)?);
+            if let Some(import) = import_path(node, &text)? && let Some(dependency) = resolve_import(&relative, import)? {
+                pending.push(dependency);
             }
             let mut cursor = node.walk();
             nodes.extend(node.named_children(&mut cursor));

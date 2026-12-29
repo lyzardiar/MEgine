@@ -3,7 +3,7 @@ use crate::sourcemap::{Segment, SourceMapV3};
 
 pub(super) fn render(source: &str, module: &str, file: &str, tokens: &[Token<'_>], mut edits: Vec<Edit>) -> (String, SourceMapV3) {
     let mut output = Output { js: String::with_capacity(source.len()), lines: vec![Vec::new()], original_col: 0, generated_col: 0 };
-    edits.sort_unstable_by_key(|edit| edit.range.start);
+    edits.sort_unstable_by_key(|edit| (edit.range.start, edit.range.end));
     let mut pos = 0;
     for edit in edits {
         debug_assert!(edit.range.start >= pos, "overlapping TypeScript edits");

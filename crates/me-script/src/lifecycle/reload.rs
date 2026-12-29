@@ -110,7 +110,11 @@ impl PlaySession {
                 ScriptEntityRef::Entity(stable) => entities.get(&stable).copied(),
                 _ => reference.target(world),
             };
-            let result = batch.run_module(&mut candidate, &slot.slot.script_path, |vm| vm.prepare_reload_slot(saved, previous, resolve));
+            let result = batch.run_module(&mut candidate, &slot.slot.script_path, |vm| {
+                let staged = vm.prepare_reload_slot(saved, previous, resolve)?;
+                vm.attach_component(&staged.behavior, &staged.instance, key.0, key.1)?;
+                Ok(staged)
+            });
             let prepared_slot = match result {
                 Ok(slot) => slot,
                 Err(fault) => return failure(ScriptReloadStage::PrepareSlot, Some(key), fault),
@@ -232,5 +236,8 @@ fn retire_slot(world: &mut World, adapter: &dyn crate::ScriptHostAdapter, vm: &m
                 faults.push(ScriptReloadFailure { stage, slot: Some((entity, slot_id).into()), fault });
             }
         }
+    }
+    if let Err(fault) = vm.detach_component(&behavior, &instance, entity, slot_id) {
+        faults.push(ScriptReloadFailure { stage: ScriptReloadStage::RetireDestroy, slot: Some((entity, slot_id).into()), fault });
     }
 }

@@ -19,6 +19,7 @@ use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, sync::Arc};
 #[derive(Clone)]
 pub(crate) struct Behavior {
     template: Persistent<Object<'static>>,
+    is_class: bool,
     hooks: [Option<Persistent<Function<'static>>>; Hook::ALL.len()],
     pub schema: ScriptSchema,
     awake_budget: std::time::Duration,
@@ -150,16 +151,21 @@ impl QuickJsVm {
         self.with_budget(path, awake_budget, || self.context().with(|ctx| {
             let exported = export_default(&ctx, path)?;
             let result = || {
+                let is_class = exported.is_function();
+                let methods = if is_class {
+                    let factory = self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?;
+                    factory.get::<_, Function>("inspect")?.call::<_, Object>((exported.clone(),))?
+                } else { exported.clone() };
                 let schema = schema::extract(&ctx, &exported, &source)?;
                 let mut hooks = std::array::from_fn(|_| None);
                 for hook in Hook::ALL {
-                    let value: Value = exported.get(hook.name())?;
+                    let value: Value = methods.get(hook.name())?;
                     if !value.is_undefined() && !value.is_null() {
                         let function = value.into_function().ok_or_else(|| exception(&ctx, &format!("{} must be a function", hook.name())))?;
                         hooks[hook as usize] = Some(Persistent::save(&ctx, function));
                     }
                 }
-                Ok(Behavior { template: Persistent::save(&ctx, exported), hooks, schema, awake_budget })
+                Ok(Behavior { template: Persistent::save(&ctx, exported), is_class, hooks, schema, awake_budget })
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
         }))
@@ -172,7 +178,13 @@ impl QuickJsVm {
         validate_project_path(path)?;
         sandbox.script.sources.borrow_mut().insert(path.clone(), Rc::new(source.clone()));
         let result = sandbox.with_budget(path, crate::debug_watchdog::startup_budget(&source), || sandbox.context().with(|ctx| {
+            // Capture intrinsics before evaluating project code. The schema VM has no host bridge.
+            let inspect = ctx.eval::<Function, _>(include_str!("clone_behavior.js")).and_then(|factory| factory.get::<_, Function>("inspect"))
+                .map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))?;
             let exported = export_default(&ctx, path)?;
+            if exported.is_function() {
+                inspect.call::<_, Object>((exported.clone(),)).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))?;
+            }
             schema::extract(&ctx, &exported, &source).map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
         }));
         Ok((result, sandbox.script.imported.get()))
@@ -188,6 +200,33 @@ impl QuickJsVm {
                 Ok(Persistent::save(&ctx, instance))
             };
             result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::ModuleEval))
+        }))
+    }
+
+    pub(crate) fn attach_component(&self, behavior: &Behavior, instance: &Instance, entity: Entity, slot_id: u32) -> Result<(), ScriptFault> {
+        self.bind_component(behavior, instance, entity, slot_id, true)
+    }
+
+    pub(crate) fn detach_component(&self, behavior: &Behavior, instance: &Instance, entity: Entity, slot_id: u32) -> Result<(), ScriptFault> {
+        self.bind_component(behavior, instance, entity, slot_id, false)
+    }
+
+    fn bind_component(&self, behavior: &Behavior, instance: &Instance, entity: Entity, slot_id: u32, attach: bool) -> Result<(), ScriptFault> {
+        if !behavior.is_class { return Ok(()); }
+        let path = &behavior.schema.module_specifier;
+        self.budget(path, || self.context().with(|ctx| {
+            let result = || {
+                let factory = self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?;
+                let instance = instance.clone().restore(&ctx)?;
+                let entity = entity_object(&ctx, entity)?;
+                if attach {
+                    let template = behavior.template.clone().restore(&ctx)?;
+                    factory.get::<_, Function>("attach")?.call((instance, template, entity, slot_id))
+                } else {
+                    factory.get::<_, Function>("detach")?.call((instance, entity, slot_id))
+                }
+            };
+            result().map_err(|error| js_fault(&ctx, error, path, ScriptFaultKind::RuntimeException))
         }))
     }
 
@@ -219,8 +258,10 @@ impl QuickJsVm {
         let result = self.with_budget(path, limit, || self.context().with(|ctx| {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
+                let factory = if behavior.is_class { Some(self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?) } else { None };
                 let function = if let Some(function) = callback.args.named_function() {
-                    let has_own = self.script.has_own_fn.as_ref().unwrap().clone().restore(&ctx)?;
+                    let has_own = if let Some(factory) = &factory { factory.get::<_, Function>("hasMethod")? }
+                        else { self.script.has_own_fn.as_ref().unwrap().clone().restore(&ctx)? };
                     if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
                     let handler: Value = instance.get(function)?;
                     if handler.is_undefined() || handler.is_null() { return Ok(false); }
@@ -233,6 +274,9 @@ impl QuickJsVm {
                 };
                 let make = self.script.context_fn.as_ref().unwrap().clone().restore(&ctx)?;
                 let arg = context_object(&ctx, &make, callback.token, callback.entity, callback.slot_id, callback.time)?;
+                let function = if let Some(factory) = factory {
+                    factory.get::<_, Function>("scope")?.call::<_, Function>((function, arg.clone()))?
+                } else { function };
                 me_base::canvas_layout_probe::script_callback();
                 let value: Value = match callback.args {
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
@@ -321,7 +365,7 @@ fn export_default<'js>(ctx: &Ctx<'js>, path: &str) -> Result<Object<'js>, Script
         let (module, promise) = declared.eval()?;
         promise.result::<()>().ok_or_else(|| exception(ctx, "top-level await is not supported in component scripts"))??;
         let export: Value = module.get("default")?;
-        export.into_object().filter(|object| !object.is_array() && !object.is_function())
+        export.into_object().filter(|object| !object.is_array())
             .ok_or_else(|| exception(ctx, "expected a default behavior object"))
     };
     evaluate().map_err(|error| js_fault(ctx, error, path, ScriptFaultKind::ModuleEval))

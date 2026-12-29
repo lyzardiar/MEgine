@@ -51,7 +51,8 @@ fn event(world: &mut World, target: Entity, tick: u32, generation: u64) {
     let result = call_animation_event(world, target, "marker", &ScriptAnimationEventParam::None, ScriptAnimationEventContext {
         player: target, clip_name: "Walk", state_name: None, tick, slot: 0,
     });
-    assert_eq!(result.slots, vec![ScriptAnimationEventSlotResult { slot_index: 0, slot_id: 1, generation: Some(generation), outcome: ScriptAnimationEventSlotOutcome::Committed { ops: 1 } }]);
+    assert_eq!(result.slots, vec![ScriptAnimationEventSlotResult { slot_index: 0, slot_id: 1, generation: Some(generation), outcome: ScriptAnimationEventSlotOutcome::Committed { ops: 1 } }],
+        "status={:?}, trace={:?}", world.non_send::<ScriptHost>().slot_status(target, 1).cloned(), trace(world));
 }
 
 fn stage(app: &mut App, expected: ScriptReloadStage, slot: Entity) -> ScriptReloadReceipt {

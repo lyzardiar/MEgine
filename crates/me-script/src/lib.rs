@@ -20,6 +20,7 @@ mod sorting_group;
 mod canvas_group;
 pub mod localization_api;
 pub mod codegen;
+pub const BEHAVIOUR_SDK_MODULE: &str = "@mengine/sdk";
 #[cfg(not(target_arch = "wasm32"))]
 mod debug_control;
 #[cfg(not(target_arch = "wasm32"))]
@@ -84,7 +85,7 @@ pub use sorting_group::{SortingGroupState, SortingGroupWrite};
 pub use canvas_group::{CanvasGroupState, CanvasGroupWrite, take_canvas_group_layout_changed};
 mod canvas_sibling_order;
 pub use canvas_sibling_order::canvas_sibling_order_revision;
-pub use codegen::generate_sdk_dts;
+pub use codegen::{BEHAVIOUR_SDK_JS, generate_sdk_dts};
 #[cfg(not(target_arch = "wasm32"))]
 pub use debug_protocol::*;
 #[cfg(not(target_arch = "wasm32"))]

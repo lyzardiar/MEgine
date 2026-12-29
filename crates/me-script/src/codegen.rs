@@ -4,6 +4,22 @@
 use me_base::{FieldKind, TypeMeta, TypeRegistry};
 use std::fmt::Write as _;
 
+pub(crate) const SDK_CONSTANTS: [(&str, u32); 6] = [
+    ("ME_OP_SET_LOCAL_TRANSFORM", me_ecs::OP_SET_LOCAL_TRANSFORM as u32),
+    ("ME_OP_SET_LOCAL_POSITION", me_ecs::OP_SET_LOCAL_POSITION as u32),
+    ("ME_PACKED_TRANSFORM_STRIDE", std::mem::size_of::<me_ecs::PackedEntityTransform>() as u32),
+    ("ME_CMD_TRANSFORM_PAYLOAD_BYTES", std::mem::size_of::<me_ecs::SetTransformCommand>() as u32),
+    ("ME_CMD_POSITION_PAYLOAD_BYTES", std::mem::size_of::<me_ecs::SetPositionCommand>() as u32),
+    ("ME_CMD_TRANSFORM_STRIDE", crate::TRANSFORM_CMD_STRIDE_BYTES as u32),
+];
+
+/// Engine-owned module shared by the native loader and both Web package formats.
+pub static BEHAVIOUR_SDK_JS: std::sync::LazyLock<String> = std::sync::LazyLock::new(|| {
+    let mut module = String::from(include_str!("behaviour_sdk.js"));
+    for (name, value) in SDK_CONSTANTS { let _ = writeln!(module, "export const {name} = {value};"); }
+    module
+});
+
 /// Generate `@mengine/sdk` TypeScript declarations and POD layout constants from `TypeRegistry`.
 pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
     let mut out = String::with_capacity(2048);
@@ -13,17 +29,15 @@ pub fn generate_sdk_dts(registry: &TypeRegistry) -> String {
     out.push_str("  readonly lo: number;\n");
     out.push_str("  readonly hi: number;\n");
     out.push_str("}\n\n");
-    out.push_str("export declare const ME_OP_SET_LOCAL_TRANSFORM: number;\n");
-    out.push_str("export declare const ME_OP_SET_LOCAL_POSITION: number;\n");
-    out.push_str("export declare const ME_PACKED_TRANSFORM_STRIDE: number;\n");
-    out.push_str("export declare const ME_CMD_TRANSFORM_PAYLOAD_BYTES: number;\n");
-    out.push_str("export declare const ME_CMD_POSITION_PAYLOAD_BYTES: number;\n");
-    out.push_str("export declare const ME_CMD_TRANSFORM_STRIDE: number;\n\n");
+    for (name, _) in SDK_CONSTANTS { let _ = writeln!(out, "export declare const {name}: number;"); }
+    out.push('\n');
     out.push_str(
         "export type BatchTransformSystem = (\n  dt: number,\n  count: number,\n  transformsBuf: ArrayBuffer,\n  cmdBuf: ArrayBuffer,\n) => number;\n\n",
     );
 
     out.push_str(include_str!("sdk_behavior.d.ts"));
+    out.push('\n');
+    out.push_str(include_str!("sdk_components.d.ts"));
     out.push('\n');
 
     let mut types: Vec<&TypeMeta> = registry.iter().collect();
@@ -93,5 +107,15 @@ fn field_kind_to_ts(kind: FieldKind) -> &'static str {
         FieldKind::String | FieldKind::AssetGuid(_) => "string",
         FieldKind::Entity => "EntityId",
         FieldKind::Struct(_) => "Record<string, unknown>",
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn behaviour_typescript_sdk_generation_includes_component_declarations() {
+    let sdk = generate_sdk_dts(&TypeRegistry::default());
+    for declaration in ["export declare class Behaviour extends Component", "export declare class GameObject", "export declare class Transform",
+        "export declare const component:", "export declare const serializeField:", "export type BehaviourModule<", "export interface ScriptContext"] {
+        assert_eq!(sdk.matches(declaration).count(), 1, "{declaration}");
     }
 }

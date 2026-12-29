@@ -242,6 +242,7 @@ impl Resolver for ProjectResolver {
         if base.strip_prefix(WRAPPER_PREFIX) == Some(name) && self.sources.borrow().contains_key(name) {
             return Ok(name.to_owned());
         }
+        if name == crate::BEHAVIOUR_SDK_MODULE { return Ok(name.to_owned()); }
         self.imported.set(true);
         if !name.starts_with("./") && !name.starts_with("../") {
             return Err(Error::new_resolving_message(base, name, "only project-relative script module imports are supported"));
@@ -280,6 +281,7 @@ pub(crate) struct ProjectModuleLoader(pub ModuleSources);
 
 impl Loader for ProjectModuleLoader {
     fn load<'js>(&mut self, ctx: &Ctx<'js>, name: &str, _attributes: Option<ImportAttributes<'js>>) -> rquickjs::Result<Module<'js, Declared>> {
+        if name == crate::BEHAVIOUR_SDK_MODULE { return Module::declare(ctx.clone(), name, crate::BEHAVIOUR_SDK_JS.as_str()); }
         let source = self.0.borrow().get(name).cloned().ok_or_else(|| Error::new_loading(name))?;
         Module::declare(ctx.clone(), name, source.executable_js.as_str())
     }

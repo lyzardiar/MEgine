@@ -1,4 +1,5 @@
 //! Erase the runtime-neutral TypeScript subset while preserving authored line breaks.
+mod behaviour;
 mod emit;
 mod lexer;
 #[cfg(test)]
@@ -17,8 +18,9 @@ pub(crate) struct StripError {
 }
 
 pub(crate) fn strip(source: &str, module: &str, file: &str) -> Result<(String, SourceMapV3), StripError> {
-    let tokens = lexer::lex(source)?;
-    let mut pass = Strip { source, skips: vec![0; tokens.len()], tokens, edits: Vec::new() };
+    let (masked, edits) = behaviour::lower(source)?;
+    let tokens = lexer::lex(masked.as_deref().unwrap_or(source))?;
+    let mut pass = Strip { source, skips: vec![0; tokens.len()], tokens, edits };
     if source.starts_with('\u{feff}') {
         pass.edits.push(Edit { range: 0..'\u{feff}'.len_utf8(), replacement: None });
     }

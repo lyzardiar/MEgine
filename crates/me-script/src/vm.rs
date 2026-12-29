@@ -3,10 +3,7 @@
 //!
 //! Zero `serde_json` dependency on the script hot path.
 
-use me_ecs::{
-    pack_pod_transforms, LocalTransform, PackedEntityTransform,
-    SetPositionCommand, SetTransformCommand, World, OP_SET_LOCAL_POSITION, OP_SET_LOCAL_TRANSFORM,
-};
+use me_ecs::{pack_pod_transforms, LocalTransform, PackedEntityTransform, World};
 use crate::{NoScriptHostAdapter, ScriptFault, ScriptFaultKind, ScriptHostAdapter, debug_watchdog::Watchdog, diagnostics::js_fault, host_api::{CommitOutcome, Invocation}, vm_runtime::{VmRuntime, ensure_synchronous}};
 use rquickjs::{ArrayBuffer, Context, Function, Runtime, Value, context::EvalOptions, function::This};
 use std::time::Instant;
@@ -195,33 +192,9 @@ impl QuickJsVm {
     fn install_sdk_constants(&self) -> Result<(), ScriptError> {
         self.context().with(|ctx| {
             let globals = ctx.globals();
-            globals
-                .set("ME_OP_SET_LOCAL_TRANSFORM", OP_SET_LOCAL_TRANSFORM as u32)
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-            globals
-                .set("ME_OP_SET_LOCAL_POSITION", OP_SET_LOCAL_POSITION as u32)
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-            globals
-                .set(
-                    "ME_PACKED_TRANSFORM_STRIDE",
-                    std::mem::size_of::<PackedEntityTransform>() as u32,
-                )
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-            globals
-                .set(
-                    "ME_CMD_TRANSFORM_PAYLOAD_BYTES",
-                    std::mem::size_of::<SetTransformCommand>() as u32,
-                )
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-            globals
-                .set(
-                    "ME_CMD_POSITION_PAYLOAD_BYTES",
-                    std::mem::size_of::<SetPositionCommand>() as u32,
-                )
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
-            globals
-                .set("ME_CMD_TRANSFORM_STRIDE", TRANSFORM_CMD_STRIDE_BYTES as u32)
-                .map_err(|e| ScriptError::Js(e.to_string()))?;
+            for (name, value) in crate::codegen::SDK_CONSTANTS {
+                globals.set(name, value).map_err(|e| ScriptError::Js(e.to_string()))?;
+            }
             Ok(())
         })
     }
