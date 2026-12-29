@@ -368,7 +368,7 @@ fn write(op: &str, target: Option<Entity>, value: &JsValue, notify: &JsValue, sn
     let stable_id = |target| snapshot.entities.get(&target)?.stable_id;
     let command = match op {
         "moveCharacter3D" => {
-            let displacement = vector(value)?;
+            let displacement = crate::physics_3d::character_displacement(value)?;
             present.map(|entity| StagedOp::Runtime(entity, ScriptRuntimeCommand::MoveCharacter3D(displacement)))
         }
         op if crate::drag_drop::is_write(op) => {

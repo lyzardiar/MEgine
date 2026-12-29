@@ -88,7 +88,9 @@ pub fn run_physics_3d_web_bridge() -> Result<(), JsValue> {
         rejects(RangeError, () => cast(capsule, [4,0,0], 2, {layerMask:1.5}));
         rejects(TypeError, () => cast(capsule, [4,0,0], 2, {excludeSelf:true, excludeEntity:sensor}));
         rejects(RangeError, () => ctx.overlapShape3D(box, origin, [0,0,0,0]));
-        ctx.moveCharacter3D([1,2,3]);
+        const displacement = [1,2,3];
+        displacement[Symbol.iterator] = function* () { yield Infinity; };
+        ctx.moveCharacter3D(displacement);
         ME.moveCharacter3D(ctx.entity, [3,2,1]);
         if (ctx.getCharacterMovement3D() !== null) throw Error('movement escaped staging');
     })"#)?;
@@ -99,7 +101,10 @@ pub fn run_physics_3d_web_bridge() -> Result<(), JsValue> {
         const movement = ctx.getCharacterMovement3D();
         if (movement?.translation.join() !== '3,2,1' || !movement.grounded || movement.slidingDownSlope ||
             !Object.isFrozen(movement) || !Object.isFrozen(movement.translation)) throw Error('invalid character movement payload');
-        try { ctx.moveCharacter3D([1,2,Infinity]); } catch (error) { if (error instanceof RangeError) return; throw error; }
+        try { ctx.moveCharacter3D([1,2,Infinity]); } catch (error) {
+            if (error instanceof RangeError && error.message === 'non-finite character displacement') return;
+            throw error;
+        }
         throw Error('invalid movement accepted');
     })"#)?;
     assert_eq!(invalid.invalid(), Some("invalid host write in moveCharacter3D"));

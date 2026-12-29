@@ -8,6 +8,8 @@ use std::{cell::Cell, ptr::NonNull};
 
 #[cfg(target_arch = "wasm32")]
 mod web;
+#[cfg(target_arch = "wasm32")]
+pub(crate) use web::character_displacement;
 
 /// Distances are world units along the normalized direction.
 #[derive(Clone, Copy, Debug, PartialEq)]

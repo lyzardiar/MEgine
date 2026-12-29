@@ -1,6 +1,6 @@
 use super::*;
 use crate::web_value::{JsResult, array, boolean, entity, get, object, parse_entity, range_error, string, type_error, vector};
-use js_sys::Array;
+use js_sys::{Array, Reflect};
 use wasm_bindgen::JsValue;
 
 impl RaycastScope {
@@ -15,7 +15,7 @@ impl RaycastScope {
     pub(crate) fn dispatch_shape_web(&self, value: &JsValue, owner: Option<Entity>, cast: bool) -> JsResult<JsValue> {
         let query = parse_shape(value, owner)?;
         if cast {
-            let direction = normalize_ray_direction(vector(&get(value, "direction")?)?)
+            let direction = normalize_ray_direction(finite_vector(&get(value, "direction")?, "non-finite cast direction")?)
                 .ok_or_else(|| range_error("cast direction must be nonzero"))?;
             let distance = checked_dimension(js_number(&get(value, "maxDistance")?)?, true)
                 .ok_or_else(|| range_error("cast distance must be finite and nonnegative"))?;
@@ -43,6 +43,21 @@ impl ScriptCharacterMovement3D {
 
 fn js_number(value: &JsValue) -> JsResult<f64> { value.as_f64().ok_or_else(|| type_error("expected a number")) }
 
+fn finite_vector<const N: usize>(value: &JsValue, message: &str) -> JsResult<[f32; N]> {
+    if !Array::is_array(value) { return Err(type_error("expected an array")); }
+    if get(value, "length")?.as_f64() != Some(N as f64) { return Err(range_error("incorrect vector length")); }
+    let mut result = [0.0; N];
+    for (index, slot) in result.iter_mut().enumerate() {
+        *slot = js_number(&Reflect::get(value, &(index as u32).into())?)? as f32;
+        if !slot.is_finite() { return Err(range_error(message)); }
+    }
+    Ok(result)
+}
+
+pub(crate) fn character_displacement(value: &JsValue) -> JsResult<[f32; 3]> {
+    finite_vector(value, "non-finite character displacement")
+}
+
 fn parse_ray(value: &JsValue, owner: Option<Entity>) -> JsResult<ScriptRayQuery3D> {
     if !value.is_object() { return Err(type_error("expected a ray request")); }
     let origin = vector(&get(value, "origin")?)?;
@@ -67,7 +82,8 @@ fn parse_shape(value: &JsValue, owner: Option<Entity>) -> JsResult<ScriptShapeQu
         checked_dimension(js_number(&get(&shape, key)?)?, allow_zero).ok_or_else(|| range_error("invalid shape dimension"))
     };
     let shape = match string(&get(&shape, "kind")?)?.as_str() {
-        "box" => box_shape(vector(&get(&shape, "halfExtents")?)?).ok_or_else(|| range_error("shape half extents must be positive"))?,
+        "box" => box_shape(finite_vector(&get(&shape, "halfExtents")?, "non-finite shape half extents")?)
+            .ok_or_else(|| range_error("shape half extents must be positive"))?,
         "sphere" => ScriptQueryShape3D::Sphere { radius: dimension("radius", false)? },
         "capsule" => {
             let axis = get(&shape, "axis")?;
@@ -77,8 +93,8 @@ fn parse_shape(value: &JsValue, owner: Option<Entity>) -> JsResult<ScriptShapeQu
         }
         _ => return Err(type_error("invalid 3D query shape")),
     };
-    let origin = vector(&get(value, "origin")?)?;
-    let rotation = vector(&get(value, "rotation")?)?;
+    let origin = finite_vector(&get(value, "origin")?, "non-finite shape origin")?;
+    let rotation = finite_vector(&get(value, "rotation")?, "non-finite shape rotation")?;
     if rotation == [0.0; 4] { return Err(range_error("shape rotation must be nonzero")); }
     let (include_sensors, include_solids, layer_mask, exclude_entity) = query_filter(&get(value, "options")?, owner, true)?;
     Ok(ScriptShapeQuery3D { shape, origin, rotation, layer_mask, include_sensors, include_solids, exclude_entity })
