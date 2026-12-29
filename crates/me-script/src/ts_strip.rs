@@ -1,6 +1,8 @@
 //! Erase the runtime-neutral TypeScript subset while preserving authored line breaks.
 mod emit;
 mod lexer;
+#[cfg(test)]
+mod tests;
 mod types;
 
 use crate::sourcemap::SourceMapV3;
@@ -115,7 +117,7 @@ impl Strip<'_> {
                     let end = self.ty(pos + 1, 0).ok_or_else(|| self.error(pos + 1, "type assertion"))?;
                     self.erase(pos, end);
                 }
-                "!" if self.ends_expression(pos) && !self.tokens[pos].newline => self.erase(pos, pos + 1),
+                "!" if self.kind(pos) == Some(Kind::NonNull) && self.ends_expression(pos) => self.erase(pos, pos + 1),
                 _ => {}
             }
             pos = (pos + 1).max(self.skips[pos]);

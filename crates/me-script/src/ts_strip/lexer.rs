@@ -1,7 +1,7 @@
 use super::{StripError, error_at};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Kind { Word, Number, String, Regex, Punct, TemplateStart, TemplateEnd }
+pub(super) enum Kind { Word, Number, String, Regex, Punct, NonNull, TemplateStart, TemplateEnd }
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct Token<'a> {
@@ -28,6 +28,7 @@ struct Lexer<'a> {
 impl<'a> Lexer<'a> {
     fn code(&mut self, group: Option<(usize, char)>, depth: usize) -> Result<(), StripError> {
         if depth >= 256 { return Err(self.error(self.pos, "syntax nesting limit")); }
+        let for_header = group.is_some_and(|(open, end)| end == ')' && self.control_keyword(open) == Some("for"));
         let mut expression = true;
         while let Some(ch) = self.rest().chars().next() {
             let start = self.pos;
@@ -56,10 +57,9 @@ impl<'a> Lexer<'a> {
                 }
                 '(' | '[' | '{' => {
                     let previous = self.tokens.last().copied();
-                    let control = ch == '(' && previous.is_some_and(|token| matches!(token.text, "if" | "for" | "while" | "switch" | "with" | "catch"))
-                        && !self.tokens.iter().rev().nth(1).is_some_and(|token| matches!(token.text, "." | "?."));
-                    let block = ch == '{' && (previous.is_none_or(|token| matches!(token.text, ";" | "{" | "else" | "try" | "finally" | "do"))
-                        || previous.is_some_and(|token| token.text == ")" && self.control_paren(token))
+                    let control = ch == '(' && self.control_keyword(self.tokens.len()).is_some();
+                    let block = ch == '{' && (previous.is_none_or(|token| matches!(token.text, ";" | "{" | "else" | "try" | "catch" | "finally" | "do"))
+                        || previous.is_some_and(|token| token.text == ")" && token.mate.is_some_and(|open| self.control_keyword(open).is_some()))
                         || self.declaration_body());
                     self.bump();
                     let open = self.emit(start, Kind::Punct);
@@ -84,10 +84,11 @@ impl<'a> Lexer<'a> {
                 _ if identifier_start(ch) => {
                     self.bump();
                     while self.rest().chars().next().is_some_and(identifier_continue) { self.bump(); }
-                    let previous = self.tokens.last().map(|token| token.text);
                     let word = self.emit(start, Kind::Word);
-                    expression = !matches!(previous, Some("." | "?."))
-                        && matches!(self.tokens[word].text, "return" | "throw" | "case" | "yield" | "await" | "else" | "do" | "in" | "of" | "instanceof" | "void" | "delete" | "typeof" | "new");
+                    let text = self.tokens[word].text;
+                    expression = !self.member_name(word)
+                        && (matches!(text, "return" | "throw" | "case" | "default" | "yield" | "await" | "else" | "do" | "in" | "instanceof" | "void" | "delete" | "typeof" | "new")
+                            || text == "of" && for_header && !expression);
                 }
                 _ if ch.is_ascii_digit() || (ch == '.' && self.rest().as_bytes().get(1).is_some_and(u8::is_ascii_digit)) => {
                     self.number();
@@ -101,7 +102,11 @@ impl<'a> Lexer<'a> {
                     let index = self.emit(start, Kind::Punct);
                     expression = match self.tokens[index].text {
                         "." | "?." => false,
-                        "!" | "++" | "--" => expression,
+                        "!" => {
+                            if expression || self.tokens[index].newline { true }
+                            else { self.tokens[index].kind = Kind::NonNull; false }
+                        }
+                        "++" | "--" => expression,
                         _ => true,
                     };
                 }
@@ -113,9 +118,15 @@ impl<'a> Lexer<'a> {
         Ok(())
     }
 
-    fn control_paren(&self, close: Token<'_>) -> bool {
-        close.mate.and_then(|open| open.checked_sub(1)).and_then(|before| self.tokens.get(before))
-            .is_some_and(|token| matches!(token.text, "if" | "for" | "while" | "switch" | "with" | "catch"))
+    fn member_name(&self, index: usize) -> bool {
+        index.checked_sub(1).is_some_and(|before| matches!(self.tokens[before].text, "." | "?." | "#"))
+    }
+
+    fn control_keyword(&self, open: usize) -> Option<&'a str> {
+        let mut before = open.checked_sub(1)?;
+        if self.tokens[before].text == "await" && before > 0 && self.tokens[before - 1].text == "for" { before -= 1; }
+        let keyword = self.tokens[before].text;
+        (matches!(keyword, "if" | "for" | "while" | "switch" | "with" | "catch") && !self.member_name(before)).then_some(keyword)
     }
 
     fn declaration_body(&self) -> bool {
