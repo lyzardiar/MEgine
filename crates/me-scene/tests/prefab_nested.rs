@@ -15,6 +15,10 @@ const BLUE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
 const YELLOW: [f32; 4] = [1.0, 1.0, 0.0, 1.0];
 const COLOR: &str = "ui_image.color";
 
+#[path = "prefab_nested/graph.rs"]
+mod graph_cases;
+use graph_cases::container;
+
 struct Scratch(PathBuf);
 impl Scratch {
     fn new() -> Self {
@@ -530,12 +534,9 @@ fn nested_prefab_diagnostic_order_and_explicit_repair() {
 
     document.entities[1].prefab_link.as_mut().unwrap().source = child.clone();
     fs::write(&parent_path, ron::to_string(&document).unwrap()).unwrap();
-    let mut deep = leaf.clone();
-    let mut edge = record(2, Some(1));
-    edge.prefab_link = Some(SerializedPrefabLink { source: other.clone(), instance_root_id: 2, source_entity_id: 1, overridden_fields: Default::default() });
-    deep.entities.push(edge);
+    let deep = container("New membership", &[(&other, &leaf)]);
     fs::write(&child_path, ron::to_string(&deep).unwrap()).unwrap();
-    assert_eq!(inspect(), NestedPrefabFailure::Depth);
+    assert!(matches!(inspect(), NestedPrefabFailure::Topology(_)));
     let variant = me_scene::prefab_variant::PrefabVariantDocument {
         schema_version: SCENE_SCHEMA_VERSION, name: "Child variant".into(), base: other.clone(), patches: Vec::new(),
     };
