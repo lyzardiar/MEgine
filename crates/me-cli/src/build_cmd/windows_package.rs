@@ -10,6 +10,7 @@ use std::{
 };
 
 mod player_abi;
+mod vc_runtime;
 
 const PLAYER_NAME: &str = "me-player.exe";
 
@@ -23,6 +24,7 @@ pub(crate) struct WindowsBuildOptions {
 pub(super) struct PlayerFiles {
     pub(super) name: String,
     files: BTreeMap<String, PathBuf>,
+    _runtime_source: Option<vc_runtime::SourceDirectory>,
 }
 
 impl PlayerFiles {
@@ -47,7 +49,7 @@ impl PlayerFiles {
             return Err(format!("WindowsPlayerInvalid: expected a Windows .exe: {}", source.display()));
         }
         player_abi::check(&source)?;
-        let mut files = BTreeMap::from([(name.clone(), source)]);
+        let mut files = BTreeMap::from([(name.clone(), source.clone())]);
         let mut names = BTreeSet::from([name.to_uppercase()]);
         for path in options.runtime {
             let name = path
@@ -61,11 +63,14 @@ impl PlayerFiles {
             open(&path)?;
             files.insert(name.to_owned(), path);
         }
-        Ok(Self { name, files })
+        let _runtime_source = vc_runtime::complete(&source, &mut files)?;
+        Ok(Self { name, files, _runtime_source })
     }
 
     pub(super) fn stage(&self, stage: &Path) -> Result<BTreeMap<String, String>, String> {
-        self.files
+        #[cfg(not(windows))]
+        if let Some(source) = &self._runtime_source { vc_runtime::SourceDirectory::open(source.path())?; }
+        let hashes: BTreeMap<_, _> = self.files
             .iter()
             .map(|(name, path)| {
                 let relative = Path::new(name);
@@ -77,7 +82,9 @@ impl PlayerFiles {
                 if name == &self.name { player_abi::check(&destination)?; }
                 Ok((name.clone(), hash))
             })
-            .collect()
+            .collect::<Result<_, String>>()?;
+        vc_runtime::validate_staged(stage, &self.name, hashes.keys().cloned())?;
+        Ok(hashes)
     }
 }
 

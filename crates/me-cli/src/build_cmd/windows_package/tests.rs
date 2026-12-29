@@ -23,9 +23,7 @@ fn write(root: &Path, relative: &str, data: &[u8]) {
 }
 
 fn fixture() -> (StagingDir, PathBuf, SceneAsset) {
-    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/windows-package-tests");
-    fs::create_dir_all(&base).unwrap();
-    let work = StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let work = test_directory();
     let project = work.path().join("project");
     write(&project, SKIN, br#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"skin%20pose.bin"}],"images":[{"uri":"Images/skin.png"}]}"#);
     let glb_json = br#"{"asset":{"version":"2.0"}} "#;
@@ -86,6 +84,125 @@ fn player_pe(section: &[u8; 8], abi: &[u8; 8]) -> [u8; 1024] {
     bytes[table + 20..table + 24].copy_from_slice(&512u32.to_le_bytes());
     bytes[512..520].copy_from_slice(abi);
     bytes
+}
+
+fn runtime_pe(machine: u16, dll: bool, imports: &[&str]) -> Vec<u8> {
+    let mut bytes = player_pe(b".meabi\0\0", me_scene::format::SCENE_BIN_MAGIC).to_vec();
+    bytes.resize(2048, 0);
+    let pe = 128;
+    let optional = pe + 24;
+    let imports_section = optional + 240 + 40;
+    let flags = if dll { 0x2002u16 } else { 0x0002 };
+    bytes[pe + 4..pe + 6].copy_from_slice(&machine.to_le_bytes());
+    bytes[pe + 6..pe + 8].copy_from_slice(&2u16.to_le_bytes());
+    bytes[pe + 22..pe + 24].copy_from_slice(&flags.to_le_bytes());
+    bytes[optional + 108..optional + 112].copy_from_slice(&2u32.to_le_bytes());
+    let table_size = (imports.len() + 1) * 20;
+    bytes[optional + 120..optional + 124].copy_from_slice(&0x3000u32.to_le_bytes());
+    bytes[optional + 124..optional + 128].copy_from_slice(&(table_size as u32).to_le_bytes());
+    bytes[imports_section..imports_section + 8].copy_from_slice(b".idata\0\0");
+    for (index, value) in [1024u32, 0x3000, 1024, 1024].into_iter().enumerate() {
+        let at = imports_section + 8 + index * 4;
+        bytes[at..at + 4].copy_from_slice(&value.to_le_bytes());
+    }
+    let mut name_offset = table_size;
+    for (index, name) in imports.iter().enumerate() {
+        let descriptor = 1024 + index * 20;
+        bytes[descriptor + 12..descriptor + 16].copy_from_slice(&(0x3000 + name_offset as u32).to_le_bytes());
+        let start = 1024 + name_offset;
+        bytes[start..start + name.len()].copy_from_slice(name.as_bytes());
+        name_offset += name.len() + 1;
+    }
+    bytes
+}
+
+fn test_directory() -> StagingDir {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/windows-package-tests");
+    fs::create_dir_all(&base).unwrap();
+    StagingDir::new(&base.canonicalize().unwrap()).unwrap()
+}
+
+#[test]
+fn windows_vc_runtime_stages_static_import_closure_and_explicit_override() {
+    let work = test_directory();
+    let root = work.path();
+    write(root, "player.exe", &runtime_pe(0x8664, false, &["MsVcP140.DlL", "VCRUNTIME140.dll"]));
+    write(root, "vc/vcruntime140.dll", &runtime_pe(0x8664, true, &[]));
+    write(root, "vc/MSVCP140.dll", b"invalid sibling replaced by explicit input");
+    write(root, "vc/vcRuntime140_1.DLL", &runtime_pe(0x8664, true, &["VCRUNTIME140.dll"]));
+    let explicit = runtime_pe(0x8664, true, &["VCRUNTIME140_1.dll"]);
+    write(root, "custom/msvcp140.DLL", &explicit);
+
+    let files = PlayerFiles::read(WindowsBuildOptions { player: Some(root.join("player.exe")),
+        runtime: vec![root.join("vc/vcruntime140.dll"), root.join("custom/msvcp140.DLL")], ..Default::default() }).unwrap();
+    let stage = root.join("package");
+    let hashes = files.stage(&stage).unwrap();
+    assert_eq!(hashes.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["me-player.exe", "msvcp140.DLL", "vcRuntime140_1.DLL", "vcruntime140.dll"]);
+    assert_eq!(fs::read(stage.join("msvcp140.DLL")).unwrap(), explicit);
+    for (name, hash) in hashes { assert_eq!(digest(&stage.join(name)).unwrap(), hash); }
+}
+
+#[test]
+fn windows_vc_runtime_reports_missing_and_wrong_machine() {
+    let work = test_directory();
+    let root = work.path();
+    write(root, "player.exe", &runtime_pe(0x8664, false, &["VCRUNTIME140.dll", "MSVCP140.dll"]));
+    write(root, "vc/VCRUNTIME140.dll", &runtime_pe(0x8664, true, &[]));
+    let read = || PlayerFiles::read(WindowsBuildOptions { player: Some(root.join("player.exe")),
+        runtime: vec![root.join("vc/VCRUNTIME140.dll")], ..Default::default() });
+
+    let err = read().err().unwrap();
+    assert!(err.contains("WindowsRuntimeDependencyMissing") && err.contains("player.exe") && err.contains("MSVCP140.dll"), "{err}");
+    write(root, "vc/MSVCP140.dll", &runtime_pe(0x8664, true, &["VCRUNTIME140_1.dll"]));
+    let err = read().err().unwrap();
+    assert!(err.contains("WindowsRuntimeDependencyMissing") && err.contains("MSVCP140.dll") && err.contains("VCRUNTIME140_1.dll"), "{err}");
+    write(root, "vc/VCRUNTIME140_1.dll", &runtime_pe(0xaa64, true, &[]));
+    let err = read().err().unwrap();
+    assert!(err.contains("WindowsRuntimeArchitectureMismatch") && err.contains("0xaa64") && err.contains("0x8664"), "{err}");
+
+    write(root, "vc/VCRUNTIME140_1.dll", &runtime_pe(0x8664, true, &[]));
+    let files = read().unwrap();
+    write(root, "vc/VCRUNTIME140_1.dll", &runtime_pe(0xaa64, true, &[]));
+    let err = files.stage(&root.join("changed-stage")).unwrap_err();
+    assert!(err.contains("WindowsRuntimeArchitectureMismatch"), "{err}");
+}
+
+#[test]
+fn windows_vc_runtime_keeps_minimal_release_and_matches_full_names() {
+    let work = test_directory();
+    let root = work.path();
+    write(root, "player.exe", &runtime_pe(0x8664, false, &["VCRUNTIME140.dll",
+        r"C:\untrusted\MSVCP140.dll", "../MSVCP140.dll", "VCRUNTIME140_1.dll.extra", "some-other.dll"]));
+    write(root, "vc/VCRUNTIME140.dll", &runtime_pe(0x8664, true, &[]));
+    write(root, "vc/MSVCP140.dll", &runtime_pe(0x8664, true, &[]));
+    write(root, "vc/VCRUNTIME140_1.dll", &runtime_pe(0x8664, true, &[]));
+    write(root, "vc/some-other.dll", b"unlisted DLL");
+
+    let read = |runtime| PlayerFiles::read(WindowsBuildOptions { player: Some(root.join("player.exe")), runtime, ..Default::default() }).unwrap();
+    let release = read(vec![root.join("vc/VCRUNTIME140.dll")]).stage(&root.join("release")).unwrap();
+    assert_eq!(release.keys().map(String::as_str).collect::<Vec<_>>(), ["VCRUNTIME140.dll", "me-player.exe"]);
+    let plain = read(Vec::new()).stage(&root.join("without-runtime")).unwrap();
+    assert_eq!(plain.keys().map(String::as_str).collect::<Vec<_>>(), ["me-player.exe"]);
+}
+
+#[cfg(unix)]
+#[test]
+fn windows_vc_runtime_refuses_linked_automatic_sources() {
+    use std::os::unix::fs::symlink;
+
+    let work = test_directory();
+    let root = work.path();
+    write(root, "player.exe", &runtime_pe(0x8664, false, &["MSVCP140.dll"]));
+    write(root, "vc/VCRUNTIME140.dll", &runtime_pe(0x8664, true, &[]));
+    write(root, "elsewhere/MSVCP140.dll", &runtime_pe(0x8664, true, &[]));
+    symlink(root.join("elsewhere/MSVCP140.dll"), root.join("vc/MSVCP140.dll")).unwrap();
+    symlink(root.join("vc"), root.join("junction")).unwrap();
+    for (dir, code) in [("vc", "WindowsRuntimePeInvalid"), ("junction", "WindowsRuntimeDirectoryInvalid")] {
+        let err = PlayerFiles::read(WindowsBuildOptions { player: Some(root.join("player.exe")),
+            runtime: vec![root.join(dir).join("VCRUNTIME140.dll")], ..Default::default() }).err().unwrap();
+        assert!(err.contains(code), "{err}");
+    }
 }
 
 #[derive(Deserialize)]
