@@ -34,6 +34,9 @@ pub(crate) fn editor_anchor(tree: &UiTree, state: &EditorState) -> Option<[f32; 
     if state.active_modal == ActiveModal::GameResolution {
         return None;
     }
+    if state.active_modal == ActiveModal::LayoutProfiles {
+        return first_rect(tree, &["LayoutProfileName::caret", "LayoutProfileName"]);
+    }
     if state.active_modal == ActiveModal::SceneOpen {
         return rect_of(tree, "SceneOpenSearch");
     }

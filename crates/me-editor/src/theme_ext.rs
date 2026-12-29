@@ -380,6 +380,7 @@ pub enum ActiveModal {
     SceneSaveAs,
     SceneRecovery,
     GameResolution,
+    LayoutProfiles,
     SceneLeave,
     AudioMixerLeave,
 }

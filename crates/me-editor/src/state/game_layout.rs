@@ -5,11 +5,13 @@ use me_ui::{DockNode, DockWorkspace};
 use serde::{Deserialize, Serialize};
 use std::{io, path::Path};
 
+pub(crate) mod profiles;
+
 const FILE: &str = "Library/EditorLayouts/custom.ron";
 const MAX_BYTES: u64 = 1024 * 1024;
 const VERSION: u32 = 1;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub(super) struct CustomLayout {
     version: u32,
     pub(super) dock: DockWorkspace,
@@ -114,30 +116,36 @@ pub(super) fn load(root: &Path) -> io::Result<CustomLayout> {
             CustomLayout { version: VERSION, dock, game: None }
         }
     };
+    validate(&value)?;
+    Ok(value)
+}
+
+fn validate(value: &CustomLayout) -> io::Result<()> {
     if value.version != VERSION || !has_finite_geometry(&value.dock) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, "Unsupported or invalid custom layout"));
     }
     if let Some(title) = duplicate_viewport(&value.dock) {
         return Err(io::Error::new(io::ErrorKind::InvalidData, format!("Duplicate {title} viewport")));
     }
-    Ok(value)
+    Ok(())
 }
 
 impl EditorState {
-    pub fn save_custom_layout(&mut self) {
+    fn capture_layout(&self) -> io::Result<CustomLayout> {
         let mut dock = self.dock.clone();
         if let Some(prior) = &self.play_restore.pre_play_maximized { dock.maximized = prior.clone(); }
         if !has_finite_geometry(&dock) {
-            self.log("ERR", "Save layout failed: invalid docking geometry");
-            return;
+            return Err(io::Error::new(io::ErrorKind::InvalidData, "invalid docking geometry"));
         }
         if let Some(title) = duplicate_viewport(&dock) {
-            self.log("ERR", format!("Save layout failed: duplicate {title} viewport"));
-            return;
+            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("duplicate {title} viewport")));
         }
-        let value = CustomLayout { version: VERSION, dock, game: Some(GamePreview::capture(self)) };
-        let result = ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default())
-            .map_err(io::Error::other)
+        Ok(CustomLayout { version: VERSION, dock, game: Some(GamePreview::capture(self)) })
+    }
+
+    pub fn save_custom_layout(&mut self) {
+        let result = self.capture_layout()
+            .and_then(|value| ron::ser::to_string_pretty(&value, ron::ser::PrettyConfig::default()).map_err(io::Error::other))
             .and_then(|text| {
                 if text.len() as u64 > MAX_BYTES {
                     return Err(io::Error::new(io::ErrorKind::InvalidData, "Layout file is too large"));
@@ -162,6 +170,11 @@ impl EditorState {
                 return;
             }
         };
+        self.install_layout(app, saved);
+        self.log("INFO", "Loaded saved custom layout");
+    }
+
+    fn install_layout(&mut self, app: &mut App, saved: CustomLayout) {
         if self.game_capture_owned() {
             self.release_game_input();
             self.flush_game_pointer(app);
@@ -175,7 +188,6 @@ impl EditorState {
             preview.install(self);
             self.sync_game_layout(app);
         }
-        self.log("INFO", "Loaded saved custom layout");
     }
 
     /// Initialize the preview resources after the audio host and, when available, GPU limits are set.

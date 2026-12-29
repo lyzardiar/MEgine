@@ -309,6 +309,7 @@ mod frame_debugger_input;
 pub(crate) mod frame_debugger_pixel_history;
 
 pub struct ToolWindowState {
+    pub(crate) layout_profiles: Option<Box<crate::state::game_layout::profiles::Manager>>,
     pub(crate) localization: crate::localization_preview::LocalePreview,
     pub(crate) frame_dbg: frame_debugger_actions::FrameDebuggerUiState,
     pub(crate) scene_mask_aperture_preview: bool,
@@ -374,6 +375,7 @@ impl Default for ToolWindowState {
     fn default() -> Self {
         let env = me_render::SceneEnvironment::default();
         Self {
+            layout_profiles: None,
             frame_dbg: Default::default(),
             localization: Default::default(),
             scene_mask_aperture_preview: false,

@@ -7,7 +7,7 @@ mod agent;
 pub(crate) use agent::ChatErase;
 mod console;
 mod frame_timing;
-mod game_layout;
+pub(crate) mod game_layout;
 pub(crate) mod layout_file;
 mod menus;
 pub(crate) mod scene_recovery;

@@ -14,6 +14,7 @@ enum TextOwner {
     ProjectName(u8),
     SceneOpen,
     SceneSaveAs,
+    LayoutProfile,
     WindowsBuildName,
     ComponentSearch,
     SpriteSearch(Entity),
@@ -85,6 +86,7 @@ impl EditorState {
     fn text_owner(&self, app: &App, request: CanvasImeRequest) -> Option<TextOwner> {
         if crate::scene_leave::blocking(self) || self.game_input.text.window_focused != Some(true) { return None; }
         if self.active_modal == crate::state::ActiveModal::GameResolution { return None; } // ASCII pixel dimensions
+        if self.active_modal == crate::state::ActiveModal::LayoutProfiles { return Some(TextOwner::LayoutProfile); }
         if self.active_modal == crate::state::ActiveModal::SceneOpen { return Some(TextOwner::SceneOpen); }
         if self.active_modal == crate::state::ActiveModal::SceneSaveAs { return Some(TextOwner::SceneSaveAs); }
         if crate::player_build::windows::editing(self) { return Some(TextOwner::WindowsBuildName); }
@@ -156,8 +158,9 @@ impl EditorState {
                 Ime::Disabled => self.ime_preedit.clear(),
                 Ime::Enabled => unreachable!(),
             },
-            Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs) => match event {
+            Some(TextOwner::SceneOpen | TextOwner::SceneSaveAs | TextOwner::LayoutProfile) => match event {
                 Ime::Preedit(text, cursor) => {
+                    if let Some(manager) = &mut self.tools.layout_profiles { manager.preedit_cursor = cursor; }
                     if let Some(draft) = &mut self.scene_document.scene_save_as { draft.preedit_cursor = cursor; }
                     self.ime_preedit = text;
                 }

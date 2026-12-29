@@ -371,7 +371,8 @@ pub fn build_dock_tab_context_menu(state: &EditorState) -> Vec<MenuEntry> {
             crate::inspector_panel::asset_lock::disabled_reason(state).is_none(), state.inspector_locked),
         MenuEntry::Separator,
         item("LoadCustomLayoutBtn", Some(ic::FOLDER_OPEN), "Load Saved Layout", ""),
-        item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
+        item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout", ""),
+        item("LayoutProfilesBtn", Some(ic::COLUMNS_2), "Manage Layouts...", ""),
         item("Layout_Default", Some(ic::ROTATE_CCW), "Reset Factory Layout", ""),
     ];
     if state.native_docks.enabled()

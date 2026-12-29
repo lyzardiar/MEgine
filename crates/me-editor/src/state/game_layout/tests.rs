@@ -5,23 +5,23 @@ use me_ui::{DockTab, UiRect, UiStyle, UiTree, WidgetKind};
 use me_project::StagingDir;
 use winit::event::{ElementState, MouseButton};
 
-fn tempdir() -> me_project::Result<StagingDir> {
+pub(super) fn tempdir() -> me_project::Result<StagingDir> {
     let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/editor-wave2/game-layout");
     std::fs::create_dir_all(&base).unwrap();
     StagingDir::new(&base.canonicalize().unwrap())
 }
 
-fn editor(root: &Path) -> EditorState {
+pub(super) fn editor(root: &Path) -> EditorState {
     let assets = root.join("assets");
     std::fs::create_dir_all(&assets).unwrap();
     EditorState::for_project(root.to_owned(), assets)
 }
 
-fn run_command(id: &str, state: &mut EditorState, app: &mut App) {
+pub(super) fn run_command(id: &str, state: &mut EditorState, app: &mut App) {
     assert!(crate::control_actions::handle_unity_command(id, state, app, None), "{id}");
 }
 
-fn click(input: &mut EditorInputController, app: &mut App, state: &mut EditorState, tree: &UiTree, name: &str) {
+pub(super) fn click(input: &mut EditorInputController, app: &mut App, state: &mut EditorState, tree: &UiTree, name: &str) {
     let rect = find_named_rect(tree, name).unwrap();
     let [x, y] = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
     assert_eq!(hover_name(tree, x, y), name);
@@ -30,7 +30,7 @@ fn click(input: &mut EditorInputController, app: &mut App, state: &mut EditorSta
     input.handle_mouse_button(MouseButton::Left, ElementState::Released, tree, state, app, None);
 }
 
-fn layout_menu(state: &EditorState, app: &mut App) -> UiTree {
+pub(super) fn layout_menu(state: &EditorState, app: &mut App) -> UiTree {
     let mut tree = UiTree::new();
     let root = tree.spawn("LayoutFixture", WidgetKind::Panel, UiStyle { width: Some(640.0), height: Some(420.0), ..Default::default() });
     let anchor = crate::kit::text_btn(&mut tree, state, "LayoutMenuBtn", None, "Layout", true, 22.0, true, false, crate::theme_ext::pk::TEXT);
@@ -42,7 +42,7 @@ fn layout_menu(state: &EditorState, app: &mut App) -> UiTree {
     tree
 }
 
-fn audio_muted(app: &App) -> bool { app.world.get_non_send::<AudioEngine>().unwrap().editor_mute() }
+pub(super) fn audio_muted(app: &App) -> bool { app.world.get_non_send::<AudioEngine>().unwrap().editor_mute() }
 
 #[test]
 fn detached_layout_keeps_desktop_origin_and_redocks_after_reload() {

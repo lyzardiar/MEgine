@@ -260,7 +260,7 @@ fn run_command(
     if crate::inspector_panel::tile_inspector_actions::command(name, state, app) || crate::rule_tile_actions::command(name, state, app) || crate::lighting_2d_actions::command(name, state, app) { return true; }
     // The File sample commands own both drafts through scene_leave. A
     // layout restore keeps its independent importer prompt.
-    if !state.is_playing && name == "LoadCustomLayoutBtn"
+    if !state.is_playing && matches!(name, "LoadCustomLayoutBtn" | "LayoutProfilesBtn")
         && audio::importer::guard(state, audio::importer::Deferred::Command(name.into()))
     {
         return true;
@@ -417,6 +417,7 @@ fn run_command(
         "Layout_TwoByThree" => state.apply_layout(EditorLayout::TwoByThree),
         "Layout_Tall" => state.apply_layout(EditorLayout::Tall),
         "Layout_Wide" => state.apply_layout(EditorLayout::Wide),
+        "LayoutProfilesBtn" => crate::state::game_layout::profiles::open(state, app),
         "SaveCustomLayoutBtn" => state.save_custom_layout(),
         "LoadCustomLayoutBtn" => state.restore_custom_layout(app),
 

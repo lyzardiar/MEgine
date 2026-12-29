@@ -279,7 +279,8 @@ fn attach_local_popover(
                         item_ex("Layout_Wide", None, "Wide", "", true, state.layout == EditorLayout::Wide),
                         MenuEntry::Separator,
                         item("LoadCustomLayoutBtn", Some(ic::FOLDER_OPEN), "Load Saved Layout", ""),
-                        item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
+                        item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout", ""),
+                        item("LayoutProfilesBtn", Some(ic::COLUMNS_2), "Manage Layouts...", ""),
                     ],
                 ),
                 submenu(
@@ -343,7 +344,8 @@ fn attach_local_popover(
                 item_ex("Layout_Wide", Some(ic::MAXIMIZE_2), "Wide", "", true, state.layout == EditorLayout::Wide),
                 MenuEntry::Separator,
                 item("LoadCustomLayoutBtn", Some(ic::FOLDER_OPEN), "Load Saved Layout", ""),
-                item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout...", ""),
+                item("SaveCustomLayoutBtn", Some(ic::SAVE), "Save Layout", ""),
+                item("LayoutProfilesBtn", Some(ic::COLUMNS_2), "Manage Layouts...", ""),
             ],
         ),
         OpenMenu::Help => (
