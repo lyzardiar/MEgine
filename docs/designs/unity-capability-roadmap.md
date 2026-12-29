@@ -14,7 +14,7 @@
 - [x] **编辑器扩展**　`Window → Extensions...` 支持 API 1 本地脚本命令与会话授权。[批次 10](../testing-batches.md#production) 已验证安装、授权、启停、卸载、异常隔离与不兼容提示。
 - [x] **Package Manager**　原生工程可用 `me-cli packages` 解析和锁定本地资产包、离线重建、更新及回滚。[批次 8](../testing-batches.md#production) 已验证干净克隆、版本冲突及 GUID 冲突。
 - [ ] **Hub 在线安装与更新**　从 GitHub Releases 识别平台与版本，核验签名、哈希和版本身份后安装。验证中断恢复、拒绝篡改、更新回滚及离线包兼容。
-- [ ] **Hub 案例模板**　提供 TPS、Nature 和 2D 项目模板，保留资源许可与元数据。每个模板验收新建、编辑器打开、运行和导出。
+- [ ] **Hub 案例模板**　2D 版 Cavern Lantern 已通过 Windows 离线新建、Editor 打开、回放通关及原生导出，保留来源声明与元数据，见[批次 12](../testing-batches.md#production)。TPS 和 Nature 待核对分发许可并完成同项验收。
 - [ ] **受信任分发**　接入受信任的代码签名和时间戳服务，提供标准安装器。干净设备核验发布者、安装、升级、卸载及项目保留。私钥留在签名服务中。
 - [ ] **既有 2D 和音频规格**　逐项核对 RawImage、Canvas Tooltip、Canvas SafeArea、SpriteShape2D 和 Audio Mixer Low-Pass 的实现缺口。按各自规格补齐编辑、序列化、运行与导出回归。
 - [ ] **多层嵌套 Prefab**　验证嵌套引用、覆盖与还原、循环检测、重载和打包后实例一致性。
