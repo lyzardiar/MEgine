@@ -64,8 +64,8 @@ fn single_js_embeds_the_verified_vfs_and_relinks_only_staged_scripts() {
 fn web_directory_links_builtin_sdk_and_preserves_project_script_identity() {
     let fixture = Fixture::new();
     let local = "assets/scripting/behaviour-sdk.js";
-    let local_source = "export const marker = 'project';";
-    fixture.asset(local, local_source, ImporterKind::Script);
+    fixture.asset(local, "export const marker = 'project';", ImporterKind::Script);
+    let local_source = fs::read(fixture.project.join(local)).unwrap();
     let no_sdk = "import { marker } from './behaviour-sdk.js';\n// import '@mengine/sdk';\nexport const sdk = '@mengine/sdk';\nexport const external = () => import('https://example.invalid/module.js');";
     fs::write(fixture.project.join(RECEIVER), no_sdk).unwrap();
     let without_sdk = fixture.stage.path().join("without-sdk");
@@ -80,7 +80,8 @@ fn web_directory_links_builtin_sdk_and_preserves_project_script_identity() {
     let script = fs::read_to_string(output.join(RECEIVER)).unwrap();
     assert_eq!(script.matches(&format!("\"../../{WEB_SDK_PATH}\"")).count(), 2, "{script}");
     assert!(script.contains("from './behaviour-sdk.js'"), "{script}");
-    assert_eq!(fs::read_to_string(output.join(local)).unwrap(), local_source);
+    assert_eq!(fs::read(output.join(local)).unwrap(), local_source);
+    assert_eq!(fs::read(fixture.project.join(local)).unwrap(), local_source);
     assert_eq!(fs::read(output.join(format!("{local}.meta"))).unwrap(), fs::read(fixture.project.join(format!("{local}.meta"))).unwrap());
     assert_eq!(fs::read(output.join(WEB_SDK_PATH)).unwrap(), me_script::BEHAVIOUR_SDK_JS.as_bytes());
     assert!(!output.join(format!("{WEB_SDK_PATH}.meta")).exists());
