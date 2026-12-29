@@ -126,6 +126,13 @@ fn asset_reads_cancel_and_revoke_requests_on_rollback_and_slot_retirement() {
     assert_eq!(messages, ["replacement", "live"]);
 }
 
+fn reload(app: &mut App) {
+    let watch = script_reload_watch(&app.world).unwrap();
+    assert!(watch.observe(watch.capture()));
+    poll_script_reload(&mut app.world);
+    app.tick_fixed_once();
+}
+
 #[test]
 fn successful_asset_read_reload_revokes_only_the_old_instance() {
     let project = Project::new();
@@ -149,10 +156,7 @@ fn successful_asset_read_reload_revokes_only_the_old_instance() {
             onStart() { throw Error("candidate rejected"); },
         };
     "#);
-    let watch = script_reload_watch(&app.world).unwrap();
-    assert!(watch.observe(watch.capture()));
-    poll_script_reload(&mut app.world);
-    app.tick_fixed_once();
+    reload(&mut app);
     assert!(script_reload_status(&app.world).iter().any(|receipt| matches!(&receipt.state,
         ScriptReloadState::Rejected(failure) if failure.stage == ScriptReloadStage::Start)));
     // tick_fixed_once also runs ScriptUpdate. Keep any callback delivered on the rejection frame.
@@ -175,9 +179,7 @@ fn successful_asset_read_reload_revokes_only_the_old_instance() {
             },
         };
     "#);
-    assert!(watch.observe(watch.capture()));
-    poll_script_reload(&mut app.world);
-    app.tick_fixed_once();
+    reload(&mut app);
     assert_eq!(app.world.non_send::<ScriptHost>().slot_status(entity, 1).unwrap().generation, 1);
     call_canvas_entity_click(&mut app.world, entity, 3);
     let mut delivered = collect(&mut app, |messages| messages.iter().any(|message| message == "click"));
@@ -201,10 +203,7 @@ fn retiring_slot_cannot_issue_asset_reads_even_when_the_error_is_caught() {
     spawn(&mut app.world, "reader", 1, "retire.js");
     begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
     project.write("retire.js", "export default { onStart(ctx) { ctx.log.info('active'); } };");
-    let watch = script_reload_watch(&app.world).unwrap();
-    assert!(watch.observe(watch.capture()));
-    poll_script_reload(&mut app.world);
-    app.tick_fixed_once();
+    reload(&mut app);
     let receipts = script_reload_status(&app.world);
     let ScriptReloadState::Applied { generation: 1, retirement_faults, .. } = &receipts[0].state else { panic!("{receipts:?}"); };
     assert_eq!(retirement_faults.len(), 1);
