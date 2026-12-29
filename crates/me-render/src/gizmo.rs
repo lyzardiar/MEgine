@@ -70,22 +70,21 @@ pub fn screen_to_world_ray(
 ) -> Ray3 {
     let nx = (px / viewport.x.max(1.0)) * 2.0 - 1.0;
     let ny = 1.0 - (py / viewport.y.max(1.0)) * 2.0;
-    let inv_vp = (proj * view).inverse();
+    // Unproject relative to the eye. Inverting the translated projection loses
+    // precision in the far endpoint, even for a modest camera offset.
+    let mut rotation = view;
+    rotation.w_axis = Vec4::W;
+    let inv_vp = (proj * rotation).inverse();
     let near_clip = inv_vp * Vec4::new(nx, ny, 0.0, 1.0);
     let far_clip = inv_vp * Vec4::new(nx, ny, 1.0, 1.0);
-    let origin = if near_clip.w.abs() > 1e-5 {
+    let near = if near_clip.w.abs() > 1e-5 {
         near_clip.truncate() / near_clip.w
     } else {
-        camera_pos
+        Vec3::ZERO
     };
-    let far_world = if far_clip.w.abs() > 1e-5 {
-        far_clip.truncate() / far_clip.w
-    } else {
-        origin - Vec3::Z
-    };
-    let dir = (far_world - origin).normalize_or_zero();
+    let dir = (far_clip.truncate() - near * far_clip.w).normalize_or_zero();
     Ray3 {
-        origin,
+        origin: camera_pos + near,
         direction: if dir.length_squared() < 1e-6 { -Vec3::Z } else { dir },
     }
 }
@@ -546,6 +545,25 @@ pub fn pick_entity_ray_filtered(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picking_direction_is_independent_of_camera_translation() {
+        use crate::extract::ExtractedCamera;
+        let forward = Quat::from_rotation_x(-0.5) * Vec3::NEG_Z;
+        let offset = Vec3::new(4096.0, 0.0, 0.0);
+        for mut camera in [
+            ExtractedCamera::from_pose_perspective(Vec3::ZERO, forward, Vec3::Y, 60.0, 2.0, 0.08, 600.0),
+            ExtractedCamera::from_pose_ortho(Vec3::ZERO, forward, Vec3::Y, 10.0, 2.0),
+        ] {
+            let ray = |view, eye, x| screen_to_world_ray(x, 250.0, Vec2::new(1000.0, 500.0), view, camera.proj, eye);
+            let original = ray(camera.view, Vec3::ZERO, 300.0);
+            camera.view *= Mat4::from_translation(-offset);
+            let translated = ray(camera.view, offset, 300.0);
+            assert!(translated.direction.abs_diff_eq(original.direction, 1e-6));
+            assert!(translated.origin.abs_diff_eq(offset + original.origin, 1e-5));
+            assert!(ray(camera.view, offset, 500.0).direction.abs_diff_eq(forward, 1e-6));
+        }
+    }
 
     #[test]
     fn gizmo_axis_picking_hits_translate_rotate_and_scale_handles() {
