@@ -40,7 +40,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04, windows-2025]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -107,6 +107,13 @@ jobs:
           test -s "$work/frame.wav"
           grep -F 'status: Ready' "$work/player.ron"
           grep -F '.mscene.bin' "$work/player.ron"
+      # Reuse the macOS ARM runner. A desktop failure must not skip the core tests.
+      - name: Test core libraries on macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: cargo +stable test --locked --lib -p me-base -p me-ecs -p me-app -p me-nav -p me-anim -p me-physics
+      - name: Test platform interfaces on macOS
+        if: ${{ !cancelled() && runner.os == 'macOS' }}
+        run: 'cargo +stable test --locked --lib -p me-platform --no-default-features -- dialog:: gamepad::'
 
   web:
     runs-on: ubuntu-24.04
