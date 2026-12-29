@@ -112,19 +112,28 @@ enum Mode {
 
 struct Transport {
     address: Ipv4Addr,
+    loopback_only: bool,
     mode: Mode,
     connecting: Option<Receiver<io::Result<TcpStream>>>,
     joining: bool,
 }
 
 impl Default for Transport {
-    fn default() -> Self { Self::new(local_address()) }
+    fn default() -> Self {
+        if std::env::var_os("MENGINE_LAN_LOOPBACK_ONLY").is_some_and(|value| value == "1") {
+            Self::loopback()
+        } else {
+            Self::new(local_address())
+        }
+    }
 }
 
 impl Transport {
     fn new(address: Ipv4Addr) -> Self {
-        Self { address, mode: Mode::Idle, connecting: None, joining: false }
+        Self { address, loopback_only: false, mode: Mode::Idle, connecting: None, joining: false }
     }
+
+    fn loopback() -> Self { Self { loopback_only: true, ..Self::new(Ipv4Addr::LOCALHOST) } }
 
     fn host(&mut self, port: u16, max_peers: usize) -> Result<(), String> {
         if self.joining || !matches!(self.mode, Mode::Idle) { return Err("LAN session is already active".into()); }
@@ -143,6 +152,7 @@ impl Transport {
 
     fn join(&mut self, ip: &str, port: u16) -> Result<(), String> {
         let ip = ip.trim().parse::<Ipv4Addr>().ok().filter(|ip| lan_ip(*ip)).ok_or_else(|| "Expected a private or loopback IPv4 address".to_owned())?;
+        if self.loopback_only && !ip.is_loopback() { return Err("LAN replay requires a loopback IPv4 address".into()); }
         if !matches!(self.mode, Mode::Idle) || self.joining { return Err("LAN session is already active".into()); }
         self.reap_cancelled();
         if self.connecting.is_some() { return Err("Previous LAN connection is still closing".into()); }
@@ -200,7 +210,7 @@ impl Transport {
                 for (index, slot) in peers.iter_mut().enumerate() {
                     if let Some(peer) = slot && !peer.poll(index + 1, &mut events) { *slot = None; }
                 }
-                for listener in listeners { Self::accept(listener, peers, &mut events); }
+                for listener in listeners { Self::accept(listener, peers, &mut events, self.loopback_only); }
             }
             Mode::Joined(peer) => {
                 if !peer.poll(0, &mut events) { self.mode = Mode::Idle; }
@@ -210,14 +220,14 @@ impl Transport {
         events
     }
 
-    fn accept(listener: &TcpListener, peers: &mut [Option<Peer>], events: &mut Vec<Event>) {
+    fn accept(listener: &TcpListener, peers: &mut [Option<Peer>], events: &mut Vec<Event>, loopback_only: bool) {
         for _ in 0..8 {
             let (mut stream, address) = match listener.accept() {
                 Ok(connection) => connection,
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
                 Err(error) => { events.push(("error", 0, format!("Cannot accept LAN peer: {error}"))); break; }
             };
-            if !matches!(address, SocketAddr::V4(address) if lan_ip(*address.ip())) { continue; }
+            if !matches!(address, SocketAddr::V4(address) if lan_ip(*address.ip()) && (!loopback_only || address.ip().is_loopback())) { continue; }
             let Some(index) = peers.iter().position(Option::is_none) else {
                 if stream.set_nonblocking(true).is_ok() { let _ = stream.write(&[FULL]); }
                 continue;
@@ -361,6 +371,24 @@ mod tests {
             client.poll().contains(&("open", 0, String::new()))
         });
         client
+    }
+
+    #[test]
+    fn lan_replay_never_binds_or_connects_to_the_private_network() {
+        let mut host = Transport::loopback();
+        host.host(0, 1).unwrap();
+        let Mode::Hosting { listeners, .. } = &host.mode else { unreachable!() };
+        assert_eq!(listeners.len(), 1);
+        let address = listeners[0].local_addr().unwrap();
+        assert!(address.ip().is_loopback());
+        let mut guest = Transport::loopback();
+        assert!(guest.join("192.168.1.2", address.port()).unwrap_err().contains("loopback"));
+        assert!(guest.connecting.is_none());
+        guest.join("127.0.0.1", address.port()).unwrap();
+        until(|| {
+            host.poll();
+            guest.poll().contains(&("open", 0, String::new()))
+        });
     }
 
     #[test]

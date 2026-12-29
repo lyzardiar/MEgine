@@ -6,6 +6,8 @@ mod static_mesh_lod;
 mod animator_blend_tree_1d;
 pub(crate) use animator_blend_tree_1d::load_cooked_animator_scene;
 mod event_trigger;
+mod replay_control;
+mod replay_sample;
 
 use crate::{animated_tiles_report, animation_capture, begin_player_session, camera_follow_report, load_app, particles_3d_report, physics_joints_capture,
     platformer_benchmark, platformer_capture, presentation, tilemap_capture, write_png};
@@ -123,6 +125,12 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
     let overflow_probe = frames.first().is_some_and(|frame| frame.text_overflow.is_some());
     if overflow_probe && options.capture.is_none() { return Err("CanvasTextOverflowReplay requires --headless-capture".into()); }
     if !overflow_probe && options.canvas_text_overflow_report.is_some() { return Err("--canvas-text-overflow-report requires a CanvasTextOverflowReplay script".into()); }
+    let mut replay_control = if let Some(path) = &options.canvas_replay_control {
+        if softness_probe.is_some() || overflow_probe || aspect_probe || frames.iter().any(|frame| frame.observe_stack) {
+            return Err("--canvas-replay-control requires the standard Canvas script replay".into());
+        }
+        Some(replay_control::ReplayControl::load(path, frames.len())?)
+    } else { None };
     let config = GpuDeviceConfig { disable_timestamp_query: options.no_gpu_timestamps, ..Default::default() };
     let gpu = GpuDevice::new_headless(config).map_err(|err| format!("initialize headless GPU: {err}"))?;
     let probe_animator = animator_events.is_some();
@@ -282,6 +290,9 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         Ok(())
     };
     sprite_swap(app, &canvas, &mut presentation, 0)?;
+    if let Some(control) = &mut replay_control {
+        control.after_step(app, 0, fixed_steps, |_, _| Err("Canvas replay gates require a positive frame".into()))?;
+    }
     let mut aspect_frames = Vec::new();
     let mut replay_focus_lost = false;
     for (index, mut frame) in frames.into_iter().enumerate() {
@@ -333,8 +344,15 @@ pub(crate) fn capture(app: &mut App, project: &Path, scene: Option<&Path>, legac
         sample_particles(app, fixed_steps)?;
         if scripted { canvas.report_step(app, index + 1); } else { canvas.report_focus(app); }
         sprite_swap(app, &canvas, &mut presentation, index + 1)?;
+        if let Some(control) = &mut replay_control {
+            control.after_step(app, index + 1, fixed_steps, |app, path| {
+                let (rgba, _) = presentation.capture(app, &gpu, width, height)?;
+                write_png(path, &rgba, width, height)
+            })?;
+        }
         if report_platformer { platformer_capture::take_script_exceptions(app, &mut script_exceptions); }
     }
+    if let Some(control) = &mut replay_control { control.finish()?; }
     advance_offscreen_scene(app, &canvas, &mut presentation)?;
     crate::action_input::flush(&mut app.world)?;
     let [width, height] = canvas.target_size();

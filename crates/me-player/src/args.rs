@@ -23,6 +23,7 @@ Usage: me-player [--project DIR] [--scene PATH] [--width PIXELS] [--height PIXEL
                  [--particle-2d-subemitter-step-budget N] [--particle-2d-session-capacity N]
                  [--particle-2d-collision-query-budget N]
                  [[--simulate-click X,Y]... | --canvas-event-script RON]
+                 [--canvas-replay-control JSON]
                  [--canvas-aspect-report JSON]
                  [--canvas-rect-mask-softness-report JSON]
                  [--canvas-text-overflow-report JSON]
@@ -80,6 +81,7 @@ Frame Debugger writes report.ron and preview.png (default: last step).
 Animated Tiles writes F00 through F60 and frames.json from one continuous replay.
 Platformer state reports read the live scene after the last fixed step.
 BenchmarkRun uses the 2560x1440 offscreen target, with a single PNG after sampling.
+--canvas-replay-control JSON enables post-step gates and optional offscreen screenshots and samples.
 Each script entry advances one fixed step. Frame([...]) groups events into that step.
 StepMs(N) advances the unscaled Canvas input clock.
 Clicks and script pointer events use top-left physical pixels.";
@@ -136,6 +138,7 @@ pub struct Options {
     pub camera_follow_lifecycle_check: bool,
     pub clicks: Vec<Vec2>,
     pub event_script: Option<PathBuf>,
+    pub canvas_replay_control: Option<PathBuf>,
     pub canvas_aspect_report: Option<PathBuf>,
     pub canvas_rect_mask_softness_report: Option<PathBuf>,
     pub canvas_text_overflow_report: Option<PathBuf>,
@@ -214,6 +217,7 @@ impl Options {
             camera_follow_lifecycle_check: false,
             clicks: Vec::new(),
             event_script: None,
+            canvas_replay_control: None,
             canvas_aspect_report: None,
             canvas_rect_mask_softness_report: None,
             canvas_text_overflow_report: None,
@@ -352,6 +356,7 @@ impl Options {
                 }
                 "--simulate-click" => options.clicks.push(click_position(value()?)?),
                 "--canvas-event-script" | "--event-script" => options.event_script = Some(value()?.into()),
+                "--canvas-replay-control" => options.canvas_replay_control = Some(value()?.into()),
                 "--canvas-aspect-report" => options.canvas_aspect_report = Some(value()?.into()),
                 "--canvas-rect-mask-softness-report" => options.canvas_rect_mask_softness_report = Some(value()?.into()),
                 "--canvas-text-overflow-report" => options.canvas_text_overflow_report = Some(value()?.into()),
@@ -517,6 +522,24 @@ impl Options {
         }
         if options.event_script.is_some() && !options.clicks.is_empty() {
             return Err("--canvas-event-script conflicts with --simulate-click".into());
+        }
+        if let Some(control) = &options.canvas_replay_control {
+            let (Some(capture), Some(script)) = (&options.capture, &options.event_script) else {
+                return Err("--canvas-replay-control requires --headless-capture and --canvas-event-script".into());
+            };
+            if frames.is_some_and(|count| count != 0) || !options.clicks.is_empty() {
+                return Err("--canvas-replay-control requires no additional --frames or --simulate-click".into());
+            }
+            if options.canvas_aspect_report.is_some() || options.canvas_rect_mask_softness_report.is_some() || options.canvas_text_overflow_report.is_some()
+                || options.canvas_event_trigger_report.is_some() || options.camera_polygon_replay.is_some() || options.static_mesh_lod_plan.is_some()
+                || options.animator_step_events.is_some() || options.animator_blend_tree_1d_trace.is_some() || options.physics_3d_joints_replay.is_some()
+            {
+                return Err("--canvas-replay-control requires the standard Canvas script replay".into());
+            }
+            if [capture, script].into_iter().any(|file| me_project::same_absolute_path(file, control)) {
+                return Err("--canvas-replay-control requires a path distinct from capture and input".into());
+            }
+            frames = Some(0);
         }
         if let Some(report) = &options.canvas_event_trigger_report {
             let (Some(capture), Some(script)) = (&options.capture, &options.event_script) else {

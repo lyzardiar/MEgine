@@ -8,6 +8,23 @@ fn parses_action_replay_and_explicit_overrides() {
     assert!(parse(&["--input-overrides", "--nographics"]).is_err());
 }
 
+#[test]
+fn canvas_replay_control_is_opt_in_and_owns_the_frame_schedule() {
+    let normal = ["--headless-capture", "frame.png", "--canvas-event-script", "input.ron"];
+    let options = parse(&normal).unwrap().unwrap();
+    assert!(options.canvas_replay_control.is_none());
+    assert_eq!(options.frames, 1);
+    let controlled = [normal.as_slice(), &["--canvas-replay-control", "run.json"]].concat();
+    let options = parse(&controlled).unwrap().unwrap();
+    assert_eq!(options.canvas_replay_control, Some(PathBuf::from("run.json")));
+    assert_eq!(options.frames, 0);
+    for extra in [["--frames", "1"], ["--canvas-event-trigger-report", "events.jsonl"], ["--simulate-click", "0,0"], ["--animator-step-events", "steps.json"]] {
+        assert!(parse(&[controlled.as_slice(), &extra].concat()).is_err(), "{extra:?}");
+    }
+    assert!(parse(&["--canvas-replay-control", "run.json"]).is_err());
+    assert!(parse(&["--headless-capture", "run.json", "--canvas-event-script", "input.ron", "--canvas-replay-control", "run.json"]).is_err());
+}
+
 fn parse(args: &[&str]) -> Result<Option<Options>, String> {
     Options::parse_with_audio_report(args.iter().map(OsString::from), None)
 }
