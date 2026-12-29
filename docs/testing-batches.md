@@ -60,6 +60,9 @@
 | 12　`e470a0d0..1915bc6e` 创建和打包 | Windows 去重后 23 通过、0 失败、0 忽略。两次模板测试退出 101，先修正旧版 Pixel 场景的导入测试并重建同版本 Player，再让空模板测试从构建目录读取实际启动二进制。两项原生导出、7 项 Hub 定向复测和四程序构建均退出 0。 | `gate/b12-*.log`、`gate/b12-dpi-build-artifacts.json`、`root/b12-receipt.json` |
 | 12　Cavern Lantern 通关 | `case/b12-qa/verify-b12.py` 9/9 阶段通过。14 条命令中，同名冲突按预期退出 3，工程不变，其余退出 0。校验 2 场景、16 份侧车和 3 个脚本。后台 Editor 打开 `Main`。键鼠、手柄及从包外空目录无场景参数启动的 Windows Player 都收集 2/2 萤石、充能并通关，脚本故障为 0，1280×720 终帧 PNG 哈希一致。导出只启用 `Main`，来源声明与工程一致。 | `case/b12-qa/r-n01li08n/summary.json` |
 | 12　Hub 离屏绘制 | 初测 `--verify-hub-ui` 退出 0，32 图中发现 150% 下弹窗右侧和底部被裁切。修复重复缩放，增加绘制矩形与命中区域比对和实际按钮像素检查。复测退出 0，33 图，HUB-T12 通过。1120×720、640×480 的 100% 截图与旧版逐字节一致。840×600、640×480 的 150% 逻辑窗口均完整显示玩法、引擎和三个操作。仅 Hub 二进制改变。系统文件对话框、输入法、窗口拖动和跨屏 DPI 待测。 | `visual/b12-hub/attempt-20261229-{211712959,212407237}/visual-review.json` |
+| 12　`1915bc6e` 合并检查 | [Engine checks #27](https://github.com/lyzardiar/MEgine/actions/runs/52617066149) 标记失败，5 个作业通过，0 个作业执行失败。macOS 26 等待托管容量约 15 分钟后取消，执行 0 步。Ubuntu 桌面 CLI 37、两组模板各 4、Hub 3、Editor 56、Render 10、Player 21 全通过。 | `ci/b12-1915bc6e-{terminal,ubuntu-desktop-log,macos-queue-diagnostics}.json` |
+| 13　`5d974722..2f3cb32e` HUD 提交 | Windows Render 8、Player 7 通过，0 失败，Release 构建退出 0。补测 6/6，3 项非法参数按预期退出 1，TPS 默认与纯 Canvas 两模式退出 0。纯 Canvas 每帧 1 次提交、1 批 65 个四边形，画面一致。 | `gate/b13-*.log`、`perf/b13-extra/run01/summary.json`、`root/b13-receipt.json` |
+| 13　`2f3cb32e` 稳态 CPU | Windows RX 6800 XT、Vulkan 26.12.1，TPS 1600×900，暖库串行启动，关闭 GPU 时间戳、预热和提前轮询。预检 2 次、正式 40 次，Player 全部退出 0。正式 10,262 帧无丢失，收尾栅栏完整，逐帧几何及阴影一致，第 1 和 270 帧 RGBA 一致。拆分 A 每帧 2 次提交，合并 B 为 1 次。第 31–270 帧含节奏等待，8 组 AB/BA，另 8 组 AA。B−A 配对中位数为 CPU P95 +0.984 ms、P99 −1.480 ms、含排空帧率 +4.477 FPS，AA 绝对差中位数依次为 1.561 ms、3.825 ms、5.018 FPS。P95 仅 2/8 组更快，未达标，保留默认拆分。正式判定和独立复算均退出 2。 | `perf/b13-driver/{preflight01,timing01}/summary.json`、`perf/b13-verify/timing01-{audit,correctness}.json` |
 
 <a id="engine-roadmap"></a>
 
