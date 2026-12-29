@@ -235,12 +235,9 @@ impl AnimatorStateMachine {
             sample(clip, self.current_time, &mut self.sampled_poses);
         }
 
+        self.clear_completed_fade();
         let Some(fade) = &self.fade else { return; };
         let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
-        if weight >= 1.0 {
-            self.fade = None;
-            return;
-        }
         self.blend_scratch.clear();
         self.blend_scratch.extend(rest.take(joint_count));
         self.blend_scratch.resize(joint_count, JointPose::default());
@@ -249,6 +246,12 @@ impl AnimatorStateMachine {
         }
         for (pose, from) in self.sampled_poses.iter_mut().zip(&self.blend_scratch) {
             *pose = from.lerp(*pose, weight);
+        }
+    }
+
+    fn clear_completed_fade(&mut self) {
+        if self.fade.as_ref().is_some_and(|fade| (fade.elapsed / f64::from(fade.duration)) as f32 >= 1.0) {
+            self.fade = None;
         }
     }
 }

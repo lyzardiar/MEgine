@@ -56,6 +56,73 @@ fn authored_rig_layer_keys_use_the_right_clip_and_invalid_masks_do_not_expand() 
 }
 
 #[test]
+fn authored_rig_keeps_distinct_clocks_when_layers_share_an_animation() {
+    let fixture = Fixture::new();
+    let source = fixture.model("SharedClip", 1.0);
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    app.world.resource_mut::<me_app::Time>().fixed_dt = 0.25;
+    let layer = RigLayer3D { clip_key: "animation#0".into(), ..Default::default() };
+    let fast = RigLayer3D { speed: 2.0, ..layer.clone() };
+    let config = SerializedRig3D { layers: vec![layer.clone(), fast], ..Default::default() };
+    let entity = app.world.spawn((LocalTransform::IDENTITY, binding(&source, 0.0), config)).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    app.tick_fixed_once();
+    let times = |world: &World| runtime(world, entity).layers.layers.iter().map(|layer| layer.time()).collect::<Vec<_>>();
+    assert_eq!(times(&app.world), [0.25, 0.5]);
+    app.world.get_mut::<SerializedRig3D>(entity).unwrap().layers.remove(0);
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(times(&app.world), [0.5]);
+    app.world.get_mut::<SerializedRig3D>(entity).unwrap().layers.insert(0, layer);
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(times(&app.world), [0.0, 0.5]);
+    app.world.get_mut::<SerializedRig3D>(entity).unwrap().layers.swap(0, 1);
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    assert_eq!(times(&app.world), [0.5, 0.0]);
+}
+
+#[test]
+fn authored_rig_cache_follows_model_reimport_fixed_step_and_owner_edits() {
+    let fixture = Fixture::new();
+    let source = fixture.model("Cached", 1.0);
+    let mut app = App::new();
+    app.add_plugin(me_anim::AnimPlugin);
+    app.world.resource_mut::<me_app::Time>().fixed_dt = 0.25;
+    let mut cooked = load_gltf_import(&mut app.world, &fixture.0, &source, 0).unwrap();
+    let mut controller = AnimatorController::default_locomotion();
+    controller.transitions.clear();
+    controller.states[1].motion = "Move".into();
+    controller.current_state = controller.states[1].name.clone();
+    let root = RigRootMotion3D { enabled: true, joint: joint_ref(&["Root"]), apply_to_transform: true };
+    let config = SerializedRig3D { root_motion: Some(root), ..Default::default() };
+    let entity = app.world.spawn((LocalTransform::IDENTITY, binding(&source, 0.0), controller, config.clone())).id();
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    let mut cache = RigPreviewCache3D::default();
+    let first = cache.sample(&app.world, entity, &config, 0.375).unwrap();
+    assert!(Arc::ptr_eq(&first, &cache.sample(&app.world, entity, &config, 0.375).unwrap()));
+    app.tick_fixed_once();
+    assert_eq!(first.owner_local, app.world.get::<LocalTransform>(entity).copied());
+    assert!(first.root_motion.translation.x > 0.0);
+    *app.world.get_mut::<LocalTransform>(entity).unwrap() = LocalTransform::IDENTITY;
+    app.world.resource_mut::<me_app::Time>().fixed_dt = 0.125;
+    let second = cache.sample(&app.world, entity, &config, 0.375).unwrap();
+    assert!(second.root_motion.translation.x > first.root_motion.translation.x);
+    app.world.get_mut::<LocalTransform>(entity).unwrap().translation[1] = 2.0;
+    let moved = cache.sample(&app.world, entity, &config, 0.375).unwrap();
+    assert_eq!(moved.owner_local.unwrap().translation[1], 2.0);
+    assert_eq!(cache.sample(&app.world, entity, &config, 2048.0).unwrap_err(), RigPreviewError3D::StepLimit);
+    assert!(Arc::ptr_eq(&moved, &cache.sample(&app.world, entity, &config, 0.375).unwrap()));
+
+    Arc::make_mut(&mut cooked).skin.as_mut().unwrap().as_mut().unwrap().clips[0].tracks[0].translation.as_mut().unwrap().values[1][0] = 4.0;
+    stage_gltf_import(&mut app.world, &fixture.0, &source, 0, cooked);
+    assert!(sync_skinning_3d(&mut app.world, &fixture.0, None));
+    let reloaded = cache.sample(&app.world, entity, &config, 0.375).unwrap();
+    assert!(!Arc::ptr_eq(&moved, &reloaded));
+    assert!((reloaded.root_motion.translation.x - 4.0 * moved.root_motion.translation.x).abs() < 1e-5);
+    assert_eq!(app.world.get::<LocalTransform>(entity).unwrap().translation, [0.0, 2.0, 0.0]);
+}
+
+#[test]
 fn authored_rig_preview_matches_fixed_root_motion_across_loops_and_activation() {
     let fixture = Fixture::new();
     let source = fixture.model("Motion", 1.0);

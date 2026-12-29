@@ -24,7 +24,7 @@ impl RootMotionDelta {
         if self.rotation != Quat::IDENTITY { transform.rotation = rotated.to_array(); }
     }
 
-    fn then(self, next: Self) -> Self {
+    pub(super) fn then(self, next: Self) -> Self {
         Self { translation: self.translation + self.rotation * next.translation, rotation: normalize_joint_rotation(self.rotation * next.rotation) }
     }
 

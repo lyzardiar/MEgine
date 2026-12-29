@@ -73,12 +73,17 @@ pub struct AnimationLayers3D {
 }
 
 impl AnimatorStateMachine {
+    pub(super) fn advance_layer_clocks(&self, layers: &mut AnimationLayers3D, dt: f64) {
+        for layer in &mut layers.layers {
+            let Some(clip) = layer.bound_clip.as_deref().or_else(|| self.clips.get(&layer.clip)) else { continue };
+            advance_layer_clock(&mut layer.clock, clip, dt, layer.playing, layer.speed, layer.looping);
+        }
+    }
+
     pub(super) fn apply_layers(&mut self, layers: &mut AnimationLayers3D, dt: f64) {
         for layer in &mut layers.layers {
             let Some(clip) = layer.bound_clip.as_deref().or_else(|| self.clips.get(&layer.clip)) else { continue };
-            let duration = clip_duration(clip);
-            if layer.clock.seconds() > duration { layer.clock = ClipClock::at(duration); }
-            if layer.playing { layer.clock.advance(dt * finite(layer.speed), duration, layer.looping.unwrap_or(clip.looping)); }
+            advance_layer_clock(&mut layer.clock, clip, dt, layer.playing, layer.speed, layer.looping);
             let time = layer.time();
             let weight = unit(layer.weight);
             if weight == 0.0 { continue; }
@@ -95,6 +100,12 @@ impl AnimatorStateMachine {
             }
         }
     }
+}
+
+fn advance_layer_clock(clock: &mut ClipClock, clip: &AnimationClip, dt: f64, playing: bool, speed: f32, looping: Option<bool>) {
+    let duration = clip_duration(clip);
+    if clock.seconds() > duration { *clock = ClipClock::at(duration); }
+    if playing { clock.advance(dt * finite(speed), duration, looping.unwrap_or(clip.looping)); }
 }
 
 fn unit(weight: f32) -> f32 { finite(weight).clamp(0.0, 1.0) as f32 }

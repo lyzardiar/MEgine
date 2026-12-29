@@ -735,6 +735,7 @@ pub(super) fn replay(
     preserve_agent_runtime(world, op, effects);
     let replay_native = |world: &mut World, spawned: &mut Vec<Entity>, effects: &mut super::PatchEffects| match op {
         SceneOp::CreateSpriteIkTarget2D { host_bits, solver_id, name, local } => super::sprite_ik_transaction::create_target(world, *host_bits, *solver_id, name, *local, spawned_record_ids.get(spawned.len()).copied().flatten(), spawned),
+        SceneOp::SetRig3D { entity_bits, value } => super::set_rig_3d(world, *entity_bits, value.as_deref(), super::RigWrite::History),
         _ => apply_native(world, op, spawned, effects),
     };
     match replay {

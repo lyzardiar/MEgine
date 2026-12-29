@@ -144,16 +144,49 @@ impl AnimatorStateMachine {
         self.sample_skin_with_modifiers(skeleton, skin, None, None, None, 0.0);
     }
 
-    /// Advances a fresh author-configured sampler to a preview time using the fixed-step clocks.
-    pub fn sample_authored_rig_preview(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, rig: &mut AuthoredRigPlayback3D, elapsed: f32) -> RootMotionDelta {
-        let dt = finite(elapsed).max(0.0);
+    /// Samples a fresh author-configured rig and applies enabled root motion to the optional owner.
+    /// Graphs and nonuniformly scaled root motion use whole fixed steps, up to 8192.
+    /// The returned displacement excludes owner scale. Exceeding the step limit leaves all inputs unchanged.
+    pub fn sample_authored_rig_preview(&mut self, skeleton: &Skeleton, skin: &mut SkinMatrices, rig: &mut AuthoredRigPlayback3D, elapsed: f32, controller: Option<&mut AnimatorController>, fixed_dt: f64, owner: Option<&mut LocalTransform>) -> Option<RootMotionDelta> {
+        const MAX_PREVIEW_STEPS: usize = 8192;
+        let elapsed = finite(elapsed).max(0.0);
         let root = rig.root_motion.as_ref();
-        let delta = if self.skin.playing && dt > 0.0 {
-            let (duration, looping) = self.motion_timing(&self.current_state, 0.0, false);
-            self.advance_skin_clocks(dt, duration, looping, root.and_then(|root| root.source(skeleton))).1
-        } else { RootMotionDelta::default() };
-        self.sample_skin_with_modifiers(skeleton, skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), dt);
-        delta
+        let source = root.and_then(|root| root.source(skeleton));
+        let mut controller = controller.filter(|controller| controller.incompatible_3d_extension().is_none());
+        let owner = owner.filter(|_| source.is_some() && root.is_some_and(|root| root.apply_to_transform));
+        let mut pose = owner.as_deref().copied();
+        let nonuniform_scale = pose.is_some_and(|pose| {
+            let [x, y, z] = pose.scale;
+            x != y || x != z
+        });
+        let (delta, layer_dt) = if controller.is_some() || nonuniform_scale {
+            let fixed_dt = fixed_dt.max(1e-4);
+            if !fixed_dt.is_finite() { return None; }
+            let requested_steps = elapsed / fixed_dt;
+            let nearest = requested_steps.round();
+            // A playhead stored as f32 may round an exact step boundary down.
+            let steps = if (nearest * fixed_dt) as f32 == elapsed as f32 { nearest } else { requested_steps.floor() };
+            if steps > MAX_PREVIEW_STEPS as f64 { return None; }
+            let mut delta = RootMotionDelta::default();
+            if steps == 0.0 {
+                self.update_skin_playback(0.0, controller.as_deref_mut(), source);
+            }
+            for _ in 0..steps as usize {
+                let (_, step_delta) = self.update_skin_playback(fixed_dt, controller.as_deref_mut(), source);
+                if step_delta != RootMotionDelta::default() && let Some(pose) = &mut pose { step_delta.apply(pose); }
+                delta = delta.then(step_delta);
+                self.clear_completed_fade();
+                if self.skin.playing { self.advance_layer_clocks(&mut rig.layers, fixed_dt); }
+            }
+            (delta, 0.0)
+        } else {
+            let (_, delta) = self.update_skin_playback(elapsed, None, source);
+            if delta != RootMotionDelta::default() && let Some(pose) = &mut pose { delta.apply(pose); }
+            (delta, elapsed)
+        };
+        self.sample_skin_with_modifiers(skeleton, skin, Some(&mut rig.layers), root, rig.two_bone_ik.as_ref(), layer_dt);
+        if let (Some(owner), Some(pose)) = (owner, pose) { *owner = pose; }
+        Some(delta)
     }
 
     /// Samples the base pose and its modifiers. A zero layer step preserves the layer playheads.

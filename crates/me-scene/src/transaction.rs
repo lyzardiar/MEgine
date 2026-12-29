@@ -553,6 +553,28 @@ mod mesh_textures;
 #[cfg(test)]
 mod mesh_texture_tests;
 mod spot_light;
+
+enum RigWrite {
+    Authoring,
+    History,
+}
+
+fn set_rig_3d(world: &mut World, bits: u64, next: Option<&crate::SerializedRig3D>, write: RigWrite) -> Result<InverseOp, TxError> {
+    let entity = entity_from_bits(bits)?;
+    let owner = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(bits))?;
+    let before = owner.get::<crate::SerializedRig3D>();
+    let skin = owner.get::<me_render::SkinnedMesh3D>();
+    match write {
+        RigWrite::Authoring => crate::rig_3d::validate_rig_changes(world, entity, before, next, skin)?,
+        // A model reimport may invalidate saved references. Assembly reports them after replay.
+        RigWrite::History => crate::rig_3d::validate_rig_value(before, next, skin.is_some())?,
+    }
+    if before == next { return Ok(InverseOp::Noop); }
+    let before = before.cloned().map(Box::new);
+    restore_legacy_component(world, entity, next.cloned());
+    Ok(InverseOp::RestoreRig3D(entity, before))
+}
+
 fn apply_single_op(
     world: &mut World,
     op: &SceneOp,
@@ -689,17 +711,7 @@ fn apply_single_op(
             spawned.push(entity);
             Ok(InverseOp::DespawnSpawned(entity))
         }
-        SceneOp::SetRig3D { entity_bits, value } => {
-            let entity = entity_from_bits(*entity_bits)?;
-            let next = value.as_deref();
-            let owner = world.get_entity(entity).map_err(|_| TxError::UnknownEntity(*entity_bits))?;
-            let before = owner.get::<crate::SerializedRig3D>();
-            crate::rig_3d::validate_rig_changes(world, entity, before, next, owner.get::<me_render::SkinnedMesh3D>())?;
-            if before == next { return Ok(InverseOp::Noop); }
-            let before = before.cloned().map(Box::new);
-            restore_legacy_component(world, entity, next.cloned());
-            Ok(InverseOp::RestoreRig3D(entity, before))
-        }
+        SceneOp::SetRig3D { entity_bits, value } => set_rig_3d(world, *entity_bits, value.as_deref(), RigWrite::Authoring),
         SceneOp::SetSkinnedMesh3D { entity_bits, binding } => {
             let entity = entity_from_bits(*entity_bits)?;
             let mut skin = world.get_mut::<me_render::SkinnedMesh3D>(entity).ok_or(TxError::MissingSkinnedMesh3D(*entity_bits))?;

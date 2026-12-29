@@ -17,7 +17,7 @@ use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
 mod rig;
 mod sync;
 
-pub use rig::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
+pub use rig::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
 pub(crate) use rig::validate_rig_bindings_for_skin_3d;
 
 pub const UNRESOLVED_MESH: u32 = u32::MAX;
@@ -568,9 +568,13 @@ fn build_animator(skin: &CookedSkin, binding: &SkinnedMesh3D, missing: bool, con
     for clip in &skin.clips {
         animator.add_clip(convert_clip(clip, clip_name(clip), binding.looping));
     }
+    configure_animator(&mut animator, binding, missing, controller);
+    animator
+}
+
+fn configure_animator(animator: &mut AnimatorStateMachine, binding: &SkinnedMesh3D, missing: bool, controller: Option<&mut AnimatorController>) {
     animator.configure_playback(&binding.clip_name, binding.playing && binding.enabled && !missing, binding.looping, binding.speed, binding.initial_time);
     if !missing && let Some(controller) = controller { animator.bind_controller(controller, binding.initial_time); }
-    animator
 }
 
 fn convert_clip(clip: &CookedAnimClip, name: String, looping: bool) -> AnimationClip {

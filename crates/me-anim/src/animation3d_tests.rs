@@ -13,6 +13,111 @@ fn translations(index: usize, end: Vec3) -> JointTrack {
 fn vector_near(actual: Vec3, expected: Vec3) { assert!(actual.abs_diff_eq(expected, 1e-5), "{actual:?} != {expected:?}"); }
 
 #[test]
+fn authored_rig_preview_matches_fixed_playback_across_an_automatic_transition() {
+    let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO), joint("tip", Some(0), Vec3::Y)] };
+    let mut animator = AnimatorStateMachine::new("Source");
+    for (name, translation, rotation) in [("Source", Vec3::X, Quat::from_rotation_z(FRAC_PI_2)), ("Target", Vec3::Y, Quat::from_rotation_x(FRAC_PI_2))] {
+        animator.add_clip(AnimationClip { name: name.into(), duration: 1.0, looping: false, tracks: vec![
+            JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation, rotation, ..Default::default() }]),
+            translations(1, translation * 2.0),
+        ] });
+    }
+    let mut controller = AnimatorController::default_locomotion();
+    controller.states[0].motion = "Source".into();
+    controller.states[1].motion = "Target".into();
+    controller.transitions.truncate(1);
+    controller.transitions[0].condition = None;
+    controller.transitions[0].has_exit_time = true;
+    controller.transitions[0].exit_time = 0.25;
+    controller.transitions[0].duration = 0.25;
+    let mut layer = AnimationLayer3D::new("Source", AvatarMask::from_subtrees(&skeleton, &[1]));
+    layer.weight = 0.5;
+    layer.speed = -1.0;
+    layer.looping = Some(true);
+    let layers = AnimationLayers3D { layers: vec![layer] };
+    let rig = || AuthoredRigPlayback3D { layers: layers.clone(), root_motion: Some(RootMotion3D::new(0)), two_bone_ik: None };
+    animator.configure_playback("Source", true, false, 1.0, 0.0);
+    animator.bind_controller(&mut controller, 0.0);
+
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    let fixed_dt = app.world.resource::<Time>().fixed_step_seconds();
+    let owner = LocalTransform::from_trs(Vec3::new(1.0, 2.0, 3.0), Quat::from_rotation_y(0.3), Vec3::new(2.0, 1.0, 3.0));
+    let entity = app.world.spawn((SkinPlayback3D, skeleton.clone(), animator.clone(), SkinMatrices::default(), controller.clone(), rig(), owner)).id();
+    let rigid = app.world.spawn((SkinPlayback3D, skeleton.clone(), animator.clone(), SkinMatrices::default(), controller.clone(), rig(), LocalTransform::IDENTITY)).id();
+    let mut elapsed_steps = 0;
+    for (steps, elapsed, state, blending) in [(14, 14.0_f32 / 60.0, "Idle", false), (22, 0.375, "Walk", true), (45, 0.75, "Walk", false)] {
+        for _ in elapsed_steps..steps { app.tick_fixed_once(); }
+        elapsed_steps = steps;
+        let mut preview = animator.clone();
+        let mut preview_controller = controller.clone();
+        let mut preview_rig = rig();
+        let mut preview_skin = SkinMatrices::default();
+        let mut preview_owner = owner;
+        let delta = preview.sample_authored_rig_preview(&skeleton, &mut preview_skin, &mut preview_rig, elapsed, Some(&mut preview_controller), fixed_dt, Some(&mut preview_owner)).unwrap();
+        let running_controller = app.world.get::<AnimatorController>(entity).unwrap();
+        let running_animator = app.world.get::<AnimatorStateMachine>(entity).unwrap();
+        let running_skin = app.world.get::<SkinMatrices>(entity).unwrap();
+        let running_rig = app.world.get::<AuthoredRigPlayback3D>(entity).unwrap();
+        let transform = app.world.get::<LocalTransform>(rigid).unwrap();
+        assert_eq!(preview_controller.current_state, state);
+        assert_eq!(&preview_controller, running_controller);
+        assert_eq!(&preview_owner, app.world.get::<LocalTransform>(entity).unwrap());
+        assert_eq!(preview.current_time, running_animator.current_time);
+        assert_eq!(preview.is_blending(), blending);
+        assert_eq!(preview_rig.layers.layers[0].time(), running_rig.layers.layers[0].time());
+        assert_eq!(preview_skin.model_space.len(), running_skin.model_space.len());
+        for (actual, expected) in preview_skin.model_space.iter().zip(&running_skin.model_space) {
+            assert!(actual.abs_diff_eq(*expected, 1e-5));
+        }
+        vector_near(delta.translation, transform.translation_vec());
+        vector_near(delta.rotation * Vec3::X, transform.rotation_quat() * Vec3::X);
+        vector_near(delta.rotation * Vec3::Y, transform.rotation_quat() * Vec3::Y);
+    }
+
+    let mut preview_skin = SkinMatrices::default();
+    let mut preview_rig = rig();
+    let mut preview_owner = owner;
+    let start = controller.clone();
+    assert!(animator.sample_authored_rig_preview(&skeleton, &mut preview_skin, &mut preview_rig, 1024.125, Some(&mut controller), 0.125, Some(&mut preview_owner)).is_none());
+    assert_eq!(controller, start);
+    assert_eq!(preview_owner, owner);
+    assert_eq!(animator.current_time, 0.0);
+    assert_eq!(preview_rig.layers.layers[0].time(), 0.0);
+    assert!(preview_skin.model_space.is_empty());
+}
+
+#[test]
+fn authored_rig_preview_matches_scaled_fixed_playback_without_a_controller() {
+    let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO)] };
+    let mut animator = AnimatorStateMachine::new("Turn");
+    animator.add_clip(AnimationClip { name: "Turn".into(), duration: 1.0, looping: true, tracks: vec![
+        JointTrack::from_poses(0, vec![0.0, 1.0], vec![JointPose::default(), JointPose { translation: Vec3::X, rotation: Quat::from_rotation_z(FRAC_PI_2), ..Default::default() }]),
+    ] });
+    animator.configure_playback("Turn", true, true, -1.0, 1.0);
+    let rig = || AuthoredRigPlayback3D { root_motion: Some(RootMotion3D::new(0)), ..Default::default() };
+    let owner = LocalTransform::from_trs(Vec3::ZERO, Quat::from_rotation_y(0.3), Vec3::new(2.0, 1.0, 3.0));
+    let mut app = App::new();
+    app.add_plugin(AnimPlugin);
+    app.world.resource_mut::<Time>().fixed_dt = 0.125;
+    let entity = app.world.spawn((SkinPlayback3D, skeleton.clone(), animator.clone(), SkinMatrices::default(), rig(), owner)).id();
+    for _ in 0..6 { app.tick_fixed_once(); }
+
+    let mut preview_skin = SkinMatrices::default();
+    let mut preview_rig = rig();
+    let mut preview_owner = owner;
+    assert!(animator.sample_authored_rig_preview(&skeleton, &mut preview_skin, &mut preview_rig, 1024.125, None, 0.125, Some(&mut preview_owner)).is_none());
+    assert_eq!(preview_owner, owner);
+    assert_eq!(animator.current_time, 1.0);
+    let delta = animator.sample_authored_rig_preview(&skeleton, &mut preview_skin, &mut preview_rig, 0.75, None, 0.125, Some(&mut preview_owner)).unwrap();
+    assert_eq!(&preview_owner, app.world.get::<LocalTransform>(entity).unwrap());
+    assert_eq!(animator.current_time, app.world.get::<AnimatorStateMachine>(entity).unwrap().current_time);
+    let mut combined = owner;
+    delta.apply(&mut combined);
+    assert!(!combined.translation_vec().abs_diff_eq(preview_owner.translation_vec(), 1e-5));
+}
+
+#[test]
 fn animation3d_layers_mask_subtrees_blend_in_order_and_keep_unkeyed_channels() {
     let skeleton = Skeleton { joints: vec![joint("root", None, Vec3::ZERO), joint("torso", Some(0), Vec3::Y), joint("arm", Some(1), Vec3::X), joint("leg", Some(0), -Vec3::Y)] };
     let upper = AvatarMask::from_subtrees(&skeleton, &[1, 100]);

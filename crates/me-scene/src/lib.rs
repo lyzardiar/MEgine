@@ -77,7 +77,7 @@ pub use prefab_instance::{
 pub mod rig_3d;
 pub mod skinning_3d;
 pub use rig_3d::{RIG_LAYERS_FIELD, RIG_ROOT_MOTION_FIELD, RIG_TWO_BONE_IK_FIELD, RigAvatarMask3D, RigEditError3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, SerializedRig3D, validate_rig_edit_3d};
-pub use skinning_3d::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewError3D, SerializedSkinnedMesh3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
+pub use skinning_3d::{RigBindingDiagnostic3D, RigChoices3D, RigClipChoice3D, RigJointChoice3D, RigPreview3D, RigPreviewCache3D, RigPreviewError3D, SerializedSkinnedMesh3D, preview_rig_3d, rig_choices_3d, validate_rig_bindings_3d};
 mod hierarchy;
 mod joint_bindings;
 mod prefab_particle_fields;

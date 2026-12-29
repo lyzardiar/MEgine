@@ -57,11 +57,11 @@ fn rig_3d_unloaded_bindings_round_trip_through_scene_and_play_snapshots() {
         let reopened = crate::format::decode_scene_ron(&ron).unwrap();
         assert_eq!(reopened.entities[0].rig_3d.as_ref(), Some(&rig));
     }
-    world.get_mut::<LocalTransform>(entity).unwrap().translation = Vec3::X;
+    world.get_mut::<LocalTransform>(entity).unwrap().translation = Vec3::X.to_array();
     let entities = play.restore(&mut world);
     let restored = entities[&play_scene.entities[0].stable_id];
     assert_eq!(world.get::<SerializedRig3D>(restored), Some(&rig));
-    assert_eq!(world.get::<LocalTransform>(restored).unwrap().translation, Vec3::ZERO);
+    assert_eq!(world.get::<LocalTransform>(restored).unwrap().translation, Vec3::ZERO.to_array());
 }
 
 #[test]
@@ -97,6 +97,43 @@ fn rig_3d_transactions_reject_invalid_edits_and_rebind_history() {
     assert!(world.get::<SerializedRig3D>(restored).is_none());
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<SerializedRig3D>(restored), Some(&rig));
+}
+
+#[cfg(feature = "gltf-import")]
+#[test]
+fn rig_3d_redo_restores_authored_layer_after_model_loses_clip() {
+    use crate::skinning_3d::{skinning_issues, stage_gltf_import, sync_skinning_3d};
+    use me_asset::{ModelSource, gltf_skin::cook_gltf_model};
+    use std::{path::Path, sync::Arc};
+
+    let project = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let source = ModelSource::from_file(&project, &project.join("assets/gpu-skinning-3d/Models/TwoJointBar.glb")).unwrap();
+    let mut cooked = Arc::new(cook_gltf_model(&source.path, 0).unwrap());
+    let mut world = World::new();
+    let entity = world.spawn((LocalTransform::IDENTITY, SkinnedMesh3D {
+        model_guid: source.guid, model_path: source.relative.clone(), clip_name: "Rest".into(), ..Default::default()
+    })).id();
+    stage_gltf_import(&mut world, &project, &source, 0, cooked.clone());
+    assert!(sync_skinning_3d(&mut world, &project, None));
+
+    let rig = SerializedRig3D { layers: vec![RigLayer3D { clip_key: "animation#1".into(), ..Default::default() }], ..Default::default() };
+    let edit = batch(vec![set(entity, Some(rig.clone()))]);
+    let mut log = TransactionLog::default();
+    log.apply(&mut world, edit.clone()).unwrap();
+    log.undo(&mut world).unwrap();
+    assert!(world.get::<SerializedRig3D>(entity).is_none());
+
+    Arc::make_mut(&mut cooked).skin.as_mut().unwrap().as_mut().unwrap().clips.retain(|clip| clip.source_animation_index != 1);
+    stage_gltf_import(&mut world, &project, &source, 0, cooked);
+    assert!(sync_skinning_3d(&mut world, &project, None));
+    assert!(!log.dry_run(&world, &edit).valid);
+    assert!(matches!(log.apply(&mut world, edit), Err(TxError::Rig3D(RigEditError3D::InvalidBinding(message))) if message.contains("animation#1")));
+    assert!(world.get::<SerializedRig3D>(entity).is_none());
+
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<SerializedRig3D>(entity), Some(&rig));
+    assert!(sync_skinning_3d(&mut world, &project, None));
+    assert!(skinning_issues(&world, entity).iter().any(|issue| !issue.fatal && issue.code == "RigBinding:rig_3d.layers[0].clip_key" && issue.detail.contains("animation#1")));
 }
 
 #[cfg(feature = "ron-format")]
