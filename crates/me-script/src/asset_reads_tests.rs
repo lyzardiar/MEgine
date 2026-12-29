@@ -133,6 +133,103 @@ fn reload(app: &mut App) {
     app.tick_fixed_once();
 }
 
+fn fail_pending(app: &App, owners: impl IntoIterator<Item = Entity>) {
+    let host = app.world.non_send::<ScriptHost>();
+    for owner in owners { host.session.as_ref().unwrap().fail_pending_asset_reads_for_test(&host.vm, (owner, 1)); }
+}
+
+#[test]
+fn asset_reads_rotate_the_callback_budget_across_vm_domains() {
+    let project = Project::new();
+    project.write("head.js", r#"
+        function enqueue(ctx) {
+            ctx.assets.readText("assets/Data/value.txt", {
+                onComplete: fresh => { fresh.log.info("head"); enqueue(fresh); },
+            });
+        }
+        export default {
+            onCanvasClick(ctx) {
+                for (let index = 0; index < 8; index++) enqueue(ctx);
+            },
+            onUpdate(ctx) { ctx.log.info("update:head"); },
+        };
+    "#);
+    project.write("tail.js", "export default {};");
+    let mut app = app();
+    mount(&mut app, &[(TEXT, b"text")]);
+    let heads = [("first", 1), ("second", 2), ("third", 3), ("fourth", 4)].map(|(name, order)| spawn(&mut app.world, name, order, "head.js"));
+    let tail = spawn(&mut app.world, "tail", 5, "tail.js");
+    begin_play_session(&mut app.world, ScriptSessionOptions::editor(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    project.write("tail.js", r#"
+        export default {
+            onCanvasClick(ctx) {
+                ctx.assets.readText("assets/Data/value.txt", { onComplete: fresh => fresh.log.info("tail") });
+            },
+            onUpdate(ctx) { ctx.log.info("update:tail"); },
+        };
+    "#);
+    reload(&mut app);
+    let host = app.world.non_send::<ScriptHost>();
+    assert!(heads.iter().all(|&head| host.slot_status(head, 1).unwrap().generation == 0));
+    assert_eq!(host.slot_status(tail, 1).unwrap().generation, 1);
+    trace(&mut app.world);
+
+    for head in heads { call_canvas_entity_click(&mut app.world, head, 1); }
+    call_canvas_entity_click(&mut app.world, tail, 1);
+    // Inject completed errors so the budget and ordering assertions never depend on worker timing.
+    fail_pending(&app, heads.into_iter().chain([tail]));
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["head", "update:head", "head", "update:head", "head", "update:head", "head", "update:head", "update:tail"]);
+
+    fail_pending(&app, heads.into_iter().chain([tail]));
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["head", "update:head", "head", "update:head", "head", "update:head", "update:head", "tail", "update:tail"]);
+}
+
+#[test]
+fn asset_reads_rotation_is_safe_after_cancellation_and_an_empty_update() {
+    let project = Project::new();
+    project.write("read.js", r#"
+        export default {
+            onCanvasClick(ctx, count) {
+                if (count === 2) {
+                    if (!this.pending.cancel()) throw Error("pending cancellation");
+                    return;
+                }
+                this.pending = ctx.assets.readText("assets/Data/value.txt", {
+                    onComplete: fresh => fresh.log.info("result:" + count),
+                });
+            },
+        };
+    "#);
+    let mut app = app();
+    mount(&mut app, &[(TEXT, b"text")]);
+    let head = spawn(&mut app.world, "head", 1, "read.js");
+    let tail = spawn(&mut app.world, "tail", 2, "read.js");
+    begin_play_session(&mut app.world, ScriptSessionOptions::player(project.root(), None).with_adapter(TestAdapter)).unwrap();
+    app.tick(0.125);
+    assert!(trace(&mut app.world).is_empty());
+
+    call_canvas_entity_click(&mut app.world, tail, 1);
+    fail_pending(&app, [tail]);
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["result:1"]);
+
+    call_canvas_entity_click(&mut app.world, tail, 3);
+    call_canvas_entity_click(&mut app.world, tail, 2);
+    fail_pending(&app, [tail]);
+    app.tick(0.125);
+    assert!(trace(&mut app.world).is_empty());
+    app.world.despawn(tail);
+    app.tick(0.125);
+    assert!(trace(&mut app.world).is_empty());
+
+    call_canvas_entity_click(&mut app.world, head, 4);
+    fail_pending(&app, [head]);
+    app.tick(0.125);
+    assert_eq!(trace(&mut app.world), ["result:4"]);
+}
+
 #[test]
 fn successful_asset_read_reload_revokes_only_the_old_instance() {
     let project = Project::new();

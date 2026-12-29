@@ -1,7 +1,7 @@
 use crate::{
     PlatformScriptVm, ScriptPhysicsEventCursor3D, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
     host_api::ScriptTime,
-    asset_reads::COMPLETIONS_PER_UPDATE,
+    asset_reads::{COMPLETIONS_PER_UPDATE, CompletionPlan},
     mailbox::{Delivery, Mailbox},
     session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
     vm_runtime::{Behavior, Instance},
@@ -69,6 +69,7 @@ pub(crate) struct PlaySession {
     pub global_path: String,
     asset_sources: Option<crate::ScriptAssetSources>,
     asset_update: u64,
+    asset_cursor: Option<SlotKey>,
     slots: HashMap<SlotKey, TrackedSlot>,
     // Persistent behavior and instance handles in `slots` drop before their VMs.
     #[cfg(not(target_arch = "wasm32"))]
@@ -87,7 +88,7 @@ impl PlaySession {
         adapter.physics_events_3d(world, &mut physics_3d_cursor);
         Self {
             adapter, loader, global_path: "mengine:legacy".into(),
-            asset_sources: world.get_resource::<crate::ScriptAssetSources>().cloned(), asset_update: 0,
+            asset_sources: world.get_resource::<crate::ScriptAssetSources>().cloned(), asset_update: 0, asset_cursor: None,
             slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
             domains: HashMap::new(),
@@ -365,9 +366,19 @@ impl PlaySession {
                 mailbox.take_ready(|key| self.mail_enabled(key, &active))
             })
         } else { HashMap::new() };
-        let mut asset_budget = if deferred { COMPLETIONS_PER_UPDATE } else { 0 };
+        let mut asset_budget = if deferred && self.has_pending_reads(vm) { COMPLETIONS_PER_UPDATE } else { 0 };
+        // Reserve callback turns across VM domains while retaining the lifecycle order of each slot.
+        let mut asset_plan = if asset_budget > 0 {
+            let plan = CompletionPlan::new(&order, self.asset_cursor, |key, reserved| {
+                self.mail_enabled(key, &active) && self.asset_vm(vm, self.slots[&key].status.generation).script.host
+                    .asset_reads.borrow_mut().has_ready(key, self.asset_update, reserved)
+            });
+            self.asset_cursor = plan.last().or(self.asset_cursor);
+            plan
+        } else { CompletionPlan::default() };
         for &key in &order {
             if self.debugger_stopped(vm) { return; }
+            if asset_plan.remaining() != 0 { asset_plan.release(key); }
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
             let changed_start = self.start(world, vm, diagnostics, key);
             if changed_start {
@@ -390,7 +401,7 @@ impl PlaySession {
                 };
                 if changed { active = active_slots(world, &self.order); }
             }
-            while asset_budget > 0 && self.mail_enabled(key, &active) && !self.debugger_stopped(vm) {
+            while asset_budget > asset_plan.remaining() && self.mail_enabled(key, &active) && !self.debugger_stopped(vm) {
                 let generation = self.slots[&key].status.generation;
                 let completion = self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().take_ready(key, self.asset_update);
                 let Some(completion) = completion else { break; };
@@ -408,6 +419,18 @@ impl PlaySession {
 
     fn mail_enabled(&self, key: SlotKey, active: &HashSet<Entity>) -> bool {
         active.contains(&key.0) && self.slots.get(&key).is_some_and(|slot| slot.status.currently_enabled && slot.eligible())
+    }
+
+    fn has_pending_reads(&self, vm: &PlatformScriptVm) -> bool {
+        if vm.script.host.asset_reads.borrow().has_pending() { return true; }
+        #[cfg(not(target_arch = "wasm32"))]
+        if self.domains.values().any(|domain| domain.vm.script.host.asset_reads.borrow().has_pending()) { return true; }
+        false
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn fail_pending_asset_reads_for_test(&self, vm: &PlatformScriptVm, key: SlotKey) {
+        self.asset_vm(vm, self.slots[&key].status.generation).script.host.asset_reads.borrow_mut().fail_pending_for_test(key);
     }
 
     pub fn fixed_update(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics) {

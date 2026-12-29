@@ -10,6 +10,55 @@ const MAX_PENDING: usize = 64;
 const MAX_PENDING_PER_SLOT: usize = 8;
 pub(crate) const COMPLETIONS_PER_UPDATE: usize = 4;
 
+#[derive(Default)]
+pub(crate) struct CompletionPlan {
+    slots: [Option<SlotKey>; COMPLETIONS_PER_UPDATE],
+    remaining: usize,
+}
+
+impl CompletionPlan {
+    pub(crate) fn new(order: &[SlotKey], cursor: Option<SlotKey>, mut ready: impl FnMut(SlotKey, usize) -> bool) -> Self {
+        let start = cursor.and_then(|cursor| order.iter().position(|&key| key == cursor)).map_or(0, |index| index + 1);
+        let mut plan = Self::default();
+        for &key in order[start..].iter().chain(&order[..start]) {
+            if ready(key, 0) {
+                plan.push(key);
+                if plan.remaining == COMPLETIONS_PER_UPDATE { return plan; }
+            }
+        }
+        let first_round = plan.remaining;
+        loop {
+            let previous = plan.remaining;
+            for index in 0..first_round {
+                let key = plan.slots[index].unwrap();
+                let reserved = plan.slots[..plan.remaining].iter().filter(|&&slot| slot == Some(key)).count();
+                if ready(key, reserved) {
+                    plan.push(key);
+                    if plan.remaining == COMPLETIONS_PER_UPDATE { return plan; }
+                }
+            }
+            if plan.remaining == previous { return plan; }
+        }
+    }
+
+    fn push(&mut self, key: SlotKey) {
+        self.slots[self.remaining] = Some(key);
+        self.remaining += 1;
+    }
+
+    pub(crate) fn last(&self) -> Option<SlotKey> { self.slots.iter().rev().find_map(|slot| *slot) }
+    pub(crate) fn remaining(&self) -> usize { self.remaining }
+
+    pub(crate) fn release(&mut self, key: SlotKey) {
+        for slot in &mut self.slots {
+            if *slot == Some(key) {
+                *slot = None;
+                self.remaining -= 1;
+            }
+        }
+    }
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) type Callback = rquickjs::Persistent<rquickjs::Function<'static>>;
 #[cfg(target_arch = "wasm32")]
@@ -54,6 +103,7 @@ mod background {
     pub(super) struct Ticket {
         result: Receiver<ReadResult>,
         canceled: Arc<AtomicBool>,
+        ready: Option<ReadResult>,
     }
 
     impl Ticket {
@@ -71,16 +121,23 @@ mod background {
             let (output, result) = mpsc::sync_channel(1);
             let canceled = Arc::new(AtomicBool::new(false));
             worker.try_send(Job(read, output, canceled.clone())).ok()?;
-            Some(Self { result, canceled })
+            Some(Self { result, canceled, ready: None })
         }
 
-        pub(super) fn poll(&self) -> Option<ReadResult> {
+        fn receive(&self) -> Option<ReadResult> {
             match self.result.try_recv() {
                 Ok(result) => Some(result),
                 Err(TryRecvError::Disconnected) => Some(Err(ScriptAssetReadError::Unavailable)),
                 Err(TryRecvError::Empty) => None,
             }
         }
+
+        pub(super) fn is_ready(&mut self) -> bool {
+            if self.ready.is_none() { self.ready = self.receive(); }
+            self.ready.is_some()
+        }
+
+        pub(super) fn poll(&mut self) -> Option<ReadResult> { self.ready.take().or_else(|| self.receive()) }
     }
 
     impl Drop for Ticket {
@@ -115,6 +172,17 @@ impl Work {
             Self::Memory(read) => read.take().map(Read::read),
         }
     }
+
+    fn is_ready(&mut self) -> bool {
+        match self {
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Background(ticket) => ticket.is_ready(),
+            #[cfg(not(target_arch = "wasm32"))]
+            Self::Unavailable => true,
+            #[cfg(target_arch = "wasm32")]
+            Self::Memory(read) => read.is_some(),
+        }
+    }
 }
 
 struct Pending {
@@ -132,9 +200,21 @@ pub(crate) struct Queue {
 }
 
 impl Queue {
+    pub(crate) fn has_pending(&self) -> bool { !self.pending.is_empty() }
+
     pub(crate) fn revoke(&mut self, key: SlotKey) {
         self.pending.retain(|_, request| request.key != key);
         self.reservations.retain(|_, reserved| *reserved != key);
+    }
+
+    pub(crate) fn has_ready(&mut self, key: SlotKey, update: u64, reserved: usize) -> bool {
+        self.pending.values_mut().filter(|request| request.key == key && request.created < update)
+            .filter_map(|request| request.work.is_ready().then_some(())).nth(reserved).is_some()
+    }
+
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pub(crate) fn fail_pending_for_test(&mut self, key: SlotKey) {
+        for request in self.pending.values_mut().filter(|request| request.key == key) { request.work = Work::Unavailable; }
     }
 
     pub(crate) fn take_ready(&mut self, key: SlotKey, update: u64) -> Option<Completion> {
