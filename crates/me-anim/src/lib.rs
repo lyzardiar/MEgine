@@ -18,6 +18,7 @@ pub use anim2d::{
 };
 pub use clip::{upsert_key, AnimationClip, AnimatorStateMachine, CurveInterpMode, JointChannel, JointTrack, SkinBindPose3D, SkinPlayback3D, TimelinePlayer};
 pub use clip::{AnimationLayer3D, AnimationLayers3D, AuthoredRigPlayback3D, AvatarMask, RootMotion3D, RootMotionDelta};
+pub use clip::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use controller::{
     AnimatorController, AnimatorParam, AnimatorParamValue, AnimatorStateNode, AnimatorTransition,
     ANIMATION_TICKS_3D, AnimationEvent3D, BlendTree3D, ConditionOp, ParamCondition,
@@ -100,7 +101,9 @@ impl Plugin for AnimPlugin {
     }
 
     fn build(&self, app: &mut App) {
-        app.add_systems(Stage::FixedUpdate, clip::update_skin_playback_system);
+        use me_ecs::bevy_ecs::schedule::IntoScheduleConfigs;
+        app.world.init_resource::<SkinAnimationEvents3D>();
+        app.add_systems(Stage::FixedUpdate, clip::update_skin_playback_system.in_set(SkinPlaybackSet3D));
         app.add_systems(
             Stage::Animation,
             (
@@ -117,6 +120,12 @@ mod animation3d_tests;
 
 #[cfg(test)]
 mod skin_playback_tests;
+
+#[cfg(test)]
+mod skin_blend_tests;
+
+#[cfg(test)]
+mod skin_event_tests;
 
 #[cfg(test)]
 mod tests {

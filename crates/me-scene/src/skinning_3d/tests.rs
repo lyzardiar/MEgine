@@ -239,6 +239,39 @@ fn skinning_3d_preflight_and_editor_diagnostics_follow_fault_policy() {
 }
 
 #[test]
+fn skinning_3d_reports_unresolved_children_and_only_uses_motion_as_fallback() {
+    use me_anim::{AnimatorParam, AnimatorParamValue, BlendTree3D, controller::{BlendTree1D, BlendTreeChild1D}};
+    let fixture = Fixture::new();
+    let model = fixture.model("Motion", 1.0);
+    let mut world = World::new();
+    let mut graph = AnimatorController::idle();
+    graph.parameters.push(AnimatorParam { name: "Speed".into(), value: AnimatorParamValue::Float(0.0) });
+    graph.states[0].duration = 2.0;
+    graph.states[0].motion = "Unused".into();
+    graph.states[0].blend_tree_3d = Some(Box::new(BlendTree3D::Linear(BlendTree1D { parameter: "Speed".into(), children: vec![
+        BlendTreeChild1D { threshold: 0.0, clip: "Move".into() }, BlendTreeChild1D { threshold: 1.0, clip: "Move".into() },
+    ] })));
+    let entity = world.spawn((LocalTransform::IDENTITY, binding(&model, 0.5), graph.clone())).id();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert!(skinning_issues(&world, entity).iter().all(|issue| issue.code != "ClipMissing"));
+    assert_eq!(pose(&world, entity), 0.25);
+    let state = &mut graph.states[0];
+    state.motion = "Move".into();
+    let Some(BlendTree3D::Linear(tree)) = state.blend_tree_3d.as_deref_mut() else { unreachable!() };
+    tree.children[1].clip = "Absent".into();
+    let op = SceneOp::SetAnimatorController { entity_bits: entity.to_bits(), controller: Some(Box::new((&graph).into())) };
+    let mut log = TransactionLog::default();
+    log.apply(&mut world, TransactionBatch { label: "Change child".into(), ops: vec![op] }).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert_eq!(pose(&world, entity), 0.5);
+    assert!(skinning_issues(&world, entity).iter().any(|issue| issue.code == "ClipMissing" && issue.detail.contains("Absent")));
+    log.undo(&mut world).unwrap();
+    assert!(sync_skinning_3d(&mut world, &fixture.0, None));
+    assert_eq!(pose(&world, entity), 0.25);
+    assert!(skinning_issues(&world, entity).iter().all(|issue| issue.code != "ClipMissing"));
+}
+
+#[test]
 fn skinning_3d_replacing_an_existing_controller_resamples_on_undo_redo() {
     let fixture = Fixture::new();
     let model = fixture.model("Arm", 1.0);

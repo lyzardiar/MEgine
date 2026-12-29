@@ -191,6 +191,8 @@ impl Plugin for ScenePlugin {
 
     fn build(&self, app: &mut App) {
         app.add_plugin(NavigationPlugin3D);
+        #[cfg(all(feature = "script", feature = "animation"))]
+        skinning_3d::events::install(app);
         app.world.register_component::<UiDragSource>();
         app.world.register_component::<UiDropZone>();
         app.world.register_component::<me_render::CameraFollow2D>();

@@ -14,6 +14,8 @@ use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::Arc};
 
+#[cfg(all(feature = "script", feature = "animation"))]
+pub(crate) mod events;
 mod rig;
 mod sync;
 
@@ -413,13 +415,8 @@ impl Assets {
                             Some(Ok(_)) if invalid_controller.is_some() => {}
                             Some(Ok(skin)) => {
                                 let mut live = world.get_mut::<AnimatorController>(entity);
-                                let motion = live.as_deref().map_or(binding.clip_name.as_str(), |ctrl| {
-                                    ctrl.states.iter().find(|state| state.name == ctrl.current_state).or_else(|| ctrl.states.iter().find(|state| state.name == ctrl.default_state))
-                                        .map_or("", |state| state.motion.as_str())
-                                });
-                                let missing = !motion.is_empty() && !skin.clips.iter().any(|clip| clip.name == motion);
-                                if missing { assembly.issue(stable_id, "ClipMissing", format!("missing Clip '{motion}'; using bind pose"), false); }
-                                runtime = Some(assemble_instance(skin, &binding, missing && !controller_bound, live.as_deref_mut()));
+                                let missing = assembly.check_clips(stable_id, skin, live.as_deref());
+                                runtime = Some(assemble_instance(skin, &binding, missing, live.as_deref_mut()));
                             }
                             Some(Err(error)) => assembly.issue(stable_id, format!("{:?}", error.code), error.to_string(), true),
                             None => assembly.issue(stable_id, "InvalidSkeleton", "model has no matching skin", true),
@@ -512,6 +509,29 @@ impl Assets {
 }
 
 impl Assembly {
+    /// Only an unbound missing clip locks the instance to bind pose. A graph can transition out.
+    fn check_clips(&mut self, stable_id: u64, skin: &CookedSkin, controller: Option<&AnimatorController>) -> bool {
+        let missing = |name: &str| !name.is_empty() && !skin.clips.iter().any(|clip| clip.name == name);
+        let Some(graph) = controller else {
+            if !missing(&self.binding.clip_name) { return false; }
+            self.issue(stable_id, "ClipMissing", format!("missing Clip '{}'; using bind pose", self.binding.clip_name), false);
+            return true;
+        };
+        let active = graph.states.iter().find(|state| state.name == graph.current_state).or_else(|| graph.states.iter().find(|state| state.name == graph.default_state));
+        for state in &graph.states {
+            if let Some(tree) = &state.blend_tree_3d {
+                let mut incomplete = false;
+                for clip in tree.clips().filter(|clip| missing(clip)) {
+                    incomplete = true;
+                    self.issue(stable_id, "ClipMissing", format!("state '{}' missing blend clip '{clip}'; using Motion fallback", state.name), false);
+                }
+                if !incomplete { continue; }
+            } else if active.is_none_or(|current| current.name != state.name) { continue; }
+            if missing(&state.motion) { self.issue(stable_id, "ClipMissing", format!("missing Clip '{}'; using bind pose", state.motion), false); }
+        }
+        false
+    }
+
     fn issue(&mut self, stable_id: u64, code: impl Into<String>, detail: impl Into<String>, fatal: bool) {
         self.issues.push(SkinningIssue { stable_id, model_guid: self.binding.model_guid, path: self.binding.model_path.clone(), code: code.into(), detail: detail.into(), fatal });
     }

@@ -8,9 +8,12 @@ use std::collections::HashMap;
 
 mod avatar_mask;
 mod root_motion;
+mod skin_blend;
+mod skin_events;
 mod skin_playback;
 pub use avatar_mask::{AnimationLayer3D, AnimationLayers3D, AvatarMask};
 pub use root_motion::{RootMotion3D, RootMotionDelta};
+pub use skin_events::{SkinAnimationEvents3D, SkinEvent3D, SkinPlaybackSet3D};
 pub use skin_playback::{AuthoredRigPlayback3D, SkinBindPose3D, SkinPlayback3D};
 pub(crate) use skin_playback::{publish_root_motion, update_skin_playback_system};
 
@@ -160,6 +163,7 @@ impl AnimationClip {
 #[derive(Clone, Debug)]
 struct ActiveCrossFade {
     from_state: String,
+    from_blend: Option<Box<skin_blend::SkinBlend>>,
     from_clock: skin_playback::ClipClock,
     from_speed: f32,
     elapsed: f64,
@@ -201,6 +205,7 @@ impl AnimatorStateMachine {
         if fade_duration > 1e-4 && self.clips.contains_key(&self.current_state) {
             self.fade = Some(ActiveCrossFade {
                 from_state: self.current_state.clone(),
+                from_blend: self.skin.blend.take(),
                 from_clock: skin_playback::ClipClock::at(f64::from(self.current_time)),
                 from_speed: 1.0,
                 elapsed: 0.0,
@@ -210,6 +215,7 @@ impl AnimatorStateMachine {
             self.fade = None;
         }
         self.current_state = target;
+        self.skin.blend = None;
         self.current_time = 0.0;
     }
 
@@ -231,7 +237,9 @@ impl AnimatorStateMachine {
         self.sampled_poses.clear();
         self.sampled_poses.extend(rest.clone().take(joint_count));
         self.sampled_poses.resize(joint_count, JointPose::default());
-        if let Some(clip) = self.clips.get(&self.current_state) {
+        if let Some(blend) = &self.skin.blend {
+            blend.sample(&self.clips, f64::from(self.current_time), rest.clone(), &mut self.sampled_poses, &mut self.layer_scratch);
+        } else if let Some(clip) = self.clips.get(&self.current_state) {
             sample(clip, self.current_time, &mut self.sampled_poses);
         }
 
@@ -239,9 +247,11 @@ impl AnimatorStateMachine {
         let Some(fade) = &self.fade else { return; };
         let weight = (fade.elapsed / f64::from(fade.duration)).clamp(0.0, 1.0) as f32;
         self.blend_scratch.clear();
-        self.blend_scratch.extend(rest.take(joint_count));
+        self.blend_scratch.extend(rest.clone().take(joint_count));
         self.blend_scratch.resize(joint_count, JointPose::default());
-        if let Some(from_clip) = self.clips.get(&fade.from_state) {
+        if let Some(blend) = &fade.from_blend {
+            blend.sample(&self.clips, fade.from_clock.seconds(), rest, &mut self.blend_scratch, &mut self.layer_scratch);
+        } else if let Some(from_clip) = self.clips.get(&fade.from_state) {
             sample(from_clip, fade.from_clock.seconds() as f32, &mut self.blend_scratch);
         }
         for (pose, from) in self.sampled_poses.iter_mut().zip(&self.blend_scratch) {

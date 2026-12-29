@@ -223,6 +223,12 @@ impl App {
         self
     }
 
+    /// Declare ordering across plugins without depending on their concrete systems.
+    pub fn configure_sets<M>(&mut self, stage: Stage, sets: impl IntoScheduleConfigs<bevy_ecs::schedule::InternedSystemSet, M>) -> &mut Self {
+        self.schedules[Self::stage_index(stage)].configure_sets(sets);
+        self
+    }
+
     pub fn insert_resource<R: Resource>(&mut self, resource: R) -> &mut Self {
         self.world.insert_resource(resource);
         self
