@@ -1,6 +1,6 @@
 //! Exclusive CPU timings for an opt-in render on the current thread.
 
-use me_gpu::wgpu::{CommandEncoder, Device, PollType, Queue, SubmissionIndex};
+use me_gpu::wgpu::{CommandEncoder, Device, PollType, Queue, SubmissionIndex, TextureView};
 #[cfg(not(target_arch = "wasm32"))]
 use me_gpu::wgpu::wgc::{finish_trace, readback_trace::readback_trace_time_ns};
 #[cfg(not(target_arch = "wasm32"))]
@@ -29,6 +29,8 @@ pub enum Phase {
     UrpQueueSubmit,
     Render2dEncoderFinish,
     Render2dQueueSubmit,
+    CombinedEncoderFinish,
+    CombinedQueueSubmit,
 }
 
 const PHASES: [(Phase, &str); 11] = [
@@ -45,7 +47,7 @@ const PHASES: [(Phase, &str); 11] = [
     (Phase::ProfilerFinish, "profiler_finish_ms"),
 ];
 
-const DETAIL_PHASES: [(Phase, Phase, &str); 9] = [
+const DETAIL_PHASES: [(Phase, Phase, &str); 11] = [
     (Phase::PresentationAssetSync, Phase::PresentationPrepare, "presentation_asset_sync_ms"),
     (Phase::PresentationParticles, Phase::PresentationPrepare, "presentation_particles_ms"),
     (Phase::PresentationRenderTextures, Phase::PresentationPrepare, "presentation_render_textures_ms"),
@@ -55,17 +57,23 @@ const DETAIL_PHASES: [(Phase, Phase, &str); 9] = [
     (Phase::UrpQueueSubmit, Phase::QueueSubmit, "urp_queue_submit_ms"),
     (Phase::Render2dEncoderFinish, Phase::EncoderFinish, "render_2d_encoder_finish_ms"),
     (Phase::Render2dQueueSubmit, Phase::QueueSubmit, "render_2d_queue_submit_ms"),
+    (Phase::CombinedEncoderFinish, Phase::EncoderFinish, "combined_encoder_finish_ms"),
+    (Phase::CombinedQueueSubmit, Phase::QueueSubmit, "combined_queue_submit_ms"),
 ];
 
 #[derive(Clone, Default)]
 pub struct Timings {
     durations: [Duration; PHASES.len() + DETAIL_PHASES.len()],
     pub render_submissions: u32,
+    pub combined_submissions: u32,
     pub urp_forward_pso_creations: u32,
     pub urp_transient_texture_allocations: u64,
     pub urp_finish_start_ns: Option<u64>,
     pub urp_finish_end_ns: Option<u64>,
     pub urp_finish_calls: u32,
+    pub combined_finish_start_ns: Option<u64>,
+    pub combined_finish_end_ns: Option<u64>,
+    pub combined_finish_calls: u32,
     pub urp_pre_poll_time: Duration,
     pub urp_pre_poll_calls: u32,
     pub urp_pre_poll_errors: u32,
@@ -83,6 +91,7 @@ pub struct Timings {
 pub struct FinishTrace {
     pub urp: Option<FinishSubmission>,
     pub render_2d: Option<FinishSubmission>,
+    pub combined: Option<FinishSubmission>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -104,7 +113,11 @@ impl FinishSubmission {
 #[cfg(not(target_arch = "wasm32"))]
 impl FinishTrace {
     fn record(&mut self, submission: Submission, start_ns: u64, end_ns: u64, capture: finish_trace::Capture) {
-        let entry = match submission { Submission::Urp => &mut self.urp, Submission::Render2d => &mut self.render_2d };
+        let entry = match submission {
+            Submission::Urp => &mut self.urp,
+            Submission::Render2d => &mut self.render_2d,
+            Submission::Combined => &mut self.combined,
+        };
         let totals = finish_trace::Totals { calls: 1, wall_ns: end_ns - start_ns, thread_cycles: capture.thread_cycles };
         if let Some(entry) = entry {
             entry.end_ns = end_ns;
@@ -121,6 +134,18 @@ impl Timings {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn forward_pso_create_time(&self) -> Duration { self.durations[Phase::UrpForwardPsoCreate as usize] }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    fn record_finish_bounds(&mut self, submission: &Submission, start_ns: u64, end_ns: u64) {
+        let (start, end, calls) = match submission {
+            Submission::Urp => (&mut self.urp_finish_start_ns, &mut self.urp_finish_end_ns, &mut self.urp_finish_calls),
+            Submission::Combined => (&mut self.combined_finish_start_ns, &mut self.combined_finish_end_ns, &mut self.combined_finish_calls),
+            Submission::Render2d => return,
+        };
+        start.get_or_insert(start_ns);
+        *end = Some(end_ns);
+        *calls += 1;
+    }
+
     /// Report the original exclusive phases and their included detail timings.
     pub fn phases(&self) -> impl Iterator<Item = (&'static str, Duration)> + '_ {
         PHASES.into_iter().map(|(phase, name)| {
@@ -133,6 +158,7 @@ impl Timings {
 
 #[derive(Clone, Copy, Default)]
 pub struct CaptureOptions {
+    /// Record host finish bounds for the URP or combined submission.
     pub trace_urp_finish: bool,
     #[cfg(not(target_arch = "wasm32"))]
     pub trace_finish: Option<FinishTraceMode>,
@@ -148,6 +174,7 @@ struct Active {
     timings: Timings,
     last_submission: Option<SubmissionIndex>,
     options: CaptureOptions,
+    hud_target: Option<TextureView>,
 }
 
 impl Active {
@@ -168,17 +195,23 @@ pub fn capture<T>(render: impl FnOnce() -> T) -> (T, Timings) {
     (result, timings)
 }
 
-/// Return the last 2D or URP submission for single-queue offscreen pacing, without an extra submit.
+/// Return the last render submission for single-queue offscreen pacing, without an extra submit.
 pub fn capture_with_submission<T>(render: impl FnOnce() -> T) -> (T, Timings, Option<SubmissionIndex>) {
     capture_with_options(CaptureOptions::default(), render)
 }
 
 pub fn capture_with_options<T>(options: CaptureOptions, render: impl FnOnce() -> T) -> (T, Timings, Option<SubmissionIndex>) {
+    capture_with_hud_target(options, None, render)
+}
+
+/// Allow a combined scene and HUD submission on a standalone offscreen target that is not sampled during the render.
+pub fn capture_with_hud_target<T>(options: CaptureOptions, target: Option<&TextureView>, render: impl FnOnce() -> T) -> (T, Timings, Option<SubmissionIndex>) {
     struct Restore(Option<Active>);
     impl Drop for Restore {
         fn drop(&mut self) { ACTIVE.with(|slot| { slot.replace(self.0.take()); }); }
     }
-    let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(Active { phase: Phase::Other, since: Instant::now(), timings: Timings::default(), last_submission: None, options }))));
+    let active = Active { phase: Phase::Other, since: Instant::now(), timings: Timings::default(), last_submission: None, options, hud_target: target.cloned() };
+    let _restore = Restore(ACTIVE.with(|slot| slot.replace(Some(active))));
     let result = render();
     let (timings, last_submission) = ACTIVE.with_borrow_mut(|slot| {
         let active = slot.as_mut().expect("render CPU capture is active");
@@ -186,6 +219,10 @@ pub fn capture_with_options<T>(options: CaptureOptions, render: impl FnOnce() ->
         (std::mem::take(&mut active.timings), active.last_submission.take())
     });
     (result, timings, last_submission)
+}
+
+pub(crate) fn combine_hud_on(target: &TextureView) -> bool {
+    ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.timings.render_submissions == 0 && active.hud_target.as_ref() == Some(target)))
 }
 
 pub struct Scope(Option<Phase>, PhantomData<*const ()>);
@@ -213,6 +250,10 @@ impl Phase {
             active.switch(self, Instant::now());
             match self {
                 Phase::QueueSubmit | Phase::UrpQueueSubmit | Phase::Render2dQueueSubmit => active.timings.render_submissions += 1,
+                Phase::CombinedQueueSubmit => {
+                    active.timings.render_submissions += 1;
+                    active.timings.combined_submissions += 1;
+                }
                 Phase::UrpForwardPsoCreate => active.timings.urp_forward_pso_creations += 1,
                 _ => {}
             }
@@ -266,7 +307,7 @@ pub(crate) fn record_forward_prewarm_failure() {
     });
 }
 
-pub(crate) enum Submission { Urp, Render2d }
+pub(crate) enum Submission { Urp, Render2d, Combined }
 
 pub(crate) fn poll_before_urp_encode(device: &Device) {
     if !ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.options.poll_before_urp_encode)) { return; }
@@ -286,6 +327,7 @@ pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submiss
     let (finish, submit) = match submission {
         Submission::Urp => (Phase::UrpEncoderFinish, Phase::UrpQueueSubmit),
         Submission::Render2d => (Phase::Render2dEncoderFinish, Phase::Render2dQueueSubmit),
+        Submission::Combined => (Phase::CombinedEncoderFinish, Phase::CombinedQueueSubmit),
     };
     let finish = finish.enter();
     #[cfg(not(target_arch = "wasm32"))]
@@ -305,8 +347,8 @@ pub(crate) fn submit(queue: &Queue, encoder: CommandEncoder, submission: Submiss
 #[cfg(not(target_arch = "wasm32"))]
 fn finish_encoder(encoder: CommandEncoder, submission: Submission) -> me_gpu::wgpu::CommandBuffer {
     let options = ACTIVE.with_borrow(|slot| slot.as_ref().map(|active| active.options).unwrap_or_default());
-    let trace_urp = matches!(submission, Submission::Urp) && options.trace_urp_finish;
-    if !trace_urp && options.trace_finish.is_none() { return encoder.finish(); }
+    let trace_bounds = matches!(submission, Submission::Urp | Submission::Combined) && options.trace_urp_finish;
+    if !trace_bounds && options.trace_finish.is_none() { return encoder.finish(); }
 
     let finish = || {
         let start_ns = readback_trace_time_ns();
@@ -320,11 +362,7 @@ fn finish_encoder(encoder: CommandEncoder, submission: Submission) -> me_gpu::wg
 
     ACTIVE.with_borrow_mut(|slot| {
         if let Some(active) = slot {
-            if trace_urp {
-                active.timings.urp_finish_start_ns.get_or_insert(start_ns);
-                active.timings.urp_finish_end_ns = Some(end_ns);
-                active.timings.urp_finish_calls += 1;
-            }
+            if trace_bounds { active.timings.record_finish_bounds(&submission, start_ns, end_ns); }
             if let Some(capture) = detail {
                 active.timings.finish_trace.get_or_insert_with(Box::default).record(submission, start_ns, end_ns, capture);
             }
@@ -383,10 +421,30 @@ mod tests {
         assert_eq!(render_2d.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(), [("core_replay", 1)]);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn combined_finish_bounds_and_trace_are_exclusive() {
+        let mut timings = Timings::default();
+        timings.record_finish_bounds(&Submission::Combined, 10, 20);
+        timings.record_finish_bounds(&Submission::Combined, 21, 24);
+        assert_eq!((timings.combined_finish_start_ns, timings.combined_finish_end_ns, timings.combined_finish_calls), (Some(10), Some(24), 2));
+        assert_eq!((timings.urp_finish_start_ns, timings.urp_finish_end_ns, timings.urp_finish_calls), (None, None, 0));
+
+        let (_, passes) = finish_trace::capture(FinishTraceMode::Full, classify_finish_pass, || {
+            let _forward = finish_trace::Scope::render_pass(Some("forward_pbr_pass"));
+        });
+        let mut trace = FinishTrace::default();
+        trace.record(Submission::Combined, 10, 20, passes);
+        assert!(trace.urp.is_none() && trace.render_2d.is_none());
+        let combined = trace.combined.unwrap();
+        assert_eq!((combined.start_ns, combined.end_ns, combined.totals.calls), (10, 20, 1));
+        assert_eq!(combined.stages().map(|(name, total)| (name, total.calls)).collect::<Vec<_>>(), [("render_pass_forward", 1)]);
+    }
+
     #[test]
     fn nested_phases_are_exclusive_and_restore_prior_phase() {
         let start = Instant::now();
-        let mut active = Active { phase: Phase::Other, since: start, timings: Timings::default(), last_submission: None, options: CaptureOptions::default() };
+        let mut active = Active { phase: Phase::Other, since: start, timings: Timings::default(), last_submission: None, options: CaptureOptions::default(), hud_target: None };
         let at = |ms| start + Duration::from_millis(ms);
         active.switch(Phase::Composition, at(1));
         active.switch(Phase::UrpEncode, at(3));
@@ -412,11 +470,12 @@ mod tests {
     #[test]
     fn details_preserve_parent_phase_totals() {
         let start = Instant::now();
-        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default(), last_submission: None, options: CaptureOptions::default() };
+        let mut active = Active { phase: Phase::PresentationPrepare, since: start, timings: Timings::default(), last_submission: None, options: CaptureOptions::default(), hud_target: None };
         for (ms, phase) in [
             (1, Phase::PresentationAssetSync), (3, Phase::PresentationParticles), (6, Phase::UrpEncode),
             (7, Phase::UrpForwardPsoCreate), (9, Phase::UrpEncode), (10, Phase::UrpEncoderFinish),
-            (14, Phase::UrpQueueSubmit), (15, Phase::Render2dEncoderFinish), (17, Phase::Render2dQueueSubmit), (20, Phase::Other),
+            (14, Phase::UrpQueueSubmit), (15, Phase::Render2dEncoderFinish), (17, Phase::Render2dQueueSubmit),
+            (20, Phase::CombinedEncoderFinish), (22, Phase::CombinedQueueSubmit), (23, Phase::Other),
         ] {
             active.switch(phase, start + Duration::from_millis(ms));
         }
@@ -427,9 +486,27 @@ mod tests {
         assert_eq!(ms("presentation_particles_ms"), 3);
         assert_eq!(ms("urp_encode_ms"), 4);
         assert_eq!(ms("urp_forward_pso_create_ms"), 2);
-        assert_eq!(ms("encoder_finish_ms"), ms("urp_encoder_finish_ms") + ms("render_2d_encoder_finish_ms"));
-        assert_eq!(ms("queue_submit_ms"), ms("urp_queue_submit_ms") + ms("render_2d_queue_submit_ms"));
-        assert_eq!(PHASES.iter().map(|(_, name)| ms(*name)).sum::<u128>(), 20);
+        assert_eq!(ms("combined_encoder_finish_ms"), 2);
+        assert_eq!(ms("combined_queue_submit_ms"), 1);
+        assert_eq!(ms("encoder_finish_ms"), ms("urp_encoder_finish_ms") + ms("render_2d_encoder_finish_ms") + ms("combined_encoder_finish_ms"));
+        assert_eq!(ms("queue_submit_ms"), ms("urp_queue_submit_ms") + ms("render_2d_queue_submit_ms") + ms("combined_queue_submit_ms"));
+        assert_eq!(PHASES.iter().map(|(_, name)| ms(*name)).sum::<u128>(), 23);
+    }
+
+    #[test]
+    fn combined_submission_counts_once_and_stays_in_its_capture() {
+        let (_, timings, last) = capture_with_hud_target(CaptureOptions::default(), None, || {
+            let (_, nested) = capture(|| {
+                Phase::UrpQueueSubmit.measure(|| {});
+                Phase::Render2dQueueSubmit.measure(|| {});
+            });
+            assert_eq!((nested.render_submissions, nested.combined_submissions), (2, 0));
+            Phase::CombinedEncoderFinish.measure(|| {});
+            Phase::CombinedQueueSubmit.measure(|| {});
+        });
+        assert_eq!((timings.render_submissions, timings.combined_submissions), (1, 1));
+        assert!(last.is_none());
+        assert!(!Phase::CombinedQueueSubmit.enter().is_active());
     }
 
     #[test]
