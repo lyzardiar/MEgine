@@ -145,6 +145,11 @@ fn changed_installations_revoke_pending_confirmations_and_existing_grants() {
     other.remove(0).unwrap();
     editor.action("ExtensionConfirm");
     assert!(!editor.manager().ready() && editor.manager().grants.is_empty());
+    editor.action("ExtensionDetails");
+    assert!(editor.manager().details.is_some());
+    editor.action("ExtensionReload");
+    assert!(!editor.manager().ready());
+    editor.action("ExtensionBack");
     editor.action("ExtensionReload");
     assert!(editor.manager().ready() && editor.manager().len() == 0);
 }

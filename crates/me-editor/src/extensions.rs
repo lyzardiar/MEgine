@@ -9,7 +9,7 @@ use me_app::App;
 use package::{Package, Registry};
 use std::{collections::HashSet, path::{Path, PathBuf}};
 use winit::{keyboard::KeyCode, window::Window};
-pub(crate) use ui::build;
+pub(crate) use ui::{build, height};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Confirm { Enable, Remove }
@@ -21,6 +21,7 @@ pub(crate) struct Manager {
     grants: HashSet<String>,
     index: usize,
     confirm: Option<Confirm>,
+    details: Option<ui::Details>,
     picker: bool,
     message: String,
     error: bool,
@@ -39,8 +40,8 @@ fn user_directory() -> Option<PathBuf> {
 impl Manager {
     fn load(project: &Path, directory: Option<PathBuf>) -> Self {
         let result = directory.as_deref().ok_or_else(|| "No absolute user data folder is available.".to_owned()).and_then(|dir| Registry::load(dir, project));
-        let (registry, message) = match result { Ok(registry) => (Some(registry), String::new()), Err(error) => (None, error) };
-        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), index: 0, confirm: None, picker: false, message }
+        let (registry, message) = match result { Ok(registry) => (Some(registry), String::new()), Err(error) => (None, diagnostic(error)) };
+        Self { project: project.into(), directory, error: registry.is_none(), registry, grants: HashSet::new(), index: 0, confirm: None, details: None, picker: false, message }
     }
 
     fn ready(&self) -> bool { self.registry.is_some() }
@@ -50,7 +51,7 @@ impl Manager {
 
     fn report(&mut self, result: Result<String, String>) {
         self.error = result.is_err();
-        self.message = result.unwrap_or_else(|error| error);
+        self.message = result.unwrap_or_else(diagnostic);
     }
 
     fn check(&mut self) -> Result<(), String> {
@@ -141,8 +142,16 @@ impl Manager {
     }
 }
 
+fn diagnostic(mut error: String) -> String {
+    if error.len() > 4096 {
+        error.truncate(error.floor_char_boundary(4093));
+        error.push('…');
+    }
+    single_line(&error)
+}
+
 fn single_line(text: &str) -> String {
-    text.chars().map(|ch| if ch.is_control() || matches!(ch, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') { ' ' } else { ch }).collect()
+    text.chars().map(|ch| if ch.is_control() || matches!(ch, '\u{061c}' | '\u{200e}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{206f}') { ' ' } else { ch }).collect()
 }
 
 fn context(state: &EditorState, app: &App, selection: bool) -> String {
@@ -169,6 +178,7 @@ pub(crate) fn open(state: &mut EditorState, app: &mut App) {
     state.ime_preedit.clear();
     if let Some(manager) = &mut state.tools.extensions && manager.project == state.project_root {
         manager.confirm = None;
+        manager.details = None;
         manager.picker = false;
         if !manager.ready() { **manager = Manager::load(&state.project_root, manager.directory.take()); }
         else if let Err(error) = manager.check() { manager.report(Err(error)); }
@@ -187,8 +197,14 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) {
     }
     if matches!(id, "CloseModalBtn" | "ExtensionClose" | "ModalBackdrop") {
         manager.confirm = None;
+        manager.details = None;
         manager.picker = false;
         state.active_modal = ActiveModal::None;
+    } else if let Some(details) = &mut manager.details {
+        if id == "ExtensionBack" { manager.details = None; }
+        else { details.navigate(id); }
+    } else if id == "ExtensionDetails" && manager.confirm.is_none() && !manager.picker {
+        manager.details = ui::Details::new(&manager);
     } else if id == "ExtensionReload" && !manager.ready() {
         *manager = Manager::load(&state.project_root, manager.directory.take());
     } else if !manager.picker && manager.ready() && id.starts_with("Extension") {
@@ -199,6 +215,7 @@ pub(crate) fn command(id: &str, state: &mut EditorState, app: &App) {
 
 pub(crate) fn key(code: KeyCode, state: &mut EditorState, app: &App) {
     let id = match code {
+        KeyCode::Escape if state.tools.extensions.as_ref().is_some_and(|m| m.details.is_some()) => "ExtensionBack",
         KeyCode::Escape if state.tools.extensions.as_ref().is_some_and(|m| m.confirm.is_some()) => "ExtensionCancel",
         KeyCode::Escape => "ExtensionClose",
         KeyCode::ArrowLeft | KeyCode::PageUp => "ExtensionPrev",

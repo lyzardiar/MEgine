@@ -71,6 +71,12 @@ fn top_probe_extensions_narrow_install_authorize_run_disable_and_remove() {
     assert_eq!(named_label(&tree, "ExtensionsStatus"), "Disabled");
     assert!(named_label(&tree, "ExtensionsResult::text").starts_with("Installed."));
     assert_absent(&tree, &["ExtensionRun", "ExtensionDisable", "ExtensionPrev", "ExtensionNext"]);
+    editor.click("ExtensionDetails");
+    let details = editor.tree();
+    assert!(named_label(&details, "ExtensionsDetailsText").contains("studio.selection-report"));
+    assert_absent(&details, &["ExtensionEnable", "ExtensionRun", "ExtensionRemove"]);
+    editor.key(KeyCode::Escape, NO_MODS);
+    assert_eq!(named_label(&editor.tree(), "ExtensionsStatus"), "Disabled");
     let enable = crate::workspace::find_rect(&tree, "ExtensionEnable").unwrap();
     let [x, y] = editor.point(&tree, enable, "ExtensionEnable", None);
 
@@ -108,4 +114,43 @@ fn top_probe_extensions_narrow_install_authorize_run_disable_and_remove() {
     assert!(editor.state.active_modal == ActiveModal::None);
     drop(editor);
     drop(settings);
+}
+
+#[test]
+fn top_probe_extension_details_pages_keep_unicode_output_and_session_grants() {
+    let mut editor = Workspace::new(360.0);
+    editor.size[1] = 320.0;
+    let settings = settings_for(&mut editor);
+    let package = StagingDir::new(settings.path().parent().unwrap()).unwrap();
+    let id = format!("studio.{}-end", "x".repeat(110));
+    let manifest = serde_json::json!({"api":1, "id":id, "name":"Details", "version":"1.0.0", "command":"Read", "permissions":[]});
+    fs::write(package.path().join("extension.json"), manifest.to_string()).unwrap();
+    let message = "角色 e\u{301} 🐾 ".repeat(115);
+    fs::write(package.path().join("main.js"), format!("function run() {{ return '{message}'; }}")).unwrap();
+    open_extensions(&mut editor);
+    editor.click("ExtensionInstall");
+    crate::extensions::poll_with_picker(&mut editor.state, || Ok(Some(package.path().to_owned())));
+    editor.click("ExtensionEnable");
+    editor.click("ExtensionConfirm");
+    editor.click("ExtensionRun");
+    editor.click("ExtensionDetails");
+    let first = named_label(&editor.tree(), "ExtensionsDetailsText").to_owned();
+    editor.key(KeyCode::PageDown, NO_MODS);
+    editor.click("ExtensionPrev");
+    assert_eq!(named_label(&editor.tree(), "ExtensionsDetailsText"), first);
+    let mut output = String::new();
+    for _ in 0..24 {
+        let tree = editor.tree();
+        let text = named_label(&tree, "ExtensionsDetailsText");
+        let rect = crate::workspace::find_rect(&tree, "ExtensionsDetailsText").unwrap();
+        assert!(crate::kit::wrapped_text_height(text, 12.0, me_ui::FontKind::Sans, rect.width) <= rect.height);
+        output.push_str(text);
+        assert_absent(&tree, &["ExtensionRun", "ExtensionDisable", "ExtensionConfirm"]);
+        if crate::workspace::find_rect(&tree, "ExtensionNext").is_none() { break; }
+        editor.click("ExtensionNext");
+    }
+    assert_eq!(output, format!("{message}\n\nDetails\nID  {id}\nVersion  1.0.0\nCommand  Read"));
+    editor.click("ExtensionBack");
+    assert_eq!(named_label(&editor.tree(), "ExtensionsStatus"), "Enabled this session");
+    editor.click("CloseModalBtn");
 }

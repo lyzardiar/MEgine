@@ -79,7 +79,7 @@ pub fn attach_active_modal(
         ActiveModal::AssetReferences => ("Asset References · Saved Files", ic::SEARCH, 700.0f32, 470.0f32),
         ActiveModal::SpriteDraftLeave => ("Unsaved Sprite Changes", ic::SETTINGS, 460.0f32, 260.0f32),
         ActiveModal::LayoutProfiles => ("Manage Layouts", ic::COLUMNS_2, 520.0, 276.0),
-        ActiveModal::Extensions => ("Extensions", ic::PACKAGE, 570.0, 380.0),
+        ActiveModal::Extensions => ("Extensions", ic::PACKAGE, 460.0, crate::extensions::height(state)),
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),
         ActiveModal::SceneOpen => ("Open Scene", ic::FOLDER_OPEN, 540.0f32, 278.0f32),
         ActiveModal::SceneSaveAs => ("Save Scene As", ic::SAVE, 510.0f32, if state.scene_document.legacy_scene_source.is_some() { 342.0 } else { 282.0 }),

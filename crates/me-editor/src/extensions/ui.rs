@@ -1,6 +1,51 @@
-use super::{Confirm, package::Manifest};
+use super::{Confirm, Manager, package::Manifest};
 use crate::{kit, state::EditorState, theme_ext::pk};
-use me_ui::{FontKind, UiNodeId, UiTree};
+use me_ui::{FontKind, UiNodeId, UiStyle, UiTree, WidgetKind};
+use unicode_segmentation::UnicodeSegmentation;
+
+pub(crate) fn height(state: &EditorState) -> f32 {
+    match state.tools.extensions.as_deref() {
+        Some(m) if m.details.is_some() || m.current().is_some() => 282.0,
+        Some(m) if !m.ready() => 170.0,
+        _ => 194.0,
+    }
+}
+
+pub(super) struct Details {
+    pages: Vec<String>,
+    page: usize,
+}
+
+impl Details {
+    pub(super) fn new(manager: &Manager) -> Option<Self> {
+        let mut text = manager.message.clone();
+        if let Some(package) = manager.current() {
+            let m = &package.manifest;
+            if !text.is_empty() { text.push_str("\n\n"); }
+            text.push_str(&format!("{}\nID  {}\nVersion  {}\nCommand  {}", m.name, m.id, m.version, m.command));
+        }
+        if text.is_empty() { return None; }
+        // Size once for the smallest dialog so resizing never loses the current page.
+        let mut pages = Vec::new();
+        let mut rest = text.as_str();
+        while !rest.is_empty() {
+            let ends: Vec<_> = rest.grapheme_indices(true).take(384).map(|(i, ch)| i + ch.len()).collect();
+            let fit = ends.partition_point(|&end| kit::wrapped_text_height(&rest[..end], 12.0, FontKind::Sans, 288.0) <= 136.0);
+            let (page, tail) = rest.split_at(ends[fit.saturating_sub(1)]);
+            pages.push(page.to_owned());
+            rest = tail;
+        }
+        Some(Self { pages, page: 0 })
+    }
+
+    pub(super) fn navigate(&mut self, id: &str) {
+        match id {
+            "ExtensionPrev" => self.page = self.page.saturating_sub(1),
+            "ExtensionNext" if self.page + 1 < self.pages.len() => self.page += 1,
+            _ => {}
+        }
+    }
+}
 
 pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width: f32, body_h: f32) {
     let Some(manager) = state.tools.extensions.as_deref() else { return; };
@@ -46,11 +91,30 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         }
     };
 
+    if let Some(details) = &manager.details {
+        line(tree, "ExtensionsDetailsTitle", "Extension details", 34.0, 14.0, pk::HI, FontKind::SansSemibold);
+        let page = row(tree, "ExtensionsDetailsPage", 144.0);
+        let text = tree.spawn("ExtensionsDetailsText", WidgetKind::Label { text: details.pages[details.page].clone(), font_size: 12.0 },
+            UiStyle { width: Some(width - 28.0), height: Some(144.0), text_color: pk::TEXT, font: FontKind::Sans, ..Default::default() });
+        tree.add_child(page, text);
+        let space = kit::spacer(tree, "ExtensionsDetailsSpace");
+        tree.add_child(body, space);
+        let nav = row(tree, "ExtensionsDetailsNav", 36.0);
+        button(tree, nav, "ExtensionBack", "Back", true);
+        let count = format!("{} / {}", details.page + 1, details.pages.len());
+        let position = kit::text_grow(tree, "ExtensionsDetailsPosition", &count, 12.0, pk::MUTED, FontKind::Sans);
+        tree.add_child(nav, position);
+        if details.page > 0 { button(tree, nav, "ExtensionPrev", "Prev", false); }
+        if details.page + 1 < details.pages.len() { button(tree, nav, "ExtensionNext", "Next", false); }
+        return;
+    }
+
     if !manager.ready() {
         line(tree, "ExtensionsStorageTitle", "Extension storage unavailable", 40.0, 14.0, pk::HI, FontKind::SansSemibold);
         line(tree, "ExtensionsStorageError", &manager.message, 22.0, 12.0, pk::ERR, FontKind::Sans);
         let recovery = row(tree, "ExtensionsRecovery", 36.0);
         button(tree, recovery, "ExtensionReload", "Reload", true);
+        button(tree, recovery, "ExtensionDetails", "Details", false);
         return;
     }
 
@@ -81,15 +145,18 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
         return;
     }
 
-    let nav = row(tree, "ExtensionsNavigation", 36.0);
-    button(tree, nav, "ExtensionInstall", "Install Folder", current.is_none());
-    let count = current.map(|_| format!("{} / {}", manager.index + 1, manager.len())).unwrap_or_default();
-    let position = kit::text_grow(tree, "ExtensionsPosition", &count, 12.0, pk::MUTED, FontKind::Sans);
-    tree.add_child(nav, position);
-    if manager.index > 0 { button(tree, nav, "ExtensionPrev", "Prev", false); }
-    if manager.index + 1 < manager.len() { button(tree, nav, "ExtensionNext", "Next", false); }
-
     if let Some(package) = current {
+        let nav = row(tree, "ExtensionsNavigation", 36.0);
+        button(tree, nav, "ExtensionInstall", "Install Folder", false);
+        if manager.len() > 1 {
+            let count = format!("{} / {}", manager.index + 1, manager.len());
+            let position = kit::text_grow(tree, "ExtensionsPosition", &count, 12.0, pk::MUTED, FontKind::Sans);
+            tree.add_child(nav, position);
+            if manager.index > 0 { button(tree, nav, "ExtensionPrev", "Prev", false); }
+            if manager.index + 1 < manager.len() { button(tree, nav, "ExtensionNext", "Next", false); }
+        }
+        let separator = kit::hline(tree, "ExtensionsNavigationLine");
+        tree.add_child(body, separator);
         let manifest = &package.manifest;
         let enabled = manager.enabled();
         let identity = row(tree, "ExtensionsIdentity", 28.0);
@@ -109,10 +176,14 @@ pub(crate) fn build(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, width
             button(tree, actions, "ExtensionEnable", "Enable", true);
         }
         button(tree, actions, "ExtensionRemove", "Remove", false);
+        button(tree, actions, "ExtensionDetails", "Details", false);
     } else {
         line(tree, "ExtensionsEmptyTitle", "No extensions installed", 36.0, 14.0, pk::HI, FontKind::SansSemibold);
-        line(tree, "ExtensionsEmptyHint", "Choose a folder containing these files.", 22.0, 12.0, pk::MUTED, FontKind::Sans);
-        line(tree, "ExtensionsEmptyFiles", "extension.json and main.js", 18.0, 12.0, pk::TEXT, FontKind::Sans);
+        line(tree, "ExtensionsEmptyFiles", "Choose a folder with extension.json and main.js.", 22.0, 12.0, pk::TEXT, FontKind::Sans);
+        line(tree, "ExtensionsEmptyHint", "Review permissions before enabling a command.", 18.0, 12.0, pk::MUTED, FontKind::Sans);
+        let actions = row(tree, "ExtensionsActions", 42.0);
+        button(tree, actions, "ExtensionInstall", "Install Folder", true);
+        if !manager.message.is_empty() { button(tree, actions, "ExtensionDetails", "Details", false); }
     }
 
     if !manager.message.is_empty() {
