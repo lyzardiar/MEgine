@@ -1,7 +1,7 @@
 //! Entity Animator fields. Parameter identifiers are shared across all layers of a controller.
 use super::{blend, doc, field_row, fields, kit, pk, row, tl, ui};
 use crate::{inspector_components::animator::{change_param, index}, state::EditorState, tool_state::AnimatorSelection};
-use me_anim::{AnimatorController, AnimatorParam, AnimatorParamValue as Param, AnimatorStateNode, controller::valid_graph_name_2d};
+use me_anim::{AnimatorController, AnimatorParam, AnimatorParamValue as Param, AnimatorStateNode, BlendTree3D, controller::valid_graph_name_2d};
 use me_app::App;
 use me_ui::{FontKind, UiNodeId, UiTree, icons::lucide as ic};
 
@@ -30,23 +30,31 @@ pub(crate) fn state_fields(tree: &mut UiTree, state: &EditorState, side: UiNodeI
     }
 }
 
-pub(crate) fn parameter_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i: usize, param: &AnimatorParam, width: f32) {
+pub(crate) fn parameter_row(tree: &mut UiTree, state: &EditorState, parent: UiNodeId, i: usize, param: &AnimatorParam, width: f32, skinned: bool) {
     let name = format!("{PARAM}{i}");
     let remove = format!("AnimGraphRemove_{i}");
     let header = kit::row(tree, format!("AnimParamHeader_{i}"), 20.0, 4.0, [0.0; 2]);
-    let kind = kit::text(tree, format!("{name}::type"), param.value.kind_badge(), 10.0, pk::MUTED, FontKind::Sans, Some(32.0));
-    tree.add_child(header, kind);
+    let type_picker = skinned && matches!(state.tools.anim_selected, AnimatorSelection::State(_))
+        && state.inspected_entity().is_some_and(|owner| crate::inspector_actions::components::edit_lock(state, owner).is_empty());
+    if type_picker {
+        let id = format!("{}{i}", crate::animator_skin3d_ext::authoring::PARAM_TYPE);
+        crate::inspector_skinned_3d::button(tree, state, header, &id, param.value.kind_badge(), 40.0, false, pk::TEXT);
+    } else {
+        let kind = kit::text(tree, format!("{name}::type"), param.value.kind_badge(), 10.0, pk::MUTED, FontKind::Sans, Some(32.0));
+        tree.add_child(header, kind);
+    }
     if state.is_playing {
         let label = kit::text_grow(tree, format!("{name}::label"), &param.name, 11.5, pk::TEXT, FontKind::Sans);
         tree.add_child(header, label);
     } else {
-        doc::field(tree, state, header, &name, width - 60.0, &param.name);
+        doc::field(tree, state, header, &name, width - if type_picker { 68.0 } else { 60.0 }, &param.name);
         let delete = kit::icon_btn(tree, state, &remove, ic::MINUS, 20.0, 11.0, false, pk::MUTED);
         tree.get_mut(delete).unwrap().accessible_label = Some(format!("Remove parameter {}", param.name));
         tree.add_child(header, delete);
     }
     tree.add_child(parent, header);
     for id in [&name, &remove] { doc::field_error(tree, state, parent, id, width); }
+    if type_picker { doc::field_error(tree, state, parent, &format!("{}{i}", crate::animator_skin3d_ext::authoring::PARAM_TYPE), width); }
     let id = format!("{VALUE}{i}");
     let value = kit::row(tree, format!("AnimParamValue_{i}"), 21.0, 4.0, [0.0; 2]);
     let label = kit::text(tree, format!("{id}::label"), "Value", 10.0, pk::MUTED, FontKind::Sans, Some(32.0));
@@ -111,6 +119,11 @@ fn parameter_refs(ctrl: &mut AnimatorController, mut visit: impl FnMut(&mut Stri
         for node in states {
             if let Some(tree) = &mut node.blend_tree_1d { visit(&mut tree.parameter); }
             if let Some(tree) = &mut node.blend_tree_2d_directional { visit(&mut tree.parameter_x); visit(&mut tree.parameter_y); }
+            match node.blend_tree_3d.as_deref_mut() {
+                Some(BlendTree3D::Linear(tree)) => visit(&mut tree.parameter),
+                Some(BlendTree3D::Directional(tree)) => { visit(&mut tree.parameter_x); visit(&mut tree.parameter_y); }
+                None => (),
+            }
         }
         for edge in transitions {
             if let Some(condition) = &mut edge.condition { visit(&mut condition.param); }
@@ -123,12 +136,16 @@ fn parameter_refs(ctrl: &mut AnimatorController, mut visit: impl FnMut(&mut Stri
     }
 }
 
+pub(crate) fn parameter_referenced(ctrl: &mut AnimatorController, name: &str) -> bool {
+    let mut used = false;
+    parameter_refs(ctrl, |reference| used |= reference.as_str() == name);
+    used
+}
+
 pub(super) fn remove(state: &mut EditorState, app: &mut App, index: usize, id: &str) {
     fields::animator(state, app, |state, ctrl| {
         let Some(name) = ctrl.parameters.get(index).map(|p| p.name.clone()) else { return };
-        let mut used = false;
-        parameter_refs(ctrl, |reference| used |= *reference == name);
-        if used { return blend::error(state, id, "In use by a transition or blend tree."); }
+        if parameter_referenced(ctrl, &name) { return blend::error(state, id, "In use by a transition or blend tree."); }
         ctrl.parameters.remove(index);
         blend::reset(state);
         if !ctrl.parameters.is_empty() { blend::set_focus(state, &format!("{PARAM}{}", index.min(ctrl.parameters.len() - 1))); }

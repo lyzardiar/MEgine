@@ -70,9 +70,10 @@ pub(crate) fn clear_focus(state: &mut EditorState) {
     state.animator2d.blend.reveal.set(false);
 }
 
-fn sidebar_field(id: &str) -> bool { id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM") || entity_graph::input(id) }
+fn sidebar_field(id: &str) -> bool { id.starts_with("Input_AnimBt") || id.starts_with("Input_AnimSSM") || entity_graph::input(id) || crate::animator_skin3d_ext::authoring::input(id) }
 
 pub(crate) fn reset(state: &mut EditorState) {
+    crate::animator_skin3d_ext::authoring::reset(state);
     if state.numeric_field.as_deref().is_some_and(sidebar_field) {
         state.canvas_replace_draft = false;
         state.numeric_field = None;

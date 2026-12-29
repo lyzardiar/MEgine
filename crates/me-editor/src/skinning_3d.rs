@@ -150,6 +150,7 @@ fn model_entry_id(relative: &str) -> String {
 pub(crate) fn picker_row(id: &str) -> bool {
     matches!(id, "SkinMenu_Rebind" | "SkinMenu_Locate" | "SkinMenu_Inspect")
         || ["SkinModel_", "SkinClip_", "SkinPage_"].iter().any(|prefix| id.starts_with(prefix))
+        || crate::animator_skin3d_ext::authoring::picker_row(id)
 }
 
 pub(crate) fn open_picker(state: &mut EditorState, entity: Entity, anchor: &str) {
@@ -163,15 +164,16 @@ pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32)
     let binding = app.world.get::<SkinnedMesh3D>(*entity)?;
     if anchor == "CompMenu_SkinnedMesh3D" { return Some((anchor, model_actions(state, *entity, "SkinMenu_Rebind"))); }
     if read_only(state, *entity).is_some() { return None; }
-    let mut entries: Vec<MenuEntry> = if model_picker(anchor) {
+    let mut entries: Vec<MenuEntry> = if crate::animator_skin3d_ext::authoring::is_anchor(anchor) {
+        crate::animator_skin3d_ext::authoring::picker_entries(state, app, anchor)?
+    } else if model_picker(anchor) {
         // The asset index can refresh between rendering a row and activating it.
         model_paths(state).map(|path| {
             let relative = state.rel_path(path);
             item(model_entry_id(&relative), None, relative, "")
         }).collect()
     } else {
-        let current = if anchor == "Pick_AnimStateMotion3D" { crate::animator_skin3d_ext::motion(state, app, *entity)? } else { &binding.clip_name };
-        clip_names(app, *entity).iter().enumerate().map(|(i, name)| item_ex(format!("SkinClip_{i}"), None, ui::label_for_clip(name), "", true, name == current)).collect()
+        clip_names(app, *entity).iter().enumerate().map(|(i, name)| item_ex(format!("SkinClip_{i}"), None, ui::label_for_clip(name), "", true, *name == binding.clip_name)).collect()
     };
     if entries.is_empty() { entries.push(item_ex("SkinNone", None, "No glTF models in Project", "", false, false)); }
     let visible = ((height - 60.0) / 25.0).floor().clamp(3.0, 14.0) as usize - 2;
@@ -185,6 +187,7 @@ pub(crate) fn picker_entries<'a>(state: &'a EditorState, app: &App, height: f32)
 }
 
 pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut renderer: Option<&mut SceneRenderer>) -> bool {
+    if crate::animator_skin3d_ext::authoring::command(name, state, app) { return true; }
     if static_mesh::command(state, app, name, renderer.as_deref_mut()) { return true; }
     if ui::preview_command(state, name) || crate::animator_skin3d_ext::command(name, state) { return true; }
     match name {
@@ -250,7 +253,7 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
             state.open_menu = OpenMenu::MeshPick;
             return true;
         }
-        "CompMenu_SkinnedMesh3D" | "Pick_Skin3dClip" | "Pick_AnimStateMotion3D" => {
+        "CompMenu_SkinnedMesh3D" | "Pick_Skin3dClip" => {
             if name == "CompMenu_SkinnedMesh3D" || read_only(state, entity).is_none() { open_picker(state, entity, name); }
             return true;
         }
@@ -297,7 +300,6 @@ pub(crate) fn command(name: &str, state: &mut EditorState, app: &mut App, mut re
             let Some(index) = name.strip_prefix("SkinClip_").and_then(|value| value.parse::<usize>().ok()) else { return false };
             let Some(clip) = clip_names(app, entity).into_iter().nth(index) else { return true };
             state.skin_ui.picker = None;
-            if anchor == "Pick_AnimStateMotion3D" { crate::animator_skin3d_ext::set_motion(state, app, entity, clip); return true; }
             binding.clip_name = clip;
             binding.initial_time = 0.0;
             "Set Skin Clip"
@@ -318,7 +320,7 @@ pub(crate) fn edit_slider(state: &mut EditorState, app: &mut App, name: &str, fr
         || app.world.get::<SkinnedMesh3D>(entity).is_none() { return true; }
     let fraction = fraction.clamp(0.0, 1.0);
     let value = if time {
-        let duration = app.world.get::<AnimatorStateMachine>(entity).and_then(|animator| animator.clips.get(&animator.current_state)).map_or(0.0, |clip| clip.duration);
+        let duration = app.world.get::<AnimatorStateMachine>(entity).map_or(0.0, AnimatorStateMachine::effective_duration);
         if duration <= 0.0 { return true; }
         fraction * duration
     } else { -4.0 + 8.0 * fraction };

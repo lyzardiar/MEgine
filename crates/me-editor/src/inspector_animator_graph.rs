@@ -6,7 +6,7 @@ use me_ui::{FontKind, UiNodeId, UiTree};
 
 #[path = "inspector_animator_names.rs"]
 mod names;
-pub(crate) use names::{parameter_row, state_fields};
+pub(crate) use names::{parameter_referenced, parameter_row, state_fields};
 
 const PARAM: &str = "AnimGraphParameter";
 const OP: &str = "AnimGraphOperation";
@@ -17,7 +17,7 @@ const TOGGLE: &str = "AnimTransExitToggle";
 
 pub(crate) fn input(id: &str) -> bool { id.starts_with("Input_AnimGraph") }
 pub(crate) fn is_picker(id: &str) -> bool { matches!(id, PARAM | OP) }
-pub(crate) fn tab_stop(id: &str) -> bool { input(id) || is_picker(id) || matches!(id, TOGGLE | "AnimDelTransitionBtn" | "Pick_AnimStateMotion3D") || names::tab_stop(id) }
+pub(crate) fn tab_stop(id: &str) -> bool { input(id) || is_picker(id) || matches!(id, TOGGLE | "AnimDelTransitionBtn" | "Pick_AnimStateMotion3D") || names::tab_stop(id) || crate::animator_skin3d_ext::authoring::tab_stop(id) }
 
 pub(crate) fn leave(state: &mut EditorState) {
     if state.animator2d.active.is_none() {

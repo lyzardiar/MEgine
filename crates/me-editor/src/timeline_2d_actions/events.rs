@@ -1,7 +1,7 @@
 //! Clip-domain event selection, ordering, navigation and marker gestures.
 mod fields;
 
-pub(crate) use fields::{field_error, has_field_focus, param_kind, param_text, save_error};
+pub(crate) use fields::{field_error, has_field_focus, marker_error, param_kind, param_text, parse_parameter, save_error};
 pub(crate) use fields::field_value;
 pub(super) use fields::commit_field;
 pub(crate) use fields::finish_input;

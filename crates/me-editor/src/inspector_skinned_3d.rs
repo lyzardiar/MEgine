@@ -23,6 +23,7 @@ pub(crate) struct SkinUi {
     pub(crate) folded: bool,
     pub(crate) sidebar: bool,
     pub(crate) picker: Option<(String, Entity, usize)>,
+    pub(crate) animator: crate::animator_skin3d_ext::authoring::UiState,
     pub(crate) mesh_page: usize,
     pub(crate) mesh_menu_owner: Option<(OpenMenu, Entity)>,
     pub(crate) uv_number: Option<(Entity, me_scene::transaction::MeshMaterialField)>,
@@ -617,8 +618,8 @@ pub(crate) fn entity_section(tree: &mut UiTree, app: &App, state: &EditorState, 
     }
     let sampler = app.world.get::<AnimatorStateMachine>(entity);
     let controller = app.world.get::<AnimatorController>(entity);
-    let motion = sampler.map_or(skin.clip_name.as_str(), |sampler| sampler.current_state.as_str());
-    let duration = sampler.and_then(|sampler| sampler.clips.get(motion)).map_or(0.0, |clip| clip.duration);
+    let motion = sampler.map_or(skin.clip_name.as_str(), AnimatorStateMachine::effective_clip_name);
+    let duration = sampler.map_or(0.0, AnimatorStateMachine::effective_duration);
     if let Some(ctrl) = controller {
         wrapped(tree, body, "Skin3dAnimatorDriven", &format!("Driven by Animator: '{}' → '{}'", ctrl.current_state, label_for_clip(motion)), width, pk::OK);
         button(tree, state, body, "Btn_Skin3dOpenGraph", "Open Graph", width, false, pk::INFO);
@@ -684,7 +685,7 @@ pub(crate) fn badge(app: &App, state: &EditorState, entity: Entity) -> Option<(S
         || state.skin_ui.telemetry.get(&entity).is_some_and(|draw| draw.status != SkinPaletteStatus::Skinned && app.world.get::<MeshRenderer>(entity).is_some_and(|mesh| mesh.mesh_id == draw.mesh_id)) {
         return Some(("⚠ Skin Static".into(), pk::WARN));
     }
-    let name = app.world.get::<AnimatorStateMachine>(entity).map_or(skin.clip_name.as_str(), |sampler| sampler.current_state.as_str());
+    let name = app.world.get::<AnimatorStateMachine>(entity).map_or(skin.clip_name.as_str(), AnimatorStateMachine::effective_clip_name);
     Some((format!("Skin · {}", if name.is_empty() { "Bind Pose" } else { name }), pk::IC_PHYSICS))
 }
 

@@ -8,6 +8,8 @@ use me_render::SkinnedMesh3D;
 use me_scene::{SceneOp, TransactionBatch};
 use me_ui::{UiNodeId, UiStyle, UiTree};
 
+pub(crate) mod authoring;
+
 pub(crate) fn entity_controller(app: &App, entity: Entity) -> bool {
     app.world.get::<SkinnedMesh3D>(entity).is_some() && app.world.get::<AnimatorController>(entity).is_some()
 }
@@ -52,9 +54,12 @@ pub(crate) fn float_sidebar(tree: &mut UiTree, node: UiNodeId) {
 
 pub(crate) fn motion_picker(tree: &mut UiTree, app: &App, state: &EditorState, side: UiNodeId, entity: Entity, node: &AnimatorStateNode, width: f32) {
     let missing = !node.motion.is_empty() && app.world.get::<AnimatorStateMachine>(entity).is_none_or(|sampler| !sampler.clips.contains_key(&node.motion));
-    ui::wrapped(tree, side, "AnimSel::motion", "Motion (glTF Clip)", width, pk::MUTED);
+    let caption = if node.blend_tree_3d.is_some() { "Fallback Motion (glTF Clip)" } else { "Motion (glTF Clip)" };
+    ui::wrapped(tree, side, "AnimSel::motion", caption, width, pk::MUTED);
     let label = if missing { format!("⚠ Missing Clip '{}'", node.motion) } else { ui::label_for_clip(&node.motion).into() };
-    let picker = crate::insp_widgets::picker_field(tree, state, if state.is_playing { "AnimSel::motionRead" } else { "Pick_AnimStateMotion3D" }, None, &label, state.open_menu == OpenMenu::Skin3dPicker);
+    let editable = crate::inspector_actions::components::edit_lock(state, entity).is_empty() && state.inspected_entities().len() == 1;
+    let open = state.open_menu == OpenMenu::Skin3dPicker && state.skin_ui.picker.as_ref().is_some_and(|(anchor, _, _)| anchor == "Pick_AnimStateMotion3D");
+    let picker = crate::insp_widgets::picker_field(tree, state, if editable { "Pick_AnimStateMotion3D" } else { "AnimSel::motionRead" }, None, &label, open);
     tree.set_style(picker, UiStyle { width: Some(width), height: Some(22.0), flex_grow: 0.0, border_color: if missing { pk::WARN } else { pk::INPUT_BORDER }, ..tree.get(picker).unwrap().style });
     tree.add_child(side, picker);
 }

@@ -12,7 +12,7 @@ use crate::kit;
 use crate::state::EditorState;
 use crate::theme_ext::{pk, with_alpha};
 use crate::tool_state::{AnimatorSelection, AnimatorSidebarTab};
-use me_anim::{AnimatorController, ConditionOp};
+use me_anim::{AnimatorController, BlendTree3D, ConditionOp};
 use me_app::App;
 use me_scene::SceneName;
 use me_ui::icons::lucide as ic;
@@ -167,7 +167,7 @@ pub fn build_animator_body(tree: &mut UiTree, app: &App, state: &EditorState, w:
 
     if !side_only {
         let canvas_w = (w - if show_side { side_w + 1.0 } else { 0.0 }).max(180.0);
-        let canvas = build_graph_canvas(tree, state, ctrl, canvas_w, content_h);
+        let canvas = build_graph_canvas(tree, state, ctrl, skin3d, canvas_w, content_h);
         tree.add_child(split, canvas);
     }
     if skin_compact && state.skin_ui.sidebar {
@@ -292,7 +292,7 @@ fn build_animator_sidebar(
                 },
             );
             if is_2d { doc::blend::parameter(tree, state, box_n, pi, p, w - 28.0); }
-            else { entity_graph::parameter_row(tree, state, box_n, pi, p, w - 32.0); }
+            else { entity_graph::parameter_row(tree, state, box_n, pi, p, w - 32.0, skin3d.is_some()); }
             tree.add_child(side, box_n);
         }
     }
@@ -325,7 +325,10 @@ fn build_animator_sidebar(
             tree.get_mut(hdr).unwrap().accessible_label = Some(st.name.clone());
             tree.add_child(side, hdr);
             if !is_2d && !state.is_playing { entity_graph::state_fields(tree, state, side, st, w - 20.0, skin3d.is_some()); }
-            if let Some(entity) = skin3d { crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0); }
+            if let Some(entity) = skin3d {
+                crate::animator_skin3d_ext::motion_picker(tree, app, state, side, entity, st, w - 20.0);
+                crate::animator_skin3d_ext::authoring::build(tree, state, app, side, entity, st, w - 20.0);
+            }
             else if is_2d && state.animator2d.layer.override_selected && !state.is_playing {
                 crate::animator_override_layers::state_name_field(tree, state, side, &st.name, w - 20.0);
                 doc::animator_state(tree, state, side, st.motion_2d.as_ref(), w - 20.0);
@@ -393,6 +396,7 @@ fn build_graph_canvas(
     tree: &mut UiTree,
     state: &EditorState,
     ctrl: &AnimatorController,
+    skin3d: bool,
     w: f32,
     h: f32,
 ) -> UiNodeId {
@@ -633,7 +637,17 @@ fn build_graph_canvas(
         tree.add_child(card, hdr);
 
         let body = kit::row(tree, format!("{id}::b"), 22.0, 4.0, [8.0, 8.0]);
-        let clip_short = if state.animator2d.active.is_some() && st.blend_tree_2d_directional.is_some() { "2D Directional" } else if state.animator2d.active.is_some() && st.blend_tree_1d.is_some() { "1D Blend Tree" } else if state.animator2d.active.is_some() { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) } else { st.motion.rsplit('/').next().unwrap_or(&st.motion) };
+        let clip_short = if state.animator2d.active.is_some() {
+            if st.blend_tree_2d_directional.is_some() { "2D Directional" }
+            else if st.blend_tree_1d.is_some() { "1D Blend Tree" }
+            else { st.motion_2d.as_ref().map_or("Empty Pose", |m| m.path.rsplit('/').next().unwrap_or(&m.path)) }
+        } else {
+            match st.blend_tree_3d.as_deref().filter(|_| skin3d) {
+                Some(BlendTree3D::Linear(_)) => "1D Blend Tree",
+                Some(BlendTree3D::Directional(_)) => "2D Directional",
+                None => st.motion.rsplit('/').next().unwrap_or(&st.motion),
+            }
+        };
         let sub = kit::text_grow(tree, format!("{id}::m"), clip_short, 10.0, pk::TEXT, FontKind::Mono);
         tree.add_child(body, sub);
         tree.add_child(card, body);

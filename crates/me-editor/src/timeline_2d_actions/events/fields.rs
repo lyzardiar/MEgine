@@ -73,7 +73,7 @@ pub(crate) fn field_value(state: &EditorState, field: &str) -> Option<String> {
     })
 }
 
-fn marker_error(error: ClipEventError2D, duration: u32) -> String {
+pub(crate) fn marker_error(error: ClipEventError2D, duration: u32) -> String {
     use ClipEventError2D::*;
     match error {
         TickOutOfBounds => format!("Tick must be between 0 and {duration}"),
@@ -87,23 +87,25 @@ fn marker_error(error: ClipEventError2D, duration: u32) -> String {
     }
 }
 
+pub(crate) fn parse_parameter(param: &AnimationEventParam2D, text: &str) -> Result<AnimationEventParam2D, &'static str> {
+    Ok(match param {
+        AnimationEventParam2D::None => AnimationEventParam2D::None,
+        AnimationEventParam2D::Int(_) => AnimationEventParam2D::Int(text.trim().parse().map_err(|_| "Enter a 32-bit integer")?),
+        AnimationEventParam2D::Float(_) => {
+            let value: f32 = text.trim().parse().map_err(|_| "Enter a finite float")?;
+            AnimationEventParam2D::Float(if value == 0.0 { 0.0 } else { value })
+        }
+        AnimationEventParam2D::Bool(_) => AnimationEventParam2D::Bool(text.trim().parse().map_err(|_| "Enter true or false")?),
+        AnimationEventParam2D::String(_) => AnimationEventParam2D::String(text.into()),
+    })
+}
+
 fn candidate(event: &AnimationEventMarker2D, field: &str, text: &str, duration: u32) -> Result<AnimationEventMarker2D, String> {
     let mut marker = event.clone();
     match field {
         TICK => marker.tick = text.trim().parse().map_err(|_| marker_error(ClipEventError2D::TickOutOfBounds, duration))?,
         FUNCTION => marker.function = text.into(),
-        PARAM => {
-            marker.param = match &event.param {
-                AnimationEventParam2D::None => AnimationEventParam2D::None,
-                AnimationEventParam2D::Int(_) => AnimationEventParam2D::Int(text.trim().parse().map_err(|_| "Enter a 32-bit integer")?),
-                AnimationEventParam2D::Float(_) => {
-                    let value: f32 = text.trim().parse().map_err(|_| "Enter a finite float")?;
-                    AnimationEventParam2D::Float(if value == 0.0 { 0.0 } else { value })
-                }
-                AnimationEventParam2D::Bool(_) => AnimationEventParam2D::Bool(text.trim().parse().map_err(|_| "Enter true or false")?),
-                AnimationEventParam2D::String(_) => AnimationEventParam2D::String(text.into()),
-            }
-        }
+        PARAM => marker.param = parse_parameter(&event.param, text)?,
         _ => return Ok(marker),
     }
     marker.validate(duration).map_err(|error| marker_error(error, duration))?;
