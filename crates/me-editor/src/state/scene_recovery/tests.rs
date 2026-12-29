@@ -211,6 +211,46 @@ fn disabled_recovery_skips_writes_and_play_keeps_the_authored_snapshot() {
 }
 
 #[test]
+fn legacy_import_skips_recovery_until_saved_as_native() {
+    let (_stage, root) = project();
+    let (mut state, mut app) = editor(&root);
+    let legacy = root.join("assets/scenes/Legacy.mscene");
+    fs::write(&legacy, r#"{"world":{"entities":[]}}"#).unwrap();
+    state.apply_loaded_orca_scene(&mut app, crate::asset_import::LoadedOrcaScene {
+        source_path: legacy,
+        title: "Legacy".into(),
+        count: 0,
+        total_tris: 0,
+        point_light_count: 0,
+        cam_pos: me_base::Vec3::ZERO,
+        cam_rot: me_base::Quat::IDENTITY,
+        cam_fov: 55.0,
+        environment: Default::default(),
+        fog_alpha: 1.0,
+        environment_hdr: Default::default(),
+        hdr_warning: None,
+        load_ms: 0.0,
+        first_mesh_name: None,
+        assets_dir: state.assets_root.clone(),
+    });
+    assert!(state.status_message.contains("Use Save Scene As"));
+    state.scene_dirty = true;
+    let now = Instant::now();
+    tick(&mut state, &mut app, now, false);
+    tick(&mut state, &mut app, now + DEFAULT_INTERVAL, false);
+    write_before_play(&mut state, &mut app);
+    assert!(!root.join("Library/SceneRecovery").exists());
+
+    state.save_current_scene(&mut app);
+    assert_eq!(state.active_modal, ActiveModal::SceneSaveAs);
+    crate::scene_document::save_as::command("SceneSaveAsCreate", &mut state, &mut app);
+    assert_eq!(state.active_scene_path.as_deref(), Some(root.join("assets/scenes/Legacy.mscene.ron").as_path()));
+    assert!(state.scene_document.legacy_scene_source.is_none());
+    state.scene_dirty = true;
+    assert!(snapshot(&mut state, &mut app).is_file());
+}
+
+#[test]
 fn native_start_can_offer_recovery_when_the_default_scene_is_missing() {
     let (_stage, root) = project();
     fs::write(root.join(me_project::PROJECT_FILE), r#"(name: "Recovery", engine_version: "2.0.0", startup_scene: "assets/scenes/Missing.mscene.ron")"#).unwrap();

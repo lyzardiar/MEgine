@@ -414,7 +414,8 @@ mod tests {
         fs::write(&sky, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x80\x40\x20\x81").unwrap();
         fs::write(&manual, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x20\x40\x80\x81").unwrap();
         let gpu = me_gpu::GpuDevice::new_headless(Default::default()).unwrap();
-        let mut renderer = SceneRenderer::new(gpu, me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb);
+        let format = me_gpu::wgpu::TextureFormat::Rgba8UnormSrgb;
+        let mut renderer = SceneRenderer::new(gpu.clone(), format);
         let revision = |renderer: &SceneRenderer| renderer.static_preview_resources(0, [0.0; 4]).unwrap()[1];
 
         state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
@@ -445,21 +446,22 @@ mod tests {
         assert!(!state.console_logs.iter().any(|entry| entry.message.contains("Legacy environment HDR failed")));
 
         fs::remove_file(&sky).unwrap();
+        drop(renderer);
+        // The deferred texture stays at one pixel until a prepared HDR is uploaded.
+        let mut renderer = SceneRenderer::with_project_startup(gpu, format, None);
         state.try_load_mscene_path_into_viewport(&scene, &mut app, Some(&mut renderer)).unwrap();
         let warning_count = |state: &EditorState| state.console_logs.iter().filter(|entry| entry.message.contains("Legacy environment HDR failed")).count();
         assert_eq!(warning_count(&state), 1);
         open(&mut state, &mut app, &location.path, None, Some(&mut renderer)).unwrap();
         state.sync_environment_hdr(&mut renderer);
         let prefab_revision = revision(&renderer);
-        let cache = state.project_root.join("Library/Cache/fast_v4");
-        let hdr_entries = || fs::read_dir(&cache).unwrap().filter(|entry| entry.as_ref().is_ok_and(|entry| entry.file_name().to_string_lossy().starts_with("h_"))).count();
-        let cached = hdr_entries();
+        assert_eq!(renderer.environment_texture_size().0, 1);
         fs::write(&sky, b"#?RGBE\nFORMAT=32-bit_rle_rgbe\n\n-Y 1 +X 1\n\x60\x44\x28\x81").unwrap();
 
         close(&mut state, &mut app, Some(&mut renderer)).unwrap();
         assert_eq!(revision(&renderer), prefab_revision + 1);
         assert_eq!(warning_count(&state), 1);
-        assert_eq!(hdr_entries(), cached + 1, "Prefab exit did not prepare the repaired host HDR");
+        assert!(renderer.environment_texture_size().0 > 1, "Prefab exit did not upload the repaired host HDR");
     }
 
     #[test]

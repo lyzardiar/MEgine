@@ -330,6 +330,12 @@ pub(crate) fn pending(state: &EditorState) -> bool {
     state.scene_document.scene_recovery.candidate.is_some()
 }
 
+pub(crate) fn warn_legacy_scene(state: &mut EditorState) {
+    if state.scene_document.scene_recovery.enabled && !state.external_projects.routed() {
+        state.log("WARN", "Scene recovery is unavailable for imported .mscene files. Use Save Scene As, then relink imported meshes and textures to project assets.");
+    }
+}
+
 pub(crate) fn clear(state: &mut EditorState) {
     let recovery = &mut state.scene_document.scene_recovery;
     recovery.next = None;
@@ -351,6 +357,8 @@ fn authoring(state: &EditorState) -> bool {
         && !state.external_projects.routed()
         && !state.is_playing
         && state.scene_document.prefab_document.is_none()
+        // The legacy import only keeps its mesh and texture slots in the current renderer.
+        && state.scene_document.legacy_scene_source.is_none()
 }
 
 pub(crate) fn tick(state: &mut EditorState, app: &mut App, now: Instant, dragging: bool) -> bool {

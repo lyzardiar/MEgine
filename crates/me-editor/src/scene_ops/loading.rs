@@ -149,6 +149,7 @@ impl EditorState {
                 loaded.title, loaded.load_ms, loaded.count, loaded.total_tris, loaded.point_light_count
             ),
         );
+        crate::scene_recovery::warn_legacy_scene(self);
     }
 
     pub fn load_mscene_path_into_viewport(&mut self, scene_path: &std::path::Path, app: &mut App, renderer: Option<&mut SceneRenderer>) {
