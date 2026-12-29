@@ -15,22 +15,6 @@ use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant
 
 const GENERATION: u64 = 1;
 
-fn pool_reuse_mode(value: Option<&str>, backend: me_gpu::wgpu::Backend) -> Result<Option<bool>, String> {
-    let enabled = match value { Some("probe") => false, Some("1") => true, _ => return Ok(None) };
-    if backend != me_gpu::wgpu::Backend::Vulkan { return Err("Encoder pool reuse requires Vulkan".into()); }
-    Ok(Some(enabled))
-}
-
-#[test]
-fn pool_reuse_is_opt_in_and_vulkan_only() {
-    use me_gpu::wgpu::Backend::{Dx12, Vulkan};
-    for mode in [None, Some("0"), Some("unrecognized")] { assert_eq!(pool_reuse_mode(mode, Dx12), Ok(None)); }
-    assert_eq!(pool_reuse_mode(Some("probe"), Vulkan), Ok(Some(false)));
-    assert_eq!(pool_reuse_mode(Some("1"), Vulkan), Ok(Some(true)));
-    assert!(pool_reuse_mode(Some("probe"), Dx12).is_err());
-    assert!(pool_reuse_mode(Some("1"), Dx12).is_err());
-}
-
 pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options, process_started: Instant) -> Result<(), String> {
     let path = options.gpu_profile_report.as_deref().ok_or("missing GPU profile report output path")?;
     let size = [options.width, options.height];
@@ -51,7 +35,6 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     let join_at_forward = prewarm.as_deref().is_some_and(|value| value == "late");
     let forward_prewarm = join_at_forward || prewarm.as_deref().is_some_and(|value| value == "1");
     if forward_prewarm && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("Forward PSO prewarm requires Vulkan".into()); }
-    let vk_pool_reuse = pool_reuse_mode(std::env::var("MENGINE_GPU_PROFILE_VK_POOL_REUSE").ok().as_deref(), run.gpu.caps.backend)?;
     let final_rgba_hash = std::env::var_os("MENGINE_GPU_PROFILE_FINAL_RGBA_HASH").is_some_and(|value| value == "1");
     let trace_finish = match std::env::var_os("MENGINE_GPU_PROFILE_FINISH_TRACE").as_deref().and_then(std::ffi::OsStr::to_str) {
         Some("1") => Some(FinishTraceMode::Full),
@@ -59,11 +42,11 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         Some("begin") => Some(FinishTraceMode::Begin),
         _ => None,
     };
-    let trace_queue = pre_poll || forward_prewarm || vk_pool_reuse.is_some() || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
+    let trace_queue = pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
     let mut queue_trace = if trace_queue {
         Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
     } else { None };
-    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, trace_finish, poll_before_urp_encode: pre_poll, prewarm_visible_forward: forward_prewarm, join_at_forward, vk_pool_reuse };
+    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, trace_finish, poll_before_urp_encode: pre_poll, prewarm_visible_forward: forward_prewarm, join_at_forward };
     run.profile_render_cpu = trace_queue || trace_finish.is_some() || depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);

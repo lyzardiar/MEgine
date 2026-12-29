@@ -72,9 +72,6 @@ pub mod binding_model;
 pub mod command;
 mod conv;
 pub mod device;
-#[cfg(all(feature = "std", not(target_arch = "wasm32")))]
-#[doc(hidden)]
-pub mod encoder_pool;
 pub mod error;
 #[doc(hidden)]
 pub use hal::finish_trace;

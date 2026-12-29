@@ -318,7 +318,7 @@ impl SceneRenderer {
         stack_load: Option<wgpu::LoadOp<wgpu::Color>>, lod_plan: Option<&crate::LodViewPlan>,
     ) -> Frame2dStats {
         use crate::render_cpu_profile::{self, Phase};
-        let composition = Phase::Composition.enter();
+        let _composition = Phase::Composition.enter();
         #[cfg(feature = "assets")]
         {
             if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
@@ -428,7 +428,7 @@ impl SceneRenderer {
         }
         let gpu = &self.gpu;
         let mut stopped_by_observer = false;
-        let mut encoder = composition.create_encoder(&gpu.device, state.render_texture_label.as_deref().or(Some("me-render-2d-frame")), render_cpu_profile::Submission::Render2d);
+        let mut encoder = gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: state.render_texture_label.as_deref().or(Some("me-render-2d-frame")) });
         if let Some(debug) = debug.as_deref_mut() { debug.begin_submit("me-render-2d-frame"); }
         if let Some(load) = stack_load { stack_camera_start(gpu, &mut encoder, &mut debug, &target, load); }
         if !stopped(&debug) && (pixel_layout.is_some() || !scene.sprites.is_empty() || has_world_stream || !canvas.is_empty()) {
