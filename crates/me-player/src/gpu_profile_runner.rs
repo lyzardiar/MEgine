@@ -7,15 +7,37 @@ mod slot_diagnostics;
 use crate::{StartupProfile, args::Options, begin_player_session, canvas::PlayerCanvas, load_app, presentation::Presentation};
 use benchmark::{Samples, Traffic};
 use me_app::App;
-use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
+use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget, OrderedQuadStats};
 use me_render::{FrameTarget, gpu_profiler::{FrameGpuState, GpuDropReason, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
 use me_render::render_cpu_profile::{self, FinishTraceMode, Phase};
 use serde_json::json;
-use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant}};
+use std::{collections::VecDeque, ffi::OsStr, path::Path, sync::Arc, time::{Duration, Instant}};
 
 const GENERATION: u64 = 1;
+const HUD_SUBMIT: &str = "MENGINE_GPU_PROFILE_HUD_SUBMIT";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HudSubmitMode { Split, Combined }
+
+impl HudSubmitMode {
+    fn requested(value: Option<&OsStr>, options: &Options) -> Result<Option<Self>, String> {
+        let Some(value) = value else { return Ok(None); };
+        let mode = if value == "split" { Self::Split }
+            else if value == "combined" { Self::Combined }
+            else { return Err(format!("{HUD_SUBMIT} expects split or combined")); };
+        if cfg!(target_arch = "wasm32") || options.gpu_profile_report.is_none() || !options.no_gpu_timestamps || options.benchmark_overhead {
+            return Err(format!("{HUD_SUBMIT} requires native --gpu-profile-report with --no-gpu-timestamps and without --benchmark-overhead"));
+        }
+        Ok(Some(mode))
+    }
+
+    fn as_str(self) -> &'static str {
+        match self { Self::Split => "split", Self::Combined => "combined" }
+    }
+}
 
 pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options, mut startup: StartupProfile) -> Result<(), String> {
+    let hud_submit_mode = HudSubmitMode::requested(std::env::var_os(HUD_SUBMIT).as_deref(), options)?;
     let path = options.gpu_profile_report.as_deref().ok_or("missing GPU profile report output path")?;
     let size = [options.width, options.height];
     if options.benchmark_overhead {
@@ -29,6 +51,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     }
     let gpu = startup.device(options.no_gpu_timestamps)?;
     let mut run = Run::new(app, gpu, project, legacy, script, size, true, &mut startup)?;
+    run.hud_submit_mode = hud_submit_mode;
     let depth = options.gpu_profile_max_in_flight;
     let pre_poll = std::env::var_os("MENGINE_GPU_PROFILE_URP_PREPOLL").is_some_and(|value| value == "1");
     if pre_poll && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("URP pre-poll requires Vulkan".into()); }
@@ -43,7 +66,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         Some("begin") => Some(FinishTraceMode::Begin),
         _ => None,
     };
-    let trace_queue = startup.requested() || pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
+    let trace_queue = hud_submit_mode.is_some() || startup.requested() || pre_poll || forward_prewarm || final_rgba_hash || std::env::var_os("MENGINE_GPU_PROFILE_QUEUE_TRACE").is_some_and(|value| value == "1");
     let mut queue_trace = if trace_queue {
         Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
     } else { None };
@@ -71,7 +94,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
             sync_wait += sample.pacing_wait;
             waits += 1;
         }
-        if let Some((trace, start)) = queue_trace.as_mut().zip(trace_start) { trace.frame_end(run.frame_no, start, &sample); }
+        if let Some((trace, start)) = queue_trace.as_mut().zip(trace_start) { trace.frame_end(run.frame_no, start, &sample, hud_submit_mode); }
         if cpu_frames.len() == limit { cpu_frames.pop_front(); }
         cpu_frames.push_back((run.frame_no, sample));
     }
@@ -80,7 +103,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         run.gpu.device.poll(me_gpu::wgpu::PollType::Wait { submission_index: None, timeout: Some(Duration::from_secs(30)) })
             .map_err(|e| format!("GPU trace final drain failed: {e}"))?;
         let completed = Instant::now();
-        let mut report = trace.continuous_report(pre_poll, drain_start - start, completed - drain_start);
+        let mut report = trace.continuous_report(pre_poll, hud_submit_mode, drain_start - start, completed - drain_start);
         startup.report(&mut report, start, completed);
         report["forward_prewarm_enabled"] = json!(forward_prewarm);
         Some(report)
@@ -138,6 +161,7 @@ struct Run {
     gpu: Arc<GpuDevice>,
     profiler: LiveGpuProfiler,
     frame_no: u64,
+    hud_submit_mode: Option<HudSubmitMode>,
     profile_render_cpu: bool,
     cpu_capture_options: render_cpu_profile::CaptureOptions,
     last_submission: Option<me_gpu::wgpu::SubmissionIndex>,
@@ -159,7 +183,7 @@ impl Run {
         let mut profiler = LiveGpuProfiler::new();
         profiler.set_recording(live);
         profiler.set_measure_cpu_overhead(live);
-        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0, profile_render_cpu: false,
+        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0, hud_submit_mode: None, profile_render_cpu: false,
             cpu_capture_options: render_cpu_profile::CaptureOptions::default(), last_submission: None })
     }
 
@@ -185,7 +209,8 @@ impl Run {
         let (stats, render_cpu) = if self.profile_render_cpu {
             let mut options = self.cpu_capture_options;
             options.prewarm_visible_forward &= self.frame_no == 1;
-            let (stats, timing, submission) = render_cpu_profile::capture_with_options(options, render);
+            let hud_target = (self.hud_submit_mode == Some(HudSubmitMode::Combined)).then_some(&self.target.view);
+            let (stats, timing, submission) = render_cpu_profile::capture_with_hud_target(options, hud_target, render);
             self.last_submission = submission;
             (stats?, Some(timing))
         } else {
@@ -195,7 +220,7 @@ impl Run {
         if self.profiler.is_recording() && self.profiler.has_gpu_pool() {
             std::hint::black_box(self.profiler.measure_window_stats(None));
         }
-        Ok(CpuSample { frame: start.elapsed(), pacing_wait: Duration::ZERO, render_submit, render_cpu, direct_us: self.profiler.cpu_overhead_us(), geometry: stats.geometry })
+        Ok(CpuSample { frame: start.elapsed(), pacing_wait: Duration::ZERO, render_submit, render_cpu, direct_us: self.profiler.cpu_overhead_us(), geometry: stats.geometry, overlay: stats.overlay })
     }
 
     fn drain(&mut self) {
@@ -221,6 +246,7 @@ struct CpuSample {
     render_cpu: Option<render_cpu_profile::Timings>,
     direct_us: Option<f64>,
     geometry: Option<me_render::GeometryFrameStats>,
+    overlay: OrderedQuadStats,
 }
 
 fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
@@ -305,3 +331,33 @@ fn run_benchmark(modes: &mut [Run; 3], path: &Path) -> Result<(), String> {
 }
 
 fn micros(duration: Duration) -> f64 { duration.as_secs_f64() * 1_000_000.0 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_submit_accepts_only_explicit_split_or_combined() {
+        let options = Options::parse(["--gpu-profile-report", "hud.json", "--no-gpu-timestamps"].map(Into::into)).unwrap().unwrap();
+        assert_eq!(HudSubmitMode::requested(None, &options), Ok(None));
+        for (value, expected) in [("split", HudSubmitMode::Split), ("combined", HudSubmitMode::Combined)] {
+            assert_eq!(HudSubmitMode::requested(Some(OsStr::new(value)), &options), Ok(Some(expected)));
+            assert_eq!(expected.as_str(), value);
+        }
+        for value in ["", "1", "Combined", " combined"] {
+            assert!(HudSubmitMode::requested(Some(OsStr::new(value)), &options).unwrap_err().contains("expects split or combined"));
+        }
+    }
+
+    #[test]
+    fn hud_submit_requires_offscreen_report_without_gpu_timestamps_or_overhead() {
+        for args in [&[][..], &["--gpu-profile-report", "hud.json"], &["--gpu-profile-report", "hud.json", "--benchmark-overhead"]] {
+            let options = Options::parse(args.iter().copied().map(Into::into)).unwrap().unwrap();
+            assert_eq!(HudSubmitMode::requested(None, &options), Ok(None));
+            for value in ["split", "combined"] {
+                let error = HudSubmitMode::requested(Some(OsStr::new(value)), &options).unwrap_err();
+                assert!(error.contains("requires native --gpu-profile-report"));
+            }
+        }
+    }
+}

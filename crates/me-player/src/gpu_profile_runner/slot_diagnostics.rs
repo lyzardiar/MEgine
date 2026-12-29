@@ -1,8 +1,9 @@
 //! GP-07 capture metadata. Only the live mode records slot transitions.
 
-use super::{CpuSample, Run, benchmark};
+use super::{CpuSample, HudSubmitMode, Run, benchmark};
 use me_app::Time;
 use me_gpu::wgpu::wgc::readback_trace::{ReadbackEventKind, ReadbackTrace, readback_trace_time_ns};
+use me_render::render_cpu_profile::Timings;
 use serde::Serialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
@@ -30,6 +31,8 @@ struct HostFrame {
     end_ns: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
     urp: Option<UrpFrame>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    combined_finish: Option<FinishFrame>,
 }
 
 #[derive(Serialize)]
@@ -40,6 +43,28 @@ struct UrpFrame {
     pre_poll_ms: f64,
     pre_poll_calls: u32,
     pre_poll_errors: u32,
+}
+
+#[derive(Serialize)]
+struct FinishFrame {
+    finish_start_ns: Option<u64>,
+    finish_end_ns: Option<u64>,
+    finish_calls: u32,
+}
+
+impl HostFrame {
+    fn capture(frame: u64, start_ns: u64, end_ns: u64, timings: Option<&Timings>, mode: Option<HudSubmitMode>) -> Self {
+        let urp = timings.map(|timings| UrpFrame {
+            finish_start_ns: timings.urp_finish_start_ns, finish_end_ns: timings.urp_finish_end_ns,
+            finish_calls: timings.urp_finish_calls, pre_poll_ms: timings.urp_pre_poll_time.as_secs_f64() * 1000.0,
+            pre_poll_calls: timings.urp_pre_poll_calls, pre_poll_errors: timings.urp_pre_poll_errors,
+        });
+        let combined_finish = timings.filter(|_| mode == Some(HudSubmitMode::Combined)).map(|timings| FinishFrame {
+            finish_start_ns: timings.combined_finish_start_ns, finish_end_ns: timings.combined_finish_end_ns,
+            finish_calls: timings.combined_finish_calls,
+        });
+        Self { frame, start_ns, end_ns, urp, combined_finish }
+    }
 }
 
 pub(super) struct QueueTrace {
@@ -61,23 +86,19 @@ impl QueueTrace {
 
     pub(super) fn frame_start(&self) -> u64 { readback_trace_time_ns() }
 
-    pub(super) fn frame_end(&mut self, frame: u64, start_ns: u64, sample: &CpuSample) {
+    pub(super) fn frame_end(&mut self, frame: u64, start_ns: u64, sample: &CpuSample, mode: Option<HudSubmitMode>) {
         let end_ns = readback_trace_time_ns();
-        let urp = sample.render_cpu.as_ref().map(|timings| UrpFrame {
-            finish_start_ns: timings.urp_finish_start_ns, finish_end_ns: timings.urp_finish_end_ns,
-            finish_calls: timings.urp_finish_calls, pre_poll_ms: timings.urp_pre_poll_time.as_secs_f64() * 1000.0,
-            pre_poll_calls: timings.urp_pre_poll_calls, pre_poll_errors: timings.urp_pre_poll_errors,
-        });
-        self.host_frames.push(HostFrame { frame, start_ns, end_ns, urp });
+        self.host_frames.push(HostFrame::capture(frame, start_ns, end_ns, sample.render_cpu.as_ref(), mode));
     }
 
-    pub(super) fn continuous_report(self, pre_poll: bool, frame_loop: Duration, gpu_drain: Duration) -> Value {
+    pub(super) fn continuous_report(self, pre_poll: bool, mode: Option<HudSubmitMode>, frame_loop: Duration, gpu_drain: Duration) -> Value {
         let frames = self.host_frames.len();
         let elapsed = frame_loop + gpu_drain;
         let (mut report, _) = self.report();
         report["schema_version"] = json!(1);
         report["event_columns"] = json!(["time_ns", "kind", "submission_index", "last_observed_fence"]);
         report["urp_pre_poll_enabled"] = json!(pre_poll);
+        if let Some(mode) = mode { report["hud_submit_mode"] = json!(mode.as_str()); }
         report["frame_loop_ms"] = json!(frame_loop.as_secs_f64() * 1000.0);
         report["gpu_drain_ms"] = json!(gpu_drain.as_secs_f64() * 1000.0);
         report["gpu_completed_frames_per_second"] = json!(frames as f64 / elapsed.as_secs_f64());
@@ -118,7 +139,7 @@ impl BenchmarkSlotDiagnostics {
         if let Some(queues) = &mut self.queues && let Some(index) = mode.checked_sub(1) {
             let start_ns = readback_trace_time_ns();
             let sample = run.frame()?;
-            queues[index].host_frames.push(HostFrame { frame: run.frame_no, start_ns, end_ns: readback_trace_time_ns(), urp: None });
+            queues[index].host_frames.push(HostFrame::capture(run.frame_no, start_ns, readback_trace_time_ns(), None, None));
             Ok(sample)
         } else { run.frame() }
     }
@@ -155,5 +176,33 @@ impl BenchmarkSlotDiagnostics {
                 "event_columns": ["time_ns", "kind", "submission_index", "last_observed_fence"], "B": b, "C": c });
         }
         complete
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_submit_host_frame_reports_the_actual_finish_scope() {
+        let mut timings = Timings::default();
+        timings.urp_finish_start_ns = Some(2);
+        timings.urp_finish_end_ns = Some(3);
+        timings.urp_finish_calls = 1;
+        let default = json!(HostFrame::capture(1, 1, 9, Some(&timings), None));
+        let split = json!(HostFrame::capture(1, 1, 9, Some(&timings), Some(HudSubmitMode::Split)));
+        assert_eq!(default, split);
+        assert_eq!(split["urp"]["finish_start_ns"], 2);
+        assert_eq!(split["urp"]["finish_calls"], 1);
+        assert!(split.get("combined_finish").is_none());
+
+        let mut timings = Timings::default();
+        timings.combined_finish_start_ns = Some(4);
+        timings.combined_finish_end_ns = Some(7);
+        timings.combined_finish_calls = 1;
+        let combined = json!(HostFrame::capture(1, 1, 9, Some(&timings), Some(HudSubmitMode::Combined)));
+        assert_eq!(combined["urp"]["finish_calls"], 0);
+        assert!(combined["urp"]["finish_start_ns"].is_null() && combined["urp"]["finish_end_ns"].is_null());
+        assert_eq!(combined["combined_finish"], json!({ "finish_start_ns": 4, "finish_end_ns": 7, "finish_calls": 1 }));
     }
 }

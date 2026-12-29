@@ -1,6 +1,6 @@
 use super::{CpuSample, Run, Traffic, micros};
 use me_gpu::{GpuDevice, wgpu};
-use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, GpuProfilerCounters, LiveGpuProfiler, LiveGpuTimingMode}, render_cpu_profile::FinishSubmission};
+use me_render::{frame_debugger::TimestampUnavailable, gpu_profiler::{FrameGpuState, GpuPassTiming, GpuProfilerCounters, LiveGpuProfiler, LiveGpuTimingMode}, render_cpu_profile::{FinishSubmission, FinishTrace, Timings}};
 use serde_json::{Value, json};
 use std::collections::VecDeque;
 
@@ -66,6 +66,7 @@ impl CounterSnapshot {
 
 pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
     let profiler = &run.profiler;
+    let include_hud_submit = run.hud_submit_mode.is_some();
     let timing = match profiler.timing_mode() {
         Some(LiveGpuTimingMode::Hardware { timestamp_period_ns, supports_compute_timestamps }) => Some((timestamp_period_ns, supports_compute_timestamps)),
         _ => None,
@@ -110,13 +111,12 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             "gpu_bubble_ms": gpu.and_then(|r| r.gpu_bubble_ms), "truncated_passes": gpu.map(|r| r.truncated_passes),
             "culled_graph_passes": row.map(|r| r.culled_passes),
             "culled_graph_nodes": row.map(|r| r.culled_nodes.iter().map(|name| name.as_str()).collect::<Vec<_>>()), "passes": passes });
+        if include_hud_submit {
+            frame["hud_batches"] = json!(sample.overlay.batches);
+            frame["hud_quads"] = json!(sample.overlay.quads);
+        }
         if let Some(timings) = &sample.render_cpu {
-            let mut phases: serde_json::Map<String, Value> = timings.phases()
-                .map(|(name, time)| (name.to_owned(), json!(time.as_secs_f64() * 1000.0))).collect();
-            phases.insert("render_submissions".into(), json!(timings.render_submissions));
-            phases.insert("urp_forward_pso_creations".into(), json!(timings.urp_forward_pso_creations));
-            phases.insert("urp_transient_texture_allocations".into(), json!(timings.urp_transient_texture_allocations));
-            frame["cpu_render_phases"] = Value::Object(phases);
+            frame["cpu_render_phases"] = cpu_render_phases(timings, include_hud_submit);
             if timings.forward_prewarm_workers != 0 || timings.forward_prewarm_failures != 0 {
                 frame["forward_prewarm"] = json!({ "mode": if run.cpu_capture_options.join_at_forward { "late" } else { "early" },
                     "workers": timings.forward_prewarm_workers, "creations": timings.forward_prewarm_creations,
@@ -124,8 +124,7 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
                     "join_ms": timings.forward_prewarm_join_time.as_secs_f64() * 1000.0, "spawn_failures": timings.forward_prewarm_failures });
             }
             if let Some(trace) = timings.finish_trace.as_deref() {
-                frame["finish_trace"] = json!({ "urp": trace.urp.as_ref().map(finish_submission),
-                    "render_2d": trace.render_2d.as_ref().map(finish_submission) });
+                frame["finish_trace"] = finish_scopes(trace, include_hud_submit);
             }
         }
         frame
@@ -139,6 +138,23 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
         "window": { "valid_count": window.valid_count, "ready_count": window.ready_count, "dropped_count": window.dropped_count,
             "drop_rate_pct": window.drop_rate_pct, "min": window.min, "mean": window.mean, "p50": window.p50, "p95": window.p95, "max": window.max }
     })
+}
+
+fn cpu_render_phases(timings: &Timings, include_hud_submit: bool) -> Value {
+    let mut phases: serde_json::Map<String, Value> = timings.phases()
+        .filter(|(name, _)| include_hud_submit || !matches!(*name, "combined_encoder_finish_ms" | "combined_queue_submit_ms"))
+        .map(|(name, time)| (name.to_owned(), json!(time.as_secs_f64() * 1000.0))).collect();
+    phases.insert("render_submissions".into(), json!(timings.render_submissions));
+    phases.insert("urp_forward_pso_creations".into(), json!(timings.urp_forward_pso_creations));
+    phases.insert("urp_transient_texture_allocations".into(), json!(timings.urp_transient_texture_allocations));
+    if include_hud_submit { phases.insert("combined_submissions".into(), json!(timings.combined_submissions)); }
+    Value::Object(phases)
+}
+
+fn finish_scopes(trace: &FinishTrace, include_hud_submit: bool) -> Value {
+    let mut report = json!({ "urp": trace.urp.as_ref().map(finish_submission), "render_2d": trace.render_2d.as_ref().map(finish_submission) });
+    if include_hud_submit { report["combined"] = json!(trace.combined.as_ref().map(finish_submission)); }
+    report
 }
 
 fn finish_submission(submission: &FinishSubmission) -> Value {
@@ -163,4 +179,36 @@ fn finish_submission(submission: &FinishSubmission) -> Value {
         summary["vk_begin"] = detail;
     }
     summary
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hud_submit_frame_report_keeps_baseline_keys_and_adds_combined_detail_on_request() {
+        let mut timings = Timings::default();
+        timings.render_submissions = 2;
+        let original = cpu_render_phases(&timings, false);
+        assert_eq!(original["render_submissions"], 2);
+        for key in ["combined_submissions", "combined_encoder_finish_ms", "combined_queue_submit_ms"] {
+            assert!(original.get(key).is_none());
+        }
+        let split = cpu_render_phases(&timings, true);
+        assert_eq!(split["render_submissions"], 2);
+        assert_eq!(split["combined_submissions"], 0);
+        for key in ["urp_encoder_finish_ms", "render_2d_encoder_finish_ms"] { assert_eq!(split[key], original[key]); }
+
+        timings.render_submissions = 1;
+        timings.combined_submissions = 1;
+        let combined = cpu_render_phases(&timings, true);
+        assert_eq!(combined["render_submissions"], 1);
+        assert_eq!(combined["combined_submissions"], 1);
+        assert!(combined["combined_encoder_finish_ms"].is_number());
+        assert!(combined["combined_queue_submit_ms"].is_number());
+
+        let trace = FinishTrace::default();
+        assert_eq!(finish_scopes(&trace, false), json!({ "urp": null, "render_2d": null }));
+        assert_eq!(finish_scopes(&trace, true), json!({ "urp": null, "render_2d": null, "combined": null }));
+    }
 }
