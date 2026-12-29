@@ -9,11 +9,12 @@ use me_scene::SceneName;
 
 pub(super) const FLAG: &str = "--animator-state";
 pub(super) const SCROLL: &str = "--animator-scroll";
+pub(super) const GRAPH: &str = "--animator-graph";
 
-pub(super) struct Target<'a> { entity: &'a str, state: &'a str, scroll: f32 }
+pub(super) struct Target<'a> { entity: &'a str, state: &'a str, sidebar_scroll: Option<f32> }
 
 pub(super) fn parse(args: &[String]) -> Result<Option<Target<'_>>> {
-    if !args.iter().any(|arg| arg == FLAG || arg == SCROLL) { return Ok(None); }
+    if !args.iter().any(|arg| matches!(arg.as_str(), FLAG | SCROLL | GRAPH)) { return Ok(None); }
     let value = |flag: &str| {
         super::arg_value(args, flag).filter(|value| !value.trim().is_empty() && !value.starts_with("--") && args.iter().filter(|arg| *arg == flag).count() == 1)
             .ok_or_else(|| ProjectError::new("InvalidArgument", format!("{FLAG} requires one {flag} value")))
@@ -21,11 +22,16 @@ pub(super) fn parse(args: &[String]) -> Result<Option<Target<'_>>> {
     if args.iter().any(|arg| matches!(arg.as_str(), "--animator-demo" | "--playing" | "--play" | "--rig-preview-time" | "--viewport-only")) {
         return Err(ProjectError::new("InvalidArgument", "--animator-state requires an edit-mode Animator capture without demo data"));
     }
-    let scroll = if args.iter().any(|arg| arg == SCROLL) {
-        value(SCROLL)?.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0)
-            .ok_or_else(|| ProjectError::new("InvalidArgument", "--animator-scroll requires a finite, nonnegative offset"))?
-    } else { 0.0 };
-    Ok(Some(Target { entity: value("--select")?, state: value(FLAG)?, scroll }))
+    let graph = args.iter().filter(|arg| *arg == GRAPH).count();
+    let scroll = args.iter().any(|arg| arg == SCROLL);
+    if graph > 1 || graph == 1 && scroll {
+        return Err(ProjectError::new("InvalidArgument", "use --animator-graph once and without --animator-scroll"));
+    }
+    let sidebar_scroll = if graph == 1 { None } else if scroll {
+        Some(value(SCROLL)?.parse::<f32>().ok().filter(|n| n.is_finite() && *n >= 0.0)
+            .ok_or_else(|| ProjectError::new("InvalidArgument", "--animator-scroll requires a finite, nonnegative offset"))?)
+    } else { Some(0.0) };
+    Ok(Some(Target { entity: value("--select")?, state: value(FLAG)?, sidebar_scroll }))
 }
 
 impl Target<'_> {
@@ -45,8 +51,8 @@ impl Target<'_> {
         state.open_dock_panel("animator", "Animator", &["scene_view", "game_view"]);
         state.tools.anim_selected = AnimatorSelection::State(index);
         state.tools.anim_sidebar = AnimatorSidebarTab::Parameters;
-        state.skin_ui.sidebar = true;
-        state.animator2d.blend.scroll.set(self.scroll);
+        state.skin_ui.sidebar = self.sidebar_scroll.is_some();
+        state.animator2d.blend.scroll.set(self.sidebar_scroll.unwrap_or_default());
         state.focus_panel = FocusPanel::Animator;
         Ok(())
     }
@@ -57,8 +63,11 @@ fn animator_capture_requires_unique_arguments_and_finite_scroll() {
     let args = |values: &[&str]| values.iter().map(ToString::to_string).collect::<Vec<_>>();
     let valid = args(&[FLAG, "Move", "--select", "Runner", SCROLL, "125"]);
     let target = parse(&valid).unwrap().unwrap();
-    assert_eq!((target.entity, target.state, target.scroll), ("Runner", "Move", 125.0));
+    assert_eq!((target.entity, target.state, target.sidebar_scroll), ("Runner", "Move", Some(125.0)));
+    assert_eq!(parse(&args(&[FLAG, "Move", "--select", "Runner"])).unwrap().unwrap().sidebar_scroll, Some(0.0));
+    assert_eq!(parse(&args(&[FLAG, "Move", "--select", "Runner", GRAPH])).unwrap().unwrap().sidebar_scroll, None);
     for invalid in [vec![FLAG, "Move"], vec![SCROLL, "1"], vec![FLAG, "Move", "--select", "Runner", FLAG, "Idle"],
+        vec![GRAPH], vec![FLAG, "Move", "--select", "Runner", GRAPH, GRAPH], vec![FLAG, "Move", "--select", "Runner", GRAPH, SCROLL, "0"],
         vec![FLAG, "Move", "--select", "Runner", SCROLL, "NaN"], vec![FLAG, "Move", "--select", "Runner", "--animator-demo"]] {
         assert!(parse(&args(&invalid)).is_err());
     }

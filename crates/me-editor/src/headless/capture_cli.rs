@@ -3,7 +3,7 @@ use me_project::{ProjectError, Result};
 use std::{ffi::OsString, path::Path};
 
 pub(crate) fn run_targeted_capture(args: &[OsString]) -> bool {
-    let Some(flag) = [super::rig_preview::FLAG, super::animator_state::FLAG, super::animator_state::SCROLL].into_iter().find(|flag| args.iter().any(|arg| arg == *flag)) else { return false; };
+    let Some(flag) = [super::rig_preview::FLAG, super::animator_state::FLAG, super::animator_state::SCROLL, super::animator_state::GRAPH].into_iter().find(|flag| args.iter().any(|arg| arg == *flag)) else { return false; };
     if let Err(error) = validate_capture_mode(args, flag) { eprintln!("{error}"); std::process::exit(1); }
     run_capture_or_verify_m3(args)
 }
@@ -57,7 +57,7 @@ mod tests {
     #[test]
     fn rig_preview_requires_exclusive_editor_capture() {
         let args = |values: &[&str]| values.iter().map(OsString::from).collect::<Vec<_>>();
-        for flag in [super::super::rig_preview::FLAG, super::super::animator_state::FLAG] {
+        for flag in [super::super::rig_preview::FLAG, super::super::animator_state::FLAG, super::super::animator_state::GRAPH] {
             assert!(validate_capture_mode(&args(&["--capture-editor", flag, "0.5"]), flag).is_ok());
             assert!(validate_capture_mode(&args(&[flag, "0.5"]), flag).unwrap_err().to_string().contains("requires --capture-editor"));
             assert!(validate_capture_mode(&args(&["--capture-editor", "--verify-m3", flag, "0.5"]), flag).unwrap_err().to_string().contains("dedicated verifier"));
