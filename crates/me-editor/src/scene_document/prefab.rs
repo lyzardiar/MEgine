@@ -337,7 +337,9 @@ mod tests {
         App,
         PrefabAssetLocation,
     ) {
-        let stage = me_project::StagingDir::new(&std::env::temp_dir()).unwrap();
+        let artifacts = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts");
+        fs::create_dir_all(&artifacts).unwrap();
+        let stage = me_project::StagingDir::new(&artifacts).unwrap();
         let root = stage.path().canonicalize().unwrap();
         let mut scripts = ScriptComponents::default();
         scripts
