@@ -2421,6 +2421,7 @@ dependencies = [
  "me-base",
  "rkyv",
  "ron",
+ "rustix 1.1.6",
  "semver",
  "serde",
  "windows-sys 0.61.2",

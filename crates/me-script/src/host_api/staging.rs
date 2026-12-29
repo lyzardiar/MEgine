@@ -538,6 +538,7 @@ pub(crate) struct Invocation {
     pub(crate) token: u32,
     pub(crate) entity: Option<Entity>,
     pub(super) mail_slot: Option<crate::lifecycle::SlotKey>,
+    pub(crate) assets: crate::asset_reads::Transaction,
     pub(crate) snapshot: Rc<Snapshot>,
     canvas_coordinates: Option<ScriptCanvasCoordinates>,
     pub(crate) ops: Vec<StagedOp>,
@@ -741,6 +742,7 @@ pub(crate) struct HostBridge {
     #[cfg(not(target_arch = "wasm32"))]
     audio_owner: std::sync::Arc<()>,
     pub(super) current: Rc<RefCell<Option<Invocation>>>,
+    pub(crate) asset_reads: Rc<RefCell<crate::asset_reads::Queue>>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(super) read_only: Rc<Cell<bool>>,
     pub(super) raycast_scope: Rc<RaycastScope>,
@@ -819,7 +821,7 @@ impl HostBridge {
             staged_session: None,
             #[cfg(target_arch = "wasm32")]
             staged_web_one_shots: 0,
-            token, entity, mail_slot: None, canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
+            token, entity, mail_slot: None, assets: Default::default(), canvas_coordinates: snapshot.canvas_coordinates.clone(), snapshot, ops: Vec::new(), invalid: None, logs: Vec::new(), staged_particle_emits: 0,
             #[cfg(not(target_arch = "wasm32"))]
             virtual_list_keys: HashMap::new(),
             actions: super::actions::ActionTransaction::default(),
@@ -833,7 +835,8 @@ impl HostBridge {
 
     pub fn commit(&mut self, invocation: Invocation, world: &mut World, adapter: &dyn ScriptHostAdapter, slot_key: Option<(u64, u32)>) -> CommitOutcome {
         invocation.actions.commit(world);
-        let Invocation { snapshot, ops, .. } = invocation;
+        let Invocation { snapshot, ops, assets, .. } = invocation;
+        assets.commit();
         drop(snapshot);
         if ops.is_empty() { return CommitOutcome::default(); }
         let mut outcome = CommitOutcome::default();
@@ -908,6 +911,10 @@ impl HostBridge {
         }
         if outcome.active_changed || invalidate_snapshot { self.invalidate_snapshot(); }
         outcome
+    }
+
+    pub(crate) fn set_asset_slot(&mut self, key: crate::lifecycle::SlotKey, sources: Option<crate::ScriptAssetSources>, update: u64) {
+        if let Some(invocation) = self.current.borrow_mut().as_mut() { invocation.assets.set_scope(&self.asset_reads, key, sources, update); }
     }
 
     pub(crate) fn set_mail_slot(&mut self, key: crate::lifecycle::SlotKey) {

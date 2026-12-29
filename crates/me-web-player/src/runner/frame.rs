@@ -32,7 +32,7 @@ use wasm_bindgen::JsValue;
 #[cfg(feature = "script")]
 use super::input_actions;
 use super::{BootFailure, evidence};
-use crate::{bundle::WebManifest, material_budget};
+use crate::{bundle::WebBundle, material_budget};
 
 #[cfg(feature = "animation")]
 mod skinned;
@@ -74,8 +74,9 @@ pub(super) struct GameFrame {
 
 impl GameFrame {
     #[allow(clippy::too_many_arguments)]
-    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], manifest: &WebManifest, scene_path: &str,
+    pub fn load(gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, vfs: Arc<Vfs>, mounted_paths: &[String], bundle: &WebBundle, scene_path: &str,
         script_entry: Option<String>, prelinked_scripts: JsValue, viewport: CanvasViewport, physics_read_replay: bool) -> Result<LoadedGameFrame, BootFailure> {
+        let manifest = bundle.manifest();
         let mut app = new_game_app();
         me_scene::restore_scene_from_vfs(&mut app.world, &vfs, scene_path)
             .map_err(|error| BootFailure::new("SceneLoadFailed", "scene_restore", error.to_string()).asset(scene_path))?;
@@ -151,6 +152,12 @@ impl GameFrame {
         skinned::preflight(&mut app.world, &mut renderer, scene_path)?;
         #[cfg(feature = "script")]
         let loader = {
+            let data_error = |error: String| BootFailure::new("ScriptDataAssetPreflightFailed", "scene_restore", error);
+            let entries = me_asset::project_data::mounted_entries(bundle.mount().as_ref(), mounted_paths)
+                .map_err(|error| data_error(error.to_string()))?;
+            let sources = me_script::ScriptAssetSources::memory(Arc::clone(bundle.mount()), entries)
+                .map_err(|error| data_error(error.to_string()))?;
+            app.world.insert_resource(sources);
             let (loader, modules) = super::script_loader::load(Arc::clone(&vfs), mounted_paths, &prelinked_scripts)?;
             app.world.insert_non_send(modules);
             loader

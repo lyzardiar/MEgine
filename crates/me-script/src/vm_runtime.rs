@@ -259,7 +259,9 @@ impl QuickJsVm {
             let result = || {
                 let instance = instance.clone().restore(&ctx)?;
                 let factory = if behavior.is_class { Some(self.script.clone_behavior.as_ref().unwrap().clone().restore(&ctx)?) } else { None };
-                let function = if let Some(function) = callback.args.named_function() {
+                let function = if let SlotArgs::Asset(completion) = callback.args {
+                    completion.callback.clone().restore(&ctx)?
+                } else if let Some(function) = callback.args.named_function() {
                     let has_own = if let Some(factory) = &factory { factory.get::<_, Function>("hasMethod")? }
                         else { self.script.has_own_fn.as_ref().unwrap().clone().restore(&ctx)? };
                     if !has_own.call::<_, bool>((instance.clone(), function))? { return Ok(false); }
@@ -279,6 +281,10 @@ impl QuickJsVm {
                 } else { function };
                 me_base::canvas_layout_probe::script_callback();
                 let value: Value = match callback.args {
+                    SlotArgs::Asset(completion) => {
+                        let (code, message, text) = completion.arguments();
+                        function.call((This(instance), arg, code, message, text))?
+                    }
                     SlotArgs::Lifecycle(Hook::Update) => function.call((This(instance), arg, callback.time.dt))?,
                     SlotArgs::Lifecycle(Hook::FixedUpdate) => function.call((This(instance), arg, callback.time.fixed_dt))?,
                     SlotArgs::Lifecycle(_) => function.call((This(instance), arg))?,

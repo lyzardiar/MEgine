@@ -71,7 +71,9 @@ impl WebJsVm {
 
     pub(crate) fn call_behavior(&self, instance: &Instance, behavior: &Behavior, callback: SlotCallback<'_>) -> Result<bool, ScriptFault> {
         let run = || {
-            let function = if let Some(name) = callback.args.named_function() {
+            let function = if let SlotArgs::Asset(completion) = callback.args {
+                completion.callback.clone()
+            } else if let Some(name) = callback.args.named_function() {
                 let exists = if behavior.is_class {
                     self.has_component_method.call2(&JsValue::UNDEFINED, instance, &name.into())?
                 } else { self.has_own.call2(&self.bridge, instance, &name.into())? };
@@ -115,6 +117,10 @@ impl WebJsVm {
                 SlotArgs::Timer(id, data) => {
                     let payload = object([("id", id.into()), ("data", js_sys::JSON::parse(data)?)])?;
                     args.push(&self.freeze.call1(&self.bridge, &payload)?);
+                }
+                SlotArgs::Asset(completion) => {
+                    let (code, message, text) = completion.arguments();
+                    for value in [code, &message, text] { args.push(&value.into()); }
                 }
                 SlotArgs::Click(count) => { args.push(&count.into()); }
                 SlotArgs::LinkClick { link_id, span_index, count, .. } => { args.push(&link_id.into()); args.push(&span_index.into()); args.push(&count.into()); }

@@ -9,6 +9,16 @@ pub(super) struct Member {
     pub call: Option<String>,
 }
 
+impl Member {
+    pub fn return_type(&self) -> Option<&str> {
+        let signature = self.detail[self.label.len()..].trim_start_matches('?').trim_start();
+        let parameters = after_type_arguments(signature)?.trim_start();
+        let (_, end) = parameter_range(parameters)?;
+        let name = word_prefix(parameters[end + 1..].trim_start().strip_prefix(':')?.trim_start());
+        (!name.is_empty()).then_some(name)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Sdk {
     pub globals: Vec<Member>,

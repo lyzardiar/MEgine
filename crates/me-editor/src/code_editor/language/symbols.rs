@@ -150,6 +150,8 @@ impl Symbols {
         })
     }
 
+    pub fn pair_end(&self, open: usize) -> Option<usize> { self.pairs.get(open).copied().filter(|&end| end != NONE) }
+
     pub fn object_members<'a>(&self, tokens: &'a [Lexeme<'a>], object: usize) -> impl Iterator<Item = (usize, &'a str)> {
         let brace = object + 2;
         let end = self.pairs.get(brace).copied().unwrap_or(NONE).min(tokens.len());

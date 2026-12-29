@@ -16,6 +16,8 @@ mod static_meshes;
 #[cfg(test)]
 mod animation_tests;
 #[cfg(test)]
+mod data_tests;
+#[cfg(test)]
 mod render_texture_tests;
 #[cfg(test)]
 mod mesh_texture_tests;
@@ -278,6 +280,8 @@ where B: FnOnce(&Path) -> Result<(), WebBuildError> {
         if let Some(path) = shaders.keys().find(|path| path.starts_with("pkg/")) {
             return Err(WebBuildError::io(format!("Surface shader outside the Web VFS: {path}")));
         }
+        crate::project_data_pack::stage(&root, stage, crate::project_data_pack::Sidecars::Portable)
+            .map_err(|error| asset_error(error.to_string()))?;
         let auto_detected = if options.preset == features::EnginePreset::Auto {
             features::analyze_staged_features(stage, plan.assets(), fonts.count()).map_err(WebBuildError::io)?
         } else {

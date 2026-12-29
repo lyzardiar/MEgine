@@ -161,6 +161,7 @@ fn begin_player_session_with_audio(app: &mut App, project: &Path, script_entry: 
 }
 
 fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: Option<String>, audio_copy: Option<&Path>, writable: &Path) -> Result<(), String> {
+    let data = me_script::ScriptAssetSources::from_project(project)?;
     let needs_localization = script_entry.as_deref().is_some_and(|entry| !entry.is_empty())
         || app.world.contains_resource::<me_script::SceneSwitchQueue>()
         || me_ui_bridge::canvas_localization::has_localization_demand(&mut app.world, project);
@@ -178,8 +179,10 @@ fn begin_player_session_with_roots(app: &mut App, project: &Path, script_entry: 
     let scripts = me_script::ScriptSessionOptions::player(project, script_entry).with_adapter(me_scene::SceneScriptHost);
     me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
     me_vfx::begin_particle_playback_3d(&mut app.world);
+    app.world.insert_resource(data);
     let result = initialize_player_session(app, scripts);
     if result.is_err() {
+        app.world.remove_resource::<me_script::ScriptAssetSources>();
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_vfx::reset_particle_simulation_3d(&mut app.world);
     }
@@ -880,6 +883,7 @@ fn end_player_session(app: &mut App) {
     me_vfx::reset_particle_simulation_3d(&mut app.world);
     me_scene::animation_2d::AnimationRuntime2D::report_event_summary(&app.world);
     me_script::end_play_session(&mut app.world);
+    app.world.remove_resource::<me_script::ScriptAssetSources>();
     if let Err(error) = action_input::flush(&mut app.world) { tracing::warn!("{error}"); }
     app.world.remove_resource::<me_script::ScriptActionState>();
     me_scene::scene_switch::clear(&mut app.world);

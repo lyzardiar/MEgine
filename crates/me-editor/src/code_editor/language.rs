@@ -211,7 +211,7 @@ fn sdk_import<'a>(tokens: &[Lexeme<'a>], symbol: &Symbol, allow_type: bool) -> O
     matches!(at(tokens, from + 1), "'@mengine/sdk'" | "\"@mengine/sdk\"").then_some(tokens[imported].text)
 }
 
-fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &Symbol) -> Option<String> {
+fn explicit_or_hook_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &Symbol) -> Option<String> {
     let index = symbol.index;
     let next = index + if matches!(at(tokens, index + 1), "?" | "!") { 2 } else { 1 };
     let caret = tokens[index].range.start;
@@ -233,6 +233,14 @@ fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &S
             }
         }
     }
+    None
+}
+
+fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &Symbol) -> Option<String> {
+    if let Some(ty) = explicit_or_hook_type(sdk, tokens, symbols, symbol) { return Some(ty); }
+    let index = symbol.index;
+    let next = index + if matches!(at(tokens, index + 1), "?" | "!") { 2 } else { 1 };
+    let caret = tokens[index].range.start;
     if at(tokens, next) != "=" { return None; }
     if at(tokens, next + 1) == "new" {
         let name = at(tokens, next + 2);
@@ -245,8 +253,20 @@ fn declared_type(sdk: &Sdk, tokens: &[Lexeme<'_>], symbols: &Symbols, symbol: &S
         chain.push(at(tokens, end + 1));
         end += 2;
     }
-    if at(tokens, end) == "(" { return None; }
-    sdk.namespace(&chain, |name| script_root(tokens, symbols, tokens[index].range.start, name).map(str::to_owned))
+    if at(tokens, end) == "(" {
+        let (method, receiver) = chain.split_last()?;
+        let root = |name: &str| {
+            if let Some(binding) = symbols.find(tokens, name, caret) {
+                Some(explicit_or_hook_type(sdk, tokens, symbols, binding).unwrap_or_default())
+            } else { script_root(tokens, symbols, caret, name).map(str::to_owned) }
+        };
+        let section = sdk.namespace(receiver, root)?;
+        if section != "ScriptAssetReader" { return None; }
+        let end = symbols.pair_end(end)?;
+        if matches!(at(tokens, end + 1), "." | "?" | "[" | "(") { return None; }
+        return sdk.members(&section).find(|m| m.label == *method)?.return_type().map(str::to_owned);
+    }
+    sdk.namespace(&chain, |name| script_root(tokens, symbols, caret, name).map(str::to_owned))
 }
 
 fn script_words(results: &mut Matches<'_>, text: &str, tokens: &[Lexeme<'_>], symbols: &Symbols, caret: usize, index: usize, ext: &str) {

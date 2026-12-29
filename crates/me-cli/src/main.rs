@@ -18,6 +18,7 @@ mod package_output;
 mod package_scenes;
 mod physics_material_pack;
 mod project_checks;
+mod project_data_pack;
 mod render_texture_pkg;
 mod mesh_texture_pkg;
 mod surface_shader_pack;

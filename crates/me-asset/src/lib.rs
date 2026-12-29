@@ -30,6 +30,7 @@ mod model_index;
 pub use model_index::{ModelAssetIndex, ModelSource};
 pub mod physics_material_2d;
 mod prefab_index;
+pub mod project_data;
 pub mod project_scan;
 #[cfg(feature = "ron-format")]
 pub use prefab_index::create_prefab_asset;
@@ -112,6 +113,8 @@ pub enum AssetError {
     RonSer(#[from] ron::Error),
     #[error("invalid metadata: {0}")]
     InvalidMeta(String),
+    #[error("invalid project data asset: {0}")]
+    InvalidProjectData(String),
     #[error("image decode error: {0}")]
     Image(#[from] image::ImageError),
     #[error("invalid Sprite: {0}")]

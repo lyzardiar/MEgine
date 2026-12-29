@@ -116,11 +116,13 @@ fn replace_web_output(output: &Path, parent: &Path, manifest: &Path, stage: Stag
         let mut files = std::collections::BTreeSet::from([manifest.to_owned(), PathBuf::from("index.html"), PathBuf::from("mengine-web-host.js")]);
         for entry in parsed.files {
             let relative = relative_path(Path::new(&entry.path)).map_err(|error| error.to_string())?;
-            if crate::mesh_texture_pkg::is_map(&relative)
+            let tracked = if crate::mesh_texture_pkg::is_map(&relative) { Some("texture") }
+                else if me_asset::project_data::is_payload_path(&entry.path) { Some("data") } else { None };
+            if let Some(kind) = tracked
                 && let Some(path) = regular_source(output, &relative)?
                 && entry.blake3.as_deref() != Some(hash_payload_file(&path)?.as_str())
             {
-                return Err(format!("Web texture package file changed: {}", path.display()));
+                return Err(format!("Web {kind} package file changed: {}", path.display()));
             }
             files.insert(relative);
         }
@@ -262,7 +264,11 @@ fn check_windows_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new
     }
     for relative in new.native_asset_payload.keys() {
         // Check new destinations before the merge can write any files.
-        regular_source(output, Path::new(relative))?;
+        if let Some(path) = regular_source(output, Path::new(relative))?
+            && me_asset::project_data::is_payload_path(relative) && !old.native_asset_payload.contains_key(relative)
+        {
+            return Err(format!("Refusing to replace unrelated Windows data file {}", path.display()));
+        }
     }
     Ok(())
 }

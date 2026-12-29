@@ -1,6 +1,7 @@
 use crate::{
     PlatformScriptVm, ScriptPhysicsEventCursor3D, ScriptComponents, ScriptEntityRef, ScriptFault, ScriptHostAdapter, ScriptLogLevel, ScriptLogOrigin, ScriptSlot, ScriptSourceLoader,
     host_api::ScriptTime,
+    asset_reads::COMPLETIONS_PER_UPDATE,
     mailbox::{Delivery, Mailbox},
     session::{ScriptDiagnostics, fault_origin, finish_callback, is_unassigned, origin, slot_origin, to_fault},
     vm_runtime::{Behavior, Instance},
@@ -66,6 +67,8 @@ pub(crate) struct PlaySession {
     pub adapter: Rc<dyn ScriptHostAdapter>,
     pub loader: Arc<dyn ScriptSourceLoader>,
     pub global_path: String,
+    asset_sources: Option<crate::ScriptAssetSources>,
+    asset_update: u64,
     slots: HashMap<SlotKey, TrackedSlot>,
     // Persistent behavior and instance handles in `slots` drop before their VMs.
     #[cfg(not(target_arch = "wasm32"))]
@@ -84,6 +87,7 @@ impl PlaySession {
         adapter.physics_events_3d(world, &mut physics_3d_cursor);
         Self {
             adapter, loader, global_path: "mengine:legacy".into(),
+            asset_sources: world.get_resource::<crate::ScriptAssetSources>().cloned(), asset_update: 0,
             slots: HashMap::new(), order: Vec::new(), reported_module_faults: HashSet::new(),
             #[cfg(not(target_arch = "wasm32"))]
             domains: HashMap::new(),
@@ -93,6 +97,13 @@ impl PlaySession {
 
     pub fn status(&self, entity: Entity, slot_id: u32) -> Option<&ScriptSlotStatus> {
         self.slots.get(&(entity, slot_id)).map(|slot| &slot.status)
+    }
+
+    fn asset_vm<'a>(&'a self, vm: &'a PlatformScriptVm, _generation: u64) -> &'a PlatformScriptVm {
+        #[cfg(not(target_arch = "wasm32"))]
+        return self.domains.get(&_generation).map_or(vm, |domain| &domain.vm);
+        #[cfg(target_arch = "wasm32")]
+        vm
     }
 
     pub(crate) fn debugger_stopped(&self, vm: &PlatformScriptVm) -> bool {
@@ -192,6 +203,7 @@ impl PlaySession {
                     let origin = origin(world, self.adapter.as_ref(), path, Some(key.0), Some(key.1), "fields");
                     let fault = diagnostics.with_mapper(mapper, |diagnostics| diagnostics.fault(origin.clone(), fault, true, true));
                     running.mark_fault(origin, fault);
+                    slot_vm.script.host.asset_reads.borrow_mut().revoke(key);
                     if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                 }
             }
@@ -275,7 +287,9 @@ impl PlaySession {
                 if self.debugger_stopped(vm) { return; }
                 let slot = &self.slots[&key];
                 if slot.status.currently_enabled && (!slot.eligible() || !active.contains(&key.0)) && disabled.insert(key) {
+                    let generation = slot.status.generation;
                     self.slots.get_mut(&key).unwrap().status.currently_enabled = false;
+                    self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
                     if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                     if self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Disable)) {
                         active = active_slots(world, &order);
@@ -337,6 +351,7 @@ impl PlaySession {
         let deferred = matches!(hook, Hook::Update);
         if deferred && !self.debugger_stopped(vm) {
             let dt = f64::from(ScriptTime::read(world).dt);
+            self.asset_update = self.asset_update.saturating_add(1);
             if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.advance(dt); }
         }
         self.synchronize(world, vm, diagnostics);
@@ -350,6 +365,7 @@ impl PlaySession {
                 mailbox.take_ready(|key| self.mail_enabled(key, &active))
             })
         } else { HashMap::new() };
+        let mut asset_budget = if deferred { COMPLETIONS_PER_UPDATE } else { 0 };
         for &key in &order {
             if self.debugger_stopped(vm) { return; }
             if !self.slots[&key].status.currently_enabled || !active.contains(&key.0) { continue; }
@@ -373,6 +389,15 @@ impl PlaySession {
                     }
                 };
                 if changed { active = active_slots(world, &self.order); }
+            }
+            while asset_budget > 0 && self.mail_enabled(key, &active) && !self.debugger_stopped(vm) {
+                let generation = self.slots[&key].status.generation;
+                let completion = self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().take_ready(key, self.asset_update);
+                let Some(completion) = completion else { break; };
+                asset_budget -= 1;
+                if self.call(world, vm, diagnostics, key, SlotArgs::Asset(&completion)) {
+                    active = active_slots(world, &self.order);
+                }
             }
             if self.slots[&key].status.currently_enabled && active.contains(&key.0) && self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(hook)) {
                 if !deferred { self.reconcile(world, vm, diagnostics); }
@@ -556,7 +581,10 @@ impl PlaySession {
         #[cfg(target_arch = "wasm32")]
         let (slot_vm, mapper) = (&mut *vm, None);
         let token = slot_vm.script.host.begin(world, adapter, Some(entity));
-        if !matches!(args, SlotArgs::Lifecycle(Hook::Disable | Hook::Destroy)) { slot_vm.script.host.set_mail_slot(key); }
+        if !matches!(args, SlotArgs::Lifecycle(Hook::Disable | Hook::Destroy)) {
+            slot_vm.script.host.set_mail_slot(key);
+            slot_vm.script.host.set_asset_slot(key, self.asset_sources.clone(), self.asset_update);
+        }
         let result = slot_vm.script.host.with_raycast(world, adapter, || slot_vm.call_behavior(instance, behavior, SlotCallback { args, token, entity, slot_id, time }));
         let mut invocation = slot_vm.script.host.finish();
         if slot_vm.debugger_stopped() { return SlotCall::Skipped; }
@@ -577,7 +605,9 @@ impl PlaySession {
                 SlotCall::Committed { ops, active_changed }
             }
             Err(fault) => {
+                let generation = slot.status.generation;
                 slot.mark_fault(origin, fault.clone());
+                self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
                 if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, true); }
                 SlotCall::RolledBack { ops, fault }
             }
@@ -587,6 +617,10 @@ impl PlaySession {
     fn destroy(&mut self, world: &mut World, vm: &mut PlatformScriptVm, diagnostics: &mut ScriptDiagnostics, key: SlotKey) {
         let Some(slot) = self.slots.get_mut(&key) else { return; };
         let should_destroy = slot.status.awake_called && slot.status.fault.is_none();
+        let generation = slot.status.generation;
+        let was_enabled = slot.status.currently_enabled;
+        slot.status.currently_enabled = false;
+        self.asset_vm(vm, generation).script.host.asset_reads.borrow_mut().revoke(key);
         if let Some(mut mailbox) = world.get_resource_mut::<Mailbox>() { mailbox.revoke(key, false); }
         #[cfg(not(target_arch = "wasm32"))]
         let previous_runtime_guard = runtime_entities::set_teardown(world, true);
@@ -596,8 +630,7 @@ impl PlaySession {
             previous
         });
         vm.script.host.invalidate_snapshot();
-        if slot.status.currently_enabled {
-            slot.status.currently_enabled = false;
+        if was_enabled {
             self.call(world, vm, diagnostics, key, SlotArgs::Lifecycle(Hook::Disable));
         }
         if should_destroy {

@@ -29,6 +29,8 @@ mod typescript_tests;
 mod behaviour_tests;
 #[path = "mailbox_tests.rs"]
 mod mailbox_tests;
+#[path = "asset_reads_tests.rs"]
+mod asset_reads_tests;
 
 #[path = "sorting_group_tests.rs"]
 mod sorting_group_tests;

@@ -158,8 +158,24 @@ fn headless_test_runs_frames_and_propagates_script_faults() {
     assert_eq!(test_command(&args), Ok(()));
     fs::write(&script, "globalThis.onBatchUpdate = () => { throw Error('frame assertion'); };").unwrap();
     let scene = load_scene(&project, Path::new(SCENE), &mut None).unwrap();
-    assert!(run_scene(&project, &scene, 2).unwrap_err().contains("frame assertion"));
+    assert!(run_scene(&project, &scene, 2, &[]).unwrap_err().contains("frame assertion"));
     assert_eq!(test_command(&args).unwrap_err().0, 5);
+}
+
+#[test]
+fn headless_test_indexes_data_without_requiring_valid_contents() {
+    let (_folder, project) = fixture();
+    let relative = "assets/Data/Invalid.json";
+    let source = project.root.join(relative);
+    fs::create_dir_all(source.parent().unwrap()).unwrap();
+    fs::write(&source, b"{").unwrap();
+    AssetMeta::for_path(relative, ImporterKind::Raw).write(&source).unwrap();
+    fs::write(project.root.join(ENTRY), "globalThis.onBatchUpdate = () => 0;").unwrap();
+
+    let mut issues = Vec::new();
+    validate(&project, &mut issues);
+    assert!(issues.iter().any(|issue| issue.contains(relative) && issue.contains("invalid JSON")), "{issues:?}");
+    assert_eq!(test_command(&[project.root.as_os_str().to_owned()]), Ok(()));
 }
 
 #[test]

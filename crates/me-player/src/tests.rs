@@ -4,6 +4,7 @@ use me_base::Vec2;
 use me_physics::{PhysicsWorld2D, QueryFilter2D};
 use me_scene::SceneName;
 
+mod async_data;
 mod render_texture_v57;
 
 #[test]

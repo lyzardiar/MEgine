@@ -24,6 +24,11 @@ pub(crate) fn bridge(host: &HostBridge) -> Closure<HostCall> {
     let current = host.current.clone();
     let raycast_scope = host.raycast_scope.clone();
     Closure::wrap_aborting(Box::new(move |token: u32, op: String, target: JsValue, value: JsValue, notify: JsValue| {
+        if crate::asset_reads::handles(&op) {
+            let mut active = current.borrow_mut();
+            let invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+            return crate::asset_reads::web(invocation, &op, target, value);
+        }
         if super::mail::handles(&op) {
             return super::mail::web(&current, &raycast_scope, token, &op, [target, value, notify]);
         }

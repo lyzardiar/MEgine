@@ -38,6 +38,8 @@ mod debug_watchdog;
 mod diagnostics;
 mod camera_follow;
 mod host_api;
+mod asset_reads;
+pub use asset_reads::{ScriptAssetReadError, ScriptAssetSources};
 #[cfg(not(target_arch = "wasm32"))]
 mod hot_reload;
 #[cfg(not(target_arch = "wasm32"))]

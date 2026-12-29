@@ -46,6 +46,8 @@ pub(crate) enum PlayStartup {
 }
 
 #[cfg(test)]
+mod async_data_tests;
+#[cfg(test)]
 mod clipboard_tests;
 #[cfg(test)]
 mod one_way_tests;
@@ -139,6 +141,12 @@ impl EditorState {
             self.log("ERR", error.to_string());
             return 0.0;
         }
+        let data = if self.project_root.as_os_str().is_empty() || !self.project_root.exists() { None } else {
+            match me_script::ScriptAssetSources::from_project(&self.project_root) {
+                Ok(data) => Some(data),
+                Err(error) => { self.log("ERR", error); return 0.0; }
+            }
+        };
         self.cancel_agent("Stopped before entering Play. Scene edits need approval in Edit mode.");
         crate::legacy_animation::cancel_drag(self);
         crate::legacy_animation::clear_preview(self);
@@ -262,9 +270,11 @@ impl EditorState {
         me_vfx::begin_particle_script_emit_session_2d(&mut app.world);
         me_vfx::begin_particle_playback_3d(&mut app.world);
         let has_script_entry = scripts.script_entry.as_deref().is_some_and(|path| !path.is_empty());
+        if let Some(data) = data { app.world.insert_resource(data); }
         let script_ready = match run(self, app, PlayStartup::Scripts(scripts)) {
             Ok(()) => true,
             Err(error) => {
+                app.world.remove_resource::<me_script::ScriptAssetSources>();
                 me_vfx::reset_particle_simulation_2d(&mut app.world);
                 me_vfx::reset_particle_simulation_3d(&mut app.world);
                 self.log("ERR", error.to_string());
@@ -390,6 +400,7 @@ impl EditorState {
         me_vfx::reset_particle_simulation_2d(&mut app.world);
         me_scene::scene_switch::unload_additive_for_stop(&mut app.world);
         me_script::end_play_session(&mut app.world);
+        app.world.remove_resource::<me_script::ScriptAssetSources>();
         self.game_input.actions.stop(app);
         self.input_actions.sync_runtime(app);
         me_scene::scene_switch::clear(&mut app.world);

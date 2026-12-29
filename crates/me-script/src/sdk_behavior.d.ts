@@ -691,7 +691,34 @@ export interface ScriptTimerEvent {
   readonly data: ScriptMessageData;
 }
 
+export type ScriptAssetJson = null | boolean | number | string | ScriptAssetJson[] | { [key: string]: ScriptAssetJson };
+
+export interface ScriptAssetError {
+  readonly code: "unavailable" | "invalidPath" | "unregistered" | "invalidType" | "missing" | "invalidFile" | "tooLarge" | "invalidUtf8" | "invalidJson" | "readFailed";
+  readonly message: string;
+}
+
+export interface ScriptAssetHandlers<T> {
+  onSuccess?(value: T, ctx: ScriptContext): void;
+  onError?(error: ScriptAssetError, ctx: ScriptContext): void;
+  onComplete?(ctx: ScriptContext): void;
+}
+
+export interface ScriptAssetRequest {
+  /** Cancel during a successful callback on the same script instance. Canceled requests run no handlers. */
+  cancel(): boolean;
+}
+
+export interface ScriptAssetReader {
+  /** Read registered UTF-8 JSON up to 1 MiB. Pass a registered GUID or an assets/Data/ path. */
+  readJson(reference: string, handlers?: ScriptAssetHandlers<ScriptAssetJson>): ScriptAssetRequest;
+  /** Read registered UTF-8 text up to 1 MiB. Pass a registered GUID or an assets/Data/ path. */
+  readText(reference: string, handlers?: ScriptAssetHandlers<string>): ScriptAssetRequest;
+}
+
 export interface ScriptContext extends ScriptHostApi {
+  /** Schedule reads after this callback commits. Completion handlers run synchronously in a later Update with a fresh context. */
+  readonly assets: ScriptAssetReader;
   /** Stage an event for a registered slot in this Play session. A successful callback publishes it for the next Update. Both slots must still be enabled at delivery. Names use 1–64 ASCII letters, digits, dots, underscores or hyphens. */
   sendEvent(target: EntityId, slotId: number, name: string, data?: ScriptMessageData): boolean;
   /** Stage a timer owned by this slot. Delay is 0–3600 simulated seconds and must be positive for a repeating timer. It fires before onUpdate, at most once per Update. Disabled or removed slots lose their timers. */

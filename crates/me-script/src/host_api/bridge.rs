@@ -37,6 +37,18 @@ impl HostBridge {
                 return flush()?.into_js(&ctx);
             }
             let op_str = op.as_str();
+            if crate::asset_reads::handles(op_str) {
+                if read_only.get() { return Err(Exception::throw_type(&ctx, "Script asset operations are disabled during debugger evaluation")); }
+                let mut active = current.borrow_mut();
+                let mut invocation = active.as_mut().filter(|invocation| token == 0 || invocation.token == token);
+                if let Some(invocation) = invocation.as_deref_mut().filter(|invocation| invocation.reload.is_some()) {
+                    let message = "Script asset operations are forbidden during hot reload";
+                    invocation.invalid.get_or_insert_with(|| message.into());
+                    return Err(Exception::throw_type(&ctx, message));
+                }
+                let value = |value: Opt<Value<'js>>| value.0.unwrap_or_else(|| Value::new_undefined(ctx.clone()));
+                return crate::asset_reads::native(&ctx, invocation, op_str, value(a), value(b));
+            }
             if super::mail::handles(op_str) {
                 if read_only.get() { return Err(Exception::throw_type(&ctx, "World mutation is disabled during debugger evaluation")); }
                 let args = [a.0, b.0, notify.0].map(|value| value.unwrap_or_else(|| Value::new_undefined(ctx.clone())));

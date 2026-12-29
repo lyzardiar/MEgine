@@ -69,6 +69,7 @@ fn validate(project: &Project, issues: &mut Vec<String>) -> (usize, usize, usize
     for (path, kind) in &files.missing {
         issues.push(format!("{}: missing {kind:?} metadata", me_asset::AssetMeta::sidecar_path(path).display()));
     }
+    if let Err(error) = me_asset::project_data::validate(&project.root) { issues.push(error.to_string()); }
     validate_inventory(project, &files, issues)
 }
 
@@ -184,6 +185,7 @@ fn test_command(args: &[OsString]) -> Result<(), CommandError> {
         _ => return Err(invalid("expected <project> [--frames <count>]")),
     };
     let project = open_project(args)?;
+    let data = me_asset::project_data::scan(&project.root).map_err(|error| (3, error.to_string()))?;
     let mut issues = Vec::new();
     let paths = scene_paths(&project, &mut issues);
     if !issues.is_empty() { return Err((3, issues.join("\n"))); }
@@ -191,7 +193,7 @@ fn test_command(args: &[OsString]) -> Result<(), CommandError> {
     let mut passed = 0;
     let mut failed = 0;
     for path in paths {
-        match load_scene(&project, &path, &mut prefabs).and_then(|scene| run_scene(&project, &scene, frames)) {
+        match load_scene(&project, &path, &mut prefabs).and_then(|scene| run_scene(&project, &scene, frames, &data)) {
             Ok(()) => { println!("PASS {}", path.display()); passed += 1; }
             Err(error) => { eprintln!("FAIL {}: {error}", path.display()); failed += 1; }
         }
@@ -201,13 +203,15 @@ fn test_command(args: &[OsString]) -> Result<(), CommandError> {
     Ok(())
 }
 
-fn run_scene(project: &Project, scene: &SceneAsset, frames: u32) -> Result<(), String> {
+fn run_scene(project: &Project, scene: &SceneAsset, frames: u32, data: &[(me_base::AssetGuid, String)]) -> Result<(), String> {
     let mut app = App::new();
     app.add_plugin(CorePlugin).add_plugin(me_render::RenderPlugin).add_plugin(me_physics::PhysicsPlugin)
         .add_plugin(me_scene::ScenePlugin).add_plugin(me_script::ScriptPlugin);
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
     let entry = (!project.manifest.script_entry.is_empty()).then(|| project.manifest.script_entry.clone());
     let options = me_script::ScriptSessionOptions::player(&project.root, entry).with_adapter(me_scene::SceneScriptHost);
+    let sources = me_script::ScriptAssetSources::project(&project.root, data.iter().cloned()).map_err(|error| error.to_string())?;
+    app.world.insert_resource(sources);
     me_script::begin_play_session(&mut app.world, options).map_err(|error| error.to_string())?;
     let mut errors = Vec::new();
     collect_script_errors(&mut app, &mut errors);

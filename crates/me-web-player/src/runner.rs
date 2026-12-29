@@ -285,7 +285,7 @@ async fn boot(bundle: WebBundle, scripts: JsValue, canvas: HtmlCanvasElement, op
     if options.physics_read_replay {
         return Err(BootFailure::new("InvalidReplayFixture", "scene_restore", "Physics read replay requires devtools-probes feature"));
     }
-    let frame::LoadedGameFrame { frame, #[cfg(feature = "audio")] audio } = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, manifest, startup,
+    let frame::LoadedGameFrame { frame, #[cfg(feature = "audio")] audio } = GameFrame::load(Arc::clone(&gpu), browser.render_format, Arc::new(vfs), &mounted_paths, &bundle, startup,
         manifest.script_entry.clone(), scripts, viewport, options.physics_read_replay)?;
     sequence += 1;
     let snapshot_seq = sequence;

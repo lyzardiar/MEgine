@@ -280,7 +280,7 @@ pub(crate) fn asset_files(project: &Path) -> Result<Vec<(String, PathBuf)>, Asse
     Ok(files)
 }
 
-fn collect(dir: &Path, relative: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), AssetError> {
+pub(crate) fn collect(dir: &Path, relative: &str, out: &mut Vec<(String, PathBuf)>) -> Result<(), AssetError> {
     for entry in std::fs::read_dir(dir)? {
         let entry = entry?;
         let name = entry.file_name();

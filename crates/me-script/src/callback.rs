@@ -58,6 +58,7 @@ pub(crate) enum SlotArgs<'a> {
     Click(u32),
     Event(&'a crate::mailbox::Event),
     Timer(u32, &'a str),
+    Asset(&'a crate::asset_reads::Completion),
     LinkClick { function: Option<&'a str>, link_id: &'a str, span_index: u32, count: u32 },
     Canvas(&'a CanvasControlValue),
     #[cfg(not(target_arch = "wasm32"))]
@@ -73,6 +74,7 @@ pub(crate) enum SlotArgs<'a> {
 
 impl<'a> SlotArgs<'a> {
     pub fn name(self) -> &'a str {
+        if matches!(self, Self::Asset(_)) { return "onAssetRead"; }
         self.named_function().unwrap_or_else(|| self.hook().unwrap().name())
     }
 
@@ -90,6 +92,7 @@ impl<'a> SlotArgs<'a> {
             Self::Click(_) => Hook::Click,
             Self::Event(_) => Hook::Event,
             Self::Timer(..) => Hook::Timer,
+            Self::Asset(_) => return None,
             Self::LinkClick { function: None, .. } => Hook::CanvasLinkClick,
             Self::TriggerEnter2D(..) => Hook::TriggerEnter2D,
             Self::Physics3D(event, _) => match (event, event.kind()) {

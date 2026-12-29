@@ -22,6 +22,36 @@ fn completion_uses_real_hosts_and_nested_signatures() {
 }
 
 #[test]
+fn completion_sdk_asset_reader_methods_and_request_handle() {
+    assert_eq!(pick("ctx.as|", "js", "assets").detail, "assets: ScriptAssetReader");
+    let reference = pick("ctx.assets.readJ|", "js", "readJson");
+    assert_eq!(reference.insert, "readJson()");
+    assert_eq!(reference.cursor, "readJson(".len());
+    assert_eq!(reference.detail, "readJson(reference: string, handlers?: ScriptAssetHandlers<ScriptAssetJson>): ScriptAssetRequest");
+    let text = pick("function update(host: ScriptContext) { host.assets.readT|ext('data'); }", "ts", "readText");
+    assert_eq!(text.insert, "readText");
+    assert_eq!(text.detail, "readText(reference: string, handlers?: ScriptAssetHandlers<string>): ScriptAssetRequest");
+    for (source, ext) in [
+        ("const request = ctx.assets.readJson('data'); request.can|", "js"),
+        ("export default { onUpdate(host) { const request = host.assets.readText('data', { onComplete(ctx) {} }); request.can|(); } }", "js"),
+        ("function update(reader: ScriptAssetReader) { const request = reader.readText('data'); request.can| }", "ts"),
+        ("const request: ScriptAssetRequest = getRequest(); request.can|", "ts"),
+    ] {
+        let cancel = pick(source, ext, "cancel");
+        assert_eq!(cancel.detail, "cancel(): boolean");
+        assert_eq!(cancel.insert, if source.contains("|(") { "cancel" } else { "cancel()" });
+    }
+    for text in [
+        "ME.assets.read",
+        "const ctx = { assets: {} }; ctx.assets.read",
+        "const ctx = { assets: {} }; const request = ctx.assets.readText('data'); request.can",
+        "const request = ctx.assets.readText('data').other; request.can",
+    ] {
+        assert!(complete(text, text.len(), "js", false).into_iter().all(|item| !matches!(item.label.as_str(), "readJson" | "readText" | "cancel")));
+    }
+}
+
+#[test]
 fn completion_sdk_components_resolves_class_members_and_generic_calls() {
     let plain = "import { Behaviour } from '@mengine/sdk'; export default class Actor extends Behaviour { onStart() { ";
     let aliased = "import { Behaviour as Base } from '@mengine/sdk'; @component export default class Actor extends Base { onStart() { ";

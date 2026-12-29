@@ -4,12 +4,18 @@
     const isArray = Array.isArray;
     const isInteger = Number.isInteger;
     const stringifyJson = JSON.stringify;
+    const parseJson = JSON.parse;
+    const applyAssetHandler = Reflect.apply;
+    const NativePromise = Promise;
+    const promiseThen = Promise.prototype.then;
     const isFiniteNumber = Number.isFinite;
     const charCodeAt = Function.call.bind(String.prototype.charCodeAt);
     const keys = Object.keys;
     const getOwn = Object.getOwnPropertyDescriptor;
     const getProto = Object.getPrototypeOf;
     const plainObject = Object.prototype;
+    const asyncHandlerPrototype = getProto(async () => {});
+    const asyncGeneratorPrototype = getProto(async function* () {});
     const encodeMessage = (data = null) => {
         let nodes = 0;
         let result = "";
@@ -117,6 +123,36 @@
         guard(globalThis, "queueMicrotask");
         guard(globalThis.FinalizationRegistry?.prototype, "register");
     }
+    const assetReader = (token, kind) => (reference, handlers = {}) => {
+        if (typeof reference !== "string") throw new TypeError("Expected a script asset GUID or path");
+        const { onSuccess, onError, onComplete } = handlers;
+        for (const handler of [onSuccess, onError, onComplete]) {
+            if (handler === undefined) continue;
+            if (typeof handler !== "function") throw new TypeError("Expected a script asset handler function");
+            const prototype = getProto(handler);
+            if (prototype === asyncHandlerPrototype || prototype === asyncGeneratorPrototype) throw new TypeError("Script asset handlers must execute synchronously");
+        }
+        const invoke = (handler, receiver, args) => {
+            if (handler === undefined) return;
+            const result = applyAssetHandler(handler, receiver, args);
+            if (result instanceof NativePromise) {
+                void applyAssetHandler(promiseThen, result, [undefined, () => {}]);
+                throw new TypeError("Script asset handlers must execute synchronously");
+            }
+        };
+        const id = call(token, "asset." + kind, reference, function (ctx, code, message, text) {
+            let value = text;
+            if (!code && kind === "readJson") {
+                try { value = parseJson(text); }
+                catch { code = "invalidJson"; message = "Script asset contains invalid JSON"; }
+            }
+            try {
+                if (code) invoke(onError, this, [freeze({ code, message }), ctx]);
+                else invoke(onSuccess, this, [value, ctx]);
+            } finally { invoke(onComplete, this, [ctx]); }
+        });
+        return freeze({ cancel: () => call(0, "asset.cancel", id) });
+    };
     const actionInput = (token) => {
         const invoke = (op) => (...args) => call(token, "input." + op, args);
         return freeze({
@@ -566,6 +602,7 @@
         context(token, entity, slotId, time) {
             return freeze({
                 ...methods(token, freeze(entity)), entity, slotId, time: freeze(time),
+                assets: freeze({ readJson: assetReader(token, "readJson"), readText: assetReader(token, "readText") }),
                 sendEvent: (target, slot, name, data) => call(token, "sendEvent", target, slot, [name, encodeMessage(data)]),
                 setTimer: (seconds, repeat = false, data) => call(token, "setTimer", seconds, repeat, encodeMessage(data)),
                 cancelTimer: id => call(token, "cancelTimer", id),

@@ -294,6 +294,8 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         let hash = hash_payload_file(&out_dir.join(&material_aliases))?;
         native_asset_payload.insert(material_aliases, hash);
     }
+    native_asset_payload.extend(crate::project_data_pack::stage(project_dir, out_dir, crate::project_data_pack::Sidecars::Original)
+        .map_err(|error| error.to_string())?);
     let player = stage_player(out_dir)?;
     let manifest = BuildManifest {
         project_name,
