@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main, rewrite/v2]
+    paths-ignore: ['docs/**/*.md', 'README.md', '.github/workflows/android-apk.yml']
 
 permissions:
   contents: read
@@ -76,6 +77,8 @@ jobs:
           work=$(mktemp -d "$RUNNER_TEMP/mengine-smoke.XXXXXX")
           project="$work/Smoke Project"
           "$bin/me-cli" new "$project" --template empty
+          "$bin/me-cli" validate "$project"
+          "$bin/me-cli" test "$project" --frames 2
           "$bin/me-hub" --state-dir "$work/hub" project add "$project"
           "$bin/me-editor" --nographics --project "$project" --hub-result "$work/editor.ron"
           grep -F 'status: Ready' "$work/editor.ron"
