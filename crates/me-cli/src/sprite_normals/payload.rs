@@ -35,7 +35,7 @@ struct PublishedAtlas {
 impl SpritePayload {
     pub(crate) fn cook_for_windows(project: &Path, scenes: &PackageScenes) -> Result<(CookSummary, Self), BuildError> {
         let sprites = SpriteAssetIndex::scan(project).map_err(|error| error.to_string())?;
-        let authored = AuthoredSprites::collect(project, &sprites, &scenes.startup, scenes.iter(), Collection::Windows)?;
+        let authored = AuthoredSprites::collect(project, &sprites, &scenes.startup, scenes.runtime_records(), Collection::Windows)?;
         let summary = cook_with_sprites(project, false, &sprites, &authored)?;
         Ok((summary, Self { authored, sprites, web_cache: None }))
     }

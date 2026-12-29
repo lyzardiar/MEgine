@@ -68,6 +68,15 @@ impl AuthoredSprites {
                     particle.validate().map_err(|error| context("ParticleSystem3D", error.to_string()))?;
                     authored.collect_reference(sprites, particle.sprite_guid, &particle.sprite_path, particle.sprite_slice_id, true)
                         .map_err(|error| context("ParticleSystem3D", error))?;
+                    if let Some(modules) = &record.particle_modules_3d {
+                        modules.validate().map_err(|error| context("ParticleSystem3D", error.to_string()))?;
+                        if modules.flipbook.is_active() {
+                            for frame in &modules.flipbook.frames {
+                                authored.collect_reference(sprites, frame.sprite_guid, &frame.sprite_path, frame.sprite_slice_id, true)
+                                    .map_err(|error| context("ParticleSystem3D Flipbook", error))?;
+                            }
+                        }
+                    }
                 }
                 if let Some(dropdown) = &record.ui_dropdown {
                     for (index, option) in dropdown.options.iter().enumerate() {
@@ -77,7 +86,7 @@ impl AuthoredSprites {
                 }
             }
         }
-        let prefabs = crate::package_scenes::prefab_files(&me_project::asset_mount(project))?;
+        let prefabs = if matches!(mode, Collection::Windows) { BTreeSet::new() } else { crate::package_scenes::prefab_files(&me_project::asset_mount(project))? };
         if !prefabs.is_empty() {
             let mut registry = PrefabSourceRegistry::scan(project).map_err(|error| error.to_string())?;
             for path in prefabs {

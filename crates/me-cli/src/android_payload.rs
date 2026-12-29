@@ -25,6 +25,7 @@ pub(crate) struct AndroidPayload {
     pub(crate) app_slug: String,
     sprites: SpritePayload,
     mesh_textures: crate::mesh_texture_pkg::MeshTexturePack,
+    surface_shaders: crate::surface_shader_pack::SurfaceShaderPack,
     render_textures: crate::render_texture_pkg::RenderTexturePack,
     scripts: BTreeMap<String, PathBuf>,
     fonts: FontPack,
@@ -41,6 +42,8 @@ impl AndroidPayload {
             .map_err(|error| BuildError::scene(&error.code, error.message))?;
         let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(root, scenes.records())
             .map_err(|error| BuildError::scene(&error.code, error.message))?;
+        let surface_shaders = crate::surface_shader_pack::SurfaceShaderPack::collect(root, scenes.records())
+            .map_err(|error| BuildError::scene(&error.code, error.message))?;
         let mut settings = Settings::load(root)?;
         let slug = settings::slug(scenes.project_name());
         let package_id = package_id.map(str::to_owned).or_else(|| settings.package_id.clone()).unwrap_or_else(|| format!("com.mengine.{slug}"));
@@ -53,11 +56,11 @@ impl AndroidPayload {
         let fonts = FontPack::collect(root, true, scenes.records()).map_err(asset_error)?;
         let input_settings = regular_source(root, Path::new("ProjectSettings/InputActions.ron")).map_err(asset_error)?;
         let audio = audio::Audio::collect(root, scenes.assets()).map_err(asset_error)?;
-        Ok(Self { scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, scripts, fonts, input_settings, audio, mixer })
+        Ok(Self { scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, scripts, fonts, input_settings, audio, mixer })
     }
 
     pub(crate) fn stage(self, root: &Path, payload: &Path, cache: PathBuf) -> Result<StagedPayload, BuildError> {
-        let Self { mut scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, scripts, fonts, input_settings, audio, mixer } = self;
+        let Self { mut scenes, settings, package_id, app_slug, sprites, render_textures, mesh_textures, surface_shaders, scripts, fonts, input_settings, audio, mixer } = self;
         let (mut summary, sprites) = sprites.cook_mobile(root, cache.clone()).map_err(asset_error)?;
         scenes.materials.publish(&cache).map_err(asset_error)?;
         let cooked_sprites = sprites.stage_assets(root, payload, &summary).map_err(asset_error)?;
@@ -82,6 +85,7 @@ impl AndroidPayload {
         mixer.stage(payload).map_err(BuildError::io)?;
         render_textures.stage(payload).map_err(BuildError::io)?;
         mesh_textures.stage(root, payload).map_err(BuildError::io)?;
+        surface_shaders.stage(root, payload).map_err(BuildError::io)?;
         write_index(payload, &startup)?;
         Ok(StagedPayload { startup, settings, package_id, app_slug, scenes, summary })
     }

@@ -1,6 +1,7 @@
 //! Publish a completed desktop or Web package from a sibling staging directory.
 
 use crate::cook::CookSummary;
+use crate::build_cmd::windows_package::{valid_native_payload_path, valid_program_name};
 use crate::font_pack::{is_loose_font, regular_source, reparse};
 use me_project::{PROJECT_FONT_SETTINGS_REL_PATH, StagingDir, relative_path};
 use serde::Deserialize;
@@ -176,6 +177,12 @@ struct PreviousWebFile { path: String, blake3: Option<String> }
 #[derive(Default, Deserialize)]
 struct PreviousPayload {
     #[serde(default)]
+    player_binary: String,
+    #[serde(default)]
+    player_payload: BTreeMap<String, String>,
+    #[serde(default)]
+    native_asset_payload: BTreeMap<String, String>,
+    #[serde(default)]
     mesh_texture_payload: BTreeMap<String, String>,
     #[serde(default)]
     font_payload: BTreeMap<String, String>,
@@ -198,10 +205,8 @@ enum PayloadKind { Font, RuleTile, SharedSprite, Localization, Navigation }
 
 // The output directory may contain user files. Validate both retained and
 // retired maps before the desktop merge can replace anything.
-fn check_mesh_outputs(output: &Path, stage: &Path, manifest: &Path, old: &PreviousPayload,
+fn check_mesh_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new: &PreviousPayload,
     obsolete: &mut BTreeMap<PathBuf, String>) -> Result<(), String> {
-    let text = fs::read_to_string(stage.join(manifest)).map_err(|e| e.to_string())?;
-    let new: PreviousPayload = ron::from_str(&text).map_err(|e| e.to_string())?;
     let previous = &old.mesh_texture_payload;
     for (path, hash) in previous {
         let relative = relative_path(Path::new(path)).map_err(|e| e.to_string())?;
@@ -236,6 +241,32 @@ fn check_mesh_outputs(output: &Path, stage: &Path, manifest: &Path, old: &Previo
     Ok(())
 }
 
+fn check_windows_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new: &PreviousPayload,
+    obsolete: &mut BTreeMap<PathBuf, String>) -> Result<(), String> {
+    for (files, validate) in [(&old.native_asset_payload, valid_native_payload_path as fn(&str) -> bool), (&old.player_payload, valid_program_name)] {
+        for (relative, expected) in files {
+            if !validate(relative) { return Err(format!("Invalid previous Windows package payload path {relative:?}")); }
+            let path = Path::new(relative);
+            let Some(file) = regular_source(output, path)? else { continue; };
+            if hash_payload_file(&file)? != *expected { return Err(format!("WindowsPackageFileChanged: {}", file.display())); }
+            if regular_source(stage, path)?.is_none() { obsolete.insert(file, expected.clone()); }
+        }
+    }
+    for name in new.player_payload.keys() {
+        if old.player_payload.keys().any(|old| old.eq_ignore_ascii_case(name)) { continue; }
+        // Previous versions recorded the default Player name without a content hash.
+        if matches!(old.player_binary.as_str(), "me-player.exe" | "me-player") && old.player_binary.eq_ignore_ascii_case(name) { continue; }
+        if let Some(file) = regular_source(output, Path::new(name))? {
+            return Err(format!("Refusing to replace unrelated Windows program file {}", file.display()));
+        }
+    }
+    for relative in new.native_asset_payload.keys() {
+        // Check new destinations before the merge can write any files.
+        regular_source(output, Path::new(relative))?;
+    }
+    Ok(())
+}
+
 fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool) -> Result<BTreeMap<PathBuf, String>, String> {
     let error = |detail: String| format!("{}: cannot read previous package payload: {detail}", output.join(manifest).display());
     let old: PreviousPayload = if let Some(previous) = regular_source(output, manifest)? {
@@ -247,7 +278,12 @@ fn obsolete_payload(output: &Path, stage: &Path, manifest: &Path, desktop: bool)
         }
     } else { PreviousPayload::default() };
     let mut obsolete = BTreeMap::new();
-    if desktop { check_mesh_outputs(output, stage, manifest, &old, &mut obsolete)?; }
+    if desktop {
+        let text = fs::read_to_string(stage.join(manifest)).map_err(|e| e.to_string())?;
+        let new: PreviousPayload = ron::from_str(&text).map_err(|e| e.to_string())?;
+        check_mesh_outputs(output, stage, &old, &new, &mut obsolete)?;
+        check_windows_outputs(output, stage, &old, &new, &mut obsolete)?;
+    }
     for (hash, relative, error_code) in [
         (old.audio_mixer_hash.filter(|_| desktop), me_project::audio_mixer::PROJECT_AUDIO_MIXER_REL_PATH, "AudioMixerPackageFileChanged"),
         (old.input_actions_hash, me_platform::action_model::INPUT_ACTIONS_PATH, "InputActionsPackageFileChanged"),

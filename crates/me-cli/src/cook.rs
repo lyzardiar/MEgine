@@ -117,7 +117,7 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
     let _raw_images = crate::raw_image_pkg::RawImagePack::collect(&root, scenes.iter()).map_err(failed)?;
     let fonts = FontPack::collect(&root, false, scenes.iter()).map_err(failed)?;
     let authored = AuthoredSprites::collect(&root, &sprites, &scenes.startup, scenes.iter(), Collection::Legacy).map_err(|error| failed(error.into()))?;
-    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None).map_err(failed)?;
+    let mut summary = cook_impl(&root, clean_cache, delegation.is_some(), &sprites, &authored, None, false).map_err(failed)?;
     scenes.materials.publish(&root.join("Library/Cache")).map_err(failed)?;
     summary.fonts_packaged = fonts.count();
     summary.font_bytes = fonts.bytes();
@@ -125,14 +125,14 @@ pub(crate) fn cook_locked(project_dir: &Path, clean_cache: bool, delegation: Opt
 }
 
 pub(crate) fn cook_with_sprites(project_dir: &Path, clean_cache: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites) -> Result<CookSummary, String> {
-    cook_impl(project_dir, clean_cache, false, sprites, authored, None)
+    cook_impl(project_dir, clean_cache, false, sprites, authored, None, true)
 }
 
 pub(crate) fn cook_web_sprites(project_dir: &Path, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, cache: &Path) -> Result<CookSummary, String> {
-    cook_impl(project_dir, false, false, sprites, authored, Some(cache))
+    cook_impl(project_dir, false, false, sprites, authored, Some(cache), false)
 }
 
-fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, web_cache: Option<&Path>) -> Result<CookSummary, String> {
+fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &SpriteAssetIndex, authored: &AuthoredSprites, web_cache: Option<&Path>, desktop: bool) -> Result<CookSummary, String> {
     let t_cook = Instant::now();
     let tiles = TileAssetIndex::scan(project_dir).map_err(|err| err.to_string())?;
     let (used_rules, rule_tile_variant_dependencies) = rule_tile_variants::collect(&tiles, sprites, &authored.tiles)?;
@@ -278,6 +278,10 @@ fn cook_impl(project_dir: &Path, clean_cache: bool, delegated: bool, sprites: &S
                             Ok(raw) => raw,
                             Err(err) => { errors.lock().unwrap().push(format!("{}: {err}", me_project::cache_paths::display(&path))); return; }
                         };
+                        if desktop && let Err(error) = crate::build_cmd::windows_package::validate_model_dependencies(project_dir, &path, &raw) {
+                            errors.lock().unwrap().push(error);
+                            return;
+                        }
                         src_bytes.fetch_add(raw.len() as u64, Ordering::Relaxed);
                         let key = CookKey::compute(&raw, &[], b"gltf_mesh_v3");
                         match cook_gltf_mesh(&cache, key, &path) {

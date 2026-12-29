@@ -4,8 +4,8 @@ use crate::font_pack::{is_loose_font, reparse};
 use crate::build_cmd::BuildError;
 use crate::navmesh_pack::{NavMeshPack, is_navmesh_payload};
 use me_project::{PROJECT_FILE, Project, ProjectError, Role, asset_entry_visible, asset_mount, contained_file, relative_path};
-use me_scene::{PrefabSourceRegistry, SceneAsset, materialize_scene_prefabs, save_scene_bin};
-use me_scene_importer::{load_scene_bin, load_scene_ron};
+use me_scene::{PrefabSourceRef, PrefabSourceRegistry, SceneAsset, materialize_scene_prefabs, save_scene_bin};
+use me_scene_importer::{load_scene_bin_with_diagnostics, load_scene_ron_with_diagnostics};
 use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 pub(crate) struct PackageScenes {
@@ -13,6 +13,7 @@ pub(crate) struct PackageScenes {
     scene_dir: PathBuf,
     pub(crate) startup: PathBuf,
     records: BTreeMap<PathBuf, SceneAsset>,
+    pub(crate) runtime_prefabs: BTreeMap<PathBuf, Option<SceneAsset>>,
     rewritten: BTreeSet<PathBuf>,
     pub(crate) navigation: NavMeshPack,
     pub(crate) materials: crate::physics_material_pack::PhysicsMaterialPack,
@@ -91,19 +92,28 @@ impl PackageScenes {
             if is_scene(&path, ".mscene.ron") && records.contains_key(&path.with_extension("bin")) {
                 return Err(corrupt(&path, "enabled scenes share the same binary archive path".into()));
             }
-            let mut scene = read_scene(project, &path, &inputs.join(&path), &mut registry)
+            let (mut scene, upgraded) = read_scene(project, &path, &inputs.join(&path), &mut registry)
                 .map_err(|error| corrupt(&path, error))?;
+            if upgraded { rewritten.insert(path.clone()); }
             me_scene::format::validate_scene_for_restore(&scene)
                 .map_err(|error| corrupt(&path, error.to_string()))?;
             if require_startup && navigation.bind_scene(project, &path, &mut scene, &mut nav_index).map_err(settings_error)? && is_scene(&path, ".mscene.bin") { rewritten.insert(path.clone()); }
             if materials.bind_scene(project, &path, &mut scene, &mut material_index).map_err(settings_error)? { rewritten.insert(path.clone()); }
             records.insert(path, scene);
         }
-        Ok(Self { inputs: inputs.to_owned(), scene_dir, startup, records, rewritten, navigation, materials, catalog })
+        let mut runtime_prefabs = if require_startup { read_runtime_prefabs(project, registry)? } else { BTreeMap::new() };
+        for (path, scene) in &mut runtime_prefabs {
+            if let Some(scene) = scene { materials.bind_scene(project, path, scene, &mut material_index).map_err(settings_error)?; }
+        }
+        Ok(Self { inputs: inputs.to_owned(), scene_dir, startup, records, runtime_prefabs, rewritten, navigation, materials, catalog })
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {
         self.records.iter().map(|(path, scene)| (path.as_path(), scene))
+    }
+
+    pub(crate) fn runtime_records(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {
+        self.iter().chain(self.runtime_prefabs.iter().filter_map(|(path, prefab)| Some((path.as_path(), prefab.as_ref()?))))
     }
 
     pub(crate) fn archive(&self, project: &Path, output: &Path) -> Result<(), String> {
@@ -111,6 +121,14 @@ impl PackageScenes {
         if source.is_dir() { copy_scene_extras(&source, &output.join(&self.scene_dir))?; }
         for (path, scene) in self.iter() {
             crate::build_cmd::copy_asset_with_meta(&self.inputs.join(path), &output.join(path))?;
+            let [config, hdr] = me_render::reflection_probe::reflection_probe_paths(path);
+            let probe = self.inputs.join(&config);
+            if !matches!(fs::symlink_metadata(&probe), Err(error) if error.kind() == std::io::ErrorKind::NotFound) {
+                for sidecar in [config, hdr] {
+                    contained_file(&self.inputs, &sidecar, "SceneReflectionProbeMissing").map_err(|error| error.to_string())?;
+                    crate::build_cmd::copy_asset_with_meta(&self.inputs.join(&sidecar), &output.join(sidecar))?;
+                }
+            }
             if is_scene(path, ".mscene.ron") && self.rewritten.contains(path) {
                 me_scene::save_scene_ron(&output.join(path), scene).map_err(|error| format!("{}: {error}", path.display()))?;
             }
@@ -119,9 +137,30 @@ impl PackageScenes {
                     .map_err(|error| format!("{}: {error}", path.display()))?;
             }
         }
-        self.materials.publish(&output.join("Library/Cache"))?;
+        let cache = output.join("Library/Cache");
+        self.materials.publish(&cache)?;
+        self.materials.publish_runtime_prefab_aliases(&cache)?;
         self.navigation.stage(output)
     }
+}
+
+fn read_runtime_prefabs(project: &Path, registry: Option<PrefabSourceRegistry>) -> Result<BTreeMap<PathBuf, Option<SceneAsset>>, String> {
+    let mount = asset_mount(project);
+    if fs::symlink_metadata(&mount).is_ok_and(|metadata| reparse(&metadata)) {
+        return Err(format!("InvalidPath: project assets cross a reparse point at {}", mount.display()));
+    }
+    let sources = prefab_files(&mount)?;
+    if sources.is_empty() { return Ok(BTreeMap::new()); }
+    let mut registry = match registry { Some(registry) => registry, None => PrefabSourceRegistry::scan(project).map_err(|error| error.to_string())? };
+    Ok(sources.into_iter().map(|source| {
+        let path = source.strip_prefix(project).expect("Prefab is inside the project").to_owned();
+        let reference = PrefabSourceRef { guid: None, path: path.to_string_lossy().replace('\\', "/") };
+        let scene = registry.register(&reference).template.as_ref().map(|prefab| SceneAsset {
+            schema_version: prefab.schema_version, name: prefab.name.clone(), entities: prefab.entities.clone(),
+            physics_2d: Default::default(), physics_3d: Default::default(), audio_startup_snapshot: None,
+        });
+        (path, scene)
+    }).collect())
 }
 
 // SpritePayload stages only the motions and sprites reached by packaged scenes.
@@ -144,9 +183,10 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
         let kind = entry.file_type().map_err(|error| format!("{}: {error}", path.display()))?;
         if kind.is_dir() {
             copy_scene_extras(&path, &target)?;
-        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
+        } else if kind.is_file() && !crate::physics_material_pack::loose_source(&path) && !crate::mesh_texture_pkg::is_map(&path) && !crate::surface_shader_pack::is_file(&path) && !staged_by_sprite_payload(&path) && !is_loose_font(&path) && !is_navmesh_payload(&path) && !crate::render_texture_pkg::loose_render_texture(&path) && ![".mscene", ".mscene.meta", ".mscene.ron", ".mscene.ron.meta", ".mscene.bin", ".mscene.bin.meta", ".prefab.ron", ".prefab.ron.meta",
             ".ruletile.ron", ".ruletile.ron.meta", ".ruletilevariant.ron", ".ruletilevariant.ron.meta",
-            ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta"]
+            ".spriteskeleton.ron", ".spriteskeleton.ron.meta", ".spriteparts.ron", ".spriteparts.ron.meta",
+            ".mscene.lighting.ron", ".mscene.lighting.ron.meta", ".mscene.lighting.hdr", ".mscene.lighting.hdr.meta"]
             .iter().any(|suffix| is_scene(&path, suffix))
         {
             fs::copy(&path, &target).map_err(|error| format!("{}: {error}", path.display()))?;
@@ -155,9 +195,9 @@ fn copy_scene_extras(source: &Path, output: &Path) -> Result<(), String> {
     Ok(())
 }
 
-pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &mut Option<PrefabSourceRegistry>) -> Result<SceneAsset, String> {
+pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &mut Option<PrefabSourceRegistry>) -> Result<(SceneAsset, bool), String> {
     let binary = is_scene(path, ".mscene.bin");
-    let mut scene = if binary { load_scene_bin(source) } else { load_scene_ron(source) }
+    let (mut scene, diagnostics) = if binary { load_scene_bin_with_diagnostics(source) } else { load_scene_ron_with_diagnostics(source) }
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if !binary && scene.entities.iter().any(|record| record.prefab_link.is_some()) {
         if registry.is_none() {
@@ -166,7 +206,7 @@ pub(crate) fn read_scene(project: &Path, path: &Path, source: &Path, registry: &
         materialize_scene_prefabs(&mut scene, registry.as_mut().expect("loaded Prefab registry"))
             .map_err(|error| format!("{}: {error}", path.display()))?;
     }
-    Ok(scene)
+    Ok((scene, diagnostics.upgraded_from_legacy()))
 }
 
 fn scene_paths(project: &Path, dir: &Path, paths: &mut BTreeSet<PathBuf>) -> Result<(), String> {
@@ -230,7 +270,7 @@ fn camera_follow_polygon_cook_keeps_author_order_and_dormant_rectangle() {
     )])"#, me_scene::SCENE_SCHEMA_VERSION)).unwrap();
 
     PackageScenes::read(&project, false).unwrap().archive(&project, &output).unwrap();
-    let archive = load_scene_bin(&output.join(relative).with_extension("bin")).unwrap();
+    let archive = me_scene::load_scene_bin(&output.join(relative).with_extension("bin")).unwrap();
     let follow = archive.entities[0].camera_follow_2d.as_ref().unwrap();
     assert!(follow.bounds_enabled);
     assert_eq!(follow.bounds_shape, CameraFollowBoundsShape::ConvexPolygon);

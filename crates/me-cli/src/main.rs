@@ -9,6 +9,7 @@ mod bake_lighting;
 mod bench;
 mod build_cmd;
 mod cook;
+mod desktop_build;
 mod export;
 mod font_pack;
 mod localization_pack;
@@ -19,6 +20,7 @@ mod physics_material_pack;
 mod project_checks;
 mod render_texture_pkg;
 mod mesh_texture_pkg;
+mod surface_shader_pack;
 mod migrate_scenes;
 mod raw_image_pkg;
 mod scaffold;
@@ -28,6 +30,7 @@ mod toolchain_check;
 mod web_build;
 mod web_cook;
 mod web_manifest;
+mod windows_args;
 
 use me_agent::mcp::{handle_mcp_jsonrpc, serve_http_once};
 use me_agent::{AgentHost, AgentKernel, AgentSandboxConfig};
@@ -44,7 +47,9 @@ fn print_usage() {
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);
     println!("  me-cli cook <project> [--clean]       Parallel texture, glTF and WAV/OGG cook into Library/Cache");
-    println!("  me-cli build <project> [--target windows|web-wasm|android-apk] --out <dir>");
+    println!("  me-cli build <project> [--target windows|linux|macos|web-wasm|android-apk] --out <dir>");
+    println!("  {}", windows_args::USAGE);
+    println!("  {}", desktop_build::USAGE);
     println!("  me-cli build <project> --target web-wasm --out <dir> [--preset auto|full|game-3d|game-2d|minimal-scene] [--features <csv>] [--without <csv>] [--release | --debug] [--scene <path>]");
     println!("  me-cli build <project> --target web-wasm --single-js --out <file.js|file.mjs> [--preset ...] [--features <csv>] [--without <csv>] [--release | --debug] [--scene <path>]");
     println!("  {}", web_build::engine_only::USAGE);
@@ -226,10 +231,17 @@ fn main() {
                 None => "windows",
             };
             let target = export::ExportTarget::parse(target_str).unwrap_or_else(|message| {
-                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target android-apk (or windows, web-wasm)."), editor_build)
+                fail_web_build(web_build::WebBuildError::new(2, "UnsupportedExportTarget", message, "Pass --target windows, linux, macos, web-wasm or android-apk."), editor_build)
             });
             if target != export::ExportTarget::WebWasm && args[1..].iter().any(|arg| matches!(arg.as_str(), "--single-js" | "--preset" | "--features" | "--without")) {
                 fail_web_build(web_build::WebBuildError::new(2, "InvalidCliArguments", "--single-js, --preset, --features and --without require --target web-wasm", web_build::USAGE), editor_build);
+            }
+            if matches!(target, export::ExportTarget::Linux | export::ExportTarget::MacOs) {
+                if let Err(error) = desktop_build::run(&args[1..], target) { fail_web_build(error, editor_build); }
+                return;
+            }
+            if target != export::ExportTarget::Windows && args[1..].iter().any(|flag| matches!(flag.as_str(), "--exe-name" | "--player" | "--runtime")) {
+                fail_web_build(windows_args::invalid("--exe-name and --runtime require Windows. --player requires a desktop target."), editor_build);
             }
             if target == export::ExportTarget::AndroidApk {
                 if let Err(error) = android_build::run(&args[1..]) { fail_web_build(error, editor_build); }
@@ -242,14 +254,8 @@ fn main() {
                 if let Err(error) = web_build::run(&args[1..]) { fail_web_build(error, editor_build); }
                 return;
             }
-            let project = args.get(1).map(PathBuf::from).ok_or_else(|| "missing <project>".to_string());
-            let out_idx = args.iter().position(|a| a == "--out");
-            let out_dir = out_idx
-                .and_then(|i| args.get(i + 1))
-                .map(PathBuf::from)
-                .unwrap_or_else(|| PathBuf::from("tmp/docs-artifacts/M6/player-build"));
-            project.and_then(|p| {
-                let root = p.canonicalize().map_err(|err| format!("{}: {err}", p.display()))?;
+            let (project, out_dir, options) = windows_args::parse(&args[1..]).unwrap_or_else(|err| fail_web_build(err, editor_build));
+            project.canonicalize().map_err(|err| format!("{}: {err}", project.display())).and_then(|root| {
                 let mixer = audio_mixer_pack::AudioMixerPack::preflight(&root).unwrap_or_else(|error| fail_web_build(error, editor_build));
                 let _cache_lock = match me_project::active_lock::SharedProjectLock::acquire(&root, me_project::active_lock::ActiveRole::Cli, "Build") {
                     Ok(lock) => lock,
@@ -262,7 +268,7 @@ fn main() {
                     }
                     Err(err) => return Err(err.to_string()),
                 };
-                let (s, manifest) = match build_cmd::build_project(&root, &out_dir, mixer) {
+                let (s, manifest) = match build_cmd::build_project_with_options(&root, &out_dir, mixer, options) {
                     Ok(package) => package,
                     Err(build_cmd::BuildError::ScenePreflight(error)) => {
                         drop(_cache_lock);

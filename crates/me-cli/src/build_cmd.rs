@@ -14,8 +14,19 @@ use me_render::{Camera3D, DirectionalLight, MeshRenderer};
 use me_scene::{SceneName, capture_scene_snapshot};
 use me_script::generate_sdk_dts;
 use serde::Serialize;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+
+pub(crate) mod windows_package;
+pub(crate) use windows_package::WindowsBuildOptions;
+use windows_package::{NativeAssets, PlayerFiles};
+
+pub(crate) struct NativePlayer {
+    pub(crate) binary: String,
+    pub(crate) payload: BTreeMap<String, String>,
+    pub(crate) bundle_hash: Option<String>,
+    pub(crate) desktop_files: Option<BTreeMap<PathBuf, String>>,
+}
 
 #[derive(Serialize)]
 struct BuildManifest<'a> {
@@ -40,6 +51,14 @@ struct BuildManifest<'a> {
     mesh_texture_payload: std::collections::BTreeMap<String, String>,
     #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     navmesh_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    native_asset_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    player_payload: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bundle_player_hash: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    desktop_files: Option<BTreeMap<PathBuf, String>>,
     fonts_packaged: usize,
     font_bytes: u64,
     font_sources: std::collections::BTreeMap<&'a str, &'a BTreeSet<String>>,
@@ -145,17 +164,36 @@ impl From<BuildError> for String {
     }
 }
 
-/// Cook a project and assemble a standalone runnable Player directory.
+/// Cook a native asset package without using a local Player executable.
+#[cfg(test)]
 pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) -> Result<(CookSummary, PathBuf), BuildError> {
+    build_native_project(project_dir, out_dir, mixer, "windows", |_| {
+        Ok(NativePlayer { binary: "me-player.exe".into(), payload: BTreeMap::new(), bundle_hash: None, desktop_files: None })
+    })
+}
+
+pub(crate) fn build_project_with_options(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack, options: WindowsBuildOptions) -> Result<(CookSummary, PathBuf), BuildError> {
+    let player = PlayerFiles::read(options)?;
+    build_native_project(project_dir, out_dir, mixer, "windows", |stage| {
+        let payload = player.stage(stage)?;
+        Ok(NativePlayer { binary: player.name, payload, bundle_hash: None, desktop_files: None })
+    })
+}
+
+pub(crate) fn build_native_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack, target: &str,
+    stage_player: impl FnOnce(&Path) -> Result<NativePlayer, String>) -> Result<(CookSummary, PathBuf), BuildError> {
     // The Editor already compiled before freezing its input snapshot. A normal CLI build owns this step itself.
     let creator_scripts = if crate::editor_scenes::root(project_dir) == project_dir {
         me_project::creator_scripts::compile_if_enabled(project_dir)
     } else { me_project::creator_scripts::enabled(project_dir) }.map_err(BuildError::ScenePreflight)?;
     let scenes = PackageScenes::read(project_dir, true)?;
-    let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
-    let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(project_dir, scenes.iter()).map_err(BuildError::ScenePreflight)?;
-    let raw_images = crate::raw_image_pkg::RawImagePack::collect(project_dir, scenes.iter())?;
-    let fonts = FontPack::collect(project_dir, true, scenes.iter())?;
+    let mut native_assets = NativeAssets::collect(project_dir, &scenes.inputs, scenes.runtime_records()).map_err(BuildError::ScenePreflight)?;
+    native_assets.add_prefabs(project_dir, scenes.runtime_prefabs.keys())?;
+    let render_textures = crate::render_texture_pkg::RenderTexturePack::collect(project_dir, scenes.runtime_records()).map_err(BuildError::ScenePreflight)?;
+    let mesh_textures = crate::mesh_texture_pkg::MeshTexturePack::collect(project_dir, scenes.runtime_records()).map_err(BuildError::ScenePreflight)?;
+    let surface_shaders = crate::surface_shader_pack::SurfaceShaderPack::collect(project_dir, scenes.runtime_records()).map_err(BuildError::ScenePreflight)?;
+    let raw_images = crate::raw_image_pkg::RawImagePack::collect(project_dir, scenes.runtime_records())?;
+    let fonts = FontPack::collect(project_dir, true, scenes.runtime_records())?;
     let (mut summary, payload) = SpritePayload::cook_for_windows(project_dir, &scenes)?;
     scenes.materials.publish(&project_dir.join("Library/Cache"))?;
     summary.fonts_packaged = fonts.count();
@@ -163,11 +201,13 @@ pub fn build_project(project_dir: &Path, out_dir: &Path, mixer: AudioMixerPack) 
     Ok(stage_package(out_dir, |stage| {
         raw_images.stage(stage)?;
         render_textures.stage(stage).map_err(|error| error.to_string())?;
-        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies(), &mesh_textures, creator_scripts)
+        let staged_shaders = surface_shaders.stage(project_dir, stage)?;
+        publish_desktop(project_dir, stage, summary, payload, &fonts, &scenes, mixer, raw_images.generic_color_copies(), &mesh_textures, creator_scripts, native_assets, staged_shaders, target, stage_player)
     })?)
 }
 
-fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>, mesh_textures: &crate::mesh_texture_pkg::MeshTexturePack, creator_scripts: bool) -> Result<(CookSummary, PathBuf), String> {
+fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, payload: SpritePayload, fonts: &FontPack, scenes: &PackageScenes, mixer: AudioMixerPack, generic_color_copies: &BTreeSet<PathBuf>, mesh_textures: &crate::mesh_texture_pkg::MeshTexturePack, creator_scripts: bool, native_assets: NativeAssets, staged_shaders: std::collections::BTreeMap<String, String>, target: &str,
+    stage_player: impl FnOnce(&Path) -> Result<NativePlayer, String>) -> Result<(CookSummary, PathBuf), String> {
     let cache_src = project_dir.join("Library").join("Cache");
     if cache_src.exists() || !summary.audio.is_empty() {
         let atlas_cache = SpriteAtlasCatalog::index_path(project_dir);
@@ -238,36 +278,27 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         }
     }
 
-    let player_name = if cfg!(windows) {
-        "me-player.exe"
-    } else {
-        "me-player"
-    };
-    let mut copied_player = false;
-    if let Ok(exe) = std::env::current_exe()
-        && let Some(bin_dir) = exe.parent()
-    {
-        let candidate = bin_dir.join(player_name);
-        if candidate.is_file() {
-            std::fs::copy(&candidate, out_dir.join(player_name)).map_err(|e| e.to_string())?;
-            copied_player = true;
-        }
-    }
-
     let project_name = project_dir
         .file_name()
         .and_then(|s| s.to_str())
         .unwrap_or("MEngineApp")
         .to_string();
     let mesh_texture_payload = mesh_textures.stage(project_dir, out_dir)?;
+    let mut native_asset_payload = native_assets.stage(project_dir, &scenes.inputs, out_dir)?;
+    for (path, hash) in staged_shaders {
+        if hash_payload_file(&out_dir.join(&path))? != hash { return Err(format!("Conflicting staged surface shader: {path}")); }
+        native_asset_payload.insert(path, hash);
+    }
+    let material_aliases = format!("Library/Cache/{}", me_scene::physics_material_2d::RUNTIME_PREFAB_ALIASES);
+    if out_dir.join(&material_aliases).is_file() {
+        let hash = hash_payload_file(&out_dir.join(&material_aliases))?;
+        native_asset_payload.insert(material_aliases, hash);
+    }
+    let player = stage_player(out_dir)?;
     let manifest = BuildManifest {
         project_name,
-        target: std::env::consts::OS.to_string(),
-        player_binary: if copied_player {
-            player_name.into()
-        } else {
-            format!("(build `me-player` next to `me-cli` to bundle {player_name})")
-        },
+        target: target.into(),
+        player_binary: player.binary,
         startup_scene: startup.to_string_lossy().replace('\\', "/"),
         scenes: scenes.catalog.as_ref().map(|catalog| catalog.enabled().iter().enumerate().map(|(index, entry)| me_project::BuiltSceneEntry {
             build_index: index as u32, guid: entry.guid, short_name: entry.short_name.clone(), source_path: entry.path.clone(),
@@ -282,6 +313,10 @@ fn publish_desktop(project_dir: &Path, out_dir: &Path, summary: CookSummary, pay
         shared_sprite_payload,
         mesh_texture_payload,
         navmesh_payload: scenes.navigation.hashes(),
+        native_asset_payload,
+        player_payload: player.payload,
+        bundle_player_hash: player.bundle_hash,
+        desktop_files: player.desktop_files,
         fonts_packaged: summary.fonts_packaged,
         font_bytes: summary.font_bytes,
         font_sources: fonts.sources(),
@@ -312,7 +347,7 @@ fn copy_dir_recursive(src: &Path, dst: &Path, exclude: &BTreeSet<PathBuf>, omit_
         let name = entry.file_name();
         if omit_editor_cache && (name == "fast_v4" || cfg!(windows) && name.eq_ignore_ascii_case("fast_v4")) { continue; }
         let from = entry.path();
-        if exclude.contains(&from) || crate::physics_material_pack::loose_source(&from) { continue; }
+        if exclude.contains(&from) || crate::physics_material_pack::loose_source(&from) || crate::surface_shader_pack::is_file(&from) { continue; }
         let to = dst.join(name);
         if from.is_dir() {
             copy_dir_recursive(&from, &to, exclude, false)?;

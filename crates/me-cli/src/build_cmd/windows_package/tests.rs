@@ -1,0 +1,250 @@
+use super::*;
+use crate::{audio_mixer_pack::AudioMixerPack, build_cmd::{build_project, build_project_with_options}};
+use me_asset::ImporterKind;
+use me_project::StagingDir;
+use me_scene::{
+    SCENE_SCHEMA_VERSION,
+    skinning_3d::{SerializedSkinnedMesh3D, StaticMesh3D},
+};
+use serde::Deserialize;
+
+const SCENE: &str = "assets/scenes/Main.mscene.ron";
+const SKIN: &str = "assets/Models/hero.gltf";
+const STATIC: &str = "assets/Models/crate.glb";
+const BUFFER: &str = "assets/Models/skin pose.bin";
+const TEXTURE: &str = "assets/Models/Images/skin.png";
+const HDR: &str = "assets/Environment/sky.hdr";
+const UNUSED: &str = "assets/Models/unused.gltf";
+
+fn write(root: &Path, relative: &str, data: &[u8]) {
+    let path = root.join(relative);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, data).unwrap();
+}
+
+fn fixture() -> (StagingDir, PathBuf, SceneAsset) {
+    let base = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tmp/docs-artifacts/hub_32826711/windows-package-tests");
+    fs::create_dir_all(&base).unwrap();
+    let work = StagingDir::new(&base.canonicalize().unwrap()).unwrap();
+    let project = work.path().join("project");
+    write(&project, SKIN, br#"{"asset":{"version":"2.0"},"buffers":[{"byteLength":4,"uri":"skin%20pose.bin"}],"images":[{"uri":"Images/skin.png"}]}"#);
+    let glb_json = br#"{"asset":{"version":"2.0"}} "#;
+    let mut glb = b"glTF".to_vec();
+    glb.extend_from_slice(&2u32.to_le_bytes());
+    glb.extend_from_slice(&((20 + glb_json.len()) as u32).to_le_bytes());
+    glb.extend_from_slice(&(glb_json.len() as u32).to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(glb_json);
+    write(&project, STATIC, &glb);
+    write(&project, UNUSED, br#"{"asset":{"version":"2.0"}}"#);
+    write(&project, BUFFER, &[0, 1, 2, 3]);
+    write(&project, TEXTURE, b"model image");
+    write(&project, HDR, b"environment image");
+    write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, format!("\u{feff}(hdr_texture: Some({HDR:?}), ambient_intensity: 0.75)\r\n").as_bytes());
+    for path in [SKIN, STATIC, BUFFER, TEXTURE, HDR] {
+        AssetMeta::for_path(path, ImporterKind::Raw).write(&project.join(path)).unwrap();
+    }
+    let skin_meta = AssetMeta::for_path(SKIN, ImporterKind::GltfMesh);
+    skin_meta.write(&project.join(SKIN)).unwrap();
+    let mut scene: SceneAsset = ron::from_str(
+        r#"(schema_version:57,name:"Models",entities:[
+        (stable_id:1,name:"Hero",tag:"",parent_id:None,translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)),
+        (stable_id:2,name:"Crate",tag:"",parent_id:None,translation:(0.0,0.0,0.0),rotation:(0.0,0.0,0.0,1.0),scale:(1.0,1.0,1.0)),
+    ])"#,
+    )
+    .unwrap();
+    scene.schema_version = SCENE_SCHEMA_VERSION;
+    scene.entities[0].skinned_mesh_3d =
+        Some(SerializedSkinnedMesh3D { enabled: true, model_guid: Some(skin_meta.guid), model_path: "assets/Models/moved.gltf".into(), ..Default::default() });
+    scene.entities[1].static_mesh_3d = Some(StaticMesh3D { model_guid: None, model_path: STATIC.into() });
+    fs::create_dir_all(project.join("assets/scenes")).unwrap();
+    save_scene(&project, &scene);
+    write(&project, me_project::PROJECT_FILE, format!(r#"(name:"Models",engine_version:"2.0.0-alpha.0",startup_scene:{SCENE:?})"#).as_bytes());
+    (work, project, scene)
+}
+
+fn save_scene(project: &Path, scene: &SceneAsset) {
+    me_scene::save_scene_ron(&project.join(SCENE), scene).unwrap();
+    AssetMeta::for_path(SCENE, ImporterKind::Scene).write(&project.join(SCENE)).unwrap();
+}
+
+fn player_pe(section: &[u8; 8], abi: &[u8; 8]) -> [u8; 1024] {
+    let mut bytes = [0; 1024];
+    let pe = 128;
+    let optional = pe + 24;
+    let table = optional + 240;
+    bytes[..2].copy_from_slice(b"MZ");
+    bytes[60..64].copy_from_slice(&(pe as u32).to_le_bytes());
+    bytes[pe..pe + 4].copy_from_slice(b"PE\0\0");
+    bytes[pe + 4..pe + 8].copy_from_slice(&[0x64, 0x86, 1, 0]);
+    bytes[pe + 20..pe + 24].copy_from_slice(&[240, 0, 2, 0]);
+    bytes[optional..optional + 2].copy_from_slice(&0x020bu16.to_le_bytes());
+    bytes[optional + 16..optional + 20].copy_from_slice(&4096u32.to_le_bytes());
+    bytes[table..table + 8].copy_from_slice(section);
+    bytes[table + 8..table + 12].copy_from_slice(&8u32.to_le_bytes());
+    bytes[table + 16..table + 20].copy_from_slice(&512u32.to_le_bytes());
+    bytes[table + 20..table + 24].copy_from_slice(&512u32.to_le_bytes());
+    bytes[512..520].copy_from_slice(abi);
+    bytes
+}
+
+#[derive(Deserialize)]
+struct Manifest {
+    target: String,
+    player_binary: String,
+    #[serde(default)]
+    player_payload: BTreeMap<String, String>,
+    #[serde(default)]
+    native_asset_payload: BTreeMap<String, String>,
+}
+
+#[test]
+fn windows_packages_referenced_native_assets_and_player_and_retires_previous_files() {
+    let (work, project, mut scene) = fixture();
+    let executable = work.path().join("LAN-player.exe");
+    let dll = work.path().join("vcruntime140.dll");
+    let player = player_pe(b".meabi\0\0", me_scene::format::SCENE_BIN_MAGIC);
+    fs::write(&executable, player).unwrap();
+    fs::write(&dll, b"runtime").unwrap();
+    let package = work.path().join("package");
+    let build = |name: &str, runtime| {
+        build_project_with_options(
+            &project,
+            &package,
+            AudioMixerPack::preflight(&project).unwrap(),
+            WindowsBuildOptions { exe_name: Some(name.into()), player: Some(executable.clone()), runtime },
+        )
+    };
+    let (_, manifest) = build("Arena LAN", vec![dll.clone()]).unwrap();
+    let recorded: Manifest = ron::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
+    assert_eq!(recorded.target, "windows");
+    assert_eq!(recorded.player_binary, "Arena LAN.exe");
+    assert_eq!(fs::read(package.join(&recorded.player_binary)).unwrap(), player.as_slice());
+    assert_eq!(fs::read(package.join("vcruntime140.dll")).unwrap(), b"runtime");
+    assert_eq!(recorded.player_payload.len(), 2);
+    for asset in [SKIN, STATIC, BUFFER, TEXTURE, HDR, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH] {
+        assert_eq!(fs::read(package.join(asset)).unwrap(), fs::read(project.join(asset)).unwrap());
+        assert!(recorded.native_asset_payload.contains_key(asset));
+        if asset != PROJECT_ENVIRONMENT_SETTINGS_REL_PATH {
+            let meta = format!("{asset}.meta");
+            assert_eq!(fs::read(package.join(&meta)).unwrap(), fs::read(project.join(&meta)).unwrap());
+            assert!(recorded.native_asset_payload.contains_key(&meta));
+        }
+    }
+    assert!(!package.join(UNUSED).exists());
+    assert!(!package.join("me-player.exe").exists());
+
+    scene.entities[0].skinned_mesh_3d = None;
+    save_scene(&project, &scene);
+    fs::remove_file(project.join(PROJECT_ENVIRONMENT_SETTINGS_REL_PATH)).unwrap();
+    write(&package, "notes.txt", b"keep");
+    let (_, manifest) = build("Arena.EXE", vec![]).unwrap();
+    let recorded: Manifest = ron::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
+    assert_eq!(recorded.player_binary, "Arena.EXE");
+    assert!(package.join(STATIC).is_file());
+    assert_eq!(fs::read(package.join("notes.txt")).unwrap(), b"keep");
+    for removed in [SKIN, BUFFER, TEXTURE, HDR, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, "Arena LAN.exe", "vcruntime140.dll"] {
+        assert!(!package.join(removed).exists(), "stale {removed}");
+        assert!(!package.join(format!("{removed}.meta")).exists(), "stale {removed}.meta");
+    }
+}
+
+#[test]
+fn windows_rejects_missing_invalid_and_incompatible_players() {
+    let (work, project, _) = fixture();
+    let player = work.path().join("LAN-player.exe");
+    let package = work.path().join("package");
+    let build_error = || String::from(build_project_with_options(
+        &project, &package, AudioMixerPack::preflight(&project).unwrap(),
+        WindowsBuildOptions { player: Some(player.clone()), ..Default::default() },
+    ).unwrap_err());
+    assert!(build_error().contains("WindowsPlayerMissing"));
+    fs::write(&player, me_scene::format::SCENE_BIN_MAGIC).unwrap();
+    assert!(build_error().contains("WindowsPlayerInvalid"));
+    fs::write(&player, player_pe(b".rdata\0\0", me_scene::format::SCENE_BIN_MAGIC)).unwrap();
+    assert!(build_error().contains("WindowsPlayerSceneAbiMissing"));
+    fs::write(&player, player_pe(b".meabi\0\0", b"MSCENE96")).unwrap();
+    let error = build_error();
+    assert!(error.contains("WindowsPlayerSceneAbiMismatch") && error.contains("MSCENE96"));
+    assert!(!package.exists());
+
+    fs::write(&player, player_pe(b".meabi\0\0", me_scene::format::SCENE_BIN_MAGIC)).unwrap();
+    let files = PlayerFiles::read(WindowsBuildOptions { player: Some(player.clone()), ..Default::default() }).unwrap();
+    fs::write(&player, player_pe(b".meabi\0\0", b"MSCENE96")).unwrap();
+    assert!(files.stage(&package).unwrap_err().contains("WindowsPlayerSceneAbiMismatch"));
+}
+
+#[test]
+fn windows_packages_runtime_prefab_sources_and_their_model_dependencies() {
+    let (work, project, mut scene) = fixture();
+    let path = "assets/Prefabs/Drone.prefab.ron";
+    let material = "assets/Prefabs/Drone.pmat2d.ron";
+    use me_asset::physics_material_2d::{PhysicsMaterial2DAsset, cook::{TABLE_PATH, decode_table}, encode};
+    write(&project, material, &encode(&PhysicsMaterial2DAsset { friction: 0.32, ..Default::default() }).unwrap());
+    let material_meta = AssetMeta::for_path(material, ImporterKind::PhysicsMaterial2D);
+    material_meta.write(&project.join(material)).unwrap();
+    scene.entities[0].collider_2d = Some(me_physics::Collider2D::default());
+    scene.entities[0].collider_2d_material_path = material.into();
+    let prefab = me_scene::PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Drone".into(), entities: vec![scene.entities.remove(0)] };
+    write(&project, path, ron::to_string(&prefab).unwrap().as_bytes());
+    let meta = AssetMeta::for_path(path, ImporterKind::Prefab);
+    meta.write(&project.join(path)).unwrap();
+    save_scene(&project, &scene);
+
+    let package = work.path().join("package");
+    let (_, manifest) = build_project(&project, &package, AudioMixerPack::preflight(&project).unwrap()).unwrap();
+    let recorded: Manifest = ron::from_str(&fs::read_to_string(manifest).unwrap()).unwrap();
+    for asset in [path, &format!("{path}.meta"), SKIN, BUFFER, TEXTURE] {
+        assert_eq!(fs::read(package.join(asset)).unwrap(), fs::read(project.join(asset)).unwrap());
+        assert!(recorded.native_asset_payload.contains_key(asset));
+    }
+    let mut registry = me_scene::PrefabSourceRegistry::scan(&package).unwrap();
+    let source = me_scene::PrefabSourceRef { guid: Some(meta.guid), path: path.into() };
+    assert!(registry.register(&source).template.is_some());
+    let cache = package.join("Library/Cache");
+    let table = decode_table(&fs::read(cache.join(TABLE_PATH)).unwrap()).unwrap();
+    assert_eq!(table[&material_meta.guid].friction, 0.32);
+    let aliases: me_scene::physics_material_2d::RuntimePrefabAliases = ron::from_str(&fs::read_to_string(cache.join(me_scene::physics_material_2d::RUNTIME_PREFAB_ALIASES)).unwrap()).unwrap();
+    assert_eq!(aliases[&(None, material.into())], material_meta.guid);
+    assert!(!package.join(material).exists());
+}
+
+#[test]
+fn native_packages_particle_mesh_referenced_by_guid() {
+    let (work, project, mut scene) = fixture();
+    let meta = AssetMeta::for_path(STATIC, ImporterKind::GltfMesh);
+    meta.write(&project.join(STATIC)).unwrap();
+    let row = &mut scene.entities[1];
+    row.static_mesh_3d = None;
+    row.particle_system_3d = Some(Default::default());
+    let modules = row.particle_modules_3d.insert(Default::default());
+    modules.mesh_guid = Some(meta.guid);
+    modules.render_mesh = true;
+
+    let assets = NativeAssets::collect(&project, &project, [(Path::new(SCENE), &scene)]).unwrap();
+    let package = work.path().join("package");
+    let staged = assets.stage(&project, &project, &package).unwrap();
+    for asset in [STATIC, &format!("{STATIC}.meta")] {
+        assert!(staged.contains_key(asset));
+        assert_eq!(fs::read(package.join(asset)).unwrap(), fs::read(project.join(asset)).unwrap());
+    }
+}
+
+#[test]
+fn windows_rejects_unsafe_names_and_authored_paths() {
+    for name in ["../Game", r"foo\Game.exe", "C:Game.exe", "Game.exe:alternate", "NUL.exe", "Com¹.txt", "Lpt2.Game.exe", "Game. ", ".exe"] {
+        let options = WindowsBuildOptions { exe_name: Some(name.into()), ..Default::default() };
+        assert!(PlayerFiles::read(options).err().unwrap().contains("executable name"), "{name}");
+    }
+    let (work, project, scene) = fixture();
+    let collect = || NativeAssets::collect(&project, &project, [(Path::new(SCENE), &scene)]);
+    for uri in ["../../escape.bin", "%2e%2e/escape.bin", "/escape.bin", "file:escape.bin", "https://example.test/remote.bin", "C%3Aescape.bin", "%5cescape.bin"]
+    {
+        write(&project, SKIN, format!(r#"{{"asset":{{"version":"2.0"}},"buffers":[{{"uri":{uri:?}}}]}}"#).as_bytes());
+        assert!(collect().err().unwrap().to_string().contains("invalid external glTF URI"), "{uri}");
+    }
+    write(&project, SKIN, br#"{"asset":{"version":"2.0"}}"#);
+    write(&project, PROJECT_ENVIRONMENT_SETTINGS_REL_PATH, br#"(hdr_texture: Some("../outside.hdr"))"#);
+    write(work.path(), "outside.hdr", b"outside");
+    assert_eq!(collect().err().unwrap().code, "EnvironmentPreflightFailed");
+}

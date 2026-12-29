@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, fs, io::ErrorKind, path::Path};
 #[derive(Default)]
 pub(crate) struct PhysicsMaterialPack {
     entries: BTreeMap<AssetGuid, PhysicsMaterial2DData>,
+    runtime_prefab_aliases: me_scene::physics_material_2d::RuntimePrefabAliases,
 }
 
 impl PhysicsMaterialPack {
@@ -31,6 +32,9 @@ impl PhysicsMaterialPack {
                 let index = index.as_ref().expect("material index initialized");
                 if script && !is_material_path(Path::new(hint)) && !previous.is_some_and(|g| index.contains_guid(g)) { return Ok(()); }
                 let (resolved, relative, asset) = index.resolve(previous, hint).map_err(error)?;
+                if previous != Some(resolved) && crate::package_scenes::is_scene(scene_path, ".prefab.ron") {
+                    self.runtime_prefab_aliases.insert((previous, hint.clone()), resolved);
+                }
                 // Packaged RON scenes have no source Prefab to supply inherited bindings on reload.
                 changed |= Some(resolved) != *guid || relative != *hint || (source.is_some() && crate::package_scenes::is_scene(scene_path, ".mscene.ron"));
                 self.entries.insert(resolved, asset.data());
@@ -70,6 +74,13 @@ impl PhysicsMaterialPack {
         }
         fs::create_dir_all(directory).map_err(|error| format!("{}: {error}", directory.display()))?;
         me_project::atomic_bytes_checked(&table, directory, &bytes, true, || Ok(())).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn publish_runtime_prefab_aliases(&self, cache: &Path) -> Result<(), String> {
+        if self.runtime_prefab_aliases.is_empty() { return Ok(()); }
+        let file = cache.join(me_scene::physics_material_2d::RUNTIME_PREFAB_ALIASES);
+        let bytes = ron::to_string(&self.runtime_prefab_aliases).map_err(|error| error.to_string())?;
+        me_project::atomic_bytes_checked(&file, file.parent().expect("material aliases directory"), bytes.as_bytes(), true, || Ok(())).map_err(|error| error.to_string())
     }
 }
 

@@ -28,6 +28,9 @@ mod action_input;
 mod canvas_input;
 mod native_canvas;
 mod native_surface;
+mod package_root;
+#[cfg(windows)]
+mod package_abi;
 #[cfg(windows)]
 mod native_screen_reader;
 mod screen_reader_tree;
@@ -705,7 +708,7 @@ fn run() -> me_project::Result<()> {
         println!("{USAGE}");
         return Ok(());
     };
-    let executable_dir = std::env::current_exe().ok().and_then(|path| path.parent().map(Path::to_path_buf));
+    let executable_dir = std::env::current_exe().ok().and_then(|path| path.parent().map(package_root::resolve));
     let local_project = options.explicit_project || options.project.join(me_project::PROJECT_FILE).is_file()
         || options.project.join(me_platform::action_model::INPUT_ACTIONS_PATH).is_file();
     if !local_project && let Some(directory) = &executable_dir && directory.join("build-manifest.ron").is_file() {
