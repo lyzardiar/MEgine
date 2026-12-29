@@ -250,7 +250,7 @@ fn active_editor_lock_blocks_install_until_released() {
     let project = project();
     let root = project.path();
     let source = foo(root, "1.0.0", b"package");
-    let editor = SharedProjectLock::acquire(root, ActiveRole::Editor, "Edit").unwrap();
+    let editor = SharedProjectLock::acquire(&root.canonicalize().unwrap(), ActiveRole::Editor, "Edit").unwrap();
 
     assert!(apply(root, Action::Install { offline: false }).is_err());
     assert_uninstalled(root);
@@ -260,6 +260,25 @@ fn active_editor_lock_blocks_install_until_released() {
     drop(editor);
     install(root);
     assert_pair(root, &source, b"package");
+}
+
+#[test]
+fn conventional_script_guid_and_incompatible_importer_block_installation() {
+    let project = project();
+    let root = project.path();
+    let source = foo(root, "1.0.0", b"payload");
+    let script = root.join("scripts/owned.js");
+    write(&script, b"export default {}");
+    AssetMeta::for_path("demo.foo/payload.txt", ImporterKind::Script).write(&script).unwrap();
+    assert!(apply(root, Action::Install { offline: false }).unwrap_err().contains("GUID conflict"));
+    assert_uninstalled(root);
+
+    AssetMeta::for_path("scripts/owned.js", ImporterKind::Script).write(&script).unwrap();
+    let texture = source.with_extension("png");
+    fs::rename(&source, &texture).unwrap();
+    fs::rename(AssetMeta::sidecar_path(&source), AssetMeta::sidecar_path(&texture)).unwrap();
+    assert!(apply(root, Action::Install { offline: false }).unwrap_err().contains("TextureColor"));
+    assert_uninstalled(root);
 }
 
 #[test]

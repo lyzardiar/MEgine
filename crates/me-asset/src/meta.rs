@@ -38,6 +38,38 @@ pub enum ImporterKind {
 
 pub const ASSET_META_SCHEMA_VERSION: u32 = 2;
 
+/// Shared by project validation, upgrades and installation of versioned asset sets.
+pub fn expected_importer(path: &Path) -> Option<ImporterKind> {
+    use ImporterKind::*;
+    if crate::is_script_asset(path) { return Some(Script); }
+    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
+    [
+        (&[".mscene.ron", ".mscene.bin", ".mscene"][..], Scene),
+        (&[".prefab.ron"], Prefab),
+        (&[".spriteatlas.ron"], SpriteAtlas),
+        (&[".spriterig.ron"], SpriteRig2D),
+        (&[".spriteskeleton.ron"], SpriteSkeleton2D),
+        (&[".spriteparts.ron"], SpriteParts2D),
+        (&[".anim2d.ron"], Animation2DClip),
+        (&[".controller.ron"], AnimatorController),
+        (&[".tile.ron"], Tile),
+        (&[".ruletile.ron"], RuleTile),
+        (&[".ruletilevariant.ron"], RuleTileVariant),
+        (&[".loctable.ron"], StringTable),
+        (&[".navmesh.bin"], NavMesh3D),
+        (&[".pmat2d.ron"], PhysicsMaterial2D),
+        (&[".rendertexture.ron"], RenderTexture),
+        (&[".glb", ".gltf"], GltfMesh),
+        (&[".wav", ".ogg", ".mp3", ".flac"], Audio),
+        (&[".ttf", ".otf", ".ttc", ".otc"], Font),
+        (&[".png", ".jpg", ".jpeg", ".webp", ".tga", ".hdr"], TextureColor),
+    ].into_iter().find_map(|(suffixes, importer)| suffixes.iter().any(|suffix| name.ends_with(suffix)).then_some(importer))
+}
+
+pub fn compatible_importer(expected: ImporterKind, actual: ImporterKind) -> bool {
+    expected == actual || expected == ImporterKind::TextureColor && matches!(actual, ImporterKind::TextureNormal | ImporterKind::Sprite)
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash, Serialize, Deserialize, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
 #[rkyv(compare(PartialEq), derive(Debug))]
 pub enum AudioLoadType {

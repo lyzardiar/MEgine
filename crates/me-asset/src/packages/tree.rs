@@ -1,5 +1,5 @@
 use super::{Locked, Outcome, Package, at, descriptor, limited};
-use crate::{AssetMeta, file::is_link, meta::{ASSET_META_SCHEMA_VERSION, extract_legacy_guid}};
+use crate::{AssetMeta, file::is_link, meta::{ASSET_META_SCHEMA_VERSION, compatible_importer, expected_importer, extract_legacy_guid}};
 use me_base::AssetGuid;
 use me_project::{StagingDir, open_plain_single_link_file};
 use std::{collections::{BTreeMap, BTreeSet}, fs, io::{Read, Write}, path::{Path, PathBuf}};
@@ -32,9 +32,12 @@ fn reserve(guids: &mut Identities, guid: AssetGuid, path: &Path) -> Outcome<()> 
     Ok(())
 }
 
-pub(super) fn project_guids(assets: &Path) -> Outcome<Identities> {
+pub(super) fn project_guids(project: &me_project::Project) -> Outcome<Identities> {
+    let assets = project.assets.as_path();
     let mut guids = Identities::new();
     let mut pending = vec![assets.to_owned()];
+    let scripts = project.root.join("scripts");
+    if !matches!(fs::symlink_metadata(&scripts), Err(err) if err.kind() == std::io::ErrorKind::NotFound) { pending.push(scripts); }
     while let Some(dir) = pending.pop() {
         directory(&dir)?;
         for entry in fs::read_dir(&dir).map_err(at(&dir))? {
@@ -124,6 +127,9 @@ pub(super) fn snapshot(package: &Package, root: &Path, target: Option<&Path>, gu
             let bytes = limited(&path, MAX_META)?;
             let meta = AssetMeta::parse_bytes(&bytes).map_err(|err| format!("invalid package sidecar {}: {err}", path.display()))?;
             if meta.schema_version != ASSET_META_SCHEMA_VERSION { return Err(format!("unsupported package sidecar schema: {}", path.display())); }
+            if let Some(expected) = expected_importer(&path.with_extension("")) && !compatible_importer(expected, meta.importer) {
+                return Err(format!("{}: expected {expected:?} metadata, found {:?}", path.display(), meta.importer));
+            }
             reserve(guids, meta.guid, &path)?;
             content.update(&bytes);
             if let Some(out) = &mut output { out.write_all(&bytes).map_err(at(&path))?; }

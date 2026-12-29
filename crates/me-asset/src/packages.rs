@@ -220,7 +220,7 @@ pub fn apply(project: &Path, action: Action) -> Outcome<Report> {
     } else {
         resolve::solve(&roots, &catalog(&registry, &roots)?)?
     };
-    let mut guids = tree::project_guids(&project.assets)?;
+    let mut guids = tree::project_guids(&project)?;
     let project_count = guids.len();
     if !cache.try_exists().map_err(at(&cache))? { fs::create_dir(&cache).map_err(at(&cache))?; }
     let _cache = me_project::pin_plain_directory(&cache).map_err(at(&cache))?;

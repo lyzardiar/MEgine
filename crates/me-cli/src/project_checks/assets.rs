@@ -1,3 +1,4 @@
+pub(crate) use me_asset::meta::{compatible_importer, expected_importer};
 use me_asset::{AssetMeta, ImporterKind, is_script_asset, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::AssetGuid;
 use me_project::{Project, asset_entry_visible};
@@ -100,35 +101,4 @@ fn read_meta(root: &Path, source: &Path, sidecar: &Path, importer: ImporterKind)
         if text.contains("schema_version") || text.contains("importer") { return Err(error); }
         AssetMeta::read(&root.join(source), &crate::web_manifest::slash(source), importer)
     }).map_err(|error| error.to_string())
-}
-
-pub(crate) fn expected_importer(path: &Path) -> Option<ImporterKind> {
-    use ImporterKind::*;
-    if is_script_asset(path) { return Some(Script); }
-    let name = path.file_name()?.to_str()?.to_ascii_lowercase();
-    [
-        (&[".mscene.ron", ".mscene.bin", ".mscene"][..], Scene),
-        (&[".prefab.ron"], Prefab),
-        (&[".spriteatlas.ron"], SpriteAtlas),
-        (&[".spriterig.ron"], SpriteRig2D),
-        (&[".spriteskeleton.ron"], SpriteSkeleton2D),
-        (&[".spriteparts.ron"], SpriteParts2D),
-        (&[".anim2d.ron"], Animation2DClip),
-        (&[".controller.ron"], AnimatorController),
-        (&[".tile.ron"], Tile),
-        (&[".ruletile.ron"], RuleTile),
-        (&[".ruletilevariant.ron"], RuleTileVariant),
-        (&[".loctable.ron"], StringTable),
-        (&[".navmesh.bin"], NavMesh3D),
-        (&[".pmat2d.ron"], PhysicsMaterial2D),
-        (&[".rendertexture.ron"], RenderTexture),
-        (&[".glb", ".gltf"], GltfMesh),
-        (&[".wav", ".ogg", ".mp3", ".flac"], Audio),
-        (&[".ttf", ".otf", ".ttc", ".otc"], Font),
-        (&[".png", ".jpg", ".jpeg", ".webp", ".tga", ".hdr"], TextureColor),
-    ].into_iter().find_map(|(suffixes, importer)| suffixes.iter().any(|suffix| name.ends_with(suffix)).then_some(importer))
-}
-
-pub(crate) fn compatible_importer(expected: ImporterKind, actual: ImporterKind) -> bool {
-    expected == actual || expected == ImporterKind::TextureColor && matches!(actual, ImporterKind::TextureNormal | ImporterKind::Sprite)
 }
