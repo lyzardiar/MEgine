@@ -2,7 +2,7 @@
 //! specular convolution, mips 7..10 exact Ramamoorthi-Hanrahan L2 SH9 cosine irradiance).
 
 use std::borrow::Cow;
-use super::{ENV_HDR_HEIGHT, ENV_HDR_MIPS, ENV_HDR_WIDTH};
+use super::{ENV_HDR_MIPS, ENV_HDR_WIDTH, env_hdr_byte_len};
 
 /// Decode Radiance `.hdr` bytes (supporting both `#?RADIANCE` and Blender/Godot `#?RGBE` headers)
 /// into linear `RGBA32F` pixels `(width, height, rgba32f)`.
@@ -21,21 +21,6 @@ pub fn decode_radiance_hdr_rgba32f(bytes: &[u8]) -> Result<(u32, u32, Vec<f32>),
         return Err(format!("invalid HDR dimensions: {width}x{height}"));
     }
     Ok((width, height, img.into_rgba32f().into_raw()))
-}
-
-/// Total byte length of a pre-convolved `Rgba16Float` 11-mip equirectangular HDRI pyramid.
-pub fn prepared_env_hdr_byte_len() -> usize {
-    env_hdr_byte_len(ENV_HDR_WIDTH, ENV_HDR_HEIGHT, ENV_HDR_MIPS)
-}
-
-fn env_hdr_byte_len(mut lw: u32, mut lh: u32, mips: u32) -> usize {
-    let mut total = 0usize;
-    for _ in 0..mips {
-        total += (lw * lh * 8) as usize;
-        lw = (lw / 2).max(1);
-        lh = (lh / 2).max(1);
-    }
-    total
 }
 
 #[inline]
@@ -130,12 +115,11 @@ pub fn prepare_environment_hdr_f16(w: u32, h: u32, rgba32f: &[f32]) -> Option<Ve
 /// The sharp sky retains its RGB and marks covered texels with zero alpha. The lighting mips use an annular sky fill.
 /// Invalid positions or radii outside 0.25 to 5 degrees leave the HDR unmodified.
 pub fn prepare_environment_hdr_f16_with_sun_exclusion(w: u32, h: u32, rgba32f: &[f32], sun_exclusion: Option<([f32; 2], f32)>) -> Option<Vec<u8>> {
-    prepare_hdr_pyramid(w, h, rgba32f, ENV_HDR_WIDTH, sun_exclusion)
+    prepare_hdr_pyramid(w, h, rgba32f, ENV_HDR_WIDTH, ENV_HDR_MIPS, sun_exclusion)
 }
 
-pub(crate) fn prepare_hdr_pyramid(w: u32, h: u32, rgba32f: &[f32], width: u32, sun_exclusion: Option<([f32; 2], f32)>) -> Option<Vec<u8>> {
+pub(crate) fn prepare_hdr_pyramid(w: u32, h: u32, rgba32f: &[f32], width: u32, mips: u32, sun_exclusion: Option<([f32; 2], f32)>) -> Option<Vec<u8>> {
     let height = width / 2;
-    let mips = width.ilog2() + 1;
     let byte_len = env_hdr_byte_len(width, height, mips);
     let len = (w as usize).checked_mul(h as usize)?.checked_mul(4)?;
     if len == 0 || rgba32f.len() < len { return None; }
@@ -537,7 +521,7 @@ mod environment_resampling_tests {
         ] {
             let bytes = super::prepare_environment_hdr_f16(1, 1, &input).unwrap();
             let pixel = expected.map(u16::to_le_bytes);
-            assert_eq!(bytes.len(), super::prepared_env_hdr_byte_len());
+            assert_eq!(bytes.len(), crate::prepared_env_hdr_byte_len());
             assert!(bytes.chunks_exact(8).all(|p| p == pixel.as_flattened()));
         }
         assert!(super::prepare_environment_hdr_f16(1, 1, &[1.0; 3]).is_none());
@@ -602,7 +586,8 @@ mod environment_resampling_tests {
 
 #[cfg(test)]
 mod hdr_sun_exclusion_tests {
-    use super::{ENV_HDR_HEIGHT, ENV_HDR_WIDTH, exclude_hdr_sun_disk, f32_to_f16_bits, pack_rgba32f_to_f16_into, prepare_environment_hdr_f16_with_sun_exclusion, prepared_env_hdr_byte_len};
+    use crate::textures::{ENV_HDR_HEIGHT, ENV_HDR_WIDTH, prepared_env_hdr_byte_len};
+    use super::{exclude_hdr_sun_disk, f32_to_f16_bits, pack_rgba32f_to_f16_into, prepare_environment_hdr_f16_with_sun_exclusion};
 
     #[test]
     fn hdr_sun_exclusion_preserves_sky_and_cleans_the_lighting_mips() {

@@ -28,10 +28,12 @@ pub const ENV_HDR_MIPS: u32 = 11; // mip 0 = sharp 2K skybox, mip 1..6 = GGX spe
 
 /// Total byte length of a pre-convolved `Rgba16Float` 11-mip equirectangular HDRI pyramid.
 pub fn prepared_env_hdr_byte_len() -> usize {
-    let mut lw = ENV_HDR_WIDTH;
-    let mut lh = ENV_HDR_HEIGHT;
+    env_hdr_byte_len(ENV_HDR_WIDTH, ENV_HDR_HEIGHT, ENV_HDR_MIPS)
+}
+
+fn env_hdr_byte_len(mut lw: u32, mut lh: u32, mips: u32) -> usize {
     let mut total = 0usize;
-    for _ in 0..ENV_HDR_MIPS {
+    for _ in 0..mips {
         total += (lw * lh * 8) as usize;
         lw = (lw / 2).max(1);
         lh = (lh / 2).max(1);

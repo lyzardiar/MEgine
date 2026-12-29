@@ -90,7 +90,7 @@ pub(super) fn load(renderer: &SceneRenderer, scene: &Path) -> Result<Option<Resi
     if digest(&radiance) != descriptor.radiance_sha256 { return Err(format!("{}: reflection probe radiance does not match the descriptor", hdr.display())); }
     let (width, height, rgba) = crate::textures::env_ibl::decode_radiance_hdr_rgba32f(&radiance).map_err(|error| format!("{}: {error}", hdr.display()))?;
     if !matches!(width, 128 | 256 | 512) || height != width / 2 { return Err(format!("{}: invalid reflection probe radiance dimensions {width}×{height}", hdr.display())); }
-    let blob = crate::textures::env_ibl::prepare_hdr_pyramid(width, height, &rgba, WIDTH, None).ok_or("invalid reflection probe radiance")?;
+    let blob = crate::textures::env_ibl::prepare_hdr_pyramid(width, height, &rgba, WIDTH, MIPS, None).ok_or("invalid reflection probe radiance")?;
     let texture = renderer.gpu.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("baked reflection probe"),
         size: wgpu::Extent3d { width: WIDTH, height: HEIGHT, depth_or_array_layers: 1 },
