@@ -18,7 +18,7 @@ fn pt2_seek_keeps_frame_seed_history_and_stats_until_latest_publication() {
     assert_eq!(f3.4.iter().map(|point| point.completed_step).collect::<Vec<_>>(), [1, 2, 3]);
     preview.seek(1, no_seed);
     let mut late = preview.replay.take().unwrap();
-    late.simulation.step(None);
+    late.simulation.step(None, None);
     late.simulated = 1;
     preview.seek(4, no_seed);
     assert_eq!(preview.playback(), Playback::Seeking(4));

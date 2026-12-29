@@ -141,7 +141,7 @@ fn seek_publishes_only_latest_request_and_keeps_completed_image() {
 
     preview.seek(1, no_seed);
     let mut delayed = preview.replay.take().unwrap();
-    delayed.simulation.step(None);
+    delayed.simulation.step(None, None);
     delayed.simulated = 1;
     preview.seek(4, no_seed);
     let latest = preview.replay.as_ref().unwrap().id;
