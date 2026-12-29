@@ -45,7 +45,7 @@ impl Index {
 
     pub fn from_vfs(vfs: &Vfs, files: impl IntoIterator<Item = impl AsRef<str>>) -> Result<Self, String> {
         let files = files.into_iter().map(|path| path.as_ref().to_owned()).collect::<Vec<_>>();
-        let flat = !files.iter().any(|path| path.starts_with("assets/"));
+        let flat = !files.iter().any(|path| path.starts_with("assets/") && is_shader(path.strip_suffix(".meta").unwrap_or(path)));
         Self::build(Storage::Mounted(vfs.clone()), flat, files)
     }
 
