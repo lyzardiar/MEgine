@@ -71,12 +71,12 @@ jobs:
       - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
       - if: runner.os == 'Linux'
         run: cargo +stable check --locked -p me-scene --no-default-features --features devtools-probes,ron-format,physics-2d
-      - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: project_checks::'
+      - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: project_checks:: windows_package::tests::windows_vc_runtime_'
       - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli:: code_editor::language::'
       - if: runner.os == 'Linux'
         run: cargo +stable test --locked --lib -p me-scene -p me-scene-importer -- rig_3d skinning_3d::tests::authored_rig scripts_roundtrip_every_field_and_rebind_scene_references runtime_prefab_
       - if: runner.os == 'Linux'
-        run: cargo +stable test --locked -p me-render --lib -- hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles
+        run: cargo +stable test --locked -p me-render --lib -- hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles render_cpu_profile::tests::finish_trace_
       - if: runner.os == 'Linux'
         run: cargo +stable test --locked -p me-player --bin me-player -- canvas_replay_control headless_capture::replay_
       - name: Open a project and start its packaged Player outside the project
