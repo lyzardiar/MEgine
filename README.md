@@ -24,7 +24,9 @@ MEngine uses a self-signed code signing certificate. Windows can report an unkno
 
 SHA-256 fingerprint of the DER certificate is `561806EBEA565CAB939D5066076C6249C2CF5F4BC6E278D15D135623EF01C897`.
 
-Use PowerShell 7.2+ from a trusted checkout of the release tag. To check a single download, verify the signed checksum list in the checkout and compare the file hash with its entry. To check the complete download, place all seven release assets together in one directory and run `VerifyRelease`.
+Use PowerShell 7.2+ from a trusted checkout containing the [updated verifier](scripts/windows_signing.ps1) and the release's signed checksum list. For `mengine-v2.0.0-alpha.0`, use commit `9e0ee60c` or a later revision containing this fix. The verifier reads the public certificate from the repository.
+
+For one download, run `VerifyManifest` and compare its checksum entry with the file hash. For a complete release, place the three ZIP files, `release.json`, `SHA256SUMS.txt` and `SHA256SUMS.txt.p7s` in one directory and run `VerifyRelease`. GitHub's automatic source archives are outside the signed file set.
 
 ```powershell
 $tag = 'mengine-v2.0.0-alpha.0'
@@ -49,7 +51,7 @@ The [release script](scripts/release_windows.py) builds all four executables wit
 
 For an official Windows build, use `npm run release:windows -- --sign --tag mengine-v2.0.0-alpha.0` with the current workspace version. This requires the Windows SDK signing tools, PowerShell 7.2+, the matching private key in `CurrentUser\My` and access to the DigiCert timestamp service. The script signs the four programs before packaging, then creates a detached CMS signature over `SHA256SUMS.txt`. Signing or verification errors stop publication.
 
-Commit the exact `SHA256SUMS.txt` and `SHA256SUMS.txt.p7s` under `releases/windows/<tag>/` with the public certificate in `releases/windows/`. Keep the private key on the signing machine. Tag that commit and upload the three archives, `release.json`, the checksum list, its signature and the public certificate to the matching GitHub release. Verify the uploaded hashes before publishing.
+Commit the exact `SHA256SUMS.txt` and `SHA256SUMS.txt.p7s` under `releases/windows/<tag>/`. Keep the public certificate in `releases/windows/` and the private key on the signing machine. Tag that commit. Upload only the six files listed above to the matching GitHub release. Do not attach source archives or a separate certificate. Verify the uploaded hashes before publishing.
 
 ### GitHub Actions
 

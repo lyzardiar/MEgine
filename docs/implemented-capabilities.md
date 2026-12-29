@@ -133,7 +133,7 @@
 | 跨平台纹理载荷 | 按启用的场景和展开后的 Prefab 收集贴图、侧车和哈希。缺失、重复 GUID、预检后替换或与包内其他文件冲突时中止。Windows 独立包三种场景路径与源工程同像素。Edge WebGPU 实际加载 WASM 包并渲染底色及法线。 | 640×360 的三组 Web 包在浏览器后端加载完成。相对无贴图的基线，只加底色后 2,840 像素变化，再加法线后 2,670 像素变化。未覆盖其他浏览器、硬件和全部场景。 |
 | Android 工具链和打包 | Windows 下按 ABI 设置 QuickJS 所需的 NDK 目标、API 26 和头文件。预检与编译共用宿主 LLVM 和 NDK 的 DLL 搜索路径。缺库时在生成 Gradle 工程前返回 4。通过 editor-build 生成 ARM64 Debug APK，核对 2 个启用场景、15 项资产、v1 与 v2 签名、16 KiB 对齐。 | 隔离缓存，需 SDK 35、NDK r27c、Gradle 8.10.2、AGP 8.7.2 与宿主 libclang。实测 `LIBCLANG_PATH` 指向 NDK 29 的宿主 DLL，目标仍用 r27c。AGP 元数据有 v1 签名警告。x86_64 只复核参数，本次未装机或测发布签名。 |
 | Windows Hub | Windows 离线发布 21 项检查通过，涵盖四个模板、创建、导入、重启和中断恢复。后台核对默认场景，点击前再次校验。新项目定位到选中行，刷新保留滚动。目录短暂占用限时重试，替换后不误删。 | 仅测本机卷。未验证网络共享卷、远程更新和真实设备的文件占用。 |
-| Windows x64 编辑器与 Hub 发行 | `npm run release:windows` 构建 Hub、Editor、CLI 和带 LAN 的 Player，输出完整便携包、独立 Hub、离线引擎包、版本清单和 SHA-256。加 `-- --sign` 后，四个程序在打包前完成 Authenticode 签名和时间戳验证，再对校验清单作独立 CMS 签名。[安装与验签](../README.md#windows-editor-and-hub-releases) | 自签名证书在新电脑上默认不受信任。按标签检出公钥即可验签，无需安装根证书。GitHub 标签包含签名目录时只验签，其他版本沿用未签名草稿流程。前台操作和独立断网电脑待测。 |
+| Windows x64 编辑器与 Hub 发行 | `npm run release:windows` 构建 Hub、Editor、CLI 和带 LAN 的 Player，输出完整便携包、独立 Hub、离线引擎包、版本清单和 SHA-256。加 `-- --sign` 后，四个程序在打包前完成 Authenticode 签名和时间戳验证，再对校验清单作独立 CMS 签名。[安装与验签](../README.md#windows-editor-and-hub-releases) | 签名版只上传三个 ZIP、版本清单、校验清单和独立签名。验签从仓库读取公钥证书，无需安装信任根。GitHub 自动提供标签源码归档。自签名证书在新电脑上默认不受信任。含签名目录的标签只触发验签，其他版本沿用未签名草稿流程。前台操作和独立断网电脑待测。 |
 
 ### 编辑器 Unity 深色主题与工作区（`hub_32826711`）
 
