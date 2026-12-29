@@ -10,6 +10,7 @@ use std::{collections::{BTreeMap, BTreeSet}, fs, path::{Path, PathBuf}};
 
 pub(crate) struct PackageScenes {
     pub(crate) inputs: PathBuf,
+    pub(crate) template: Option<me_project::ProjectTemplate>,
     scene_dir: PathBuf,
     pub(crate) startup: PathBuf,
     records: BTreeMap<PathBuf, SceneAsset>,
@@ -37,8 +38,10 @@ impl PackageScenes {
         let mut startup = scene_dir.join("Main.mscene.ron");
         let mut enabled = None;
         let mut catalog = None;
+        let mut template = None;
         if manifest_path.is_file() {
             let manifest = Project::open(inputs).map_err(|error| error.to_string())?;
+            template = manifest.manifest.template;
             if require_startup || manifest.manifest.scenes.is_some() {
                 let list = manifest.scene_list().map_err(settings_error)?;
                 startup = PathBuf::from(&list.catalog.startup().map_err(settings_error)?.path);
@@ -105,7 +108,7 @@ impl PackageScenes {
         for (path, scene) in &mut runtime_prefabs {
             if let Some(scene) = scene { materials.bind_scene(project, path, scene, &mut material_index).map_err(settings_error)?; }
         }
-        Ok(Self { inputs: inputs.to_owned(), scene_dir, startup, records, runtime_prefabs, rewritten, navigation, materials, catalog })
+        Ok(Self { inputs: inputs.to_owned(), template, scene_dir, startup, records, runtime_prefabs, rewritten, navigation, materials, catalog })
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = (&Path, &SceneAsset)> {

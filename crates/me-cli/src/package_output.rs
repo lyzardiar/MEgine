@@ -265,7 +265,7 @@ fn check_windows_outputs(output: &Path, stage: &Path, old: &PreviousPayload, new
     for relative in new.native_asset_payload.keys() {
         // Check new destinations before the merge can write any files.
         if let Some(path) = regular_source(output, Path::new(relative))?
-            && me_asset::project_data::is_payload_path(relative) && !old.native_asset_payload.contains_key(relative)
+            && (relative == crate::scaffold::SAMPLE_NOTICE || me_asset::project_data::is_payload_path(relative)) && !old.native_asset_payload.contains_key(relative)
         {
             return Err(format!("Refusing to replace unrelated Windows data file {}", path.display()));
         }

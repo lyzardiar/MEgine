@@ -116,6 +116,13 @@ fn has_extension(name: &str, ext: &str) -> bool {
 pub(super) struct NativeAssets(BTreeMap<String, (PathBuf, String)>);
 
 impl NativeAssets {
+    pub(super) fn add_sample_notice(&mut self, project: &Path) -> Result<(), String> {
+        let path = Path::new(crate::scaffold::SAMPLE_NOTICE);
+        let source = required_source(project, path)?;
+        let hash = digest(&source)?;
+        self.insert(path, source, hash)
+    }
+
     pub(super) fn add_prefabs<'a>(&mut self, project: &Path, paths: impl IntoIterator<Item = &'a PathBuf>) -> Result<(), String> {
         for path in paths { self.add(project, path)?; }
         Ok(())

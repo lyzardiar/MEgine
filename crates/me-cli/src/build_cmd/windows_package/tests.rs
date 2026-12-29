@@ -267,6 +267,61 @@ fn windows_packages_referenced_native_assets_and_player_and_retires_previous_fil
 }
 
 #[test]
+fn cavern_lantern_notice_is_tracked_without_overwriting_unrelated_or_edited_files() {
+    use crate::scaffold::SAMPLE_NOTICE;
+    let (work, project, _) = fixture();
+    let package = work.path().join("package");
+    let notice = package.join(SAMPLE_NOTICE);
+    let build = || build_project(&project, &package, AudioMixerPack::preflight(&project).unwrap()).map_err(String::from);
+    let mut manifest = me_project::Project::open(&project).unwrap().manifest;
+    manifest.template = Some(me_project::ProjectTemplate::CavernLantern);
+    me_project::atomic_ron(&project.join(me_project::PROJECT_FILE), &manifest, true).unwrap();
+    assert!(build().unwrap_err().contains(SAMPLE_NOTICE));
+    assert!(!package.exists());
+    write(&project, SAMPLE_NOTICE, b"Original source");
+    write(&package, SAMPLE_NOTICE, b"User notes");
+    assert!(build().unwrap_err().contains("Refusing to replace unrelated"));
+    assert_eq!(fs::read(&notice).unwrap(), b"User notes");
+    fs::remove_file(&notice).unwrap();
+    let (_, report) = build().unwrap();
+    let recorded: Manifest = ron::from_str(&fs::read_to_string(report).unwrap()).unwrap();
+    assert_eq!(fs::read(&notice).unwrap(), b"Original source");
+    assert_eq!(recorded.native_asset_payload[SAMPLE_NOTICE], digest(&notice).unwrap());
+    write(&project, SAMPLE_NOTICE, b"Updated source");
+    build().unwrap();
+    assert_eq!(fs::read(&notice).unwrap(), b"Updated source");
+    write(&package, SAMPLE_NOTICE, b"Edited externally");
+    assert!(build().unwrap_err().contains("WindowsPackageFileChanged"));
+    assert_eq!(fs::read(&notice).unwrap(), b"Edited externally");
+    fs::write(&notice, b"Updated source").unwrap();
+    manifest.template = None;
+    me_project::atomic_ron(&project.join(me_project::PROJECT_FILE), &manifest, true).unwrap();
+    build().unwrap();
+    assert!(!notice.exists());
+}
+
+#[test]
+fn cavern_lantern_notice_checks_input_again_before_publication() {
+    use crate::scaffold::SAMPLE_NOTICE;
+    let work = test_directory();
+    let project = work.path().join("project");
+    let mut assets = NativeAssets::default();
+    write(&project, SAMPLE_NOTICE, b"Original");
+    assets.add_sample_notice(&project).unwrap();
+    write(&project, SAMPLE_NOTICE, b"Changed");
+    assert!(assets.stage(&project, &project, &work.path().join("stage")).unwrap_err().contains("changed after preflight"));
+    #[cfg(unix)]
+    {
+        let notice = project.join(SAMPLE_NOTICE);
+        fs::remove_file(&notice).unwrap();
+        let outside = work.path().join("outside.txt");
+        fs::write(&outside, b"Original").unwrap();
+        std::os::unix::fs::symlink(outside, notice).unwrap();
+        assert!(assets.add_sample_notice(&project).is_err());
+    }
+}
+
+#[test]
 fn windows_rejects_missing_invalid_and_incompatible_players() {
     let (work, project, _) = fixture();
     let player = work.path().join("LAN-player.exe");
