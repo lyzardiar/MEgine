@@ -68,6 +68,9 @@ pub(super) fn verify(output: &Path, target: BuildTarget, development: bool, sing
     if manifest.cargo_profile != profile || manifest.debuggable != Some(development) {
         return Err("Incorrect Android build profile.".into());
     }
+    if manifest.signing_kind != profile {
+        return Err("Android signing profile differs from Build Settings. Check the CLI version and signing configuration.".into());
+    }
     let name = Path::new(&manifest.apk_file);
     if name.components().count() != 1 || name.extension().is_none_or(|ext| ext != "apk") { return Err("Invalid APK filename.".into()); }
     let apk = artifact(&root, &manifest.apk_file)?;
@@ -116,6 +119,8 @@ fn verify_desktop(root: &Path, target: BuildTarget, expected: &[ProjectSceneEntr
 struct Manifest {
     #[serde(default)]
     apk_sha256: String,
+    #[serde(default)]
+    signing_kind: String,
     #[serde(default)]
     signing_schemes: Vec<String>,
     #[serde(default)]

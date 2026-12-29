@@ -37,6 +37,8 @@ pub struct AndroidBuildManifest {
     pub apk_file: String,
     pub apk_bytes: u64,
     pub apk_sha256: String,
+    #[serde(default = "legacy_signing_kind")]
+    pub signing_kind: String,
     pub signing_schemes: Vec<String>,
     pub page_align_bytes: u64,
     pub startup_scene: String,
@@ -46,6 +48,8 @@ pub struct AndroidBuildManifest {
     pub scenes: Vec<AndroidSceneEntry>,
     pub assets: Vec<AndroidAssetEntry>,
 }
+
+fn legacy_signing_kind() -> String { "debug".into() }
 
 pub(super) fn describe(request: &AndroidPackageRequest<'_>, abis: &[AndroidAbi], apk_file: String, apk: &Path,
     native_libs: Vec<AndroidNativeLibInfo>, assets: Vec<AndroidAssetEntry>) -> Result<AndroidBuildManifest> {
@@ -63,7 +67,8 @@ pub(super) fn describe(request: &AndroidPackageRequest<'_>, abis: &[AndroidAbi],
         version_code: request.settings.version_code, version_name: request.settings.version_name.into(),
         min_sdk: MIN_SDK, compile_sdk: TARGET_SDK, target_sdk: TARGET_SDK, ndk_version: NDK_VERSION.into(),
         gradle_version: GRADLE_VERSION.into(), agp_version: AGP_VERSION.into(), abis: abis.iter().map(|abi| abi.name().into()).collect(),
-        apk_file, apk_bytes, apk_sha256, signing_schemes: vec!["v1".into(), "v2".into()], page_align_bytes: PAGE_SIZE,
+        apk_file, apk_bytes, apk_sha256, signing_kind: request.profile.name().into(),
+        signing_schemes: vec!["v1".into(), "v2".into()], page_align_bytes: PAGE_SIZE,
         startup_scene: request.startup_scene.into(), startup_build_index: request.startup_build_index,
         script_entry: request.script_entry.filter(|entry| !entry.is_empty()).map(str::to_owned), native_libs, scenes, assets,
     })

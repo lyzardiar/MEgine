@@ -46,6 +46,13 @@ impl AndroidProfile {
     pub const fn name(self) -> &'static str {
         match self { Self::Debug => "debug", Self::Release => "release" }
     }
+
+    pub fn validate_signing(self) -> Result<()> {
+        match self {
+            Self::Debug => Ok(()),
+            Self::Release => signing::ReleaseSigning::load().map(|_| ()),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -130,6 +137,10 @@ pub fn package(toolchain: &AndroidToolchain, request: &AndroidPackageRequest<'_>
         return Err(AndroidBuildError::new(4, "AndroidRustTargetMissing", "requested ABIs differ from preflight", "Run preflight with the same ABIs before packaging."));
     }
     validate_stage(request)?;
+    let release_signing = match request.profile {
+        AndroidProfile::Debug => None,
+        AndroidProfile::Release => Some(signing::ReleaseSigning::load()?),
+    };
     let ktx2 = uses_ktx2(request.payload)?;
     let gradle = gradle::project_root(request.project)?;
     let _lock = build_lock(&gradle.join(".mengine-build.lock"))?;
@@ -139,9 +150,9 @@ pub fn package(toolchain: &AndroidToolchain, request: &AndroidPackageRequest<'_>
     let unsigned = gradle::assemble(&gradle, toolchain, request.profile)?;
 
     let pending = me_project::StagingDir::new(request.stage).map_err(AndroidBuildError::io)?;
-    let apk_file = format!("{}-debug.apk", request.app_slug);
+    let apk_file = format!("{}-{}.apk", request.app_slug, request.profile.name());
     let apk = pending.path().join(&apk_file);
-    signing::align_and_sign(toolchain, &gradle, &unsigned, &apk)?;
+    signing::align_and_sign(toolchain, &gradle, &unsigned, &apk, release_signing.as_ref())?;
     zip::verify(&apk, &native_libs, &apk_assets)?;
     let manifest = manifest::describe(request, &abis, apk_file, &apk, native_libs, apk_assets)?;
     write_manifest(pending.path(), &manifest)?;

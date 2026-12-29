@@ -408,7 +408,7 @@ fn build_build_settings(tree: &mut UiTree, dlg: UiNodeId, state: &EditorState, m
         BuildTarget::WindowsX64 => "Windows uses the selected Player binary (fixed profile)",
         BuildTarget::Linux | BuildTarget::MacOs => "Uses the installed Player binary (fixed profile)",
         BuildTarget::WebWasm => "Development Build (debug WebAssembly)",
-        BuildTarget::AndroidApk => "Development Build (debuggable APK, debug signing for both profiles)",
+        BuildTarget::AndroidApk => "Development Build (debug signing). Release requires a configured keystore.",
     };
     if state.build_target.supports_profile() {
         let dev_cb = checkbox_box(tree, "BuildDevToggle", state.build_dev);

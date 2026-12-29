@@ -1,8 +1,9 @@
-use super::{AndroidBuildError, Result};
+use super::{AndroidBuildError, Result, signing::RELEASE_ENV};
 use std::{env, path::{Path, PathBuf}, process::Command};
 
 pub(super) fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     let mut command = Command::new(program);
+    for name in RELEASE_ENV { command.env_remove(name); }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
