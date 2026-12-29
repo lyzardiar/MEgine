@@ -1,5 +1,7 @@
 //! Identity and package eligibility for script-readable project data.
 
+pub mod typed;
+
 use crate::{AssetError, AssetMeta, ImporterKind, file, meta::ASSET_META_SCHEMA_VERSION, sprite_index::{collect, regular_file}};
 use me_base::AssetGuid;
 use me_platform::VfsMount;
@@ -26,7 +28,7 @@ pub fn is_payload_path(path: &str) -> bool { is_data_path(path.strip_suffix(".me
 /// Index native identities from paths and sidecars. The script request reads the source.
 pub fn scan(project: &Path) -> Result<Vec<(AssetGuid, String)>, AssetError> {
     let mut entries = Vec::new();
-    visit_index(project, |_, path, _, _, meta| { entries.push((meta.guid, path.to_owned())); Ok(()) })?;
+    visit_index(project, true, |_, path, _, _, meta| { entries.push((meta.guid, path.to_owned())); Ok(()) })?;
     Ok(entries)
 }
 
@@ -35,14 +37,19 @@ pub fn validate(project: &Path) -> Result<(), AssetError> { visit(project, |_, _
 
 /// Read each eligible source and its validated sidecar once before staging the pair.
 pub fn visit(project: &Path, mut read: impl FnMut(&str, &[u8], &[u8], &AssetMeta) -> Result<(), AssetError>) -> Result<(), AssetError> {
-    visit_index(project, |root, relative, source, meta_bytes, meta| {
+    let mut schemas = typed::DataSchemas::default();
+    visit_index(project, true, |root, relative, source, meta_bytes, meta| {
         let bytes = read_contained(root, source)?;
-        validate_contents(relative, &bytes)?;
+        if typed::is_typed_path(relative) {
+            schemas.parse(relative, &bytes)?;
+        } else {
+            validate_contents(relative, &bytes)?;
+        }
         read(relative, &bytes, meta_bytes, meta)
     })
 }
 
-fn visit_index(project: &Path, mut register: impl FnMut(&Path, &str, &Path, &[u8], &AssetMeta) -> Result<(), AssetError>) -> Result<(), AssetError> {
+fn visit_index(project: &Path, require_typed_meta: bool, mut register: impl FnMut(&Path, &str, &Path, &[u8], &AssetMeta) -> Result<(), AssetError>) -> Result<(), AssetError> {
     let Some(assets) = exact_directory(&project.canonicalize()?, "assets")? else { return Ok(()); };
     let Some(data) = exact_directory(&assets, "Data")? else { return Ok(()); };
     let mut files = Vec::new();
@@ -52,9 +59,12 @@ fn visit_index(project: &Path, mut register: impl FnMut(&Path, &str, &Path, &[u8
     for (relative, source) in files {
         if !is_data_path(&relative) { continue; }
         let sidecar = AssetMeta::sidecar_path(&source);
-        if !regular_file(&sidecar) { continue; }
+        if !regular_file(&sidecar) {
+            if require_typed_meta && typed::is_typed_path(&relative) { return Err(invalid(&relative, "data asset requires a regular Raw .meta")); }
+            continue;
+        }
         let meta_bytes = read_contained(&data, &sidecar)?;
-        let Some(meta) = data_meta(&relative, &meta_bytes)? else { continue; };
+        let Some(meta) = data_meta(&relative, &meta_bytes, require_typed_meta)? else { continue; };
         identities.add(&relative, meta.guid)?;
         register(&data, &relative, &source, &meta_bytes, &meta)?;
     }
@@ -67,8 +77,11 @@ pub fn mounted_entries(mount: &impl VfsMount, paths: &[String]) -> Result<Vec<(A
     let mut entries = Vec::new();
     for path in paths.iter().filter(|path| is_data_path(path)) {
         let sidecar = format!("{path}.meta");
-        if !mount.exists(&sidecar) { continue; }
-        let Some(meta) = data_meta(path, &mount.read_shared_bytes(&sidecar)?)? else { continue; };
+        if !mount.exists(&sidecar) {
+            if typed::is_typed_path(path) { return Err(invalid(path, "data asset requires a Raw .meta")); }
+            continue;
+        }
+        let Some(meta) = data_meta(path, &mount.read_shared_bytes(&sidecar)?, true)? else { continue; };
         identities.add(path, meta.guid)?;
         entries.push((meta.guid, path.clone()));
     }
@@ -119,10 +132,13 @@ fn open_data_file(_path: &Path) -> std::io::Result<fs::File> {
     Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "native project data files are unavailable"))
 }
 
-fn data_meta(path: &str, bytes: &[u8]) -> Result<Option<AssetMeta>, AssetError> {
+fn data_meta(path: &str, bytes: &[u8], require_typed_meta: bool) -> Result<Option<AssetMeta>, AssetError> {
     check_size(path, bytes)?;
     let meta = AssetMeta::parse_bytes(bytes).map_err(|error| invalid(path, format!(".meta: {error}")))?;
-    if meta.importer != ImporterKind::Raw { return Ok(None); }
+    if meta.importer != ImporterKind::Raw {
+        if require_typed_meta && typed::is_typed_path(path) { return Err(invalid(path, "data asset requires a Raw importer")); }
+        return Ok(None);
+    }
     if !(1..=ASSET_META_SCHEMA_VERSION).contains(&meta.schema_version) || meta.guid.is_zero() {
         return Err(invalid(path, "invalid .meta schema or zero GUID"));
     }

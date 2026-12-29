@@ -4,7 +4,7 @@ use super::{PhysicsMaterial2DAsset, bounded_read, check_directory, is_material_p
 use crate::{AssetMeta, ImporterKind, meta::ASSET_META_SCHEMA_VERSION};
 use me_base::{AssetGuid, normalize_material_guid};
 use serde::Deserialize;
-use std::{collections::{BTreeMap, HashSet}, fs, io, path::{Path, PathBuf}};
+use std::{collections::{BTreeMap, BTreeSet, HashSet}, fs, io, path::{Path, PathBuf}, sync::OnceLock};
 
 #[derive(Clone, Debug)]
 struct Entry {
@@ -17,6 +17,8 @@ struct Entry {
 pub struct MaterialIndex {
     by_guid: BTreeMap<AssetGuid, Vec<String>>,
     by_path: BTreeMap<String, Entry>,
+    project: PathBuf,
+    typed_data_guids: OnceLock<Result<BTreeSet<AssetGuid>, String>>,
 }
 
 impl MaterialIndex {
@@ -87,7 +89,7 @@ impl MaterialIndex {
     }
 
     fn collect(root: &Path, paths: BTreeMap<PathBuf, bool>) -> Self {
-        let mut index = Self::default();
+        let mut index = Self { project: root.to_owned(), ..Self::default() };
         for (path, source_present) in paths {
             let Ok(relative) = path.strip_prefix(root) else { continue; };
             if !me_project::relative_path(relative).is_ok_and(|safe| safe == relative) { continue; }
@@ -124,6 +126,15 @@ impl MaterialIndex {
 
     /// Includes recognizable but broken and duplicated identities, for typed dependency diagnostics.
     pub fn contains_guid(&self, guid: AssetGuid) -> bool { self.by_guid.contains_key(&guid) }
+
+    /// Only a script rebind by path needs the identity index. Invalid payloads cannot erase a GUID.
+    pub fn contains_typed_data_guid(&self, guid: AssetGuid) -> Result<bool, &str> {
+        if self.project.as_os_str().is_empty() { return Ok(false); }
+        self.typed_data_guids.get_or_init(|| {
+            let entries = crate::project_data::scan(&self.project).map_err(|error| error.to_string())?;
+            Ok(entries.into_iter().filter_map(|(id, path)| crate::project_data::typed::is_typed_path(&path).then_some(id)).collect())
+        }).as_ref().map(|ids| ids.contains(&guid)).map_err(String::as_str)
+    }
 
     pub fn unique_path(&self, guid: AssetGuid) -> Result<&str, String> {
         match self.by_guid.get(&guid).map(Vec::as_slice) {
