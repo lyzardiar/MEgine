@@ -127,7 +127,10 @@ fn load_app_scene_profiled(mut app: App, project: &Path, scene_path: Option<&Pat
     profile.mark("app_plugins");
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
-        let scene = read_player_scene(&path)?;
+        let mut scene = read_player_scene(&path)?;
+        if path.to_string_lossy().ends_with(".mscene.ron") {
+            scene_switch::prepare_scene_prefabs(project, &mut scene).map_err(|error| format!("load scene {}: {error}", path.display()))?;
+        }
         profile.mark("scene_read");
         restore_player_scene_profiled(&mut app, project, &path, &scene, profile)?;
     } else if scene_path.is_none() {

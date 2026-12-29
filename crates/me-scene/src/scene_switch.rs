@@ -67,6 +67,15 @@ pub fn clear(world: &mut World) {
     world.remove_resource::<RenderDrivenSceneSwitch>();
 }
 
+/// Resolve author scenes against the same effective sources used for packaging.
+/// Cooked binary scenes already contain their snapshot and must bypass this step.
+pub fn prepare_scene_prefabs(project: &Path, scene: &mut SceneAsset) -> Result<(), String> {
+    if !scene.entities.iter().any(|record| record.prefab_link.is_some()) { return Ok(()); }
+    let mut registry = crate::PrefabSourceRegistry::scan(project).map_err(|error| error.to_string())?;
+    crate::materialize_scene_prefabs(scene, &mut registry).map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 pub fn read_target(project: &Path, relative: &Path) -> me_project::Result<SceneAsset> {
     let absolute = contained_file(project, relative, "SceneFileMissing")?;
     let corrupt = |error: &dyn std::fmt::Display| ProjectError::at("SceneCorruptOrUnsupported", relative, error);
@@ -78,9 +87,8 @@ pub fn read_target(project: &Path, relative: &Path) -> me_project::Result<SceneA
         return Err(corrupt(&"expected an .mscene.ron or .mscene.bin scene"));
     };
     let mut scene = scene.map_err(|error| corrupt(&error))?;
-    if relative.to_string_lossy().ends_with(".mscene.ron") && scene.entities.iter().any(|record| record.prefab_link.is_some()) {
-        let mut registry = crate::PrefabSourceRegistry::scan(project).map_err(|error| corrupt(&error))?;
-        crate::materialize_scene_variants(&mut scene, &mut registry).map_err(|error| corrupt(&error))?;
+    if relative.to_string_lossy().ends_with(".mscene.ron") {
+        prepare_scene_prefabs(project, &mut scene).map_err(|error| corrupt(&error))?;
     }
     Ok(scene)
 }

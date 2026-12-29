@@ -90,12 +90,23 @@ fn recursive_positions_preserve_immediate_links_map_references_and_reload_all_co
     let path = project.join("Double.mscene.ron");
     save_scene_ron(&path, &snapshot).unwrap();
     assert_eq!(load_scene_ron(&path).unwrap(), snapshot);
+    let original = fs::read(&path).unwrap();
+    let root = project.canonicalize().unwrap();
+    let play = |name: &str| scene_switch::read_target(&root, Path::new(name));
+    save_scene_bin(&project.join("Double.mscene.bin"), &snapshot).unwrap();
     leaf.entities[1].ui_image.as_mut().unwrap().color = YELLOW;
     fs::write(project.join(&c.path), ron::to_string(&leaf).unwrap()).unwrap();
+    let played = play("Double.mscene.ron").unwrap();
+    let colors: Vec<_> = played.entities.iter().filter_map(|e| e.ui_image.as_ref().map(|image| image.color)).collect();
+    assert_eq!([BLUE, GREEN, YELLOW, RED].map(|color| colors.iter().filter(|c| **c == color).count()), [2, 2, 4, 0]);
+    assert_eq!(play("Double.mscene.bin").unwrap(), snapshot);
     refresh(&mut world, project);
     for images in &copies { assert_eq!(read_colors(&world, *images), [BLUE, YELLOW, GREEN, YELLOW]); }
     assert_eq!(originals, [&a, &b].map(|item| fs::read(project.join(&item.path)).unwrap()));
     fs::remove_file(AssetMeta::sidecar_path(&project.join(&c.path))).unwrap();
+    assert!(play("Double.mscene.ron").is_err());
+    assert_eq!(play("Double.mscene.bin").unwrap(), snapshot);
+    assert_eq!(fs::read(&path).unwrap(), original);
     world.resource_mut::<PrefabSourceRegistry>().reload(project).unwrap();
     let position = scene_position(&world, copies[1][3]).unwrap();
     assert!(position.ancestry.is_empty());
