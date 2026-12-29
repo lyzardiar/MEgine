@@ -58,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-26]
+        os: [ubuntu-24.04, macos-15]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -66,7 +66,9 @@ jobs:
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
       - if: runner.os == 'macOS'
-        run: test "$(uname -m)" = arm64
+        run: |
+          sw_vers -productVersion
+          test "$(uname -m)" = arm64
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
       - if: runner.os == 'Linux'
@@ -112,7 +114,10 @@ jobs:
             resources="$out"
           fi
           "$bin/me-cli" editor-build "$work/inputs" "$project" --target "$target" --out "$out"
-          if [[ "$target" == macos ]]; then plutil -lint "$out/Contents/Info.plist"; fi
+          if [[ "$target" == macos ]]; then
+            plutil -lint "$out/Contents/Info.plist"
+            lipo -verify_arch arm64 "$player"
+          fi
           test -x "$player"
           test -s "$resources/build-manifest.ron"
           cd "$work"
