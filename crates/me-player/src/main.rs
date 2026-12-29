@@ -5,6 +5,7 @@ mod animation_capture;
 mod animator_step_events;
 mod animated_tiles_report;
 mod gpu_profile_runner;
+mod startup_profile;
 mod args;
 mod audio_capture;
 mod audio_report;
@@ -91,6 +92,7 @@ use me_script::ScriptPlugin;
 use me_ui_bridge::{CanvasRuntime, GameUiBridgePlugin};
 use native_canvas::NativeCanvasInput;
 use presentation::Presentation;
+use startup_profile::StartupProfile;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -117,13 +119,20 @@ fn load_app(project: &Path, scene_path: Option<&Path>, headless: bool) -> Result
     load_app_scene(new_player_app(headless), project, scene_path)
 }
 
-fn load_app_scene(mut app: App, project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
+fn load_app_scene(app: App, project: &Path, scene_path: Option<&Path>) -> Result<App, String> {
+    load_app_scene_profiled(app, project, scene_path, &mut StartupProfile::default())
+}
+
+fn load_app_scene_profiled(mut app: App, project: &Path, scene_path: Option<&Path>, profile: &mut StartupProfile) -> Result<App, String> {
+    profile.mark("app_plugins");
     if let Some(path) = scene_path.filter(|path| !legacy_scene::is_legacy(path)) {
         let path = project.join(path);
         let scene = read_player_scene(&path)?;
-        restore_player_scene(&mut app, project, &path, &scene)?;
+        profile.mark("scene_read");
+        restore_player_scene_profiled(&mut app, project, &path, &scene, profile)?;
     } else if scene_path.is_none() {
         spawn_demo(&mut app);
+        profile.mark("demo");
     }
     Ok(app)
 }
@@ -139,16 +148,24 @@ fn read_player_scene(path: &Path) -> Result<me_scene::SceneAsset, String> {
 }
 
 fn restore_player_scene(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset) -> Result<(), String> {
+    restore_player_scene_profiled(app, project, path, scene, &mut StartupProfile::default())
+}
+
+fn restore_player_scene_profiled(app: &mut App, project: &Path, path: &Path, scene: &me_scene::SceneAsset, profile: &mut StartupProfile) -> Result<(), String> {
     let materials = me_scene::physics_material_2d::RuntimeSource::prepare(project, Some(scene))?;
     audio_session::reset_for_scene(&mut app.world, project, scene.audio_startup_snapshot)?;
+    profile.mark("materials_audio");
     me_scene::format::try_restore_scene_snapshot(&mut app.world, scene).map_err(|error| error.to_string())?;
     materials.apply(&mut app.world, project);
     me_scene::camera_follow_2d::end_play_camera_follow_2d(&mut app.world);
+    profile.mark("ecs_restore");
     me_scene::skinning_3d::preflight_skinning_3d(&mut app.world, project, None).map_err(|error| error.to_string())?;
+    profile.mark("skinning");
     me_scene::particle_modules_3d::sync_project(&mut app.world, project, 0)?;
     presentation::prepare_shared_sprite_parts(&mut app.world, project)?;
     tilemap_capture::preflight(project, path, &mut app.world)?;
     app.world.insert_resource(presentation::InitialReflectionProbeScene(path.to_owned()));
+    profile.mark("scene_preflight");
     Ok(())
 }
 
@@ -720,7 +737,9 @@ fn run(process_started: Instant) -> me_project::Result<()> {
     me_base::init_telemetry(false);
     let mut reporter = StartupReporter::new(options.hub_result.clone(), Role::Player, &options.project, options.scene.as_deref())?;
     let overrides_dir = executable_dir.as_deref().filter(|_| !local_project);
-    let PlayerStartup { mut app, project, scene, legacy, script_entry, canvas_project } = match prepare_player_startup(&options, &mut reporter, overrides_dir, options.is_headless()) {
+    let mut profile = StartupProfile::start(&options, process_started);
+    profile.mark("arguments");
+    let PlayerStartup { mut app, project, scene, legacy, script_entry, canvas_project } = match prepare_player_startup_profiled(&options, &mut reporter, overrides_dir, options.is_headless(), &mut profile) {
         Ok(prepared) => prepared,
         Err(err) => return publish_failure(&mut reporter, err),
     };
@@ -742,7 +761,7 @@ fn run(process_started: Instant) -> me_project::Result<()> {
         };
     }
     if options.gpu_profile_report.is_some() {
-        if let Err(err) = gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options, process_started) {
+        if let Err(err) = gpu_profile_runner::run(app, &project, scene.as_deref(), legacy.as_deref(), script_entry, &options, profile) {
             return publish_failure(&mut reporter, ProjectError::new("CaptureFailed", err));
         }
         return reporter.ready();
@@ -819,6 +838,10 @@ struct PlayerStartup {
 }
 
 fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>, headless: bool) -> me_project::Result<PlayerStartup> {
+    prepare_player_startup_profiled(options, reporter, overrides_dir, headless, &mut StartupProfile::default())
+}
+
+fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupReporter, overrides_dir: Option<&Path>, headless: bool, profile: &mut StartupProfile) -> me_project::Result<PlayerStartup> {
     let project = options.project.canonicalize().map_err(|err| ProjectError::at("ProjectMissing", &options.project, err))?;
     if !project.is_dir() {
         return Err(ProjectError::at("ProjectUnreadable", &project, "expected a directory"));
@@ -857,11 +880,14 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
     if options.audio_capture.is_some() && scene.as_deref().is_none_or(legacy_scene::is_legacy) {
         return Err(ProjectError::new("AudioCaptureSceneRequired", "audio capture requires a startup .mscene.ron or .mscene.bin scene"));
     }
+    profile.mark("project");
     reporter.acquire_project_activity(&project)?;
+    profile.mark("activity_lock");
     me_project::creator_scripts::compile_development_player(&project)?;
+    profile.mark("script_compile");
     let app = if options.audio_capture.is_some() { load_app_scene(new_player_app_with_audio(audio_capture::CaptureAudioPlugin), &project, scene.as_deref()) }
         else if options.cooked_animator_override_layer { headless_capture::load_cooked_animator_scene(&project, scene.as_deref()) }
-        else { load_app(&project, scene.as_deref(), headless) };
+        else { load_app_scene_profiled(new_player_app(headless), &project, scene.as_deref(), profile) };
     let mut app = app.map_err(|err| ProjectError::new("SceneCorruptOrUnsupported", err))?;
     let overrides = options.input_overrides.clone().unwrap_or_else(|| overrides_dir.unwrap_or(&project).join(me_platform::action_model::INPUT_OVERRIDES_PATH));
     app.world.insert_resource(action_input::OverridePath(overrides));
@@ -873,6 +899,7 @@ fn prepare_player_startup(options: &Options, reporter: &mut StartupReporter, ove
         let scripts = me_script::ScriptSessionOptions::player(&project, script_entry.clone()).with_adapter(me_scene::SceneScriptHost);
         me_scene::scene_switch::begin(&mut app.world, catalog, &path, scripts, 0);
     }
+    profile.mark("scene_bindings");
     Ok(PlayerStartup { app, project, scene, legacy, script_entry, canvas_project })
 }
 

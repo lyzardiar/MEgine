@@ -121,20 +121,29 @@ impl Presentation {
     }
 
     pub(crate) fn with_startup(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>, environment: Option<std::thread::JoinHandle<ProjectEnvironment>>) -> Result<Self, String> {
+        Self::prepare(app, gpu, format, project, legacy, text, environment, &mut crate::StartupProfile::default())
+    }
+
+    pub(crate) fn prepare(app: &mut App, gpu: Arc<GpuDevice>, format: wgpu::TextureFormat, project: &Path, legacy: Option<&Path>, text: Option<GlyphAtlas>, environment: Option<std::thread::JoinHandle<ProjectEnvironment>>, startup: &mut crate::StartupProfile) -> Result<Self, String> {
         let mut renderer = SceneRenderer::with_project_startup(Arc::clone(&gpu), format, None);
+        startup.mark("renderer");
         app.world.init_resource::<ExtractedScene>();
         let environment = if let Some(path) = legacy {
             crate::legacy_scene::load(app, &mut renderer, project, path)?;
             prepare_shared_sprite_parts(&mut app.world, project)?;
+            startup.mark("legacy_scene");
             PresentationEnvironment::Legacy { restore_project: true }
         } else {
             let prepared = environment.and_then(|job| job.join().ok()).unwrap_or_else(|| ProjectEnvironment::load(project));
+            startup.mark("environment_load");
             let env = prepared.install(&mut renderer, false);
+            startup.mark("environment_upload");
             let mut extracted = app.world.resource_mut::<ExtractedScene>();
             if let Some(env) = env { extracted.env = env; } else { extracted.env.emissive_scale = 1.0; }
             PresentationEnvironment::Project(env)
         };
         sync_reflection_probe(app, &mut renderer, project);
+        startup.mark("reflection_probe");
         let scan_rt = needs_render_textures(&mut app.world)
             || app.world.contains_resource::<me_script::SceneSwitchQueue>();
         let render_texture_index = if scan_rt {
@@ -147,12 +156,15 @@ impl Presentation {
         }
         let mut assets = None;
         let sprites = Self::load_scene_assets(app, &mut renderer, &mut assets, project, format == HEADLESS_FORMAT)?;
+        startup.mark("scene_assets");
         let mut mesh_textures = MeshTextureBindings::default();
         mesh_textures.sync_startup(&mut app.world, &mut renderer, project)?;
         refresh_extracted_mesh_textures(&mut app.world);
         let mut surface_shaders = me_scene::mesh_surface_shader::Bindings::default();
         surface_shaders.sync(&mut app.world, project, 0);
+        startup.mark("mesh_textures");
         let text = text.unwrap_or_else(|| Self::prepare_canvas_fonts(app, &gpu, project));
+        startup.mark("fonts");
         app.world.insert_resource(me_scene::scene_switch::RenderDrivenSceneSwitch);
         app.world.init_resource::<me_scene::ScriptImageSpriteChanges>();
         app.world.init_resource::<me_scene::scene_switch::RuntimePrefabRenderChanges>();

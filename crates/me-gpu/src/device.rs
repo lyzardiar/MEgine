@@ -78,8 +78,16 @@ impl GpuDevice {
         pollster::block_on(Self::new_headless_async(config))
     }
 
+    /// Reports completed headless startup stages in order: instance, adapter, device, capabilities.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn new_headless_profiled(config: GpuDeviceConfig, mut mark: impl FnMut(&'static str)) -> Result<Arc<Self>, GpuError> {
+        let instance = create_instance(config);
+        mark("instance");
+        pollster::block_on(Self::init_with_instance(instance, config, None, false, mark))
+    }
+
     pub async fn new_headless_async(config: GpuDeviceConfig) -> Result<Arc<Self>, GpuError> {
-        Self::init_with_instance(create_instance(config), config, None, false).await
+        Self::init_with_instance(create_instance(config), config, None, false, |_| {}).await
     }
 
     #[cfg(target_os = "android")]
@@ -90,7 +98,7 @@ impl GpuDevice {
             descriptor.flags.remove(wgpu::InstanceFlags::DEBUG);
             let instance = wgpu::Instance::new(descriptor);
             let surface = instance.create_surface(window).map_err(|error| GpuError::Surface(error.to_string()))?;
-            let gpu = Self::init_with_instance(instance, config, Some(&surface), backend == wgpu::Backends::VULKAN).await?;
+            let gpu = Self::init_with_instance(instance, config, Some(&surface), backend == wgpu::Backends::VULKAN, |_| {}).await?;
             Ok((gpu, surface))
         });
         match open(wgpu::Backends::VULKAN, Arc::clone(&window)) {
@@ -125,7 +133,7 @@ impl GpuDevice {
         let instance = create_instance(config);
         tracing::debug!("Creating presentation surface");
         let surface = instance.create_surface(target).map_err(|error| GpuError::Surface(error.to_string()))?;
-        let gpu = Self::init_with_instance(instance, config, Some(&surface), false).await?;
+        let gpu = Self::init_with_instance(instance, config, Some(&surface), false, |_| {}).await?;
         Ok((gpu, surface))
     }
 
@@ -144,6 +152,7 @@ impl GpuDevice {
         config: GpuDeviceConfig,
         compatible_surface: Option<&wgpu::Surface<'_>>,
         try_default_power_preference: bool,
+        mut mark: impl FnMut(&'static str),
     ) -> Result<Arc<Self>, GpuError> {
         let browser = cfg!(target_arch = "wasm32");
         let mobile = cfg!(target_os = "android");
@@ -162,6 +171,7 @@ impl GpuDevice {
             if mobile { tracing::warn!(%error, "Android GPU adapter request failed"); }
             GpuError::NoAdapter
         })?;
+        mark("adapter");
 
         let info = adapter.get_info();
         let mobile_gl = mobile && info.backend == wgpu::Backend::Gl;
@@ -248,6 +258,7 @@ impl GpuDevice {
             })
             .await
             .map_err(|e| GpuError::RequestDevice(e.to_string()))?;
+        mark("device");
 
         let color_msaa = adapter.get_texture_format_features(wgpu::TextureFormat::Rgba16Float).flags;
         let depth_msaa = adapter.get_texture_format_features(wgpu::TextureFormat::Depth32Float).flags;
@@ -290,6 +301,7 @@ impl GpuDevice {
         let particle_device_loss = Arc::new(OnceLock::new());
         let loss = Arc::clone(&particle_device_loss);
         device.set_device_lost_callback(move |reason, message| { let _ = loss.set(format!("{reason:?}: {message}")); });
+        mark("capabilities");
 
         Ok(Arc::new(Self {
             instance,

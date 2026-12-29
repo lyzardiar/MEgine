@@ -4,7 +4,7 @@ mod benchmark;
 mod report;
 mod slot_diagnostics;
 
-use crate::{args::Options, begin_player_session, canvas::PlayerCanvas, load_app, presentation::Presentation};
+use crate::{StartupProfile, args::Options, begin_player_session, canvas::PlayerCanvas, load_app, presentation::Presentation};
 use benchmark::{Samples, Traffic};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
@@ -15,19 +15,20 @@ use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant
 
 const GENERATION: u64 = 1;
 
-pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options, process_started: Instant) -> Result<(), String> {
+pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option<&Path>, script: Option<String>, options: &Options, mut startup: StartupProfile) -> Result<(), String> {
     let path = options.gpu_profile_report.as_deref().ok_or("missing GPU profile report output path")?;
     let size = [options.width, options.height];
     if options.benchmark_overhead {
         if scene.is_none() { return Err("--benchmark-overhead requires a scene or a project with a startup scene".into()); }
         let mut modes = [
-            Run::new(app, device(true)?, project, legacy, script.clone(), size, false)?,
-            Run::new(load_app(project, scene, true)?, device(false)?, project, legacy, script.clone(), size, false)?,
-            Run::new(load_app(project, scene, true)?, device(false)?, project, legacy, script, size, true)?,
+            Run::new(app, device(true)?, project, legacy, script.clone(), size, false, &mut startup)?,
+            Run::new(load_app(project, scene, true)?, device(false)?, project, legacy, script.clone(), size, false, &mut startup)?,
+            Run::new(load_app(project, scene, true)?, device(false)?, project, legacy, script, size, true, &mut startup)?,
         ];
         return run_benchmark(&mut modes, path);
     }
-    let mut run = Run::new(app, device(options.no_gpu_timestamps)?, project, legacy, script, size, true)?;
+    let gpu = startup.device(options.no_gpu_timestamps)?;
+    let mut run = Run::new(app, gpu, project, legacy, script, size, true, &mut startup)?;
     let depth = options.gpu_profile_max_in_flight;
     let pre_poll = std::env::var_os("MENGINE_GPU_PROFILE_URP_PREPOLL").is_some_and(|value| value == "1");
     if pre_poll && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("URP pre-poll requires Vulkan".into()); }
@@ -80,7 +81,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
             .map_err(|e| format!("GPU trace final drain failed: {e}"))?;
         let completed = Instant::now();
         let mut report = trace.continuous_report(pre_poll, drain_start - start, completed - drain_start);
-        report["process_entry_to_gpu_complete_ms"] = json!(micros(completed - process_started) / 1000.0);
+        startup.report(&mut report, start, completed);
         report["forward_prewarm_enabled"] = json!(forward_prewarm);
         Some(report)
     } else { None };
@@ -143,12 +144,15 @@ struct Run {
 }
 
 impl Run {
-    fn new(mut app: App, gpu: Arc<GpuDevice>, project: &Path, legacy: Option<&Path>, script: Option<String>, size: [u32; 2], live: bool) -> Result<Self, String> {
+    fn new(mut app: App, gpu: Arc<GpuDevice>, project: &Path, legacy: Option<&Path>, script: Option<String>, size: [u32; 2], live: bool, startup: &mut StartupProfile) -> Result<Self, String> {
         let canvas = PlayerCanvas::new(&mut app, size[0], size[1], 1.0, gpu.device.limits().max_texture_dimension_2d)?;
+        startup.mark("canvas");
         begin_player_session(&mut app, project, script).inspect_err(|_| me_script::end_play_session(&mut app.world))?;
+        startup.mark("player_session");
         let [width, height] = canvas.target_size();
         let target = OffscreenCaptureTarget::new(&gpu, width, height);
-        let presentation = Presentation::new(&mut app, gpu.clone(), target.format, project, legacy).inspect_err(|_| {
+        startup.mark("render_target");
+        let presentation = Presentation::prepare(&mut app, gpu.clone(), target.format, project, legacy, None, None, startup).inspect_err(|_| {
             me_script::end_play_session(&mut app.world);
         })?;
         me_scene::camera_follow_2d::begin_play_camera_follow_2d(&mut app.world);
