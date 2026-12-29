@@ -2,13 +2,13 @@
 
 use me_platform::{GamepadButton, KeyCode, Modifiers, MouseButton};
 use crate::{CanvasWheelDelta, PointerAction};
-#[cfg(feature = "ron-format")]
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 use serde::{Deserialize, Deserializer, de::{EnumAccess, IntoDeserializer, VariantAccess, Visitor}};
-#[cfg(feature = "ron-format")]
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 use std::path::Path;
-#[cfg(feature = "ron-format")]
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 mod actions;
-#[cfg(feature = "ron-format")]
+#[cfg(all(feature = "ron-format", feature = "devtools-probes"))]
 pub use actions::{ActionAcceptanceFrame, ActionCheckpoint, ActionObservation, load_action_acceptance, parse_action_acceptance};
 #[cfg(feature = "devtools-probes")]
 pub use crate::canvas_a11y::replay::{CanvasA11yReplay, CanvasA11yReplayEvent, CanvasA11yReplayFrame};

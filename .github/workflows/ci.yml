@@ -114,3 +114,5 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --target wasm32-unknown-unknown --no-self-update
       - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --no-default-features --features minimal-scene
       - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --features surface-shader,ktx2
+      # Project audio pulls in RON without the development replay probes.
+      - run: cargo +stable check --locked -p me-web-player --target wasm32-unknown-unknown --features ron-format
