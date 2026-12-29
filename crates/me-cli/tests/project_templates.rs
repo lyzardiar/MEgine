@@ -112,7 +112,8 @@ fn pixel_template_preserves_source_imports_and_rebinds_every_scene_sprite() {
     let raw: SceneAsset = ron::from_str(&fs::read_to_string(&source_scene_file).unwrap()).unwrap();
     assert_eq!(raw.schema_version, 12);
     assert_eq!(raw.entities.len(), 10);
-    let source_scene = load_scene_ron(&source_scene_file).unwrap();
+    let source_scene = me_scene_importer::load_scene_ron(&source_scene_file).unwrap();
+    assert_eq!(source_scene.schema_version, SCENE_SCHEMA_VERSION);
 
     let mut source_paths = vec![(STARTUP.to_owned(), source_scene_file, ImporterKind::Scene)];
     source_paths.extend(PIXEL_TEXTURES.map(|texture| (format!("assets/textures/{texture}"), source.join("Textures").join(texture), ImporterKind::Sprite)));
