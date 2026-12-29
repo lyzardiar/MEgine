@@ -90,7 +90,7 @@ impl WebAudio {
         if !self.running { return; }
         let (Some(context), Some(mixer)) = (&self.context, &self.mixer) else { return; };
         let listener = resolve_scene_audio_listener(world);
-        let (mut sources, hierarchy) = self.sources.get_mut(world);
+        let (mut sources, hierarchy) = self.sources.get_mut(world).expect("audio system state contains only queries");
         let active = |entity| hierarchy.is_active(entity) && sources.get(entity).is_ok();
         self.voices.retain(|voice| voice.request.entity.is_none_or(active));
         self.pending.retain(|request| request.entity.is_none_or(active));
