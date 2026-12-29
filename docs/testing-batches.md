@@ -4,7 +4,7 @@
 
 <a id="production"></a>
 
-## 2026-12-29　工程、编辑器与运行时
+## 2026-12-30　工程、编辑器与运行时
 
 任务 `hub_32826711`。本节证据路径相对 `tmp/docs-artifacts/hub_32826711/production/`。按影响范围执行，重叠用例不累加。
 
@@ -31,6 +31,13 @@
 | 5　`c8f86a2b..fcf6bbd8` 导出与回放 | CLI 打包 8 项、渲染采样 4 项、GPU profile 3 项、Wasm 和架构检查通过。29 个 crate，132 条提示、0 个错误。Debug LAN 的 ZIP 与目录 2,138 份文件逐一相同，含 11 个动态 Prefab、585 个模型、20 个脚本、HDR 和 3 份 x64 CRT。原件及包内 CRT 签名 6 项通过。缺库旧包被拒。新建工程 SDK 与 Demo 声明相同。 | `gate/b5-v2-*.log`、`ci/b5-v2-win-{inventory,signatures}.json`、`arena/b5-v2-sdk-compare.json` |
 | 5　Demo `43177af6` | 新包与源码单机各 167 帧 ECS 和最终 960×540 RGBA 全部相同。F393 回到 Idle 并稳定落地，将 F395 抬高 4 cm 的反例被拒。四端首次回放在握手超时、第二次在瞄准采样窗口失败。仅调整回放时序后，同包同机四端 3,600 个固定步结算和退房通过。复核 20 张图和 28 个阶段样本。四端均采到玩家 3 的瞄准动作及 145 个关节，模型数从 4 降至 3 再回到 4。六个最终进程均加载各自的三份 CRT，退出 0，端口已释放。跨机待验。 | `ecosystem/b5-v2-prepare-0008/{lan-four-0029,solo-packaged-final-0031,solo-source-final-0031}/result.json`、`visual/b5-v2-final-review.json`、`arena/b5-v2-landing.json` |
 | 5　`731818bb` 采样开销 | 25 个 Release Player 退出 0。16 条计时记录各 540 次提交，零丢失。第 1、270 帧各自 RGBA 相同。按 F31–270、4 组交叉对照计算，outer、begin、完整采样相对关闭的 CPU P50 分别增加 0.295、0.143、0.206 ms。两档均未通过 0.100 ms 限值，采样验收及离线复算退出 1。begin 档中 7.91% 的 URP 调用取自补充分配，累计耗时占 92.72%。保留默认关闭，待复测。 | `perf/b5-narrow-01/{summary,analyze-only-receipt,begin-and-tail-analysis}.json` |
+| 5　`2d0ea05e` 远端 | [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52565721583) 通过 5 项，macOS 取消。 | `ci/engine-checks-2d0ea05e-final.json` |
+| 6　`2d0ea05e..07ddb9a7` 集成 | Windows 定向测试通过 Editor 69 项（含布局 10 项、离屏预览）、粒子 Prefab 1 项、CLI 12 项、LAN Player 跨场景读取 1 项。精简 2D、完整和精简 WebAssembly、Wasm 脚本测试编译均退出 0。命名布局覆盖重命名、覆盖确认、分页、输入法、错误文件和外部修改。 | `gate/b6-{resume-*,cli-data-tests,scene-particle-prefab-tests}.log` |
+| 6　`c3ec69e4..fe424e0e` 数据读取 | 脚本初测 175 通过、1 失败、1 忽略。修正重载测试重复消费凭据后，读取与重载定向 20/20。Windows 导出后移走源工程，包内运行 1,200 固定步，13 个标记有序、4 个文件哈希相同。首次验收脚本误读 RON，按原数据复核退出 0。Demo `cdec6d9c` 同步真实生成的声明，TS 严格、精确可选属性、旧库兼容和 Node 6 项通过。 | `gate/b6-script-lib-tests.log`、`behaviour/b6-final-sdk/`、`behaviour/b6-resume-packaged/runs/20261229T171440-ec69db92/verified-result.json` |
+| 6　`95c52057..3a146888` 粒子编辑 | 原生 `--nographics --verify-particles-3d` 首次 2 次点击落到状态栏。按实际命中滚动后，Editor 5/5、Game 6/6。六种宽高、撤销重做、保存重开、Play／Stop 和 Windows Cook 回读通过，归档 SHA-256 一致。Scene F2 与 F4 相差 62 个像素。Player 11 次离屏抓图成功，序列帧绿色差值 79 未过原阈值 80。补拍 4 张固定切片对照，两帧各自全图一致，反向对照各差 1,192 像素。 | `visual/b6-final-native/`、`visual/b6-resume-native/player-flipbook-controls/pixel-compare.json` |
+| 6　`07ddb9a7` 发行包 | 同一 UI 工程对照 `95c52057`，脚本回调裁剪后 Wasm 4,382,818 B（−210,810），gzip9 1,344,404 B（−62,966），目录减少 214,298 B。脚本包保留双数据和两份侧车。25 项清单复算全过，非法 JSON、无效 UTF-8、超限均退出 3 且无成品。未运行浏览器。 | `ecosystem/b6-web/final-07ddb9a7/{result,manifest-verify,wasm-symbols}.json` |
+| 6　Scene 对照 | 常规回放 12 次退出 0。4 次长寿命碰撞回放保存第 7 帧后触发固定结束断言，退出 1。独立像素复算 4/4 通过。网格轮廓填充率 95.8% → 63.4%，拉伸宽度 13 → 38 px。第 7 帧命中组比静止基线高 7 px，未命中组低 15.5 px。红绿帧分别与固定切片逐像素相同。 | `visual/b6-final-scenes/{run-v5,pixel-compare}.json` |
+| 6　Canvas | 原生控件、值回调和 EventTrigger 共 15/15，退出 0。Wasm 依赖树核对通过。单开 UI 保留桥接，单开脚本不引入 UI，组合启用脚本回调。 | `gate/b6-ui-*.log` |
 
 <a id="engine-roadmap"></a>
 
