@@ -81,7 +81,7 @@ fn missing_particle_mesh_guid_is_reported_by_validate_and_exports() {
         output.path().join("web").to_string_lossy().into_owned()]).unwrap_err();
     assert_eq!(web.code, "StaticMeshPreflightFailed", "{web}");
     let web = web.to_string();
-    assert!(web.contains("Subject") && web.contains(&expected), "{web}");
+    assert!(web.contains("Subject") && web.contains("cannot resolve model") && web.contains(&meta.guid.to_string()), "{web}");
 
     fs::write(root.join(model), br#"{"asset":{"version":"2.0"}}"#).unwrap();
     meta.write(&root.join(model)).unwrap();
