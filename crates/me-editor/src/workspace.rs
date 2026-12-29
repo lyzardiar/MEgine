@@ -209,6 +209,7 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let debugger_menu = crate::tool_state::frame_debugger_panel::attach_target_menu(&mut tree, state);
     if debugger_menu || hierarchy_overlay || hierarchy_tooltip || crate::tool_state::frame_debugger_panel::attach_tooltip(&mut tree, root, state, [width, height]) || camera_stack_feedback || palette_tooltip || rule_tooltip || tile_tooltip || atlas_tooltip || canvas_tooltip || lighting_tooltip || audio_tooltip
         || locale_tooltip || animator_tooltip || state.open_menu != OpenMenu::None || state.anim2d.slice_picker_anchor.is_some() || state.anim2d.preview.is_some()
+        || compact_menu_hint(&mut tree, root, state)
     {
         compute_workspace_layout(&mut tree, width, height);
     }
@@ -320,6 +321,22 @@ fn toolbar_btn(
     b
 }
 
+fn compact_menu_hint(tree: &mut UiTree, root: UiNodeId, state: &EditorState) -> bool {
+    if state.active_modal != ActiveModal::None || !state.hovered.starts_with("Menu_") { return false; }
+    let Some((_, button)) = tree.iter().find(|(_, n)| n.name == state.hovered) else { return false; };
+    let Some(text) = button.accessible_label.clone() else { return false; };
+    let rect = button.computed_rect;
+    let width = kit::measure(&text, 12.0, FontKind::Sans) + 16.0;
+    let x = (rect.x + (rect.width - width) * 0.5).max(4.0);
+    let hint = tree.spawn("CompactMenuHint", WidgetKind::Label { text, font_size: 12.0 }, UiStyle {
+        absolute_pos: Some([x, MENU_BAR_H + 2.0]), width: Some(width), height: Some(22.0),
+        fill_color: pk::POPOVER, text_color: pk::HI, text_align: TextAlign::Center, corner_radius: 3.0,
+        border_width: 1.0, border_color: pk::INPUT_BORDER, popup: true, hit_test_transparent: true, ..Default::default()
+    });
+    tree.add_child(root, hint);
+    true
+}
+
 fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) -> UiNodeId {
     let root_bg = if state.is_playing { pk::TITLE_PLAY } else { pk::TITLE };
     let menu_bg = if state.is_playing { pk::TITLE_PLAY } else { pk::MENU_BAR };
@@ -379,16 +396,26 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
     tree.add_child(menu_bar, brand_gap);
 
     let menus = [
-        ("Menu_File", "File", OpenMenu::File),
-        ("Menu_Edit", "Edit", OpenMenu::Edit),
-        ("Menu_Assets", "Assets", OpenMenu::Assets),
-        ("Menu_GameObject", "GameObject", OpenMenu::GameObject),
-        ("Menu_Component", "Component", OpenMenu::Component),
-        ("Menu_Window", "Window", OpenMenu::Window),
-        ("Menu_Help", "Help", OpenMenu::Help),
+        ("Menu_File", "File", OpenMenu::File, ic::FILE),
+        ("Menu_Edit", "Edit", OpenMenu::Edit, ic::PENCIL),
+        ("Menu_Assets", "Assets", OpenMenu::Assets, ic::FOLDER),
+        ("Menu_GameObject", "GameObject", OpenMenu::GameObject, ic::BOX),
+        ("Menu_Component", "Component", OpenMenu::Component, ic::BLOCKS),
+        ("Menu_Window", "Window", OpenMenu::Window, ic::APP_WINDOW),
+        ("Menu_Help", "Help", OpenMenu::Help, ic::CIRCLE_HELP),
     ];
-    for (id, label, menu) in menus {
-        let b = kit::text_btn(tree, state, id, None, label, false, 22.0, false, state.open_menu == menu, pk::TEXT);
+    let window_button_width = if w < 360.0 { 28.0 } else if w < 720.0 { 34.0 } else { 44.0 };
+    // Reserve the brand, row gaps, draggable padding and window controls before fitting platform fonts.
+    let reserved = 8.0 + 18.0 + 5.0 + (menus.len() + 5) as f32 + 24.0 + 3.0 * window_button_width;
+    let compact = menus.iter().map(|(_, label, _, _)| kit::text_btn_width(label, false, false)).sum::<f32>() + reserved > w;
+    for (id, label, menu, glyph) in menus {
+        let b = if compact {
+            let button = kit::icon_btn(tree, state, id, glyph, 22.0, 14.0, state.open_menu == menu, pk::TEXT);
+            tree.get_mut(button).unwrap().accessible_label = Some(label.into());
+            button
+        } else {
+            kit::text_btn(tree, state, id, None, label, false, 22.0, false, state.open_menu == menu, pk::TEXT)
+        };
         tree.add_child(menu_bar, b);
     }
 
@@ -418,7 +445,6 @@ fn build_title_bar(tree: &mut UiTree, app: &App, state: &EditorState, w: f32) ->
     );
     tree.add_child(menu_bar, drag);
 
-    let window_button_width = if w < 720.0 { 34.0 } else { 44.0 };
     for (id, glyph) in [("WinMinBtn", ic::MINUS), ("WinMaxBtn", ic::SQUARE), ("WinCloseBtn", ic::X)] {
         let hov = state.hovered == id;
         let b = tree.spawn(

@@ -71,7 +71,7 @@ fn top_probe_flat_help_and_toolbar_layout_support_key_navigation_and_activation(
 #[test]
 fn top_probe_narrow_title_controls_have_unobscured_centers() {
     let mut editor = Workspace::new(640.0);
-    for width in [640.0, 700.0, 760.0, 880.0, 1024.0] {
+    for width in [320.0, 359.0, 360.0, 480.0, 560.0, 600.0, 640.0, 700.0, 719.0, 720.0, 760.0, 880.0, 1024.0] {
         editor.size[0] = width;
         let tree = editor.tree();
         for id in [
@@ -92,7 +92,7 @@ fn top_probe_narrow_title_controls_have_unobscured_centers() {
             let rect = crate::workspace::find_rect(&tree, id)
                 .unwrap_or_else(|| panic!("{id} missing at {width}"));
             let center = [rect.x + rect.width * 0.5, rect.y + rect.height * 0.5];
-            assert!(center[0] < width, "{id} exceeded {width}px");
+            assert!(rect.x >= 0.0 && rect.width >= 22.0 && rect.x + rect.width <= width, "{id} exceeded {width}px: {rect:?}");
             assert_eq!(
                 crate::controls_ctx::hover_name(&tree, center[0], center[1]),
                 id,
@@ -101,6 +101,15 @@ fn top_probe_narrow_title_controls_have_unobscured_centers() {
         }
     }
 
+    editor.size[0] = 360.0;
+    let tree = editor.tree();
+    let window = crate::workspace::find_rect(&tree, "Menu_Window").unwrap();
+    let [x, y] = editor.point(&tree, window, "Menu_Window", None);
+    editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    assert_eq!(named_label(&editor.tree(), "CompactMenuHint"), "Window");
+    editor.menu("Menu_Window", OpenMenu::Window);
+    assert!(crate::workspace::find_rect(&editor.tree(), "CompactMenuHint").is_none());
+    editor.key(KeyCode::Escape, NO_MODS);
     editor.size[0] = 640.0;
     editor.click("PlayButton");
     assert!(editor.state.is_playing);
