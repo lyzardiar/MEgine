@@ -105,7 +105,10 @@ fn top_probe_narrow_title_controls_have_unobscured_centers() {
     let tree = editor.tree();
     let window = crate::workspace::find_rect(&tree, "Menu_Window").unwrap();
     let [x, y] = editor.point(&tree, window, "Menu_Window", None);
-    editor.input.handle_cursor_moved(x, y, Some(&tree), &mut editor.state, &mut editor.app);
+    let hovered = crate::controls_ctx::hover_name(&tree, x, y);
+    editor.input.handle_cursor_moved_with_hover(x, y, Some(&tree), Some(&hovered), &mut editor.state, &mut editor.app);
+    editor.state.flush_game_pointer(&mut editor.app);
+    editor.state.hovered = hovered;
     assert_eq!(named_label(&editor.tree(), "CompactMenuHint"), "Window");
     editor.menu("Menu_Window", OpenMenu::Window);
     assert!(crate::workspace::find_rect(&editor.tree(), "CompactMenuHint").is_none());
