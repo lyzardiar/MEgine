@@ -1,5 +1,5 @@
 use super::{Modal, State, Update};
-use crate::install::scaffold;
+use crate::{install::scaffold, templates::TemplatePage};
 use me_project::{ProjectError, ProjectTemplate, Result, Role, relative_path, same_directory};
 use std::{path::{Path, PathBuf}, thread};
 
@@ -10,6 +10,7 @@ pub struct Draft {
     pub folder: String,
     pub manual_folder: bool,
     pub template: ProjectTemplate,
+    starter_template: ProjectTemplate,
     pub engine: Option<PathBuf>,
     pub engine_menu: bool,
     pub engine_offset: usize,
@@ -17,6 +18,17 @@ pub struct Draft {
 }
 
 impl Draft {
+    pub fn template_page(&self) -> TemplatePage { TemplatePage::for_template(self.template) }
+
+    pub fn select_template(&mut self, template: ProjectTemplate) {
+        self.template = template;
+        if self.template_page() == TemplatePage::Starters { self.starter_template = template; }
+    }
+
+    pub fn show_template_page(&mut self, page: TemplatePage) {
+        self.select_template(match page { TemplatePage::Starters => self.starter_template, TemplatePage::Samples => ProjectTemplate::CavernLantern });
+    }
+
     pub fn pick_parent(&mut self, path: PathBuf) {
         self.parent = path.to_string_lossy().into_owned();
         self.picked_parent = Some(path);
@@ -50,7 +62,8 @@ impl State {
         self.add_menu = false;
         self.row_menu = None;
         let mut draft = Draft { name: String::new(), parent: String::new(), picked_parent: None, folder: String::new(),
-            manual_folder: false, template: ProjectTemplate::Canvas2D, engine: self.snapshot.engines(Role::Cli).first().map(|install| install.root.clone()),
+            manual_folder: false, template: ProjectTemplate::Canvas2D, starter_template: ProjectTemplate::Canvas2D,
+            engine: self.snapshot.engines(Role::Cli).first().map(|install| install.root.clone()),
             engine_menu: false, engine_offset: 0, busy: false };
         if let Some(home) = std::env::home_dir() { draft.pick_parent(home); }
         self.modal = Some(Modal::New(draft));

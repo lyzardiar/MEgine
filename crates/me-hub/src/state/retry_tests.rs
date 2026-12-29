@@ -394,7 +394,8 @@ fn older_cli_and_scaffold_io_failures_keep_the_wizard_retryable() {
     assert!(layout.actionable("NewProjEngineChoice_3") && !layout.actionable("NewProjEngineChoice_0"));
     input::activate(&mut state, "HubModalCancel");
     let state_file = fixture.store.dir.join("hub_projects.ron");
-    for (id, template, name) in [("TemplateCard_Pixel2D", ProjectTemplate::Pixel2D, "像素 中文工程"), ("TemplateCard_Empty", ProjectTemplate::Empty, "空白 中文工程")] {
+    for (id, template, name) in [("TemplateCard_Pixel2D", ProjectTemplate::Pixel2D, "像素 中文工程"), ("TemplateCard_Empty", ProjectTemplate::Empty, "空白 中文工程"),
+        ("TemplateCard_CavernLantern", ProjectTemplate::CavernLantern, "萤石 中文工程")] {
         let old_bytes = fs::read(&state_file).unwrap();
         let folder = format!("{name} 目录");
         let target = fixture.root.join(&folder);
@@ -410,6 +411,7 @@ fn older_cli_and_scaffold_io_failures_keep_the_wizard_retryable() {
         state.set_focus("NewProjFolderInput");
         state.replace_text = true;
         state.edit_text(Some(&folder));
+        if template == ProjectTemplate::CavernLantern { input::activate(&mut state, "NewProjSamplesTab"); }
         input::activate(&mut state, id);
         let assert_draft = |state: &State, engine: &Path| {
             assert!(matches!(&state.modal, Some(Modal::New(draft)) if !draft.busy && draft.name == name && draft.folder == folder
@@ -440,6 +442,7 @@ fn older_cli_and_scaffold_io_failures_keep_the_wizard_retryable() {
         let index = choice(&state, engine);
         input::activate(&mut state, &format!("NewProjEngineChoice_{index}"));
         assert!(state.modal_error.is_none());
+        assert_draft(&state, engine);
         let expected = if template == ProjectTemplate::Pixel2D {
             state.create(false);
             wait(&mut state, |s| s.modal_error.is_some());
@@ -451,6 +454,12 @@ fn older_cli_and_scaffold_io_failures_keep_the_wizard_retryable() {
         wait(&mut state, |s| s.modal.is_none());
         let project = Project::open(&target).unwrap();
         assert_eq!(project.manifest.template, Some(expected));
+        if expected == ProjectTemplate::CavernLantern {
+            let scenes = project.scene_list().unwrap();
+            assert!(scenes.issues.is_empty() && scenes.warnings.is_empty());
+            assert_eq!(scenes.catalog.enabled().len(), 1);
+            assert_eq!(scenes.catalog.startup().unwrap().path, "assets/canvas-platformer-sample/scenes/Main.mscene.ron");
+        }
         assert_eq!(fixture.opened(&project), None);
     }
 

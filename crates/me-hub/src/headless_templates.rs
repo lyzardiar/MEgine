@@ -1,7 +1,7 @@
 //! Deterministic wizard geometry and input checks, plus engine-backed template creation.
 
 use super::{LaunchBaseline, check, fixture_executable, io, node, opened_at, ready, verify_error, wait};
-use crate::{catalog::{Entry, Store}, input, install::{Install, scaffold_error}, shell::{self, Layout, rgb}, state::{Draft, Modal, State}, templates::CARDS};
+use crate::{catalog::{Entry, Store}, input, install::{Install, scaffold_error}, shell::{self, Layout, rgb}, state::{Draft, Modal, State}, templates::{CARDS, TemplatePage}};
 use me_project::{ENGINE_FILE, PROJECT_FILE, Project, ProjectError, ProjectTemplate, Result, Role, atomic_ron, same_directory};
 use me_ui::{UiNode, UiRect, WidgetKind};
 use std::{fs, path::{Path, PathBuf}, process::Command};
@@ -15,13 +15,14 @@ const CREATE: &str = "NewProjCreateOnlyBtn";
 const OPEN: &str = "NewProjCreateOpenBtn";
 const CANCEL: &str = "HubModalCancel";
 const PREVIEW: &str = "NewProjTargetPreview";
+const SAMPLE: &str = "TemplateCard_CavernLantern";
 const SUMMARY: [&str; 4] = [
     "Orthographic camera, 4 Sprites, Canvas HUD and script SDK",
     "320x180 pixel-perfect camera, 32 PPU Nearest sprites and Tiled stage",
     "Perspective camera, directional light, ground and HeroCube",
     "Clean startup scene with camera only and zero sample assets",
 ];
-const BADGES: [(&str, u32); 5] = [("2D", 0x38bdf8), ("PX", 0x34d399), ("3D", 0xc792ea), ("EMP", 0x94a3b8), ("PRJ", 0xaaa8af)];
+const BADGES: [(&str, u32); 6] = [("2D", 0x38bdf8), ("PX", 0x34d399), ("3D", 0xc792ea), ("EMP", 0x94a3b8), ("PRJ", 0xaaa8af), ("2D", 0x34d399)];
 
 pub(crate) fn verify(root: &Path, install: &Install) -> Result<()> {
     let store = Store::new(root.join("template-state"));
@@ -35,7 +36,7 @@ pub(crate) fn verify(root: &Path, install: &Install) -> Result<()> {
     atomic_ron(&alias.join(ENGINE_FILE), &manifest, false)?;
     store.update(|catalog| { catalog.engines = vec![install.root.clone(), alias.clone()]; Ok(()) })?;
     let mut state = State::new(store, true);
-    wait(&mut state, |s| s.snapshot.engines(Role::Cli).len() == 2, "four-template engines")?;
+    wait(&mut state, |s| s.snapshot.engines(Role::Cli).len() == 2, "template engines")?;
     let parent = layout_and_keyboard(&mut state, root)?;
     println!("HUB-T01–T04/T08/T09 layout and input passed");
 
@@ -47,6 +48,8 @@ pub(crate) fn verify(root: &Path, install: &Install) -> Result<()> {
 
     create_projects(&mut state, &parent, install, &alias)?;
     println!("HUB-T05/T06 Hub metadata, T10 retry, T11 manifest and catalog compatibility passed");
+    sample_project(&mut state, &parent, install, &alias)?;
+    println!("HUB-T12 Cavern Lantern layout, keyboard, retry and project creation passed");
     println!("Desktop pending: system file dialog and IME, borderless resizing, cross-monitor DPI and windowed Editor/Player Ready");
     Ok(())
 }
@@ -56,7 +59,7 @@ fn layout_and_keyboard(state: &mut State, root: &Path) -> Result<PathBuf> {
     io(&parent, fs::create_dir_all(&parent))?;
     let parent = io(&parent, parent.canonicalize())?;
     let empty = shell::build(state, WIDE, 1.0, None);
-    check(label(&empty, "HubEmpty::description")? == "Create a Canvas 2D, Pixel 2D, Basic 3D, or Empty project, add an existing folder, or configure scan directories.", "HUB-T02 empty copy")?;
+    check(label(&empty, "HubEmpty::description")? == "Choose a starter or playable sample, or add an existing project.", "HUB-T02 empty copy")?;
     input::key(state, &empty, &Key::Character("n".into()), Mods::CONTROL, None);
     check(draft(state)?.template == ProjectTemplate::Canvas2D && state.focus == NAME_INPUT, "HUB-T01 Ctrl+N default and focus")?;
     let initial = shell::build(state, WIDE, 1.0, None);
@@ -181,7 +184,7 @@ fn geometry(state: &mut State, logical: [u32; 2], physical: [u32; 2], dpi: f32, 
 fn keyboard(state: &mut State) -> Result<()> {
     let layout = shell::build(state, WIDE, 1.0, None);
     check(layout.focus == [
-        "TemplateCard_2D", "TemplateCard_Pixel2D", "TemplateCard_3D", "TemplateCard_Empty", NAME_INPUT,
+        TemplatePage::Starters.id(), TemplatePage::Samples.id(), "TemplateCard_2D", "TemplateCard_Pixel2D", "TemplateCard_3D", "TemplateCard_Empty", NAME_INPUT,
         "NewProjParentInput", "NewProjBrowseBtn", "NewProjFolderInput", ENGINE, "NewProjEngineChoice_0", "NewProjEngineChoice_1", CANCEL, CREATE, OPEN,
     ], "HUB-T04 isolated focus order")?;
     state.set_focus(NAME_INPUT);
@@ -261,6 +264,90 @@ fn create_projects(state: &mut State, parent: &Path, install: &Install, alias: &
         projects.push(project);
     }
     unknown_template(state, &projects[0])
+}
+
+fn sample_project(state: &mut State, parent: &Path, install: &Install, alias: &Path) -> Result<()> {
+    let starters = TemplatePage::Starters.id();
+    let samples = TemplatePage::Samples.id();
+    let name = "萤石矿脉 Cavern Lantern";
+    let folder = "萤石 独立样例";
+    let template = ProjectTemplate::CavernLantern;
+    state.new_project();
+    type_text(state, name);
+    state.set_focus("NewProjParentInput");
+    state.replace_text = true;
+    type_text(state, &parent.to_string_lossy());
+    state.set_focus("NewProjFolderInput");
+    state.replace_text = true;
+    type_text(state, folder);
+
+    click(state, "TemplateCard_Pixel2D")?;
+    press(state, WIDE, KeyName::Tab, Mods::SHIFT);
+    press(state, WIDE, KeyName::Tab, Mods::SHIFT);
+    check(state.focus == samples && draft(state)?.template == ProjectTemplate::Pixel2D, "HUB-T12 Tab reaches tabs without changing the selection")?;
+    press(state, WIDE, KeyName::Space, Mods::empty());
+    check(state.focus == samples && draft(state)?.template == template, "HUB-T12 Space opens Samples and selects Cavern Lantern")?;
+    press(state, WIDE, KeyName::ArrowLeft, Mods::empty());
+    check(state.focus == starters && draft(state)?.template == ProjectTemplate::Pixel2D, "HUB-T12 starter selection restored")?;
+    press(state, WIDE, KeyName::ArrowRight, Mods::empty());
+    let samples_layout = shell::build(state, WIDE, 1.0, None);
+    check(samples_layout.focus == [starters, samples, SAMPLE, NAME_INPUT, "NewProjParentInput", "NewProjBrowseBtn", "NewProjFolderInput", ENGINE, CANCEL, CREATE, OPEN],
+        "HUB-T12 Samples focus order")?;
+    press(state, WIDE, KeyName::Tab, Mods::empty());
+    check(state.focus == SAMPLE, "HUB-T12 Tab reaches sample card")?;
+    input::activate(state, "TemplateCard_Empty");
+    check(state.focus == SAMPLE && draft(state)?.template == template, "HUB-T12 hidden starter cannot change the draft")?;
+    for size in [WIDE, [640, 480]] {
+        for key in [KeyName::ArrowUp, KeyName::ArrowDown, KeyName::ArrowLeft, KeyName::ArrowRight, KeyName::Space] {
+            press(state, size, key, Mods::empty());
+            check(state.focus == SAMPLE && draft(state)?.template == template, "HUB-T12 single-card keyboard navigation")?;
+        }
+    }
+
+    select_engine(state, alias)?;
+    state.modal_error = Some(scaffold_error(Some(2), r#"InvalidArgument: expected 2d, pixel-2d, 3d or empty, got "cavern-lantern""#, parent, template));
+    press(state, WIDE, KeyName::Space, Mods::empty());
+    for (logical, dpi) in [(WIDE, 1.0), ([640, 480], 1.0), ([640, 480], 1.5)] {
+        let physical = logical.map(|length| (length as f32 * dpi) as u32);
+        let layout = shell::build(state, physical, dpi, None);
+        let context = "HUB-T12 sample with engine choices and retry message";
+        for id in [starters, samples, SAMPLE, CANCEL, CREATE, OPEN] { hits(&layout, center(visible(&layout, id, physical, context)?), id, context)?; }
+        for id in ["title", "goal", "keyboard", "gamepad"] {
+            let id = format!("NewProjSampleGameplay::{id}");
+            let area = visible(&layout, &id, physical, context)?;
+            let item = node(&layout, &id)?;
+            let WidgetKind::Label { text, font_size } = &item.kind else { return Err(verify_error("HUB-T12 missing gameplay text")); };
+            check(crate::path_fmt::text_width(text, *font_size) + 2.0 * item.style.padding <= area.width, "HUB-T12 gameplay text fits")?;
+        }
+        check(node(&layout, "TemplateCard_2D").is_err() && node(&layout, samples)?.style.fill_color == shell::SELECTED
+            && node(&layout, SAMPLE)?.style.fill_color == shell::SELECTED && label(&layout, "TemplateCard_CavernLantern::title")? == "Cavern Lantern"
+            && label(&layout, "NewProjSampleGameplay::title")? == "Gameplay" && label(&layout, PREVIEW)?.contains("UnsupportedTemplate")
+            && label(&layout, "NewProjTargetPreview::line_1")?.contains("Select a newer engine"), context)?;
+    }
+    press(state, WIDE, KeyName::Escape, Mods::empty());
+    check(state.focus == ENGINE && !draft(state)?.engine_menu && state.modal_error.is_some(), "HUB-T12 Escape closes engine choices before wizard")?;
+    select_engine(state, &install.root)?;
+    let form = draft(state)?;
+    check(form.template == template && form.name == name && form.folder == folder && form.manual_folder && same_directory(form.parent_path(), parent)
+        && state.modal_error.is_none(), "HUB-T12 newer engine keeps sample draft and clears rejection")?;
+
+    state.set_focus(CREATE);
+    press(state, WIDE, KeyName::Enter, Mods::empty());
+    busy(state)?;
+    wait(state, |s| s.modal.is_none() || s.modal_error.is_some(), "sample creation")?;
+    state.modal_error.clone().map_or(Ok(()), Err)?;
+    let project = Project::open(&parent.join(folder))?;
+    let manifest = &project.manifest;
+    let path = "assets/canvas-platformer-sample";
+    check(manifest.template == Some(template) && manifest.name == name && manifest.engine_build.as_ref() == Some(&install.manifest.build_id)
+        && manifest.startup_scene == format!("{path}/scenes/Main.mscene.ron") && manifest.script_entry.is_empty() && project.script_warning().is_none(), "HUB-T12 created sample manifest")?;
+    check(manifest.scenes.as_ref().is_some_and(|scenes| scenes.iter().any(|item| !item.enabled && item.path.ends_with("/BenchmarkRun.mscene.ron"))), "HUB-T12 benchmark scene is disabled")?;
+    for asset in ["scenes/Main.mscene.ron", "Scripts/StageManager.js", "Textures/HeroSheet.png"] {
+        check(project.root.join(path).join(asset).is_file() && project.root.join(path).join(format!("{asset}.meta")).is_file(), "HUB-T12 created sample contains assets and sidecars")?;
+    }
+    wait(state, |s| s.selected_row().is_some_and(|row| row.entry.root == project.root), "sample in recents")?;
+    check(opened_at(&state.store, &project.root)?.is_none(), "HUB-T12 Create Only did not launch the sample")?;
+    row(state, 5, "Cavern Lantern")
 }
 
 fn select_engine(state: &mut State, root: &Path) -> Result<()> {

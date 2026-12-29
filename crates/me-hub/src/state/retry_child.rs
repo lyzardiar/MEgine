@@ -81,17 +81,45 @@ fn scaffold(args: &[std::ffi::OsString], engine: &std::path::Path, version: &str
         eprintln!("ScaffoldFailed: fixture I/O failure");
         std::process::exit(3);
     }
+    let old_templates = engine.join("old-templates").exists();
     let template = match flag {
         "2d" => "Canvas2D",
         "3d" => "Basic3D",
-        "pixel-2d" if !engine.join("old-templates").exists() => "Pixel2D",
-        "empty" if !engine.join("old-templates").exists() => "Empty",
+        "pixel-2d" if !old_templates => "Pixel2D",
+        "empty" if !old_templates => "Empty",
+        "cavern-lantern" if !old_templates => "CavernLantern",
+        "cavern-lantern" => {
+            eprintln!("InvalidArgument: expected 2d, pixel-2d, 3d or empty, got {flag:?}");
+            std::process::exit(2);
+        }
         _ => {
             eprintln!("InvalidArgument: expected 2d or 3d, got {flag:?}");
             std::process::exit(2);
         }
     };
     fs::create_dir(&path).unwrap();
-    fs::write(path.join("Main.mscene.ron"), "ready").unwrap();
-    fs::write(path.join("meproject.ron"), format!("(schema_version:{schema},name:{name:?},engine_version:{version:?},engine_build:Some({build:?}),template:Some({template}),startup_scene:\"Main.mscene.ron\",script_entry:\"\")")).unwrap();
+    let (startup, scenes) = if template == "CavernLantern" { sample_files(&path) } else {
+        let startup = "Main.mscene.ron";
+        fs::write(path.join(startup), "ready").unwrap();
+        (startup.into(), "None".into())
+    };
+    fs::write(path.join("meproject.ron"), format!("(schema_version:{schema},name:{name:?},engine_version:{version:?},engine_build:Some({build:?}),template:Some({template}),startup_scene:{startup:?},script_entry:\"\",scenes:{scenes})")).unwrap();
+}
+
+fn sample_files(path: &std::path::Path) -> (String, String) {
+    const ROOT: &str = "assets/canvas-platformer-sample";
+    const STARTUP: &str = "scenes/Main.mscene.ron";
+    let files = [(STARTUP, "Scene", Some(true)), ("scenes/BenchmarkRun.mscene.ron", "Scene", Some(false)),
+        ("Scripts/StageManager.js", "Script", None), ("Textures/HeroSheet.png", "Sprite", None)];
+    let mut entries = Vec::new();
+    for (index, (file, importer, enabled)) in files.iter().copied().enumerate() {
+        let relative = format!("{ROOT}/{file}");
+        let guid = format!("((1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,{index}))");
+        let asset = path.join(&relative);
+        fs::create_dir_all(asset.parent().unwrap()).unwrap();
+        fs::write(asset, if enabled.is_some() { "ready" } else { "" }).unwrap();
+        fs::write(path.join(format!("{relative}.meta")), format!("(schema_version:2,guid:{guid},importer:{importer})")).unwrap();
+        if let Some(enabled) = enabled { entries.push(format!("(guid:{guid},path:{relative:?},enabled:{enabled})")); }
+    }
+    (format!("{ROOT}/{STARTUP}"), format!("Some([{}])", entries.join(",")))
 }

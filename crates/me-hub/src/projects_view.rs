@@ -119,7 +119,7 @@ fn empty(ui: &mut Ui<'_>, list: UiNodeId) {
     let available = ui.state.state_error.is_none();
     let card = ui.panel(list, "HubEmpty", UiStyle { padding: 8.0, gap: 5.0, fill_color: DETAIL, ..Default::default() });
     ui.label(card, "HubEmpty::heading", "No Recent Projects Yet", TEXT, 16.0, 26.0);
-    ui.label(card, "HubEmpty::description", "Create a Canvas 2D, Pixel 2D, Basic 3D, or Empty project, add an existing folder, or configure scan directories.", MUTED, 11.0, 24.0);
+    ui.label(card, "HubEmpty::description", "Choose a starter or playable sample, or add an existing project.", MUTED, 11.0, 24.0);
     let buttons = ui.row(card, "HubEmpty::actions", Some(30.0), CLEAR);
     ui.button(buttons, "HubEmptyNewBtn", "+ New Project", (Some(105.0), 28.0), PINK, available);
     ui.button(buttons, "HubEmptyAddBtn", "Add Existing Folder…", (Some(140.0), 28.0), CARD, available);

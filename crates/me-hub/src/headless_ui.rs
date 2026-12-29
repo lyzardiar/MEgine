@@ -190,6 +190,12 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
         review.key(&mut state, NamedKey::Tab, ModifiersState::empty());
         check(review.layout(&state).focus.contains(&state.focus) && !state.focus.starts_with("Nav_"), "focus escaped modal")?;
         review.capture(&state, &format!("h10-{name}-modal"))?;
+        if size == [1120, 720] || size == [640, 480] {
+            review.click(&mut state, "NewProjSamplesTab")?;
+            review.clickable(&state, "TemplateCard_CavernLantern")?;
+            review.clickable(&state, "NewProjCreateOpenBtn")?;
+            review.capture(&state, &format!("h11-cavern-lantern-{name}"))?;
+        }
         review.key(&mut state, NamedKey::Escape, ModifiersState::empty());
         check(state.modal.is_none(), "Esc did not close modal")?;
     }
@@ -197,6 +203,10 @@ fn verify_legacy(review: &mut Review<'_>, store: Store) -> Result<()> {
     review.dpi = 1.5;
     check(node(&review.layout(&state), "HubNavigation")?.computed_rect.width == 84.0, "DPI did not use logical breakpoints")?;
     review.capture(&state, "h10-dpi150")?;
+    review.new_project(&mut state, &projects, "Cavern Lantern", false)?;
+    review.click(&mut state, "NewProjSamplesTab")?;
+    review.clickable(&state, "NewProjCreateOpenBtn")?;
+    review.capture(&state, "h11-cavern-lantern-dpi150")?;
     Ok(())
 }
 

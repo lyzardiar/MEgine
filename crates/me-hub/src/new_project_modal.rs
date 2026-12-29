@@ -1,4 +1,4 @@
-use crate::{diagnostics_view::WrappedLabel, path_fmt::{clean_error_text, middle_elide_path, text_width}, shell::*, state::{Draft, Modal, Prompt}, templates::{self, CARDS, Card, GRID_WIDTH}};
+use crate::{diagnostics_view::WrappedLabel, path_fmt::{clean_error_text, middle_elide_path, text_width}, shell::*, state::{Draft, Modal, Prompt}, templates::{self, Card, GRID_WIDTH, TemplatePage}};
 use me_project::{Role, same_directory};
 use me_ui::{Align, FlexDir, TextAlign, UiNodeId, UiStyle, WidgetKind};
 use std::path::Path;
@@ -53,17 +53,7 @@ pub fn build(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
 }
 
 fn new_project(ui: &mut Ui<'_>, pane: UiNodeId, draft: &Draft, metrics: &Metrics, content_width: f32) {
-    ui.label(pane, "NewProjectModal::title", "New Project", TEXT, 18.0, metrics.title);
-    let cards = ui.panel(pane, "NewProjectTemplates", UiStyle { gap: metrics.card_gap, flex_shrink: 0.0, ..Default::default() });
-    if metrics.grid {
-        for (index, items) in CARDS.chunks_exact(2).enumerate() {
-            let row = ui.panel(cards, &format!("NewProjectTemplates::row_{index}"), UiStyle { direction: FlexDir::Row,
-                height: Some(metrics.card), gap: metrics.card_gap, flex_shrink: 0.0, ..Default::default() });
-            for card in items { template_card(ui, row, card, draft, metrics); }
-        }
-    } else {
-        for card in &CARDS { template_card(ui, cards, card, draft, metrics); }
-    }
+    template_picker(ui, pane, draft, metrics);
 
     let target = draft.target();
     let enabled = !draft.busy;
@@ -101,6 +91,36 @@ fn new_project(ui: &mut Ui<'_>, pane: UiNodeId, draft: &Draft, metrics: &Metrics
     ui.button(actions, "HubModalCancel", "Cancel", (Some(74.0), metrics.actions), CARD, enabled);
     ui.button(actions, "NewProjCreateOnlyBtn", "Create Only", (Some(111.0), metrics.actions), CARD, can_create);
     ui.button(actions, "NewProjCreateOpenBtn", "Create & Open", (Some(122.0), metrics.actions), PINK, can_create);
+}
+
+fn template_picker(ui: &mut Ui<'_>, pane: UiNodeId, draft: &Draft, metrics: &Metrics) {
+    let header = ui.row(pane, "NewProjectModal::header", Some(metrics.title), CLEAR);
+    ui.label_box(header, "NewProjectModal::title", "New Project", UiStyle { height: Some(metrics.title), flex_grow: 1.0, text_color: TEXT, ..Default::default() }, 18.0);
+    let selected_page = draft.template_page();
+    for page in TemplatePage::ALL {
+        let selected = selected_page == page;
+        ui.action(header, page.id(), UiStyle { width: Some(78.0), height: Some(metrics.title), flex_shrink: 0.0, border_width: 1.0,
+            border_color: if selected { CYAN } else { EDGE }, fill_color: if selected { SELECTED } else { CARD }, corner_radius: 3.0,
+            text_color: TEXT, text_align: TextAlign::Center, ..Default::default() }, !draft.busy, WidgetKind::Button { label: page.label().into(), hovered: false, pressed: false });
+    }
+    let cards = ui.panel(pane, "NewProjectTemplates", UiStyle { gap: metrics.card_gap, flex_shrink: 0.0, ..Default::default() });
+    if metrics.grid {
+        for (index, items) in selected_page.cards().chunks(2).enumerate() {
+            let row = ui.panel(cards, &format!("NewProjectTemplates::row_{index}"), UiStyle { direction: FlexDir::Row,
+                height: Some(metrics.card), gap: metrics.card_gap, flex_shrink: 0.0, ..Default::default() });
+            for card in items { template_card(ui, row, card, draft, metrics); }
+        }
+    } else {
+        for card in selected_page.cards() { template_card(ui, cards, card, draft, metrics); }
+    }
+    if draft.template == me_project::ProjectTemplate::CavernLantern {
+        let gameplay = ui.panel(pane, "NewProjSampleGameplay", UiStyle { padding: 5.0, gap: 0.0, flex_shrink: 0.0,
+            border_width: 1.0, border_color: EDGE, corner_radius: 3.0, fill_color: CARD, ..Default::default() });
+        ui.label(gameplay, "NewProjSampleGameplay::title", "Gameplay", TEXT, 12.0, 18.0);
+        ui.label(gameplay, "NewProjSampleGameplay::goal", "Collect two Lumite crystals, choose Infuse Lantern in the Bag, then jump to the altar on the right.", TEXT, 11.0, 18.0);
+        ui.label(gameplay, "NewProjSampleGameplay::keyboard", "Move A / D or ← / →   ·   Jump W / Space   ·   Bag I / B   ·   Pause P", MUTED, 11.0, 18.0);
+        ui.label(gameplay, "NewProjSampleGameplay::gamepad", "Gamepad   ·   Move Stick / D-pad   ·   Jump South   ·   Bag North   ·   Pause Start", MUTED, 11.0, 18.0);
+    }
 }
 
 fn template_card(ui: &mut Ui<'_>, parent: UiNodeId, item: &Card, draft: &Draft, metrics: &Metrics) {

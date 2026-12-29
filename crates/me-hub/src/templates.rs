@@ -1,5 +1,5 @@
 use crate::shell::{CYAN, Color, MINT, MUTED, PURPLE, SLATE};
-use me_project::ProjectTemplate::{self, Basic3D, Canvas2D, Empty, Pixel2D};
+use me_project::ProjectTemplate::{self, Basic3D, Canvas2D, CavernLantern, Empty, Pixel2D};
 
 pub const GRID_WIDTH: f32 = 760.0;
 
@@ -15,6 +15,33 @@ pub const CARDS: [Card; 4] = [
     Card { template: Basic3D, id: "TemplateCard_3D", summary: "Perspective camera, directional light, ground and HeroCube" },
     Card { template: Empty, id: "TemplateCard_Empty", summary: "Clean startup scene with camera only and zero sample assets" },
 ];
+
+pub const SAMPLE_CARDS: [Card; 1] = [
+    Card { template: CavernLantern, id: "TemplateCard_CavernLantern", summary: "A playable pixel-art platformer with 2D lighting, tilemaps and Canvas UI" },
+];
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum TemplatePage { Starters, Samples }
+
+impl TemplatePage {
+    pub const ALL: [Self; 2] = [Self::Starters, Self::Samples];
+
+    pub fn for_template(template: ProjectTemplate) -> Self {
+        if SAMPLE_CARDS.iter().any(|card| card.template == template) { Self::Samples } else { Self::Starters }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self { Self::Starters => "NewProjStartersTab", Self::Samples => "NewProjSamplesTab" }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self { Self::Starters => "Starters", Self::Samples => "Samples" }
+    }
+
+    pub fn cards(self) -> &'static [Card] {
+        match self { Self::Starters => &CARDS, Self::Samples => &SAMPLE_CARDS }
+    }
+}
 
 pub fn badge(template: Option<ProjectTemplate>) -> (&'static str, Color) {
     match template {

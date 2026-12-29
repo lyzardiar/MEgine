@@ -1,4 +1,4 @@
-use crate::{new_project_modal::detected_root, projects_view, shell::{Layout, ProjectBinding}, state::{Effect, Modal, Page, Prompt, State}, templates::CARDS};
+use crate::{new_project_modal::detected_root, projects_view, shell::{Layout, ProjectBinding}, state::{Effect, Modal, Page, Prompt, State}, templates::TemplatePage};
 use me_project::{Role, same_directory};
 use std::path::PathBuf;
 use winit::keyboard::{Key, ModifiersState, NamedKey};
@@ -66,17 +66,26 @@ fn activate_focus(state: &mut State, layout: &Layout, row_primary: Option<bool>)
 
 pub fn activate(state: &mut State, id: &str) -> Option<Effect> {
     if let Some(Modal::New(draft)) = &state.modal {
-        if draft.busy || !(id == "HubModalCancel" || id.starts_with("NewProj") || CARDS.iter().any(|card| card.id == id)) { return None; }
+        if draft.busy || !(id == "HubModalCancel" || id.starts_with("NewProj") || draft.template_page().cards().iter().any(|card| card.id == id)) { return None; }
     }
     let row_menu = state.row_menu.take();
     state.set_focus(id);
     if id.starts_with("HubCache") { return state.cache_action(id); }
     if id.starts_with("HubOffline") { return state.offline_action(id); }
     if id.starts_with("HubOnline") { return state.online_action(id); }
-    if let Some(Modal::New(draft)) = &mut state.modal && let Some(card) = CARDS.iter().find(|card| card.id == id) {
-        draft.template = card.template;
-        state.modal_error = None;
-        return None;
+    if let Some(Modal::New(draft)) = &mut state.modal {
+        if let Some(page) = TemplatePage::ALL.into_iter().find(|page| page.id() == id) {
+            if page != draft.template_page() {
+                draft.show_template_page(page);
+                state.modal_error = None;
+            }
+            return None;
+        }
+        if let Some(card) = draft.template_page().cards().iter().find(|card| card.id == id) {
+            draft.select_template(card.template);
+            state.modal_error = None;
+            return None;
+        }
     }
     match id {
         "HubMinimize" => return Some(Effect::Minimize),
@@ -301,16 +310,7 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
         Key::Named(NamedKey::Delete) if state.modal.is_none() && state.focus != "HubSearchInput" => return activate_in_layout(state, layout, "HubRemoveRecordBtn"),
         Key::Named(NamedKey::Backspace) => state.edit_text(None),
         Key::Named(arrow @ (NamedKey::ArrowLeft | NamedKey::ArrowRight | NamedKey::ArrowUp | NamedKey::ArrowDown))
-            if matches!(&state.modal, Some(Modal::New(_))) => {
-            let index = CARDS.iter().position(|card| card.id == state.focus)?;
-            let next = if layout.new_project_grid == Some(true) {
-                index ^ if matches!(arrow, NamedKey::ArrowUp | NamedKey::ArrowDown) { 2 } else { 1 }
-            } else {
-                let step = if matches!(arrow, NamedKey::ArrowUp | NamedKey::ArrowLeft) { CARDS.len() - 1 } else { 1 };
-                (index + step) % CARDS.len()
-            };
-            return activate(state, CARDS[next].id);
-        }
+            if matches!(&state.modal, Some(Modal::New(_))) => return template_arrow(state, layout, arrow),
         Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) if state.modal.is_none() => {
             let forward = *key == Key::Named(NamedKey::ArrowDown);
             if state.focus.starts_with("Nav_") {
@@ -344,6 +344,31 @@ pub fn key(state: &mut State, layout: &Layout, key: &Key, mods: ModifiersState, 
         _ => {}
     }
     None
+}
+
+fn template_arrow(state: &mut State, layout: &Layout, arrow: &NamedKey) -> Option<Effect> {
+    let horizontal = matches!(arrow, NamedKey::ArrowLeft | NamedKey::ArrowRight);
+    let previous = matches!(arrow, NamedKey::ArrowUp | NamedKey::ArrowLeft);
+    if horizontal && let Some(page) = TemplatePage::ALL.into_iter().find(|page| page.id() == state.focus) {
+        let other = match page { TemplatePage::Starters => TemplatePage::Samples, TemplatePage::Samples => TemplatePage::Starters };
+        return activate_in_layout(state, layout, other.id());
+    }
+    let Some(Modal::New(draft)) = &state.modal else { return None; };
+    let cards = draft.template_page().cards();
+    if cards.len() < 2 { return None; }
+    let index = cards.iter().position(|card| card.id == state.focus)?;
+    let next = if layout.new_project_grid != Some(true) {
+        (index + if previous { cards.len() - 1 } else { 1 }) % cards.len()
+    } else if horizontal {
+        if index % 2 == 0 { index + 1 } else { index - 1 }
+    } else {
+        let rows = cards.len().div_ceil(2);
+        let row = (index / 2 + if previous { rows - 1 } else { 1 }) % rows;
+        row * 2 + index % 2
+    };
+    let card = cards.get(next)?;
+    if next == index { return None; }
+    activate_in_layout(state, layout, card.id)
 }
 
 fn space(state: &mut State, layout: &Layout) -> Option<Effect> {
