@@ -9,6 +9,7 @@ pub(super) struct Inventory {
     pub(super) scripts: BTreeSet<PathBuf>,
     pub(super) sidecars: usize,
     pub(super) guids: BTreeMap<AssetGuid, (PathBuf, ImporterKind)>,
+    pub(super) missing: Vec<(PathBuf, ImporterKind)>,
 }
 
 impl Inventory {
@@ -22,7 +23,7 @@ impl Inventory {
             if !inventory.sources.contains(&sidecar) {
                 // Cooked scene archives can be derived from the adjacent authoring scene.
                 if crate::package_scenes::is_scene(path, ".mscene.bin") && inventory.sources.contains(&path.with_extension("ron")) { continue; }
-                issues.push(format!("{}: missing {expected:?} metadata", sidecar.display()));
+                inventory.missing.push((path.clone(), expected));
             }
         }
         for path in inventory.sources.iter().chain(&conventional).filter(|path| path.extension().is_some_and(|ext| ext == "meta")) {

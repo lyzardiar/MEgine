@@ -6,7 +6,7 @@ use std::fs;
 const SCENE: &str = "assets/scenes/Main.mscene.ron";
 const ENTRY: &str = "scripts/main.ts";
 
-fn fixture() -> (StagingDir, Project) {
+pub(super) fn fixture() -> (StagingDir, Project) {
     let folder = StagingDir::new(&std::env::temp_dir()).unwrap();
     let root = folder.path();
     fs::create_dir_all(root.join("assets/scenes")).unwrap();
@@ -26,6 +26,45 @@ fn fixture() -> (StagingDir, Project) {
     fs::write(root.join(me_project::PROJECT_FILE), ron::to_string(&manifest).unwrap()).unwrap();
     let project = Project::open(root).unwrap();
     (folder, project)
+}
+
+#[test]
+fn migrate_meta_previews_missing_media_and_preserves_authored_identity() {
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    fs::write(root.join(ENTRY), "export {};").unwrap();
+    let scene = AssetMeta::sidecar_path(&root.join(SCENE));
+    let authored = fs::read(&scene).unwrap();
+    for name in ["ship.glb", "brick_normal.png", "brick_orm.png", "sun.hdr"] {
+        fs::write(root.join("assets").join(name), "source").unwrap();
+    }
+    assert_eq!(migrate_meta::migrate(&project, false).unwrap(), 4);
+    assert!(!root.join("Library").exists());
+    assert!(!root.join("assets/ship.glb.meta").exists());
+    assert_eq!(migrate_meta::migrate(&project, true).unwrap(), 4);
+    assert_eq!(migrate_meta::migrate(&project, true).unwrap(), 0);
+    assert_eq!(fs::read(scene).unwrap(), authored);
+    let read = |name: &str| AssetMeta::read(&root.join(name), name, ImporterKind::Raw).unwrap();
+    let model = "assets/ship.glb";
+    assert_eq!(read(model).guid, AssetMeta::for_path(model, ImporterKind::GltfMesh).guid);
+    assert!(read("assets/brick_normal.png").texture.normal_map);
+    assert!(!read("assets/brick_orm.png").texture.srgb);
+    assert!(!read("assets/sun.hdr").texture.srgb);
+}
+
+#[test]
+fn migrate_meta_preflights_all_guids_and_rejects_unrecoverable_identity() {
+    let (_folder, project) = fixture();
+    let root = &project.root;
+    fs::write(root.join(ENTRY), "export {};").unwrap();
+    for name in ["assets/a.glb", "assets/b.glb", "assets/z.glb"] { fs::write(root.join(name), "model").unwrap(); }
+    AssetMeta::for_path("assets/z.glb", ImporterKind::GltfMesh).write(&root.join("assets/b.glb")).unwrap();
+    assert!(migrate_meta::migrate(&project, true).unwrap_err().contains("already used"));
+    assert!(!root.join("assets/a.glb.meta").exists());
+    fs::write(root.join("assets/b.glb.meta"), "corrupt metadata").unwrap();
+    assert!(migrate_meta::migrate(&project, true).is_err());
+    assert_eq!(fs::read_to_string(root.join("assets/b.glb.meta")).unwrap(), "corrupt metadata");
+    assert!(!root.join("assets/a.glb.meta").exists());
 }
 
 #[test]

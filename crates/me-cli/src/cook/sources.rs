@@ -16,6 +16,11 @@ impl SourceItem {
     }
 }
 
+pub(crate) fn is_normal_map(path: &Path) -> bool {
+    let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_ascii_lowercase();
+    stem.ends_with("_norm") || stem.contains("normal")
+}
+
 pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mount: &Path, out: &mut Vec<SourceItem>) -> std::io::Result<()> {
     let entries = match std::fs::read_dir(dir) {
         Ok(entries) => entries,
@@ -49,14 +54,7 @@ pub(super) fn collect_sources(project: &Path, dir: &Path, strict: bool, audio_mo
                         out.push(SourceItem::Sprite { path: p, relative });
                         continue;
                     }
-                    let stem = p
-                        .file_stem()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let is_normal = stem.ends_with("_norm")
-                        || stem.ends_with("_normal")
-                        || stem.contains("normal");
+                    let is_normal = is_normal_map(&p);
                     out.push(SourceItem::Texture { path: p, relative, is_normal });
                 }
                 "wav" | "ogg" if is_audio_source(audio_mount, &p) => {

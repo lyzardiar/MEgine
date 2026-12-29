@@ -22,7 +22,7 @@ use std::path::Path;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
-pub(crate) use sources::is_link;
+pub(crate) use sources::{is_link, is_normal_map};
 pub(crate) use rule_tile_variants::RuleTileVariantDependency;
 use sources::{SourceItem, collect_sources};
 
