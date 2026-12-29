@@ -3,6 +3,7 @@
 
 mod catalog;
 mod manifest;
+mod proxy;
 mod signature;
 mod transport;
 #[cfg(test)]
