@@ -32,6 +32,17 @@ fn create(path: &Path, flags: &[&str]) -> Project {
     Project::open(path).unwrap()
 }
 
+fn native_package(path: &Path) -> (Project, me_project::RuntimeSceneCatalog) {
+    let output = path.with_file_name(if cfg!(target_os = "macos") { "Package.app" } else { "Package" });
+    assert_exit(cli().arg("cook").arg(path).output().unwrap(), 0);
+    assert_exit(cli().arg("build").arg(path).args(["--target", std::env::consts::OS, "--out"]).arg(&output).output().unwrap(), 0);
+    let root = if cfg!(target_os = "macos") { output.join("Contents/Resources") } else { output };
+    let project = Project::open(&root).unwrap();
+    let catalog = me_project::RuntimeSceneCatalog::from_build(&project).unwrap().unwrap();
+    assert_eq!(catalog.startup().unwrap().load_path(), project.manifest.startup_scene);
+    (project, catalog)
+}
+
 fn layout(project: &Path) -> BTreeSet<String> {
     fn collect(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {
@@ -258,6 +269,22 @@ fn cavern_lantern_embeds_the_original_sample_and_enables_only_main() {
 }
 
 #[test]
+fn cavern_lantern_native_package_preserves_notice_and_loads_only_the_enabled_scene() {
+    let root = test_dir();
+    let source = create(&root.path().join("Cavern Lantern"), &["--template", "cavern-lantern"]);
+    let scenes = source.manifest.scenes.as_ref().unwrap();
+    let (package, catalog) = native_package(&source.root);
+    assert_eq!(package.manifest.template, Some(ProjectTemplate::CavernLantern));
+    assert_eq!(fs::read(package.root.join("SAMPLE-NOTICE.txt")).unwrap(), fs::read(source.root.join("SAMPLE-NOTICE.txt")).unwrap());
+    let [entry] = catalog.enabled() else { panic!("expected only Main in the native package"); };
+    assert_eq!((entry.guid, &entry.path), (scenes[0].guid, &scenes[0].path));
+    assert_eq!(catalog.resolve(&SceneAddress::Guid(scenes[1].guid)).unwrap_err().code, "SceneDisabled");
+    let startup = package.player_scene(Some(Path::new(entry.load_path()))).unwrap();
+    assert_eq!(startup.relative, Path::new(&entry.path).with_extension("bin"));
+    assert_eq!(load_scene_bin(&startup.absolute).unwrap().name, "Cavern Lantern");
+}
+
+#[test]
 fn empty_template_is_camera_only_and_cooks_and_builds_without_scripts() {
     let root = test_dir();
     let mut guids = HashSet::new();
@@ -296,16 +323,16 @@ fn empty_template_is_camera_only_and_cooks_and_builds_without_scripts() {
     }
 
     let path = root.path().join("Empty A");
-    let package = root.path().join("Package");
-    assert_exit(cli().arg("cook").arg(&path).output().unwrap(), 0);
-    assert_exit(cli().arg("build").arg(&path).arg("--out").arg(&package).output().unwrap(), 0);
-    assert!(!path.join("scripts").exists() && !package.join("scripts").exists());
-    let report = fs::read_to_string(package.join("build-manifest.ron")).unwrap();
+    let (packaged, catalog) = native_package(&path);
+    assert!(!path.join("scripts").exists() && !packaged.root.join("scripts").exists());
+    let report = fs::read_to_string(packaged.root.join("build-manifest.ron")).unwrap();
     for count in ["textures_cooked: 0", "meshes_cooked: 0", "total_triangles: 0"] { assert!(report.contains(count)); }
-    let packaged = Project::open(&package).unwrap();
     assert_eq!(packaged.manifest.script_entry, "");
     assert!(packaged.script_warning().is_none());
-    let startup = packaged.scene(None, Role::Player, true).unwrap();
+    let entry = catalog.startup().unwrap();
+    assert_eq!(entry.path, STARTUP);
+    let startup = packaged.player_scene(Some(Path::new(entry.load_path()))).unwrap();
+    assert_eq!(startup.relative, Path::new(STARTUP).with_extension("bin"));
     assert_eq!(load_scene_bin(&startup.absolute).unwrap(), read_scene(&Project::open(&path).unwrap()));
 }
 

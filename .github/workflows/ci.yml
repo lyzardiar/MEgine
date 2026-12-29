@@ -76,7 +76,7 @@ jobs:
       - name: Verify project templates and Hub retries
         run: |
           cargo +stable test --locked -p me-project --test template_manifest
-          cargo +stable test --locked -p me-cli --test project_templates -- cavern_lantern pixel_template_preserves_source_imports
+          cargo +stable test --locked -p me-cli --test project_templates -- cavern_lantern pixel_template_preserves_source_imports empty_template_is_camera_only
           cargo +stable test --locked -p me-hub --bin me-hub -- cavern_lantern template_headless_checks_use_native_ui_routes older_cli_and_scaffold_io_failures
       - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding rig_3d::tests:: headless::rig_preview:: headless::capture_cli:: headless::animator_state:: code_editor::language:: skin3d_animator_ collapsed_entity_graph_exposes_sidebar_and_transport narrow_sidebar_reveals_controls_errors_and_fixed_play_readout prefab_variant_asset_ open_prefab_source_blocks_project_moves extensions:: top_probe_narrow_title_controls'
       - if: runner.os == 'Linux'
