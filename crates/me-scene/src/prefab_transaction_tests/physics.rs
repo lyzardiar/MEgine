@@ -115,3 +115,114 @@ fn prefab_physics_field_validation_rolls_back_other_entities_and_preserves_histo
     log.redo(&mut world).unwrap();
     assert_eq!(world.get::<SceneName>(target).unwrap().0, "Redo checkpoint");
 }
+
+fn character_prefab() -> PrefabAsset {
+    use me_physics::{BodyKind, CharacterController3D, ColliderGeometry3D, RigidBody3D};
+    let mut root = record(10, "Character", "");
+    root.rigid_body_3d = Some(RigidBody3D { kind: BodyKind::KinematicPosition, ..Default::default() });
+    root.collider_3d = Some(Collider3D::default());
+    root.collider_geometry_3d = Some(ColliderGeometry3D::ConvexHull { points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]] });
+    root.character_controller_3d = Some(CharacterController3D::default());
+    PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: "Character".into(), entities: vec![root] }
+}
+
+#[test]
+fn physics_3d_extended_author_prefab_mixes_typed_changes_with_field_and_component_revert() {
+    use me_physics::{CharacterController3D, ColliderGeometry3D};
+    let prefab = character_prefab();
+    let template = &prefab.entities[0];
+    let original = template.character_controller_3d.unwrap();
+    let source = crate::PrefabSourceRef { guid: None, path: "assets/Character.prefab.ron".into() };
+    let (mut world, a, b) = instantiate_pair(&prefab, source);
+    let (left, right) = (a[0], b[0]);
+    let bits = left.to_bits();
+    let mesh = ColliderGeometry3D::TriMesh { vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], indices: vec![[0, 1, 2]] };
+    let disabled = CharacterController3D { enabled: false, step_height: 0.4, ..original };
+    let mut log = TransactionLog::default();
+    let edit = batch(vec![SceneOp::SetCharacterController3D { entity_bits: bits, controller: Some(disabled) },
+        set_field(left, "collider_geometry_3d.shape", &mesh)]);
+    assert!(log.dry_run(&world, &edit).valid);
+    log.apply(&mut world, edit).unwrap();
+    let overrides = BTreeSet::from(["character_controller_3d.enabled".into(), "character_controller_3d.step_height".into(), "collider_geometry_3d.shape".into()]);
+    assert_eq!(keys(&world, left), &overrides);
+    assert_eq!(world.get::<ColliderGeometry3D>(left), Some(&mesh));
+    assert_eq!(world.get::<CharacterController3D>(left), Some(&disabled));
+    let invalid = batch(vec![field(left, "character_controller_3d.enabled")]);
+    assert!(!log.dry_run(&world, &invalid).valid);
+    assert!(log.apply(&mut world, invalid).is_err());
+    let revert = batch(vec![component(left, "collider_geometry_3d"), field(left, "character_controller_3d.enabled")]);
+    assert!(log.dry_run(&world, &revert).valid);
+    log.apply(&mut world, revert).unwrap();
+    let enabled = CharacterController3D { enabled: true, ..disabled };
+    assert_eq!(world.get::<CharacterController3D>(left), Some(&enabled));
+    assert_eq!(world.get::<ColliderGeometry3D>(left), template.collider_geometry_3d.as_ref());
+    assert_eq!(keys(&world, left), &BTreeSet::from(["character_controller_3d.step_height".into()]));
+    log.undo(&mut world).unwrap();
+    assert_eq!(keys(&world, left), &overrides);
+    assert_eq!(world.get::<ColliderGeometry3D>(left), Some(&mesh));
+    assert_eq!(world.get::<CharacterController3D>(left), Some(&disabled));
+    log.redo(&mut world).unwrap();
+    assert_eq!(world.get::<CharacterController3D>(left), Some(&enabled));
+    assert_eq!(world.get::<ColliderGeometry3D>(right), template.collider_geometry_3d.as_ref());
+    assert_eq!(world.get::<CharacterController3D>(right), Some(&original));
+    assert!(keys(&world, right).is_empty());
+}
+
+#[test]
+fn physics_3d_extended_author_prefab_apply_updates_source_and_preserves_sibling_override() {
+    use crate::transaction::{PrefabApplyScope, commit_prefab_apply, preview_prefab_apply};
+    use me_physics::{CharacterController3D, ColliderGeometry3D};
+    use std::{fs, path::PathBuf, time::{SystemTime, UNIX_EPOCH}};
+
+    struct ScratchProject(PathBuf);
+    impl Drop for ScratchProject {
+        fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); }
+    }
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+    let path = std::env::temp_dir().join(format!("me-physics-author-prefab-{}-{stamp}", std::process::id()));
+    fs::create_dir(&path).unwrap();
+    let project = ScratchProject(path);
+    let prefab = character_prefab();
+    let data = ron::ser::to_string(&prefab).unwrap();
+    let asset = me_asset::create_prefab_asset(&project.0, "assets/Character.prefab.ron", data.as_bytes()).unwrap();
+    let original = prefab.entities[0].character_controller_3d.unwrap();
+    let (mut world, a, b) = instantiate_pair(&prefab, crate::PrefabSourceRef::from(&asset));
+    let (left, right) = (a[0], b[0]);
+    let controller = CharacterController3D { step_height: 0.5, ..original };
+    let peer = CharacterController3D { step_height: 0.75, ..original };
+    let shape = ColliderGeometry3D::ConvexHull { points: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 2.0]] };
+    let mut log = TransactionLog::default();
+    log.apply(&mut world, batch(vec![
+        SceneOp::SetCharacterController3D { entity_bits: left.to_bits(), controller: Some(controller) },
+        SceneOp::SetColliderGeometry3D { entity_bits: left.to_bits(), geometry: Some(Box::new(shape.clone())) },
+        SceneOp::SetCharacterController3D { entity_bits: right.to_bits(), controller: Some(peer) },
+    ])).unwrap();
+
+    let preview = preview_prefab_apply(&mut world, &project.0, left, PrefabApplyScope::Instance).unwrap();
+    let fields: BTreeSet<_> = preview.items().iter().map(|item| item.field.as_str()).collect();
+    assert_eq!(fields, BTreeSet::from(["character_controller_3d.step_height", "collider_geometry_3d.shape"]));
+    assert_eq!(commit_prefab_apply(&mut world, &project.0, &preview).unwrap(), 2);
+    let disk: PrefabAsset = ron::de::from_bytes(&fs::read(&asset.path).unwrap()).unwrap();
+    assert_eq!(disk.entities[0].character_controller_3d, Some(controller));
+    assert_eq!(disk.entities[0].collider_geometry_3d.as_ref(), Some(&shape));
+    assert!(keys(&world, left).is_empty());
+    assert_eq!(keys(&world, right), &BTreeSet::from(["character_controller_3d.step_height".into()]));
+    assert_eq!(world.get::<CharacterController3D>(right), Some(&peer));
+    assert_eq!(world.get::<ColliderGeometry3D>(right), Some(&shape));
+
+    // Let the sibling opt in locally before changing the source to a non-convex shape.
+    let enabled_key = "character_controller_3d.enabled";
+    one(&mut log, &mut world, set_field(left, enabled_key, &false));
+    let disable = preview_prefab_apply(&mut world, &project.0, left, PrefabApplyScope::Field(enabled_key.parse().unwrap())).unwrap();
+    assert_eq!(commit_prefab_apply(&mut world, &project.0, &disable).unwrap(), 1);
+    one(&mut log, &mut world, set_field(right, enabled_key, &true));
+    let non_convex = ColliderGeometry3D::TriMesh { vertices: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]], indices: vec![[0, 1, 2]] };
+    let shape_key = "collider_geometry_3d.shape";
+    one(&mut log, &mut world, set_field(left, shape_key, &non_convex));
+    let before = fs::read(&asset.path).unwrap();
+    let blocked = preview_prefab_apply(&mut world, &project.0, left, PrefabApplyScope::Field(shape_key.parse().unwrap()));
+    assert!(matches!(blocked, Err(crate::transaction::PrefabApplyError::Unsupported(reason)) if reason.contains("enabled solid convex collider")));
+    assert_eq!(fs::read(&asset.path).unwrap(), before);
+    assert_eq!(world.get::<ColliderGeometry3D>(right), Some(&shape));
+    assert!(world.get::<CharacterController3D>(right).unwrap().enabled);
+}

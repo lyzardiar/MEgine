@@ -4,8 +4,9 @@ use super::{CanvasSpawn, InverseOp, SceneOp, TxError, entity_from_bits, rebind_e
 use bevy_ecs::prelude::*;
 use me_base::Vec3;
 use me_ecs::LocalTransform;
-use me_physics::{BodyKind, Collider3D, ColliderMaterial3D, ColliderShape3D, PhysicsSettings3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
+use me_physics::{BodyKind, CharacterController3D, Collider3D, ColliderGeometry3D, ColliderMaterial3D, ColliderShape3D, MIN_COLLIDER_SIZE_3D, PhysicsSettings3D, RigidBody3D, SceneLayer, set_physics_settings_3d};
 use me_render::MeshRenderer;
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Copy, Debug)]
@@ -85,6 +86,8 @@ fn spawn_hinge_pendulum(world: &mut World, local: LocalTransform, sibling_index:
 pub(super) enum Physics3DBefore {
     Body(Entity, Option<RigidBody3D>),
     Collider(Entity, Option<Collider3D>, Option<ColliderMaterial3D>),
+    Geometry(Entity, Option<Box<ColliderGeometry3D>>),
+    Character(Entity, Option<CharacterController3D>),
     Material(Entity, Option<ColliderMaterial3D>),
     Layer(Entity, Option<SceneLayer>),
     Masks(Vec<(Entity, u32)>),
@@ -99,6 +102,8 @@ impl Physics3DBefore {
                 exchange(world, entity, before);
                 if material.is_some() || before.is_none() { exchange(world, entity, material); }
             }
+            Self::Geometry(entity, before) => { exchange(world, entity, before.map(|geometry| *geometry)); }
+            Self::Character(entity, before) => { exchange(world, entity, before); }
             Self::Material(entity, before) => { exchange(world, entity, before); }
             Self::Layer(entity, before) => { exchange(world, entity, before); }
             Self::Masks(before) => {
@@ -115,7 +120,8 @@ impl Physics3DBefore {
 
     pub(super) fn rebind(&mut self, entities: &HashMap<u64, Entity>) {
         match self {
-            Self::Body(entity, _) | Self::Collider(entity, ..) | Self::Material(entity, _) | Self::Layer(entity, _) => rebind_entity(entities, entity),
+            Self::Body(entity, _) | Self::Collider(entity, ..) | Self::Geometry(entity, _) | Self::Character(entity, _)
+            | Self::Material(entity, _) | Self::Layer(entity, _) => rebind_entity(entities, entity),
             Self::Masks(before) => before.iter_mut().for_each(|(entity, _)| rebind_entity(entities, entity)),
             Self::Settings(_) => {}
         }
@@ -126,20 +132,40 @@ pub(super) fn apply(world: &mut World, op: &SceneOp) -> Result<InverseOp, TxErro
     let before = match op {
         SceneOp::SetRigidBody3D { entity_bits, body } => {
             let entity = scene_entity(world, *entity_bits)?;
-            let previous = world.get::<RigidBody3D>(entity).copied();
-            validate_body(*body, previous)?;
+            let before = Physics3DAuthoring::live(world, entity);
+            before.validate_change(Physics3DAuthoring { body: *body, ..before }, *entity_bits)?;
+            let previous = before.body;
             if !exchange(world, entity, *body) { return Ok(InverseOp::Noop); }
             Physics3DBefore::Body(entity, previous)
         }
         SceneOp::SetCollider3D { entity_bits, collider } => {
             let entity = scene_entity(world, *entity_bits)?;
-            let previous = world.get::<Collider3D>(entity).copied();
-            validate_collider(*collider, previous)?;
+            let before = Physics3DAuthoring::live(world, entity);
+            before.validate_change(Physics3DAuthoring { collider: *collider, ..before }, *entity_bits)?;
+            let previous = before.collider;
             if !exchange(world, entity, *collider) { return Ok(InverseOp::Noop); }
             let material = if collider.is_none() {
                 world.entity_mut(entity).take::<ColliderMaterial3D>()
             } else { None };
             Physics3DBefore::Collider(entity, previous, material)
+        }
+        SceneOp::SetColliderGeometry3D { entity_bits, geometry } => {
+            let entity = scene_entity(world, *entity_bits)?;
+            let before = Physics3DAuthoring::live(world, entity);
+            if before.geometry == geometry.as_deref() { return Ok(InverseOp::Noop); }
+            before.validate_change(Physics3DAuthoring { geometry: geometry.as_deref(), ..before }, *entity_bits)?;
+            let previous = before.geometry.cloned().map(Box::new);
+            exchange(world, entity, geometry.as_deref().cloned());
+            Physics3DBefore::Geometry(entity, previous)
+        }
+        SceneOp::SetCharacterController3D { entity_bits, controller } => {
+            let entity = scene_entity(world, *entity_bits)?;
+            let before = Physics3DAuthoring::live(world, entity);
+            let previous = before.character;
+            if previous == *controller { return Ok(InverseOp::Noop); }
+            before.validate_change(Physics3DAuthoring { character: *controller, ..before }, *entity_bits)?;
+            exchange(world, entity, *controller);
+            Physics3DBefore::Character(entity, previous)
         }
         SceneOp::SetColliderMaterial3D { entity_bits, material } => {
             let entity = scene_entity(world, *entity_bits)?;
@@ -199,13 +225,15 @@ fn exchange<T: Component + PartialEq>(world: &mut World, entity: Entity, next: O
 }
 
 #[derive(Default)]
-pub(super) struct Physics3DDryRun {
+pub(super) struct Physics3DDryRun<'a> {
     despawned: HashSet<Entity>,
     bodies: HashMap<Entity, Option<RigidBody3D>>,
     colliders: HashMap<Entity, Option<Collider3D>>,
+    geometries: HashMap<Entity, Option<Cow<'a, ColliderGeometry3D>>>,
+    characters: HashMap<Entity, Option<CharacterController3D>>,
 }
 
-impl Physics3DDryRun {
+impl<'a> Physics3DDryRun<'a> {
     pub(super) fn despawn(&mut self, entity: Entity) { self.despawned.insert(entity); }
 
     fn entity(&self, world: &World, bits: u64) -> Result<Entity, TxError> {
@@ -214,24 +242,86 @@ impl Physics3DDryRun {
         Ok(entity)
     }
 
-    pub(super) fn check(&mut self, world: &World, op: &SceneOp) -> Result<(), TxError> {
+    fn body(&self, world: &World, entity: Entity) -> Option<RigidBody3D> {
+        self.bodies.get(&entity).copied().unwrap_or_else(|| world.get::<RigidBody3D>(entity).copied())
+    }
+
+    fn collider(&self, world: &World, entity: Entity) -> Option<Collider3D> {
+        self.colliders.get(&entity).copied().unwrap_or_else(|| world.get::<Collider3D>(entity).copied())
+    }
+
+    fn geometry<'w>(&'w self, world: &'w World, entity: Entity) -> Option<&'w ColliderGeometry3D> {
+        self.geometries.get(&entity).map_or_else(|| world.get::<ColliderGeometry3D>(entity), Option::as_deref)
+    }
+
+    fn character(&self, world: &World, entity: Entity) -> Option<CharacterController3D> {
+        self.characters.get(&entity).copied().unwrap_or_else(|| world.get::<CharacterController3D>(entity).copied())
+    }
+
+    fn authoring<'w>(&'w self, world: &'w World, entity: Entity) -> Physics3DAuthoring<'w> {
+        Physics3DAuthoring { body: self.body(world, entity), collider: self.collider(world, entity), geometry: self.geometry(world, entity), character: self.character(world, entity) }
+    }
+
+    pub(super) fn check_prefab(&mut self, world: &World, op: &SceneOp, bits: u64, key: &str) -> Result<bool, TxError> {
+        use super::prefab_transaction;
+        prefab_transaction::validate_command(world, op)?;
+        let entity = self.entity(world, bits)?;
+        let mut before = crate::format::capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+        before.rigid_body_3d = self.body(world, entity);
+        before.collider_3d = self.collider(world, entity);
+        before.collider_geometry_3d = self.geometry(world, entity).cloned();
+        before.character_controller_3d = self.character(world, entity);
+        let key = key.parse::<crate::prefab_diff::PrefabFieldId>()?;
+        let after = match op {
+            SceneOp::SetPrefabField { value, .. } => crate::prefab_diff::staged_field(&before, &key, value.as_ref(), true)?,
+            SceneOp::RevertPrefabField { .. } | SceneOp::RevertPrefabComponent { .. } => {
+                prefab_transaction::staged_revert_node(world, bits, &key, matches!(op, SceneOp::RevertPrefabComponent { .. }), &before)?
+            }
+            _ => unreachable!("expected a 3D physics Prefab edit"),
+        };
+        validate_prefab_physics(&before, &after)?;
+        match key.component_key() {
+            Some("rigid_body_3d") => { self.bodies.insert(entity, after.rigid_body_3d); }
+            Some("collider_3d") => { self.colliders.insert(entity, after.collider_3d); }
+            Some("collider_geometry_3d") => { self.geometries.insert(entity, after.collider_geometry_3d.map(Cow::Owned)); }
+            Some("character_controller_3d") => { self.characters.insert(entity, after.character_controller_3d); }
+            _ => unreachable!("expected a 3D physics component key"),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn check(&mut self, world: &World, op: &'a SceneOp) -> Result<bool, TxError> {
         match op {
             SceneOp::SetRigidBody3D { entity_bits, body } => {
                 let entity = self.entity(world, *entity_bits)?;
-                let previous = self.bodies.get(&entity).copied().unwrap_or_else(|| world.get::<RigidBody3D>(entity).copied());
-                validate_body(*body, previous)?;
+                let before = self.authoring(world, entity);
+                before.validate_change(Physics3DAuthoring { body: *body, ..before }, *entity_bits)?;
                 self.bodies.insert(entity, *body);
             }
             SceneOp::SetCollider3D { entity_bits, collider } => {
                 let entity = self.entity(world, *entity_bits)?;
-                let previous = self.colliders.get(&entity).copied().unwrap_or_else(|| world.get::<Collider3D>(entity).copied());
-                validate_collider(*collider, previous)?;
+                let before = self.authoring(world, entity);
+                before.validate_change(Physics3DAuthoring { collider: *collider, ..before }, *entity_bits)?;
                 self.colliders.insert(entity, *collider);
+            }
+            SceneOp::SetColliderGeometry3D { entity_bits, geometry } => {
+                let entity = self.entity(world, *entity_bits)?;
+                let geometry = geometry.as_deref();
+                let before = self.authoring(world, entity);
+                if before.geometry == geometry { return Ok(false); }
+                before.validate_change(Physics3DAuthoring { geometry, ..before }, *entity_bits)?;
+                self.geometries.insert(entity, geometry.map(Cow::Borrowed));
+            }
+            SceneOp::SetCharacterController3D { entity_bits, controller } => {
+                let entity = self.entity(world, *entity_bits)?;
+                let before = self.authoring(world, entity);
+                if before.character == *controller { return Ok(false); }
+                before.validate_change(Physics3DAuthoring { character: *controller, ..before }, *entity_bits)?;
+                self.characters.insert(entity, *controller);
             }
             SceneOp::SetColliderMaterial3D { entity_bits, material } => {
                 let entity = self.entity(world, *entity_bits)?;
-                let present = self.colliders.get(&entity).copied().unwrap_or_else(|| world.get::<Collider3D>(entity).copied());
-                present.ok_or(TxError::MissingCollider3D(*entity_bits))?;
+                self.collider(world, entity).ok_or(TxError::MissingCollider3D(*entity_bits))?;
                 validate_material(material.as_ref())?;
             }
             SceneOp::SetSceneLayer { entity_bits, layer } => {
@@ -241,14 +331,13 @@ impl Physics3DDryRun {
             SceneOp::SetCollisionMasks3D { updates } => {
                 validate_masks(updates, |bits, _| {
                     let entity = self.entity(world, bits)?;
-                    let present = self.colliders.get(&entity).copied().unwrap_or_else(|| world.get::<Collider3D>(entity).copied());
-                    present.map(|_| ()).ok_or(TxError::MissingCollider3D(bits))
+                    self.collider(world, entity).map(|_| ()).ok_or(TxError::MissingCollider3D(bits))
                 })?;
             }
             SceneOp::SetPhysicsSettings3D(settings) => validate_settings(*settings)?,
             _ => unreachable!("expected a 3D physics edit"),
         }
-        Ok(())
+        Ok(true)
     }
 }
 
@@ -267,8 +356,7 @@ fn validate_layer(layer: u8) -> Result<(), TxError> {
 pub(crate) fn validate_prefab_physics(before: &crate::EntityRecord, after: &crate::EntityRecord) -> Result<(), TxError> {
     use me_physics::SerializedBodyBinding;
     if before.layer != after.layer { validate_layer(after.layer)?; }
-    if before.rigid_body_3d != after.rigid_body_3d { validate_body(after.rigid_body_3d, before.rigid_body_3d)?; }
-    if before.collider_3d != after.collider_3d { validate_collider(after.collider_3d, before.collider_3d)?; }
+    validate_prefab_components(before, after)?;
     if let Some(material) = &after.collider_material_3d {
         if after.collider_3d.is_none() && (before.collider_3d.is_some() || before.collider_material_3d.is_none()) {
             return Err(TxError::MissingCollider3D(after.stable_id));
@@ -371,3 +459,102 @@ fn validate_collider(next: Option<Collider3D>, previous: Option<Collider3D>) -> 
         }
     }
 }
+
+fn dynamic(body: Option<RigidBody3D>) -> bool {
+    body.is_some_and(|body| body.kind == BodyKind::Dynamic)
+}
+
+fn validate_body_geometry(next: Option<RigidBody3D>, previous: Option<RigidBody3D>, geometry: Option<&ColliderGeometry3D>) -> Result<(), TxError> {
+    if dynamic(next) && !dynamic(previous) && matches!(geometry, Some(ColliderGeometry3D::TriMesh { .. })) {
+        return Err(TxError::InvalidPhysics3DField("triangle mesh requires a standalone, fixed, or kinematic collider"));
+    }
+    Ok(())
+}
+
+fn validate_geometry(geometry: Option<&ColliderGeometry3D>, body: Option<RigidBody3D>, collider: bool, bits: u64) -> Result<(), TxError> {
+    let Some(geometry) = geometry else { return Ok(()); };
+    if !collider { return Err(TxError::MissingCollider3D(bits)); }
+    validate_body_geometry(body, None, Some(geometry))?;
+    if !geometry.is_valid_authoring() { return Err(TxError::InvalidPhysics3DField("collider geometry")); }
+    Ok(())
+}
+
+#[derive(Clone, Copy)]
+struct Physics3DAuthoring<'a> {
+    body: Option<RigidBody3D>,
+    collider: Option<Collider3D>,
+    geometry: Option<&'a ColliderGeometry3D>,
+    character: Option<CharacterController3D>,
+}
+
+impl<'a> Physics3DAuthoring<'a> {
+    fn live(world: &'a World, entity: Entity) -> Self {
+        Self { body: world.get::<RigidBody3D>(entity).copied(), collider: world.get::<Collider3D>(entity).copied(),
+            geometry: world.get::<ColliderGeometry3D>(entity), character: world.get::<CharacterController3D>(entity).copied() }
+    }
+
+    fn from_record(record: &'a crate::EntityRecord) -> Self {
+        Self { body: record.rigid_body_3d, collider: record.collider_3d, geometry: record.collider_geometry_3d.as_ref(), character: record.character_controller_3d }
+    }
+
+    fn validate_change(self, next: Self, bits: u64) -> Result<(), TxError> {
+        let body_changed = self.body != next.body;
+        let collider_changed = self.collider != next.collider;
+        let geometry_changed = match (self.geometry, next.geometry) {
+            (Some(old), Some(new)) => !std::ptr::eq(old, new) && old != new,
+            (old, new) => old.is_some() != new.is_some(),
+        };
+        if body_changed { validate_body(next.body, self.body)?; }
+        if collider_changed { validate_collider(next.collider, self.collider)?; }
+        if geometry_changed {
+            validate_geometry(next.geometry, next.body, next.collider.is_some(), bits)?;
+        } else if body_changed {
+            validate_body_geometry(next.body, self.body, next.geometry)?;
+        }
+        if self.collider.is_some() && next.collider.is_none() && next.geometry.is_some() {
+            return Err(TxError::InvalidPhysics3DField("remove collider geometry before removing its collider"));
+        }
+        if self.character != next.character { validate_character(next.character, self.character)?; }
+        // An already dormant controller can be repaired or edited without losing its authored values.
+        let activating = self.character.is_none_or(|controller| !controller.enabled);
+        if next.character.is_some_and(|controller| controller.enabled)
+            && (activating || body_changed || collider_changed || geometry_changed)
+            && let Err(error) = next.validate_character_dependencies()
+            && (activating || self.validate_character_dependencies().is_ok())
+        {
+            return Err(error);
+        }
+        Ok(())
+    }
+
+    fn validate_character_dependencies(self) -> Result<(), TxError> {
+        if !self.body.is_some_and(|body| body.enabled && body.kind == BodyKind::KinematicPosition) {
+            return Err(TxError::InvalidPhysics3DField("enabled character controller requires an enabled kinematic-position rigid body"));
+        }
+        let convex = self.collider.is_some_and(|collider| collider.enabled && !collider.is_sensor && self.geometry.map_or_else(
+            || collider.shape.is_valid(), |geometry| matches!(geometry, ColliderGeometry3D::ConvexHull { .. }) && geometry.is_valid_authoring()));
+        if !convex { return Err(TxError::InvalidPhysics3DField("enabled character controller requires an enabled solid convex collider")); }
+        Ok(())
+    }
+}
+
+pub(super) fn validate_prefab_components(before: &crate::EntityRecord, after: &crate::EntityRecord) -> Result<(), TxError> {
+    Physics3DAuthoring::from_record(before).validate_change(Physics3DAuthoring::from_record(after), after.stable_id)
+}
+
+fn validate_character(next: Option<CharacterController3D>, previous: Option<CharacterController3D>) -> Result<(), TxError> {
+    let Some(next) = next else { return Ok(()); };
+    let previous = previous.unwrap_or_default();
+    if next.up.map(f32::to_bits) != previous.up.map(f32::to_bits) && Vec3::from_array(next.up).try_normalize().is_none() {
+        return Err(TxError::InvalidPhysics3DField("character up direction"));
+    }
+    validate_field("character skin width", [next.skin_width], [previous.skin_width], MIN_COLLIDER_SIZE_3D, f32::MAX)?;
+    validate_field("character slope limit", [next.slope_limit_degrees], [previous.slope_limit_degrees], 0.0, 90.0)?;
+    validate_field("character step height", [next.step_height], [previous.step_height], 0.0, f32::MAX)?;
+    validate_field("character step minimum width", [next.step_min_width], [previous.step_min_width], MIN_COLLIDER_SIZE_3D, f32::MAX)?;
+    validate_field("character ground snap", [next.snap_to_ground], [previous.snap_to_ground], 0.0, f32::MAX)
+}
+
+#[cfg(test)]
+#[path = "physics_3d_authoring_tests.rs"]
+mod authoring_tests;

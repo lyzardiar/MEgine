@@ -53,6 +53,7 @@ pub(super) fn validate(world: &World, op: &SceneOp) -> Result<(), TxError> {
         | SceneOp::EditJoint3D { entity_bits, .. } | SceneOp::SetCompositeCollider2D { entity_bits, .. }
         | SceneOp::SetPhysicsMaterial2D { entity_bits, .. }
         | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. } | SceneOp::SetColliderMaterial3D { entity_bits, .. }
+        | SceneOp::SetColliderGeometry3D { entity_bits, .. } | SceneOp::SetCharacterController3D { entity_bits, .. }
         | SceneOp::SetSceneLayer { entity_bits, .. } | SceneOp::SetGridLayout { entity_bits, .. }
         | SceneOp::SetGridCellSize { entity_bits, .. } | SceneOp::SetTilemapStyle { entity_bits, .. }
         | SceneOp::PatchTileCells { entity_bits, .. } => bits(*entity_bits),

@@ -479,6 +479,15 @@ fn reconcile_plan(before: &SceneAsset, roots: &HashSet<u64>, root_id: u64, items
             }
         }
     }
+    let previous: HashMap<_, _> = before.entities.iter().filter_map(|record| {
+        record.prefab_link.as_ref().filter(|link| roots.contains(&link.instance_root_id)).map(|_| (record.stable_id, record))
+    }).collect();
+    for record in &after.entities {
+        if let Some(old) = previous.get(&record.stable_id) {
+            super::super::physics_3d_transaction::validate_prefab_components(old, record)
+                .map_err(|error| PrefabApplyError::Unsupported(format!("{}: {error}", record.name)))?;
+        }
+    }
     let impact = sibling_impact(before, &after, roots, root_id, items);
     Ok((after, impact))
 }

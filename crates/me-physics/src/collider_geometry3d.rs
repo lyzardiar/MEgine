@@ -1,4 +1,5 @@
 use crate::ColliderShape3D;
+use me_base::Vec3;
 use me_ecs::{Component, LocalTransform, WorldTransform, bevy_ecs};
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
@@ -30,11 +31,39 @@ pub struct CompoundColliderPart3D {
     pub rotation: [f32; 4],
 }
 
+impl ColliderGeometry3D {
+    /// Check geometry in collider-local units before committing an authored edit.
+    pub fn is_valid_authoring(&self) -> bool {
+        let finite = |points: &[[f32; 3]]| points.iter().flatten().all(|v| v.is_finite());
+        let valid = match self {
+            Self::TriMesh { vertices, indices } => finite(vertices) && !indices.is_empty() && indices.iter().all(|&triangle| {
+                let [Some(a), Some(b), Some(c)] = triangle.map(|i| vertices.get(i as usize).copied().map(Vec3::from_array)) else { return false; };
+                let normal = (b - a).cross(c - a);
+                normal.is_finite() && normal != Vec3::ZERO
+            }),
+            Self::ConvexHull { points } => points.len() >= 4 && finite(points) && hull_has_volume(points),
+            Self::Compound { parts } => !parts.is_empty() && parts.iter().all(|part| part.shape.is_valid()
+                && part.translation.into_iter().chain(part.rotation).all(f32::is_finite) && part.rotation.into_iter().any(|v| v != 0.0)),
+        };
+        #[cfg(feature = "physics-3d")]
+        let valid = valid && self.cook(Vec3::ONE).is_some();
+        valid
+    }
+}
+
+fn hull_has_volume(points: &[[f32; 3]]) -> bool {
+    let origin = Vec3::from_array(points[0]).as_dvec3();
+    let offsets = || points[1..].iter().map(|&point| Vec3::from_array(point).as_dvec3() - origin);
+    let Some(axis) = offsets().max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())) else { return false; };
+    let Some(normal) = offsets().map(|point| axis.cross(point)).max_by(|a, b| a.length_squared().total_cmp(&b.length_squared())) else { return false; };
+    offsets().any(|point| normal.dot(point) != 0.0)
+}
+
 #[cfg(feature = "physics-3d")]
 mod runtime {
     use super::*;
     use crate::transforms3d::normalized_rotation;
-    use me_base::{Mat3, Quat, Vec3};
+    use me_base::{Mat3, Quat};
     use rapier3d::{
         parry::shape::TriMeshFlags,
         prelude::{Pose, SharedShape},

@@ -104,7 +104,7 @@ use bevy_ecs::prelude::*;
 use me_base::{Quat, Vec3};
 use me_ecs::{LocalTransform, ParentEntity, SiblingIndex, WorldTransform};
 use me_ecs::tilemap::{Grid2D, GridLayout2D, TileCellEdit, Tilemap};
-use me_physics::{Collider3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
+use me_physics::{CharacterController3D, Collider3D, ColliderGeometry3D, CompositeCollider2D, PhysicsSettings2D, PhysicsSettings3D, RigidBody3D};
 use me_render::{Camera3D, CameraFollow2D, CameraStack2D, Light2D, LightMode2D, MeshRenderer, PointLight, ShadowCaster2D, SortingGroup};
 use me_script::model::ScriptComponents;
 use serde::{Deserialize, Serialize};
@@ -265,6 +265,10 @@ pub enum SceneOp {
     SetRigidBody3D { entity_bits: u64, body: Option<RigidBody3D> },
     /// Replace or remove the entity's authored 3D collider.
     SetCollider3D { entity_bits: u64, collider: Option<Collider3D> },
+    /// Replace or remove the optional geometry of the entity's 3D collider.
+    SetColliderGeometry3D { entity_bits: u64, geometry: Option<Box<ColliderGeometry3D>> },
+    /// Replace or remove the entity's authored 3D character controller.
+    SetCharacterController3D { entity_bits: u64, controller: Option<CharacterController3D> },
     /// Keep resolved values in transaction payloads for deterministic replay without file I/O.
     SetColliderMaterial3D { entity_bits: u64, material: Option<(String, me_physics::PhysicsMaterial3D)> },
     SetSceneLayer { entity_bits: u64, layer: u8 },
@@ -665,6 +669,7 @@ fn apply_single_op(
         SceneOp::SetCompositeCollider2D { entity_bits, value } => composite_2d_transaction::set_group(world, *entity_bits, *value),
         SceneOp::SetCompositeMembers2D { group_bits, members } => composite_2d_transaction::set_members(world, *group_bits, members),
         SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
+        | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. }
         | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => physics_3d_transaction::apply(world, op),
         SceneOp::SetScripts { entity_bits, before, after } => script_transaction::apply(world, *entity_bits, before, after),
         SceneOp::SpawnGltfModel { name, mesh, parent, triangle_count, translation, .. }

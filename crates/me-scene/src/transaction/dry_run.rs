@@ -327,6 +327,14 @@ impl TransactionLog {
                     });
                     if let Err(error) = result { errors.push(error.to_string()); }
                 }
+                SceneOp::SetPrefabField { entity_bits, field_key, .. } | SceneOp::RevertPrefabField { entity_bits, field_key }
+                | SceneOp::RevertPrefabComponent { entity_bits, component_key: field_key } if matches!(field_key.split('.').next(),
+                    Some("rigid_body_3d" | "collider_3d" | "collider_geometry_3d" | "character_controller_3d")) => {
+                    match physics_3d.check_prefab(world, op, *entity_bits, field_key) {
+                        Ok(changed) => mutations += usize::from(changed),
+                        Err(error) => errors.push(error.to_string()),
+                    }
+                }
                 SceneOp::SetPrefabField { entity_bits, field_key, value } if matches!(field_key.split('.').next(),
                     Some("one_way_platform_2d" | "light_2d" | "line_renderer_2d" | "particle_system_2d" | "rigid_body_2d" | "sprite_ik_2d" | "sprite_skin_2d" | "shared_sprite_skeleton_2d")) => {
                     let result = prefab_transaction::validate_command(world, op).and_then(|()| {
@@ -513,9 +521,12 @@ impl TransactionLog {
                     if let Err(err) = validate { errors.push(err.to_string()); }
                 }
                 SceneOp::SetPhysicsSettings3D(_) | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
+                | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. }
                 | SceneOp::SetSceneLayer { .. } | SceneOp::SetCollisionMasks3D { .. } => {
-                    mutations += 1;
-                    if let Err(err) = physics_3d.check(world, op) { errors.push(err.to_string()); }
+                    match physics_3d.check(world, op) {
+                        Ok(changed) => mutations += usize::from(changed),
+                        Err(err) => errors.push(err.to_string()),
+                    }
                 }
                 SceneOp::SetPhysicsSettings2D(settings) => {
                     mutations += 1;

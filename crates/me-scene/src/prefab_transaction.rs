@@ -222,16 +222,22 @@ pub(super) fn clear_keys(record: &mut EntityRecord, key: &str, component: bool) 
 
 fn revert_node(world: &mut World, bits: u64, key: &str, component: bool) -> Result<InverseOp, TxError> {
     assign_document_ids(world);
-    let (entity, node) = node(world, bits)?;
+    let (entity, _) = node(world, bits)?;
     let key = key.parse::<PrefabFieldId>()?;
-    let template = source(world, node).ok_or(TxError::PrefabSourceUnavailable(bits))?;
-    let upstream = template.entities.iter().find(|record| record.stable_id == node.source_entity_id).ok_or(TxError::PrefabSourceUnavailable(bits))?.clone();
-    let map = source_ids(world, node.instance_root);
     let before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
+    let after = staged_revert_node(world, bits, &key, component, &before)?;
+    change_record(world, entity, before, after)
+}
+
+pub(super) fn staged_revert_node(world: &World, bits: u64, key: &PrefabFieldId, component: bool, before: &EntityRecord) -> Result<EntityRecord, TxError> {
+    let (_, node) = node(world, bits)?;
+    let template = source(world, node).ok_or(TxError::PrefabSourceUnavailable(bits))?;
+    let upstream = template.entities.iter().find(|record| record.stable_id == node.source_entity_id).ok_or(TxError::PrefabSourceUnavailable(bits))?;
+    let map = source_ids(world, node.instance_root);
     let mut after = before.clone();
     if component && matches!(key.as_str(), "ui_canvas" | "canvas_scaler") && let (Some(local), Some(source)) = (before.ui_canvas, upstream.ui_canvas) {
         let scaler = if key.as_str() == "ui_canvas" {
-            copy_prefab_field(&mut after, &upstream, &map, &key)?;
+            copy_prefab_field(&mut after, upstream, &map, key)?;
             local
         } else { source };
         let canvas = after.ui_canvas.as_mut().ok_or(crate::prefab_diff::PrefabDiffError::ComponentMissing)?;
@@ -240,11 +246,11 @@ fn revert_node(world: &mut World, bits: u64, key: &str, component: bool) -> Resu
         canvas.match_width_or_height = scaler.match_width_or_height;
         canvas.scale_factor = scaler.scale_factor;
     } else {
-        copy_prefab_field(&mut after, &upstream, &map, &key)?;
+        copy_prefab_field(&mut after, upstream, &map, key)?;
     }
     if component && key.as_str() == "collider_3d" { after.collider_material_3d.clone_from(&upstream.collider_material_3d); }
     clear_keys(&mut after, key.as_str(), component);
-    change_record(world, entity, before, after)
+    Ok(after)
 }
 
 fn set_field(world: &mut World, bits: u64, key: &str, value: Option<&PrefabFieldValue>) -> Result<InverseOp, TxError> {
@@ -524,6 +530,7 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         | SceneOp::SetLight3D { entity_bits, .. }
         | SceneOp::SetPhysicsMaterial2D { entity_bits, .. }
         | SceneOp::EditJoint3D { entity_bits, .. } | SceneOp::SetRigidBody3D { entity_bits, .. } | SceneOp::SetCollider3D { entity_bits, .. }
+        | SceneOp::SetColliderGeometry3D { entity_bits, .. } | SceneOp::SetCharacterController3D { entity_bits, .. }
         | SceneOp::SetColliderMaterial3D { entity_bits, .. } | SceneOp::SetSceneLayer { entity_bits, .. }
         | SceneOp::SetSpotLight { entity_bits, .. } | SceneOp::SetVirtualCamera2D { entity_bits, .. } | SceneOp::RemoveCamera3D { entity_bits, .. } | SceneOp::SetCameraStack2D { entity_bits, .. } | SceneOp::SetCameraActive { entity_bits, .. }
         | SceneOp::SetLodGroup { entity_bits, .. } | SceneOp::RemoveLodGroup { entity_bits } | SceneOp::SetCompositeCollider2D { entity_bits, .. } => *entity_bits,
@@ -551,7 +558,8 @@ pub(super) fn capture_edit(world: &mut World, op: &SceneOp, spawned: &[Entity]) 
         return Ok(None);
     }
     if !matches!(op, SceneOp::SetVirtualCamera2D { .. } | SceneOp::SetCameraStack2D { .. } | SceneOp::SetLodGroup { .. } | SceneOp::RemoveLodGroup { .. } | SceneOp::SetCompositeCollider2D { .. } | SceneOp::SetNavMeshLink3D { .. } | SceneOp::SetNavMeshSurface3D { .. } | SceneOp::SetNavAgent3D { .. }
-        | SceneOp::SetPhysicsMaterial2D { .. } | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. } | SceneOp::SetSceneLayer { .. }) { assign_document_ids(world); }
+        | SceneOp::SetPhysicsMaterial2D { .. } | SceneOp::SetRigidBody3D { .. } | SceneOp::SetCollider3D { .. } | SceneOp::SetColliderMaterial3D { .. }
+        | SceneOp::SetColliderGeometry3D { .. } | SceneOp::SetCharacterController3D { .. } | SceneOp::SetSceneLayer { .. }) { assign_document_ids(world); }
     validate_edit_input(op)?;
     let mut before = capture_document_record(world, entity).ok_or(TxError::UnknownEntity(bits))?;
     if matches!(op, SceneOp::SetGridCellSize { .. })
