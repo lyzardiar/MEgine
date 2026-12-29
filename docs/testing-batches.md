@@ -2,6 +2,19 @@
 
 优先阅读[引擎交付结果](implemented-capabilities.md)。本页供复核测试范围、候选版本和未通过项使用。
 
+<a id="production"></a>
+
+## 2026-12-29　工程、编辑器与运行时
+
+任务 `hub_32826711`。本节证据路径相对 `tmp/docs-artifacts/hub_32826711/production/`。按影响范围执行，重叠用例不累加。
+
+| 批次与提交 | 验证和边界 | 本地证据 |
+| --- | --- | --- |
+| 1　`c9959e08..a677ab33`，Demo `2bf8a208..a53dc43` | TPS 补齐 695 份媒体侧车，保留 21 份原文件。重跑新增 0 份。严格校验 1 个场景、716 份侧车、18 个脚本，退出 0。CLI 7 项、Editor 96 项和 TPS 无头 3 帧通过。架构检查 28 个 crate，131 条软提示、0 个错误。 | `gate/b1-*.log`、`meta/tps-*.log`、`meta/tps-before.json` |
+| 1　macOS 调度 | [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52528515122) 共 5 个作业通过，1 个取消。合并后的 macOS 作业保留原有核心测试命令。macOS 15 等待 15 分钟后取消，未分配执行机，桌面与核心验证均未运行。 | `ci/engine-checks-a677ab33.json` |
+| 2　`a677ab33..d97f4fb0` | `me-cli` 的 `migrate_scenes::` 和 `project_checks::` 合计 15 项通过，覆盖 RON、二进制、侧车与恢复冲突。3D 物理事务与 Prefab 6 项通过，含先前错误类型断言不符的覆盖用例。精简 2D 场景编译通过。架构检查 28 个 crate，131 条软提示、0 个错误。 | `gate/b2-cli-scene-migration-tests.log`、`gate/b2-scene-physics-tests-retry.log`、`gate/b2-scene-physics2d-check.log`、`gate/b2-architecture.log` |
+| 2　`6b9be56a` 离屏对照 | Player 编译、CPU 计时 3 项通过。冻结 Release Player 和 TPS，RX 6800 XT、Vulkan、1600×900，预热后 16 次交叉对照，比较第 31 至 270 帧。每次实际提交 540 次，末次 fence 均完成，几何一致，跟踪零丢失。开戳时提前轮询的 CPU P95 为 13.327→12.593 ms，P99 为 19.319→22.958 ms，GPU 有效样本 946/960→910/960，完成吞吐 159.50→158.11 FPS。关戳时 P95 为 12.143→10.261 ms，P99 为 22.460→19.708 ms，完成吞吐 160.96→160.55 FPS。未启用默认轮询。此组未比对像素。 | `gate/b2-render-cpu-profile.log`、`perf/run-prepoll-abba.py`、`perf/prepoll-abba-01/{manifest,summary}.json` |
+
 <a id="engine-roadmap"></a>
 
 ## 2026-12-29　引擎与编辑器 P0–P2
@@ -19,7 +32,7 @@
 | Windows 编辑器界面 | 1440×900 离屏核对 TypeScript 源码、补全列表、Copilot 工具栏和 AI Chat 面板。Preferences 4 项通过，验证密钥掩码、会话内保存、切换端点清理和磁盘配置。私有桌面已取得当前编辑器工作区和 TPS 菜单的实窗画面，鼠标入局和 Code／Copilot 实窗操作未通过验证。未调用外部模型。 | `windows-live/summary.json`、`windows-ui/editor-code-copilot.png`、`gate/windows-ui-editor-capture-context.json`、`gate/windows-ui-editor-preferences.log` |
 | 脚本调试回放 | Code、脚本调试与 Agent 状态定向组 76 项通过。断点桥接 4 项通过。运行 `me-editor --nographics --verify-script-debugger <输出目录>`，真实 TCP 客户端与 QuickJS 完成 S1–S9、3 种暂停窗口宽度及无插桩 TS 回放。模块声明前保留预览，声明后断点从第 18 行移至第 19 行且 ID 相同。20 次 DAP 往返 P95 为 1.004 ms，编辑器停止用时 2.147 ms。 | `gate/editor-final-directed.log`、`gate/dap-editor-final-*`、`dap-editor-final/{latency-report,bridge-latency-report}.ron` |
 | 三维运行时与场景 | 导航 21 项、3D 脚本物理 5 项、渲染 30 项通过，场景导入 58 项通过、3 项忽略。覆盖 MSCENE96 读取、MSCENE97 往返、网格粒子、WGSL、KTX2 和 HDR。独立 3D 工程在 (0, 2, 0) 烘焙半径 10 的探针，两个 `.lighting` 文件入包后哈希一致，640×360 Player 运行 8 帧。 | `gate/batch2-nav-lib.log`、`gate/batch2-script-physics3d-all.log`、`gate/batch2-render-ktx2-directed.log`、`gate/batch2-scene-importer-mscene.log`、`gate/tps-solo-and-bake.json` |
-| Windows TPS | Editor 通过真实 CLI 构建，LAN Player 验证场景 ABI。修复项目底图被 glTF 材质分区覆盖，分区测试 3 项通过。重新打包 589 个网格、98 张贴图，ZIP 93,725,858 B，解压 1,431 个文件的哈希全部匹配。菜单 8 帧、个人局 60 帧均正常，1600×900 画面确认玩家关节和橙红色对手。`me-cli test` 8 帧通过 1 个场景。`validate` 退出 3，缺 695 份 `.meta`（模型 588、纹理 99、音频 8）。源文件均在。直接路径引用覆盖 585 个模型与全部 99 张纹理，另 3 个模型与 8 个音频未发现直接引用。子仓初始版本也无对应侧车，未重建 GUID。 | `gate/direct-editor-windows-build-button.log`、`gate/batch2-render-model-sections-final.log`、`gate/tps-final-acceptance.json`、`gate/tps-final-{menu,solo}.png`、`gate/tps-release-{test,validate}.log` |
+| Windows TPS | Editor 通过真实 CLI 构建，LAN Player 验证场景 ABI。修复项目底图被 glTF 材质分区覆盖，分区测试 3 项通过。重新打包 589 个网格、98 张贴图，ZIP 93,725,858 B，解压 1,431 个文件的哈希全部匹配。菜单 8 帧、个人局 60 帧均正常，1600×900 画面确认玩家关节和橙红色对手。`me-cli test` 8 帧通过 1 个场景。该版 `validate` 退出 3，缺 695 份 `.meta`（模型 588、纹理 99、音频 8）。源文件均在。直接路径引用覆盖 585 个模型与全部 99 张纹理，另 3 个模型与 8 个音频未发现直接引用。后续修复和复验见[工程批次 1](#production)。 | `gate/direct-editor-windows-build-button.log`、`gate/batch2-render-model-sections-final.log`、`gate/tps-final-acceptance.json`、`gate/tps-final-{menu,solo}.png`、`gate/tps-release-{test,validate}.log` |
 | TPS 本机双开 | 从同一 ZIP 分别解压房主和客户端。双方共 8 个检查点通过，菜单、房间与对局画面已核对。两端均显示 2/4 人，房主按 Enter 开始 1 分钟对局。大厅及开局保持同一对回环 TCP 连接，双方退出码均为 0。双开只测到开局。 | `lan-replay/run-o6ba9jfc/result.json` 和同目录截图 |
 | TPS 本机四开 | 同一包解压 4 份，四端各自确认 4/4 座位和 1 分钟规则。房主和 3 个客户端保持 3 对回环 TCP 连接，推进 3,600 个固定步后均完成结算，未开火，四人 0 杀 0 死并列第一。12 张大厅、开局和结算截图已核对。四端回到菜单后均退出 0，监听已释放。仅验证游戏内时间。 | `lan-four/run-qxb7oy0a/result.json` 和同目录截图、`gate/lan-four-final.log` |
 | TPS 四开计分 | 再用同一 ZIP 运行四个进程。客户端玩家 2 通过 F 键回放开火，四端均显示玩家 2 击杀 1、死亡 0，排名第 1。房主死亡 1 次，与另两人并列第 2。3,600 个固定步完成结算，从启动到结算实耗 44.35 秒。四端返回菜单、退出 0，回环监听和解压目录均已释放。 | `lan-scored/run-f7gdk49c/result.json`、`lan-scored/run-f7gdk49c/client1-results.png`、`gate/lan-scored-final.log` |
@@ -30,7 +43,7 @@
 | Web 音频 | 混音器 6 项、CLI 自动识别 1 项通过。Edge 159 调试目录包以 TypeScript 启动，保留脚本 GUID。两段 WAV 与一段 Ogg 均完成解码。Default、CombatFocus 和 PauseMenu 的左右声道均值依次为 0.25/0.32、0.50/0.10、0.00/0.10。脚本在 Awake 读取初始快照，Enable 可见写入。0.8 秒平滑过渡、静音和切换路由均通过，最终输出 0.25/0.20，三路音源均未重启。再按旧项目结构分别打包无脚本工程与平铺脚本工程，两个包各验证 3 个快照，均为 Ready。 | `gate/{audio-verify,mixer-flat}-edge-retry2.log`、`gate/batch2-mixer-scene.log`、`gate/batch2-mixer-cli-auto.log`、`gate/mixer-ts-*-retry.log`、`mixer-runtime-ts/edge/summary.json` |
 | 跨平台 CI | `3979a0bf` 的 [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52500613940) 7 个作业通过。Windows 核心库、脚本、手柄与对话框合计 555 项通过、2 项忽略。WASM 5 组编译通过。架构检查覆盖 28 个 crate，131 条警告，Windows 发布脚本 11 项通过。Ubuntu x64 和 macOS arm64 各通过 CLI 11 项和 Editor 4 项，Linux 另通过 HDR 测试。两端均完成新建、校验、无界面测试、Hub 登记、Editor 打开、导出并在项目外启动 Player，macOS 另通过 `Info.plist` 校验。`e431b352` 的 6 个作业通过，macOS 核心作业首次和重跑均在执行步骤前取消。 | `engine-ci-latest.json`、`engine-ci-hub.json` |
 | 跨平台复验 | `836611c5` 的 [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52512209751) 有 5 项通过。Linux 通过精简场景编译、CLI 11 项、Editor 与 DAP 4 项、HDR 1 项和包外启动。GitHub 报告 arm64 托管机容量不足，两个 macOS 作业和 [Safari](https://github.com/lyzardiar/MEgine/actions/runs/52512209860) 均在执行步骤前取消，两条工作流结果均为失败。 | `engine-ci-roadmap.json`、`webgpu-safari-ci.json`、`engine-ci-macos-capacity.json` |
-| 本轮代码版本 | `fbaf7c4a` 推送后已触发 [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52520186539) 和 [Android APK](https://github.com/lyzardiar/MEgine/actions/runs/52520186454)。12:26 UTC 采样时两项仍在运行，未计入通过数。 | `engine-ci-gles.json` |
+| 本轮代码版本 | `fbaf7c4a` 推送后已触发 [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52520186539) 和 [Android APK](https://github.com/lyzardiar/MEgine/actions/runs/52520186454)。Android APK 通过。Engine checks 中 macOS 核心作业被取消，整组未通过。 | `../production/ci/github-actions-evidence.json` |
 | 桌面复验 | `c67ca563` 的 [Engine checks](https://github.com/lyzardiar/MEgine/actions/runs/52515169534) 有 6 项通过。Linux 与 macOS 桌面均通过 CLI 11 项、Editor 与 DAP 4 项及包外 Player 启动。Linux 另通过精简场景和 HDR 检查。macOS 核心作业取消，工作流结果为失败。 | `engine-ci-intel.json` |
 | Safari | `c67ca563` 的 [Safari 检查](https://github.com/lyzardiar/MEgine/actions/runs/52515169548) 改用 macOS 26 Intel 托管机。macOS 26.7.3、Safari 27.2 的安全上下文与 `navigator.gpu` 可用，申请适配器返回 `NoWebGpuAdapter`。探测退出 2，工作流成功，构建和两次挂载步骤跳过，未验证渲染。 | `webgpu-safari-intel.json` |
 | Android | `26e32efc` 的 [arm64 Release CI](https://github.com/lyzardiar/MEgine/actions/runs/52490624924) 用临时密钥通过 v1/v2 验签、证书指纹与 16 KiB 对齐。缺少密钥时返回 4，已有 APK 和清单哈希不变。原生宿主 3D 物理 1 项和签名 4 项通过。 | `android-ci.json`、`gate/batch2-android-host-physics-retry2.log`、`gate/batch2-android-release-signing.log` |
