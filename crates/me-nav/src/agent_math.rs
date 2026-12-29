@@ -217,7 +217,8 @@ fn steer(rotation: Quat, displacement: Vec3, tangent: Vec3, max_turn: f32) -> Qu
     let current = (-forward.x).atan2(-forward.z);
     let target = (-direction.x).atan2(-direction.z);
     let wrapped = (target - current + PI).rem_euclid(TAU) - PI;
-    let delta = if wrapped == -PI { PI } else { wrapped };
+    // atan2 and wrapping can round the same half-turn to either side of ±π.
+    let delta = if PI - wrapped.abs() <= 4.0 * f32::EPSILON { PI } else { wrapped };
     Quat::from_rotation_y(current + delta.clamp(-max_turn, max_turn))
 }
 

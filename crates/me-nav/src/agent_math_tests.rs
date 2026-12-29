@@ -66,6 +66,14 @@ fn half_turn_uses_positive_yaw_and_zero_turn_speed_preserves_rotation() {
 }
 
 #[test]
+fn steering_breaks_only_half_turn_ties_toward_positive_yaw() {
+    for (x, sign) in [(0.0, 1.0), (-0.0, 1.0), (f32::EPSILON, 1.0), (0.0001, -1.0), (-0.0001, 1.0)] {
+        let rotation = steer(Quat::IDENTITY, Vec3::new(x, 0.0, 1.0), Vec3::ZERO, 0.1);
+        assert!(rotation.abs_diff_eq(Quat::from_rotation_y(sign * 0.1), 1e-6), "x={x}, rotation={rotation:?}");
+    }
+}
+
+#[test]
 fn patrol_arrives_at_stop_threshold_and_latches_pose() {
     let route = [
         Vec3::new(-4.0, 0.0, 0.0),
