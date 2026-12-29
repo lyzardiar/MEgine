@@ -450,8 +450,11 @@ impl Presentation {
     fn prepare_particles_3d(&mut self, app: &App) -> Result<ParticleDrawFrame3D, String> {
         let simulation = app.world.get_resource::<ParticleRuntime3D>().map(ParticleRuntime3D::simulation);
         let Some(simulation) = simulation.filter(|simulation| simulation.emitters().next().is_some()) else { return Ok(ParticleDrawFrame3D::default()); };
-        let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project)).as_mut().map_err(|error| error.clone())?;
-        ParticleDrawFrame3D::prepare(simulation, &mut self.renderer, assets, ParticleSpritePolicy::Player)
+        // Untextured emitters use the built-in white texture without scanning project assets.
+        ParticleDrawFrame3D::prepare_resolving(simulation, ParticleSpritePolicy::Player, |reference| {
+            let assets = self.assets.get_or_insert_with(|| SpriteAssets::open(&self.project)).as_mut().map_err(|error| error.clone())?;
+            assets.resolve(&mut self.renderer, reference).map(|sprite| sprite.texture)
+        })
     }
 
     fn replan_particle_screen(app: &mut App, frame: &ParticleDrawFrame3D) -> Option<Arc<CanvasScreenPresentation>> {

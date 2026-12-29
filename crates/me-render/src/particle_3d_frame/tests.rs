@@ -37,6 +37,24 @@ fn billboard_axes_follow_perspective_ortho_and_roll() {
 }
 
 #[test]
+fn untextured_emitters_skip_the_sprite_index_but_authored_sprites_must_resolve() {
+    use me_vfx::{EmitterInput3D, ParticleSystem3D};
+    let mut config = ParticleSystem3D { play_on_awake: false, ..Default::default() };
+    let mut simulation = ParticleSimulation3D::new(1.0 / 60.0).unwrap();
+    let mut calls = 0;
+    for path in ["", "missing.png"] {
+        config.sprite_path = path.into();
+        simulation.sync_inputs([EmitterInput3D { key: 1, hierarchy_order: 0, hierarchy_active: true, config: &config, world_transform: Mat4::IDENTITY }]);
+        let result = ParticleDrawFrame3D::prepare_resolving(&simulation, ParticleSpritePolicy::Player, |_| {
+            calls += 1;
+            Err("missing sprite".into())
+        });
+        assert_eq!(result.is_ok(), path.is_empty());
+        assert_eq!(calls, usize::from(!path.is_empty()));
+    }
+}
+
+#[test]
 fn stretch_and_flipbook_slices_reach_projected_quads() {
     use me_vfx::{EmitterInput3D, ParticleBurst, ParticleFlipbook2D, ParticleFlipbookFrame2D, ParticleFlipbookMode2D, ParticleModules3D, ParticleSystem3D};
     let config = ParticleSystem3D {
