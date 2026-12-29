@@ -138,6 +138,8 @@ pub struct CaptureOptions {
     pub trace_finish: Option<FinishTraceMode>,
     pub poll_before_urp_encode: bool,
     pub prewarm_visible_forward: bool,
+    /// For an already enabled first-frame worker, wait at the Forward node instead of graph compilation.
+    pub join_at_forward: bool,
 }
 
 struct Active {
@@ -241,6 +243,11 @@ pub(crate) fn wants_forward_prewarm() -> bool {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn join_at_forward() -> bool {
+    ACTIVE.with_borrow(|slot| slot.as_ref().is_some_and(|active| active.options.join_at_forward))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn record_forward_prewarm(creations: u32, compile_time: Duration, join_time: Duration) {
     ACTIVE.with_borrow_mut(|slot| {
         if let Some(active) = slot {
@@ -339,6 +346,18 @@ fn classify_finish_pass(label: Option<&str>) -> finish_trace::Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn forward_prewarm_options_are_local_to_the_capture() {
+        let options = CaptureOptions { prewarm_visible_forward: true, join_at_forward: true, ..Default::default() };
+        capture_with_options(options, || {
+            assert!(wants_forward_prewarm() && join_at_forward());
+            capture(|| assert!(!wants_forward_prewarm() && !join_at_forward()));
+            assert!(wants_forward_prewarm() && join_at_forward());
+        });
+        assert!(!wants_forward_prewarm() && !join_at_forward());
+    }
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]

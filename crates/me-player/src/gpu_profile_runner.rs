@@ -31,7 +31,9 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     let depth = options.gpu_profile_max_in_flight;
     let pre_poll = std::env::var_os("MENGINE_GPU_PROFILE_URP_PREPOLL").is_some_and(|value| value == "1");
     if pre_poll && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("URP pre-poll requires Vulkan".into()); }
-    let forward_prewarm = std::env::var_os("MENGINE_GPU_PROFILE_URP_PSO_PREWARM").is_some_and(|value| value == "1");
+    let prewarm = std::env::var_os("MENGINE_GPU_PROFILE_URP_PSO_PREWARM");
+    let join_at_forward = prewarm.as_deref().is_some_and(|value| value == "late");
+    let forward_prewarm = join_at_forward || prewarm.as_deref().is_some_and(|value| value == "1");
     if forward_prewarm && run.gpu.caps.backend != me_gpu::wgpu::Backend::Vulkan { return Err("Forward PSO prewarm requires Vulkan".into()); }
     let final_rgba_hash = std::env::var_os("MENGINE_GPU_PROFILE_FINAL_RGBA_HASH").is_some_and(|value| value == "1");
     let trace_finish = match std::env::var_os("MENGINE_GPU_PROFILE_FINISH_TRACE").as_deref().and_then(std::ffi::OsStr::to_str) {
@@ -44,7 +46,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
     let mut queue_trace = if trace_queue {
         Some(slot_diagnostics::QueueTrace::new(&run).ok_or("queue tracing needs a native wgpu device")?)
     } else { None };
-    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, trace_finish, poll_before_urp_encode: pre_poll, prewarm_visible_forward: forward_prewarm };
+    run.cpu_capture_options = render_cpu_profile::CaptureOptions { trace_urp_finish: trace_queue, trace_finish, poll_before_urp_encode: pre_poll, prewarm_visible_forward: forward_prewarm, join_at_forward };
     run.profile_render_cpu = trace_queue || trace_finish.is_some() || depth.is_some() || std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);

@@ -513,7 +513,7 @@ impl SceneRenderer {
         #[cfg(not(feature = "surface-shader"))]
         let surface_pipelines = Vec::new();
         #[cfg(not(target_arch = "wasm32"))]
-        let forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
+        let mut forward_prewarm = if prepare.is_active() && render_cpu_profile::wants_forward_prewarm()
             && !debug.as_ref().is_some_and(|capture| capture.captures_draw_events()) {
             crate::passes::ForwardPrewarm::start(&self.gpu, &pipelines, &packets, msaa_4x, scene.debug_mode)
         } else { None };
@@ -696,8 +696,15 @@ impl SceneRenderer {
             }),
             &shadow_access,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        let deferred = forward_prewarm.take_if(|_| render_cpu_profile::join_at_forward()).map(crate::passes::ForwardPrewarm::defer);
+        let forward_node = |node: ForwardPbrPassNode| -> Box<dyn me_gpu::RenderNode<_>> {
+            #[cfg(not(target_arch = "wasm32"))]
+            if let Some(worker) = &deferred { return Box::new(worker.wrap(node)); }
+            Box::new(node)
+        };
         graph.add_pass(
-            Box::new(ForwardPbrPassNode {
+            forward_node(ForwardPbrPassNode {
                 indirect: indirect.clone(),
                 surface_pipelines,
                 pipelines: Arc::clone(&pipelines),
@@ -829,6 +836,9 @@ impl SceneRenderer {
         begin_graph_submit(&mut debug, ENCODER_LABEL, &graph, &compiled);
         let allocations_before = encode.is_active().then(|| self.pool.probe_allocations());
         graph.execute_with_context(&compiled, &self.gpu, &mut self.pool, &mut encoder, &ext, &mut debug);
+        // A stopped or culled graph can skip Forward. Propagate worker errors before submitting.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(worker) = deferred { worker.join(); }
         if let Some(before) = allocations_before {
             render_cpu_profile::record_urp_transient_allocations(self.pool.probe_allocations() - before);
         }

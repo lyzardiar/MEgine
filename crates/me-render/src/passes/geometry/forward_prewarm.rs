@@ -1,7 +1,7 @@
-use super::{DrawPacket, ForwardMode, SharedPipelines};
+use super::{DrawPacket, ForwardMode, ForwardPbrPassNode, FrameDebug3d, PassContext, RenderNode, SharedPipelines};
 use crate::{DebugViewMode, render_cpu_profile};
 use me_gpu::GpuDevice;
-use std::{sync::Arc, thread::{Builder, JoinHandle}, time::{Duration, Instant}};
+use std::{sync::{Arc, Mutex}, thread::{Builder, JoinHandle}, time::{Duration, Instant}};
 
 type Variant = (ForwardMode, bool);
 
@@ -60,6 +60,8 @@ impl ForwardPrewarm {
         };
         render_cpu_profile::record_forward_prewarm(creations, compile_time, start.elapsed());
     }
+
+    pub(crate) fn defer(self) -> DeferredPrewarm { DeferredPrewarm(Arc::new(Mutex::new(Some(self)))) }
 }
 
 impl Drop for ForwardPrewarm {
@@ -68,10 +70,62 @@ impl Drop for ForwardPrewarm {
     }
 }
 
+#[derive(Clone)]
+pub(crate) struct DeferredPrewarm(Arc<Mutex<Option<ForwardPrewarm>>>);
+
+impl DeferredPrewarm {
+    pub(crate) fn join(&self) {
+        let worker = self.0.lock().unwrap().take();
+        if let Some(worker) = worker { worker.join(); }
+    }
+
+    pub(crate) fn wrap(&self, node: ForwardPbrPassNode) -> impl for<'a> RenderNode<Option<&'a mut dyn FrameDebug3d>> + 'static {
+        ForwardAfterPrewarm { node, prewarm: self.clone() }
+    }
+}
+
+struct ForwardAfterPrewarm {
+    node: ForwardPbrPassNode,
+    prewarm: DeferredPrewarm,
+}
+
+impl RenderNode<Option<&mut dyn FrameDebug3d>> for ForwardAfterPrewarm {
+    fn name(&self) -> &str { self.node.name() }
+
+    fn execute(&self, ctx: &mut PassContext<'_, '_>) {
+        self.prewarm.join();
+        self.node.execute(ctx);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use me_gpu::{MeshAllocation, resources::SkinMeshAllocation};
+
+    #[test]
+    fn deferred_forward_prewarm_joins_once_across_node_and_fallback() {
+        let worker = Builder::new().spawn(|| (3, Duration::from_millis(2))).unwrap();
+        let fallback = ForwardPrewarm(Some(worker)).defer();
+        let node = fallback.clone();
+        let (_, timings) = render_cpu_profile::capture(|| {
+            node.join();
+            fallback.join();
+        });
+        assert_eq!(timings.forward_prewarm_workers, 1);
+        assert_eq!(timings.forward_prewarm_creations, 3);
+        assert_eq!(timings.forward_prewarm_compile_time, Duration::from_millis(2));
+    }
+
+    #[test]
+    fn deferred_forward_prewarm_propagates_worker_panic() {
+        let worker = Builder::new().spawn(|| std::panic::panic_any("forward prewarm test panic")).unwrap();
+        let fallback = ForwardPrewarm(Some(worker)).defer();
+        let node = fallback.clone();
+        let panic = std::panic::catch_unwind(|| node.join()).unwrap_err();
+        assert_eq!(panic.downcast_ref::<&str>(), Some(&"forward prewarm test panic"));
+        fallback.join();
+    }
 
     #[test]
     fn selects_visible_builtin_forward_variants() {
