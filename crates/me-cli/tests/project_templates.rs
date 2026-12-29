@@ -1,6 +1,6 @@
 use me_asset::{AssetMeta, ImporterKind, SpriteFilterMode};
 use me_base::AssetGuid;
-use me_project::{PROJECT_FILE, Project, ProjectTemplate, Role, StagingDir};
+use me_project::{BUILD_ID, ENGINE_VERSION, PROJECT_FILE, Project, ProjectTemplate, Role, SCHEMA_VERSION, SceneAddress, StagingDir};
 use me_render::{CameraClearFlags, CameraProjection};
 use me_scene::{SCENE_SCHEMA_VERSION, SceneAsset, load_scene_bin, load_scene_ron};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -32,7 +32,7 @@ fn create(path: &Path, flags: &[&str]) -> Project {
     Project::open(path).unwrap()
 }
 
-fn assert_layout(project: &Path, dirs: &[&str], scripts: bool, textures: &[&str]) {
+fn layout(project: &Path) -> BTreeSet<String> {
     fn collect(root: &Path, dir: &Path, paths: &mut BTreeSet<String>) {
         for entry in fs::read_dir(dir).unwrap() {
             let entry = entry.unwrap();
@@ -48,14 +48,18 @@ fn assert_layout(project: &Path, dirs: &[&str], scripts: bool, textures: &[&str]
         }
     }
 
+    let mut actual = BTreeSet::new();
+    collect(project, project, &mut actual);
+    actual
+}
+
+fn assert_layout(project: &Path, dirs: &[&str], scripts: bool, textures: &[&str]) {
     let mut expected: BTreeSet<_> = ["assets/", "assets/scenes/"].into_iter().chain(dirs.iter().copied()).chain(COMMON_FILES).map(str::to_owned).collect();
     if scripts { expected.extend(["scripts/", "scripts/sdk/"].into_iter().chain(SCRIPT_FILES).map(str::to_owned)); }
     for texture in textures {
         expected.extend([format!("assets/textures/{texture}"), format!("assets/textures/{texture}.meta")]);
     }
-    let mut actual = BTreeSet::new();
-    collect(project, project, &mut actual);
-    assert_eq!(actual, expected);
+    assert_eq!(layout(project), expected);
 }
 
 fn assert_scene_guid(guid: AssetGuid) {
@@ -171,6 +175,85 @@ fn pixel_template_preserves_source_imports_and_rebinds_every_scene_sprite() {
         assert_eq!(serialized.schema_version, SCENE_SCHEMA_VERSION);
     }
     assert_eq!(guids.len(), 10);
+}
+
+#[test]
+fn cavern_lantern_embeds_the_original_sample_and_enables_only_main() {
+    const SAMPLE: &str = "assets/canvas-platformer-sample";
+    const MAIN: &str = "scenes/Main.mscene.ron";
+    const BENCHMARK: &str = "scenes/BenchmarkRun.mscene.ron";
+    const NOTICE: &str = "SAMPLE-NOTICE.txt";
+    let root = test_dir();
+    let folder = "萤石 样例";
+    let name = "灯火 工程";
+    let path = root.path().join(folder);
+    let new = |target: &str, name: &str| cli().current_dir(root.path()).arg("new").arg(target)
+        .args(["--template", "cavern-lantern", "--name", name]).output().unwrap();
+    let help = assert_exit(cli().arg("--help").output().unwrap(), 0);
+    assert!(String::from_utf8_lossy(&help.stdout).contains("--template 2d|pixel-2d|3d|empty|cavern-lantern"));
+    assert_exit(new(folder, name), 0);
+    let project = Project::open(&path).unwrap();
+    let manifest = &project.manifest;
+    assert_eq!(manifest.schema_version, SCHEMA_VERSION);
+    assert_eq!(manifest.name, name);
+    assert_eq!(manifest.template, Some(ProjectTemplate::CavernLantern));
+    assert_eq!(manifest.engine_version, ENGINE_VERSION);
+    assert_eq!(manifest.engine_build.as_deref(), Some(BUILD_ID));
+    assert!(manifest.script_entry.is_empty());
+    assert!(project.script_warning().is_none());
+
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..").join(SAMPLE);
+    let mut expected: BTreeSet<_> = ["assets/".to_owned(), format!("{SAMPLE}/"), PROJECT_FILE.into(), NOTICE.into()].into();
+    for dir in ["Animations", "Atlases", "Scripts", "Textures", "Tiles", "scenes"] { expected.insert(format!("{SAMPLE}/{dir}/")); }
+    for asset in [
+        "Animations/Hero.controller.ron", "Animations/Hero_Idle.anim2d.ron", "Animations/Hero_Jump.anim2d.ron",
+        "Animations/Hero_Run.anim2d.ron", "Animations/Portal_Spin.anim2d.ron", "Atlases/Platformer.spriteatlas.ron",
+        "Scripts/PlayerController.js", "Scripts/StageManager.js", "Scripts/UiPanels.js", "Textures/CavernTiles.png",
+        "Textures/HeroSheet.png", "Textures/PropsAndUi.png", "Tiles/BackBrick.tile.ron", "Tiles/CavernStone.ruletile.ron", MAIN, BENCHMARK,
+    ] {
+        for file in [asset.to_owned(), format!("{asset}.meta")] {
+            let relative = format!("{SAMPLE}/{file}");
+            assert_eq!(fs::read(path.join(&relative)).unwrap(), fs::read(source.join(&file)).unwrap(), "{relative}");
+            assert!(expected.insert(relative));
+        }
+    }
+    assert_eq!(layout(&path), expected);
+
+    let [main, benchmark] = manifest.scenes.as_deref().unwrap() else { panic!("expected two sample scenes"); };
+    assert_eq!(manifest.startup_scene, main.path);
+    for (entry, relative, enabled) in [(main, MAIN, true), (benchmark, BENCHMARK, false)] {
+        assert_eq!(entry.path, format!("{SAMPLE}/{relative}"));
+        assert_eq!(entry.enabled, enabled);
+        let original = AssetMeta::read(&source.join(relative), &entry.path, ImporterKind::Scene).unwrap();
+        assert_eq!(entry.guid, original.guid);
+        let location = project.scene(Some(Path::new(&entry.path)), Role::Editor, true).unwrap();
+        let scene = me_scene_importer::load_scene_ron(&location.absolute).unwrap();
+        assert_eq!(scene.name, "Cavern Lantern");
+        assert!(scene.entities.iter().any(|entity| entity.name == "MainCamera2D"));
+    }
+    assert_eq!(project.scene(None, Role::Editor, true).unwrap().relative, Path::new(&main.path));
+    let list = project.scene_list().unwrap();
+    assert!(list.warnings.is_empty() && list.issues.is_empty());
+    assert_eq!(list.catalog.startup().unwrap().guid, main.guid);
+    assert_eq!(list.catalog.enabled().len(), 1);
+    assert_eq!(list.catalog.resolve(&SceneAddress::Guid(benchmark.guid)).unwrap_err().code, "SceneDisabled");
+
+    let notice = fs::read_to_string(path.join(NOTICE)).unwrap();
+    for text in [SAMPLE, "generate_scenes.py", "Textures/generate_sheets.py", "Cargo.toml", "MIT", "Infuse Lantern"] {
+        assert!(notice.contains(text), "{text}");
+    }
+    let manifest_bytes = fs::read(path.join(PROJECT_FILE)).unwrap();
+    let conflict = assert_exit(new(folder, "different name"), 3);
+    assert!(String::from_utf8_lossy(&conflict.stderr).contains("DestinationExists"));
+    assert_eq!(fs::read(path.join(PROJECT_FILE)).unwrap(), manifest_bytes);
+    assert_exit(new("missing/child", name), 3);
+    #[cfg(windows)]
+    {
+        let failure = assert_exit(new(&"x".repeat(300), name), 3);
+        assert!(String::from_utf8_lossy(&failure.stderr).contains("PublishFailed"));
+    }
+    assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
+    assert_eq!(layout(&path), expected);
 }
 
 #[test]

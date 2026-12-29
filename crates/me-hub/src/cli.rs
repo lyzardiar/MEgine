@@ -18,7 +18,7 @@ me-hub [--state-dir DIR] engine releases | engine preview TAG | engine install T
 me-hub [--state-dir DIR] engine import PACKAGE [--phase-control DIR [--pause-at Extracting|Verified|Renamed|Registered]]
 me-hub [--state-dir DIR] engine recover
 me-hub [--state-dir DIR] project list | scan DIR | add DIR-OR-MANIFEST | relocate OLD NEW
-me-hub [--state-dir DIR] project new DIR --template 2d|pixel-2d|3d|empty --name NAME --engine DIR
+me-hub [--state-dir DIR] project new DIR --template 2d|pixel-2d|3d|empty|cavern-lantern --name NAME --engine DIR
 me-hub [--state-dir DIR] project open DIR --target editor|player [--engine DIR] [--scene RELATIVE] [--headless]
 me-hub [--state-dir DIR] project cache-inspect DIR
 me-hub [--state-dir DIR] project cache-clean DIR [--clear-readonly]

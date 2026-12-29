@@ -857,7 +857,7 @@ fn prepare_player_startup_profiled(options: &Options, reporter: &mut StartupRepo
     let mut canvas_project = false;
     let (scene, script_entry, runtime) = if cooked_report.is_some() || reporter.requested() || !matches!(manifest, Err(err) if err.kind() == std::io::ErrorKind::NotFound) {
         let project = Project::open(&project)?;
-        canvas_project = project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D);
+        canvas_project = project.manifest.template.is_some_and(me_project::ProjectTemplate::is_canvas);
         let built = me_project::RuntimeSceneCatalog::from_build(&project)?;
         let bundled = if options.scene.is_none() { built.as_ref().map(|catalog| catalog.startup().map(|entry| Path::new(entry.load_path()))).transpose()? } else { None };
         let selected = options.scene.as_deref().or(bundled);

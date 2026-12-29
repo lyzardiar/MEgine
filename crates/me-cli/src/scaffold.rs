@@ -1,5 +1,7 @@
 //! Self-contained project templates published to a new directory.
 
+mod cavern_lantern;
+
 use crate::build_cmd::{basic_scene, write_starter_scripts};
 use me_app::{App, CorePlugin};
 use me_asset::{AssetMeta, ImporterKind};
@@ -13,6 +15,7 @@ use std::{collections::HashMap, ffi::OsString, fs, path::{Path, PathBuf}};
 
 const STARTUP: &str = "assets/scenes/Main.mscene.ron";
 const SCRIPT: &str = "scripts/main.js";
+pub(crate) const SAMPLE_NOTICE: &str = "SAMPLE-NOTICE.txt";
 
 pub fn run(args: &[OsString]) -> Result<PathBuf> {
     let arg_error = |message: &str| ProjectError::new("InvalidArgument", message);
@@ -28,7 +31,7 @@ pub fn run(args: &[OsString]) -> Result<PathBuf> {
                 name = Some(value);
             }
             Some("--template") if template.is_none() => template = Some(ProjectTemplate::parse(value)?),
-            _ => return Err(arg_error("expected --name NAME or --template 2d|pixel-2d|3d|empty")),
+            _ => return Err(arg_error("expected --name NAME or --template 2d|pixel-2d|3d|empty|cavern-lantern")),
         }
     }
     let path = Path::new(dir);
@@ -52,12 +55,14 @@ pub fn run(args: &[OsString]) -> Result<PathBuf> {
 type ScaffoldResult<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
 fn generate(dir: &Path, name: &str, template: ProjectTemplate) -> ScaffoldResult<()> {
-    let script_entry = if template == ProjectTemplate::Empty { "" } else { SCRIPT };
-    fs::create_dir_all(dir.join("assets/scenes"))?;
+    let script_entry = if matches!(template, ProjectTemplate::Empty | ProjectTemplate::CavernLantern) { "" } else { SCRIPT };
     let mut manifest = ProjectManifest {
         schema_version: SCHEMA_VERSION, name: name.into(), engine_version: ENGINE_VERSION.into(), engine_build: Some(BUILD_ID.into()),
         template: Some(template), startup_scene: STARTUP.into(), script_entry: script_entry.into(), scenes: None,
     };
+    if template == ProjectTemplate::CavernLantern { return cavern_lantern::generate(dir, manifest); }
+
+    fs::create_dir_all(dir.join("assets/scenes"))?;
     let seed = unique_id()?;
     let mut app = App::new();
     if !script_entry.is_empty() {
@@ -73,6 +78,7 @@ fn generate(dir: &Path, name: &str, template: ProjectTemplate) -> ScaffoldResult
         ProjectTemplate::Pixel2D => sprite_scene(dir, &scene_path, &seed, name, &PIXEL_2D)?,
         ProjectTemplate::Basic3D => basic_scene(&mut app, format!("{name} Main")),
         ProjectTemplate::Empty => empty_scene(&mut app, format!("{name} Main")),
+        ProjectTemplate::CavernLantern => unreachable!("sample uses its embedded scenes"),
     };
     save_scene_ron(&scene_path, &scene)?;
     let meta = if template == ProjectTemplate::Pixel2D {

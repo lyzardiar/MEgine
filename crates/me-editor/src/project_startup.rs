@@ -136,7 +136,7 @@ pub(crate) fn native_editor_state(project: Option<Project>) -> EditorState {
 }
 
 fn editor_state_with(project: Option<Project>, windowed: bool) -> EditorState {
-    let canvas = project.as_ref().is_some_and(|project| project.manifest.template == Some(me_project::ProjectTemplate::Canvas2D));
+    let canvas = project.as_ref().and_then(|project| project.manifest.template).is_some_and(me_project::ProjectTemplate::is_canvas);
     let mut state = EditorState::for_startup(project.map(|project| (project.root, project.assets)), windowed);
     state.canvas_project = canvas;
     state

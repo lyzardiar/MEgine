@@ -10,15 +10,21 @@ pub enum ProjectTemplate {
     Pixel2D,
     Basic3D,
     Empty,
+    CavernLantern,
 }
 
 impl ProjectTemplate {
+    pub fn is_canvas(self) -> bool {
+        matches!(self, Self::Canvas2D | Self::CavernLantern)
+    }
+
     pub fn flag(self) -> &'static str {
         match self {
             Self::Canvas2D => "2d",
             Self::Pixel2D => "pixel-2d",
             Self::Basic3D => "3d",
             Self::Empty => "empty",
+            Self::CavernLantern => "cavern-lantern",
         }
     }
 
@@ -28,6 +34,7 @@ impl ProjectTemplate {
             Self::Pixel2D => "Pixel 2D",
             Self::Basic3D => "Basic 3D",
             Self::Empty => "Empty",
+            Self::CavernLantern => "Cavern Lantern",
         }
     }
 
@@ -37,7 +44,8 @@ impl ProjectTemplate {
             "pixel-2d" => Ok(Self::Pixel2D),
             "3d" => Ok(Self::Basic3D),
             "empty" => Ok(Self::Empty),
-            _ => Err(ProjectError::new("InvalidArgument", format!("expected 2d, pixel-2d, 3d or empty, got {value:?}"))),
+            "cavern-lantern" => Ok(Self::CavernLantern),
+            _ => Err(ProjectError::new("InvalidArgument", format!("expected 2d, pixel-2d, 3d, empty or cavern-lantern, got {value:?}"))),
         }
     }
 }
@@ -50,6 +58,7 @@ pub fn deserialize_template_opt<'de, D: serde::Deserializer<'de>>(deserializer: 
         Pixel2D,
         Basic3D,
         Empty,
+        CavernLantern,
         #[serde(other)]
         Unknown,
     }
@@ -59,6 +68,7 @@ pub fn deserialize_template_opt<'de, D: serde::Deserializer<'de>>(deserializer: 
         Some(Template::Pixel2D) => Some(ProjectTemplate::Pixel2D),
         Some(Template::Basic3D) => Some(ProjectTemplate::Basic3D),
         Some(Template::Empty) => Some(ProjectTemplate::Empty),
+        Some(Template::CavernLantern) => Some(ProjectTemplate::CavernLantern),
         Some(Template::Unknown) | None => None,
     })
 }

@@ -45,7 +45,7 @@ use std::path::PathBuf;
 fn print_usage() {
     println!("MEngine v2 CLI (me-cli)");
     println!("Usage:");
-    println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty] [--name NAME]");
+    println!("  me-cli new <dir> [--template 2d|pixel-2d|3d|empty|cavern-lantern] [--name NAME]");
     println!("  {}", packages::USAGE);
     for usage in project_checks::USAGE { println!("  {usage}"); }
     println!("  {}", bake_lighting::USAGE);

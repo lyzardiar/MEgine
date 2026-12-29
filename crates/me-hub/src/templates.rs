@@ -22,6 +22,7 @@ pub fn badge(template: Option<ProjectTemplate>) -> (&'static str, Color) {
         Some(Pixel2D) => ("PX", MINT),
         Some(Basic3D) => ("3D", PURPLE),
         Some(Empty) => ("EMP", SLATE),
+        Some(ProjectTemplate::CavernLantern) => ("2D", MINT),
         None => ("PRJ", MUTED),
     }
 }

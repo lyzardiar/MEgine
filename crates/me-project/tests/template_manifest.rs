@@ -22,12 +22,14 @@ fn cli_template_flags_are_exact() {
         (ProjectTemplate::Pixel2D, "pixel-2d", "Pixel 2D"),
         (ProjectTemplate::Basic3D, "3d", "Basic 3D"),
         (ProjectTemplate::Empty, "empty", "Empty"),
+        (ProjectTemplate::CavernLantern, "cavern-lantern", "Cavern Lantern"),
     ] {
         assert_eq!(template.flag(), flag);
         assert_eq!(template.display_name(), label);
         assert_eq!(ProjectTemplate::parse(flag).unwrap(), template);
+        assert_eq!(template.is_canvas(), matches!(flag, "2d" | "cavern-lantern"));
     }
-    for flag in ["", "2D", "3D", "pixel2d", "Pixel-2D", " empty", "empty ", "future-vr"] {
+    for flag in ["", "2D", "3D", "pixel2d", "Pixel-2D", " empty", "empty ", "cavern_lantern", "Cavern-Lantern", "future-vr"] {
         assert_eq!(ProjectTemplate::parse(flag).unwrap_err().code, "InvalidArgument");
     }
 }
@@ -48,6 +50,7 @@ fn manifest_accepts_legacy_and_future_unit_templates_without_rewriting() {
         ("Some(Pixel2D)", Some(ProjectTemplate::Pixel2D)),
         ("Some(Basic3D)", Some(ProjectTemplate::Basic3D)),
         ("Some(Empty)", Some(ProjectTemplate::Empty)),
+        ("Some(CavernLantern)", Some(ProjectTemplate::CavernLantern)),
         ("Some(FutureVr)", None),
     ] {
         let input = format!("{}, template: {field})", LEGACY.trim_end_matches(')'));

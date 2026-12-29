@@ -150,13 +150,28 @@ pub(crate) fn scaffold_error(exit: Option<i32>, message: &str, path: &Path, temp
     let detail = detail.trim();
     let template_argument = detail.starts_with("expected 2d or 3d,")
         || detail.starts_with("expected 2d|3d,")
+        || (template == ProjectTemplate::CavernLantern && detail == "expected 2d, pixel-2d, 3d or empty, got \"cavern-lantern\"")
         || detail.starts_with("--template ")
         || (["unknown template", "invalid template", "unknown project template", "invalid project template"].iter()
             .any(|prefix| detail.starts_with(prefix)) && detail.contains(template.flag()));
-    if exit == Some(2) && code == "InvalidArgument" && matches!(template, ProjectTemplate::Pixel2D | ProjectTemplate::Empty) && template_argument {
+    if exit == Some(2) && code == "InvalidArgument" && matches!(template, ProjectTemplate::Pixel2D | ProjectTemplate::Empty | ProjectTemplate::CavernLantern) && template_argument {
         return ProjectError::new("UnsupportedTemplate", format!("The selected engine build does not support the {} template.\nSelect a newer engine or choose Canvas 2D or Basic 3D.", template.display_name()));
     }
     ProjectError::at(code, path, detail)
+}
+
+#[test]
+fn cavern_lantern_reports_old_cli_template_rejections_only() {
+    let parse = |exit, message| scaffold_error(Some(exit), message, Path::new("sample"), ProjectTemplate::CavernLantern);
+    let previous = r#"InvalidArgument: expected 2d, pixel-2d, 3d or empty, got "cavern-lantern""#;
+    for message in [previous, r#"InvalidArgument: expected 2d or 3d, got "cavern-lantern""#] {
+        let error = parse(2, message);
+        assert_eq!(error.code, "UnsupportedTemplate");
+        assert!(error.to_string().contains("Cavern Lantern"));
+    }
+    assert_eq!(parse(3, previous).code, "InvalidArgument");
+    assert_eq!(parse(2, "InvalidArgument: project name must be nonempty").code, "InvalidArgument");
+    assert_eq!(parse(2, r#"InvalidArgument: expected 2d, pixel-2d, 3d or empty, got "other""#).code, "InvalidArgument");
 }
 
 pub fn hide_console(command: &mut Command) {
