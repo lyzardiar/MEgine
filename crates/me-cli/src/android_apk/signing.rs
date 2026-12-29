@@ -41,7 +41,8 @@ impl ReleaseSigning {
     }
 
     fn configure(&self, sign: &mut Command) {
-        sign.arg(to_display_path(&self.keystore)).arg("--ks-key-alias").arg(&self.alias)
+        // The APK inventory requires META-INF/CERT.* regardless of the keystore alias.
+        sign.arg(to_display_path(&self.keystore)).arg("--ks-key-alias").arg(&self.alias).args(["--v1-signer-name", "CERT"])
             .arg("--ks-pass").arg(format!("env:{RELEASE_STORE_PASSWORD}"))
             .arg("--key-pass").arg(format!("env:{RELEASE_KEY_PASSWORD}"))
             .env(RELEASE_STORE_PASSWORD, &self.store_password).env(RELEASE_KEY_PASSWORD, &self.key_password);
@@ -167,7 +168,7 @@ mod tests {
         }
         signing.configure(&mut signer);
         let args = signer.get_args().map(|arg| arg.to_string_lossy()).collect::<Vec<_>>();
-        assert_eq!(args[1..], ["--ks-key-alias", "fixture alias", "--ks-pass", "env:ME_ANDROID_RELEASE_STORE_PASSWORD",
+        assert_eq!(args[1..], ["--ks-key-alias", "fixture alias", "--v1-signer-name", "CERT", "--ks-pass", "env:ME_ANDROID_RELEASE_STORE_PASSWORD",
             "--key-pass", "env:ME_ANDROID_RELEASE_KEY_PASSWORD"]);
         let passwords = signer.get_envs().filter(|(_, value)| value.is_some()).collect::<Vec<_>>();
         assert_eq!(passwords.len(), 2);

@@ -129,6 +129,8 @@ jobs:
           grep -Fix "Signer #1 certificate SHA-256 digest: $expected_cert" "$work/signature.txt"
           unzip -Z1 "$apk" > "$work/apk-entries.txt"
           grep -Fx 'lib/arm64-v8a/libme_android_player.so' "$work/apk-entries.txt"
+          grep -Fx 'META-INF/CERT.SF' "$work/apk-entries.txt"
+          grep -Fx 'META-INF/CERT.RSA' "$work/apk-entries.txt"
           "$build_tools/aapt2" dump badging "$apk" > "$work/badging.txt"
           grep -F "package: name='$package_id'" "$work/badging.txt"
           if grep -Fq 'application-debuggable' "$work/badging.txt"; then exit 1; fi
