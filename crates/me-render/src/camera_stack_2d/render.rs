@@ -1,6 +1,7 @@
 use super::{CameraStackColor2D, CameraStackDepth2D, CameraStackMode2D, CameraStackPlan2D, CameraStackTarget2D, ScreenCameraCandidate2D};
 use crate::frame_2d::{CanvasPaint, camera_clear_color};
 use crate::pbr_pipeline::frame_debug_3d::FrameDebug3d;
+use crate::render_cpu_profile::{self, Phase};
 use crate::{CameraStackDebugPhase2D, CameraStackDebugScope2D, CanvasDraw, ExtractedScene, Frame2dStats, FrameTarget, Lighting2DPreview, SceneRenderer};
 use me_base::Mat4;
 use me_ecs::Entity;
@@ -90,6 +91,7 @@ impl SceneRenderer {
     }
 
     pub(crate) fn render_camera_stack_2d_inner(&mut self, input: CameraStackDrawInput2D<'_>, target: FrameTarget<'_>, mut debug: Option<&mut dyn FrameDebug3d>, lod: Option<&crate::LodViewPlan>) -> Result<CameraStackFrameStats2D, CameraStackRenderError2D> {
+        let _composition = Phase::Composition.enter();
         let CameraStackDrawInput2D { plan, scene, entity_layers, canvas } = input;
         if plan.target().size != target.size || plan.target().has_depth != target.depth.is_some() { return Err(CameraStackRenderError2D::TargetChanged); }
         input.validate_canvas()?;
@@ -182,7 +184,7 @@ impl SceneRenderer {
                 let _ = color;
             }
             if let Some(trace) = &mut debug { trace.end_submit(&mut encoder); }
-            me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
+            render_cpu_profile::submit(&gpu.queue, encoder);
         }
         Ok(stats)
     }
@@ -198,7 +200,7 @@ impl SceneRenderer {
         if let Some(trace) = debug { trace.begin_submit(label); }
         let (draws, effects) = self.frame_2d.paint_canvas(gpu, &mut encoder, target, CanvasPaint::Ordered(canvas), debug);
         if let Some(trace) = debug { trace.end_submit(&mut encoder); }
-        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
+        render_cpu_profile::submit(&gpu.queue, encoder);
         CameraStackCanvasStats2D { draws, effects }
     }
 }

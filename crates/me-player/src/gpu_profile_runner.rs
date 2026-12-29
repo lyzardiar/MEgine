@@ -9,6 +9,7 @@ use benchmark::{Samples, Traffic};
 use me_app::App;
 use me_gpu::{GpuDevice, GpuDeviceConfig, OffscreenCaptureTarget};
 use me_render::{FrameTarget, gpu_profiler::{FrameGpuState, GpuDropReason, LiveGpuProfiler, LiveGpuTimingMode, TargetViewport}};
+use me_render::render_cpu_profile::{self, Phase};
 use serde_json::json;
 use std::{collections::VecDeque, path::Path, sync::Arc, time::{Duration, Instant}};
 
@@ -27,6 +28,7 @@ pub(crate) fn run(app: App, project: &Path, scene: Option<&Path>, legacy: Option
         return run_benchmark(&mut modes, path);
     }
     let mut run = Run::new(app, device(options.no_gpu_timestamps)?, project, legacy, script, size, true)?;
+    run.profile_render_cpu = std::env::var_os("MENGINE_PROFILE_RENDER_CPU").is_some_and(|value| value == "1");
     let limit = me_render::gpu_profiler::GPU_PROFILER_HISTORY;
     let mut cpu_frames = VecDeque::with_capacity(limit);
     let mut sync_wait = Duration::ZERO;
@@ -80,6 +82,7 @@ struct Run {
     gpu: Arc<GpuDevice>,
     profiler: LiveGpuProfiler,
     frame_no: u64,
+    profile_render_cpu: bool,
 }
 
 impl Run {
@@ -95,7 +98,7 @@ impl Run {
         let mut profiler = LiveGpuProfiler::new();
         profiler.set_recording(live);
         profiler.set_measure_cpu_overhead(live);
-        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0 })
+        Ok(Self { app, canvas, presentation, target, gpu, profiler, frame_no: 0, profile_render_cpu: false })
     }
 
     fn frame(&mut self) -> Result<CpuSample, String> {
@@ -104,19 +107,30 @@ impl Run {
         self.frame_no += 1;
         let submit = Instant::now();
         let target = FrameTarget { color: &self.target.view, depth: None, size: self.canvas.target_size(), format: self.target.format };
-        let stats = match self.profiler.begin_prepared_draw(&self.gpu, self.frame_no, GENERATION, TargetViewport::Player) {
-            Some(mut sink) => {
-                let stats = self.presentation.render_profiled(&mut self.app, &self.gpu, target, &mut sink)?;
-                sink.finish(&self.gpu);
-                stats
+        let render = || {
+            let gpu = &self.gpu;
+            let frame_no = self.frame_no;
+            let profiler = &mut self.profiler;
+            match Phase::ProfilerBegin.measure(move || profiler.begin_prepared_draw(gpu, frame_no, GENERATION, TargetViewport::Player)) {
+                Some(mut sink) => {
+                    let stats = self.presentation.render_profiled(&mut self.app, gpu, target, &mut sink)?;
+                    Phase::ProfilerFinish.measure(|| sink.finish(gpu));
+                    Ok(stats)
+                }
+                None => self.presentation.render_with_stats(&mut self.app, gpu, target),
             }
-            None => self.presentation.render_with_stats(&mut self.app, &self.gpu, target)?,
+        };
+        let (stats, render_cpu) = if self.profile_render_cpu {
+            let (stats, timing) = render_cpu_profile::capture(render);
+            (stats?, Some(timing))
+        } else {
+            (render()?, None)
         };
         let render_submit = submit.elapsed();
         if self.profiler.is_recording() && self.profiler.has_gpu_pool() {
             std::hint::black_box(self.profiler.measure_window_stats(None));
         }
-        Ok(CpuSample { frame: start.elapsed(), render_submit, direct_us: self.profiler.cpu_overhead_us(), geometry: stats.geometry })
+        Ok(CpuSample { frame: start.elapsed(), render_submit, render_cpu, direct_us: self.profiler.cpu_overhead_us(), geometry: stats.geometry })
     }
 
     fn drain(&mut self) {
@@ -139,6 +153,7 @@ impl Drop for Run {
 struct CpuSample {
     frame: Duration,
     render_submit: Duration,
+    render_cpu: Option<render_cpu_profile::Timings>,
     direct_us: Option<f64>,
     geometry: Option<me_render::GeometryFrameStats>,
 }

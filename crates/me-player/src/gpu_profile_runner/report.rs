@@ -92,7 +92,7 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             Some(FrameGpuState::NotSampled(reason)) => ("NotSampled", Some(format!("{reason:?}"))),
             None => ("Unavailable", Some(timing_name(profiler).to_owned())),
         };
-        json!({ "frame_no": frame_no, "target": "Player", "session_epoch": row.map(|row| row.identity.session_epoch),
+        let mut frame = json!({ "frame_no": frame_no, "target": "Player", "session_epoch": row.map(|row| row.identity.session_epoch),
             "device_generation": row.map(|row| row.identity.device_generation), "cpu_frame_ms": micros(sample.frame) / 1000.0,
             "cpu_render_submit_ms": micros(sample.render_submit) / 1000.0, "profiler_cpu_overhead_us": sample.direct_us,
             "geometry": sample.geometry.map(|g| json!({
@@ -107,7 +107,14 @@ pub(super) fn continuous(run: &Run, cpu: &VecDeque<(u64, CpuSample)>) -> Value {
             "gpu_pass_sum_ms": gpu.and_then(|r| r.gpu_pass_sum_ms), "gpu_envelope_span_ms": gpu.and_then(|r| r.gpu_envelope_span_ms),
             "gpu_bubble_ms": gpu.and_then(|r| r.gpu_bubble_ms), "truncated_passes": gpu.map(|r| r.truncated_passes),
             "culled_graph_passes": row.map(|r| r.culled_passes),
-            "culled_graph_nodes": row.map(|r| r.culled_nodes.iter().map(|name| name.as_str()).collect::<Vec<_>>()), "passes": passes })
+            "culled_graph_nodes": row.map(|r| r.culled_nodes.iter().map(|name| name.as_str()).collect::<Vec<_>>()), "passes": passes });
+        if let Some(timings) = sample.render_cpu {
+            let mut phases: serde_json::Map<String, Value> = timings.phases()
+                .map(|(name, time)| (name.to_owned(), json!(time.as_secs_f64() * 1000.0))).collect();
+            phases.insert("render_submissions".into(), json!(timings.render_submissions));
+            frame["cpu_render_phases"] = Value::Object(phases);
+        }
+        frame
     }).collect();
     let window = profiler.window_stats(None);
     json!({

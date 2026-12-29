@@ -6,6 +6,7 @@ use me_render::{CanvasDraw, ExtractedScene, FrameTarget, SceneRenderer, SpriteRe
 use me_render::particle_2d_assets::ParticleSpritePolicy;
 use me_render::particle_2d_frame::{ExtractedParticles2D, ParticleDrawFrame2D};
 use me_render::particle_3d_frame::ParticleDrawFrame3D;
+use me_render::render_cpu_profile::Phase;
 use me_render::sprite_assets::{LoadedSprite, SpriteAssets, SpriteAtlasBinding, SpriteMaskAssets, SpriteReference};
 use me_render::sprite_shape_2d::SpriteShape2D;
 use me_render::sprite_assets::scene_warmup::StagedSpriteScene;
@@ -553,7 +554,7 @@ impl Presentation {
     pub(crate) fn render_profiled(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>,
         sink: &mut me_render::gpu_profiler::LiveGpuTimingSink<'_>,
     ) -> Result<me_render::Frame2dStats, String> {
-        self.prepare_frame(app, gpu)?;
+        Phase::PresentationPrepare.measure(|| self.prepare_frame(app, gpu))?;
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         if let Some(screen) = &self.screen {
             let scene = app.world.resource::<ExtractedScene>();
@@ -568,7 +569,7 @@ impl Presentation {
     }
 
     pub fn render_with_stats(&mut self, app: &mut App, gpu: &GpuDevice, target: FrameTarget<'_>) -> Result<me_render::Frame2dStats, String> {
-        self.prepare_frame(app, gpu)?;
+        Phase::PresentationPrepare.measure(|| self.prepare_frame(app, gpu))?;
         let scene = app.world.resource::<ExtractedScene>();
         let canvas = CanvasDraw { primitives: &self.primitives, glyph_atlas: Some(&self.text) };
         if let Some(screen) = &self.screen {

@@ -197,6 +197,8 @@ impl SceneRenderer {
     {
         let FrameTarget { color: target_view, depth: external_depth, size: [width, height], format: output_format } = target;
         me_base::profile_function!();
+        use crate::render_cpu_profile::{self, Phase};
+        let prepare = Phase::UrpPrepare.enter();
         self.textures.ensure_environment(&self.gpu);
         let pipelines = Arc::clone(self.shared_pipelines());
         let urp = &scene.pipeline;
@@ -750,6 +752,8 @@ impl SceneRenderer {
         graph.mark_output(out_id);
 
         let compiled = graph.compile().expect("valid PBR RenderGraph");
+        drop(prepare);
+        let encode = Phase::UrpEncode.enter();
         const ENCODER_LABEL: &str = "me-render-frame-encoder";
         let mut encoder = self.gpu.device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
             label: self.frame_2d.render_texture_label.as_deref().or(Some(ENCODER_LABEL)),
@@ -759,10 +763,12 @@ impl SceneRenderer {
         if let Some(capture) = debug.as_deref_mut() {
             capture.end_submit(&mut encoder);
         }
+        drop(encode);
         // All passes use disjoint ranges of this renderer's buffer. The queue orders
         // this upload before the current submission and after previous camera submissions.
-        if let Some(indirect) = indirect { indirect.upload(&self.gpu.queue); }
-        me_gpu::submit_render_commands(&self.gpu.queue, Some(encoder.finish()));
+        if let Some(indirect) = indirect { Phase::IndirectUpload.measure(|| indirect.upload(&self.gpu.queue)); }
+        render_cpu_profile::submit(&self.gpu.queue, encoder);
+        let _cleanup = Phase::UrpCleanup.enter();
         if debug.as_ref().is_some_and(|trace| trace.stopped()) || counters.forward.get().is_none() || counters.shadow.get().is_none() {
             self.shadow_cache.invalidate();
         } else {

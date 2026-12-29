@@ -27,6 +27,7 @@ pub mod lod_draw_evidence;
 pub mod frame_debugger;
 pub mod gpu_profiler;
 pub mod gpu_profiler_stats;
+pub mod render_cpu_profile;
 #[cfg(feature = "editor-gizmos")]
 mod frame_debug_preview;
 pub mod gizmo;

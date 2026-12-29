@@ -317,6 +317,8 @@ impl SceneRenderer {
         external: &[World2dDraw<'_>], preview: Lighting2DPreview, mut observer: Option<&mut dyn LightMap2DObserver>, mut debug: Option<&mut dyn FrameDebug3d>,
         stack_load: Option<wgpu::LoadOp<wgpu::Color>>, lod_plan: Option<&crate::LodViewPlan>,
     ) -> Frame2dStats {
+        use crate::render_cpu_profile::{self, Phase};
+        let _composition = Phase::Composition.enter();
         #[cfg(feature = "assets")]
         {
             if stack_load.is_none() { self.frame_2d.tilemaps.sync_scene(&scene.tilemaps); }
@@ -548,7 +550,7 @@ impl SceneRenderer {
             clear_target(gpu, &mut encoder, &mut debug, "clear_2d_target", target.color, color, target.depth);
         }
         if let Some(debug) = debug { debug.end_submit(&mut encoder); }
-        me_gpu::submit_render_commands(&gpu.queue, Some(encoder.finish()));
+        render_cpu_profile::submit(&gpu.queue, encoder);
         stats
     }
 }
