@@ -22,6 +22,7 @@ struct FrameGlobals {
     cam_forward: vec4<f32>,
     directional_shadow: vec4<f32>,
     reflection_probe: vec4<f32>,
+    environment_mip_counts: vec4<u32>,
 };
 struct GpuLocalLight {
     pos_range: vec4<f32>,
@@ -746,7 +747,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     let spec_ao = clamp(pow(n_dot_v + total_ao, exp2(-16.0 * roughness - 1.0)) - 1.0 + total_ao, 0.32, 1.0);
 
     // Mip 7 already integrates the incident hemisphere for this normal, including sky and ground.
-    let env_mips = environment_mips(roughness, textureNumLevels(env_hdr_tex));
+    let env_mips = environment_mips(roughness, globals.environment_mip_counts.x);
     let irr_mip = env_mips.y;
     let f_ibl = f0 + (max(vec3<f32>(1.0 - roughness), f0) - f0) * pow(clamp(1.0 - n_dot_v, 0.0, 1.0), 5.0);
     let kd_ibl = (vec3<f32>(1.0) - f_ibl) * (1.0 - metallic);
@@ -757,7 +758,7 @@ fn shade_surface(in: VsOut, front_facing: bool, surface: ForwardSurface, coverag
     if probe_radius > 0.0 {
         let weight = 1.0 - smoothstep(0.0, 1.0, distance(in.world_pos, globals.reflection_probe.xyz) / probe_radius);
         if weight > 0.0 {
-            let probe_mips = environment_mips(roughness, textureNumLevels(reflection_probe_tex));
+            let probe_mips = environment_mips(roughness, globals.environment_mip_counts.y);
             let probe_diffuse = textureSampleLevel(reflection_probe_tex, env_sampler, dir_to_equirect_uv(n), probe_mips.y).rgb;
             let probe_spec = textureSampleLevel(reflection_probe_tex, env_sampler, dir_to_equirect_uv(r_dir), probe_mips.x).rgb;
             env_irradiance = mix(env_irradiance, probe_diffuse, weight);

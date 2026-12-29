@@ -52,6 +52,7 @@ pub(crate) struct FrameGlobals {
     pub(crate) cam_forward: [f32; 4],
     pub(crate) directional_shadow: [f32; 4], // strength, depth bias, normal bias (m), authored range (m)
     pub(crate) reflection_probe: [f32; 4], // center XYZ, radius in meters
+    pub(crate) environment_mip_counts: [u32; 4], // global HDR, local probe, padding
 }
 
 #[repr(C, align(16))]
@@ -154,6 +155,22 @@ mod tests {
             let module = wgsl::parse_str(&source).unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
             Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module)
                 .unwrap_or_else(|error| panic!("{backend:?}: {}", error.emit_to_string(&source)));
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn pbr_forward_translates_to_gles() {
+        use wgpu::naga::back::{glsl, pipeline_constants::process_overrides};
+
+        let module = wgsl::parse_str(&pbr_forward_wgsl(wgpu::Backend::Gl)).unwrap();
+        let info = Validator::new(ValidationFlags::all(), Capabilities::all()).validate(&module).unwrap();
+        let options = glsl::Options { version: glsl::Version::Embedded { version: 310, is_webgl: false }, ..Default::default() };
+        for entry in ["fs_main", "fs_opaque_msaa", "fs_main_a2c"] {
+            let (module, info) = process_overrides(&module, &info, Some((ShaderStage::Fragment, entry)), &Default::default()).unwrap();
+            let pipeline = glsl::PipelineOptions { shader_stage: ShaderStage::Fragment, entry_point: entry.into(), multiview: None };
+            glsl::Writer::new(String::new(), &module, &info, &options, &pipeline, Default::default()).unwrap()
+                .write().unwrap_or_else(|error| panic!("{entry}: {error}"));
         }
     }
 

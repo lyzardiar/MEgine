@@ -21,6 +21,7 @@ struct FrameGlobals {
     cam_forward: vec4<f32>,
     directional_shadow: vec4<f32>,
     reflection_probe: vec4<f32>,
+    environment_mip_counts: vec4<u32>,
 };
 
 @group(0) @binding(0) var hdr_tex: texture_2d<f32>;

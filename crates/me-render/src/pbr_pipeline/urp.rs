@@ -212,6 +212,7 @@ impl SceneRenderer {
         let urp = &scene.pipeline;
         let camera = plan.map_or(&scene.camera, |plan| &plan.camera);
         let reflection_probe = self.reflection_probe.as_ref().filter(|_| !linear_capture);
+        let probe_view = reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view);
         let solid_clear = camera.clear_flags == CameraClearFlags::SolidColor || !scene.env.background_enabled;
         let overdraw = scene.debug_mode == crate::DebugViewMode::Overdraw;
         let depth_view = scene.debug_mode == crate::DebugViewMode::Depth;
@@ -354,6 +355,8 @@ impl SceneRenderer {
                 dir_light.shadow_distance.unwrap_or(0.0),
             ],
             reflection_probe: reflection_probe.map_or([0.0; 4], |resident| Vec3::from(resident.probe.position).extend(resident.probe.radius).to_array()),
+            // GLES cannot query the level count in the shader. Both views span their full mip chains.
+            environment_mip_counts: [self.textures.env_hdr_texture.mip_level_count(), probe_view.texture().mip_level_count(), 0, 0],
         };
         self.gpu.queue.write_buffer(&pipelines.globals_buf, 0, bytemuck::bytes_of(&globals));
 
@@ -528,7 +531,7 @@ impl SceneRenderer {
             orm: self.textures.orm_view.clone(),
             emissive: self.textures.emissive_view.clone(),
             env_hdr: self.textures.env_hdr_view.clone(),
-            reflection_probe: reflection_probe.map_or(&self.textures.env_hdr_view, |resident| &resident.view).clone(),
+            reflection_probe: probe_view.clone(),
             material_sampler: self.material_sampler(urp.anisotropic_filtering).clone(),
         };
         // A sun-only viewport does not import or write any persistent local layer.
