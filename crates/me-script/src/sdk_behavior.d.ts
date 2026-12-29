@@ -698,10 +698,16 @@ export interface ScriptAssetError {
   readonly message: string;
 }
 
+// Keep the declaration usable with libraries that predate Symbol.asyncIterator.
+type ScriptAsyncIteratorKey = typeof globalThis extends { Symbol: { asyncIterator: infer K } } ? K & symbol : never;
+type ScriptAssetHandlerResult = void | null | boolean | number | string | bigint | symbol |
+  (object & { readonly then?: undefined } & { readonly [K in ScriptAsyncIteratorKey]?: undefined });
+
+/** Handlers run synchronously during Update. Their return values are ignored. */
 export interface ScriptAssetHandlers<T> {
-  onSuccess?(value: T, ctx: ScriptContext): void;
-  onError?(error: ScriptAssetError, ctx: ScriptContext): void;
-  onComplete?(ctx: ScriptContext): void;
+  onSuccess?(value: T, ctx: ScriptContext): ScriptAssetHandlerResult;
+  onError?(error: ScriptAssetError, ctx: ScriptContext): ScriptAssetHandlerResult;
+  onComplete?(ctx: ScriptContext): ScriptAssetHandlerResult;
 }
 
 export interface ScriptAssetRequest {
