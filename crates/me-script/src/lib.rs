@@ -36,6 +36,8 @@ mod debug_rewrite;
 #[cfg(not(target_arch = "wasm32"))]
 mod debug_watchdog;
 mod diagnostics;
+#[cfg(all(feature = "editor-extensions", not(target_arch = "wasm32")))]
+pub mod editor_extension;
 mod camera_follow;
 mod host_api;
 mod asset_reads;
