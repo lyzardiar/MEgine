@@ -68,6 +68,24 @@ impl AgentOrchestrator {
         self.planner = planner;
     }
 
+    /// Stage a typed tool proposal on the existing user turn. Execution still goes through
+    /// pending_scene_edits, the mode-specific sandbox, the normal tool log and scene Undo.
+    #[cfg(not(target_os = "android"))]
+    pub fn stage_scene_tool(&mut self, proposal: crate::code_chat::SceneProposal, tx_depth: usize) -> Result<(), String> {
+        let session = self.sessions.active_mut();
+        if self.run_state == AgentRunState::Running || session.mode != AgentMode::Agent
+            || !session.turns.last().is_some_and(|turn| turn.role == TurnRole::User && turn.content.split_whitespace().next() == Some("/scene"))
+        {
+            return Err("Scene actions require a new /scene request in Agent mode.".into());
+        }
+        self.run_context = Some((session.id.clone(), session.mode));
+        self.previous_spawn = None;
+        self.active_assistant_turn = Some(session.push_turn(TurnRole::Assistant, &proposal.0.thought, Vec::new(), Some(tx_depth)));
+        self.pending_steps = VecDeque::from([proposal.0]);
+        self.run_state = AgentRunState::Running;
+        Ok(())
+    }
+
     /// Submit a prompt: if a run is currently active, enqueue into FIFO mid-task `SteerQueue`;
     /// otherwise start a new turn with a `TransactionLog` undo checkpoint and plan tool steps.
     pub fn submit_or_steer(

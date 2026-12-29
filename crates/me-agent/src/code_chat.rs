@@ -7,6 +7,14 @@ use std::sync::{Arc, atomic::{AtomicBool, Ordering}, mpsc};
 use std::time::{Duration, Instant};
 use ureq::http::{HeaderValue, Uri, header};
 
+mod scene;
+pub use scene::SceneProposal;
+
+pub enum Completion {
+    Text(String),
+    Scene(SceneProposal),
+}
+
 const TIMEOUT: Duration = Duration::from_secs(45);
 const TIMEOUT_ERROR: &str = "The model request timed out.";
 const MAX_REQUEST_BYTES: usize = 256 * 1024;
@@ -22,17 +30,22 @@ impl Config {
     pub fn from_env() -> Result<Self, String> {
         let base = std::env::var("ME_COPILOT_BASE_URL").map_err(|_| "Set ME_COPILOT_BASE_URL to the model API base URL.")?;
         let model = std::env::var("ME_COPILOT_MODEL").map_err(|_| "Set ME_COPILOT_MODEL to the requested model ID.")?;
-        let mut config = Self::new(&base, &model)?;
-        config.auth = match std::env::var("ME_COPILOT_API_KEY") {
-            Ok(key) if !key.trim().is_empty() => {
-                let mut value = HeaderValue::from_str(&format!("Bearer {}", key.trim())).map_err(|_| "ME_COPILOT_API_KEY cannot be used as an HTTP credential.")?;
-                value.set_sensitive(true);
-                Some(value)
-            }
-            Ok(_) | Err(std::env::VarError::NotPresent) => None,
-            Err(std::env::VarError::NotUnicode(_)) => return Err("ME_COPILOT_API_KEY cannot be used as an HTTP credential.".into()),
-        };
-        Ok(config)
+        let config = Self::new(&base, &model)?;
+        match std::env::var("ME_COPILOT_API_KEY") {
+            Ok(key) => config.with_api_key(&key),
+            Err(std::env::VarError::NotPresent) => Ok(config),
+            Err(std::env::VarError::NotUnicode(_)) => Err("ME_COPILOT_API_KEY cannot be used as an HTTP credential.".into()),
+        }
+    }
+
+    pub fn with_api_key(mut self, key: &str) -> Result<Self, String> {
+        self.auth = None;
+        if !key.trim().is_empty() {
+            let mut value = HeaderValue::from_str(&format!("Bearer {}", key.trim())).map_err(|_| "Invalid API credential.")?;
+            value.set_sensitive(true);
+            self.auth = Some(value);
+        }
+        Ok(self)
     }
 
     /// An explicit endpoint never inherits credentials from the host environment.
@@ -66,6 +79,17 @@ impl Config {
     }
 
     fn start_request(&self, messages: Vec<(String, String)>, auth: Option<HeaderValue>) -> Result<Request, String> {
+        self.send(messages, auth, false)
+    }
+
+    /// Only this opt-in path advertises tools. No chat history, scene data or attached code is sent.
+    pub fn start_scene(&self, prompt: &str) -> Result<Request, String> {
+        if prompt.trim().is_empty() { return Err("Describe a scene action after /scene.".into()); }
+        let system = "Choose one local engine tool for this request, or explain what is missing. Scene changes require approval. Never claim a tool ran.";
+        self.send(vec![("system".into(), system.into()), ("user".into(), prompt.into())], self.auth.clone(), true)
+    }
+
+    fn send(&self, messages: Vec<(String, String)>, auth: Option<HeaderValue>, scene_tools: bool) -> Result<Request, String> {
         const TOO_LARGE: &str = "The conversation exceeds the model request size limit.";
         if messages.is_empty() { return Err("Add a message before starting a model request.".into()); }
         let mut remaining = MAX_REQUEST_BYTES;
@@ -75,7 +99,12 @@ impl Config {
             remaining = remaining.checked_sub(role.len() + content.len() + 24).ok_or(TOO_LARGE)?;
             payload_messages.push(json!({ "role": role, "content": content }));
         }
-        let payload = serde_json::to_vec(&json!({ "messages": payload_messages, "model": self.model, "stream": false })).map_err(|_| "Could not encode the model request.")?;
+        let mut payload = json!({ "messages": payload_messages, "model": self.model, "stream": false });
+        if scene_tools {
+            payload["tools"] = scene::tools();
+            payload["parallel_tool_calls"] = json!(false);
+        }
+        let payload = serde_json::to_vec(&payload).map_err(|_| "Could not encode the model request.")?;
         if payload.len() > MAX_REQUEST_BYTES { return Err(TOO_LARGE.into()); }
         let endpoint = self.endpoint.clone();
         let cancelled = Arc::new(AtomicBool::new(false));
@@ -83,7 +112,7 @@ impl Config {
         let (send, receive) = mpsc::channel();
         std::thread::Builder::new().name("me-copilot-http".into()).spawn(move || {
             if worker_cancelled.load(Ordering::Relaxed) { return; }
-            let result = request_completion(endpoint, payload, auth, &worker_cancelled);
+            let result = request_completion(endpoint, payload, auth, &worker_cancelled, scene_tools);
             if !worker_cancelled.load(Ordering::Relaxed) { let _ = send.send(result); }
         }).map_err(|_| "Could not start the model request.")?;
         Ok(Request { receive: Some(receive), cancelled, deadline: Instant::now() + TIMEOUT })
@@ -91,13 +120,20 @@ impl Config {
 }
 
 pub struct Request {
-    receive: Option<mpsc::Receiver<Result<String, String>>>,
+    receive: Option<mpsc::Receiver<Result<Completion, String>>>,
     cancelled: Arc<AtomicBool>,
     deadline: Instant,
 }
 
 impl Request {
     pub fn poll(&mut self) -> Option<Result<String, String>> {
+        self.poll_completion().map(|result| result.and_then(|completion| match completion {
+            Completion::Text(text) => Ok(text),
+            Completion::Scene(_) => Err("Scene tool proposal requires editor review.".into()),
+        }))
+    }
+
+    pub fn poll_completion(&mut self) -> Option<Result<Completion, String>> {
         let result = match self.receive.as_ref()?.try_recv() {
             Ok(result) => result,
             Err(mpsc::TryRecvError::Empty) if Instant::now() < self.deadline => return None,
@@ -114,7 +150,7 @@ impl Drop for Request {
     fn drop(&mut self) { self.cancelled.store(true, Ordering::Relaxed); }
 }
 
-fn request_completion(endpoint: Uri, payload: Vec<u8>, auth: Option<HeaderValue>, cancelled: &AtomicBool) -> Result<String, String> {
+fn request_completion(endpoint: Uri, payload: Vec<u8>, auth: Option<HeaderValue>, cancelled: &AtomicBool, scene_tools: bool) -> Result<Completion, String> {
     let config = ureq::Agent::config_builder().proxy(None).max_redirects(0).https_only(endpoint.scheme_str() == Some("https"))
         .timeout_connect(Some(Duration::from_secs(8))).timeout_global(Some(TIMEOUT)).http_status_as_error(false).build();
     let agent = ureq::Agent::new_with_config(config);
@@ -137,7 +173,12 @@ fn request_completion(endpoint: Uri, payload: Vec<u8>, auth: Option<HeaderValue>
     if cancelled.load(Ordering::Relaxed) { return Err("The model request was cancelled.".into()); }
     if body.len() > MAX_REPLY_BYTES { return Err("The model reply exceeds the size limit.".into()); }
     let reply: Value = serde_json::from_slice(&body).map_err(|_| "The model API returned an invalid JSON reply.")?;
-    reply["choices"][0]["message"]["content"].as_str().filter(|text| !text.trim().is_empty()).map(str::to_owned)
+    let message = &reply["choices"][0]["message"];
+    if !message["tool_calls"].is_null() && !message["tool_calls"].as_array().is_some_and(Vec::is_empty) {
+        if !scene_tools { return Err("Tool calls are disabled for code chat.".into()); }
+        return scene::parse(&message["tool_calls"]).map(Completion::Scene);
+    }
+    message["content"].as_str().filter(|text| !text.trim().is_empty()).map(|s| Completion::Text(s.to_owned()))
         .ok_or_else(|| "The model API returned no chat message.".into())
 }
 

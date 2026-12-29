@@ -41,6 +41,48 @@ fn await_reply(request: &mut Request) -> Result<String, String> {
 fn messages() -> Vec<(String, String)> { vec![("user".into(), "场景在哪？".into())] }
 
 #[test]
+fn scene_calls_use_explicit_credentials_and_require_an_opted_in_turn() {
+    let args = json!({"shape":"cube","name":"Tower","position":[1.5,2.0,0.0]}).to_string();
+    let call = json!({"type":"function","function":{"name":"spawn_primitive","arguments":args}});
+    let body = json!({"choices":[{"message":{"content":null,"tool_calls":[call]}}]}).to_string().into_bytes();
+    let (normal, http) = mock("200 OK", "", body.clone());
+    assert!(await_reply(&mut normal.start(messages()).unwrap()).is_err());
+    assert!(http.join().unwrap().1.get("tools").is_none());
+
+    let (config, http) = mock("200 OK", "", body);
+    let config = config.with_api_key("local-fixture").unwrap();
+    assert!(config.auth.as_ref().unwrap().is_sensitive());
+    let mut request = config.start_scene("add a cube").unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let proposal = loop {
+        if let Some(result) = request.poll_completion() {
+            let Completion::Scene(proposal) = result.unwrap() else { panic!("missing tool proposal"); };
+            break proposal;
+        }
+        assert!(Instant::now() < deadline);
+        thread::sleep(Duration::from_millis(5));
+    };
+    let (headers, payload) = http.join().unwrap();
+    assert!(headers.to_ascii_lowercase().contains("authorization: bearer local-fixture"));
+    assert_eq!(payload["messages"].as_array().unwrap().len(), 2);
+    assert_eq!(payload["messages"][1]["content"], "add a cube");
+    assert_eq!(payload["tools"].as_array().unwrap().len(), 5);
+    let mut app = me_app::App::new();
+    app.add_plugin(me_app::CorePlugin).add_plugin(me_render::RenderPlugin).add_plugin(me_scene::ScenePlugin);
+    let mut agent = crate::AgentOrchestrator::new();
+    let kernel = crate::AgentKernel::new(Default::default());
+    agent.sessions.active_mut().push_turn(crate::TurnRole::User, "/scene add a cube", vec![], Some(0));
+    agent.stage_scene_tool(proposal, 0).unwrap();
+    assert_eq!(agent.pending_scene_edits(&kernel), ["Create cube Tower at [1.5, 2.0, 0.0]"]);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 0);
+    agent.run_to_completion(&kernel, &mut crate::AgentHost { app: &mut app, renderer: None }, 2);
+    assert_eq!(app.world.resource::<me_scene::TransactionLog>().undo_len(), 1);
+    let record = &agent.sessions.active().turns.last().unwrap().tool_calls[0];
+    assert_eq!(record.tool_name, "tx.apply");
+    assert!(record.tx_id.is_some());
+}
+
+#[test]
 fn permits_https_and_plain_loopback_api_bases() {
     let localhost = Config::new("http://localhost:11434/v1/", "qwen-test").unwrap();
     assert_eq!(localhost.endpoint.to_string(), "http://127.0.0.1:11434/v1/chat/completions");
