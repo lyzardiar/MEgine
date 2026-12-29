@@ -1,0 +1,141 @@
+name: Android APK
+
+on:
+  workflow_dispatch:
+  workflow_call:
+  pull_request:
+    paths: &android_paths
+      - '.github/workflows/android-apk.yml'
+      - '.cargo/config*'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/me-android-player/**'
+      - 'crates/me-cli/Cargo.toml'
+      - 'crates/me-cli/src/lib.rs'
+      - 'crates/me-cli/src/main.rs'
+      - 'crates/me-cli/src/scaffold.rs'
+      - 'crates/me-cli/src/android_apk/**'
+      - 'crates/me-cli/src/android_build.rs'
+      - 'crates/me-cli/src/android_build/**'
+      - 'crates/me-cli/src/android_payload.rs'
+      - 'crates/me-cli/src/android_payload/**'
+      - 'crates/me-cli/src/package_output.rs'
+      - 'crates/me-project/src/android_apk.rs'
+  push:
+    branches: [main, rewrite/v2]
+    paths: *android_paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-apk-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10.2'
+          cache-disabled: true
+      - name: Build and verify an arm64 Release APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          umask 077
+          work=$(mktemp -d "$RUNNER_TEMP/mengine-android.XXXXXX")
+          trap 'rm -rf -- "$work"' EXIT
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/27.2.12479018"
+          ME_GRADLE_BIN=$(command -v gradle)
+          export ME_GRADLE_BIN
+          export GRADLE_USER_HOME="$work/gradle"
+          export CARGO_TARGET_DIR="$work/target"
+          export LIBCLANG_PATH=/usr/lib/llvm-18/lib/libclang.so
+          build_tools="$ANDROID_HOME/build-tools/35.0.0"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends pkg-config libasound2-dev libclang-18-dev
+
+          packages=()
+          [[ -f "$ANDROID_HOME/platforms/android-35/android.jar" ]] || packages+=('platforms;android-35')
+          [[ -x "$build_tools/aapt2" && -x "$build_tools/zipalign" && -x "$build_tools/apksigner" ]] || packages+=('build-tools;35.0.0')
+          [[ -x "$ANDROID_HOME/platform-tools/adb" ]] || packages+=('platform-tools')
+          [[ -f "$ANDROID_NDK_ROOT/source.properties" ]] || packages+=('ndk;27.2.12479018')
+          if (( ${#packages[@]} )); then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "${packages[@]}"
+          fi
+          rustup toolchain install 1.100.1 --profile minimal --target aarch64-linux-android --no-self-update
+          export RUSTUP_TOOLCHAIN=1.100.1
+          cargo fetch --locked --target aarch64-linux-android
+          cargo build --locked -p me-cli --bin me-cli
+
+          # Prime the same AGP tasks and repositories before the CLI builds offline.
+          templates="$GITHUB_WORKSPACE/crates/me-cli/src/android_apk/templates"
+          warmup="$work/gradle-warmup"
+          main="$warmup/app/src/main"
+          mkdir -p "$main/java/com/mengine/player" "$main/res/values"
+          cp "$templates/settings.gradle.kts" "$warmup/settings.gradle.kts"
+          cp "$templates/build.gradle.kts" "$warmup/app/build.gradle.kts"
+          cp "$templates/MEngineActivity.java" "$main/java/com/mengine/player/MEngineActivity.java"
+          sed 's/@ORIENTATION@/sensorLandscape/g' "$templates/AndroidManifest.xml" > "$main/AndroidManifest.xml"
+          printf '<resources><string name="mengine_app_name">Android Smoke</string></resources>\n' > "$main/res/values/mengine.xml"
+          package_id=com.mengine.androidsmoke
+          printf 'sdk.dir=%s\n' "$ANDROID_HOME" > "$warmup/local.properties"
+          printf 'applicationId=%s\nversionCode=1\nversionName=1.0\nabis=arm64-v8a\nndkPath=%s\n' \
+            "$package_id" "$ANDROID_NDK_ROOT" > "$warmup/mengine.properties"
+          "$ME_GRADLE_BIN" -p "$warmup" --no-daemon --console=plain "-Dorg.gradle.java.home=$JAVA_HOME" :app:assembleRelease
+
+          cli="$CARGO_TARGET_DIR/debug/me-cli"
+          project="$work/Android Smoke"
+          output="$work/apk"
+          "$cli" new "$project" --template empty
+          export ME_ANDROID_RELEASE_KEYSTORE="$work/ci.p12"
+          export ME_ANDROID_RELEASE_KEY_ALIAS=mengine-ci
+          ME_ANDROID_RELEASE_STORE_PASSWORD=$(openssl rand -hex 16)
+          export ME_ANDROID_RELEASE_STORE_PASSWORD
+          export ME_ANDROID_RELEASE_KEY_PASSWORD="$ME_ANDROID_RELEASE_STORE_PASSWORD"
+          keytool="$JAVA_HOME/bin/keytool"
+          "$keytool" -genkeypair -storetype PKCS12 -keystore "$ME_ANDROID_RELEASE_KEYSTORE" \
+            -alias "$ME_ANDROID_RELEASE_KEY_ALIAS" -storepass:env ME_ANDROID_RELEASE_STORE_PASSWORD \
+            -keyalg RSA -keysize 2048 -validity 1 -dname 'CN=MEngine Android CI' -noprompt
+          expected_cert=$("$keytool" -exportcert -keystore "$ME_ANDROID_RELEASE_KEYSTORE" \
+            -alias "$ME_ANDROID_RELEASE_KEY_ALIAS" -storepass:env ME_ANDROID_RELEASE_STORE_PASSWORD | sha256sum | cut -d' ' -f1)
+
+          build=(build "$project" --target android-apk --release --abi arm64-v8a --package-id "$package_id" --out "$output")
+          "$cli" "${build[@]}"
+          rm -f -- "$ME_ANDROID_RELEASE_KEYSTORE"
+          unset ME_ANDROID_RELEASE_KEYSTORE ME_ANDROID_RELEASE_KEY_ALIAS ME_ANDROID_RELEASE_STORE_PASSWORD ME_ANDROID_RELEASE_KEY_PASSWORD
+          manifest="$output/mengine-android-manifest.json"
+          jq -e --arg package_id "$package_id" '
+            .target == "android-apk" and .cargo_profile == "release" and .debuggable == false
+            and .signing_kind == "release" and .signing_schemes == ["v1", "v2"]
+            and .package_id == $package_id and .abis == ["arm64-v8a"]
+            and .page_align_bytes == 16384 and (.apk_file | endswith("-release.apk"))
+          ' "$manifest"
+          apk="$output/$(jq -er '.apk_file' "$manifest")"
+          "$build_tools/zipalign" -c -P 16 -v 4 "$apk"
+          "$build_tools/apksigner" verify --verbose --print-certs --min-sdk-version 23 "$apk" | tee "$work/signature.txt"
+          grep -Fx 'Verified using v1 scheme (JAR signing): true' "$work/signature.txt"
+          grep -Fx 'Verified using v2 scheme (APK Signature Scheme v2): true' "$work/signature.txt"
+          grep -Fix "Signer #1 certificate SHA-256 digest: $expected_cert" "$work/signature.txt"
+          unzip -Z1 "$apk" > "$work/apk-entries.txt"
+          grep -Fx 'lib/arm64-v8a/libme_android_player.so' "$work/apk-entries.txt"
+          "$build_tools/aapt2" dump badging "$apk" > "$work/badging.txt"
+          grep -F "package: name='$package_id'" "$work/badging.txt"
+          if grep -Fq 'application-debuggable' "$work/badging.txt"; then exit 1; fi
+
+          sha256sum "$apk" "$manifest" > "$work/package.sha256"
+          status=0
+          "$cli" "${build[@]}" > "$work/missing-key.txt" 2>&1 || status=$?
+          test "$status" -eq 4
+          grep -F AndroidReleaseSigningConfig "$work/missing-key.txt"
+          sha256sum --check "$work/package.sha256"
