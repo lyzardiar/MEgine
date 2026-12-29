@@ -1,4 +1,4 @@
-//! Static navigation authoring, asset state and fixed-step agent integration.
+//! Navigation authoring, asset state and fixed-step agent integration.
 
 mod agent;
 mod agent_link;
@@ -6,19 +6,23 @@ mod bake;
 pub mod evidence;
 mod geometry;
 mod links;
+mod obstacles;
 pub(crate) mod registry;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
 mod link_tests;
+#[cfg(test)]
+mod dynamic_tests;
 
 pub use agent::*;
 pub use bake::{BakeSceneNavMeshError, bake_scene_navmesh_3d, bake_scene_navmesh_revision_3d, repair_scene_navmesh_3d};
 pub use geometry::{NavGeometryWarning, NavGeometryWarningKind, StaticNavGeometry3D, collect_static_nav_geometry_3d, collect_visible_nav_geometry_3d};
 pub use links::{NAV_LINK_QUERY_EXTENTS_3D, NavMeshLink3D, NavMeshLinkDiagnostic3D, NavMeshLinkStatus3D, SerializedNavMeshLink3D,
     published_navmesh_link_diagnostic_3d, resolve_navmesh_link_3d};
+pub use obstacles::{remove_nav_obstacle_3d, set_nav_obstacle_3d};
 pub use registry::*;
-pub use me_nav::{NavBakeSettings3D, NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D};
+pub use me_nav::{NavBakeSettings3D, NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavMesh3D, NavObstacle3D, NavPathResult3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D};
 
 use bevy_ecs::{prelude::Component, schedule::{IntoScheduleConfigs, common_conditions::any_with_component}};
 use me_app::{App, PhysicsFixedUpdate, Plugin, Stage};

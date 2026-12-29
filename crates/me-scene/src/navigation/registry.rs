@@ -1,4 +1,5 @@
 use super::{NavLinkEdge3D, NavMesh3D, NavMeshLinkDiagnostic3D, NavMeshSurface3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D, geometry, links::{LinkRegistry, SurfaceIdentity}};
+use super::obstacles::{ObstacleSnapshot, RuntimeObstacles};
 use bevy_ecs::{prelude::Resource, system::SystemState};
 use me_asset::navmesh::{NavMeshAssetError, NavMeshAssetIndex};
 use me_base::{AssetGuid, Vec3};
@@ -49,13 +50,14 @@ pub struct NavMeshRegistry3D {
     binary: Option<Arc<[u8]>>,
     invalid: Option<NavMeshAssetError>,
     pub(super) links: LinkRegistry,
+    pub(super) obstacles: RuntimeObstacles,
 }
 
 pub type NavMeshRuntime3D = NavMeshRegistry3D;
 
 impl NavMeshRegistry3D {
     pub fn find_path(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D) -> NavPathResult3D {
-        self.loaded_mesh.as_ref().map_or_else(unavailable_path, |mesh| mesh.find_path_with_links(start, goal, options, &self.links.edges))
+        self.loaded_mesh.as_ref().map_or_else(unavailable_path, |mesh| mesh.find_path_with_obstacles(start, goal, options, &self.links.edges, &self.obstacles.snapshot.bounds))
     }
 
     fn warn_once(&mut self, key: NavMeshWarnKey, message: &str) {
@@ -95,12 +97,13 @@ pub(crate) struct PublishedNavigation3D {
     pub diagnostics: Arc<HashMap<Entity, NavMeshLinkDiagnostic3D>>,
     pub(in crate::navigation) surface: Option<SurfaceIdentity>,
     pub revision: u64,
+    pub(super) obstacles: ObstacleSnapshot,
 }
 
 impl From<&NavMeshRegistry3D> for PublishedNavigation3D {
     fn from(registry: &NavMeshRegistry3D) -> Self {
         Self { mesh: registry.loaded_mesh.clone(), edges: registry.links.edges.clone(), diagnostics: registry.links.diagnostics.clone(),
-            surface: registry.links.surface, revision: registry.revision }
+            surface: registry.links.surface, revision: registry.revision, obstacles: registry.obstacles.snapshot.clone() }
     }
 }
 

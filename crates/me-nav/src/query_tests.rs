@@ -75,6 +75,38 @@ fn three_dimensional_funnel_retains_slope_foot_and_crest() {
 }
 
 #[test]
+fn runtime_obstacle_detours_inside_one_polygon_and_ignores_an_upper_floor() {
+    let mut baked = mesh([(0, 0, [0.0; 2])]).baked().clone();
+    baked.settings.agent_radius = 0.05;
+    let mesh = NavMesh3D::from_baked(baked);
+    let from = Vec3::new(0.1, 0.0, 0.5);
+    let to = Vec3::new(0.9, 0.0, 0.5);
+    let obstacle = NavObstacle3D { min: Vec3::new(0.4, 0.0, 0.35), max: Vec3::new(0.6, 1.0, 0.65) };
+    let query = |obstacles: &[NavObstacle3D]| mesh.find_path_with_obstacles(from, to, NavQueryOptions3D::default(), &[], obstacles);
+    let blocked = query(&[obstacle]);
+    assert_eq!(blocked.status, NavPathStatus3D::Complete);
+    assert_eq!((blocked.start_poly, blocked.end_poly), (Some(0), Some(0)));
+    assert!(blocked.waypoints.len() > 2);
+    assert!(blocked.waypoints.windows(2).all(|p| !obstacle.blocks_segment(p[0], p[1], mesh.baked().settings)));
+    assert_eq!(query(&[NavObstacle3D { min: obstacle.min + 5.0 * Vec3::Y, max: obstacle.max + 5.0 * Vec3::Y }]).waypoints, [from, to]);
+    assert_eq!(query(&[]).waypoints, [from, to]);
+}
+
+#[test]
+fn dynamic_wall_splits_portals_and_partial_path_stops_before_wall() {
+    let mesh = mesh((0..4).map(|x| (x, 0, [0.0; 2])));
+    let from = Vec3::new(0.25, 0.0, 0.5);
+    let to = Vec3::new(3.75, 0.0, 0.5);
+    let wall = NavObstacle3D { min: Vec3::new(1.9, 0.0, -0.1), max: Vec3::new(2.1, 1.0, 1.1) };
+    let run = |allow_partial| mesh.find_path_with_obstacles(from, to, NavQueryOptions3D { allow_partial, ..Default::default() }, &[], &[wall]);
+    assert_eq!(run(false).status, NavPathStatus3D::Unreachable);
+    let path = run(true);
+    assert_eq!(path.status, NavPathStatus3D::Partial);
+    assert!(path.waypoints.last().is_some_and(|point| (point.x - 1.4).abs() < 0.01));
+    assert!(path.waypoints.windows(2).all(|p| !wall.blocks_segment(p[0], p[1], mesh.baked().settings)));
+}
+
+#[test]
 fn n3_paths_follow_the_astar_portals_before_and_after_reload() {
     let baked = crate::bake_navmesh_3d(&workstations_geometry::geometry(false), NavBakeSettings3D::default()).unwrap();
     let archive = NavMeshArchiveV1::from_baked(baked.clone(), [7; 32]);

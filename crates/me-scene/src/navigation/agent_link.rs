@@ -35,19 +35,22 @@ impl LinkTraversal {
         if let LinkPhase::Returning { entry: None, recheck } = &mut self.phase { *recheck = true; }
     }
 
-    fn exit_in(&self, snapshot: &PublishedNavigation3D) -> Option<NavProjection3D> {
-        if self.surface != snapshot.surface || snapshot.mesh.as_ref().is_none_or(|mesh| mesh.is_empty()) { return None; }
+    fn exit_in(&self, snapshot: &PublishedNavigation3D, foot: Vec3) -> Option<NavProjection3D> {
+        let mesh = snapshot.mesh.as_deref().filter(|mesh| !mesh.is_empty())?;
+        if self.surface != snapshot.surface { return None; }
         let key = (self.edge.link_id, self.edge.direction);
         let index = snapshot.edges.binary_search_by_key(&key, |edge| (edge.link_id, edge.direction)).ok()?;
         let edge = snapshot.edges[index];
-        (near(edge.entry.position, self.edge.entry.position) && near(edge.exit.position, self.edge.exit.position)).then_some(edge.exit)
+        (near(edge.entry.position, self.edge.entry.position) && near(edge.exit.position, self.edge.exit.position)
+            && snapshot.obstacles.clear(mesh, foot, edge.exit.position)).then_some(edge.exit)
     }
 
     fn entry_in(&self, snapshot: &PublishedNavigation3D) -> Result<NavProjection3D, NavPathStatus3D> {
         let Some(mesh) = snapshot.mesh.as_ref().filter(|mesh| !mesh.is_empty()) else { return Err(NavPathStatus3D::NavMeshUnavailable); };
         if snapshot.surface != self.surface { return Err(NavPathStatus3D::InvalidStart); }
         let original = self.edge.entry.position;
-        mesh.project_point(original, [LINK_POSITION_EPSILON; 3]).filter(|hit| near(original, hit.position)).ok_or(NavPathStatus3D::InvalidStart)
+        let hit = mesh.project_point(original, [LINK_POSITION_EPSILON; 3]).filter(|hit| near(original, hit.position)).ok_or(NavPathStatus3D::InvalidStart)?;
+        snapshot.obstacles.clear(mesh, hit.position, hit.position).then_some(hit).ok_or(NavPathStatus3D::Unreachable)
     }
 }
 
@@ -55,9 +58,10 @@ fn near(a: Vec3, b: Vec3) -> bool { a.as_dvec3().distance_squared(b.as_dvec3()) 
 
 pub(super) fn step_link(runtime: &mut NavAgentRuntime3D, mut link: LinkTraversal, snapshot: &PublishedNavigation3D,
     pose: &WorldPose, settings: NavAgentMotionSettings3D, dt: f32, revision_changed: bool) -> (Option<LinkTraversal>, Option<(Vec3, Quat)>) {
+    let previous_foot = pose.position - Vec3::Y * settings.base_offset;
     if matches!(link.phase, LinkPhase::Crossing(_)) && revision_changed {
         link.replan = true;
-        if let Some(exit) = link.exit_in(snapshot) {
+        if let Some(exit) = link.exit_in(snapshot, previous_foot) {
             link.phase = LinkPhase::Crossing(exit);
         } else {
             runtime.halt(AgentState::Stopped);
@@ -100,6 +104,11 @@ pub(super) fn step_link(runtime: &mut NavAgentRuntime3D, mut link: LinkTraversal
     let remaining = if returning { next_distance } else { length - next_distance };
     let landed = remaining <= 1e-6;
     let foot = if landed { landing.position } else { (start + delta * (next_distance / length)).as_vec3() };
+    if snapshot.mesh.as_deref().is_some_and(|mesh| !snapshot.obstacles.clear(mesh, previous_foot, foot)) {
+        runtime.velocity = Vec3::ZERO;
+        runtime.current_speed = 0.0;
+        return (Some(link), None);
+    }
     let position = foot + Vec3::Y * settings.base_offset;
     let heading = (if returning { -delta } else { delta }).normalize().as_vec3();
     let rotation = if move_distance > 0.0 { steer_nav_agent_link_3d(pose.rotation, heading, settings.angular_speed_deg, dt) } else { pose.rotation };

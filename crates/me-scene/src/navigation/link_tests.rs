@@ -13,7 +13,7 @@ const U: Vec3 = Vec3::new(18.0, 0.0, 0.0);
 
 fn point(x: f32, z: f32) -> Vec3 { Vec3::new(x, 0.0, z) }
 
-fn mesh(rows: impl IntoIterator<Item = (f32, f32)>) -> Arc<NavMesh3D> {
+pub(super) fn mesh(rows: impl IntoIterator<Item = (f32, f32)>) -> Arc<NavMesh3D> {
     let mut baked = BakedNavMesh3D::empty(NavBakeSettings3D::default());
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = Vec3::splat(f32::NEG_INFINITY);
@@ -36,7 +36,7 @@ fn mesh(rows: impl IntoIterator<Item = (f32, f32)>) -> Arc<NavMesh3D> {
     Arc::new(NavMesh3D::from_baked(baked))
 }
 
-fn scene(mesh: Arc<NavMesh3D>) -> App {
+pub(super) fn scene(mesh: Arc<NavMesh3D>) -> App {
     let mut app = App::new();
     app.add_plugin(NavigationPlugin3D);
     let surface = app.world.spawn((SceneRecordId(1), NavMeshSurface3D::default())).id();
@@ -55,7 +55,7 @@ fn link(world: &mut World, id: u64, start: Vec3, end: Vec3, bidirectional: bool)
 fn flat() -> App { scene(mesh([(0.0, 0.0), (8.0, 0.0), (16.0, 0.0)])) }
 fn l30(world: &mut World, bidirectional: bool) -> Entity { link(world, 30, point(4.0, 0.0), point(8.0, 0.0), bidirectional) }
 fn l20(world: &mut World) -> Entity { link(world, 20, point(4.0, 1.0), point(8.0, 1.0), false) }
-fn begin(app: &mut App) { begin_navigation_play(&mut app.world, Path::new(""), false); }
+pub(super) fn begin(app: &mut App) { begin_navigation_play(&mut app.world, Path::new(""), false); }
 
 fn query(app: &App, start: Vec3, goal: Vec3, allow_partial: bool) -> NavPathResult3D {
     app.world.resource::<NavMeshRegistry3D>().find_path(start, goal, NavQueryOptions3D { allow_partial, ..Default::default() })

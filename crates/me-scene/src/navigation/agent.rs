@@ -1,13 +1,15 @@
-use super::{NavLinkSpan3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D, agent_link::{LinkTraversal, step_link}, registry::{PublishedNavigation3D, published_navigation}};
+use super::{NavLinkSpan3D, NavPathStatus3D, NavProjection3D, NavQueryOptions3D, agent_link::LinkTraversal, registry::{PublishedNavigation3D, published_navigation}};
 use bevy_ecs::{prelude::{Component, Resource}, schedule::SystemSet, system::SystemState};
-use me_app::Time;
 use me_base::{Affine3A, FieldConstraints, FieldKind, FieldMeta, Quat, ReflectedType, SchemaVersion, TypeMeta, TypeUuid, Vec3};
-use me_ecs::{Entity, HierarchyOrder, LocalTransform, ParentEntity, Query, SceneHierarchy, With, World, WorldTransform};
-use me_nav::{NavAgentMotionSettings3D, NavAgentStep3D, step_nav_ground_3d};
+use me_ecs::{Entity, LocalTransform, ParentEntity, SceneHierarchy, With, World, WorldTransform};
+use me_nav::NavAgentMotionSettings3D;
 use rkyv::{Archive, Deserialize as RkyvDeserialize, Serialize as RkyvSerialize};
 use serde::{Deserialize, Serialize};
 
 pub use me_nav::AgentState;
+#[path = "agent_system.rs"]
+mod agent_system;
+pub use agent_system::step_nav_agents_3d_system;
 
 #[derive(Component, Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Archive, RkyvSerialize, RkyvDeserialize)]
 #[require(LocalTransform, WorldTransform)]
@@ -72,6 +74,7 @@ pub struct NavAgentRuntime3D {
     pub last_path_polys: [Option<u32>; 2],
     pub last_query_options: NavQueryOptions3D,
     pub observed_revision: u64,
+    observed_obstacle_revision: u64,
     pub destination: Option<Vec3>,
     pub waypoints: Vec<Vec3>,
     pub link_spans: Vec<NavLinkSpan3D>,
@@ -97,9 +100,10 @@ impl NavAgentRuntime3D {
 
     pub(super) fn query(&mut self, snapshot: &PublishedNavigation3D, foot: Vec3, projection: Option<NavProjection3D>) {
         let Some(goal) = self.destination else { return; };
+        self.observed_obstacle_revision = snapshot.obstacles.revision;
         let result = snapshot.mesh.as_ref().map_or_else(super::unavailable_path, |mesh| match projection {
-            Some(hit) => mesh.find_path_from_projection(hit, goal, self.last_query_options, &snapshot.edges),
-            None => mesh.find_path_with_links(foot, goal, self.last_query_options, &snapshot.edges),
+            Some(hit) => mesh.find_path_from_projection_with_obstacles(hit, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds),
+            None => mesh.find_path_with_obstacles(foot, goal, self.last_query_options, &snapshot.edges, &snapshot.obstacles.bounds),
         });
         self.last_path_status = Some(result.status);
         self.last_path_polys = [result.start_poly, result.end_poly];
@@ -200,105 +204,4 @@ pub(super) fn world_pose(world: &World, entity: Entity) -> Option<WorldPose> {
     let world_rotation = rotation * Quat::from_array(local.rotation);
     if !determinant.is_finite() || determinant.abs() < 1e-8 || !position.is_finite() || !world_rotation.is_finite() { return None; }
     Some(WorldPose { position, rotation: world_rotation.normalize(), parent_inverse: affine.inverse(), parent_rotation: rotation.normalize() })
-}
-
-pub fn step_nav_agents_3d_system(world: &mut World) {
-    if !is_navigation_play(world) { return; }
-    let dt = world.get_resource::<Time>().map_or(1.0 / 60.0, |time| time.fixed_dt);
-    let snapshot = published_navigation(world);
-    let mesh = snapshot.mesh.as_deref().filter(|mesh| !mesh.is_empty());
-    type Agents = Query<'static, 'static, (Entity, &'static NavAgent3D, Option<&'static HierarchyOrder>)>;
-    let mut state: SystemState<(Agents, SceneHierarchy)> = SystemState::new(world);
-    let (query, hierarchy) = state.get(world).expect("navigation agent queries");
-    let mut agents: Vec<_> = query.iter().map(|(id, agent, order)| (id, *agent, order.copied(), hierarchy.is_active(id))).collect();
-    me_base::sort::sort_by_key(&mut agents, |(id, _, order, _)| (order.map_or(u32::MAX, |order| order.0), id.to_bits()));
-    for (entity, agent, _, active) in agents {
-        let pose = world_pose(world, entity);
-        if world.get::<NavAgentRuntime3D>(entity).is_none() { world.entity_mut(entity).insert(NavAgentRuntime3D::default()); }
-        let mut runtime = world.get_mut::<NavAgentRuntime3D>(entity).expect("initialized agent runtime");
-        if !agent.enabled || !active {
-            runtime.stop();
-            continue;
-        }
-        let Some(pose) = pose else {
-            runtime.halt(AgentState::Stopped);
-            runtime.traversal = runtime.traversal.take().map(LinkTraversal::stopped);
-            runtime.last_path_status = Some(if mesh.is_some() { NavPathStatus3D::InvalidStart } else { NavPathStatus3D::NavMeshUnavailable });
-            runtime.last_path_polys = [None; 2];
-            continue;
-        };
-        let settings = agent.motion_settings();
-        let revision_changed = runtime.observed_revision != snapshot.revision;
-        runtime.observed_revision = snapshot.revision;
-        if let Some(traversal) = runtime.traversal.take() {
-            if runtime.destination.is_none() { runtime.traversal = Some(traversal); continue; }
-            let (checkpoint, next_pose) = step_link(&mut runtime, traversal, &snapshot, &pose, settings, dt, revision_changed);
-            runtime.traversal = checkpoint;
-            if let Some((position, rotation)) = next_pose { write_pose(world, entity, &pose, position, rotation, true); }
-            continue;
-        }
-        let Some(mesh) = mesh else {
-            runtime.halt(AgentState::Stopped);
-            runtime.last_path_status = Some(NavPathStatus3D::NavMeshUnavailable);
-            runtime.last_path_polys = [None; 2];
-            continue;
-        };
-        if revision_changed && runtime.destination.is_some() {
-            runtime.halt(AgentState::Stopped);
-            runtime.query(&snapshot, pose.position - Vec3::Y * settings.base_offset, None);
-            continue;
-        }
-        if runtime.state != AgentState::Moving { continue; }
-        let step = NavAgentStep3D { state: runtime.state, position: pose.position, rotation: pose.rotation, current_segment: runtime.current_segment,
-            current_poly: runtime.current_poly, current_speed: runtime.current_speed, velocity: runtime.velocity,
-            remaining_distance: runtime.remaining_distance, failure: None };
-        let upcoming = runtime.link_spans.iter().find(|span| span.entry_index >= runtime.current_segment).copied();
-        let boundary = upcoming.and_then(|span| {
-            let key = (span.link_id, span.direction);
-            let index = snapshot.edges.binary_search_by_key(&key, |edge| (edge.link_id, edge.direction)).ok()?;
-            let edge = snapshot.edges[index];
-            (runtime.waypoints.get(span.entry_index) == Some(&edge.entry.position) && runtime.waypoints.get(span.exit_index) == Some(&edge.exit.position))
-                .then_some((span, edge))
-        });
-        if upcoming.is_some() && boundary.is_none() {
-            runtime.halt(AgentState::Stopped);
-            runtime.query(&snapshot, pose.position - Vec3::Y * settings.base_offset, None);
-            continue;
-        }
-        let next = step_nav_ground_3d(settings, step, &runtime.waypoints, dt, boundary.map(|(span, _)| span.entry_index), |point, poly| {
-            if let Some((_, edge)) = boundary.filter(|(_, edge)| point == edge.entry.position) { return Some((edge.entry.poly_id, edge.entry.position.y)); }
-            mesh.sample_surface_height(point, poly)
-        });
-        if let Some(failure) = next.failure {
-            runtime.last_path_status = Some(failure);
-            runtime.last_path_polys = [None; 2];
-        }
-        if next.state == AgentState::Moving {
-            runtime.current_segment = next.current_segment;
-            runtime.current_poly = next.current_poly;
-            runtime.current_speed = next.current_speed;
-            runtime.velocity = next.velocity;
-            runtime.remaining_distance = next.remaining_distance;
-            if let Some((span, edge)) = boundary.filter(|(span, edge)| next.current_segment == span.entry_index && next.position == edge.entry.position + Vec3::Y * settings.base_offset) {
-                runtime.traversal = Some(LinkTraversal::enter(edge, snapshot.surface, span.exit_index));
-            }
-        } else { runtime.halt(next.state); }
-        let at_entry = runtime.traversal.is_some();
-        write_pose(world, entity, &pose, next.position, next.rotation, at_entry);
-    }
-}
-
-fn write_pose(world: &mut World, entity: Entity, pose: &WorldPose, position: Vec3, rotation: Quat, exact_position: bool) {
-    let local = *world.get::<LocalTransform>(entity).expect("agent requires transform");
-    let translation = if position != pose.position { pose.parent_inverse.transform_point3(position) } else { Vec3::from_array(local.translation) };
-    let old_rotation = Quat::from_array(local.rotation);
-    let rotation = if rotation != pose.rotation { (pose.parent_rotation.conjugate() * rotation).normalize() } else { old_rotation };
-    let previous = Vec3::from_array(local.translation);
-    let changed_position = if exact_position { translation != previous } else { translation.distance_squared(previous) > 1e-14 };
-    let changed_rotation = (rotation - old_rotation).length_squared().min((rotation + old_rotation).length_squared()) > 2.5e-15;
-    if translation.is_finite() && rotation.is_finite() && (changed_position || changed_rotation) {
-        let mut local = world.get_mut::<LocalTransform>(entity).expect("agent requires transform");
-        if changed_position { local.translation = translation.to_array(); }
-        if changed_rotation { local.rotation = rotation.to_array(); }
-    }
 }

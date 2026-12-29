@@ -1,5 +1,5 @@
-use crate::NavPathStatus3D;
-use me_base::{Quat, Vec3};
+use crate::{NavAvoidanceAgent3D, NavPathStatus3D, avoidance};
+use me_base::{Quat, Vec2, Vec3};
 use std::f32::consts::{PI, TAU};
 
 const ARRIVAL_EPSILON: f32 = 1e-5;
@@ -84,11 +84,24 @@ pub fn step_nav_agent_3d(
 /// Advances ground movement up to a required link entrance during the current step.
 pub fn step_nav_ground_3d(
     settings: NavAgentMotionSettings3D,
-    mut step: NavAgentStep3D,
+    step: NavAgentStep3D,
     waypoints: &[Vec3],
     fixed_dt: f32,
     entry_index: Option<usize>,
     mut sample_ground: impl FnMut(Vec3, Option<u32>) -> Option<(u32, f32)>,
+) -> NavAgentStep3D {
+    step_nav_ground_with_avoidance_3d(settings, step, waypoints, fixed_dt, entry_index, None, |point, poly, _| sample_ground(point, poly))
+}
+
+/// Advances an agent while choosing a reciprocal collision-free XZ velocity when feasible.
+pub fn step_nav_ground_with_avoidance_3d(
+    settings: NavAgentMotionSettings3D,
+    mut step: NavAgentStep3D,
+    waypoints: &[Vec3],
+    fixed_dt: f32,
+    entry_index: Option<usize>,
+    crowd: Option<(NavAvoidanceAgent3D, &[NavAvoidanceAgent3D])>,
+    mut sample_ground: impl FnMut(Vec3, Option<u32>, bool) -> Option<(u32, f32)>,
 ) -> NavAgentStep3D {
     if step.state != AgentState::Moving {
         return step;
@@ -120,9 +133,31 @@ pub fn step_nav_ground_3d(
     let speed_delta = settings.acceleration * dt;
     let speed = if current_speed < desired { (current_speed + speed_delta).min(desired) } else { (current_speed - speed_delta).max(desired) };
     let budget = (speed * dt).min(until_stop);
-    let (next_foot, segment, unspent, tangent) = advance_along_path(foot, first_target.saturating_sub(1), targets, budget);
-    let segment = segment.min(entry_index.unwrap_or(usize::MAX));
-    let Some((poly, height)) = sample_ground(next_foot, step.current_poly).filter(|(_, height)| height.is_finite()) else {
+    let (mut next_foot, mut segment, mut unspent, tangent) = advance_along_path(foot, first_target.saturating_sub(1), targets, budget);
+    segment = segment.min(entry_index.unwrap_or(usize::MAX));
+    let mut adjusted = false;
+    if let Some((agent, neighbors)) = crowd {
+        let preferred = Vec2::new(next_foot.x - foot.x, next_foot.z - foot.z) / dt;
+        let velocity = avoidance::velocity(agent, neighbors, preferred, preferred.length(), dt);
+        adjusted = velocity.distance_squared(preferred) > 1e-10;
+        if adjusted {
+            next_foot = Vec3::new(foot.x + velocity.x * dt, next_foot.y, foot.z + velocity.y * dt);
+            segment = step.current_segment;
+        }
+    }
+    let mut ground = sample_ground(next_foot, step.current_poly, adjusted).filter(|(_, height)| height.is_finite());
+    if ground.is_none() && !adjusted && segment >= first_target && next_foot != targets[0] {
+        next_foot = targets[0];
+        segment = first_target;
+        unspent = (budget - foot.distance(next_foot)).max(0.0);
+        ground = sample_ground(next_foot, step.current_poly, false).filter(|(_, height)| height.is_finite());
+    }
+    let Some((poly, height)) = ground else {
+        if adjusted {
+            step.velocity = Vec3::ZERO;
+            step.current_speed = speed;
+            return step;
+        }
         return step.halt(AgentState::Stopped, Some(NavPathStatus3D::InvalidStart));
     };
     let position = Vec3::new(next_foot.x, height + settings.base_offset, next_foot.z);
@@ -135,7 +170,7 @@ pub fn step_nav_ground_3d(
     step.velocity = (position - step.position) / dt;
     step.position = position;
     step.current_speed = speed;
-    step.remaining_distance = distance - (budget - unspent);
+    step.remaining_distance = if adjusted { Vec3::new(position.x, height, position.z).distance(tail[0]) + (distance - foot.distance(tail[0])) } else { distance - (budget - unspent) };
     step.failure = None;
     if entry_index.is_none() && (step.remaining_distance <= settings.stopping_distance + ARRIVAL_EPSILON || segment + 1 >= waypoints.len()) {
         step = step.halt(AgentState::Arrived, None);
@@ -187,76 +222,5 @@ fn steer(rotation: Quat, displacement: Vec3, tangent: Vec3, max_turn: f32) -> Qu
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn moving(position: Vec3) -> NavAgentStep3D {
-        NavAgentStep3D { position, rotation: Quat::IDENTITY, state: AgentState::Moving, ..Default::default() }
-    }
-
-    fn flat_ground(_: Vec3, _: Option<u32>) -> Option<(u32, f32)> {
-        Some((0, 0.0))
-    }
-
-    #[test]
-    fn crosses_segments_and_applies_height_without_changing_xz() {
-        let waypoints = [Vec3::ZERO, Vec3::ZERO, Vec3::new(0.25, 0.0, 0.0), Vec3::new(0.25, 0.0, -0.25), Vec3::new(0.25, 0.0, -2.0)];
-        let settings = NavAgentMotionSettings3D { speed: 1.0, stopping_distance: 0.5, base_offset: 0.25, auto_braking: false, ..Default::default() };
-        let mut initial = moving(Vec3::Y * 0.25);
-        initial.current_poly = Some(3);
-        let next = step_nav_agent_3d(settings, initial, &waypoints, 1.0, |foot, poly| {
-            assert_eq!((foot, poly), (Vec3::new(0.25, 0.0, -0.75), Some(3)));
-            Some((8, 0.125))
-        });
-        assert_eq!(next.position, Vec3::new(0.25, 0.375, -0.75));
-        assert_eq!(next.velocity, Vec3::new(0.25, 0.125, -0.75));
-        assert_eq!(next.current_segment, 3);
-        assert_eq!(next.current_poly, Some(8));
-        assert_eq!(next.remaining_distance, 1.25);
-    }
-
-    #[test]
-    fn failed_surface_sample_stops_without_writing_pose() {
-        let waypoints = [Vec3::ZERO, Vec3::X];
-        let old = moving(Vec3::ZERO);
-        let next = step_nav_agent_3d(NavAgentMotionSettings3D::default(), old, &waypoints, 0.1, |_, _| None);
-        assert_eq!(next, old.halt(AgentState::Stopped, Some(NavPathStatus3D::InvalidStart)));
-    }
-
-    #[test]
-    fn half_turn_uses_positive_yaw_and_zero_turn_speed_preserves_rotation() {
-        let waypoints = [Vec3::ZERO, Vec3::Z];
-        let old = moving(Vec3::ZERO);
-        let settings = NavAgentMotionSettings3D { angular_speed_deg: 90.0, ..Default::default() };
-        let next = step_nav_agent_3d(settings, old, &waypoints, 0.1, flat_ground);
-        assert!(next.rotation.abs_diff_eq(Quat::from_rotation_y(9.0_f32.to_radians()), 1e-6));
-        let settings = NavAgentMotionSettings3D { angular_speed_deg: 0.0, ..settings };
-        let tilted = NavAgentStep3D { rotation: Quat::from_rotation_x(0.2), ..old };
-        assert_eq!(step_nav_agent_3d(settings, tilted, &waypoints, 0.1, flat_ground).rotation, tilted.rotation);
-    }
-
-    #[test]
-    fn patrol_arrives_at_stop_threshold_and_latches_pose() {
-        let route = [
-            Vec3::new(-4.0, 0.0, 0.0),
-            Vec3::new(-1.2, 0.0, -3.2),
-            Vec3::new(-0.8, 0.0, -3.6),
-            Vec3::new(0.8, 0.0, -3.6),
-            Vec3::new(1.2, 0.0, -3.2),
-            Vec3::new(4.0, 0.0, 0.0),
-        ];
-        let settings = NavAgentMotionSettings3D { speed: 4.0, ..Default::default() };
-        let mut step = moving(route[0]);
-        for _ in 0..182 {
-            step = step_nav_agent_3d(settings, step, &route, 1.0 / 60.0, flat_ground);
-        }
-        assert_eq!(step.state, AgentState::Moving);
-        step = step_nav_agent_3d(settings, step, &route, 1.0 / 60.0, flat_ground);
-        assert_eq!(step.state, AgentState::Arrived);
-        assert!(step.position.abs_diff_eq(Vec3::new(3.9341, 0.0, -0.0753), 1e-4));
-        assert_eq!((step.current_speed, step.remaining_distance, step.velocity), (0.0, 0.0, Vec3::ZERO));
-        for _ in 183..190 {
-            assert_eq!(step_nav_agent_3d(settings, step, &[], 1.0 / 60.0, |_, _| panic!("arrived agent sampled terrain")), step);
-        }
-    }
-}
+#[path = "agent_math_tests.rs"]
+mod tests;

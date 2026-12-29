@@ -1,0 +1,81 @@
+use me_app::App;
+use me_base::Vec3;
+use me_ecs::{Entity, LocalTransform};
+
+use super::{AgentState, NavAgent3D, NavAgentRuntime3D, NavMeshRegistry3D, NavObstacle3D, NavPathStatus3D, link_tests::{begin, mesh, scene},
+    remove_nav_obstacle_3d, set_agent_destination_3d, set_nav_obstacle_3d};
+
+fn agent(app: &mut App, position: Vec3) -> Entity {
+    app.world.spawn((NavAgent3D { speed: 2.0, ..Default::default() }, LocalTransform { translation: position.to_array(), ..Default::default() })).id()
+}
+
+fn position(app: &App, agent: Entity) -> Vec3 {
+    Vec3::from_array(app.world.get::<LocalTransform>(agent).unwrap().translation)
+}
+
+fn runtime(app: &App, agent: Entity) -> &NavAgentRuntime3D {
+    app.world.get::<NavAgentRuntime3D>(agent).unwrap()
+}
+
+#[test]
+fn obstacle_add_move_and_remove_replan_the_same_destination() {
+    let mesh = mesh([(0.0, 0.0)]);
+    let mut app = scene(mesh.clone());
+    let start = Vec3::new(0.5, 0.0, 0.0);
+    let goal = Vec3::new(3.5, 0.0, 0.0);
+    let entity = agent(&mut app, start);
+    begin(&mut app);
+    set_agent_destination_3d(&mut app.world, entity, goal, Default::default());
+    assert_eq!(runtime(&app, entity).waypoints, [start, goal]);
+
+    let wall = NavObstacle3D { min: Vec3::new(1.7, 0.0, -3.0), max: Vec3::new(2.3, 1.0, 3.0) };
+    assert!(set_nav_obstacle_3d(&mut app.world, 17, wall));
+    assert!(!set_nav_obstacle_3d(&mut app.world, 17, wall));
+    assert!(!set_nav_obstacle_3d(&mut app.world, 17, NavObstacle3D { min: wall.max, max: wall.min }));
+    assert_eq!(app.world.resource::<NavMeshRegistry3D>().find_path(start, goal, Default::default()).status, NavPathStatus3D::Unreachable);
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, entity).last_path_status, Some(NavPathStatus3D::Unreachable));
+    assert_eq!(position(&app, entity), start);
+
+    let moved = NavObstacle3D { min: wall.min.with_z(-0.15), max: wall.max.with_z(0.45) };
+    assert!(set_nav_obstacle_3d(&mut app.world, 17, moved));
+    app.tick_fixed_once();
+    assert_eq!(runtime(&app, entity).last_path_status, Some(NavPathStatus3D::Complete));
+    assert!(runtime(&app, entity).waypoints.len() > 2);
+    assert!(position(&app, entity).x > start.x);
+    let mut min_z = 0.0_f32;
+    for _ in 0..180 {
+        let before = position(&app, entity);
+        app.tick_fixed_once();
+        let after = position(&app, entity);
+        assert!(!moved.blocks_segment(before, after, mesh.baked().settings));
+        min_z = min_z.min(after.z);
+        if runtime(&app, entity).state == AgentState::Arrived { break; }
+    }
+    assert!(min_z < -0.65);
+    assert_eq!(runtime(&app, entity).state, AgentState::Arrived);
+
+    assert!(remove_nav_obstacle_3d(&mut app.world, 17));
+    assert!(!remove_nav_obstacle_3d(&mut app.world, 17));
+    assert_eq!(app.world.resource::<NavMeshRegistry3D>().find_path(start, goal, Default::default()).waypoints, [start, goal]);
+}
+
+#[test]
+fn fixed_step_agents_use_reciprocal_avoidance() {
+    let mut app = scene(mesh([(0.0, 0.0)]));
+    let start = Vec3::new(0.35, 0.0, 0.0);
+    let end = Vec3::new(3.65, 0.0, 0.0);
+    let a = agent(&mut app, start);
+    let b = agent(&mut app, end);
+    begin(&mut app);
+    set_agent_destination_3d(&mut app.world, a, end, Default::default());
+    set_agent_destination_3d(&mut app.world, b, start, Default::default());
+    let mut min_distance = f32::INFINITY;
+    for _ in 0..420 {
+        app.tick_fixed_once();
+        min_distance = min_distance.min(position(&app, a).distance(position(&app, b)));
+    }
+    assert!(min_distance >= 0.98, "minimum separation {min_distance}");
+    assert_eq!(runtime(&app, a).state, AgentState::Arrived);
+    assert_eq!(runtime(&app, b).state, AgentState::Arrived);
+}

@@ -1,6 +1,7 @@
-//! Static 3D navigation baking, archives, path queries and agent motion.
+//! 3D navigation baking, archives, runtime obstacles, path queries and agent motion.
 
 mod agent_math;
+mod avoidance;
 mod binary;
 mod contour;
 mod distance_field;
@@ -14,11 +15,12 @@ mod source_hash;
 mod spatial;
 mod voxel;
 
-pub use agent_math::{AgentState, NavAgentMotionSettings3D, NavAgentStep3D, steer_nav_agent_link_3d, step_nav_agent_3d, step_nav_ground_3d};
+pub use agent_math::{AgentState, NavAgentMotionSettings3D, NavAgentStep3D, steer_nav_agent_link_3d, step_nav_agent_3d, step_nav_ground_3d, step_nav_ground_with_avoidance_3d};
+pub use avoidance::NavAvoidanceAgent3D;
 pub use binary::*;
 pub use polymesh::{BakedNavMesh3D, NavPoly3D};
 pub use query::{DEFAULT_NAV_QUERY_EXTENTS, MAX_PATH_WAYPOINTS, NavMesh3D, NavPathResult3D, NavPathStatus3D, NavQueryOptions3D};
-pub use query::{NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavProjection3D};
+pub use query::{NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavObstacle3D, NavProjection3D};
 pub use settings::{MAX_VERTS_PER_POLY, MAX_VOXEL_AXIS_DIM, NavBakeError, NavBakeSettings3D, NavBakeWarning};
 pub use source_hash::*;
 pub use spatial::{MAX_SPATIAL_GRID_AXIS, NavSpatialGrid3D};

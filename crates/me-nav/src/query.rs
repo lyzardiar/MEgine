@@ -1,6 +1,5 @@
 use crate::{BakedNavMesh3D, NavMeshArchiveV1, NavPoly3D, NavSpatialGrid3D};
 use me_base::Vec3;
-
 #[path = "bvh.rs"]
 mod bvh;
 #[path = "flat_path.rs"]
@@ -13,11 +12,14 @@ mod geometry;
 mod route;
 #[path = "link_route.rs"]
 mod link_route;
+#[path = "obstacles.rs"]
+mod obstacles;
 
 use bvh::{Bounds, Bvh};
 use geometry::{closest_on_triangle, distance_squared, triangle_height};
 pub use link_route::{NavLinkDirection3D, NavLinkEdge3D, NavLinkSpan3D, NavProjection3D};
-
+pub use obstacles::NavObstacle3D;
+use obstacles::Obstacles;
 pub const MAX_PATH_WAYPOINTS: usize = 256;
 pub const DEFAULT_NAV_QUERY_EXTENTS: [f32; 3] = [2.0, 4.0, 2.0];
 const DISTANCE_TIE_SQUARED: f64 = 1e-10;
@@ -112,32 +114,41 @@ impl NavMesh3D {
     }
 
     pub fn find_path_with_links(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D]) -> NavPathResult3D {
+        self.find_path_with_obstacles(start, goal, options, links, &[])
+    }
+
+    pub fn find_path_with_obstacles(&self, start: Vec3, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D], obstacles: &[NavObstacle3D]) -> NavPathResult3D {
         use NavPathStatus3D::*;
         if self.is_empty() {
             return NavPathResult3D::failure(NavMeshUnavailable, None);
         }
         let extent = Self::query_extent(options.query_extents);
         let Some(start) = self.project(start, extent) else { return NavPathResult3D::failure(InvalidStart, None) };
-        self.find_projected_path(start, goal, options, links)
+        self.find_projected_path(start, goal, options, links, &Obstacles::new(obstacles, self.baked.settings))
     }
 
     /// Queries from a known surface position, such as a link landing in this mesh.
     pub fn find_path_from_projection(&self, start: NavProjection3D, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D]) -> NavPathResult3D {
+        self.find_path_from_projection_with_obstacles(start, goal, options, links, &[])
+    }
+
+    pub fn find_path_from_projection_with_obstacles(&self, start: NavProjection3D, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D], obstacles: &[NavObstacle3D]) -> NavPathResult3D {
         if self.is_empty() { return NavPathResult3D::failure(NavPathStatus3D::NavMeshUnavailable, None); }
         if self.polygons().get(start.poly_id as usize).is_none_or(|poly| poly.island_id != start.island_id) || !start.position.is_finite() {
             return NavPathResult3D::failure(NavPathStatus3D::InvalidStart, None);
         }
-        self.find_projected_path(start.into(), goal, options, links)
+        self.find_projected_path(start.into(), goal, options, links, &Obstacles::new(obstacles, self.baked.settings))
     }
 
-    fn find_projected_path(&self, start: SurfacePoint, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D]) -> NavPathResult3D {
+    fn find_projected_path(&self, start: SurfacePoint, goal: Vec3, options: NavQueryOptions3D, links: &[NavLinkEdge3D], obstacles: &Obstacles) -> NavPathResult3D {
         use NavPathStatus3D::*;
         let start_poly = Some(start.poly);
         let Some(mut end) = self.project(goal, Self::query_extent(options.query_extents)) else { return NavPathResult3D::failure(InvalidTarget, start_poly) };
+        if !obstacles.clear(start.position, start.position) { return NavPathResult3D::failure(Unreachable, start_poly); }
         let projected_goal = end.position;
         let island = self.polygons()[start.poly as usize].island_id;
         if links.iter().any(|edge| edge.entry.island_id == island) {
-            return link_route::find(self, start, end, options.allow_partial, links);
+            return link_route::find(self, start, end, options.allow_partial, links, obstacles);
         }
         let mut status = Complete;
         if self.polygons()[end.poly as usize].island_id != island {
@@ -148,9 +159,13 @@ impl NavMesh3D {
             end = best;
             status = Partial;
         }
-        let Some(mut points) = self.ground_path(start, end) else { return NavPathResult3D::failure(Unreachable, start_poly) };
+        let Some(mut points) = self.ground_path(start, end, obstacles).or_else(|| {
+            if !options.allow_partial || obstacles.is_empty() { return None; }
+            status = Partial;
+            obstacles.route(self, start, end, true)
+        }) else { return NavPathResult3D::failure(Unreachable, start_poly); };
         if start.poly != end.poly && status == Partial && points.len() < MAX_PATH_WAYPOINTS {
-            flat_path::align_boundary_approach(self, &mut points, projected_goal);
+            flat_path::align_boundary_approach(self, &mut points, projected_goal, |a, b| obstacles.clear(a, b));
         }
         if points.len() > MAX_PATH_WAYPOINTS {
             points.truncate(MAX_PATH_WAYPOINTS);
@@ -162,11 +177,18 @@ impl NavMesh3D {
         }
     }
 
-    fn ground_path(&self, start: SurfacePoint, end: SurfacePoint) -> Option<Vec<SurfacePoint>> {
-        if start.poly == end.poly { return Some(vec![start, end]); }
-        let portals = route::search(self, start, end)?;
-        let mut points = funnel::pull(&portals, start, end);
-        flat_path::straighten(self, &mut points);
+    fn ground_path(&self, start: SurfacePoint, end: SurfacePoint, obstacles: &Obstacles) -> Option<Vec<SurfacePoint>> {
+        let points = if start.poly == end.poly {
+            vec![start, end]
+        } else {
+            let portals = route::search(self, start, end)?;
+            let mut points = funnel::pull(&portals, start, end);
+            flat_path::straighten(self, &mut points, |_, _| true);
+            points
+        };
+        if points.windows(2).all(|pair| obstacles.clear(pair[0].position, pair[1].position)) { return Some(points); }
+        let mut points = obstacles.route(self, start, end, false)?;
+        flat_path::straighten(self, &mut points, |a, b| obstacles.clear(a, b));
         Some(points)
     }
 
