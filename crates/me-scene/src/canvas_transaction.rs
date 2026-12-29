@@ -75,6 +75,7 @@ pub enum CanvasComponentEdit {
     /// Retain the renderer and material when changing the authored mesh source.
     MeshFilter { mesh_id: u32, binding: Option<crate::skinning_3d::StaticMesh3D> },
     MeshMaterial(MeshMaterialField),
+    MeshSurfaceShader(Option<crate::MeshSurfaceShaderRef>),
     /// The layer is the resolved GPU value. The source is the authored slot identity.
     MeshTexture { normal: bool, layer: u32, source: Option<MeshTextureRef> },
     /// Four-slot material texture edit (Base, Normal, ORM, Emission).
@@ -272,6 +273,7 @@ impl CanvasComponentEdit {
         match self {
             Self::Sibling(index) => Self::Sibling(swap(&mut entity, &index.map(SiblingIndex)).map(|i| i.0)),
             Self::Camera(value) => Self::Camera(swap(&mut entity, value)),
+            Self::MeshSurfaceShader(value) => Self::MeshSurfaceShader(swap(&mut entity, value)),
             Self::MeshMaterial(field) => {
                 if let Some((normal, layer)) = field.texture_slot() {
                     return Self::exchange_mesh_texture(&mut entity, normal, layer, None);
@@ -516,6 +518,14 @@ pub(super) fn apply_canvas_edit(world: &mut World, entity_bits: u64, component: 
             authoring_2d::same_platform_value(previous, *value)
         }
         CanvasComponentEdit::Camera(value) => live.get::<Camera3D>() == value.as_ref(),
+        CanvasComponentEdit::MeshSurfaceShader(value) => {
+            if let Some(shader) = value {
+                if !live.contains::<me_render::MeshRenderer>() { return Err(TxError::MissingMeshRenderer(entity_bits)); }
+                me_asset::surface_shader::validate_reference(shader.guid, &shader.path)
+                    .map_err(|_| TxError::InvalidMeshMaterial("expected a project WGSL shader reference"))?;
+            }
+            live.get::<crate::MeshSurfaceShaderRef>() == value.as_ref()
+        }
         CanvasComponentEdit::MeshMaterial(field) => {
             let mesh = live.get::<me_render::MeshRenderer>().ok_or(TxError::MissingMeshRenderer(entity_bits))?;
             field.checked_previous(*mesh)? == *field

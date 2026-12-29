@@ -87,6 +87,7 @@ pub fn apply_record_patch(
     macro_rules! component {
         ($field:ident) => { if before.$field != after.$field { put(&mut owner, after.$field.clone()); } };
     }
+    component!(mesh_surface_shader);
     if before.name != after.name { owner.insert(SceneName(after.name.clone())); }
     if before.tag != after.tag { owner.insert(SceneTag(after.tag.clone())); }
     if before.active != after.active { owner.insert(SceneActive(after.active)); }
@@ -199,6 +200,8 @@ pub fn apply_record_patch(
     component!(rigid_body_2d);
     component!(rigid_body_3d);
     component!(collider_3d);
+    component!(collider_geometry_3d);
+    component!(character_controller_3d);
     if let Some(material) = material { put(&mut owner, material); }
     let resolve_body = |binding| match binding {
         SerializedBodyBinding::Unassigned => RuntimeBodyBinding::Unassigned,
@@ -270,6 +273,7 @@ pub fn apply_record_patch(
     component!(shadow_caster_2d);
     component!(particle_system_2d);
     component!(particle_system_3d);
+    component!(particle_modules_3d);
     canvas.apply_changes(&mut owner, before, after);
     drag_drop.apply_changes(&mut owner, before, after);
     if before.timeline_player != after.timeline_player {

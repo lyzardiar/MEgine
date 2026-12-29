@@ -75,7 +75,7 @@ impl PrefabMeshSection {
             Self::Material => &[
                 "mesh.base_color", "mesh.metallic", "mesh.roughness", "mesh.emissive", "mesh.shading_model",
                 "mesh.albedo_tex", "mesh.normal_tex", "mesh.orm_tex", "mesh.emissive_tex", "mesh.alpha_cutoff",
-                "mesh.double_sided", "mesh.transparent", "mesh.normal_scale", "mesh.uv_tiling", "mesh.uv_offset",
+                "mesh.double_sided", "mesh.transparent", "mesh.normal_scale", "mesh.uv_tiling", "mesh.uv_offset", "mesh_surface_shader",
             ],
         }
     }

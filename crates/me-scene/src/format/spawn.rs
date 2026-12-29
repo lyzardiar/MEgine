@@ -218,6 +218,7 @@ pub(crate) fn spawn_record_with_id(
         (None, Some(id)) => world.spawn((name, tag, active, layer, is_static, sibling, id, local, world_tf)),
         (None, None) => world.spawn((name, tag, active, layer, is_static, sibling, local, world_tf)),
     };
+    if let Some(shader) = &rec.mesh_surface_shader { cmd.insert(shader.clone()); }
     if let Some(mesh) = &rec.mesh {
         let mut mesh = materialize_mesh(mesh);
         if let Some(refs) = rec.mesh_textures.as_ref().filter(|refs| !refs.is_empty()) {
@@ -267,6 +268,7 @@ pub(crate) fn spawn_record_with_id(
     if let Some(listener) = rec.audio_listener { cmd.insert(me_audio::AudioListener::from(listener)); }
     if let Some(particle) = &rec.particle_system_2d { cmd.insert(particle.clone()); }
     if let Some(particle) = &rec.particle_system_3d { cmd.insert(particle.clone()); }
+    if let Some(modules) = &rec.particle_modules_3d { cmd.insert(modules.clone()); }
     if let Some(group) = rec.ui_toggle_group { cmd.insert(group); }
     if let Some(rect) = rec.rect_transform { cmd.insert(rect.normalized()); }
     if let Some(canvas) = rec.ui_canvas { cmd.insert(canvas.into_components()); }
@@ -298,6 +300,8 @@ pub(crate) fn spawn_record_with_id(
         cmd.insert(collider);
         if let Some(material) = &rec.collider_material_3d { cmd.insert(material.clone()); }
     }
+    if let Some(geometry) = &rec.collider_geometry_3d { cmd.insert(geometry.clone()); }
+    if let Some(controller) = rec.character_controller_3d { cmd.insert(controller); }
     if let Some(tilemap) = rec.tilemap_collider_2d { cmd.insert(tilemap); }
     if let Some(paths) = super::PhysicsMaterial2DPaths::from_record(rec) { cmd.insert(paths); }
     if let Some(group) = rec.layout_group { cmd.insert(group); }

@@ -53,8 +53,8 @@ macro_rules! archive_scene {
     (@graphics $($layout:tt)*) => {
         archive_scene!(@controls [super::input_field_v84::InputFieldV84] $($layout)*);
     };
-    (@controls $(@material [$material:ty])? $(@particle_3d [$particle_3d:ty])? [$input:ty] [$image:ty] [$text:ty] $sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $(#[$extra_attr:meta])* $extra:ident: $ty:ty)*) => {
-        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [Collider2D $(, $material)?] [$particle $(, $particle_3d)?]
+    (@controls $(@material [$material:ty])? $(@particle_3d [$particle_3d:ty $(, $dir_light:ty)?])? [$input:ty] [$image:ty] [$text:ty] $sprite:ty, $particle:ty, $camera:ty, [$($before_snapshot:tt)*], $([$($after_point:tt)*],)? $entity:ident, $scene:ident $(, $(#[$extra_attr:meta])* $extra:ident: $ty:ty)*) => {
+        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [Collider2D $(, $material)?] [$particle $(, $particle_3d $(, $dir_light)?)?]
             [$($before_snapshot)*] $([$($after_point)*])? $entity, $scene, $image, SerializedAudioListener,
             row, row.camera_target_texture, row.ui_virtual_list, row.ui_drag_source, row.ui_drop_zone, row.line_renderer_2d, row.sprite_ik_2d,
             camera_target_texture: Option<crate::CameraTargetTexture>,

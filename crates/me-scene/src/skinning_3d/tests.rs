@@ -396,10 +396,10 @@ fn static_mesh_missing_changed_type_and_legacy_import_do_not_draw_an_unrelated_s
         assert_eq!(world.get::<MeshRenderer>(entity).unwrap().mesh_id, UNRESOLVED_MESH);
         assert!(world.get::<Skeleton>(entity).is_none());
     }
-    let legacy = crate::format::decode_scene_ron(r#"(schema_version:96,name:"Legacy",entities:[(
+    let legacy = crate::format::decode_scene_ron(&format!(r#"(schema_version:{},name:"Legacy",entities:[(
         stable_id:1,name:"A",tag:"ImportedGLB",translation:(0.,0.,0.),rotation:(0.,0.,0.,1.),scale:(1.,1.,1.),
         mesh:Some((mesh_id:11,base_color:(1.,1.,1.,1.),metallic:0.,roughness:0.5,emissive:(0.,0.,0.),shading_model:0))
-    )])"#).unwrap();
+    )])"#, crate::format::SCENE_SCHEMA_VERSION)).unwrap();
     let entities = restore_scene_snapshot(&mut world, &legacy);
     assert_eq!(world.get::<MeshRenderer>(entities[&1]).unwrap().mesh_id, UNRESOLVED_MESH);
 }

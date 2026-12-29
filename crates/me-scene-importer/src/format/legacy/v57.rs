@@ -30,7 +30,11 @@ macro_rules! archived_scene {
         archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [$collider $(, $material)?]
             [$particle, $crate::format::legacy::v94::ParticleSystem3DV94] $($layout)*);
     };
-    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty, $particle_3d:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $(#[$extra_attr:meta])* $extra:ident: $ty:ty)*) => {
+    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty, $particle_3d:ty] $($layout:tt)*) => {
+        archived_scene!(@with_input [$input] [$text] [$camera] [$sprite] [$collider $(, $material)?]
+            [$particle, $particle_3d, $crate::format::legacy::common::DirLightRecord] $($layout)*);
+    };
+    (@with_input [$input:ty] [$text:ty] [$camera:ty] [$sprite:ty] [$collider:ty $(, $material:ty)?] [$particle:ty, $particle_3d:ty, $dir_light:ty] [$($before_snapshot:tt)*] $([$($after_point:tt)*])? $(#[$entity_attr:meta])* $entity:ident, $(#[$scene_attr:meta])* $scene:ident, $image:ty, $listener:ty, $row:ident, $target:expr, $list:expr, $source:expr, $zone:expr, $line:expr, $ik:expr $(, $(#[$extra_attr:meta])* $extra:ident: $ty:ty)*) => {
         #[derive(Archive, RkyvDeserialize)]
         #[cfg_attr(test, derive(Default, rkyv::Serialize))]
         $(#[$entity_attr])*
@@ -48,7 +52,7 @@ macro_rules! archived_scene {
             scale: [f32; 3],
             mesh: Option<SerializedMeshRenderer>,
             camera: Option<SerializedCamera3D>,
-            dir_light: Option<$crate::format::legacy::common::DirLightRecord>,
+            dir_light: Option<$dir_light>,
             point_light: Option<SerializedPointLight>,
             $($($after_point)*)?
             sprite: Option<$sprite>,
@@ -222,6 +226,7 @@ macro_rules! archived_scene {
                     navmesh_surface_3d: None,
                     nav_agent_3d: None, ui_event_trigger: None, surface_effector_2d: None, ui_raw_image: None, constant_force_2d: None, relative_joint_2d: None, sprite_shape_2d: None, buoyancy_effector_2d: None, navmesh_link_3d: None, one_way_platform_2d: None, one_way_platform_2d_source: None,
                     timeline_player: None, animator_controller: None, collider_material_3d: None, static_mesh_3d: None, prefab_audio_tracked: false, mesh_textures: None,
+                    collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None,
                     collider_2d_material_path: String::new(), tilemap_collider_2d_material_path: String::new(),
                     canvas_renderer: None,
                 }

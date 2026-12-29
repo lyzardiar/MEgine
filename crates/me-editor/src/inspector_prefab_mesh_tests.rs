@@ -45,8 +45,9 @@ fn action(editor: &mut Inspector, name: &str) {
 #[test]
 fn mesh_sections_partition_all_registered_fields_and_preview_only_their_overrides() {
     let mut editor = fixture();
-    let keys: BTreeSet<_> = prefab_field_ids(&source(&editor).entities[0]).into_iter()
+    let mut keys: BTreeSet<_> = prefab_field_ids(&source(&editor).entities[0]).into_iter()
         .filter(|field| field.as_str().starts_with("mesh.")).map(|field| field.to_string()).collect();
+    keys.insert("mesh_surface_shader".parse::<me_scene::prefab_diff::PrefabFieldId>().unwrap().to_string());
     let mut seen = BTreeSet::new();
     for (kind, section) in [(CompKind::MeshFilter, Section::Filter), (CompKind::MeshRenderer, Section::Renderer), (CompKind::Material, Section::Material)] {
         for &field in section.fields() { assert!(seen.insert(field.to_string())); }

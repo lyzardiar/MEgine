@@ -3,6 +3,25 @@ use crate::{ButtonClickBinding, CanvasCameraBinding, CanvasRenderMode, CanvasSca
 use me_base::{AssetGuid, SpriteDrawMode};
 use me_render::{CameraClearFlags, CameraProjection, PixelPerfectCamera2D};
 
+#[test]
+fn original_mscene96_writer_archive_upgrades_in_full_and_preview_readers() {
+    // Saved by the pre-97 Editor's 2D scene creation workflow.
+    let bytes = include_bytes!("../../../me-scene/tests/fixtures/legacy-v96.bin");
+    let mut diagnostics = SceneLoadDiagnostics::default();
+    let scene = super::decode_scene_bin_with_diagnostics(bytes, &mut diagnostics).unwrap();
+    assert_eq!((diagnostics.source_schema_version, scene.schema_version), (96, 97));
+    assert_eq!(scene.name, "NewScene2D");
+    let [row] = scene.entities.as_slice() else { panic!("expected one camera") };
+    assert_eq!(row.name, "Main Camera 2D");
+    assert_eq!(row.camera.as_ref().unwrap().projection, CameraProjection::Orthographic);
+    assert!(row.collider_geometry_3d.is_none() && row.character_controller_3d.is_none());
+    assert!(row.mesh_surface_shader.is_none() && row.particle_modules_3d.is_none());
+    let preview = read_binary_scene_preview(bytes, 1, || false).unwrap();
+    assert_eq!((preview.len(), preview[0].stable_id), (1, row.stable_id));
+    assert!(matches!(me_scene::format::decode_scene_bin(bytes), Err(SceneFormatError::UnsupportedVersion(96))));
+    assert_eq!(me_scene::format::decode_scene_bin(&encode_scene_bin(&scene).unwrap()).unwrap(), scene);
+}
+
 const LEGACY_DIRECTIONAL_LIGHT_RON: &str = r#"(
     schema_version: 95, name: "Sun", entities: [
         (stable_id: 1, name: "Sun", tag: "", translation: (0.0,0.0,0.0), rotation: (0.0,0.0,0.0,1.0), scale: (1.0,1.0,1.0),
@@ -32,7 +51,7 @@ fn directional_shadow_values_roundtrip_and_restore_play_snapshot() {
     let snapshot = capture_scene_snapshot(&mut world, "Sun");
     assert_eq!(snapshot.entities[0].dir_light, Some(authored));
     let binary = encode_scene_bin(&snapshot).unwrap();
-    assert!(binary.starts_with(b"MSCENE96"));
+    assert!(binary.starts_with(b"MSCENE97"));
     let binary = decode_scene_bin(&binary).unwrap();
     assert_eq!(binary, snapshot);
     world.entity_mut(entity).remove::<DirectionalLight>();

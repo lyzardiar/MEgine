@@ -193,6 +193,17 @@ const CORE: &[Component] = &[
                 },
             })
     },
+    Component {
+        whole: Field {
+            read: |record| record.mesh_surface_shader.as_ref().map(|binding| {
+                let mut identity = binding.clone();
+                if identity.guid.is_some() { identity.path.clear(); }
+                Value::project(binding, &identity)
+            }).transpose(),
+            ..component!(mesh_surface_shader:;).whole
+        },
+        ..component!(mesh_surface_shader:;)
+    },
     component!(audio_source: volume, pitch, looping, loop_region, priority, play_on_awake, spatial, min_distance, max_distance;
         Field {
             read: |record| record.audio_source.as_ref().map(|source| {
@@ -258,6 +269,12 @@ const CORE: &[Component] = &[
         reference_angle_deg, use_limits, limits, use_motor, motor;),
     component!(rigid_body_3d: enabled, kind, gravity_scale, linear_damping, angular_damping, linear_velocity, angular_velocity, lock_rotation, ccd_enabled, can_sleep;),
     component!(collider_3d: enabled, shape, offset, friction, restitution, density, is_sensor, collision_mask;),
+    component!(collider_geometry_3d: ; Field {
+        key: "collider_geometry_3d.shape",
+        read: |record| record.collider_geometry_3d.as_ref().map(Value::new).transpose(),
+        write: |record, value| { record.collider_geometry_3d = Some(required(value)?.decode()?); Ok(()) },
+    }),
+    component!(character_controller_3d: enabled, up, skin_width, slide, slope_limit_degrees, step_height, step_min_width, snap_to_ground;),
     component!(collider_material_3d: ; Field {
         key: "collider_material_3d.path",
         read: |record| record.collider_material_3d.as_ref().map(|material| Value::new(&material.path)).transpose(),
@@ -295,6 +312,7 @@ const CORE: &[Component] = &[
         field!(particle_system_2d, PrefabParticleField::Trails.key() => trails)),
     component!(particle_system_3d: enabled, play_on_awake, looping, duration, seed, rate_per_second, bursts, direction, start_speed, lifetime,
         start_size, color_gradient, size_curve, blend_mode, max_particles, shape, spread_degrees, simulation_space, gravity; sprite!(particle_system_3d)),
+    component!(particle_modules_3d: mesh_guid, mesh_path, render_mesh, stretch, collision, flipbook;),
     component!(grid_2d: layout, cell_size;),
     physics_collider_component!(tilemap_collider_2d, tilemap_collider_2d_material_path: enabled, geometry_mode, offset, friction, restitution, is_sensor, collision_mask),
     component!(tilemap: enabled, sorting_layer, order_in_layer, color, light_mode; TILE_CELLS),

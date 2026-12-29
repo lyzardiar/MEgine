@@ -1,4 +1,4 @@
-//! Versioned binary scene reader supporting current (`MSCENE96`) and legacy (`MSCENE03`–`MSCENE95`, v2) archives.
+//! Versioned binary scene reader supporting current (`MSCENE97`) and legacy (`MSCENE03`–`MSCENE96`, v2) archives.
 
 use super::{
     SceneAsset, SceneFormatError, SceneLoadDiagnostics, legacy,
@@ -9,6 +9,7 @@ pub use crate::preview::{self, read_binary_scene_preview};
 pub use me_scene::format::{encode_scene_bin, save_scene_bin};
 use std::path::Path;
 
+pub(super) const SCENE_BIN_MAGIC_V96: &[u8; 8] = b"MSCENE96";
 pub(super) const SCENE_BIN_MAGIC_V95: &[u8; 8] = b"MSCENE95";
 pub(super) const SCENE_BIN_MAGIC_V94: &[u8; 8] = b"MSCENE94";
 pub(super) const SCENE_BIN_MAGIC_V93: &[u8; 8] = b"MSCENE93";
@@ -143,6 +144,7 @@ pub fn decode_scene_bin_with_diagnostics(
         aligned.as_slice()
     };
 
+    if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V96) { return upgrade_scene(legacy::decode_bin_v96(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V95) { return upgrade_scene(legacy::decode_bin_v95(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V94) { return upgrade_scene(legacy::decode_bin_v94(payload)?); }
     if let Some(payload) = bytes.strip_prefix(SCENE_BIN_MAGIC_V93) { return upgrade_scene(legacy::decode_bin_v93(payload)?); }

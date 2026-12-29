@@ -1,4 +1,4 @@
-//! Versioned binary scene reader and writer (current `MSCENE96` schema only).
+//! Versioned binary scene reader and writer (current `MSCENE97` schema only).
 
 use super::{
     ArchivedSceneAsset, SCENE_SCHEMA_VERSION, SceneAsset, SceneFormatError, SceneLoadDiagnostics,
@@ -11,7 +11,7 @@ pub mod preview;
 mod mesh_textures_tests;
 pub use preview::{BinaryPreviewNode, read_binary_scene_preview};
 
-pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE96";
+pub const SCENE_BIN_MAGIC: &[u8; 8] = b"MSCENE97";
 
 pub fn save_scene_bin(path: &Path, scene: &SceneAsset) -> Result<(), SceneFormatError> {
     let output = encode_scene_bin(scene)?;

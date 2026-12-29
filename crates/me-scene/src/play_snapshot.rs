@@ -164,6 +164,7 @@ impl BaseEntityRecord {
             static_mesh_3d: None,
             prefab_audio_tracked: false,
             mesh_textures: None,
+            collider_geometry_3d: None, character_controller_3d: None, mesh_surface_shader: None, particle_modules_3d: None,
             collider_2d_material_path: String::new(),
             tilemap_collider_2d_material_path: String::new(),
             canvas_renderer: None,

@@ -114,7 +114,7 @@ pub type SerializedUiButton = UiButton;
 pub type SerializedRectMask2D = RectMask2D;
 pub type SerializedUiMask = UiMask;
 
-pub const SCENE_SCHEMA_VERSION: u32 = 96;
+pub const SCENE_SCHEMA_VERSION: u32 = 97;
 
 #[derive(Component, Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 pub struct SceneName(pub String);
@@ -437,6 +437,14 @@ pub struct EntityRecord {
     pub tilemap_collider_2d_material_path: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub canvas_renderer: Option<CanvasRendererSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub collider_geometry_3d: Option<me_physics::ColliderGeometry3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub character_controller_3d: Option<me_physics::CharacterController3D>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh_surface_shader: Option<crate::MeshSurfaceShaderRef>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub particle_modules_3d: Option<me_vfx::SerializedParticleModules3D>,
 }
 
 #[derive(
@@ -702,6 +710,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         shadow_caster_2d: world.get::<SerializedShadowCaster2D>(e).cloned(),
         particle_system_2d: world.get::<SerializedParticleSystem2D>(e).cloned(),
         particle_system_3d: world.get::<SerializedParticleSystem3D>(e).cloned(),
+        particle_modules_3d: world.get::<me_vfx::SerializedParticleModules3D>(e).cloned(),
         ui_slider: world.get::<UiSlider>(e).cloned().map(|slider| slider.map_bindings(control_binding)),
         ui_toggle: world.get::<UiToggle>(e).cloned().map(|toggle| toggle.map_bindings(control_binding)),
         ui_toggle_group: world.get::<UiToggleGroup>(e).copied(),
@@ -717,6 +726,8 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         sprite_ik_2d: sprite_ik::capture(world, e, target_id),
         rigid_body_3d: world.get::<RigidBody3D>(e).copied(),
         collider_3d: world.get::<Collider3D>(e).copied(),
+        collider_geometry_3d: world.get::<me_physics::ColliderGeometry3D>(e).cloned(),
+        character_controller_3d: world.get::<me_physics::CharacterController3D>(e).copied(),
         collider_material_3d: world.get::<Collider3D>(e).and_then(|_| world.get::<me_physics::ColliderMaterial3D>(e)).cloned(),
         fixed_joint_3d: joints_3d.fixed.map(|joint| joints_3d::capture_fixed(joint, target_id)),
         hinge_joint_3d: joints_3d.hinge.map(|joint| joints_3d::capture_hinge(joint, target_id)),
@@ -724,6 +735,7 @@ pub(crate) fn snapshot_record(world: &World, row: <SceneRecordData as QueryData>
         snapshot_record_id: None,
         prefab_link: world.get::<crate::PrefabInstanceNode>(e).map(crate::PrefabInstanceNode::serialized_link),
         mesh_textures: mesh_textures.cloned(),
+        mesh_surface_shader: world.get::<crate::MeshSurfaceShaderRef>(e).cloned(),
         collider_2d_material_path: material_paths.map(|paths| paths.collider.clone()).unwrap_or_default(),
         tilemap_collider_2d_material_path: material_paths.map(|paths| paths.tilemap.clone()).unwrap_or_default(),
         prefab_audio_tracked: world.get::<crate::PrefabInstanceNode>(e).is_some_and(|node| node.audio_tracked),

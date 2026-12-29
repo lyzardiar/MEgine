@@ -1,4 +1,4 @@
-//! Frozen MSCENE94 and MSCENE95 layouts before directional shadow overrides.
+//! Frozen MSCENE94 through MSCENE96 scene layouts.
 
 use super::v57::{archived_scene, entity_array_reaches_root};
 use super::v62::decode_scene_layout;
@@ -87,7 +87,7 @@ impl From<SerializedParticleSystem3D> for ParticleSystem3DV94 {
 }
 
 #[derive(Archive, RkyvDeserialize)]
-#[cfg_attr(test, derive(RkyvSerialize))]
+#[cfg_attr(test, derive(Clone, RkyvSerialize))]
 enum ParticleShapeV95 {
     Point,
     Sphere { radius: f32 },
@@ -95,7 +95,7 @@ enum ParticleShapeV95 {
 }
 
 #[derive(Archive, RkyvDeserialize)]
-#[cfg_attr(test, derive(RkyvSerialize))]
+#[cfg_attr(test, derive(Clone, RkyvSerialize))]
 struct ParticleSystem3DV95 {
     enabled: bool,
     play_on_awake: bool,
@@ -154,9 +154,31 @@ impl From<ParticleSystem3DV95> for SerializedParticleSystem3D {
     }
 }
 
+#[derive(Archive, RkyvDeserialize)]
+#[cfg_attr(test, derive(RkyvSerialize))]
+struct DirLightV96 {
+    color: [f32; 3],
+    intensity: f32,
+    cast_shadows: bool,
+    shadow_strength: Option<f32>,
+    shadow_distance: Option<f32>,
+    shadow_bias: Option<f32>,
+    shadow_normal_bias: Option<f32>,
+}
+
+impl From<DirLightV96> for SerializedDirLight {
+    fn from(light: DirLightV96) -> Self {
+        Self {
+            color: light.color, intensity: light.intensity, cast_shadows: light.cast_shadows,
+            shadow_strength: light.shadow_strength, shadow_distance: light.shadow_distance,
+            shadow_bias: light.shadow_bias, shadow_normal_bias: light.shadow_normal_bias,
+        }
+    }
+}
+
 macro_rules! archive_v94_layout {
-    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty)?) => {
-        archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d])?
+    ($version:literal, $entity:ident, $scene:ident, $archive:ty, $decode:ident, $preview:ident $(, $particle_3d:ty, $skipped:ident: $skipped_ty:ty $(, $dir_light:ty)?)?) => {
+        archive_scene!(@controls @material [physics_material::WithMaterial] $(@particle_3d [$particle_3d $(, $dir_light)?])?
             [SerializedUiInputField] [UiImage] [UiText]
             SerializedSpriteRenderer, SerializedParticleSystem2D, SerializedCameraFollow2D,
             [sprite_shape_2d: Option<SerializedSpriteShape2D>,],
@@ -217,6 +239,8 @@ macro_rules! archive_v94_layout {
 archive_v94_layout!(94, EntityV94, SceneV94, ArchivedSceneV94, decode_bin_v94, preview_v94);
 archive_v94_layout!(95, EntityV95, SceneV95, ArchivedSceneV95, decode_bin_v95, preview_v95,
     ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>);
+archive_v94_layout!(96, EntityV96, SceneV96, ArchivedSceneV96, decode_bin_v96, preview_v96,
+    ParticleSystem3DV95, one_way_platform_2d_source: Option<OneWayPlatform2D>, DirLightV96);
 
 
 #[test]
@@ -297,7 +321,7 @@ fn particle_3d_mscene94_upgrades_with_legacy_defaults_and_four_mesh_textures() {
     assert_eq!(row.mesh_textures.as_ref(), Some(&textures));
     assert!(scene.entities[1].particle_system_3d.is_none());
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE96"));
+    assert!(saved.starts_with(b"MSCENE97"));
     assert_eq!(decode_scene_bin(&saved).unwrap(), scene);
     assert_eq!(read_binary_scene_preview(&saved, 2, || false).unwrap()[0].mesh_textures.as_ref(), Some(&textures));
     bytes[..8].copy_from_slice(SCENE_BIN_MAGIC);
@@ -320,7 +344,7 @@ fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads
     let old = SceneV95 {
         schema_version: 95, name: "Sun and emitter".into(),
         entities: vec![
-            EntityV95 { stable_id: 11, active: true, dir_light: Some(light.clone().into()), particle_system_3d: Some(particle), ..Default::default() },
+            EntityV95 { stable_id: 11, active: true, dir_light: Some(light.clone().into()), particle_system_3d: Some(particle.clone()), ..Default::default() },
             EntityV95 { stable_id: 12, active: true, parent_id: Some(11), sibling_index: 2, ..Default::default() },
         ],
         ..Default::default()
@@ -340,10 +364,25 @@ fn mscene95_keeps_legacy_light_and_authored_3d_emitter_in_full_and_preview_reads
         shadow_strength: Some(0.0), shadow_distance: Some(48.0), shadow_bias: Some(0.003), shadow_normal_bias: Some(0.2), ..light
     };
     scene.entities[0].dir_light = Some(authored.clone());
+    let old = SceneV96 {
+        schema_version: 96, name: scene.name.clone(),
+        entities: vec![
+            EntityV96 { stable_id: 11, active: true, dir_light: Some(DirLightV96 {
+                color: authored.color, intensity: authored.intensity, cast_shadows: authored.cast_shadows,
+                shadow_strength: authored.shadow_strength, shadow_distance: authored.shadow_distance,
+                shadow_bias: authored.shadow_bias, shadow_normal_bias: authored.shadow_normal_bias,
+            }), particle_system_3d: Some(particle), ..Default::default() },
+            EntityV96 { stable_id: 12, active: true, parent_id: Some(11), sibling_index: 2, ..Default::default() },
+        ],
+        ..Default::default()
+    };
+    let mut v96 = b"MSCENE96".to_vec();
+    v96.extend_from_slice(&rkyv::to_bytes::<rkyv::rancor::Error>(&old).unwrap());
+    assert_eq!(decode_scene_bin(&v96).unwrap(), scene);
     let saved = encode_scene_bin(&scene).unwrap();
-    assert!(saved.starts_with(b"MSCENE96"));
+    assert!(saved.starts_with(b"MSCENE97"));
     assert_eq!(decode_scene_bin(&saved).unwrap().entities[0].dir_light.as_ref(), Some(&authored));
-    for file in [&bytes, &saved] {
+    for file in [&bytes, &v96, &saved] {
         let nodes = read_binary_scene_preview(file, 2, || false).unwrap();
         assert_eq!((nodes[0].stable_id, nodes[1].parent_id, nodes[1].sibling_index), (11, Some(11), 2));
     }

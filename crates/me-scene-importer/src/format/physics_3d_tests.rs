@@ -187,6 +187,56 @@ fn physics_3d_snapshot_prefab_copy_and_delete_undo_share_record_path() {
 }
 
 #[test]
+fn mscene97_roundtrips_authored_physics_shader_and_particle_modules() {
+    use me_physics::{CharacterController3D, ColliderGeometry3D, CompoundColliderPart3D};
+    use me_scene::{MeshSurfaceShaderRef, PlayWorldSnapshot};
+    use me_vfx::SerializedParticleModules3D;
+
+    let mut world = World::new();
+    let entity = spawn(&mut world, ACTOR_ID);
+    let shape = ColliderShape3D::Ball { radius: 0.6 };
+    let geometry = ColliderGeometry3D::Compound { parts: vec![CompoundColliderPart3D {
+        shape, translation: [0.0, 0.1, 0.0], rotation: [0.0, 0.0, 0.0, 1.0],
+    }] };
+    let controller = CharacterController3D { step_height: 0.25, slope_limit_degrees: 55.0, ..Default::default() };
+    let shader = MeshSurfaceShaderRef { guid: None, path: "assets/Mesh.fx.wgsl".into() };
+    let modules = SerializedParticleModules3D { mesh_path: "assets/Emitter.glb".into(), stretch: 0.25, render_mesh: true, ..Default::default() };
+    world.entity_mut(entity).insert((authored_collider(shape), geometry.clone(), controller, MeshRenderer::default(), shader.clone(),
+        SerializedParticleSystem3D::default(), modules.clone()));
+    let scene = capture_scene_document(&mut world, "Archive");
+    let ron = ron::to_string(&scene).unwrap();
+    assert_eq!(decode_scene_ron(&ron).unwrap(), scene);
+    let bytes = encode_scene_bin(&scene).unwrap();
+    assert!(bytes.starts_with(b"MSCENE97"));
+    assert_eq!(decode_scene_bin(&bytes).unwrap(), scene);
+    assert!(read_binary_scene_preview(&bytes, 1, || false).unwrap()[0].unsupported_mesh_components);
+
+    let play = PlayWorldSnapshot::capture(&mut world, "Play");
+    let restored = play.try_restore(&mut world).unwrap()[&ACTOR_ID];
+    let prefab = PrefabAsset { schema_version: SCENE_SCHEMA_VERSION, name: scene.name.clone(), entities: scene.entities.clone() };
+    let prefab: PrefabAsset = ron::from_str(&ron::to_string(&prefab).unwrap()).unwrap();
+    let instance = instantiate_prefab(&mut world, &prefab, Vec3::ZERO, &[])[0];
+    for entity in [restored, instance] {
+        assert_eq!(world.get::<ColliderGeometry3D>(entity), Some(&geometry));
+        assert_eq!(world.get::<CharacterController3D>(entity), Some(&controller));
+        assert_eq!(world.get::<MeshSurfaceShaderRef>(entity), Some(&shader));
+        assert_eq!(world.get::<SerializedParticleModules3D>(entity), Some(&modules));
+    }
+
+    let before = &scene.entities[0];
+    let mut after = before.clone();
+    after.collider_geometry_3d = None;
+    after.character_controller_3d = None;
+    after.mesh_surface_shader = None;
+    after.particle_modules_3d = None;
+    me_scene::format::apply_record_patch(&mut world, instance, before, &after, &Default::default(), None);
+    assert!(world.get::<ColliderGeometry3D>(instance).is_none());
+    assert!(world.get::<CharacterController3D>(instance).is_none());
+    assert!(world.get::<MeshSurfaceShaderRef>(instance).is_none());
+    assert!(world.get::<SerializedParticleModules3D>(instance).is_none());
+}
+
+#[test]
 fn physics_3d_mask_repair_is_atomic_and_rebinds_all_targets() {
     let mut world = World::new();
     let mut log = TransactionLog::default();

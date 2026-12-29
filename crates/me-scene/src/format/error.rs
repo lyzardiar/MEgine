@@ -36,6 +36,8 @@ pub enum SceneFormatError {
 pub(crate) fn particle_record_errors(record: &EntityRecord) -> impl Iterator<Item = SceneFormatError> + '_ {
     let particle_2d = record.particle_system_2d.as_ref().and_then(|particle| particle.validate().err())
         .map(|source| SceneFormatError::InvalidParticleSettings { entity: record.stable_id, name: record.name.clone(), source });
-    particle_2d.into_iter().chain(record.particle_system_3d.as_ref().and_then(|particle| particle.validate().err())
+    let particle_3d = record.particle_system_3d.as_ref().and_then(|particle| particle.validate().err());
+    let modules_3d = record.particle_modules_3d.as_ref().and_then(|modules| modules.validate().err());
+    particle_2d.into_iter().chain(particle_3d.into_iter().chain(modules_3d)
         .map(|source| SceneFormatError::InvalidParticle3DSettings { entity: record.stable_id, name: record.name.clone(), source }))
 }

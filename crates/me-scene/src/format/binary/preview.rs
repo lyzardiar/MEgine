@@ -1,4 +1,4 @@
-//! Read bounded authoring data from checked current (`MSCENE96`) scene archives.
+//! Read bounded authoring data from checked current (`MSCENE97`) scene archives.
 
 use super::{ArchivedSceneAsset, SCENE_BIN_MAGIC, SCENE_SCHEMA_VERSION, SceneFormatError};
 use crate::format::{SerializedMeshRenderer, SerializedUiCanvas};
@@ -39,7 +39,7 @@ pub struct BinaryPreviewNode {
     pub unsupported_mesh_components: bool,
 }
 
-/// Decode only the fields needed by the static renderer. Only `MSCENE96` is accepted here;
+/// Decode only the fields needed by the static renderer. Only `MSCENE97` is accepted here;
 /// legacy archive versions (`MSCENE88`–`MSCENE95`) are handled by `me-scene-importer`.
 pub fn read_binary_scene_preview(
     bytes: &[u8],
@@ -168,6 +168,8 @@ fn read_current(
                 || row.timeline_player.is_some()
                 || row.particle_system_2d.is_some()
                 || row.particle_system_3d.is_some()
+                || row.particle_modules_3d.is_some()
+                || (visible_mesh && row.mesh_surface_shader.is_some())
                 || row.trail_renderer_2d.is_some()
                 || row.line_renderer_2d.is_some()
                 || row.sprite_ik_2d.is_some()
