@@ -1,10 +1,10 @@
-use super::{commit, editable, model, sample, time};
+use super::{commit, editable, model, sample_config};
 use crate::{gizmo_drag::{gizmo_scale_at, scene_ray}, state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu}};
 use me_app::App;
 use me_base::{Mat4, Quat, Vec2, Vec3};
 use me_ecs::{Entity, WorldTransform};
 use me_render::{ColliderOutline3D, ColliderOutlineShape3D, SkinnedMesh3D, ray_plane_intersect};
-use me_scene::{SerializedRig3D, preview_rig_3d};
+use me_scene::SerializedRig3D;
 use me_ui::{UiRect, UiTree};
 use winit::event::{ElementState, MouseButton};
 
@@ -73,8 +73,8 @@ pub(crate) fn outlines(app: &App, state: &EditorState) -> Vec<ColliderOutline3D>
     let Some(authored) = app.world.get::<SerializedRig3D>(entity) else { return Vec::new(); };
     let config = state.rig_3d.drag.as_ref().and_then(|drag| drag.config_if_current(state, app, entity)).unwrap_or(authored);
     let Some(ik) = config.two_bone_ik.as_ref().filter(|ik| ik.enabled) else { return Vec::new(); };
-    let Some(preview) = sample(state, app, entity) else { return Vec::new(); };
-    let Some((chain, model)) = preview.chain_points.zip(model(app, entity, config, &preview)) else { return Vec::new(); };
+    let Ok(preview) = sample_config(state, app, entity, config) else { return Vec::new(); };
+    let Some((chain, model)) = preview.chain_points.zip(model(app, entity, &preview)) else { return Vec::new(); };
     let [root, mid, tip] = chain.map(|point| model.transform_point3(point));
     let mut lines = Vec::new();
     let chain_color = [0.34, 0.89, 0.54, 1.0];
@@ -140,9 +140,9 @@ fn begin(state: &EditorState, app: &App, tree: &UiTree, cursor: [f32; 2]) -> Opt
     let viewport = crate::workspace::find_rect(tree, "scene_view")?;
     let before = app.world.get::<SerializedRig3D>(owner)?;
     let ik = before.two_bone_ik.as_ref().filter(|ik| ik.enabled)?;
-    let preview = preview_rig_3d(&app.world, owner, before, time(state, owner)).ok()?;
+    let preview = sample_config(state, app, owner, before).ok()?;
     preview.chain_points?;
-    let matrix = model(app, owner, before, &preview)?;
+    let matrix = model(app, owner, &preview)?;
     if matrix.determinant() == 0.0 { return None; }
     let inverse = matrix.inverse();
     if !inverse.is_finite() { return None; }

@@ -21,7 +21,10 @@ use std::{ffi::OsString, path::Path};
 use std::sync::Arc;
 use std::time::Instant;
 
+mod capture_cli;
 mod capture_output;
+mod rig_preview;
+pub(crate) use capture_cli::{run_capture_or_verify_m3, run_rig_preview_capture};
 use capture_output::{project_capture_output, save_capture_png};
 
 const MAX_CAPTURE_PROFILER_FRAMES: u32 = 600;
@@ -98,23 +101,10 @@ fn capture_script_path(assets: &Path, relative: &Path) -> me_project::Result<std
     Ok(path)
 }
 
-pub(crate) fn run_capture_or_verify_m3(args: &[OsString]) -> bool {
-    if args.iter().any(|a| a == "--verify-m3") {
-        run_m3_verification();
-        return true;
-    }
-    if let Some(i) = args.iter().position(|a| a == "--capture-editor") {
-        let out = args.get(i + 1).filter(|arg| !arg.as_encoded_bytes().starts_with(b"--") && *arg != "-nographics")
-            .map(Path::new).unwrap_or_else(|| Path::new("tmp/docs-artifacts/unity-realign/editor.png"));
-        if let Err(error) = run_capture_editor(out, args) { eprintln!("{error}"); std::process::exit(1); }
-        return true;
-    }
-    false
-}
-
 fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Result<()> {
     let capture_args: Vec<_> = args_os.iter().map(|arg| arg.to_string_lossy().into_owned()).collect();
     let args = capture_args.as_slice();
+    let rig_preview = rig_preview::parse(args)?;
     let code_complete = args.iter().any(|a| a == "--code-complete");
     let script = arg_value(args, "--open-script").filter(|a| !a.starts_with("--") && !a.is_empty());
     if script.is_none() && (code_complete || args.iter().any(|a| a == "--open-script" || a == "--code-review")) {
@@ -559,7 +549,8 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
             crate::code_editor::assistant::capture_review(&mut editor_state, &paths)?;
         }
     }
-    if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
+    if let Some((name, seconds)) = rig_preview { rig_preview::apply(&mut app, &mut editor_state, name, seconds)?; }
+    else if let Some(sel) = arg_value(args, "--select") { editor_state.select_by_name(&mut app, sel); }
     if let Some(picker) = arg_value(args, "--inspector-picker") {
         match picker {
             "sprite" | "image" => {
@@ -585,21 +576,14 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
         if editor_state.scene_is_2d { crate::control_actions::handle_unity_command("Scene2DBtn", &mut editor_state, &mut app, None); }
         if editor_state.scene_is_iso { crate::control_actions::handle_unity_command("CamPreset_Iso", &mut editor_state, &mut app, None); }
     }
-    let mut use_editor_cam = false;
-    if let (Some(p), Some(t)) = (arg_value(args, "--cam-pos"), arg_value(args, "--cam-target")) {
-        let parse3 = |s: &str| -> Option<Vec3> {
-            let v: Vec<f32> = s.split(',').filter_map(|x| x.trim().parse().ok()).collect();
-            (v.len() == 3).then(|| Vec3::new(v[0], v[1], v[2]))
-        };
-        if let (Some(pos), Some(tgt)) = (parse3(p), parse3(t)) {
-            let fwd = (tgt - pos).normalize_or_zero();
-            editor_state.cam_target = tgt;
-            editor_state.cam_distance = (tgt - pos).length().max(0.2);
-            editor_state.cam_yaw = (-fwd.x).atan2(-fwd.z);
-            editor_state.cam_pitch = fwd.y.clamp(-0.98, 0.98).asin();
-            editor_state.apply_camera_to_world(&mut app);
-            use_editor_cam = true;
-        }
+    let camera_override = capture_cli::camera_override(args);
+    if let Some((pos, tgt)) = camera_override {
+        let fwd = (tgt - pos).normalize_or_zero();
+        editor_state.cam_target = tgt;
+        editor_state.cam_distance = (tgt - pos).length().max(0.2);
+        editor_state.cam_yaw = (-fwd.x).atan2(-fwd.z);
+        editor_state.cam_pitch = fwd.y.clamp(-0.98, 0.98).asin();
+        editor_state.apply_camera_to_world(&mut app);
     }
     if args.iter().any(|a| a == "--render-scale") {
         let scale = arg_value(args, "--render-scale")
@@ -611,7 +595,7 @@ fn run_capture_editor(out_path: &Path, args_os: &[OsString]) -> me_project::Resu
     let overdraw = args.iter().any(|a| a == "--overdraw");
     if args.iter().any(|a| a == "--viewport-only") {
         compositor.prepare_capture_maps(&mut app, &mut editor_state);
-        let scene = capture_viewport_scene(&mut app, &editor_state, use_editor_cam, width as f32 / height as f32, overdraw);
+        let scene = capture_viewport_scene(&mut app, &editor_state, camera_override.is_some(), width as f32 / height as f32, overdraw);
         let (rgba, stats) = compositor
             .scene_renderer
             .render_headless_capture(&scene, width, height)

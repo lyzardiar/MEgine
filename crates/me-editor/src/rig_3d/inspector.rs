@@ -1,4 +1,4 @@
-use super::{FOLD, IK, LAYERS, ROOT, commit, editable, sample, time};
+use super::{FOLD, IK, LAYERS, ROOT, commit, editable, sample, sample_config, time};
 use crate::{insp_widgets, inspector_skinned_3d::{button, wrapped}, kit, menu_engine::{MenuEntry, item, item_ex}, state::{EditorState, FocusPanel, FocusedInput, OpenMenu}, theme_ext::pk};
 use me_app::App;
 use me_ecs::Entity;
@@ -95,12 +95,14 @@ pub(crate) fn build(tree: &mut UiTree, app: &App, state: &EditorState, parent: U
     if !state.is_playing && !state.is_paused && config != &empty {
         form.number(tree, body, PREVIEW_TIME, "Preview Time", time(state, entity));
     }
-    if let Some(preview) = sample(state, app, entity) {
-        for (i, diagnostic) in preview.diagnostics.iter().enumerate() {
-            wrapped(tree, body, &format!("Rig3dDiagnostic_{i}"), &diagnostic.message, width, pk::WARN);
+    match sample(state, app, entity) {
+        Some(Ok(preview)) => {
+            for (i, diagnostic) in preview.diagnostics.iter().enumerate() {
+                wrapped(tree, body, &format!("Rig3dDiagnostic_{i}"), &diagnostic.message, width, pk::WARN);
+            }
         }
-    } else if config != &empty && !state.is_playing && !state.is_paused {
-        wrapped(tree, body, "Rig3dUnavailable", "Rig preview unavailable", width, pk::WARN);
+        Some(Err(error)) => wrapped(tree, body, "Rig3dUnavailable", &error.to_string(), width, pk::WARN),
+        None => {}
     }
     if folds(tree, state, body, LAYERS, "Avatar Mask Layers") {
         let can_clip = choices.as_ref().is_some_and(|choices| !choices.clips.is_empty());
@@ -231,7 +233,7 @@ fn apply_edit(config: &mut SerializedRig3D, edit: Edit) -> Option<()> {
 
 fn initialize_chain(state: &EditorState, app: &App, entity: Entity, config: &mut SerializedRig3D) {
     config.two_bone_ik.as_mut().unwrap().weight = 0.0;
-    let points = me_scene::preview_rig_3d(&app.world, entity, config, time(state, entity)).ok().and_then(|preview| preview.chain_points);
+    let points = sample_config(state, app, entity, config).ok().and_then(|preview| preview.chain_points);
     let ik = config.two_bone_ik.as_mut().unwrap();
     ik.weight = 1.0;
     if let Some([root, mid, tip]) = points {

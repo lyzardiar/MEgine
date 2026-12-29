@@ -3,6 +3,7 @@ use crate::{controls::EditorInputController, inspector_components::physics_3d::v
 use me_anim::{AnimatorStateMachine, SkinMatrices};
 use me_asset::{CookedMesh, ModelSource, gltf_skin::{CookedAnimChannel, CookedAnimClip, CookedAnimInterpolation, CookedGltfModel, CookedJoint, CookedJointPose, CookedJointTrack, CookedSkin}};
 use me_base::{Quat, Vec3};
+use me_ecs::LocalTransform;
 use me_render::MeshRenderer;
 use me_scene::{RigAvatarMask3D, RigJointRef3D, RigLayer3D, RigRootMotion3D, RigTwoBoneIk3D, TransactionLog, skinning_3d};
 use me_ui::{UiStyle, UiTree, WidgetKind};
@@ -112,11 +113,21 @@ fn rig_3d_scene_preview_drag_cancel_undo_and_play_restore() {
     let author_palette = app.world.get::<SkinMatrices>(owner).unwrap().palette.iter().map(|m| m.cols).collect::<Vec<_>>();
     let author_time = app.world.get::<AnimatorStateMachine>(owner).unwrap().current_time;
     let history = undo_len(&app);
+    assert!(validate_capture_preview(&state, &app, owner, 0.0).is_err());
+    let initial = sample(&state, &app, owner).unwrap().unwrap();
+    let shared = sample_config(&state, &app, owner, &config).unwrap();
+    assert!(Arc::ptr_eq(&initial, &shared));
     assert!(command("Rig3dTime", &mut state, &mut app));
     state.numeric_draft = "0.5".into();
     assert!(finish_field(&mut state, &mut app, false));
-    let preview = sample(&state, &app, owner).unwrap();
-    let preview_model = model(&app, owner, &config, &preview).unwrap();
+    let preview = sample(&state, &app, owner).unwrap().unwrap();
+    assert!(!Arc::ptr_eq(&initial, &preview));
+    assert!(validate_capture_preview(&state, &app, owner, 0.5).is_ok());
+    assert!(validate_capture_preview(&state, &app, owner, 0.25).is_err());
+    let preview_model = model(&app, owner, &preview).unwrap();
+    let parent_model = app.world.get::<WorldTransform>(parent).unwrap().to_mat4();
+    let preview_local = WorldTransform::from_affine(preview.owner_local.unwrap().to_affine()).to_mat4();
+    assert_eq!(preview_model, parent_model * preview_local);
     assert_ne!(preview_model, app.world.get::<WorldTransform>(owner).unwrap().to_mat4());
     assert_eq!(app.world.get::<AnimatorStateMachine>(owner).unwrap().current_time, author_time);
     assert_eq!(app.world.get::<SkinMatrices>(owner).unwrap().palette.iter().map(|m| m.cols).collect::<Vec<_>>(), author_palette);
@@ -134,7 +145,11 @@ fn rig_3d_scene_preview_drag_cancel_undo_and_play_restore() {
         input.cursor_px = start.to_array();
         input.handle_mouse_button(MouseButton::Left, ElementState::Pressed, &tree, &mut state, &mut app, None);
         assert!(state.rig_3d.drag.is_some());
+        let before_move = sample(&state, &app, owner).unwrap().unwrap();
         input.handle_cursor_moved(start.x + 20.0, start.y + 8.0, Some(&tree), &mut state, &mut app);
+        let after_move = sample(&state, &app, owner).unwrap().unwrap();
+        assert!(!Arc::ptr_eq(&before_move, &after_move));
+        assert!(Arc::ptr_eq(&after_move, &sample(&state, &app, owner).unwrap().unwrap()));
         assert_eq!(app.world.get::<SerializedRig3D>(owner), Some(&config));
         assert_eq!(undo_len(&app), history);
         match i {
@@ -155,7 +170,9 @@ fn rig_3d_scene_preview_drag_cancel_undo_and_play_restore() {
                 state.enter_play_mode(&mut app);
                 assert!(state.is_playing);
                 assert!(state.rig_3d.drag.is_none() && state.rig_3d.time.is_none());
+                assert!(sample(&state, &app, owner).is_none());
                 state.toggle_pause();
+                assert!(sample(&state, &app, owner).is_none());
                 state.step_play_frame(&mut app);
                 state.exit_play_mode(&mut app);
                 let restored = state.selected.unwrap();
