@@ -1,0 +1,105 @@
+"""Windows release identity, archive contents and failure handling."""
+
+from argparse import Namespace
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import zipfile
+
+import release_windows as publisher
+from release_windows import release_key, verify_manifest
+
+
+VERSION = "2.0.0-alpha.0"
+COMMIT = "0123456789abcdef" * 2 + "01234567"
+KEY = "2.0.0-alpha.0-win-x64-0123456789ab"
+MANIFEST = f'''(
+    schema_version: 1,
+    engine_version: "{VERSION}",
+    build_id: "{COMMIT}",
+    host_os: "windows",
+    host_arch: "x86_64",
+    editor: "me-editor.exe",
+    cli: "me-cli.exe",
+    player: Some("me-player.exe"),
+)'''
+
+
+class WindowsReleaseTest(unittest.TestCase):
+    def test_release_key(self):
+        self.assertEqual(release_key(VERSION, COMMIT, None, None), KEY)
+        self.assertEqual(release_key(VERSION, COMMIT, "RC_1.2-3", f"mengine-v{VERSION}"), f"{KEY}-RC_1.2-3")
+        self.assertEqual(release_key(VERSION, COMMIT, "a" * 48, None), f"{KEY}-{'a' * 48}")
+
+    def test_release_key_rejects_tag_or_commit_mismatch(self):
+        for commit, tag in ((COMMIT, "mengine-v2.0.0"), (COMMIT, f"v{VERSION}"), (COMMIT[:12], None), (COMMIT.upper(), None)):
+            with self.subTest(commit=commit, tag=tag), self.assertRaises(ValueError):
+                release_key(VERSION, commit, None, tag)
+
+    def test_release_key_rejects_unsafe_revision(self):
+        for revision in ("", ".", "..", "../escape", "a/b", "a\\b", "a:", "a.", "a ", "a" * 49):
+            with self.subTest(revision=revision), self.assertRaises(ValueError):
+                release_key(VERSION, COMMIT, revision, None)
+
+    def test_manifest_matches(self):
+        verify_manifest(MANIFEST, VERSION, COMMIT)
+
+    def test_manifest_rejects_identity_mismatch(self):
+        for original, invalid in ((VERSION, "2.0.0"), (COMMIT, "f" * 40), ('"windows"', '"linux"'), ('"x86_64"', '"aarch64"'),
+                                  ('"me-editor.exe"', '"me-cli.exe"'), ('"me-cli.exe"', '"me-player.exe"'), ('Some("me-player.exe")', "None")):
+            with self.subTest(field=original), self.assertRaises(ValueError):
+                verify_manifest(MANIFEST.replace(original, invalid), VERSION, COMMIT)
+
+
+class ReleaseFilesTest(unittest.TestCase):
+    def setUp(self):
+        scratch = publisher.ROOT / "tmp/docs-artifacts"
+        scratch.mkdir(parents=True, exist_ok=True)
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory(dir=scratch)))
+        self.enterContext(patch.object(publisher, "ROOT", self.root))
+        self.enterContext(patch.object(publisher, "source_commit", return_value=COMMIT))
+        (self.root / "Cargo.toml").write_text(f'[workspace.package]\nversion = "{VERSION}"\n', encoding="utf-8")
+        self.args = Namespace(revision=None, tag=None)
+
+    def test_existing_release_is_preserved(self):
+        destination = self.root / "dist/releases" / KEY
+        destination.mkdir(parents=True)
+        original = destination / "release.json"
+        original.write_bytes(b"original")
+        with self.assertRaises(FileExistsError):
+            publisher.release(self.args)
+        self.assertEqual(original.read_bytes(), b"original")
+
+    def test_failed_assembly_cleans_staging_without_publishing(self):
+        self.enterContext(patch.object(publisher.sys, "platform", "win32"))
+        self.enterContext(patch.object(publisher, "output", return_value="host: x86_64-pc-windows-msvc"))
+        self.enterContext(patch.object(publisher, "runtime_dll"))
+        self.enterContext(patch.object(publisher, "build"))
+        self.enterContext(patch.object(publisher, "assemble", side_effect=ValueError("bad manifest")))
+        with patch("builtins.print"), self.assertRaisesRegex(ValueError, "bad manifest"):
+            publisher.release(self.args)
+        self.assertFalse((self.root / "dist/releases" / KEY).exists())
+        self.assertEqual(list((self.root / "tmp/docs-artifacts").iterdir()), [])
+
+    def test_archive_and_checksum_scope(self):
+        install = self.root / "Test Install"
+        install.mkdir()
+        (install / "me-hub.exe").write_bytes(b"hub")
+        (install / "local.log").write_bytes(b"exclude")
+        archive = self.root / "Hub.zip"
+        extracted = publisher.pack_and_extract(archive, install, ["me-hub.exe"], "Hub", self.root)
+        with zipfile.ZipFile(archive) as reader:
+            self.assertEqual(reader.namelist(), ["Hub/me-hub.exe"])
+        self.assertEqual((extracted / "me-hub.exe").read_bytes(), b"hub")
+        publisher.write_index(self.root, VERSION, "win-x64-test", COMMIT, [archive], "rustc")
+        index = self.root / "release.json"
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        self.assertEqual(json.loads(index.read_bytes())["artifacts"], {"Hub.zip": {"bytes": archive.stat().st_size, "sha256": digest}})
+        self.assertEqual((self.root / "SHA256SUMS.txt").read_text().splitlines(), [f"{digest}  Hub.zip", f"{hashlib.sha256(index.read_bytes()).hexdigest()}  release.json"])
+
+
+if __name__ == "__main__":
+    unittest.main()
