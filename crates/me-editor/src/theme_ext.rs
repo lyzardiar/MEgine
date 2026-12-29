@@ -375,6 +375,7 @@ pub enum ActiveModal {
     SpriteDraftLeave,
     SceneOpen,
     SceneSaveAs,
+    SceneRecovery,
     GameResolution,
     SceneLeave,
     AudioMixerLeave,

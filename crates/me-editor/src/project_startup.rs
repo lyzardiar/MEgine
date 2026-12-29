@@ -98,10 +98,19 @@ impl Startup {
                 return Ok((None, scene));
             };
             let project = Project::open(&path)?;
-            let scene = project.scene(scene.as_deref(), Role::Editor, nographics)?;
-            reporter.resolved(&project, &scene)?;
+            let location = match project.scene(scene.as_deref(), Role::Editor, nographics) {
+                Ok(location) => location,
+                Err(error) if !capture && !nographics && !reporter.requested() && scene.is_none()
+                    && crate::scene_recovery::allows_missing_startup(&project.root, &error) => {
+                    eprintln!("{error}");
+                    reporter.acquire_project_activity(&project.root)?;
+                    return Ok((Some(project), None));
+                }
+                Err(error) => return Err(error),
+            };
+            reporter.resolved(&project, &location)?;
             reporter.acquire_project_activity(&project.root)?;
-            Ok((Some(project), Some(project_path(&scene))))
+            Ok((Some(project), Some(project_path(&location))))
         })();
         let (project, scene) = match resolved {
             Ok(paths) => paths,

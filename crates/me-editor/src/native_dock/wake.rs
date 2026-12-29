@@ -54,6 +54,7 @@ impl NativeEditorRunner {
     }
 
     pub(crate) fn run_scheduled_wake(&mut self, event_loop: &ActiveEventLoop, play_advanced: bool) {
+        if let Some(window) = &self.window && crate::scene_recovery::tick(&mut self.editor_state, &mut self.app, Instant::now(), self.controls.active_drag.is_some()) { window.request_redraw(); }
         if self.wake_deadline.is_some_and(|deadline| Instant::now() >= deadline) {
             self.wake_deadline = None;
             if self.editor_state.game_live() && !self.workspace_acquire_ready(self.primary_layout_suspended()) {

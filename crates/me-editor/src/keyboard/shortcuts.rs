@@ -1,6 +1,7 @@
 use super::finish_text_focus;
 use crate::control_actions::toggle_play;
 use crate::controls::EditorInputController;
+use crate::external_project_ui::Shortcut;
 use crate::panels::hierarchy_search;
 use crate::state::{ActiveModal, EditorState, FocusPanel, FocusedInput, OpenMenu, ViewportTab};
 use crate::tool_state::{frame_debugger_actions as frame_debugger, frame_debugger_graph_actions as frame_debugger_graph};
@@ -9,8 +10,18 @@ use winit::keyboard::KeyCode;
 
 impl EditorInputController {
     pub(crate) fn handle_global_shortcut(&mut self, code: KeyCode, state: &mut EditorState, app: &mut App) -> bool {
-        let ctrl = self.modifiers.control_key();
-        let shift = self.modifiers.shift_key();
+        let prefs = &state.external_projects.preferences;
+        let custom = prefs.shortcut(code, self.modifiers);
+        let default_save = prefs.is_default(Shortcut::Save);
+        let default_play = prefs.is_default(Shortcut::Play);
+        let default_maximize = prefs.is_default(Shortcut::Maximize);
+        let (code, modifiers) = match custom {
+            Some(Shortcut::Save) => (KeyCode::KeyS, winit::keyboard::ModifiersState::CONTROL),
+            Some(Shortcut::Play) => (KeyCode::KeyP, winit::keyboard::ModifiersState::CONTROL),
+            Some(Shortcut::Maximize) => (KeyCode::Space, winit::keyboard::ModifiersState::SHIFT),
+            None => (code, self.modifiers),
+        };
+        let (ctrl, shift, alt, super_key) = (modifiers.control_key(), modifiers.shift_key(), modifiers.alt_key(), modifiers.super_key());
         if matches!(code, KeyCode::Enter | KeyCode::Space) && self.modifiers.is_empty()
             && state.active_modal == ActiveModal::None && state.open_menu == OpenMenu::None
             && state.focused_input == FocusedInput::None && state.canvas_controls.focus.as_deref() == Some("PlayButton")
@@ -30,8 +41,8 @@ impl EditorInputController {
                 state.fold_hierarchy = false;
                 state.focused_input = FocusedInput::HierarchySearch;
             }
-            KeyCode::KeyP if playback_shortcut(code, me_platform::Modifiers { ctrl, shift, alt: self.modifiers.alt_key(), super_key: self.modifiers.super_key() }) => {
-                if self.modifiers.alt_key() {
+            KeyCode::KeyP if (default_play || custom == Some(Shortcut::Play) || shift || alt) && playback_shortcut(code, me_platform::Modifiers { ctrl, shift, alt, super_key }) => {
+                if alt {
                     crate::control_actions::handle_unity_command("StepButton", state, app, None);
                 } else {
                     crate::inspector_panel::script_actions::prepare_play(state, app);
@@ -45,7 +56,7 @@ impl EditorInputController {
                     }
                 }
             }
-            KeyCode::KeyS if ctrl => {
+            KeyCode::KeyS if ctrl && (default_save || custom == Some(Shortcut::Save)) => {
                 crate::inspector_panel::script_actions::prepare_play(state, app);
                 if state.focus_panel == FocusPanel::Timeline { finish_text_focus(state, app); }
                 crate::inspector_components::physics_3d::commit_field(state, app, false);
@@ -68,7 +79,7 @@ impl EditorInputController {
                     }
                 }
             }
-            KeyCode::Space if shift && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
+            KeyCode::Space if shift && (default_maximize || custom == Some(Shortcut::Maximize)) && state.focused_input == FocusedInput::None => state.toggle_maximize_focused_panel(),
             KeyCode::Escape => { if !self.dismiss_editor_escape(state, app) && state.game_input.captured { state.release_game_input(); } }
             KeyCode::KeyC if ctrl && shift => focus_panel(state, app, FocusPanel::Console, "console", "Console", &["project", "profiler"]),
             KeyCode::Digit1 if ctrl => focus_panel(state, app, FocusPanel::Scene, "scene_view", "Scene", &["game_view"]),

@@ -10,7 +10,7 @@ pub(super) fn attach(ui: &mut Ui<'_>, root: UiNodeId, width: f32, height: f32) {
     }.min((width - 32.0).max(0.0));
     let height_modal = match dialog {
         Dialog::Pending if ui.ui().opening_creator() => 230.0,
-        Dialog::Settings => 298.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
+        Dialog::Settings => 328.0, Dialog::Disable { .. } => 142.0, Dialog::Folder(_) => 184.0, Dialog::Pending => 174.0,
         Dialog::Rejected => 270.0, Dialog::Choice { matches, .. } => 154.0 + matches.len().min(8) as f32 * ROW,
         Dialog::ProbeReport => 560.0,
         Dialog::CreatorScenes { .. } => 306.0,
@@ -183,22 +183,81 @@ fn error(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, y: f32) {
 }
 
 fn settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32) {
+    use preferences::{Shortcut, Tab};
     heading(ui, panel, width, "Preferences");
     ui.label(panel, "ExternalUserScope", "User settings \u{00b7} All projects", [width - 197.0, 6.0, 184.0, ROW], pk::TEXT, 12.0);
-    ui.label(panel, "ExternalBrowserHeading", "Project Browser", [13.0, 42.0, width - 26.0, ROW], pk::HI, 13.0);
+    let tab = ui.ui().preferences.tab;
+    let button_w = ((width - 44.0) * 0.25).min(124.0);
+    for (index, (target, id, label)) in Tab::ALL.into_iter().enumerate() {
+        ui.button(panel, id, label, [13.0 + index as f32 * (button_w + 6.0), 40.0, button_w, 26.0], tab == target);
+    }
+    match tab {
+        Tab::Projects => project_settings(ui, panel, width),
+        Tab::General => {
+            let slate = ui.ui().preferences.slate();
+            let interval = ui.ui().preferences.autosave_label();
+            setting_button(ui, panel, width, 82.0, "PrefTheme", "Editor theme", if slate { "Slate" } else { "Dark" });
+            setting_button(ui, panel, width, 118.0, "PrefAutosave", "Scene recovery autosave interval", interval);
+            ui.label(panel, "PrefAutoHelp", "Autosave writes a recovery snapshot while a scene has unsaved changes.", [13.0, 156.0, width - 26.0, ROW], pk::TEXT, 12.0);
+        }
+        Tab::Shortcuts => {
+            for (i, (shortcut, id, label)) in Shortcut::ALL.into_iter().enumerate() {
+                let prefs = &ui.ui().preferences;
+                let chord = if prefs.capture.is_some_and(|capture| capture as usize == shortcut as usize) { "Press keys…".into() } else { prefs.shortcut_label(shortcut) };
+                setting_button(ui, panel, width, 82.0 + i as f32 * 36.0, id, label, chord);
+            }
+            ui.label(panel, "PrefShortcutHelp", "Use Ctrl+Shift with a letter. Backspace restores the default.", [13.0, 190.0, width - 26.0, ROW], pk::TEXT, 12.0);
+        }
+        Tab::Copilot => copilot_settings(ui, panel, width),
+    }
+    error(ui, panel, width, height - 75.0);
+    if tab == Tab::Projects && ui.ui().retry_setting.is_some() { footer(ui, panel, width, height, &[("ExternalSettingsRetry", "Retry", 80.0), ("ExternalCancel", "Close", 80.0)]); }
+    else { footer(ui, panel, width, height, &[("ExternalCancel", "Close", 80.0)]); }
+}
+
+fn project_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
+    ui.label(panel, "ExternalBrowserHeading", "Project Browser", [13.0, 77.0, width - 26.0, ROW], pk::HI, 13.0);
     let enabled = ui.ui().thumbnail_prefetch();
-    ui.label(panel, "ExternalPrefetchLabel", "Prefetch thumbnails beyond the visible rows", [13.0, 70.0, width - 130.0, ROW], pk::TEXT, 13.0);
-    ui.button(panel, PREFETCH, if enabled { "On" } else { "Off" }, [width - 101.0, 68.0, 88.0, 28.0], enabled);
-    ui.label(panel, "ExternalAdaptersHeading", "External Project Adapters", [13.0, 106.0, width - 26.0, ROW], pk::HI, 13.0);
+    ui.label(panel, "ExternalPrefetchLabel", "Prefetch thumbnails beyond the visible rows", [13.0, 105.0, width - 130.0, ROW], pk::TEXT, 13.0);
+    ui.button(panel, PREFETCH, if enabled { "On" } else { "Off" }, [width - 101.0, 103.0, 88.0, 28.0], enabled);
+    ui.label(panel, "ExternalAdaptersHeading", "External Project Adapters", [13.0, 141.0, width - 26.0, ROW], pk::HI, 13.0);
     for (i, (adapter, enabled)) in ui.ui().registry.list().into_iter().enumerate() {
-        let y = 132.0 + i as f32 * 36.0;
+        let y = 167.0 + i as f32 * 36.0;
         ui.label(panel, &format!("ExternalAdapterName_{i}"), format!("{}   {}   Read-only preview", adapter.name, adapter.versions.join(", ")),
             [13.0, y + 2.0, width - 130.0, ROW], pk::TEXT, 13.0);
         ui.button(panel, &format!("ExternalAdapter_{i}"), if enabled { "On" } else { "Off" }, [width - 101.0, y, 88.0, 28.0], enabled);
     }
-    error(ui, panel, width, height - 103.0);
-    if ui.ui().retry_setting.is_some() { footer(ui, panel, width, height, &[("ExternalSettingsRetry", "Retry", 80.0), ("ExternalCancel", "Close", 80.0)]); }
-    else { footer(ui, panel, width, height, &[("ExternalCancel", "Close", 80.0)]); }
+}
+
+fn setting_button(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, y: f32, id: &str, label: &str, value: impl Into<String>) {
+    ui.label(panel, &format!("{id}Label"), label, [13.0, y + 2.0, width - 158.0, ROW], pk::TEXT, 13.0);
+    ui.button(panel, id, value, [width - 137.0, y, 124.0, 28.0], false);
+}
+
+fn copilot_settings(ui: &mut Ui<'_>, panel: UiNodeId, width: f32) {
+    let prefs = &ui.ui().preferences;
+    let endpoint = prefs.endpoint.clone();
+    let model = prefs.model.clone();
+    let masked = "•".repeat(prefs.key_draft.chars().count().min(28));
+    let key_status = if prefs.has_api_key() { "Session key set" } else { "Optional · session only" };
+    for (i, (id, label, value, placeholder)) in [
+        ("PrefEndpoint", "API endpoint", endpoint, "https://provider.example/v1"),
+        ("PrefModel", "Model", model, "Model ID"),
+        ("PrefApiKey", "API key", masked, key_status),
+    ].into_iter().enumerate() {
+        let y = 80.0 + i as f32 * 36.0;
+        ui.label(panel, &format!("{id}Label"), label, [13.0, y + 2.0, 100.0, ROW], pk::TEXT, 13.0);
+        let focused = ui.ui().focus == id;
+        let ime_preedit = if focused && id != "PrefApiKey" { ui.ui().ime_preedit.clone() } else { String::new() };
+        ui.ui().focus_order.borrow_mut().push(id.into());
+        let input = ui.node(panel, id, WidgetKind::TextInput { value, placeholder: placeholder.into(), focused, ime_preedit },
+            [118.0, y, width - 131.0, 28.0], UiStyle { fill_color: pk::INPUT, text_color: pk::TEXT, border_width: 1.0,
+                border_color: if focused { pk::SEL_BORDER } else { pk::LINE }, corner_radius: 3.0, padding: 7.0, ..Default::default() });
+        if let Some(node) = ui.tree.get_mut(input) { node.accessible_label = Some(label.into()); }
+    }
+    ui.button(panel, "PrefCopilotSave", "Apply", [13.0, 190.0, 72.0, 28.0], false);
+    ui.button(panel, "PrefClearKey", "Clear key", [91.0, 190.0, 85.0, 28.0], false);
+    ui.button(panel, "PrefCopilotReset", "Use environment settings", [182.0, 190.0, 164.0, 28.0], false);
 }
 
 fn folder(ui: &mut Ui<'_>, panel: UiNodeId, width: f32, height: f32, kind: Folder) {

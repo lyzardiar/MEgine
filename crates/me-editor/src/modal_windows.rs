@@ -19,7 +19,7 @@ const MODAL_HDR_H: f32 = 38.0;
 
 /// Confirmation dialogs own pointer, keyboard and IME input until the user decides.
 pub(crate) fn blocks_workspace(state: &EditorState) -> bool {
-    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::GameResolution) || crate::scene_leave::blocking(state)
+    matches!(state.active_modal, ActiveModal::AssetDelete | ActiveModal::AssetReferences | ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery | ActiveModal::GameResolution) || crate::scene_leave::blocking(state)
 }
 
 pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, renderer: Option<&mut me_render::SceneRenderer>) {
@@ -31,6 +31,8 @@ pub(crate) fn confirm_command(id: &str, state: &mut EditorState, app: &mut App, 
         crate::scene_document::open_recent::command(id, state, app, renderer);
     } else if state.active_modal == ActiveModal::SceneSaveAs {
         crate::scene_document::save_as::command(id, state, app);
+    } else if state.active_modal == ActiveModal::SceneRecovery {
+        crate::scene_recovery::command(id, state, app, renderer);
     } else if !crate::asset_db::trash::command(id, state, app) {
         crate::scene_leave::command(id, state, app, renderer);
     }
@@ -70,6 +72,7 @@ pub fn attach_active_modal(
         ActiveModal::GameResolution => ("Custom Game Resolution", ic::SETTINGS, 372.0, 226.0),
         ActiveModal::SceneOpen => ("Open Scene", ic::FOLDER_OPEN, 540.0f32, 278.0f32),
         ActiveModal::SceneSaveAs => ("Save Scene As", ic::SAVE, 510.0f32, if state.legacy_scene_source.is_some() { 342.0 } else { 282.0 }),
+        ActiveModal::SceneRecovery => ("Recover Unsaved Scene", ic::HISTORY, 520.0, 282.0),
         ActiveModal::SceneLeave => (crate::scene_leave::title(state), ic::SAVE, 460.0f32, if state.legacy_scene_source.is_some() { 347.0 } else { 260.0 }),
         ActiveModal::AudioMixerLeave => ("Unsaved Mixer Changes", ic::MUSIC, 460.0f32, 260.0f32),
         ActiveModal::None => return,
@@ -126,6 +129,7 @@ pub fn attach_active_modal(
         ActiveModal::GameResolution => crate::game_input::resolution::build(tree, dlg, state, app, mw),
         ActiveModal::SceneOpen => crate::scene_document::open_recent::build(tree, dlg, state, mw),
         ActiveModal::SceneSaveAs => crate::scene_document::save_as::build(tree, dlg, state, mw),
+        ActiveModal::SceneRecovery => crate::scene_recovery::build(tree, dlg, state, mw),
         ActiveModal::SceneLeave => crate::scene_leave::build(tree, dlg, state, mw),
         ActiveModal::AudioMixerLeave => crate::audio_mixer_panel::leave_dialog(tree, dlg, state, mw),
         ActiveModal::None => {}

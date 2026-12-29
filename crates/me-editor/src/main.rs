@@ -265,7 +265,7 @@ use me_render::RenderPlugin;
 use me_scene::ScenePlugin;
 use me_script::ScriptPlugin;
 use me_ui::{SplitAxis, UiTree};
-use state::{EditorState, WindowAction};
+use state::{EditorState, WindowAction, scene_recovery};
 use std::sync::Arc;
 use std::time::Instant;
 use winit::application::ApplicationHandler;
@@ -451,15 +451,17 @@ impl ApplicationHandler<EditorUserEvent> for NativeEditorRunner {
         compositor.set_map_wake(Self::background_redraw(&window));
         self.editor_state.finish_native_startup_assets();
         self.editor_state.set_mask_checks(&mut self.app, true);
-        scene_document::open_recent::enable_history(&mut self.editor_state);
+        scene_recovery::bind_native(&mut self.editor_state);
         if let Some(path) = self.startup_scene.take() {
             if let Err(err) = self.editor_state.load_launch_scene_with_preparation(&path, self.standalone_startup_scene, &mut self.app, Some(&mut compositor.scene_renderer), preparation) {
-                return self.fail_startup(event_loop, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err));
+                if !scene_recovery::allow_launch_failure(&mut self.editor_state, &err) {
+                    return self.fail_startup(event_loop, me_project::ProjectError::at("SceneCorruptOrUnsupported", &path, err));
+                }
             }
         } else {
             self.editor_state.select_by_name(&mut self.app, "HeroSphere");
         }
-        if std::mem::take(&mut self.startup_play) { control_actions::handle_unity_command("PlayButton", &mut self.editor_state, &mut self.app, Some(&mut compositor.scene_renderer)); }
+        if std::mem::take(&mut self.startup_play) && !scene_recovery::pending(&self.editor_state) { control_actions::handle_unity_command("PlayButton", &mut self.editor_state, &mut self.app, Some(&mut compositor.scene_renderer)); }
         if self.startup_profiler {
             control_actions::handle_unity_command("Win_Profiler", &mut self.editor_state, &mut self.app, Some(&mut compositor.scene_renderer));
         }

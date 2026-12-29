@@ -630,7 +630,7 @@ fn run_command(
         "ViewMode_Overdraw" => set_view_mode(app, DebugViewMode::Overdraw),
 
         "HelpAboutBtn" => state.log("INFO", format!("MEngine v{} · Unity-aligned Native Editor", env!("CARGO_PKG_VERSION"))),
-        "HelpShortcutsBtn" => state.log("INFO", "Unity Nav: Alt+LMB Orbit · Alt+RMB Zoom · MMB/Space+LMB Pan · RMB+WASD/QE Fly (Shift 3x, Wheel Speed) · Q/W/E/R Tools · X/Z Space/Pivot · F Frame · Ctrl+P Play · Shift+Space Maximize"),
+        "HelpShortcutsBtn" => state.log_help_shortcuts(),
         _ => return false,
     }
     true

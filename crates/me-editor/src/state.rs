@@ -10,6 +10,7 @@ mod frame_timing;
 mod game_layout;
 pub(crate) mod layout_file;
 mod menus;
+pub(crate) mod scene_recovery;
 pub(crate) mod snap_step;
 pub(crate) mod tag_layers;
 
@@ -43,7 +44,7 @@ pub enum WindowAction {
     Drag,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum SceneMetaIdentity {
     Missing,
     Valid(AssetGuid),
@@ -324,6 +325,7 @@ pub struct EditorState {
     pub(crate) scene_open: Option<crate::scene_document::open_recent::Picker>,
     pub(crate) scene_save_as: Option<crate::scene_document::save_as::Draft>,
     pub(crate) scene_save_conflict: Option<&'static str>,
+    pub(crate) scene_recovery: crate::scene_recovery::Recovery,
 
     pub hovered: String,
     pub hier_scroll: f32,
@@ -724,6 +726,7 @@ impl EditorState {
             scene_open: None,
             scene_save_as: None,
             scene_save_conflict: None,
+            scene_recovery: Default::default(),
             hovered: String::new(),
             hier_scroll: 0.0,
             assets_scroll: 0.0,
@@ -937,7 +940,8 @@ impl EditorState {
         self.log(
             "INFO",
             if self.dock.maximized.is_some() {
-                format!("Maximized '{title}' (Shift+Space to restore)")
+                let shortcut = self.external_projects.preferences.shortcut_label(crate::external_project_ui::Shortcut::Maximize);
+                format!("Maximized '{title}' ({shortcut} to restore)")
             } else {
                 "Restored Dock layout".into()
             },

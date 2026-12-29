@@ -43,6 +43,8 @@ impl EditorInputController {
                 crate::scene_document::open_recent::key(input, self.modifiers, state, app, renderer);
             } else if state.active_modal == ActiveModal::SceneSaveAs {
                 crate::scene_document::save_as::key(input, self.modifiers, state, app);
+            } else if state.active_modal == ActiveModal::SceneRecovery {
+                crate::scene_recovery::key(input, state, app, renderer);
             } else if state.active_modal == ActiveModal::AssetReferences {
                 if input.pressed {
                     let id = match input.code {
@@ -284,12 +286,16 @@ impl EditorInputController {
         }
         if pressed && !ctrl && !alt && let Some(code) = code && crate::inspector_sorting_group::actions::order_key(code, state, app, shift) { return; }
         if crate::state::input_actions_editor::key(&input, modifiers, state, app) { return; }
-        if pressed && !repeat && ctrl && code == Some(KeyCode::KeyP)
+        if pressed && !repeat && code.is_some_and(|key| {
+            let prefs = &state.external_projects.preferences;
+            key == KeyCode::KeyP && ctrl && (prefs.is_default(crate::external_project_ui::Shortcut::Play) || shift || alt)
+                || prefs.shortcut(key, self.modifiers) == Some(crate::external_project_ui::Shortcut::Play)
+        })
             && (crate::physics_2d::buoyancy_draft_active(state) || crate::physics_2d::buoyancy_mask_open(state)) {
             crate::physics_2d::cancel_buoyancy_draft(state);
             state.close_menus();
-            if self.handle_global_shortcut(KeyCode::KeyP, state, app) {
-                self.editor_shortcut_keys.insert(KeyCode::KeyP);
+            if self.handle_global_shortcut(code.unwrap(), state, app) {
+                self.editor_shortcut_keys.insert(code.unwrap());
                 return;
             }
         }

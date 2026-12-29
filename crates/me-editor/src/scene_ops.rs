@@ -177,6 +177,7 @@ impl EditorState {
             self.log("WARN", warning);
         }
         crate::physics_material_2d::refresh(self, app);
+        crate::scene_recovery::write_before_play(self, app);
         let (snapshot, authored_ids) = PlayWorldSnapshot::capture_with_runtime_ids(&mut app.world, "EditWorldBackup");
         reset_physics_2d(&mut app.world, snapshot.physics_2d);
         reset_physics_3d(&mut app.world, snapshot.physics_3d);

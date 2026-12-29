@@ -51,6 +51,7 @@ pub(super) fn command(name: &str, state: &mut EditorState, app: &mut App) {
         return;
     }
     if crate::controls_ctx::press_submenu(name, state) { return; }
+    if preferences::command(name, state) { return; }
     if matches!(name, OPEN_NATIVE | OPEN_EXTERNAL | PREFERENCES) { state.close_menus(); }
     let ui = &mut state.external_projects;
     if let Some(value) = ui.copy_values.borrow().get(name).cloned() {
@@ -355,7 +356,15 @@ pub(crate) fn text(state: &mut EditorState, text: &str) -> bool {
     let ui = &mut state.external_projects;
     if !ui.routed() { return false; }
     if ui.preview.moving.is_some() || ui.link_text(text) {return true;}
-    if ui.path_focused() {
+    if let Some(id) = ui.preference_field() && let Some((value, limit)) = ui.preferences.field(id) {
+        if std::mem::take(&mut ui.select_path) { value.clear(); }
+        for ch in text.chars().filter(|ch| !ch.is_control()) {
+            if value.len() + ch.len_utf8() > limit { break; }
+            value.push(ch);
+        }
+        ui.ime_preedit.clear();
+        ui.error = None;
+    } else if ui.path_focused() {
         if ui.select_path { ui.path.clear(); ui.select_path = false; }
         ui.path.extend(text.chars().filter(|ch| !ch.is_control()));
         ui.ime_preedit.clear();
@@ -373,6 +382,7 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
     if !state.external_projects.routed() { return false; }
     let ui = &mut state.external_projects;
     if !input.pressed { return true; }
+    if matches!(ui.dialog, Some(Dialog::Settings)) && preferences::capture(ui, input.code, modifiers, input.repeat) { return true; }
     if ui.preview.moving.is_some() {
         if input.code == Some(KeyCode::Escape) { ui.release_pointer(); }
         return true;
@@ -434,8 +444,15 @@ pub(crate) fn key(input: EditorKeyInput<'_>, modifiers: ModifiersState, state: &
             if let Some(value) = value { ui.effect = Some(Effect::Copy(value)); }
             None
         }
-        Some(KeyCode::KeyA) if ctrl && ui.ime_active() => { ui.select_path = true; None }
-        Some(KeyCode::KeyV) if ctrl && ui.ime_active() => { ui.effect = Some(Effect::Paste); None }
+        Some(KeyCode::KeyA) if ctrl && (ui.ime_active() || ui.preference_field().is_some()) => { ui.select_path = true; None }
+        Some(KeyCode::KeyV) if ctrl && (ui.ime_active() || ui.preference_field().is_some()) => { ui.effect = Some(Effect::Paste); None }
+        Some(KeyCode::Backspace | KeyCode::Delete) if ui.preference_field().is_some() => {
+            if let Some(id) = ui.preference_field() && let Some((value, _)) = ui.preferences.field(id) {
+                if std::mem::take(&mut ui.select_path) { value.clear(); }
+                else if input.code == Some(KeyCode::Backspace) { value.pop(); }
+            }
+            None
+        }
         Some(KeyCode::Backspace | KeyCode::Delete) if ui.path_focused() => {
             if ui.select_path { ui.path.clear(); ui.select_path = false; }
             else if input.code == Some(KeyCode::Backspace) { ui.path.pop(); }

@@ -72,7 +72,10 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
     let _profile = crate::profiler_cpu::scope(crate::profiler_cpu::Scope::Workspace);
     #[cfg(test)]
     let start = std::time::Instant::now();
-    if let Some(tree) = crate::external_project_ui::workspace(app, state, width, height) { return tree; }
+    if let Some(mut tree) = crate::external_project_ui::workspace(app, state, width, height) {
+        apply_editor_theme(&mut tree, state);
+        return tree;
+    }
     state.nav.link.diagnosis.borrow_mut().take();
     state.mixer.focus_order.borrow_mut().clear();
     crate::inspector_canvas_group_actions::AlphaDragSession::cancel_if_stale(state, app);
@@ -231,7 +234,16 @@ fn build_workspace(app: &mut App, state: &EditorState, width: f32, height: f32, 
         let ([create, solve, finish], count) = timing.get();
         timing.set(([create + (layout - start), solve + (finalize - layout), finish + finalize.elapsed()], count + 1));
     });
+    apply_editor_theme(&mut tree, state);
     tree
+}
+
+fn apply_editor_theme(tree: &mut UiTree, state: &EditorState) {
+    if !state.external_projects.preferences.slate() { return; }
+    tree.map_colors(|[r, g, b, a]| {
+        if a == 0.0 || r != g || r != b || r > 0.42 { return [r, g, b, a]; }
+        [(r * 0.92 + 0.012).min(1.0), (g * 1.04 + 0.034).min(1.0), (b * 1.13 + 0.055).min(1.0), a]
+    });
 }
 
 fn compute_workspace_layout(tree: &mut UiTree, width: f32, height: f32) {

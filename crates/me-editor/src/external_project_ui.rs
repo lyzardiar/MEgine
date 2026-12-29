@@ -3,6 +3,7 @@
 mod native;
 mod link;
 mod input;
+mod preferences;
 mod view;
 mod replay;
 mod read_only_link;
@@ -21,6 +22,7 @@ use std::sync::{Arc, mpsc};
 use winit::window::Window;
 
 pub(crate) use input::{key, motion, pointer, text, wheel};
+pub(crate) use preferences::Shortcut;
 pub(crate) use replay::verify;
 pub(crate) use view::{attach, workspace};
 
@@ -155,6 +157,7 @@ const PREFETCH_FILE: &str = "project-thumbnail-prefetch.ron";
 
 pub(crate) struct State {
     link: Option<link::Link>,
+    pub(crate) preferences: preferences::Preferences,
     thumbnail_prefetch: bool,
     registry: Registry,
     frame_failures: u8,
@@ -217,8 +220,10 @@ impl State {
             .and_then(|dir| std::fs::read_to_string(dir.join(PREFETCH_FILE)).ok())
             .and_then(|value| ron::from_str::<bool>(&value).ok())
             .unwrap_or(true);
+        let preferences = preferences::Preferences::load(registry.user_settings_dir());
         Self {
             link: None,
+            preferences,
             thumbnail_prefetch,
             registry, dialog: None, underlying: None, path: String::new(), select_path: false, ime_preedit: String::new(), error: None,
             notice: None, blocked: None, pending: None, retry_setting: None, effect: None, selected: None,
@@ -257,7 +262,12 @@ impl State {
     pub(crate) fn ime_field(&self) -> Option<&'static str> {
         if self.path_focused() { Some("ExternalPath") }
         else if self.search_focused() { Some("ExternalAssetSearch") }
+        else if let Some(field) = self.preference_field() { (field != "PrefApiKey").then_some(field) }
         else { self.link_field() }
+    }
+    fn preference_field(&self) -> Option<&'static str> {
+        if !matches!(self.dialog, Some(Dialog::Settings)) { return None; }
+        ["PrefEndpoint", "PrefModel", "PrefApiKey"].into_iter().find(|&id| self.focus == id)
     }
     fn search_focused(&self) -> bool { self.active() && self.dialog.is_none() && self.focus == "ExternalAssetSearch" }
     fn path_focused(&self) -> bool { matches!(self.dialog, Some(Dialog::Folder(_))) && self.focus == "ExternalPath" }
@@ -362,6 +372,7 @@ impl State {
     fn preferences(&mut self) {
         self.underlying = self.dialog.take();
         self.retry_setting = None;
+        self.preferences.begin();
         self.show(Dialog::Settings, "ExternalAdapter_0");
     }
 
@@ -462,6 +473,7 @@ impl State {
                 return;
             }
             Some(Dialog::Settings | Dialog::Folder(Folder::Export)) => {
+                self.preferences.end();
                 self.dialog = self.underlying.take();
                 self.focus(if self.dialog.is_some() { "ExternalCancel" } else { "Menu_File" });
                 self.error = None;
@@ -839,7 +851,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &w
         link.window = Arc::downgrade(window);
     }
     let Some(mut next) = poll_effect(&mut runner.editor_state, runner.window.as_deref()) else { return; };
-    crate::scene_document::open_recent::enable_history(&mut next.state);
+    crate::scene_recovery::bind_native(&mut next.state);
     next.state.gpu_label = runner.editor_state.gpu_label.clone();
     if let (Some(gpu), Some(config)) = (&runner.gpu, &runner.config) {
         let preparation = next.scene.as_deref().and_then(|path| {
@@ -850,8 +862,10 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &w
         next.state.finish_native_startup_assets();
         next.state.set_mask_checks(&mut next.app, true);
         if let Some(path) = next.scene && let Err(error) = next.state.load_launch_scene_with_preparation(&path, false, &mut next.app, Some(&mut compositor.scene_renderer), preparation) {
-            native::reject_open(&mut runner.editor_state, &next.state.project_root, error);
-            return;
+            if !crate::scene_recovery::allow_launch_failure(&mut next.state, &error) {
+                native::reject_open(&mut runner.editor_state, &next.state.project_root, error);
+                return;
+            }
         }
         next.state.apply_camera_to_world(&mut next.app);
         next.state.mesh_registry_snapshot = compositor.scene_renderer.all_meshes().to_vec();
@@ -859,6 +873,9 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &w
         runner.compositor = Some(compositor);
     }
     runner.editor_state.external_projects.close();
+    next.state.external_projects.preferences = std::mem::take(&mut runner.editor_state.external_projects.preferences);
+    next.state.external_projects.preferences.end();
+    next.state.set_scene_recovery_interval(next.state.external_projects.preferences.interval());
     if let (Some(window), Some(gpu)) = (&runner.window, &runner.gpu) {
         next.state.font_watcher.enable_background(crate::NativeEditorRunner::background_redraw(window));
         next.app.world.insert_resource(crate::game_input::GameViewportMetrics {
@@ -867,6 +884,7 @@ pub(crate) fn poll_window(runner: &mut crate::NativeEditorRunner, event_loop: &w
         next.state.sync_game_layout(&mut next.app);
         next.state.game_window_focus(&mut next.app, window.has_focus());
     }
+    crate::scene_recovery::clear(&mut runner.editor_state);
     runner.editor_state = next.state;
     runner.app = next.app;
     runner.startup_reporter = next.reporter;
@@ -917,7 +935,9 @@ pub(crate) fn schedule_native(state: &mut EditorState, root: PathBuf) {
 
 fn native_preflight(path: &Path, state: &mut EditorState, app: &mut App) {
     let project = me_project::Project::open(path).and_then(|project| {
-        project.scene(None, me_project::Role::Editor, false)?;
+        if let Err(error) = project.scene(None, me_project::Role::Editor, false)
+            && !crate::scene_recovery::allows_missing_startup(&project.root, &error)
+        { return Err(error); }
         Ok(project)
     });
     match project {

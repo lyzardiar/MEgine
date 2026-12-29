@@ -46,9 +46,14 @@ impl EditorInputController {
             let plain_escape = code == Some(NativeKey::Escape) && !shift && !ctrl && !alt && !super_key;
             let conflict_escape = plain_escape && state.game_input.actions.conflict_owns_escape(&app.world);
             if pressed && !repeat && let Some(code) = code {
-                let playback = crate::keyboard::playback_shortcut(code, modifiers);
+                use crate::external_project_ui::Shortcut;
+                let prefs = &state.external_projects.preferences;
+                let shortcut = prefs.shortcut(code, self.modifiers);
+                let playback = shortcut == Some(Shortcut::Play)
+                    || (prefs.is_default(Shortcut::Play) || shift || alt) && crate::keyboard::playback_shortcut(code, modifiers);
                 let panel = ctrl && matches!(code, NativeKey::Digit1 | NativeKey::Digit2 | NativeKey::Digit3 | NativeKey::Digit4 | NativeKey::Digit5 | NativeKey::Digit8);
-                let maximize = shift && !ctrl && !alt && !super_key && code == NativeKey::Space && !editing && !listening;
+                let maximize = !editing && !listening && (shortcut == Some(Shortcut::Maximize)
+                    || prefs.is_default(Shortcut::Maximize) && shift && !ctrl && !alt && !super_key && code == NativeKey::Space);
                 if playback || panel || maximize {
                     if let Some(event) = event { state.game_input.actions.event(&mut app.world, event, true, |_, _| CanvasActionFeedback::default()); }
                     if playback && editing { state.end_game_editing(app); }

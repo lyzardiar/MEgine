@@ -150,7 +150,7 @@ pub(crate) fn open_discarding_audio(path: PathBuf, state: &mut EditorState, app:
 
 fn request_with_choices(action: Action, choices: LeaveChoices, state: &mut EditorState, app: &mut App, renderer: Option<&mut SceneRenderer>) {
     // Repeated OS close requests must never replace the decision currently on screen.
-    if blocking(state) || matches!(state.active_modal, ActiveModal::SceneOpen | ActiveModal::SceneSaveAs) { return; }
+    if blocking(state) || matches!(state.active_modal, ActiveModal::SceneOpen | ActiveModal::SceneSaveAs | ActiveModal::SceneRecovery) { return; }
     let leaving_workspace = matches!(action, Action::Project(_) | Action::Exit);
     if leaving_workspace {
         state.input_actions.suspend_capture();
@@ -252,7 +252,10 @@ fn proceed(action: Action, choices: LeaveChoices, state: &mut EditorState, app: 
         Action::PhysicsSample => crate::physics_2d::open_sample(state, app),
         Action::Startup(path) => crate::build_scenes::play_startup(state, app, &path, renderer),
         Action::Project(root) => crate::external_project_ui::schedule_native(state, root),
-        Action::Exit => state.window_action = Some(WindowAction::CloseConfirmed),
+        Action::Exit => {
+            crate::scene_recovery::clear(state);
+            state.window_action = Some(WindowAction::CloseConfirmed);
+        }
     }
     state.inspector_discard_confirmed = false;
     state.audio.scene_replacement_confirmed = false;

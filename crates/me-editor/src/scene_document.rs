@@ -38,6 +38,12 @@ fn decode_document(path: &Path, bytes: &[u8]) -> Result<(SceneAsset, SceneLoadDi
     load(path, bytes).map_err(|err| format!("Open {} failed: {err}", path.display()))
 }
 
+pub(crate) struct DocumentOrigin {
+    pub(crate) path: PathBuf,
+    pub(crate) revision: blake3::Hash,
+    pub(crate) identity: SceneMetaIdentity,
+}
+
 impl EditorState {
     pub fn select_entity(&mut self, entity: Option<me_ecs::Entity>, app: &App) {
         self.select_entities(crate::selection::Selection::single(entity), app);
@@ -225,13 +231,13 @@ impl EditorState {
     fn restore_document(&mut self, app: &mut App, path: PathBuf, bytes: Vec<u8>) -> Result<(), String> {
         crate::scene_leave::check_replacement(self, app)?;
         let mut timer = crate::project_startup::LoadTimer::start();
-        let (mut scene, diagnostics) = decode_document(&path, &bytes)?;
+        let (scene, diagnostics) = decode_document(&path, &bytes)?;
         let mut revision = blake3::hash(&bytes);
         drop(bytes);
         timer.mark("document_decode");
         let mut auto_convert_dirty = false;
         let mut auto_converted = None;
-        if diagnostics.upgraded_from_legacy() && self.auto_convert_legacy_scenes_on_load {
+        if diagnostics.upgraded_from_legacy() && self.auto_convert_legacy_scenes_on_load && !crate::scene_recovery::pending(self) {
             let old_ver = diagnostics.source_schema_version;
             let encoded = if is_binary_scene(&path) {
                 me_scene::format::encode_scene_bin(&scene)
@@ -259,8 +265,34 @@ impl EditorState {
                 }
             }
         }
+        let origin = DocumentOrigin { path: path.clone(), revision, identity: read_scene_meta_identity(&path, &self.rel_path(&path)) };
+        self.restore_scene_content(app, Some(origin), scene, diagnostics, auto_convert_dirty, false, &mut timer)
+            .map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        open_recent::remember(self);
+        self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
+        if let Some(old_ver) = auto_converted {
+            let msg = format!(
+                "Auto-converted legacy scene '{}' from v{old_ver} to v{}",
+                self.rel_path(&path),
+                me_scene::SCENE_SCHEMA_VERSION
+            );
+            self.log("INFO", msg.clone());
+            self.status_message = msg;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn restore_recovered_scene(&mut self, app: &mut App, origin: Option<DocumentOrigin>, scene: SceneAsset, diagnostics: SceneLoadDiagnostics, is_2d: bool, renderer: Option<&mut me_render::SceneRenderer>) -> Result<(), String> {
+        crate::scene_leave::check_replacement(self, app)?;
+        self.restore_scene_content(app, origin, scene, diagnostics, true, is_2d, &mut crate::project_startup::LoadTimer::start()).map_err(|err| err.to_string())?;
+        let environment_path = self.active_scene_path.clone().unwrap_or_else(|| self.project_root.join(&self.active_scene_name));
+        self.sync_opened_scene_document(&environment_path, app, renderer);
+        Ok(())
+    }
+
+    fn restore_scene_content(&mut self, app: &mut App, origin: Option<DocumentOrigin>, mut scene: SceneAsset, diagnostics: SceneLoadDiagnostics, dirty: bool, is_2d: bool, timer: &mut crate::project_startup::LoadTimer) -> Result<(), me_scene::format::SceneFormatError> {
         let (mut registry, reconciliation) = self.reconcile_document_prefabs(&mut scene);
-        let prepared = prepare_scene_restore(&scene).map_err(|err| format!("Open {} failed: {err}", path.display()))?;
+        let prepared = prepare_scene_restore(&scene)?;
         timer.mark("document_prepare");
         let warnings = registry.take_warnings();
         if self.is_playing { self.exit_play_mode(app); }
@@ -272,9 +304,7 @@ impl EditorState {
         self.project_textures.invalidate();
         self.physics_ui.archive_diagnostics = diagnostics;
         for warning in warnings { self.log("WARN", warning); }
-        if auto_convert_dirty {
-            self.scene_dirty = true;
-        }
+        self.scene_dirty = dirty;
         if let Some(report) = reconciliation.filter(|report| report.has_effective_change) {
             self.scene_dirty = true;
             self.log("INFO", format!("Updated Prefab instances from source ({} added, {} removed, {} attachments rescued)",
@@ -284,18 +314,26 @@ impl EditorState {
         timer.mark("document_restore");
         self.sync_skinning_3d(app, None);
         timer.mark("document_models");
-        self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        self.active_scene_path = Some(path.clone());
-        self.scene_disk_revision = Some((path.clone(), revision));
-        self.scene_meta_identity = Some((path.clone(), read_scene_meta_identity(&path, &self.rel_path(&path))));
-        self.opened_scene_title = (!is_binary_scene(&path)).then(|| (path.clone(), scene.name.clone()));
+        self.active_scene_path = origin.as_ref().map(|origin| origin.path.clone());
+        self.opened_scene_title = None;
+        if let Some(DocumentOrigin { path, revision, identity }) = origin {
+            self.active_scene_name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+            self.scene_disk_revision = Some((path.clone(), revision));
+            self.scene_meta_identity = Some((path.clone(), identity));
+            self.opened_scene_title = (!is_binary_scene(&path)).then_some((path, scene.name.clone()));
+        } else {
+            let name = scene.name.trim().replace(['/', '\\', ':'], "_");
+            self.active_scene_name = format!("{}.mscene.ron", if name.is_empty() { "RecoveredScene" } else { &name });
+        }
         if let Some(record) = scene.entities.iter().find(|record| record.camera.as_ref().is_some_and(|camera| camera.projection == me_render::CameraProjection::Orthographic)) {
             self.frame_2d_scene();
             self.select_by_name(app, &record.name);
         } else if self.canvas_project && !scene.entities.iter().any(|record| record.camera.is_some()) {
             self.frame_canvas_document(app);
+        } else if is_2d {
+            self.frame_2d_scene();
         }
-        if let Some(dir) = path.parent().filter(|dir| dir.starts_with(&self.assets_root)) {
+        if let Some(dir) = self.active_scene_path.as_deref().and_then(Path::parent).filter(|dir| dir.starts_with(&self.assets_root)) {
             self.open_folder(dir.to_owned());
         }
         app.tick_edit_only();
@@ -305,18 +343,7 @@ impl EditorState {
         if !self.scene_dirty {
             self.scene_savepoint = savepoint::Savepoint::loaded(app);
         }
-        open_recent::remember(self);
         timer.mark("document_savepoint");
-        self.log("INFO", format!("Opened scene '{}'", self.rel_path(&path)));
-        if let Some(old_ver) = auto_converted {
-            let msg = format!(
-                "Auto-converted legacy scene '{}' from v{old_ver} to v{}",
-                self.rel_path(&path),
-                me_scene::SCENE_SCHEMA_VERSION
-            );
-            self.log("INFO", msg.clone());
-            self.status_message = msg;
-        }
         Ok(())
     }
 
@@ -348,6 +375,7 @@ impl EditorState {
     }
 
     pub(crate) fn reset_scene_editor_state(&mut self, app: &mut App) {
+        crate::scene_recovery::clear(self);
         self.prefab_document = None;
         self.legacy_scene_source = None;
         crate::preview_lighting::reset_scene_environment(self, app);
@@ -605,6 +633,7 @@ impl EditorState {
                 self.clear_scene_save_conflict();
                 self.scene_dirty = false;
                 self.scene_savepoint = savepoint;
+                crate::scene_recovery::clear(self);
                 self.refresh_assets();
                 open_recent::remember(self);
                 self.log("INFO", format!("Saved scene -> {relative}"));

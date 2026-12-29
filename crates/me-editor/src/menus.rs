@@ -5,6 +5,7 @@ pub(crate) mod creator_import;
 
 use crate::asset_db::{DiskAssetEntryMaterialExt, MaterialMapUi};
 use crate::color_picker::attach_color_picker;
+use crate::external_project_ui::Shortcut;
 use crate::context_menus::{
     build_component_context_menu, build_console_context_menu, build_dock_tab_context_menu,
     build_hierarchy_context_menu, build_project_context_menu, build_scene_context_menu,
@@ -163,7 +164,7 @@ fn attach_local_popover(
                 item("New2DSceneBtn", Some(ic::FILE), "New 2D Scene", "Ctrl+Alt+N"),
                 item_ex("OpenSceneBtn", Some(ic::FOLDER_OPEN), "Open Scene…", "Ctrl+O", crate::scene_document::open_recent::available(state), false),
                 item_ex("OpenRecentBtn", None, "Open Recent…", "", crate::scene_document::open_recent::available(state), false),
-                item("SaveSceneBtn", Some(ic::SAVE), if state.prefab_document.is_some() { "Save Prefab Source" } else { "Save Scene" }, "Ctrl+S"),
+                item("SaveSceneBtn", Some(ic::SAVE), if state.prefab_document.is_some() { "Save Prefab Source" } else { "Save Scene" }, state.external_projects.preferences.shortcut_label(Shortcut::Save)),
                 item_ex("SaveSceneAsBtn", Some(ic::SAVE), "Save Scene As…", "Ctrl+Shift+S", crate::scene_document::save_as::available(state), false),
                 if state.prefab_document.is_some() { item("ClosePrefabSourceBtn", None, "Return to Scene", "") }
                 else { item_ex("ReloadSceneBtn", None, "Reload Scene", "", state.active_scene_path.is_some(), false) },
@@ -211,7 +212,7 @@ fn attach_local_popover(
                 MenuEntry::Separator,
                 item_ex("InspFocusBtn", Some(ic::CROSSHAIR), "Frame Selected", "F", has_sel, false),
                 MenuEntry::Separator,
-                item_ex("PlayButton", Some(ic::PLAY), if state.is_playing { "Stop Play Mode" } else { "Play" }, "Ctrl+P", true, state.is_playing),
+                item_ex("PlayButton", Some(ic::PLAY), if state.is_playing { "Stop Play Mode" } else { "Play" }, state.external_projects.preferences.shortcut_label(Shortcut::Play), true, state.is_playing),
                 item_ex("PauseButton", Some(ic::PAUSE), "Pause", "Ctrl+Shift+P", true, state.is_paused),
                 item("StepButton", Some(ic::ARROW_RIGHT), "Step Frame", "Ctrl+Alt+P"),
                 MenuEntry::Separator,
@@ -322,7 +323,7 @@ fn attach_local_popover(
                 item_ex("Win_Code", Some(ic::FILE_CODE_2), "Code Editor", "", true, state.dock.is_tab_active("code_editor")),
                 item_ex("Win_Chat", Some(ic::SPARKLES), "AI Chat (Copilot)", "", true, state.dock.is_tab_active("copilot")),
                 MenuEntry::Separator,
-                item_ex("Win_MaximizeActivePanel", Some(ic::MAXIMIZE_2), "Maximize Active Panel", "Shift+Space", true, state.dock.maximized.is_some()),
+                item_ex("Win_MaximizeActivePanel", Some(ic::MAXIMIZE_2), "Maximize Active Panel", state.external_projects.preferences.shortcut_label(Shortcut::Maximize), true, state.dock.maximized.is_some()),
                 MenuEntry::Separator,
                 item("OpenProjectSettingsBtn", Some(ic::SETTINGS), "Project Settings...", ""),
                 item("OpenBuildSettingsBtn", Some(ic::PACKAGE), "Build Settings...", "Ctrl+Shift+B"),

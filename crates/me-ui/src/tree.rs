@@ -369,6 +369,14 @@ impl UiTree {
         self.nodes.get(id)
     }
 
+    pub fn map_colors(&mut self, mut map: impl FnMut([f32; 4]) -> [f32; 4]) {
+        for (_, node) in self.nodes.iter_mut() {
+            node.style.fill_color = map(node.style.fill_color);
+            node.style.border_color = map(node.style.border_color);
+            node.style.text_color = map(node.style.text_color);
+        }
+    }
+
     /// Mutable access may change layout fields. Queue each borrowed node only once;
     /// paint-only changes are discarded by the exact layout comparison before solving.
     pub fn get_mut(&mut self, id: UiNodeId) -> Option<&mut UiNode> {

@@ -102,3 +102,64 @@ fn top_probe_preferences_prefetch_failed_save_keeps_value_and_retries() {
     restart(&mut editor, user.path());
     assert!(editor.state.external_projects.thumbnail_prefetch());
 }
+
+#[test]
+fn top_probe_preferences_editor_settings_round_trip() {
+    let user = profile();
+    let mut editor = Workspace::new(760.0);
+    restart(&mut editor, user.path());
+    open(&mut editor);
+    editor.click("PrefGeneral");
+    editor.click("PrefTheme");
+    editor.click("PrefAutosave");
+    assert_eq!(named_label(&editor.tree(), "PrefTheme"), "Slate");
+    assert_eq!(editor.state.external_projects.preferences.interval(), Some(std::time::Duration::from_secs(120)));
+    assert_ne!(editor.tree().iter().find(|(_, node)| node.name == "EditorRoot").unwrap().1.style.fill_color, crate::theme_ext::pk::TITLE);
+
+    editor.click("PrefShortcuts");
+    editor.click("PrefMaximizeShortcut");
+    let ctrl_shift = ModifiersState::CONTROL | ModifiersState::SHIFT;
+    editor.key(KeyCode::KeyS, ctrl_shift);
+    assert!(named_label(&editor.tree(), "ExternalDialogError").contains("already assigned"));
+    editor.key(KeyCode::KeyM, ctrl_shift);
+    assert_eq!(named_label(&editor.tree(), "PrefMaximizeShortcut"), "Ctrl+Shift+M");
+    editor.click("ExternalCancel");
+    editor.state.focus_panel = crate::state::FocusPanel::Scene;
+    editor.key(KeyCode::Space, ModifiersState::SHIFT);
+    assert!(editor.state.dock.maximized.is_none());
+    editor.key(KeyCode::KeyM, ctrl_shift);
+    assert!(editor.state.dock.maximized.is_some());
+    restart(&mut editor, user.path());
+    assert!(editor.state.external_projects.preferences.slate());
+    open(&mut editor);
+    editor.click("PrefShortcuts");
+    assert_eq!(named_label(&editor.tree(), "PrefMaximizeShortcut"), "Ctrl+Shift+M");
+    editor.click("PrefMaximizeShortcut");
+    editor.key(KeyCode::Backspace, ModifiersState::empty());
+    assert_eq!(named_label(&editor.tree(), "PrefMaximizeShortcut"), "Shift+Space");
+}
+
+#[test]
+fn top_probe_preferences_copilot_does_not_persist_api_key() {
+    let user = profile();
+    let mut editor = Workspace::new(760.0);
+    restart(&mut editor, user.path());
+    open(&mut editor);
+    editor.click("PrefCopilot");
+    for (id, value) in [("PrefEndpoint", "https://api.example/v1"), ("PrefModel", "test-model"), ("PrefApiKey", "session-only-key")] {
+        editor.click(id);
+        assert!(super::super::text(&mut editor.state, value));
+    }
+    assert!(format!("{:?}", editor.tree().iter().find(|(_, node)| node.name == "PrefApiKey").unwrap().1.kind).contains("••"));
+    editor.click("PrefCopilotSave");
+    assert!(editor.state.external_projects.preferences.has_api_key());
+    assert_eq!(editor.state.copilot_config().unwrap().label(), "test-model · api.example");
+    let config = fs::read_to_string(user.path().join("editor-preferences.ron")).unwrap();
+    assert!(config.contains("https://api.example/v1") && config.contains("test-model") && !config.contains("session-only-key"));
+    editor.click("PrefEndpoint");
+    editor.key(KeyCode::KeyA, ModifiersState::CONTROL);
+    assert!(super::super::text(&mut editor.state, "https://new.example/v1"));
+    editor.click("PrefCopilotSave");
+    assert!(!editor.state.external_projects.preferences.has_api_key());
+    assert_eq!(editor.state.copilot_config().unwrap().label(), "test-model · new.example");
+}
