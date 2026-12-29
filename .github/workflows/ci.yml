@@ -57,18 +57,20 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15]
+        os: [ubuntu-24.04, macos-26]
     steps:
       - uses: actions/checkout@v5
         with:
           persist-credentials: false
       - if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y pkg-config libasound2-dev
+      - if: runner.os == 'macOS'
+        run: test "$(uname -m)" = arm64
       - run: rustup toolchain install stable --profile minimal --no-self-update
       - run: cargo +stable build --locked -p me-editor -p me-hub -p me-cli -p me-player
       - if: runner.os == 'Linux'
         run: cargo +stable check --locked -p me-scene --no-default-features --features devtools-probes,ron-format,physics-2d
-      - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_'
+      - run: 'cargo +stable test --locked -p me-cli --bin me-cli -- desktop_build:: web_build::modules:: web_build::web_scripts_ migrate_scenes:: project_checks::'
       - run: 'cargo +stable test --locked -p me-editor --bin me-editor -- player_build::tests::desktop_tests:: debugger_bridge_keeps_preview_until_module_binding'
       - if: runner.os == 'Linux'
         run: cargo +stable test --locked -p me-render --lib -- hdr_single_texel_is_constant_at_all_levels pbr_forward_translates_to_gles
